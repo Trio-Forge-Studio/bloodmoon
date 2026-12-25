@@ -1,0 +1,53 @@
+namespace place.serve
+
+priv fn read_from(mut p: place.Pool, name: str, path: str, move below: Vec<place.Node>) -> place.Node {
+    let n = p.node(name, "Folder")
+    n.children = move below
+    n.origin.source = .Some(place.Source { path: path.clone(), rules: 0 })
+    n
+}
+
+test "a change is a matter of the smallest node that can tell" {
+    let p = place.Pool.new()
+    let deep = read_from(mut p, "d", "/g/src/d", [read_from(mut p, "x", "/g/src/d/x.luau", [])])
+    deep.origin.files.push("/g/src/d/init.luau")
+    let src = read_from(mut p, "src", "/g/default.project.json", [read_from(mut p, "a", "/g/src/a.luau", []), move deep])
+    // What a project file names is read again by that file.
+    src.origin.source = .Some(place.Source { path: "/g/default.project.json", rules: 0, way: .Some(["src"]) })
+    let root = p.node("g", "Folder")
+    root.origin.files.push("/g/default.project.json")
+    root.children.push(move src)
+    for (path, is_there, expected) in [
+        ("/g/src/a.luau", true, "a")
+        ("/g/src/a.luau", false, "src")
+        ("/g/src/a.meta.json", true, "src")
+        ("/g/src/new.luau", true, "src")
+        ("/g/src/d/x.luau", true, "x")
+        ("/g/src/d/x.luau", false, "d")
+        ("/g/src/d/init.luau", true, "d")
+        ("/g/src/d/init.meta.json", true, "d")
+        ("/g/src/d/far/new/y.luau", true, "d")
+        ("/g/src/d", true, "d")
+        ("/g/default.project.json", true, "g")
+        ("/g/README.md", true, "")
+        ("", false, "")
+    ] {
+        let ids: Set<u64> = Set.new()
+        assert touch(root, path, is_there, mut ids) == (expected != "")
+        let spots: Vec<Spot> = []
+        topmost(root, "", ids, mut spots)
+        assert std.text.join([s.node.name.clone() for s in spots], ",") == expected
+    }
+}
+
+test "a folder that is in the tree twice is read again where the file is missing" {
+    let p = place.Pool.new()
+    let root = p.node("g", "Folder")
+    root.children.push(read_from(mut p, "one", "/g/src", [read_from(mut p, "a", "/g/src/a.luau", []), read_from(mut p, "b", "/g/src/b.luau", [])]))
+    root.children.push(read_from(mut p, "two", "/g/src", [read_from(mut p, "b", "/g/src/b.luau", [])]))
+    let ids: Set<u64> = Set.new()
+    assert touch(root, "/g/src/a.luau", true, mut ids)
+    let spots: Vec<Spot> = []
+    topmost(root, "", ids, mut spots)
+    assert [s.node.name.clone() for s in spots].view_of() == ["a", "two"]
+}

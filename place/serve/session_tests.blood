@@ -1,0 +1,285 @@
+namespace place.serve
+
+// ---- By hand ----
+
+priv fn node(mut pool: place.Pool, name: str, class: str, move children: Vec<place.Node>) -> place.Node {
+    let n = pool.node(name, class)
+    n.children = move children
+    n
+}
+
+priv fn script(mut pool: place.Pool, name: str, source: str) -> place.Node {
+    let n = pool.node(name, "ModuleScript")
+    n.set("Source", .String(source.clone()))
+    n
+}
+
+test "a script that was edited keeps its number" {
+    let p = place.Pool.new()
+    let s = Session.new(node(mut p, "game", "Folder", [script(mut p, "a", "1"), script(mut p, "b", "1")]))
+    let id = s.tree.children[0].id
+    assert !s.update(node(mut p, "game", "Folder", [script(mut p, "b", "1"), script(mut p, "a", "1")]), 0)
+    assert s.update(node(mut p, "game", "Folder", [script(mut p, "a", "2"), script(mut p, "b", "1")]), 7)
+    let .Some(all) = s.since(0) else { assert false; return }
+    assert all.len == 1 && all[0].number == 1 && all[0].build == 7
+    assert all[0].updated.len() == 1 && all[0].updated[0].id == id && all[0].updated[0].properties.len() == 1
+    assert all[0].added.len() == 0 && all[0].removed.len() == 0
+}
+
+test "a renamed one goes and comes, and only the topmost is said to go" {
+    let p = place.Pool.new()
+    let s = Session.new(node(mut p, "game", "Folder", [node(mut p, "x", "Folder", [script(mut p, "a", "1")])]))
+    let id = s.tree.children[0].id
+    assert s.update(node(mut p, "game", "Folder", [node(mut p, "y", "Folder", [script(mut p, "a", "1")])]), 0)
+    let .Some(all) = s.since(0) else { assert false; return }
+    assert all[0].removed.view_of() == [id] && all[0].added.len() == 1 && all[0].added[0].parent == s.tree.id
+    assert all[0].added[0].node.children.len() == 1 && all[0].updated.len() == 0
+}
+
+test "a folder that becomes a script stays, a script that becomes another kind does not" {
+    let p = place.Pool.new()
+    let s = Session.new(node(mut p, "game", "Folder", [node(mut p, "x", "Folder", [script(mut p, "a", "1")]), script(mut p, "b", "1")]))
+    let now = node(mut p, "game", "Folder", [node(mut p, "x", "ModuleScript", [script(mut p, "a", "1")]), node(mut p, "b", "Script", [])])
+    assert s.update(move now, 0)
+    let .Some(all) = s.since(0) else { assert false; return }
+    assert all[0].updated.len() == 1 && all[0].updated[0].class == .Some("ModuleScript")
+    assert all[0].removed.len() == 1 && all[0].added.len() == 1
+}
+
+test "of several alike the one that is gone goes" {
+    let p = place.Pool.new()
+    let before = [script(mut p, "a", "$i") for i in 0..200]
+    let s = Session.new(node(mut p, "game", "Folder", move before))
+    let id = s.tree.children[3].id
+    let after = [script(mut p, "a", "$i") for i in 0..200 if i != 3]
+    assert s.update(node(mut p, "game", "Folder", move after), 0)
+    let .Some(all) = s.since(0) else { assert false; return }
+    assert all[0].removed.view_of() == [id] && all[0].updated.len() == 0 && all[0].added.len() == 0
+}
+
+test "a Ref leads to the number a node has kept, and to none when it is gone" {
+    let p = place.Pool.new()
+    let before = node(mut p, "game", "Folder", [script(mut p, "a", "1"), node(mut p, "v", "ObjectValue", [])])
+    before.children[1].set("Value", .Ref(before.children[0].id))
+    let s = Session.new(move before)
+    let id = s.tree.children[0].id
+    let same = node(mut p, "game", "Folder", [script(mut p, "a", "1"), node(mut p, "v", "ObjectValue", [])])
+    same.children[1].set("Value", .Ref(same.children[0].id))
+    assert !s.update(move same, 0)
+    assert s.tree.children[1].property("Value") is .Some(.Ref(to)) && to == id
+    assert s.update(node(mut p, "game", "Folder", [node(mut p, "v", "ObjectValue", [])]), 0)
+    let .Some(all) = s.since(0) else { assert false; return }
+    assert all[0].removed.view_of() == [id] && all[0].updated.len() == 1 && all[0].updated[0].properties[0].value is .None
+}
+
+test "old changes are forgotten" {
+    let p = place.Pool.new()
+    let s = Session.new(node(mut p, "game", "Folder", []))
+    for i in 0..2 * KEPT + 5 { s.update(node(mut p, "game", "Folder", [script(mut p, "a", "$i")]), 0) }
+    assert s.last() == 2 * KEPT + 5
+    assert s.since(0) is .None
+    assert (s.since(s.last() - 1)) is .Some(x) && x.len == 1 && x[0].number == s.last()
+}
+
+// ---- With random trees ----
+
+const NAMES: [str; 3] = ["a", "b", "c"]
+const KINDS: [str; 3] = ["Folder", "Part", "Model"]
+
+priv fn some_value(mut r: std.rand.Rng) -> place.Value {
+    match r.below(6) {
+        0 => .Bool(r.below(2) == 0)
+        1 => .Float32(r.below(3).to_f32())
+        2 => .Vector3(place.Vector3 { x: r.below(2).to_f32(), y: 0.0, z: 1.0 })
+        3 => .Tags([NAMES[r.below(3)].clone()])
+        4 => .Ref(0)
+        _ => .String(NAMES[r.below(3)].clone())
+    }
+}
+
+priv fn some_tree(mut r: std.rand.Rng, mut p: place.Pool, depth: u64) -> place.Node {
+    let n = p.node(NAMES[r.below(3)], KINDS[r.below(3)])
+    for _ in 0..r.below(3) { n.set(NAMES[r.below(3)], some_value(mut r)) }
+    if depth > 0 {
+        for _ in 0..r.below(5) { n.children.push(some_tree(mut r, mut p, depth - 1)) }
+    }
+    n
+}
+
+/// The same tree as another reading of the files gives it, with some things changed.
+priv fn read_again(n: place.Node, mut r: std.rand.Rng, mut p: place.Pool, depth: u64) -> place.Node {
+    let out = p.node(if r.below(12) == 0 { NAMES[r.below(3)] } else { n.name }, if r.below(12) == 0 { KINDS[r.below(3)] } else { n.class })
+    out.origin.keeps_unknown = r.below(20) == 0
+    for q in n.properties {
+        if r.below(8) > 0 { out.set(q.name, if r.below(8) == 0 { some_value(mut r) } else { q.value.clone() }) }
+    }
+    for c in n.children {
+        if r.below(8) == 0 { continue }
+        let c = read_again(c, mut r, mut p, std.num.max(depth, 1) - 1)
+        if r.below(4) == 0 { out.children.insert(0, move c) ?? () } else { out.children.push(move c) }
+    }
+    if depth > 0 && r.below(4) == 0 { out.children.push(some_tree(mut r, mut p, 1)) }
+    out
+}
+
+priv fn numbers_of(n: place.Node, mut out: Vec<u64>) {
+    out.push(n.id)
+    for c in n.children { numbers_of(c, mut out) }
+}
+
+/// Has each `Ref` lead to a node of the tree, or to none.
+priv fn link(mut n: place.Node, all: [u64], mut r: std.rand.Rng) {
+    for q in mut n.properties {
+        if q.value is .Ref(_) { q.value = .Ref(if r.below(3) == 0 { 0 } else { all[r.below(all.len)] }) }
+    }
+    for c in mut n.children { link(mut c, all, mut r) }
+}
+
+/// A node as a plugin has it: without those below it.
+priv struct Held { parent: u64, node: place.Node }
+
+/// Takes in `n` and all below it.
+priv fn hold(n: place.Node, parent: u64, mut out: Map<u64, Held>) {
+    let alone = place.Node { id: n.id, name: n.name.clone(), class: n.class.clone(), properties: n.properties.clone() }
+    alone.origin.keeps_unknown = n.origin.keeps_unknown
+    let _ = out.insert(n.id, Held { parent, node: move alone })
+    for c in n.children { hold(c, n.id, mut out) }
+}
+
+/// Lets go of a node and all below it. Answers whether it was there.
+priv fn lose(id: u64, mut has: Map<u64, Held>) -> bool {
+    let is_here = has.remove(id) is .Some(_)
+    let below: Vec<u64> = []
+    has.for_each { n, held => if held.parent == id { below.push(n) } }
+    for n in below { lose(n, mut has) }
+    is_here
+}
+
+priv fn change(mut n: place.Node, u: Updated) {
+    if u.name is .Some(name) { n.name = name.clone() }
+    if u.class is .Some(class) { n.class = class.clone() }
+    if u.keeps_unknown is .Some(keeps) { n.origin.keeps_unknown = keeps }
+    for p in u.properties {
+        if p.value is .Some(v) { n.set(p.name, v.clone()) } else { n.properties.retain { q => q.name != p.name } }
+    }
+}
+
+priv fn said(v: place.Value, p: place.Pool) -> str {
+    let out = std.bytes.Bytes.new()
+    place.push_json(mut out, v, p)
+    out.to_str() ?? "?"
+}
+
+/// All that is held, without an order.
+priv fn text_of(has: Map<u64, Held>, p: place.Pool) -> str {
+    let out: Vec<str> = []
+    has.for_each { id, held =>
+        let all = ["${q.name}=${said(q.value, p)}" for q in held.node.properties]
+        all.sort()
+        out.push("$id in ${held.parent}: ${held.node.name} ${held.node.class} ${held.node.origin.keeps_unknown} ${std.text.join(all, ",")}")
+    }
+    out.sort()
+    std.text.join(out, "\n")
+}
+
+test "the changes lead from each tree to the next" {
+    for seed in 1..150 {
+        let r = std.rand.Rng { state: seed }
+        let p = place.Pool.new()
+        let s = Session.new(some_tree(mut r, mut p, 4))
+        // What a plugin has.
+        let has: Map<u64, Held> = Map.new()
+        hold(s.tree, 0, mut has)
+        let at: u64 = 0
+        for _ in 0..8 {
+            let next = read_again(s.tree, mut r, mut p, 4)
+            let all: Vec<u64> = []
+            numbers_of(next, mut all)
+            link(mut next, all, mut r)
+            let names = shapes(next)
+            s.update(move next, 0)
+            assert shapes(s.tree) == names
+            let .Some(more) = s.since(at) else { assert false; return }
+            for m in more {
+                for id in m.removed { assert lose(id, mut has) }
+                for a in m.added {
+                    assert has.contains(a.parent)
+                    hold(a.node, a.parent, mut has)
+                }
+                for u in m.updated {
+                    let .Some(held) = has.remove(u.id) else { assert false; return }
+                    change(mut held.node, u)
+                    let _ = has.insert(u.id, move held)
+                }
+                at = m.number
+            }
+            assert at == s.last()
+            let should: Map<u64, Held> = Map.new()
+            hold(s.tree, 0, mut should)
+            assert text_of(has, p) == text_of(should, p)
+            let numbers: Vec<u64> = []
+            numbers_of(s.tree, mut numbers)
+            let distinct: Set<u64> = Set.new()
+            for id in numbers { assert distinct.insert(id) }
+        }
+        assert !s.update(s.tree.clone(), 0)
+    }
+}
+
+/// The names and classes from the top.
+priv fn shapes(n: place.Node) -> str {
+    let below = [shapes(c) for c in n.children]
+    "${n.name}:${n.class}(${std.text.join(below, ",")})"
+}
+
+test "parts read again give the change that the whole tree gives" {
+    for seed in 1..100 {
+        let r = std.rand.Rng { state: seed }
+        let p = place.Pool.new()
+        let first = some_tree(mut r, mut p, 4)
+        let whole = Session.new(first.clone())
+        let parts = Session.new(move first)
+        for _ in 0..8 {
+            let n = whole.tree.children.len()
+            if n == 0 { break }
+            let i = r.below(n)
+            let id = whole.tree.children[i].id
+            let is_gone = r.below(6) == 0
+            let part = read_again(whole.tree.children[i], mut r, mut p, 3)
+            part.name = whole.tree.children[i].name.clone()
+            part.class = whole.tree.children[i].class.clone()
+            let next = whole.tree.clone()
+            if is_gone { let _ = next.children.try_remove(i) } else { next.children[i] = part.clone() }
+            let had = whole.last()
+            let is_new = whole.update(move next, 0)
+            assert parts.swap([Part { id, node: if is_gone { .None } else { .Some(move part) } }], 0) { _ => [] } == is_new
+            assert held_text(parts.tree, p) == held_text(whole.tree, p)
+            assert parts.last() == whole.last()
+            if is_new {
+                let .Some(a) = whole.since(had) else { assert false; return }
+                let .Some(b) = parts.since(had) else { assert false; return }
+                assert (a[0].added.len(), a[0].removed.len(), a[0].updated.len()) == (b[0].added.len(), b[0].removed.len(), b[0].updated.len())
+            }
+        }
+    }
+}
+
+priv fn held_text(n: place.Node, p: place.Pool) -> str {
+    let has: Map<u64, Held> = Map.new()
+    hold(n, 0, mut has)
+    text_of(has, p)
+}
+
+test "references of what was not read again follow" {
+    let p = place.Pool.new()
+    let s = Session.new(node(mut p, "game", "Folder", [script(mut p, "a", "1"), node(mut p, "v", "ObjectValue", [])]))
+    let a = s.tree.children[0].id
+    let v = s.tree.children[1].id
+    assert s.swap([Part { id: a, node: .Some(script(mut p, "a", "2")) }], 0) { _ => [place.files.Reference { node: v, name: "Value", to: a }] }
+    assert s.tree.children[1].property("Value") is .Some(.Ref(to)) && to == a
+    let .Some(all) = s.since(0) else { assert false; return }
+    assert all[0].updated.len() == 2
+    assert s.swap([Part { id: a, node: .None }], 0) { _ => [place.files.Reference { node: v, name: "Value", to: 0 }] }
+    let .Some(more) = s.since(1) else { assert false; return }
+    assert more[0].removed.view_of() == [a] && more[0].updated.len() == 1 && more[0].updated[0].properties[0].value is .None
+}
