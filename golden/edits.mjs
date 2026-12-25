@@ -56,17 +56,17 @@ const spec = (from, to) => {
 const older = m => mods.filter(o => o.id < m.id);
 /** Whether `m` may import more than types of `o`: no side may reach into another. */
 const canImport = (m, o) => ["shared", m.path.split("/")[1]].includes(o.path.split("/")[1]);
+const someWords = () => [...new Set([pick(WORDS), pick(WORDS), pick(WORDS)])].map(w => `"${w}"`).join(" | ");
 const aType = m => {
 	const shapes = older(m).map(o => `S${o.id}`);
 	const plain = () => pick(["number", "string", "boolean", "Vector3", "string[]", "Map<string, number>"]);
-	const union = () => [...new Set([pick(WORDS), pick(WORDS), pick(WORDS)])].map(w => `"${w}"`).join(" | ");
 	const shape = () => (shapes.length === 0 ? plain() : `${pick(shapes)}${pick(["", "", "[]", " | number", " | undefined"])}`);
-	return pick([plain, union, union, shape, shape, () => (chance(3) ? pick(["LateShape", "AmbientShape"]) : plain())])();
+	return pick([plain, someWords, someWords, shape, shape, () => (chance(3) ? pick(["LateShape", "AmbientShape"]) : plain())])();
 };
 const field = m => ({ name: `f${next++}`, type: aType(m), isOptional: chance(5) });
 const module = () => {
 	const id = next++;
-	const m = { id, path: `src/${pick(folders)}/${pick(["", "", "deep/"])}${pick(["a", "k", "z"])}${id}.ts`, fields: [], isGuarded: chance(2), isService: chance(3), needs: undefined, passes: undefined, word: undefined, note: 0, own: 0, fault: undefined };
+	const m = { id, path: `src/${pick(folders)}/${pick(["", "", "deep/"])}${pick(["a", "k", "z"])}${id}.ts`, fields: [], isGuarded: chance(2), isService: chance(3), needs: undefined, passes: undefined, word: undefined, note: 0, own: 0, seen: "", fault: undefined };
 	for (let n = 1 + below(3); n > 0; n--) m.fields.push(field(m));
 	return m;
 };
@@ -98,7 +98,8 @@ const textOf = m => {
 		if (m.needs !== undefined) lines.push(`export const other${m.id} = Flamework.id<Service${m.needs}>();`);
 	}
 	for (const id of needed(m)) if (isAsked(id)) lines.push(`export const has${m.id}S${id} = (x: S${id}) => (x.${tested(by(id))} ? 1 : 2);`);
-	if (m.own > 0) lines.push(`const own${m.id} = ${m.own};\nprint(own${m.id});`);
+	// It shows nothing to other files. But types are made on the way, and that can turn a union in their guards.
+	if (m.own > 0) lines.push(`function own${m.id}(): number {\n\tconst seen: ${m.seen} = ${m.seen.split(" | ")[0]};\n\treturn seen.size() + ${m.own};\n}`);
 	if (m.note > 0) lines.push(`export const note${m.id} = ${m.note};`);
 	if (m.fault !== undefined) lines.push(m.fault);
 	return `${lines.join("\n")}\n`;
@@ -130,6 +131,8 @@ const isNeeded = m => mods.some(o => needed(o).includes(m.id) || o.needs === m.i
 const leadsTo = (m, id, seen = new Set()) => m.id === id || (!seen.has(m.id) && (seen.add(m.id), [...needed(m), m.needs, m.passes].some(n => n !== undefined && leadsTo(by(n), id, seen))));
 /** One of the two modules that most others lead to. */
 const hub = () => pick([...mods].sort((a, b) => mods.filter(m => leadsTo(m, b.id)).length - mods.filter(m => leadsTo(m, a.id)).length).slice(0, 2));
+/** Changes `m` in a way that no other file sees. */
+const unseen = m => { m.own++; m.seen = someWords(); return `what only ${m.path} sees: ${m.seen}`; };
 const isAsked = id => id % 4 !== 0;
 /** Another type for the first field of a module of which one without a guard asks whether that is true. */
 const anotherTruth = () => {
@@ -146,8 +149,10 @@ const kinds = [
 	() => { const m = pick(mods); if (m.fields.length < 2) return undefined; m.fields.splice(below(m.fields.length), 1); return `a field less in ${m.path}`; },
 	() => { const m = pick(mods); m.note++; return `the inside of ${m.path}`; },
 	() => { const m = pick(mods); m.note++; return `the inside of ${m.path}`; },
-	() => { const m = hub(); m.own++; return `the inside of the hub ${m.path}`; },
-	() => { const m = hub(); m.own++; return `the inside of the hub ${m.path}`; },
+	() => unseen(hub()),
+	() => unseen(hub()),
+	() => unseen(hub()),
+	() => unseen(pick(mods)),
 	() => { const m = hub(); const f = m.fields[0]; f.type = aType(m); return `another type of ${f.name} in the hub ${m.path}: ${f.type}`; },
 	// Files without a guard keep their text then, and only their Luau asks in other words whether it is true.
 	() => anotherTruth(),
