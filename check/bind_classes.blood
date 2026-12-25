@@ -10,19 +10,27 @@ pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, ex
         if !is_ambient(a, decl) { b.clash(a, name, decl, old) }
         called = .Some(old)
     } else if b.held(text, .Value) is .Some(old) {
-        if b.after_namespace(a, name, decl, old) {
-            // It is reported.
-        } else {
-            b.clash(a, name, decl, old)
+        let merges = b.after_namespace(a, name, decl, old)
+        if merges && b.held(text, .Type) is .None {
+            // Together they are what a namespace after the class makes of them.
+            b.syms[old].kind = .Class
+            b.syms[old].decls = [decl]
+            b.put(text, .Type, old)
         }
-        b.of[name] = old
-        b.of[decl] = old
+        if merges {
+            b.of[name] = old
+            b.of[decl] = old
+            return
+        }
+        b.clash(a, name, decl, old)
+        b.stand_alone(name, decl, text, .Class)
         return
     }
     let sym = NO_SYM
     if b.held(text, .Type) is .Some(old) {
         if !(b.syms[old].kind is .Interface) {
-            b.clash(a, name, decl, old)
+            b.clash_type(a, name, decl, old, exported)
+            b.stand_alone(name, decl, text, .Class)
             return
         }
         // The class comes first among the declarations.
@@ -49,6 +57,13 @@ pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, ex
     }
     b.of[name] = sym
     b.of[decl] = sym
+}
+
+/// Gives a declaration whose name stands for something else a symbol of its own, which nothing else finds.
+pub fn Bound.stand_alone(mut b: Bound, name: u32, decl: u32, text: str, kind: SymKind) {
+    let sym = b.symbol(text, kind, decl, false)
+    b.of[name] = sym
+    if kind is .Class { b.of[decl] = sym }
 }
 
 /// Reports the interface that `expr` names through namespaces, where a class extends it.
@@ -100,6 +115,18 @@ pub fn Bound.is_own_param(b: Bound, a: syntax.Ast, sym: u32) -> bool {
     sym != NO_SYM && b.syms[sym].kind is .TypeParam && a.parent(b.syms[sym].decls[0]) == a.parent(a.parent(expr))
 }
 
+/// Whether what an interface extends or a class implements is an expression, which neither may.
+pub fn is_no_name(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Member { .. } | .Call { .. } | .Index { .. } }
+
+/// Those of `names`, which an interface extends or a class implements, that are names of types.
+pub fn plain_names(a: syntax.Ast, names: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for n in names {
+        if !is_no_name(a, n) { out.push(n) }
+    }
+    out
+}
+
 /// Resolves a class, or one of its members.
 pub fn Bound.visit_class(mut b: Bound, a: syntax.Ast, id: u32) {
     match a.nodes[id].data {
@@ -117,12 +144,13 @@ pub fn Bound.visit_class(mut b: Bound, a: syntax.Ast, id: u32) {
                 b.extending = outer
                 b.visit_all(a, type_args)
             }
-            b.visit_all(a, a.list(implements))
+            b.visit_all(a, plain_names(a, a.list(implements)))
             b.visit_all(a, members)
             b.pop()
             b.use_metadata(a, id)
         }
         .CField { key, ty, init, decorators, .. } => {
+            b.check_mapping(a, id, key)
             b.visit_all(a, decorators)
             b.visit_key(a, key)
             b.visit_opt(a, ty)
@@ -135,7 +163,8 @@ pub fn Bound.visit_class(mut b: Bound, a: syntax.Ast, id: u32) {
             b.visit(a, func)
             b.use_metadata(a, id)
         }
-        .Accessor { key, func, .. } => {
+        .Accessor { key, func, decorators, .. } => {
+            b.visit_all(a, decorators)
             b.visit_key(a, key)
             b.visit(a, func)
         }

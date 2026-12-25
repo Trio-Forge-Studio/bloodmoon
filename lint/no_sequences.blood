@@ -1,0 +1,28 @@
+namespace lint
+
+/// `no-sequences`: a comma between two expressions, unless parentheses of its own say that it is meant.
+priv fn no_sequences(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Binary { op: .Comma, left, .. } = a.nodes[id].data else { return }
+    // `a, b, c` is one list for ESLint, and it says so once, at the first comma.
+    if a.nodes[a.parent(id)].data is .Binary { op: .Comma, .. } { return }
+    let owner = around(a, id)
+    if a.nodes[owner].data is .For { init, update, .. } && (holds(a, init, id) || holds(a, update, id)) { return }
+    if l.flag("allowInParentheses", true) {
+        let pairs: u64 = 0
+        let at = a.parent(id)
+        while a.nodes[at].data is .Paren(_) {
+            pairs += 1
+            at = a.parent(at)
+        }
+        // An arrow function cannot give a list without a pair. That of an `if` is no part of the tree.
+        let wanted: u64 = if a.nodes[owner].data is .Func { .. } { 2 } else { 1 }
+        if pairs >= wanted { return }
+    }
+    let first = left
+    while a.nodes[first].data is .Binary { op: .Comma, left: more, .. } { first = more }
+    let comma = a.next_mark(first)
+    l.report_at(comma, comma + 1, "Unexpected use of comma operator.", .None)
+}
+
+/// Whether `part` is `id`, in parentheses or not.
+priv fn holds(a: syntax.Ast, part: Option<u32>, id: u32) -> bool { if part is .Some(at) { bare(a, at) == id } else { false } }

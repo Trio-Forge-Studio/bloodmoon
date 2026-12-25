@@ -28,14 +28,16 @@ pub fn Parser.odd_index(mut p: Parser, from: u64, marks: Vec<ModAt>) -> u32 fail
         let at = p.ast.nodes[name]
         if ty is .None && at.data is .Ident(text) {
             let what = if rest { "Rest parameter '$text' implicitly has an 'any[]' type." } else { "Parameter '$text' implicitly has an 'any' type." }
-            p.notes.push(Problem { file: p.ast.files.len(), start: if rest { p.ast.nodes[x].start } else { at.start }, end: at.end, code: if rest { 7019 } else { 7006 }, text: what })
+            p.notes.push(Problem { file: p.ast.files.len(), start: p.ast.nodes[x].start, end: p.ast.nodes[x].end, code: if rest { 7019 } else { 7006 }, text: what })
         }
         if is_prop { p.note(x, 2369, "A parameter property is only allowed in a constructor implementation.") }
     }
     let end = p.behind()
     if p.later.len() == known { p.check_index_params(from, params, comma, value is .Some(_)) }
     let none = p.finish_at(end, end, .TName { name: "", args: [] })
-    p.finish(from, .MIndex { key: none, value: value ?? none, readonly: has_mark(marks, .Readonly) })
+    // TypeScript goes by the type of an only parameter, however wrong the rest of it is.
+    let key = if params.len() == 1 && p.ast.nodes[params[0]].data is .Param { ty: .Some(ty), .. } { ty } else { none }
+    p.finish(from, .MIndex { key, value: value ?? none, readonly: has_mark(marks, .Readonly) })
 }
 
 /// Reports what is wrong with the parameters of an index signature that is `typed` or not.
@@ -59,3 +61,17 @@ priv fn Parser.check_index_params(mut p: Parser, from: u64, params: Vec<u32>, la
 
 /// The end of what was read, with the `;` or `,` behind it, which is part of a member.
 pub fn Parser.with_separator(p: Parser) -> u32 { if p.at(.Semi) || p.at(.Comma) { p.toks[p.pos].end } else { p.behind() } }
+
+/// Whether `ty` stands for a type that is not written.
+pub fn Ast.is_absent_type(a: Ast, ty: u32) -> bool { a.nodes[ty].data is .TName { name: "", .. } }
+
+/// Whether the parameter of the index signature `id`, whose type is `key`, is more than a name
+/// with that type. What is wrong with it is reported already.
+pub fn Ast.has_odd_key(a: Ast, id: u32, key: u32) -> bool {
+    let text = a.files[a.file_of(id)].text
+    let newline = false
+    let wrong: Vec<Wrong> = []
+    let colon = trivia_end(text, a.index_name(id).1.to_u64(), mut newline, mut wrong)
+    let behind = trivia_end(text, a.nodes[key].end.to_u64(), mut newline, mut wrong)
+    text.byte(colon) != ':' || text.byte(behind) == '='
+}

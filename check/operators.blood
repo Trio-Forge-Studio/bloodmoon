@@ -40,7 +40,9 @@ pub fn Checker.is_generic(mut c: Checker, a: syntax.Ast, ty: u32) -> bool { c.is
 // ---- keyof ----
 
 /// The type of the key of a property.
-pub fn Checker.key_type(mut c: Checker, p: Prop) -> u32 { if p.key == 0 { c.t.str_lit(p.name, false) } else { p.key } }
+pub fn Checker.key_type(mut c: Checker, p: Prop) -> u32 {
+    if p.key == 0 { c.t.str_lit(p.name, false) } else if p.key == NUM { c.t.num_lit(p.name, false) } else { p.key }
+}
 
 /// The properties that `keyof` lists: those everybody sees, and the `prototype` of a class.
 pub fn Checker.key_names(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> {
@@ -135,7 +137,8 @@ priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u3
     if object == ANY { return .Some(ANY) }
     let named = c.key_from(index)
     if named is .Some(n) {
-        if c.prop(a, object, n.0) is .Some(p) { return .Some(c.read_type(p)) }
+        let hidden = n.0.starts_with("#") && c.has_private(a, object, n.0)
+        if !hidden && c.prop(a, object, n.0) is .Some(p) { return .Some(c.read_type(p)) }
         // An element of a tuple past those with a place of their own.
         let tuples = c.t.parts(object).all { p => c.t.kinds[p] is .Tuple { .. } }
         if tuples && object != NEVER {
@@ -190,7 +193,8 @@ pub fn Checker.only_by_string(mut c: Checker, a: syntax.Ast, object: u32, by: u3
 
 /// Whether `object` has a member for every key `by` could be.
 pub fn Checker.fits_keys(mut c: Checker, a: syntax.Ast, object: u32, by: u32) -> bool {
-    let keys = c.keyof(a, object)
+    let renames = c.t.kinds[object] is .Mapped { .. } && c.is_generic_mapped(a, object) && !c.only_leaves_out(a, object)
+    let keys = if renames { c.mapped_names(a, object) } else { c.keyof(a, object) }
     if c.assignable(a, by, keys) { return true }
     let from = c.apparent(a, object)
     // An enum gives a name for any number.
@@ -307,7 +311,7 @@ priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
         }
         .Casing { how, of } => {
             let .Some(b) = c.inner_bound(a, of) else { return .Some(STR) }
-            .Some(if b == of { ty } else { c.casing_type(a, how, b) })
+            .Some(if b == of { STR } else { c.casing_type(a, how, b) })
         }
         .Access { object, index } => {
             if index == NEVER { return .Some(NEVER) }

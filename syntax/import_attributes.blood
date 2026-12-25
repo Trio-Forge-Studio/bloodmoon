@@ -1,0 +1,114 @@
+namespace syntax
+
+// `import a from "b" with { type: "json" }`, which roblox-ts never takes: its library has no type
+// for it. TypeScript says that of the program and not of a place, and more where it stands. The
+// tree does not have them.
+
+const MODULES: str = "are only supported when the '--module' option is set to 'esnext', 'node18', 'node20', 'nodenext', or 'preserve'."
+
+/// What is known of the attributes between two braces.
+struct Attributes {
+    count: u64 = 0
+    /// The name of the first one when it is in quotes, and its value when that is too.
+    name: Option<str> = .None
+    value: Option<(str, (u32, u32))> = .None
+}
+
+/// Whether attributes follow the path of a module.
+priv fn Parser.at_attributes(p: Parser) -> bool { (p.at_word("with") || p.at_word("assert")) && !p.newline() }
+
+/// The attributes behind the path of an import or export. `type_only`: of `import type`.
+pub fn Parser.import_attributes(mut p: Parser, type_only: bool) {
+    if !p.at_attributes() { return }
+    let start = p.toks[p.pos].start
+    let asserts = p.at_word("assert")
+    p.pos += 1
+    p.needs_type("ImportAttributes")
+    let held = p.attributes()
+    let place = (start, p.behind())
+    // One that says how to look for types is all TypeScript has a use for.
+    if type_only && p.check_mode(held, place, asserts) { return }
+    p.late(place.0, place.1, if asserts { 2821 } else { 2823 }, "Import ${if asserts { "assertions" } else { "attributes" }} $MODULES")
+}
+
+/// `, { with: { ... } }` of the type `import("x", { ... })`, up to its last `)`.
+pub fn Parser.type_attributes(mut p: Parser) {
+    if !p.eat(.Comma) { return }
+    p.expect(.LBrace, "{")
+    let asserts = p.at_word("assert")
+    if asserts || p.at_word("with") { p.pos += 1 } else { p.lacks("with") }
+    p.expect(.Colon, ":")
+    let start = p.toks[p.pos].start
+    let held = p.attributes()
+    let _ = p.check_mode(held, (start, p.behind()), asserts)
+    let _ = p.eat(.Comma)
+    p.expect(.RBrace, "}")
+}
+
+/// Reports a type of the library that the program needs and does not have.
+priv fn Parser.needs_type(mut p: Parser, name: str) {
+    let text = "Cannot find global type '$name'."
+    if p.notes.any({ n => n.code == 2318 && n.text == text }) { return }
+    p.notes.push(Problem { file: p.ast.files.len(), start: 0, end: 0, code: 2318, text: move text })
+}
+
+priv fn Parser.attributes(mut p: Parser) -> Attributes {
+    let held = Attributes {}
+    if !p.at(.LBrace) {
+        p.lacks("{")
+        return held
+    }
+    p.pos += 1
+    let outer = p.open_list(.Attributes)
+    while p.more() {
+        let at = p.pos
+        let name: Option<str> = if p.at(.Str) { .Some(p.inside(at, 1)) } else { .None }
+        p.pos += 1
+        p.expect(.Colon, ":")
+        let known = p.ast.nodes.len()
+        let value = p.assign() catch { Syntax { .. } => { break } }
+        let place = (p.ast.nodes[value].start, p.ast.nodes[value].end)
+        let text: Option<str> = if p.ast.nodes[value].data is .Str(inner) { .Some(inner.clone()) } else { .None }
+        if text is .None { p.notes.push(Problem { file: p.ast.files.len(), start: place.0, end: place.1, code: 2858, text: "Import attribute values must be string literal expressions." }) }
+        // Nothing looks at what else it may be.
+        p.ast.nodes.truncate(known)
+        held.count += 1
+        if held.count == 1 {
+            held.name = name
+            held.value = if text is .Some(t) { .Some((t.clone(), place)) } else { .None }
+        }
+        if !p.comma(at) { break }
+    }
+    p.close_list(outer)
+    p.expect(.RBrace, "}")
+    held
+}
+
+/// Reports attributes of types that are no `resolution-mode`. Whether they are one.
+priv fn Parser.check_mode(mut p: Parser, held: Attributes, place: (u32, u32), asserts: bool) -> bool {
+    let what = if asserts { "assertions" } else { "attributes" }
+    if held.count != 1 {
+        let key = if asserts { "`resolution-mode`" } else { "'resolution-mode'" }
+        let both = if asserts { "`import` or `require`" } else { "'import' or 'require'" }
+        p.late(place.0, place.1, if asserts { 1456 } else { 1464 }, "Type import $what should have exactly one key - $key - with value $both.")
+        return false
+    }
+    let .Some(name) = held.name else { return false }
+    if name != "resolution-mode" {
+        let (start, end) = p.first_name(place.0)
+        p.late(start, end, if asserts { 1455 } else { 1463 }, if asserts { "`resolution-mode` is the only valid key for type import assertions." } else { "'resolution-mode' is the only valid key for type import attributes." })
+        return false
+    }
+    let .Some(value) = held.value else { return false }
+    if value.0 == "import" || value.0 == "require" { return true }
+    p.late(value.1.0, value.1.1, 1453, "`resolution-mode` should be either `require` or `import`.")
+    false
+}
+
+/// Where the first string from `start` on is, the name of an attribute.
+priv fn Parser.first_name(p: Parser, start: u32) -> (u32, u32) {
+    let i = p.pos
+    while i > 0 && p.toks[i - 1].start >= start { i -= 1 }
+    while i < p.pos && p.toks[i].tok != Tok.Str { i += 1 }
+    (p.toks[i].start, p.toks[i].end)
+}

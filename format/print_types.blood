@@ -1,0 +1,304 @@
+namespace format
+
+// Types and the declarations that only TypeScript has.
+
+/// `printTypeAnnotationProperty`: the child `key` with its `:` or `=>`.
+pub fn Printer.typed(mut p: Printer, t: Tree, id: u32, key: Key) -> u32 fails { Stop } {
+    let ty = t.kid(id, key)
+    if ty == 0 { return EMPTY }
+    let doc = p.print(t, ty)?
+    if t.kind(ty) != Kind.TSTypeAnnotation { return doc }
+    let token = t.annotation_token(ty)
+    if token == "=>" || (token == ":" && t.has_comment(ty, LEADING)) { p.cat([p.s(" "), doc]) } else { doc }
+}
+
+/// `getTypeAnnotationFirstToken`
+priv fn Tree.annotation_token(t: Tree, id: u32) -> str {
+    match t.kind(t.parent(id)) {
+        .TSFunctionType | .TSConstructorType => "=>"
+        .TSTypePredicate => ""
+        _ => ":"
+    }
+}
+
+/// `printTypescript`, but for what other printers do.
+pub fn Printer.ty(mut p: Printer, t: Tree, id: u32, args: Args) -> u32 fails { Stop } {
+    let kind = t.kind(id)
+    let word = keyword_type(kind)
+    if word != "" { return p.s(word) }
+    match kind {
+        .TSTypeReference => p.cat([p.print(t, t.kid(id, .TypeName))?, p.print(t, t.kid(id, .TypeArguments))?])
+        .TSTypeAnnotation => {
+            let doc = p.print(t, t.kid(id, .TypeAnnotation))?
+            let token = t.annotation_token(id)
+            if token == "" { doc } else { p.cat([p.s(if token == ":" { ": " } else { "=> " }), doc]) }
+        }
+        .TSThisType => p.s("this")
+        .TSLiteralType => p.print(t, t.kid(id, .Literal))?
+        .TSArrayType => p.cat([p.print(t, t.kid(id, .ElementType))?, p.s("[]")])
+        .TSUnionType => p.union_type(t, id, args)?
+        .TSIntersectionType => p.intersection_type(t, id)?
+        .TSFunctionType | .TSConstructorType | .TSCallSignatureDeclaration | .TSConstructSignatureDeclaration => p.function_type(t, id)?
+        .TSPropertySignature => {
+            let doc = p.cat([p.word(t, id, READONLY, "readonly "), p.key(t, id)?, p.word(t, id, OPTIONAL, "?"), p.typed(t, id, .TypeAnnotation)?])
+            p.cat([p.group(doc), p.member_semicolon(t, id)])
+        }
+        .TSMethodSignature => p.method_signature(t, id)?
+        .TSIndexSignature => p.index_signature(t, id)?
+        .TSTypeParameterDeclaration | .TSTypeParameterInstantiation => p.type_parameters(t, id)?
+        .TSTypeParameter => p.type_parameter(t, id)?
+        .TSQualifiedName => p.cat([p.print(t, t.kid(id, .Left))?, p.s("."), p.print(t, t.kid(id, .Right))?])
+        .TSInterfaceHeritage | .TSClassImplements | .TSInstantiationExpression => p.cat([p.print(t, t.kid(id, .Expression))?, p.print(t, t.kid(id, .TypeArguments))?])
+        .TSAsExpression | .TSSatisfiesExpression => p.cast(t, id)?
+        .TSNonNullExpression => p.cat([p.print(t, t.kid(id, .Expression))?, p.s("!")])
+        .TSTypeAssertion => p.type_assertion(t, id)?
+        .TSTypeAliasDeclaration => {
+            let left = p.cat([p.word(t, id, DECLARE, "declare "), p.s("type "), p.print(t, t.kid(id, .Id))?, p.print(t, t.kid(id, .TypeParameters))?])
+            let operator = p.s(" =")
+            p.cat([p.assignment(t, id, left, operator, .TypeAnnotation)?, p.semi()])
+        }
+        .TSEnumDeclaration => p.cat([p.word(t, id, DECLARE, "declare "), p.word(t, id, CONST, "const "), p.s("enum "), p.print(t, t.kid(id, .Id))?, p.s(" "), p.print(t, t.kid(id, .Body))?])
+        .TSEnumMember => {
+            let key = p.key(t, id)?
+            let value = t.kid(id, .Initializer)
+            if value == 0 { key } else { p.cat([key, p.s(" = "), p.print(t, value)?]) }
+        }
+        .TSModuleDeclaration => {
+            let word = t.name(id)
+            let body = t.kid(id, .Body)
+            let block = p.print(t, body)?
+            p.cat([p.word(t, id, DECLARE, "declare "), if word == "global" || word == "" { EMPTY } else { p.s("$word ") }, p.print(t, t.kid(id, .Id))?, if body == 0 { p.semi() } else { p.cat([p.s(" "), p.group(block)]) }])
+        }
+        .TSParameterProperty => p.cat([p.word(t, id, DECLARE, "declare "), p.accessibility(t, id), p.word(t, id, STATIC, "static "), p.word(t, id, OVERRIDE, "override "), p.word(t, id, READONLY, "readonly "), p.print(t, t.kid(id, .Parameter))?])
+        .TSTypeQuery => p.cat([p.s("typeof "), p.print(t, t.kid(id, .ExprName))?, p.print(t, t.kid(id, .TypeArguments))?])
+        .TSTypeOperator => p.cat([p.s("${t.name(id)} "), p.print(t, t.kid(id, .TypeAnnotation))?])
+        .TSIndexedAccessType => p.cat([p.print(t, t.kid(id, .ObjectType))?, p.s("["), p.print(t, t.kid(id, .IndexType))?, p.s("]")])
+        .TSMappedType => p.mapped_type(t, id)?
+        .TSInferType => p.cat([p.s("infer "), p.print(t, t.kid(id, .TypeParameter))?])
+        .TSRestType => p.cat([p.s("..."), p.print(t, t.kid(id, .TypeAnnotation))?])
+        .TSOptionalType => p.cat([p.print(t, t.kid(id, .TypeAnnotation))?, p.s("?")])
+        .TSNamedTupleMember => p.cat([p.print(t, t.kid(id, .Label))?, p.word(t, id, OPTIONAL, "?"), p.s(": "), p.print(t, t.kid(id, .ElementType))?])
+        .TSTypePredicate => {
+            let to = t.kid(id, .TypeAnnotation)
+            p.cat([p.word(t, id, ASSERTS, "asserts "), p.print(t, t.kid(id, .ParameterName))?, if to == 0 { EMPTY } else { p.cat([p.s(" is "), p.typed(t, id, .TypeAnnotation)?]) }])
+        }
+        .TSImportType => {
+            let name = t.kid(id, .Qualifier)
+            p.cat([p.call(t, id)?, if name == 0 { EMPTY } else { p.cat([p.s("."), p.print(t, name)?]) }, p.print(t, t.kid(id, .TypeArguments))?])
+        }
+        .TSExternalModuleReference => p.call(t, id)?
+        .TSImportEqualsDeclaration => p.cat([p.s("import "), p.word(t, id, TYPE_ONLY, "type "), p.print(t, t.kid(id, .Id))?, p.s(" = "), p.print(t, t.kid(id, .ModuleReference))?, p.semi()])
+        .TSExportAssignment => p.cat([p.s("export = "), p.print(t, t.kid(id, .Expression))?, p.semi()])
+        .TSNamespaceExportDeclaration => p.cat([p.s("export as namespace "), p.print(t, t.kid(id, .Id))?, p.semi()])
+        _ => { fail not_yet(t, id, "${kind}") }
+    }
+}
+
+// ---- Unions and intersections ----
+
+/// `shouldHugUnionType`: one object type, and else only `null` and `void`.
+pub fn Tree.hugs_union(t: Tree, id: u32) -> bool {
+    let object: u32 = 0
+    for one in t.all(id, .Types) {
+        if t.has_comment(one, 0) { return false }
+        if object == 0 && t.kind(one) is .TSTypeLiteral | .TSTypeReference { object = one } else if !(t.kind(one) is .TSVoidKeyword | .TSNullKeyword) { return false }
+    }
+    object != 0
+}
+
+/// An element of a tuple of several.
+priv fn Tree.is_one_of_tuple(t: Tree, id: u32) -> bool { t.key(id) == Key.ElementTypes && t.all(t.parent(id), .ElementTypes).len() > 1 }
+
+/// `shouldUnionTypePrintOwnComments`
+pub fn Tree.union_prints_own_comments(t: Tree, id: u32) -> bool {
+    if t.hugs_union(id) || t.is_one_of_tuple(id) { return false }
+    !(t.key(id) == Key.Types && t.kind(t.parent(id)) is .TSUnionType | .TSIntersectionType)
+}
+
+priv fn Printer.union_type(mut p: Printer, t: Tree, id: u32, args: Args) -> u32 fails { Stop } {
+    let list = t.all(id, .Types)
+    let docs = p.print_all(t, list)?
+    if t.hugs_union(id) {
+        let bar = p.s(" | ")
+        return p.d.join(bar, docs)
+    }
+    let parts: Vec<u32> = []
+    for i in 0..list.len() {
+        let bar = p.s("| ")
+        parts.push(if i == 0 { p.d.if_break(bar, EMPTY) } else { p.cat([LINE, bar]) })
+        // The type is aligned with the bar, its comments are not, unless they stand before it.
+        if t.has_comment(list[i], LEADING) {
+            let doc = p.with_comments(t, list[i], docs[i])
+            parts.push(p.d.align(2, doc))
+        } else {
+            let doc = p.d.align(2, docs[i])
+            parts.push(p.with_comments(t, list[i], doc))
+        }
+    }
+    let doc = p.group(p.cat(parts))
+    if t.union_prints_own_comments(id) { doc = p.with_comments(t, id, doc) }
+    if p.needs_parentheses(t, id) { return p.group(p.cat([p.indent(p.cat([SOFTLINE, doc])), SOFTLINE])) }
+    if t.is_one_of_tuple(id) {
+        let open = p.cat([p.s("("), SOFTLINE])
+        let close = p.s(")")
+        return p.group(p.cat([p.indent(p.cat([p.d.if_break(open, EMPTY), doc])), SOFTLINE, p.d.if_break(close, EMPTY)]))
+    }
+    let up = t.kind(t.parent(id))
+    let in_place = match t.key(id) {
+        .TypeAnnotation => up == Kind.TSTypeAssertion
+        .ElementTypes | .TrueType | .FalseType => true
+        .Params => up == Kind.TSTypeParameterInstantiation
+        _ => false
+    }
+    if args.layout == ValueLayout.BreakAfterOperator || in_place { return doc }
+    p.group(p.indent(p.cat([SOFTLINE, doc])))
+}
+
+priv fn Printer.intersection_type(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let list = t.all(id, .Types)
+    let parts: Vec<u32> = []
+    let was_indented = false
+    for i in 0..list.len() {
+        let doc = p.print(t, list[i])?
+        if i == 0 {
+            parts.push(doc)
+            continue
+        }
+        let object = t.kind(list[i]).is_object_type()
+        let before = t.kind(list[i - 1]).is_object_type()
+        if object && before {
+            parts.push(p.cat([p.s(" & "), if was_indented { p.indent(doc) } else { doc }]))
+        } else if (!object && !before) || t.has_leading_own_line_comment(list[i]) {
+            parts.push(p.indent(if p.o.operators_first { p.cat([LINE, p.s("& "), doc]) } else { p.cat([p.s(" &"), LINE, doc]) }))
+        } else {
+            if i > 1 { was_indented = true }
+            parts.push(p.cat([p.s(" & "), if i > 1 { p.indent(doc) } else { doc }]))
+        }
+    }
+    p.group(p.cat(parts))
+}
+
+// ---- Signatures ----
+
+priv fn Printer.function_type(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let kind = t.kind(id)
+    let parameters = p.parameters(t, id, false, true)?
+    let result = p.typed(t, id, .ReturnType)?
+    if p.groups_parameters(t, id, result) { parameters = p.group(parameters) }
+    let doc = p.group(p.cat([p.word(t, id, ABSTRACT, "abstract "), if kind is .TSConstructorType | .TSConstructSignatureDeclaration { p.s("new ") } else { EMPTY }, parameters, result]))
+    if kind is .TSConstructSignatureDeclaration | .TSCallSignatureDeclaration { p.cat([doc, p.member_semicolon(t, id)]) } else { doc }
+}
+
+priv fn Printer.method_signature(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let word = if t.is_accessor(id) { p.s("${t.name(id)} ") } else { EMPTY }
+    let key = p.key(t, id)?
+    let optional = p.word(t, id, OPTIONAL, "?")
+    let parameters = p.parameters(t, id, false, true)?
+    let result = p.typed(t, id, .ReturnType)?
+    if p.groups_parameters(t, id, result) { parameters = p.group(parameters) }
+    p.cat([p.group(p.cat([p.accessibility(t, id), word, key, optional, parameters, if result == EMPTY { EMPTY } else { p.group(result) }])), p.member_semicolon(t, id)])
+}
+
+priv fn Printer.index_signature(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let docs = p.print_all(t, t.all(id, .Parameters))?
+    let separator = p.cat([p.s(", "), SOFTLINE])
+    let names = p.group(p.cat([p.indent(p.cat([SOFTLINE, p.d.join(separator, docs)])), if docs.len() > 1 { p.trailing_comma(false) } else { EMPTY }, SOFTLINE]))
+    let is_static = t.has(id, STATIC) && t.kind(t.parent(id)) == Kind.ClassBody
+    p.cat([p.group(p.cat([if is_static { p.s("static ") } else { EMPTY }, p.word(t, id, READONLY, "readonly "), p.s("["), names, p.s("]"), p.typed(t, id, .TypeAnnotation)?])), p.member_semicolon(t, id)])
+}
+
+// ---- Type parameters and arguments ----
+
+/// `shouldHugType`
+priv fn Tree.hugs_type(t: Tree, id: u32) -> bool { t.is_simple_type(id) || t.kind(id).is_object_type() || (t.kind(id) == Kind.TSUnionType && t.hugs_union(id)) }
+
+priv fn Printer.type_parameters(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let list = t.all(id, .Params)
+    let docs = p.print_all(t, list)?
+    let up = t.parent(id)
+    // `const f: A<B> = () => {}`
+    let name = t.grandparent(up)
+    let of_arrow = !(list.len() == 1 && t.kind(list[0]).is_object_type()) && t.key(up) == Key.TypeAnnotation && t.kind(name) == Kind.Identifier && t.is_arrow_declarator(t.parent(name))
+    let inline = list.len() == 0 || (!of_arrow && (t.is_test_call(t.parent(up), 0) || (list.len() == 1 && t.hugs_type(list[0]))))
+    if inline {
+        for one in list {
+            let last: u32 = 0
+            for c in t.comments(one) {
+                if t.notes[c].place == Place.Dangling { continue }
+                if !t.notes[c].block { inline = false }
+                last = t.notes[c].end
+            }
+            if last != 0 && has_newline(t.text, last) { inline = false }
+        }
+    }
+    if inline {
+        let comma = p.s(", ")
+        let dangling = EMPTY
+        if t.has_comment(id, DANGLING) { dangling = if t.has_comment(id, LINES) { p.cat([p.dangling_indented(t, id), HARDLINE]) } else { p.dangling(t, id) } }
+        return p.cat([p.s("<"), p.d.join(comma, docs), dangling, p.s(">")])
+    }
+    let comma = EMPTY
+    if t.kind(id) == Kind.TSTypeParameterDeclaration {
+        // In a `.tsx` file `<T>() => {}` would begin an element.
+        let forced = !p.o.plain_ts && list.len() == 1 && t.kid(list[0], .Constraint) == 0 && t.kind(up) == Kind.ArrowFunctionExpression
+        comma = if forced { p.s(",") } else { p.trailing_comma(false) }
+    }
+    let separator = p.cat([p.s(","), LINE])
+    p.group(p.cat([p.s("<"), p.indent(p.cat([SOFTLINE, p.d.join(separator, docs)])), comma, SOFTLINE, p.s(">")]))
+}
+
+priv fn Printer.type_parameter(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let parts: Vec<u32> = [p.word(t, id, CONST, "const "), p.word(t, id, IN, "in "), p.word(t, id, OUT, "out "), p.print(t, t.kid(id, .Name))?]
+    for key in [Key.Constraint, Key.Default] {
+        let kid = t.kid(id, key)
+        if kid == 0 { continue }
+        let name = p.d.new_group_id()
+        let doc = p.print(t, kid)?
+        parts.push(p.s(if key == Key.Constraint { " extends" } else { " =" }))
+        parts.push(p.d.group_with(p.indent(LINE), false, name))
+        parts.push(LINE_SUFFIX_BOUNDARY)
+        parts.push(p.d.indent_if_break(doc, name, false))
+    }
+    p.group(p.cat(parts))
+}
+
+// ---- Others ----
+
+priv fn Printer.type_assertion(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let inner = t.kid(id, .Expression)
+    let doc = p.print(t, inner)?
+    let cast = p.group(p.cat([p.s("<"), p.indent(p.cat([SOFTLINE, p.print(t, t.kid(id, .TypeAnnotation))?])), SOFTLINE, p.s(">")]))
+    let plain = p.cat([cast, doc])
+    if t.kind(inner) is .ArrayExpression | .ObjectExpression { return p.group(plain) }
+    let wrapped = p.in_optional_parentheses(doc)
+    let broken = p.cat([cast, p.d.group_with(wrapped, true, 0)])
+    p.d.conditional_group([plain, broken, plain])
+}
+
+priv fn Printer.mapped_type(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let breaks = false
+    if !p.o.collapse_objects {
+        let text = t.bare()
+        let start = t.start(id) + 1
+        let at = skip_white(text, start.to_u64(), text.len()).to_u32()
+        breaks = has_newline_in(t.text, start, at)
+    }
+    let spacing = if p.o.bracket_spacing { LINE } else { SOFTLINE }
+    let parts: Vec<u32> = [spacing]
+    let comments = p.dangling_parts(t, id, .None)
+    if comments.len() > 0 {
+        let list = t.get_comments(id, DANGLING)
+        let last = t.notes[list[list.len() - 1]]
+        parts.push(p.cat(comments[0..comments.len() - 1]))
+        parts.push(p.group(p.cat([comments[comments.len() - 1], if !last.block || has_newline(t.text, last.end) { HARDLINE } else { LINE }])))
+    }
+    let readonly_ = if t.has(id, READONLY_PLUS) { "+readonly " } else if t.has(id, READONLY_MINUS) { "-readonly " } else if t.has(id, READONLY) { "readonly " } else { "" }
+    let optional = if t.has(id, OPTIONAL_PLUS) { "+?" } else if t.has(id, OPTIONAL_MINUS) { "-?" } else if t.has(id, OPTIONAL) { "?" } else { "" }
+    let name = t.kid(id, .NameType)
+    let inner = p.cat([SOFTLINE, p.print(t, t.kid(id, .Key))?, p.s(" in "), p.print(t, t.kid(id, .Constraint))?, if name == 0 { EMPTY } else { p.cat([p.s(" as "), p.print(t, name)?]) }])
+    let head = p.group(p.cat([p.s("["), p.indent(inner), SOFTLINE, p.s("]")]))
+    let to = t.kid(id, .TypeAnnotation)
+    parts.push(p.group(p.cat([p.s(readonly_), head, p.s(optional), if to == 0 { EMPTY } else { p.s(": ") }, p.print(t, to)?])))
+    if p.o.semi { parts.push(p.d.if_break(p.s(";"), EMPTY)) }
+    p.d.group_with(p.cat([p.s("{"), p.indent(p.cat(parts)), spacing, p.s("}")]), breaks, 0)
+}

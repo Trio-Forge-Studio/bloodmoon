@@ -1,0 +1,115 @@
+namespace lint
+
+/// `@typescript-eslint/no-floating-promises`: a promise that nobody waits for, nor for its failure.
+priv fn no_floating_promises(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    match a.nodes[id].data {
+        .Func { kind: .Arrow, body: .Some(body), .. } => {
+            let own = bare(a, body)
+            if a.nodes[own].data is .Unary { op, .. } && op != syntax.UnaryOp.Await { l.check_floating(a, mut c, own, own) }
+        }
+        .Eval(expr) => {
+            let own = bare(a, expr)
+            if l.flag("ignoreIIFE", false) && is_called_at_once(a, own) { return }
+            l.check_floating(a, mut c, id, own)
+        }
+        _ => {}
+    }
+}
+
+/// Whether `id` is the call of a function that stands there itself.
+pub fn is_called_at_once(a: syntax.Ast, id: u32) -> bool {
+    let .Call { callee, .. } = a.nodes[id].data else { return false }
+    a.nodes[bare(a, callee)].data is .Func { .. }
+}
+
+/// How a promise is left alone.
+@derive(Copy, Eq)
+priv enum Floats { No, Yes, ManyOfThem, HandlerIsNone }
+
+priv fn Look.check_floating(mut l: Look, a: syntax.Ast, mut c: check.Checker, place: u32, expr: u32) {
+    let with_void = l.flag("ignoreVoid", true)
+    let end = if with_void { "end with a call to .then with a rejection handler or be explicitly marked as ignored with the `void` operator." } else { "or end with a call to .then with a rejection handler." }
+    let text = "Promises must be awaited, end with a call to .catch, $end"
+    match l.floats(a, mut c, expr) {
+        .No => {}
+        .Yes => l.report(a, place, text, .None)
+        .HandlerIsNone => l.report(a, place, "$text A rejection handler that is not a function will be ignored.", .None)
+        .ManyOfThem => {
+            let more = if with_void { ", or explicitly marking the expression as ignored with the `void` operator." } else { "." }
+            l.report(a, place, "An array of Promises may be unintentional. Consider handling the promises' fulfillment or rejection with Promise.all or similar$more", .None)
+        }
+    }
+}
+
+priv fn Look.floats(l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) -> Floats {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .Assign { .. } => { return .No }
+        .Binary { op: .Comma, left, right } => { return l.first_of(a, mut c, left, right) }
+        .Unary { op: .Void, expr } => { if !l.flag("ignoreVoid", true) { return l.floats(a, mut c, expr) } }
+        _ => {}
+    }
+    let .Some(ty) = type_at(c, a, at) else { return .No }
+    if l.holds_promises(a, mut c, ty) { return .ManyOfThem }
+    if a.nodes[at].data is .Unary { op: .Await, .. } || !l.can_fail(a, mut c, ty) { return .No }
+    match a.nodes[at].data {
+        .Call { callee, args, .. } => {
+            let .Some(called) = called_member(a, callee) else { return .Yes }
+            if called.1 == "finally" { return l.floats(a, mut c, called.0) }
+            if called.1 != "catch" && called.1 != "then" { return .Yes }
+            let place: u64 = if called.1 == "catch" { 0 } else { 1 }
+            for i in 0..=place {
+                if i >= args.len() || a.nodes[args[i]].data is .Spread(_) { return .Yes }
+            }
+            let .Some(handler) = type_of(mut c, a, args[place]) else { return .No }
+            if c.calls_of(a, handler).len() > 0 { .No } else { .HandlerIsNone }
+        }
+        .Cond { yes, no, .. } => l.first_of(a, mut c, no, yes)
+        .Binary { op, left, right } => if is_logical(op) { l.first_of(a, mut c, left, right) } else { .Yes }
+        _ => .Yes
+    }
+}
+
+priv fn Look.first_of(l: Look, a: syntax.Ast, mut c: check.Checker, one: u32, other: u32) -> Floats {
+    let first = l.floats(a, mut c, one)
+    if first != Floats.No { first } else { l.floats(a, mut c, other) }
+}
+
+/// Whether a value of type `ty` may be something that fails without a word: a promise, or with
+/// `checkThenables` anything whose `then` takes a second function.
+priv fn Look.can_fail(l: Look, a: syntax.Ast, mut c: check.Checker, ty: u32) -> bool {
+    if is_promise(mut c, a, ty) { return true }
+    if !l.flag("checkThenables", false) { return false }
+    for part in c.t.parts(constrained(mut c, a, ty)) {
+        let .Some(then) = c.prop(a, part, "then") else { continue }
+        for method in c.t.parts(then.ty) {
+            for sig in c.calls_of(a, method) {
+                if takes_function(mut c, a, sig, 0) && takes_function(mut c, a, sig, 1) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// Whether the parameter `at` of `sig` may be a function.
+priv fn takes_function(mut c: check.Checker, a: syntax.Ast, sig: u32, at: u64) -> bool {
+    if at >= c.t.sigs[sig].params.len() { return false }
+    for part in c.t.parts(c.t.sigs[sig].params[at].ty) {
+        if c.calls_of(a, part).len() > 0 { return true }
+    }
+    false
+}
+
+/// Whether a value of type `ty` can be a list with promises in it. A `LuaTuple` is none.
+priv fn Look.holds_promises(l: Look, a: syntax.Ast, mut c: check.Checker, ty: u32) -> bool {
+    for part in c.t.parts(constrained(mut c, a, ty)) {
+        let kind = c.t.kinds[part].clone()
+        let items: Vec<u32> = match kind {
+            .Ref { sym, args, .. } => if sym == c.array_sym || sym == c.readonly_sym { args.clone() } else { [] }
+            .Tuple { items, .. } => items.clone()
+            _ => []
+        }
+        for one in items { if l.can_fail(a, mut c, one) { return true } }
+    }
+    false
+}

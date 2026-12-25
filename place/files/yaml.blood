@@ -1,0 +1,193 @@
+namespace place.files
+
+// YAML as yaml-rust2 understands it, which Rojo uses: plain words follow its own rules, those of `Yaml::from_str`.
+
+/// How deep a value may go, also through aliases: one in itself has no end.
+const DEEPEST_YAML: u64 = 500
+/// How long the code may get. A few lines of aliases to aliases can ask for more than any machine has.
+const LONGEST_YAML: u64 = 1 << 28
+
+priv fn put_yaml(mut c: Code, text: str) fails { place.Wrong } {
+    if text.starts_with("\u{feff}") { fail place.Wrong { text: "Bloodmoon does not read YAML with a byte order mark" } }
+    // A block of text at the end has a line end for yaml-rust2 also when the file has none.
+    let whole = if text.ends_with("\n") { text.clone() } else { "$text\n" }
+    let doc = yaml.parse_all_with(whole, yaml.Options { allow_duplicate_keys: false, validate_aliases: true }) catch {
+        yaml.Error { line, col, msg, .. } => fail place.Wrong { text: "line $line, column $col: $msg" }
+    }
+    if doc.doc_count() > 1 { fail place.Wrong { text: "there is more than one document in it, which Rojo does not support" } }
+    let .Some(root) = doc.root_id() else { fail place.Wrong { text: "there is no document in it" } }
+    put_node(mut c, doc, root, 0)?
+}
+
+priv fn put_node(mut c: Code, doc: yaml.Doc, at: yaml.NodeId, depth: u64) fails { place.Wrong } {
+    if depth == DEEPEST_YAML { fail place.Wrong { text: "it goes too deep, or has itself in it" } }
+    if c.out.len() > LONGEST_YAML { fail place.Wrong { text: "its aliases make it too long" } }
+    match doc.kind(at) {
+        .Scalar => put_scalar(mut c, doc, at)?
+        .Alias => {
+            let to = doc.resolve(at) ?? fail place.Wrong { text: "an alias names nothing" }
+            put_node(mut c, doc, to, depth + 1)?
+        }
+        .Map => {
+            c.open()
+            let next = doc.first_child(at)
+            while next is .Some(key) {
+                let .Some(value) = doc.next_child(at, key) else { break }
+                put_key(mut c, doc, key, depth)?
+                put_node(mut c, doc, value, depth + 1)?
+                c.say(",\n")
+                next = doc.next_child(at, value)
+            }
+            c.close()
+        }
+        .Seq | .Doc => {
+            c.say("{")
+            let next = doc.first_child(at)
+            let is_first = true
+            while next is .Some(item) {
+                if !is_first { c.say(", ") }
+                is_first = false
+                put_node(mut c, doc, item, depth + 1)?
+                next = doc.next_child(at, item)
+            }
+            c.say("}")
+        }
+    }
+}
+
+/// A key may be of any kind but `nil`.
+priv fn put_key(mut c: Code, doc: yaml.Doc, key: yaml.NodeId, depth: u64) fails { place.Wrong } {
+    let at = doc.resolve(key) ?? key
+    if doc.kind(at) == .Scalar {
+        match meant(doc, at)? {
+            .Text => {
+                c.name(doc.as_str(at) ?? "")
+                return
+            }
+            .Nil => fail place.Wrong { text: "a key is null, and a table in Luau has no such key" }
+            _ => {}
+        }
+    }
+    c.tabs()
+    c.say("[")
+    put_node(mut c, doc, at, depth + 1)?
+    c.say("] = ")
+}
+
+/// What a scalar says.
+@derive(Copy)
+enum Meaning {
+    Nil
+    Bool(bool)
+    Whole(i64)
+    Real(f64)
+    /// What it reads.
+    Text
+}
+
+priv fn put_scalar(mut c: Code, doc: yaml.Doc, at: yaml.NodeId) fails { place.Wrong } {
+    match meant(doc, at)? {
+        .Nil => c.say("nil")
+        .Bool(b) => c.say(if b { "true" } else { "false" })
+        .Whole(n) => {
+            if n > 1 << 53 { fail place.Wrong { text: "Luau has no number that is $n" } }
+            c.number(n.to_f64())
+        }
+        .Real(x) => c.number(x)
+        .Text => c.text(doc.as_str(at) ?? "")
+    }
+}
+
+const CORE: str = "tag:yaml.org,2002:"
+
+priv fn meant(doc: yaml.Doc, at: yaml.NodeId) -> Meaning fails { place.Wrong } {
+    if doc.scalar_style(at) != .Plain { return .Text }
+    let text = doc.as_str(at) ?? ""
+    let .Some(tag) = doc.tag(at) else { return word_meant(text) }
+    if !tag.starts_with(CORE) { return .Text }
+    let said: Option<Meaning> = match std.bytes.to_str(tag[CORE.len()..]) ?? "" {
+        "bool" => if truth(text) is .Some(b) { .Some(.Bool(b)) } else { .None }
+        "int" => if whole_in(text) is .Some(n) { .Some(.Whole(n)) } else { .None }
+        "float" => if real_in(text) is .Some(x) { .Some(.Real(x)) } else { .None }
+        "null" => if text == "~" || text == "null" { .Some(.Nil) } else { .None }
+        _ => .Some(.Text)
+    }
+    said ?? fail place.Wrong { text: "$text is not what its tag says" }
+}
+
+/// What a word without quotes and without a tag means.
+priv fn word_meant(text: str) -> Meaning {
+    let coded: Option<i64> = if text.starts_with("0x") { radix(text[2..], 16) } else if text.starts_with("0o") { radix(text[2..], 8) } else if text.starts_with("+") { whole_in(text[1..]) } else { .None }
+    if coded is .Some(n) { return .Whole(n) }
+    if text == "" || text == "~" || text == "null" { return .Nil }
+    if truth(text) is .Some(b) { return .Bool(b) }
+    if whole_in(text) is .Some(n) { return .Whole(n) }
+    if real_in(text) is .Some(x) { return .Real(x) }
+    .Text
+}
+
+priv fn truth(text: str) -> Option<bool> {
+    match text {
+        "true" | "True" | "TRUE" => .Some(true)
+        "false" | "False" | "FALSE" => .Some(false)
+        _ => .None
+    }
+}
+
+priv fn whole_in(text: str) -> Option<i64> { radix(text, 10) }
+
+/// A whole number of 64 bits as Rust reads it, with a sign or none.
+priv fn radix(text: str, base: u32) -> Option<i64> {
+    let is_negative = text.starts_with("-")
+    let digits = if is_negative || text.starts_with("+") { text[1..] } else { text }
+    let bytes: [u8] = digits
+    if bytes.len == 0 { return .None }
+    let n: u64 = 0
+    for b in bytes {
+        let low = b | 32
+        let digit = if b >= '0' && b <= '9' { (b - '0').to_u32() } else if low >= 'a' && low <= 'f' { (low - 'a').to_u32() + 10 } else { return .None }
+        if digit >= base || n >= 1 << 59 && base == 16 || n > 922337203685477580 && base == 10 || n >= 1 << 60 && base == 8 { return .None }
+        n = n * base.to_u64() + digit.to_u64()
+    }
+    if is_negative {
+        if n > 1 << 63 { return .None }
+        return .Some(if n == 1 << 63 { std.i64.MIN } else { -n.to_i64() })
+    }
+    if n >= 1 << 63 { return .None }
+    .Some(n.to_i64())
+}
+
+priv fn real_in(text: str) -> Option<f64> {
+    match text {
+        ".inf" | ".Inf" | ".INF" | "+.inf" | "+.Inf" | "+.INF" => return .Some(std.f64.INFINITY)
+        "-.inf" | "-.Inf" | "-.INF" => return .Some(std.f64.NEG_INFINITY)
+        ".nan" | ".NaN" | ".NAN" => return .Some(std.f64.NAN)
+        _ => {}
+    }
+    if is_real(text) { .Some(std.num.parse_f64(text) ?? std.f64.INFINITY) } else { .None }
+}
+
+/// Whether Rust reads it as a number: digits with a point anywhere or none, and maybe an exponent.
+priv fn is_real(text: str) -> bool {
+    let bytes: [u8] = text
+    let i: u64 = if text.starts_with("-") || text.starts_with("+") { 1 } else { 0 }
+    let count: u64 = 0
+    let has_point = false
+    while i < bytes.len {
+        if bytes[i] >= '0' && bytes[i] <= '9' {
+            count += 1
+        } else if bytes[i] == '.' && !has_point {
+            has_point = true
+        } else {
+            break
+        }
+        i += 1
+    }
+    if count == 0 || i == bytes.len { return count > 0 }
+    if bytes[i] | 32 != 'e' { return false }
+    i += 1
+    if i < bytes.len && (bytes[i] == '-' || bytes[i] == '+') { i += 1 }
+    let from = i
+    while i < bytes.len && bytes[i] >= '0' && bytes[i] <= '9' { i += 1 }
+    i == bytes.len && i > from
+}

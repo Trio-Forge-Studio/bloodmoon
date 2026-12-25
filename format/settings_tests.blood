@@ -1,0 +1,85 @@
+namespace format
+
+/// The options of a file, or why there are none.
+priv fn options_said(path: str) -> str needs { std.sys.Fs } {
+    let s = Settings { folder: "/p" }
+    let o = s.options_for(path) catch { BadSettings { text } => return "!! $text" }
+    "${o.print_width} ${o.tab_width} ${o.semi} ${o.single_quote}${std.text.join([" $w" for w in s.warnings], "")}"
+}
+
+priv fn put_file(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+test "the nearest config file, with its overrides" {
+    provide { std.sys.MemFs } {
+        put_file("/p/.prettierrc", "semi: false\noverrides:\n  - files: \"*.tsx\"\n    excludeFiles: b.tsx\n    options: { printWidth: 100 }\n")?
+        put_file("/p/src/.prettierrc.json", "{ \"singleQuote\": true }")?
+        assert options_said("/p/a.ts") == "80 2 false false"
+        assert options_said("/p/a.tsx") == "100 2 false false"
+        assert options_said("/p/b.tsx") == "80 2 false false"
+        assert options_said("/p/src/a.tsx") == "80 2 true true"
+    }
+}
+
+test "which file of a folder counts" {
+    provide { std.sys.MemFs } {
+        put_file("/p/package.json", "{ \"name\": \"a\" }")?
+        put_file("/p/.prettierrc.yaml", "tabWidth: 3")?
+        assert options_said("/p/a.ts") == "80 3 true false"
+        put_file("/p/package.json", "{ \"prettier\": { \"tabWidth\": 5 } }")?
+        assert options_said("/p/a.ts") == "80 5 true false"
+    }
+}
+
+test "the section of bloodmoon.json counts before the files of Prettier" {
+    provide { std.sys.MemFs } {
+        put_file("/p/.prettierrc", "tabWidth: 3")?
+        put_file("/p/bloodmoon.json", "{ \"lint\": {} }")?
+        assert options_said("/p/a.ts") == "80 3 true false"
+        put_file("/p/bloodmoon.json", "{\n  // ours\n  \"format\": { \"semi\": false, \"overrides\": [{ \"files\": \"*.tsx\", \"options\": { \"printWidth\": 100 } }] },\n}")?
+        assert options_said("/p/a.ts") == "80 2 false false"
+        assert options_said("/p/b.tsx") == "100 2 false false"
+        put_file("/p/src/.prettierrc", "tabWidth: 5")?
+        assert options_said("/p/src/a.ts") == "80 5 true false"
+        put_file("/p/bloodmoon.json", "{ \"format\": { \"tabWidth\": \"x\" } }")?
+        assert options_said("/p/a.ts").starts_with("!! ")
+    }
+}
+
+test ".editorconfig stands behind the config file" {
+    provide { std.sys.MemFs } {
+        put_file("/p/.editorconfig", "root = true\n[*]\nindent_style = space\nindent_size = 4\nmax_line_length = 90\n")?
+        assert options_said("/p/a.ts") == "90 4 true false"
+        put_file("/p/.prettierrc", "{ \"tabWidth\": 8 }")?
+        assert options_said("/p/a.ts") == "90 8 true false"
+    }
+}
+
+test "what cannot be used is an error that names the file" {
+    for one in [
+        ("prettier.config.js", "export default {}", "prettier.config.js"),
+        (".prettierrc.toml", "semi = false", ".prettierrc.toml"),
+        (".prettierrc", "\"@company/prettier-config\"", ".prettierrc"),
+        (".prettierrc", "plugins: [x]", ".prettierrc"),
+        (".prettierrc", "parser: babel", "babel"),
+        (".prettierrc", "semi: 1", "Invalid semi value"),
+        (".prettierrc", "{ \"semi\": fals }", ".prettierrc"),
+    ] {
+        provide { std.sys.MemFs } {
+            put_file("/p/${one.0}", one.1)?
+            let said = options_said("/p/a.ts")
+            assert said.starts_with("!! ") && said.contains(one.2)
+        }
+    }
+}
+
+test "an unknown option only warns, and one for another language is nothing" {
+    provide { std.sys.MemFs } {
+        put_file("/p/.prettierrc", "smei: false\n")?
+        assert options_said("/p/a.ts").contains("Did you mean")
+        put_file("/p/.prettierrc", "proseWrap: always\nvueIndentScriptAndStyle: true\n")?
+        assert options_said("/p/a.ts") == "80 2 true false"
+    }
+}

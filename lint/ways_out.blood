@@ -1,0 +1,103 @@
+namespace lint
+
+/// Where a statement can lead, as ESLint tells by its form: it does not know what a call never gives
+/// back, nor that an `if` is always true.
+@derive(Copy)
+pub struct Ways {
+    /// To what stands behind it.
+    pub past: bool = false
+    /// Out of the loop or the `switch` around it.
+    pub breaks: bool = false
+    /// To the next turn of the loop around it.
+    pub turns: bool = false
+}
+
+pub fn ways_of(a: syntax.Ast, id: u32) -> Ways {
+    match a.nodes[id].data {
+        .Return { .. } | .Throw(_) => Ways {}
+        .Break => Ways { breaks: true }
+        .Continue => Ways { turns: true }
+        .Block(stmts) => ways_through(a, stmts)
+        .If { yes, no, .. } => {
+            let first = ways_of(a, yes)
+            let second = if no is .Some(other) { ways_of(a, other) } else { Ways { past: true } }
+            either(first, second)
+        }
+        .While { cond, body } => {
+            let inside = ways_of(a, body)
+            Ways { past: inside.breaks || !is_endless(a, cond) }
+        }
+        .For { cond, body, .. } => {
+            let inside = ways_of(a, body)
+            let ends = if cond is .Some(tested) { !is_endless(a, tested) } else { false }
+            Ways { past: inside.breaks || ends }
+        }
+        .Do { body, cond } => {
+            let inside = ways_of(a, body)
+            Ways { past: inside.breaks || ((inside.past || inside.turns) && !is_endless(a, cond)) }
+        }
+        .Switch { cases, .. } => ways_of_switch(a, cases)
+        .Try { body, handler, last } => {
+            let out = ways_of(a, body)
+            if handler is .Some(h) && a.nodes[h].data is .Catch { body: caught, .. } && (out.past || can_throw(a, body)) { out = either(out, ways_of(a, caught)) }
+            let .Some(end) = last else { return out }
+            let after = ways_of(a, end)
+            if after.past { Ways { past: out.past, breaks: out.breaks || after.breaks, turns: out.turns || after.turns } } else { after }
+        }
+        _ => Ways { past: true }
+    }
+}
+
+priv fn either(x: Ways, y: Ways) -> Ways { Ways { past: x.past || y.past, breaks: x.breaks || y.breaks, turns: x.turns || y.turns } }
+
+/// The ways out of statements one after the other. What cannot be reached leads nowhere.
+pub fn ways_through(a: syntax.Ast, stmts: Vec<u32>) -> Ways {
+    let out = Ways { past: true }
+    for s in stmts {
+        let own = ways_of(a, s)
+        out = Ways { past: own.past, breaks: out.breaks || own.breaks, turns: out.turns || own.turns }
+        if !own.past { return out }
+    }
+    out
+}
+
+priv fn ways_of_switch(a: syntax.Ast, cases: Vec<u32>) -> Ways {
+    let has_default = false
+    let turns = false
+    let ends = cases.len() == 0
+    for i in 0..cases.len() {
+        let .Case { cond, stmts } = a.nodes[cases[i]].data else { continue }
+        if cond is .None { has_default = true }
+        let own = ways_through(a, stmts)
+        if own.breaks || (own.past && i + 1 == cases.len()) { ends = true }
+        if own.turns { turns = true }
+    }
+    Ways { past: ends || !has_default, turns }
+}
+
+/// Whether a loop with this condition only ends by a `break`: a literal that is true.
+priv fn is_endless(a: syntax.Ast, cond: u32) -> bool { truth_of(a, bare(a, cond)) == .Some(true) }
+
+/// Whether something in `id` can throw, for ESLint: a name that is used, a call, what is taken out of an
+/// object. What a function inside does is its own.
+priv fn can_throw(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { .. } => { return false }
+        .Call { .. } | .New { .. } | .Member { .. } | .Index { .. } | .ImportCall(_) | .Yield { .. } | .Throw(_) => { return true }
+        .Ident(_) => { return is_reference(a, id) }
+        _ => {}
+    }
+    a.children(id).any { child => can_throw(a, child) }
+}
+
+/// Whether the name `id` is no key and declares nothing.
+priv fn is_reference(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[a.parent(id)].data {
+        .Prop { key, .. } | .MethodDef { key, .. } | .CMethod { key, .. } | .CField { key, .. } | .Accessor { key, .. } | .EnumMember { key, .. } => key != id
+        .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } => key != id
+        .Decl { name, .. } | .Param { name, .. } | .TypeParam { name, .. } | .Interface { name, .. } | .Alias { name, .. } | .Enum { name, .. } | .Namespace { name, .. } => name != id
+        .Func { name, .. } | .Class { name, .. } => name != .Some(id)
+        .PatItem { key, name, .. } => name != id && key != .Some(id)
+        _ => true
+    }
+}

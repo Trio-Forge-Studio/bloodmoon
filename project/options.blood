@@ -3,6 +3,15 @@ namespace project
 @derive(Copy, Eq)
 pub enum Kind { Game, Model, Package }
 
+/// Its name on the command line.
+pub fn Kind.word(k: Kind) -> str {
+    match k {
+        .Game => "game"
+        .Model => "model"
+        .Package => "package"
+    }
+}
+
 /// roblox-ts's own options, from the command line or from `rbxts` in `tsconfig.json`.
 pub struct Options {
     pub include_path: str = ""
@@ -19,6 +28,8 @@ pub struct Options {
     pub log_truthy: bool = false
     /// How many cores to work on, or 0 for what suits the system and the program; see [[Options.hands]].
     pub cores: u64 = 0
+    /// Whether the Luau says which line each statement comes from. Only `bloodmoon test` asks.
+    pub mark_lines: bool = false
 }
 
 /// What the command line says: the project, and the options given in order.
@@ -77,6 +88,10 @@ pub fn command(args: Vec<str>, here: str) -> Command fails { Refused } {
     while i < args.len() {
         let arg = args[i].clone()
         i += 1
+        if arg == "--markLines" {
+            c.given.push(("markLines", std.json.Value.Bool(true)))
+            continue
+        }
         if !arg.starts_with("-") { fail Refused { text: "Unknown argument: $arg" } }
         let name = arg[if arg.starts_with("--") { 2 } else { 1 }..].clone()
         let value: Option<str> = .None
@@ -152,6 +167,7 @@ priv fn Options.put(mut o: Options, name: str, v: std.json.Value) fails { Refuse
         }
         "writeTransformedFiles" => { o.write_transformed = on }
         "logTruthyChanges" => { o.log_truthy = on }
+        "markLines" => { o.mark_lines = on }
         "cores" => {
             o.cores = std.num.parse_u64(text) ?? 0
             if o.cores == 0 { fail Refused { text: "Invalid values:\n  Argument: cores, Given: \"$text\", Choices: a number from 1" } }
@@ -192,16 +208,17 @@ pub fn options_of(own: Vec<(str, std.json.Value)>, given: Vec<(str, std.json.Val
 }
 
 /// Options of TypeScript that change what is refused or written, in ways Bloodmoon does not
-/// follow yet. Those of the second list only do so when they are off.
-const NOT_ON: [str; 15] = [
+/// follow yet. Those of the second list only do so when they are off. `alwaysStrict` is not among
+/// them: every file is a module, which is strict as it is.
+const NOT_ON: [str; 7] = [
     "isolatedDeclarations",
-    "verbatimModuleSyntax", "allowJs", "checkJs", "preserveSymlinks", "allowImportingTsExtensions",
-    "allowArbitraryExtensions", "declarationMap", "emitDeclarationOnly", "removeComments", "noEmit",
-    "erasableSyntaxOnly", "rewriteRelativeImportExtensions", "noUncheckedSideEffectImports", "preserveValueImports"
+    "verbatimModuleSyntax", "allowImportingTsExtensions",
+    "allowArbitraryExtensions",
+    "erasableSyntaxOnly", "rewriteRelativeImportExtensions", "preserveValueImports"
 ]
-const NOT_OFF: [str; 7] = [
+const NOT_OFF: [str; 6] = [
     "strictNullChecks", "strictFunctionTypes", "strictBindCallApply",
-    "noImplicitThis", "alwaysStrict",
+    "noImplicitThis",
     "forceConsistentCasingInFileNames", "strictBuiltinIteratorReturn"
 ]
 
@@ -257,24 +274,45 @@ pub fn rules_of(c: Config) -> syntax.Rules {
         no_dead_code: c.is_off("allowUnreachableCode"), no_idle_labels: c.is_off("allowUnusedLabels"),
         locals: c.is_on("noUnusedLocals"), params: c.is_on("noUnusedParameters"), unchecked: c.is_on("noUncheckedIndexedAccess"), exact: c.is_on("exactOptionalPropertyTypes"),
         newer_decorators: !c.is_on("experimentalDecorators"), loose_any: c.is_off("noImplicitAny"),
-        isolated: c.is_on("isolatedModules"), const_enums: c.is_on("preserveConstEnums")
+        isolated: c.is_on("isolatedModules"), const_enums: c.is_on("preserveConstEnums"),
+        side_effects: c.is_on("noUncheckedSideEffectImports")
     }
 }
 
-/// Refuses the options Bloodmoon does not follow. `is_survey` is for when nothing is written.
-pub fn check_supported(c: Config, is_survey: bool) fails { Refused } {
+/// What stands against the options for source maps.
+priv fn map_problems(c: Config) -> Vec<str> {
+    let out: Vec<str> = []
+    let inline = c.is_on("inlineSourceMap")
+    if inline && c.is_on("sourceMap") { out.push("error TS5053: Option 'sourceMap' cannot be specified with option 'inlineSourceMap'.") }
+    if inline && c.text("mapRoot") != "" { out.push("error TS5053: Option 'mapRoot' cannot be specified with option 'inlineSourceMap'.") }
+    if !inline && !c.is_on("sourceMap") {
+        for name in ["inlineSources", "sourceRoot"] {
+            if c.is_on(name) || c.text(name) != "" { out.push("error TS5051: Option '$name can only be used when either option '--inlineSourceMap' or option '--sourceMap' is provided.") }
+        }
+        if c.text("mapRoot") != "" && !c.is_on("declarationMap") { out.push("error TS5069: Option 'mapRoot' cannot be specified without specifying option 'sourceMap' or option 'declarationMap'.") }
+    }
+    let map_root = c.text("mapRoot").replace("\\", "/")
+    if c.is_on("declarationMap") && (map_root.starts_with("/") || map_root.contains(":")) { out.push("Bloodmoon does not support a \"mapRoot\" outside the project yet") }
+    out
+}
+
+/// Refuses the options Bloodmoon does not follow.
+pub fn check_supported(c: Config) fails { Refused } {
     let missing: Vec<str> = []
     for name in NOT_ON {
-        if is_survey && name == "declarationMap" { continue }
         if c.is_on(name) { missing.push("Bloodmoon does not support the compiler option \"$name\" yet") }
     }
     for name in NOT_OFF {
         if c.is_off(name) { missing.push("Bloodmoon does not support turning the compiler option \"$name\" off") }
     }
-    for name in ["outFile", "moduleSuffixes", "customConditions", "jsxImportSource"] {
+    for name in ["outFile", "moduleSuffixes", "customConditions"] {
         if c.has(name) { missing.push("Bloodmoon does not support the compiler option \"$name\" yet") }
     }
     if c.is_on("emitDecoratorMetadata") && !c.is_on("experimentalDecorators") { missing.push("error TS5052: Option 'emitDecoratorMetadata' cannot be specified without specifying option 'experimentalDecorators'.") }
+    if c.is_on("emitDeclarationOnly") && !c.declares() { missing.push("error TS5069: Option 'emitDeclarationOnly' cannot be specified without specifying option 'declaration' or option 'composite'.") }
+    if c.is_on("declarationMap") && !c.declares() { missing.push("error TS5069: Option 'declarationMap' cannot be specified without specifying option 'declaration' or option 'composite'.") }
+    missing.append_move(map_problems(c))
+    if c.is_on("checkJs") && c.is_off("allowJs") { missing.push("error TS5052: Option 'checkJs' cannot be specified without specifying option 'allowJs'.") }
     if c.is_on("isolatedModules") && c.is_off("preserveConstEnums") { missing.push("error TS5091: Option 'preserveConstEnums' cannot be disabled when 'isolatedModules' is enabled.") }
     missing.append_move(other_transformers(c))
     if missing.len() > 0 { fail Refused { text: std.text.join(missing, "\n") } }

@@ -28,7 +28,7 @@ type Q<T extends Q<T>> = { t: T };
 type R<T = R> = T;
 type S1 = keyof S1;
 type T1 = T1["x"];
-type U = { [K in keyof U]: 1 }; // differs: the constraint of K is not reported
+type U = { [K in keyof U]: 1 };
 type A1 = { v: A1["v"] };
 type A2<T> = T extends string ? A2<T> : A2<T>[];
 type A3 = A4 | undefined; type A4 = [A3];

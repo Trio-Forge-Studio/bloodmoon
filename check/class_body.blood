@@ -20,7 +20,9 @@ pub fn Checker.class_inside(mut c: Checker, a: syntax.Ast, id: u32) {
     let .Class { implements, members, is_expr, .. } = a.nodes[id].data else { return }
     let _ = c.formal(a, sym)
     let _ = c.class_base(a, sym)
-    for i in a.list(implements) { let _ = c.type_node(a, i) }
+    for i in a.list(implements) {
+        if !is_no_name(a, i) { let _ = c.type_node(a, i) }
+    }
     let own = c.own_shape(a, sym)
     let statics = c.static_shape(a, sym)
     c.class_rules(a, id, sym)
@@ -29,6 +31,7 @@ pub fn Checker.class_inside(mut c: Checker, a: syntax.Ast, id: u32) {
     for m in members {
         c.untyped_setter(a, members, m)
         c.check_pair(a, members, m)
+        c.closed_member(a, m, ambient)
         if ambient { c.untyped_member(a, m) } else { c.class_member(a, m, if is_static(a, m) { statics } else { own }) }
     }
     // What nothing asked for yet.
@@ -89,7 +92,9 @@ priv fn Checker.class_member(mut c: Checker, a: syntax.Ast, m: u32, shape: u32) 
             c.member_body(a, func)
         }
         .Ctor { func, .. } => c.member_body(a, func)
-        .Accessor { func, .. } => {
+        .Accessor { key, func, .. } => {
+            c.member_decorators(a, m)
+            if a.nodes[key].data is .Computed(e) { let _ = c.expr(a, e, .None) }
             c.settle_member(a, shape, m)
             c.member_body(a, func)
         }
@@ -99,7 +104,7 @@ priv fn Checker.class_member(mut c: Checker, a: syntax.Ast, m: u32, shape: u32) 
 }
 
 /// Checks the body of a method, a constructor or an accessor.
-priv fn Checker.member_body(mut c: Checker, a: syntax.Ast, func: u32) {
+pub fn Checker.member_body(mut c: Checker, a: syntax.Ast, func: u32) {
     c.meet_params(a, func)
     let sig = c.signature(a, func)
     c.node_ty[func] = c.t.callable([sig])
@@ -248,7 +253,8 @@ pub fn Checker.super_value(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 
 /// `super.name`, whose methods see the `this` of the deriving class.
 pub fn Checker.super_member(mut c: Checker, a: syntax.Ast, id: u32, base: u32, name: str) -> u32 {
-    if base == ANY { return ANY }
+    // The parser has reported a name that is missing.
+    if base == ANY || name == "" { return ANY }
     let kind = c.t.kinds[base].clone()
     let found = if kind is .Ref { sym, args, .. } {
         let own = c.class_this(a, id) ?? c.this_type(a, id)
@@ -257,6 +263,10 @@ pub fn Checker.super_member(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
         c.prop(a, base, name)
     }
     let .Some(p) = found else {
+        if c.static_owner(a, base, name) is .Some(owner) {
+            c.report_name(a, id, 2576, "Property '$name' does not exist on type '${c.shown(a, base)}'. Did you mean to access the static member '$owner.$name' instead?")
+            return ANY
+        }
         c.report_name(a, id, 2339, "Property '$name' does not exist on type '${c.shown(a, base)}'.")
         return ANY
     }
@@ -264,7 +274,7 @@ pub fn Checker.super_member(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
     let is_method = a.nodes[p.decl].data is .CMethod { .. } | .MMethod { .. }
     if is_abstract(a, p.decl) {
         c.report_name(a, id, 2513, "Abstract method '$name' in class '${c.shown(a, base)}' cannot be accessed via super expression.")
-    } else if kind is .Ref { .. } && !is_method {
+    } else if kind is .Ref { .. } && !is_method && !(a.nodes[p.decl].data is .CField { mods, .. } && mods.accessor) {
         c.report_name(a, id, 2855, "Class field '$name' defined by the parent class is not accessible in the child class via super.")
     } else if access_of(a, p.decl) is .Private {
         c.check_access(a, id, base, name)

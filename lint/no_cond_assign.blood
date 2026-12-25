@@ -1,0 +1,64 @@
+namespace lint
+
+/// `no-cond-assign`: an assignment where a condition is meant. Parentheses of its own around it say
+/// that it is, unless the word `always` stands in the settings.
+priv fn no_cond_assign(mut l: Look, a: syntax.Ast, id: u32) {
+    if l.has_word("always") {
+        if !(a.nodes[id].data is .Assign { .. }) || is_default(a, id) { return }
+        let .Some(shown) = condition_around(a, id) else { return }
+        l.report(a, id, "Unexpected assignment within $shown.", .None)
+        return
+    }
+    let .Some(cond) = condition_of(a, id) else { return }
+    let tested = bare(a, cond)
+    if !(a.nodes[tested].data is .Assign { .. }) { return }
+    // The parentheses of an `if` are its own, but a `? :` has none.
+    let pairs: u64 = 0
+    let at = cond
+    while a.nodes[at].data is .Paren(inner) {
+        pairs += 1
+        at = inner
+    }
+    let wanted: u64 = if a.nodes[id].data is .Cond { .. } { 2 } else { 1 }
+    if pairs < wanted { l.report(a, tested, "Expected a conditional expression and instead saw an assignment.", .None) }
+}
+
+/// What the statement or the `? :` `id` tests.
+pub fn condition_of(a: syntax.Ast, id: u32) -> Option<u32> {
+    match a.nodes[id].data {
+        .If { cond, .. } | .While { cond, .. } | .Do { cond, .. } | .Cond { cond, .. } => .Some(cond)
+        .For { cond, .. } => cond
+        _ => .None
+    }
+}
+
+/// How the text of the problem calls what tests something that `id` is a part of, in the same function.
+priv fn condition_around(a: syntax.Ast, id: u32) -> Option<str> {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        if up == at { return .None }
+        if condition_of(a, up) == .Some(at) {
+            return match a.nodes[up].data {
+                .If { .. } => .Some("an 'if' statement")
+                .While { .. } => .Some("a 'while' statement")
+                .Do { .. } => .Some("a 'do...while' statement")
+                .For { .. } => .Some("a 'for' statement")
+                _ => .Some("ConditionalExpression")
+            }
+        }
+        if a.nodes[up].data is .Func { .. } { return .None }
+        at = up
+    }
+}
+
+/// Whether the assignment `id` is no such thing, but gives what a pattern takes when there is nothing:
+/// `[a = 1] = list`.
+priv fn is_default(a: syntax.Ast, id: u32) -> bool {
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .Array(_) => is_pattern(a, up)
+        .Prop { value, .. } => value == id && is_pattern(a, a.parent(up))
+        _ => false
+    }
+}

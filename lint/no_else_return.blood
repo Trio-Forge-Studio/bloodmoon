@@ -1,0 +1,122 @@
+namespace lint
+
+/// `no-else-return`: an `else` behind something that always returns.
+priv fn no_else_return(mut l: Look, a: syntax.Ast, id: u32) {
+    let .If { yes, no: .Some(no), .. } = a.nodes[id].data else { return }
+    if !is_in_list(a, id) { return }
+    if !l.flag("allowElseIf", true) {
+        if always_returns(a, yes) { l.needless_else(a, id, id, no) }
+        return
+    }
+    // Only the last `else`, when nothing before it goes on.
+    let at = id
+    loop {
+        let .If { yes: own, no: .Some(other), .. } = a.nodes[at].data else { return }
+        if !always_returns(a, own) { return }
+        if !(a.nodes[other].data is .If { .. }) {
+            l.needless_else(a, id, at, other)
+            return
+        }
+        at = other
+    }
+}
+
+/// Reports `other`, what the `else` of `owner` does. `first` is the `if` that begins the chain.
+priv fn Look.needless_else(mut l: Look, a: syntax.Ast, first: u32, owner: u32, other: u32) {
+    l.learn_names(a)
+    let fix = without_else(l.names, a, first, owner, other)
+    l.report(a, other, "Unnecessary 'else' after 'return'.", fix)
+}
+
+/// Whether the statement `id` stands in a list, so that another can stand behind it.
+priv fn is_in_list(a: syntax.Ast, id: u32) -> bool {
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .File(_) | .Case { .. } => true
+        .Block(_) => !(a.nodes[a.parent(up)].data is .Namespace { .. } | .Global(_))
+        _ => false
+    }
+}
+
+/// Whether the branch `id` always returns, as far as ESLint looks.
+priv fn always_returns(a: syntax.Ast, id: u32) -> bool {
+    if a.nodes[id].data is .Block(stmts) { stmts.any { s => returns(a, s) } } else { returns(a, id) }
+}
+
+priv fn returns(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Return { .. } => true
+        .If { yes, no: .Some(no), .. } => ends_in_return(a, yes) && ends_in_return(a, no)
+        _ => false
+    }
+}
+
+priv fn ends_in_return(a: syntax.Ast, id: u32) -> bool {
+    if a.nodes[id].data is .Block(stmts) { return stmts.len() > 0 && a.nodes[stmts[stmts.len() - 1]].data is .Return { .. } }
+    a.nodes[id].data is .Return { .. }
+}
+
+/// The fix that leaves what stands behind the `else`. It writes the whole function, as ESLint does, so
+/// that no other fix touches it in the same round.
+priv fn without_else(n: Names, a: syntax.Ast, first: u32, owner: u32, other: u32) -> Option<Edit> {
+    let .If { yes, .. } = a.nodes[owner].data else { return .None }
+    let whole = a.files[a.file_of(other)].text
+    let start = a.nodes[other].start
+    let end = a.nodes[other].end
+    let is_block = false
+    if a.nodes[other].data is .Block(_) {
+        is_block = true
+        if !are_free(n, a, first, other) { return .None }
+    }
+    // Without the `else`, a line may belong to the one above.
+    let opens = whole.byte((if is_block { a.next_from(other, start + 1) } else { start }).to_u64())
+    if !(a.nodes[yes].data is .Block(_)) && !a.text(yes).ends_with(";") && joins(opens) { return .None }
+    let tokens = syntax.scan(whole[start..end]) catch { syntax.Syntax { .. } => { return .None } }
+    if tokens.len() < 3 { return .None }
+    // The one before the last, as ESLint looks at it, also when the last is no brace.
+    let last = tokens[tokens.len() - 3]
+    let next = a.next_mark(other)
+    if last.tok != syntax.Tok.Semi && next.to_u64() < whole.len() {
+        let c = whole.byte(next.to_u64())
+        if joins(c) || (c != '}' && !whole[start + last.start..next].contains("\n")) { return .None }
+    }
+    let from: u32 = 0
+    let to = whole.len().to_u32()
+    let at = other
+    while a.parent(at) != at {
+        at = a.parent(at)
+        if a.nodes[at].data is .Func { .. } {
+            from = function_start(a, at)
+            to = a.nodes[at].end
+            break
+        }
+    }
+    let left = if is_block { whole[start + 1..end - 1].clone() } else { whole[start..end].clone() }
+    .Some(Edit { start: from, end: to, text: "${whole[from..a.nodes[other].full - 4]}$left${whole[end..to]}" })
+}
+
+/// Whether a line that begins with `c` can belong to the one above.
+priv fn joins(c: u8) -> bool { c is '[' | '(' | '/' | '+' | '`' | '-' }
+
+/// Whether all that the block `inner` declares can be declared where the `if` `id` stands: nothing there is
+/// called so, and nothing from around it that has the name is used there.
+priv fn are_free(n: Names, a: syntax.Ast, id: u32, inner: u32) -> bool {
+    let names: Vec<str> = []
+    for one in n.names {
+        if n.scopes[one.scope].node == inner { names.push(one.text.clone()) }
+    }
+    if names.len() == 0 { return true }
+    let scope = n.scope_at(a, a.parent(id))
+    let home = n.scopes[scope].home
+    let up = n.scopes[scope].up
+    let is_caught = scope != home && a.nodes[n.scopes[up].node].data is .Catch { .. }
+    for name in names {
+        if n.own(scope, name) is .Some(_) || (is_caught && n.own(up, name) is .Some(_)) { return false }
+        // A `var` in a block belongs to the function, and still keeps others from its name there.
+        if n.own(home, name) is .Some(at) && n.names[at].defs.any({ d => a.within(d.node, n.scopes[scope].node) }) { return false }
+    }
+    !n.uses.any { u =>
+        let is_own = if u.name is .Some(at) { n.is_inside(n.names[at].scope, scope) } else { false }
+        !is_own && n.is_inside(u.from, scope) && names.contains(used_name(a, u.id))
+    }
+}

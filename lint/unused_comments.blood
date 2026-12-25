@@ -1,0 +1,185 @@
+namespace lint
+
+// Comments that switch a rule off where it has nothing to say, as ESLint finds them with its setting
+// `reportUnusedDisableDirectives`. A comment may be there for a rule that only ESLint has. That is not
+// for us to judge.
+
+/// Which rules looked at a file, as far as that says whether a comment is of use.
+pub struct Reach {
+    /// The names of those that did.
+    on: Vec<str> = []
+    /// Those that are on, and could not look because the file has no types.
+    skipped: Vec<str> = []
+    /// Whether rules are asked for that are not here, so that ESLint may say more.
+    lacks: bool = false
+}
+
+/// Whether nothing found by the rule `name`, or by any when it is "", means that there is nothing to find.
+/// `is_ours` tells a comment that ESLint does not look at.
+priv fn Reach.can_tell(r: Reach, name: str, is_ours: bool) -> bool {
+    if name == "" { return r.skipped.len() == 0 && (is_ours || !r.lacks) }
+    let .Some(rule) = rule_named(name) else { return false }
+    // The compiler stands in for a rule that is `refused`, which ESLint asks all the same.
+    !r.skipped.contains(name) && (is_ours || !rule.about().refused || r.on.contains(name))
+}
+
+/// The comments of a file that switch off what says nothing, or on what was not off. `found` is all that the
+/// rules found, also what comments silence.
+pub fn Directives.unused(mut d: Directives, text: str, found: Vec<Finding>, level: Level, r: Reach) -> Vec<Finding> {
+    for f in found {
+        let at = syntax.line_col(text, f.start)
+        d.credit(f.name, at.0, at.1)
+    }
+    d.mark_enables()
+    let out: Vec<Finding> = []
+    let by: u64 = 0
+    for c in d.told {
+        let idle = [name.clone() for name in c.rules if d.is_idle(by, name) && (if c.is_enable { name == "" || rule_named(name) is .Some(_) } else { r.can_tell(name, c.is_ours) })]
+        by += 1
+        if idle.len() == 0 { continue }
+        let family = if c.is_ours { "bloodmoon" } else { "eslint" }
+        // One that has nothing else to say goes as a whole.
+        if idle.len() == c.rules.len() {
+            let fix = Edit { start: c.start, end: c.end, text: gap_for(text, c.start.to_u64(), c.end.to_u64()) }
+            out.push(Finding { start: c.start, end: c.start, name: "eslint", level, text: why_unused(family, c.is_enable, listed(idle)), fix: .Some(fix) })
+            continue
+        }
+        let from = c.start.to_u64() + (text[c.start..c.end].find(c.list) ?? 0)
+        for name in idle {
+            out.push(Finding { start: c.start, end: c.start, name: "eslint", level, text: why_unused(family, c.is_enable, "'$name'"), fix: without_name(c.list, from.to_u32(), name) })
+        }
+    }
+    out
+}
+
+/// Whether what the comment `by` says of the rule `name` changed nothing.
+priv fn Directives.is_idle(d: Directives, by: u64, name: str) -> bool {
+    !d.blocks.any { s => s.by == by && s.used && s.rule == name } && !d.lines.any { s => s.by == by && s.used && s.rule == name }
+}
+
+/// Marks each `eslint-enable` that ends an `eslint-disable`: the next one behind it that names the same rule,
+/// or else the one for every rule.
+priv fn Directives.mark_enables(mut d: Directives) {
+    // Those behind the one we look at that nothing has made useless.
+    let ahead: Vec<u64> = []
+    for back in 0..d.blocks.len() {
+        let at = d.blocks.len() - 1 - back
+        let is_all = d.blocks[at].rule == ""
+        if !d.blocks[at].off {
+            if is_all { ahead.clear() } else { ahead.retain { e => d.blocks[e].rule != d.blocks[at].rule } }
+            ahead.push(at)
+            continue
+        }
+        if is_all {
+            for e in ahead { d.blocks[e].used = true }
+            ahead.clear()
+            continue
+        }
+        let ends: Option<u64> = .None
+        for e in ahead {
+            let is_same = d.blocks[e].rule == d.blocks[at].rule
+            if is_same || d.blocks[e].rule == "" { ends = .Some(e) }
+            if is_same { break }
+        }
+        if ends is .Some(e) { d.blocks[e].used = true }
+    }
+}
+
+priv fn why_unused(family: str, is_enable: bool, names: str) -> str {
+    if is_enable {
+        let what = if names == "" { "" } else { " for $names" }
+        return "Unused $family-enable directive (no matching $family-disable directives were found$what)."
+    }
+    let what = if names == "" { "" } else { " from $names" }
+    "Unused $family-disable directive (no problems were reported$what)."
+}
+
+/// `'a'`, `'a' or 'b'`, or `'a', 'b', or 'c'`. Nothing for a comment that names no rule.
+priv fn listed(names: Vec<str>) -> str {
+    if names[0] == "" { return "" }
+    let quoted = ["'$name'" for name in names]
+    if quoted.len() < 3 { return std.text.join(quoted, " or ") }
+    let last = quoted.len() - 1
+    "${std.text.join(quoted.slice(0, last), ", ")}, or ${quoted[last]}"
+}
+
+/// What stands in place of a comment: a space, as in ESLint. A comment over several lines between code is a
+/// line break too, and stays one: without it, `return /* ... */ a` returns something else.
+priv fn gap_for(text: str, start: u64, end: u64) -> str {
+    if !text[start..end].contains("\n") { return " " }
+    let from = start
+    while from > 0 && is_blank(text.byte(from - 1)) && text.byte(from - 1) != '\n' { from -= 1 }
+    let to = end
+    while to < text.len() && is_blank(text.byte(to)) && text.byte(to) != '\n' { to += 1 }
+    let is_between = from > 0 && text.byte(from - 1) != '\n' && to < text.len() && text.byte(to) != '\n'
+    if is_between { "\n" } else { " " }
+}
+
+/// The fix that takes `name` out of `list`, which begins at `start` and names other rules too. One of the
+/// commas beside it goes with it.
+priv fn without_name(list: str, start: u32, name: str) -> Option<Edit> {
+    // Where the part begins, and where the one before it ends.
+    let from: u64 = 0
+    let before: u64 = 0
+    for part in list.split(",") {
+        let end = from + part.len()
+        if unquoted(part.trim()) == name {
+            let is_last = end == list.len()
+            let cut_from = if from == 0 { 0 } else if is_last { before } else { from - 1 }
+            let cut_to = end
+            if from == 0 && !is_last {
+                cut_to += 1
+                while cut_to < list.len() && is_blank(list.byte(cut_to)) { cut_to += 1 }
+            }
+            return .Some(Edit { start: start + cut_from.to_u32(), end: start + cut_to.to_u32(), text: "" })
+        }
+        before = from + part.trim_end().len()
+        from = end + 1
+    }
+    .None
+}
+
+/// `text` without the comments that are of no use when only the rule `rule` found something, at the line that
+/// begins with `a`.
+priv fn tidied(text: str, rule: str, r: Reach) -> str {
+    let at = (text.find("\na") ?? 0).to_u32() + 1
+    let found: Vec<Finding> = if rule == "" { [] } else { [Finding { start: at, end: at, name: rule.clone(), level: .Error, text: "" }] }
+    let d = reading(text)
+    fixed(text, d.unused(text, found, .Warn, r)) ?? "as it was"
+}
+
+test "a comment for a rule that is not here is left alone" {
+    assert tidied("a // eslint-disable-line no-console", "", Reach {}) == "as it was"
+    assert tidied("a // eslint-disable-line no-console, no-void", "", Reach {}) == "a // eslint-disable-line no-console"
+    assert tidied("a // eslint-disable-line", "", Reach {}) == "a  "
+    assert tidied("a // eslint-disable-line", "", Reach { lacks: true }) == "as it was"
+    assert tidied("a // bloodmoon-disable-line", "", Reach { lacks: true }) == "a  "
+}
+
+test "a comment for a rule that did not look is left alone" {
+    let refused = "a // eslint-disable-line roblox-ts/no-get-set"
+    assert tidied(refused, "", Reach {}) == "as it was"
+    assert tidied(refused, "", Reach { on: ["roblox-ts/no-get-set"] }) == "a  "
+    assert tidied("a // bloodmoon-disable-line roblox-ts/no-get-set", "", Reach {}) == "a  "
+    let typed = Reach { skipped: ["roblox-ts/size-method"] }
+    assert tidied("a // eslint-disable-line roblox-ts/size-method", "", typed) == "as it was"
+    assert tidied("a // eslint-disable-line", "", typed) == "as it was"
+    assert tidied("a // eslint-disable-line no-void", "", typed) == "a  "
+}
+
+test "ours are called by their own name" {
+    let text = "a // bloodmoon-disable-line no-void"
+    let d = reading(text)
+    assert d.unused(text, [], .Warn, Reach {})[0].text == "Unused bloodmoon-disable directive (no problems were reported from 'no-void')."
+}
+
+test "of two comments for one problem the later is of use" {
+    let text = "/* eslint-disable no-void */\n/* eslint-disable no-void */\na // eslint-disable-line no-void"
+    assert tidied(text, "no-void", Reach {}) == " \n/* eslint-disable no-void */\na  "
+}
+
+test "a line break in a comment between code stays" {
+    assert tidied("return /* eslint-disable\n no-void */ a", "", Reach {}) == "return \n a"
+    assert tidied("a;\n/* eslint-disable\n no-void */ b", "", Reach {}) == "a;\n  b"
+    assert tidied("a; /* eslint-disable\n no-void */\nb", "", Reach {}) == "a;  \nb"
+}

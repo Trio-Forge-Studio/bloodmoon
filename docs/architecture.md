@@ -35,9 +35,13 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `dts/` | Writes the declarations of a file (`.d.ts`), as TypeScript does |
 | `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
 | `rojo/` | Rojo project files, and where each file ends up in Roblox |
+| `place/` | What Rojo does: places and models, sourcemaps, serving to Studio. `docs/rojo.md` has the plan and what works |
+| `testing/` | `bloodmoon test`, which is still being built: `docs/testing.md` is its design, `testing/README.md` says how the parts meet |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
 | `debug/` | The same for `rbxts-transform-debug`; see `docs/transformers.md` |
 | `env/` | The same for `rbxts-transform-env`; see `docs/transformers.md` |
+| `machine/` | A package and a program of its own, `bloodmoon-luau`: Roblox's Luau, which runs the specs of `bloodmoon test`. `machine/README.md` says why it is apart |
+| `format/` | `bloodmoon fmt`: writes TypeScript as Prettier does, from `syntax/`'s tree; see `docs/format.md` |
 | `rbxts/` | What roblox-ts says when it refuses a program |
 | `report/` | Problems for a terminal, one per line, or as JSON |
 | `golden/` | What stock roblox-ts makes of each fixture |
@@ -46,6 +50,8 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `oracle-flamework/` | The same with Flamework 1.3.2, for writing `golden/flamework/`; see `docs/flamework.md` |
 | `oracle-transformers/` | The transformers besides Flamework's, for writing `golden/projects/`; see `docs/transformers.md` |
 | `oracle-react/` | Stock roblox-ts with the real `@rbxts/react`; `node oracle-react/compare.mjs` holds Bloodmoon to it over `golden/react/` |
+| `oracle-rojo/` | Fetches the released Rojo and rbx-dom, to compare with and to write `golden/place/` and `place/classes.blood` |
+| `oracle-format/` | The Prettier `bloodmoon fmt` is held to, with its source and its parser's tree; `node golden/format.mjs` compares |
 | `npm/` | The npm packages, which nothing publishes yet; see `npm/README.md` |
 
 ### Several cores
@@ -141,6 +147,11 @@ files that every file sees, and the whole program is checked again instead.
 
 What a new pass takes from outside the files it is given has to join `past_of`.
 
+`project/steps.blood` is `--verbose`. The build notes its steps in `Held.steps`, each with how many
+warnings came before it, and they go among the warnings when it is over. A `Stopwatch` adds up what each
+file took on several cores. Neither reads the clock unless it is asked for, and then only with
+`std.sys.Clock.now`: `wall` would keep the build from standing.
+
 So whatever a build depends on has to be asked through `std.sys.Fs`. Something else, such as a
 variable of the environment, has to join the words in `place_of`. A build has to leave nothing to
 do for the next one, and to say the same.
@@ -192,6 +203,8 @@ Both must print the same.
 
 `node golden/fuzz/run.mjs --seed N` compares the two on generated programs, and shrinks each
 difference to a few lines. It needs a built `bloodmoon.exe`; the options are at its top.
+`golden/fuzz/matrix.mjs TABLE` does it for tables of cases, and `golden/fuzz/flamework.mjs` for
+programs with macros of their own, with Flamework's transformer.
 
 `node golden/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
 `golden/projects`, which `projects_tests.blood` compares with. `node oracle/include.mjs` writes
@@ -199,6 +212,8 @@ difference to a few lines. It needs a built `bloodmoon.exe`; the options are at 
 `node oracle/declarations.mjs --write` writes what TypeScript declares for the files of
 `golden/declarations`, and `--compare [FILE.ts]` shows where `bloodmoon --declarations` differs from it.
 Of a `.d.ts` file both print what a project with `declaration` puts in its output.
+`node oracle/maps.mjs --write` does the same for the source maps of `golden/maps`. With a file it shows
+which place each part of the declarations is from, by TypeScript or by a `.d.ts.map` of ours.
 
 ## Moving the pin
 

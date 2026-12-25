@@ -1,0 +1,44 @@
+namespace lint
+
+/// `@typescript-eslint/no-explicit-any`: the type `any`. The fix, which an option asks for, writes
+/// `PropertyKey` for `keyof any`, but the declarations of Roblox have no such type.
+priv fn no_explicit_any(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let .TName { name, .. } = a.nodes[id].data else { return }
+    // What an interface extends or a class implements is a name for ESLint, and no type.
+    if name != "any" || a.nodes[a.parent(id)].data is .Interface { .. } | .Class { .. } { return }
+    if l.flag("ignoreRestArgs", false) && is_in_rest(a, id) { return }
+    let up = around(a, id)
+    let fix: Option<Edit> = if !l.flag("fixToUnknown", false) {
+        .None
+    } else if a.nodes[up].data is .TKeyof(_) {
+        if has_property_key(c, l.file) { instead(a, up, "PropertyKey") } else { .None }
+    } else {
+        instead(a, id, if is_rest_type(a, id) { "unknown[]" } else { "unknown" })
+    }
+    l.report(a, id, "Unexpected any. Specify a different type.", fix)
+}
+
+/// Whether the type `PropertyKey` is everybody's in file `file`.
+priv fn has_property_key(c: check.Checker, file: u64) -> bool {
+    if c.b.files.get_view(file) is .Some(own) && own.look("PropertyKey", .Type) is .Some(_) { return false }
+    c.b.globals.look("PropertyKey", .Type) is .Some(_)
+}
+
+/// Whether the type `id` is that of a parameter with `...`.
+priv fn is_rest_type(a: syntax.Ast, id: u32) -> bool { a.nodes[around(a, id)].data is .Param { rest: true, .. } }
+
+/// Whether the `any` at `id` is a part of such a type, as deep as the rule looks: in `any[]`,
+/// `Array<any>` or `readonly any[]`.
+priv fn is_in_rest(a: syntax.Ast, id: u32) -> bool {
+    let up = around(a, id)
+    match a.nodes[up].data {
+        .TName { name, .. } => (name == "Array" || name == "ReadonlyArray") && is_rest_type(a, up)
+        // In ESLint's tree something stands between these and what they hold.
+        .Param { .. } | .Func { .. } | .TElem { .. } | .TypeParam { .. } | .TQualified { .. } | .TTypeof { .. } | .TImport { .. } | .TPred { .. } | .TAsserts { .. } => false
+        _ => {
+            if is_rest_type(a, up) { return true }
+            let outer = around(a, up)
+            a.nodes[outer].data is .TReadonly(_) && is_rest_type(a, outer)
+        }
+    }
+}

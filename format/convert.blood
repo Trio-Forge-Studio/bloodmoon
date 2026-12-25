@@ -1,0 +1,553 @@
+namespace format
+
+// Makes the tree the printer works on from the one of the compiler. What that one leaves out,
+// such as the names of labels and where a `(` stands, comes from the tokens.
+//
+// The rules are those of typescript-estree 8.72.2 (`convert.js`), and of Prettier's
+// `parse/postprocess` and `location`.
+
+/// What cannot be formatted yet, and where.
+pub struct Unsupported {
+    pub at: u32
+    pub text: str
+}
+
+pub struct Conv { tree: Tree }
+
+/// The tree of the last file of `a`, whose tokens were kept.
+pub fn convert(a: syntax.Ast) -> Tree fails { Unsupported } {
+    let file = a.files.len() - 1
+    let c = Conv { tree: Tree.new(a.files[file].text) }
+    let .File(stmts) = a.nodes[a.files[file].root].data else { fail lost(0) }
+    let body = c.body(a, stmts, true)?
+    c.tree.root = c.make(a, .Program, (0, a.tokens[a.tokens.len() - 1].start), body)
+    c.tree
+}
+
+/// For what the parser takes in, and should not have here.
+pub fn lost(at: u32) -> Unsupported { Unsupported { at, text: "Bloodmoon cannot format this yet" } }
+
+// ---- Tokens ----
+
+/// The first token that starts at `at` or after it.
+pub fn tok_from(a: syntax.Ast, at: u32) -> u64 {
+    let low: u64 = 0
+    let high = a.tokens.len() - 1
+    while low < high {
+        let middle = (low + high) / 2
+        if a.tokens[middle].start < at { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+@inline
+pub fn span(a: syntax.Ast, i: u64) -> (u32, u32) { (a.tokens[i].start, a.tokens[i].end) }
+
+pub fn tok_is(a: syntax.Ast, i: u64, word: str) -> bool {
+    a.files[a.files.len() - 1].text[a.tokens[i].start..a.tokens[i].end] == word
+}
+
+pub fn place(a: syntax.Ast, id: u32) -> (u32, u32) { (a.nodes[id].start, a.nodes[id].end) }
+
+// ---- Building ----
+
+/// Closes a node, whose place is made that of `locStart` and `locEnd`.
+pub fn Conv.make(mut c: Conv, a: syntax.Ast, kind: Kind, at: (u32, u32), kids: [u32]) -> u32 {
+    let start = at.0
+    let end = at.1
+    let last: u32 = 0
+    for kid in kids {
+        if kid == 0 { continue }
+        let node = c.tree.nodes[kid]
+        match node.key {
+            .Decorators => start = std.num.min(start, node.start)
+            // An export begins where the first decorator of its class does.
+            .Declaration => {
+                let first = c.tree.kid(kid, .Decorators)
+                if first != 0 { start = std.num.min(start, c.tree.start(first)) }
+                last = kid
+            }
+            .Body | .Alternate | .Label | .Declarations => last = kid
+            .Consequent => { if kind == Kind.IfStatement { last = kid } }
+            _ => {}
+        }
+    }
+    match kind {
+        .IfStatement | .ForInStatement | .ForOfStatement | .ForStatement | .LabeledStatement | .WhileStatement | .VariableDeclaration => end = c.tree.end(last)
+        .BreakStatement => end = if last != 0 { c.tree.end(last) } else { at.0 + 5 }
+        .ContinueStatement => end = if last != 0 { c.tree.end(last) } else { at.0 + 8 }
+        .DebuggerStatement => end = at.0 + 8
+        .ExportNamedDeclaration | .ExportDefaultDeclaration => { if !ends_with_block(c.tree.kind(last)) { end = content_end(a, at.1) } }
+        .ExpressionStatement | .ImportDeclaration | .ExportAllDeclaration | .ReturnStatement | .ThrowStatement | .DoWhileStatement | .PropertyDefinition |
+            .AccessorProperty | .TSAbstractPropertyDefinition | .TSAbstractAccessorProperty => end = content_end(a, at.1)
+        _ => {}
+    }
+    c.tree.add(Node { kind, start, end, full_end: at.1 }, kids)
+}
+
+/// Prettier's `isDeclarationEndingWithBlock`.
+priv fn ends_with_block(kind: Kind) -> bool {
+    kind is .ClassDeclaration | .FunctionDeclaration | .TSInterfaceDeclaration | .TSEnumDeclaration | .TSModuleDeclaration
+}
+
+/// Where what ends at `end` ends without its semicolon.
+priv fn content_end(a: syntax.Ast, end: u32) -> u32 {
+    let next = tok_from(a, end)
+    if next < 2 || a.tokens[next - 1].tok != syntax.Tok.Semi || a.tokens[next - 1].end != end { return end }
+    a.tokens[next - 2].end
+}
+
+/// Says in which property of its parent a node is.
+pub fn Conv.put(mut c: Conv, key: Key, id: u32) -> u32 {
+    if id != 0 { c.tree.nodes[id].key = key }
+    id
+}
+
+pub fn Conv.flag(mut c: Conv, id: u32, flag: u32, given: bool) {
+    if given { c.tree.nodes[id].flags |= flag }
+}
+
+pub fn Conv.call_it(mut c: Conv, id: u32, name: (u32, u32)) {
+    c.tree.nodes[id].name_start = name.0
+    c.tree.nodes[id].name_end = name.1
+}
+
+/// Makes a node reach to `end` at least.
+pub fn Conv.reach(mut c: Conv, id: u32, end: u32) {
+    let node = c.tree.nodes[id]
+    if node.end < end {
+        c.tree.nodes[id].end = end
+        c.tree.nodes[id].full_end = end
+    }
+}
+
+/// A leaf that is named by its own text.
+pub fn Conv.named(mut c: Conv, a: syntax.Ast, kind: Kind, at: (u32, u32)) -> u32 {
+    let id = c.make(a, kind, at, [])
+    c.call_it(id, at)
+    id
+}
+
+/// The node of `id` as child `key`.
+pub fn Conv.kid(mut c: Conv, a: syntax.Ast, key: Key, id: u32) -> u32 fails { Unsupported } {
+    let made = c.node(a, id)?
+    c.put(key, made)
+}
+
+/// The same for a node that may be missing.
+pub fn Conv.maybe(mut c: Conv, a: syntax.Ast, key: Key, id: Option<u32>) -> u32 fails { Unsupported } {
+    if id is .Some(there) { c.kid(a, key, there)? } else { 0 }
+}
+
+pub fn Conv.each(mut c: Conv, a: syntax.Ast, key: Key, ids: [u32], mut out: Vec<u32>) fails { Unsupported } {
+    for id in ids { out.push(c.kid(a, key, id)?) }
+}
+
+// ---- Statements ----
+
+/// The statements of a file, a block or a module. With `directives`, strings at its start are
+/// directives.
+pub fn Conv.body(mut c: Conv, a: syntax.Ast, stmts: [u32], directives: bool) -> Vec<u32> fails { Unsupported } {
+    let out: Vec<u32> = []
+    let open = directives
+    for id in stmts {
+        let made = c.kid(a, .Body, id)?
+        if open {
+            open = is_text(a, id)
+            c.flag(made, DIRECTIVE, open)
+        }
+        out.push(made)
+    }
+    out
+}
+
+/// Whether the statement `id` is a string alone.
+priv fn is_text(a: syntax.Ast, id: u32) -> bool {
+    let .Eval(expr) = a.nodes[id].data else { return false }
+    a.nodes[expr].data is .Str(_)
+}
+
+/// Whether the key of a property or method is `[expr]`.
+pub fn is_computed(a: syntax.Ast, key: u32) -> bool { a.nodes[key].data is .Computed(_) }
+
+/// A block as child `key`.
+pub fn Conv.block(mut c: Conv, a: syntax.Ast, key: Key, id: u32, directives: bool) -> u32 fails { Unsupported } {
+    let .Block(stmts) = a.nodes[id].data else { return c.kid(a, key, id)? }
+    let kids = c.body(a, stmts, directives)?
+    let made = c.make(a, .BlockStatement, place(a, id), kids)
+    c.put(key, made)
+}
+
+/// Any node of the compiler's tree but a pattern that is assigned to; see [[Conv.target]].
+pub fn Conv.node(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let at = place(a, id)
+    match a.nodes[id].data {
+        .Block(_) => c.block(a, .None, id, false)?
+        .Var { .. } | .Func { kind: .Decl, .. } | .Class { is_expr: false, .. } | .Interface { .. } | .Alias { .. } | .Enum { .. } | .Namespace { .. } | .ImportAlias { .. } |
+            .ImportRequire { .. } => c.declaration(a, id)?
+        .Empty => c.make(a, .EmptyStatement, at, [])
+        .Eval(expr) => {
+            let kid = c.kid(a, .Expression, expr)?
+            c.make(a, .ExpressionStatement, at, [kid])
+        }
+        .If { cond, yes, no } => {
+            let test_ = c.kid(a, .Test, cond)?
+            let then = c.kid(a, .Consequent, yes)?
+            let other = c.maybe(a, .Alternate, no)?
+            c.make(a, .IfStatement, at, [test_, then, other])
+        }
+        .While { cond, body } => {
+            let test_ = c.kid(a, .Test, cond)?
+            let inner = c.kid(a, .Body, body)?
+            c.make(a, .WhileStatement, at, [test_, inner])
+        }
+        .Do { body, cond } => {
+            let inner = c.kid(a, .Body, body)?
+            let test_ = c.kid(a, .Test, cond)?
+            c.make(a, .DoWhileStatement, at, [inner, test_])
+        }
+        .For { init, cond, update, body } => {
+            let first = c.maybe(a, .Init, init)?
+            let test_ = c.maybe(a, .Test, cond)?
+            let step = c.maybe(a, .Update, update)?
+            let inner = c.kid(a, .Body, body)?
+            c.make(a, .ForStatement, at, [first, test_, step, inner])
+        }
+        .ForOf { init, expr, body } => c.loop_over(a, .ForOfStatement, at, init, expr, body)?
+        .Return(expr) => {
+            let kid = c.maybe(a, .Argument, expr)?
+            c.make(a, .ReturnStatement, at, [kid])
+        }
+        .Throw(expr) => {
+            let kid = c.kid(a, .Argument, expr)?
+            c.make(a, .ThrowStatement, at, [kid])
+        }
+        .Break => c.make(a, .BreakStatement, at, [])
+        .Continue => c.make(a, .ContinueStatement, at, [])
+        .Switch { expr, cases } => {
+            let kids: Vec<u32> = [c.kid(a, .Discriminant, expr)?]
+            c.each(a, .Cases, cases, mut kids)?
+            c.make(a, .SwitchStatement, at, kids)
+        }
+        .Case { cond, stmts } => {
+            let kids: Vec<u32> = [c.maybe(a, .Test, cond)?]
+            c.each(a, .Consequent, stmts, mut kids)?
+            c.make(a, .SwitchCase, at, kids)
+        }
+        .Try { body, handler, last } => {
+            let inner = c.kid(a, .Block, body)?
+            let caught = c.maybe(a, .Handler, handler)?
+            let finally_ = c.maybe(a, .Finalizer, last)?
+            c.make(a, .TryStatement, at, [inner, caught, finally_])
+        }
+        .Catch { decl, body } => {
+            let param: u32 = 0
+            if decl is .Some(given) && a.nodes[given].data is .Decl { name, ty, .. } {
+                param = c.typed(a, name, ty, false)?
+                let _ = c.put(.Param, param)
+            }
+            let inner = c.kid(a, .Body, body)?
+            c.make(a, .CatchClause, at, [param, inner])
+        }
+        .Refused { why, kids } => c.refused(a, id, why, kids)?
+        .Decl { name, ty, init, definite } => {
+            let to = c.typed(a, name, ty, false)?
+            let _ = c.put(.Id, to)
+            let first = c.maybe(a, .Init, init)?
+            let made = c.make(a, .VariableDeclarator, at, [to, first])
+            c.flag(made, DEFINITE, definite)
+            made
+        }
+        .Global { .. } | .ExportEquals(_) | .ExportAs(_) | .Import { .. } | .Specifier { .. } | .ExportList { .. } | .ExportAll { .. } | .ExportDefault(_) => c.module_part(a, id)?
+        .TypeParam { .. } | .TName { .. } | .TQualified { .. } | .TArray(_) | .TTuple(_) | .TElem { .. } | .TUnion(_) | .TInter(_) | .TFunc(_) | .TNew { .. } | .TObject(_) |
+            .TLit(_) | .TKeyof(_) | .TReadonly(_) | .TUnique(_) | .TTypeof { .. } | .TThis | .TIndex { .. } | .TCond { .. } | .TInfer(_) | .TMapped { .. } | .TTpl { .. } |
+            .TImport { .. } | .TPred { .. } | .TAsserts { .. } | .TParen(_) | .TJsdoc { .. } | .MField { .. } | .MMethod { .. } | .MCall(_) | .MNew(_) | .MAccessor { .. } |
+            .MIndex { .. } => c.type_node(a, id)?
+        .Class { .. } | .CField { .. } | .CMethod { .. } | .Ctor { .. } | .Accessor { .. } | .StaticBlock(_) | .EnumMember { .. } => c.class_part(a, id)?
+        .Jsx { .. } | .JsxFragment(_) | .JsxName(_) | .JsxAttr { .. } | .JsxExpr { .. } | .JsxText { .. } => c.jsx(a, id)?
+        _ => c.expression(a, id)?
+    }
+}
+
+/// `for (init of expr) body`, or `in`.
+priv fn Conv.loop_over(mut c: Conv, a: syntax.Ast, kind: Kind, at: (u32, u32), init: u32, expr: u32, body: u32) -> u32 fails { Unsupported } {
+    let left = if a.nodes[init].data is .Var { .. } { c.node(a, init)? } else { c.target(a, init)? }
+    let _ = c.put(.Left, left)
+    let right = c.kid(a, .Right, expr)?
+    let inner = c.kid(a, .Body, body)?
+    c.make(a, kind, at, [left, right, inner])
+}
+
+/// What roblox-ts refuses, of which the compiler keeps little.
+priv fn Conv.refused(mut c: Conv, a: syntax.Ast, id: u32, why: str, kids: Vec<u32>) -> u32 fails { Unsupported } {
+    let at = place(a, id)
+    if why == rbxts.NO_REGEX { return c.make(a, .RegExpLiteral, at, []) }
+    if why == rbxts.NO_DEBUGGER_STATEMENT { return c.make(a, .DebuggerStatement, at, []) }
+    if why == rbxts.NO_FOR_IN_STATEMENT && a.nodes[kids[1]].data is .ForOf { init, body, .. } { return c.loop_over(a, .ForInStatement, at, init, kids[0], body)? }
+    if why == rbxts.NO_AWAIT_FOR_OF {
+        let made = c.node(a, kids[0])?
+        c.flag(made, AWAIT, true)
+        return made
+    }
+    if why == rbxts.NO_LABELED_STATEMENT {
+        let first = tok_from(a, at.0)
+        if kids.len() == 1 {
+            let label = c.named(a, .Identifier, span(a, first))
+            let _ = c.put(.Label, label)
+            let body = c.kid(a, .Body, kids[0])?
+            return c.make(a, .LabeledStatement, at, [label, body])
+        }
+        // Only the label itself is left of a jump to it.
+        let label = c.named(a, .Identifier, span(a, first))
+        let _ = c.put(.Label, label)
+        let end = if a.tokens[first + 1].tok == syntax.Tok.Semi { a.tokens[first + 1].end } else { a.tokens[first].end }
+        return c.make(a, if tok_is(a, first - 1, "break") { Kind.BreakStatement } else { Kind.ContinueStatement }, (a.tokens[first - 1].start, end), [label])
+    }
+    if why == syntax.NEW_TARGET || (why == "" && kids.len() == 0) {
+        let first = tok_from(a, at.0)
+        if tok_is(a, first, "new") || tok_is(a, first, "import") {
+            let meta = c.named(a, .Identifier, span(a, first))
+            let _ = c.put(.Meta, meta)
+            let name = c.named(a, .Identifier, span(a, first + 2))
+            // `import.defer(…)`
+            if tok_is(a, first, "import") && !tok_is(a, first + 2, "meta") { fail lost(at.0) }
+            let _ = c.put(.Property, name)
+            return c.make(a, .MetaProperty, at, [meta, name])
+        }
+    }
+    fail lost(at.0)
+}
+
+// ---- Declarations ----
+
+/// A declaration, inside an `export` when it has one.
+priv fn Conv.declaration(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let mods = mods_of(a, id)
+    let at = place(a, id)
+    if !mods.exported { return c.declared(a, id, at.0)? }
+    let first = tok_from(a, at.0)
+    // Decorators may stand before `export`.
+    if a.nodes[id].data is .Class { decorators, .. } {
+        for one in a.list(decorators) {
+            if a.tokens[first].tok == syntax.Tok.At { first = tok_from(a, a.nodes[one].end) }
+        }
+    }
+    let export_at = a.tokens[first].start
+    first += if mods.is_default { 2 } else { 1 }
+    let inner = c.declared(a, id, a.tokens[first].start)?
+    let _ = c.put(.Declaration, inner)
+    if mods.is_default { return c.make(a, .ExportDefaultDeclaration, (export_at, at.1), [inner]) }
+    let made = c.make(a, .ExportNamedDeclaration, (export_at, at.1), [inner])
+    c.flag(made, TYPE_ONLY, c.tree.kind(inner) is .TSInterfaceDeclaration | .TSTypeAliasDeclaration || c.tree.has(inner, DECLARE))
+    made
+}
+
+priv fn mods_of(a: syntax.Ast, id: u32) -> syntax.Mods {
+    match a.nodes[id].data {
+        .Var { mods, .. } | .Func { mods, .. } | .Class { mods, .. } | .Interface { mods, .. } | .Alias { mods, .. } | .Enum { mods, .. } | .Namespace { mods, .. } |
+            .ImportAlias { mods, .. } | .ImportRequire { mods, .. } => mods
+        _ => syntax.Mods {}
+    }
+}
+
+/// The declaration itself, from `start` on, where its `export` is left behind.
+priv fn Conv.declared(mut c: Conv, a: syntax.Ast, id: u32, start: u32) -> u32 fails { Unsupported } {
+    let mods = mods_of(a, id)
+    let at = (start, a.nodes[id].end)
+    let made: u32 = match a.nodes[id].data {
+        .Var { decls, .. } => {
+            let kids: Vec<u32> = []
+            c.each(a, .Declarations, decls, mut kids)?
+            let made = c.make(a, .VariableDeclaration, at, kids)
+            let word = tok_from(a, start)
+            if mods.declared { word += 1 }
+            let awaits = tok_is(a, word, "await")
+            c.flag(made, AWAIT, awaits)
+            c.call_it(made, span(a, if awaits { word + 1 } else { word }))
+            made
+        }
+        .Func { name, body, .. } => {
+            let kids: Vec<u32> = [c.maybe(a, .Id, name)?]
+            c.function_parts(a, id, mut kids)?
+            let made = c.make(a, if body is .None || mods.declared { Kind.TSDeclareFunction } else { Kind.FunctionDeclaration }, at, kids)
+            c.flag(made, ASYNC, mods.is_async)
+            c.flag(made, GENERATOR, mods.is_gen)
+            made
+        }
+        .Class { .. } => c.class_like(a, id, at)?
+        .Interface { name, type_params, bases, members, .. } => {
+            let kids: Vec<u32> = [c.kid(a, .Id, name)?]
+            let from = a.nodes[name].end
+            kids.push(c.type_params(a, type_params)?)
+            for base in a.list(bases) {
+                kids.push(c.heritage(a, .TSInterfaceHeritage, .Extends, base)?)
+                from = a.nodes[base].end
+            }
+            if a.list(bases).len() == 0 && type_params.len() > 0 { from = c.tree.end(kids[1]) }
+            let inner: Vec<u32> = []
+            c.each(a, .Body, members, mut inner)?
+            let body = c.make(a, .TSInterfaceBody, (a.tokens[tok_from(a, from)].start, at.1), inner)
+            kids.push(c.put(.Body, body))
+            c.make(a, .TSInterfaceDeclaration, at, kids)
+        }
+        .Alias { name, type_params, ty, .. } => {
+            let kids: Vec<u32> = [c.kid(a, .Id, name)?]
+            kids.push(c.type_params(a, type_params)?)
+            if is_intrinsic(a, ty) {
+                let word = c.make(a, .TSIntrinsicKeyword, place(a, ty), [])
+                kids.push(c.put(.TypeAnnotation, word))
+            } else {
+                kids.push(c.kid(a, .TypeAnnotation, ty)?)
+            }
+            c.make(a, .TSTypeAliasDeclaration, at, kids)
+        }
+        .Enum { name, members, is_const, .. } => {
+            let to = c.kid(a, .Id, name)?
+            let inner: Vec<u32> = []
+            c.each(a, .Members, members, mut inner)?
+            let body = c.make(a, .TSEnumBody, (a.tokens[tok_from(a, a.nodes[name].end)].start, at.1), inner)
+            let _ = c.put(.Body, body)
+            let made = c.make(a, .TSEnumDeclaration, at, [to, body])
+            c.flag(made, CONST, is_const)
+            made
+        }
+        .Namespace { .. } | .ImportAlias { .. } | .ImportRequire { .. } => c.module_declaration(a, id, at)?
+        _ => { fail lost(start) }
+    }
+    c.flag(made, DECLARE, mods.declared)
+    made
+}
+
+priv fn is_intrinsic(a: syntax.Ast, ty: u32) -> bool {
+    let .TName { name, args } = a.nodes[ty].data else { return false }
+    name == "intrinsic" && args.len() == 0
+}
+
+// ---- Functions, parameters and patterns ----
+
+/// Adds what every function has after its name: type parameters, parameters, return type, body.
+pub fn Conv.function_parts(mut c: Conv, a: syntax.Ast, func: u32, mut kids: Vec<u32>) fails { Unsupported } {
+    let .Func { type_params, params, ret, body, .. } = a.nodes[func].data else { fail lost(a.nodes[func].start) }
+    kids.push(c.type_params(a, type_params)?)
+    for param in params { kids.push(c.param(a, param)?) }
+    if ret is .Some(ty) { kids.push(c.annotation(a, .ReturnType, ty)?) }
+    if body is .Some(given) { kids.push(c.block(a, .Body, given, true)?) }
+}
+
+/// The flags of the modifiers written between `from` and `to`.
+pub fn marks(a: syntax.Ast, from: u32, to: u32) -> u32 {
+    let flags: u32 = 0
+    let i = tok_from(a, from)
+    while i < a.tokens.len() && a.tokens[i].start < to {
+        if a.tokens[i].tok == syntax.Tok.Word {
+            for mark in MARKS {
+                if tok_is(a, i, mark.0) { flags |= mark.1 }
+            }
+        }
+        i += 1
+    }
+    flags
+}
+
+const MARKS: [(str, u32); 9] = [
+    ("public", PUBLIC), ("private", PRIVATE), ("protected", PROTECTED), ("static", STATIC), ("abstract", ABSTRACT), ("override", OVERRIDE), ("readonly", READONLY), ("declare", DECLARE),
+    ("async", ASYNC)
+]
+
+priv fn Conv.param(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let .Param { name, ty, init, opt, rest, decorators, .. } = a.nodes[id].data else { fail lost(a.nodes[id].start) }
+    let at = place(a, id)
+    let marked: Vec<u32> = []
+    let from = at.0
+    for one in decorators {
+        marked.push(c.decorator(a, one)?)
+        from = a.nodes[one].end
+    }
+    let flags = marks(a, from, a.nodes[name].start)
+    let out: u32 = 0
+    let own: Vec<u32> = if flags != 0 { [] } else { marked.clone() }
+    if rest {
+        let to = c.typed(a, name, .None, false)?
+        own.push(c.put(.Argument, to))
+        if ty is .Some(given) { own.push(c.annotation(a, .TypeAnnotation, given)?) }
+        out = c.make(a, .RestElement, at, own)
+    } else if init is .Some(value) {
+        let left = c.typed(a, name, ty, opt)?
+        own.push(c.put(.Left, left))
+        own.push(c.kid(a, .Right, value)?)
+        out = c.make(a, .AssignmentPattern, (a.nodes[name].start, a.nodes[value].end), own)
+    } else {
+        out = c.typed_with(a, name, ty, opt, own)?
+    }
+    if flags != 0 {
+        marked.push(c.put(.Parameter, out))
+        out = c.make(a, .TSParameterProperty, at, marked)
+        c.flag(out, flags, true)
+    }
+    c.put(.Params, out)
+}
+
+/// The name or pattern `name` with its type, which belongs to it.
+pub fn Conv.typed(mut c: Conv, a: syntax.Ast, name: u32, ty: Option<u32>, opt: bool) -> u32 fails { Unsupported } { c.typed_with(a, name, ty, opt, [])? }
+
+priv fn Conv.typed_with(mut c: Conv, a: syntax.Ast, name: u32, ty: Option<u32>, opt: bool, decorators: Vec<u32>) -> u32 fails { Unsupported } {
+    let at = place(a, name)
+    let kids = decorators.clone()
+    let kind: Kind = .Identifier
+    match a.nodes[name].data {
+        .ObjPat(items) => {
+            kind = .ObjectPattern
+            for item in items { kids.push(c.object_item(a, item)?) }
+        }
+        .ArrPat(items) => {
+            kind = .ArrayPattern
+            for item in items { kids.push(c.array_item(a, item)?) }
+        }
+        _ => {}
+    }
+    let end = at.1
+    if opt { end = a.tokens[tok_from(a, at.1)].end }
+    if ty is .Some(given) {
+        kids.push(c.annotation(a, .TypeAnnotation, given)?)
+        end = std.num.max(end, a.nodes[given].end)
+    }
+    let made = c.make(a, kind, (at.0, end), kids)
+    if kind == Kind.Identifier { c.call_it(made, at) }
+    c.flag(made, OPTIONAL, opt)
+    made
+}
+
+priv fn Conv.object_item(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let .PatItem { key, name, init, rest } = a.nodes[id].data else { fail lost(a.nodes[id].start) }
+    let to = c.typed(a, name, .None, false)?
+    if rest {
+        let _ = c.put(.Argument, to)
+        let made = c.make(a, .RestElement, place(a, id), [to])
+        return c.put(.Properties, made)
+    }
+    let to_key = c.kid(a, .Key, key ?? name)?
+    if init is .Some(value) {
+        let _ = c.put(.Left, to)
+        let right = c.kid(a, .Right, value)?
+        to = c.make(a, .AssignmentPattern, (a.nodes[name].start, a.nodes[value].end), [to, right])
+    }
+    let _ = c.put(.Value, to)
+    let made = c.make(a, .Property, place(a, id), [to_key, to])
+    c.flag(made, SHORTHAND, key is .None)
+    c.flag(made, COMPUTED, is_computed(a, key ?? name))
+    c.put(.Properties, made)
+}
+
+priv fn Conv.array_item(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let .PatItem { name, init, rest, .. } = a.nodes[id].data else { return c.kid(a, .Elements, id)? }
+    let to = c.typed(a, name, .None, false)?
+    if init is .Some(value) {
+        let _ = c.put(.Left, to)
+        let right = c.kid(a, .Right, value)?
+        to = c.make(a, .AssignmentPattern, place(a, id), [to, right])
+    } else if rest {
+        let _ = c.put(.Argument, to)
+        to = c.make(a, .RestElement, place(a, id), [to])
+    }
+    c.put(.Elements, to)
+}

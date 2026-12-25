@@ -1,0 +1,56 @@
+namespace place
+
+test "a property has one proper name, and one that files have" {
+    let d = Database.new()
+    assert d.known("Part", "size") is .Some(k) && k.name == "Size" && k.written == "size"
+    assert d.known("Part", "Color3uint8") is .Some(k) && k.name == "Color" && k.written_kind.name() == "Color3uint8" && k.kind.name() == "Color3"
+    assert d.known("Folder", "AttributesSerialize") is .Some(k) && k.name == "Attributes" && k.kind.name() == "Attributes"
+    assert d.known("Part", "MaterialVariant") is .Some(k) && k.written == "MaterialVariantSerialized"
+    assert d.known("Part", "Orientation") is .Some(k) && k.written == ""
+    assert d.known("Part", "brickColor") is .Some(k) && k.moved is .Some(m) && m.by == "BrickColorToColor" && m.to[0] == "Color"
+    assert d.known("Part", "Cheese") is .None
+    assert d.known("Cheese", "Name") is .None
+}
+
+test "what old properties are now" {
+    assert migrated("BrickColorToColor", .BrickColor(194)) is .Some(.Color3uint8(c)) && c == Rgb { r: 163, g: 162, b: 165 }
+    assert migrated("BrickColorToColor", .BrickColor(4)) is .None
+    assert migrated("IgnoreGuiInsetToScreenInsets", .Bool(false)) is .Some(.Enum(2))
+    assert migrated("FontToFontFace", .Enum(6)) is .Some(.Font(f)) && f.is_italic && f.weight == 400 && f.family == "rbxasset://fonts/families/SourceSansPro.json"
+    assert migrated("FontToFontFace", .Enum(18)) is .Some(.Font(f)) && !f.is_italic && f.weight == 500
+    assert migrated("FontToFontFace", .Enum(46)) is .None
+    assert migrated("ContentIdToContent", .ContentId("")) is .Some(.Content(.None))
+    assert migrated("ContentIdToContent", .ContentId("a")) is .Some(.Content(.Uri(uri))) && uri == "a"
+    assert migrated("Int64ToContent", .Int64(7)) is .Some(.Content(.Uri(uri))) && uri == "rbxassetid://7"
+    assert migrated("CornerRadiusToCornerRadii", .Bool(true)) is .None
+}
+
+test "every migration of the database is known" {
+    let d = Database.new()
+    let sample: Vec<Value> = [.Bool(true), .Enum(3), .BrickColor(1), .ContentId("a"), .Int64(1), .UDim(UDim { scale: 1.0, offset: 2 })]
+    let n: u64 = 0
+    for name in class_names() {
+        let .Some(c) = d.class(name) else { continue }
+        for p in c.properties {
+            let .Moved { by, .. } = p.stored else { continue }
+            assert sample.any { v => migrated(by, v) is .Some(_) }
+            n += 1
+        }
+    }
+    assert n > 50
+}
+
+test "24 rotations have a number" {
+    let n: u64 = 0
+    for id in 0..256 {
+        let .Some(c) = rotation(id.to_u8()) else { continue }
+        n += 1
+        assert rotation_id(c) == id
+        // The third column is the cross product of the others, or it would be a mirror.
+        assert !(rotation(id.to_u8()) is .Some(m) && rotation_id(CFrame { x: Vector3 { z: 0.5, ..m.x }, ..m }) != 0)
+    }
+    assert n == 24
+    assert rotation(3) is .Some(c) && c.y.z == -1.0 && c.z.y == 1.0 && c.x.x == 1.0
+    assert rotation(0x0d) is .Some(c) && c.x.y == 1.0 && c.y.z == 1.0 && c.z.x == 1.0
+    assert rotation(0x23) is .Some(c) && c.x.z == -1.0 && c.y.y == -1.0 && c.z.x == -1.0
+}

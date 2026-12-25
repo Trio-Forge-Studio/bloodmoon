@@ -105,8 +105,8 @@ priv fn holds(a: syntax.Ast, id: u32, const_enums: bool) -> bool {
 /// Declares a namespace and all it holds, so that anything can use its exports.
 pub fn Bound.declare_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
     let .Namespace { name, body, mods } = a.nodes[id].data else { return }
-    // Another module's names have to be known for that.
-    if adds_to_module(a, id) { return }
+    // Another module's names have to be known for that, or every file's.
+    if adds_to_module(a, id) || ambient_name(a, id) is .Some(_) { return }
     let ambient = b.scopes[b.scopes.len() - 1].ambient || mods.declared || b.lib
     let sym = NO_SYM
     // `declare module "x"` is found by its path, not by a name.
@@ -302,7 +302,7 @@ priv fn Bound.aliases_in(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
             .ImportAlias { name, target, .. } => {
                 let sym = b.of[name]
                 if sym == NO_SYM || (b.aliases.get_view(sym) is .Some(to) && to.done) { continue }
-                if b.alias_target(a, target) is .Some(to) { b.aliases.insert(sym, to.clone()) }
+                if b.alias_target(a, target) is .Some(to) { b.aliases.insert(sym, to.clone()) } else { b.note_wait(a, sym, target) }
             }
             .ExportList { .. } => b.resolve_list(a, s)
             .Namespace { body, .. } => {
@@ -320,14 +320,22 @@ pub fn Bound.alias_target(b: Bound, a: syntax.Ast, id: u32) -> Option<Target> {
     let to = Target { done: true }
     match a.nodes[id].data {
         .Ident(name) => {
-            to.value = b.find(name, .Value)
-            to.ty = b.find(name, .Type)
-            to.space = b.find(name, .Space)
+            if b.open_alias(name) is .Some(_) { return .None }
+            // `import A = B` only takes a namespace; `B.C` may end in anything.
+            if a.nodes[a.parent(id)].data is .ImportAlias { .. } {
+                let whole = b.whole_space(name)
+                if whole.space is .None { return .None }
+                to.value = whole.value
+                to.ty = whole.ty
+                to.space = whole.space
+            } else {
+                to.value = b.find(name, .Value)
+                to.ty = b.find(name, .Type)
+                to.space = b.find(name, .Space)
+            }
             if to.value is .Some(s) && b.targets.lookup(s) is .Some(t) { to.value = known(t.value) }
             if to.ty is .Some(s) && b.targets.lookup(s) is .Some(t) { to.ty = known(t.ty) }
             if to.space is .Some(s) && b.targets.lookup(s) is .Some(t) { to.space = known(t.space) }
-            // `import A = B` only takes a namespace; `B.C` may end in anything.
-            if to.space is .None && a.nodes[a.parent(id)].data is .ImportAlias { .. } { return .None }
         }
         .Member { object, name, .. } => {
             let .Some(owner) = b.alias_target(a, object) else { return .None }
@@ -348,7 +356,7 @@ pub fn Bound.alias_target(b: Bound, a: syntax.Ast, id: u32) -> Option<Target> {
     .Some(to)
 }
 
-priv fn known(sym: u32) -> Option<u32> { if sym == NO_SYM { .None } else { .Some(sym) } }
+fn known(sym: u32) -> Option<u32> { if sym == NO_SYM { .None } else { .Some(sym) } }
 
 /// Resolves the names on the right of an alias, which the Luau reads.
 pub fn Bound.visit_alias(mut b: Bound, a: syntax.Ast, id: u32) {
@@ -359,22 +367,26 @@ pub fn Bound.visit_alias(mut b: Bound, a: syntax.Ast, id: u32) {
     b.of[first] = NO_SYM
     b.check_isolated_alias(a, id)
     if text == "" { return }
-    if b.find(text, .Value) is .Some(found) {
+    if b.find(text, .Value) is .Some(found) && !b.is_adrift(found) {
         b.of[first] = b.follow(a, first, found, .Value)
         // A module that is not there is reported where it is imported.
         if b.targets.lookup(found) is .Some(t) && t.lost { return }
     }
     let sym = b.of[name]
-    if sym == NO_SYM || (b.aliases.get_view(sym) is .Some(to) && to.done) { return }
+    if sym == NO_SYM { return }
+    let to = b.aliases.lookup(sym) ?? Target {}
+    if to.done { return b.check_alias(a, name, first, to) }
+    b.check_alias_circle(sym)
     if b.find(text, .Space) is .None {
         b.no_space(a, first, text)
         if b.find(text, .Value) is .None && b.find(text, .Type) is .None {
             b.adrift.insert(sym, first)
-            if b.syms[sym].exported { let _ = b.used.insert(sym) }
+            if b.syms[sym].exported && !is_ambient(a, id) { let _ = b.used.insert(sym) }
         }
         return
     }
     let _ = b.report_part(a, target)
+    b.note_barred(a, id, sym, first)
 }
 
 // ---- Reading ----
@@ -425,14 +437,6 @@ pub fn Checker.check_namespace(mut c: Checker, a: syntax.Ast, id: u32) {
     let at_top = a.nodes[up].data is .File(_) | .Namespace { .. } | .Global(_) || (a.nodes[up].data is .Block(_) && a.nodes[a.parent(up)].data is .Namespace { .. } | .Global(_))
     if !at_top { c.report_over(id, .Some(a.first_word(id)), 1235, "A namespace declaration is only allowed at the top level of a namespace or module.") }
     c.statements(a, space_body(a, body))
-}
-
-/// Checks an alias, whose names the binder has resolved.
-pub fn Checker.check_alias(mut c: Checker, a: syntax.Ast, id: u32) {
-    let up = a.parent(id)
-    if !(a.nodes[up].data is .File(_)) && !(a.nodes[a.parent(up)].data is .Namespace { .. }) {
-        c.report(id, 1232, "An import declaration can only be used at the top level of a namespace or module.")
-    }
 }
 
 /// Whether `decl`, an export of a namespace, cannot be assigned from outside.

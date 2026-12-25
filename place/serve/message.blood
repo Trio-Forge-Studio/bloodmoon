@@ -1,0 +1,350 @@
+namespace place.serve
+
+// How Rojo's protocol writes instances, their values and changes in MessagePack.
+
+/// The number of a node as an id of Rojo: 32 digits. 0 is no node.
+pub fn id_text(id: u64) -> str { "0000000000000000${place.hex(id, 16)}" }
+
+/// The number that an id of Rojo has here, or none if it is no id. One of another server is a node that is nowhere.
+pub fn read_id(text: str) -> Option<u64> {
+    if text.len() == 0 { return .None }
+    let n: u64 = 0
+    let is_other = false
+    for i in 0..text.len() {
+        let .Some(digit) = digit_of(text.byte(i)) else { return .None }
+        if n >> 60 != 0 { is_other = true }
+        n = (n << 4) | digit.to_u64()
+    }
+    .Some(if is_other { std.u64.MAX } else { n })
+}
+
+/// What a hexadecimal digit is worth.
+pub fn digit_of(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { return .Some(c - '0') }
+    let small = c | 32
+    if small >= 'a' && small <= 'f' { .Some(small - 'a' + 10) } else { .None }
+}
+
+pub fn put_text(mut w: msgpack.Writer, text: str) {
+    w.write_str_header(text.len().to_u32())
+    w.write_raw_bytes(text)
+}
+
+pub fn put_id(mut w: msgpack.Writer, id: u64) {
+    let digits: [u8; 32] = ['0'; 32]
+    for i in 0..16 { digits[31 - i] = std.enc.hex_digit_lower((id >> (4 * i)) & 15) }
+    w.write_str_header(32)
+    w.write_raw_bytes(digits)
+}
+
+/// Writes `node` and all below it as entries of a map from ids to instances.
+pub fn put_nodes(mut w: msgpack.Writer, node: place.Node, parent: u64, pool: place.Pool) {
+    put_id(mut w, node.id)
+    w.write_map_len(7)
+    put_text(mut w, "Id")
+    put_id(mut w, node.id)
+    put_text(mut w, "Parent")
+    put_id(mut w, parent)
+    put_text(mut w, "Name")
+    put_text(mut w, node.name)
+    put_text(mut w, "ClassName")
+    put_text(mut w, node.class)
+    put_text(mut w, "Properties")
+    let n: u32 = 0
+    for p in node.properties {
+        if is_told(p.value) { n += 1 }
+    }
+    w.write_map_len(n)
+    for p in node.properties {
+        if !is_told(p.value) { continue }
+        put_text(mut w, p.name)
+        put_value(mut w, p.value, pool)
+    }
+    put_text(mut w, "Children")
+    w.write_array_len(node.children.len().to_u32())
+    for c in node.children { put_id(mut w, c.id) }
+    put_text(mut w, "Metadata")
+    put_metadata(mut w, node.origin.keeps_unknown)
+    for c in node.children { put_nodes(mut w, c, node.id, pool) }
+}
+
+/// How many nodes `node` is with all below it.
+pub fn count(node: place.Node) -> u64 {
+    let n: u64 = 1
+    for c in node.children { n += count(c) }
+    n
+}
+
+priv fn put_metadata(mut w: msgpack.Writer, keeps_unknown: bool) {
+    w.write_map_len(1)
+    put_text(mut w, "ignoreUnknownInstances")
+    w.write_bool(keeps_unknown)
+}
+
+/// Rojo leaves these out: a plugin could do nothing with one.
+priv fn is_told(v: place.Value) -> bool { !(v is .SharedString(_)) }
+
+pub fn put_change(mut w: msgpack.Writer, c: Change, pool: place.Pool) {
+    w.write_map_len(3)
+    put_text(mut w, "removed")
+    w.write_array_len(c.removed.len().to_u32())
+    for id in c.removed { put_id(mut w, id) }
+    put_text(mut w, "added")
+    let n: u64 = 0
+    for a in c.added { n += count(a.node) }
+    w.write_map_len(n.to_u32())
+    for a in c.added { put_nodes(mut w, a.node, a.parent, pool) }
+    put_text(mut w, "updated")
+    put_updates(mut w, c.updated, pool)
+}
+
+pub fn put_updates(mut w: msgpack.Writer, all: [Updated], pool: place.Pool) {
+    w.write_array_len(all.len.to_u32())
+    for u in all { put_update(mut w, u, pool) }
+}
+
+priv fn put_update(mut w: msgpack.Writer, u: Updated, pool: place.Pool) {
+    w.write_map_len(5)
+    put_text(mut w, "id")
+    put_id(mut w, u.id)
+    put_text(mut w, "changedName")
+    put_or_nil(mut w, u.name)
+    put_text(mut w, "changedClassName")
+    put_or_nil(mut w, u.class)
+    put_text(mut w, "changedProperties")
+    let n: u32 = 0
+    for p in u.properties {
+        if p.value is .Some(.SharedString(_)) { continue }
+        n += 1
+    }
+    w.write_map_len(n)
+    for p in u.properties {
+        match p.value {
+            .Some(.SharedString(_)) => {}
+            .Some(v) => {
+                put_text(mut w, p.name)
+                put_value(mut w, v, pool)
+            }
+            .None => {
+                put_text(mut w, p.name)
+                w.write_nil()
+            }
+        }
+    }
+    put_text(mut w, "changedMetadata")
+    if u.keeps_unknown is .Some(keeps) { put_metadata(mut w, keeps) } else { w.write_nil() }
+}
+
+pub fn put_or_nil(mut w: msgpack.Writer, text: Option<str>) {
+    if text is .Some(text) { put_text(mut w, text) } else { w.write_nil() }
+}
+
+/// Writes `v` in full, a map from its kind to it: the shape that JSON has, with numbers of the size they are.
+pub fn put_value(mut w: msgpack.Writer, v: place.Value, pool: place.Pool) {
+    w.write_map_len(1)
+    put_text(mut w, place.kind_of(v))
+    match v {
+        .Axes(bits) => put_bits(mut w, bits, place.AXES)
+        .Faces(bits) => put_bits(mut w, bits, place.FACES)
+        .BinaryString(bytes) => put_base64(mut w, bytes)
+        .SharedString(i) | .NetAssetRef(i) => put_base64(mut w, pool.blobs[i.to_u64()])
+        .Bool(b) => w.write_bool(b)
+        .BrickColor(n) => w.write_uint16(n)
+        .Enum(n) => w.write_uint32(n)
+        .Int32(n) => w.write_int64(n.to_i64())
+        .Int64(n) => w.write_int64(n)
+        .SecurityCapabilities(n) => w.write_uint64(n)
+        .Float32(x) => w.write_f32(x)
+        .Float64(x) => w.write_f64(x)
+        .CFrame(c) | .OptionalCFrame(.Some(c)) => put_cframe(mut w, c)
+        .OptionalCFrame(.None) => w.write_nil()
+        .Color3(c) => put_vector3(mut w, c)
+        .Vector3(c) => put_vector3(mut w, c)
+        .Color3uint8(c) => put_rgb(mut w, c)
+        .Vector2(p) => put_vector2(mut w, p)
+        .NumberRange(p) => put_vector2(mut w, p)
+        .Vector2int16(p) => put_whole(mut w, [p.x, p.y])
+        .Vector3int16(p) => put_whole(mut w, [p.x, p.y, p.z])
+        .Region3int16(r) => {
+            w.write_array_len(2)
+            put_whole(mut w, [r.min.x, r.min.y, r.min.z])
+            put_whole(mut w, [r.max.x, r.max.y, r.max.z])
+        }
+        .Region3(r) => {
+            w.write_array_len(2)
+            put_vector3(mut w, r.min)
+            put_vector3(mut w, r.max)
+        }
+        .Ray(r) => {
+            w.write_map_len(2)
+            put_text(mut w, "origin")
+            put_vector3(mut w, r.min)
+            put_text(mut w, "direction")
+            put_vector3(mut w, r.max)
+        }
+        .Rect(r) => {
+            w.write_array_len(2)
+            put_vector2(mut w, r.min)
+            put_vector2(mut w, r.max)
+        }
+        .UDim(d) => put_udim(mut w, d)
+        .UDim2(d) => {
+            w.write_array_len(2)
+            put_udim(mut w, d.x)
+            put_udim(mut w, d.y)
+        }
+        .ColorSequence(points) => {
+            put_keypoints(mut w, points.len())
+            for p in points {
+                w.write_map_len(2)
+                put_float(mut w, "time", p.time)
+                put_text(mut w, "color")
+                put_vector3(mut w, p.color)
+            }
+        }
+        .NumberSequence(points) => {
+            put_keypoints(mut w, points.len())
+            for p in points {
+                w.write_map_len(3)
+                put_float(mut w, "time", p.time)
+                put_float(mut w, "value", p.value)
+                put_float(mut w, "envelope", p.envelope)
+            }
+        }
+        .PhysicalProperties(.None) => put_text(mut w, "Default")
+        .PhysicalProperties(.Some(p)) => {
+            w.write_map_len(6)
+            put_float(mut w, "density", p.density)
+            put_float(mut w, "friction", p.friction)
+            put_float(mut w, "elasticity", p.elasticity)
+            put_float(mut w, "frictionWeight", p.friction_weight)
+            put_float(mut w, "elasticityWeight", p.elasticity_weight)
+            put_float(mut w, "acousticAbsorption", p.acoustic_absorption)
+        }
+        .String(text) => put_text(mut w, text)
+        .ContentId(text) => put_text(mut w, text)
+        .Ref(id) => put_id(mut w, id)
+        .UniqueId(id) => put_text(mut w, place.unique_text(id))
+        .Tags(names) => {
+            w.write_array_len(names.len().to_u32())
+            for name in names { put_text(mut w, name) }
+        }
+        .Attributes(all) => {
+            w.write_map_len(all.len().to_u32())
+            for a in all {
+                put_text(mut w, a.name)
+                put_value(mut w, a.value, pool)
+            }
+        }
+        .Font(f) => {
+            w.write_map_len(4)
+            put_text(mut w, "family")
+            put_text(mut w, f.family)
+            put_text(mut w, "weight")
+            put_text(mut w, place.weight_name(f.weight))
+            put_text(mut w, "style")
+            put_text(mut w, if f.is_italic { "Italic" } else { "Normal" })
+            put_text(mut w, "cachedFaceId")
+            put_or_nil(mut w, f.cached_face)
+        }
+        .MaterialColors(colors) => {
+            w.write_map_len(colors.len().to_u32())
+            for i in 0..colors.len() {
+                put_text(mut w, place.MATERIALS[i])
+                put_rgb(mut w, colors[i])
+            }
+        }
+        .EnumItem(e) => {
+            w.write_map_len(2)
+            put_text(mut w, "type")
+            put_text(mut w, e.kind)
+            put_text(mut w, "value")
+            w.write_uint32(e.value)
+        }
+        .Content(.None) => put_text(mut w, "None")
+        .Content(.Uri(uri)) => {
+            w.write_map_len(1)
+            put_text(mut w, "Uri")
+            put_text(mut w, uri)
+        }
+        .Content(.Object(id)) => {
+            w.write_map_len(1)
+            put_text(mut w, "Object")
+            put_id(mut w, id)
+        }
+        .AssetContentMap(m) => {
+            w.write_map_len(if m.bundle != 0 { 2 } else { 1 })
+            if m.bundle != 0 {
+                put_text(mut w, "bundleAssetId")
+                w.write_int64(m.bundle)
+            }
+            put_text(mut w, "entries")
+            w.write_map_len(m.entries.len().to_u32())
+            for e in m.entries {
+                put_text(mut w, e.key)
+                put_base64(mut w, e.bytes)
+            }
+        }
+    }
+}
+
+priv fn put_base64(mut w: msgpack.Writer, bytes: [u8]) { put_text(mut w, std.enc.base64_str(bytes, .Standard)) }
+
+priv fn put_float(mut w: msgpack.Writer, name: str, x: f32) {
+    put_text(mut w, name)
+    w.write_f32(x)
+}
+
+priv fn put_keypoints(mut w: msgpack.Writer, n: u64) {
+    w.write_map_len(1)
+    put_text(mut w, "keypoints")
+    w.write_array_len(n.to_u32())
+}
+
+priv fn put_whole(mut w: msgpack.Writer, all: [i16]) {
+    w.write_array_len(all.len.to_u32())
+    for n in all { w.write_int64(n.to_i64()) }
+}
+
+priv fn put_rgb(mut w: msgpack.Writer, c: place.Rgb) {
+    w.write_array_len(3)
+    w.write_uint8(c.r)
+    w.write_uint8(c.g)
+    w.write_uint8(c.b)
+}
+
+priv fn put_vector2(mut w: msgpack.Writer, p: place.Vector2) {
+    w.write_array_len(2)
+    w.write_f32(p.x)
+    w.write_f32(p.y)
+}
+
+priv fn put_vector3(mut w: msgpack.Writer, p: place.Vector3) {
+    w.write_array_len(3)
+    w.write_f32(p.x)
+    w.write_f32(p.y)
+    w.write_f32(p.z)
+}
+
+priv fn put_udim(mut w: msgpack.Writer, d: place.UDim) {
+    w.write_array_len(2)
+    w.write_f32(d.scale)
+    w.write_int64(d.offset.to_i64())
+}
+
+priv fn put_cframe(mut w: msgpack.Writer, c: place.CFrame) {
+    w.write_map_len(2)
+    put_text(mut w, "position")
+    put_vector3(mut w, c.at)
+    put_text(mut w, "orientation")
+    w.write_array_len(3)
+    put_vector3(mut w, c.x)
+    put_vector3(mut w, c.y)
+    put_vector3(mut w, c.z)
+}
+
+priv fn put_bits(mut w: msgpack.Writer, bits: u8, names: [str]) {
+    let all = [i for i in 0..names.len if (bits >> i.to_u8()) & 1 == 1]
+    w.write_array_len(all.len().to_u32())
+    for i in all { put_text(mut w, names[i]) }
+}

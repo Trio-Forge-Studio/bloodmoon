@@ -1,0 +1,403 @@
+-- The host itself, as the command starts it, on small projects that are only in memory.
+local json = require("../roblox/json")
+local help = require("./roblox_world")
+
+local own = (string.match(host.read("script"), "^(.*)/") or ".") .. "/../host.luau"
+local code = host.compile(host.read(own))
+
+-- What the folders of a project are in the game.
+local PLACES = { out = "TS", include = "include", node_modules = "packages" }
+
+-- Each file of `files` by its path in the project. What ends in `.text` is a script without a file of its own. Answers the
+-- events of every spec's file, by its name. `options`: `dir` is where the project is, `path` changes what the job says of
+-- paths, `more` are instances beside those of the files, `code` is what stands first in `tree.code`, and the rest goes into the job.
+local function run(files: { [string]: string }, specs: { string }, options: any?): any
+	local job = if options then table.clone(options) else {}
+	local dir, given = job.dir or "/game", job.path or function(path: string): string
+		return path
+	end
+	local more, texts_before = job.more or {}, job.code or ""
+	job.dir, job.path, job.more, job.code = nil, nil, nil, nil
+	job.tree, job.specs = given(`{dir}/tree.json`), {}
+	for i, spec in specs do
+		job.specs[i] = given(`{dir}/{spec}`)
+	end
+
+	local storage: any = { name = "ReplicatedStorage", class = "ReplicatedStorage", children = more }
+	local tree: any = { has_around = false, code = `{dir}/tree.code`, root = { name = "g", class = "DataModel", children = { storage } } }
+	local texts = { job = json.encode(job), [tree.code] = texts_before }
+	for path, text in files do
+		local parts = string.split(path, "/")
+		local file = table.remove(parts) :: string
+		parts[1] = PLACES[parts[1]]
+		local stem, ending = string.match(file, "^(.*)%.(%a+)$")
+		if stem ~= "init" then
+			table.insert(parts, stem :: string)
+		end
+		local at = storage
+		for _, name in parts do
+			local found = nil
+			for _, child in at.children do
+				found = if child.name == name then child else found
+			end
+			if not found then
+				found = { name = name, class = "Folder", children = {} }
+				table.insert(at.children, found)
+			end
+			at = found
+		end
+		at.class, at.source = "ModuleScript", `{dir}/{path}`
+		if ending == "text" then
+			at.source = { at = #texts[tree.code], size = #text }
+			texts[tree.code] ..= text
+		else
+			texts[at.source] = text
+		end
+		tree.has_around = tree.has_around or stem == "init.spec"
+		tree.runtime = tree.runtime or (if stem == "RuntimeLib" then at.source else nil)
+	end
+	texts[job.tree] = json.encode(tree)
+
+	local told = {}
+	local env: any = setmetatable({
+		host = setmetatable({
+			read = function(path: string): string?
+				return texts[path]
+			end,
+			tell = function(text: string)
+				table.insert(told, text)
+			end,
+		}, { __index = host }),
+		require = function(name: string): any
+			return require("../" .. string.match(name, "^%./(.*)") :: string)
+		end,
+	}, { __index = _G })
+	assert(host.load(code, "@" .. own, env))()
+
+	local by_file = {}
+	for _, line in string.split(table.concat(told), "\n") do
+		if line ~= "" then
+			local event = json.decode(line)
+			local name = string.match(event.file, "([^/\\]+)%.spec%.luau$") :: string
+			by_file[name] = by_file[name] or { tests = {} }
+			if event.kind == "test" then
+				table.insert(by_file[name].tests, event)
+			else
+				by_file[name].file = event
+			end
+		end
+	end
+	return by_file
+end
+
+local function message(done: any): string
+	return if done.file.failures[1] then done.file.failures[1].message else "none"
+end
+
+local JEST = {
+	["node_modules/@rbxts/jest-globals/src/init.lua"] = "error('the real one was loaded')",
+	["node_modules/@rbxts/jest-utils/init.lua"] = "return {}",
+}
+local TOP = "local jest = require(game.ReplicatedStorage.packages['@rbxts']['jest-globals'].src)\n"
+
+local tests = {}
+
+tests["a spec sees what the project says of its instances"] = function()
+	local files = table.clone(JEST)
+	files["out/a.spec.luau"] = TOP .. [[
+jest.it("reads", function()
+	local text, part = game.ReplicatedStorage.text, game.ReplicatedStorage.part
+	jest.expect(text.Value).toBe("a long text")
+	jest.expect(part.Size).toEqual(Vector3.new(4, 1, 2))
+end)
+jest.it("raises", function()
+	print(game.ReplicatedStorage.part.CustomPhysicalProperties)
+end)
+return nil]]
+	local done = run(files, { "out/a.spec.luau" }, {
+		code = "a long text",
+		more = {
+			{ name = "text", class = "StringValue", properties = { Value = { String = { at = 0, size = 11 } } } },
+			{
+				name = "part",
+				class = "Part",
+				properties = {
+					Size = { Vector3 = { 4, 1, 2 } },
+					CustomPhysicalProperties = { PhysicalProperties = "Default" },
+				},
+			},
+		},
+	}).a
+	help.same(message(done), "none")
+	help.same(#done.tests[1].failures, 0)
+	help.raises(function()
+		error(done.tests[2].failures[1].message, 0)
+	end, "The value of Part.CustomPhysicalProperties does not exist in bloodmoon test")
+end
+
+tests["a spec that does not load does not hide the others"] = function()
+	local files = table.clone(JEST)
+	files["out/broken.luau"] = "local t = nil\nreturn t.x"
+	files["out/a.spec.luau"] = "return require(script.Parent.broken)"
+	files["out/b.spec.luau"] = "local x = = 5"
+	files["out/c.spec.luau"] = "game:GetService('ReplicatedStorage'):WaitForChild('Nothing')"
+	files["out/d.spec.luau"] = "return {}"
+	files["out/e.spec.luau"] = TOP .. "return nil"
+	files["out/f.spec.luau"] = [[return function()
+		it("works", function()
+			print("hello")
+			local run = game:GetService("RunService")
+			expect(run:IsServer() and run:IsClient() and not run:IsRunning()).to.equal(true)
+		end)
+	end]]
+	files["node_modules/@rbxts/lunit/out/init.lua"] = "return {}"
+	files["out/h.spec.luau"] = "return { a = require(game.ReplicatedStorage.packages['@rbxts'].lunit.out) }"
+	files["out/g.spec.luau"] = "return require(game.ReplicatedStorage.packages['@rbxts']['jest-utils'])"
+	local specs = {}
+	for i, name in { "a", "b", "c", "d", "e", "gone", "g", "h", "f" } do
+		specs[i] = `out/{name}.spec.luau`
+	end
+	local done = run(files, specs)
+	for name, text in
+		{
+			a = "ReplicatedStorage.TS.broken:2: attempt to index nil with 'x'",
+			b = "ReplicatedStorage.TS.b.spec:1: ",
+			c = "It waits for",
+			d = "there are no tests in this file",
+			e = "Your test suite must contain at least one test.",
+			gone = "no place for this file",
+			g = "a spec can only import @rbxts/jest-globals",
+			h = "@rbxts/lunit is not supported. A spec can use @rbxts/jest-globals or TestEZ.",
+		}
+	do
+		if not string.find(message(done[name]), text, 1, true) then
+			error(`{name}: expected "{text}", got "{message(done[name])}"`)
+		end
+	end
+	assert(string.find(done.a.file.failures[1].trace, "ReplicatedStorage.TS.broken:2", 1, true), "the trace is not that of the cause")
+	help.same(done.f.tests[1].status, "passed")
+	help.same(done.f.tests[1].output[1].text, "hello")
+end
+
+tests["a package gets the runtime library from _G, and mocks its promises"] = function()
+	local files = table.clone(JEST)
+	files["include/RuntimeLib.lua"] = "return { name = 'the library', Promise = require(script.Parent.Promise) }"
+	files["include/Promise.lua"] = "return { resolve = function(v) return { resolved = v } end }"
+	files["out/data.text"] = "return { a = { 1, 2 } }"
+	files["out/a.spec.luau"] = "local TS = _G[script]\n" .. TOP .. [[
+		jest.it("a", function()
+			jest.expect(TS.name).toBe("the library")
+			jest.expect(jest.jest.fn().mockResolvedValue(5)()).toEqual({ resolved = 5 })
+			jest.expect(require(script.Parent.data)).toEqual({ a = { 1, 2 } })
+		end)
+		return nil]]
+	local done = run(files, { "out/a.spec.luau" })
+	help.same(message(done.a), "none")
+	help.same(done.a.tests[1].failures[1] and done.a.tests[1].failures[1].message, nil)
+
+	files["include/RuntimeLib.lua"] = nil :: any
+	done = run(files, { "out/a.spec.luau" })
+	assert(string.find(message(done.a), "there is no include/RuntimeLib.lua", 1, true), message(done.a))
+end
+
+tests["TestEZ: an init.spec is around all specs of its folder"] = function()
+	local function hooks(name: string): string
+		return `return function() beforeEach(function(context) print("{name}") end) it("of {name}", function() end) end`
+	end
+	local done = run({
+		["out/init.spec.luau"] = "_G.is_set = true " .. hooks("outer"),
+		["out/deep/init.spec.luau"] = hooks("inner"),
+		["out/deep/a.spec.luau"] = [[local is_set = _G.is_set
+			return function() it("a", function() expect(is_set).to.equal(true) end) end]],
+	}, { "out/deep/a.spec.luau", "out/deep/init.spec.luau" })
+	for name, wanted in { a = "a", init = "of inner" } do
+		help.same(message(done[name]), "none")
+		help.same(#done[name].tests, 1)
+		local test = done[name].tests[1]
+		help.same(test.path[1], wanted)
+		help.same(test.status, "passed")
+		help.same(test.output[1].text, "outer")
+		help.same(test.output[2].text, "inner")
+	end
+end
+
+tests["modules, time and globals can be mocked"] = function()
+	local files = table.clone(JEST)
+	files["out/dice.luau"] = "return { roll = function() return math.random(6) end }"
+	files["out/game.luau"] = [[local dice = require(script.Parent.dice)
+		local wait = task.wait
+		return function() print("rolling") wait(4) return dice.roll() end]]
+	files["out/a.spec.luau"] = TOP .. [[
+		local jest, it, expect = jest.jest, jest.it, jest.expect
+		it("mocks a module", function()
+			expect(jest.mock("./dice", function() return { roll = function() return 7 end } end).useFakeTimers()).toBe(jest)
+			local spy = jest.spyOn(jest.globalEnv, "print")
+			spy.mockImplementation(function() end)
+			local play, got = require(script.Parent.game), nil
+			task.spawn(function() got = play() end)
+			jest.advanceTimersByTime(3999)
+			expect(got).toBe(nil)
+			jest.advanceTimersByTime(1)
+			expect(got).toBe(7)
+			expect(spy).toHaveBeenCalledWith("rolling")
+			jest.useRealTimers()
+			jest.restoreAllMocks()
+		end)
+		it("and has the real one again", function()
+			jest.unmock(script.Parent.dice).resetModules()
+			jest.spyOn(jest.globalEnv.math, "random").mockReturnValue(3)
+			expect(require(script.Parent.game)()).toBe(3)
+		end)
+		it("waits for a timer that nobody runs", function()
+			jest.useFakeTimers()
+			task.wait(1)
+		end)
+		return nil]]
+	local done = run(files, { "out/a.spec.luau" }).a
+	help.same(message(done), "none")
+	for i = 1, 2 do
+		help.same(done.tests[i].failures[1] and done.tests[i].failures[1].message, nil)
+	end
+	help.same(#done.tests[1].output, 0)
+	assert(string.find(done.tests[3].failures[1].message, "1 fake timer", 1, true), done.tests[3].failures[1].message)
+end
+
+tests["a spec sees the date of today, and time that starts anew"] = function()
+	local began = os.time()
+	local done = run({
+		["out/a.spec.luau"] = [[return function() it("a", function()
+			print(os.time())
+			print(DateTime.now().UnixTimestamp)
+			print(math.floor(tick()))
+			print(os.clock() < 10001)
+		end) end]],
+	}, { "out/a.spec.luau" }).a
+	help.same(message(done), "none")
+	local output = done.tests[1].output
+	for i = 1, 3 do
+		local seconds = tonumber(output[i].text) :: number
+		assert(seconds >= began and seconds <= os.time() + 1, `{i}: {seconds} is not now, {began}`)
+	end
+	help.same(output[4].text, "true")
+end
+
+-- `--watch` runs a spec again when one of these files has changed.
+tests["a spec names the files it has loaded, and no others"] = function()
+	local files = {
+		["out/data.luau"] = "return require(script.Parent.inner)",
+		["out/inner.text"] = "return 1",
+		["out/broken.luau"] = "error('no')",
+		["out/unused.luau"] = "return 1",
+		["out/a.spec.luau"] = "return function() it('a', function() require(script.Parent.data) end) end",
+		["out/b.spec.luau"] = "return require(script.Parent.broken)",
+	}
+	local done = run(files, { "out/a.spec.luau", "out/b.spec.luau" })
+	for name, wanted in { a = "TS.a.spec TS.data", b = "TS.b.spec TS.broken" } do
+		local names = {}
+		for module, file in done[name].file.names do
+			local place = string.match(module, "^ReplicatedStorage%.(.*)$") :: string
+			table.insert(names, place)
+			assert(string.find(file, string.sub(place, 4), 1, true), file)
+		end
+		table.sort(names)
+		help.list(names, wanted)
+	end
+end
+
+tests["what one spec changes is not there for the next"] = function()
+	local files = {}
+	for _, name in { "a", "b" } do
+		files[`out/{name}.spec.luau`] = [[return function()
+			it("is new", function()
+				expect(_G.left).to.equal(nil)
+				expect(require(script.Parent.shared).left).to.equal(nil)
+				expect(workspace:FindFirstChild("left")).to.equal(nil)
+				_G.left, require(script.Parent.shared).left = 1, 1
+				Instance.new("Folder", workspace).Name = "left"
+				expect(function() string.left = 1 end).to.throw("readonly")
+			end)
+		end]]
+	end
+	files["out/shared.luau"] = "return {}"
+	local done = run(files, { "out/a.spec.luau", "out/b.spec.luau" })
+	for _, name in { "a", "b" } do
+		help.same(message(done[name]), "none")
+		help.same(done[name].tests[1].failures[1] and done[name].tests[1].failures[1].message, nil)
+	end
+end
+
+-- A loop that never ends is stopped with its test, also within `pcall`, another thread or a sort.
+tests["a test that never waits fails with its line, and the others go on"] = function()
+	local done = run({
+		["out/a.spec.luau"] = [[return function()
+			it("hangs", function()
+				while true do end
+			end)
+			it("hangs where nothing is thrown", function()
+				pcall(function()
+					while true do pcall(function() end) end
+				end)
+			end)
+			it("hangs in a thread", function()
+				task.spawn(function()
+					while true do end
+				end)
+			end)
+			it("hangs after a wait", function()
+				task.wait(1)
+				table.sort({ 1, 2, 3 }, function(a, b) while true do end return a < b end)
+			end)
+			it("is well", function()
+				task.wait(2)
+				expect(1).to.equal(1)
+			end)
+		end]],
+		["out/b.spec.luau"] = "\nwhile true do end",
+		["out/c.spec.luau"] = "return function() it('is well', function() end) end",
+	}, { "out/a.spec.luau", "out/b.spec.luau", "out/c.spec.luau" }, { pause = 0.05 })
+	for i, line in { 3, 7, 12, 17 } do
+		local failures = done.a.tests[i].failures
+		help.same(#failures, 1)
+		assert(string.find(failures[1].message, "without a wait", 1, true), failures[1].message)
+		assert(string.find(failures[1].trace, `TS.a.spec:{line}`, 1, true), failures[1].trace)
+	end
+	help.same(done.a.tests[5].status, "passed")
+	help.same(message(done.a), "none")
+	assert(string.find(message(done.b), "without a wait", 1, true), message(done.b))
+	assert(string.find(done.b.file.failures[1].trace, "TS.b.spec:2", 1, true), done.b.file.failures[1].trace)
+	help.same(done.c.tests[1].status, "passed")
+end
+
+tests["a script without a file is named by its place in the game"] = function()
+	local done = run({
+		["node_modules/lib/part.text"] = "local t = nil\nreturn t.x",
+		["out/a.spec.luau"] = "return require(game.ReplicatedStorage.packages.lib.part)",
+	}, { "out/a.spec.luau" })
+	local place = "ReplicatedStorage.packages.lib.part:2"
+	help.same(message(done.a), `{place}: attempt to index nil with 'x'`)
+	assert(string.find(done.a.file.failures[1].trace, place, 1, true), done.a.file.failures[1].trace)
+end
+
+tests["paths of Windows"] = function()
+	local done = run({
+		["out/a.luau"] = "return 5",
+		["out/a.spec.luau"] = "return function() it('a', function() expect(require(script.Parent.a)).to.equal(5) end) end",
+	}, { "out/a.spec.luau" }, {
+		dir = "C:/Users/Zoé/a b",
+		path = function(path: string): string
+			return (string.gsub(path, "/", "\\"))
+		end,
+	})
+	help.same(message(done.a), "none")
+	help.same(done.a.tests[1].failures[1] and done.a.tests[1].failures[1].message, nil)
+	help.same(done.a.file.file, "C:\\Users\\Zoé\\a b\\out\\a.spec.luau")
+end
+
+tests["what is printed can be no text"] = function()
+	local done = run({
+		["out/a.spec.luau"] = [[return function() it("a", function() print("\255é\0") end) end]],
+	}, { "out/a.spec.luau" })
+	help.same(done.a.tests[1].output[1].text, "???\0")
+end
+
+return tests

@@ -9,6 +9,8 @@ pub struct Said {
     pub is_ok: bool
     /// Its warnings, or what is wrong.
     pub text: str
+    /// What the next build says when this one still stands, if that is something else.
+    pub later: Option<str> = .None
 }
 
 /// Where the last build with the same words is kept, and what tells it from others.
@@ -19,6 +21,9 @@ priv struct Place {
 
 /// Changes with the way it is written down.
 const FORM: str = "bloodmoon build 1"
+/// What `--verbose` says of such a build. roblox-ts has none like it.
+const STANDS: str = "nothing has changed since the last build"
+
 /// Builds the project that `args` name from the folder `here`, unless the last such build stands.
 /// `own` tells this Bloodmoon from any other; without it nothing is kept. `shared` stands for
 /// the declarations of its packages when it is given.
@@ -50,7 +55,10 @@ pub fn build_again(args: Vec<str>, here: str, style: report.Style, own: Option<s
 
 /// Builds it, whatever was built before.
 priv fn build_said(args: Vec<str>, here: str, style: report.Style, mut held: Held) -> Said needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
-    try { Said { is_ok: true, text: build_with(command(args, here)?, mut held)?.show(style) } } catch { why => Said { is_ok: false, text: why.show(style) } }
+    let said = try { Said { is_ok: true, text: build_with(command(args, here)?, mut held)?.show(style) } } catch { why => Said { is_ok: false, text: why.show(style) } }
+    let steps = std.mem.replace(mut held.steps, Steps {})
+    if !steps.is_on || style == report.Style.Json { return said }
+    Said { is_ok: said.is_ok, text: steps.among(said.text), later: .Some("$STANDS\n${said.text}".trim_end().clone()) }
 }
 
 priv fn style_name(style: report.Style) -> str {
@@ -128,8 +136,9 @@ priv fn begin(place: Place) -> Option<Start> needs { std.sys.Fs } {
 /// Answers whether it could.
 priv fn keep(place: Place, t: Trace, said: Said) -> bool needs { std.sys.Fs } {
     let out = std.bytes.Bytes.new()
+    let text = said.later.clone() ?? said.text.clone()
     out.push_str(place.key)
-    out.push_str("${if said.is_ok { "ok" } else { "wrong" }} ${said.text.len()}\n${said.text}\n")
+    out.push_str("${if said.is_ok { "ok" } else { "wrong" }} ${text.len()}\n$text\n")
     // The project's own files first: those are what changes.
     for is_own in [true, false] {
         for q in t.asked {

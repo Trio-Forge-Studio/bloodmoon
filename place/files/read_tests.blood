@@ -1,0 +1,76 @@
+namespace place.files
+
+// What a project of the repository cannot hold: links, folders with nothing in them. What is expected is what Rojo did.
+
+/// The sourcemap of all that the project in `dir` makes, or why there is none.
+priv fn map_of(dir: str) -> str needs { std.sys.Fs } {
+    let kit = place.Kit.new()
+    try {
+        let p = read(dir, mut kit)?
+        sourcemap(p.root, Mapping { home: p.settings.home.clone(), has_all: true }).replace(",\"className\":", ":").replace("\"name\":", "").replace("\"filePaths\":", "").replace("\"children\":", "").replace("\"", "")
+    } catch {
+        place.Problem { text, .. } => text
+    }
+}
+
+priv fn put(dir: str, path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(rojo.parent("$dir/$path"))?
+    std.sys.write_text("$dir/$path", text)?
+}
+
+test "an empty folder is a Folder" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("place")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path()
+        put(dir, "default.project.json", "{\"name\": \"g\", \"tree\": {\"$$path\": \"src\"}}")?
+        std.sys.Fs.make_dir_all("$dir/src/a")?
+        assert map_of(dir) == "{g:Folder,[default.project.json],[{a:Folder}]}"
+    }
+}
+
+test "links are followed, and written as Rojo does" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("place")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path()
+        put(dir, "default.project.json", "{\"name\": \"g\", \"tree\": {\"$$path\": \"src\"}}")?
+        put(dir, "real/a.luau", "")?
+        put(dir, "real/a.meta.json", "{}")?
+        put(dir, "real/i/init.luau", "")?
+        put(dir, "real/i/init.meta.json", "{}")?
+        put(dir, "p.json", "{\"tree\": {\"$$className\": \"Part\"}}")?
+        std.sys.Fs.make_dir_all("$dir/src/p")?
+        std.sys.Fs.symlink("../real", "$dir/src/k")?
+        std.sys.Fs.symlink("../real/a.luau", "$dir/src/f.server.luau")?
+        std.sys.Fs.symlink("nope", "$dir/src/gone.luau")?
+        std.sys.Fs.symlink("../../p.json", "$dir/src/p/default.project.json")?
+        assert map_of(dir) == "{g:Folder,[default.project.json],[{f:Script,[real/a.luau]},{k:Folder,[{a:ModuleScript,[real/a.luau,src/k/a.meta.json]},{i:ModuleScript,[real/i/init.luau,src/k/i/init.meta.json]}]},{p:Part,[src/p/default.project.json]}]}"
+        std.sys.Fs.symlink("..", "$dir/src/z")?
+        assert map_of(dir) == "this link leads to a folder that it is in"
+    }
+}
+
+test "a part of a tree is read again as it was read first" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("place")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path()
+        put(dir, "default.project.json", "{\"name\": \"g\", \"emitLegacyScripts\": false, \"tree\": {\"$$className\": \"DataModel\", \"Workspace\": {\"$$path\": \"src\", \"$$properties\": {\"Gravity\": {\"Float32\": 5}}}}}")?
+        put(dir, "src/a.server.luau", "1")?
+        put(dir, "src/b.luau", "1")?
+        let kit = place.Kit.new()
+        let p = read(dir, mut kit)?
+        let old = p.root.children[0].clone()
+        put(dir, "src/a.server.luau", "2")?
+        std.sys.Fs.remove("$dir/src/b.luau")?
+        let script = read_again(mut p, old.children[0], old.class, mut kit)?
+        assert script is .Some(n) && n.name == "a" && n.property("Source") is .Some(.String(code)) && code == "2" && n.property("RunContext") is .Some(.Enum(1))
+        assert read_again(mut p, old.children[1], old.class, mut kit)? is .None
+        let whole = read_again(mut p, old, "DataModel", mut kit)?
+        assert whole is .Some(n) && n.class == "Workspace" && n.children.len() == 1 && n.property("Gravity") is .Some(.Float32(_))
+        let root = p.root.clone()
+        assert read_again(mut p, root, "", mut kit)? is .Some(n) && n.name == "g" && n.origin.files.len() == p.root.origin.files.len()
+    }
+}

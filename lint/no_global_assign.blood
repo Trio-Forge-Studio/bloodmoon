@@ -1,0 +1,31 @@
+namespace lint
+
+/// What JavaScript has by itself, as ESLint counts it up to ECMAScript 2026.
+const OWN_NAMES: [str; 71] = [
+    "Array", "Boolean", "constructor", "Date", "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent", "Error", "escape", "eval",
+    "EvalError", "Function", "hasOwnProperty", "Infinity", "isFinite", "isNaN", "isPrototypeOf", "Math", "NaN", "Number", "Object", "parseFloat",
+    "parseInt", "propertyIsEnumerable", "RangeError", "ReferenceError", "RegExp", "String", "SyntaxError", "toLocaleString", "toString", "TypeError",
+    "undefined", "unescape", "URIError", "valueOf", "JSON", "ArrayBuffer", "DataView", "Float32Array", "Float64Array", "Int16Array", "Int32Array",
+    "Int8Array", "Intl", "Map", "Promise", "Proxy", "Reflect", "Set", "Symbol", "Uint16Array", "Uint32Array", "Uint8Array", "Uint8ClampedArray",
+    "WeakMap", "WeakSet", "Atomics", "SharedArrayBuffer", "BigInt", "BigInt64Array", "BigUint64Array", "globalThis", "AggregateError",
+    "FinalizationRegistry", "WeakRef", "Float16Array", "Iterator", "AsyncDisposableStack", "DisposableStack"
+]
+
+/// `no-global-assign`: something else given to a name that JavaScript has by itself.
+priv fn no_global_assign(mut l: Look, a: syntax.Ast, id: u32) {
+    if !(a.nodes[id].data is .File(_)) { return }
+    l.learn_names(a)
+    let hits: Vec<Hit> = []
+    let last: Option<u32> = .None
+    for u in l.names.uses {
+        // A default in a pattern writes once more.
+        if u.name is .Some(_) || !u.how.writes() || last == Option<u32>.Some(u.id) { continue }
+        last = .Some(u.id)
+        let name = used_name(a, u.id)
+        if !is_own_name(name) || l.lists("exceptions", name) { continue }
+        hits.push(Hit { start: a.nodes[u.id].start, end: a.nodes[u.id].end, text: "Read-only global '$name' should not be modified." })
+    }
+    l.report_all(hits)
+}
+
+priv fn is_own_name(name: str) -> bool { project.one_of(OWN_NAMES, name) || name == "SuppressedError" || name == "Temporal" }

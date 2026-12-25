@@ -1,0 +1,160 @@
+namespace lint
+
+/// `no-useless-assignment`: a name is given a value that nothing reads before it gets another, or before the
+/// function ends.
+priv fn no_useless_assignment(mut l: Look, a: syntax.Ast, id: u32) {
+    if !(a.nodes[id].data is .File(_)) { return }
+    l.learn_names(a)
+    let hits = useless_values(l.names, a)
+    l.report_all(hits)
+}
+
+priv fn useless_values(n: Names, a: syntax.Ast) -> Vec<Hit> {
+    let owners = owners_of(n)
+    let means: Map<u32, u64> = Map.new()
+    // Whose code gives its own names something, that is read somewhere. The others need no look.
+    let is_busy = [false for _ in n.scopes]
+    for u in n.uses {
+        let .Some(name) = u.name else { continue }
+        if !u.how.writes() { continue }
+        means.insert(u.id, name)
+        let owner = owners[u.from]
+        if owners[n.names[name].scope] == owner && n.is_read(name) { is_busy[owner] = true }
+    }
+    let hits: Vec<Hit> = []
+    for owner in 0..n.scopes.len() {
+        if !is_busy[owner] { continue }
+        let f = flow_of(a, n.scopes[owner].node)
+        // By name, in the order they stand.
+        let by_name: Map<u64, Vec<u64>> = Map.new()
+        for at in 0..f.given.len() {
+            let .Some(name) = means.lookup(f.given[at].id) else { continue }
+            if owners[n.names[name].scope] != owner || n.is_exported(a, name) { continue }
+            let known = by_name.remove(name) ?? []
+            known.push(at)
+            known.sort_by { x, y => f.given[x].start.cmp(f.given[y].start) }
+            by_name.insert(name, known)
+        }
+        for name in by_name.keys_view() {
+            let all = by_name.lookup(name) ?? []
+            for at in all {
+                if is_value_used(n, a, f, owners, name, all, at) { continue }
+                let g = f.given[at]
+                hits.push(Hit { start: g.start, end: g.end, text: "The value assigned to '${n.names[name].text}' is not used in subsequent statements." })
+            }
+        }
+    }
+    hits
+}
+
+/// For each scope the one whose code runs with it: of a function, a field, a static block or the file.
+priv fn owners_of(n: Names) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for s in n.scopes {
+        let is_own = s.kind is .File | .Func | .Field | .StaticBlock
+        let owner = if is_own { out.len() } else { out[s.up] }
+        out.push(owner)
+    }
+    out
+}
+
+priv fn Names.is_read(n: Names, name: u64) -> bool { n.names[name].uses.any { u => n.uses[u].how.reads() } }
+
+/// Whether the file exports the name, so that others can read it.
+priv fn Names.is_exported(n: Names, a: syntax.Ast, name: u64) -> bool {
+    if n.names[name].scope != 0 { return false }
+    if n.names[name].uses.any({ u => a.nodes[a.parent(n.uses[u].id)].data is .Specifier { .. } }) { return true }
+    n.names[name].defs.any { d =>
+        let at = if d.kind == DefKind.Variable { a.parent(d.node) } else { d.node }
+        match a.nodes[at].data {
+            .Var { mods, .. } | .Func { mods, .. } | .Class { mods, .. } => mods.exported
+            _ => false
+        }
+    }
+}
+
+/// Whether what stands in the bytes `start..end` runs after `g` has its value. What makes the value does not.
+priv fn Given.is_before(g: Given, start: u32, end: u32) -> bool {
+    if start < g.end { return false }
+    if g.from is .Some(made) { !(made.0 <= start && end <= made.1) } else { true }
+}
+
+/// Whether that stands between the name and its value, as in `let { a, b = a } = c`.
+priv fn Given.is_around(g: Given, start: u32, end: u32) -> bool {
+    if g.from is .Some(made) { g.end <= start && end <= made.0 } else { false }
+}
+
+/// Whether something may read what `f.given[at]` gives to `name`. `all` are the places that give it something.
+priv fn is_value_used(n: Names, a: syntax.Ast, f: Flow, owners: Vec<u64>, name: u64, all: Vec<u64>, at: u64) -> bool {
+    let own = f.given[at]
+    // What a `try` does may be seen by its `catch`, wherever it stops.
+    if f.tried.any({ t => t.0 <= own.start && own.end <= t.1 }) { return true }
+    let next = given_after(f, all, at)
+    let later: Vec<(u64, Option<u64>)> = []
+    let has_later = false
+    for u in n.names[name].uses {
+        let used = n.uses[u]
+        if !used.how.reads() { continue }
+        // Who knows when that function runs?
+        if owners[used.from] != owners[n.names[name].scope] { return true }
+        let start = a.nodes[used.id].start
+        let end = start + used_name(a, used.id).len().to_u32()
+        let places = f.places.lookup(used.id) ?? []
+        if own.is_before(start, end) && (own.is_around(start, end) || own.on.any({ s => places.contains(s) })) {
+            if next is .Some(other) && f.given[other].is_before(start, end) { continue }
+            return true
+        }
+        if next is .Some(_) { continue }
+        if !has_later {
+            later = stretches_after(f, all, at)
+            has_later = true
+        }
+        for (stretch, first) in later {
+            if !places.contains(stretch) { continue }
+            if first is .Some(other) && f.given[other].is_before(start, end) { continue }
+            return true
+        }
+    }
+    // Nobody reads the name at all: that is for `no-unused-vars` to say.
+    !n.is_read(name)
+}
+
+/// The first of `all` that gives the name another value on the same stretch as `f.given[at]`, after it.
+priv fn given_after(f: Flow, all: Vec<u64>, at: u64) -> Option<u64> {
+    let own = f.given[at]
+    for i in all {
+        let g = f.given[i]
+        if i == at || !g.on.any({ s => own.on.contains(s) }) { continue }
+        if own.is_before(g.start, g.end) { return .Some(i) }
+        // `a = (a = 1)`
+        if g.from is .Some(made) && made.0 <= own.start && own.end <= made.1 { return .Some(i) }
+    }
+    .None
+}
+
+/// The stretches that can run after `f.given[at]`, up to those that give the name something else. Each with
+/// the first of `all` on it.
+priv fn stretches_after(f: Flow, all: Vec<u64>, at: u64) -> Vec<(u64, Option<u64>)> {
+    let own = f.given[at]
+    let out: Vec<(u64, Option<u64>)> = []
+    let is_seen = [false for _ in f.after]
+    let queue: Vec<u64> = []
+    for s in own.on { queue.append_copy(f.after[s]) }
+    let from: u64 = 0
+    while from < queue.len() {
+        let stretch = queue[from]
+        from += 1
+        if is_seen[stretch] { continue }
+        is_seen[stretch] = true
+        let first: Option<u64> = .None
+        for i in all {
+            if f.given[i].on.contains(stretch) && !f.given[i].is_around(own.start, own.end) {
+                first = .Some(i)
+                break
+            }
+        }
+        if first is .None { queue.append_copy(f.after[stretch]) }
+        out.push((stretch, first))
+    }
+    out
+}

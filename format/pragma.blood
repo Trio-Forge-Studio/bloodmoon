@@ -1,0 +1,166 @@
+namespace format
+
+// `@format` and `@noformat` in the first comment of a file, as `language-js/pragma.js` of Prettier
+// and its jest-docblock 30.5.0 read and write them.
+
+priv struct DocBlock {
+    /// The line `#!...`, or nothing.
+    shebang: str = ""
+    /// What follows the first comment.
+    rest: str = ""
+    /// The lines of the comment that are no pragma.
+    comments: str = ""
+    /// Name and value, in the order of the names.
+    pragmas: Vec<(str, str)> = []
+}
+
+/// Whether a file says that it is to be formatted.
+pub fn has_pragma(text: str) -> bool { doc_block(text).has("format", "prettier") }
+
+/// Whether a file says that it is to stay as it is.
+pub fn has_ignore_pragma(text: str) -> bool { doc_block(text).has("noformat", "noprettier") }
+
+/// A text that has no `@format`, with one.
+pub fn insert_pragma(text: str) -> str {
+    let d = doc_block(text)
+    let out = std.bytes.Bytes.new()
+    if d.shebang != "" { out.push_str("${d.shebang}\n") }
+    let comments = trimmed(d.comments)
+    if comments == "" && d.pragmas.len() == 0 {
+        out.push_str("/** @format */")
+    } else {
+        out.push_str("/**\n")
+        if comments != "" {
+            for line in comments.split("\n") { out.push_str(" * $line\n") }
+            out.push_str(" *\n")
+        }
+        out.push_str(" * @format\n")
+        // Those of one name stand together.
+        let done: Vec<str> = []
+        for first in d.pragmas {
+            if done.contains(first.0) { continue }
+            done.push(first.0.clone())
+            for p in d.pragmas { if p.0 == first.0 { out.push_str(" * ${trimmed("@${p.0} ${p.1}")}\n") } }
+        }
+        out.push_str(" */")
+    }
+    out.push_str(if d.rest.starts_with("\n") { "\n" } else { "\n\n" })
+    out.push_str(d.rest)
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn DocBlock.has(d: DocBlock, a: str, b: str) -> bool {
+    for p in d.pragmas { if p.0 == a || p.0 == b { return true } }
+    false
+}
+
+priv fn doc_block(text: str) -> DocBlock {
+    let d = DocBlock {}
+    let start: u64 = 0
+    if text.starts_with("#!") {
+        let end = text.find("\n") ?? text.len()
+        d.shebang = text[..end].clone()
+        start = std.num.min(end + 1, text.len())
+    }
+    d.rest = text[start..].clone()
+    let from: u64 = 0
+    while from < d.rest.len() {
+        let c = std.text.decode_char(d.rest, from)
+        if !is_js_space(c.c) { break }
+        from += c.len
+    }
+    if !d.rest.matches_at(from, "/*") { return d }
+    // The second star of `/**` is only the first one of `*/` when nothing else ends the comment.
+    let is_double = d.rest.matches_at(from, "/**")
+    let end = d.rest.find_from("*/", from + (if is_double { 3 } else { 2 })) ?? d.rest.len()
+    let is_short = end == d.rest.len() && is_double && d.rest.matches_at(from, "/**/")
+    if is_short { end = from + 2 }
+    if end == d.rest.len() { return d }
+    // Of `/**/` only the last slash is left when `/**` is taken away.
+    let inner = if is_short { "/" } else { d.rest[from + (if is_double { 3 } else { 2 })..end].clone() }
+    if inner.contains("\u{2028}") || inner.contains("\u{2029}") { return d }
+    d.rest = d.rest[end + 2..].clone()
+    d.read_lines(inner)
+    d
+}
+
+/// Reads what stands between `/**` and `*/`.
+priv fn DocBlock.read_lines(mut d: DocBlock, inner: str) {
+    let lines = [without_star(line) for line in inner.split("\n")]
+    // A pragma goes on in the next line, unless that is the last one.
+    let i: u64 = 0
+    while i < lines.len() {
+        while i + 2 < lines.len() && without_spaces(lines[i]).starts_with("@") && goes_on(lines[i + 1]) is .Some(more) {
+            let line = without_spaces(lines[i])
+            lines[i] = "${without_last_spaces(line)} $more"
+            let _ = try lines.remove(i + 1)
+        }
+        i += 1
+    }
+    lines = trimmed_end(std.text.join(lines, "\n")).split("\n")
+    let comments: Vec<str> = []
+    for line in lines {
+        let text = without_spaces(line)
+        let end: u64 = 1
+        while end < text.len() && !is_js_space(std.text.decode_char(text, end).c) { end += std.text.decode_char(text, end).len }
+        if !text.starts_with("@") || end == 1 {
+            comments.push(line.clone())
+            continue
+        }
+        d.pragmas.push((text[1..end].clone(), without_line_comment(without_spaces(text[end..].clone()))))
+    }
+    let all = std.text.join(comments, "\n")
+    let from: u64 = 0
+    while from < all.len() && all.byte(from) == '\n' { from += 1 }
+    d.comments = trimmed_end(all[from..].clone())
+}
+
+/// What a line adds to the pragma before it.
+priv fn goes_on(line: str) -> Option<str> {
+    let text = without_spaces(line)
+    if text.len() < 2 || text.contains("@") || text.contains("//") { return .None }
+    let first = std.text.decode_char(text, 0)
+    if is_js_space(first.c) || first.len == text.len() { return .None }
+    let short = without_last_spaces(text)
+    .Some(if short.len() == first.len { text[..first.len + 1].clone() } else { short })
+}
+
+/// Without the ` * ` a line of a comment begins with.
+priv fn without_star(line: str) -> str {
+    let text = without_spaces(line)
+    if !text.starts_with("*") { return line.clone() }
+    if text.starts_with("* ") { text[2..].clone() } else { text[1..].clone() }
+}
+
+priv fn without_spaces(line: str) -> str {
+    let from: u64 = 0
+    while from < line.len() && line.byte(from) == ' ' { from += 1 }
+    line[from..].clone()
+}
+
+priv fn without_last_spaces(line: str) -> str {
+    let to = line.len()
+    while to > 0 && line.byte(to - 1) == ' ' { to -= 1 }
+    line[..to].clone()
+}
+
+priv fn trimmed_end(text: str) -> str {
+    // Whatever stands before the first character that is no space is kept.
+    let short = trimmed(text)
+    if short == "" { return "" }
+    let from = text.find(short) ?? 0
+    text[..from + short.len()].clone()
+}
+
+/// Without `// ...` at the end of a value.
+priv fn without_line_comment(value: str) -> str {
+    let at: u64 = 0
+    while (try value.find_from("//", at)) is .Ok(found) {
+        if found == 0 { return "" }
+        let before = value[..found].clone()
+        let short = trimmed_end(before)
+        if short.len() < before.len() { return short }
+        at = found + 1
+    }
+    value.clone()
+}

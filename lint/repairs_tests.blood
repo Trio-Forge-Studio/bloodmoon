@@ -1,0 +1,527 @@
+namespace lint
+
+// Where the plugin's fix would break the code or change what it means, ours is another, or none.
+
+/// Whether `rule` makes the second of each pair out of the first, in a file that begins with `head`.
+priv fn repairs(library: syntax.Ast, rule: str, head: str, pairs: Vec<(str, str)>) -> bool needs { std.sys.Stdio } {
+    let before = head.clone()
+    let after = head.clone()
+    for p in pairs {
+        before.push("\n${p.0}")
+        after.push("\n${p.1}")
+    }
+    for text in [before.clone(), after.clone()] {
+        let a = read_with(library, "a.ts", "$text\n}\n")
+        if a.problems.len() > 0 || a.files.len() == library.files.len() {
+            std.sys.Stdio.eprintln("$rule: ${if a.problems.len() > 0 { a.problems[0].text.clone() } else { "it does not parse" }}")
+            return false
+        }
+    }
+    let config = just([rule.clone()])
+    let now = "$before\n}\n"
+    for _ in 0..ROUNDS {
+        let a = read_with(library, "a.ts", now)
+        let c = check.check(a)
+        let .Some(next) = fixed(now, file(a, mut c, a.files.len() - 1, config)) else { break }
+        now = next.clone()
+    }
+    let wanted = "$after\n}\n"
+    if now == wanted { return true }
+    std.sys.Stdio.eprintln("$rule: ${apart(now, wanted)}")
+    false
+}
+
+/// A pair for code that has a problem but no fix.
+priv fn left(text: str) -> (str, str) { (text.clone(), text.clone()) }
+
+priv fn pair(before: str, after: str) -> (str, str) { (before.clone(), after.clone()) }
+
+test "fixes of operators keep the parentheses that count" {
+    provide { std.sys.Host } {
+        let head = "declare const v3: Vector3;\ndeclare const n: number;\ndeclare const later: Promise<Vector3>;\ndeclare const inner: { v: Vector3 } | undefined;\ndeclare function use(...args: Array<unknown>): number;\nexport async function all() {"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-object-math", head, [
+            pair("use(2 * (v3));", "use(v3.mul(2));"),
+            pair("use((2) * v3);", "use(v3.mul(2));"),
+            pair("use((2) * (v3));", "use((v3.mul(2)));"),
+            pair("use(2 * (v3 + v3));", "use((v3.add(v3)).mul(2));"),
+            pair("use((2) * (v3 + v3));", "use(((v3.add(v3)).mul(2)));"),
+            pair("use(2 * await later);", "use((await later).mul(2));"),
+            pair("use(2 * (inner?.v));", "use((inner?.v).mul(2));"),
+            pair("use((use(), 2) * v3);", "use(v3.mul((use(), 2)));"),
+            pair("use(v3 * (2 + n));", "use(v3.mul(2 + n));"),
+            pair("use(v3 + (v3 - v3));", "use(v3.add(v3.sub(v3)));"),
+            pair("use(v3 + (n > 1 ? v3 : v3));", "use(v3.add(n > 1 ? v3 : v3));"),
+            pair("use(v3 + (use(), v3));", "use(v3.add((use(), v3)));"),
+            pair("use(v3 - v3 - v3);", "use(v3.sub(v3).sub(v3));"),
+            pair("use(v3 - (v3) - v3);", "use(v3.sub(v3).sub(v3));"),
+            pair("use(v3 as Vector3 + v3);", "use((v3 as Vector3).add(v3));"),
+            pair("use(await later + v3);", "use((await later).add(v3));"),
+            pair("use(new Vector3 + v3);", "use((new Vector3).add(v3));"),
+            pair("use((v3) - ((v3)));", "use((v3).sub(((v3))));"),
+            pair("use(v3 /* a ) + */ + v3);", "use(v3.add(v3));"),
+            pair("use((v3) /* + */ + (v3));", "use((v3).add(v3));"),
+            pair("use((v3) // why\n+ v3);", "use((v3).add(v3));"),
+            pair("use(-(v3 + v3));", "use((v3.add(v3)).mul(-1));"),
+            pair("use(-await later);", "use((await later).mul(-1));"),
+            pair("if (n > 1) return-v3;", "if (n > 1) return v3.mul(-1);"),
+            pair("if (n > 2) return(2) * v3;", "if (n > 2) return v3.mul(2);")
+        ])
+    }
+}
+
+test "fixes of .new() make what was called" {
+    provide { std.sys.Host } {
+        let head = "declare const nested: { inner?: { Class: Vector3Constructor }; list: Array<{ Class: Vector3Constructor }> };\ndeclare const maybe: Vector3Constructor | undefined;\ndeclare function get(): { Class: Vector3Constructor };\ndeclare function use(...args: Array<unknown>): number;\nclass Plain {}\nexport class Orphan extends Plain {\nagain() { return super.new(); }\n}\nexport function all(n: number) {"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-post-fix-new", head, [
+            pair("use((CFrame.new)());", "use(new CFrame());"),
+            pair("use(get().Class.new(1));", "use(new (get().Class)(1));"),
+            pair("use(nested.list[0].Class.new(1));", "use(new nested.list[0].Class(1));"),
+            pair("use((nested.inner?.Class).new());", "use(new (nested.inner?.Class)());"),
+            pair("use(CFrame.new()?.Position);", "use(new CFrame()?.Position);"),
+            pair("if (n > 1) return(CFrame).new(1);", "if (n > 1) return new CFrame(1);"),
+            left("use(maybe?.new());"),
+            left("use(CFrame.new?.());"),
+            left("use((CFrame.new)?.());"),
+            left("use(nested.inner?.Class.new());"),
+            left("use(nested?.inner!.Class.new());")
+        ])
+    }
+}
+
+test "fixes of sizes keep parentheses and question marks, and write no call where none can stand" {
+    provide { std.sys.Host } {
+        let head = "declare const list: Array<number>;\ndeclare const maybe: Array<number> | undefined;\ndeclare const map: Map<string, number>;\ndeclare const later: Promise<Array<number>>;\ndeclare const inner: { list: Array<number> } | undefined;\ndeclare const text: string;\ndeclare function use(...args: Array<unknown>): number;\nexport async function all() {"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/size-method", head, [
+            pair("use((list).length);", "use(list.size());"),
+            pair("use((maybe ?? list).length);", "use((maybe ?? list).size());"),
+            pair("use((maybe as Array<number>).length);", "use((maybe as Array<number>).size());"),
+            pair("use((list satisfies Array<number>).length);", "use((list satisfies Array<number>).size());"),
+            pair("use((await later).length);", "use((await later).size());"),
+            pair("use((text + \"a\").length);", "use((text + \"a\").size());"),
+            pair("use((new Map<string, number>).size);", "use((new Map<string, number>).size());"),
+            pair("use(maybe?.length);", "use(maybe?.size());"),
+            pair("use(inner?.list.length);", "use(inner?.list.size());"),
+            pair("use((inner?.list).length);", "use((inner?.list).size());"),
+            pair("if (map.size > 1) return(list).length;", "if (map.size() > 1) return list.size();"),
+            left("map.size!();"),
+            left("(map.size as unknown as () => number)();"),
+            left("(map?.size)();"),
+            left("(map?.size!)();"),
+            left("list.length = 0;"),
+            left("(list.length as number) = 0;"),
+            left("list.length++;"),
+            left("[list.length] = [1];"),
+            left("({ a: list.length } = { a: 1 });"),
+            left("for (list.length of list) {}"),
+            left("use(new list.length.Class());"),
+            left("use(new (list.length)());")
+        ])
+    }
+}
+
+test "fixes of tuples keep statements apart" {
+    provide { std.sys.Host } {
+        let head = "declare function get(): LuaTuple<[number, string]>;\ndeclare const pair: LuaTuple<[number, string]>;\ndeclare const words: IterableFunction<LuaTuple<[number, string]>>;\ndeclare function use(...args: Array<unknown>): number;\nexport function all(n: number) {\nlet one: number;"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/misleading-lua-tuple-checks", head, [
+            pair("one = get();", "[one] = get();"),
+            pair("(one) = get();", "[one] = get();"),
+            pair("use(1)\none = get()", "use(1)\n;[one] = get()"),
+            pair("if (n > 1) one = get()", "if (n > 1) [one] = get()"),
+            pair("one = get()", ";[one] = get()"),
+            pair("if (n > 1) { use(1) }\none = get()", "if (n > 1) { use(1) }\n[one] = get()"),
+            pair("pair as LuaTuple<[number, string]> && use(2)", ";(pair as LuaTuple<[number, string]>)[0] && use(2)"),
+            pair("for ((one) of words) {}", "for ([one] of words) {}")
+        ])
+    }
+}
+
+test "names that are not the library's get no fix" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        assert repairs(library, "roblox-ts/prefer-task-library", "function delay(callback: () => void) { callback(); }\nexport function all(wait: () => void) {", [
+            left("wait();"),
+            left("delay(() => {});"),
+            pair("spawn(() => {});", "task.spawn(() => {});")
+        ])
+        assert repairs(library, "roblox-ts/prefer-task-library", "import * as task from \"./b\";\nexport function all() {", [left("wait();")])
+        assert repairs(library, "roblox-ts/prefer-get-players", "declare const Players: Players;\nexport function one(Players: Instance) { return Players.GetChildren(); }\nexport function all() {", [
+            pair("Players.GetChildren();", "Players.GetPlayers();")
+        ])
+        assert repairs(library, "roblox-ts/no-object-math", "interface Vector3 { x: number }\nexport function all(a: Vector3) {", [
+            left("print(a + a, a * 2 + a, -a);"),
+            pair("print(new Vector2() + new Vector2());", "print(new Vector2().add(new Vector2()));")
+        ])
+        assert repairs(library, "roblox-ts/misleading-lua-tuple-checks", "type LuaTuple<T> = { first: T };\nexport function all(a: LuaTuple<number>) {", [
+            left("if (a) {}"),
+            left("const b = a;")
+        ])
+        assert repairs(library, "roblox-ts/no-post-fix-new", "export function all(a: { new: any }, b: { [name: string]: () => number }, c: { new: () => void } | undefined, d: any) {", [
+            left("a.new();"),
+            left("b.new();"),
+            left("c.new();"),
+            pair("d.new();", "new d();")
+        ])
+    }
+}
+
+test "a const assertion stands without parentheses, and apart from the words beside it" {
+    provide { std.sys.Host } {
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/prefer-as-const", "declare function use(...args: Array<unknown>): number;\nexport function all() {", [
+            pair("use(\"a\" as (\"a\"));", "use(\"a\" as const);"),
+            pair("use(<((1))>1);", "use(<const>1);"),
+            pair("use(\"a\" as\"a\");", "use(\"a\" as const);"),
+            pair("use(\"a\" as \"a\"as string);", "use(\"a\" as const as string);")
+        ])
+    }
+}
+
+test "fixes of loops keep parentheses, lists and comments" {
+    provide { std.sys.Host } {
+        let head = "declare const o: { a: number };\nlet key: string;\nlet async: string;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-for-in", head, [
+            pair("for (key in o) {}", "for (key of o) {}"),
+            pair("for ((key) in (o)) {}", "for ((key) of (o)) {}"),
+            pair("for ((key)in(o)) {}", "for ((key)of(o)) {}"),
+            pair("for (const k in (o)) {}", "for (const k of (o)) {}"),
+            pair("for (const k in key, o) {}", "for (const k of (key, o)) {}"),
+            pair("for (const k /* a in b */ in /* o */ o) {}", "for (const k /* a in b */ of /* o */ o) {}"),
+            pair("for (const k // why\nin o) {}", "for (const k // why\nof o) {}"),
+            left("for (async in o) {}")
+        ])
+    }
+}
+
+test "a colon becomes a dot where a name follows" {
+    provide { std.sys.Host } {
+        let head = "declare const made: Instance;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-implicit-self", head, [
+            pair("game:GetService(\"Players\");", "game.GetService(\"Players\");"),
+            pair("game:Workspace.Destroy();", "game.Workspace.Destroy();"),
+            pair("game:/* why */Destroy();", "game./* why */Destroy();"),
+            pair("game // why\n:Destroy()", "game // why\n.Destroy()"),
+            left(";game:(made.Destroy)();"),
+            left("game:((made.Destroy()));"),
+            left("game:(made?.FindFirstChild(\"a\"))!.Destroy();"),
+            left("game:new Instance(\"Part\").Destroy();"),
+            left("game:\"text\".size();")
+        ])
+    }
+}
+
+test "a function that uses its name keeps it" {
+    provide { std.sys.Host } {
+        let head = "declare function use(...args: Array<unknown>): number;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-function-expression-name", head, [
+            pair("use(function name() {});", "use(function() {});"),
+            pair("use(function*name() {});", "use(function*() {});"),
+            pair("use(function/* a */name() {});", "use(function/* a */() {});"),
+            pair("use(function // why\nname() {});", "use(function // why\n() {});"),
+            pair("use(function\nname() {});", "use(function() {});"),
+            pair("use(function name() { return () => { const name = 1; return name; }; });", "use(function() { return () => { const name = 1; return name; }; });"),
+            pair("use(function name() { return { name: 1 }.name; });", "use(function() { return { name: 1 }.name; });"),
+            left("use(function name(n: number): number { return n <= 1 ? 1 : n * name(n - 1); });"),
+            left("use(function name() { return () => name; });"),
+            left("use(function name() { return { name }; });"),
+            left("use(function name(a = name) {});"),
+            left("use(function name() { const f: typeof name = use; });")
+        ])
+    }
+}
+
+test "private names lose their sign only when the plain one is free" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        assert repairs(library, "roblox-ts/no-private-identifier", "export function all() {", [
+            pair("class One { #x = 1; f() { return this.#x; } }", "class One { private x = 1; f() { return this.x; } }"),
+            pair("class Two { static #new = 1; #y = 1; }", "class Two { static #new = 1; private y = 1; }"),
+            left("class Three { #x = 1; x = 2; }")
+        ])
+        assert repairs(library, "roblox-ts/no-private-identifier", "interface Both { x: number }\nclass Both { #x = 1; }\nexport function all() {", [])
+        assert repairs(library, "roblox-ts/no-private-identifier", "interface Open { [key: string]: unknown }\nclass Open { #x = 1; }\nexport function all() {", [])
+    }
+}
+
+test "any becomes unknown where that means the same" {
+    provide { std.sys.Host } {
+        let head = "interface Named { a: number }\nexport function all(value: Named, text: string) {"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-any [{ \"fixToUnknown\": true }]", head, [
+            pair("const a: any = value;", "const a: unknown = value;"),
+            pair("const b = value as any as string;", "const b = value as unknown as string;"),
+            pair("const c = (list: any, ...more: any[]): any => list;", "const c = (list: unknown, ...more: unknown[]): unknown => list;"),
+            pair("type D = Map<any, any>;", "type D = Map<unknown, unknown>;"),
+            pair("type E<T> = T extends any ? () => any : never;", "type E<T> = T extends unknown ? () => unknown : never;"),
+            pair("type F = Record<string, any>;", "type F = Record<string, unknown>;"),
+            left("type G = Record<any, string>;"),
+            left("type H = (value: any) => void;"),
+            left("type I<T> = T extends (...args: any[]) => void ? 1 : 2;"),
+            left("type J = new (value: any) => Named;"),
+            left("type K = { (value: any): void; [key: any]: number };"),
+            left("type L = Named[any];"),
+            left("type M = `a$${any}`;"),
+            left("type N = { [K in any]: 1 };"),
+            left("type O = any extends string ? 1 : 2;"),
+            left("function p<T extends string = any>(value: T) {}"),
+            left("const q: number = value as any;"),
+            left("print(value as any, <any>text);")
+        ])
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-any", head, [left("const a: any = value;")])
+    }
+}
+
+test "tuples become arrays where the function is at hand" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        let head = "declare const given: LuaTuple<[number, string]>;\ndeclare const plain: [number, string];\ndeclare const some: unknown;\ndeclare function use<T>(...args: Array<unknown>): number;\ninterface Pairs { get(): LuaTuple<[number]> }\nexport function all() {"
+        assert repairs(library, "roblox-ts/no-user-defined-lua-tuple", head, [
+            pair("function a(): LuaTuple<[number, string]> { return $$tuple(1, \"a\"); }", "function a(): [number, string] { return [1, \"a\"]; }"),
+            pair("function b(): LuaTuple<[number]> { return $$tuple((use(), 2)); }", "function b(): [number] { return [(use(), 2)]; }"),
+            pair("function c(): LuaTuple<[number, number]> { return $$tuple( // why\n1, // one\n2, /* two */); }", "function c(): [number, number] { return [ // why\n1, // one\n2, /* two */]; }"),
+            pair("function d(): LuaTuple<[number]> { return $$tuple<[number]>(/* one */ 1); }", "function d(): [number] { return [/* one */ 1]; }"),
+            pair("function e(): LuaTuple<[number, string]> { return plain as LuaTuple<[number, string]>; }", "function e(): [number, string] { return plain; }"),
+            pair("const f = (given) as LuaTuple<[number, string]>;", "const f = (given);"),
+            pair("const g = given /* why */ as LuaTuple<[number, string]>;", "const g = given /* why */ ;"),
+            pair("const h: LuaTuple<[number, string]> = given;", "const h: [number, string] = given;"),
+            pair("class I { get(): LuaTuple<[number]> { return $$tuple(1); } }", "class I { get(): [number] { return [1]; } }"),
+            pair("let j: LuaTuple<[number] | [string]>;", "let j: [number] | [string];"),
+            left("let k: LuaTuple<[number] | [string]>[];"),
+            left("const l = some as LuaTuple<[number]>;"),
+            left("const m = (given as unknown) as LuaTuple<[number]>;"),
+            left("const n = some as () => LuaTuple<[number]>;"),
+            left("const o = some as IterableFunction<LuaTuple<[number]>>;"),
+            left("type P = LuaTuple<[number]>;"),
+            left("use<LuaTuple<[number]>>(some);"),
+            left("class Q implements Pairs { get(): LuaTuple<[number]> { return $$tuple(1); } }"),
+            left("use((): LuaTuple<[number]> => $$tuple(1));"),
+            left("const r = () => { return $$tuple(1); };"),
+            left("function s(value: string): LuaTuple<[number]>;\nfunction s(value: number): LuaTuple<[number]>;\nfunction s(value: unknown): LuaTuple<[number]> { return $$tuple(1); }"),
+            left("let t: LuaTuple</* why */ [number]>;")
+        ])
+        assert repairs(library, "roblox-ts/no-user-defined-lua-tuple", "type LuaTuple<T> = { first: T };\nfunction $$tuple(value: number): LuaTuple<[number]> { return { first: [value] }; }\nexport function all() {", [
+            left("function a(): LuaTuple<[number]> { return $$tuple(1); }"),
+            left("let b: LuaTuple<[number]>;")
+        ])
+    }
+}
+
+test "names of JavaScript that Roblox does not have are neither written nor trusted" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        let rule = "@typescript-eslint/no-explicit-any [{ \"fixToUnknown\": true }]"
+        assert repairs(library, rule, "export function all() {", [
+            left("let a: keyof any;"),
+            pair("let b: any;", "let b: unknown;")
+        ])
+        assert repairs(library, rule, "declare global { type PropertyKey = string | number | symbol }\nexport function all() {", [
+            pair("let a: keyof any;", "let a: PropertyKey;"),
+            pair("let b: keyof (any);", "let b: PropertyKey;")
+        ])
+        assert repairs(library, rule, "declare global { type PropertyKey = string | number | symbol }\ntype PropertyKey = 1;\nexport function all() {", [left("let a: keyof any;")])
+        assert repairs(library, "@typescript-eslint/no-inferrable-types", "declare function String(value: unknown): \"a\" | \"b\";\ndeclare const NaN: any;\nexport function all() {", [
+            left("let a: string = String(1);"),
+            left("let b: number = -NaN;"),
+            pair("let c: symbol = Symbol(\"c\");", "let c = Symbol(\"c\");"),
+            pair("const d: undefined = undefined;", "const d = undefined;"),
+            left("let h: undefined = undefined;"),
+            left("const i: symbol = Symbol();"),
+            left("const e: number = 1;"),
+            left("const f: boolean = !c;"),
+            pair("const g: string = `$${e}`;", "const g = `$${e}`;")
+        ])
+        assert repairs(library, "@typescript-eslint/no-inferrable-types", "declare global { function String(value: unknown): \"a\" | \"b\" }\nexport function all() {", [left("let a: string = String(1);")])
+    }
+}
+
+test "what something writes to later stays a variable" {
+    provide { std.sys.Host } {
+        assert repairs(bloodmoon.installed()?, "prefer-const", "declare const o: { c: { d: number; e: number } };\ndeclare const list: Array<Array<number>>;\ndeclare function use(...args: Array<unknown>): number;\nexport function all() {", [
+            left("let { c: { d, e } } = o, f = 1;"),
+            left("f = 2;"),
+            left("let [[g, h]] = list, i = 1;"),
+            left("use(() => i++);"),
+            pair("let { c: { d: j, e: k } } = o, l = 1;", "const { c: { d: j, e: k } } = o, l = 1;")
+        ])
+    }
+}
+
+test "an import goes without a trace in what is around it" {
+    provide { std.sys.Host } {
+        let head = "declare function use(...args: Array<unknown>): unknown;"
+        assert repairs(bloodmoon.installed()?, "unused-imports/no-unused-imports", head, [
+            pair("import a, { b }from \"c\";", "import a from \"c\";"),
+            pair("import d, { e, }from \"c\";", "import d from \"c\";"),
+            pair("import f , { g }from \"c\";", "import f from \"c\";"),
+            left("use(a, d, f)\nimport h from \"c\"\n(use as () => void)()"),
+            left("use()\nimport i from \"c\";\n[1].size()"),
+            left("use()\nimport j from \"c\"; // behind\n`a`.size()"),
+            pair("use();\nimport k from \"c\"\n(use as () => void)()", "use();\n(use as () => void)()"),
+            pair("use()\nimport l from \"c\"\nuse()", "use()\nuse()"),
+            pair("export function all() {", "export function all() {")
+        ])
+    }
+}
+
+test "a type gets its small name where nothing depends on the other" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        let rule = "@typescript-eslint/no-wrapper-object-types"
+        assert repairs(library, rule, "export function all() {", [
+            left("let a: String, b: Number;"),
+            pair("let c: Symbol, d: Boolean, e: Object;", "let c: symbol, d: boolean, e: object;")
+        ])
+        assert repairs(library, rule, "declare global { interface Object { own: number } }\nexport function all() {", [left("let a: Object;")])
+    }
+}
+
+test "a cast stays where it says that a function is meant, and a statement stays one" {
+    provide { std.sys.Host } {
+        let head = "declare const a: number | undefined;\ndeclare const made: () => number;\ndeclare const maybe: (() => number) | undefined;\ndeclare const later: Promise<number>;\ndeclare let v: number;\ndeclare function use(...args: Array<unknown>): number;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "no-extra-boolean-cast", head, [
+            left("if (!!made) use(1);"),
+            left("if (!!(made)) use(1); else made();"),
+            left("if (!!later) use(1);"),
+            left("use(!!made ? 1 : 2);"),
+            pair("if (!!made) made();", "if (made) made();"),
+            pair("use(!!made ? made() : 2);", "use(made ? made() : 2);"),
+            pair("if (!!maybe) use(1);", "if (maybe) use(1);"),
+            pair("use(!!!made);", "use(!made);"),
+            pair("use(1)\n!!(v = 1) ? use(1) : use(2)", "use(1)\n;(v = 1) ? use(1) : use(2)"),
+            pair("use(1)\n!![a] ? use(1) : use(2)", "use(1)\n;[a] ? use(1) : use(2)"),
+            pair("use(1)\n!!`$${a}` ? use(1) : use(2)", "use(1)\n;`$${a}` ? use(1) : use(2)"),
+            pair("use(1)\n!!-v ? use(1) : use(2);", "use(1)\n;-v ? use(1) : use(2);"),
+            pair("use(1)\n!!v ? use(1) : use(2);", "use(1)\nv ? use(1) : use(2);"),
+            left("!!{ a }.a ? use(1) : use(2);"),
+            left("use(() => !!{ a }.a ? 1 : 2);"),
+            pair("if (!!{ a }.a) use(1);", "if ({ a }.a) use(1);")
+        ])
+        assert repairs(bloodmoon.installed()?, "no-extra-boolean-cast [{ \"enforceForLogicalOperands\": true }]", head, [
+            left("if (!!made && v > 1) use(1);"),
+            left("if (v > 1 && !!made) use(1);"),
+            left("use(!(!!made && v > 1));"),
+            pair("if (!!made && made() > 1) use(1);", "if (made && made() > 1) use(1);"),
+            pair("if (v > 1 && !!made) made();", "if (v > 1 && made) made();"),
+            pair("use(!(!!made || v > 1));", "use(!(made || v > 1));")
+        ])
+    }
+}
+
+test "what can only stand in a block keeps its braces" {
+    provide { std.sys.Host } {
+        let head = "declare const a: boolean;\ndeclare function use(...args: Array<unknown>): number;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "curly [\"multi\"]", head, [
+            left("if (a) { type Local = number; }"),
+            left("if (a) { interface Shape { x: number } }"),
+            left("if (a) use(1); else { type Local = string; }"),
+            left("while (a) { enum Kind { One } }"),
+            left("if (a) { ; }"),
+            pair("while (a) { ; }", "while (a)  ; "),
+            pair("if (a) use(1); else { ; }", "if (a) use(1); else  ; "),
+            pair("if (a) { use(1); }", "if (a)  use(1); "),
+            pair("if (a) use(1); else{use(2);}", "if (a) use(1); else use(2);")
+        ])
+    }
+}
+
+test "what the program declares for all files is its own" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        let head = "declare global {\n\tnamespace Mine { interface Vector3 { X: number } }\n\tinterface Vector3 { mine: number }\n\tfunction wait(why: string): void;\n}\ndeclare const mine: Mine.Vector3;\ndeclare const real: Vector3;\ndeclare function use(...args: Array<unknown>): number;\nexport function all() {"
+        assert repairs(library, "roblox-ts/no-object-math", head, [left("use(mine + mine);"), pair("use(real + real);", "use(real.add(real));")])
+        assert repairs(library, "roblox-ts/prefer-task-library", head, [left("wait(\"a\");"), pair("spawn(use);", "task.spawn(use);")])
+    }
+}
+
+test "array types stay types, and mean the array of the library" {
+    provide { std.sys.Host } {
+        let rule = "@typescript-eslint/array-type"
+        assert repairs(bloodmoon.installed()?, rule, "export function all() {", [
+            pair("type A = [ReadonlyArray<number>?, Array<number>?];", "type A = [(readonly number[])?, number[]?];"),
+            pair("type B = [first?: ReadonlyArray<number>, ...rest: Array<number>];", "type B = [first?: readonly number[], ...rest: number[]];")
+        ])
+        assert repairs(bloodmoon.installed()?, "$rule [{ \"default\": \"generic\" }]", "interface Array<T> { mine: T; }\nexport function all() {", [
+            left("type A = number[];"),
+            pair("type B = readonly number[];", "type B = ReadonlyArray<number>;")
+        ])
+        assert repairs(bloodmoon.installed()?, "$rule [{ \"default\": \"generic\" }]", "export function all() {", [pair("type A = keyof(string | number)[];", "type A = keyof Array<string | number>;")])
+    }
+}
+
+test "a member that loses its modifier does not go on with the one before" {
+    provide { std.sys.Host } {
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/explicit-member-accessibility [{ \"accessibility\": \"no-public\" }]", "declare const key: \"k\";\nexport class All {", [
+            pair("a = [1]\npublic b = 2", "a = [1]\nb = 2"),
+            left("c = [1]\npublic [key] = 2"),
+            left("d = 1\npublic *e() {}"),
+            left("f = 1\npublic in = 2"),
+            pair("g = 1;\npublic [\"h\"] = 2", "g = 1;\n[\"h\"] = 2"),
+            pair("i\npublic [\"j\"] = 2\n;", "i\n[\"j\"] = 2\n;"),
+            pair("k = 1\n;\npublic [\"l\"] = 2", "k = 1\n;\n[\"l\"] = 2")
+        ])
+    }
+}
+
+test "imports of types keep their words apart, and no comment takes code with it" {
+    provide { std.sys.Host } {
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/consistent-type-imports", "", [
+            left("import A // of A\n\t, { b } from \"a\";"),
+            pair("import c, { D }from \"b\";", "import type { D } from \"b\";\nimport c from \"b\";"),
+            pair("import E, {}from \"c\";", "import type E from \"c\";"),
+            left("export const all: [A, D, E] = [b, c];"),
+            left("export function end() {")
+        ])
+    }
+}
+
+test "sorted imports and exports do not run into what follows" {
+    provide { std.sys.Host } {
+        assert repairs(bloodmoon.installed()?, "simple-import-sort/imports", "", [
+            pair("import b from \"b\"\nimport a from \"a\"; const c = 1;", "import a from \"a\"; \nimport b from \"b\"\nconst c = 1;"),
+            left("export function end() {")
+        ])
+        assert repairs(bloodmoon.installed()?, "simple-import-sort/exports", "", [
+            pair("export * from \"b\"\nexport * from \"a\"; const d = 1;", "export * from \"a\"; \nexport * from \"b\"\nconst d = 1;"),
+            left("export function end() {")
+        ])
+    }
+}
+
+test "an assertion stays where the code counts on it" {
+    provide { std.sys.Host } {
+        let head = "declare const n: number;\ndeclare const maybe: number | undefined;\ndeclare const loose: boolean;\ndeclare function same<V>(v: V): V;\ndeclare function use(...args: Array<unknown>): number;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/no-unnecessary-type-assertion", head, [
+            left("let a: number | undefined = maybe!;"),
+            left("a = maybe as number;"),
+            left("use(same({ a: n as number | undefined }));"),
+            left("const d = use as (...args: Array<unknown>) => number\n(n > 1 ? use : use)(1);"),
+            left("let f = (loose ? \"a\" : \"b\") as \"a\" | \"b\";"),
+            left("const h = ({ x = 1 } = {} as { x?: number }) => x;"),
+            left("[a, b] = pair as [number, number | undefined];"),
+            pair("use(loose === (loose ?? n > 1) as unknown as boolean);", "use(loose === (loose ?? n > 1));"),
+            pair("const g = (loose ?? n > 1) as unknown as boolean;", "const g = loose ?? n > 1;"),
+            pair("if (n!in [1]) use(1);", "if (n in [1]) use(1);"),
+            pair("if (loose) return<number>n;", "if (loose) return n;"),
+            pair("use(maybe as number);", "use(maybe);")
+        ])
+    }
+}
+
+test "a return keeps what it returns without await" {
+    provide { std.sys.Host } {
+        let head = "declare const p: Promise<number>;\ndeclare const a: boolean;\nexport async function all() {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/return-await", head, [
+            left("if (a) return await // why\np;"),
+            pair("if (a) return await\np;", "if (a) return p;"),
+            pair("if (a) return await /* why */ p;", "if (a) return /* why */ p;"),
+            pair("return await p;", "return p;")
+        ])
+    }
+}
+
+test "an empty list stands where the place says what it holds" {
+    provide { std.sys.Host } {
+        let head = "declare let some: Array<number>;\ndeclare function use(...args: Array<unknown>): number;\nexport function run() {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/no-array-constructor", head, [
+            pair("some = new Array();", "some = [];"),
+            pair("some = some.size() > 9 ? new Array() : some;", "some = some.size() > 9 ? [] : some;")
+        ])
+    }
+}

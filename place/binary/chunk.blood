@@ -1,0 +1,56 @@
+namespace place.binary
+
+// A file is a header and chunks: a name of four letters, the length the data has compressed, 0 when it is
+// not, its real length, four zeros, and the data.
+
+/// What every file begins with, up to and with the version.
+priv const MAGIC: [u8; 16] = b"<roblox!\x89\xff\r\n\x1a\n\0\0"
+priv const ZSTD: [u8; 4] = b"\x28\xb5\x2f\xfd"
+
+priv struct Chunk {
+    name: str
+    data: Vec<u8>
+}
+
+/// Reads the next chunk.
+priv fn read_chunk(mut c: place.Cursor) -> Chunk fails { place.Wrong } {
+    let name = std.text.from_utf8_lossy(c.bytes(4)?)
+    let packed = c.u32()?.to_u64()
+    let len = c.u32()?.to_u64()
+    if c.u32()? != 0 { fail place.Wrong { text: "the head of the chunk $name is broken" } }
+    if packed == 0 { return Chunk { name, data: c.bytes(len)?.to_vec() } }
+    let from = c.bytes(packed)?
+    let data: Vec<u8> = []
+    // Both grow `data` with what is there, whatever `len` claims.
+    let got = if packed >= 4 && from[..4] == ZSTD {
+        std.compress.zstd.decompress_into(from, len, mut data) catch { _ => fail broken(name) }
+    } else {
+        lz4.decompress_block_into(from, len, mut data) catch { _ => fail broken(name) }
+    }
+    if got != len { fail broken(name) }
+    Chunk { name, data }
+}
+
+priv fn broken(name: str) -> place.Wrong { place.Wrong { text: "the chunk $name cannot be decompressed" } }
+
+/// Writes chunks onto the end of a file.
+priv struct Chunks {
+    out: Vec<u8>
+    scratch: lz4.CompressScratch
+}
+
+/// Writes a chunk, compressed as Roblox does.
+priv fn put_chunk(mut to: Chunks, name: [u8], data: [u8]) fails { place.Wrong } {
+    to.out.push_bytes(name)
+    let at = to.out.len()
+    to.out.push_u32_le(0)
+    to.out.push_u32_le(data.len.to_u32())
+    to.out.push_u32_le(0)
+    let packed = lz4.compress_block_into(data, mut to.scratch, mut to.out) catch { _ => fail place.Wrong { text: "a chunk of ${data.len} bytes is too long for a file" } }
+    to.out.put_u32_le(at, packed.to_u32())
+}
+
+/// Writes the chunk that says a file is whole. It is never compressed.
+priv fn put_end(mut to: Chunks) {
+    to.out.push_bytes(b"END\0\0\0\0\0\x09\0\0\0\0\0\0\0</roblox>")
+}

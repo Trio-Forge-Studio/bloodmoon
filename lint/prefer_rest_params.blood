@@ -1,0 +1,30 @@
+namespace lint
+
+/// `prefer-rest-params`: `arguments` in a function.
+priv fn prefer_rest_params(mut l: Look, a: syntax.Ast, id: u32) {
+    if !(a.nodes[id].data is .File(_)) { return }
+    l.learn_names(a)
+    let hits: Vec<Hit> = []
+    for u in l.names.uses {
+        if u.name is .Some(_) || !is_named(a, u.id, "arguments") || !has_arguments(l.names, a, u) { continue }
+        // `arguments.length` is fine.
+        let up = around(a, u.id)
+        if a.nodes[up].data is .Member { .. } && is_member(a, up) { continue }
+        hits.push(Hit { start: a.nodes[u.id].start, end: a.nodes[u.id].end, text: "Use the rest parameters instead of 'arguments'." })
+    }
+    l.report_all(hits)
+}
+
+/// Whether the use `u` is in the body of a function that has `arguments`: one that is no arrow function.
+priv fn has_arguments(n: Names, a: syntax.Ast, u: Use) -> bool {
+    let at = u.from
+    loop {
+        if n.scopes[at].kind is .Func && a.nodes[n.scopes[at].node].data is .Func { kind, body, .. } && kind != syntax.FuncKind.Arrow {
+            let .Some(own) = body else { return false }
+            // To ESLint a parameter's default value does not see those of its own function.
+            if a.nodes[u.id].start >= a.nodes[own].start { return true }
+        }
+        if n.scopes[at].up == at { return false }
+        at = n.scopes[at].up
+    }
+}

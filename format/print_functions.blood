@@ -1,0 +1,241 @@
+namespace format
+
+// Functions, arrow functions, methods and their parameters.
+
+/// Parameters over several lines are no use where the call around them is to hold them on one.
+priv fn Printer.bail_if_broken(p: Printer, doc: u32) fails { Stop } {
+    if p.d.will_break(doc) { fail .Bailout }
+}
+
+/// `printFunctionParameters`. `expand` for the function that alone may break in a call.
+pub fn Printer.parameters(mut p: Printer, t: Tree, id: u32, expand: bool, with_types: bool) -> u32 fails { Stop } {
+    let list = t.all(id, .Params)
+    let types = if with_types { p.print(t, t.kid(id, .TypeParameters))? } else { EMPTY }
+    if list.len() == 0 { return p.cat([types, p.s("("), p.dangling_in_list(t, id), p.s(")")]) }
+    let in_test = t.is_test_call(t.parent(id), 0)
+    let hugs = t.hugs_only_parameter(id)
+    let parts: Vec<u32> = []
+    for i in 0..list.len() {
+        parts.push(p.print(t, list[i])?)
+        if i + 1 == list.len() { break }
+        parts.push(p.s(","))
+        if in_test || hugs {
+            parts.push(p.s(" "))
+        } else if t.is_next_line_empty(list[i]) {
+            parts.push(HARDLINE)
+            parts.push(HARDLINE)
+        } else {
+            parts.push(LINE)
+        }
+    }
+    let inner = p.cat(parts)
+    if expand && !t.is_decorated_function(id) {
+        p.bail_if_broken(types)?
+        p.bail_if_broken(inner)?
+        return p.group(p.cat([p.d.remove_lines(types), p.s("("), p.d.remove_lines(inner), p.s(")")]))
+    }
+    let has_decorators = false
+    for one in list {
+        if t.all(one, .Decorators).len() > 0 { has_decorators = true }
+    }
+    if (hugs && !has_decorators) || in_test { return p.cat([types, p.s("("), inner, p.s(")")]) }
+    let comma = if t.kind(list[list.len() - 1]) == Kind.RestElement { EMPTY } else { p.trailing_comma(true) }
+    p.cat([types, p.s("("), p.indent(p.cat([SOFTLINE, inner])), comma, SOFTLINE, p.s(")")])
+}
+
+/// `isDecoratedFunction`: `const A = observer(options)((props) => {})`.
+priv fn Tree.is_decorated_function(t: Tree, id: u32) -> bool {
+    if t.kind(id) != Kind.ArrowFunctionExpression || t.kind(t.kid(id, .Body)) != Kind.BlockStatement || t.key(id) != Key.Arguments { return false }
+    let call = t.parent(id)
+    if t.kind(call) != Kind.CallExpression || t.all(call, .Arguments).len() != 1 { return false }
+    let callee = t.kid(call, .Callee)
+    if t.kind(callee) != Kind.CallExpression { return false }
+    let name = t.kid(callee, .Callee)
+    let is_name = t.kind(name) == Kind.Identifier || (t.kind(name) == Kind.MemberExpression && !t.has(name, COMPUTED) && t.kind(t.kid(name, .Object)) == Kind.Identifier && t.kind(t.kid(name, .Property)) == Kind.Identifier)
+    if !is_name { return false }
+    let up = t.parent(call)
+    let key = t.key(call)
+    match t.kind(up) {
+        .VariableDeclarator => {
+            if key != Key.Init { return false }
+            let declaration = t.parent(up)
+            t.kind(declaration) != Kind.VariableDeclaration || (t.name(declaration) == "const" && t.all(declaration, .Declarations).len() == 1)
+        }
+        .ExportDefaultDeclaration => key == Key.Declaration
+        .TSExportAssignment => key == Key.Expression
+        .AssignmentExpression => key == Key.Right && t.is_path(t.kid(up, .Left), "module.exports")
+        _ => false
+    }
+}
+
+/// `shouldGroupFunctionParameters`: whether the type of the result breaks before them.
+pub fn Printer.groups_parameters(p: Printer, t: Tree, id: u32, result: u32) -> bool {
+    let to = t.kid(id, .ReturnType)
+    if to == 0 { to = t.kid(id, .TypeAnnotation) }
+    if to == 0 || t.all(id, .Params).len() != 1 { return false }
+    if t.kind(to) == Kind.TSTypeAnnotation { to = t.kid(to, .TypeAnnotation) }
+    let types = t.all(t.kid(id, .TypeParameters), .Params)
+    if types.len() > 1 || (types.len() == 1 && (t.kid(types[0], .Constraint) != 0 || t.kid(types[0], .Default) != 0)) { return false }
+    t.kind(to).is_object_type() || p.d.will_break(result)
+}
+
+pub fn Printer.function(mut p: Printer, t: Tree, id: u32, args: Args) -> u32 fails { Stop } {
+    let up = t.parent(id)
+    if t.key(id) == Key.Value && t.kind(id) == Kind.FunctionExpression && (t.kind(up) is .MethodDefinition | .TSAbstractMethodDefinition || (t.kind(up) == Kind.Property && t.is_method(up))) { return p.method_value(t, id)? }
+    let expand = false
+    if t.kind(id) == Kind.FunctionExpression && args.last && t.kind(up) == Kind.CallExpression {
+        expand = true
+        if t.all(up, .Arguments).len() <= 1 {
+            for param in t.all(id, .Params) {
+                if t.kind(param) != Kind.Identifier || t.kid(param, .TypeAnnotation) != 0 { expand = false }
+            }
+        }
+    }
+    let parameters = p.parameters(t, id, expand, false)?
+    let result = p.typed(t, id, .ReturnType)?
+    if p.groups_parameters(t, id, result) { parameters = p.group(parameters) }
+    let body = t.kid(id, .Body)
+    p.cat([
+        p.word(t, id, DECLARE, "declare "), p.word(t, id, ASYNC, "async "), p.s(if t.has(id, GENERATOR) { "function* " } else { "function " }), p.print(t, t.kid(id, .Id))?,
+        p.print(t, t.kid(id, .TypeParameters))?, p.group(p.cat([parameters, result])), if body != 0 { p.s(" ") } else { EMPTY }, p.print(t, body)?,
+        if t.has(id, DECLARE) || body == 0 { p.semi() } else { EMPTY }
+    ])
+}
+
+/// `printMethod`: of a class or an object, from its key on.
+pub fn Printer.method(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let value = t.kid(id, .Value)
+    let parts: Vec<u32> = []
+    if t.is_accessor(id) { parts.push(p.s("${t.name(id)} ")) } else { parts.push(p.word(t, value, ASYNC, "async ")) }
+    parts.push(p.word(t, value, GENERATOR, "*"))
+    parts.push(p.key(t, id)?)
+    parts.push(p.word(t, id, OPTIONAL, "?"))
+    parts.push(p.print(t, value)?)
+    p.cat(parts)
+}
+
+/// `printMethodValue`: from the type parameters on.
+pub fn Printer.method_value(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let parameters = p.parameters(t, id, false, false)?
+    let result = p.typed(t, id, .ReturnType)?
+    let list = t.all(id, .Params)
+    let breaks = false
+    for one in list {
+        if list.len() > 1 && t.kind(one) == Kind.TSParameterProperty { breaks = true }
+    }
+    if breaks { parameters = p.d.group_with(parameters, true, 0) } else if p.groups_parameters(t, id, result) { parameters = p.group(parameters) }
+    let body = t.kid(id, .Body)
+    p.cat([p.print(t, t.kid(id, .TypeParameters))?, p.group(p.cat([parameters, result])), if body != 0 { p.cat([p.s(" "), p.print(t, body)?]) } else { p.semi() }])
+}
+
+// ---- Arrow functions ----
+
+/// `shouldPrintParamsWithoutParens`
+pub fn Printer.omits_parentheses(p: Printer, t: Tree, id: u32) -> bool {
+    if !p.o.avoid_arrow_parens { return false }
+    let list = t.all(id, .Params)
+    if list.len() != 1 || t.kid(id, .TypeParameters) != 0 || t.kid(id, .ReturnType) != 0 || t.has_comment(id, DANGLING) { return false }
+    t.kind(list[0]) == Kind.Identifier && t.kid(list[0], .TypeAnnotation) == 0 && !t.has(list[0], OPTIONAL) && !t.has_comment(list[0], 0)
+}
+
+priv fn Printer.arrow_signature(mut p: Printer, t: Tree, id: u32, args: Args) -> u32 fails { Stop } {
+    let parts: Vec<u32> = [p.word(t, id, ASYNC, "async ")]
+    if p.omits_parentheses(t, id) {
+        parts.push(p.print(t, t.all(id, .Params)[0])?)
+    } else {
+        let expand = args.first || args.last
+        let result = p.typed(t, id, .ReturnType)?
+        if expand {
+            p.bail_if_broken(result)?
+            result = p.group(p.d.remove_lines(result))
+        }
+        parts.push(p.group(p.cat([p.parameters(t, id, expand, true)?, result])))
+    }
+    let before_arrow: Vec<u32> = []
+    let end: u32 = 0
+    for c in t.get_comments(id, DANGLING) {
+        if t.notes[c].marker != Key.Body { continue }
+        if before_arrow.len() > 0 && end != t.notes[c].start { before_arrow.push(p.s(" ")) }
+        before_arrow.push(p.comment(t, c))
+        end = t.notes[c].end
+    }
+    if before_arrow.len() > 0 {
+        parts.push(p.s(" "))
+        parts.push(p.cat(before_arrow))
+    }
+    p.cat(parts)
+}
+
+/// `shouldAddParensIfNotBreak`: `a => a ? b : c` is easily read as `a <= a ? b : c`.
+priv fn Tree.wants_parentheses_on_one_line(t: Tree, id: u32) -> bool { t.kind(id) == Kind.ConditionalExpression && t.kind(t.first_node(id)) != Kind.ObjectExpression }
+
+/// `mayBreakAfterShortPrefix`: what stays behind the arrow.
+pub fn Tree.may_break_after_short_prefix(t: Tree, id: u32) -> bool { t.kind(id) is .ArrayExpression | .ObjectExpression | .ArrowFunctionExpression | .BlockStatement | .JSXElement | .JSXFragment || t.is_template_on_own_line(id) }
+
+pub fn Printer.arrow(mut p: Printer, t: Tree, id: u32, args: Args) -> u32 fails { Stop } {
+    let is_chain = !args.last && t.kind(t.kid(id, .Body)) == Kind.ArrowFunctionExpression
+    let signatures: Vec<u32> = []
+    // The trailing comments of the inner functions, the innermost last.
+    let trailing: Vec<u32> = []
+    let break_chain = false
+    let at = id
+    loop {
+        let signature = p.arrow_signature(t, at, args)?
+        if at != id {
+            signature = p.cat([p.leading_comments(t, at), signature])
+            trailing.push(p.trailing_comments(t, at))
+        }
+        signatures.push(signature)
+        if is_chain {
+            let list = t.all(at, .Params)
+            if (t.kid(at, .ReturnType) != 0 && list.len() > 0) || t.kid(at, .TypeParameters) != 0 { break_chain = true }
+            for one in list {
+                if t.kind(one) != Kind.Identifier { break_chain = true }
+            }
+        }
+        let next = t.kid(at, .Body)
+        if !is_chain || t.kind(next) != Kind.ArrowFunctionExpression { break }
+        at = next
+    }
+    let body = t.kid(at, .Body)
+    let body_doc = p.print_with(t, body, args)?
+    let same_line = !t.has_leading_own_line_comment(body) && (t.kind(body) == Kind.SequenceExpression || t.may_break_after_short_prefix(body) || (!break_chain && t.wants_parentheses_on_one_line(body)))
+    let up = t.kind(t.parent(id))
+    let is_callee = t.key(id) == Key.Callee && up.is_call_like()
+    let is_value = args.layout != ValueLayout.None
+    let head = p.arrow_signatures(signatures, t.key(id) != Key.Callee && up.is_call_like() || up.is_binaryish(), is_callee || is_value, break_chain)
+    let name = p.d.new_group_id()
+    let break_head = false
+    if is_chain && (is_callee || is_value) {
+        head = p.indent(p.cat([if t.has_comment(id, 0) { EMPTY } else { SOFTLINE }, head]))
+        break_head = args.layout == ValueLayout.ChainTailArrowChain || (is_callee && !same_line)
+    }
+    // The body, with what stands after it.
+    let comma = if args.last { p.trailing_comma(true) } else { EMPTY }
+    let space = if (args.last || up == Kind.JSXExpressionContainer) && !t.has_comment(id, 0) { SOFTLINE } else { EMPTY }
+    trailing.reverse()
+    let comments = p.cat(trailing)
+    let rest = EMPTY
+    if same_line && t.wants_parentheses_on_one_line(body) {
+        let open = p.s("(")
+        let close = p.s(")")
+        rest = p.cat([p.s(" "), p.group(p.cat([p.d.if_break(EMPTY, open), p.indent(p.cat([SOFTLINE, body_doc])), p.d.if_break(EMPTY, close), comma, space])), comments])
+    } else if same_line {
+        rest = p.cat([p.s(" "), body_doc, comments])
+    } else {
+        rest = p.cat([p.indent(p.cat([LINE, body_doc, comments])), comma, space])
+    }
+    p.group(p.cat([
+        p.d.group_with(head, break_head, name), p.s(" =>"), if is_chain { p.d.indent_if_break(rest, name, false) } else { p.group(rest) },
+        if is_chain && is_callee { p.d.if_break_of(SOFTLINE, EMPTY, name) } else { EMPTY }
+    ]))
+}
+
+/// `printArrowFunctionSignatures`
+priv fn Printer.arrow_signatures(mut p: Printer, list: [u32], in_call: bool, flat: bool, breaks: bool) -> u32 {
+    if list.len() == 1 { return list[0] }
+    let separator = p.cat([p.s(" =>"), LINE])
+    if in_call { return p.d.group_with(p.cat([list[0], p.s(" =>"), p.indent(p.cat([LINE, p.d.join(separator, list[1..])]))]), breaks, 0) }
+    let all = p.d.join(separator, list)
+    p.d.group_with(if flat { all } else { p.indent(all) }, breaks, 0)
+}

@@ -1,0 +1,20 @@
+// rules: @typescript-eslint/consistent-type-imports [{ "fixStyle": "inline-type-imports", "disallowTypeAnnotations": false, "prefer": "type-imports" }]
+import type A from "a";
+import { type B } from "b";
+import { type C, D } from "c";
+import { type E, F, type G as H } from "d";
+import type * as I from "e";
+import J, { type K, L } from "f";
+import {type N} from "g";
+import type M from "g";
+import { O } from "g";
+import {type Q} from "h";
+import type P from "h";
+import type * as S from "i";
+import R from "i";
+import { type T, type U } from "j";
+import V, { type W } from "k";
+type All = [A, B, C, E, H, I.T, K, M, N, P, Q, S.T, U, W, import("a").B];
+use(D, F, J, L, O, R);
+use(V);
+declare function use(...args: Array<unknown>): void;

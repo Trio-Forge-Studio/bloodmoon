@@ -1,0 +1,186 @@
+namespace place.files
+
+// Files that hold data: what Rojo makes of `.json`, `.toml` and `.yaml`.
+
+/// The code of the module that a file of data becomes. `kind` is `json`, `toml` or `yaml`.
+pub fn module_of(kind: str, text: str) -> str fails { place.Wrong } {
+    let c = Code { out: std.bytes.Bytes.new() }
+    c.out.push_str("return ")
+    match kind {
+        "toml" => {
+            let v = toml.parse_with(text, .V1_0) catch { toml.Error { line, col, msg, .. } => fail place.Wrong { text: "line $line, column $col: $msg" } }
+            put_toml(mut c, v)
+        }
+        "yaml" => put_yaml(mut c, text)?
+        _ => put_json(mut c, parse_json(text)?)
+    }
+    c.out.into_str() ?? ""
+}
+
+/// Code in Luau that gives a value.
+struct Code {
+    out: std.bytes.Bytes
+    depth: u64 = 0
+}
+
+/// Luau's own words. The others, such as `continue` and `type`, can be names.
+const WORDS: [str; 21] = [
+    "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then",
+    "true", "until", "while"
+]
+
+fn Code.say(mut c: Code, word: str) { c.out.push_str(word) }
+
+fn Code.number(mut c: Code, x: f64) {
+    if x.is_nan() {
+        c.say("0/0")
+    } else if x.is_finite() {
+        place.put_double(mut c.out, x)
+    } else {
+        c.say(if x > 0.0 { "math.huge" } else { "-math.huge" })
+    }
+}
+
+fn Code.text(mut c: Code, text: str) {
+    let bytes: [u8] = text
+    c.out.push_byte('"')
+    let from: u64 = 0
+    for i in 0..bytes.len {
+        let said = match bytes[i] {
+            '"' => "\\\""
+            '\\' => "\\\\"
+            '\n' => "\\n"
+            '\r' => "\\r"
+            '\t' => "\\t"
+            _ => continue
+        }
+        c.out.push_bytes(bytes[from..i])
+        c.say(said)
+        from = i + 1
+    }
+    c.out.push_bytes(bytes[from..])
+    c.out.push_byte('"')
+}
+
+/// Begins a table that has names.
+fn Code.open(mut c: Code) {
+    c.say("{\n")
+    c.depth += 1
+}
+
+fn Code.close(mut c: Code) {
+    c.depth -= 1
+    c.tabs()
+    c.say("}")
+}
+
+fn Code.tabs(mut c: Code) {
+    for _ in 0..c.depth { c.out.push_byte('\t') }
+}
+
+/// The name of a field, up to its value.
+fn Code.name(mut c: Code, name: str) {
+    c.tabs()
+    if can_stand_alone(name) {
+        c.say(name)
+    } else {
+        c.say("[")
+        c.text(name)
+        c.say("]")
+    }
+    c.say(" = ")
+}
+
+priv fn can_stand_alone(name: str) -> bool {
+    let bytes: [u8] = name
+    for i in 0..bytes.len {
+        let b = bytes[i]
+        let is_letter = (b | 32 >= 'a' && b | 32 <= 'z') || b == '_'
+        if !is_letter && (i == 0 || b < '0' || b > '9') { return false }
+    }
+    bytes.len > 0 && !std.slice.any(WORDS) { w => w == name }
+}
+
+priv fn put_json(mut c: Code, v: std.json.Value) {
+    match v {
+        .Null => c.say("nil")
+        .Bool(b) => c.say(if b { "true" } else { "false" })
+        .Number(_) => c.number(v.as_f64() ?? 0.0)
+        .Str(text) => c.text(text)
+        .List { items } => {
+            c.say("{")
+            for i in 0..items.len() {
+                if i > 0 { c.say(", ") }
+                put_json(mut c, items[i])
+            }
+            c.say("}")
+        }
+        .Object { keys, values } => {
+            let order: Vec<u64> = [i for i in 0..keys.len()]
+            order.sort_by { a, b => keys[a].cmp(keys[b]) }
+            c.open()
+            for i in order {
+                c.name(keys[i])
+                put_json(mut c, values[i])
+                c.say(",\n")
+            }
+            c.close()
+        }
+    }
+}
+
+priv fn put_toml(mut c: Code, v: toml.Value) {
+    match v {
+        .Str(text) => c.text(text)
+        .Int(n) => c.number(n.to_f64())
+        .Float(x) => c.number(x)
+        .Bool(b) => c.say(if b { "true" } else { "false" })
+        .DateTime { raw, .. } => c.text(tidy_date(raw))
+        .Array(items) => {
+            c.say("{")
+            for i in 0..items.len() {
+                if i > 0 { c.say(", ") }
+                put_toml(mut c, items[i])
+            }
+            c.say("}")
+        }
+        .Table(entries) => {
+            let order: Vec<u64> = [i for i in 0..entries.len()]
+            order.sort_by { a, b => entries[a].key.cmp(entries[b].key) }
+            c.open()
+            for i in order {
+                c.name(entries[i].key)
+                put_toml(mut c, entries[i].value)
+                c.say(",\n")
+            }
+            c.close()
+        }
+    }
+}
+
+/// A date or a time of TOML as `T` and `Z` have it, with no more digits of a second than say something, and nine at most.
+priv fn tidy_date(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let bytes: [u8] = raw
+    let i: u64 = 0
+    while i < bytes.len {
+        match bytes[i] {
+            't' | ' ' => out.push_byte('T')
+            'z' => out.push_byte('Z')
+            '.' => {
+                let to = i + 1
+                while to < bytes.len && bytes[to] >= '0' && bytes[to] <= '9' { to += 1 }
+                let end = std.num.min(to, i + 10)
+                while end > i + 1 && bytes[end - 1] == '0' { end -= 1 }
+                if end > i + 1 { out.push_bytes(bytes[i..end]) }
+                i = to
+                continue
+            }
+            // The hours of an offset are a number, and so there is no -00.
+            '-' if i > 10 && bytes[i + 1..].starts_with("00") => out.push_byte('+')
+            _ => out.push_byte(bytes[i])
+        }
+        i += 1
+    }
+    out.into_str() ?? ""
+}

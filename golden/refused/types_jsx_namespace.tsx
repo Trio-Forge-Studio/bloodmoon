@@ -104,7 +104,7 @@ print(<Mixed id={1} name="a" />);
 print(<Mixed id={1} />);
 print(<Bad />);
 print(<Loose />);
-print(<Plain />); // wording: the message
+print(<Plain />);
 print(<Propless />);
 print(<Propless a={1} />);
 print(<Tag size={1} />);

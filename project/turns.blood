@@ -17,19 +17,57 @@ priv fn referred(mut loader: library.Loader, index: Map<str, u32>, path: str, te
     paths
 }
 
-/// The files each file of `a`, whose places are in `index`, leads to, in the order TypeScript follows them.
-priv fn reached(a: syntax.Ast, index: Map<str, u32>, mut loader: library.Loader) -> Vec<Vec<u32>> needs { std.sys.Fs } {
-    let out: Vec<Vec<u32>> = []
-    for i in 0..a.files.len() {
-        let to = referred(mut loader, index, a.files[i].path, a.files[i].text)
-        if a.files[i].links.len() > 0 {
-            for name in a.spec_names(i) {
-                if a.files[i].links.lookup(name) is .Some(at) { to.push(at) }
+/// By module that `declare module "x"` declares for every file: the file of each of its
+/// declarations, and of each addition to it.
+priv fn declared(a: syntax.Ast) -> Map<str, Vec<u32>> {
+    let out: Map<str, Vec<u32>> = Map.new()
+    for is_addition in [false, true] {
+        for i in 0..a.files.len() {
+            let own = a.files[i].origin is .Module | .Package
+            if own != is_addition || (is_addition && out.len() == 0) { continue }
+            for s in a.children(a.files[i].root) {
+                let .Namespace { name, .. } = a.nodes[s].data else { continue }
+                if !(a.nodes[name].data is .Str(_)) { continue }
+                let text = a.spec_text(name)
+                if (is_addition && !out.contains(text)) || syntax.is_place(text) { continue }
+                let files = out.lookup(text) ?? []
+                files.push(i.to_u32())
+                out.insert(move text, move files)
             }
         }
-        out.push(move to)
     }
     out
+}
+
+/// The files each file of `a`, whose places are in `index`, leads to, in the order TypeScript
+/// follows them, and then those it uses: a module that is declared is where that is done, and
+/// TypeScript takes every file for one that uses a module with several declarations.
+priv fn reached(a: syntax.Ast, index: Map<str, u32>, mut loader: library.Loader) -> (Vec<Vec<u32>>, Vec<Vec<u32>>) needs { std.sys.Fs } {
+    let out: Vec<Vec<u32>> = []
+    let used: Vec<Vec<u32>> = []
+    let modules = declared(a)
+    let shared: Vec<u32> = []
+    for name in modules.keys_view() {
+        let files = modules.lookup(name) ?? []
+        if files.len() > 1 { shared.append_copy(files) }
+    }
+    for i in 0..a.files.len() {
+        let to = referred(mut loader, index, a.files[i].path, a.files[i].text)
+        let uses = to.clone()
+        if a.files[i].links.len() > 0 || modules.len() > 0 {
+            for name in a.spec_names(i) {
+                let link = a.files[i].links.lookup(name)
+                if link is .Some(at) { to.push(at) }
+                if modules.lookup(name) is .Some(files) { uses.append_copy(files) } else if link is .Some(at) { uses.push(at) }
+            }
+        }
+        for at in shared {
+            if at != i.to_u32() { uses.push(at) }
+        }
+        out.push(move to)
+        used.push(move uses)
+    }
+    (move out, move used)
 }
 
 /// Adds `at` after what it leads to.
@@ -52,7 +90,7 @@ priv fn spread_from(from: Vec<Vec<u32>>, at: u32, mut seen: Set<u32>, mut out: V
 pub fn turns(a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, mut loader: library.Loader) -> Vec<u64> needs { std.sys.Fs } {
     let index: Map<str, u32> = Map.new()
     for i in 0..a.files.len() { index.insert(a.files[i].path.clone(), i.to_u32()) }
-    let to = reached(a, index, mut loader)
+    let (to, used) = reached(a, index, mut loader)
     let seen: Set<u32> = Set.new()
     let all: Vec<u32> = []
     for root in roots {
@@ -61,7 +99,7 @@ pub fn turns(a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, mut loader: librar
     for i in order { list_from(to, i.to_u32(), mut seen, mut all) }
     let from: Vec<Vec<u32>> = [[] for _ in 0..a.files.len()]
     for at in all {
-        for next in to[at] {
+        for next in used[at] {
             // `at` comes once, so it is the last one if it is there.
             let n = from[next].len()
             if n == 0 || from[next][n - 1] != at { from[next].push(at) }
@@ -76,4 +114,29 @@ pub fn turns(a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, mut loader: librar
     let wanted: Set<u64> = Set.new()
     for i in order { let _ = wanted.insert(i) }
     [at.to_u64() for at in changed if wanted.contains(at.to_u64())]
+}
+
+/// The order in which roblox-ts compiles `a.ts` to `d.ts`, when `x.d.ts` holds `declares`.
+priv fn turns_with(declares: str) -> str fails { syntax.Syntax } {
+    let a = syntax.parse_as(syntax.Ast.new(), "/p/index.d.ts", "export declare const n: number;", .Package)?
+    let sources = [
+        ("/a.ts", "import { n } from 'p/index'; export const a = n;"), ("/b.ts", "export const b = 1;"),
+        ("/c.ts", "import { n } from 'p'; export const c = n;"), ("/d.ts", "import { n } from 'p/index'; export const d = n;")
+    ]
+    for s in sources { a = syntax.parse_file(move a, s.0, s.1)? }
+    a = syntax.parse_as(move a, "/x.d.ts", declares, .Global)?
+    for i in 1..a.files.len() {
+        for name in a.spec_names(i) { a.files[i].links.insert(name.clone(), 0) }
+    }
+    provide { std.sys.MemFs } {
+        let loader = library.Loader.new(library.Options.standard("/"))
+        let order = turns(a, [1, 2, 3, 4], ["/a.ts", "/b.ts", "/c.ts", "/d.ts", "/x.d.ts"], mut loader)
+        std.text.join([a.files[i].path[1..2].clone() for i in order], "")
+    }
+}
+
+test "what uses a declared module comes after the file that declares it" {
+    assert turns_with("declare const nothing: number;")? == "acdb"
+    assert turns_with("declare module 'p' { export * from 'p/index'; }")? == "adcb"
+    assert turns_with("declare module 'p' { export * from 'p/index'; }\ndeclare module 'p' { const m: number; }")? == "adbc"
 }

@@ -1,0 +1,182 @@
+namespace lint
+
+const NO_LUA_TUPLE: str = "Disallow usage of the LuaTuple type keyword"
+
+/// `roblox-ts/no-user-defined-lua-tuple`: `LuaTuple<[a, b]>` in types that are not declarations, and
+/// calls of `$tuple`.
+priv fn no_user_defined_lua_tuple(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    match a.nodes[id].data {
+        .Call { callee, .. } => {
+            let at = bare(a, callee)
+            if !is_named(a, at, "$$tuple") || l.flag("allowTupleMacro", false) { return }
+            l.learn_names(a)
+            let fix: Option<Edit> = if is_librarys(c, at) && gives_array(l, a, mut c, id) { instead(a, id, "[${items_of(a, id)}]") } else { .None }
+            l.report(a, at, "Disallow usage of the $$tuple(...) call", fix)
+        }
+        .Interface { name, .. } | .Alias { name, .. } => {
+            if is_named(a, name, "LuaTuple") { l.report(a, name, NO_LUA_TUPLE, .None) }
+        }
+        .TName { name, .. } => {
+            if name != "LuaTuple" || is_heritage(a, id) || is_declared(a, id) { return }
+            l.learn_names(a)
+            let start = a.nodes[id].start
+            l.report_at(start, start + name.len().to_u32(), NO_LUA_TUPLE, l.without_tuple(a, mut c, id))
+        }
+        _ => {}
+    }
+}
+
+/// Whether the name `id` is one of the library, and not of the program.
+priv fn is_librarys(c: check.Checker, id: u32) -> bool {
+    let sym = c.b.of[id]
+    sym != check.NO_SYM && c.b.syms[sym].lib
+}
+
+/// What stands between the parentheses of the call `id`, for a list. The plugin joins the arguments,
+/// also those that are a list themselves, and drops the comments.
+priv fn items_of(a: syntax.Ast, id: u32) -> str {
+    let .Call { callee, type_args, args, opt } = a.nodes[id].data else { return "" }
+    let from = a.nodes[callee].end
+    if opt { from = a.next_from(id, from) + 2 }
+    if type_args.len() > 0 {
+        from = a.next_mark(type_args[type_args.len() - 1])
+        if a.files[a.file_of(id)].text.byte(from.to_u64()) == ',' { from = a.next_from(id, from + 1) }
+        from += 1
+    }
+    let open = a.next_from(id, from) + 1
+    let end = a.nodes[id].end - 1
+    let at = open
+    let texts: Vec<str> = []
+    for x in args {
+        if has_comment(a, id, at, a.nodes[x].start) { return a.files[a.file_of(id)].text[open..end].clone() }
+        let inner = bare(a, x)
+        texts.push(a.text(if a.nodes[inner].data is .Binary { op: .Comma, .. } { x } else { inner }))
+        at = a.nodes[x].end
+    }
+    if has_comment(a, id, at, end) { return a.files[a.file_of(id)].text[open..end].clone() }
+    std.text.join(texts, ", ")
+}
+
+/// Whether the function around `id` says that it gives a `LuaTuple`, and is to give an array instead.
+/// Without that an array would be the wrong thing to return.
+priv fn gives_array(l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) -> bool {
+    let at = a.parent(id)
+    while !(a.nodes[at].data is .Func { .. } | .File(_)) { at = a.parent(at) }
+    let .Func { ret: .Some(ret), .. } = a.nodes[at].data else { return false }
+    let ty = bare(a, ret)
+    a.nodes[ty].data is .TName { name: "LuaTuple", .. } && l.without_tuple(a, mut c, ty) is .Some(_)
+}
+
+/// Puts what the type `id` holds in its place, or takes the whole cast away. None where that would say
+/// something wrong of a function that is elsewhere.
+priv fn Look.without_tuple(l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) -> Option<Edit> {
+    let .TName { args, .. } = a.nodes[id].data else { return .None }
+    if args.len() != 1 || !l.flag("shouldFix", true) || !is_librarys(c, id) || !is_changeable(l.names, a, c, id) { return .None }
+    let inner = bare(a, args[0])
+    if has_comment(a, id, a.nodes[id].start, a.nodes[inner].start) || has_comment(a, id, a.nodes[inner].end, a.nodes[id].end) { return .None }
+    let up = around(a, id)
+    if a.nodes[up].data is .As { expr, ty } {
+        if !l.needs_no_cast(a, mut c, up) { return .None }
+        if a.nodes[ty].start > a.nodes[expr].start {
+            let start = a.nodes[expr].end
+            // A comment before `as` stays.
+            let word = a.next_mark(expr)
+            return .Some(Edit { start: if has_comment(a, id, start, word) { word } else { start }, end: a.nodes[up].end, text: "" })
+        }
+    }
+    // `A | B[]` is not `(A | B)[]`.
+    if a.nodes[a.parent(id)].data is .TArray(_) && !(a.nodes[inner].data is .TTuple(_) | .TArray(_) | .TName { .. } | .TQualified { .. }) { return .None }
+    instead(a, id, a.text(inner))
+}
+
+/// Whether the type `id` is one of a value, or of what a function in this file returns. A type of
+/// functions, a name for a type and an argument of a generic function may tell what others return.
+priv fn is_changeable(n: Names, a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .TParen(_) | .TUnion(_) | .TArray(_) | .TReadonly(_) => {}
+            .TName { name, .. } => {
+                if !syntax.one_of(["Array", "LuaTuple", "Map", "ReadonlyArray", "ReadonlyMap"], name) || !is_librarys(c, up) { return false }
+            }
+            .As { .. } | .Satisfies { .. } | .Decl { .. } | .CField { .. } => { return true }
+            .Param { .. } => { return !is_signature(a, a.parent(up)) }
+            .Func { ret, .. } => { return ret is .Some(r) && bare(a, r) == id && has_own_result(n, a, up) }
+            _ => { return false }
+        }
+        at = up
+    }
+}
+
+/// Whether the function `func` alone says what it returns: no overload, interface or place that takes
+/// it does.
+priv fn has_own_result(n: Names, a: syntax.Ast, func: u32) -> bool {
+    let .Func { kind, name, mods, .. } = a.nodes[func].data else { return false }
+    if mods.is_async || mods.is_gen { return false }
+    let up = around(a, func)
+    match kind {
+        .Decl => {
+            let .Some(own) = name else { return true }
+            a.nodes[own].data is .Ident(called) && n.beside(a, func, called).len() == 1
+        }
+        .Method => a.nodes[up].data is .CMethod { .. } && is_unbound(a, a.parent(up))
+        .Expr | .Arrow => match a.nodes[up].data {
+            .Decl { ty, .. } => ty is .None
+            .CField { ty, .. } => ty is .None && is_unbound(a, a.parent(up))
+            _ => false
+        }
+        _ => false
+    }
+}
+
+/// Whether the class `id` promises no interface.
+priv fn is_unbound(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Class { implements, .. } && a.list(implements).len() == 0 }
+
+/// Whether the value that the node `id` casts to a `LuaTuple` can stand there as it is.
+priv fn Look.needs_no_cast(l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) -> bool {
+    let .As { expr, .. } = a.nodes[id].data else { return false }
+    let .Some(from) = type_at(c, a, bare(a, expr)) else { return false }
+    let .Some(to) = type_at(c, a, id) else { return false }
+    if c.t.kinds[from] is .Any | .Unknown | .Never { return false }
+    let .Inter(parts) = c.t.kinds[to].clone() else { return false }
+    let lists: Vec<u32> = []
+    for p in parts {
+        if is_array_like(mut c, a, p) { lists.push(p) }
+    }
+    if lists.len() == 0 { return false }
+    for p in lists {
+        if !c.assignable(a, from, p) { return false }
+    }
+    is_lua_tuple(c, from) || l.takes_array(a, mut c, id)
+}
+
+/// Whether what is around the cast `id` does not ask for a `LuaTuple`.
+priv fn Look.takes_array(l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) -> bool {
+    let .As { expr, .. } = a.nodes[id].data else { return false }
+    // The type of a list that is written out comes from its place.
+    let is_written = a.nodes[bare(a, expr)].data is .Array(_)
+    match a.nodes[around(a, id)].data {
+        .Return(_) => gives_array(l, a, mut c, id)
+        .Decl { ty, .. } => if ty is .Some(t) { a.nodes[bare(a, t)].data is .TName { name: "LuaTuple", .. } } else { !is_written }
+        .Index { object, .. } | .Member { object, .. } => bare(a, object) == id && !is_written
+        _ => false
+    }
+}
+
+/// Whether the plugin takes `id` for a part of a declaration: of something that is elsewhere, or of
+/// a member of an interface or an object type.
+priv fn is_declared(a: syntax.Ast, id: u32) -> bool {
+    let at = a.parent(id)
+    loop {
+        let found = match a.nodes[at].data {
+            .Interface { .. } | .MCall(_) | .MMethod { .. } | .MAccessor { .. } | .MField { .. } | .Global(_) => true
+            .Func { kind: .Decl, body, mods, .. } => body is .None || mods.declared
+            .Var { mods, .. } | .Class { mods, .. } | .Namespace { mods, .. } => mods.declared
+            .File(_) => { return false }
+            _ => false
+        }
+        if found { return true }
+        at = a.parent(at)
+    }
+}

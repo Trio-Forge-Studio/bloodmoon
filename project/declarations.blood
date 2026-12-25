@@ -8,6 +8,29 @@ pub fn declarations_path(c: Config, p: Program, at: u64) -> str {
     declarations_under(c, root, p.ast.files[at].path)
 }
 
+/// The files to write for the declarations of file `at`: with `declarationMap` also their source map.
+pub fn declaration_files(c: Config, p: Program, at: u64, done: dts.Done) -> Vec<(str, str)> {
+    let path = declarations_path(c, p, at)
+    if !c.is_on("declarationMap") { return [(path, done.text.clone())] }
+    let source = p.ast.files[at].path.clone()
+    let sources = c.text("rootDir")
+    if sources == "" { sources = ancestor([rojo.parent(p.ast.files[i].path) for i in p.order]) }
+    let root = c.text("sourceRoot").replace("\\", "/")
+    if root != "" && !root.ends_with("/") { root.push("/") }
+    let name = rojo.base_name(path)
+    // `mapRoot` says where the maps will be, but not where to write them.
+    let from = rojo.parent(path)
+    let link = "$name.map"
+    if c.text("mapRoot") != "" {
+        let there = rojo.join(rojo.join(sources, c.text("mapRoot").replace("\\", "/")), rojo.relative(sources, rojo.parent(source)))
+        link = rojo.relative(from, rojo.join(there, link))
+        from = there
+    }
+    if root != "" { from = sources }
+    let map = dts.map_of(done.text, p.ast.files[at].text, done.marks, dts.Named { file: name, source: rojo.relative(from, source), root })
+    [("$path.map", map), (path, "${done.text}${dts.link_to(link)}")]
+}
+
 /// The declaration file that goes with the source at `path` of a composite project.
 pub fn declarations_at(c: Config, path: str) -> str { declarations_under(c, c.text("rootDir"), path) }
 

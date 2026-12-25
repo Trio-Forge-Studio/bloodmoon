@@ -1,0 +1,310 @@
+namespace lint
+
+/// `@typescript-eslint/consistent-type-imports`: imports of what is only used as a type, without `type`.
+priv fn consistent_type_imports(mut l: Look, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .TImport { is_typeof, .. } => {
+            if !l.flag("disallowTypeAnnotations", true) { return }
+            // `typeof` is a node of its own in ESLint.
+            let start = if is_typeof { after_word(a, id, a.nodes[id].start) } else { a.nodes[id].start }
+            l.report_at(start, a.nodes[id].end, "`import()` type annotations are forbidden.", .None)
+        }
+        .File(stmts) => {
+            if has_metadata(a, l.file) || !stmts.any({ s => a.nodes[s].data is .Import { .. } }) { return }
+            l.learn_names(a)
+            let is_inline = l.choice("fixStyle", "separate-type-imports") == "inline-type-imports"
+            let imports = imports_of(a, stmts)
+            let hits: Vec<Hit> = []
+            for i in imports {
+                if i.type_only { continue }
+                let types = types_of(l.names, a, i)
+                if types.of_type.len() == 0 { continue }
+                let fix = as_one(a.files[l.file].text, type_edits(a, i, types.of_type, sources_of(a, imports, i), is_inline))
+                if types.is_all { hits.push(Hit { start: a.nodes[i.id].start, end: a.nodes[i.id].end, text: "All imports in the declaration are only used as types. Use `import type`.", fix }) } else { hits.push(mixed(a, i, types.of_type, move fix)) }
+            }
+            l.report_all(hits)
+        }
+        _ => {}
+    }
+}
+
+/// An import with something to name.
+priv struct Imported {
+    id: u32
+    spec: u32
+    name: Option<u32>
+    space: Option<u32>
+    items: Vec<u32>
+    type_only: bool
+}
+
+/// The names it declares, in the order they are written: an `Ident`, or a `Specifier`.
+priv fn Imported.parts(i: Imported) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if i.name is .Some(own) { out.push(own) }
+    if i.space is .Some(own) { out.push(own) }
+    out.append_copy(i.items)
+    out
+}
+
+/// Whether it only has names in braces, or none.
+priv fn Imported.is_named(i: Imported) -> bool { i.name is .None && i.space is .None }
+
+priv fn imports_of(a: syntax.Ast, stmts: Vec<u32>) -> Vec<Imported> {
+    let out: Vec<Imported> = []
+    for id in stmts {
+        let .Import { spec, name, space, items, type_only, .. } = a.nodes[id].data else { continue }
+        out.push(Imported { id, spec, name, space, items: items.clone(), type_only })
+    }
+    out
+}
+
+/// Whether the types of what has decorators are kept at run time, so that using one as a type may be
+/// using its value. The real rule says nothing in such a file.
+priv fn has_metadata(a: syntax.Ast, file: u64) -> bool {
+    let f = a.files[file]
+    if !f.rules.metadata || f.rules.newer_decorators { return false }
+    for id in f.first..f.root + 1 {
+        let some = match a.nodes[id].data {
+            .Class { decorators, .. } => decorators.len() > 0
+            .Param { decorators, .. } | .CField { decorators, .. } | .CMethod { decorators, .. } => decorators.len() > 0
+            .Accessor { .. } => a.text(id).starts_with("@")
+            _ => false
+        }
+        if some { return true }
+    }
+    false
+}
+
+/// Which names of an import are types.
+priv struct TypeParts {
+    of_type: Vec<u32>
+    /// No other name is imported with them, but for those that say `type`.
+    is_all: bool
+}
+
+priv fn types_of(n: Names, a: syntax.Ast, i: Imported) -> TypeParts {
+    let out = TypeParts { of_type: [], is_all: true }
+    for p in i.parts() {
+        let own = p
+        if a.nodes[p].data is .Specifier { name, type_only, .. } {
+            if type_only { continue }
+            own = name
+        }
+        let is_type = false
+        if n.own(0, a.text(own)) is .Some(at) {
+            let uses = n.names[at].uses
+            is_type = if n.names[at].defs.any({ d => d.kind is .Func | .Variable }) {
+                uses.any { u => n.uses[u].how is .Type | .Space | .Either }
+            } else {
+                uses.len() > 0 && uses.all({ u => is_type_use(a, n.uses[u]) })
+            }
+        }
+        if is_type { out.of_type.push(p) } else { out.is_all = false }
+    }
+    out
+}
+
+/// Whether a type is enough for the use `u`.
+priv fn is_type_use(a: syntax.Ast, u: Use) -> bool {
+    match u.how {
+        .Type | .Space => true
+        .InType => a.nodes[u.id].data is .Ident(_)
+        .Read => {
+            // `{ [a.b]: T }`, in a type.
+            let at = u.id
+            loop {
+                let up = around(a, at)
+                match a.nodes[up].data {
+                    .Member { object, .. } | .Index { object, .. } => if bare(a, object) != at { return false }
+                    .Computed(_) => { return a.nodes[a.parent(up)].data is .MField { .. } }
+                    _ => { return false }
+                }
+                at = up
+            }
+        }
+        _ => false
+    }
+}
+
+/// What to say of an import that has other names too.
+priv fn mixed(a: syntax.Ast, i: Imported, types: Vec<u32>, move fix: Option<Edit>) -> Hit {
+    let shown = ""
+    for at in 0..types.len() {
+        let p = types[at]
+        if at > 0 { shown.push(if at + 1 == types.len() { " and " } else { ", " }) }
+        shown.push("\"${a.text(if a.nodes[p].data is .Specifier { name, .. } { name } else { p })}\"")
+    }
+    let parts = i.parts()
+    let first = parts.find_index({ p => p == types[0] }) ?? 0
+    let last = parts.find_index({ p => p == types[types.len() - 1] }) ?? 0
+    let place = if last - first + 1 == types.len() { (part_start(a, i, types[0]), a.nodes[types[types.len() - 1]].end) } else { (a.nodes[i.id].start, a.nodes[i.id].end) }
+    Hit { start: place.0, end: place.1, text: "Imports $shown are only used as type.", fix }
+}
+
+/// Where ESLint has a name of an import begin: that of all exports at its `*`.
+priv fn part_start(a: syntax.Ast, i: Imported, part: u32) -> u32 {
+    if i.space != .Some(part) { return a.nodes[part].start }
+    let at = a.nodes[i.id].start + 6
+    if i.name is .Some(own) && a.comma_after(own) is .Some(comma) { at = comma.1 }
+    a.next_from(i.id, at)
+}
+
+/// The imports of one module that a fix goes by.
+priv struct Sources {
+    /// The first `import type { a }`.
+    types: Option<Imported>
+    /// Whether an import of values has names in braces.
+    has_named: bool
+}
+
+priv fn sources_of(a: syntax.Ast, imports: Vec<Imported>, own: Imported) -> Sources {
+    let out = Sources { types: .None, has_named: false }
+    let only_named = false
+    let has_values = false
+    for i in imports {
+        if a.text(i.spec) != a.text(own.spec) { continue }
+        if i.type_only {
+            if out.types is .None && i.is_named() { out.types = .Some(i.clone()) }
+        } else if !only_named && i.is_named() && i.items.len() > 0 {
+            only_named = true
+            out.has_named = true
+        } else if !has_values && !only_named && i.name is .Some(_) {
+            has_values = true
+            out.has_named = i.items.len() > 0
+        }
+    }
+    out
+}
+
+/// The edits that make types of the names `types` of the import `i`.
+priv fn type_edits(a: syntax.Ast, i: Imported, types: Vec<u32>, s: Sources, is_inline: bool) -> Vec<Edit> {
+    let start = a.nodes[i.id].start
+    let from = "from ${a.text(i.spec)};\n"
+    let named = [p for p in i.items if types.contains(p)]
+    let takes_name = i.name is .Some(own) && types.contains(own)
+    if i.name is .None {
+        if i.space is .Some(_) { return typed_import(a, i) }
+        if is_inline && named.len() > 0 { return if s.has_named { with_word(a, named) } else { [] } }
+        if named.len() == i.items.len() { return typed_import(a, i) }
+    } else if takes_name && i.items.len() == 0 && i.space is .None {
+        return typed_import(a, i)
+    } else if is_inline && !takes_name && i.items.len() > 0 && i.space is .None {
+        return if s.has_named { with_word(a, named) } else { [] }
+    }
+    let out: Vec<Edit> = []
+    let taken = without_named(a, i, named)
+    if named.len() > 0 {
+        if s.types is .Some(there) {
+            out.push(added_to(a, there, taken.text))
+        } else if is_inline {
+            out.push(Edit { start, end: start, text: "import {${std.text.join(["type ${a.text(p)}" for p in named], ", ")}} $from" })
+        } else {
+            out.push(Edit { start, end: start, text: "import type {${taken.text}} $from" })
+        }
+    }
+    if i.space is .Some(own) && types.contains(own) {
+        let at = part_start(a, i, own)
+        out.push(Edit { start, end: start, text: "import type ${a.files[a.file_of(own)].text[at..a.nodes[own].end]} $from" })
+        if i.name is .Some(first) && a.comma_after(first) is .Some(comma) { out.push(Edit { start: comma.0, end: a.nodes[own].end, text: "" }) }
+    }
+    if i.name is .Some(own) && takes_name {
+        if types.len() == i.parts().len() {
+            out.push(Edit { start: start + 6, end: start + 6, text: " type" })
+        } else if a.comma_after(own) is .Some(comma) {
+            let text = a.files[a.file_of(own)].text[a.nodes[own].start..comma.0].trim().clone()
+            // The comment would take the rest of the line with it.
+            if text.contains("//") { return [] }
+            out.push(Edit { start, end: start, text: "import type $text $from" })
+            out.push(Edit { start: a.nodes[own].start, end: past_spaces(a, own, comma.1), text: "" })
+        }
+    }
+    out.append_move(taken.cuts)
+    out
+}
+
+/// `type` before each of the names `items`.
+priv fn with_word(a: syntax.Ast, items: Vec<u32>) -> Vec<Edit> { [Edit { start: a.nodes[p].start, end: a.nodes[p].end, text: "type ${a.text(p)}" } for p in items] }
+
+/// The import `i` as `import type`, without a `type` inside of it and without empty braces.
+priv fn typed_import(a: syntax.Ast, i: Imported) -> Vec<Edit> {
+    let start = a.nodes[i.id].start
+    let out = [Edit { start: start + 6, end: start + 6, text: " type" }]
+    if i.name is .Some(own) && a.comma_after(own) is .Some(comma) {
+        out.push(Edit { start: comma.0, end: brace_end(a, i), text: spaced(a, i, comma.0, brace_end(a, i)) })
+    }
+    for p in i.items {
+        if a.nodes[p].data is .Specifier { type_only: true, .. } { out.push(Edit { start: a.nodes[p].start, end: past_spaces(a, p, a.nodes[p].start + 4), text: "" }) }
+    }
+    out
+}
+
+/// What keeps the words around `start..end` apart once that is gone.
+priv fn spaced(a: syntax.Ast, i: Imported, start: u32, end: u32) -> str {
+    let text = a.files[a.file_of(i.id)].text
+    if syntax.is_word_part(text.byte(start.to_u64() - 1)) && syntax.is_word_part(syntax.byte_at(text, end.to_u64())) { " " } else { "" }
+}
+
+/// Where the last name of `i` in braces ends, with the comma behind it.
+priv fn names_end(a: syntax.Ast, i: Imported) -> u32 {
+    if i.items.len() == 0 { return brace_start(a, i) + 1 }
+    let last = i.items[i.items.len() - 1]
+    if a.comma_after(last) is .Some(comma) { comma.1 } else { a.nodes[last].end }
+}
+
+priv fn brace_end(a: syntax.Ast, i: Imported) -> u32 { a.next_from(i.id, names_end(a, i)) + 1 }
+
+/// Where the `{` of `i` is.
+priv fn brace_start(a: syntax.Ast, i: Imported) -> u32 {
+    let at = a.nodes[i.id].start + 6
+    if i.type_only { at = after_word(a, i.id, a.next_from(i.id, at)) }
+    if i.name is .Some(own) && a.comma_after(own) is .Some(comma) { at = comma.1 }
+    a.next_from(i.id, at)
+}
+
+/// What to take out of braces, and the text to put into others.
+priv struct WithoutNamed {
+    cuts: Vec<Edit> = []
+    text: str = ""
+}
+
+priv fn without_named(a: syntax.Ast, i: Imported, named: Vec<u32>) -> WithoutNamed {
+    if named.len() == 0 { return WithoutNamed {} }
+    let text = a.files[a.file_of(i.id)].text
+    if named.len() == i.items.len() {
+        let .Some(own) = i.name else { return WithoutNamed {} }
+        let .Some(comma) = a.comma_after(own) else { return WithoutNamed {} }
+        let end = brace_end(a, i)
+        return WithoutNamed { cuts: [Edit { start: comma.0, end, text: spaced(a, i, comma.0, end) }], text: text[brace_start(a, i) + 1..end - 1].clone() }
+    }
+    let out = WithoutNamed {}
+    let last = i.items.len() - 1
+    let at: u64 = 0
+    while at <= last {
+        if !named.contains(i.items[at]) {
+            at += 1
+            continue
+        }
+        let to = at
+        while to < last && named.contains(i.items[to + 1]) { to += 1 }
+        // From the brace or comma before to the brace or comma behind.
+        let before = brace_start(a, i) + 1
+        if at > 0 && a.comma_after(i.items[at - 1]) is .Some(comma) { before = comma.1 }
+        let end = a.nodes[i.items[to]].end
+        let behind = a.comma_after(i.items[to])
+        let after = a.next_mark(i.items[to])
+        if out.cuts.len() > 0 { out.text.push(",") }
+        out.text.push(text[before..after])
+        if behind is .Some(comma) && (at == 0 || to == last) { end = comma.1 }
+        out.cuts.push(Edit { start: if at > 0 { before - 1 } else { before }, end, text: "" })
+        at = to + 1
+    }
+    out
+}
+
+/// The edit that puts `text` at the end of the braces of `i`.
+priv fn added_to(a: syntax.Ast, i: Imported, text: str) -> Edit {
+    let end = brace_end(a, i) - 1
+    let is_open = i.items.len() == 0 || a.comma_after(i.items[i.items.len() - 1]) is .Some(_)
+    Edit { start: end, end, text: if is_open { text.clone() } else { ",$text" } }
+}

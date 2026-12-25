@@ -1,0 +1,414 @@
+namespace format
+
+// Calls, their arguments, and chains of them.
+
+pub fn Printer.call(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let kind = t.kind(id)
+    let optional = p.optional_token(t, id)
+    let list = t.arguments(id)
+    let types = EMPTY
+    if kind != Kind.TSImportType && t.kid(id, .TypeArguments) != 0 { types = p.cat([p.print(t, t.kid(id, .TypeArguments))?, LINE_SUFFIX_BOUNDARY]) }
+    let import_like = kind is .ImportExpression | .TSImportType | .TSExternalModuleReference
+    let one_template = list.len() == 1 && t.is_template_on_own_line(list[0])
+    if one_template || t.is_simple_module_import(id, list) || t.is_module_definition(id, list) || t.is_test_call(id, t.parent(id)) {
+        let docs = p.print_all(t, list)?
+        let comma = p.s(", ")
+        return p.cat([p.callee(t, id)?, optional, types, p.s("("), p.d.join(comma, docs), p.s(")")])
+    }
+    let callee = t.kid(id, .Callee)
+    if !import_like && kind != Kind.NewExpression && t.kind(callee) == Kind.MemberExpression && !p.needs_parentheses(t, callee) { return p.member_chain(t, id)? }
+    let doc = p.cat([p.callee(t, id)?, optional, types, p.arguments(t, id)?])
+    if import_like || t.kind(callee) == Kind.CallExpression { p.group(doc) } else { doc }
+}
+
+priv fn Printer.callee(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    match t.kind(id) {
+        .ImportExpression | .TSImportType => p.s("import")
+        .TSExternalModuleReference => p.s("require")
+        .NewExpression => p.cat([p.s("new "), p.print(t, t.kid(id, .Callee))?, LINE_SUFFIX_BOUNDARY])
+        _ => p.cat([p.print(t, t.kid(id, .Callee))?, LINE_SUFFIX_BOUNDARY])
+    }
+}
+
+/// `isSimpleModuleImport`
+priv fn Tree.is_simple_module_import(t: Tree, id: u32, list: [u32]) -> bool {
+    if list.len() != 1 || t.kind(list[0]) != Kind.StringLiteral || t.has_comment(list[0], 0) { return false }
+    if t.kind(id) is .ImportExpression | .TSImportType | .TSExternalModuleReference { return true }
+    if t.kind(id) != Kind.CallExpression || t.has(id, OPTIONAL) { return false }
+    let callee = t.kid(id, .Callee)
+    t.is_path(callee, "require") || t.is_path(callee, "require.resolve") || t.is_path(callee, "require.resolve.paths") || t.is_path(callee, "import.meta.resolve")
+}
+
+/// `isCommonsJsOrAmdModuleDefinition`
+priv fn Tree.is_module_definition(t: Tree, id: u32, list: [u32]) -> bool {
+    let callee = t.kid(id, .Callee)
+    if t.kind(id) != Kind.CallExpression || t.has(id, OPTIONAL) || t.kind(callee) != Kind.Identifier { return false }
+    if t.name(callee) == "require" { return (list.len() > 1 || (list.len() == 1 && t.kind(list[0]) == Kind.StringLiteral)) && !t.has_comment(list[0], 0) }
+    if t.name(callee) != "define" || t.kind(t.parent(id)) != Kind.ExpressionStatement { return false }
+    match list.len() {
+        1 => true
+        2 => t.kind(list[0]) == Kind.ArrayExpression
+        3 => t.kind(list[0]) == Kind.StringLiteral && t.kind(list[1]) == Kind.ArrayExpression
+        _ => false
+    }
+}
+
+// ---- Arguments: `print/call-arguments.js` ----
+
+/// The parts of the arguments, for `all_broken_out`.
+priv fn Printer.all_broken_out(mut p: Printer, docs: [u32], comma: u32) -> u32 {
+    let inner = p.cat([p.s("("), p.indent(p.cat([LINE, p.cat(docs)])), comma, LINE, p.s(")")])
+    p.d.group_with(inner, true, 0)
+}
+
+pub fn Printer.arguments(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let list = t.arguments(id)
+    if list.len() == 0 { return p.group(p.cat([p.s("("), p.dangling_in_list(t, id), p.s(")")])) }
+    if t.is_hook_with_dependencies(list) {
+        let docs = p.print_all(t, list)?
+        let comma = p.s(", ")
+        return p.cat([p.s("("), p.d.join(comma, docs), p.s(")")])
+    }
+    let docs: Vec<u32> = []
+    let empty_line = false
+    for i in 0..list.len() {
+        let doc = p.print(t, list[i])?
+        if i + 1 < list.len() {
+            if t.is_next_line_empty(list[i]) {
+                empty_line = true
+                doc = p.cat([doc, p.s(","), HARDLINE, HARDLINE])
+            } else {
+                doc = p.cat([doc, p.s(","), LINE])
+            }
+        }
+        docs.push(doc)
+    }
+    let comma = if t.kind(id) is .ImportExpression | .TSImportType | .TSExternalModuleReference { EMPTY } else { p.trailing_comma(true) }
+    if empty_line || (t.kind(t.parent(id)) != Kind.Decorator && t.is_function_composition(list)) { return p.all_broken_out(docs, comma) }
+    let last = docs.len() - 1
+    if t.expands_first_argument(list) {
+        if p.d.any_will_break(docs[1..]) { return p.all_broken_out(docs, comma) }
+        let first = p.print_expanded(t, list[0], Args { first: true })?
+        if first == NOT_YET { return p.all_broken_out(docs, comma) }
+        let broken = p.d.group_with(first, true, 0)
+        let second = p.cat([p.s("("), broken, p.s(", "), docs[1], p.s(")")])
+        let third = p.all_broken_out(docs, comma)
+        if p.d.will_break(first) { return p.cat([BREAK_PARENT, p.d.conditional_group([second, third])]) }
+        let one = p.cat([p.s("("), first, p.s(", "), docs[1], p.s(")")])
+        return p.d.conditional_group([one, second, third])
+    }
+    if t.expands_last_argument(list) {
+        if p.d.any_will_break(docs[0..last]) { return p.all_broken_out(docs, comma) }
+        let head = p.cat(docs[0..last])
+        let doc = p.print_expanded(t, list[last], Args { last: true })?
+        if doc == NOT_YET { return p.all_broken_out(docs, comma) }
+        let broken = p.d.group_with(doc, true, 0)
+        let second = p.cat([p.s("("), head, broken, p.s(")")])
+        let third = p.all_broken_out(docs, comma)
+        if p.d.will_break(doc) { return p.cat([BREAK_PARENT, p.d.conditional_group([second, third])]) }
+        let one = p.cat([p.s("("), head, doc, p.s(")")])
+        return p.d.conditional_group([one, second, third])
+    }
+    let contents = p.cat([p.s("("), p.indent(p.cat([SOFTLINE, p.cat(docs)])), comma, SOFTLINE, p.s(")")])
+    if t.is_long_curried_call(id) { return contents }
+    p.d.group_with(contents, p.d.any_will_break(docs), 0)
+}
+
+/// An argument printed as the one that may break, or `NOT_YET` when that does not work out.
+priv fn Printer.print_expanded(mut p: Printer, t: Tree, id: u32, args: Args) -> u32 fails { Stop } {
+    match try p.print_with(t, id, args) {
+        .Ok(doc) => doc
+        .Err(.Bailout) => NOT_YET
+        .Err(.Unsupported(e)) => { fail .Unsupported(Unsupported { at: e.at, text: e.text.clone() }) }
+    }
+}
+
+/// `isLongCurriedCallExpression`: `connect(a, b, c)(d)`.
+priv fn Tree.is_long_curried_call(t: Tree, id: u32) -> bool {
+    let up = t.parent(id)
+    if t.key(id) != Key.Callee || t.kind(id) != Kind.CallExpression || t.kind(up) != Kind.CallExpression { return false }
+    let outer = t.all(up, .Arguments).len()
+    outer > 0 && t.all(id, .Arguments).len() > outer
+}
+
+/// `isFunctionCompositionArguments`: more than one function, as in `pipe(map((x) => x), filter((x) => x))`.
+priv fn Tree.is_function_composition(t: Tree, list: [u32]) -> bool {
+    if list.len() <= 1 { return false }
+    let count: u32 = 0
+    for one in list {
+        if t.kind(one).is_function_expression() {
+            count += 1
+            if count > 1 { return true }
+            continue
+        }
+        let inner = t.strip_chain(one)
+        if t.kind(inner) != Kind.CallExpression { continue }
+        for argument in t.all(inner, .Arguments) {
+            if t.kind(argument).is_function_expression() { return true }
+        }
+    }
+    false
+}
+
+/// `couldExpandArg`
+priv fn Tree.could_expand(t: Tree, id: u32, in_chain: bool) -> bool {
+    match t.kind(id) {
+        .ObjectExpression => t.all(id, .Properties).len() > 0 || t.has_comment(id, 0)
+        .ArrayExpression => t.all(id, .Elements).len() > 0 || t.has_comment(id, 0)
+        .TSAsExpression | .TSSatisfiesExpression | .TSTypeAssertion => t.could_expand(t.kid(id, .Expression), false)
+        .FunctionExpression => true
+        .ArrowFunctionExpression => {
+            let body = t.kid(id, .Body)
+            match t.kind(body) {
+                .BlockStatement | .JSXElement | .JSXFragment | .ObjectExpression | .ArrayExpression => true
+                .ArrowFunctionExpression => t.could_expand(body, true)
+                .ConditionalExpression => !in_chain
+                _ => !in_chain && t.kind(t.strip_chain(body)) == Kind.CallExpression
+            }
+        }
+        _ => false
+    }
+}
+
+priv fn Tree.expands_last_argument(t: Tree, list: [u32]) -> bool {
+    let last = list[list.len() - 1]
+    if t.has_comment(last, LEADING) || t.has_comment(last, TRAILING) || !t.could_expand(last, false) { return false }
+    if list.len() > 1 {
+        let before = list[list.len() - 2]
+        if t.kind(before) == t.kind(last) { return false }
+        if list.len() == 2 && t.kind(before) == Kind.ArrowFunctionExpression && t.kind(last) == Kind.ArrayExpression { return false }
+        if t.is_concise_array(last) { return false }
+    }
+    true
+}
+
+priv fn Tree.expands_first_argument(t: Tree, list: [u32]) -> bool {
+    if list.len() != 2 || t.has_comment(list[0], 0) { return false }
+    let first = t.kind(list[0])
+    if first != Kind.FunctionExpression && !(first == Kind.ArrowFunctionExpression && t.kind(t.kid(list[0], .Body)) == Kind.BlockStatement) { return false }
+    let second = t.kind(list[1])
+    !second.is_function_expression() && second != Kind.ConditionalExpression && t.is_hopefully_short(list[1]) && !t.could_expand(list[1], false)
+}
+
+/// `isHopefullyShortCallArgument`
+priv fn Tree.is_hopefully_short(t: Tree, id: u32) -> bool {
+    let kind = t.kind(id)
+    if kind.is_binary_cast() {
+        let ty = t.kid(id, .TypeAnnotation)
+        if t.kind(ty) == Kind.TSArrayType { ty = t.kid(ty, .ElementType) }
+        if t.kind(ty) == Kind.TSArrayType { ty = t.kid(ty, .ElementType) }
+        if t.kind(ty) == Kind.TSTypeReference {
+            let params = t.all(t.kid(ty, .TypeArguments), .Params)
+            if params.len() == 1 { ty = params[0] }
+        }
+        return t.is_simple_type(ty) && t.is_simple_argument(t.kid(id, .Expression), 1)
+    }
+    if kind.is_call_like() && t.arguments(id).len() > 1 { return false }
+    if kind.is_binaryish() { return t.is_simple_argument(t.kid(id, .Left), 1) && t.is_simple_argument(t.kid(id, .Right), 1) }
+    kind == Kind.RegExpLiteral || t.is_simple_argument(id, 2)
+}
+
+/// `isReactHookCallWithDepsArray`: `useEffect(() => {}, [a, b])`.
+priv fn Tree.is_hook_with_dependencies(t: Tree, list: [u32]) -> bool {
+    let at: u64 = 0
+    if list.len() == 3 {
+        if t.kind(list[0]) != Kind.Identifier { return false }
+        at = 1
+    } else if list.len() != 2 {
+        return false
+    }
+    if t.kind(list[at]) != Kind.ArrowFunctionExpression || t.kind(list[at + 1]) != Kind.ArrayExpression { return false }
+    if t.all(list[at], .Params).len() > 0 || t.kind(t.kid(list[at], .Body)) != Kind.BlockStatement { return false }
+    for one in list {
+        if t.has_comment(one, 0) { return false }
+    }
+    // An array of more than names breaks as others do.
+    true
+}
+
+// ---- Chains: `print/member-chain.js` ----
+
+/// One step of a chain: the name it begins with, `.a`, `[0]`, `!` or `(...)`.
+@derive(Copy)
+priv struct Link {
+    node: u32
+    doc: u32
+    /// An empty line follows this call.
+    empty_line: bool = false
+}
+
+/// Whether an empty line follows `id`, also behind a `)`.
+priv fn Tree.has_empty_line_after(t: Tree, id: u32) -> bool {
+    let at = next_character(t.text, t.end(id))
+    if at >= 0 && at < t.text.len().to_i64() && t.text.byte(at.to_u64()) == ')' { return is_line_after_empty(t.text, at.to_u32() + 1) }
+    t.is_next_line_empty(id)
+}
+
+priv fn Printer.call_link(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } { p.cat([p.optional_token(t, id), p.print(t, t.kid(id, .TypeArguments))?, p.arguments(t, id)?]) }
+
+/// The steps from `id` down, the last of the chain first.
+priv fn Printer.gather_links(mut p: Printer, t: Tree, start: u32, mut links: Vec<Link>) fails { Stop } {
+    let id = start
+    loop {
+        let kind = t.kind(id)
+        if !(kind is .CallExpression | .MemberExpression | .ChainExpression | .TSNonNullExpression) || p.needs_parentheses(t, id) { break }
+        if kind == Kind.CallExpression {
+            let callee = t.kid(id, .Callee)
+            if !(t.kind(callee) is .MemberExpression | .CallExpression) { break }
+            let empty_line = t.has_empty_line_after(id)
+            let doc = p.call_link(t, id)?
+            doc = p.with_comments(t, id, doc)
+            links.push(Link { node: id, doc: p.cat([doc, if empty_line { HARDLINE } else { EMPTY }]), empty_line })
+            id = callee
+        } else if kind == Kind.MemberExpression {
+            let doc = p.member_lookup(t, id)?
+            links.push(Link { node: id, doc: p.with_comments(t, id, doc) })
+            id = t.kid(id, .Object)
+        } else {
+            if kind == Kind.TSNonNullExpression {
+                let doc = p.s("!")
+                links.push(Link { node: id, doc: p.with_comments(t, id, doc) })
+            }
+            id = t.kid(id, .Expression)
+        }
+    }
+    links.push(Link { node: id, doc: p.print(t, id)? })
+}
+
+/// `[0]`
+priv fn Tree.is_number_access(t: Tree, id: u32) -> bool { t.kind(id) == Kind.MemberExpression && t.has(id, COMPUTED) && t.kind(t.kid(id, .Property)) == Kind.NumericLiteral }
+
+/// Steps that stand together: `links[from..to]`.
+@derive(Copy)
+priv struct Group {
+    from: u64
+    to: u64
+}
+
+/// `isFactory`: a name that begins with a capital, or of `$` and `_` only.
+priv fn is_factory(name: str) -> bool {
+    let first = name.byte(0)
+    if first >= 'A' && first <= 'Z' { return true }
+    let bytes: [u8] = name
+    for c in bytes {
+        if c != '$' && c != '_' { return false }
+    }
+    true
+}
+
+priv fn Printer.link_group(mut p: Printer, links: [Link], group: Group) -> u32 {
+    let parts: Vec<u32> = []
+    for i in group.from..group.to { parts.push(links[i].doc) }
+    p.cat(parts)
+}
+
+priv fn Printer.member_chain(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let up = t.parent(id)
+    let is_statement = t.kind(if t.kind(up) == Kind.ChainExpression { t.parent(up) } else { up }) == Kind.ExpressionStatement
+    let found: Vec<Link> = [Link { node: id, doc: p.call_link(t, id)? }]
+    p.gather_links(t, t.kid(id, .Callee), mut found)?
+    let links: Vec<Link> = []
+    let calls: Vec<u32> = []
+    for i in 0..found.len() {
+        let link = found[found.len() - 1 - i]
+        links.push(link)
+        if t.kind(link.node) == Kind.CallExpression { calls.push(link.node) }
+    }
+    let count = links.len()
+
+    // The first group: the first step, calls and `[0]` right after it, and all names but the last.
+    let i: u64 = 1
+    while i < count {
+        let node = links[i].node
+        if !(t.kind(node) is .TSNonNullExpression | .CallExpression) && !t.is_number_access(node) { break }
+        i += 1
+    }
+    if t.kind(links[0].node) != Kind.CallExpression {
+        while i + 1 < count && t.kind(links[i].node) == Kind.MemberExpression && t.kind(links[i + 1].node) == Kind.MemberExpression { i += 1 }
+    }
+    let groups: Vec<Group> = [Group { from: 0, to: i }]
+    // Each other one: names, and the calls after them.
+    let from = i
+    let seen_call = false
+    while i < count {
+        let node = links[i].node
+        if seen_call && t.kind(node) == Kind.MemberExpression {
+            if t.is_number_access(node) {
+                i += 1
+                continue
+            }
+            groups.push(Group { from, to: i })
+            from = i
+            seen_call = false
+        }
+        if t.kind(node) is .CallExpression | .ImportExpression { seen_call = true }
+        i += 1
+        if t.has_comment(node, TRAILING) && !(i < count && t.kind(links[i].node) == Kind.TSNonNullExpression) {
+            groups.push(Group { from, to: i })
+            from = i
+            seen_call = false
+        }
+    }
+    if from < count { groups.push(Group { from, to: count }) }
+
+    let merges = groups.len() >= 2 && groups[1].to > groups[1].from && !t.has_comment(links[groups[1].from].node, 0) && p.stays_on_first_line(t, links, groups, is_statement)
+    let docs: Vec<u32> = []
+    for group in groups { docs.push(p.link_group(links, group)) }
+    let one_line = p.cat(docs)
+    let cutoff: u64 = if merges { 3 } else { 2 }
+    let has_comment = groups.len() > cutoff && t.has_comment(links[groups[cutoff].from].node, LEADING)
+    for at in 0..count {
+        if at > 0 && at + 1 < count && t.has_comment(links[at].node, LEADING) { has_comment = true }
+        if at + 1 < count && t.has_comment(links[at].node, TRAILING) { has_comment = true }
+    }
+    if groups.len() <= cutoff && !has_comment {
+        let empty_line = false
+        for group in groups {
+            if links[group.to - 1].empty_line { empty_line = true }
+        }
+        if !empty_line { return if t.is_long_curried_call(id) { one_line } else { p.group(one_line) } }
+    }
+
+    let before = links[groups[if merges { 1 } else { 0 }].to - 1].node
+    let line_before = t.kind(before) != Kind.CallExpression && t.has_empty_line_after(before)
+    let rest: Vec<u32> = []
+    for at in cutoff - 1..groups.len() {
+        rest.push(HARDLINE)
+        rest.push(docs[at])
+    }
+    let expanded = p.cat([docs[0], if merges { docs[1] } else { EMPTY }, if line_before { HARDLINE } else { EMPTY }, if rest.len() > 0 { p.indent(p.cat(rest)) } else { EMPTY }])
+
+    let breaks = has_comment || p.d.any_will_break(docs[0..docs.len() - 1])
+    if !breaks && calls.len() > 2 {
+        for call in calls {
+            for argument in t.all(call, .Arguments) {
+                if !t.is_simple_argument(argument, 2) { breaks = true }
+            }
+        }
+    }
+    if !breaks && t.kind(links[count - 1].node) == Kind.CallExpression && p.d.will_break(docs[docs.len() - 1]) {
+        for call in calls[0..calls.len() - 1] {
+            for argument in t.all(call, .Arguments) {
+                if t.kind(argument).is_function_expression() { breaks = true }
+            }
+        }
+    }
+    if breaks { return p.d.label(.MemberChain, p.group(expanded)) }
+    let choice = p.d.conditional_group([one_line, expanded])
+    let brk = p.d.will_break(one_line) || line_before
+    p.d.label(.MemberChain, p.cat([if brk { BREAK_PARENT } else { EMPTY }, choice]))
+}
+
+/// `shouldNotWrap`: whether the first call goes behind the first group, as in `Object.keys(a)`,
+/// `this.a()` and `z.object()`.
+priv fn Printer.stays_on_first_line(p: Printer, t: Tree, links: [Link], groups: [Group], is_statement: bool) -> bool {
+    let computed = t.has(links[groups[1].from].node, COMPUTED)
+    let last = links[groups[0].to - 1].node
+    if groups[0].to == 1 {
+        if t.has_comment(last, TRAILING) { return false }
+        if t.kind(last) == Kind.ThisExpression { return true }
+        return t.kind(last) == Kind.Identifier && (computed || is_factory(t.name(last)) || (is_statement && js_len(t.name(last)) <= p.o.tab_width))
+    }
+    let property = t.kid(last, .Property)
+    t.kind(last) == Kind.MemberExpression && t.kind(property) == Kind.Identifier && (computed || is_factory(t.name(property)))
+}

@@ -1,0 +1,10 @@
+// A `then` that asks for a `this` it is not given.
+// ---
+declare let b: PromiseLike<number>; declare let c: number | PromiseLike<string>; export {}; async function f() { await b; const x: 1 = await c; }
+interface T { then(this: string, f: (v: number) => void): void } interface U { then(f: (v: number) => void): void } interface V { then: number } interface W { then(): void } interface X { then(f: number): void } declare const t: T, u: U, v: V, w: W, x: X; export {}; async function f() { await t; const a: "" = await u; const b: "" = await v; const c: "" = await w; const d: "" = await x; }
+interface T { then?(f: (v: number) => void): void } interface U { then(this: void, f: (v: number) => void): void } interface V { then(this: V, f: (v: number) => void): void } declare const t: T, u: U, v: V; export {}; async function f() { const a: "" = await t; const b: "" = await u; const c: "" = await v; }
+interface T { then(this: string, f: (v: number) => void): void; then(f: (v: "a") => void): void } interface U { then(f: ((v: number) => void) | ((v: string) => void) | undefined): void } declare const t: T, u: U; export {}; async function f() { const a: "" = await t; const b: "" = await u; async function* g() { yield t; yield* [t]; } }
+interface T { then(this: string, f: (v: number) => void): void } declare const t: T; export {}; async function f() { return t; } const g = async () => t; async function h(): Promise<number> { return t; } for (const x of [t]) { await x; } type A = Awaited<T>; const q: 1 = null! as Awaited<PromiseLike<number>>;
+interface T extends PromiseLike<number> {} declare const t: T; declare let p: Promise<number> | PromiseLike<string>; export {}; async function f() { await t; await p; } class E implements PromiseLike<number> { then(): any {} } async function g() { await new E(); }
+declare let p: Promise<number> | PromiseLike<string>; export {}; async function f() { return p; }
+declare let p: Promise<number> | PromiseLike<string>; export {}; async function f() { await p; return p; } // differs: TypeScript says it of a union once

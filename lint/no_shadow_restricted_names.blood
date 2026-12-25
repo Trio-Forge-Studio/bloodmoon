@@ -1,0 +1,53 @@
+namespace lint
+
+/// `no-shadow-restricted-names`: a variable, a parameter, a function, a class or an import that is called like
+/// something of JavaScript's own.
+priv fn no_shadow_restricted_names(mut l: Look, a: syntax.Ast, id: u32) {
+    if !(a.nodes[id].data is .File(_)) { return }
+    l.learn_names(a)
+    let hits: Vec<Hit> = []
+    let told: Vec<u32> = []
+    for name in l.names.names {
+        let is_restricted = match name.text {
+            "undefined" | "NaN" | "Infinity" | "arguments" | "eval" => true
+            "globalThis" => l.flag("reportGlobalThis", true)
+            _ => false
+        }
+        if !is_restricted || !name.defs.any({ d => is_told_of(a, d) }) || is_undefined_still(l.names, a, name) { continue }
+        for d in name.defs {
+            // A class has its name twice: outside and inside.
+            if told.contains(d.name) { continue }
+            told.push(d.name)
+            hits.push(Hit { start: a.nodes[d.name].start, end: declared_end(a, d.name), text: "Shadowing of global property '${name.text}'." })
+        }
+    }
+    l.report_all(hits)
+}
+
+/// Whether ESLint looks at what `d` declares: not at types, enums, namespaces and functions without a body.
+priv fn is_told_of(a: syntax.Ast, d: NameDef) -> bool {
+    match d.kind {
+        .Variable | .Caught | .Class => true
+        .Func | .Param => a.nodes[d.node].data is .Func { body: .Some(_), .. }
+        .Import => a.nodes[d.node].data is .Specifier { .. } || a.nodes[a.parent(d.node)].data is .Import { .. }
+        _ => false
+    }
+}
+
+/// `let undefined;`, which stays what it was.
+priv fn is_undefined_still(n: Names, a: syntax.Ast, name: Name) -> bool {
+    if name.text != "undefined" || name.uses.any({ u => n.uses[u].how.writes() }) { return false }
+    name.defs.all { d => d.kind == DefKind.Variable && a.nodes[d.node].data is .Decl { init: .None, .. } }
+}
+
+/// Where the declared name `name` ends for ESLint, which has its type in it, and the `?` of a parameter.
+pub fn declared_end(a: syntax.Ast, name: u32) -> u32 {
+    match a.nodes[a.parent(name)].data {
+        .Decl { name: own, ty: .Some(ty), .. } if own == name => a.nodes[ty].end
+        .Param { name: own, ty, opt, rest: false, .. } if own == name => {
+            if ty is .Some(written) { return a.nodes[written].end }
+            if opt { a.next_mark(name) + 1 } else { a.nodes[name].end }
+        }
+        _ => a.nodes[name].end
+    }
+}

@@ -1,0 +1,63 @@
+namespace lint
+
+/// What a project says of the npm scopes it may import from.
+pub struct Scopes {
+    /// Those of its `typeRoots`: the name, the folder, and whether that is there.
+    pub listed: Vec<(str, str, bool)> = []
+    /// Those that `paths` gives another meaning.
+    pub aliases: Vec<str> = []
+}
+
+/// The scopes that `type_roots`, whole paths, and the names `paths` maps stand for.
+pub fn scopes_of(type_roots: Vec<str>, paths: Vec<str>) -> Scopes needs { std.sys.Fs } {
+    let out = Scopes {}
+    for root in type_roots {
+        let scope = last_scope(root)
+        if scope != "" { out.listed.push((scope, root.clone(), rojo.is_dir(root) || rojo.is_file(root))) }
+    }
+    for name in paths {
+        if scope_in(name) is .Some(scope) { out.aliases.push(scope) }
+    }
+    out
+}
+
+/// The scope a folder ends with, such as `@rbxts`, or "".
+priv fn last_scope(root: str) -> str {
+    let parts = root.replace("\\", "/").split("/")
+    let last = parts[parts.len() - 1].clone()
+    let at = last.find("@") ?? last.len()
+    if at + 1 < last.len() { last[at..].clone() } else { "" }
+}
+
+/// The scope of a package's name: `@rbxts` of `@rbxts/services`.
+priv fn scope_in(name: str) -> Option<str> {
+    if !name.starts_with("@") { return .None }
+    let end = name.find("/") ?? 0
+    if end < 2 { .None } else { .Some(name[0..end].clone()) }
+}
+
+/// `roblox-ts/no-undeclared-scope`: imports from an npm scope that `typeRoots` does not list.
+priv fn no_undeclared_scope(mut l: Look, a: syntax.Ast, id: u32) {
+    let spec = match a.nodes[id].data {
+        .Import { spec, .. } | .ExportAll { spec, .. } | .ExportList { spec: .Some(spec), .. } => spec
+        .ImportCall(args) if args.len() > 0 => bare(a, args[0])
+        _ => { return }
+    }
+    let .Str(raw) = a.nodes[spec].data else { return }
+    let .Some(scope) = scope_in(syntax.cooked(raw)) else { return }
+    if l.scopes.aliases.contains(scope) { return }
+    let folder: Option<(str, bool)> = .None
+    for one in l.scopes.listed {
+        if one.0 == scope { folder = .Some((one.1.clone(), one.2)) }
+    }
+    let .Some(found) = folder else {
+        l.report(a, id, "You can only use npm scopes that are listed in your typeRoots.", .None)
+        return
+    }
+    if !found.1 { l.report(a, id, "Scope $scope is declared in typeRoots but was not found at ${found.0}.", .None) }
+}
+
+test "scopes of folders and packages" {
+    assert last_scope("/p/node_modules/@rbxts") == "@rbxts" && last_scope("/p/@a/types") == "" && last_scope("/p/@") == ""
+    assert scope_in("@rbxts/services") == .Some("@rbxts") && scope_in("@/a") is .None && scope_in("@rbxts") is .None && scope_in("a/@b/c") is .None
+}

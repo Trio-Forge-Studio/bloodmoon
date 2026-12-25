@@ -1,0 +1,440 @@
+namespace format
+
+// Prettier's `printDocToString` (`src/document/printer/printer.js`): lays a document out on lines
+// of a width, breaking the groups that do not fit.
+
+@derive(Copy, Eq)
+priv enum Mode { Break, Flat, Unset }
+
+@derive(Copy)
+priv struct Command {
+    indent: u32
+    mode: Mode
+    doc: u32
+    /// For a fill, how many of its parts are printed already.
+    from: u32
+}
+
+priv enum IndentStep {
+    Indent
+    Width(u64)
+    Text(str)
+}
+
+priv struct Indent {
+    value: str
+    length: u64
+    queue: Vec<IndentStep>
+    root: u32
+    /// The one with a step `Indent` more, once it was made.
+    deeper: u32 = 0
+    /// The last one made with some spaces more, and how many those are.
+    wider: u32 = 0
+    wider_by: u64 = 0
+}
+
+/// What lays a document out.
+pub struct Page {
+    pub width: u64 = 80
+    pub tab_width: u64 = 2
+    pub use_tabs: bool = false
+    pub newline: str = "\n"
+}
+
+priv struct Layout {
+    page: Page
+    indents: Vec<Indent>
+    /// The mode each named group was printed in, by its id.
+    modes: Vec<Mode>
+}
+
+/// The text of `root`.
+pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
+    let l = Layout { page: page.clone(), indents: [Indent { value: "", length: 0, queue: [], root: 0 }], modes: [] }
+    for _ in 0..d.groups + 1 { l.modes.push(.Unset) }
+    // Most of the texts stand in the result once.
+    let out = std.bytes.Bytes.with_capacity(d.chars.len() + d.chars.len() / 2)
+    let changes_newlines = page.newline != "\n"
+    // What `fits` has still to measure.
+    let ahead: Vec<Command> = []
+    let position: u64 = 0
+    let commands: Vec<Command> = [Command { indent: 0, mode: .Break, doc: root, from: 0 }]
+    let remeasure = false
+    let suffix: Vec<Command> = []
+    while (try commands.pop()).ok() is .Some(cmd) {
+        let indent = cmd.indent
+        let mode = cmd.mode
+        match d.nodes[cmd.doc] {
+            .Text { from, count, width } => {
+                if count > 0 {
+                    let text = d.bytes(from, count)
+                    if changes_newlines { push_with_newlines(mut out, text, page.newline) } else { out.push_bytes(text) }
+                    if commands.len() > 0 { position += width.to_u64() }
+                }
+            }
+            .Concat(parts) => {
+                let list = d.list(parts)
+                let i = list.len()
+                while i > 0 {
+                    i -= 1
+                    commands.push(Command { indent, mode, doc: list[i], from: 0 })
+                }
+            }
+            .Indent(contents) => {
+                let made = l.deeper(indent)
+                commands.push(Command { indent: made, mode, doc: contents, from: 0 })
+            }
+            .Align { kind, n, text, contents } => {
+                let made = l.make_align(indent, kind, n.to_u64(), d.word(text))
+                commands.push(Command { indent: made, mode, doc: contents, from: 0 })
+            }
+            .Group { contents, id, states, conditional, .. } => {
+                let brk = d.is_broken(cmd.doc)
+                let next = Command { indent, mode: .Break, doc: contents, from: 0 }
+                if mode == Mode.Flat && !remeasure {
+                    next = Command { indent, mode: if brk { .Break } else { .Flat }, doc: contents, from: 0 }
+                } else {
+                    remeasure = false
+                    let rest = page.width.to_i64() - position.to_i64()
+                    let has_suffix = suffix.len() > 0
+                    let flat = Command { indent, mode: .Flat, doc: contents, from: 0 }
+                    if !brk && fits(d, flat, commands, rest, has_suffix, l.modes, false, mut ahead) {
+                        next = flat
+                    } else if !conditional {
+                        next = Command { indent, mode: .Break, doc: contents, from: 0 }
+                    } else {
+                        let list = d.list(states)
+                        let last = list[list.len() - 1]
+                        next = Command { indent, mode: .Break, doc: last, from: 0 }
+                        if !brk {
+                            for i in 1..list.len() - 1 {
+                                let state = Command { indent, mode: .Flat, doc: list[i], from: 0 }
+                                if fits(d, state, commands, rest, has_suffix, l.modes, false, mut ahead) {
+                                    next = state
+                                    break
+                                }
+                            }
+                        }
+                    }
+                }
+                commands.push(next)
+                if id != 0 { l.modes[id] = next.mode }
+            }
+            .Fill(parts) => {
+                let rest = page.width.to_i64() - position.to_i64()
+                let list = d.list(parts)
+                let offset = cmd.from.to_u64()
+                let length = list.len() - offset
+                if length > 0 {
+                    let content = list[offset]
+                    let content_flat = Command { indent, mode: .Flat, doc: content, from: 0 }
+                    let content_break = Command { indent, mode: .Break, doc: content, from: 0 }
+                    let content_fits = fits(d, content_flat, [], rest, suffix.len() > 0, l.modes, true, mut ahead)
+                    if length == 1 {
+                        commands.push(if content_fits { content_flat } else { content_break })
+                    } else {
+                        let space = list[offset + 1]
+                        let space_flat = Command { indent, mode: .Flat, doc: space, from: 0 }
+                        let space_break = Command { indent, mode: .Break, doc: space, from: 0 }
+                        if length == 2 {
+                            if content_fits {
+                                commands.push(space_flat)
+                                commands.push(content_flat)
+                            } else {
+                                commands.push(space_break)
+                                commands.push(content_break)
+                            }
+                        } else {
+                            let second = list[offset + 2]
+                            let both = d.concat([content, space, second])
+                            let both_fit = fits(d, Command { indent, mode: .Flat, doc: both, from: 0 }, [], rest, suffix.len() > 0, l.modes, true, mut ahead)
+                            commands.push(Command { indent, mode, doc: cmd.doc, from: cmd.from + 2 })
+                            if both_fit {
+                                commands.push(space_flat)
+                                commands.push(content_flat)
+                            } else if content_fits {
+                                commands.push(space_break)
+                                commands.push(content_flat)
+                            } else {
+                                commands.push(space_break)
+                                commands.push(content_break)
+                            }
+                        }
+                    }
+                }
+            }
+            .IfBreak { yes, no, group } => {
+                let group_mode = if group != 0 { l.modes[group] } else { mode }
+                if group_mode == Mode.Break && !d.is_empty_text(yes) { commands.push(Command { indent, mode, doc: yes, from: 0 }) }
+                if group_mode == Mode.Flat && !d.is_empty_text(no) { commands.push(Command { indent, mode, doc: no, from: 0 }) }
+            }
+            .IndentIfBreak { contents, group, negate } => {
+                let group_mode = if group != 0 { l.modes[group] } else { mode }
+                if group_mode == Mode.Break {
+                    let at = if negate { indent } else { l.deeper(indent) }
+                    commands.push(Command { indent: at, mode, doc: contents, from: 0 })
+                }
+                if group_mode == Mode.Flat {
+                    let at = if negate { l.deeper(indent) } else { indent }
+                    commands.push(Command { indent: at, mode, doc: contents, from: 0 })
+                }
+            }
+            .LineSuffix(contents) => suffix.push(Command { indent, mode, doc: contents, from: 0 })
+            .LineSuffixBoundary => {
+                if suffix.len() > 0 { commands.push(Command { indent, mode, doc: HARDLINE_ALONE, from: 0 }) }
+            }
+            .Line(kind) => {
+                let breaks = mode == Mode.Break
+                if mode == Mode.Flat {
+                    if kind == LineKind.Hard || kind == LineKind.Literal {
+                        // A hard line printed flat: the next group has to measure again.
+                        remeasure = true
+                        breaks = true
+                    } else if kind == LineKind.Line {
+                        out.push_byte(' ')
+                        position += 1
+                    }
+                }
+                if breaks {
+                    if suffix.len() > 0 {
+                        commands.push(cmd)
+                        while (try suffix.pop()).ok() is .Some(s) { commands.push(s) }
+                    } else if kind == LineKind.Literal {
+                        out.push_str(page.newline)
+                        position = 0
+                        let root = l.indents[indent].root
+                        if root != 0 || indent != 0 {
+                            out.push_str(l.indents[root].value)
+                            position = l.indents[root].length
+                        }
+                    } else {
+                        trim(mut out)
+                        out.push_str(page.newline)
+                        out.push_str(l.indents[indent].value)
+                        position = l.indents[indent].length
+                    }
+                }
+            }
+            .Label { contents, .. } => commands.push(Command { indent, mode, doc: contents, from: 0 })
+            .BreakParent => {}
+        }
+        // What waits for the end of a line is printed at the end of the document.
+        if commands.len() == 0 && suffix.len() > 0 {
+            while (try suffix.pop()).ok() is .Some(s) { commands.push(s) }
+        }
+    }
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
+priv fn push_with_newlines(mut out: std.bytes.Bytes, text: [u8], newline: str) {
+    for c in text {
+        if c == '\n' { out.push_str(newline) } else { out.push_byte(c) }
+    }
+}
+
+/// Takes the spaces and tabs off the end.
+priv fn trim(mut out: std.bytes.Bytes) {
+    let i = out.len()
+    while i > 0 && (out.byte(i - 1) == ' ' || out.byte(i - 1) == '\t') { i -= 1 }
+    out.truncate(i)
+}
+
+/// Prettier's `fits`: whether `next` and what follows it up to the first line break take no more
+/// than `width` columns, `rest` being what is printed after it. `commands` is only lent.
+priv fn fits(d: Docs, next: Command, rest: [Command], width: i64, has_suffix: bool, modes: [Mode], must_be_flat: bool, mut commands: Vec<Command>) -> bool {
+    let rest_index = rest.len()
+    let pending_space = false
+    let suffix = has_suffix
+    let left = width
+    commands.clear()
+    commands.push(next)
+    while left >= 0 {
+        if commands.len() == 0 {
+            if rest_index == 0 { return true }
+            rest_index -= 1
+            commands.push(rest[rest_index])
+            continue
+        }
+        let cmd = commands[commands.len() - 1]
+        commands.truncate(commands.len() - 1)
+        let mode = cmd.mode
+        match d.nodes[cmd.doc] {
+            .Text { count, width, .. } => {
+                if count > 0 {
+                    if pending_space {
+                        left -= 1
+                        pending_space = false
+                    }
+                    left -= width.to_i64()
+                }
+            }
+            .Concat(parts) | .Fill(parts) => {
+                // One after the other: most of a long list is behind the end of the line.
+                if cmd.from >= parts.count { continue }
+                if cmd.from + 1 < parts.count { commands.push(Command { indent: 0, mode, doc: cmd.doc, from: cmd.from + 1 }) }
+                commands.push(Command { indent: 0, mode, doc: d.list(parts)[cmd.from], from: 0 })
+            }
+            .Indent(contents) => commands.push(Command { indent: 0, mode, doc: contents, from: 0 })
+            .Align { contents, .. } | .IndentIfBreak { contents, .. } | .Label { contents, .. } => commands.push(Command { indent: 0, mode, doc: contents, from: 0 })
+            .Group { contents, states, conditional, .. } => {
+                let brk = d.is_broken(cmd.doc)
+                if must_be_flat && brk { return false }
+                let group_mode = if brk { Mode.Break } else { mode }
+                let shown = if conditional && group_mode == Mode.Break { d.list(states)[states.count - 1] } else { contents }
+                commands.push(Command { indent: 0, mode: group_mode, doc: shown, from: 0 })
+            }
+            .IfBreak { yes, no, group } => {
+                let group_mode = if group != 0 { if modes[group] == Mode.Unset { Mode.Flat } else { modes[group] } } else { mode }
+                let shown = if group_mode == Mode.Break { yes } else { no }
+                if !d.is_empty_text(shown) { commands.push(Command { indent: 0, mode, doc: shown, from: 0 }) }
+            }
+            .Line(kind) => {
+                if mode == Mode.Break || kind == LineKind.Hard || kind == LineKind.Literal { return true }
+                if kind != LineKind.Soft { pending_space = true }
+            }
+            .LineSuffix(_) => { suffix = true }
+            .LineSuffixBoundary => { if suffix { return false } }
+            .BreakParent => {}
+        }
+    }
+    false
+}
+
+priv fn Layout.deeper(mut l: Layout, at: u32) -> u32 {
+    let known = l.indents[at].deeper
+    if known != 0 { return known }
+    let made = l.make_indent(at, .Indent)
+    l.indents[at].deeper = made
+    made
+}
+
+priv fn Layout.make_indent(mut l: Layout, at: u32, move step: IndentStep) -> u32 {
+    let queue: Vec<IndentStep> = l.indents[at].queue.clone()
+    queue.push(move step)
+    l.generate(at, move queue)
+}
+
+priv fn Layout.make_align(mut l: Layout, at: u32, kind: AlignKind, n: u64, text: str) -> u32 {
+    match kind {
+        .Width => {
+            if n == 0 { return at }
+            if l.indents[at].wider_by == n { return l.indents[at].wider }
+            let made = l.make_indent(at, .Width(n))
+            l.indents[at].wider = made
+            l.indents[at].wider_by = n
+            made
+        }
+        .Text => {
+            if text == "" { return at }
+            l.make_indent(at, .Text(text.clone()))
+        }
+        .Root => {
+            let made = Indent { value: l.indents[at].value.clone(), length: l.indents[at].length, queue: l.indents[at].queue.clone(), root: at }
+            l.indents.push(move made)
+            (l.indents.len() - 1).to_u32()
+        }
+        .ToRoot => l.indents[at].root
+        .Dedent => {
+            let queue: Vec<IndentStep> = l.indents[at].queue.clone()
+            if queue.len() > 0 { queue.truncate(queue.len() - 1) }
+            l.generate(at, move queue)
+        }
+    }
+}
+
+/// Prettier's `generateIndent`: the text of an indentation from its steps. Alignments that
+/// follow each other become tabs with `useTabs` only when an indentation comes after them.
+priv fn Layout.generate(mut l: Layout, from: u32, move queue: Vec<IndentStep>) -> u32 {
+    let value = ""
+    let length: u64 = 0
+    let last_tabs: u64 = 0
+    let last_spaces: u64 = 0
+    let tabs = l.page.use_tabs
+    let tab_width = l.page.tab_width
+    for step in queue {
+        match step {
+            .Indent => {
+                if tabs {
+                    if last_tabs > 0 {
+                        value.push("\t".repeat(last_tabs))
+                        length += tab_width * last_tabs
+                    }
+                } else if last_spaces > 0 {
+                    value.push(" ".repeat(last_spaces))
+                    length += last_spaces
+                }
+                last_tabs = 0
+                last_spaces = 0
+                if tabs {
+                    value.push("\t")
+                    length += tab_width
+                } else {
+                    value.push(" ".repeat(tab_width))
+                    length += tab_width
+                }
+            }
+            .Text(s) => {
+                if tabs {
+                    if last_tabs > 0 {
+                        value.push("\t".repeat(last_tabs))
+                        length += tab_width * last_tabs
+                    }
+                } else if last_spaces > 0 {
+                    value.push(" ".repeat(last_spaces))
+                    length += last_spaces
+                }
+                last_tabs = 0
+                last_spaces = 0
+                value.push(s)
+                length += s.len()
+            }
+            .Width(n) => {
+                last_tabs += 1
+                last_spaces += n
+            }
+        }
+    }
+    if last_spaces > 0 {
+        value.push(" ".repeat(last_spaces))
+        length += last_spaces
+    }
+    let root = l.indents[from].root
+    l.indents.push(Indent { value: move value, length, queue: move queue, root })
+    (l.indents.len() - 1).to_u32()
+}
+
+test "a group that fits stays on one line" {
+    let d = Docs.new()
+    let a = d.text("foo(")
+    let b = d.text("bar")
+    let c = d.text(")")
+    let doc = d.group(d.concat([a, d.indent(d.concat([SOFTLINE, b])), SOFTLINE, c]))
+    assert d.print(doc, Page {}) == "foo(bar)"
+    assert d.print(doc, Page { width: 5 }) == "foo(\n  bar\n)"
+}
+
+test "a fill puts as much as it can on each line" {
+    let d = Docs.new()
+    let words: Vec<u32> = []
+    for w in ["aaa", "bbb", "ccc", "ddd"] {
+        if words.len() > 0 { words.push(LINE) }
+        words.push(d.text(w))
+    }
+    let doc = d.fill(words)
+    assert d.print(doc, Page { width: 8 }) == "aaa bbb\nccc ddd"
+}
+
+test "conditional groups take the first state that fits" {
+    let d = Docs.new()
+    let long = d.text("a long one")
+    let short = d.text("short")
+    let doc = d.conditional_group([long, short])
+    assert d.print(doc, Page { width: 6 }) == "short"
+}
+
+test "tabs indent when asked" {
+    let d = Docs.new()
+    let a = d.text("a")
+    let doc = d.concat([a, d.indent(d.concat([HARDLINE, a]))])
+    assert d.print(doc, Page { use_tabs: true }) == "a\n\ta"
+}

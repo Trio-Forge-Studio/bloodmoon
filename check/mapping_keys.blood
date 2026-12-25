@@ -1,0 +1,22 @@
+namespace check
+
+// `[key in Keys]` beside other members, which TypeScript takes for a mapped type that has them.
+
+/// Whether the key of a member is `[key in Keys]`.
+pub fn is_mapping(a: syntax.Ast, key: u32) -> bool {
+    let .Computed(expr) = a.nodes[key].data else { return false }
+    a.nodes[expr].data is .Binary { op: .In, .. } && !(a.nodes[a.parent(key)].data is .MAccessor { .. } | .Accessor { .. } | .Prop { .. } | .MethodDef { .. })
+}
+
+/// Reports the first member beside the field `id`, whose key is `key`, when that is such a one.
+pub fn Bound.check_mapping(mut b: Bound, a: syntax.Ast, id: u32, key: u32) {
+    if !is_mapping(a, key) { return }
+    let members = match a.nodes[a.parent(id)].data {
+        .Interface { members, .. } | .Class { members, .. } | .TObject(members) => members
+        _ => { return }
+    }
+    for d in b.diags {
+        if d.node == members[0] && d.code == 7061 { return }
+    }
+    b.diags.push(Diag { node: members[0], code: 7061, text: "A mapped type may not declare properties or methods.", span: .Some(a.error_span(members[0])) })
+}

@@ -1,0 +1,414 @@
+namespace format
+
+// The documents of Prettier (`src/document` of Prettier 3.10.3): what a printer says about the
+// layout of the code, before the width of the page decides where lines break. They live in one
+// arena, `Docs`, and name each other by index, so that one document can stand in several places,
+// as Prettier's do.
+
+@derive(Copy, Eq)
+pub enum LineKind {
+    /// A space, or a line break when its group breaks.
+    Line
+    /// Nothing, or a line break.
+    Soft
+    /// Always a line break.
+    Hard
+    /// A line break without the indentation.
+    Literal
+}
+
+/// What an `align` does to the indentation.
+@derive(Copy, Eq)
+pub enum AlignKind {
+    /// `n` more spaces; nothing for 0.
+    Width
+    /// Takes the last indentation away.
+    Dedent
+    /// Marks this indentation as the one `ToRoot` and literal lines go back to.
+    Root
+    /// Back to the indentation marked as the root.
+    ToRoot
+    /// The text of the doc, `align("  ", ...)`.
+    Text
+}
+
+/// The labels the printers read back.
+@derive(Copy, Eq)
+pub enum Label {
+    MemberChain
+}
+
+@derive(Copy)
+pub enum Doc {
+    /// `count` bytes of `Docs.chars`. Only `EMPTY` has none.
+    Text { from: u32, count: u32, width: u32 }
+    Concat(Parts)
+    Indent(u32)
+    /// `text` is a document too, `EMPTY` but for `AlignKind.Text`.
+    Align { kind: AlignKind, n: u32, text: u32, contents: u32 }
+    /// `brk` is how it was made; see `Docs.is_broken`. `id` is 0 when nothing names the group. `states` are those of a conditional group.
+    Group { contents: u32, brk: bool, id: u32, states: Parts, conditional: bool }
+    Fill(Parts)
+    IfBreak { yes: u32, no: u32, group: u32 }
+    IndentIfBreak { contents: u32, group: u32, negate: bool }
+    LineSuffix(u32)
+    LineSuffixBoundary
+    BreakParent
+    Line(LineKind)
+    Label { label: Label, contents: u32 }
+}
+
+/// A list of documents in the arena.
+@derive(Copy, Eq)
+pub struct Parts { pub from: u32 = 0, pub count: u32 = 0 }
+
+pub const NO_PARTS: Parts = Parts {}
+
+pub struct Docs {
+    pub nodes: Vec<Doc>
+    priv lists: Vec<u32>
+    /// The texts, one after the other.
+    priv chars: std.bytes.Bytes
+    /// What is known of each document since it was made: `BREAKS`, `HAS_HARD`, `HAS_LINE`.
+    priv marks: Vec<u8> = []
+    /// The texts of one ASCII character that were made, by that character.
+    priv signs: Vec<u32> = []
+    /// How many group ids were given out.
+    pub groups: u32 = 0
+}
+
+/// A `breakParent` in it reaches the groups around it: Prettier's `propagateBreaks`, which walks
+/// the whole document for that.
+const BREAKS: u8 = 1
+/// Prettier's `willBreak`: a broken group, a hard line or a `breakParent` is in it.
+const HAS_HARD: u8 = 2
+/// Prettier's `canBreak`: any line is in it.
+const HAS_LINE: u8 = 4
+
+/// The documents every arena starts with, at these places.
+pub const EMPTY: u32 = 0
+pub const LINE: u32 = 1
+pub const SOFTLINE: u32 = 2
+pub const HARDLINE_ALONE: u32 = 3
+pub const LITERALLINE_ALONE: u32 = 4
+pub const BREAK_PARENT: u32 = 5
+pub const HARDLINE: u32 = 6
+pub const LITERALLINE: u32 = 7
+pub const LINE_SUFFIX_BOUNDARY: u32 = 8
+
+pub fn Docs.new() -> Docs {
+    let d = Docs { nodes: [], lists: [], chars: std.bytes.Bytes.new() }
+    let _ = d.add(.Text { from: 0, count: 0, width: 0 }, 0)
+    let _ = d.add(.Line(.Line), HAS_LINE)
+    let _ = d.add(.Line(.Soft), HAS_LINE)
+    let _ = d.add(.Line(.Hard), HAS_HARD | HAS_LINE)
+    let _ = d.add(.Line(.Literal), HAS_HARD | HAS_LINE)
+    let _ = d.add(.BreakParent, BREAKS | HAS_HARD)
+    let _ = d.concat([HARDLINE_ALONE, BREAK_PARENT])
+    let _ = d.concat([LITERALLINE_ALONE, BREAK_PARENT])
+    let _ = d.add(.LineSuffixBoundary, 0)
+    d
+}
+
+pub fn Docs.list(d: Docs, ids: Parts) -> [u32] { d.lists[ids.from..ids.from + ids.count] }
+
+priv fn Docs.ids(mut d: Docs, parts: [u32]) -> Parts {
+    let from = d.lists.len().to_u32()
+    for part in parts { d.lists.push(part) }
+    Parts { from, count: parts.len().to_u32() }
+}
+
+@inline
+priv fn Docs.add(mut d: Docs, doc: Doc, marks: u8) -> u32 {
+    let id = d.nodes.len().to_u32()
+    d.nodes.push(doc)
+    d.marks.push(marks)
+    id
+}
+
+/// What is known of the documents of a list together.
+priv fn Docs.marks_of(d: Docs, ids: [u32]) -> u8 {
+    let all: u8 = 0
+    for id in ids { all |= d.marks[id] }
+    all
+}
+
+pub fn Docs.text(mut d: Docs, s: str) -> u32 {
+    let bytes: [u8] = s
+    if bytes.len() == 0 { return EMPTY }
+    let sign = bytes[0]
+    if bytes.len() == 1 && sign < 0x80 {
+        if d.signs.len() == 0 { for _ in 0..0x80 { d.signs.push(EMPTY) } }
+        if d.signs[sign] == EMPTY { d.signs[sign] = d.new_text(s) }
+        return d.signs[sign]
+    }
+    d.new_text(s)
+}
+
+priv fn Docs.new_text(mut d: Docs, s: str) -> u32 {
+    let from = d.chars.len().to_u32()
+    d.chars.push_str(s)
+    d.add(.Text { from, count: s.len().to_u32(), width: width(s).to_u32() }, 0)
+}
+
+/// The bytes of a text.
+@inline
+pub fn Docs.bytes(d: Docs, from: u32, count: u32) -> [u8] { d.chars.view_range(from.to_u64(), (from + count).to_u64()) }
+
+pub fn Docs.word(d: Docs, id: u32) -> str {
+    if d.nodes[id] is .Text { from, count, .. } { std.text.from_utf8_lossy(d.bytes(from, count)) } else { "" }
+}
+
+pub fn Docs.concat(mut d: Docs, parts: [u32]) -> u32 {
+    let ids = d.ids(parts)
+    d.add(.Concat(ids), d.marks_of(parts))
+}
+
+/// `concat` of the parts that are not `EMPTY`.
+pub fn Docs.concat_some(mut d: Docs, parts: [u32]) -> u32 {
+    let from = d.lists.len().to_u32()
+    let count: u32 = 0
+    let marks: u8 = 0
+    for part in parts {
+        if part == EMPTY { continue }
+        d.lists.push(part)
+        marks |= d.marks[part]
+        count += 1
+    }
+    d.add(.Concat(Parts { from, count }), marks)
+}
+
+pub fn Docs.indent(mut d: Docs, contents: u32) -> u32 { d.add(.Indent(contents), d.marks[contents]) }
+
+priv fn Docs.align_as(mut d: Docs, kind: AlignKind, n: u32, text: u32, contents: u32) -> u32 { d.add(.Align { kind, n, text, contents }, d.marks[contents]) }
+
+pub fn Docs.align(mut d: Docs, n: u64, contents: u32) -> u32 { d.align_as(.Width, n.to_u32(), EMPTY, contents) }
+
+pub fn Docs.dedent(mut d: Docs, contents: u32) -> u32 { d.align_as(.Dedent, 0, EMPTY, contents) }
+
+pub fn Docs.mark_as_root(mut d: Docs, contents: u32) -> u32 { d.align_as(.Root, 0, EMPTY, contents) }
+
+pub fn Docs.dedent_to_root(mut d: Docs, contents: u32) -> u32 { d.align_as(.ToRoot, 0, EMPTY, contents) }
+
+pub fn Docs.align_text(mut d: Docs, text: str, contents: u32) -> u32 {
+    let word = d.text(text)
+    d.align_as(.Text, 0, word, contents)
+}
+
+pub fn Docs.group(mut d: Docs, contents: u32) -> u32 { d.group_with(contents, false, 0) }
+
+/// A group that is broken from the start when `brk`, named `id` (0 for none).
+pub fn Docs.group_with(mut d: Docs, contents: u32, brk: bool, id: u32) -> u32 {
+    let marks = d.marks[contents]
+    d.add(.Group { contents, brk, id, states: NO_PARTS, conditional: false }, if brk { marks | BREAKS | HAS_HARD } else { marks })
+}
+
+/// Prettier's `conditionalGroup`: the first of `states` that fits, else the last, broken.
+pub fn Docs.conditional_group(mut d: Docs, states: [u32]) -> u32 { d.conditional_with(states, false, 0) }
+
+/// Such a group does not break for what is in it.
+priv fn Docs.conditional_with(mut d: Docs, states: [u32], brk: bool, id: u32) -> u32 {
+    let ids = d.ids(states)
+    let marks = d.marks[states[0]] & (HAS_HARD | HAS_LINE)
+    d.add(.Group { contents: states[0], brk, id, states: ids, conditional: true }, if brk { marks | BREAKS | HAS_HARD } else { marks })
+}
+
+pub fn Docs.new_group_id(mut d: Docs) -> u32 {
+    d.groups += 1
+    d.groups
+}
+
+pub fn Docs.fill(mut d: Docs, parts: [u32]) -> u32 {
+    let ids = d.ids(parts)
+    d.add(.Fill(ids), d.marks_of(parts))
+}
+
+pub fn Docs.if_break(mut d: Docs, yes: u32, no: u32) -> u32 { d.if_break_of(yes, no, 0) }
+
+pub fn Docs.if_break_of(mut d: Docs, yes: u32, no: u32, group: u32) -> u32 { d.add(.IfBreak { yes, no, group }, d.marks[yes] | d.marks[no]) }
+
+pub fn Docs.indent_if_break(mut d: Docs, contents: u32, group: u32, negate: bool) -> u32 { d.add(.IndentIfBreak { contents, group, negate }, d.marks[contents]) }
+
+pub fn Docs.line_suffix(mut d: Docs, contents: u32) -> u32 { d.add(.LineSuffix(contents), d.marks[contents]) }
+
+pub fn Docs.label(mut d: Docs, label: Label, contents: u32) -> u32 { d.add(.Label { label, contents }, d.marks[contents]) }
+
+/// `join(separator, docs)`, as one concatenation.
+pub fn Docs.join(mut d: Docs, separator: u32, docs: [u32]) -> u32 {
+    let parts: Vec<u32> = []
+    for i in 0..docs.len() {
+        if i > 0 { parts.push(separator) }
+        parts.push(docs[i])
+    }
+    d.concat(parts)
+}
+
+/// `join(separator, docs)`, added to `parts`.
+pub fn join_into(mut parts: Vec<u32>, separator: u32, docs: [u32]) {
+    for i in 0..docs.len() {
+        if i > 0 { parts.push(separator) }
+        parts.push(docs[i])
+    }
+}
+
+pub fn Docs.is_group(d: Docs, id: u32) -> bool { d.nodes[id].is_group() }
+
+pub fn Doc.is_group(doc: Doc) -> bool { doc is .Group { .. } }
+
+/// The label of a document, when it is one.
+pub fn Docs.label_of(d: Docs, id: u32) -> Option<Label> {
+    if d.nodes[id] is .Label { label, .. } { .Some(label) } else { .None }
+}
+
+/// Whether `id` is the empty text, which Prettier's code takes for no document.
+pub fn Docs.is_empty_text(d: Docs, id: u32) -> bool { id == EMPTY }
+
+/// Whether a group breaks: it was made broken, or a `breakParent` in it reaches it.
+@inline
+pub fn Docs.is_broken(d: Docs, id: u32) -> bool { d.marks[id] & BREAKS != 0 }
+
+/// Prettier's `willBreak`: whether a broken group, a hard line or a `breakParent` is in it.
+@inline
+pub fn Docs.will_break(d: Docs, id: u32) -> bool { d.marks[id] & HAS_HARD != 0 }
+
+/// Prettier's `canBreak`: whether any line is in it.
+@inline
+pub fn Docs.can_break(d: Docs, id: u32) -> bool { d.marks[id] & HAS_LINE != 0 }
+
+/// Prettier's `removeLines`: the document on one line, but for its hard lines.
+pub fn Docs.remove_lines(mut d: Docs, id: u32) -> u32 {
+    match d.nodes[id] {
+        .Line(kind) => match kind {
+            .Soft => EMPTY
+            .Line => d.text(" ")
+            _ => id
+        }
+        .IfBreak { no, .. } => d.remove_lines(no)
+        .Concat(parts) => {
+            let list = d.remove_lines_of(parts)
+            d.concat(list)
+        }
+        .Fill(parts) => {
+            let list = d.remove_lines_of(parts)
+            d.fill(list)
+        }
+        .Group { contents, brk, id: name, states, conditional } => {
+            if conditional {
+                let list = d.remove_lines_of(states)
+                return d.conditional_with(list, brk, name)
+            }
+            let inner = d.remove_lines(contents)
+            d.group_with(inner, brk, name)
+        }
+        .Indent(contents) => {
+            let inner = d.remove_lines(contents)
+            d.indent(inner)
+        }
+        .LineSuffix(contents) => {
+            let inner = d.remove_lines(contents)
+            d.line_suffix(inner)
+        }
+        .Align { kind, n, text, contents } => {
+            let inner = d.remove_lines(contents)
+            d.align_as(kind, n, text, inner)
+        }
+        .IndentIfBreak { contents, group, negate } => {
+            let inner = d.remove_lines(contents)
+            d.indent_if_break(inner, group, negate)
+        }
+        .Label { label, contents } => {
+            let inner = d.remove_lines(contents)
+            d.label(label, inner)
+        }
+        .Text { .. } | .BreakParent | .LineSuffixBoundary => id
+    }
+}
+
+priv fn Docs.remove_lines_of(mut d: Docs, parts: Parts) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in parts.from..parts.from + parts.count {
+        let part = d.lists[i]
+        out.push(d.remove_lines(part))
+    }
+    out
+}
+
+/// The parts of `id` when it is a concatenation, and `id` itself when not; those of
+/// concatenations in it too, as `cleanDoc` has them.
+pub fn Docs.flatten_into(d: Docs, id: u32, mut out: Vec<u32>) {
+    if d.nodes[id] is .Concat(parts) {
+        for part in d.list(parts) { d.flatten_into(part, mut out) }
+    } else if !d.is_empty_text(id) {
+        out.push(id)
+    }
+}
+
+/// The first part of a concatenation, which may have a label, and the rest of it.
+pub fn Docs.split_first(mut d: Docs, id: u32) -> [u32; 2] {
+    let at = id
+    if d.nodes[id] is .Label { contents, .. } { at = contents }
+    let list: Vec<u32> = []
+    if d.nodes[at] is .Concat(parts) {
+        for part in d.list(parts) { list.push(part) }
+    }
+    if list.len() == 0 { return [EMPTY, id] }
+    [list[0], d.concat(list[1..])]
+}
+
+/// Whether one of the documents breaks.
+pub fn Docs.any_will_break(d: Docs, ids: [u32]) -> bool { d.marks_of(ids) & HAS_HARD != 0 }
+
+/// The text of a document that is only text once cleaned, as `cleanDoc(doc)` is a string;
+/// `None` otherwise.
+pub fn Docs.only_text(d: Docs, id: u32) -> Option<str> {
+    let out = std.bytes.Bytes.new()
+    if d.gather_text(id, mut out) { .Some(std.text.from_utf8_lossy(out)) } else { .None }
+}
+
+priv fn Docs.gather_text(d: Docs, id: u32, mut out: std.bytes.Bytes) -> bool {
+    match d.nodes[id] {
+        .Text { from, count, .. } => {
+            out.push_bytes(d.bytes(from, count))
+            true
+        }
+        .Concat(parts) => {
+            for part in d.list(parts) {
+                if !d.gather_text(part, mut out) { return false }
+            }
+            true
+        }
+        .Fill(parts) => {
+            let list = d.list(parts)
+            // A fill of empty texts is the empty text, and a fill of one part that part.
+            if list.len() == 1 { return d.gather_text(list[0], mut out) }
+            for part in list {
+                if !d.is_empty_text(part) { return false }
+            }
+            true
+        }
+        // A group that holds nothing and has no name is nothing.
+        .Group { contents, brk, id, conditional, .. } => !brk && id == 0 && !conditional && d.is_empty_text(contents)
+        .Indent(contents) | .LineSuffix(contents) => d.is_empty_text(contents)
+        .Align { contents, .. } | .IndentIfBreak { contents, .. } => d.is_empty_text(contents)
+        .IfBreak { yes, no, .. } => d.is_empty_text(yes) && d.is_empty_text(no)
+        _ => false
+    }
+}
+
+test "a hard line breaks the groups around it, but not a conditional one" {
+    let d = Docs.new()
+    let a = d.text("a")
+    let inner = d.group(d.concat([a, HARDLINE]))
+    let outer = d.group(d.concat([inner, LINE, a]))
+    let cond = d.conditional_group([outer])
+    assert d.is_broken(inner) && d.is_broken(outer) && !d.is_broken(cond)
+    assert d.will_break(outer) && !d.will_break(a) && d.can_break(outer)
+}
+
+test "only text sees through concatenations" {
+    let d = Docs.new()
+    let a = d.text("a")
+    let b = d.text("bc")
+    assert d.only_text(d.concat([a, d.concat([b])])) == Option<str>.Some("abc")
+    assert d.only_text(d.concat([a, LINE])) == Option<str>.None
+}
