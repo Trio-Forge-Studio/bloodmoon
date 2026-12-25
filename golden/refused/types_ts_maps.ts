@@ -34,7 +34,7 @@ export function f<T, U, K extends keyof T & keyof U>(x: { [P in K]: T[P] }, y: {
 // ---
 export function f<T>(p: Partial<T>, r: Readonly<T>, pr: Partial<Readonly<T>>, rp: Readonly<Partial<T>>) { const a: Partial<T> = pr; const b: Readonly<Partial<T>> = p; const c: Readonly<Partial<T>> = pr; const d: Partial<Readonly<T>> = rp; const e: Readonly<T> = rp; return [a, b, c, d, e, r]; }
 // ---
-type Non<T> = { [P in keyof T]: undefined extends T[P] ? never : P }[keyof T]; type Child<T> = { [P in Non<T>]: T[P] }; interface W { "type": "list"; size?: number; "each": Child<W> } declare const x: Child<W>; export const t = x.type; // differs: the keys of a written mapped type are only looked at after the statements
+type Non<T> = { [P in keyof T]: undefined extends T[P] ? never : P }[keyof T]; type Child<T> = { [P in Non<T>]: T[P] }; interface W { "type": "list"; size?: number; "each": Child<W> } declare const x: Child<W>; export const t = x.type;
 // ---
 type PT = "b" | "c"; export type A = { model: "a"; [P in PT]: void }; export type B = { a: PT; b: 1; [P in PT]: void };
 // ---
