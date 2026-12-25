@@ -132,11 +132,11 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         .NumLit { text, .. } => w.put(text)
         .BigLit { text, .. } => w.put("${text}n")
         .BoolLit { value, .. } => w.put("$value")
-        .Param { sym, name, bound } => {
+        .Param { sym, name, .. } => {
             if !w.infers.contains(ty) { return w.named_param(a, sym, name) }
             if w.shown_param(sym) == "" { w.enter_param(name, sym) }
             w.put("infer ${w.shown_param(sym)}")
-            if bound is .Some(b) && !w.is_implied(a, sym, b) {
+            if w.c.bound(a, ty) is .Some(b) && !w.is_implied(a, sym, b) {
                 w.put(" extends ")
                 w.of_type(a, b)
             }
@@ -783,6 +783,7 @@ priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
         w.kept = kept
         w.is_plain = plain
     } else {
+        w.c.read_params(a, sig)
         w.made_head(a, w.c.t.sigs[sig].clone())
     }
     w.put(mark)
@@ -815,11 +816,11 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
         if w.c.t.kinds[made.type_params[i]] is .Param { sym, name, .. } { w.enter_param(name, sym) }
     }
     for i in 0..made.type_params.len() {
-        let .Param { sym, name, bound } = w.c.t.kinds[made.type_params[i]].clone() else { continue }
+        let .Param { sym, name, .. } = w.c.t.kinds[made.type_params[i]].clone() else { continue }
         w.put(if i == 0 { "<" } else { ", " })
         if a.nodes[w.c.b.syms[sym].decls[0]].data is .TypeParam { is_const: true, .. } { w.put("const ") }
         w.named_param(a, sym, name)
-        if bound is .Some(b) {
+        if w.c.bound(a, made.type_params[i]) is .Some(b) {
             w.put(" extends ")
             w.of_type(a, b)
         }
@@ -844,7 +845,7 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
     }
     for i in 0..made.params.len() {
         let p = made.params[i].clone()
-        if p.rest && w.c.t.kinds[p.ty].clone() is .Tuple { items, form } && w.c.t.ends_open(form, items.len()) {
+        if p.rest && w.c.t.kinds[p.held].clone() is .Tuple { items, form } && w.c.t.ends_open(form, items.len()) {
             for k in 0..items.len() {
                 if !first { w.put(", ") }
                 first = false
@@ -871,13 +872,14 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
         }
         let must = p.filled && i < asked
         w.put(if p.opt && !must { "?: " } else { ": " })
-        if p.opt || must { w.optional(a, p.ty, false) } else { w.of_type(a, p.ty) }
+        if p.opt || must { w.optional(a, p.held, false) } else { w.of_type(a, p.held) }
     }
     w.put(")")
 }
 
 /// Writes what a signature with something filled in returns.
 pub fn Writer.made_answer(mut w: Writer, a: syntax.Ast, sig: u32) {
+    w.c.read_sig(a, sig)
     let made = w.c.t.sigs[sig].clone()
     if made.guard is .Some(g) {
         if g.param == check.THIS_PARAM || g.param < made.params.len() {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0-alpha.4
+
+- With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in the same order as
+  with roblox-ts. Until now some fields of one kind could change places when the type is made of unions, `Omit` or `Pick`, and a
+  side built by roblox-ts misread them. Build both sides again. Data in such a layout that a game saved with an earlier
+  Bloodmoon may need that one to be read.
+- With `declaration`, the members of a union come in roblox-ts's order in more places.
+- Types are read when something asks for them. Some small projects build in half the processor time or less, and most of the
+  others in about the same as before.
+
 ## 0.1.0-alpha.3
 
 - Bloodmoon itself runs faster: builds of our benchmark games took 12 to 21 % less processor time on Linux. In watch mode,
