@@ -1,5 +1,13 @@
+// The order that a guard has the literals of a union in, with a macro of its own.
 import { t as t } from "@rbxts/t";
-import { Flamework } from "@flamework/core";
+interface Generic<T, M> {
+    _flamework_macro_generic: [
+        T,
+        M
+    ];
+}
+/** @metadata macro */
+declare function guard<T>(meta?: Generic<T, "guard">): unknown;
 // TypeScript looks at a member with all that is written in it before the next one, so "apple" comes first.
 interface Kept {
     basket: {
@@ -7,7 +15,7 @@ interface Kept {
     };
     last: "fig" | "apple";
 }
-export const isKept = Flamework.createGuard<Kept>(t["interface"]({
+export const isKept = guard<Kept>(t["interface"]({
     "basket": t["interface"]({
         "fruit": t["literal"]("apple", "fig")
     }),
@@ -21,7 +29,7 @@ interface Painted {
 interface Inside {
     color: "blue" | "red";
 }
-export const isPainted = Flamework.createGuard<Painted>(t["interface"]({
+export const isPainted = guard<Painted>(t["interface"]({
     "inside": t["interface"]({
         "color": t["literal"]("red", "blue")
     }),
@@ -37,7 +45,7 @@ interface Listed {
     };
     second: "huge" | "tiny";
 }
-export const isListed = Flamework.createGuard<Listed>(t["intersection"](t["interface"]({
+export const isListed = guard<Listed>(t["intersection"](t["interface"]({
     "first": t["interface"]({
         "size": t["literal"]("tiny", "huge")
     }),
@@ -53,7 +61,7 @@ interface Loose {
     };
     second: "new" | "old";
 }
-export const isLoose = Flamework.createGuard<Loose>(t["intersection"](t["interface"]({
+export const isLoose = guard<Loose>(t["intersection"](t["interface"]({
     "first": t["interface"]({
         "age": t["literal"]("new", "old")
     }),
@@ -71,7 +79,7 @@ interface Extended extends Base {
     };
     other: "right" | "left";
 }
-export const isExtended = Flamework.createGuard<Extended>(t["interface"]({
+export const isExtended = guard<Extended>(t["interface"]({
     "inner": t["interface"]({
         "side": t["literal"]("left", "right")
     }),
