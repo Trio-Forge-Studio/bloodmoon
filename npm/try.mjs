@@ -90,7 +90,14 @@ try {
 		valid: ["declare const list: number[]; print(list.size() === 0);"],
 		invalid: ["declare const names: Set<string>; print(names.size() === 0);"],
 	};
-	write("bloodmoon.json", JSON.stringify({ lint: { own: { "try/is-empty": own } } }));
+	const alone = {
+		find: "$X.PlayerAdded.Connect($$$)",
+		"not elsewhere": "$X.GetPlayers()",
+		message: "Go over $X.GetPlayers() too.",
+		valid: ["declare const p: Players; p.PlayerAdded.Connect(() => {}); print(p.GetPlayers());"],
+		invalid: ["declare const p: Players; p.PlayerAdded.Connect(() => {});"],
+	};
+	write("bloodmoon.json", JSON.stringify({ lint: { own: { "try/is-empty": own, "try/alone": alone } } }));
 	write("src/own.ts", "print(new Set<string>().size() === 0);\n");
 	await run("lint --test-rules");
 	await assert.rejects(run("lint src/own.ts"), /src\/own\.ts:1:7.*try\/is-empty/, "the linter knows the project's own rule");
