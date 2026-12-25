@@ -454,6 +454,10 @@ async function main() {
 	const same = sum(c => c.same);
 	const types = sum(c => c.types);
 	const worse = before ? judge(before, now, details) : 0;
+	if (before && !verbose) {
+		const left = Object.keys(now).filter(name => now[name].apart.length > 0);
+		if (left.length > 0) console.log(`Still in another order: ${left.map(name => `${name} (${now[name].apart.length})`).join(", ")}`);
+	}
 	console.log(`${same} of ${same + sum(c => c.apart.length)} unions in order, ${all.filter(c => !c.failed && c.apart.length === 0).length} of ${files.length} files; ${sum(c => c.unmatched.length)} unions that Bloodmoon has no equal of; ${types - sum(c => c.moved)} of ${types} types in place`);
 	if (saving) writeResult(saving, now);
 	if (worse > 0) process.exitCode = 1;
