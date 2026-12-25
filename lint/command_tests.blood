@@ -6,6 +6,14 @@ priv fn put(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError }
     std.sys.write_text(path, text)?
 }
 
+/// A project without a file, with the settings `asked` for the linter.
+priv fn set_up(asked: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("package.json", "{ \"name\": \"game\" }")?
+    put("tsconfig.json", "{ \"compilerOptions\": { \"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\", \"node_modules/@gone\"], \"paths\": { \"@shared/*\": [\"./src/*\"] }, \"rootDir\": \"src\", \"outDir\": \"out\" } }")?
+    for p in ["types", "compiler-types"] { put("node_modules/@rbxts/$p/index.d.ts", "")? }
+    put("bloodmoon.json", "{ \"lint\": { $asked } }")?
+}
+
 /// What the command says of `text` in a project with only `rule` on.
 priv fn command_says(rule: str, text: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, settings.Bad, project.Refused } {
     settings_say("\"recommended\": false, \"rules\": { \"$rule\": \"warn\" }", text)?
@@ -13,10 +21,7 @@ priv fn command_says(rule: str, text: str) -> str needs { std.sys.Fs, std.sys.En
 
 /// What the command says of `text` in a project with the settings `asked` for the linter.
 priv fn settings_say(asked: str, text: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, settings.Bad, project.Refused } {
-    put("package.json", "{ \"name\": \"game\" }")?
-    put("tsconfig.json", "{ \"compilerOptions\": { \"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\", \"node_modules/@gone\"], \"paths\": { \"@shared/*\": [\"./src/*\"] }, \"rootDir\": \"src\", \"outDir\": \"out\" } }")?
-    for p in ["types", "compiler-types"] { put("node_modules/@rbxts/$p/index.d.ts", "")? }
-    put("bloodmoon.json", "{ \"lint\": { $asked } }")?
+    set_up(asked)?
     put("src/a.ts", text)?
     let done = run(Asked { dir: "/work/game" })?
     std.text.join([f.text.clone() for f in done.found], "\n")
@@ -85,5 +90,88 @@ test "the types of own rules are read as those of the project" {
             _ => ?
         }
         assert why.starts_with("/work/game/bloodmoon.json:1:") && why.contains("error: game/no-coin: \"types\": ") && why.contains("Coins")
+    }
+}
+
+/// Makes `2` of `2 + 0`, which is right. Of `1 + 0` it makes a text, and of `shared: number` one too, which are
+/// mistakes.
+priv fn spoiled(text: str) -> Option<str> {
+    let now = text.replace("2 + 0", "2").replace("1 + 0", "\"1\"").replace("shared: number", "shared: string")
+    if now == text { .None } else { .Some(now) }
+}
+
+/// What `--fix` leaves of the files `given` when it makes the changes of [[spoiled]], and what it tells of that.
+priv fn spoils(given: [(str, str)], only: Vec<str>) -> (Vec<str>, Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.Malformed, std.sys.IoError, settings.Bad, project.Refused } {
+    set_up("\"recommended\": false, \"rules\": { \"prefer-const\": \"error\" }")?
+    let done = spoil(given, only)?
+    let left: Vec<str> = []
+    for f in given { left.push(std.sys.Fs.read_text("/work/game/${f.0}")?) }
+    (move left, done.notes.clone())
+}
+
+/// Runs `--fix` with the changes of [[spoiled]] over the files `given`, in the project of [[set_up]].
+priv fn spoil(given: [(str, str)], only: Vec<str>) -> Done needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, settings.Bad, project.Refused } {
+    for f in given { put(f.0, f.1)? }
+    run_with(Asked { dir: "/work/game", paths: only.clone(), fix: true }, { _, text, _ => spoiled(text) })?
+}
+
+test "a fix that breaks its own file is taken back" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        let a = "let a: number = 1 + 0;\nexport const more = a + 2 + 0;\n"
+        let done = spoils([("src/a.ts", a.clone()), ("src/b.ts", "export const b: number = 2 + 0;\n")], [])?
+        assert done.0 == [a, "export const b: number = 2;\n"]
+        assert done.1.len() == 1
+        assert done.1[0].contains("src/a.ts: the fixes in this file were taken back, since they would bring an error of types: TS2322: Type 'string' is not assignable to type 'number'. They came from: prefer-const.")
+    }
+}
+
+test "a fix that breaks another file is taken back" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        let a = "export const a = 1 + 0;\n"
+        // One that imports it through another, and has an error already.
+        let b = "import { a } from \"./through\";\nexport const old: string = 5;\nexport const b: number = a;\n"
+        let given = [("src/a.ts", a.clone()), ("src/through.ts", "export * from \"./a\";\n"), ("src/b.ts", b.clone()), ("src/c.ts", "export const c = 2 + 0;\n")]
+        let done = spoils(given, [])?
+        assert done.0 == [a.clone(), given[1].1.clone(), b.clone(), "export const c = 2;\n"]
+        assert done.1.len() == 1 && done.1[0].contains("src/a.ts: ") && done.1[0].contains("src/b.ts: TS2322: ")
+        // It counts too when only the file with the fix is looked at.
+        let alone = spoils(given, ["/work/game/src/a.ts"])?
+        assert alone.0 == [a, given[1].1.clone(), b, given[3].1.clone()]
+        assert alone.1 == done.1
+    }
+}
+
+test "all fixes are taken back when no import leads to the one that broke something" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        let given = [("src/a.ts", "declare global { const shared: number; }\nexport {};\n"), ("src/b.ts", "export const b: number = shared;\n"), ("src/c.ts", "export const c = 2 + 0;\n")]
+        let done = spoils(given, [])?
+        assert done.0 == [f.1.clone() for f in given]
+        assert done.1.len() == 2
+    }
+}
+
+test "errors that were there before do not hold a fix back" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        let done = spoils([("src/a.ts", "export const a: string = 5;\nexport const b = 2 + 0;\n")], [])?
+        assert done.0 == ["export const a: string = 5;\nexport const b = 2;\n"] && done.1.len() == 0
+    }
+}
+
+test "a fix is taken back in a project whose own rules have types" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up("\"recommended\": false, \"own\": { \"game/no-coin\": { \"find\": \"drop($$X)\", \"types\": { \"$$X\": \"import('./src/b').Coin\" }, \"message\": \"$$X is a coin.\" } }")?
+        let a = "import { Coin } from \"./b\";\ndeclare function drop(this: void, what: unknown): void;\nexport const n: number = 1 + 0;\nexport function f(a: Coin, b: string) {\n\tdrop(a);\n\tdrop(b);\n}\n"
+        let b = "export interface Coin { worth: number }\nexport const b = 2 + 0;\n"
+        let given = [("src/a.ts", a.clone()), ("src/b.ts", b.clone())]
+        // With only one file asked for, the errors of the project come from another checker.
+        let asked: Vec<(Vec<str>, str)> = [([], b.replace("2 + 0", "2")), (["/work/game/src/a.ts"], b.clone())]
+        for (only, left) in asked {
+            let done = spoil(given, only)?
+            assert [f.text.clone() for f in done.found] == ["a is a coin."]
+            assert done.notes.len() == 1 && done.notes[0].contains("src/a.ts: the fixes in this file were taken back") && done.notes[0].contains("types: TS2322: ")
+            assert std.sys.Fs.read_text("/work/game/src/a.ts")? == a
+            assert std.sys.Fs.read_text("/work/game/src/b.ts")? == left
+            assert !rojo.is_file("/work/game/${TYPES_FILE}")
+        }
     }
 }
