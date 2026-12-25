@@ -2,6 +2,9 @@
 
 ## 0.1.0-alpha.4
 
+- `bloodmoon lint`: the `no-unsafe-…` rules now say when a type is lost to an error, such as a name that nobody declares,
+  instead of calling it an `any`. They look at tuples with items that may be left out as the real rules do, and
+  `no-unnecessary-type-assertion` knows what the `...rest` in `({ a, ...rest } = x as T)` takes.
 - With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in the same order as
   with roblox-ts. Until now some fields of one kind could change places when the type is made of unions, `Omit` or `Pick`, and a
   side built by roblox-ts misread them. Build both sides again. Data in such a layout that a game saved with an earlier
