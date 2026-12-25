@@ -5,8 +5,9 @@ namespace project
 pub struct Tree {
     path: str
     text: str
-    /// Parsed as `(text)`, so that the places in it are one further.
+    /// Parsed as `(text)`, so that the places in it are further by `shift`.
     ast: syntax.Ast
+    shift: u32 = 1
     /// 0 for a file without a value.
     root: u32
 }
@@ -14,11 +15,51 @@ pub struct Tree {
 pub fn Tree.of(path: str, text: str) -> Tree {
     let t = Tree { path: path.clone(), text: text.clone(), ast: syntax.Ast.new(), root: 0 }
     let plain = if text.starts_with("\u{feff}") { "   ${text[3..]}" } else { text.clone() }
-    t.ast = syntax.parse_file(move t.ast, "$path.ts", "($plain\n)") catch { syntax.Syntax { .. } => { return Tree { path: path.clone(), text: text.clone(), ast: syntax.Ast.new(), root: 0 } } }
+    // What begins with no value is read as the inside of an object.
+    let open = if begins_inside(plain) { "({" } else { "(" }
+    t.shift = open.len().to_u32()
+    t.ast = syntax.parse_file(move t.ast, "$path.ts", "$open$plain\n)") catch { syntax.Syntax { .. } => { return Tree { path: path.clone(), text: text.clone(), ast: syntax.Ast.new(), root: 0 } } }
     let statements = t.ast.children(t.ast.files[0].root)
     if statements.len() == 0 { return t }
     if t.ast.nodes[statements[0]].data is .Eval(expr) && t.ast.nodes[expr].data is .Paren(inner) && !t.ast.is_absent(inner) { t.root = inner }
     t
+}
+
+/// Whether `text` lacks the `{` in front of its properties.
+priv fn begins_inside(text: str) -> bool {
+    let at = past_blanks(text, 0)
+    if at == text.len() { return false }
+    let c = text.byte(at)
+    if c is '[' | '{' | '-' || (c >= '0' && c <= '9') { return false }
+    if c is '"' | '\'' {
+        let i = at + 1
+        while i < text.len() && text.byte(i) != c && text.byte(i) != '\n' { i += if text.byte(i) == '\\' { 2 } else { 1 } }
+        let next = past_blanks(text, std.num.min(i + 1, text.len()))
+        return next < text.len() && text.byte(next) == ':'
+    }
+    let rest = text[at..]
+    for word in ["true", "false", "null"] {
+        if rest.starts_with(word) { return false }
+    }
+    true
+}
+
+/// The first place from `at` on that is neither blank nor in a comment.
+priv fn past_blanks(text: str, at: u64) -> u64 {
+    let i = at
+    while i < text.len() {
+        let rest = text[i..]
+        if text.byte(i) is ' ' | '\t' | '\r' | '\n' {
+            i += 1
+        } else if rest.starts_with("//") {
+            while i < text.len() && text.byte(i) != '\n' { i += 1 }
+        } else if rest.starts_with("/*") {
+            i = (text.find_from("*/", i + 2) ?? text.len() - 2) + 2
+        } else {
+            return i
+        }
+    }
+    i
 }
 
 /// The value of `id` as JSON. What JSON does not have is `null`.
@@ -62,7 +103,7 @@ priv fn Tree.key(t: Tree, id: u32) -> str {
 priv fn is_json(text: str) -> bool { (try std.json.Value.parse(text)) is .Ok(_) }
 
 /// Whether the text `id` stands between double quotes, as JSON wants it.
-priv fn Tree.is_quoted(t: Tree, id: u32) -> bool { t.text.byte(t.ast.nodes[id].start.to_u64() - 1) == '"' }
+priv fn Tree.is_quoted(t: Tree, id: u32) -> bool { t.text.byte((t.ast.nodes[id].start - t.shift).to_u64()) == '"' }
 
 /// Everything in it.
 pub fn Tree.value(t: Tree) -> std.json.Value fails { Refused } {
@@ -100,13 +141,22 @@ pub fn Tree.item(t: Tree, name: str, item: str) -> Option<u32> {
 /// Where `id` is in the text.
 pub fn Tree.place(t: Tree, id: u32) -> (u32, u32) {
     let n = t.ast.nodes[id]
-    (n.start - 1, std.num.max(n.start, std.num.min(n.end, t.text.len().to_u32() + 1)) - 1)
+    (n.start - t.shift, std.num.max(n.start, std.num.min(n.end, t.text.len().to_u32() + t.shift)) - t.shift)
 }
 
 /// Says that something is wrong with `id`.
 pub fn Problems.at_value(mut f: Problems, t: Tree, id: u32, code: u32, why: str) {
     let place = t.place(id)
     f.at(t.path, t.text, place.0, place.1, code, why)
+}
+
+/// Says what the parser says of a file that another one builds on. Of the first one TypeScript
+/// says none of it.
+pub fn Problems.not_parsed(mut f: Problems, t: Tree) {
+    let end = t.text.len().to_u32()
+    for p in t.ast.problems {
+        f.at(t.path, t.text, std.num.min(p.start - std.num.min(p.start, t.shift), end), std.num.min(p.end - std.num.min(p.end, t.shift), end), p.code, p.text)
+    }
 }
 
 /// Says what in `id` a project file cannot have.
@@ -141,4 +191,5 @@ test "a project file is read past what is wrong with it" {
     f.not_json(t, t.root)
     assert f.lines().lines().len() == 2 && f.lines().contains("/p/tsconfig.json:2:15: error TS1327:") && f.lines().contains("TS1328")
     assert std.json.encode(Tree.of("/p/x.json", "// nothing").value()?) == "{}"
+    assert std.json.encode(Tree.of("/p/x.json", " \"a\": {\"b\": 1}\n /* c */ \"d\": 2 }").value()?) == "{\"a\":{\"b\":1},\"d\":2}"
 }
