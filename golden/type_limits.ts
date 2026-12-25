@@ -1,5 +1,5 @@
 // A type that comes to one long union many times over.
-type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+type Digit = 1 | 2 | 3 | 4;
 type Key = `${Digit}${Digit}${Digit}`;
 type Wide<N extends unknown[], I, J = never> = N extends { length: 6 }
 	? [I, J]
