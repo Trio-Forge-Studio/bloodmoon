@@ -91,8 +91,8 @@ local function try(seconds, body)
 	local co = coroutine.create(body)
 	host.limit(seconds)
 	local ok = coroutine.resume(co)
-	local why = host.limit(0)
-	host.tell(`{ok} {why} {coroutine.status(co)}; `)
+	local why, trace = host.limit(0)
+	host.tell(`{ok} {why} {if trace then string.match(trace, "^t:%d+") else trace} {coroutine.status(co)}; `)
 	return co
 end
 local co = try(0.05, function()
@@ -103,7 +103,7 @@ try(0.05, function() local inner = coroutine.create(function() while true do end
 co = try(5, function() local t = {} while true do t[#t + 1] = string.rep("x", 1000) .. #t end end)
 co = nil
 try(5, function() host.tell("well ") end)"#
-        assert after(mut m, "=t", source, 5.0) == "true took too long suspended; at its line; true took too long suspended; true used too much memory suspended; well true nil dead; "
+        assert after(mut m, "=t", source, 5.0) == "true took too long t:11 suspended; at its line; true took too long t:14 suspended; true used too much memory t:15 suspended; well true nil nil dead; "
         m.close()
     }
 }
@@ -140,6 +140,21 @@ local b = table.clone(a) b.x = nil
 host.load(code, "=b", b)(6) host.tell(`{a.x},{b.x};`)
 host.tell(select(2, host.load(host.compile("= 1"), "=c", a)))"#
         assert told(source) == "our number,module 2,2,nil;2,7;c:1: Expected identifier when parsing expression, got '='"
+    }
+}
+
+test "an environment comes before what Luau has, also when it changes later" {
+    provide { Luau } {
+        let m = Machine.open(0)
+        m.seal()
+        let source = r#"
+local env = { host = host, type = function() return "our type" end, math = math, print = function(text) host.tell(`first {text};`) end }
+local run = host.load(host.compile("print(type(1)) print(math.max(1, 2)) host.tell(tostring(string))"), "=a", env)
+run()
+env.print = function(text) host.tell(`then {text};`) end
+run()"#
+        assert after(mut m, "=t", source, 0.0) == "first our type;first 2;nilthen our type;then 2;nil"
+        m.close()
     }
 }
 

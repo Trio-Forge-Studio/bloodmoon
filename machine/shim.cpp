@@ -22,7 +22,9 @@ struct Machine
     double end = 0;                           // when the program has to end, in lua_clock's seconds; 0 is never
     lua_State* keeper = nullptr;              // the coroutine that called host.limit,
     double limit = 0;                         // and when the others have to stop
-    const char* late = nullptr;               // why they were stopped
+    const char* late = nullptr;               // why they were stopped,
+    std::string where;                        // and where the first of them was
+    unsigned steps = 0;                       // counts the calls of interrupt
 };
 
 static Machine* machine(lua_State* L)
@@ -62,11 +64,16 @@ static void interrupt(lua_State* L, int gc)
     bool is_full = m->most && m->used > m->most;
     if (!is_full && !m->end && !m->limit)
         return;
+    if (!is_full && !m->late && m->text.empty() && ++m->steps % 64)
+        return; // to read the clock at each step of a loop takes longer than the loop
     double now = lua_clock();
     if (m->limit && L != m->keeper)
     {
-        if (!m->late)
-            m->late = is_full ? MEMORY : now >= m->limit ? TIME : nullptr;
+        if (!m->late && (is_full || now >= m->limit))
+        {
+            m->late = is_full ? MEMORY : TIME;
+            m->where = lua_debugtrace(L); // takes none of Luau's memory
+        }
         if (m->late && lua_isyieldable(L))
         {
             lua_yield(L, 0);
@@ -153,8 +160,9 @@ static int host_list(lua_State* L)
 // The bytecode of a source, or of its syntax error, which loading it then gives.
 static char* compile(const char* source, size_t size, size_t* out)
 {
-    // Luau answers typeof(x) without calling it unless told that it is not its own.
-    static const char* const ours[] = {"typeof", nullptr};
+    // Luau answers type(x) and the like without calling them, unless told that they are not its own. These are what an
+    // environment may have others of.
+    static const char* const ours[] = {"typeof", "type", "getmetatable", "vector.create", nullptr};
     lua_CompileOptions o = {};
     o.optimizationLevel = 1;
     o.debugLevel = 1;
@@ -184,7 +192,16 @@ static int host_load(lua_State* L)
     const char* code = static_cast<const char*>(luaL_checkbuffer(L, 1, &size));
     const char* name = luaL_checkstring(L, 2);
     luaL_checktype(L, 3, LUA_TTABLE);
-    if (luau_load(L, name, code, size, 3) != 0)
+    // Luau looks the globals up while it loads, not in the environment but in those of the thread, and keeps what it
+    // finds when they are safe. So the environment becomes the thread's, and is not safe until the end.
+    lua_State* T = lua_newthread(L);
+    lua_pushvalue(L, 3);
+    lua_xmove(L, T, 1);
+    lua_replace(T, LUA_GLOBALSINDEX);
+    lua_setsafeenv(L, 3, false);
+    int is_wrong = luau_load(T, name, code, size, 0);
+    lua_xmove(T, L, 1);
+    if (is_wrong)
     {
         lua_pushnil(L);
         lua_insert(L, -2);
@@ -205,7 +222,8 @@ static int host_vector(lua_State* L)
 }
 
 // host.limit(seconds): from now on every other coroutine than this one is stopped after so long, or when the
-// machine is full: it yields, and cannot go on. 0 takes the limit away. Gives why the limit before stopped one, or nil.
+// machine is full: it yields, and cannot go on. 0 takes the limit away. Gives why the limit before stopped one, and the
+// traceback of the first that it stopped; or nil.
 static int host_limit(lua_State* L)
 {
     double seconds = luaL_checknumber(L, 1);
@@ -217,7 +235,9 @@ static int host_limit(lua_State* L)
         lua_gc(L, LUA_GCCOLLECT, 0); // what a coroutine stopped before had filled
     m->limit = seconds > 0 ? lua_clock() + seconds : 0;
     lua_pushstring(L, late); // null is nil
-    return 1;
+    if (late)
+        lua_pushlstring(L, m->where.data(), m->where.size());
+    return late ? 2 : 1;
 }
 
 // A new machine with Luau's libraries and `host`, or null. `most`: the bytes a program may use, or 0.
