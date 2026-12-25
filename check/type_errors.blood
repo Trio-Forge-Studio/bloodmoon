@@ -295,6 +295,32 @@ pub fn Checker.known_type(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
     c.subst(a, ty, from, to)
 }
 
+/// The type `ty`, which `node` writes and which is no type parameter, with what the conditional
+/// types say that it is the first branch of: in `A extends Named ? A["name"] : string`, `A` is
+/// named, also where it is an interface.
+pub fn Checker.found_too(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u32 {
+    let from: Vec<u32> = []
+    let to: Vec<u32> = []
+    let at = node
+    // What a function type takes is not what was compared.
+    let taken = false
+    loop {
+        let up = a.parent(at)
+        if up == at { break }
+        match a.nodes[up].data {
+            .Alias { .. } | .Interface { .. } | .Class { .. } | .Block(_) => { break }
+            .Param { .. } => { taken = !taken }
+            .TCond { check, bound, yes, .. } if yes == at && !taken => c.found_by(a, check, bound, mut from, mut to)
+            _ => {}
+        }
+        at = up
+    }
+    for i in 0..from.len() {
+        if from[i] == ty { return to[i] }
+    }
+    ty
+}
+
 /// Adds that the keys of a mapped type are what is known of the type they come from.
 priv fn Checker.known_key(mut c: Checker, a: syntax.Ast, param: u32, at: u32, mut from: Vec<u32>, mut to: Vec<u32>) {
     let .TypeParam { bound: .Some(keys), .. } = a.nodes[param].data else { return }
