@@ -10,6 +10,9 @@ pub struct Finder {
     pub json: bool = false
     /// `preserveSymlinks`: a package that is a link stays at the path of the link.
     pub keeps_links: bool = false
+    /// Whether JavaScript is a part of the project, and the first that a name led to.
+    pub scripts: bool = false
+    pub script: str = ""
     /// The projects this one refers to.
     pub others: Vec<Other> = []
     /// By path: what is in declaration files that are not written.
@@ -67,7 +70,10 @@ pub struct Mapped {
 }
 
 pub fn Finder.new(c: Config) -> Finder {
-    let f = Finder { base_url: c.text("baseUrl"), root_dirs: c.list("rootDirs"), json: c.is_on("resolveJsonModule"), keeps_links: c.is_on("preserveSymlinks") }
+    let f = Finder {
+        base_url: c.text("baseUrl"), root_dirs: c.list("rootDirs"), json: c.is_on("resolveJsonModule"),
+        keeps_links: c.is_on("preserveSymlinks"), scripts: c.takes_scripts()
+    }
     let base = if f.base_url != "" { f.base_url.clone() } else { c.text("pathsBasePath") }
     if c.options.get_view("paths") is .Some(v) && v is .Json(given) && given is .Object { keys, values } {
         for i in 0..keys.len() {
@@ -92,6 +98,7 @@ priv fn Finder.look(mut f: Finder, dir: str, name: str) -> Option<Found> needs {
     if name == "" { return .None }
     if name.ends_with(".json") { return if f.json { f.json_file(dir, name) } else { .None } }
     if f.own_file(dir, name) is .Some(path) { return .Some(Found { real: path.clone(), shown: path.clone() }) }
+    if f.scripts && f.script == "" { f.script = f.own_script(dir, name) }
     if is_relative(name) || rojo.is_absolute(name) { return .None }
     // Only packages are followed to where they really are.
     let .Some(path) = f.package(dir, name) else { return .None }
@@ -140,6 +147,19 @@ priv fn Finder.own_file(mut f: Finder, dir: str, name: str) -> Option<str> needs
         if f.relative_module(rojo.join(f.base_url, name), false) is .Some(found) { return .Some(found) }
     }
     .None
+}
+
+/// The JavaScript a name means without looking for a package, or "".
+priv fn Finder.own_script(mut f: Finder, dir: str, name: str) -> str needs { std.sys.Fs } {
+    let places: Vec<str> = if is_relative(name) || rojo.is_absolute(name) { [rojo.join(dir, name)] } else if f.mapping(name) is .Some(m) { m.to.clone() } else if f.base_url != "" { [rojo.join(f.base_url, name)] } else { [] }
+    for whole in places {
+        if whole.contains("/node_modules/") { continue }
+        if script_ext(whole) != "" && f.disk.is_file(whole) { return whole.clone() }
+        for e in [".js", ".jsx", "/index.js", "/index.jsx"] {
+            if f.disk.is_file("$whole$e") { return "$whole$e" }
+        }
+    }
+    ""
 }
 
 /// The entry of `paths` for a name, with what its `*` stands for filled in.
