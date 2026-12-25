@@ -9,7 +9,7 @@
 // `--other` takes the other choice of the rules that have one, `--rules` only those named, `--not` leaves
 // projects out.
 //
-// The projects are those that `node golden/public.mjs` has fetched into `oracle/public`. It works on copies in
+// The projects are those that `node golden/public.mjs` has fetched into `oracle/.public`. It works on copies in
 // `oracle/fixed`, which git ignores, and takes each away again. What stays there is `REPOSITORY.diff`: the
 // new errors, and what changed in the TypeScript and in the Luau, rule by rule.
 // It ends with 1 when there is a new error, when fixes were taken back, or when a second `--fix` changed something.
@@ -61,7 +61,7 @@ const settings = rules => JSON.stringify({ lint: {
 } });
 
 const slashes = file => file.replaceAll("\\", "/");
-const store = fs.realpathSync.native(path.join(root, "oracle/public"));
+const store = fs.realpathSync.native(path.join(root, "oracle/.public"));
 const shelf = path.join(root, "oracle/fixed");
 fs.mkdirSync(shelf, { recursive: true });
 

@@ -106,6 +106,7 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
         let check = c.subst(a, root.check, root.outer, args)
         let bound = c.subst(a, root.bound, root.outer, args)
         if check == WILD || bound == WILD { return WILD }
+        if check == ERROR || bound == ERROR { return ERROR }
         // A tuple written in an alias may still wait, and what is in it decides. An array may wait
         // on, as may what a tuple holds: neither is a type parameter.
         if root.tuples {
@@ -139,15 +140,15 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
         let aside = c.begin_compare()
         let open_check = c.opened(a, check, true)
         let open_bound = c.opened(a, bound, true)
-        let goes_no = bound != ANY && bound != UNKNOWN && (check == ANY || !c.assignable(a, open_check, open_bound))
-        let either_way = goes_no && check == ANY
+        let goes_no = !c.t.is_any(bound) && bound != UNKNOWN && (c.t.is_any(check) || !c.assignable(a, open_check, open_bound))
+        let either_way = goes_no && c.t.is_any(check)
         if goes_no && for_bound && !either_way && bound != NEVER {
             for p in c.t.parts(open_bound) {
                 if c.assignable(a, p, open_check) { either_way = true }
             }
         }
         let certain = true
-        if !goes_no && bound != ANY && bound != UNKNOWN {
+        if !goes_no && !c.t.is_any(bound) && bound != UNKNOWN {
             let shut_check = c.opened(a, check, false)
             let shut_bound = c.opened(a, bound, false)
             certain = c.assignable(a, shut_check, shut_bound)
@@ -155,7 +156,7 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
         c.end_compare(aside)
         if goes_no {
             if either_way {
-                let first = if check == ANY { c.written(a, yes) } else { c.known_yes(a, node) }
+                let first = if c.t.is_any(check) { c.written(a, yes) } else { c.known_yes(a, node) }
                 extra.push(c.subst(a, first, params, actual))
             }
             next = c.written(a, no)
@@ -366,11 +367,11 @@ priv fn Checker.known_yes(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
         check = x
         bound = y
     }
-    if c.t.kinds[check] is .Param { .. } | .Access { .. } && bound != UNKNOWN && bound != ANY {
+    if c.t.kinds[check] is .Param { .. } | .Access { .. } && bound != UNKNOWN && !c.t.is_any(bound) {
         // The keys of a type parameter are asked of it alone.
         let keys = c.t.keyof(check)
         known = c.subst(a, known, [keys, check], [keys, c.intersect(a, [bound, check])])
-    } else if known == root.check && root.bound != UNKNOWN && root.bound != ANY {
+    } else if known == root.check && root.bound != UNKNOWN && !c.t.is_any(root.bound) {
         // The same said of any other type.
         known = c.intersect(a, [root.bound, known])
     }
@@ -385,12 +386,12 @@ pub fn Checker.simple_cond(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
     let sides = c.compared(a, ty)
     let check = sides.0
     if ways.1 == NEVER && ways.0 == check {
-        if check == ANY || c.always_fits(a, sides) { return .Some(check) }
+        if c.t.is_any(check) || c.always_fits(a, sides) { return .Some(check) }
         return if c.intersect(a, [check, sides.1]) == NEVER { .Some(NEVER) } else { .None }
     }
     if ways.0 == NEVER && ways.1 == check {
-        if check != ANY && c.always_fits(a, sides) { return .Some(NEVER) }
-        return if check == ANY || c.intersect(a, [check, sides.1]) == NEVER { .Some(check) } else { .None }
+        if !c.t.is_any(check) && c.always_fits(a, sides) { return .Some(NEVER) }
+        return if c.t.is_any(check) || c.intersect(a, [check, sides.1]) == NEVER { .Some(check) } else { .None }
     }
     .None
 }
@@ -430,8 +431,8 @@ pub fn Checker.cond_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32>
 pub fn Checker.either_way(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     let yes = c.taken_at_least(a, ty)
     let ways = c.branches(a, ty)
-    if ways.0 == ANY { return ways.1 }
-    if ways.1 == ANY { return yes }
+    if c.t.is_any(ways.0) { return ways.1 }
+    if c.t.is_any(ways.1) { return yes }
     c.t.union([yes, ways.1])
 }
 

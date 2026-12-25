@@ -3,10 +3,10 @@
 // `bloodmoon lint`, and prints each problem that only one of the two sees: same rule, place and text.
 // Fixes are not compared. With NAMEs, only the projects whose repository has one of them.
 //
-// The projects are those that `node golden/public.mjs` has fetched into `oracle/public`. One that is not
+// The projects are those that `node golden/public.mjs` has fetched into `oracle/.public`. One that is not
 // there is told of. The rules are all that Bloodmoon has, or those of `--rules`, each an error and
 // without options; `lua-truthiness` stands for `roblox-ts/lua-truthiness` when no rule has that name.
-// It ends with 1 when something differs. While it runs, `oracle/public/bloodmoon.json` has the settings
+// It ends with 1 when something differs. While it runs, `oracle/.public/bloodmoon.json` has the settings
 // for Bloodmoon, so run one at a time.
 import fs from "node:fs";
 import path from "node:path";
@@ -43,7 +43,7 @@ const chosen = asked?.map(name => {
 }) ?? known;
 const rules = Object.fromEntries(chosen.map(rule => [rule, "error"]));
 
-const store = fs.realpathSync.native(path.join(root, "oracle/public"));
+const store = fs.realpathSync.native(path.join(root, "oracle/.public"));
 const settings = path.join(store, "bloodmoon.json");
 fs.writeFileSync(settings, JSON.stringify({ lint: { recommended: false, rules, reportUnusedDisableDirectives: "off" } }));
 process.on("exit", () => fs.rmSync(settings, { force: true }));

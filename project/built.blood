@@ -1,0 +1,80 @@
+namespace project
+
+// What the last build that was right knew of the sources, for a project whose own output is in its
+// program: with `declaration` and an `exclude` that does not name the output folder, the `.d.ts`
+// files of one build are read by the next. TypeScript then says that it cannot write them. But
+// roblox-ts only asks what is wrong when it has a file to compile, and with `incremental` that is one
+// that changed. When none did, it writes nothing, and the build is right.
+
+pub struct Built {
+    /// Tells apart the options that have roblox-ts compile every file.
+    pub options: str = ""
+    /// By file of the program: what it held, and what its imports mean.
+    pub files: Map<str, str> = Map.new()
+    /// Those among them that other files see without an import.
+    pub open: Set<str> = Set.new()
+}
+
+/// What the next build has to know of this one. Nothing when that build looks at every file.
+pub fn built_of(site: Site, r: Router, p: Program) -> Option<Built> needs { std.sys.Fs } {
+    if !site.config.declares() || build_infos(site.config, site.out).len() < 2 { return .None }
+    let o = site.options.clone()
+    let words = "${r.kind.word()} ${site.is_package} ${o.luau} ${o.optimized_loops} ${o.comment_directives} ${o.log_truthy} ${o.write_transformed} ${o.mark_lines}\n${o.include_path}\n${o.rojo}\n"
+    if site.config.options.lookup("plugins") is .Some(.Json(plugins)) { words.push(plugins.encode()) }
+    for to in site.config.references { words.push("\n$to") }
+    for path in r.resolver.configs { words.push("\n$path\n${std.sys.Fs.read_text(path) ?? ""}") }
+    let out = Built { options: known_digest(words) }
+    for i in 0..p.ast.files.len() {
+        let f = p.ast.files[i].clone()
+        let links = ""
+        for name in f.links.keys_view() { links.push("\n$name\n${p.ast.files[(f.links.lookup(name) ?? 0).to_u64()].path}") }
+        out.files.insert(f.path.clone(), "${known_digest(f.text)}.${known_digest(links)}")
+        if is_seen_by_all(p.ast, i) { let _ = out.open.insert(f.path.clone()) }
+    }
+    .Some(out)
+}
+
+/// Whether roblox-ts would find no file to compile in `p` after a build that knew `old`. In doubt it
+/// would.
+pub fn Built.stays(now: Built, old: Built, p: Program) -> bool {
+    if now.options != old.options { return false }
+    // It compiles every file once one is gone that all of them saw.
+    if old.open.items_view().any({ f => !now.files.contains(f) }) { return false }
+    let seen: Set<u64> = Set.new()
+    let next = p.order.clone()
+    while next.len() > 0 {
+        let i = next.pop() ?? 0
+        if !seen.insert(i) { continue }
+        let f = p.ast.files[i].clone()
+        if now.files.lookup(f.path) != old.files.lookup(f.path) { return false }
+        if p.order.contains(i) && library.refs(f.text).len() > 0 { return false }
+        for name in f.links.keys_view() { next.push((f.links.lookup(name) ?? 0).to_u64()) }
+    }
+    // What a module of another name holds reaches whoever asks for it by that name.
+    for f in p.ast.files {
+        if f.text.contains("declare module") && now.files.lookup(f.path) != old.files.lookup(f.path) { return false }
+    }
+    true
+}
+
+/// Whether everything that the last build made of the files to compile is there.
+pub fn has_output(c: Config, p: Program, t: rojo.Translator) -> bool needs { std.sys.Fs } {
+    for i in p.order {
+        let to = declarations_path(c, p, i)
+        if !rojo.is_file(t.output(p.ast.files[i].path)) || !rojo.is_file(to) { return false }
+        if c.is_on("declarationMap") && !rojo.is_file("$to.map") { return false }
+    }
+    true
+}
+
+/// The declaration files somebody wrote, as every build writes them again.
+pub fn hand_written(c: Config, o: Outputs, mut finder: Finder, mut wrong: Problems) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = []
+    for f in o.declarations {
+        match written_again(c, mut finder, f.0) {
+            .Ok(text) => out.push((f.1.clone(), text.clone()))
+            .Err(why) => wrong.join(why)
+        }
+    }
+    out
+}

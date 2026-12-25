@@ -4,7 +4,7 @@ namespace project
 // can leave alone what a change does not reach.
 
 /// Changes with the way it is written down, and with what it means.
-const PASTS_FORM: str = "bloodmoon files 7"
+const PASTS_FORM: str = "bloodmoon files 8"
 
 /// Where builds of the project that `args` name keep it, when it has packages.
 pub fn pasts_path(args: Vec<str>, here: str) -> Option<str> needs { std.sys.Fs } {
@@ -55,6 +55,15 @@ pub fn Held.save(held: Held, path: str, own: str) -> bool needs { std.sys.Fs } {
             out.push_str("\n")
         }
     }
+    for config in held.built.keys_view() {
+        let .Some(built) = held.built.get_view(config) else { continue }
+        if config.contains("\n") || config.contains("\t") { return false }
+        out.push_str("built\t$config\t${built.options}\n")
+        for file in built.files.keys_view() {
+            if file.contains("\n") || file.contains("\t") { return false }
+            out.push_str("${if built.open.contains(file) { "open" } else { "held" }}\t$file\t${built.files.lookup(file) ?? ""}\n")
+        }
+    }
     let whole = std.bytes.Bytes.new()
     whole.push_str("${std.hash.xxh64(out, 0)}\n")
     whole.push_bytes(out)
@@ -78,6 +87,13 @@ pub fn Held.load(mut held: Held, path: str, own: str) needs { std.sys.Fs } {
             past.globals.insert(parts[1].clone(), parts[2].clone())
         } else if parts.len() == 3 && parts[0] == "added" {
             past.added.insert(parts[1].clone(), parts[2].clone())
+        } else if parts.len() == 3 && parts[0] == "built" {
+            held.built.insert(parts[1].clone(), Built { options: parts[2].clone() })
+        } else if parts.len() == 3 && (parts[0] == "open" || parts[0] == "held") && held.built.len() > 0 {
+            held.built.with_value_mut(held.built.len() - 1) { b =>
+                b.files.insert(parts[1].clone(), parts[2].clone())
+                if parts[0] == "open" { let _ = b.open.insert(parts[1].clone()) }
+            }
         } else if parts.len() == 3 {
             if config != "" { held.pasts.insert(config.clone(), past.clone()) }
             config = parts[1].clone()

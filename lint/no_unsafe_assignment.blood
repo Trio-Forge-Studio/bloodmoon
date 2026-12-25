@@ -24,14 +24,14 @@ priv fn no_unsafe_assignment(mut l: Look, a: syntax.Ast, mut c: check.Checker, i
         .JsxAttr { value: .Some(value), .. } => {
             let .JsxExpr { expr: .Some(expr), .. } = a.nodes[value].data else { return }
             // The real rule does not find what an attribute asks for, so that also `unknown` is reported.
-            if type_at(c, a, bare(a, expr)) == .Some(check.ANY) { l.report(a, bare(a, expr), "Unsafe assignment of an `any` value.", .None) }
+            if is_any_at(c, a, bare(a, expr)) { l.report(a, bare(a, expr), "Unsafe assignment of an `any` value.", .None) }
         }
         .Array(items) => {
             if is_pattern(a, id) { return }
             for i in items {
                 let .Spread(list) = a.nodes[i].data else { continue }
                 let .Some(ty) = type_at(c, a, bare(a, list)) else { continue }
-                if ty == check.ANY || is_list_of(c, ty, check.ANY) { l.report(a, i, "Unsafe spread of an `any` value in an array.", .None) }
+                if c.t.is_any(ty) || is_list_of(c, ty, check.ANY) { l.report(a, i, "Unsafe spread of an `any` value in an array.", .None) }
             }
         }
         _ => {}
@@ -42,12 +42,12 @@ priv fn no_unsafe_assignment(mut l: Look, a: syntax.Ast, mut c: check.Checker, i
 priv fn Look.check_taken(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, place: (u32, u32), to: u32, value: u32) -> bool {
     let at = bare(a, value)
     let .Some(ty) = type_at(c, a, at) else { return false }
-    if ty == check.ANY {
+    if c.t.is_any(ty) {
         if to == check.UNKNOWN { return false }
         l.report_at(place.0, place.1, "Unsafe assignment of an `any` value.", .None)
         return true
     }
-    if to == check.ANY || !is_unsafe_for(mut c, a, ty, to, .Some(at)) { return false }
+    if c.t.is_any(to) || !is_unsafe_for(mut c, a, ty, to, .Some(at)) { return false }
     l.report_at(place.0, place.1, "Unsafe assignment of type `${c.shown(a, ty)}` to a variable of type `${c.shown(a, to)}`.", .None)
     true
 }
@@ -107,5 +107,5 @@ priv fn Look.check_part(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u3
         start = a.nodes[name].start
         if init is .None { at = name }
     }
-    if ty == check.ANY { l.report_at(start, a.nodes[at].end, text, .None) } else { l.check_apart(a, mut c, at, ty) }
+    if c.t.is_any(ty) { l.report_at(start, a.nodes[at].end, text, .None) } else { l.check_apart(a, mut c, at, ty) }
 }
