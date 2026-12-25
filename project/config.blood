@@ -15,6 +15,8 @@ pub struct Config {
     pub transformers: Vec<std.json.Value> = []
     /// Files listed by name that are not there.
     pub missing: Vec<str> = []
+    /// How it asks for its files.
+    pub asks: Asks = Asks {}
     /// The project files it refers to.
     pub references: Vec<str> = []
     /// Whether it has a list of those, though it may be empty.
@@ -32,11 +34,25 @@ pub enum Setting {
     Json { value: std.json.Value }
 }
 
-/// Problems that stop a project before its code is read, a line each.
+/// A path of `files`, `include` or `exclude`, whole and as TypeScript shows it.
+pub struct Spec {
+    pub path: str
+    pub text: str
+}
+
+/// What a project says of the files it has.
+pub struct Asks {
+    pub files: Vec<Spec> = []
+    pub include: Vec<Spec> = []
+    pub exclude: Vec<str> = []
+    /// Whether nothing is said, which stands for `**/*`.
+    pub is_default: bool = false
+}
+
 priv struct Lists {
-    files: Option<Vec<str>>
-    include: Option<Vec<str>>
-    exclude: Option<Vec<str>>
+    files: Option<Vec<Spec>> = .None
+    include: Option<Vec<Spec>> = .None
+    exclude: Option<Vec<Spec>> = .None
 }
 
 const BOOLS: [str; 74] = [
@@ -64,6 +80,8 @@ const TEXTS: [str; 10] = ["locale", "out", "sourceRoot", "mapRoot", "jsxFactory"
 const PATHS: [str; 8] = ["generateCpuProfile", "generateTrace", "outFile", "outDir", "rootDir", "tsBuildInfoFile", "baseUrl", "declarationDir"]
 const TEXT_LISTS: [str; 4] = ["lib", "types", "moduleSuffixes", "customConditions"]
 const PATH_LISTS: [str; 2] = ["rootDirs", "typeRoots"]
+
+const CHOICES: [str; 7] = ["target", "module", "moduleResolution", "moduleDetection", "jsx", "newLine", "importsNotUsedAsValues"]
 
 /// An option's allowed words. `node` works for `moduleResolution` and `es3` for `target`, but
 /// they are not listed.
@@ -96,11 +114,11 @@ pub fn texts(v: std.json.Value) -> Vec<str> {
     out
 }
 
-/// Puts an option's value in `into`, its paths made whole. Answers what is wrong with it, or "".
-priv fn settle(name: str, main: str, dir: str, v: std.json.Value, mut into: Setting) -> str {
+/// Puts an option's value in `into`, its paths made whole. Answers what is wrong with it.
+priv fn settle(name: str, main: str, dir: str, v: std.json.Value, mut into: Setting) -> Option<(u32, str)> {
     let wrong = ""
     into = .Null
-    if v.is_null() { return wrong }
+    if v.is_null() { return .None }
     if v.as_bool() is .Some(on) {
         into = .Flag(on)
     } else if v.as_str() is .Some(value) {
@@ -121,20 +139,36 @@ priv fn settle(name: str, main: str, dir: str, v: std.json.Value, mut into: Sett
     } else if name == "paths" {
         if !v.is_object() { wrong = "object" }
     } else if one_of(TEXT_LISTS, name) || one_of(PATH_LISTS, name) || name == "plugins" {
-        if !v.is_array() { return "error TS5024: Compiler option '$name' requires a value of type Array." }
+        if !v.is_array() { return .Some((5024, "Compiler option '$name' requires a value of type Array.")) }
         if one_of(PATH_LISTS, name) { into = .Texts([whole_path(main, dir, p) for p in texts(v)]) }
         if name == "plugins" { into = .Json(v.clone()) }
     } else if choices(name) != "" {
-        let .Some(given) = v.as_str() else { return "error TS5024: Compiler option '$name' requires a value of type string." }
+        let .Some(given) = v.as_str() else { return .Some((5024, "Compiler option '$name' requires a value of type string.")) }
         let word = std.text.ascii_lower_str(given)
         if name == "moduleResolution" && word == "node" { word = "node10" }
         into = .Text(word.clone())
         let all = choices(name).split(" ")
-        if !all.contains(word) && !(name == "target" && word == "es3") { return "error TS6046: Argument for '--$name' option must be: '${std.text.join(all, "', '")}'." }
+        if !all.contains(word) && !(name == "target" && word == "es3") { return .Some((6046, "Argument for '--$name' option must be: '${std.text.join(all, "', '")}'.")) }
+    } else if like_option(name) is .Some(known) {
+        return .Some((5025, "Unknown compiler option '$name'. Did you mean '$known'?"))
     } else {
-        return "error TS5023: Unknown compiler option '$name'."
+        return .Some((5023, "Unknown compiler option '$name'."))
     }
-    if wrong == "" { "" } else { "error TS5024: Compiler option '$name' requires a value of type $wrong." }
+    if wrong == "" { .None } else { .Some((5024, "Compiler option '$name' requires a value of type $wrong.")) }
+}
+
+/// The option that `name` is nearly the name of.
+priv fn like_option(name: str) -> Option<str> {
+    let all: Vec<str> = []
+    all.append_copy(BOOLS)
+    all.append_copy(MORE_BOOLS)
+    all.append_copy(TEXTS)
+    all.append_copy(PATHS)
+    all.append_copy(TEXT_LISTS)
+    all.append_copy(PATH_LISTS)
+    all.append_copy(CHOICES)
+    all.append_copy(["maxNodeModuleJsDepth", "paths", "plugins"])
+    syntax.closest(name, all)
 }
 
 /// `main` is the folder of the project file itself, not of one it extends.
@@ -192,8 +226,8 @@ priv fn extended(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
 
 priv struct Layers {
     options: Map<str, Setting>
-    lists: Lists
-    problems: Vec<str>
+    lists: Lists = Lists {}
+    problems: Problems = Problems {}
     own: Vec<(str, std.json.Value)>
     /// What is wrong with those, which only counts when nothing else is.
     own_problems: Vec<str>
@@ -202,61 +236,111 @@ priv struct Layers {
     transformers: Vec<std.json.Value> = []
 }
 
+priv fn read_tree(path: str) -> Tree needs { std.sys.Fs } fails { Refused } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail Refused { text: "error TS5083: Cannot read file '$path'." }
+        std.Malformed { .. } => fail Refused { text: "$path: error: not UTF-8" }
+    }
+    let t = Tree.of(path, text)
+    if t.root != 0 && !(t.ast.nodes[t.root].data is .Object(_)) {
+        let wrong = Problems {}
+        wrong.at_value(t, t.root, 5092, "The root value of a 'tsconfig.json' file must be an object.")
+        wrong.settle()?
+    }
+    t
+}
+
+/// The texts of the list `id`, the value of `name`. Says which are none.
+priv fn Layers.texts(mut l: Layers, t: Tree, name: str, id: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in t.items(id) {
+        if t.string(i) is .Some(text) { out.push(text) } else { l.problems.at_value(t, i, 5024, "Compiler option '$name' requires a value of type string.") }
+    }
+    out
+}
+
+/// What the file `t` in `dir` extends, each with its place.
+priv fn Layers.bases(mut l: Layers, t: Tree, dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let .Some((_, value)) = t.member(t.root, "extends") else { return out }
+    let all = [value]
+    if t.ast.nodes[value].data is .Array(items) {
+        let _ = l.texts(t, "extends", value)
+        all = items.clone()
+    } else if !(t.ast.nodes[value].data is .Str(_)) {
+        l.problems.at_value(t, value, 5024, "Compiler option 'extends' requires a value of type string or Array.")
+    }
+    for id in all {
+        let .Some(name) = t.string(id) else { continue }
+        if name == "" {
+            l.problems.at_value(t, id, 18051, "Compiler option 'extends' cannot be given an empty string.")
+        } else if extended(dir, name) is .Some(base) {
+            out.push(base)
+        } else {
+            l.problems.at_value(t, id, 6053, "File '$name' not found.")
+        }
+    }
+    out
+}
+
 /// Reads a configuration over what it extends.
 priv fn layers(path: str, stack: Vec<str>) -> Layers needs { std.sys.Fs } fails { Refused } {
-    let out = Layers { options: Map.new(), lists: Lists { files: .None, include: .None, exclude: .None }, problems: [], own: [], own_problems: [], notes: "", sources: [path.clone()] }
-    let v = read_json(path)?
-    let dir = rojo.parent(path)
-    let main = if stack.len() > 0 { rojo.parent(stack[0]) } else { dir.clone() }
+    let out = Layers { options: Map.new(), own: [], own_problems: [], notes: "", sources: [path.clone()] }
     if stack.contains(path) {
-        out.problems.push("error TS18000: Circularity detected while resolving configuration: ${std.text.join(stack, " -> ")} -> $path")
+        out.problems.say("error TS18000: Circularity detected while resolving configuration: ${std.text.join(stack, " -> ")} -> $path")
         return out
     }
+    let t = read_tree(path)?
+    let v = t.value()?
+    let dir = rojo.parent(path)
+    let main = if stack.len() > 0 { rojo.parent(stack[0]) } else { dir.clone() }
+    if t.root != 0 { out.problems.not_json(t, t.root) }
     if v.get_view("compilerOptions") is .Some(given) && given.get_view("plugins") is .Some(plugins) { out.transformers = transformers_in(plugins) }
     let deeper = stack.clone()
     deeper.push(path.clone())
-    if v.get_view("extends") is .Some(given) {
-        let names: Vec<str> = if given.as_str() is .Some(one) { [one] } else { texts(given) }
-        for name in names {
-            let found = extended(dir, name)
-            let .Some(base) = found else {
-                out.problems.push("$path: error TS6053: File '$name' not found.")
+    for base in out.bases(t, dir) {
+        let under = layers(base, deeper) catch {
+            Refused { text, files, problems } => {
+                out.problems.join(Problems { text, files, problems })
                 continue
             }
-            let under = layers(base, deeper)?
-            under.options.for_each { k, held => out.options.insert(k.clone(), held.clone()) }
-            out.problems.append_cloned(under.problems)
-            out.own.append_cloned(under.own)
-            out.own_problems.append_cloned(under.own_problems)
-            out.notes.push(under.notes)
-            out.sources.append_cloned(under.sources)
-            out.transformers.append_cloned(under.transformers)
-            if under.lists.files is .Some(_) { out.lists.files = under.lists.files.clone() }
-            if under.lists.include is .Some(_) { out.lists.include = under.lists.include.clone() }
-            if under.lists.exclude is .Some(_) { out.lists.exclude = under.lists.exclude.clone() }
         }
+        under.options.for_each { k, held => out.options.insert(k.clone(), held.clone()) }
+        out.problems.join(under.problems)
+        out.own.append_cloned(under.own)
+        out.own_problems.append_cloned(under.own_problems)
+        out.notes.push(under.notes)
+        out.sources.append_cloned(under.sources)
+        out.transformers.append_cloned(under.transformers)
+        if under.lists.files is .Some(_) { out.lists.files = under.lists.files.clone() }
+        if under.lists.include is .Some(_) { out.lists.include = under.lists.include.clone() }
+        if under.lists.exclude is .Some(_) { out.lists.exclude = under.lists.exclude.clone() }
     }
-    if v.get_view("compilerOptions") is .Some(given) && given is .Object { keys, values } {
-        for i in 0..keys.len() {
-            let held: Setting = .Null
-            let why = settle(keys[i], main, dir, values[i], mut held)
-            if why != "" { out.problems.push("$path: $why") }
-            out.options.insert(keys[i].clone(), move held)
-            // What `paths` leads to is seen from the file that has it.
-            if keys[i] == "paths" { out.options.insert("pathsBasePath", .Text(dir.clone())) }
+    if v.get_view("compilerOptions") is .Some(given) && t.member(t.root, "compilerOptions") is .Some(written) {
+        if given is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let held: Setting = .Null
+                let why = settle(keys[i], main, dir, values[i], mut held)
+                if t.member(written.1, keys[i]) is .Some(at) {
+                    if why is .Some((code, text)) { out.problems.at_value(t, if code == 5023 || code == 5025 { at.0 } else { at.1 }, code, text) }
+                    if one_of(TEXT_LISTS, keys[i]) || one_of(PATH_LISTS, keys[i]) { let _ = out.texts(t, keys[i], at.1) }
+                }
+                out.options.insert(keys[i].clone(), move held)
+                // What `paths` leads to is seen from the file that has it.
+                if keys[i] == "paths" { out.options.insert("pathsBasePath", .Text(dir.clone())) }
+            }
+        } else if !given.is_null() {
+            out.problems.at_value(t, written.1, 5024, "Compiler option 'compilerOptions' requires a value of type object.")
         }
     }
     for key in ["files", "include", "exclude"] {
-        let .Some(given) = v.get_view(key) else { continue }
-        if !given.is_array() {
-            out.problems.push("$path: error TS5024: Compiler option '$key' requires a value of type Array.")
-            continue
-        }
-        let paths: Vec<str> = [whole_path(main, dir, p) for p in texts(given)]
-        for p in paths {
-            if key == "include" && p.ends_with("/**") {
-                out.problems.push("$path: error TS5010: File specification cannot end in a recursive directory wildcard ('**'): '${rojo.relative(dir, p)}'.")
-            }
+        let .Some((_, list)) = t.member(t.root, key) else { continue }
+        if t.ast.nodes[list].data is .Null { continue }
+        if !(t.ast.nodes[list].data is .Array(_)) { out.problems.at_value(t, list, 5024, "Compiler option '$key' requires a value of type Array.") }
+        let paths: Vec<Spec> = []
+        for p in out.texts(t, key, list) {
+            let whole = whole_path(main, dir, p)
+            paths.push(Spec { path: whole.clone(), text: if dir == main || rojo.is_absolute(p) || p.starts_with("$${configDir}") { p } else { rojo.relative(main, whole) } })
         }
         if key == "files" {
             out.lists.files = .Some(move paths)
@@ -273,6 +357,33 @@ priv fn layers(path: str, stack: Vec<str>) -> Layers needs { std.sys.Fs } fails 
     out
 }
 
+/// The patterns of `specs` that TypeScript takes. Says what is wrong with the others, which stand
+/// under `key`.
+priv fn sound(t: Tree, key: str, specs: Vec<Spec>, mut wrong: Problems) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in specs {
+        let ends = key == "include" && (s.text == "**" || s.text == "**/" || s.text.ends_with("/**") || s.text.ends_with("/**/"))
+        if !ends && !climbs(s.text) {
+            out.push(s.path.clone())
+            continue
+        }
+        let code: u32 = if ends { 5010 } else { 5065 }
+        let why = "File specification cannot ${if ends { "end in a recursive directory wildcard" } else { "contain a parent directory ('..') that appears after a recursive directory wildcard" }} ('**'): '${s.text}'."
+        if t.item(key, s.text) is .Some(at) { wrong.at_value(t, at, code, why) } else { wrong.say("error TS$code: $why") }
+    }
+    out
+}
+
+/// Whether `spec` has a `..` after a `**`.
+priv fn climbs(spec: str) -> bool {
+    let parts = spec.split("/")
+    let .Some(first) = parts.find_index({ p => p == "**" }) else { return false }
+    for i in first..parts.len() {
+        if parts[i] == ".." { return true }
+    }
+    false
+}
+
 /// Reads the project file at `path`, a whole path.
 pub fn load(path: str) -> Config needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     let all = layers(path, [])?
@@ -283,7 +394,8 @@ pub fn load(path: str) -> Config needs { std.sys.Fs } fails { Refused, std.sys.I
     if c.options.get_view("plugins") is .Some(v) && v is .Json(list) && list.len() > 0 { c.transformers = all.transformers.clone() }
     c.notes = all.notes.clone()
     c.drop_missing_transformers()
-    let top = read_json(path)?
+    let tree = read_tree(path)?
+    let top = tree.value()?
     if top.get_view("references") is .Some(others) {
         c.lists_references = true
         for i in 0..others.len() {
@@ -292,30 +404,38 @@ pub fn load(path: str) -> Config needs { std.sys.Fs } fails { Refused, std.sys.I
             c.references.push(if to.ends_with(".json") { to.clone() } else { rojo.join(to, "tsconfig.json") })
         }
     }
-    let exclude: Vec<str> = all.lists.exclude.clone() ?? []
+    let refused = all.lists.exclude.clone() ?? []
     if all.lists.exclude is .None {
         for key in ["outDir", "declarationDir"] {
-            if c.text(key) != "" { exclude.push(c.text(key)) }
+            if c.text(key) != "" { refused.push(Spec { path: c.text(key), text: c.text(key) }) }
         }
+    }
+    let wanted = all.lists.include.clone() ?? []
+    if all.lists.include is .None && all.lists.files is .None {
+        wanted.push(Spec { path: "${c.dir}/**/*", text: "**/*" })
+        c.asks.is_default = true
     }
     if all.lists.files is .Some(listed) {
         for f in listed {
-            if rojo.is_file(f) { c.files.push(f.clone()) } else { c.missing.push(f.clone()) }
+            if rojo.is_file(f.path) { c.files.push(f.path.clone()) } else { c.missing.push(f.path.clone()) }
         }
+        c.asks.files = listed.clone()
     }
-    let include: Vec<str> = all.lists.include.clone() ?? (if all.lists.files is .None { ["${c.dir}/**/*"] } else { [] })
+    let include = sound(tree, "include", wanted, mut all.problems)
+    let exclude = sound(tree, "exclude", refused, mut all.problems)
     let taken = matching(include, exclude)?
     for f in taken {
         if !c.files.contains(f) { c.files.push(f.clone()) }
     }
-    let lists_none = top.get_view("files") is .Some(listed) && listed.is_array() && listed.len() == 0
-    if lists_none && top.get_view("extends") is .None && c.references.len() == 0 {
-        all.problems.push("$path: error TS18002: The 'files' list in config file '$path' is empty.")
+    if tree.member(tree.root, "files") is .Some(listed) && tree.ast.nodes[listed.1].data is .Array(none) && none.len() == 0 && top.get_view("extends") is .None && c.references.len() == 0 {
+        all.problems.at_value(tree, listed.1, 18002, "The 'files' list in config file '$path' is empty.")
     }
-    if c.files.len() == 0 && all.problems.len() == 0 && !c.lists_references && (all.lists.files ?? []).len() == 0 {
-        all.problems.push("error TS18003: No inputs were found in config file '$path'. Specified 'include' paths were '${shown(c.dir, all.lists.include.clone() ?? ["${c.dir}/**/*"])}' and 'exclude' paths were '${shown(c.dir, exclude)}'.")
+    if c.files.len() == 0 && !c.lists_references && all.lists.files is .None {
+        all.problems.say("error TS18003: No inputs were found in config file '$path'. Specified 'include' paths were '${shown(wanted)}' and 'exclude' paths were '${shown(refused)}'.")
     }
-    if all.problems.len() > 0 { fail Refused { text: std.text.join(all.problems, "\n") } }
+    c.asks.include = move wanted
+    c.asks.exclude = move exclude
+    all.problems.settle()?
     if all.own_problems.len() > 0 { fail Refused { text: all.own_problems[0].clone() } }
     if c.is_on("composite") && !c.is_solution() && c.text("rootDir") == "" { c.options.insert("rootDir", .Text(c.dir.clone())) }
     c
@@ -330,8 +450,8 @@ pub fn Config.has_rojo(c: Config) -> bool { c.rbxts.any({ o => o.0 == "rojo" && 
 /// Whether its files get declarations.
 pub fn Config.declares(c: Config) -> bool { c.is_on("declaration") || c.is_on("composite") }
 
-priv fn shown(dir: str, paths: Vec<str>) -> str {
-    let out: Vec<str> = [std.json.encode(rojo.relative(dir, p)) for p in paths]
+priv fn shown(specs: Vec<Spec>) -> str {
+    let out: Vec<str> = [std.json.encode(s.text) for s in specs]
     "[${std.text.join(out, ",")}]"
 }
 

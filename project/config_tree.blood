@@ -1,0 +1,144 @@
+namespace project
+
+/// A project file as TypeScript reads it: every value with its place, and what is not JSON
+/// passed over.
+pub struct Tree {
+    path: str
+    text: str
+    /// Parsed as `(text)`, so that the places in it are one further.
+    ast: syntax.Ast
+    /// 0 for a file without a value.
+    root: u32
+}
+
+pub fn Tree.of(path: str, text: str) -> Tree {
+    let t = Tree { path: path.clone(), text: text.clone(), ast: syntax.Ast.new(), root: 0 }
+    let plain = if text.starts_with("\u{feff}") { "   ${text[3..]}" } else { text.clone() }
+    t.ast = syntax.parse_file(move t.ast, "$path.ts", "($plain\n)") catch { syntax.Syntax { .. } => { return Tree { path: path.clone(), text: text.clone(), ast: syntax.Ast.new(), root: 0 } } }
+    let statements = t.ast.children(t.ast.files[0].root)
+    if statements.len() == 0 { return t }
+    if t.ast.nodes[statements[0]].data is .Eval(expr) && t.ast.nodes[expr].data is .Paren(inner) && !t.ast.is_absent(inner) { t.root = inner }
+    t
+}
+
+/// The value of `id` as JSON. What JSON does not have is `null`.
+priv fn Tree.json(t: Tree, id: u32) -> str {
+    match t.ast.nodes[id].data {
+        .Str(raw) => if t.is_quoted(id) { "\"$raw\"" } else { std.json.encode(raw) }
+        .Num(text) => if is_json(text) { text.clone() } else { "null" }
+        .Unary { op: .Minus, expr } => if t.ast.nodes[expr].data is .Num(text) && is_json(text) { "-$text" } else { "null" }
+        .True => "true"
+        .False => "false"
+        .Array(items) => "[${std.text.join([t.json(i) for i in items], ",")}]"
+        .Object(props) => {
+            let names: Vec<str> = []
+            let values: Vec<str> = []
+            for p in props {
+                let .Prop { key, value } = t.ast.nodes[p].data else { continue }
+                let name = t.key(key)
+                // The last of a name counts.
+                if names.find_index({ n => n == name }) is .Some(at) {
+                    values[at] = t.json(value)
+                } else {
+                    names.push(name)
+                    values.push(t.json(value))
+                }
+            }
+            "{${std.text.join(["${names[i]}:${values[i]}" for i in 0..names.len()], ",")}}"
+        }
+        _ => "null"
+    }
+}
+
+priv fn Tree.key(t: Tree, id: u32) -> str {
+    match t.ast.nodes[id].data {
+        .Str(_) => t.json(id)
+        .Ident(name) => std.json.encode(name)
+        .Num(text) => std.json.encode(text)
+        _ => "\"\""
+    }
+}
+
+priv fn is_json(text: str) -> bool { (try std.json.Value.parse(text)) is .Ok(_) }
+
+/// Whether the text `id` stands between double quotes, as JSON wants it.
+priv fn Tree.is_quoted(t: Tree, id: u32) -> bool { t.text.byte(t.ast.nodes[id].start.to_u64() - 1) == '"' }
+
+/// Everything in it.
+pub fn Tree.value(t: Tree) -> std.json.Value fails { Refused } {
+    std.json.Value.parse(if t.root == 0 { "{}" } else { t.json(t.root) }) catch { std.json.Bad { .. } => fail Refused { text: "${t.path}: error: not a JSON file" } }
+}
+
+/// The name and the value of the property `name` of the object `of`, the first of those there are.
+pub fn Tree.member(t: Tree, of: u32, name: str) -> Option<(u32, u32)> {
+    if of == 0 { return .None }
+    let .Object(props) = t.ast.nodes[of].data else { return .None }
+    for p in props {
+        if t.ast.nodes[p].data is .Prop { key, value } && t.key(key) == std.json.encode(name) { return .Some((key, value)) }
+    }
+    .None
+}
+
+pub fn Tree.items(t: Tree, id: u32) -> Vec<u32> { if t.ast.nodes[id].data is .Array(items) { items.clone() } else { [] } }
+
+/// The value of a text, and of nothing else.
+pub fn Tree.string(t: Tree, id: u32) -> Option<str> {
+    if !(t.ast.nodes[id].data is .Str(_)) { return .None }
+    let v = std.json.Value.parse(t.json(id)) catch { std.json.Bad { .. } => { return .None } }
+    v.as_str()
+}
+
+/// The first text `item` in the list `name` of the file.
+pub fn Tree.item(t: Tree, name: str, item: str) -> Option<u32> {
+    let .Some(list) = t.member(t.root, name) else { return .None }
+    for i in t.items(list.1) {
+        if t.string(i) == .Some(item) { return .Some(i) }
+    }
+    .None
+}
+
+/// Where `id` is in the text.
+pub fn Tree.place(t: Tree, id: u32) -> (u32, u32) {
+    let n = t.ast.nodes[id]
+    (n.start - 1, std.num.max(n.start, std.num.min(n.end, t.text.len().to_u32() + 1)) - 1)
+}
+
+/// Says that something is wrong with `id`.
+pub fn Problems.at_value(mut f: Problems, t: Tree, id: u32, code: u32, why: str) {
+    let place = t.place(id)
+    f.at(t.path, t.text, place.0, place.1, code, why)
+}
+
+/// Says what in `id` a project file cannot have.
+pub fn Problems.not_json(mut f: Problems, t: Tree, id: u32) {
+    match t.ast.nodes[id].data {
+        .Str(_) => if !t.is_quoted(id) { f.at_value(t, id, 1327, "String literal with double quotes expected.") }
+        .Num(_) | .True | .False | .Null => {}
+        .Unary { op: .Minus, expr } => if !(t.ast.nodes[expr].data is .Num(_)) { f.at_value(t, id, 1328, NOT_A_VALUE) }
+        .Array(items) => {
+            for i in items { f.not_json(t, i) }
+        }
+        .Object(props) => {
+            for p in props {
+                if t.ast.nodes[p].data is .Prop { key, value } {
+                    if !(t.ast.nodes[key].data is .Str(_) && t.is_quoted(key)) { f.at_value(t, key, 1327, "String literal with double quotes expected.") }
+                    f.not_json(t, value)
+                } else {
+                    f.at_value(t, p, 1136, "Property assignment expected.")
+                }
+            }
+        }
+        _ => f.at_value(t, id, 1328, NOT_A_VALUE)
+    }
+}
+
+const NOT_A_VALUE: str = "Property value can only be string literal, numeric literal, 'true', 'false', 'null', object literal or array literal."
+
+test "a project file is read past what is wrong with it" {
+    let t = Tree.of("/p/tsconfig.json", "\u{feff}{ // c\n \"a\": [1, -2, 'x' \"y\\n\"], \"b\": {\"c\": tru,}, \"a\": true")
+    assert std.json.encode(t.value()?) == "{\"a\":true,\"b\":{\"c\":null}}"
+    let f = Problems {}
+    f.not_json(t, t.root)
+    assert f.lines().lines().len() == 2 && f.lines().contains("/p/tsconfig.json:2:15: error TS1327:") && f.lines().contains("TS1328")
+    assert std.json.encode(Tree.of("/p/x.json", "// nothing").value()?) == "{}"
+}

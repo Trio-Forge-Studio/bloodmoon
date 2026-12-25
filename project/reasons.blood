@@ -1,0 +1,95 @@
+namespace project
+
+// Why a file is in the program, for an error about the file itself: `createDiagnosticExplainingFile`.
+
+priv enum Reason {
+    /// The project asks for it.
+    Listed
+    /// The module that is written at the node `spec` leads to it.
+    Import { spec: u32 }
+}
+
+/// Every reason `path` is in the program, in the order TypeScript comes by them.
+priv fn reasons(p: Program, c: Config, path: str) -> Vec<Reason> {
+    let index: Map<str, u64> = Map.new()
+    for i in 0..p.ast.files.len() { index.insert(p.ast.files[i].path.clone(), i) }
+    let seen: Set<u64> = Set.new()
+    let out: Vec<Reason> = []
+    for f in c.files {
+        if f == path { out.push(.Listed) }
+        if index.lookup(f) is .Some(at) { imports_of(p.ast, at, path, mut seen, mut out) }
+    }
+    out
+}
+
+priv fn imports_of(a: syntax.Ast, at: u64, path: str, mut seen: Set<u64>, mut out: Vec<Reason>) {
+    if !seen.insert(at) || a.files[at].links.len() == 0 { return }
+    for s in a.specs(at) {
+        let .Some(to) = a.files[at].links.lookup(a.spec_text(s)) else { continue }
+        if a.files[to].path == path { out.push(.Import(s)) }
+        imports_of(a, to.to_u64(), path, mut seen, mut out)
+    }
+}
+
+/// Where the project file `c` asks for the file `path`: what it says, the place of that if it is
+/// in the file itself, and what the place is. `here` is the folder the compiler was started in.
+priv fn asked_for(c: Config, here: str, path: str) -> (str, Option<(str, str)>, str) needs { std.sys.Fs } {
+    for s in c.asks.files {
+        if s.path == path { return ("Part of 'files' list in ${rojo.relative(here, c.path)}", .Some(("files", s.text.clone())), "File is matched by 'files' list specified here.") }
+    }
+    if c.asks.is_default { return ("Matched by default include pattern '**/*'", .None, "") }
+    for s in c.asks.include {
+        let taken = matching([s.path.clone()], c.asks.exclude) catch { std.sys.IoError { .. } => [] }
+        if taken.contains(path) { return ("Matched by include pattern '${s.text}' in '${c.path}'", .Some(("include", s.text.clone())), "File is matched by include pattern specified here.") }
+    }
+    ("Root file specified for compilation", .None, "")
+}
+
+const BECAUSE: str = "\n  The file is in the program because:"
+
+/// Says `why` of the file `path` that the project file `c` asks for and nothing imports.
+pub fn Problems.about_listed(mut f: Problems, c: Config, here: str, path: str, code: u32, why: str) needs { std.sys.Fs } {
+    let (says, item, what) = asked_for(c, here, path)
+    let text = "error TS$code: $why$BECAUSE\n    $says"
+    if item is .Some((key, spec)) {
+        let tree = read_tree(c.path) catch { Refused { .. } => { return f.say(text) } }
+        if tree.item(key, spec) is .Some(id) { text.push("\n\n${pointer(tree, id)}\n    $what") }
+    }
+    f.say(text)
+}
+
+/// The line that has `id`, with a mark under it, further in than an error would have it.
+priv fn pointer(t: Tree, id: u32) -> str {
+    let (start, end) = t.place(id)
+    let (line, column) = syntax.line_col(t.text, start)
+    let from = start.to_u64()
+    while from > 0 && t.text.byte(from - 1) != '\n' { from -= 1 }
+    let blank = ""
+    for _ in 0.."$line".len() + column { blank.push(" ") }
+    let marks = ""
+    for _ in t.text[start.to_u64()..end.to_u64()].chars() { marks.push("~") }
+    let rest = t.text[from..].lines()
+    "  ${t.path}:$line:$column\n    $line ${rest[0].trim_end().replace("\t", " ")}\n    $blank$marks"
+}
+
+/// Says `why` of the file `path` of `p`, where it is imported, and all the reasons it is there.
+pub fn Problems.about_file(mut f: Problems, p: Program, c: Config, here: str, path: str, code: u32, why: str) needs { std.sys.Fs } {
+    let all = reasons(p, c, path)
+    let first: Option<u32> = .None
+    let text = "$why$BECAUSE"
+    for r in all {
+        match r {
+            .Import(spec) => {
+                first = first ?? spec
+                text.push("\n    Imported via ${p.ast.text(spec)} from file '${p.ast.files[p.ast.file_of(spec)].path}'")
+            }
+            .Listed => text.push("\n    ${asked_for(c, here, path).0}")
+        }
+    }
+    let .Some(spec) = first else {
+        if all.len() == 0 { return f.say("error TS$code: $why") }
+        return f.about_listed(c, here, path, code, why)
+    }
+    let by = p.ast.files[p.ast.file_of(spec)].clone()
+    f.at(by.path, by.text, p.ast.nodes[spec].start, p.ast.nodes[spec].end, code, if all.len() == 1 { why } else { text })
+}

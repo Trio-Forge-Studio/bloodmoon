@@ -318,7 +318,6 @@ priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, tra
 priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator, again: Option<library.Loader>, given: u64, mut p: Program, mut finder: Finder, mut held: Held, mut o: Outputs, mut notes: Problems, mut secrets: Vec<str>) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let c = site.config.clone()
     let wrong = p.problems.clone()
-    if c.is_on("composite") && c.is_off("declaration") { wrong.say("${c.path}: error TS6304: Composite projects may not disable declaration emit.") }
     let read: Set<str> = Set.new()
     if c.declares() {
         for f in p.ast.files { read.insert(f.path.clone()) }
@@ -332,7 +331,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         if read.contains(to) { wrong.say("error TS5055: Cannot write file '$to' because it would overwrite input file.") }
     }
     if c.missing.len() > 0 {
-        for f in c.missing { wrong.say("error TS6053: File '$f' not found.") }
+        for f in c.missing { wrong.about_listed(c, site.here, f, 6053, "File '$f' not found.") }
         wrong.settle()?
     }
 
@@ -346,15 +345,10 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         let f = p.ast.files[i].clone()
         if c.text("rootDir") != "" && !rojo.is_under(f.path, c.text("rootDir")) {
             let why = "File '${f.path}' is not under 'rootDir' '${c.text("rootDir")}'. 'rootDir' is expected to contain all source files."
-            if p.asked.lookup(f.path) is .Some(spec) {
-                let by = p.ast.files[p.ast.file_of(spec)].clone()
-                wrong.at(by.path, by.text, p.ast.nodes[spec].start, p.ast.nodes[spec].end, 6059, why)
-            } else {
-                wrong.say("error TS6059: $why")
-            }
+            wrong.about_file(p, c, site.here, f.path, 6059, why)
         }
         if c.is_on("composite") && !c.files.contains(f.path) {
-            not_listed(p, c, f.path, mut wrong)
+            not_listed(p, c, site.here, f.path, mut wrong)
         }
         if c.text("jsx") == "" { needs_jsx_for(p.ast, i, mut wrong) }
         if c.text("jsx") == "" { needs_jsx(p.ast, i, mut wrong) }
@@ -362,7 +356,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     if c.is_on("composite") {
         for f in p.ast.files {
             if !f.path.ends_with(".json") || c.files.contains(f.path) || f.path.contains("/node_modules/") { continue }
-            not_listed(p, c, f.path, mut wrong)
+            not_listed(p, c, site.here, f.path, mut wrong)
         }
     }
     let missing = check.missing_globals(p.ast)
@@ -476,11 +470,8 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
 }
 
 /// Says that the file at `path` is not in the list a composite project has to have.
-priv fn not_listed(p: Program, c: Config, path: str, mut wrong: Problems) {
-    let why = "File '$path' is not listed within the file list of project '${c.path}'. Projects must list all files or use an 'include' pattern."
-    let .Some(spec) = p.asked.lookup(path) else { return wrong.say("error TS6307: $why") }
-    let by = p.ast.files[p.ast.file_of(spec)].clone()
-    wrong.at(by.path, by.text, p.ast.nodes[spec].start, p.ast.nodes[spec].end, 6307, why)
+priv fn not_listed(p: Program, c: Config, here: str, path: str, mut wrong: Problems) needs { std.sys.Fs } {
+    wrong.about_file(p, c, here, path, 6307, "File '$path' is not listed within the file list of project '${c.path}'. Projects must list all files or use an 'include' pattern.")
 }
 
 /// Those of `found` that have a place. What every file lacks is said once, without one.
