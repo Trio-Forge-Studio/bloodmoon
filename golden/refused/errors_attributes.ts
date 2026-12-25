@@ -15,5 +15,7 @@ export {}; declare let o: any; with (o) zing;
 export {}; declare let o: any; with (o) { with (o) { bing = 1; } function f() { bong = 2; } if (tt) { uu = vv; } for (kk of o) {} for (ll in o) {} } // differs: names a `with` only writes to are not looked for
 export {}; declare let o: any; async function f() { with (o) { bing = 1; await o; } } // differs: names a `with` only writes to are not looked for
 export {}; declare let o: any; with (nope) { let a; a = 1; const b = 1; b = 2; }
-export {}; declare namespace N { declare export function f(): void; declare export import a = N.f; export declare let x: number; declare let y: number; } // differs: nothing is said of `declare` before an `import` in a namespace
-export {}; { export function f() { } declare export function g(): void; export declare let y: number; export class C {} public class D {} } // differs: the order of modifiers is told where none may stand
+export {}; declare namespace N { declare export function f(): void; declare export import a = N.f; export declare let x: number; declare let y: number; }
+export {}; { export function f() { } declare export function g(): void; export declare let y: number; export class C {} public class D {} }
+export {}; function f() { declare const a: 1; public let b = 1; private function g() {} async function h() {} abstract class A {} static async function i() {} export async function j() {} } switch (1) { case 1: export const c = 1; }
+export {}; namespace N { public class D {} declare function f(): void; { private interface I {} readonly enum E {} } } if (1) { declare global { } declare namespace O {} export import a = N; }

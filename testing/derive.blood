@@ -14,6 +14,8 @@ pub struct Derived {
     pub home: str
     /// The user's Rojo project, if there is one.
     pub routes: Option<str>
+    /// What it is built as. Never a package, whose output has no runtime library.
+    pub kind: str
 }
 
 /// The nearest folder around `dir` that has packages.
@@ -80,7 +82,20 @@ priv fn Moved.tree(m: Moved, v: std.json.Value) -> str {
     object(out)
 }
 
-/// The Rojo project of a package that has none: a game with its packages and what it compiles to.
+/// The user's Rojo project for a test build, and what it is built as. That of a library often has only its output, and
+/// no place for the runtime library: then, as without any, it is `plain_game`.
+priv fn Moved.project(m: Moved, given: Option<std.json.Value>, modules: str) -> (str, str) {
+    if given is .Some(v) {
+        let text = m.tree(v)
+        if text.contains(":\"include\"") || text.contains(":\"include/") {
+            let is_game = v.get_view("tree") is .Some(tree) && tree.get_view("$$className") is .Some(class) && class.as_str() == Option<str>.Some("DataModel")
+            return (text, if is_game { "game" } else { "model" })
+        }
+    }
+    (plain_game(modules, m.dir), "game")
+}
+
+/// A game with the packages there are and what the project compiles to.
 priv fn plain_game(modules: str, dir: str) -> str {
     let packages: Vec<(str, str)> = [("$$className", text("Folder"))]
     for scope in ["@rbxts", "@rbxts-js", "@flamework"] {
@@ -114,8 +129,9 @@ pub fn derive(words: Vec<str>, here: str) -> Derived needs { std.sys.Fs } fails 
         rojo.find_config(c.dir)?.0
     }
     let include = if given.include_path != "" { rojo.join(c.dir, given.include_path) } else { rojo.join(c.dir, "include") }
-    let game = if routes is .Some(path) { Moved { from: rojo.parent(path), dir: dir.clone(), out: out.clone(), include }.tree(project.read_json(path)?) } else { plain_game(modules, dir) }
-    let made = Derived { config: rojo.join(dir, "tsconfig.json"), rojo: rojo.join(dir, "default.project.json"), dir: move dir, home: c.dir.clone(), routes: routes.clone() }
+    let at = Moved { from: if routes is .Some(path) { rojo.parent(path) } else { c.dir.clone() }, dir: dir.clone(), out: out.clone(), include }
+    let (game, kind) = at.project(if routes is .Some(path) { .Some(project.read_json(path)?) } else { .None }, modules)
+    let made = Derived { config: rojo.join(dir, "tsconfig.json"), rojo: rojo.join(dir, "default.project.json"), dir: move dir, home: c.dir.clone(), routes: routes.clone(), kind }
     project.put_file(made.config, std.bytes.of_str(object(own)))?
     project.put_file(made.rojo, std.bytes.of_str(game))?
     made
@@ -127,4 +143,14 @@ test "a Rojo project is led to the output of the test build" {
     assert m.path("node_modules/@rbxts") == "../../@rbxts" && m.path("assets/a.rbxm") == "../../../assets/a.rbxm"
     let was = std.json.Value.parse("{\"$$className\":\"DataModel\",\"A\":{\"$$path\":\"out/a\"},\"B\":{\"$$path\":{\"optional\":\"b\"}}}")?
     assert m.tree(was) == "{\"$$className\":\"DataModel\",\"A\":{\"$$path\":\"out/a\"},\"B\":{\"$$path\":{\"optional\":\"../../../b\"}}}"
+}
+
+test "a library is tested as a game, and a plugin as the model it is" {
+    let m = Moved { from: "/g", dir: "/g/node_modules/.cache/t", out: "/g/out", include: "/g/include" }
+    let library = m.project(.Some(std.json.Value.parse("{\"name\":\"a\",\"tree\":{\"$$path\":\"out/\"}}")?), "/g/node_modules")
+    assert library.1 == "game" && library.0.contains("\"rbxts_include\":{\"$$path\":\"include\"") && library == m.project(.None, "/g/node_modules")
+    let plugin = m.project(.Some(std.json.Value.parse("{\"tree\":{\"$$path\":\"out\",\"include\":{\"$$path\":\"include\"}}}")?), "/g/node_modules")
+    assert plugin.1 == "model" && plugin.0.starts_with("{\"tree\":{\"$$path\":\"out\"")
+    let game = m.project(.Some(std.json.Value.parse("{\"tree\":{\"$$className\":\"DataModel\",\"A\":{\"$$path\":\"include\"}}}")?), "/g/node_modules")
+    assert game.1 == "game" && !game.0.contains("rbxts_include")
 }

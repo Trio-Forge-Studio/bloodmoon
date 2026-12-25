@@ -83,6 +83,16 @@ return function(parts: any)
 			Workspace = function(): any
 				return services.Workspace
 			end,
+			-- As in Studio, in a place that was never published.
+			PlaceId = function(): number
+				return 0
+			end,
+			GameId = function(): number
+				return 0
+			end,
+			JobId = function(): string
+				return ""
+			end,
 		},
 	})
 

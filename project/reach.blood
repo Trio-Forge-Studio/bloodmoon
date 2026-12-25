@@ -86,6 +86,7 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
         if is_seen_by_all(p.ast, i) {
             h.update(std.bytes.of_str("$path\n${p.ast.files[i].text.len()}\n"))
             h.update(std.bytes.of_str(p.ast.files[i].text))
+            h.update(std.bytes.of_str(r.told_marks(path)))
             h.update(links)
             place.push(.None)
             continue
@@ -97,6 +98,8 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
             continue
         }
         let text = known_digest(p.ast.files[i].text)
+        // The source can move lines and still become the same text.
+        if r.marks.contains(path) { text = known_digest("$text ${r.told_marks(path)}") }
         let shown = if p.ast.files[i].origin == syntax.Origin.Module { shape(p.ast, i) } else { text.clone() }
         out.files.insert(move path, Known { text: move text, shape: move shown, links: "${std.hash.xxh64(links, 0)}", names: p.ast.spec_names(i), can_be_left: can_be_left(p.ast, i) })
     }
@@ -261,17 +264,19 @@ priv fn text_at(path: str) -> Option<str> needs { std.sys.Fs } {
     try { .Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
 }
 
-/// Keeps what a build that was right made of `p`.
-pub fn Held.note(mut held: Held, config: str, now: Past, p: Program, made: Vec<Lowered>) {
+/// What [[Held.note]] keeps of the Luau of file `file`: the digest of what `stays`, or of `text`, or nothing after a warning.
+pub fn note_of(file: u64, text: str, stays: Option<str>, warnings: Vec<check.Diag>) -> (u64, str) { (file, stays.clone() ?? if warnings.len() > 0 { "" } else { known_digest(text) }) }
+
+/// Keeps what a build that was right made of `p`, by file as [[note_of]] gives it.
+pub fn Held.note(mut held: Held, config: str, now: Past, p: Program, made: Vec<(u64, str)>) {
     let kept = now.clone()
     for m in made {
-        let path = p.ast.files[m.file].path.clone()
-        let made = m.stays.clone() ?? if m.warnings.len() > 0 { "" } else { known_digest(m.text) }
+        let path = p.ast.files[m.0].path.clone()
         if !kept.files.contains(path) {
-            kept.shared.insert(move path, Shown { text: known_digest(p.ast.files[m.file].text), made: move made })
+            kept.shared.insert(move path, Shown { text: known_digest(p.ast.files[m.0].text), made: m.1.clone() })
             continue
         }
-        let _ = kept.files.modify(path) { k => k.made = made.clone() }
+        let _ = kept.files.modify(path) { k => k.made = m.1.clone() }
     }
     held.pasts.insert(config.clone(), move kept)
 }
