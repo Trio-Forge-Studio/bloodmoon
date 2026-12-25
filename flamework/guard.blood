@@ -86,6 +86,12 @@ pub fn Pass.lib_name(w: Pass, ty: u32) -> Option<str> {
     if w.c.b.syms[sym].lib { .Some(name.clone()) } else { .None }
 }
 
+/// Whether the name of `ty` is that of a `type` of the library, and not of an interface.
+priv fn Pass.is_alias(w: Pass, a: syntax.Ast, ty: u32) -> bool {
+    let .Ref { sym, .. } = w.c.t.kinds[ty] else { return false }
+    a.is_type(w.c.b.syms[sym].decls[0]) || a.nodes[w.c.b.syms[sym].decls[0]].data is .Alias { .. }
+}
+
 /// The types of a tuple's elements as TypeScript keeps them: an optional one with `undefined`,
 /// and of a rest what it repeats.
 pub fn Pass.tuple_items(mut w: Pass, a: syntax.Ast, ty: u32, items: Vec<u32>, form: u32) -> Vec<u32> fails { Refused } {
@@ -142,7 +148,8 @@ pub fn Pass.guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } 
     if lib == "Promise" { return "Promise[\"is\"]" }
     if lib == "buffer" { return "$t[\"typeof\"](\"buffer\")" }
     for name in DATA_TYPES {
-        if lib == name { return "$t[\"$name\"]" }
+        // Flamework does not find `thread`, which is another name of a type that is written in place.
+        if lib == name && !w.is_alias(a, ty) { return "$t[\"$name\"]" }
     }
     if w.class_named(a, ty) is .Some(_) {
         if args.len() > 0 { fail Refused { text: "Bloodmoon does not support a guard for the generic class ${w.c.t.show(ty)} yet" } }
@@ -158,9 +165,11 @@ pub fn Pass.object_guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Ref
     let t = w.guards()
     let props = w.props_in(a, ty)
     let indexes = w.indexes(a, ty)
-    if props.len() == 0 && indexes.len() == 0 { return "$t[\"any\"]" }
+    // What can be called with `new` has the properties of a function as well, though none is checked.
+    let is_function = w.c.news_of(a, ty).len() > 0
+    if props.len() == 0 && indexes.len() == 0 && !is_function { return "$t[\"any\"]" }
     let made: Vec<str> = []
-    if props.len() > 0 { made.push("$t[\"interface\"]({${w.fields(a, ty, props, true)?}})") }
+    if props.len() > 0 || is_function { made.push("$t[\"interface\"]({${w.fields(a, ty, props, true)?}})") }
     if indexes.len() > 1 { fail Refused { text: "Flamework cannot generate types with multiple index signatures." } }
     if indexes.len() == 1 {
         let key = w.guard(a, indexes[0].0)?
@@ -183,11 +192,19 @@ pub fn Pass.typed(mut w: Pass, a: syntax.Ast, ty: u32, p: check.Prop) -> check.P
     if w.c.t.kinds[ty] is .Ref { .. } && w.c.prop(a, ty, p.name) is .Some(whole) { whole.clone() } else { p.clone() }
 }
 
+/// Whether the key of `p` is a unique symbol, as in `[Symbol.iterator]`.
+pub fn is_symbol_key(p: check.Prop) -> bool { p.name.starts_with("@@") }
+
 /// `"name": guard` for each of these properties of `owner`. An interface leaves out what nothing can be checked of,
 /// and the unique symbols that only mark it, as `Boolean` has one.
 pub fn Pass.fields(mut w: Pass, a: syntax.Ast, owner: u32, props: Vec<check.Prop>, is_interface: bool) -> str fails { Refused } {
     let out: Vec<str> = []
     for p in props {
+        if is_symbol_key(p) {
+            // Flamework looks for the type by the name, which a symbol has not. Of an instance it then says nothing.
+            if is_interface { fail Refused { text: "Could not find type for field" } }
+            continue
+        }
         let whole = w.typed(a, owner, p)
         let ty = w.c.read_type(whole)
         if is_interface && (ty == check.UNKNOWN || ty == check.NEVER || w.c.t.kinds[ty] is .UniqueSym { .. }) { continue }
@@ -238,7 +255,7 @@ pub fn Pass.intersection_guard(mut w: Pass, a: syntax.Ast, ty: u32, items: Vec<u
     }
     for i in items {
         // Nothing is two primitives at once: the rest only brands it.
-        if w.c.t.kinds[i] is .Str | .Num | .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .Symbol | .UniqueSym { .. } | .Void | .Undefined | .Null | .NonPrimitive { return w.guard(a, i)? }
+        if w.c.t.kinds[i] is .Str | .Num | .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } | .Tpl { .. } | .Casing { .. } | .BigInt | .BigLit { .. } | .Symbol | .UniqueSym { .. } | .Void | .Undefined | .Null | .NonPrimitive { return w.guard(a, i)? }
     }
     let made: Vec<str> = []
     for i in items { made.push(w.guard(a, i)?) }
@@ -265,7 +282,8 @@ pub fn Pass.instance_guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { R
         let name = mark["_nominal_".len()..].clone()
         let sym = w.c.b.lib_type(name)
         if sym == check.NO_SYM { continue }
-        let found = w.c.t.reference(sym, name, [])
+        // One such as `ServiceProvider<S>` is meant with its own parameters.
+        let found = w.c.t.reference(sym, name, w.c.formal(a, sym))
         let count = w.nominal(a, found).len()
         if count > most {
             most = count

@@ -20,6 +20,13 @@
   is an error now, as with roblox-ts: Flamework cannot make one. Until now the guard did not check them.
 - Small projects with many installed packages build faster: what a package holds that the project does not lead to is only
   looked through for what it declares to all files. alpha.4 read all of it as if it were imported.
+- More of Flamework's guards are as with roblox-ts now:
+  - The guard for a branded enum, as `Rank & { readonly brand: 1 }`, refused every value. It checks the enum.
+  - The guard for a type that is made with `new`, as `new () => Shape`, took anything. It is roblox-ts's `t.interface({})`, and so is the
+    one for `thread`, which asks for a table.
+  - A type with a field whose key is a unique symbol, also `Symbol.iterator` of an interface that extends an array, is an error.
+    Its guard asked for a field with a number for a name.
+  - `createGuard<DataModel>()`, and the same for `ServiceProvider`, `GenericSettings` and `UserSettings`, no longer crashes.
 
 ## 0.1.0-alpha.4
 
@@ -110,8 +117,14 @@
   instead of calling it an `any`. They look at tuples with items that may be left out as the real rules do, and
   `no-unnecessary-type-assertion` knows what the `...rest` in `({ a, ...rest } = x as T)` takes.
 
-A known fault, which 0.1.0-alpha.3 has too:
+Known faults, which all versions before have too:
 
+- With Flamework, a guard for a record whose keys are branded, such as `Record<UserId, number>` with
+  `type UserId = string & { readonly brand: 1 }`, checks nothing but that there is a value. The same holds for the arguments of
+  Flamework's networking events and functions: **a server takes any value but `nil` there from a client.** roblox-ts checks
+  every key and value. Write `Record<string, number>` in its place, or `Record<number, number>` for a branded number. Where
+  other fields stand beside such keys, as in `{ title: string; [id: UserId]: string }`, only those are checked: write
+  `{ title: string } & Record<string, string>`. `Map<UserId, number>`, `Set<UserId>` and a `UserId` by itself are checked.
 - It takes `string & {}` for `string`. With Flamework, a guard for `Record<"a" | "b" | (string & {}), number>` checks that every
   value is a number, and not that `a` and `b` are there, as roblox-ts's does: data without them gets through. A macro that asks
   for the text of such a type gets `"string"`. Without Flamework, an object that lacks `a` is taken for such a type without an
@@ -155,8 +168,9 @@ A known fault, which 0.1.0-alpha.3 has too:
 - A trial: `bloodmoon -w --serve` is `bloodmoon -w` and `bloodmoon serve` in one program. What a build writes is sent to Studio at once,
   without waiting for the system to tell of the files. Nobody has used it with Studio yet.
 
-A known fault, which 0.1.0-alpha.2 has too:
+Known faults, which 0.1.0-alpha.2 has too:
 
+- Flamework's guards forget some keys, such as those of `Record<UserId, number>`: see the known faults of 0.1.0-alpha.4, above.
 - A project that declares another version of a method which a package already declares (its own `WaitForChild` in
   `interface Instance`, for example) may get that version where roblox-ts takes the package's: an error may be missing, and
   in rare cases the Luau differs. Until 0.1.0-alpha.4, leave such a version out and cast at the call. Adding new names to a
