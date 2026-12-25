@@ -21,6 +21,8 @@
   without a type that a function inside uses, `return-await` with `always` where a promise holds a type parameter, and
   `no-unnecessary-type-assertion` in `a ?? (b as T)`, in `a in (b as object)` and where a union loses a member. Until now it
   took back all it had fixed in such a file.
+- `bloodmoon lint --fix` no longer takes its fixes back over a type error that was there before and whose text shows a symbol
+  by a number, as in `[Symbol.123]`. The fixes move that number, so the error looked like a new one.
 - With `declaration`, the members of a union come in roblox-ts's order in more places.
 - The type checks are closer to TypeScript's for conditional types, mapped types and types that lead back to themselves. Some
   correct programs that were refused compile now, such as a class whose base asks for the names of its own members. Some wrong
