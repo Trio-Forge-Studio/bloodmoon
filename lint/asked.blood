@@ -78,18 +78,40 @@ pub fn written(mut c: check.Checker, a: syntax.Ast, ty: u32) -> u32 {
 /// Whether what is assigned to `place` goes to the parts of it: `[a, b] = x`.
 pub fn is_in_parts(a: syntax.Ast, place: u32) -> bool { a.nodes[place].data is .Array(_) | .Object(_) }
 
-/// What the names in the pattern `place` of an assignment take. Its `...rest` takes what it holds itself.
+/// What the names in the pattern `place` of an assignment take.
 priv fn asked_apart(mut c: check.Checker, a: syntax.Ast, place: u32) -> u32 {
     let known = c.diags.len()
-    let out = c.pattern_want(a, place)
-    if a.nodes[place].data is .Object(props) {
-        for p in props {
-            let .Spread(target) = a.nodes[p].data else { continue }
-            let rest = c.slot_type(a, target)
-            out = with_rest(mut c, a, out, rest)
+    let named = c.pattern_want(a, place)
+    let out = with_rests(mut c, a, place, named)
+    c.diags.truncate(known)
+    out
+}
+
+/// What the pattern `place` takes, when its names take a `named`: each `...rest` in it takes what it holds itself.
+priv fn with_rests(mut c: check.Checker, a: syntax.Ast, place: u32, named: u32) -> u32 {
+    let .Object(items) = a.nodes[place].data else { return named }
+    let props = c.all_props(a, named)
+    let is_other = false
+    for i in items {
+        let .Prop { key, value } = a.nodes[i].data else { continue }
+        let .Some(name) = c.key_name(a, key) else { continue }
+        let inner = bare(a, check.split_default(a, value).0)
+        for n in 0..props.len() {
+            if props[n].name != name { continue }
+            let held = props[n].ty
+            let ty = with_rests(mut c, a, inner, held)
+            if ty != held {
+                props[n].ty = ty
+                is_other = true
+            }
         }
     }
-    c.diags.truncate(known)
+    let out = if is_other { c.t.object(check.Shape { props: move props }) } else { named }
+    for i in items {
+        let .Spread(target) = a.nodes[i].data else { continue }
+        let rest = c.slot_type(a, target)
+        out = with_rest(mut c, a, out, rest)
+    }
     out
 }
 
