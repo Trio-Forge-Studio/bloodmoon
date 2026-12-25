@@ -61,8 +61,8 @@ pub struct Bound {
     pub user: u32
     /// Where the program's own files end. Other declarations can come after them.
     pub past: u32
-    /// By symbol: the members of an enum, or what a namespace or a file exports.
-    pub members: Map<u32, Scope>
+    /// By symbol: the members of an enum, or what a namespace or a file exports. Read with `contents_of`.
+    priv members: Map<u32, Scope>
     /// By namespace declaration: the names it keeps to itself, until they are resolved.
     pub locals: Map<u32, Scope>
     /// By JSX element or fragment: what its factories stand for.
@@ -122,6 +122,8 @@ pub struct Bound {
     priv scopes: Vec<Scope>
     /// What the class being read extends.
     pub extending: Option<u32> = .None
+    /// How many names in brackets are being read, one in the other.
+    pub keys: u32 = 0
     /// The function a declared class is as well.
     pub called: Map<u32, u32> = Map.new()
     /// By function: the assignments that declare its properties, and the function of each.
@@ -165,6 +167,8 @@ pub struct Scope {
     pub ambient: bool = false
     /// Unless a list says what is.
     pub lists: bool = false
+    /// The names that another body of the namespace exports, but this one keeps for itself.
+    pub own: Set<str> = Set.new()
 }
 
 /// Type names the checker knows without a declaration.
@@ -196,22 +200,15 @@ pub fn bind(a: syntax.Ast) -> Bound {
     b.push()
     b.builtins(a)
     b.number_ambient(a)
-    for i in 0..a.files.len() {
-        let stmts = a.children(a.files[i].root)
-        if has_own_names(a, i) { b.hoist_globals(a, stmts) }
-        b.enter(a, i)
-        b.hoist(a, stmts)
-        if has_own_names(a, i) {
-            b.declare_imports(a, stmts)
-            b.note_lists(a, stmts)
-            // A declaration file that exports nothing by a list exports everything.
-            b.exports.push(b.list_exports(a, stmts, a.files[i].origin is .Package && !lists_exports(a, stmts)))
-            if a.files[i].origin == syntax.Origin.Module && !a.files[i].path.ends_with(".d.ts") { b.check_reserved(a, stmts) }
-        } else {
-            b.exports.push(Exports {})
-        }
-        b.leave(a, i)
-    }
+    let order = a.in_program()
+    for _ in a.files { b.exports.push(Exports {}) }
+    // What every file sees comes first, whatever leads to it.
+    let first = [i for i in order if !has_own_names(a, i)]
+    for i in first { b.hoist_file(a, i) }
+    let modules = [i for i in order if has_own_names(a, i)]
+    for i in modules { b.hoist_file(a, i) }
+    // What modules add for every file comes after what such files say themselves.
+    for i in modules { b.hoist_globals(a, a.children(a.files[i].root)) }
     b.fill_global_this()
     b.declare_ambient(a)
     b.augment(a)
@@ -230,6 +227,21 @@ pub fn bind(a: syntax.Ast) -> Bound {
     b.use_roots(a)
     b.note_twofold(a)
     b
+}
+
+/// Declares the names of file `i`, and what it exports.
+priv fn Bound.hoist_file(mut b: Bound, a: syntax.Ast, i: u64) {
+    let stmts = a.children(a.files[i].root)
+    b.enter(a, i)
+    b.hoist(a, stmts)
+    if has_own_names(a, i) {
+        b.declare_imports(a, stmts)
+        b.note_lists(a, stmts)
+        // A declaration file that exports nothing by a list exports everything.
+        b.exports[i] = b.list_exports(a, stmts, a.files[i].origin is .Package && !lists_exports(a, stmts))
+        if a.files[i].origin == syntax.Origin.Module && !a.files[i].path.ends_with(".d.ts") { b.check_reserved(a, stmts) }
+    }
+    b.leave(a, i)
 }
 
 /// Notes the interfaces that share their name, now that every file has declared its own.
@@ -309,13 +321,15 @@ pub fn Bound.declare(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, kind: Sy
         let merges = b.syms[sym].kind == kind && kind is .Interface | .Func
         if !merges && b.syms[sym].kind is .Class && kind is .Interface { merges = true }
         if !merges && kind is .Interface | .Alias && b.syms[sym].kind is .Interface | .Alias | .Class {
-            b.clash_type(a, name, decl, sym, exported)
+            b.clash(a, name, decl, sym)
             return b.stand_alone(name, decl, text, kind)
         }
+        if !merges && is_repeated_var(a, decl, b.syms[sym].decls[0]) { merges = true }
         if kind is .TypeParam {
             b.report(name, 2300, "Duplicate identifier '$text'.")
         } else if !merges && !b.after_namespace(a, name, decl, sym) { b.clash(a, name, decl, sym) }
         b.syms[sym].decls.push(decl)
+        if merges { b.syms[sym].exported = b.syms[sym].exported || exported }
         b.of[name] = sym
         return
     }
@@ -339,6 +353,7 @@ pub fn Bound.declare_binding(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, 
 /// Declares what `stmts` declare, before any of them is read. Functions come first, as
 /// in TypeScript: the order decides the order of a module's exports.
 pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
+    b.note_own(a, stmts)
     for s in stmts {
         if a.nodes[s].data is .Func { name: .Some(name), mods, .. } { b.declare(a, name, s, .Func, mods.exported) }
     }
@@ -470,7 +485,11 @@ pub fn Bound.visit_opt(mut b: Bound, a: syntax.Ast, id: Option<u32>) {
 
 pub fn Bound.visit_key(mut b: Bound, a: syntax.Ast, key: u32) {
     b.check_key(a, key)
-    if a.nodes[key].data is .Computed(e) { b.visit(a, e) }
+    if a.nodes[key].data is .Computed(e) {
+        b.keys += 1
+        b.visit(a, e)
+        b.keys -= 1
+    }
 }
 
 pub fn Bound.visit_all(mut b: Bound, a: syntax.Ast, ids: [u32]) {
@@ -515,6 +534,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             if is_keyword_type(name) || is_const_word(a, id) { return }
             if b.find(name, .Type) is .Some(sym) {
                 if b.is_own_param(a, sym) { return b.report(id, 2562, "Base class expressions cannot reference class type parameters.") }
+                if b.keys > 0 && b.names_key_by(a, id, sym) { return b.report(id, 2467, "A computed property name cannot reference a type parameter from its containing type.") }
                 b.of[id] = b.follow(a, id, sym, .Type)
                 b.note_through(id, name, sym)
             } else if !is_intrinsic(name) {
