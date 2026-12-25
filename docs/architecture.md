@@ -216,7 +216,8 @@ shows everything that differs in one.
 `node golden/typescript.mjs` does it for TypeScript's own tests, those of one file: it fetches them into
 `oracle/typescript/`, asks roblox-ts once what it makes of each, and counts what differs in
 `golden/typescript.txt`. With a NAME it shows what differs in the tests whose path has it. It is run by
-hand and is no part of the checks before a merge.
+hand and is no part of the checks before a merge. GitHub does it too, for the programs of two runs of the checks:
+`gh workflow run typescript.yml -f run=RUN -f against=OTHER`, where `changed.txt` has the tests that differ between them.
 
 `node bench/run.mjs` times every stage next to stock roblox-ts, and `node bench/run.mjs grow`
 finds what costs more than its share as a program grows.
