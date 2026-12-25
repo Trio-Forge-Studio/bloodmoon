@@ -1,11 +1,13 @@
-// node golden/dealt.mjs EXE [--seed N|new] [--rounds N] [--jobs N] [--only TEXT] [PROJECT...]
+// node golden/dealt.mjs EXE [--seed N|new] [--rounds N] [--jobs N] [--only TEXT] [--whole] [PROJECT...]
 // Holds that what a file becomes, and what is said of a wrong program, does not hang on which files
 // were checked before it by the same checker. Each round deals the files of each program to two, three
 // or four groups at random and builds it with a core for each; it must come out as with one core: the
 // same files, or the same problems with the same words in the same order. The programs:
-// - the fixtures of `golden/` as one project, and the tests of roblox-ts as one;
+// - the fixtures of `golden/` as one project, and the tests of roblox-ts as one, with the cases that
+//   `conformance.mjs` cuts out of them if it has run here;
 // - what does not compile of both, and the cases of `golden/refused`: those TypeScript refuses, and
-//   those roblox-ts does, apart, as it says these only of a program without type errors;
+//   those roblox-ts does, apart and 20 to a project, as it says these only of a program without type
+//   errors, and only of the first file that has some. It is every tenth of each, or all with `--whole`;
 // - each PROJECT.
 // The number of a round is all there is to it: `--seed N --rounds 1` deals as round N did.
 // `--seed new` begins somewhere else every time. `--only` takes the programs with TEXT in their name.
@@ -25,6 +27,7 @@ const seed = asked === "new" ? crypto.randomInt(1, 1e9) : Number(asked);
 const rounds = Number(option("--rounds", "6"));
 const jobs = Number(option("--jobs", "2"));
 const only = option("--only", "");
+const whole = args.includes("--whole") && args.splice(args.indexOf("--whole"), 1).length > 0;
 const [given, ...projects] = args;
 if (!given || !(seed > 0) || !(rounds > 0)) throw new Error("name the compiler; a seed and rounds are numbers from 1");
 const exe = path.resolve(given);
@@ -84,31 +87,36 @@ const like_suite = dir => {
 	for (const p of fs.readdirSync(packages)) link(path.join(packages, p), path.join(dir, "node_modules/@rbxts", p));
 };
 
-/** Moves the files that are refused out of a project, until it is right, and answers with their names. */
-async function sift(p) {
+/** Moves the file `f` of a project out of it. */
+function set_aside(p, f) {
+	fs.mkdirSync(path.dirname(path.join(p.dir, "aside", f)), { recursive: true });
+	fs.renameSync(path.join(p.dir, f), path.join(p.dir, "aside", f));
+}
+
+/** Moves the files with errors that `code` matches out of a project, until there are none, and answers with their names. */
+async function sift(p, code = "") {
 	const out = [];
 	for (;;) {
 		const { said } = await build(p.dir, [...p.words, "--cores", "1"]);
 		if (said.startsWith("0\n")) return out;
-		const wrong = [...new Set([...said.matchAll(/^(?:DIR\/)?(src\/.*?\.tsx?):\d+:\d+(?:: | - )error/gm)].map(m => m[1]))].filter(f => fs.existsSync(path.join(p.dir, f)));
+		const refusals = new RegExp(`^(?:DIR/)?(src/.*?\\.tsx?):\\d+:\\d+(?:: | - )error${code}`, "gm");
+		const wrong = [...new Set([...said.matchAll(refusals)].map(m => m[1]))].filter(f => fs.existsSync(path.join(p.dir, f)));
+		if (wrong.length === 0 && code) return out;
 		if (wrong.length === 0) throw new Error(`${p.name} does not compile, and not for one of its files:\n${said.slice(0, 2000)}`);
-		for (const f of wrong) {
-			fs.mkdirSync(path.dirname(path.join(p.dir, "aside", f)), { recursive: true });
-			fs.renameSync(path.join(p.dir, f), path.join(p.dir, "aside", f));
-		}
+		for (const f of wrong) set_aside(p, f);
 		out.push(...wrong);
 	}
 }
 
 /** A right project, and one with the files taken out of it as well, when there are any. */
 async function both(p, settle) {
-	const wrong = await sift(p);
-	if (wrong.length === 0) return [p];
-	const whole = project(`${p.name}, with what is refused`, p.words, settle);
-	fs.cpSync(path.join(p.dir, "src"), path.join(whole.dir, "src"), { recursive: true });
-	fs.cpSync(path.join(p.dir, "aside/src"), path.join(whole.dir, "src"), { recursive: true });
+	await sift(p);
+	if (!fs.existsSync(path.join(p.dir, "aside"))) return [p];
+	const all = project(`${p.name}, with what is refused`, p.words, settle);
+	fs.cpSync(path.join(p.dir, "src"), path.join(all.dir, "src"), { recursive: true });
+	fs.cpSync(path.join(p.dir, "aside/src"), path.join(all.dir, "src"), { recursive: true });
 	fs.rmSync(path.join(p.dir, "aside"), { recursive: true });
-	return [p, whole];
+	return [p, all];
 }
 
 const SUITE_WORDS = ["--allowCommentDirectives", "--optimizedLoops"];
@@ -121,14 +129,20 @@ const makers = {
 	},
 	"roblox-ts's tests": () => {
 		const p = project("roblox-ts's tests", SUITE_WORDS, like_suite);
-		// `src/diagnostics` is there to be refused, and the cases are what `conformance.mjs` cuts out of the others.
-		const left = ["diagnostics", "tests/cases"].map(d => path.join(suite, "src", d));
-		fs.cpSync(path.join(suite, "src"), path.join(p.dir, "src"), { recursive: true, filter: f => !left.includes(f) });
+		fs.cpSync(path.join(suite, "src"), path.join(p.dir, "src"), { recursive: true });
+		// What roblox-ts refuses goes out by name: it stops at the first such file, so a build finds only one.
+		const refused = new Set();
+		for (const f of fs.readdirSync(path.join(golden, "conformance/cases"))) {
+			for (const m of fs.readFileSync(path.join(golden, "conformance/cases", f), "utf8").matchAll(/^-- REFUSED (\d+)/gm)) refused.add(`src/tests/cases/${path.parse(f).name}/${m[1]}`);
+		}
+		for (const at of walk(path.join(p.dir, "src"))) {
+			const f = path.relative(p.dir, at).replaceAll("\\", "/");
+			if (f.startsWith("src/diagnostics/") || refused.has(f.replace(/\.tsx?$/, ""))) set_aside(p, f);
+		}
 		return both(p, like_suite);
 	},
 	"the refused cases": async () => {
-		const typed = project("the refused cases, of TypeScript", [], like_oracle);
-		const lowered = project("the refused cases, of roblox-ts", [], like_oracle);
+		const [typed, lowered] = [[], []];
 		// The format is described in golden_tests.blood.
 		const from = path.join(golden, "refused");
 		for (const f of fs.readdirSync(from).filter(f => /\.tsx?$/.test(f))) {
@@ -136,12 +150,22 @@ const makers = {
 			const said = fs.readFileSync(path.join(from, f.replace(/\.tsx?$/, ".txt")), "utf8").split("\n");
 			const cut = text.indexOf("// ---\n");
 			text.slice(cut + 7).trimEnd().split("\n").forEach((line, i) => {
-				const to = / roblox-ts /.test(said[i]) ? lowered : typed;
-				const whole = `${text.slice(0, cut)}${line.replace(/ \/\/ (missed|differs|wording): .*$/, "").replaceAll("⏎", "\n")}\n`;
-				fs.writeFileSync(path.join(to.dir, "src", `${path.parse(f).name}_${i + 1}${path.extname(f)}`), whole);
+				const one = `${text.slice(0, cut)}${line.replace(/ \/\/ (missed|differs|wording): .*$/, "").replaceAll("⏎", "\n")}\n`;
+				(/ roblox-ts /.test(said[i]) ? lowered : typed).push([`${path.parse(f).name}_${i + 1}${path.extname(f)}`, one]);
 			});
 		}
-		return [typed, lowered];
+		const some = list => list.filter((_, i) => whole || i % 10 === 0);
+		const of_these = (name, files) => {
+			const p = project(name, [], like_oracle);
+			for (const [f, text] of files) fs.writeFileSync(path.join(p.dir, "src", f), text);
+			return p;
+		};
+		const parts = [];
+		for (let i = 0; i < lowered.length; i += 20) parts.push(lowered.slice(i, i + 20));
+		const out = some(parts).map((files, i) => of_these(`the refused cases, of roblox-ts, ${i + 1}`, files));
+		// What one file declares for all makes a type error of another here and there.
+		for (const p of out) await sift(p, " TS\\d");
+		return [of_these("the refused cases, of TypeScript", some(typed)), ...out];
 	},
 	...Object.fromEntries(projects.map(from => [from, () => {
 		const p = project(path.basename(path.resolve(from)), [], () => {});
@@ -186,7 +210,9 @@ const run = async list => {
 	const next = list[Symbol.iterator]();
 	await Promise.all(Array.from({ length: jobs }, async () => { for (const one of next) await one(); }));
 };
-await run(Object.values(makers).map(make => async () => { work.push(...await make()); }));
+// The name of a program begins with that of what makes it.
+const made = Object.entries(makers).filter(([name]) => name.includes(only) || only.startsWith(name)).map(([, make]) => make);
+await run(made.map(make => async () => { work.push(...await make()); }));
 await run(work.filter(p => p.name.includes(only)).map(p => () => hold(p)));
 console.log(`${different} differences in ${seconds()} s, from seed ${seed}`);
 process.exitCode = different > 0 ? 1 : 0;
