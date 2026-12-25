@@ -340,6 +340,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-wrapper-object-types` | error | | yes | |
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
 | `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
+| `@typescript-eslint/prefer-nullish-coalescing` | off | yes | | `allowRuleToRunWithoutStrictNullChecksIKnowWhatIAmDoing`, `ignoreBooleanCoercion`, `ignoreConditionalTests`, `ignoreIfStatements`, `ignoreMixedLogicalExpressions`, `ignorePrimitives`, `ignoreTernaryTests` |
 | `@typescript-eslint/require-await` | off | yes | | |
 | `@typescript-eslint/restrict-plus-operands` | off | yes | | `allowAny`, `allowBoolean`, `allowNullish`, `allowNumberAndString`, `allowRegExp`, `skipCompoundAssignments` |
 | `@typescript-eslint/restrict-template-expressions` | off | yes | | `allowAny`, `allowArray`, `allowBoolean`, `allowNever`, `allowNullish`, `allowNumber`, `allowRegExp` |
@@ -430,8 +431,11 @@ options, and `prefer-import` for `types`.
 
 `allow` of `@typescript-eslint/no-require-imports` and `@typescript-eslint/no-var-requires` is refused, as it is a list
 of regular expressions. In `errorClassNames` of `preserve-caught-error` only names are taken, not objects. What
-`no-prototype-builtins`, `no-unsafe-enum-comparison`, `preserve-caught-error`, `switch-exhaustiveness-check` and `use-isnan`
-suggest in an editor is not shown.
+`no-prototype-builtins`, `no-unsafe-enum-comparison`, `prefer-nullish-coalescing`, `preserve-caught-error`,
+`switch-exhaustiveness-check` and `use-isnan` suggest in an editor is not shown.
+
+`ignorePrimitives` of `prefer-nullish-coalescing` is `true`, or an object with `bigint`, `boolean`, `number` and `string`.
+`allowRuleToRunWithoutStrictNullChecksIKnowWhatIAmDoing` changes nothing here: `strictNullChecks` is always on.
 
 The compiler refuses to read a member of an `any` itself, linter or not. What `no-unsafe-member-access` adds is the
 writing of one: `loose.a = 1`.
