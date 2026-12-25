@@ -38,7 +38,8 @@ declaration that may come out differently is an error at its place. The `.d.ts` 
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
 `stripInternal` leaves out what is marked `@internal`. With `removeComments` the Luau has only
 the comments roblox-ts adds itself, and a `.d.ts` file only a `/*! */` at its top. With `declarationMap`
-each `.d.ts` file of a source gets its source map, also with a `sourceRoot` or a `mapRoot`.
+each `.d.ts` file of a source gets its source map, also with a `sourceRoot` or a `mapRoot`. What is
+wrong with the declarations of a file is said beside its type errors, and before what roblox-ts refuses in it.
 
 JSX is made in every way the option `jsx` names, by the variable of `jsxFactory`, `reactNamespace` or a `@jsx`
 comment, and typed by a module where `react-jsx`, `jsxImportSource` or a comment asks for one. As in roblox-ts, a
