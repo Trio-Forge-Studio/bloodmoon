@@ -1,3 +1,4 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
 // The members of a type. An interface can be huge and refer to itself, so its members are
@@ -251,6 +252,7 @@ pub fn Checker.placed_sig(mut c: Checker, a: syntax.Ast, sig: u32, sym: u32, arg
     let formal = c.formal(a, sym)
     let given = args.clone()
     c.with_this(sym, self_ty, mut formal, mut given)
+    if formal == given { return sig }
     c.subst_sig(a, sig, formal, given)
 }
 
@@ -267,7 +269,7 @@ pub fn Checker.placed_member(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, 
         formal.push(this)
         given.push(self_ty)
     }
-    if formal == given || !c.t.mentions(ty, formal) { return ty }
+    if formal == given || !c.t.mentions(ty, formal) || c.t.keeps(ty, formal, given) { return ty }
     if c.ops.put_off.lookup(ty) is .Some(known) { return c.t.reference(known, "", given) }
     let held = c.b.syms.len().to_u32()
     c.b.syms.push(Symbol { name: "", kind: .Alias, decls: [node], exported: false, home: NO_SYM, assigned: false, lib: c.is_lib(node) })
@@ -404,10 +406,12 @@ pub fn add_index(mut shape: Shape, index: Index) {
     if index.key == STR {
         shape.str_index = .Some(index.ty)
         shape.str_label = index.label
+        shape.str_named = index.named
         shape.readonly_str = index.readonly
     } else if index.key == NUM {
         shape.num_index = .Some(index.ty)
         shape.num_label = index.label
+        shape.num_named = index.named
         shape.num_first = shape.str_index is .None
         shape.readonly_num = index.readonly
     } else {
@@ -418,8 +422,8 @@ pub fn add_index(mut shape: Shape, index: Index) {
 /// The index signatures of a shape, whatever they are keyed by.
 pub fn shape_indexes(shape: Shape) -> Vec<Index> {
     let out: Vec<Index> = []
-    if shape.str_index is .Some(ty) { out.push(Index { key: STR, ty, readonly: shape.readonly_str, label: shape.str_label }) }
-    if shape.num_index is .Some(ty) { out.push(Index { key: NUM, ty, readonly: shape.readonly_num, label: shape.num_label }) }
+    if shape.str_index is .Some(ty) { out.push(Index { key: STR, ty, readonly: shape.readonly_str, label: shape.str_label, named: shape.str_named }) }
+    if shape.num_index is .Some(ty) { out.push(Index { key: NUM, ty, readonly: shape.readonly_num, label: shape.num_label, named: shape.num_named }) }
     if shape.num_first && out.len() == 2 { out.swap(0, 1) }
     out.append_copy(shape.more_index)
     out
@@ -606,6 +610,7 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
         }
         .Mapped { .. } => c.mapped_props(a, ty, typed)
         .Tuple { items, .. } => {
+            c.ops.tuples_listed += 1
             let out: Vec<Prop> = []
             for i in 0..items.len() {
                 if c.tuple_prop(a, ty, "$i") is .Some(p) { out.push(p) }
@@ -680,6 +685,7 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
             .None
         }
         .Object(_) => c.prop(a, ty, name)
+        .Space { sym, .. } => c.space_prop(a, sym, name)
         .Ref { sym, args, .. } => {
             for p in c.t.shapes[c.own_shape(a, sym)].props {
                 if p.name == name { return .Some(Prop { lazy: false, ..p.clone() }) }
@@ -694,6 +700,7 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
             if least == ty { c.mapped_head(a, ty, name) } else { c.has_prop(a, least, name) }
         }
         .Union(items) => c.head_of_union(a, ty, items, name)
+        .Tuple { .. } => c.tuple_head(a, ty, name)
         .Inter(items) => {
             let whole: Option<Prop> = .None
             for i in items {
@@ -705,7 +712,8 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
             }
             whole
         }
-        .Param { .. } | .Access { .. } | .Cond { .. } => {
+        // A literal has what `String` or `Number` has.
+        .Param { .. } | .Access { .. } | .Cond { .. } | .Str | .StrLit { .. } | .Tpl { .. } | .Casing { .. } | .Num | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } => {
             let up = c.stands_for(a, ty)
             if up == ty { .None } else { c.has_prop(a, up, name) }
         }
@@ -778,7 +786,7 @@ priv fn Checker.indexes_for(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32
         .Ref { sym, args, .. } => {
             let out: Vec<Index> = []
             let own = if c.b.syms[sym].kind is .Class { c.class_indexes(a, sym, false) } else { c.own_indexes(a, sym) }
-            for i in own { out.push(Index { key: i.key, ty: c.placed(a, i.ty, sym, args, ty), readonly: i.readonly, label: i.label }) }
+            for i in own { out.push(Index { key: i.key, ty: c.placed(a, i.ty, sym, args, ty), readonly: i.readonly, label: i.label, named: i.named }) }
             for base in c.bases_for(a, sym, args, self_ty) {
                 for i in c.indexes_for(a, base, self_ty) {
                     if !out.any({ o => o.key == i.key }) { out.push(i) }

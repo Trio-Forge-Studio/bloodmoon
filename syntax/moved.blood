@@ -4,9 +4,10 @@ namespace syntax
 // can be kept for the next program. Its tree then moves to where it would be had it been parsed
 // there.
 
-/// The first node of a file before it moves, and after.
+/// The first node of a file before it moves, and after. When all its lists move as they are, how
+/// many are before them.
 @derive(Copy)
-priv struct Move { from: u32, to: u32 }
+priv struct Move { from: u32, to: u32, before: Option<u32> }
 
 /// Moves the file at `i` of `from` to the end of `a`, as [[parse_as]] would have put it there.
 /// What a program notes on a file after it is parsed stays behind. `from` is only good for
@@ -14,15 +15,26 @@ priv struct Move { from: u32, to: u32 }
 pub fn Ast.take_file(mut a: Ast, mut from: Ast, i: u64) {
     let first = from.files[i].first
     let root = from.files[i].root
-    let m = Move { from: first, to: a.nodes.len().to_u32() }
     let lists = a.lists.len().to_u32()
+    // A tree on its own gets its numbers where it is, and moves in one piece.
+    let is_alone = from.files.len() == 1 && first == 0 && from.nodes.len() == root.to_u64() + 1
+    let m = Move { from: first, to: a.nodes.len().to_u32(), before: if is_alone { .Some(lists) } else { .None } }
     for id in first..=root {
         let data = std.mem.replace(mut from.nodes[id].data, .Empty).moved(m, from.lists, mut a.lists)
         // A node the parser gave up on has no parent, and says 0. The first one of a file has no
         // children, unless it is all there is.
         let up = from.nodes[id].parent
         let parent = if up < first || (up == first && id != first) { 0 } else { m.id(up) }
-        a.nodes.push(Node { full: from.nodes[id].full, start: from.nodes[id].start, end: from.nodes[id].end, parent, data: move data })
+        if is_alone {
+            from.nodes[id].parent = parent
+            from.nodes[id].data = move data
+        } else {
+            a.nodes.push(Node { full: from.nodes[id].full, start: from.nodes[id].start, end: from.nodes[id].end, parent, data: move data })
+        }
+    }
+    if is_alone {
+        a.nodes.append_move(std.mem.take(mut from.nodes))
+        a.lists.append_move(m.all(std.mem.take(mut from.lists)))
     }
     for p in from.problems {
         if p.file == i { a.problems.push(Problem { file: a.files.len(), start: p.start, end: p.end, code: p.code, text: p.text.clone() }) }
@@ -62,6 +74,7 @@ priv fn Move.all(m: Move, move ids: Vec<u32>) -> Vec<u32> {
 }
 
 priv fn Move.list(m: Move, ids: Ids, old: [u32], mut new: Vec<u32>) -> Ids {
+    if m.before is .Some(before) { return Ids { from: ids.from + before, count: ids.count } }
     let from = new.len().to_u32()
     for i in ids.from..ids.from + ids.count { new.push(m.id(old[i])) }
     Ids { from, count: ids.count }
