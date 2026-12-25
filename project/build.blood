@@ -462,17 +462,21 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         .Some(files) => Option.Some(Grouped.Done(move files))
         .None => if c.declares() || is_part && !is_most(p.ast, set_of(order), site.options.cores) || !wrong.is_clear() { Option<Grouped>.None } else { in_groups(p, router, order, site.options, w) }
     }
-    let warned: Set<u64> = Set.new()
+    // What is made again whenever roblox-ts does, though nothing changed for it: it had a warning, or its output
+    // is in another order.
+    let unsure: Set<u64> = Set.new()
     let checker = match move grouped {
         .Some(.Done(files)) => {
             held.steps.files(notes, p, [f.file for f in files if f.stays is .None], site.here, w)
             for n in 0..files.len() {
                 let i = files[n].file
-                if files[n].warnings.len() > 0 { let _ = warned.insert(i) }
+                if files[n].warnings.len() > 0 { let _ = unsure.insert(i) }
                 if files[n].stays is .Some(_) { continue }
                 let to = translator.output(p.ast.files[i].path)
                 files[n].stays = onward.keeps(p.ast.files[i].path, to, files[n].text)
-                if files[n].stays is .Some(_) { held.unread.use(to) }
+                let .Some(was) = files[n].stays else { continue }
+                held.unread.use(to)
+                if was != known_digest(files[n].text) { let _ = unsure.insert(i) }
             }
             // The texts go to `made` and only their digests stay: the Luau is kept once.
             let digests = if now is .Some(_) { [note_of(f.file, f.text, f.stays, f.warnings, onward.is_on) for f in files] } else { [] }
@@ -486,7 +490,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             for i in p.order {
                 if onward.stay.lookup(p.ast.files[i].path) is .Some(was) { digests.push((i, move was)) }
             }
-            if now is .Some(known) { held.note_onward(c.path, known, p, onward, digests, warned) }
+            if now is .Some(known) { held.note_onward(c.path, known, p, onward, digests, unsure) }
             notes.join(wrong)
             return made
         }
@@ -510,11 +514,16 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         w.stop(i, from)
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.warnings]))
-        if done.warnings.len() > 0 { let _ = warned.insert(i) }
+        if done.warnings.len() > 0 { let _ = unsure.insert(i) }
         let to = translator.output(p.ast.files[i].path)
         let stays = onward.keeps(p.ast.files[i].path, to, done.code)
         if now is .Some(_) { lowered.push(note_of(i, done.code, stays, done.warnings, onward.is_on)) }
-        if stays is .Some(_) { held.unread.use(to) } else { made.files.push((move to, move done.code)) }
+        if stays is .Some(was) {
+            held.unread.use(to)
+            if was != known_digest(done.code) { let _ = unsure.insert(i) }
+        } else {
+            made.files.push((move to, move done.code))
+        }
         checker = move done.checker
     }
     held.steps.files(notes, p, order, site.here, w)
@@ -522,7 +531,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     for i in p.order {
         if onward.stay.lookup(p.ast.files[i].path) is .Some(was) { lowered.push((i, move was)) }
     }
-    if now is .Some(known) { held.note_onward(c.path, known, p, onward, lowered, warned) }
+    if now is .Some(known) { held.note_onward(c.path, known, p, onward, lowered, unsure) }
     if c.declares() {
         name_packages(mut p.ast, site.modules, p.copies)
         for i in p.order {
