@@ -3,16 +3,42 @@ namespace check
 
 // How an error names a type that a namespace exports: `E` most of the time, but `First.E` where
 // another type beside it has the same name, and where a literal is told of by its general type.
+// What a file exports is `import("/src/a").E` there.
 
-/// Notes in which namespace `sym` is, before it shows.
-pub fn Checker.note_home(mut c: Checker, sym: u32) {
+/// Notes in which namespace or file `sym` is, before it shows.
+pub fn Checker.note_home(mut c: Checker, a: syntax.Ast, sym: u32) {
     if sym == NO_SYM || c.t.homes.contains(sym) { return }
-    let home = c.b.syms[sym].home
-    if home == NO_SYM || c.b.syms[home].kind is .Module { return }
-    let name = c.b.space_name(home)
-    // One in a module would show by the path of that.
-    if !name.contains("\"") { c.t.homes.insert(sym, "$name.") }
+    let .Some(place) = c.b.place_of(a, sym) else { return }
+    if place.1 != c.b.syms[sym].name { c.t.exported_as.insert(sym, place.1.clone()) }
+    c.t.homes.insert(sym, place.0.clone())
 }
+
+/// What stands before the name of `sym` where it is told where it is from, and the name it is
+/// exported by. Nothing for what nothing exports.
+priv fn Bound.place_of(b: Bound, a: syntax.Ast, sym: u32) -> Option<(str, str)> {
+    let s = b.syms[sym].clone()
+    if s.kind is .Module || s.decls.len() == 0 { return .None }
+    if s.home != NO_SYM {
+        if b.syms[s.home].kind is .Module { return .None }
+        let .Some(outer) = b.place_of(a, s.home) else { return .Some(("${b.space_name(s.home)}.", s.name.clone())) }
+        return .Some(("${outer.0}${outer.1}.", s.name.clone()))
+    }
+    let file = a.file_of(s.decls[0])
+    if !has_own_names(a, file) || file >= b.exports.len() { return .None }
+    let whole = "import(\"${without_ext(a.files[file].path)}\")"
+    let name: Option<str> = .None
+    for e in b.exports[file].list {
+        if e.value != sym && e.ty != sym && e.space != sym { continue }
+        // It is all that the file exports.
+        if e.name == EQUALS { return .Some(("", whole)) }
+        if name is .None || e.name == s.name { name = .Some(e.name.clone()) }
+    }
+    let .Some(shown) = name else { return .None }
+    .Some(("$whole.", shown))
+}
+
+/// The name of `sym`, which is `name` where it is declared.
+pub fn Types.out_name(t: Types, sym: u32, name: str, room: Room) -> str { if room.placed && !room.near { t.exported_as.lookup(sym) ?? name.clone() } else { name.clone() } }
 
 /// `ty` with the namespaces that its names are in.
 pub fn Checker.shown_placed(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
@@ -46,6 +72,11 @@ pub fn Checker.around(c: Checker, a: syntax.Ast, node: u32) -> str {
 pub fn Types.home_text(t: Types, sym: u32, mut room: Room) -> str {
     if !room.placed { return "" }
     let .Some(front) = t.homes.lookup(sym) else { return "" }
+    if front.starts_with("import(") {
+        if room.near { return "" }
+        room.used += front.len()
+        return front
+    }
     // From inside a namespace, what is in it or around it is in sight.
     let from: u64 = 0
     let i: u64 = 0
@@ -60,6 +91,7 @@ pub fn Types.home_text(t: Types, sym: u32, mut room: Room) -> str {
 /// `name`, of the enum `owner` or a member of it, with what stands before it.
 pub fn Types.enum_text(t: Types, owner: u32, name: str, mut room: Room) -> str {
     let front = t.home_text(owner, mut room)
+    if room.placed && !room.near && t.exported_as.lookup(owner) is .Some(other) && !name.starts_with("(") { return "$front$other${name[name.find(".") ?? name.len()..]}" }
     // `(typeof E)["a b"]`
     let quoted_member = "(typeof "
     if front != "" && name.starts_with(quoted_member) { "$quoted_member$front${name[quoted_member.len()..]}" } else { "$front$name" }

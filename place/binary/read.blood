@@ -46,16 +46,28 @@ pub fn read(bytes: [u8], mut kit: place.Kit) -> Vec<place.Node> fails { place.Wr
         group_of: Map.new()
         family: Family { roots: [], first: [], last: [], next: [], parent: [] }
     }
-    let data: Vec<u8> = []
+    // Unpacked first, for how many properties each class has: then the room for them is made once.
+    let chunks: Vec<Chunk> = []
+    let sizes: Map<u32, Vec<u64>> = Map.new()
     loop {
-        let name = read_chunk(mut c, mut data)?
+        let chunk = read_chunk(mut c)?
+        if chunk.name == "END\0" { break }
+        if chunk.name == "PROP" {
+            let start = place.Cursor.new(chunk.data)
+            let id = start.u32()?
+            let all = sizes.remove(id) ?? []
+            all.push(chunk.data.len())
+            sizes.insert(id, move all)
+        }
+        chunks.push(chunk)
+    }
+    for Chunk { name, data } in move chunks {
         let chunk = place.Cursor.new(data)
         match name {
             "SSTR" => read_shared(mut chunk, mut r, mut kit.pool)?
-            "INST" => read_instances(mut chunk, mut r, mut kit.pool)?
+            "INST" => read_instances(mut chunk, mut r, mut kit.pool, sizes)?
             "PROP" => read_property(mut chunk, mut r, mut kit)?
             "PRNT" => read_parents(mut chunk, mut r)?
-            "END\0" => break
             // Such as META, which says nothing about the instances.
             _ => {}
         }
@@ -73,19 +85,23 @@ priv fn read_shared(mut c: place.Cursor, mut r: Reading, mut pool: place.Pool) f
     }
 }
 
-priv fn read_instances(mut c: place.Cursor, mut r: Reading, mut pool: place.Pool) fails { place.Wrong } {
+priv fn read_instances(mut c: place.Cursor, mut r: Reading, mut pool: place.Pool, sizes: Map<u32, Vec<u64>>) fails { place.Wrong } {
     let id = c.u32()?
     let class = c.text()?
     let _ = c.u8()?
     let n = c.u32()?
+    if r.group_of.contains(id) { fail place.Wrong { text: "two classes have the number $id" } }
     let from = r.nodes.len()
+    // The properties that can have a value for each. One is the name.
+    let room: u64 = 0
+    if sizes.get_view(id) is .Some(all) { room = all.filter { size => size > n.to_u64() }.len().saturating_sub(1) }
     for referent in read_referents(mut c, n.to_u64())? {
         if r.names.nodes.contains(referent) { fail place.Wrong { text: "two instances have the number $referent" } }
         let node = pool.node(class, class)
+        node.properties.reserve(room)
         r.names.nodes.insert(referent, node.id)
         r.nodes.push(node)
     }
-    if r.group_of.contains(id) { fail place.Wrong { text: "two classes have the number $id" } }
     r.group_of.insert(id, r.groups.len())
     r.groups.push(Group { class, from, to: r.nodes.len(), given: Set.new() })
 }

@@ -6,7 +6,9 @@ pub fn write(roots: [place.Node], mut kit: place.Kit) -> Vec<u8> fails { place.W
     let tables: Vec<Table> = []
     let table_of: Map<str, u64> = Map.new()
     let shared: Set<u32> = Set.new()
-    let numbers = Numbers { nodes: [], shared: Map.new() }
+    let most: u64 = 0
+    for p in nodes { most = std.num.max(most, p.node.id) }
+    let numbers = Numbers { nodes: Vec.filled(most + 1, -1), shared: Map.new() }
     for i in 0..nodes.len() {
         let node = nodes[i].node
         let at = table_of.lookup(node.class) ?? tables.len()
@@ -14,7 +16,6 @@ pub fn write(roots: [place.Node], mut kit: place.Kit) -> Vec<u8> fails { place.W
             table_of.insert(node.class.clone(), at)
             tables.push(new_table(node.class, mut kit.data))
         }
-        while numbers.nodes.len() <= node.id { numbers.nodes.push(-1) }
         numbers.nodes[node.id] = i.to_i32()
         let row = tables[at].rows.len()
         tables[at].rows.push(i.to_i32())
@@ -116,6 +117,8 @@ priv fn put_properties(mut to: Chunks, t: Table, id: u64, nodes: Vec<Placed>, nu
     let order: Vec<u64> = [i for i in 0..t.columns.len()].filter { i => t.columns[i].name != "Name" }
     order.sort_by { x, y => t.columns[x].name.cmp(t.columns[y].name) }
     let before = std.slice.partition_point(order.view_of()) { i => t.columns[i].name < "Name" }
+    let rows: Vec<Row> = Vec.with_capacity(t.rows.len())
+    for i in t.rows { rows.push(row_of(nodes[i.to_u64()])) }
     let data: Vec<u8> = []
     for k in 0..order.len() + 1 {
         data.clear()
@@ -128,7 +131,7 @@ priv fn put_properties(mut to: Chunks, t: Table, id: u64, nodes: Vec<Placed>, nu
             let c = t.columns[order[if k < before { k } else { k - 1 }]]
             place.put_blob(mut data, c.written)
             data.push(c.kind)
-            let cells = Cells { kind: c.kind, column: c, rows: t.rows, nodes }
+            let cells = Cells { kind: c.kind, column: c, rows: rows.view_of() }
             put_column(mut data, cells, t.rows.len(), numbers) catch { place.Wrong { text } => fail place.Wrong { text: "${t.class}.${c.name}: $text" } }
         }
         put_chunk(mut to, b"PROP", data)?

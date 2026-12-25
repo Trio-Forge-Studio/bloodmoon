@@ -1,10 +1,11 @@
 // node oracle-rojo/compare.mjs PROGRAM FOLDER...
 // Holds PROGRAM, Bloodmoon or `place/tool.blood` built alone, to Rojo over every project file in the folders:
-// both sourcemaps, and the place or the model as XML. Writes nothing into them, and says where two differ first.
+// the sourcemaps, and the place or the model as XML and in Roblox's binary format, chunk by chunk. Writes nothing into them, and says where two differ first.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { difference as apart, unpack } from "./rbxm.mjs";
 
 const [program, ...folders] = process.argv.slice(2);
 if (folders.length === 0) throw new Error("usage: node oracle-rojo/compare.mjs PROGRAM FOLDER...");
@@ -34,17 +35,27 @@ function difference(file) {
 		const at = [...theirs.stdout].findIndex((c, i) => c !== ours.stdout[i]);
 		if (theirs.stdout !== ours.stdout) return `the sourcemap ${more} is ${ours.stdout.slice(Math.max(0, at - 60), at + 60)}\n  and not ${theirs.stdout.slice(Math.max(0, at - 60), at + 60)}`;
 	}
-	const [theirs, ours] = [rojo, program].map((tool, i) => {
-		const to = path.join(work, `${i}.rbxlx`);
-		fs.rmSync(to, { force: true });
-		const built = run(tool, i === 0 ? "build" : "pack", file, "-o", to);
-		return built.status === 0 ? fs.readFileSync(to, "utf8") : `refused: ${built.stderr}`;
-	});
-	if (theirs === ours || (theirs.startsWith("refused") && ours.startsWith("refused"))) return "";
-	const [x, y] = [ours.split("\n"), theirs.split("\n")];
-	const at = y.findIndex((line, i) => line !== x[i]);
-	if (at < 0) return "the XML goes on after Rojo's";
-	return `line ${at + 1} of the XML is ${x[at]?.slice(0, 200)}\n  and not ${y[at]?.slice(0, 200)}`;
+	const [theirs, ours] = [rojo, program].map(tool => made(tool, file, "rbxlx"));
+	if (theirs.why && ours.why) return "";
+	if (theirs.why || ours.why) return `Rojo: ${theirs.why ?? "makes it"}\n  ours: ${ours.why ?? "makes it"}`;
+	if (!theirs.bytes.equals(ours.bytes)) {
+		const [x, y] = [ours, theirs].map(one => one.bytes.toString().split("\n"));
+		const at = y.findIndex((line, i) => line !== x[i]);
+		if (at < 0) return "the XML goes on after Rojo's";
+		return `line ${at + 1} of the XML is ${x[at]?.slice(0, 200)}\n  and not ${y[at]?.slice(0, 200)}`;
+	}
+	const [first, second] = [rojo, program].map(tool => made(tool, file, "rbxl"));
+	if (first.why || second.why) return first.why && second.why ? "" : `Rojo: ${first.why ?? "makes it"}\n  ours: ${second.why ?? "makes it"}`;
+	const found = apart(unpack(first.bytes), unpack(second.bytes));
+	return found ? `the binary file: ${found}` : "";
+}
+
+/** The place or the model that `tool` makes of a project, or why it does not. */
+function made(tool, file, format) {
+	const to = path.join(work, `made.${format}`);
+	fs.rmSync(to, { force: true });
+	const built = run(tool, tool === rojo ? "build" : "pack", file, "-o", to);
+	return built.status === 0 ? { bytes: fs.readFileSync(to) } : { why: built.stderr.trim() || `status ${built.status}, ${built.signal}` };
 }
 
 let same = 0;
@@ -54,7 +65,10 @@ for (const file of all) {
 	const why = difference(file);
 	if (why) console.log(`${file}: ${why}`);
 	else if (run(rojo, "sourcemap", file).status === 0) same++;
-	else refused++;
+	else {
+		refused++;
+		if (process.env.VERBOSE) console.log(`${file} is refused by both:\n  Rojo: ${run(rojo, "sourcemap", file).stderr.trim()}\n  ours: ${run(program, "sourcemap", file).stderr.trim()}`);
+	}
 }
 fs.rmSync(work, { recursive: true });
 console.log(`${all.length} projects: ${same} the same, ${refused} refused by both, ${all.length - same - refused} not`);

@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { title, unpack, wrapped } from "./rbxm.mjs";
+import { difference, unpack, wrapped } from "./rbxm.mjs";
 
 const here = import.meta.dirname;
 const args = process.argv.slice(2);
@@ -41,31 +41,6 @@ const rojoBuilds = (from, to) => {
 /** What Rojo gives a Model that lacks it, because it is in a project. Reading a project is to do that, not writing a file. */
 const isRojos = name => name.endsWith(".NeedsPivotMigration");
 
-/** The first difference between two files, or nothing. */
-function difference(rojos, ours) {
-	const list = file => {
-		const classes = new Map();
-		return new Map(file.chunks.map(chunk => [title(chunk, classes), chunk.data]));
-	};
-	const [theirs, mine] = [list(rojos), list(ours)];
-	const missing = [...theirs.keys()].filter(name => !mine.has(name) && !isRojos(name));
-	const extra = [...mine.keys()].filter(name => !theirs.has(name));
-	if (missing.length + extra.length > 0) return `missing: ${missing.join(", ") || "none"}; too many: ${extra.join(", ") || "none"}`;
-	for (const name of theirs.keys()) if (!mine.has(name)) theirs.delete(name);
-	for (const [name, data] of theirs) {
-		const other = mine.get(name);
-		if (data.equals(other)) continue;
-		let i = 0;
-		while (i < data.length && data[i] === other[i]) i++;
-		const near = bytes => bytes.subarray(Math.max(0, i - 8), i + 24).toString("hex");
-		return `${name}, byte ${i} of ${data.length} and ${other.length}:\n    Rojo ${near(data)}\n    ours ${near(other)}`;
-	}
-	const [x, y] = [[...theirs.keys()], [...mine.keys()]];
-	const i = x.findIndex((name, i) => name !== y[i]);
-	if (i >= 0) return `chunk ${i} is ${x[i]} for Rojo and ${y[i]} for us`;
-	if (rojos.classes !== ours.classes || rojos.instances !== ours.instances) return "the counts in the header";
-}
-
 /** The first difference between two texts, or nothing. */
 function lineApart(rojos, ours) {
 	const [x, y] = [rojos.split("\n"), ours.split("\n")];
@@ -91,7 +66,7 @@ function check(file) {
 	const failed = run(tool, "convert", "in.rbxm", "ours.rbxm");
 	if (refused && failed) console.log(`${file}\n    refused by both: ${refused}\n    ours: ${failed}`);
 	if (refused || failed) return refused && failed ? undefined : `Rojo: ${refused ?? "reads it"}\n    ours: ${failed ?? "reads it"}`;
-	const found = difference(unpack(fs.readFileSync(`${work}/rojo.rbxm`)), unpack(fs.readFileSync(`${work}/ours.rbxm`)));
+	const found = difference(unpack(fs.readFileSync(`${work}/rojo.rbxm`)), unpack(fs.readFileSync(`${work}/ours.rbxm`)), isRojos);
 	if (found) return found;
 	const [theirs, again] = [rojoBuilds("rojo.rbxm", "rojo.rbxmx"), rojoBuilds("ours.rbxm", "again.rbxmx")];
 	if (theirs || again) return theirs === again ? undefined : `Rojo does not read ours: ${again ?? theirs}`;

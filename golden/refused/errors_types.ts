@@ -70,7 +70,7 @@ export {}; class C implements "a" {}
 export {}; abstract class A { abstract a: number; abstract b: number; abstract c: number; abstract d: number; abstract e: number; abstract f: number; } class B extends A {}
 export {}; abstract class A { abstract a: number; abstract b: number; abstract c: number; abstract d: number; abstract e: number; } class B extends A {}
 export {}; class C { #a = 1; } new C().#a;
-export {}; class C { #a = 1; m(x: object) { return #a in x; } } // differs: `#a in x`
+export {}; class C { #a = 1; m(x: object) { return #a in x; } }
 export default 1; export default 2;
 export default function () {} export default class {}
 export default function a() {} export default class b {}

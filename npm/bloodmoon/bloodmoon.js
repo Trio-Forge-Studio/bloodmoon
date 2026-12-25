@@ -13,8 +13,8 @@ function stop(why) {
 }
 
 let program;
-const own = systems.find(name => name.endsWith(`/${system}`));
-if (own === undefined) stop(`there is no Bloodmoon for ${system}, only for ${systems.map(name => name.split("/")[1]).join(", ")}`);
+const own = systems.find(name => name.endsWith(`/bloodmoon-${system}`));
+if (own === undefined) stop(`there is no Bloodmoon for ${system}, only for ${systems.map(name => name.split("/bloodmoon-")[1]).join(", ")}`);
 try {
 	program = require.resolve(`${own}/${process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon"}`);
 } catch {

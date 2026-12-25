@@ -83,13 +83,23 @@ you start, and use `blood test -k TEXT` while working.
 ## Pull requests
 
 - Work in small steps. Open a pull request as soon as one useful piece passes, then go on.
-- `main` takes only pull requests, squashed, whose last commit has "blood check, lint, test" green on
-  GitHub (`.github/workflows/checks.yml`). It runs by itself at each push, in about two minutes, on Linux.
-  `node golden/run.mjs` is in it too. Conformance, Windows and timings are not.
-- Before merging: rebase on `origin/main`, then run `blood test`, `blood check`,
-  `blood lint` and `node golden/conformance.mjs` on the result. `blood test` does not see what
-  the last one does: when it says LOST for something `main` still has right, fix it first, or
-  say in the pull request why it has to go. When all pass, squash-merge your own pull request.
+- `main` takes only pull requests, by GitHub's merge queue, and only when the three jobs of
+  `.github/workflows/checks.yml` are green there:
+  - "blood check, lint, test", on Linux, with `golden/run.mjs`; the only one that runs for a pull
+    request before the queue, at each push.
+  - "same as roblox-ts": `golden/conformance.mjs`, `benchmark/check.mjs`, and `oracle/order.mjs`, red when
+    the types of a fixture are made in a worse order than on `main`.
+  - "Windows": a build and `blood test`.
+- GitHub runs 20 jobs at once for all of us, and the queue waits with the rest: push when a step is
+  done, not after each commit. To see all three before the queue, for a change that may touch what they
+  check: `gh workflow run checks.yml --ref BRANCH`, about six minutes. That run keeps its programs for
+  a day, which saves you a build: `gh run download RUN -n bloodmoon-linux` or `-n bloodmoon-windows`.
+- To merge your own pull request: `gh pr merge NUMBER --squash --auto`. When its own job is
+  green, GitHub puts it in the queue, runs all three on top of `main` and of those before it, and merges it. You need no rebase but for
+  a conflict. When the queue throws it out, repair it, or rebase it on `origin/main`, and put it in again.
+  `--auto` refuses a pull request in a stack: `gh stack unstack NUMBER`, and give it `main` as its base.
+- When conformance says LOST for something `main` still has right, fix it first. Public projects and
+  timings are not in the checks: run them yourself when your change can touch them.
 - Merge only your own. Never force-push `main`, and never merge with a failing check.
 - On a conflict keep both sides' behavior. If you cannot, ask in the other pull request.
 - Say in the description what is supported, what is still refused, and what you ran.
