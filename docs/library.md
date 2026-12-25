@@ -45,6 +45,87 @@ We searched 151 public projects for what they write themselves. These are text s
 Left out, because good packages exist and are widely used: signals, cleaning up, springs, interfaces and their state, saved
 data, entity systems.
 
+## `bloodmoon/maths/random`
+
+Every draw comes from a stream. The same seed and names give the same draws, on every machine and after every update of
+Roblox.
+
+```ts
+import { pity, restore, stream } from "bloodmoon/maths/random";
+
+const loot = stream(worldSeed, "loot");
+const trees = stream(worldSeed, "trees", x, z);        // one for each square of a map
+
+loot.integer(1, 6);
+loot.chance(0.25);
+loot.pick(names);
+loot.sample(names, 3);                                 // three different ones
+loot.shuffle(deck);
+const prize = loot.weighted({ common: 70, rare: 25, legendary: 5 });
+const enemy = loot.weighted(enemies, e => e.weight);
+const nextPiece = loot.bag(["I", "O", "T", "S", "Z"]); // each once, in a new order, then again
+trees.normal(12, 2);                                   // a height around 12
+trees.inDisk(50);                                      // also onSphere() and inCone(direction, angle)
+
+const state = loot.save();                             // four numbers, which a DataStore can keep
+const again = restore(state);                          // goes on where it stopped
+```
+
+Weights written in place cost no table. The compiler writes them out:
+
+```lua
+local n = random.integer(loot, 1, 100)
+local prize = if n <= 70 then "common" elseif n <= 95 then "rare" else "legendary"
+```
+
+### Bad luck protection
+
+```ts
+const legendary = pity({ chance: 0.01, sureOn: 100 });
+legendary.odds;                                        // 0.0158
+const won = legendary.roll(loot, data.misses);
+data.misses = won ? 0 : data.misses + 1;
+```
+
+A chance of 1 % with a sure hit on the 100th try is really 1.58 %, and 5 % with a sure hit on the 20th is 7.8 %. Roblox
+wants the real odds shown for random items that are paid for, so `odds` gives them.
+
+### Noise
+
+`noise(trees, x, z)` builds on Roblox's `math.noise`, which has no seed, and takes its offsets from the stream. `octaves` adds
+finer layers. Our own noise with a seed was 1.5 to 15 times slower, so it waits. `math.noise` repeats every 256 units, and all
+seeds look at the same field in different places.
+
+### Why not Roblox's own
+
+| | `Random`, `math.random` | Ours |
+|---|---|---|
+| Save where a stream stands | No | Yes |
+| Several streams from one seed | You choose the seeds | By name |
+| Neighbouring seeds | With `math.randomseed`, the first dice of seeds `n` and `n + 3` are related | No relation found |
+| Large ranges | `math.random(3 * 2^29) % 3` gives 25, 37.5 and 37.5 % | Even |
+| The same draws after an update | Not promised | Kept: a better method gets a new name |
+| Speed of one number | 1 | 0.9 in native code, 4.9 otherwise |
+
+The `math.random` figures come from Luau in Lune 0.11.2. In Roblox itself we measured nothing yet, `Random` included.
+
+- **The generator is sfc32,** which is public domain. What our Luau code makes of it passed 16 GB of the PractRand tests. Streams
+  from neighbouring seeds passed 4 GB, and from similar names 512 MB. PCG32 with neighbouring sequence numbers failed at 16 MB.
+- **What that speed means:** without native code, one number took 0.3 microseconds here, and shuffling 52 cards 24.
+- **A table walked with `pairs` has no fixed order,** so `weighted` takes a list or weights written in place, never a table made
+  at run time.
+- **`normal` must not lean on `math.log`,** whose last digit can differ between machines. We would bring our own, which costs 27 % more.
+
+### What a client must not guess
+
+None of this is made for secrets. From enough draws, somebody can work out the next ones, and a small seed can be found by
+trying them all.
+
+- Draw what matters on the server, and never send its seed or its state.
+- Give what players can see another seed, not only another name.
+
+Later, if asked for: a secure stream, at about four times the cost, and more distributions.
+
 ## `bloodmoon/networking`
 
 A message is a type. Both sides import it from a shared file.
