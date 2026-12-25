@@ -67,7 +67,7 @@ pub fn Checker.relate_prop(mut c: Checker, a: syntax.Ast, rel: Rel, have: Prop, 
     if !c.heads_fit(a, rel, have, want) { return NO }
     if have.decl != want.decl && is_private_member(a, want.decl) { return YES }
     let open = c.t.is_any(want.ty) || (want.ty == UNKNOWN && rel != Rel.StrictSub)
-    let out = if open || (have.ty == want.ty && have.opt == want.opt) { YES } else { c.relate(a, rel, c.own_type(have), c.own_type(want), BOTH_SIDES, state) }
+    let out = if open || (have.ty == want.ty && have.opt == want.opt && (have.undone == 0) == (want.undone == 0)) { YES } else { c.relate(a, rel, c.own_type(have), c.own_type(want), BOTH_SIDES, state) }
     if out != NO && !lax && have.opt && !want.opt { return NO }
     out
 }
@@ -187,7 +187,7 @@ pub fn Checker.compare_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, 
     let odd = mine_rest is .Some(_) || want_rest is .Some(_)
     // `(...args: P)` takes other places once `P` is known, so its variance does not settle it.
     let open_rest = if mine_rest is .Some(_) { mine_rest } else { want_rest }
-    if open_rest is .Some(ty) && c.t.mentions(ty, [MARK_WIDE, MARK_NARROW, MARK_OTHER]) { c.r.unreliable = true }
+    if open_rest is .Some(ty) && c.t.mentions(ty, [MARK_WIDE, MARK_NARROW, MARK_OTHER]) { c.r.doubt |= UNRELIABLE }
     let count = if odd { std.num.min(mine_n, wanted_n) } else { std.num.max(mine_n, wanted_n) }
     for i in 0..count {
         let last = odd && i + 1 == count
@@ -239,9 +239,9 @@ pub fn Checker.ret_or_any(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     if c.t.sigs[sig].pending && c.is_asked(c.t.sigs[sig].node) { ANY } else { c.ret_of(a, sig) }
 }
 
-/// Whether a signature was written as a method, whose parameters go both ways.
+/// Whether a signature was written as a method or as the constructor of a class, whose parameters go both ways.
 pub fn Checker.is_method_sig(c: Checker, a: syntax.Ast, sig: u32) -> bool {
-    a.nodes[c.t.sigs[sig].node].data is .Func { kind: .Method, .. }
+    a.nodes[c.t.sigs[sig].node].data is .Func { kind: .Method | .Ctor, .. }
 }
 
 /// The only signature of a type that has nothing else.

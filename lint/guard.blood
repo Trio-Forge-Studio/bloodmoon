@@ -1,9 +1,10 @@
 namespace lint
 
-// `--fix` brings no error of types that was not there before. What a fix breaks may show in a file that it did
-// not change, so the errors of the whole project count, not only those of the files that the command line asks for.
+// `--fix` brings no error of a build that was not there before: no error of types, nothing that roblox-ts refuses, and
+// nothing that Bloodmoon does not support yet. What a fix breaks may show in a file that it did not change, so the errors
+// of the whole project count, not only those of the files that the command line asks for.
 
-/// An error of the compiler, without its place, which fixes move.
+/// An error of a build, without its place, which fixes move.
 pub struct Fault {
     pub path: str
     pub code: u32
@@ -16,8 +17,11 @@ pub struct Fixing {
     pub texts: Map<str, str> = Map.new()
     /// By path: the rules that had something to fix there.
     pub rules: Map<str, Vec<str>> = Map.new()
-    /// The errors that were there before.
+    /// The errors that were there before: those of types, and once `is_compared` what was refused.
     pub before: Vec<Fault> = []
+    pub is_compared: bool = false
+    /// How often a whole project was lowered, which only happens to see what is refused.
+    pub lowered: u64 = 0
     /// Whether nothing more is fixed: it is only seen what has to go again.
     pub is_over: bool = false
 }
@@ -33,12 +37,33 @@ pub fn Fixing.note(mut f: Fixing, path: str, move text: str, found: Vec<Finding>
     f.texts.insert(path.clone(), move text)
 }
 
-/// The errors of `files`, whose places in `a` these are, by file. `diags` has what was found in them.
+/// The errors of types in `files`, whose places in `a` these are, by file. `diags` has what was found in them.
 pub fn faults_of(a: syntax.Ast, files: Vec<u64>, diags: Vec<check.Diag>) -> Vec<Fault> {
     let out: Vec<Fault> = []
     for i in files {
         for p in report.before_lowering(a, i, diags, true) { out.push(Fault { path: a.files[i].path.clone(), code: p.code, text: p.text.clone() }) }
     }
+    out
+}
+
+/// What is refused of `files` when they are lowered with `c`, which has checked them and found `diags`. Nothing is known
+/// of a file with an error of types, nor of any file when one cannot be read.
+pub fn refusals_of(a: syntax.Ast, files: Vec<u64>, diags: Vec<check.Diag>, move c: check.Checker) -> Vec<Fault> {
+    if files.any({ i => a.files[i].broken }) { return [] }
+    let out: Vec<Fault> = []
+    for i in files {
+        if a.files[i].path.ends_with(".d.ts") || report.before_lowering(a, i, diags, true).len() > 0 { continue }
+        let done = lower.tree(move c, a, i, open_place(a, i))
+        for d in done.diags { out.push(Fault { path: a.files[i].path.clone(), code: d.code, text: d.text.clone() }) }
+        c = move done.checker
+    }
+    out
+}
+
+/// No fix changes where Rojo puts a file, so that every import leads somewhere here.
+priv fn open_place(a: syntax.Ast, i: u64) -> lower.Place {
+    let out = lower.Place.standard()
+    for name in a.files[i].links.keys_view() { out.routes.insert(name.clone(), lower.Route.Parts { parts: [luau.name("script")] }) }
     out
 }
 
@@ -59,7 +84,29 @@ priv fn new_faults(before: Vec<Fault>, now: Vec<Fault>) -> Vec<Fault> {
     out
 }
 
-priv fn Fault.key(f: Fault) -> str { "${f.path}\n${f.code}\n${f.text}" }
+priv fn Fault.key(f: Fault) -> str { "${f.path}\n${f.code}\n${without_places(f.text)}" }
+
+/// `text` without the number in `[Symbol.123]` and `@@123`, which is how a type or a message shows a field that is named by
+/// a symbol. The number is the place of its declaration among the nodes, and every fix before that moves it.
+priv fn without_places(text: str) -> str {
+    let out = text.clone()
+    for lead in ["[Symbol.", "@@"] { out = without_numbers(out, lead) }
+    out
+}
+
+/// `text` without the digits right behind each `lead`.
+priv fn without_numbers(text: str, lead: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    while text[from..].contains(lead) {
+        let end = from + (text[from..].find(lead) ?? 0) + lead.len()
+        out.push(text[from..end])
+        from = end
+        while syntax.is_digit(syntax.byte_at(text, from)) { from += 1 }
+    }
+    out.push(text[from..])
+    out
+}
 
 /// Takes back the changes behind the errors of `now` that are new, and says so in `notes`, with paths as `here` has
 /// them. Whether there were any: then the project has to be looked at again, and has fewer changes each time.
@@ -107,7 +154,8 @@ priv fn taken_back(path: str, why: Fault, rules: Vec<str>, here: str) -> str {
     let end = why.text.find("\n") ?? why.text.len()
     let place = if why.path == path { "" } else { " in ${shown_from(here, why.path)}" }
     let names = std.text.join(rules, ", ")
-    "${shown_from(here, path)}: the fixes in this file were taken back, since they would bring an error of types$place: ${report.code_name(why.code)}: ${why.text[..end]} They came from: $names. With the right one of these off, --fix makes the others."
+    let kind = if why.code == syntax.RBXTS || why.code == syntax.OWN { "an error" } else { "an error of types" }
+    "${shown_from(here, path)}: the fixes in this file were taken back, since they would bring $kind$place: ${report.code_name(why.code)}: ${why.text[..end]} They came from: $names. With the right one of these off, --fix makes the others."
 }
 
 /// `path` as the problems show it, seen from the folder `here`.
@@ -121,4 +169,17 @@ test "an error is new when there are more of it than before" {
     assert new_faults([a.clone(), b.clone()], [b.clone()]).len() == 0
     let more = new_faults([a.clone()], [a.clone(), b.clone(), a.clone()])
     assert [f.path.clone() for f in more] == ["b.ts", "a.ts"]
+}
+
+test "the number of a symbol makes no other error" {
+    let one = Fault { path: "a.ts", code: 2322, text: "Type '{ [Symbol.12]: 1; [Symbol.7]: 2; }' is not assignable to type 'A'." }
+    let moved = Fault { path: "a.ts", code: 2322, text: "Type '{ [Symbol.345]: 1; [Symbol.340]: 2; }' is not assignable to type 'A'." }
+    let other = Fault { path: "a.ts", code: 2322, text: "Type '{ [Symbol.12]: 3; [Symbol.7]: 2; }' is not assignable to type 'A'." }
+    let raw = Fault { path: "a.ts", code: 2515, text: "Non-abstract class 'B' does not implement inherited abstract member @@45 from class 'A'." }
+    let raw_moved = Fault { path: "a.ts", code: 2515, text: "Non-abstract class 'B' does not implement inherited abstract member @@43 from class 'A'." }
+    let known = Fault { path: "a.ts", code: 2322, text: "Type '{ [Symbol.iterator]: 1; }' is not assignable to type 'A'." }
+    assert new_faults([one.clone()], [moved]).len() == 0
+    assert new_faults([one.clone()], [other]).len() == 1
+    assert new_faults([raw], [raw_moved]).len() == 0
+    assert without_places(known.text) == known.text && without_places("Type '1' is not 2.") == "Type '1' is not 2."
 }
