@@ -1,0 +1,96 @@
+---
+title: Build on GitHub Actions
+description: "Let GitHub build your game at each push and each pull request, so that a change that does not compile is seen before it is merged."
+---
+
+import { Refused } from "../../../components/docs";
+
+At the end of this page, GitHub builds your game each time somebody pushes, and shows a green mark or a red
+cross beside the change.
+
+GitHub Actions is a service of GitHub: it starts a fresh computer and runs the commands that you wrote
+down in a file. You need a game whose code is on GitHub, and that builds with `npm run build` on your computer.
+
+## 1. Commit the list of packages
+
+`npm install` wrote a file `package-lock.json`. It has the exact version of each package, so that GitHub gets the same ones
+as you. Check that it is in Git, and that `node_modules/` is not:
+
+```sh
+git add package.json package-lock.json
+git status
+```
+
+It lists Bloodmoon for every system, so it does not matter if you work on Windows and GitHub on Linux.
+
+## 2. Write the file
+
+Make the folders `.github/workflows`, with the file `build.yml`:
+
+```yaml title=".github/workflows/build.yml"
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+```
+
+- `on` says when: at each push to `main`, and for each pull request.
+- `checkout` fetches your code, and `setup-node` installs Node.js.
+- `npm ci` installs exactly what `package-lock.json` lists.
+- `npm run build` starts Bloodmoon, as on your computer.
+
+If your main branch has another name, write that one.
+
+## 3. Push it
+
+Commit the file and push. On the page of your repository, open the tab **Actions**. A line `Build` is there, and turns
+green when the build passed.
+
+## When it is red
+
+Click it, then the step that failed. An error of your code is one line, with the file, the line and the reason:
+
+<Refused name="guide" text="const speed" as="src/shared/runner.ts" plain />
+
+Bloodmoon ends with the code 1 then, which is how GitHub knows that something is wrong.
+
+**`npm ci` can only install packages when your package.json and package-lock.json are in sync.** Run `npm install`
+on your computer, and commit `package-lock.json`.
+
+**`bloodmoon: not found`.** The packages for the program were left out. Look for `--omit=optional` or
+`optional=false` in the workflow or in a file `.npmrc`, and take it out.
+
+**`this Linux has no glibc, which Bloodmoon needs`.** The job runs in a container with Alpine Linux. Use
+`ubuntu-latest` without a container, or an image with Debian.
+
+## Keep the result
+
+To download the Luau of a build from GitHub, add this at the end:
+
+```yaml title=".github/workflows/build.yml"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: luau
+          path: |
+            out
+            include
+```
+
+It appears at the bottom of the page of each run.
