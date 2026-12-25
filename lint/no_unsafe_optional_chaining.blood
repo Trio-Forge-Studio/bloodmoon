@@ -1,0 +1,64 @@
+namespace lint
+
+/// `no-unsafe-optional-chaining`: a `?.` whose `undefined` goes where that is an error, such as `(a?.b).c`.
+priv fn no_unsafe_optional_chaining(mut l: Look, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Assign { op, left, right } => {
+            if op == syntax.Op.Set && a.nodes[bare(a, left)].data is .Object(_) | .Array(_) { l.check_chain_in(a, right, false) }
+            if is_arithmetic(op) && l.flag("disallowArithmeticOperators", false) { l.check_chain_in(a, right, true) }
+        }
+        .Decl { name, init: .Some(init), .. } | .Param { name, init: .Some(init), .. } | .PatItem { name, init: .Some(init), .. } => {
+            if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) { l.check_chain_in(a, init, false) }
+        }
+        .Class { base: .Some(base), .. } => {
+            if a.nodes[base].data is .Extends { expr, .. } { l.check_chain_in(a, expr, false) }
+        }
+        // Without parentheses it goes on, and nothing runs behind the `?.`.
+        .Call { callee: before, opt: false, .. } | .Member { object: before, opt: false, .. } | .Index { object: before, opt: false, .. } => {
+            if a.nodes[before].data is .Paren(_) { l.check_chain_in(a, before, false) }
+        }
+        .New { callee, .. } => l.check_chain_in(a, callee, false)
+        .Tagged { tag, .. } => l.check_chain_in(a, tag, false)
+        .ForOf { expr, .. } => {
+            if !(a.nodes[a.parent(id)].data is .Refused { .. }) { l.check_chain_in(a, expr, false) }
+        }
+        .Spread(list) => {
+            if !(a.nodes[a.parent(id)].data is .Object(_) | .Jsx { .. }) { l.check_chain_in(a, list, false) }
+        }
+        .Yield { expr: .Some(list), all: true } => l.check_chain_in(a, list, false)
+        .Binary { op, left, right } => {
+            if op == syntax.Op.In || op == syntax.Op.InstanceOf { l.check_chain_in(a, right, false) }
+            if is_arithmetic(op) && l.flag("disallowArithmeticOperators", false) {
+                l.check_chain_in(a, left, true)
+                l.check_chain_in(a, right, true)
+            }
+        }
+        .Unary { op: .Minus | .Plus, expr } => {
+            if l.flag("disallowArithmeticOperators", false) { l.check_chain_in(a, expr, true) }
+        }
+        _ => {}
+    }
+}
+
+priv fn is_arithmetic(op: syntax.Op) -> bool { op is .Add | .Sub | .Mul | .Div | .Mod | .Pow }
+
+/// Reports each chain that can give the expression `id` its value.
+priv fn Look.check_chain_in(mut l: Look, a: syntax.Ast, id: u32, is_sum: bool) {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .Binary { op, left, right } => {
+            if op == syntax.Op.And { l.check_chain_in(a, left, is_sum) }
+            if op is .And | .Or | .Nullish | .Comma { l.check_chain_in(a, right, is_sum) }
+        }
+        .Cond { yes, no, .. } => {
+            l.check_chain_in(a, yes, is_sum)
+            l.check_chain_in(a, no, is_sum)
+        }
+        .Unary { op: .Await, expr } => l.check_chain_in(a, expr, is_sum)
+        _ => {
+            if !a.in_chain(at) { return }
+            let why = if is_sum { "Unsafe arithmetic operation on optional chaining. It can result in NaN." } else { "Unsafe usage of optional chaining. If it short-circuits with 'undefined' the evaluation will throw TypeError." }
+            l.report(a, at, why, .None)
+        }
+    }
+}

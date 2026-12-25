@@ -1,0 +1,36 @@
+namespace lint
+
+/// `use-isnan`: `a === NaN`, which is never true, and a `switch` over `NaN`.
+priv fn use_isnan(mut l: Look, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Binary { op: .Lt | .Gt | .Le | .Ge | .Eq | .Ne | .LooseEq | .LooseNe, left, right } => {
+            if l.is_nan(a, left) || l.is_nan(a, right) { l.report(a, id, "Use the isNaN function to compare with NaN.", .None) }
+        }
+        .Switch { expr, cases } => {
+            if !l.flag("enforceForSwitchCase", true) { return }
+            if l.is_nan(a, expr) { l.report(a, id, "'switch(NaN)' can never match a case clause. Use Number.isNaN instead of the switch.", .None) }
+            for one in cases {
+                if a.nodes[one].data is .Case { cond: .Some(cond), .. } && l.is_nan(a, cond) {
+                    l.report(a, one, "'case NaN' can never match. Use Number.isNaN before the switch.", .None)
+                }
+            }
+        }
+        .Call { callee, args, .. } => {
+            if args.len() == 0 || args.len() > 2 || !l.flag("enforceForIndexOf", false) { return }
+            let .Some(name) = member_name(a, bare(a, callee)) else { return }
+            if (name == "indexOf" || name == "lastIndexOf") && l.is_nan(a, args[0]) { l.report(a, id, "Array prototype method '$name' cannot find NaN.", .None) }
+        }
+        _ => {}
+    }
+}
+
+/// Whether the expression `id` is JavaScript's `NaN`, `Number.NaN`, or a comma with one behind it.
+priv fn Look.is_nan(mut l: Look, a: syntax.Ast, id: u32) -> bool {
+    let at = bare(a, id)
+    if a.nodes[at].data is .Binary { op: .Comma, right, .. } { at = bare(a, right) }
+    if is_named(a, at, "NaN") { return l.is_from_outside(a, at) }
+    let .Some(name) = member_name(a, at) else { return false }
+    let .Some(object) = object_of(a, at) else { return false }
+    let owner = bare(a, object)
+    name == "NaN" && is_named(a, owner, "Number") && l.is_from_outside(a, owner)
+}

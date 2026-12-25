@@ -1,0 +1,141 @@
+namespace lint
+
+/// `no-loss-of-precision`: a number that is not the one written here once it runs.
+priv fn no_loss_of_precision(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Num(text) = a.nodes[id].data else { return }
+    if !a.is_bigint(id) && loses_digits(text) { l.report(a, id, "This number literal will lose precision at runtime.", .None) }
+}
+
+/// A number that is not 0, by its digits without the zeros before them, and by the power of ten of the first.
+priv struct Digits {
+    digits: str
+    power: i64
+}
+
+/// Whether a double cannot hold all digits of the literal `text`.
+priv fn loses_digits(text: str) -> bool {
+    let plain = std.text.ascii_lower_str(text.replace("_", ""))
+    if plain.starts_with("0x") { return bits_of(plain[2..], 4).len() > 53 }
+    if plain.starts_with("0o") { return bits_of(plain[2..], 3).len() > 53 }
+    if plain.starts_with("0b") { return bits_of(plain[2..], 1).len() > 53 }
+    let .Some(written) = digits_written(plain) else { return false }
+    let count = written.digits.len()
+    // Up to 15 digits always come back, but for numbers at the ends of what there is.
+    if count <= 15 && written.power > -290 && written.power < 300 { return false }
+    if count > 100 { return true }
+    let value = syntax.number_value(plain) ?? 0.0
+    if value == 0.0 || std.f64.is_infinite(value) { return true }
+    let held = rounded(digits_held(value), count)
+    held.digits != written.digits || held.power != written.power
+}
+
+/// The bits from the first 1 to the last 1 of digits that stand for `size` bits each.
+priv fn bits_of(digits: str, size: u64) -> str {
+    let out = ""
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        let value = (if syntax.is_digit(c) { c - '0' } else { c - 'a' + 10 }).to_u64()
+        let place = size
+        while place > 0 {
+            place -= 1
+            out.push(if (value >> place) & 1 == 1 { "1" } else { "0" })
+        }
+    }
+    stripped(out, true, true)
+}
+
+/// The digits of a decimal literal, or nothing when it is 0. The zeros behind them count when it has a point.
+priv fn digits_written(text: str) -> Option<Digits> {
+    let halves = text.split("e")
+    let sides = halves[0].split(".")
+    let whole = stripped(sides[0], true, false)
+    let part = if sides.len() > 1 { sides[1].clone() } else { "" }
+    let power = whole.len().to_i64() - 1
+    let digits = "$whole$part"
+    if whole == "" {
+        digits = stripped(part, true, false)
+        power = digits.len().to_i64() - part.len().to_i64() - 1
+    }
+    if part == "" { digits = stripped(digits, false, true) }
+    if stripped(digits, true, false) == "" { return .None }
+    if halves.len() > 1 { power += std.num.parse_i64(halves[1].replace("+", "")) ?? 100000 }
+    .Some(Digits { digits, power })
+}
+
+/// The digits of the number that is held for `value`, which is more than 0, without zeros behind them.
+priv fn digits_held(value: f64) -> Digits {
+    let bits = std.f64.to_bits(value)
+    let exponent = (bits >> 52).to_i64()
+    let mantissa = bits & 0xFFFFFFFFFFFFF
+    if exponent > 0 { mantissa += 0x10000000000000 } else { exponent = 1 }
+    // The value is `mantissa` times two to the `twos`.
+    let twos = exponent - 1075
+    // Groups of nine digits, the lowest first.
+    let groups: Vec<u64> = [mantissa % 1000000000, mantissa / 1000000000]
+    for _ in 0..std.num.max(twos, 0) { times(mut groups, 2) }
+    // Half of a number has the digits of five times it, one place further down.
+    let places = std.num.max(0 - twos, 0)
+    for _ in 0..places { times(mut groups, 5) }
+    let digits = ""
+    for g in groups {
+        let shown = "$g"
+        while shown.len() < 9 { shown = "0$shown" }
+        digits = "$shown$digits"
+    }
+    digits = stripped(digits, true, false)
+    let power = digits.len().to_i64() - 1 - places
+    Digits { digits: stripped(digits, false, true), power }
+}
+
+/// Multiplies what `groups` hold by `by`.
+priv fn times(mut groups: Vec<u64>, by: u64) {
+    let carry: u64 = 0
+    for i in 0..groups.len() {
+        let now = groups[i] * by + carry
+        groups[i] = now % 1000000000
+        carry = now / 1000000000
+    }
+    if carry > 0 { groups.push(carry) }
+}
+
+/// `d` with `count` digits, as JavaScript's `toPrecision` has it: half goes up.
+priv fn rounded(d: Digits, count: u64) -> Digits {
+    let digits = d.digits.clone()
+    while digits.len() < count { digits.push("0") }
+    let goes_up = digits.len() > count && digits.byte(count) >= '5'
+    digits = digits[0..count].clone()
+    if !goes_up { return Digits { digits, power: d.power } }
+    let size = count
+    let zeros = ""
+    while size > 0 && digits.byte(size - 1) == '9' {
+        size -= 1
+        zeros.push("0")
+    }
+    if size == 0 { return Digits { digits: "1${zeros[1..]}", power: d.power + 1 } }
+    let last = digits.byte(size - 1) - '0' + 1
+    Digits { digits: "${digits[0..size - 1]}$last$zeros", power: d.power }
+}
+
+/// `digits` without the zeros at its start and at its end.
+priv fn stripped(digits: str, start: bool, end: bool) -> str {
+    let from: u64 = 0
+    let to = digits.len()
+    while start && from < to && digits.byte(from) == '0' { from += 1 }
+    while end && to > from && digits.byte(to - 1) == '0' { to -= 1 }
+    digits[from..to].clone()
+}
+
+priv fn drawn_digits(d: Digits) -> str { "${d.digits}e${d.power}" }
+
+test "all digits of a number that is held" {
+    assert drawn_digits(digits_held(0.5)) == "5e-1" && drawn_digits(digits_held(6.0)) == "6e0"
+    assert drawn_digits(digits_held(0.1)) == "1000000000000000055511151231257827021181583404541015625e-1"
+    assert drawn_digits(digits_held(1e23)) == "99999999999999991611392e22"
+}
+
+test "digits are rounded as JavaScript rounds them" {
+    assert drawn_digits(rounded(Digits { digits: "9996", power: 2 }, 3)) == "100e3"
+    assert drawn_digits(rounded(Digits { digits: "1296", power: 2 }, 3)) == "130e2"
+    assert drawn_digits(rounded(Digits { digits: "125", power: -4 }, 2)) == "13e-4"
+    assert drawn_digits(rounded(Digits { digits: "12", power: 0 }, 4)) == "1200e0"
+}

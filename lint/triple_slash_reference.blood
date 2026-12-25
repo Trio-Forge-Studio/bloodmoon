@@ -1,0 +1,67 @@
+namespace lint
+
+/// `@typescript-eslint/triple-slash-reference`: `/// <reference path="a" />` at the top of a file, and one of `types`
+/// that the file imports as well.
+priv fn triple_slash_reference(mut l: Look, a: syntax.Ast, id: u32) {
+    if !(a.nodes[id].data is .File(_)) { return }
+    let f = a.files[l.file]
+    if !f.text.contains("<reference") { return }
+    let first = a.next_from(id, 0)
+    for c in comments_of(a, l.file) {
+        if c.start > first { break }
+        let .Some((kind, module)) = reference_in(c) else { continue }
+        let usual = match kind {
+            "path" => "never"
+            "types" => "prefer-import"
+            _ => "always"
+        }
+        let times: u64 = 0
+        match l.choice(kind, usual) {
+            "never" => { times = 1 }
+            "prefer-import" => {
+                // Once for each import, as ESLint has it.
+                for at in f.first..f.root + 1 {
+                    let spec = match a.nodes[at].data {
+                        .Import { spec, .. } | .ImportRequire { spec, .. } => spec
+                        _ => { continue }
+                    }
+                    if a.nodes[spec].data is .Str(raw) && syntax.cooked(raw) == module { times += 1 }
+                }
+            }
+            _ => {}
+        }
+        for _ in 0..times {
+            l.report_at(c.start, comment_end(c), "Do not use a triple slash reference for $module, use `import` style instead.", .None)
+        }
+    }
+}
+
+/// What `/// <reference KIND="MODULE" />` says.
+priv fn reference_in(c: syntax.Comment) -> Option<(str, str)> {
+    if c.block || !c.text.starts_with("/") { return .None }
+    let rest = std.text.trim_start(c.text[1..])
+    if !rest.starts_with("<reference") { return .None }
+    rest = std.text.trim_start(rest["<reference".len()..])
+    for kind in ["types", "path", "lib"] {
+        if !rest.starts_with(kind) { continue }
+        let value = std.text.trim_start(rest[kind.len()..])
+        if !value.starts_with("=") { return .None }
+        value = std.text.trim_start(value[1..])
+        if value == "" || !is_mark(value.byte(0)) { return .None }
+        // Up to the last mark there is.
+        let end = value.len() - 1
+        while end > 0 && !is_mark(value.byte(end)) { end -= 1 }
+        return if end == 0 { .None } else { .Some((kind.clone(), value[1..end].clone())) }
+    }
+    .None
+}
+
+/// A quote, or the `|` that the real rule takes for one.
+priv fn is_mark(c: u8) -> bool { c == '"' || c == '\'' || c == '|' }
+
+test "references are read as typescript-eslint reads them" {
+    assert reference_in(syntax.Comment { text: "/<reference types = 'a' />", block: false, start: 0 }) == .Some(("types", "a"))
+    assert reference_in(syntax.Comment { text: "/ <reference path=\"a\" /> \"b\"", block: false, start: 0 }) == .Some(("path", "a\" /> \"b"))
+    assert reference_in(syntax.Comment { text: "/ <reference no-default-lib=\"true\"/>", block: false, start: 0 }) is .None
+    assert reference_in(syntax.Comment { text: " <reference path=\"a\" />", block: false, start: 0 }) is .None
+}
