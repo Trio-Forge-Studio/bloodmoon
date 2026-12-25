@@ -1,7 +1,7 @@
 // node golden/rebuild-check.mjs
-// Holds that golden/rebuild.mjs notices a Bloodmoon that keeps files it should make anew. Builds
+// Holds that golden/rebuild.mjs and golden/edits.mjs notice a Bloodmoon that keeps files it should make anew. Builds
 // one with each mistake below, and expects the random edits to find it. Run it after a change to
-// golden/rebuild.mjs. It changes a source file while it builds, and puts it back.
+// either. It changes a source file while it builds, and puts it back.
 // node golden/rebuild-check.mjs [TEXT]: only the mistakes with TEXT in their title.
 import fs from "node:fs";
 import os from "node:os";
@@ -42,6 +42,34 @@ const mistakes = [
 		from: "${s.modified.ns} ${s.changed.ns} ",
 		to: "${s.modified.ns} 1 ",
 	},
+	{
+		title: "with Flamework, files that use a changed global declaration are left alone",
+		file: "project/onward.blood",
+		from: "is_wide = is_open(p.ast, i)",
+		to: "is_wide = is_open(p.ast, i) && i > 1000000",
+		script: "edits.mjs",
+	},
+	{
+		title: "with Flamework, files are made in the order of a full build",
+		file: "project/onward.blood",
+		from: "out.some = .Some([p.ast.files[i].path.clone() for i in some])",
+		to: "out.some = .Some([p.ast.files[i].path.clone() for i in p.turns if some.contains(i)])",
+		script: "edits.mjs",
+	},
+	{
+		title: "with Flamework, a type that changed behind an import is not looked at",
+		file: "project/onward.blood",
+		from: "shape: shape(p.ast, i), links",
+		to: "shape: \"\", links",
+		script: "edits.mjs",
+	},
+	{
+		title: "with Flamework, a file is left alone when only its source is what it was",
+		file: "project/onward.blood",
+		from: "Known { text: told_text(p, router, i),",
+		to: "Known { text: if o.now.files.get_view(p.ast.files[i].path) is .Some(k) { k.text.clone() } else { \"\" },",
+		script: "edits.mjs",
+	},
 ];
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-mistakes-"));
@@ -60,7 +88,9 @@ for (const [n, m] of mistakes.entries()) {
 		fs.writeFileSync(file, text);
 	}
 	const found = seeds.find(seed => {
-		const words = [path.join(import.meta.dirname, "rebuild.mjs"), exe, "--steps", "60", "--seed", String(seed), "chain"];
+		const words = m.script
+			? [path.join(import.meta.dirname, m.script), exe, "--steps", "40", "--seed", String(seed)]
+			: [path.join(import.meta.dirname, "rebuild.mjs"), exe, "--steps", "60", "--seed", String(seed), "chain"];
 		return spawnSync(process.execPath, words).status !== 0;
 	});
 	console.log(`${m.title}: ${found === undefined ? "NOT NOTICED" : `noticed with seed ${found}`}`);

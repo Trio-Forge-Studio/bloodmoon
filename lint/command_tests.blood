@@ -105,10 +105,10 @@ test "the types of own rules are read as those of the project" {
     }
 }
 
-/// Makes `2` of `2 + 0`, which is right. Of `1 + 0` it makes a text, and of `shared: number` one too, which are
-/// mistakes.
+/// Makes `2` of `2 + 0`, which is right, and of `"2"`, which may repair something. Of `1 + 0` it makes a text, of
+/// `shared: number` one too, and of `box: Box` it makes an `any`, which are mistakes.
 priv fn spoiled(text: str) -> Option<str> {
-    let now = text.replace("2 + 0", "2").replace("1 + 0", "\"1\"").replace("shared: number", "shared: string")
+    let now = text.replace("2 + 0", "2").replace("1 + 0", "\"1\"").replace("shared: number", "shared: string").replace("box: Box", "box: any").replace("\"2\"", "2")
     if now == text { .None } else { .Some(now) }
 }
 
@@ -222,5 +222,55 @@ test "the examples of own rules are tried" {
                 assert wrong.len() == 1 && wrong[0].starts_with("/work/game/bloodmoon.json:1:") && wrong[0].contains(": error: game/no-coin: ") && wrong[0].contains(wanted)
             }
         }
+    }
+}
+
+test "a fix that brings what roblox-ts refuses is taken back" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up("\"recommended\": false, \"rules\": { \"prefer-const\": \"error\" }")?
+        let a = "interface Box { size: number }\nlet two = 2;\nexport const box: Box = { size: two };\n"
+        // Nobody changes this one, but it uses what the other says.
+        let b = "import { box } from \"./a\";\nexport const size: number = box.size;\n"
+        let given = [("src/a.ts", a.clone()), ("src/b.ts", b), ("src/c.ts", "export const c = 2 + 0;\n")]
+        let asked: Vec<(Vec<str>, str)> = [([], "export const c = 2;\n"), (["/work/game/src/a.ts"], given[2].1.clone())]
+        for (only, left) in asked {
+            let done = spoil(given, only)?
+            assert done.notes.len() == 1 && done.notes[0].contains("src/a.ts: the fixes in this file were taken back, since they would bring an error in ")
+            assert done.notes[0].contains("src/b.ts: roblox-ts: Using values of type `any` is not supported! They came from: prefer-const.")
+            assert std.sys.Fs.read_text("/work/game/src/a.ts")? == a
+            assert std.sys.Fs.read_text("/work/game/src/c.ts")? == left
+        }
+        // In a program with an error of types a build does not come to that.
+        let wrong = spoil([given[0].clone(), given[1].clone(), ("src/c.ts", "export const c: string = 5;\n")], [])?
+        assert wrong.notes.len() == 0 && wrong.lowered == 0
+        assert std.sys.Fs.read_text("/work/game/src/a.ts")? == a.replace("box: Box", "box: any")
+    }
+}
+
+test "what was refused before does not hold a fix back" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up("\"recommended\": false, \"rules\": { \"prefer-const\": \"error\" }")?
+        let old = "var old = 1;\nexport const a = old;\n"
+        let done = spoil([("src/a.ts", "${old}export const b = 2 + 0;\n"), ("src/b.ts", "export {};\n")], [])?
+        assert done.notes.len() == 0 && done.lowered == 2
+        assert std.sys.Fs.read_text("/work/game/src/a.ts")? == "${old}export const b = 2;\n"
+        // The fix repairs the only error of types. Before, a build did not come to what it refuses elsewhere.
+        done = spoil([("src/a.ts", old.clone()), ("src/b.ts", "export const b: number = \"2\";\n")], [])?
+        assert done.notes.len() == 0 && std.sys.Fs.read_text("/work/game/src/b.ts")? == "export const b: number = 2;\n"
+        // In the same file nobody can tell whether it was there.
+        done = spoil([("src/a.ts", "${old}export const b: number = \"2\";\n"), ("src/b.ts", "export {};\n")], [])?
+        assert done.notes.len() == 1 && done.notes[0].contains("roblox-ts: `var` keyword is not supported!")
+        assert std.sys.Fs.read_text("/work/game/src/a.ts")? == "${old}export const b: number = \"2\";\n"
+    }
+}
+
+test "a project is lowered only for what a fix may have brought" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up("\"recommended\": false, \"rules\": { \"prefer-const\": \"error\" }")?
+        // Nothing to fix, though something is refused.
+        assert spoil([("src/a.ts", "var old = 1;\nexport const a = old;\n")], [])?.lowered == 0
+        assert run(Asked { dir: "/work/game" })?.lowered == 0
+        // Nothing is refused, so that nobody has to know what was before.
+        assert spoil([("src/a.ts", "export const a = 2 + 0;\n")], [])?.lowered == 1
     }
 }
