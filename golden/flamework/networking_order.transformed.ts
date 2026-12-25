@@ -54,21 +54,21 @@ interface Extended extends ToServer {
 }
 const events = Networking.createEvent<ToServer, ToClient>("networking_order@events" as never);
 export const server = events.createServer({}, { "incomingIds": [
-        "zeta" as never,
+        "alpha" as never,
         "sold" as never,
-        "alpha" as never
-    ] as never as never, "incoming": { "zeta": [
+        "zeta" as never
+    ] as never as never, "incoming": { "sold": [
             [],
             undefined
-        ] as never, "sold": [
+        ] as never, "zeta": [
             [],
             undefined
         ] as never, "alpha": [
             [
                 t["literalList"]([
+                    "alpha",
                     "bought",
-                    "x",
-                    "alpha"
+                    "x"
                 ])
             ],
             undefined
@@ -77,17 +77,35 @@ export const server = events.createServer({}, { "incomingIds": [
         "bought" as never,
         "kept" as never
     ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [
-        "yours" as never,
         "middle" as never,
+        "mine" as never,
         "shared" as never,
-        "mine" as never
-    ] as never as never, "namespaces": { "middle": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [
+        "yours" as never
+    ] as never as never, "namespaces": { "shared": { "incomingIds": [
+                "one" as never,
+                "sold" as never
+            ] as never as never, "incoming": { "one": [
+                    [],
+                    undefined
+                ] as never, "sold": [
+                    [],
+                    undefined
+                ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
+                "one" as never,
+                "sold" as never,
+                "zero" as never
+            ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "mine": { "incomingIds": [
+                "two" as never
+            ] as never as never, "incoming": { "two": [
+                    [],
+                    undefined
+                ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "middle": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [
                 "deep" as never,
-                "other" as never,
-                "last" as never
+                "last" as never,
+                "other" as never
             ] as never as never, "namespaces": { "deep": { "incomingIds": [
-                        "b" as never,
-                        "a" as never
+                        "a" as never,
+                        "b" as never
                     ] as never as never, "incoming": { "b": [
                             [],
                             undefined
@@ -103,49 +121,31 @@ export const server = events.createServer({}, { "incomingIds": [
                         "d" as never
                     ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "last": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
                         "e" as never
-                    ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never } as never as never } as never, "shared": { "incomingIds": [
-                "sold" as never,
-                "one" as never
-            ] as never as never, "incoming": { "sold": [
-                    [],
-                    undefined
-                ] as never, "one": [
-                    [],
-                    undefined
-                ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
-                "sold" as never,
-                "one" as never,
-                "zero" as never
-            ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "mine": { "incomingIds": [
-                "two" as never
-            ] as never as never, "incoming": { "two": [
-                    [],
-                    undefined
-                ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "yours": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
+                    ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never } as never as never } as never, "yours": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
                 "three" as never
             ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never } as never as never } as never);
 export const client = events.createClient({}, { "incomingIds": [
         "alpha" as never,
         "bought" as never,
         "kept" as never
-    ] as never as never, "incoming": { "bought": [
-            [],
-            undefined
-        ] as never, "kept": [
+    ] as never as never, "incoming": { "kept": [
             [],
             undefined
         ] as never, "alpha": [
             [],
             undefined
+        ] as never, "bought": [
+            [],
+            undefined
         ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
-        "zeta" as never,
+        "alpha" as never,
         "sold" as never,
-        "alpha" as never
+        "zeta" as never
     ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [
-        "yours" as never,
         "middle" as never,
+        "mine" as never,
         "shared" as never,
-        "mine" as never
+        "yours" as never
     ] as never as never, "namespaces": { "yours": { "incomingIds": [
                 "three" as never
             ] as never as never, "incoming": { "three": [
@@ -153,8 +153,8 @@ export const client = events.createClient({}, { "incomingIds": [
                     undefined
                 ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "middle": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [
                 "deep" as never,
-                "other" as never,
-                "last" as never
+                "last" as never,
+                "other" as never
             ] as never as never, "namespaces": { "other": { "incomingIds": [
                         "d" as never
                     ] as never as never, "incoming": { "d": [
@@ -168,11 +168,11 @@ export const client = events.createClient({}, { "incomingIds": [
                             [],
                             undefined
                         ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "deep": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
-                        "b" as never,
-                        "a" as never
+                        "a" as never,
+                        "b" as never
                     ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never } as never as never } as never, "shared": { "incomingIds": [
-                "sold" as never,
                 "one" as never,
+                "sold" as never,
                 "zero" as never
             ] as never as never, "incoming": { "sold": [
                     [],
@@ -184,28 +184,28 @@ export const client = events.createClient({}, { "incomingIds": [
                     [],
                     undefined
                 ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
-                "sold" as never,
-                "one" as never
+                "one" as never,
+                "sold" as never
             ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "mine": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
                 "two" as never
             ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never } as never as never } as never);
 export const extended = Networking.createEvent<Extended, ToClient>("networking_order@extended.createServer" as never).createServer({}, { "incomingIds": [
-        "zeta" as never,
-        "sold" as never,
         "alpha" as never,
-        "more" as never
-    ] as never as never, "incoming": { "zeta": [
+        "more" as never,
+        "sold" as never,
+        "zeta" as never
+    ] as never as never, "incoming": { "sold": [
             [],
             undefined
-        ] as never, "sold": [
+        ] as never, "zeta": [
             [],
             undefined
         ] as never, "alpha": [
             [
                 t["literalList"]([
+                    "alpha",
                     "bought",
-                    "x",
-                    "alpha"
+                    "x"
                 ])
             ],
             undefined
@@ -217,18 +217,36 @@ export const extended = Networking.createEvent<Extended, ToClient>("networking_o
         "bought" as never,
         "kept" as never
     ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [
-        "yours" as never,
+        "earlier" as never,
         "middle" as never,
-        "shared" as never,
         "mine" as never,
-        "earlier" as never
-    ] as never as never, "namespaces": { "middle": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [
+        "shared" as never,
+        "yours" as never
+    ] as never as never, "namespaces": { "shared": { "incomingIds": [
+                "one" as never,
+                "sold" as never
+            ] as never as never, "incoming": { "one": [
+                    [],
+                    undefined
+                ] as never, "sold": [
+                    [],
+                    undefined
+                ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
+                "one" as never,
+                "sold" as never,
+                "zero" as never
+            ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "mine": { "incomingIds": [
+                "two" as never
+            ] as never as never, "incoming": { "two": [
+                    [],
+                    undefined
+                ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "middle": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [
                 "deep" as never,
-                "other" as never,
-                "last" as never
+                "last" as never,
+                "other" as never
             ] as never as never, "namespaces": { "deep": { "incomingIds": [
-                        "b" as never,
-                        "a" as never
+                        "a" as never,
+                        "b" as never
                     ] as never as never, "incoming": { "b": [
                             [],
                             undefined
@@ -244,25 +262,7 @@ export const extended = Networking.createEvent<Extended, ToClient>("networking_o
                         "d" as never
                     ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "last": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
                         "e" as never
-                    ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never } as never as never } as never, "shared": { "incomingIds": [
-                "sold" as never,
-                "one" as never
-            ] as never as never, "incoming": { "sold": [
-                    [],
-                    undefined
-                ] as never, "one": [
-                    [],
-                    undefined
-                ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
-                "sold" as never,
-                "one" as never,
-                "zero" as never
-            ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "mine": { "incomingIds": [
-                "two" as never
-            ] as never as never, "incoming": { "two": [
-                    [],
-                    undefined
-                ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "earlier": { "incomingIds": [
+                    ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never } as never as never } as never, "earlier": { "incomingIds": [
                 "f" as never
             ] as never as never, "incoming": { "f": [
                     [],
@@ -274,24 +274,24 @@ export const swapped = Networking.createEvent<ToClient, ToServer>("networking_or
         "alpha" as never,
         "bought" as never,
         "kept" as never
-    ] as never as never, "incoming": { "bought": [
-            [],
-            undefined
-        ] as never, "kept": [
+    ] as never as never, "incoming": { "kept": [
             [],
             undefined
         ] as never, "alpha": [
             [],
             undefined
+        ] as never, "bought": [
+            [],
+            undefined
         ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
-        "zeta" as never,
+        "alpha" as never,
         "sold" as never,
-        "alpha" as never
+        "zeta" as never
     ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [
-        "yours" as never,
         "middle" as never,
+        "mine" as never,
         "shared" as never,
-        "mine" as never
+        "yours" as never
     ] as never as never, "namespaces": { "yours": { "incomingIds": [
                 "three" as never
             ] as never as never, "incoming": { "three": [
@@ -299,8 +299,8 @@ export const swapped = Networking.createEvent<ToClient, ToServer>("networking_or
                     undefined
                 ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "middle": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [
                 "deep" as never,
-                "other" as never,
-                "last" as never
+                "last" as never,
+                "other" as never
             ] as never as never, "namespaces": { "other": { "incomingIds": [
                         "d" as never
                     ] as never as never, "incoming": { "d": [
@@ -314,11 +314,11 @@ export const swapped = Networking.createEvent<ToClient, ToServer>("networking_or
                             [],
                             undefined
                         ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "deep": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
-                        "b" as never,
-                        "a" as never
+                        "a" as never,
+                        "b" as never
                     ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never } as never as never } as never, "shared": { "incomingIds": [
-                "sold" as never,
                 "one" as never,
+                "sold" as never,
                 "zero" as never
             ] as never as never, "incoming": { "sold": [
                     [],
@@ -330,8 +330,8 @@ export const swapped = Networking.createEvent<ToClient, ToServer>("networking_or
                     [],
                     undefined
                 ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
-                "sold" as never,
-                "one" as never
+                "one" as never,
+                "sold" as never
             ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "mine": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
                 "two" as never
             ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never } as never as never } as never);

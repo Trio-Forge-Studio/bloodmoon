@@ -33,9 +33,9 @@ end
 print(gives("PlayerData | undefined"), gives("string | undefined"))
 print(text("Both"), text("string | Both"), text("string | number | undefined"), text("boolean | undefined"))
 -- Unions.
-print(text("\"a\" | \"b\""), text("string | number"), text("Names"), text("Names | \"z\""), text("2 | 1 | \"three\""))
-print(text("Team"), text("Team.Red"), text("number"), text("Mode"), text("Mode.On"), text("true | 1"))
-print(text("Material"), text("Wood | Air"))
+print(text("\"a\" | \"b\""), text("string | number"), text("Names"), text("\"z\" | Names"), text("\"three\" | 1 | 2"))
+print(text("Team"), text("Team.Red"), text("number"), text("Mode"), text("Mode.On"), text("1 | true"))
+print(text("Material"), text("Air | Wood"))
 print(text("(string | number)[]"), text("string | (() => void)"), text("(new () => Shop<string>) | undefined"))
 -- Object types.
 print(text("{ ok: boolean; why?: string | undefined; }"), text("{ readonly at: Vector3; \"two words\": number; 1: string; }"), text("{}"))

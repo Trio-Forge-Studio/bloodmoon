@@ -5,31 +5,31 @@ local t = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include
 -- @metadata macro
 local early = "third"
 guard(t.union(t.interface({
-	b = t.literal("second", "first"),
+	a = t.literalList({ "first", "second", "third" }),
 }), t.interface({
-	a = t.literalList({ "second", "first", "third" }),
+	b = t.literal("first", "second"),
 })))
 guard(t.union(t.interface({
-	b = t.literal("second", "first"),
+	a = t.literalList({ "first", "second", "third" }),
 }), t.interface({
-	a = t.literalList({ "second", "first", "third" }),
+	b = t.literal("first", "second"),
 })))
 guard(t.interface({
-	a = t.literalList({ "second", "first", "third" }),
+	a = t.literalList({ "first", "second", "third" }),
 }))
 guard(t.interface({
-	b = t.literal("second", "first"),
+	b = t.literal("first", "second"),
 }))
-guard(t.literalList({ "second", "third", "fourth" }))
+guard(t.literalList({ "fourth", "second", "third" }))
 guard(t.union(t.string, t.number))
 guard(t.optional(t.union(t.boolean, t.number)))
-guard(t.literalList({ true, "z", "y" }))
-guard(t.literalList({ 2, "y", 3, 1 }))
+guard(t.literalList({ "y", "z", true }))
+guard(t.literalList({ "y", 1, 2, 3 }))
 guard(t.unionList({ t.string, t.interface({
-	a = t.literalList({ "second", "first", "third" }),
+	a = t.literalList({ "first", "second", "third" }),
 }), t.callback }))
 guard(t.optional(t.unionList({ t.interface({
-	a = t.literalList({ "second", "first", "third" }),
+	a = t.literalList({ "first", "second", "third" }),
 }), t.array(t.string), t.array(t.number) })))
 print(early)
 return nil

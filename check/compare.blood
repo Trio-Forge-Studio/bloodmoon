@@ -80,12 +80,46 @@ pub fn Checker.arranged(mut c: Checker, a: syntax.Ast, id: u32) -> Vec<u32> {
 }
 
 /// `ids` in the order of TypeScript 7.
-pub fn Checker.as_seven(c: Checker, a: syntax.Ast, ids: Vec<u32>) -> Vec<u32> {
+pub fn Checker.as_seven(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> Vec<u32> {
+    c.rank_files(a)
+    let o = Orders { files: c.ops.file_ranks.clone() }
+    c.sorted_by_kind(a, ids, mut o)
+}
+
+/// Notes where each file stands in the program.
+priv fn Checker.rank_files(mut c: Checker, a: syntax.Ast) {
+    if c.ops.file_ranks.len() == a.files.len() { return }
     let files: Vec<u64> = Vec.filled(a.files.len(), 0)
     let program = a.in_program()
     for i in 0..program.len() { files[program[i]] = i }
-    let o = Orders { files: move files }
-    c.sorted_by_kind(a, ids, mut o)
+    c.ops.file_ranks = move files
+}
+
+/// The places of the properties `names`, declared at `decls` (0: nowhere), in TypeScript 7's order: as they are declared, then what is
+/// declared nowhere, by name. `.None` when they stand so already.
+pub fn Checker.props_in_order(mut c: Checker, a: syntax.Ast, decls: Vec<u32>, names: Vec<str>) -> Option<Vec<u64>> {
+    c.rank_files(a)
+    let keys: Vec<(u64, u32)> = []
+    for d in decls { keys.push(if d == 0 { (std.u64.MAX, 0) } else { (c.ops.file_ranks[a.file_of(d)], a.nodes[d].start) }) }
+    let ordered = true
+    for i in 1..std.num.max(keys.len(), 1) { ordered = ordered && !(after(keys, names, i - 1, i) == .Greater) }
+    if ordered { return .None }
+    let out: Vec<u64> = [i for i in 0..keys.len()]
+    out.sort_by { x, y => after(keys, names, x, y) }
+    .Some(out)
+}
+
+/// The type of an object that an expression or a pattern makes, whose properties TypeScript 7 sorts.
+pub fn Checker.object_in_order(mut c: Checker, a: syntax.Ast, move shape: Shape) -> u32 {
+    if c.props_in_order(a, [p.decl for p in shape.props], [p.name.clone() for p in shape.props]) is .Some(order) {
+        shape.props = [shape.props[i].clone() for i in order]
+    }
+    c.t.object(move shape)
+}
+
+priv fn after(keys: Vec<(u64, u32)>, names: Vec<str>, x: u64, y: u64) -> Ordering {
+    if keys[x].0 != keys[y].0 { return keys[x].0.cmp(keys[y].0) }
+    if keys[x].1 != keys[y].1 { keys[x].1.cmp(keys[y].1) } else { names[x].cmp(names[y]) }
 }
 
 priv fn Checker.sorted_by_kind(c: Checker, a: syntax.Ast, ids: Vec<u32>, mut o: Orders) -> Vec<u32> {

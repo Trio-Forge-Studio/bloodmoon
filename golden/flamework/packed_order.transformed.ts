@@ -140,27 +140,15 @@ print(describe<Packed<Hit>>([
         "object" as never,
         [
             [
-                "target" as never,
-                [
-                    "blob" as never
-                ] as never
-            ] as never,
-            [
-                "critical" as never,
-                [
-                    "u8" as never
-                ] as never
-            ] as never,
-            [
                 "amount" as never,
                 [
                     "u16" as never
                 ] as never
             ] as never,
             [
-                "toolID" as never,
+                "critical" as never,
                 [
-                    "u12" as never
+                    "u8" as never
                 ] as never
             ] as never,
             [
@@ -174,6 +162,18 @@ print(describe<Packed<Hit>>([
                 [
                     "blob" as never
                 ] as never
+            ] as never,
+            [
+                "target" as never,
+                [
+                    "blob" as never
+                ] as never
+            ] as never,
+            [
+                "toolID" as never,
+                [
+                    "u12" as never
+                ] as never
             ] as never
         ] as never
     ] as never
@@ -184,27 +184,15 @@ print(describe<Packed<Sender & Hit>>([
         "object" as never,
         [
             [
-                "target" as never,
-                [
-                    "blob" as never
-                ] as never
-            ] as never,
-            [
-                "critical" as never,
-                [
-                    "u8" as never
-                ] as never
-            ] as never,
-            [
                 "amount" as never,
                 [
                     "u16" as never
                 ] as never
             ] as never,
             [
-                "toolID" as never,
+                "critical" as never,
                 [
-                    "u12" as never
+                    "u8" as never
                 ] as never
             ] as never,
             [
@@ -226,9 +214,21 @@ print(describe<Packed<Sender & Hit>>([
                 ] as never
             ] as never,
             [
+                "target" as never,
+                [
+                    "blob" as never
+                ] as never
+            ] as never,
+            [
                 "tick" as never,
                 [
                     "u16" as never
+                ] as never
+            ] as never,
+            [
+                "toolID" as never,
+                [
+                    "u12" as never
                 ] as never
             ] as never
         ] as never
@@ -243,7 +243,31 @@ print(describe<Packed<Placed & Sender & {
         "object" as never,
         [
             [
+                "angle" as never,
+                [
+                    "u8" as never
+                ] as never
+            ] as never,
+            [
+                "cost" as never,
+                [
+                    "u16" as never
+                ] as never
+            ] as never,
+            [
+                "model" as never,
+                [
+                    "blob" as never
+                ] as never
+            ] as never,
+            [
                 "owner" as never,
+                [
+                    "blob" as never
+                ] as never
+            ] as never,
+            [
+                "parent" as never,
                 [
                     "blob" as never
                 ] as never
@@ -255,39 +279,15 @@ print(describe<Packed<Placed & Sender & {
                 ] as never
             ] as never,
             [
-                "tick" as never,
-                [
-                    "u16" as never
-                ] as never
-            ] as never,
-            [
-                "parent" as never,
-                [
-                    "blob" as never
-                ] as never
-            ] as never,
-            [
                 "slot" as never,
                 [
                     "u8" as never
                 ] as never
             ] as never,
             [
-                "model" as never,
-                [
-                    "blob" as never
-                ] as never
-            ] as never,
-            [
-                "cost" as never,
+                "tick" as never,
                 [
                     "u16" as never
-                ] as never
-            ] as never,
-            [
-                "angle" as never,
-                [
-                    "u8" as never
                 ] as never
             ] as never
         ] as never
@@ -302,44 +302,15 @@ print(describe<Packed<Healed | Placed>>([
                 "object" as never,
                 [
                     [
-                        "parent" as never,
-                        [
-                            "blob" as never
-                        ] as never
-                    ] as never,
-                    [
-                        "slot" as never,
-                        [
-                            "u8" as never
-                        ] as never
-                    ] as never,
-                    [
-                        "model" as never,
-                        [
-                            "blob" as never
-                        ] as never
-                    ] as never,
-                    [
-                        "cost" as never,
-                        [
-                            "u16" as never
-                        ] as never
-                    ] as never
-                ] as never
-            ] as never,
-            [
-                "object" as never,
-                [
-                    [
-                        "humanoid" as never,
-                        [
-                            "blob" as never
-                        ] as never
-                    ] as never,
-                    [
                         "amount" as never,
                         [
                             "u8" as never
+                        ] as never
+                    ] as never,
+                    [
+                        "at" as never,
+                        [
+                            "f32" as never
                         ] as never
                     ] as never,
                     [
@@ -352,9 +323,38 @@ print(describe<Packed<Healed | Placed>>([
                         ] as never
                     ] as never,
                     [
-                        "at" as never,
+                        "humanoid" as never,
                         [
-                            "f32" as never
+                            "blob" as never
+                        ] as never
+                    ] as never
+                ] as never
+            ] as never,
+            [
+                "object" as never,
+                [
+                    [
+                        "cost" as never,
+                        [
+                            "u16" as never
+                        ] as never
+                    ] as never,
+                    [
+                        "model" as never,
+                        [
+                            "blob" as never
+                        ] as never
+                    ] as never,
+                    [
+                        "parent" as never,
+                        [
+                            "blob" as never
+                        ] as never
+                    ] as never,
+                    [
+                        "slot" as never,
+                        [
+                            "u8" as never
                         ] as never
                     ] as never
                 ] as never
@@ -378,6 +378,12 @@ print(describe<Packed<{
                 ] as never
             ] as never,
             [
+                "tool" as never,
+                [
+                    "blob" as never
+                ] as never
+            ] as never,
+            [
                 "what" as never,
                 [
                     "union" as never,
@@ -386,15 +392,15 @@ print(describe<Packed<{
                             "object" as never,
                             [
                                 [
-                                    "humanoid" as never,
-                                    [
-                                        "blob" as never
-                                    ] as never
-                                ] as never,
-                                [
                                     "amount" as never,
                                     [
                                         "u8" as never
+                                    ] as never
+                                ] as never,
+                                [
+                                    "at" as never,
+                                    [
+                                        "f32" as never
                                     ] as never
                                 ] as never,
                                 [
@@ -407,9 +413,9 @@ print(describe<Packed<{
                                     ] as never
                                 ] as never,
                                 [
-                                    "at" as never,
+                                    "humanoid" as never,
                                     [
-                                        "f32" as never
+                                        "blob" as never
                                     ] as never
                                 ] as never
                             ] as never
@@ -418,19 +424,25 @@ print(describe<Packed<{
                             "object" as never,
                             [
                                 [
-                                    "player" as never,
-                                    [
-                                        "blob" as never
-                                    ] as never
-                                ] as never,
-                                [
-                                    "tick" as never,
+                                    "cost" as never,
                                     [
                                         "u16" as never
                                     ] as never
                                 ] as never,
                                 [
+                                    "model" as never,
+                                    [
+                                        "blob" as never
+                                    ] as never
+                                ] as never,
+                                [
                                     "parent" as never,
+                                    [
+                                        "blob" as never
+                                    ] as never
+                                ] as never,
+                                [
+                                    "player" as never,
                                     [
                                         "blob" as never
                                     ] as never
@@ -442,13 +454,7 @@ print(describe<Packed<{
                                     ] as never
                                 ] as never,
                                 [
-                                    "model" as never,
-                                    [
-                                        "blob" as never
-                                    ] as never
-                                ] as never,
-                                [
-                                    "cost" as never,
+                                    "tick" as never,
                                     [
                                         "u16" as never
                                     ] as never
@@ -456,12 +462,6 @@ print(describe<Packed<{
                             ] as never
                         ] as never
                     ] as never
-                ] as never
-            ] as never,
-            [
-                "tool" as never,
-                [
-                    "blob" as never
                 ] as never
             ] as never
         ] as never
@@ -473,31 +473,19 @@ print(describe<Packed<Omit<Hit, "critical"> & Pick<Placed, "model" | "cost">>>([
         "object" as never,
         [
             [
-                "target" as never,
-                [
-                    "blob" as never
-                ] as never
-            ] as never,
-            [
                 "amount" as never,
                 [
                     "u16" as never
                 ] as never
             ] as never,
             [
-                "toolID" as never,
+                "cost" as never,
                 [
-                    "u12" as never
+                    "u16" as never
                 ] as never
             ] as never,
             [
                 "humanoid" as never,
-                [
-                    "blob" as never
-                ] as never
-            ] as never,
-            [
-                "owner" as never,
                 [
                     "blob" as never
                 ] as never
@@ -509,9 +497,21 @@ print(describe<Packed<Omit<Hit, "critical"> & Pick<Placed, "model" | "cost">>>([
                 ] as never
             ] as never,
             [
-                "cost" as never,
+                "owner" as never,
                 [
-                    "u16" as never
+                    "blob" as never
+                ] as never
+            ] as never,
+            [
+                "target" as never,
+                [
+                    "blob" as never
+                ] as never
+            ] as never,
+            [
+                "toolID" as never,
+                [
+                    "u12" as never
                 ] as never
             ] as never
         ] as never
@@ -543,15 +543,15 @@ print(messages<Messages>({ "damage": [
             "object" as never,
             [
                 [
-                    "toolID" as never,
-                    [
-                        "u12" as never
-                    ] as never
-                ] as never,
-                [
                     "humanoid" as never,
                     [
                         "blob" as never
+                    ] as never
+                ] as never,
+                [
+                    "toolID" as never,
+                    [
+                        "u12" as never
                     ] as never
                 ] as never
             ] as never
@@ -562,9 +562,9 @@ print(messages<Messages>({ "damage": [
             "object" as never,
             [
                 [
-                    "target" as never,
+                    "amount" as never,
                     [
-                        "blob" as never
+                        "u8" as never
                     ] as never
                 ] as never,
                 [
@@ -580,9 +580,9 @@ print(messages<Messages>({ "damage": [
                     ] as never
                 ] as never,
                 [
-                    "amount" as never,
+                    "target" as never,
                     [
-                        "u8" as never
+                        "blob" as never
                     ] as never
                 ] as never
             ] as never
@@ -593,15 +593,9 @@ print(messages<Messages>({ "damage": [
             "object" as never,
             [
                 [
-                    "parent" as never,
+                    "cost" as never,
                     [
-                        "blob" as never
-                    ] as never
-                ] as never,
-                [
-                    "slot" as never,
-                    [
-                        "u8" as never
+                        "u16" as never
                     ] as never
                 ] as never,
                 [
@@ -611,9 +605,15 @@ print(messages<Messages>({ "damage": [
                     ] as never
                 ] as never,
                 [
-                    "cost" as never,
+                    "parent" as never,
                     [
-                        "u16" as never
+                        "blob" as never
+                    ] as never
+                ] as never,
+                [
+                    "slot" as never,
+                    [
+                        "u8" as never
                     ] as never
                 ] as never
             ] as never

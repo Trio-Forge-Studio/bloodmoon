@@ -29,14 +29,34 @@ pub fn Checker.head_of_union(mut c: Checker, a: syntax.Ast, ty: u32, items: Vec<
 pub fn Checker.heads_of_union(mut c: Checker, a: syntax.Ast, ty: u32, items: Vec<u32>) -> Vec<Prop> {
     if c.ops.names.lookup(ty) is .Some(known) { return known }
     let before = c.stir()
-    // The properties stand as the first member has them.
-    let head = c.sorted_parts(a, ty)[0]
-    let first = c.gather(a, head, head, false)
+    let first = c.head_props(a, ty)
     let known = c.declarers(a, items, first)
     let out = c.shared_heads(a, items, first, known)
     if c.is_calm(before) && c.is_lasting(a, ty, items) {
         c.ops.names.insert(ty, out.clone())
         for name in known.keys_view().to_vec() { c.ops.union_from.insert((ty, name.clone()), known.lookup(name) ?? []) }
+    }
+    out
+}
+
+/// The properties that those of the union `ty` are looked for among, in their order: of the member with the fewest and no index
+/// signature, or else of all.
+pub fn Checker.head_props(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> {
+    let least: Option<Vec<Prop>> = .None
+    let members = c.sorted_parts(a, ty)
+    for m in members {
+        if c.indexes_of(a, m).len() > 0 { continue }
+        let props = c.gather(a, m, m, false)
+        if least is .Some(l) && l.len() <= props.len() { continue }
+        least = .Some(move props)
+    }
+    if least is .Some(l) { return l.clone() }
+    let out: Vec<Prop> = []
+    let seen: Set<str> = Set.new()
+    for m in members {
+        for p in c.gather(a, m, m, false) {
+            if seen.insert(p.name.clone()) { out.push(p.clone()) }
+        }
     }
     out
 }
@@ -146,7 +166,7 @@ priv fn Checker.shared_heads(mut c: Checker, a: syntax.Ast, items: Vec<u32>, fir
     for p in first {
         if known.lookup(p.name) is .Some(syms) {
             let whole = p.clone()
-            for sym in syms.slice(1, syms.len()) {
+            for sym in syms {
                 let m = c.list_members(a, sym)
                 let .Some(i) = c.ops.members[m].at.lookup(p.name) else { continue }
                 whole.opt = whole.opt || c.ops.members[m].slots[i].opt

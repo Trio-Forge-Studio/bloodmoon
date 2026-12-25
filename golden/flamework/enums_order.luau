@@ -90,13 +90,13 @@ local function make(options, ...)
 	local rest = { ... }
 	return { options, rest }
 end
-guard(t.literalList({ 0, 4, "p3", 9, "p", "q", 4, 77 }))
-guard(t.literalList({ 4, 77, "s6", "s6", "t6", "s5", "t5", "s7", "t7", "s9", "t9", "s8", "t8", "zzz", "cond", 12 }))
-guard(t.literalList({ "s7", "t7", "s9", "t9", "cond", 12 }))
+guard(t.literalList({ 0, 4, "p", "q", "p3", 9, 4, 77 }))
+guard(t.literalList({ "cond", "s6", "zzz", 4, 12, 77, "s5", "t5", "s6", "t6", "s7", "t7", "s8", "t8", "s9", "t9" }))
+guard(t.literalList({ "cond", 12, "s7", "t7", "s9", "t9" }))
 guard(t.interface({
-	a = t.optional(t.literalList({ "p", "s9", "t9", "s8" })),
+	a = t.optional(t.literalList({ "p", "s8", "s9", "t9" })),
 	b = t.array(t.literalList({ 0, 4, 4, 77 })),
 }))
-guard(t.literalList({ "p", "q", "s6", "t6", "s5", "t5" }))
+guard(t.literalList({ "p", "q", "s5", "t5", "s6", "t6" }))
 print(lot, Box.new(), make)
 return nil

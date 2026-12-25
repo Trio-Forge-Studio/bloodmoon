@@ -63,15 +63,15 @@ Seventh = {
 	J = "j",
 	K = "k",
 }
-guard(t.literalList({ 7, 8, "early", 7 }))
-guard(t.literalList({ "x", 4, "x", "y" }))
+guard(t.literalList({ "early", 7, 7, 8 }))
+guard(t.literalList({ "x", "y", "x", 4 }))
 guard(t.interface({
-	state = t.literalList({ 0, 1, "none" }),
-	other = t.optional(t.literalList({ "y", 5, 6, 3 })),
+	state = t.literalList({ "none", 0, 1 }),
+	other = t.optional(t.literalList({ 3, "y", 5, 6 })),
 }))
 guard(t.literalList({ 0, 1, 5, 6 }))
 guard(t.literalList({ 0, 1, 5, 6 }))
-guard(t.literalList({ "x", "y", "a", "b", "z" }))
+guard(t.literalList({ "z", "x", "y", "a", "b" }))
 guard(t.union(t.interface({
 	kind = t.literal(0),
 	more = t.literal("a"),
@@ -80,7 +80,7 @@ guard(t.union(t.interface({
 	more = t.literal("a", "b"),
 })))
 guard(t.optional(t.literalList({ 0, 1, "j", "k" })))
-guard(t.union(t.boolean, t.literalList({ 1, "j", "j" })))
+guard(t.union(t.boolean, t.literalList({ "j", 1, "j" })))
 guard(t.literalList({ "x", 4, "x", "y", 4 }))
 print(used, pick(Seventh.J))
 return nil

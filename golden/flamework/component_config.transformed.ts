@@ -53,7 +53,7 @@ class Enemy extends BaseComponent<Attributes> {
 Reflect["decorate"](Enemy, "component_config@Component", Component, [
     { tag: "Enemy", defaults: { health: 100 }, "attributes": {
             "health": t["number"],
-            "team": t["optional"](t["literal"]("red", "blue")),
+            "team": t["optional"](t["literal"]("blue", "red")),
             "with space": t["string"]
         } }
 ]);
@@ -77,7 +77,7 @@ class Checked extends BaseComponent<MoreAttributes> {
 }
 // (Flamework) Checked decorators
 Reflect["decorate"](Checked, "component_config@Component", Component, [
-    { tag, attributes: { health: check, speed: check, "extra": t["union"](t["any"], t["none"]), "team": t["optional"](t["literal"]("red", "blue")), "with space": t["string"] } }
+    { tag, attributes: { health: check, speed: check, "extra": t["union"](t["any"], t["none"]), "team": t["optional"](t["literal"]("blue", "red")), "with space": t["string"] } }
 ]);
 class Quoted extends BaseComponent {
     static {

@@ -68,9 +68,9 @@ guard<string | number | boolean>(t["unionList"]([
 guard<string | undefined>(t["optional"](t["string"]) as never);
 guard<string | number | undefined>(t["optional"](t["union"](t["string"], t["number"])) as never);
 guard<"x" | 1 | true>(t["literalList"]([
-    true,
     "x",
-    1
+    1,
+    true
 ]) as never);
 guard<"x" | boolean>(t["union"](t["boolean"], t["literal"]("x")) as never);
 guard<"x" | number | undefined>(t["optional"](t["union"](t["number"], t["literal"]("x"))) as never);
