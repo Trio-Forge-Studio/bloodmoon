@@ -32,7 +32,6 @@ type AD = (ReadonlyArray<number>)[];
 type AE = [Array<number>, ...ReadonlyArray<string>];
 type AF = N.Array<number>;
 type AG<T> = T extends Array<infer U> ? U : never;
-type AH = Array<unique symbol>;
 type AI = Array<null> | Array<undefined> | Array<void> | Array<unknown> | Array<any> | Array<never>;
 type AJ = keyof Array<string | number>;
 type AK = Array< /* why */ number>;

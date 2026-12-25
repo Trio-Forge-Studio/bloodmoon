@@ -54,6 +54,8 @@ const am = takes(() => { return () => 1; });
 const an = void (() => 1);
 let ao: Fn;
 ao = () => 1;
+const ap = { get a() { return 1; }, set a(b) {} };
+use({ get a() { return 1; }, b: { c() {} } });
 class A {
 	constructor() {}
 	a() {}

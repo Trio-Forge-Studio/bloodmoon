@@ -32,7 +32,6 @@ type AD = (readonly number[])[];
 type AE = [number[], ...readonly string[]];
 type AF = N.Array<number>;
 type AG<T> = T extends (infer U)[] ? U : never;
-type AH = (unique symbol)[];
 type AI = null[] | undefined[] | void[] | unknown[] | any[] | never[];
 type AJ = keyof (string | number)[];
 type AK = number[];

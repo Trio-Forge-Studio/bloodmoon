@@ -33,7 +33,7 @@ import {
 	z,
 	aa,
 } from "ac";
-import ab, { ac }from "ad";
+import ab, { ac } from "ad";
 import * as ad from "ae";
 import { ae } from "af";
 import { default as af, ag } from "ag";
