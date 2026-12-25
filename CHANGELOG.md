@@ -32,7 +32,6 @@ Known limits, beside those of 0.1.0-alpha.1:
   another order than with roblox-ts. A serializer sends a member of a union as its number in the list, so one value can
   arrive as another, without an error. Compile client and server with the same compiler, and don't read packed data that the
   other compiler wrote. This holds for 0.1.0-alpha.1 too, whose note names only the fields.
-- A project with very large key types compiles about as slowly as with roblox-ts.
 - `bloodmoon fmt` does not take Prettier's plugins, nor config files that are code: those are an error, and no
   file is written.
 - `bloodmoon lint` does not load plugins of ESLint.

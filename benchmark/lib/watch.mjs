@@ -69,17 +69,26 @@ const IDLE_SECONDS = 30;
 
 /** What is in `dir` once nothing was written for a second (30 s at most). */
 async function settled(dir) {
-	let before;
-	for (let i = 0; i < 30; i++) {
-		const texts = outputs(dir);
-		const files = hashes(texts);
-		const now = JSON.stringify(files);
-		if (now === before) return { files, texts };
+	let before, last;
+	for (let i = 0; i < 30 || !last; i++) {
+		if (i === 120) throw new Error(`${dir}: files come and go for two minutes`);
+		if (i > 0) await sleep(1000);
+		let texts;
+		try {
+			texts = outputs(dir);
+		} catch (e) {
+			// A compiler that writes a file under another name and renames it (rbxts-rs) took one away
+			// between the listing and the reading: it is still writing.
+			if (e.code !== "ENOENT") throw e;
+			before = undefined;
+			continue;
+		}
+		last = { files: hashes(texts), texts };
+		const now = JSON.stringify(last.files);
+		if (now === before) return last;
 		before = now;
-		await sleep(1000);
 	}
-	const texts = outputs(dir);
-	return { files: hashes(texts), texts };
+	return last;
 }
 
 /** The comparisons of a watcher's edits as one: the worst of each count. */

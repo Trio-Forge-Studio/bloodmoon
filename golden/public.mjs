@@ -1,13 +1,22 @@
-// node golden/public.mjs [--save] [--no-build] [--exe=PATH] [--set=N] [NAME]
+// node golden/public.mjs [--fetch] [--save] [--no-build] [--exe=PATH] [--set=N] [NAME]
 // Compiles the public projects that `public.json` lists with stock roblox-ts and with Bloodmoon,
 // and says which come out the same. With a NAME, only the projects whose repository has it, with
 // everything that differs. Their code stays in `oracle/public/`, which git ignores: the list has
 // the exact commit and the license of each, and which set it came in with: the sets are counted
 // apart, so that the count of the first stays comparable. `--exe` names a Bloodmoon to run
-// without building one, `--set` runs one set alone. `--save` writes the result to `public.txt`, each
+// without building one, `--set` runs one set alone. `--fetch` only gets the projects and their
+// packages, so that a later run needs no network. `--save` writes the result to `public.txt`, each
 // set in a part of its own, and leaves the parts of the sets that did not run. It fails
 // when a project that `public.txt` has as the same no longer is, and when any comes out with
 // different Luau, which is worse than a refusal.
+//
+// It fails as well when Bloodmoon takes longer than roblox-ts for a project, or three times as long as
+// `public_times.txt` has it, which `--save` writes too. Both compilers run one after the other, so
+// roblox-ts's own time tells how fast the machine is just then, and a project that looks slow is measured
+// again. A development build of Bloodmoon is refused: it is several times slower than a release.
+//
+// Strangers read `public.txt`. The terminal shows the messages of both compilers, which quote the
+// code of a project and name folders of this machine; the file gets only their codes and counts.
 //
 // Nothing of theirs runs: packages are installed without their scripts, and only those the
 // code uses, as they were on one day. The one exception is Flamework's transformer,
@@ -203,6 +212,8 @@ const compile = (name, command, dir, config, top, hides) => {
 	fs.rmSync(kept, { recursive: true, force: true });
 	for (const o of outs) fs.rmSync(o, { recursive: true, force: true });
 	for (const f of walk(dir).filter(f => f.endsWith(".tsbuildinfo") && !f.includes("node_modules"))) fs.rmSync(path.join(dir, f));
+	// What an earlier build of ours kept would be neither the work nor the time of this one.
+	for (let d = dir; d.startsWith(top); d = path.dirname(d)) fs.rmSync(path.join(d, "node_modules/.cache/bloodmoon"), { recursive: true, force: true });
 	// Or the second would take the ids that the first made up.
 	if (hides) for (const d of [dir, top]) fs.rmSync(path.join(d, "flamework.build"), { force: true });
 	const start = Date.now();
@@ -215,7 +226,7 @@ const compile = (name, command, dir, config, top, hides) => {
 	const { stringHashes = {}, identifiers = {} } = book ? JSON.parse(fs.readFileSync(book, "utf8")) : {};
 	const hidden = Object.entries(stringHashes);
 	const said = `${done.stdout ?? ""}\n${done.stderr ?? ""}`;
-	return { ok: done.status === 0, said, found: problems(said, top), took, kept, hidden, identifiers, timeout: done.error?.code === "ETIMEDOUT" };
+	return { ok: done.status === 0, said, found: problems(said, top), took, kept, hidden, identifiers, signal: done.signal, timeout: done.error?.code === "ETIMEDOUT" };
 };
 
 /// The reason without what is particular to one file, so that equal gaps count together.
@@ -236,6 +247,21 @@ const salted = file => {
 	return base !== null && [base[1], `${base[1]}.json`].some(b => salted(path.join(path.dirname(file), b)));
 };
 
+/// How long Bloodmoon and roblox-ts took for each project, as last saved.
+const timesFile = path.join(here, "public_times.txt");
+const times = new Map((fs.existsSync(timesFile) ? fs.readFileSync(timesFile, "utf8") : "").split(/\r?\n/).flatMap(l => {
+	const m = l.match(/^ *(\d+) +(\d+)  (\S+)$/);
+	return m ? [[m[3], { ours: +m[1], stock: +m[2] }]] : [];
+}));
+
+/// Why Bloodmoon took too long for a project, or nothing. A second more says nothing.
+const slowness = (repo, now) => {
+	const before = times.get(repo);
+	const expected = before ? before.ours * (now.stock / before.stock) : Infinity;
+	if (now.ours >= 3 * expected && now.ours - expected > 1000) return `${(now.ours / expected).toFixed(1)} times as long as before`;
+	if (now.ours - now.stock > 1000) return `${(now.ours / now.stock).toFixed(1)} times as long as roblox-ts`;
+};
+
 const judge = p => {
 	const top = fetchProject(p);
 	const home = path.join(top, p.dir ?? "");
@@ -248,11 +274,16 @@ const judge = p => {
 	const out = text.match(/"outDir"\s*:\s*"([^"]+)"/);
 	if (out) config.outDir = out[1];
 	const hides = salted(file);
-	const right = compile("stock", ["node", stock, "build"], dir, config, home, hides);
+	const byStock = () => compile("stock", ["node", stock, "build"], dir, config, home, hides);
+	let right = byStock();
+	const inTransformer = s => /isDiagnosticWithLocation|transformers?[\\/.]/.test(s.said);
+	// One that names nothing wrong may have broken off for want of memory, so it is asked again.
+	if (!right.ok && !right.found.length && !inTransformer(right)) right = byStock();
+	if (right.signal) throw new Error(`roblox-ts broke off: ${right.signal}`);
 	// Without a transformer that the project names, what stock makes is no reference.
 	const unrun = plain(right.said).match(/Transformer `?([^`\n]+?)`? was not found!/);
 	if (unrun) throw new Error(`roblox-ts did not run the transformer ${unrun[1]}: ${plain(right.said).slice(unrun.index).split("\n").slice(1, 4).join(" ").trim().slice(0, 200)}`);
-	const crashed = !right.ok && right.found.length === 0 && /isDiagnosticWithLocation|transformers?[\\/.]/.test(right.said);
+	const crashed = !right.ok && right.found.length === 0 && inTransformer(right);
 	if (crashed) {
 		// Flamework's transformer fails on any type error, with this TypeScript. Its own list stands.
 		const tsc = spawnSync("node", [path.join(path.dirname(createRequire(stock).resolve("typescript")), "tsc.js"), "-p", file, "--noEmit", "--skipLibCheck", "--pretty", "false"], { cwd: home, encoding: "utf8", maxBuffer: 1 << 28 });
@@ -260,8 +291,16 @@ const judge = p => {
 		// Nor is it one where a transformer stopped for another reason than the project's errors.
 		if (!right.found.length) throw new Error(`a transformer stopped roblox-ts: ${plain(right.said).trim().split("\n")[0].slice(0, 200)}`);
 	}
-	const ours = compile("bloodmoon", [exe], dir, config, home, hides);
-	const r = { p, right, ours, causes: new Map(), detail: [] };
+	const byUs = () => compile("bloodmoon", [exe], dir, config, home, hides);
+	let ours = byUs();
+	// A busy machine may have been why.
+	if (ours.timeout) ours = byUs();
+	const now = { ours: ours.took, stock: right.took };
+	for (let n = 0; n < 2 && !ours.timeout && slowness(p.repo, now); n++) {
+		now.stock = Math.min(now.stock, compile("again", ["node", stock, "build"], dir, config, home, hides).took);
+		now.ours = Math.min(now.ours, compile("again", [exe], dir, config, home, hides).took);
+	}
+	const r = { now, slower: ours.timeout ? undefined : slowness(p.repo, now), p, right, ours, causes: new Map(), detail: [] };
 	const add = (why, line) => { r.causes.set(why, (r.causes.get(why) ?? 0) + 1); r.detail.push(line); };
 	/// It stops without naming a place in the code.
 	const stops = () => {
@@ -315,9 +354,25 @@ const judge = p => {
 	return { ...r, is: r.causes.size ? "refused for another reason" : "same refusals" };
 };
 
+const chosen = json(path.join(here, "public.json")).filter(p => (!only || p.repo.toLowerCase().includes(only.toLowerCase())) && (!option("set") || String(p.set ?? 1) === option("set")));
+if (args.includes("--fetch")) {
+	let failed = 0;
+	for (const p of chosen) {
+		try {
+			fetchProject(p);
+		} catch (e) {
+			failed++;
+			console.log(`not fetched: ${p.repo}  ${String(e.message ?? e).split("\n")[0]}`);
+		}
+	}
+	console.log(`${chosen.length - failed} of ${chosen.length} projects are here`);
+	process.exit(failed ? 1 : 0);
+}
 if (!args.includes("--no-build") && !option("exe")) execFileSync("blood", ["build", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
+// The words of its failures are in a development build only.
+if (fs.readFileSync(exe).includes("blood failure at: ")) throw new Error(`${exe} is a development build, whose times say nothing: build it without --dev`);
 const results = [];
-for (const p of json(path.join(here, "public.json")).filter(p => (!only || p.repo.toLowerCase().includes(only.toLowerCase())) && (!option("set") || String(p.set ?? 1) === option("set")))) {
+for (const p of chosen) {
 	try {
 		results.push(judge(p));
 	} catch (e) {
@@ -328,21 +383,44 @@ for (const p of json(path.join(here, "public.json")).filter(p => (!only || p.rep
 	console.log(`${r.shown}${r.ours ? `, ${r.right.took} ms and ${r.ours.took} ms` : ""}`);
 	if (only) console.log(r.detail.map(l => `  ${l}`).join("\n"));
 }
+/// A cause as `public.txt` has it: by the code of the message, without its words.
+const cause = why => {
+	const [, how, what] = why.match(/^(refused|also refuses|misses): ([\s\S]*)$/) ?? [];
+	if (how) {
+		const code = what.match(/^(TS\d+|roblox-ts|bloodmoon)(?=:|$)/)?.[1];
+		return `${how}: ${{ "roblox-ts": "a rule of roblox-ts", bloodmoon: "not supported yet" }[code] ?? code ?? "without a place in the code"}`;
+	}
+	const [, kind, end] = why.match(/^(missing:|extra:|different) (\.\S+)$/) ?? [];
+	return kind ? `${kind} ${/^\.(luau?|ts|json|rbxmx?)$/.test(end) ? end : "another kind of file"}` : why;
+};
 const good = is => is === "same" || is === "same refusals";
-/// What `public.txt` says of the set `n`.
-const part = (n, all) => {
+/// What came of the set `n`: for `public.txt`, or with the words of the messages for the terminal.
+const part = (n, all, worded) => {
 	const causes = new Map();
-	for (const r of all) for (const [why, times] of r.causes) {
-		const c = causes.get(why) ?? { projects: 0, times: 0 };
-		c.projects++;
-		c.times += times;
-		causes.set(why, c);
+	for (const r of all) {
+		const own = new Map();
+		for (const [why, times] of r.causes) {
+			const as = worded ? why : cause(why);
+			own.set(as, (own.get(as) ?? 0) + times);
+		}
+		for (const [why, times] of own) {
+			const c = causes.get(why) ?? { projects: 0, times: 0 };
+			c.projects++;
+			c.times += times;
+			causes.set(why, c);
+		}
 	}
 	const ranked = [...causes].sort((a, b) => b[1].projects - a[1].projects || b[1].times - a[1].times).map(([why, c]) => `${String(c.projects).padStart(4)} ${String(c.times).padStart(5)}  ${why}`);
-	return [`Set ${n}: ${all.filter(r => good(r.is)).length} of ${all.length} projects come out the same`, ...all.map(r => r.shown), ...(ranked.length ? ["", "What makes the others differ: projects, times, cause", ...ranked] : [])].join("\n");
+	return [`Set ${n}: ${all.filter(r => good(r.is)).length} of ${all.length} projects come out the same`, ...all.map(r => (worded || !r.why ? r.shown : `${r.is.padEnd(30)} ${r.p.repo}  roblox-ts gave nothing to compare with`)), ...(ranked.length ? ["", "What makes the others differ: projects, times, cause", ...ranked] : [])].join("\n");
 };
-const parts = new Map([...new Set(results.map(r => r.p.set ?? 1))].map(n => [n, part(n, results.filter(r => (r.p.set ?? 1) === n))]));
+const told = worded => new Map([...new Set(results.map(r => r.p.set ?? 1))].map(n => [n, part(n, results.filter(r => (r.p.set ?? 1) === n), worded)]));
 const table = path.join(here, "public.txt");
+const HEAD = `Public projects, compiled by roblox-ts and by Bloodmoon. Written by golden/public.mjs --save.
+
+These are other people's projects, at the commits that golden/public.json names. None of their
+code is in this repository. Where the two compilers differ, that is a fault of Bloodmoon, not of
+the project. A project that roblox-ts itself refuses, often because it was written for an older
+version of it, comes out the same when Bloodmoon refuses it with the same errors.`;
 const saved = (fs.existsSync(table) ? fs.readFileSync(table, "utf8") : "").replace(/\r\n/g, "\n");
 const before = new Map(saved.split(/\r?\n/).flatMap(l => {
 	const m = l.match(/^(\S.*?) {2,}(\S+\/\S+)  /) ?? l.match(/^(refused for another reason) (\S+\/\S+)  /);
@@ -350,15 +428,29 @@ const before = new Map(saved.split(/\r?\n/).flatMap(l => {
 }));
 const lost = results.filter(r => good(before.get(r.p.repo)) && !good(r.is));
 const wrong = results.filter(r => r.is === "DIFFERENT LUAU");
-if (!only) console.log(`\n${[...parts.values()].join("\n\n")}\n`);
+if (!only) console.log(`\n${[...told(true).values()].join("\n\n")}\n`);
 if (!only && args.includes("--save")) {
+	const parts = told(false);
 	for (const old of saved.split(/^(?=Set \d+: )/m).slice(1)) {
 		const n = Number(old.match(/\d+/)[0]);
 		if (!parts.has(n)) parts.set(n, old.trimEnd());
 	}
 	const text = [...parts].sort((a, b) => a[0] - b[0]).map(([, said]) => `${said}\n`).join("\n");
-	fs.writeFileSync(table, `Public projects, compiled by roblox-ts and by Bloodmoon. Written by golden/public.mjs --save.\n\n${text}`);
+	const path_in = text.match(/^.*(?:\b[A-Za-z]:[\\/]|\\|(?:^|\s|['"`(])\/\w).*$/m);
+	if (path_in) throw new Error(`public.txt would name a folder of this machine: ${path_in[0]}`);
+	fs.writeFileSync(table, `${HEAD}\n\n${text}`);
+	// One that got slower, or did not end, is held to its old time until it is repaired.
+	for (const r of results) if (r.now && !r.slower && !r.ours.timeout) times.set(r.p.repo, r.now);
+	const lines = json(path.join(here, "public.json")).filter(p => times.has(p.repo)).map(p => `${String(times.get(p.repo).ours).padStart(9)} ${String(times.get(p.repo).stock).padStart(9)}  ${p.repo}`);
+	fs.writeFileSync(timesFile, `Milliseconds for each public project, from nothing built. Written by golden/public.mjs --save, which
+reads it to see whether a project got slower. The machine did other work too, so only the two
+numbers of a line can be compared.
+
+Bloodmoon roblox-ts
+${lines.join("\n")}\n`);
 }
 if (lost.length) console.log(`LOST: the same before, and not now\n${lost.map(r => `  ${r.p.repo}: ${r.is}`).join("\n")}`);
 if (wrong.length) console.log(`DIFFERENT LUAU\n${wrong.map(r => `  ${r.p.repo}`).join("\n")}`);
-if (lost.length || wrong.length) process.exitCode = 1;
+const slower = results.filter(r => r.slower);
+if (slower.length) console.log(`SLOWER\n${slower.map(r => `  ${r.p.repo}: ${r.slower}`).join("\n")}`);
+if (lost.length || wrong.length || slower.length) process.exitCode = 1;
