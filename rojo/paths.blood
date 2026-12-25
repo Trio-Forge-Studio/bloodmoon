@@ -9,13 +9,12 @@ pub fn is_absolute(p: str) -> bool { p.starts_with("/") || p.starts_with("\\") |
 pub fn is_clean(p: str) -> bool {
     let n = p.len()
     if n == 0 || p.byte(0) == '.' { return false }
-    for i in 0..n {
-        let b = p.byte(i)
-        if b == '\\' { return false }
-        if b != '/' { continue }
-        if i + 1 == n { return n == 1 }
-        let next = p.byte(i + 1)
-        if next == '/' || (next == '.' && (i + 2 == n || p.byte(i + 2) is '/' | '.')) { return false }
+    if p.byte(n - 1) == '/' { return n == 1 }
+    // Most paths have nothing of this, and to search is faster than to look at each byte.
+    if p.contains("\\") || p.contains("//") { return false }
+    if !p.contains("/.") { return true }
+    for i in 0..n - 1 {
+        if p.byte(i) == '/' && p.byte(i + 1) == '.' && (i + 2 == n || p.byte(i + 2) is '/' | '.') { return false }
     }
     true
 }
@@ -134,7 +133,9 @@ pub fn parts_of(p: str) -> Vec<str> { p.split("/").filter { part => part != "" &
 /// Whether `file` is `dir` or lies under it.
 pub fn is_under(file: str, dir: str) -> bool {
     if file == dir { return true }
-    if dir.len() > 1 && is_absolute(dir) && is_absolute(file) && is_clean(dir) && is_clean(file) && inside(dir, file) is .None { return false }
+    if dir.len() > 1 && is_absolute(dir) && is_absolute(file) && is_clean(dir) && is_clean(file) {
+        return file.len() > dir.len() + 1 && file.byte(dir.len()) == '/' && file.starts_with(dir) && !is_absolute(file[dir.len() + 1..].clone())
+    }
     let way = relative(dir, file)
     !(way == ".." || way.starts_with("../") || is_absolute(way))
 }
@@ -154,6 +155,8 @@ test "paths are cleaned and related" {
     assert clean("/a/.b/..c/d.") == "/a/.b/..c/d." && clean("a//b/./c/..") == "a/b" && clean("/") == "/" && clean("/a/..b/.") == "/a/..b"
     assert base_name("/a/b") == "b" && base_name("/a/") == "" && base_name("a") == "a"
     assert is_under("/a", "/") && relative("/", "/a/b") == "a/b" && is_under("C:/a", "C:/") && !is_under("C:/ab", "C:/a") && !is_under("C:/a", "C:/a/b")
+    assert is_clean("/") && is_clean("/a/.b") && is_clean("/a/.b/c.d") && is_clean("a") && !is_clean("") && !is_clean("/a/") && !is_clean("//") && !is_clean("a//b") && !is_clean("a\\b")
+    assert !is_clean("/a/.") && !is_clean("/a/./b") && !is_clean("/.b/../a") && !is_clean("/a/..") && !is_clean("/a/..b") && !is_clean(".a")
     assert join("/a/b", "../c") == "/a/c" && join("/a", "/b") == "/b"
     assert parent("/a") == "/" && parent("/a/b") == "/a" && parent("a") == "."
     assert ext("a/b.d.ts") == ".ts" && ext("/x/.git") == "" && ext("a.b/c") == ""
