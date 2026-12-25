@@ -212,7 +212,11 @@ priv fn Checker.state_of_base(c: Checker, sym: u32) -> BaseState { if c.class_ba
 pub fn Checker.class_base(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<Base> {
     let .Some(ctor) = c.base_ctor(a, sym) else { return .None }
     let .Some(found) = c.class_bases.lookup(sym) else { return .None }
-    if found.state is .Args { c.class_bases.insert(sym, Base { ctor, instance: NEVER, state: .Circular }) }
+    if found.state is .Args | .Circular {
+        c.class_bases.insert(sym, Base { ctor, instance: NEVER, state: .Circular })
+        // Nothing that is told of the class now is kept.
+        c.ops.looped += 1
+    }
     if !(found.state is .Known) { return if found.instance == NEVER { .None } else { .Some(found) } }
     let decl = c.b.syms[sym].decls[0]
     let .Class { base: .Some(from), .. } = a.nodes[decl].data else { return .None }
@@ -225,7 +229,15 @@ pub fn Checker.class_base(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<Bas
     let same = c.t.kinds[instance] is .Ref { sym: other, .. } && other == sym
     if same || c.state_of_base(sym) is .Circular {
         c.report(decl, 2310, "Type '${c.class_name(a, sym)}' recursively references itself as a base type.")
-        instance = NEVER
+        // One that only its type arguments lead back to is what it extends all the same. The
+        // members were read without it.
+        if same { instance = NEVER }
+        if instance != NEVER && c.bases.lookup(sym) is .Some(read) && !read.contains(instance) {
+            let all: Vec<u32> = [instance]
+            all.append_copy(read)
+            if c.t.row_of(instance) is .Some(row) { c.t.rows.insert(sym, row) }
+            c.bases.insert(sym, move all)
+        }
     }
     c.end_once(a, from, before)
     let whole = Base { ctor, instance }
@@ -561,7 +573,7 @@ priv fn Checker.received(mut c: Checker, a: syntax.Ast, sym: u32, own: u32, i: u
 pub fn Checker.member_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>, name: str, receiver: u32) -> Option<Prop> {
     let own = c.own_shape(a, sym)
     if find_prop(c.t.shapes[own], name) is .Some(i) { return .Some(c.received(a, sym, own, i, args, receiver)) }
-    for base in c.bases_of(a, sym, args) {
+    for base in c.bases_for(a, sym, args, receiver) {
         if c.prop_for(a, base, name, receiver) is .Some(p) { return .Some(p) }
     }
     .None
@@ -573,7 +585,7 @@ pub fn Checker.members_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32
     c.asks_base(a, sym)
     let out: Vec<Prop> = []
     for i in 0..c.t.shapes[own].props.len() { out.push(c.received(a, sym, own, i, args, receiver)) }
-    for base in c.bases_of(a, sym, args) {
+    for base in c.bases_for(a, sym, args, receiver) {
         add_hidden(mut out, c.gather(a, base, receiver, true))
     }
     out

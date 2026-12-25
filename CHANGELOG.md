@@ -14,11 +14,18 @@
 - `bloodmoon lint` has two more rules of typescript-eslint, both off until you name them: `consistent-type-assertions` wants
   every `<T>x` as `x as T`, or the other way round, and `no-duplicate-type-constituents` finds a type that is there twice, as in
   `string | number | string`. Both have a fix, the first one only towards `x as T`.
+- A type found through a mapped type such as `{ [K in keyof T]?: Box<T[K]> }` gets no `undefined` added to its members that
+  may be left out, as with roblox-ts. Some correct uses were refused, and setting such a member to `undefined` was taken.
 - `bloodmoon lint --fix` leaves the code alone in five more places where its fix brought a type error: `no-undef-init` on a variable
   without a type that a function inside uses, `return-await` with `always` where a promise holds a type parameter, and
   `no-unnecessary-type-assertion` in `a ?? (b as T)`, in `a in (b as object)` and where a union loses a member. Until now it
   took back all it had fixed in such a file.
+- `bloodmoon lint --fix` no longer takes its fixes back over a type error that was there before and whose text shows a symbol
+  by a number, as in `[Symbol.123]`. The fixes move that number, so the error looked like a new one.
 - With `declaration`, the members of a union come in roblox-ts's order in more places.
+- The type checks are closer to TypeScript's for conditional types, mapped types and types that lead back to themselves. Some
+  correct programs that were refused compile now, such as a class whose base asks for the names of its own members. Some wrong
+  ones are refused, as by roblox-ts: two uses of a generic alias whose arguments do not fit, or a type that cannot be a key.
 - Types are read when something asks for them. Some small projects build in half the processor time or less, and most of the
   others in about the same as before.
 - What several files declare together, as an interface of `@rbxts/types` that a `.d.ts` file of the project adds to, is in the
@@ -31,6 +38,8 @@
 - What an installed package declares for every file, with `declare global`, counts also where only a module that nobody imports
   leads to it.
 - `declare var` may name a variable that is declared already, with the same type.
+- `typeof Narrow` is taken where `typeof Wide` is wanted when what their constructors take fits either way, as for methods.
+  With Bloodmoon this was a type error.
 - Rules of a project's own can ask what stands elsewhere in the same file, with `elsewhere` and `not elsewhere`, and take a list
   of patterns for each condition. Two more [rules to copy](docs/lint-examples.md) use it: `parent-last` and
   `players-already-there`.
