@@ -1,0 +1,447 @@
+namespace lint
+
+// The rules of a project's own, from `lint.own` in `bloodmoon.json`: a pattern (`lint/shape.blood`), what has to be
+// around it and what types its holes need, what to say, and how to repair it (`lint/own_fixes.blood`).
+// `docs/lint-custom-rules.md` has the design.
+
+pub struct OwnRule {
+    pub name: str
+    pub level: Level = .Error
+    priv shape: Shape
+    /// How many holes it has.
+    priv holes: u64
+    priv near: Vec<Near> = []
+    /// By hole: what its text has to look like.
+    priv texts: Vec<(u64, Pattern)> = []
+    priv types: Vec<HoleType> = []
+    /// Patterns of the files it looks at, or all when there are none, and of those it leaves alone.
+    priv files: Vec<Vec<str>> = []
+    priv not_files: Vec<Vec<str>> = []
+    priv message: Vec<MessagePart>
+    priv fix: Option<OwnFix> = .None
+    pub examples: Vec<Example> = []
+}
+
+/// What has to be around the code that a pattern fits or in it, or must not be.
+priv struct Near {
+    shape: Shape
+    is_around: bool
+    is_wanted: bool
+}
+
+/// The type that a hole needs.
+priv struct HoleType {
+    hole: u64
+    /// The hole as the settings write it, and the type.
+    key: str
+    text: str
+    /// The type itself, once [[Config.settle_types]] had the checker read it.
+    ty: u32 = check.ANY
+}
+
+/// A part of a message.
+priv enum MessagePart {
+    Text { text: str }
+    Hole { hole: u64 }
+}
+
+/// All that a rule can say.
+const SETTINGS: [str; 13] = ["find", "types", "message", "inside", "not inside", "has", "not has", "text", "files", "not files", "fix", "valid", "invalid"]
+
+/// The rules that `own` of the settings `s` declares.
+pub fn own_rules(s: settings.Settings, own: std.json.Value) -> Vec<OwnRule> fails { settings.Bad } {
+    if !own.is_object() { fail s.wrong_value(["lint", "own"], 0, "\"own\" is not an object") }
+    let out: Vec<OwnRule> = []
+    for (name, v) in settings.entries(own) {
+        let path: Vec<str> = ["lint", "own", name.clone()]
+        if wrong_name(name) is .Some(why) { fail s.wrong_key(path, "${plain(name)}: $why") }
+        if out.any({ r => r.name == name }) { fail s.wrong_key(path, "$name: this name is there twice") }
+        out.push(own_rule(s, path, name, v)?)
+    }
+    out
+}
+
+/// Why no rule of a project's own can be called `name`.
+priv fn wrong_name(name: str) -> Option<str> {
+    let at = name.find("/") ?? name.len()
+    let is_plain = at > 0 && at + 1 < name.len() && !name.ends_with("/")
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !(syntax.is_word_part(c) && c < 128 && c != '$') && !(c is '-' | '.' | '@' | '/') { is_plain = false }
+    }
+    if !is_plain { return .Some("a rule needs a name like \"game/no-print\", of letters, digits, \"-\", \"_\" and \".\"") }
+    let part = name[0..at + 1]
+    if part == "eslint/" || part == "bloodmoon/" || all_rules().any({ r => r.about().name.starts_with(part) }) {
+        return .Some("names that begin with \"$part\" are not for rules of your own")
+    }
+    .None
+}
+
+priv fn own_rule(s: settings.Settings, path: Vec<str>, name: str, v: std.json.Value) -> OwnRule fails { settings.Bad } {
+    if v.is_array() { fail s.wrong_value(path, 0, "$name: a list of patterns is not supported yet") }
+    if !v.is_object() { fail s.wrong_value(path, 0, "$name: needs an object with \"find\" and \"message\"") }
+    for (key, _) in settings.entries(v) {
+        if !project.one_of(SETTINGS, key) { fail s.wrong_key(below(path, key), "$name: has no setting \"${plain(key)}\"") }
+    }
+    let holes = Holes {}
+    let shape = own_shape(s, path, name, v, "find", mut holes)?
+    if shape is .None { fail s.wrong_key(path, "$name: needs \"find\"") }
+    let near: Vec<Near> = []
+    for (key, is_around, is_wanted) in [("inside", true, true), ("has", false, true), ("not inside", true, false), ("not has", false, false)] {
+        let before = holes.names.len()
+        if own_shape(s, path, name, v, key, mut holes)? is .Some(one) { near.push(Near { shape: one.clone(), is_around, is_wanted }) }
+        // What is not there stands for nothing that could be told of.
+        if !is_wanted && holes.names.len() > before { fail s.wrong_value(below(path, key), 0, "$name: \"$key\" has $$${holes.names[before]}, which \"find\" does not: write $$_") }
+    }
+    let types = if v.get_view("types") is .Some(given) { hole_types(s, below(path, "types"), name, given.to_owned(), holes)? } else { [] }
+    let texts = if v.get_view("text") is .Some(given) { hole_texts(s, below(path, "text"), name, given.to_owned(), holes)? } else { [] }
+    let .Some(said) = own_text(s, path, name, v, "message")? else { fail s.wrong_key(path, "$name: needs \"message\"") }
+    let message = message_parts(said, holes) catch { Misread { start, why, .. } => fail s.wrong_value(below(path, "message"), start, "$name: \"message\" $why") }
+    let .Some(found) = shape else { fail s.wrong_key(path, "$name: needs \"find\"") }
+    let fix: Option<OwnFix> = .None
+    if v.get_view("fix") is .Some(given) {
+        // Nothing at all takes a statement out.
+        let .Some(text) = given.as_str() else { fail s.wrong_value(below(path, "fix"), 0, "$name: \"fix\" is not a text") }
+        fix = .Some(fix_of(text, found, holes) catch { Misread { start, end, why } => fail marked(s.wrong_value(below(path, "fix"), start, "$name: \"fix\": ${plain(why)}"), text, start, end) })
+    }
+    OwnRule {
+        name: name.clone(), shape: found.clone(), holes: holes.names.len(), near: move near, texts: move texts, types: move types
+        files: own_files(s, path, name, v, "files")?, not_files: own_files(s, path, name, v, "not files")?
+        message: move message, fix: move fix, examples: own_examples(s, path, name, v)?
+    }
+}
+
+/// The pattern that the setting `key` of a rule is, when it is there.
+priv fn own_shape(s: settings.Settings, path: Vec<str>, name: str, v: std.json.Value, key: str, mut holes: Holes) -> Option<Shape> fails { settings.Bad } {
+    let .Some(text) = own_text(s, path, name, v, key)? else { return .None }
+    let shape = shape_of(text, mut holes) catch { Misread { start, end, why } => fail marked(s.wrong_value(below(path, key), start, "$name: \"$key\": ${plain(why)}"), text, start, end) }
+    .Some(move shape)
+}
+
+/// The files that the setting `key` of a rule names: a pattern or a list of them, as `ignores` has.
+priv fn own_files(s: settings.Settings, path: Vec<str>, name: str, v: std.json.Value, key: str) -> Vec<Vec<str>> fails { settings.Bad } {
+    let .Some(given) = v.get_view(key) else { return [] }
+    if given.as_str() is .Some(one) { return [rojo.parts_of(one)] }
+    let all = project.texts(given.to_owned())
+    if !given.is_array() || all.len() != given.len() || all.len() == 0 { fail s.wrong_value(below(path, key), 0, "$name: \"$key\" is not a list of patterns") }
+    [rojo.parts_of(p) for p in all]
+}
+
+priv fn below(path: Vec<str>, key: str) -> Vec<str> {
+    let out = path.clone()
+    out.push(key.clone())
+    out
+}
+
+/// The text that the setting `key` of a rule is, when it is there.
+priv fn own_text(s: settings.Settings, path: Vec<str>, name: str, v: std.json.Value, key: str) -> Option<str> fails { settings.Bad } {
+    let .Some(given) = v.get_view(key) else { return .None }
+    let .Some(text) = given.as_str() else { fail s.wrong_value(below(path, key), 0, "$name: \"$key\" is not a text") }
+    if text.trim() == "" { fail s.wrong_value(below(path, key), 0, "$name: \"$key\" is empty") }
+    .Some(text.clone())
+}
+
+/// `bad` with the line of `pattern` that is wrong below it, and marks under the bytes `start..end`.
+priv fn marked(bad: settings.Bad, pattern: str, start: u64, end: u64) -> settings.Bad {
+    let at = std.num.min(start, pattern.len())
+    let from = at
+    while from > 0 && pattern.byte(from - 1) != '\n' { from -= 1 }
+    let to = at
+    while to < pattern.len() && pattern.byte(to) != '\n' { to += 1 }
+    let before = plain(pattern[from..at])
+    let wrong = plain(pattern[at..std.num.max(at, std.num.min(end, to))])
+    let marks = ""
+    for i in 0..before.len() { if syntax.utf16_units(before.byte(i)) > 0 { marks.push(" ") } }
+    let begun = marks.len()
+    for i in 0..wrong.len() { if syntax.utf16_units(wrong.byte(i)) > 0 { marks.push("~") } }
+    if marks.len() == begun { marks.push("~") }
+    settings.Bad { text: "${bad.text}\n  ${plain(pattern[from..to])}\n  $marks" }
+}
+
+priv fn hole_types(s: settings.Settings, path: Vec<str>, name: str, v: std.json.Value, holes: Holes) -> Vec<HoleType> fails { settings.Bad } {
+    let out: Vec<HoleType> = []
+    for (key, at, text) in by_hole(s, path, name, v, "types", holes)? {
+        if !holes.values[at] { fail s.wrong_key(below(path, key), "$name: \"types\" has $key, which only stands for a name or a type") }
+        if wrong_type(text) is .Some(wrong) { fail s.wrong_value(below(path, key), wrong.start, "$name: \"types\": ${plain(wrong.why)}") }
+        out.push(HoleType { hole: at, key: key.clone(), text: text.clone() })
+    }
+    out
+}
+
+priv fn hole_texts(s: settings.Settings, path: Vec<str>, name: str, v: std.json.Value, holes: Holes) -> Vec<(u64, Pattern)> fails { settings.Bad } {
+    let out: Vec<(u64, Pattern)> = []
+    for (key, at, text) in by_hole(s, path, name, v, "text", holes)? {
+        out.push((at, pattern_of(text) catch { Unclear { text: why } => fail s.wrong_value(below(path, key), 0, "$name: \"text\": cannot read the pattern: ${plain(why)}") }))
+    }
+    out
+}
+
+/// The members of the object `v`, the setting `key` of a rule: each the name of a hole, its place, and a text.
+priv fn by_hole(s: settings.Settings, path: Vec<str>, name: str, v: std.json.Value, setting: str, holes: Holes) -> Vec<(str, u64, str)> fails { settings.Bad } {
+    if !v.is_object() { fail s.wrong_value(path, 0, "$name: \"$setting\" is not an object") }
+    let out: Vec<(str, u64, str)> = []
+    for (key, given) in settings.entries(v) {
+        let hole = hole_name(key) ?? ""
+        let .Some(at) = holes.names.find_index({ h => h == hole }) else {
+            let why = if hole == "_" { "\"$setting\" has $$_, which stands for anything" } else { "\"$setting\" has ${plain(key)}, which is no hole of \"find\"" }
+            fail s.wrong_key(below(path, key), "$name: $why")
+        }
+        let .Some(text) = given.as_str() else { fail s.wrong_value(below(path, key), 0, "$name: \"$setting\": what $key needs is not a text") }
+        out.push((key.clone(), at, text.clone()))
+    }
+    out
+}
+
+/// Why `text` is not one type, as far as that shows without a program. Else it could be more than a type in the
+/// file that [[types_file]] writes.
+priv fn wrong_type(text: str) -> Option<Misread> {
+    let lead = "type T = "
+    let a = syntax.parse_file(syntax.Ast.new(), "type.ts", "$lead$text\n;") catch { syntax.Syntax { at, text: why } => { return .Some(misread_type(at.to_u64(), lead, text, why)) } }
+    if a.problems.len() > 0 { return .Some(misread_type(a.problems[0].start.to_u64(), lead, text, a.problems[0].text)) }
+    let stmts = a.children(a.files[0].root)
+    if stmts.len() > 1 { return .Some(misread_type(a.nodes[stmts[1]].start.to_u64(), lead, text, "this is more than a type")) }
+    .None
+}
+
+priv fn misread_type(at: u64, lead: str, text: str, why: str) -> Misread {
+    let start = std.num.min(std.num.max(at, lead.len()) - lead.len(), text.len())
+    Misread { start, end: start, why: why.clone() }
+}
+
+/// The parts of the message `text`, whose holes are among `holes`.
+priv fn message_parts(text: str, holes: Holes) -> Vec<MessagePart> fails { Misread } {
+    let out: Vec<MessagePart> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) != '$' {
+            i += 1
+            continue
+        }
+        let end = i + 1
+        while end < text.len() && syntax.is_word_part(text.byte(end)) { end += 1 }
+        let word = text[i..end].clone()
+        if word.starts_with("$$$$$$") { fail Misread { start: i, end, why: "cannot show $$$$$$" } }
+        if hole_name(word) is .Some(hole) {
+            let .Some(at) = holes.names.find_index({ h => h == hole }) else { fail Misread { start: i, end, why: if hole == "_" { "cannot show $$_" } else { "has $word, which \"find\" does not" } } }
+            if i > from { out.push(.Text(text[from..i].clone())) }
+            out.push(.Hole(at))
+            from = end
+        }
+        i = end
+    }
+    if from < text.len() { out.push(.Text(text[from..].clone())) }
+    out
+}
+
+/// `text` without control characters, which could rewrite what a terminal shows. A line break is a space, with
+/// the blanks behind it.
+priv fn plain(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        i += 1
+        if c == '\n' || c == '\t' {
+            out.push_byte(' ')
+            while c == '\n' && i < text.len() && text.byte(i) is ' ' | '\t' | '\r' | '\n' { i += 1 }
+        } else if c == 0xC2 && i < text.len() && text.byte(i) < 0xA0 {
+            i += 1
+        } else if c >= 32 && c != 127 {
+            out.push_byte(c)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+// ---- Types ----
+
+/// The name of the hidden file with the types of all rules, in the folder of the project.
+const TYPES_FILE: str = ".bloodmoon.json.types.ts"
+
+/// A file of the program that names every type the rules ask for, so that the checker reads them as any other
+/// code: its path and its text. Nothing when they ask for none.
+pub fn Config.types_file(c: Config, dir: str) -> Option<(str, str)> {
+    let (text, starts) = c.types_text()
+    if starts.len() == 0 { .None } else { .Some((rojo.join(dir, TYPES_FILE), text)) }
+}
+
+/// The text of that file, and where each type begins in it.
+pub fn Config.types_text(c: Config) -> (str, Vec<u64>) {
+    let out = ""
+    let starts: Vec<u64> = []
+    for r in c.own {
+        for t in r.types {
+            out.push("export type __own${starts.len()} = ")
+            starts.push(out.len())
+            // Behind a line break, as a comment may end the type.
+            out.push("${t.text}\n;\n")
+        }
+    }
+    (move out, move starts)
+}
+
+/// Learns the types that the rules ask for from file `file` of `a`, which is that of [[Config.types_file]] and was
+/// checked. What is wrong with one is told at its place in the settings `s`.
+pub fn Config.settle_types(mut config: Config, s: settings.Settings, a: syntax.Ast, mut c: check.Checker, file: u64) fails { settings.Bad } {
+    let starts = config.types_text().1
+    let wrong = [p.clone() for p in a.problems if p.file == file]
+    for d in c.diags { if a.file_of(d.node) == file { wrong.push(d.locate(a)) } }
+    for d in c.later { if a.file_of(d.node) == file { wrong.push(d.locate(a)) } }
+    syntax.tidy(mut wrong)
+    let nodes = a.children(a.files[file].root)
+    let at: u64 = 0
+    for r in mut config.own {
+        for t in mut r.types {
+            let end = starts[at] + t.text.len()
+            for p in wrong {
+                if p.start.to_u64() > end { continue }
+                let inside = std.num.max(p.start.to_u64(), starts[at]) - starts[at]
+                fail s.wrong_value(["lint", "own", r.name.clone(), "types", t.key.clone()], inside, "${r.name}: \"types\": ${plain(p.text)}")
+            }
+            if at < nodes.len() && a.nodes[nodes[at]].data is .Alias { ty, .. } { t.ty = c.type_node(a, ty) }
+            at += 1
+        }
+    }
+}
+
+// ---- Looking ----
+
+/// The rules of a project's own that look at one file.
+pub struct OwnLook {
+    /// By rule, among [[Config.own]]: how much it matters here.
+    levels: Vec<Level>
+    /// By what a pattern begins with, as [[start_of]] tells it: the rules that are on.
+    by_start: Vec<Vec<u64>>
+    /// The names that are expressions. Only known when a pattern is one.
+    uses: Set<u32> = Set.new()
+}
+
+/// The place of the rule `name` among those of the project's own.
+pub fn Config.own_index(c: Config, name: str) -> Option<u64> { c.own.find_index { r => r.name == name } }
+
+/// Gives an own rule the level that `v` says, in `rules` or in a comment. It has no options.
+priv fn own_level(v: std.json.Value) -> Level fails { Unclear } {
+    let given = v.clone()
+    if v.is_array() {
+        if v.len() > 1 { fail Unclear { text: "takes no options" } }
+        given = if v.at_view(0) is .Some(first) { first.to_owned() } else { .Null }
+    }
+    let .Some(level) = level_of(given) else { fail Unclear { text: "needs \"off\", \"warn\" or \"error\"" } }
+    level
+}
+
+/// The own rules for file `file`, whose comments say `said`, and what of them [[Directives.unused]] has to know.
+/// Those that need types wait for a file that was `checked`.
+pub fn Config.own_look(c: Config, a: syntax.Ast, file: u64, said: Directives, checked: bool, mut reach: Reach) -> OwnLook {
+    let out = OwnLook { levels: [r.level for r in c.own], by_start: [[] for _ in 0..KINDS] }
+    if c.own.len() == 0 { return out }
+    for (name, v) in said.sets {
+        let .Some(i) = c.own_index(name) else { continue }
+        out.levels[i] = own_level(v) catch { Unclear { .. } => out.levels[i] }
+    }
+    for i in 0..c.own.len() {
+        reach.own.push(c.own[i].name.clone())
+        if out.levels[i] == Level.Off { continue }
+        if !checked && c.own[i].types.len() > 0 {
+            reach.skipped.push(c.own[i].name.clone())
+            continue
+        }
+        if !c.own[i].looks_at(a.files[file].path, c.dir) {
+            // Whoever switches it off there says something of no use, as for a rule that is off.
+            continue
+        }
+        out.by_start[c.own[i].shape.start()].push(i)
+    }
+    // Names are the first kind.
+    if out.by_start[0].len() > 0 {
+        for u in names_of(a, file).uses {
+            if u.how is .Read | .Update | .Either | .Write { first: false } { out.uses.insert(u.id) }
+        }
+    }
+    out
+}
+
+/// Has the own rules look at the node `id`.
+pub fn Config.see_own(config: Config, look: OwnLook, a: syntax.Ast, mut c: check.Checker, id: u32, mut found: Vec<Finding>) {
+    let .Some(start) = start_of(a, id) else { return }
+    if start == 0 && !look.uses.contains(id) { return }
+    for i in look.by_start[start] {
+        let known: Vec<Option<Held>> = Vec.filled(config.own[i].holes, .None)
+        let .Some(f) = config.own[i].shape.fits(a, id, known) else { continue }
+        if !near_fits(config.own[i].near, a, id, mut f) || !texts_fit(config.own[i].texts, f.held, a) { continue }
+        // Asking whether a type fits is the most work, so it comes last.
+        if !types_fit(config.own[i].types, f.held, a, mut c) { continue }
+        let fix: Option<Edit> = if config.own[i].fix is .Some(x) { x.edit(a, id, f) } else { .None }
+        found.push(Finding { start: a.nodes[id].start, end: a.nodes[id].end, name: config.own[i].name.clone(), level: look.levels[i], text: message_of(config.own[i].message, f.held, a), fix: move fix })
+    }
+}
+
+/// Whether what a rule wants around the node `id` or in it is there, and what it does not want is not. What stands
+/// for its holes goes to `f`.
+priv fn near_fits(near: Vec<Near>, a: syntax.Ast, id: u32, mut f: Fit) -> bool {
+    for n in near {
+        let found: Option<Fit> = .None
+        if n.is_around {
+            let at = id
+            while found is .None && a.parent(at) != at {
+                at = a.parent(at)
+                found = n.shape.fits(a, at, f.held)
+            }
+        } else {
+            let left = a.children(id)
+            while found is .None && (try left.pop()).ok() is .Some(at) {
+                if start_of(a, at) is .Some(_) { found = n.shape.fits(a, at, f.held) }
+                a.add_children(at, mut left)
+            }
+        }
+        if (found is .Some(_)) != n.is_wanted { return false }
+        if move found is .Some(more) && n.is_wanted { f.held = more.held.clone() }
+    }
+    true
+}
+
+priv fn texts_fit(texts: Vec<(u64, Pattern)>, held: Vec<Option<Held>>, a: syntax.Ast) -> bool {
+    for (hole, wanted) in texts {
+        let .Some(h) = held[hole] else { return false }
+        if !wanted.fits(h.text(a)) { return false }
+    }
+    true
+}
+
+/// Whether one of `patterns` takes the file `path`, or a folder it is in.
+priv fn names_path(patterns: Vec<Vec<str>>, path: Vec<str>) -> bool { patterns.any { pattern => project.includes(pattern, path) || project.excludes(pattern, path) } }
+
+/// Whether the rule looks at the file `path`, when the settings are in the folder `dir`.
+pub fn OwnRule.looks_at(r: OwnRule, path: str, dir: str) -> bool {
+    if r.files.len() == 0 && r.not_files.len() == 0 { return true }
+    let parts = rojo.parts_of(if rojo.is_under(path, dir) { path[dir.len()..].clone() } else { path.clone() })
+    (r.files.len() == 0 || names_path(r.files, parts)) && !names_path(r.not_files, parts)
+}
+
+/// Whether what stands for each hole has the type it needs. `any` never has, or each one would be a finding, and
+/// neither has what never has a value.
+priv fn types_fit(types: Vec<HoleType>, held: Vec<Option<Held>>, a: syntax.Ast, mut c: check.Checker) -> bool {
+    let given: Vec<u32> = []
+    for t in types {
+        let .Some(h) = held[t.hole] else { return false }
+        let .Some(ty) = type_at(c, a, h.id) else { return false }
+        if c.t.kinds[ty] is .Any | .Never | .Later { .. } { return false }
+        given.push(ty)
+    }
+    for i in 0..types.len() {
+        if !c.assignable(a, given[i], types[i].ty) { return false }
+    }
+    true
+}
+
+priv fn message_of(message: Vec<MessagePart>, held: Vec<Option<Held>>, a: syntax.Ast) -> str {
+    let out = ""
+    for part in message {
+        match part {
+            .Text(text) => out.push(text)
+            .Hole(hole) => { if held[hole] is .Some(h) { out.push(h.text(a)) } }
+        }
+    }
+    plain(out)
+}

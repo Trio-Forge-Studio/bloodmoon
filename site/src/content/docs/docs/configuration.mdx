@@ -1,67 +1,102 @@
 ---
 title: Configuration
-description: "What Bloodmoon reads in tsconfig.json and package.json, what it requires, and what it writes."
+searchTitle: "Configuration: tsconfig.json, bloodmoon.json"
+description: "What Bloodmoon reads in tsconfig.json, package.json and bloodmoon.json: the options it requires, and those it does not follow yet."
 ---
 
 import { OptionList } from "../../../components/docs";
 
-Bloodmoon has no file of its own. It reads `tsconfig.json`, `package.json` and the
-[Rojo project](/docs/rojo/), as roblox-ts does.
+To build, Bloodmoon needs no settings of its own. It reads the three files that a roblox-ts project has:
 
-## What `tsconfig.json` must say
+- `tsconfig.json`: how to read your TypeScript, and where the Luau goes. This page is mostly about it.
+- `default.project.json`: where files go in Roblox. [See it in Studio](/docs/studio/) explains it.
+- `package.json`: the name of the project, and its packages.
 
-roblox-ts's rules. The template of `npm init roblox-ts` already follows them.
+A fourth one, [`bloodmoon.json`](#bloodmoonjson), is only for finding mistakes and for the layout of your code. You can do without it.
 
-| Option | Must be |
-|---|---|
-| `noLib` | `true` |
-| `strict` | `true` |
-| `module` | `"commonjs"` |
-| `moduleDetection` | `"force"` |
-| `moduleResolution` | `"Node"` |
-| `allowSyntheticDefaultImports` | `true` |
-| `typeRoots` | a list with a `node_modules/@rbxts` folder |
-| `rootDir` or `rootDirs` | set |
-| `outDir` | set |
+## A `tsconfig.json` to start from
 
-Bloodmoon lists every rule broken:
+```json title="tsconfig.json"
+{
+	"compilerOptions": {
+		"rootDir": "src",
+		"outDir": "out",
+
+		"strict": true,
+		"noLib": true,
+		"typeRoots": ["node_modules/@rbxts"],
+		"target": "ESNext",
+		"module": "commonjs",
+		"moduleDetection": "force",
+		"moduleResolution": "Node",
+		"allowSyntheticDefaultImports": true
+	},
+	"include": ["src"]
+}
+```
+
+## What it must say
+
+These rules are those of roblox-ts.
+
+| Option | Must be | Why |
+|---|---|---|
+| `rootDir` or `rootDirs` | Set | The folder with your code |
+| `outDir` | Set | The folder for the Luau |
+| `strict` | `true` | The Luau depends on what the checks find out |
+| `noLib` | `true` | Leaves out what only web pages have |
+| `typeRoots` | A list with a folder `node_modules/@rbxts` | Where the types of Roblox are |
+| `module` | `"commonjs"` | How files import one another |
+| `moduleDetection` | `"force"` | Each file is a module of its own |
+| `moduleResolution` | `"Node"` | How packages are found |
+| `allowSyntheticDefaultImports` | `true` | Allows `import React from "@rbxts/react"` |
+
+When a rule is broken, Bloodmoon names it:
 
 ```txt
 Invalid "tsconfig.json" configuration!
 https://roblox-ts.com/docs/quick-start#project-folder-setup
 - "strict" must be true
+- "moduleResolution" must be "Node"
 - "outDir" must be defined
 ```
 
+TypeScript 6 and newer no longer like `"moduleResolution": "Node"`. If your editor complains about that line, it uses its own
+TypeScript instead of the 5.9 of your project. [Common problems](/docs/problems/#my-editor-shows-errors-that-bloodmoon-does-not) has the
+repair.
+
 ## Not followed yet
 
-Rather than ignore an option, Bloodmoon stops and names it.
+Bloodmoon never ignores an option that changes the result. It stops and names it:
 
-Refused when on:
+```txt
+Bloodmoon does not support the compiler option "verbatimModuleSyntax" yet
+```
 
-<OptionList file="project/options.blood" name="NOT_ON" />
+Take the option out if you can. These are refused when they are on:
 
-Refused when off. Most are on by default, or under `strict`:
+<OptionList file="project/options.blood" name="NOT_ON" still={{ "0.1.0-alpha.2": ["erasableSyntaxOnly"] }} />
+
+These are refused when they are off. Most are on by themselves, since `strict` is on:
 
 <OptionList file="project/options.blood" name="NOT_OFF" />
 
-Refused when set at all:
+And these are refused with any value:
 
 <OptionList file="project/options.blood" after="for name in [" />
 
 ## The `rbxts` section
 
-The options of the [command line](/docs/command-line/), in `tsconfig.json`. The command line wins.
+The options of the [command line](/docs/command-line/) can stand in `tsconfig.json`, so that you need not type them. The
+section is beside `compilerOptions`, not in it:
 
-```jsonc
+```json title="tsconfig.json"
 {
-	"compilerOptions": { "…": "…" },
+	"compilerOptions": {},
 	"rbxts": {
 		"type": "game",
 		"includePath": "include",
-		"rojo": "default.project.json",
-		"noInclude": false,
-		"luau": true
+		"rojo": "default.project.json"
 	}
 }
 ```
@@ -69,42 +104,64 @@ The options of the [command line](/docs/command-line/), in `tsconfig.json`. The 
 | Key | Value |
 |---|---|
 | `type` | `"game"`, `"model"` or `"package"` |
-| `includePath`, `rojo` | A path from that `tsconfig.json` |
+| `includePath`, `rojo` | A path that starts at the folder of `tsconfig.json` |
 | `noInclude`, `luau`, `writeOnlyChanged`, `writeTransformedFiles`, `allowCommentDirectives`, `optimizedLoops`, `logTruthyChanges` | `true` or `false` |
 
 ## Project types
 
-The first that fits:
+A project is one of three things. Bloodmoon takes the first line that fits:
 
-1. `--type`, or `type` in the `rbxts` section.
-2. A **package**, when the `name` in `package.json` has a scope, as `@scope/name`.
-3. A **game**, when the root of the Rojo project is a `DataModel`.
-4. A **model** otherwise.
+1. What `--type` says, or `type` in the section `rbxts`.
+2. A **package**, when the `name` in `package.json` has a scope, such as `@rbxts/moon`. Others install it from npm, so
+   `include/` is not written.
+3. A **game**, when the root of the Rojo project is `"$className": "DataModel"`. The Luau finds files by their full place, as in
+   `game.ReplicatedStorage.TS.moon`.
+4. A **model**, otherwise: something that is put into a game later. The Luau finds files from where it is itself.
 
 ## Transformers
 
-`plugins` may list Flamework's, `rbxts-transform-debug` and `rbxts-transform-env`. See
-[Transformers](/docs/transformers/).
+`plugins` may list Flamework's, `rbxts-transform-debug` and `rbxts-transform-env`. [Transformers](/docs/transformers/) says what they do.
 
 ## JSX
 
+JSX describes interfaces, see [UI with React](/docs/react/).
+
 | Option | What it does |
 |---|---|
-| `"jsx": "react"` | Turns JSX on, for `.tsx` files |
-| `jsxFactory` | What each element calls. Default `React.createElement` |
-| `jsxFragmentFactory` | What `<>…</>` passes as its tag |
-| `reactNamespace` | Calls `NAMESPACE.createElement` instead |
-| `/** @jsx f */`, `/** @jsxFrag F */` | The same, for one file |
+| `"jsx": "react"` | Turns JSX on, for files that end in `.tsx`. The other values make the same Luau, but `"react-jsx"` asks for a file that `@rbxts/react` does not have |
+| `jsxFactory` | The function that each element calls. Without it, `React.createElement` |
+| `jsxFragmentFactory` | What `<>…</>` becomes, for React `React.Fragment` |
+| `reactNamespace` | Calls `createElement` of that name instead of `React` |
 
-Other values of `"jsx"`, and `jsxImportSource`, are not followed yet.
+A comment at the top of a file does the same for that file: `/** @jsx f */` and `/** @jsxFrag F */`.
 
-## What is written
+## `bloodmoon.json`
 
-| Where | What |
-|---|---|
-| `outDir` | One Luau file for each TypeScript file. `index` becomes `init` |
-| `outDir` | The other files of `rootDir`, copied |
-| `include/` | What every script needs from roblox-ts. Not for packages |
-| `outDir` | Files whose source is gone are removed |
+[`bloodmoon lint`](/docs/lint/) and [`bloodmoon fmt`](/docs/format/) work without settings. To change something, make this file beside
+`tsconfig.json`. Take only the part you need:
 
-When the code has errors, only `include/` is written.
+```json title="bloodmoon.json"
+{
+	// Which mistakes to look for
+	"lint": {
+		"rules": { "prefer-const": "off" },
+		"ignores": ["src/generated"]
+	},
+	// How the code is laid out
+	"format": {
+		"useTabs": true,
+		"printWidth": 100
+	}
+}
+```
+
+| Section | What goes in | More |
+|---|---|---|
+| `lint` | `rules`, `ignores`, `recommended`, `reportUnusedDisableDirectives` | [Find mistakes](/docs/lint/#choose-the-rules) |
+| `format` | The options of Prettier, with the names they have there | [Format your code](/docs/format/#choose-the-layout) |
+
+The file may hold comments. When there is none beside `tsconfig.json`, the nearest one in a folder above counts.
+
+## What is written, and where
+
+[Build and watch](/docs/build-and-watch/#the-folders-it-writes) lists the folders.

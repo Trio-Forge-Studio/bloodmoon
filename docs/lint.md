@@ -41,7 +41,8 @@ file counts. It may hold comments. Without it, the rules below are as their colu
   linter says so, unless the compiler refuses what it is about anyway (`lint/needless.blood`). An option
   that a rule does not have here is refused.
 - `ignores`: files and folders to leave alone, from the folder of `bloodmoon.json`.
-- `recommended`: with `false`, only the rules that `rules` names run. Else the others are as in the
+- `own`: [rules of the project's own](#rules-of-your-own).
+- `recommended`: with `false`, only the rules that `rules` names run, and those of `own`. Else the others are as in the
   configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
   the plugin's `recommended`, one over the other (`lint/presets.blood`).
 - `reportUnusedDisableDirectives`: `off`, `warn` or `error` for [comments that silence nothing](#comments-that-silence-nothing),
@@ -89,6 +90,123 @@ Only the first and the third hold for `bloodmoon-disable` and its kin: ESLint do
 
 A comment over several lines that stands between code leaves a line break, not a space. Without one,
 `return /* ... */ a` would return something else.
+
+## Rules of your own
+
+A project can forbid what only it forbids, with a piece of code that has holes:
+
+```jsonc
+{
+	"lint": {
+		"own": {
+			"game/no-player-key": {
+				"find": "$MAP.set($KEY, $VALUE)",
+				"types": { "$KEY": "Player" },
+				"message": "$KEY is a Player, and stays in memory after leaving. Use $KEY.UserId."
+			},
+			"game/no-print": { "find": "print($$$)", "message": "Use the logger." }
+		},
+		"rules": { "game/no-print": "warn" }
+	}
+}
+```
+
+- **The name** has two parts, as in `game/no-print`. The first is none that the rules here have, nor `eslint` or
+  `bloodmoon`. A rule is an `error`, also with `"recommended": false`, until `rules` or a comment says otherwise. It has
+  no options. Comments, `--json` and what is said of comments that silence nothing know it by its name.
+- **`find`** is an expression, or with a `;` at its end a statement: `$EVENT.Connect($$$);` finds only a call whose result
+  is dropped. White space, comments, quotes and parentheses around an expression do not count. Type arguments that the
+  pattern does not have are no matter either: `use($X)` finds `use<number>(1)`. `a?.b` is not `a.b`.
+- **Holes** are written in capitals. `$NAME` stands for one expression, or for the name behind a dot. The same one twice
+  must be the same code. `$_` is one that nobody asks about, also when it is there twice. `$$$` stands for any number of
+  arguments. Other names that begin with `$`, such as `$print`, are names.
+- **`types`** says which type a hole needs, in TypeScript. It fits when its value could be assigned to that type, as it
+  is known at that place: `string | undefined` does not fit `string`, but does inside `if (name)`. `any` never fits, nor
+  does `never`. What `import("...")` names is looked for from the folder of the project. A rule with types does not
+  look at files that have none, such as declaration files.
+- **`message`** is what to say. `$NAME` in it is the code that stands there. Line breaks become spaces, and other control
+  characters are left out.
+
+### Conditions
+
+What else a rule can ask for. All of them have to hold:
+
+```jsonc
+"game/keep-connections": {
+	"find": "$EVENT.Connect($$$);",
+	"types": { "$EVENT": "RBXScriptSignal" },
+	"inside": "class $_ { destroy() { $$$ } }",
+	"not files": "src/tests",
+	"message": "Nothing keeps this connection, so destroy() cannot end it."
+}
+```
+
+- **`inside`** and **`has`** are patterns too: for something around what was found, however far, and for something in it.
+  `not inside` and `not has` want that there is none. A hole that `find` has as well must be the same code. One that
+  only `inside` or `has` has can stand in `types`, `text`, `message` and `fix`. The nearest that fits counts.
+- **`text`** has a regular expression for the text of a hole, which fits when it is anywhere in it:
+  `"text": { "$NAME": "^_" }`.
+- **`files`** and **`not files`** say where to look: a pattern or a list of them, written as in `ignores`.
+
+### Fixes
+
+`fix` is what `--fix` puts there instead, with the holes in it:
+
+```jsonc
+"game/parent-last": {
+	"find": "const $NAME = new Instance($CLASS, $PARENT);",
+	"fix": "const $NAME = new Instance($CLASS);\n$NAME.Parent = $PARENT;",
+	"message": "Set Parent after the other properties."
+}
+```
+
+It is an expression when `find` is one, and else any number of statements; with `""` the statement goes. Code gets
+parentheses where it needs them: with `$X / 2`, `half(a + b)` becomes `(a + b) / 2`. Later lines get the indentation of
+the first. Whether the new code does the same is for the author of the rule to know. The linter sees to the rest:
+there is no fix where a comment would be lost, where the code has something that the pattern does not say (`export`, a type,
+another member), or where several statements would stand where only one can, as behind `if (a)`. A fix that leaves a
+file that does not parse is not made, and `--fix` says of which rule it was. One that brings a type error is taken back,
+[as with every rule](#what---fix-promises).
+
+### Examples
+
+A rule can carry examples, which `bloodmoon lint --test-rules` tries:
+
+```jsonc
+"valid": ["const p = new Instance(\"Part\");"],
+"invalid": [
+	{
+		"code": "const p = new Instance(\"Part\", game.Workspace);",
+		"fixed": "const p = new Instance(\"Part\");\np.Parent = game.Workspace;"
+	}
+]
+```
+
+In `valid` the rule finds nothing, in `invalid` something. An example there is a text, or an object with what the fix
+makes of it. Each is a file of its own in the folder of the project, with the project's packages and types, and nothing
+is written. `files` does not count for them, nor does the level of the rule. The command ends with 0 when all are as they
+should be, with 1 when one is not, which it tells at its place in `bloodmoon.json`, and with 2 when it could not look.
+
+### What a pattern can have
+
+- Names, `this`, `super`, strings, numbers, `true`, `false`, `null`, templates, arrays and objects.
+- Members, `a[b]`, calls, `new`, operators, assignments, `a ? b : c`, `as` and `!`.
+- Functions, arrow functions and classes with their members, but not what a class `extends`.
+- `const`, `let`, `if`, `while`, `for (… of …)`, `return`, `throw` and blocks.
+- Names of types, such as `any` in `$X as any`.
+
+Anything else is not supported yet, and the linter says so. `$$$` can also stand for statements, for the items of an array or the
+members of an object, once in each list, and others can follow it. The members of an object can be in any order, and so
+can those of a class, which may have more than the pattern says.
+
+A mistake in a rule ends the run with 2 before any file is looked at, and is told at its place:
+
+```
+bloodmoon.json:6:25: error: game/no-player-key: "types": Cannot find name 'Plyer'. Did you mean 'Player'?
+```
+
+Patterns cannot count, follow a value, or see whether a name is Roblox's or the file's own. A rule has one `find`: a list of
+several is not supported yet. [The design](lint-custom-rules.md) says why it is all like this.
 
 ## Rules of eslint-plugin-roblox-ts
 
@@ -325,9 +443,31 @@ it. Here that is a use.
 before a module that is imported for its effects and behind one that is imported with `type`. It sorts as English does,
 but puts names with letters that English does not have behind the others, by their bytes. Like the real one it moves
 imports whose modules do something when they load, but for `import "a"`, which keep their order among themselves.
+Modules load in the order of the imports and of `export ... from`, so look at that order after `--fix` of this rule or of
+`simple-import-sort/exports` if some of yours do something when they load.
 
 An option that is a regular expression means what it does in JavaScript, with the flag `u`. What our engine cannot do is
 refused: `(?=...)`, `(?<=...)`, `(?!...)` around more than one character, `\1` and `\p{...}`.
+
+## What `--fix` promises
+
+`--fix` brings no new type error, anywhere in the project. After its changes, and before it writes a file, it checks the
+whole project again, also when only some files were asked for. Where an error is there that was not there before, it
+takes back what it did in that file. When it did nothing there, it takes back the nearest file it changed among those
+that the file imports. When there is none, it takes back everything. It says so, with the error and the rules that had
+something to fix in the file:
+
+```
+src/a.ts: the fixes in this file were taken back, since they would bring an error of types in src/b.ts: TS2322: Type 'string' is not assignable to type 'number'. They came from: curly, prefer-const. With the right one of these off, --fix makes the others.
+```
+
+The problems are still reported. Errors that were there before stay, and hold nothing back. When a fix gives one of them
+another text, it counts as new.
+
+This is about type errors alone. `--fix` does not look for:
+
+- what roblox-ts refuses in code without a type error, which the next build tells;
+- code that behaves otherwise. Some fixes mean to change that, such as `wait()` to `task.wait()`.
 
 ## Fixes that are held back
 
@@ -351,6 +491,10 @@ same, also in its spaces.
 - `misleading-lua-tuple-checks`: after a line that ends without a semicolon, `x = get()` becomes
   `;[x] = get()`, and `a as T && b` becomes `;(a as T)[0] && b`. `(x) = get()` becomes `[x] = get()`, not
   `([x]) = get()`. None for a type of the program's own called `LuaTuple` that is no array.
+  `const x = get()` becomes `const [x] = get()` only where the program just asks whether there is an `x`, as in `if (x)`.
+  Where it reads more, as in `x[1]`, `use(x)` and `return x`, or gives `x` something else later, there is none, and `if (x)`
+  becomes `if (x[0])`. Then the plugin's fixes do both at once: `const [x] = get()` and `if (x[0])`. `x = get()` has one where
+  `x` takes only the first value, as `let x: boolean` does.
 - `no-any`: none without `fixToUnknown`, and none where `unknown` does not do for `any`: in the parameters of a
   function type, as in `(...args: any[]) => void`, for `any` in `T[any]`, `[K in any]`, `Record<any, T>` and
   `any extends T ? A : B`, and for a cast to `any` in a place that asks for a type.
@@ -374,7 +518,11 @@ same, also in its spaces.
   the type tells what other code returns: in `() => LuaTuple<[T]>`, `type A = LuaTuple<[T]>`,
   `IterableFunction<LuaTuple<[T]>>` and `f<LuaTuple<[T]>>()`, on an overload, in a class that implements an
   interface, and on a function that is an argument or in an object. `$tuple` has a fix only when the function
-  around it has one. None for a `LuaTuple` or `$tuple` of the program's own.
+  around it has one. None for a `LuaTuple` or `$tuple` of the program's own. None for `LuaTuple<[boolean, any]>`, nor
+  for `LuaTuple<[boolean, T]>` where `T` is a type parameter, which may be given an `any`: roblox-ts refuses
+  `const [a, b] = get()` where `get` returns a list with an `any`, and takes a tuple with one. None for
+  `LuaTuple<A | B>`, also behind a name for the type: with `[true, ...Array<defined>] | [false, ...Array<undefined>]`,
+  `x[1] as defined` after `if (x[0] === false)` is right for the tuple and an error for the list.
 - `prefer-get-players`: none for a `Players` that is not known to have `GetPlayers`.
 - `prefer-task-library`: none where `wait`, `delay` or `spawn` is a function of the program's own, or one that
   `declare global` gives other parameters, or where the file has another `task`.
@@ -395,7 +543,8 @@ same, also in its spaces.
   and `Infinity`, unless they are the library's. Roblox has none of them, so they are the program's own, and
   without its type `a` may get another. None for `const a: number = 2` and the like either: without its type
   `a` is 2 and no `number`, and `a === 1` is an error. None for `let a: undefined = undefined`, which would be
-  `any`.
+  `any`. None for the parameter of a function that something takes, as in `use((n: number = 1) => n)`: without its type `n`
+  has the one that `use` asks for, which may be `any`.
 - `@typescript-eslint/no-wrapper-object-types`: none for `String` and `Number`. A condition on a `string` also asks
   whether it is empty, one on a `number` whether it is 0, and one on a `String` or a `Number` neither, so that the
   code would do something else. None for a type of the program's own that it declares for all files.
@@ -418,7 +567,9 @@ same, also in its spaces.
   where `a` is assigned: from there on `a` is a `number`, and without the `!` it is not. None in what a generic call
   is given, as in `state({ a: 1 as number | undefined })`, whose type may follow from it. None for
   `let a = (b ? "x" : "y") as "x" | "y"`, which would be any `string`. None for `({ x } = {} as T) => x`,
-  where `T` says what `x` is, nor for `[a, b] = c as T`, which tells what `a` and `b` are from there on. None where
+  where `T` says what `x` is, nor for `[a, b] = c as T`, which tells what `a` and `b` are from there on. None for
+  `new Box() as Box<string>`, where nothing else says that it holds a `string`, nor for `new Box(0 as number)`, which would hold
+  a `0`. None for `(a.b as number) = 1`, which also passes where `b` is `readonly`. None where
   the next line would belong to it, as in `const a = b as F` with `(c)` below. `a === (b ?? c) as unknown as T` becomes `a === (b ?? c)`, not
   `a === b ?? c`. `return<T>a` becomes `return a`, and `a!in b` becomes `a in b`.
 - `@typescript-eslint/return-await`: none for `return await // why` with the value on the next line. Without the
@@ -447,3 +598,8 @@ same, also in its spaces.
 3. `blood test lint/golden_tests.blood`, then the table above.
 4. `node oracle-lint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
    `golden/public.json`: rule, place and text of every problem.
+5. For a rule with a fix, `node oracle-lint/fixes.mjs` builds the public projects, repairs them with `--fix` and builds them
+   again. A new error is a mistake of ours, and so are fixes that `--fix` took back because they would have brought one, and
+   a second `--fix` that still changes something. It tells two things apart: a project that builds before shows also what
+   became of its Luau, and one that has errors before shows only whether the types say more than they did. What changed is
+   in `oracle/fixed`, rule by rule.

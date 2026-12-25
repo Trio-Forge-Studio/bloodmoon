@@ -1,99 +1,28 @@
 ---
 // The time and memory of a full build of the benchmark's medium game with roblox-ts, rbxts-rs and
-// Bloodmoon, without and with Flamework, and the time of a build again with nothing changed.
-// Read from benchmark/results/*.json while building: each variant comes from the newest run
-// that has all three, and is left out unless every build finished and Bloodmoon's output was
-// the same as roblox-ts's for every file. The text below says where rbxts-rs is the faster one. The "nothing changed" panel shows only when every
-// variant shown has it. With nothing to show, the section is not there. See site/README.md.
-import { listRepo, readRepo } from "../lib/golden";
+// Bloodmoon, without and with Flamework, and the time of a build again with nothing changed: see
+// lib/benchmark.ts. The "nothing changed" panel shows only when every variant has it. With nothing to
+// show, the section is not there. What the bars do not say, such as where rbxts-rs is the faster
+// one, is on the page about speed (docs/SpeedNotes.astro) and in benchmark/README.md, behind the link.
+import { rows, seconds, type Row } from "../lib/benchmark";
 import { repo } from "../lib/site";
 
-interface Stat {
-	median: number;
-	min: number;
-	max: number;
-}
-interface Scenario {
-	complete?: boolean;
-	right?: boolean;
-	wall: Stat;
-	rss: Stat;
-	check?: { identical: number; different: number; missing: number };
-}
-interface Results {
-	started: string;
-	settings: { runs: number };
-	versions: Record<string, { label: string }>;
-	sizes: Record<string, { files?: Record<string, number>; variants: Record<string, Record<string, { scenarios?: Record<string, Scenario> }>> }>;
-}
-
-/** The benchmark's names: the size, the compiler held as the reference, and Bloodmoon. */
-const size = "medium";
-const them = "roblox-ts-dev";
-const us = "bloodmoon";
-/** The other native compiler, and what builds Flamework with it: version 2, where the others have 1. */
-const shown = [
-	{ variant: "plain", label: "Without Flamework", other: { variant: "plain", id: "rbxts-rs" } },
-	{ variant: "flamework-v1", label: "With Flamework", other: { variant: "flamework-v2", id: "flamework-rs" } },
-];
-
-const runs = listRepo("benchmark/results")
-	.filter((f) => f.endsWith(".json"))
-	.map((f) => JSON.parse(readRepo(`benchmark/results/${f}`)) as Results)
-	.sort((a, b) => b.started.localeCompare(a.started));
-
-const usable = (s?: Scenario) => s !== undefined && s.complete !== false && s.right !== false && !!s.wall && !!s.rss;
-const same = (s?: Scenario) => usable(s) && s!.check?.different === 0 && s!.check?.missing === 0;
-const scenario = (run: Results, of: string, variant: string, id: string, name: string) =>
-	run.sizes?.[of]?.variants?.[variant]?.[id]?.scenarios?.[name];
-
-const rows = shown.flatMap(({ variant, label, other }) => {
-	for (const run of runs) {
-		const full = [scenario(run, size, variant, them, "full"), scenario(run, size, other.variant, other.id, "full"), scenario(run, size, variant, us, "full")];
-		if (!full.every(usable) || !same(full[2])) continue;
-		const noop = [scenario(run, size, variant, them, "noop"), scenario(run, size, other.variant, other.id, "noop"), scenario(run, size, variant, us, "noop")];
-		return [
-			{
-				label,
-				files: run.sizes[size].files?.[variant],
-				time: full.map((s) => s!.wall.median),
-				again: noop.every(usable) && same(noop[2]) ? noop.map((s) => s!.wall.median) : undefined,
-				memory: full.map((s) => s!.rss.median / 2 ** 20),
-				full,
-				run,
-			},
-		];
-	}
-	return [];
-});
-
-const times = Math.floor(Math.min(...rows.map((r) => r.time[0] / r.time[2])));
-const lighter = Math.floor(Math.min(...rows.map((r) => r.memory[0] / r.memory[2])));
-const seconds = (s: number) => `${s < 0.1 ? s.toFixed(2) : s.toFixed(1)} s`;
-const mebibytes = (m: number) => `${Math.round(m)} MiB`;
-// A build again with nothing changed, when every variant shown has it.
-const again = rows.length > 0 && rows.every((r) => r.again) ? Math.max(...rows.map((r) => r.again![2])) : undefined;
+const time = (r: Row) => r.full.map((s) => s.wall.median);
+const memory = (r: Row) => r.full.map((s) => s.rss.median / 2 ** 20);
+const again = (r: Row) => r.again!.map((s) => s.wall.median);
+const times = Math.floor(Math.min(...rows.map((r) => time(r)[0] / time(r)[2])));
+const lighter = Math.floor(Math.min(...rows.map((r) => memory(r)[0] / memory(r)[2])));
+const noop = rows.length > 0 && rows.every((r) => r.again) ? Math.max(...rows.map((r) => again(r)[2])) : undefined;
 const metrics = [
-	{ title: "Full build", unit: seconds, key: "time" as const },
-	...(again !== undefined ? [{ title: "Again, nothing changed", unit: seconds, key: "again" as const }] : []),
-	{ title: "Peak memory", unit: mebibytes, key: "memory" as const },
+	{ title: "Full build", unit: seconds, of: time },
+	...(noop !== undefined ? [{ title: "Again, nothing changed", unit: seconds, of: again }] : []),
+	{ title: "Peak memory", unit: (m: number) => `${Math.round(m)} MiB`, of: memory },
 ];
 const names = [
 	{ name: "roblox-ts", bar: "them" },
 	{ name: "rbxts-rs", bar: "other" },
 	{ name: "Bloodmoon", bar: "us" },
 ];
-const files = rows.map((r) => r.files).filter((n) => n !== undefined);
-
-// What the bars do not show of rbxts-rs, wherever it is the faster one.
-const plain = rows.find((r) => r.label === shown[0].label);
-const flamework = rows.find((r) => r.label === shown[1].label);
-const large = runs.find((r) => usable(scenario(r, "large", "plain", "rbxts-rs", "full")) && same(scenario(r, "large", "plain", us, "full")));
-const largeTimes = large && ["rbxts-rs", us].map((id) => scenario(large, "large", "plain", id, "full")!.wall.median);
-const edit = flamework && [scenario(flamework.run, size, "flamework-v2", "flamework-rs", "leaf"), scenario(flamework.run, size, "flamework-v1", us, "leaf")];
-const range = (s: Scenario) => `${s.wall.min.toFixed(1)} to ${seconds(s.wall.max)}`;
-const day = (r: Results) => new Date(r.started).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-const version = plain?.run.versions["rbxts-rs"]?.label;
 ---
 
 {
@@ -103,12 +32,12 @@ const version = plain?.run.versions["rbxts-rs"]?.label;
 				<h2 id="speed-title">
 					A full build, {times} times faster than roblox-ts
 					<span class="sub">
-						with {lighter} times less memory{again !== undefined && `, and ${seconds(again)} when nothing changed`}
+						with {lighter} times less memory{noop !== undefined && `, and ${seconds(noop)} when nothing changed`}
 					</span>
 				</h2>
 				<div class="metrics" style={`--panels:${metrics.length}`}>
 					{metrics.map((m) => {
-						const max = Math.max(...rows.flatMap((r) => r[m.key]!));
+						const max = Math.max(...rows.flatMap(m.of));
 						return (
 							<figure class="metric">
 								<figcaption>{m.title}</figcaption>
@@ -119,9 +48,9 @@ const version = plain?.run.versions["rbxts-rs"]?.label;
 											<p class="bar-row">
 												<span class="who">{name}</span>
 												<span class="track">
-													<span class:list={["bar", bar]} style={`--w:${(r[m.key]![i] / max) * 100}%`} />
+													<span class:list={["bar", bar]} style={`--w:${(m.of(r)[i] / max) * 100}%`} />
 												</span>
-												<span class:list={["value", { "us-value": bar === "us" }]}>{m.unit(r[m.key]![i])}</span>
+												<span class:list={["value", { "us-value": bar === "us" }]}>{m.unit(m.of(r)[i])}</span>
 											</p>
 										))}
 									</div>
@@ -130,43 +59,9 @@ const version = plain?.run.versions["rbxts-rs"]?.label;
 						);
 					})}
 				</div>
-				<div class="note">
-					<p>
-						<a href="https://github.com/rbxts-rs/rbxts-rs">rbxts-rs</a> is another native compiler for roblox-ts games, and a
-						fast one.
-						{largeTimes && largeTimes[0] < largeTimes[1] && (
-							<>
-								{" "}On a game of {large!.sizes.large.files?.plain?.toLocaleString("en")} files it is ahead of Bloodmoon:{" "}
-								{seconds(largeTimes[0])} against {seconds(largeTimes[1])}.
-							</>
-						)}
-						{edit && edit.every(usable) && edit[0]!.wall.median < edit[1]!.wall.median && (
-							<>
-								{" "}With Flamework it is ahead too, most of all after a small edit: {seconds(edit[0]!.wall.median)} against{" "}
-								{seconds(edit[1]!.wall.median)}. It builds Flamework 2, the other two Flamework 1.
-							</>
-						)}
-						{plain && plain.full[1]!.check!.different > 0 && (
-							<>
-								{" "}Its Luau differs from that of roblox-ts in {plain.full[1]!.check!.different} of{" "}
-								{plain.full[1]!.check!.different + plain.full[1]!.check!.identical} files, on purpose, as it documents. Bloodmoon's is
-								the same in all of them.
-							</>
-						)}
-					</p>
-					<p>
-						A game of {files.length ? `${Math.max(...files)} TypeScript files` : "medium size"}, on a shared Linux server,{" "}
-						{day(rows[0].run)}: the median of {rows[0].run.settings.runs} builds with roblox-ts@next, {version} and Bloodmoon of that
-						day.
-						{plain && (
-							<>
-								{" "}Other programs ran beside them, which slows rbxts-rs most, as it uses several cores: without Flamework it took{" "}
-								{range(plain.full[1]!)}, Bloodmoon {range(plain.full[2]!)}.
-							</>
-						)}
-						{" "}<a href={`${repo}/tree/main/benchmark#readme`}>How it was measured</a>
-					</p>
-				</div>
+				<p class="how">
+					<a href={`${repo}/tree/main/benchmark#readme`}>How it was benchmarked</a>
+				</p>
 			</div>
 		</section>
 	)
@@ -254,17 +149,9 @@ const version = plain?.run.versions["rbxts-rs"]?.label;
 	.us-value {
 		color: var(--bm-ink);
 	}
-	.note {
+	.how {
 		margin: 1rem 0 0;
-		font-size: 0.8125rem;
-		color: var(--bm-muted);
-		max-width: 60rem;
-	}
-	.note p {
-		margin: 0 0 0.6rem;
-	}
-	.note a {
-		color: var(--bm-red-strong);
+		font-size: 0.875rem;
 	}
 	@media (max-width: 60rem) {
 		.metrics {

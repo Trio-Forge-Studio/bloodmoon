@@ -271,7 +271,7 @@ test "any becomes unknown where that means the same" {
 test "tuples become arrays where the function is at hand" {
     provide { std.sys.Host } {
         let library = bloodmoon.installed()?
-        let head = "declare const given: LuaTuple<[number, string]>;\ndeclare const plain: [number, string];\ndeclare const some: unknown;\ndeclare function use<T>(...args: Array<unknown>): number;\ninterface Pairs { get(): LuaTuple<[number]> }\nexport function all() {"
+        let head = "declare const given: LuaTuple<[number, string]>;\ndeclare const plain: [number, string];\ndeclare const some: unknown;\ndeclare function use<T>(...args: Array<unknown>): number;\ninterface Pairs { get(): LuaTuple<[number]> }\ntype Either = [true, number] | [false, string];\nexport function all() {"
         assert repairs(library, "roblox-ts/no-user-defined-lua-tuple", head, [
             pair("function a(): LuaTuple<[number, string]> { return $$tuple(1, \"a\"); }", "function a(): [number, string] { return [1, \"a\"]; }"),
             pair("function b(): LuaTuple<[number]> { return $$tuple((use(), 2)); }", "function b(): [number] { return [(use(), 2)]; }"),
@@ -282,7 +282,7 @@ test "tuples become arrays where the function is at hand" {
             pair("const g = given /* why */ as LuaTuple<[number, string]>;", "const g = given /* why */ ;"),
             pair("const h: LuaTuple<[number, string]> = given;", "const h: [number, string] = given;"),
             pair("class I { get(): LuaTuple<[number]> { return $$tuple(1); } }", "class I { get(): [number] { return [1]; } }"),
-            pair("let j: LuaTuple<[number] | [string]>;", "let j: [number] | [string];"),
+            left("let j: LuaTuple<[number] | [string]>;"),
             left("let k: LuaTuple<[number] | [string]>[];"),
             left("const l = some as LuaTuple<[number]>;"),
             left("const m = (given as unknown) as LuaTuple<[number]>;"),
@@ -294,7 +294,15 @@ test "tuples become arrays where the function is at hand" {
             left("use((): LuaTuple<[number]> => $$tuple(1));"),
             left("const r = () => { return $$tuple(1); };"),
             left("function s(value: string): LuaTuple<[number]>;\nfunction s(value: number): LuaTuple<[number]>;\nfunction s(value: unknown): LuaTuple<[number]> { return $$tuple(1); }"),
-            left("let t: LuaTuple</* why */ [number]>;")
+            left("let t: LuaTuple</* why */ [number]>;"),
+            left("function u(): LuaTuple<[boolean, any]> { return $$tuple(true, 1); }"),
+            left("function v(): LuaTuple<[boolean, ...Array<any>]> { return $$tuple(true, 1); }"),
+            left("function w<T>(value: T): LuaTuple<[boolean, T | undefined]> { return $$tuple(true, value); }"),
+            left("function z(): LuaTuple<Either> { return $$tuple(true, 1); }"),
+            left("let aa: LuaTuple<Either> = $$tuple(true, 1);"),
+            pair("let bb: LuaTuple<[Either, number | string]>;", "let bb: [Either, number | string];"),
+            left("function x<T extends Array<unknown>>(value: T): LuaTuple<T> { return $$tuple(...value) as LuaTuple<T>; }"),
+            pair("function y<T>(value: T): LuaTuple<[boolean, Array<any>, Array<T>]> { return $$tuple(true, [], [value]); }", "function y<T>(value: T): [boolean, Array<any>, Array<T>] { return [true, [], [value]]; }")
         ])
         assert repairs(library, "roblox-ts/no-user-defined-lua-tuple", "type LuaTuple<T> = { first: T };\nfunction $$tuple(value: number): LuaTuple<[number]> { return { first: [value] }; }\nexport function all() {", [
             left("function a(): LuaTuple<[number]> { return $$tuple(1); }"),
@@ -328,6 +336,23 @@ test "names of JavaScript that Roblox does not have are neither written nor trus
             pair("const g: string = `$${e}`;", "const g = `$${e}`;")
         ])
         assert repairs(library, "@typescript-eslint/no-inferrable-types", "declare global { function String(value: unknown): \"a\" | \"b\" }\nexport function all() {", [left("let a: string = String(1);")])
+    }
+}
+
+test "a parameter keeps its type where its function is asked for" {
+    provide { std.sys.Host } {
+        let head = "declare function use<T extends (...args: Array<any>) => any>(f: T): T;\ndeclare let loose: (n?: number | string) => void;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/no-inferrable-types", head, [
+            left("use((n: number = 1) => n < 2);"),
+            left("loose = (n: number = 1) => print(n);"),
+            left("const a: typeof loose = (n: number = 1) => print(n);"),
+            left("const b = ((n: number = 1) => n < 2) as (n?: number) => boolean;"),
+            left("use((n: { m: () => void } = { m() { use(function (o: boolean = true) { return o; }); } }) => n);"),
+            pair("const c = (n: number = 1) => n < 2;", "const c = (n = 1) => n < 2;"),
+            pair("const d = { e: (n: number = 1) => n, f(n: string = \"\") { return n; } };", "const d = { e: (n = 1) => n, f(n = \"\") { return n; } };"),
+            pair("function g(n: number = 1) { return n; }", "function g(n = 1) { return n; }"),
+            pair("use(class { h(n: number = 1) { return n; } } as never);", "use(class { h(n = 1) { return n; } } as never);")
+        ])
     }
 }
 
@@ -522,6 +547,40 @@ test "an empty list stands where the place says what it holds" {
         assert repairs(bloodmoon.installed()?, "@typescript-eslint/no-array-constructor", head, [
             pair("some = new Array();", "some = [];"),
             pair("some = some.size() > 9 ? new Array() : some;", "some = some.size() > 9 ? [] : some;")
+        ])
+    }
+}
+
+test "a tuple is taken apart only where nobody needs the whole of it" {
+    provide { std.sys.Host } {
+        let head = "declare function get(): LuaTuple<[boolean, string]>;\ndeclare function whole(tuple: LuaTuple<[boolean, string]>): void;\ndeclare const words: IterableFunction<LuaTuple<[string, number]>>;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/misleading-lua-tuple-checks", head, [
+            pair("const a = get();\nif (a) print(1);", "const [a] = get();\nif (a) print(1);"),
+            pair("const b = get();\nif (!b || b === undefined) print(1);", "const [b] = get();\nif (!b || b === undefined) print(1);"),
+            pair("for (const c of words) { if (c) print(1); }", "for (const [c] of words) { if (c) print(1); }"),
+            pair("const d = get();\nif (d) print(d[1]);", "const d = get();\nif (d[0]) print(d[1]);"),
+            left("const e = get();\nwhole(e);"),
+            left("const f = get();\nprint({ f });"),
+            left("let g = get();\ng = get();"),
+            left("let h: unknown = get();\nh = get();"),
+            left("for (const i of words) { print(i[1]); }"),
+            left("const j = get();\ntype J = typeof j;"),
+            pair("const k = get();\nconst l = k && 1;", "const k = get();\nconst l = k[0] && 1;")
+        ])
+    }
+}
+
+test "an assertion stays where only it tells the type" {
+    provide { std.sys.Host } {
+        let head = "interface Box<T> { value: T }\ndeclare const Box: new <T>(name: string, value?: T) => Box<T>;\ndeclare const Plain: new (name: string) => Box<number>;\ndeclare const loose: boolean;\ndeclare const held: { readonly a: number };\ndeclare function use(...args: Array<unknown>): number;\nexport function all<T extends object, K extends keyof T>(object: T, key: K, take: (value: NonNullable<T[K]>) => T[K]) {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/no-unnecessary-type-assertion", head, [
+            left("use(new Box(\"a\") as Box<string>);"),
+            left("use((loose ? new Box(\"a\") : new Box(\"b\")) as Box<string>);"),
+            left("use(new Box(\"a\", 0 as number));"),
+            left("(held.a as number) = 1;"),
+            left("if (object[key] !== undefined) take(object[key]!);"),
+            pair("use(new Plain(\"a\") as Box<number>);", "use(new Plain(\"a\"));"),
+            pair("use(new Box<number>(\"a\") as Box<number>);", "use(new Box<number>(\"a\"));")
         ])
     }
 }

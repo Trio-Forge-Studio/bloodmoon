@@ -3,7 +3,7 @@
 The landing page and the documentation, built with [Astro](https://astro.build) and
 [Starlight](https://starlight.astro.build) on the [DocKit](https://github.com/themefisher/dockit-astro)
 theme by Themefisher. `LICENSE` keeps DocKit's MIT notice, and
-`THIRD_PARTY_NOTICES.md` those of Starlight and the fonts. The site is fully static: no server
+`THIRD_PARTY_NOTICES.md` those of Starlight, the fonts and the icon. The site is fully static: no server
 code, no analytics, no tracking, and the fonts are served from the site itself.
 
 ```sh
@@ -14,7 +14,8 @@ npm run serve     # build, then serve dist/ as Cloudflare would, with wrangler d
 npx astro check   # type-check the site
 ```
 
-It needs Node 22.23 or later.
+It needs Node 22.23 or later, and a full clone: the date of each page comes from git. In a shallow
+clone the pages have no dates.
 
 ## Where things are
 
@@ -22,12 +23,34 @@ It needs Node 22.23 or later.
 |---|---|
 | `src/pages/index.astro` | The landing page |
 | `src/pages/404.astro` | The page for an address that does not exist |
-| `src/content/docs/docs/` | The documentation, one MDX file a page. The sidebar is in `astro.config.mjs` |
+| `src/content/docs/docs/` | The documentation, one MDX file a page. The sidebar is in `src/lib/sidebar.mjs` |
 | `src/styles/tokens.css` | Every color and typeface. Change them there and nowhere else |
+| `src/styles/page.css` | What the landing page and the documentation share: scrolling, focus rings, the icon of links that leave the site |
+| `src/lib/site.ts` | The addresses the site links to, and `profiles`: the pages elsewhere that are ours |
 | `src/assets/brand/`, `public/` | Copies of the files of `brand/`: the mark, the lockups and the icons |
 | `src/lib/golden.ts` | Reads the compiler's fixtures in `../golden` |
 | `src/components/docs/` | DocKit's layout for Starlight, and the components the pages use |
 | `wrangler.jsonc`, `public/_headers` | Cloudflare: static assets, the 404 page, cache headers |
+
+## Links that leave the site
+
+They are written as any other link. `src/middleware.ts` reads the HTML of every page and gives each of them a
+new tab, the icon behind its last word, and "(opens in a new tab)" for screen readers. A link that is only a
+picture gets the tab and the words, no icon.
+
+## What search engines read
+
+`src/components/Meta.astro` writes it for every page, from `src/lib/meta.ts`: the address, the social picture,
+and one graph of schema.org whose parts name each other. The build also writes the sitemap, the web manifest and
+`llms.txt`.
+
+- Each page of the documentation has a `description` and a `searchTitle` in its head: the title in a search,
+  where nobody sees the sidebar.
+- A new profile of ours is one line in `profiles`. Only places that exist and are ours.
+- `src/lib/pictures.ts` draws a social picture for each page while the site is built, with the page's title.
+- A page with five questions or more as `###` titles is also described as questions with answers.
+- `src/lib/check-pages.mjs` looks at every page that was built. The build fails on a title or description that is
+  missing, too long or used twice, a picture that is not there, or a link that leaves without a new tab.
 
 ## The moon
 
@@ -62,9 +85,36 @@ import { Compiled, Refused } from "../../../components/docs";
 the page changes with it. When the lines can no longer be found, the build fails and says where,
 so the documentation cannot show output that is out of date.
 
+`<Mistake>` does it for the first game, `golden/projects/moon`: it puts a mistake into a file and shows
+what Bloodmoon then prints. `<RepoFile>` shows a file of the repository as it is. `<SpeedTable>` and
+`<SpeedNotes>` read `benchmark/results`, and `<Flow>` draws the way of a file from the editor to Studio.
+
 `as` is required: it names the files as a game would have them. A reader sees game code, never
 the tests. For Flamework, keep the file name the identifiers were made from (`services@Shop`
 comes from `src/services.ts`). The `-- Compiled with roblox-ts …` line is always left out.
+
+A few pieces are typed in, since no fixture has them: configuration files, commands, and short code in
+`packages`, `flamework`, `react`, `transformers`, `build-and-watch`, `test`, `lint`, `format` and `places`. Run them
+again when you change them. `<Printed>` shows such output as a terminal does.
+
+### At each release
+
+The pages describe the last release, not `main`. The foot of each page names it, from `package.blood`.
+Read these again before a release goes out:
+
+- `<OptionList>` reads the lists of `main`. When `main` follows an option that the last release refuses,
+  `still` names it for that version. Take it out once the next version is there.
+- `limits`, and "Not yet" in `flamework` and `configuration`: what is missing.
+- `command-line`: a command that is new. The options of `test`, `lint`, `fmt`, `pack`, `sourcemap` and `serve` are typed in there.
+- `test`, `lint`, `format`, `places`: what each cannot do. `docs/lint.md`, `docs/format.md`, `docs/rojo.md` and
+  `testing/notes/` have it. `format` also has figures and a version of Prettier.
+- `places`, `introduction`, `limits`, `problems`: whether `serve` is still a trial.
+- `first-game`: follow it once in an empty folder, word for word.
+
+### When a page moves
+
+Add its old address to `redirects` in `astro.config.mjs`. The build writes a small page there that sends
+the reader on, so it needs nothing from Cloudflare.
 
 ### What a page may not show
 
@@ -80,8 +130,10 @@ of a build again with nothing changed (the `noop` scenario), when every variant 
 `Speed.astro` reads every `benchmark/results/*.json` while building, and takes each variant from the
 newest run that has all three. A variant shows only when every build finished and Bloodmoon wrote the
 same Luau as roblox-ts for every file; with none, the section is not there. The headline ratios are
-against roblox-ts, the smallest of the variants shown, rounded down. The text below the bars says where
-rbxts-rs is ahead, what differs in its Luau, and how far its times ranged; it follows the figures too.
+against roblox-ts, the smallest of the variants shown, rounded down. Below the bars stands
+only a link to `benchmark/README.md`. Where rbxts-rs is ahead, what differs in its Luau, and how far its times ranged
+stand there, by hand, and on the `speed` page, where `<SpeedNotes>` follows the figures. After a new series,
+put "The figures on the website" in `benchmark/README.md` right.
 
 ## Deploying
 

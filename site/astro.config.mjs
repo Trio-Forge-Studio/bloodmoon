@@ -1,21 +1,31 @@
 // @ts-check
 import { defineConfig } from "astro/config";
+import sitemap from "@astrojs/sitemap";
 import starlight from "@astrojs/starlight";
 import { darkTheme, lightTheme } from "./src/lib/code-themes.mjs";
+import checkPages from "./src/lib/check-pages.mjs";
+import { changed } from "./src/lib/dates.mjs";
 import noPlumbing from "./src/lib/no-plumbing.mjs";
+import { sidebar } from "./src/lib/sidebar.mjs";
 
 // The address the site lives at, for absolute links such as the social preview. SITE_URL names another.
 const site = process.env.SITE_URL || "https://bloodmoon-rbx.dev";
-
-/** @param {string} label @param {string} slug */
-const page = (label, slug) => ({ label, slug: `docs/${slug}` });
 
 export default defineConfig({
 	site,
 	trailingSlash: "always",
 	build: { format: "directory" },
+	// Pages that moved. Each is a small page of its own in dist/, which sends the reader on.
+	redirects: {
+		"/docs/": "/docs/introduction/",
+		"/docs/first-project/": "/docs/first-game/",
+		"/docs/rojo/": "/docs/studio/",
+	},
 	image: { service: { entrypoint: "astro/assets/services/noop" } },
 	integrations: [
+		sitemap({
+			serialize: (item) => ({ ...item, lastmod: changed(new URL(item.url).pathname) }),
+		}),
 		starlight({
 			title: "Bloodmoon",
 			description: "A TypeScript to Luau compiler for Roblox, written in Blood. The same Luau as roblox-ts, Flamework included.",
@@ -29,14 +39,11 @@ export default defineConfig({
 			head: [
 				{ tag: "link", attrs: { rel: "icon", href: "/favicon.ico", sizes: "32x32" } },
 				{ tag: "link", attrs: { rel: "apple-touch-icon", href: "/apple-touch-icon.png" } },
-				{ tag: "meta", attrs: { name: "theme-color", content: "#0b0909" } },
-				{ tag: "meta", attrs: { property: "og:image", content: new URL("/social-preview.png", site).href } },
-				{ tag: "meta", attrs: { name: "twitter:card", content: "summary_large_image" } },
 			],
 			disable404Route: true,
 			lastUpdated: false,
 			pagefind: true,
-			customCss: ["./src/styles/fonts.css", "./src/styles/tokens.css", "./src/styles/docs.css"],
+			customCss: ["./src/styles/fonts.css", "./src/styles/tokens.css", "./src/styles/page.css", "./src/styles/docs.css"],
 			expressiveCode: {
 				themes: [darkTheme, lightTheme],
 				useStarlightDarkModeSwitch: true,
@@ -69,37 +76,9 @@ export default defineConfig({
 				Footer: "./src/components/docs/Footer.astro",
 				Head: "./src/components/docs/Head.astro",
 			},
-			sidebar: [
-				{
-					label: "Getting started",
-					items: [
-						page("Introduction", "introduction"),
-						page("Install", "installation"),
-						page("Your first project", "first-project"),
-						page("Moving from roblox-ts", "from-roblox-ts"),
-					],
-				},
-				{
-					label: "Guides",
-					items: [
-						page("How TypeScript becomes Luau", "typescript-to-luau"),
-						page("Rojo projects", "rojo"),
-						page("Flamework", "flamework"),
-						page("Transformers", "transformers"),
-					],
-				},
-				{
-					label: "Reference",
-					items: [
-						page("Command line", "command-line"),
-						page("Configuration", "configuration"),
-						page("Error messages", "errors"),
-						page("Differences and limits", "limits"),
-					],
-				},
-				page("Contributing", "contributing"),
-			],
+			sidebar,
 		}),
 		noPlumbing(),
+		checkPages(),
 	],
 });
