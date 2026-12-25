@@ -155,7 +155,7 @@ pub fn Ast.is_bigint(a: Ast, id: u32) -> bool { a.nodes[id].data is .Num(text) &
 // ---- Names ----
 
 /// Whether token `n` ahead can name something that is declared there.
-pub fn Parser.can_name(p: Parser, n: u64) -> bool { p.peek(n) == Tok.Word && !is_reserved(p.text_at(p.pos + n)) }
+pub fn Parser.can_name(p: Parser, n: u64) -> bool { p.peek(n) == Tok.Word && !p.reserved_at(p.pos + n) }
 
 /// Whether token `n` ahead is a name. `await` is none where it is the operator.
 pub fn Parser.is_name(p: Parser, n: u64) -> bool { p.can_name(n) && !(p.words.awaits && p.peek_word(n, "await")) }
@@ -235,7 +235,7 @@ priv fn Parser.private_name(mut p: Parser, code: u32, text: str) -> u32 {
 }
 
 pub fn Parser.no_name(mut p: Parser, code: u32, text: str) -> u32 {
-    let reserved = p.at(.Word) && is_reserved(p.text_at(p.pos))
+    let reserved = p.at(.Word) && p.reserved_at(p.pos)
     let why = if code != 0 {
         text.clone()
     } else if reserved {
@@ -347,7 +347,11 @@ priv fn Parser.bad_name(mut p: Parser, after: Tok, code: u32, what: str, none: u
 // ---- What can start where ----
 
 /// Whether the word `n` tokens ahead is among `words`.
-pub fn Parser.word_in(p: Parser, n: u64, words: [str]) -> bool { p.peek(n) == Tok.Word && one_of(words, p.text_at(p.pos + n)) }
+pub fn Parser.word_in(p: Parser, n: u64, words: [str]) -> bool {
+    if p.peek(n) != Tok.Word { return false }
+    let t = p.toks[p.pos + n]
+    if p.escapes_names { one_of(words, p.text_at(p.pos + n)) } else { one_of(words, p.src[t.start..t.end]) }
+}
 
 /// Whether a key that is not computed is `n` tokens ahead.
 priv fn Parser.plain_key(p: Parser, n: u64) -> bool { p.peek(n) is .Word | .Str | .Num | .Hash }
@@ -533,7 +537,7 @@ priv fn Parser.ends_here(p: Parser, list: List) -> bool {
 
 /// Reports that no item of `list` can start here.
 priv fn Parser.no_item(mut p: Parser, list: List) {
-    let reserved = p.at(.Word) && is_reserved(p.text_at(p.pos))
+    let reserved = p.at(.Word) && p.reserved_at(p.pos)
     match list {
         .File => if p.at_word("default") { p.lacks("export") } else { p.error(1128, "Declaration or statement expected.") }
         .Block => p.error(1128, "Declaration or statement expected.")
