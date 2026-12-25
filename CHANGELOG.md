@@ -58,6 +58,7 @@
   error TS2664, as with roblox-ts.
 - What an installed package declares for every file, with `declare global`, counts also where only a module that nobody imports
   leads to it.
+- A `/// <reference>` in a declaration file, also in that of a package, may lead to nothing. This was refused.
 - `declare var` may name a variable that is declared already, with the same type.
 - `typeof Narrow` is taken where `typeof Wide` is wanted when what their constructors take fits either way, as for methods.
   With Bloodmoon this was a type error.
