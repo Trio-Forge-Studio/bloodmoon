@@ -45,12 +45,15 @@ priv struct Layout {
     modes: Vec<Mode>
 }
 
-/// The text of `root`. Groups of `d` break where they must, as `propagateBreaks` makes them.
+/// The text of `root`.
 pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
-    d.propagate_breaks(root)
     let l = Layout { page: page.clone(), indents: [Indent { value: "", length: 0, queue: [], root: 0 }], modes: [] }
     for _ in 0..d.groups + 1 { l.modes.push(.Unset) }
-    let out = std.bytes.Bytes.new()
+    // Most of the texts stand in the result once.
+    let out = std.bytes.Bytes.with_capacity(d.chars.len() + d.chars.len() / 2)
+    let changes_newlines = page.newline != "\n"
+    // What `fits` has still to measure.
+    let ahead: Vec<Command> = []
     let position: u64 = 0
     let commands: Vec<Command> = [Command { indent: 0, mode: .Break, doc: root, from: 0 }]
     let remeasure = false
@@ -59,9 +62,10 @@ pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
         let indent = cmd.indent
         let mode = cmd.mode
         match d.nodes[cmd.doc] {
-            .Text { text, width } => {
-                if text != "" {
-                    if page.newline != "\n" { out.push_str(text.replace("\n", page.newline)) } else { out.push_str(text) }
+            .Text { from, count, width } => {
+                if count > 0 {
+                    let text = d.bytes(from, count)
+                    if changes_newlines { push_with_newlines(mut out, text, page.newline) } else { out.push_bytes(text) }
                     if commands.len() > 0 { position += width.to_u64() }
                 }
             }
@@ -78,11 +82,12 @@ pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
                 commands.push(Command { indent: made, mode, doc: contents, from: 0 })
             }
             .Align { kind, n, text, contents } => {
-                let made = l.make_align(indent, kind, n, text)
+                let made = l.make_align(indent, kind, n.to_u64(), d.word(text))
                 commands.push(Command { indent: made, mode, doc: contents, from: 0 })
             }
             .Trim => { position -= trim(mut out) }
-            .Group { contents, brk, id, states, conditional } => {
+            .Group { contents, id, states, conditional, .. } => {
+                let brk = d.is_broken(cmd.doc)
                 let next = Command { indent, mode: .Break, doc: contents, from: 0 }
                 if mode == Mode.Flat && !remeasure {
                     next = Command { indent, mode: if brk { .Break } else { .Flat }, doc: contents, from: 0 }
@@ -91,7 +96,7 @@ pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
                     let rest = page.width.to_i64() - position.to_i64()
                     let has_suffix = suffix.len() > 0
                     let flat = Command { indent, mode: .Flat, doc: contents, from: 0 }
-                    if !brk && fits(d, flat, commands, rest, has_suffix, l.modes, false) {
+                    if !brk && fits(d, flat, commands, rest, has_suffix, l.modes, false, mut ahead) {
                         next = flat
                     } else if !conditional {
                         next = Command { indent, mode: .Break, doc: contents, from: 0 }
@@ -102,7 +107,7 @@ pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
                         if !brk {
                             for i in 1..list.len() - 1 {
                                 let state = Command { indent, mode: .Flat, doc: list[i], from: 0 }
-                                if fits(d, state, commands, rest, has_suffix, l.modes, false) {
+                                if fits(d, state, commands, rest, has_suffix, l.modes, false, mut ahead) {
                                     next = state
                                     break
                                 }
@@ -122,7 +127,7 @@ pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
                     let content = list[offset]
                     let content_flat = Command { indent, mode: .Flat, doc: content, from: 0 }
                     let content_break = Command { indent, mode: .Break, doc: content, from: 0 }
-                    let content_fits = fits(d, content_flat, [], rest, suffix.len() > 0, l.modes, true)
+                    let content_fits = fits(d, content_flat, [], rest, suffix.len() > 0, l.modes, true, mut ahead)
                     if length == 1 {
                         commands.push(if content_fits { content_flat } else { content_break })
                     } else {
@@ -140,7 +145,7 @@ pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
                         } else {
                             let second = list[offset + 2]
                             let both = d.concat([content, space, second])
-                            let both_fit = fits(d, Command { indent, mode: .Flat, doc: both, from: 0 }, [], rest, suffix.len() > 0, l.modes, true)
+                            let both_fit = fits(d, Command { indent, mode: .Flat, doc: both, from: 0 }, [], rest, suffix.len() > 0, l.modes, true, mut ahead)
                             commands.push(Command { indent, mode, doc: cmd.doc, from: cmd.from + 2 })
                             if both_fit {
                                 commands.push(space_flat)
@@ -184,7 +189,7 @@ pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
                         remeasure = true
                         breaks = true
                     } else if kind == LineKind.Line {
-                        out.push_str(" ")
+                        out.push_byte(' ')
                         position += 1
                     }
                 }
@@ -216,7 +221,13 @@ pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
             while (try suffix.pop()).ok() is .Some(s) { commands.push(s) }
         }
     }
-    out.to_str() ?? ""
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
+priv fn push_with_newlines(mut out: std.bytes.Bytes, text: [u8], newline: str) {
+    for c in text {
+        if c == '\n' { out.push_str(newline) } else { out.push_byte(c) }
+    }
 }
 
 /// Takes the spaces and tabs off the end, and says how many.
@@ -229,13 +240,14 @@ priv fn trim(mut out: std.bytes.Bytes) -> u64 {
 }
 
 /// Prettier's `fits`: whether `next` and what follows it up to the first line break take no more
-/// than `width` columns, `rest` being what is printed after it.
-priv fn fits(d: Docs, next: Command, rest: [Command], width: i64, has_suffix: bool, modes: [Mode], must_be_flat: bool) -> bool {
+/// than `width` columns, `rest` being what is printed after it. `commands` is only lent.
+priv fn fits(d: Docs, next: Command, rest: [Command], width: i64, has_suffix: bool, modes: [Mode], must_be_flat: bool, mut commands: Vec<Command>) -> bool {
     let rest_index = rest.len()
     let pending_space = false
     let suffix = has_suffix
     let left = width
-    let commands: Vec<Command> = [next]
+    commands.clear()
+    commands.push(next)
     // What was measured since the last line, for `trim`.
     let trailing: u64 = 0
     while left >= 0 {
@@ -249,15 +261,15 @@ priv fn fits(d: Docs, next: Command, rest: [Command], width: i64, has_suffix: bo
         commands.truncate(commands.len() - 1)
         let mode = cmd.mode
         match d.nodes[cmd.doc] {
-            .Text { text, width } => {
-                if text != "" {
+            .Text { from, count, width } => {
+                if count > 0 {
                     if pending_space {
                         left -= 1
                         trailing += 1
                         pending_space = false
                     }
                     left -= width.to_i64()
-                    trailing = trailing_spaces(text, trailing)
+                    trailing = trailing_spaces(d.bytes(from, count), trailing)
                 }
             }
             .Concat(parts) | .Fill(parts) => {
@@ -275,11 +287,11 @@ priv fn fits(d: Docs, next: Command, rest: [Command], width: i64, has_suffix: bo
                 left += trailing.to_i64()
                 trailing = 0
             }
-            .Group { contents, brk, states, conditional, .. } => {
+            .Group { contents, states, conditional, .. } => {
+                let brk = d.is_broken(cmd.doc)
                 if must_be_flat && brk { return false }
                 let group_mode = if brk { Mode.Break } else { mode }
-                let list = d.list(states)
-                let shown = if conditional && group_mode == Mode.Break { list[list.len() - 1] } else { contents }
+                let shown = if conditional && group_mode == Mode.Break { d.list(states)[states.count - 1] } else { contents }
                 commands.push(Command { indent: 0, mode: group_mode, doc: shown, from: 0 })
             }
             .IfBreak { yes, no, group } => {
@@ -300,10 +312,11 @@ priv fn fits(d: Docs, next: Command, rest: [Command], width: i64, has_suffix: bo
 }
 
 /// How many spaces and tabs end what was measured, once `text` is added after `before` of them.
-priv fn trailing_spaces(text: str, before: u64) -> u64 {
+@inline
+priv fn trailing_spaces(text: [u8], before: u64) -> u64 {
     let n = text.len()
     let i = n
-    while i > 0 && (text.byte(i - 1) == ' ' || text.byte(i - 1) == '\t') { i -= 1 }
+    while i > 0 && (text[i - 1] == ' ' || text[i - 1] == '\t') { i -= 1 }
     if i == 0 { before + n } else { n - i }
 }
 
