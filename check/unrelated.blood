@@ -18,10 +18,16 @@ pub fn Checker.is_unrelated(mut c: Checker, a: syntax.Ast, source: u32, target: 
         return !open && (held_open(c.t, items, form) || wanted.len() < items.len())
     }
     if c.is_list(source) && c.is_list(target) || have is .Mapped { .. } || want is .Mapped { .. } { return false }
+    if want is .Param { .. } | .Access { .. } | .Cond { .. } {
+        let up = c.base_bound(a, target) ?? target
+        if c.t.is_union(up) { return c.is_unrelated(a, source, up) }
+    }
+    // `Instances[T]` is compared with each class in it, and each has what all of them share.
+    let is_part = c.t.is_union(target) && c.t.parts(target).contains(source)
     // What `target` lacks is looked for only when `source` lacks something, as TypeScript does.
     let lacks = for p in c.prop_names(a, target) {
         if p.opt { continue }
-        if c.has_prop(a, source, p.name) is .None { break true }
+        if !is_part && c.has_prop(a, source, p.name) is .None { break true }
         let .Some(there) = c.prop(a, target, p.name) else { continue }
         if !c.t.is_unit(there.ty) { continue }
         let .Some(mine) = c.prop(a, source, p.name) else { continue }
