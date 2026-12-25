@@ -9,6 +9,11 @@
 // when a project that `public.txt` has as the same no longer is, and when any comes out with
 // different Luau, which is worse than a refusal.
 //
+// It fails as well when a project takes Bloodmoon three times as long as `public_times.txt` has it, which
+// `--save` writes too. Both compilers run one after the other, so roblox-ts's own time tells how fast the machine
+// is just then, and one that looks slower is measured again. Where the system tells it (Linux), that is
+// processor time. Compare builds of one kind: a `--dev` build is much slower than a release.
+//
 // Strangers read `public.txt`. The terminal shows the messages of both compilers, which quote the
 // code of a project and name folders of this machine; the file gets only their codes and counts.
 //
@@ -199,6 +204,14 @@ const problems = (text, dir) => {
 	});
 };
 
+/// The processor time that the programs we waited for have used, in milliseconds; without it, the time of day.
+const clock = () => {
+	if (process.platform !== "linux") return Date.now();
+	const stat = fs.readFileSync("/proc/self/stat", "utf8");
+	const [user, system] = stat.slice(stat.lastIndexOf(")") + 2).split(" ").slice(13, 15).map(Number);
+	return (user + system) * 10;
+};
+
 /// Runs a compiler on a project, and keeps what it writes in `dir/.NAME`.
 const compile = (name, command, dir, config, top, hides) => {
 	const kept = path.join(dir, `.${name}`);
@@ -209,8 +222,10 @@ const compile = (name, command, dir, config, top, hides) => {
 	// Or the second would take the ids that the first made up.
 	if (hides) for (const d of [dir, top]) fs.rmSync(path.join(d, "flamework.build"), { force: true });
 	const start = Date.now();
+	const from = clock();
 	const done = spawnSync(command[0], [...command.slice(1), "-p", path.join(dir, config.name)], { cwd: top, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
 	const took = Date.now() - start;
+	const work = Math.max(1, clock() - from);
 	fs.mkdirSync(kept, { recursive: true });
 	for (const o of outs) if (fs.existsSync(o)) fs.renameSync(o, path.join(kept, path.basename(o)));
 	// The names Flamework hid in this build, each with the id it got.
@@ -218,7 +233,7 @@ const compile = (name, command, dir, config, top, hides) => {
 	const { stringHashes = {}, identifiers = {} } = book ? JSON.parse(fs.readFileSync(book, "utf8")) : {};
 	const hidden = Object.entries(stringHashes);
 	const said = `${done.stdout ?? ""}\n${done.stderr ?? ""}`;
-	return { ok: done.status === 0, said, found: problems(said, top), took, kept, hidden, identifiers, signal: done.signal, timeout: done.error?.code === "ETIMEDOUT" };
+	return { ok: done.status === 0, said, found: problems(said, top), took, work, kept, hidden, identifiers, signal: done.signal, timeout: done.error?.code === "ETIMEDOUT" };
 };
 
 /// The reason without what is particular to one file, so that equal gaps count together.
@@ -237,6 +252,22 @@ const salted = file => {
 	}
 	const base = code.match(/"extends"\s*:\s*"(\.[^"]+)"/);
 	return base !== null && [base[1], `${base[1]}.json`].some(b => salted(path.join(path.dirname(file), b)));
+};
+
+/// How long Bloodmoon and roblox-ts took for each project, as last saved.
+const timesFile = path.join(here, "public_times.txt");
+const times = new Map((fs.existsSync(timesFile) ? fs.readFileSync(timesFile, "utf8") : "").split(/\r?\n/).flatMap(l => {
+	const m = l.match(/^ *(\d+) +(\d+)  (\S+)$/);
+	return m ? [[m[3], { ours: +m[1], stock: +m[2] }]] : [];
+}));
+
+/// How many times as long as before Bloodmoon took, when that is three times or more. A second
+/// or two more says nothing.
+const slowness = (repo, now) => {
+	const before = times.get(repo);
+	if (!before) return 0;
+	const expected = before.ours * (now.stock / before.stock);
+	return now.ours >= 3 * expected && now.ours - expected > 3000 ? now.ours / expected : 0;
 };
 
 const judge = p => {
@@ -268,8 +299,16 @@ const judge = p => {
 		// Nor is it one where a transformer stopped for another reason than the project's errors.
 		if (!right.found.length) throw new Error(`a transformer stopped roblox-ts: ${plain(right.said).trim().split("\n")[0].slice(0, 200)}`);
 	}
-	const ours = compile("bloodmoon", [exe], dir, config, home, hides);
-	const r = { p, right, ours, causes: new Map(), detail: [] };
+	const byUs = () => compile("bloodmoon", [exe], dir, config, home, hides);
+	let ours = byUs();
+	// A busy machine may have been why.
+	if (ours.timeout) ours = byUs();
+	const now = { ours: ours.work, stock: right.work };
+	for (let n = 0; n < 2 && !ours.timeout && slowness(p.repo, now) > 0; n++) {
+		now.stock = Math.min(now.stock, compile("again", ["node", stock, "build"], dir, config, home, hides).work);
+		now.ours = Math.min(now.ours, compile("again", [exe], dir, config, home, hides).work);
+	}
+	const r = { now, slower: ours.timeout ? 0 : slowness(p.repo, now), p, right, ours, causes: new Map(), detail: [] };
 	const add = (why, line) => { r.causes.set(why, (r.causes.get(why) ?? 0) + 1); r.detail.push(line); };
 	/// It stops without naming a place in the code.
 	const stops = () => {
@@ -392,7 +431,17 @@ if (!only && args.includes("--save")) {
 	const path_in = text.match(/^.*(?:\b[A-Za-z]:[\\/]|\\|(?:^|\s|['"`(])\/\w).*$/m);
 	if (path_in) throw new Error(`public.txt would name a folder of this machine: ${path_in[0]}`);
 	fs.writeFileSync(table, `${HEAD}\n\n${text}`);
+	// One that got slower, or did not end, is held to its old time until it is repaired.
+	for (const r of results) if (r.now && !r.slower && !r.ours.timeout) times.set(r.p.repo, r.now);
+	const lines = json(path.join(here, "public.json")).filter(p => times.has(p.repo)).map(p => `${String(times.get(p.repo).ours).padStart(8)} ${String(times.get(p.repo).stock).padStart(8)}  ${p.repo}`);
+	fs.writeFileSync(timesFile, `Milliseconds that Bloodmoon and roblox-ts took for each public project. Written by
+golden/public.mjs --save, which reads it to see whether a project got slower. They are of a
+machine that did other work too: golden/public.mjs compares the two of a line, not one alone.
+
+${lines.join("\n")}\n`);
 }
 if (lost.length) console.log(`LOST: the same before, and not now\n${lost.map(r => `  ${r.p.repo}: ${r.is}`).join("\n")}`);
 if (wrong.length) console.log(`DIFFERENT LUAU\n${wrong.map(r => `  ${r.p.repo}`).join("\n")}`);
-if (lost.length || wrong.length) process.exitCode = 1;
+const slower = results.filter(r => r.slower);
+if (slower.length) console.log(`SLOWER\n${slower.map(r => `  ${r.p.repo}: ${r.slower.toFixed(1)} times as long as before`).join("\n")}`);
+if (lost.length || wrong.length || slower.length) process.exitCode = 1;
