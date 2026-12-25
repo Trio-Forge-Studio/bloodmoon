@@ -379,26 +379,29 @@ priv fn is_unnamed(a: syntax.Ast, s: u32) -> bool {
 
 /// `export default expr`: a value that has no name gets one.
 priv fn Writer.export_value(mut w: Writer, a: syntax.Ast, s: u32, expr: u32, how: str) {
+    let made: Option<str> = .None
     if a.nodes[expr].data is .Ident(name) {
         w.need_name(a, s, name)
-        let at = w.token(a.nodes[s].full, "export")
-        w.put(" ")
-        let _ = w.token(at, how)
-        w.put(" ")
-        let _ = w.whole_node(a, expr)
+    } else {
+        let name = w.fresh_name(a, s, "_default")
+        w.put("declare const $name: ")
+        let outer = std.mem.replace(mut w.around, NOWHERE)
+        if !w.of_expr(a, expr, true) {
+            let ty = w.c.t.regular(w.c.node_ty[expr])
+            w.of_type(a, ty)
+        }
+        w.around = outer
         w.put(";")
-        return
+        w.end_line()
+        w.start(a, s)
+        made = .Some(move name)
     }
-    let name = w.fresh_name(a, s, "_default")
-    w.put("declare const $name: ")
-    if !w.of_expr(a, expr, true) {
-        let ty = w.c.t.regular(w.c.node_ty[expr])
-        w.of_type(a, ty)
-    }
+    let at = w.token(a.nodes[s].full, "export")
+    w.put(" ")
+    let _ = w.token(at, how)
+    w.put(" ")
+    if made is .Some(name) { w.put(name) } else { let _ = w.whole_node(a, expr) }
     w.put(";")
-    w.end_line()
-    w.start(a, s)
-    w.put("export $how $name;")
 }
 
 /// Whether `id` or anything it is under names a value by names and dots alone.

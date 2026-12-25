@@ -4,8 +4,8 @@ namespace dts
 pub fn Writer.class(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
     let .Class { name, type_params, base, implements, members, mods } = a.nodes[s].data else { return }
     let kept = w.modifiers(a, mods, if name is .Some(n) { a.nodes[n].start } else { a.nodes[s].end }, exports, false)
-    w.class_word(a, s, name, kept)
-    let past = w.past_params(a, a.list(type_params), if name is .Some(n) { a.nodes[n].end } else { a.nodes[s].start })
+    let word = w.class_word(a, s, name, kept)
+    let past = w.past_params(a, a.list(type_params), if name is .Some(n) { a.nodes[n].end } else { word })
     let known = w.params.len()
     if !w.copies {
         for p in a.list(type_params) { w.enter_param(w.c.b.syms[w.c.name_sym(a, p)].name, w.c.name_sym(a, p)) }
@@ -56,18 +56,21 @@ pub fn Writer.class(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
 }
 
 /// Writes `class` and the name `name`. `kept` when the words before it are those of the source.
-pub fn Writer.class_word(mut w: Writer, a: syntax.Ast, s: u32, name: Option<u32>, kept: bool) {
+/// Answers where the word ends then.
+pub fn Writer.class_word(mut w: Writer, a: syntax.Ast, s: u32, name: Option<u32>, kept: bool) -> u32 {
     let start = a.nodes[s].start
-    w.put("class")
     // TypeScript looks for comments behind the word where the statement starts, when it has made
     // the words before `class` anew.
     if kept {
         let words = w.words_of(a, s, a.nodes[s].end)
         if words.len() > 0 {
             let last = words[words.len() - 1].clone()
-            start = after_space(w.src, last.0 + last.1.len().to_u32()).to_u32()
+            let past = last.0 + last.1.len().to_u32()
+            w.before(past)
+            start = after_space(w.src, past).to_u32()
         }
     }
+    w.put("class")
     let end = start + 5
     if w.src[start..].starts_with("class") {
         w.after(end)
@@ -76,6 +79,7 @@ pub fn Writer.class_word(mut w: Writer, a: syntax.Ast, s: u32, name: Option<u32>
         w.put(" ")
         w.named(a, n)
     }
+    end
 }
 
 /// What the class `s` extends, when that is an expression and no name.

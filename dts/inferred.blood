@@ -40,7 +40,7 @@ priv fn Writer.said_by(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bo
             }
             w.written(a, ty)
         }
-        .Unary { op: .Minus, expr } if a.nodes[expr].data is .Num(_) => if exact { w.echo(a, id) } else { w.put("number") }
+        .Unary { op: .Minus, expr } if a.nodes[expr].data is .Num(_) => if exact { w.negative(a, id, expr) } else { w.put("number") }
         .Unary { op: .Plus, expr } if a.nodes[expr].data is .Num(_) => if exact { w.remade(a, expr, number_of(a, expr)) } else { w.put("number") }
         // TypeScript makes numbers and strings anew.
         .Num(_) => if exact { w.remade(a, id, number_of(a, id)) } else { w.put("number") }
@@ -50,17 +50,33 @@ priv fn Writer.said_by(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bo
             if exact { return false }
             w.put("string")
         }
-        .True | .False => if exact { w.echo(a, id) } else { w.put("boolean") }
+        .True | .False => if exact { w.remade(a, id, a.text(id).clone()) } else { w.put("boolean") }
         _ => { return false }
     }
     true
 }
 
-/// Writes the literal `id` as `text`, which is what TypeScript makes of it.
+/// Writes the literal `id` as `text`, which is what TypeScript makes of it, with the comments
+/// around it.
 priv fn Writer.remade(mut w: Writer, a: syntax.Ast, id: u32, text: str) {
+    let own = a.file_of(id) == w.file
+    if own { w.before(a.nodes[id].full) }
     w.start(a, id)
     w.put(text)
     w.stop(a, id)
+    if own { w.after(a.nodes[id].end) }
+}
+
+/// Writes the negative number `id`, whose digits are `expr`.
+priv fn Writer.negative(mut w: Writer, a: syntax.Ast, id: u32, expr: u32) {
+    let own = a.file_of(id) == w.file
+    if own { w.before(a.nodes[id].full) }
+    w.start(a, id)
+    w.put("-")
+    if own { w.before(a.nodes[expr].full) }
+    w.echo(a, expr)
+    w.stop(a, id)
+    if own { w.after(a.nodes[id].end) }
 }
 
 priv fn number_of(a: syntax.Ast, id: u32) -> str { if a.nodes[id].data is .Num(text) { syntax.plain_number(text) } else { "" } }
