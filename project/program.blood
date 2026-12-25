@@ -17,6 +17,8 @@ pub struct Program {
     pub unread: Map<str, str> = Map.new()
     /// What was known of files that are there without a tree, and of others.
     pub leaving: Leaving = Leaving {}
+    /// By file of a package: its copies in other folders, which it stands for.
+    pub copies: Map<str, Vec<str>> = Map.new()
     /// The trees of an earlier build that this one did not ask for.
     pub kept: Map<str, syntax.Ast> = Map.new()
 }
@@ -46,6 +48,7 @@ priv struct Reader {
     /// Trees that were parsed before their turn.
     ahead: Trees = Trees {}
     leaving: Leaving = Leaving {}
+    copies: Copies = Copies {}
 }
 
 priv struct Link {
@@ -68,7 +71,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     }
     let known: u64 = 0
     while known < r.loader.modules.len() {
-        let path = r.names.admit(r.loader.modules[known], .None)
+        let path = r.names.admit(r.copies.one_of(r.loader.modules[known], r.loader.modules[known]), .None)
         r.visit(path)?
         known += 1
     }
@@ -95,7 +98,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
             let name = r.ast.spec_text(s)
             // It only finds files that something else brought in.
             let .Some(to) = r.finder.find_in(path, name) else { continue }
-            to.real = r.names.known(to.real)
+            to.real = r.names.known(r.copies.one_of(to.real, to.shown))
             if r.index.contains(to.real) { r.links.push(Link { from: path.clone(), name: move name, to: move to }) }
         }
     }
@@ -129,7 +132,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     }
     let turns = if r.changed.len() == 0 { turns(r.ast, r.order, c.files, mut r.loader) } else { [] }
     finder = move r.finder
-    Program { ast: move r.ast, order: move r.order, turns: move turns, problems: move r.problems, shown: move shown, asked: move asked, unread: move r.unread, leaving: move r.leaving, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
+    Program { ast: move r.ast, order: move r.order, turns: move turns, problems: move r.problems, shown: move shown, asked: move asked, unread: move r.unread, leaving: move r.leaving, copies: move r.copies.others, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
 }
 
 priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {
@@ -239,7 +242,7 @@ priv fn imports(a: syntax.Ast, at: u64) -> Vec<(str, u32, u32)> {
 priv fn Reader.follow(mut r: Reader, path: str, names: Vec<(str, u32, u32)>) needs { std.sys.Fs } fails { Refused } {
     for one in names {
         let .Some(to) = r.finder.find_in(path, one.0) else { continue }
-        to.real = r.names.admit(to.real, .Some(Mention { path: path.clone(), start: one.1, end: one.2 }))
+        to.real = r.names.admit(r.copies.one_of(to.real, to.shown), .Some(Mention { path: path.clone(), start: one.1, end: one.2 }))
         r.links.push(Link { from: path.clone(), name: one.0.clone(), to: to.clone() })
         r.visit(to.real)?
     }
