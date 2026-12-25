@@ -137,8 +137,11 @@ build, then memory.
 - Unions deduped by sorting (#257), a7b8174, Blood 0.0.22, full builds, one core, CPU medians in turns: Velover/input-actions
   8423 → 4154 ms (−50.7 %, 5 pairs), medium plain 1693 → 1707 ms (+0.8 %, 15 pairs, faster in 8), large plain 5747 → 5749 ms
   (9 pairs, faster in 5). `Direction1D` there is an intersection of unions multiplied out into thousands of parts, and each part was
-  looked for in all those before it. Measured before #248: since that one input-actions does not end
-  on `main`, so its two figures do not hold there until that is repaired; to be timed again after the repair. Left: such an intersection is multiplied out again each time it is asked for, where
+  looked for in all those before it. Measured before #248 and #264, and the two figures
+  of input-actions do not hold after them: 95d67bb4, with #257, takes 59 s for it (one run, wall time), 376b37d3, without, did not
+  end one of its calls in 12 s, and 31457f56, with #248 alone, took 6 s for that call. The time is in `literal_target`:
+  `members_wanted` multiplies out `B & CheckBindings<B, T>`, then `is_discriminant` asks each part for each name. To be timed
+  again after the repair. Left: such an intersection is multiplied out again each time it is asked for, where
   TypeScript keeps the result. Not taken: the result depends on the names known at that moment.
 - Classes that extend and override: 10 to 40 copies of the 77 biome brains cost about 0.9 ms a class, tsc about 1.1 ms. The cost
   grows with their number, not faster, and nothing in it is over 1 % of a medium build. Left as it is.
