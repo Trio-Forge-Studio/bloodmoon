@@ -28,7 +28,9 @@ pub struct Matching {
     bivariant: bool = false
     /// The best priority given out since it was last reset.
     best: i64 = NONE
-    visited: Map<str, i64> = Map.new()
+    visited: Map<(u32, u32), i64> = Map.new()
+    /// The targets that one of `params` occurs in, of those looked at so far.
+    open: Map<u32, bool> = Map.new()
     depth: u64 = 0
     /// The references whose arguments are being matched.
     refs: Vec<(u32, u32)> = []
@@ -204,7 +206,11 @@ priv fn Checker.match_pairs(mut c: Checker, a: syntax.Ast, mut sources: Vec<u32>
 }
 
 pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, mut m: Matching) {
-    if !c.t.mentions(wanted, m.params) || c.is_no_infer(wanted) { return }
+    if !m.open.contains(wanted) {
+        if !c.t.mentions(wanted, m.params) { return }
+        m.open.insert(wanted, true)
+    }
+    if c.is_no_infer(wanted) { return }
     // It is no `never` that anything could be.
     if given == SILENT { return }
     if c.ops.held.len() > 0 {
@@ -370,7 +376,7 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
 
 /// Starts on a pair, unless it was matched before. Answers what `leave` needs.
 priv fn enter(source: u32, target: u32, mut m: Matching) -> Option<i64> {
-    let key = "$source,$target"
+    let key = (source, target)
     if m.visited.lookup(key) is .Some(known) {
         m.best = std.num.min(m.best, known)
         return .None
@@ -388,7 +394,7 @@ priv fn enter(source: u32, target: u32, mut m: Matching) -> Option<i64> {
 }
 
 priv fn leave(source: u32, target: u32, outer: i64, mut m: Matching) {
-    m.visited.insert("$source,$target", m.best)
+    m.visited.insert((source, target), m.best)
     m.best = std.num.min(m.best, outer)
     m.depth -= 1
 }
