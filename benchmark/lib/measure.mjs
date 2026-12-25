@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { usedByAll } from "./quiet.mjs";
 
 const SCRIPT = path.join(import.meta.dirname, "measure.sh");
 const PAGE = 4096;
@@ -37,12 +38,14 @@ function rssOf(cgroup) {
 
 /**
  * Runs `file args` in `cwd`. Answers `{ code, wall, cpu, user, system, rss, cgroupPeak, stdout, stderr }`,
- * times in seconds and memory in bytes.
+ * times in seconds and memory in bytes, and `others`: the CPU seconds other programs
+ * used in the `window` from before its start until after its end.
  */
 export function measure(file, args, { cwd, env, timeout = 30 * 60 * 1000 } = {}) {
 	const unit = `bench-${process.pid}-${++counter}-${Date.now()}`;
 	const report = path.join(os.tmpdir(), `${unit}.txt`);
 	return new Promise(resolve => {
+		const [usedBefore, ownBefore, clock] = [usedByAll(), process.cpuUsage(), process.hrtime.bigint()];
 		const child = spawn(
 			"systemd-run",
 			["--user", "--scope", "--quiet", `--unit=${unit}`, "-p", "MemoryAccounting=yes", "-p", "CPUAccounting=yes", "--", SCRIPT, report, file, ...args],
@@ -62,6 +65,7 @@ export function measure(file, args, { cwd, env, timeout = 30 * 60 * 1000 } = {})
 		child.on("close", () => {
 			clearInterval(sampler);
 			clearTimeout(killer);
+			const [usedAfter, own, window] = [usedByAll(), process.cpuUsage(ownBefore), Number(process.hrtime.bigint() - clock) / 1e9];
 			const fields = {};
 			try {
 				for (const line of fs.readFileSync(report, "utf8").split("\n")) {
@@ -76,6 +80,8 @@ export function measure(file, args, { cwd, env, timeout = 30 * 60 * 1000 } = {})
 				code: fields.code,
 				wall: fields.wall_ns / 1e9,
 				cpu: fields.usage_usec / 1e6,
+				window,
+				others: usedBefore === undefined ? undefined : Math.max(0, usedAfter - usedBefore - fields.usage_usec / 1e6 - (own.user + own.system) / 1e6),
 				user: fields.user_usec / 1e6,
 				system: fields.system_usec / 1e6,
 				rss,
