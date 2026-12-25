@@ -82,8 +82,8 @@ The times are of one run each on a busy computer, without our stand-ins for Robl
 work and 22 MB for a hundred small tests in ten files.
 
 Built into `bloodmoon` itself, it would have made each development build after an edit take 143 seconds instead of 16. So it is a small
-second program, `bloodmoon-luau`, that comes along with Bloodmoon and that the command starts; you do not notice. It was tried on Linux,
-and not yet on Windows.
+second program, `bloodmoon-luau`, that comes along with Bloodmoon and that the command starts; you do not notice. It was tried on Linux
+and on Windows.
 
 The command speaks to the machine through a few functions, so another one could take its place without a change for anybody.
 
