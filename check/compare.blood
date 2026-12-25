@@ -45,6 +45,14 @@ priv struct Orders {
     lists: Map<u32, Vec<u32>> = Map.new()
     /// How many functions are being compared: one can give itself back.
     deep: u64 = 0
+    /// By function: which of the type parameters around it it uses.
+    used: Map<u32, Used> = Map.new()
+}
+
+priv struct Used {
+    syms: Set<u32> = Set.new()
+    this: bool = false
+    all: bool = false
 }
 
 /// `ids` in the order of TypeScript 7.
@@ -198,7 +206,7 @@ priv fn Checker.compare_parts(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: 
     }
     if one is .Cond { node, args } && other is .Cond { node: from, args: held } {
         let first = compare_places(c.place_of(a, node, o), c.place_of(a, from, o))
-        return if first == .Equal { c.compare_lists(a, args, held, mut o) } else { first }
+        return if first == .Equal { c.compare_lists(a, c.outermost_first(a, node, args), c.outermost_first(a, node, held), mut o) } else { first }
     }
     if one is .Inter(items) && other is .Inter(held) { return c.compare_lists(a, items, held, mut o) }
     if one is .Union(items) && other is .Union(held) {
@@ -222,57 +230,161 @@ priv fn Checker.compare_objects(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o
     if one is .Tuple { items, form } && other is .Tuple { items: held, form: way } {
         let by = compare_forms(c.t.forms[form], c.t.forms[way], items.len(), held.len())
         if by != .Equal { return by }
-        by = c.compare_delayed(a, x, y, mut o)
-        return if by == .Equal { c.compare_lists(a, items, held, mut o) } else { by }
+        return c.compare_delayed(a, x, y, mut o) ?? c.compare_lists(a, items, held, mut o)
     }
-    if one is .Ref { args, .. } && other is .Ref { args: held, .. } {
-        let by = c.compare_delayed(a, x, y, mut o)
-        return if by == .Equal { c.compare_lists(a, args, held, mut o) } else { by }
+    if one is .Ref { sym, name, args } && other is .Ref { args: held, .. } {
+        if c.compare_delayed(a, x, y, mut o) is .Some(by) { return by }
+        // One without a name is an object type or function type written in place.
+        if name == "" && sym.to_u64() < c.b.syms.len() && c.b.syms[sym].decls.len() > 0 {
+            let node = c.b.syms[sym].decls[0]
+            return c.compare_lists(a, c.outermost_first(a, node, args), c.outermost_first(a, node, held), mut o)
+        }
+        return c.compare_lists(a, args, held, mut o)
     }
-    if one is .Mapped { args, .. } && other is .Mapped { args: held, .. } { return c.compare_lists(a, args, held, mut o) }
+    if one is .Mapped { node, args, .. } && other is .Mapped { args: held, .. } {
+        return c.compare_lists(a, c.outermost_first(a, node, args), c.outermost_first(a, node, held), mut o)
+    }
     if one is .Object(at) && other is .Object(from) && c.t.shapes[at].decl == 0 && c.t.shapes[from].decl == 0 {
-        let by = c.sort_sigs(a, c.t.shapes[at].calls, c.t.shapes[from].calls, mut o)
-        if by != .Equal { return by }
+        // `f<string>` without a call goes by where it is written.
+        if c.ops.applied_at.lookup(x) is .Some(p) && c.ops.applied_at.lookup(y) is .Some(q) { return compare_places(c.place_of(a, p, o), c.place_of(a, q, o)) }
+        let left = if c.t.shapes[at].calls.len() > 0 { c.t.shapes[at].calls.clone() } else { c.t.shapes[at].news.clone() }
+        let right = if c.t.shapes[from].calls.len() > 0 { c.t.shapes[from].calls.clone() } else { c.t.shapes[from].news.clone() }
+        if left.len() > 0 && right.len() > 0 {
+            let by = c.sort_sigs(a, left[0], right[0], mut o)
+            if by != .Equal { return by }
+        }
     }
     // References come before the others.
     kind_rank(one).cmp(kind_rank(other))
 }
 
-/// Two functions with one declaration, such as the `filter` of two arrays. TypeScript compares what the type parameters around it
-/// stand for. A signature has them in its parts, so the first part that differs says the same.
-priv fn Checker.sort_sigs(c: Checker, a: syntax.Ast, x: Vec<u32>, y: Vec<u32>, mut o: Orders) -> Ordering {
+/// Two functions with one declaration, such as the `filter` of two arrays: by what the type parameters around it stand for.
+priv fn Checker.sort_sigs(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orders) -> Ordering {
+    let node = c.t.sigs[x].node
+    let left = c.puts_of(x)
+    let right = c.puts_of(y)
+    if left.len() == 0 || right.len() == 0 { return right.len().min(1).cmp(left.len().min(1)) }
     if o.deep > 10 { return .Equal }
     o.deep += 1
-    let out = c.sort_each_sig(a, x, y, mut o)
+    let by: Ordering = .Equal
+    for p in c.params_around(a, node, left, right, mut o) {
+        by = c.sort_two(a, stands_for(left, p), stands_for(right, p), mut o)
+        if by != .Equal { break }
+    }
     o.deep -= 1
+    by
+}
+
+/// What was put into the signature `sig`, the first time first.
+priv fn Checker.puts_of(c: Checker, sig: u32) -> Vec<Put> {
+    let out: Vec<Put> = []
+    let at = sig
+    while c.t.sigs[at].put is .Some(put) {
+        out.push(put.clone())
+        at = put.sig
+    }
+    out.reverse()
     out
 }
 
-priv fn Checker.sort_each_sig(c: Checker, a: syntax.Ast, x: Vec<u32>, y: Vec<u32>, mut o: Orders) -> Ordering {
-    for i in 0..std.num.min(x.len(), y.len()) {
-        let one = c.t.sigs[x[i]].clone()
-        let other = c.t.sigs[y[i]].clone()
-        if one.node != other.node { continue }
-        for k in 0..std.num.min(one.params.len(), other.params.len()) {
-            if one.params[k].held == LATE || other.params[k].held == LATE { continue }
-            let by = c.sort_two(a, one.params[k].held, other.params[k].held, mut o)
-            if by != .Equal { return by }
-        }
-        if one.pending || other.pending { continue }
-        let by = c.sort_two(a, one.ret, other.ret, mut o)
-        if by != .Equal { return by }
+priv fn stands_for(puts: Vec<Put>, param: u32) -> u32 {
+    let ty = param
+    for put in puts {
+        if put.params.find_index { p => p == ty } is .Some(i) { ty = put.args[i] }
     }
-    .Equal
+    ty
+}
+
+/// The type parameters around the function `node` that something was put in for, in TypeScript's order. Of a method, only those it uses.
+priv fn Checker.params_around(c: Checker, a: syntax.Ast, node: u32, left: Vec<Put>, right: Vec<Put>, mut o: Orders) -> Vec<u32> {
+    if !o.used.contains(node) {
+        let found = Used {}
+        if a.nodes[a.parent(node)].data is .MMethod { .. } | .MethodDef { .. } { c.uses(a, node, mut found.syms, mut found.this, mut found.all) } else { found.all = true }
+        o.used.insert(node, move found)
+    }
+    let out: Vec<u32> = []
+    let keys: Vec<(u64, u64)> = []
+    for puts in [left, right] {
+        for put in puts {
+            for p in put.params {
+                if out.contains(p) { continue }
+                let .Some(key) = c.param_place(a, node, p) else { continue }
+                let .Param { sym, .. } = c.t.kinds[p] else { continue }
+                let wanted = if o.used.get_view(node) is .Some(u) { u.all || (if key.1 == std.u64.MAX { u.this } else { u.syms.contains(sym) }) } else { false }
+                if !wanted { continue }
+                out.push(p)
+                keys.push(key)
+            }
+        }
+    }
+    [out[i] for i in in_places(keys)]
+}
+
+/// What sorts the type parameter `param` among those around `node`: the outermost first, then as they are written, `this` last.
+/// `.None` when it is not declared around `node`.
+priv fn Checker.param_place(c: Checker, a: syntax.Ast, node: u32, param: u32) -> Option<(u64, u64)> {
+    let .Param { sym, .. } = c.t.kinds[param] else { return .None }
+    if sym.to_u64() >= c.b.syms.len() { return .None }
+    for decl in c.b.syms[sym].decls {
+        if a.file_of(decl) != a.file_of(node) { continue }
+        let is_param = a.nodes[decl].data is .TypeParam { .. }
+        let at = if is_param { a.parent(decl) } else { decl }
+        loop {
+            if a.nodes[at].start <= a.nodes[node].start && a.nodes[at].end >= a.nodes[node].end {
+                if at == node { return .None }
+                let far = std.u64.MAX - (a.nodes[at].end - a.nodes[at].start).to_u64()
+                return .Some((far, if is_param { a.nodes[decl].start.to_u64() } else { std.u64.MAX }))
+            }
+            let up = a.parent(at)
+            if up == at { break }
+            at = up
+        }
+    }
+    .None
+}
+
+/// The numbers of `keys` in their order.
+priv fn in_places(keys: Vec<(u64, u64)>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..keys.len() {
+        let at = out.len()
+        out.push(i)
+        while at > 0 && (keys[i].0 < keys[out[at - 1]].0 || (keys[i].0 == keys[out[at - 1]].0 && keys[i].1 < keys[out[at - 1]].1)) {
+            out[at] = out[at - 1]
+            at -= 1
+        }
+        out[at] = i
+    }
+    out
+}
+
+/// `args`, which stand for the type parameters around `node`, with the outermost first as TypeScript has them.
+priv fn Checker.outermost_first(c: Checker, a: syntax.Ast, node: u32, args: Vec<u32>) -> Vec<u32> {
+    if args.len() < 2 { return args.clone() }
+    let .Some(params) = c.ops.outer.lookup(node) else { return args.clone() }
+    if params.len() != args.len() { return args.clone() }
+    let keys: Vec<(u64, u64)> = []
+    for p in params { keys.push(c.param_place(a, node, p) ?? (0, 0)) }
+    [args[i] for i in in_places(keys)]
+}
+
+/// The delayed reference that `id` is, or that turned out to be `id`.
+priv fn Checker.delayed_as(c: Checker, a: syntax.Ast, id: u32) -> Option<(u32, Vec<u32>)> {
+    if c.t.delayed.lookup(id) is .Some(held) { return .Some((held.0, c.outermost_first(a, held.0, held.1))) }
+    let .Some(from) = c.ops.came_from.lookup(id) else { return .None }
+    let .Some(held) = c.t.delayed.lookup(from) else { return .None }
+    .Some((held.0, c.outermost_first(a, held.0, held.1)))
 }
 
 /// Arrays and tuples written in an alias that leads back to itself go by where they are written, before all others.
-priv fn Checker.compare_delayed(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orders) -> Ordering {
-    let one = c.t.delayed.lookup(x)
-    let other = c.t.delayed.lookup(y)
-    let .Some(p) = one else { return if other is .None { .Equal } else { .Greater } }
-    let .Some(q) = other else { return .Less }
+/// `.None` when both are others.
+priv fn Checker.compare_delayed(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orders) -> Option<Ordering> {
+    let one = c.delayed_as(a, x)
+    let other = c.delayed_as(a, y)
+    let .Some(p) = one else { return if other is .None { .None } else { .Some(.Greater) } }
+    let .Some(q) = other else { return .Some(.Less) }
     let by = compare_places(c.place_of(a, p.0, o), c.place_of(a, q.0, o))
-    if by == .Equal { c.compare_lists(a, p.1, q.1, mut o) } else { by }
+    .Some(if by == .Equal { c.compare_lists(a, p.1, q.1, mut o) } else { by })
 }
 
 /// `ObjectFlags`, for the kinds two types of one symbol can have.
@@ -365,6 +477,8 @@ test "types stand in the order of TypeScript 7, whatever was made first" {
     // The methods of two arrays by what these hold.
     assert as_sorted("interface Zed { z: 1 }\ninterface Bee { b: 1 }\ndeclare const from: { do: (x: Zed) => void }['do'] | { do: (x: Bee) => void }['do'];\nconst x = from;")? == "(x: Zed) => void (x: Bee) => void"
     assert as_sorted("interface Zed { z: 1 }\ninterface Bee { b: 1 }\ninterface Has<T> { do(x: T): void }\ndeclare const from: Has<Zed> | Has<Bee>;\nconst x = from.do;")? == "(x: Bee) => void (x: Zed) => void"
+    // `f<T>` by where it is written.
+    assert as_sorted("declare function id<T>(x: T): T;\nconst b = id<string>, n = id<number>;\ndeclare const which: typeof n | typeof b;\nconst x = which;")? == "(x: string) => string (x: number) => number"
     // One that leads back to itself before the others.
     assert as_sorted("type Deep = [1, Deep] | ['a', 'a'];\ndeclare const x: Deep;")?.starts_with("[1, ")
 }
