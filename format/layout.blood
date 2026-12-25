@@ -28,6 +28,9 @@ priv struct Indent {
     root: u32
     /// The one with a step `Indent` more, once it was made.
     deeper: u32 = 0
+    /// The last one made with some spaces more, and how many those are.
+    wider: u32 = 0
+    wider_by: u64 = 0
 }
 
 /// What lays a document out.
@@ -85,7 +88,6 @@ pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
                 let made = l.make_align(indent, kind, n.to_u64(), d.word(text))
                 commands.push(Command { indent: made, mode, doc: contents, from: 0 })
             }
-            .Trim => { position -= trim(mut out) }
             .Group { contents, id, states, conditional, .. } => {
                 let brk = d.is_broken(cmd.doc)
                 let next = Command { indent, mode: .Break, doc: contents, from: 0 }
@@ -206,7 +208,7 @@ pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
                             position = l.indents[root].length
                         }
                     } else {
-                        let _ = trim(mut out)
+                        trim(mut out)
                         out.push_str(page.newline)
                         out.push_str(l.indents[indent].value)
                         position = l.indents[indent].length
@@ -230,13 +232,11 @@ priv fn push_with_newlines(mut out: std.bytes.Bytes, text: [u8], newline: str) {
     }
 }
 
-/// Takes the spaces and tabs off the end, and says how many.
-priv fn trim(mut out: std.bytes.Bytes) -> u64 {
-    let n = out.len()
-    let i = n
+/// Takes the spaces and tabs off the end.
+priv fn trim(mut out: std.bytes.Bytes) {
+    let i = out.len()
     while i > 0 && (out.byte(i - 1) == ' ' || out.byte(i - 1) == '\t') { i -= 1 }
     out.truncate(i)
-    n - i
 }
 
 /// Prettier's `fits`: whether `next` and what follows it up to the first line break take no more
@@ -248,8 +248,6 @@ priv fn fits(d: Docs, next: Command, rest: [Command], width: i64, has_suffix: bo
     let left = width
     commands.clear()
     commands.push(next)
-    // What was measured since the last line, for `trim`.
-    let trailing: u64 = 0
     while left >= 0 {
         if commands.len() == 0 {
             if rest_index == 0 { return true }
@@ -261,32 +259,23 @@ priv fn fits(d: Docs, next: Command, rest: [Command], width: i64, has_suffix: bo
         commands.truncate(commands.len() - 1)
         let mode = cmd.mode
         match d.nodes[cmd.doc] {
-            .Text { from, count, width } => {
+            .Text { count, width, .. } => {
                 if count > 0 {
                     if pending_space {
                         left -= 1
-                        trailing += 1
                         pending_space = false
                     }
                     left -= width.to_i64()
-                    trailing = trailing_spaces(d.bytes(from, count), trailing)
                 }
             }
             .Concat(parts) | .Fill(parts) => {
-                let list = d.list(parts)
-                let end = cmd.from.to_u64()
-                let i = list.len()
-                while i > end {
-                    i -= 1
-                    commands.push(Command { indent: 0, mode, doc: list[i], from: 0 })
-                }
+                // One after the other: most of a long list is behind the end of the line.
+                if cmd.from >= parts.count { continue }
+                if cmd.from + 1 < parts.count { commands.push(Command { indent: 0, mode, doc: cmd.doc, from: cmd.from + 1 }) }
+                commands.push(Command { indent: 0, mode, doc: d.list(parts)[cmd.from], from: 0 })
             }
             .Indent(contents) => commands.push(Command { indent: 0, mode, doc: contents, from: 0 })
             .Align { contents, .. } | .IndentIfBreak { contents, .. } | .Label { contents, .. } => commands.push(Command { indent: 0, mode, doc: contents, from: 0 })
-            .Trim => {
-                left += trailing.to_i64()
-                trailing = 0
-            }
             .Group { contents, states, conditional, .. } => {
                 let brk = d.is_broken(cmd.doc)
                 if must_be_flat && brk { return false }
@@ -311,15 +300,6 @@ priv fn fits(d: Docs, next: Command, rest: [Command], width: i64, has_suffix: bo
     false
 }
 
-/// How many spaces and tabs end what was measured, once `text` is added after `before` of them.
-@inline
-priv fn trailing_spaces(text: [u8], before: u64) -> u64 {
-    let n = text.len()
-    let i = n
-    while i > 0 && (text[i - 1] == ' ' || text[i - 1] == '\t') { i -= 1 }
-    if i == 0 { before + n } else { n - i }
-}
-
 priv fn Layout.deeper(mut l: Layout, at: u32) -> u32 {
     let known = l.indents[at].deeper
     if known != 0 { return known }
@@ -338,7 +318,11 @@ priv fn Layout.make_align(mut l: Layout, at: u32, kind: AlignKind, n: u64, text:
     match kind {
         .Width => {
             if n == 0 { return at }
-            l.make_indent(at, .Width(n))
+            if l.indents[at].wider_by == n { return l.indents[at].wider }
+            let made = l.make_indent(at, .Width(n))
+            l.indents[at].wider = made
+            l.indents[at].wider_by = n
+            made
         }
         .Text => {
             if text == "" { return at }
