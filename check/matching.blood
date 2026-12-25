@@ -36,6 +36,10 @@ pub struct Matching {
     /// The targets that one of `params` occurs in, of those looked at so far.
     open: Map<u32, bool> = Map.new()
     depth: u64 = 0
+    /// The sources and the targets whose members are being matched, and which of the two keep coming back.
+    froms: Vec<u32> = []
+    tos: Vec<u32> = []
+    wide: u8 = 0
     /// The references whose arguments are being matched.
     refs: Vec<(u32, u32)> = []
     /// The target the matching started with.
@@ -337,7 +341,7 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         return
     }
     if want is .Cond { .. } {
-        if enter(source, target, mut m) is .Some(outer) {
+        if c.enter_pair(a, source, target, mut m) is .Some(outer) {
             c.match_cond(a, source, target, mut m)
             leave(source, target, outer, mut m)
         }
@@ -373,14 +377,14 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         source = c.apparent(a, source)
         if !(c.t.kinds[source] is .Ref { .. }) { return }
     }
-    if enter(source, target, mut m) is .Some(outer) {
+    if c.enter_pair(a, source, target, mut m) is .Some(outer) {
         c.match_objects(a, source, target, mut m)
         leave(source, target, outer, mut m)
     }
 }
 
 /// Starts on a pair, unless it was matched before. Answers what `leave` needs.
-priv fn enter(source: u32, target: u32, mut m: Matching) -> Option<i64> {
+priv fn Checker.enter_pair(mut c: Checker, a: syntax.Ast, source: u32, target: u32, mut m: Matching) -> Option<Entered> {
     let key = (source, target)
     if m.visited.lookup(key) is .Some(known) {
         m.best = std.num.min(m.best, known)
@@ -391,17 +395,40 @@ priv fn enter(source: u32, target: u32, mut m: Matching) -> Option<i64> {
         m.best = CIRCULAR
         return .None
     }
+    m.froms.push(source)
+    m.tos.push(target)
+    let wide = m.wide
+    if m.wide & 1 == 0 && c.nests_in(a, source, mut m.froms, 2) { m.wide |= 1 }
+    if m.wide & 2 == 0 && c.nests_in(a, target, mut m.tos, 2) { m.wide |= 2 }
+    let endless = m.wide == 3
     m.visited.insert(key, CIRCULAR)
+    if endless {
+        m.wide = wide
+        m.froms.truncate(m.froms.len() - 1)
+        m.tos.truncate(m.tos.len() - 1)
+        m.best = CIRCULAR
+        return .None
+    }
     let outer = m.best
     m.best = NONE
     m.depth += 1
-    .Some(outer)
+    .Some(Entered { best: outer, wide })
 }
 
-priv fn leave(source: u32, target: u32, outer: i64, mut m: Matching) {
+/// What `leave` puts back.
+@derive(Copy)
+priv struct Entered {
+    best: i64
+    wide: u8
+}
+
+priv fn leave(source: u32, target: u32, outer: Entered, mut m: Matching) {
     m.visited.insert((source, target), m.best)
-    m.best = std.num.min(m.best, outer)
+    m.best = std.num.min(m.best, outer.best)
     m.depth -= 1
+    m.wide = outer.wide
+    m.froms.truncate(m.froms.len() - 1)
+    m.tos.truncate(m.tos.len() - 1)
 }
 
 /// Those of `sources` that `target` can tell apart. Nothing is inferred for a `T[K]`, which is only compared
