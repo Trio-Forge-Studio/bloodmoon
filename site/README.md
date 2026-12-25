@@ -44,6 +44,9 @@ picture gets the tab and the words, no icon.
 and one graph of schema.org whose parts name each other. The build also writes the sitemap, the web manifest and
 `llms.txt`.
 
+Each page of the documentation is also there as Markdown, for programs that read text: `/docs/lint/` is also
+`/docs/lint.md`. `src/lib/markdown-pages.mjs` makes it from the built page, and `llms.txt` lists them.
+
 - Each page of the documentation has a `description` and a `searchTitle` in its head: the title in a search,
   where nobody sees the sidebar.
 - A new profile of ours is one line in `profiles`. Only places that exist and are ours.
@@ -51,6 +54,12 @@ and one graph of schema.org whose parts name each other. The build also writes t
 - A page with five questions or more as `###` titles is also described as questions with answers.
 - `src/lib/check-pages.mjs` looks at every page that was built. The build fails on a title or description that is
   missing, too long or used twice, a picture that is not there, or a link that leaves without a new tab.
+
+## What a page may run
+
+`public/_headers` has a Content-Security-Policy: a browser runs the site's own scripts and nothing else. Scripts inside
+the pages are named by the hash of their text. `src/lib/check-policy.mjs` fails the build when a page has one that is
+not named, also after an update of Starlight, and says what to add. `astro dev` does not send the header.
 
 ## The moon
 
@@ -113,8 +122,8 @@ Read these again before a release goes out:
 
 ### When a page moves
 
-Add its old address to `redirects` in `astro.config.mjs`. The build writes a small page there that sends
-the reader on, so it needs nothing from Cloudflare.
+Add its old address to `public/_redirects`, with the slash at the end and without it. The build fails when the
+new address is not a page. `npm run serve` follows them, `npm run dev` does not.
 
 ### What a page may not show
 
