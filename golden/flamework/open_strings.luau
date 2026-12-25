@@ -27,6 +27,19 @@ local isBrand = guard(t.string)
 local isPair = guard(t.unionList({ t.string, t.interface({
 	a = t.union(t.string, t.literal("a", "b")),
 }), t.literal("a", "b") }))
+local isKeyed = guard(t.map(t.string, t.number))
+local isCounted = guard(t.map(t.number, t.union(t.string, t.literal("a", "b"))))
+local isMarked = guard(t.map(t.string, t.number))
+local isOwn = guard(t.intersection(t.interface({
+	a = t.string,
+}), t.map(t.string, t.number)))
+local isBranded = guard(t.map(t.string, t.number))
+local isBoth = guard(t.intersection(t.intersection(t.interface({
+	a = t.number,
+	b = t.number,
+}), t.map(t.string, t.number)), t.interface({
+	c = t.number,
+})))
 local isPlain = guard(t.union(t.string, t.literal("a")))
 -- @metadata macro
 local function name(id, shape)
@@ -48,5 +61,11 @@ return {
 	isKeys = isKeys,
 	isBrand = isBrand,
 	isPair = isPair,
+	isKeyed = isKeyed,
+	isCounted = isCounted,
+	isMarked = isMarked,
+	isOwn = isOwn,
+	isBranded = isBranded,
+	isBoth = isBoth,
 	isPlain = isPlain,
 }

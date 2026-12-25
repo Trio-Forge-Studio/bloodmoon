@@ -55,6 +55,33 @@ export const isPair = guard<Name | {
     }),
     t["literal"]("a", "b")
 ]) as never);
+interface Marked {
+    [key: string & {
+            readonly brand: 1;
+        }]: number;
+}
+interface Own extends Marked {
+    a: string & {};
+}
+export const isKeyed = guard<{
+    [key: string & {}]: number;
+}>(t["map"](t["string"], t["number"]) as never);
+export const isCounted = guard<Record<number & {}, Name>>(t["map"](t["number"], t["union"](t["string"], t["literal"]("a", "b"))) as never);
+export const isMarked = guard<Marked>(t["map"](t["string"], t["number"]) as never);
+export const isOwn = guard<Own>(t["intersection"](t["interface"]({
+    "a": t["string"]
+}), t["map"](t["string"], t["number"])) as never);
+export const isBranded = guard<Record<string & {
+    readonly brand: 1;
+}, number>>(t["map"](t["string"], t["number"]) as never);
+export const isBoth = guard<Record<Name, number> & {
+    c: number;
+}>(t["intersection"](t["intersection"](t["interface"]({
+    "a": t["number"],
+    "b": t["number"]
+}), t["map"](t["string"], t["number"])), t["interface"]({
+    "c": t["number"]
+})) as never);
 export const isPlain = guard<"a" | (string & NonNullable<unknown>)>(t["union"](t["string"], t["literal"]("a")) as never);
 /** @metadata macro */
 export function name<T>(id?: Generic<T, "text">, shape?: Generic<T, "guard">) {

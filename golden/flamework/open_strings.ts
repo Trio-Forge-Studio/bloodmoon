@@ -30,6 +30,18 @@ export const isMap = guard<Map<Name, Size>>();
 export const isKeys = guard<keyof Record<Name, 1>>();
 export const isBrand = guard<string & { readonly brand: 1 }>();
 export const isPair = guard<Name | { a: Name }>();
+interface Marked {
+	[key: string & { readonly brand: 1 }]: number;
+}
+interface Own extends Marked {
+	a: string & {};
+}
+export const isKeyed = guard<{ [key: string & {}]: number }>();
+export const isCounted = guard<Record<number & {}, Name>>();
+export const isMarked = guard<Marked>();
+export const isOwn = guard<Own>();
+export const isBranded = guard<Record<string & { readonly brand: 1 }, number>>();
+export const isBoth = guard<Record<Name, number> & { c: number }>();
 export const isPlain = guard<"a" | (string & NonNullable<unknown>)>();
 
 /** @metadata macro */
