@@ -279,6 +279,7 @@ priv fn Writer.copy_value(mut w: Writer, a: syntax.Ast, init: Option<u32>, from:
     w.equals(true, from, whole)
     w.before(a.nodes[e].full)
     w.copy_plain(a, e)
+    w.after(a.nodes[e].end)
 }
 
 /// An expression that can stand in a declaration.
@@ -308,9 +309,11 @@ priv fn Writer.copy_enum(mut w: Writer, a: syntax.Ast, members: Vec<u32>) {
         let .EnumMember { key, init } = a.nodes[members[i]].data else { continue }
         w.at = members[i]
         w.lead(a.nodes[members[i]].full, a.nodes[members[i]].start)
-        w.key(a, key)
-        if init is .Some(_) { w.after(a.nodes[key].end) }
+        let outer = w.around
+        w.around = (a.nodes[members[i]].full, a.nodes[members[i]].end)
+        w.member_key(a, key, false)
         w.copy_value(a, init, a.nodes[key].end, a.nodes[members[i]].end)
+        w.around = outer
         w.close_member(a, members, i)
     }
     w.close_block()
@@ -318,12 +321,11 @@ priv fn Writer.copy_enum(mut w: Writer, a: syntax.Ast, members: Vec<u32>) {
 
 priv fn Writer.copy_class(mut w: Writer, a: syntax.Ast, s: u32) {
     let .Class { name, type_params, base, implements, members, decorators, .. } = a.nodes[s].data else { return }
-    let .Some(n) = name else { return w.refuse("the class has no name") }
     if decorators.len() > 0 { w.refuse("it is not a declaration") }
-    let _ = w.copy_mods(a, s, a.nodes[n].start)
-    w.class_word(a, s, .Some(n), true)
+    let from = w.copy_mods(a, s, if name is .Some(n) { a.nodes[n].start } else { a.nodes[s].end })
+    w.class_word(a, s, name, true)
     w.type_params(a, a.list(type_params))
-    let past = w.past_params(a, a.list(type_params), a.nodes[n].end)
+    let past = w.past_params(a, a.list(type_params), if name is .Some(n) { a.nodes[n].end } else { from + 5 })
     if base is .Some(b) {
         if a.nodes[b].data is .Extends { expr, .. } && !is_entity(a, expr) { w.refuse("the class extends an expression") }
         w.clause(a, "extends", [b], past)

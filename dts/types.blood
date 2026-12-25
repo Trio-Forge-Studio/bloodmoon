@@ -176,13 +176,15 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             if a.file_of(id) != w.file { w.refuse("a type of another file has an `import()`") }
             if is_typeof { w.put("typeof ") }
             w.put("import(")
+            w.before(a.nodes[path].full)
             w.start(a, path)
             w.spec(a, path)
             w.stop(a, path)
+            w.after(a.nodes[path].end)
             w.put(")")
             for name in names {
                 w.put(".")
-                w.echo(a, name)
+                let _ = w.whole_node(a, name)
             }
             let again = !w.copies || w.has_other_name(a, path)
             w.inside += 1
@@ -596,7 +598,24 @@ pub fn Writer.head_for(mut w: Writer, a: syntax.Ast, func: u32, this_ty: Option<
         if !(a.nodes[name].data is .This) { at += 1 }
     }
     if !w.is_plain { w.finish(a, params) }
+    if w.copies && params.len() == 0 {
+        let open = w.past_open(a, func)
+        w.after(open)
+        w.before(open)
+    }
     w.put(")")
+}
+
+/// Where the `(` of a function ends.
+priv fn Writer.past_open(w: Writer, a: syntax.Ast, func: u32) -> u32 {
+    let .Func { name, type_params, .. } = a.nodes[func].data else { return 0 }
+    let from = match a.nodes[a.parent(func)].data {
+        .MMethod { key, .. } | .MAccessor { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => a.nodes[key].end
+        _ => if name is .Some(n) { a.nodes[n].end } else { a.nodes[func].start }
+    }
+    let at = after_space(w.src, w.past_params(a, a.list(type_params), from))
+    while at < w.src.len() && w.src.byte(at) != '(' { at = after_space(w.src, at.to_u32() + 1) }
+    at.to_u32() + 1
 }
 
 /// How many of `params` have something after them that must be given, or must be themselves.
