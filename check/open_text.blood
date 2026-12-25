@@ -1,0 +1,41 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// `string & {}` as it is written: neither `string` nor the literals beside it in a union.
+
+/// `X & {}` or `{} & X`, which stays as it is written where `X` is `string`, `number`, `bigint` or a template
+/// without type parameters. An editor then still offers the literals of `"a" | (string & {})`. In any other
+/// intersection the `{}` goes, also when a type parameter that stands beside it becomes a `string`.
+pub fn Checker.kept_open(mut c: Checker, a: syntax.Ast, nodes: Vec<u32>, types: Vec<u32>) -> Option<u32> {
+    if types.len() != 2 { return .None }
+    let at: u64 = if types[0] == DEFINED { 0 } else { 1 }
+    if types[at] != DEFINED || c.is_named_empty(a, nodes[at], 0) { return .None }
+    let other = types[1 - at]
+    if !(other is STR | NUM | BIGINT) && !(c.t.kinds[other] is .Tpl { .. } && c.t.is_pattern(other)) { return .None }
+    .Some(c.t.intern(list_key("i:", types), .Inter(types.clone())))
+}
+
+/// Whether the `{}` that `node` stands for is written in an alias, as `defined` is. To TypeScript that is a
+/// type of its own, which goes. `NonNullable<unknown>` gives the same `{}` as one in place.
+priv fn Checker.is_named_empty(c: Checker, a: syntax.Ast, node: u32, depth: u64) -> bool {
+    match a.nodes[node].data {
+        .TParen(inner) => c.is_named_empty(a, inner, depth)
+        .TObject(_) => depth > 0
+        .TName { args, .. } if args.len() == 0 => {
+            let sym = c.b.of[node]
+            if sym == NO_SYM || depth > 50 { return true }
+            let .Alias { ty, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return true }
+            c.is_named_empty(a, ty, depth + 1)
+        }
+        _ => false
+    }
+}
+
+/// The intersection `id` once its members came to `items`. One that is as it was keeps its `{}`.
+pub fn Types.intersected_again(mut t: Types, id: u32, items: Vec<u32>) -> u32 {
+    if t.kinds[id] is .Inter(old) && old == items { return id }
+    t.intersection(items)
+}
+
+/// Whether `id` is a primitive, or one with more said of it, such as `string & {}`.
+pub fn Types.holds_primitive(t: Types, id: u32) -> bool { t.inter_parts(id).any { i => t.is_primitive(i) } }
