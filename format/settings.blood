@@ -74,12 +74,15 @@ pub fn Settings.options_for(mut s: Settings, path: str) -> Options needs { std.s
     options
 }
 
-/// The config file that counts for the files of a folder. The section `format` of
-/// `bloodmoon.json` has its place here, beside the names of Prettier.
+/// The config file that counts for the files of a folder: a `bloodmoon.json` with a section `format`,
+/// or else the first of the names of Prettier.
 priv fn Settings.nearest(mut s: Settings, folder: str) -> Option<u64> needs { std.sys.Fs } fails { BadSettings } {
     if s.by_folder.lookup(folder) is .Some(known) { return known }
     let found: Option<u64> = .None
+    let own = rojo.join(folder, settings.FILE)
+    if is_regular_file(own) && s.own_section(own)? is .Some(value) { found = .Some(s.keep(own, value)?) }
     for name in CONFIG_NAMES {
+        if found is .Some(_) { break }
         let path = rojo.join(folder, name)
         if !is_regular_file(path) { continue }
         if name == "package.json" || name == "package.yaml" {
@@ -94,6 +97,15 @@ priv fn Settings.nearest(mut s: Settings, folder: str) -> Option<u64> needs { st
     if found is .None && above != folder { found = s.nearest(above)? }
     s.by_folder.insert(folder.clone(), found)
     found
+}
+
+/// The section `format` of a `bloodmoon.json`, which holds what a config file of Prettier can.
+priv fn Settings.own_section(s: Settings, path: str) -> Option<Setting> needs { std.sys.Fs } fails { BadSettings } {
+    let text = without_mark(s.read_config(path)?)
+    let whole = settings.parse(s.shown(path), text) catch { settings.Bad { text: why } => fail BadSettings { text: why.clone() } }
+    let .Some(section) = whole.section("format") else { return .None }
+    let made = read_json(std.json.encode(section), false) catch { Unsupported { text: why, .. } => fail s.wrong(path, why) }
+    .Some(made)
 }
 
 /// What stands under `prettier` in the manifest of a package, when that says something.
@@ -158,6 +170,7 @@ priv fn Settings.keep(mut s: Settings, path: str, value: Setting) -> u64 fails {
 priv fn Settings.config_value(s: Settings, path: str) -> Setting needs { std.sys.Fs } fails { BadSettings } {
     let name = rojo.base_name(path)
     if name == "package.json" || name == "package.yaml" { return s.package_config(path)? ?? .Null }
+    if name == settings.FILE { return s.own_section(path)? ?? .Null }
     let ending = if name.starts_with(".") && !name[1..].contains(".") { "" } else { name[(name.rfind(".") ?? name.len())..].clone() }
     if ending is ".js" | ".mjs" | ".cjs" | ".ts" | ".mts" | ".cts" | ".toml" {
         fail s.wrong(path, "Bloodmoon does not read config files that are ${if ending == ".toml" { "TOML" } else { "programs" }}; write it as JSON or YAML, for example as `.prettierrc.json`")

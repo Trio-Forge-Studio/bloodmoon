@@ -58,8 +58,8 @@ the result is read again and must have the same tree and the same comments (`rew
   comments. Anchors, tags, texts over several lines and the like are an error with a place. So are
   globs like `!(a)` and `+(a)`.
 - All globs become JavaScript regular expressions, as in the packages, which `regex.blood` runs.
-- `Settings.nearest` is the only place that looks for config files. A section of `bloodmoon.json`
-  goes there.
+- The section `format` of `bloodmoon.json` holds what a `.prettierrc.json` can, `overrides` too, and
+  counts before the files of Prettier in the same folder. `settings/` reads that file.
 
 Files are formatted on all cores, or on `--cores N`. There is no cache: what has not changed is read,
 formatted and found to be the same.

@@ -6,6 +6,11 @@
   `rojo sourcemap` of Rojo 7.8.1 do, for any Rojo project, with or without TypeScript.
 - `bloodmoon serve` keeps Studio up to date through Rojo's own plugin, as `rojo serve` does. It is new and has not been
   tried much, and it writes nothing back from Studio.
+- `bloodmoon fmt` formats a project's `.ts` and `.tsx` files to the same bytes as Prettier 3.10.3.
+  It reads the Prettier settings and ignore files a project has, in JSON or YAML, or a section
+  `format` in `bloodmoon.json`. `--check` only names the files that are not formatted.
+- It does not take Prettier's plugins, nor config files that are code: those are an error, and no
+  file is written.
 
 ## 0.1.0-alpha.1
 
