@@ -82,7 +82,7 @@ class Pair {
 		p.output = path.join(p.dir, outputOf(p.file).replaceAll(path.sep, "/"));
 		running.push(p);
 		if (way === "live") {
-			p.served = await Served.start(bloodmoon, ["-w", "--serve", "--port", "PORT", "-p", p.dir]);
+			p.served = await Served.start(bloodmoon, ["-w", "--serve", "--port", "PORT", "-p", p.dir], p.dir);
 			await built(way, () => p.served.said, p.served.process);
 		} else {
 			const [of, ...words] = way === "stock" ? [process.execPath, path.join(modules, "roblox-ts/out/CLI/cli.js"), "build", "-w", "-p", p.dir] : [bloodmoon, "-w", "-p", p.dir];

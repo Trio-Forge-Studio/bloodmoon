@@ -14,12 +14,12 @@ export const freePort = () =>
 	});
 
 export class Served {
-	/** Runs `of` with `args`, in which `PORT` is a free port, and waits until it answers. */
-	static async start(of, args) {
+	/** Runs `of` with `args`, in which `PORT` is a free port, in the folder `cwd`, and waits until it answers. */
+	static async start(of, args, cwd) {
 		const s = new this();
 		s.port = await freePort();
 		s.said = "";
-		s.process = spawn(of, args.map(a => a.replace("PORT", s.port)), { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1" } });
+		s.process = spawn(of, args.map(a => a.replace("PORT", s.port)), { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1" } });
 		for (const out of [s.process.stdout, s.process.stderr]) out.on("data", d => (s.said += d));
 		s.process.on("exit", () => (s.isOver = true));
 		for (let i = 0; !s.isOver && i < 400; i++) {

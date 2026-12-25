@@ -13,8 +13,8 @@ pub struct Handed {
     build: u64 = 0
 }
 
-/// Whether there is something to read again, and no more to come soon.
-pub fn Handed.is_complete(h: Handed) -> bool { h.row.len() == 0 && h.ready.len() > 0 }
+/// Whether there is something to read again.
+pub fn Handed.is_ready(h: Handed) -> bool { h.ready.len() > 0 }
 
 /// What is ready, and the number of its build, or 0 when nothing is.
 pub fn Handed.take(mut h: Handed) -> (Vec<str>, u64) {
@@ -28,7 +28,8 @@ pub fn await_row(handed: std.sync.Shared<std.sync.Mutex<Handed>>) needs { std.sy
     while handed.with_mutex({ mut h => h.row.len() > 0 }) && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(1)) }
 }
 
-/// The compiler writes all that is new without reading anything in between, so what it reads next ends the row.
+/// The compiler writes all that is new without reading anything in between, so what it reads next ends the row, or the end of
+/// the build.
 priv fn end_row(handed: std.sync.Shared<std.sync.Mutex<Handed>>, bell: std.sys.Waker) {
     let is_over = handed.with_mutex { mut h =>
         let is_over = h.row.len() > 0
@@ -45,6 +46,8 @@ priv fn end_row(handed: std.sync.Shared<std.sync.Mutex<Handed>>, bell: std.sys.W
 /// with that. What a build removes goes with what it writes after that.
 pub layer Passing(move handed: std.sync.Shared<std.sync.Mutex<Handed>>, move bell: std.sys.Waker): std.sys.Fs needs { std.sys.Fs } {
     defer std.sys.Waker.release(move bell)
+    // What is written last, as the notes a build leaves for the next one, is followed by nothing.
+    defer end_row(handed, bell)
     fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
         if how == std.sys.OpenHow.Truncate { handed.with_mutex { mut h => h.row.push(path.replace("\\", "/")) } }
         std.sys.Fs.open(path, how)?
