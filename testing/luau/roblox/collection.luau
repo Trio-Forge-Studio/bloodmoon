@@ -1,0 +1,91 @@
+-- CollectionService: the tags of what is in the game.
+
+local kind = require("./kind")
+local signal = require("./signal")
+
+-- parts: instances, clock, is_deferred()
+return function(parts: any)
+	local instances = parts.instances
+	local service: any = nil
+	-- For each tag, those in the game that have it, in the order they came.
+	local tagged: { [string]: { any } } = {}
+	local added: { [string]: any } = {}
+	local removed: { [string]: any } = {}
+	local collection = {}
+
+	local function listen(signals: { [string]: any }, method: string)
+		return function(_: any, tag: any): any
+			kind.argument(tag, "string", 1, method)
+			if not signals[tag] then
+				signals[tag] = signal.new(
+					tag,
+					parts.clock,
+					parts.is_deferred,
+					nil,
+					`CollectionService:{method}("{tag}")`
+				)
+			end
+			return signals[tag]
+		end
+	end
+
+	-- Called when a tag comes into the game or leaves it, with the tag or with its instance.
+	function collection.tagged(object: any, tag: string, is_in: boolean)
+		local list = tagged[tag] or {}
+		tagged[tag] = list
+		if is_in then
+			table.insert(list, object)
+			if #list == 1 and service then
+				instances.fire(service, "TagAdded", tag)
+			end
+		else
+			local at = table.find(list, object)
+			if at then
+				table.remove(list, at)
+			end
+			if #list == 0 and service then
+				instances.fire(service, "TagRemoved", tag)
+			end
+		end
+		local signals = if is_in then added else removed
+		if signals[tag] then
+			signal.fire(signals[tag], object)
+		end
+	end
+
+	-- The service has the methods of instances once more, with the instance as an argument.
+	local function forward(method: string)
+		return function(_: any, object: any, ...: any): ...any
+			kind.argument(object, "Instance", 1, method)
+			return object[method](object, ...)
+		end
+	end
+
+	instances.define("CollectionService", {
+		methods = {
+			AddTag = forward("AddTag"),
+			RemoveTag = forward("RemoveTag"),
+			HasTag = forward("HasTag"),
+			GetTags = forward("GetTags"),
+			GetTagged = function(_: any, tag: any): { any }
+				kind.argument(tag, "string", 1, "GetTagged")
+				return table.clone(tagged[tag] or {})
+			end,
+			GetAllTags = function(): { string }
+				local all = {}
+				for tag, list in tagged do
+					if #list > 0 then
+						table.insert(all, tag)
+					end
+				end
+				return all
+			end,
+			GetInstanceAddedSignal = listen(added, "GetInstanceAddedSignal"),
+			GetInstanceRemovedSignal = listen(removed, "GetInstanceRemovedSignal"),
+		},
+		begin = function(made: any)
+			service = made
+		end,
+	})
+	return collection
+end
