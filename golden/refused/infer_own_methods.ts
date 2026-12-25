@@ -22,3 +22,6 @@ type Get<T> = { get: <K extends keyof T>(name: K) => T[K] };⏎export class A<T>
 interface A<T> {⏎<K extends string, P>(name: K): A<T & Record<K, P>>;⏎calls: Calls<T>;⏎}⏎export function f<T, K extends string, P>(from: A<T>): A<T & Record<K, P>> { return from; }
 export class A<T> {⏎held!: T;⏎map<U>(f: (value: T) => U): A<U> { throw 1; }⏎and<U>(value: U): A<T & U> { throw 1; }⏎other(from: A<T & { a: 1 }>) { const x: A<T> = from; return x; }⏎}
 export class A<T> {⏎use!: (value: T) => void;⏎map<U>(f: (value: U) => T): A<U> { throw 1; }⏎and<U>(value: U): A<T & U> { throw 1; }⏎other<U>(from: A<T>) { const x: A<T & U> = from; return x; }⏎}
+export class A<T extends R> {⏎calls: Calls<T> = {};⏎add<P, K extends keyof P & string>(name: K, from: P): A<T & Record<K, P>> { throw 1; }⏎other<K extends string, P>(from: A<T>) { const x: A<T & Record<K, P>> = from; return x; }⏎}
+export class A<T extends R> {⏎held!: T;⏎add<P, K extends keyof P>(name: K, from: P): A<T & P> { throw 1; }⏎other<P extends R>(from: A<T & P>) { const x: A<T> = from; return x; }⏎}
+export class A<T> {⏎held!: T;⏎with<U extends T>(value: U): A<U> { throw 1; }⏎other<U>(from: A<T & U>) { const x: A<T> = from; return x; }⏎}
