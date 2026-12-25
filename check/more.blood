@@ -37,19 +37,25 @@ priv fn Checker.grow(mut c: Checker, nodes: u64) {
 
 test "a checker goes on with the new text of a file" {
     let a = syntax.Ast.new()
-    for (path, text) in [("a.ts", "export class A { private x = 1 }\nexport const a = new A();\n"), ("b.ts", "import { a, A } from \"./a\";\nexport const b: A = a;\n")] {
-        a = syntax.parse_file(move a, path, text)?
-    }
+    let texts = [
+        ("a.ts", "export class A { private x = 1 }\nexport const a = new A();\n"), ("b.ts", "import { a, A } from \"./a\";\nexport const b: A = a;\n"),
+        ("a.ts", "export class A { private x = 1; y = \"\" }\nexport const a = new A();\nexport const n: number = \"\";\n"),
+        ("b.ts", "import { a, A } from \"./a\";\nexport const b: A = a;\nexport const s: string = b.y;\nexport const m: number = b.y;\n")
+    ]
+    for f in texts[0..2] { a = syntax.parse_file(move a, f.0, f.1)? }
+    // What stands behind the program's own files is library, but not what is added behind that.
+    a = syntax.parse_as(move a, "late.d.ts", "export declare const late: number;\n", .Package)?
     a.files[1].links.insert("./a", 0)
     let c = check(a)
+    // Without the library, this says what it always lacks.
     let before = c.diags.len()
-    a = syntax.parse_file(move a, "a.ts", "export class A { private x = 1; y = \"\" }\nexport const a = new A();\nexport const n: number = \"\";\n")?
-    a = syntax.parse_file(move a, "b.ts", "import { a, A } from \"./a\";\nexport const b: A = a;\nexport const s: string = b.y;\n")?
-    a.files[3].links.insert("./a", 2)
-    c.take_more(a, 2)
-    for i in [2u64, 3] { c.check_file(a, i) }
-    c.complete_from(a, [2, 3], a.files[2].first)
-    // What is wrong in the new text is said, and nothing of the old is taken for the new.
-    assert c.diags.len() == before + 1
-    assert c.diags[before].code == 2322 && a.file_of(c.diags[before].node) == 2
+    for f in texts[2..4] { a = syntax.parse_file(move a, f.0, f.1)? }
+    a.files[4].links.insert("./a", 3)
+    c.take_more(a, 3)
+    for i in [3u64, 4] { c.check_file(a, i) }
+    c.complete_from(a, [3, 4], a.files[3].first)
+    // What is wrong in the new text is said, in the file that changed and in the one that imports it, and
+    // nothing of the old is taken for the new.
+    let said = [(d.code, a.file_of(d.node)) for d in c.diags[before..]]
+    assert said == [(2322u32, 3u64), (2322, 4)]
 }
