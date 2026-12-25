@@ -261,6 +261,8 @@ let now = source();
 const sides = [new Side("ours", ours, now), new Side("stock", stock, now)];
 const past = [];
 let bad = 0, late = 0, faults = 0;
+// What both had when the code was last right.
+let before;
 // Whether a global declaration changed since roblox-ts last made everything.
 let isLate = false;
 try {
@@ -293,7 +295,13 @@ try {
 			const spoiled = new Map(a).set(f, a.get(f).replace(/("identifier", )["<][^">]*[">]/, '$1"xx"'));
 			if (compare(spoiled, a, false, full)[0].length !== 1) throw new Error("a wrong identifier goes unnoticed");
 		}
-		// What is there while the code is wrong is what was there before.
+		if (!one) {
+			// Then both have to leave what was there.
+			const changed = [["EXE", a, before[0]], ["roblox-ts", b, before[1]]].flatMap(([who, now, was]) => [...new Set([...now.keys(), ...was.keys()])].filter(f => now.get(f) !== was.get(f)).map(f => `${who} changed ${f}`));
+			if (changed.length > 0) fail(changed.join("\n  "));
+			continue;
+		}
+		before = [a, b];
 		const [wrong, more] = compare(a, b, isLate, full, n);
 		late += more;
 		if (wrong.length > 0) fail(wrong.map(([f, why]) => `${f}: ${why}`).join("\n  "));
