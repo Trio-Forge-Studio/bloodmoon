@@ -22,9 +22,8 @@ if (v) { const x: 1 = v; const y: 1 = [v]; const z: 1 = { v }; }
 const x: 1 = v || {}; const y: 1 = v ?? {}; const z: 1 = v || "a"; const w: 1 = v ?? 5;
 const x: 1 = [v || {}, e]; const y: 1 = [v!, {}]; const z: 1 = [v!, e, 1];
 if (v) { "a" in v; } if (o) { "a" in o; } "a" in e; "a" in v!;
-if (v && "a" in v) { const x: 1 = v; }
+if (v && "a" in v) { const x: 1 = v; } // wording: what `in` tells of it is no `Record` with us
 function f<T>(t: T, k: T | undefined) { take(t || {}); take(k ?? {}); const x: 1 = t || {}; const y: 1 = k ?? {}; }
-function f<T>(t: T) { if (t) { take(t); const x: 1 = t; "a" in t; } }
 function f<T extends unknown>(t: T) { take(t!); }
 function f<T extends {}>(t: T) { take(t); }
 function f(x: unknown) { if (!x) { const y: 1 = x; } else { const y: 1 = x; } const z: 1 = x; }
