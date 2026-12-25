@@ -60,6 +60,8 @@ pub struct Loader {
     seen: Set<str>
     /// By folder: where it really is. Asking again would ask about each folder above it.
     real_dirs: Map<str, str>
+    /// Where each package begins that is included without being asked for, once known.
+    begins: Option<Vec<str>> = .None
 }
 
 pub fn Loader.new(move options: Options) -> Loader { Loader { files: [], options: move options, seen: Set.new(), real_dirs: Map.new() } }
@@ -77,12 +79,25 @@ pub fn standard(dir: str) -> syntax.Ast needs { std.sys.Fs } fails { Missing, Br
 
 /// Every global declaration file of a project, beyond those its modules refer to.
 pub fn Loader.packages(mut l: Loader) needs { std.sys.Fs } fails { Missing } {
+    let begins: Vec<str> = []
     for name in l.package_names() {
         let .Some(path) = l.find_types(name, l.options.dir.clone()) else {
             fail Missing { code: 2688, text: "Cannot find type definition file for '$name'." }
         }
         l.add(path)?
+        begins.push(l.real_file(path))
     }
+    l.begins = .Some(move begins)
+}
+
+/// The first file of each package that is included without being asked for, where it really is.
+pub fn Loader.first_files(mut l: Loader) -> Vec<str> needs { std.sys.Fs } {
+    if l.begins is .Some(known) { return known.clone() }
+    let out: Vec<str> = []
+    for name in l.package_names() {
+        if l.find_types(name, l.options.dir.clone()) is .Some(path) { out.push(l.real_file(path)) }
+    }
+    out
 }
 
 /// The packages included without being asked for.
