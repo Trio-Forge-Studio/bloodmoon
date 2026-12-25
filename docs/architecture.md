@@ -193,6 +193,8 @@ Both must print the same.
 
 `node golden/fuzz/run.mjs --seed N` compares the two on generated programs, and shrinks each
 difference to a few lines. It needs a built `bloodmoon.exe`; the options are at its top.
+`golden/fuzz/matrix.mjs TABLE` does it for tables of cases, and `golden/fuzz/flamework.mjs` for
+programs with macros of their own, with Flamework's transformer.
 
 `node golden/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
 `golden/projects`, which `projects_tests.blood` compares with. `node oracle/include.mjs` writes
