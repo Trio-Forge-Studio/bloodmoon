@@ -1,0 +1,54 @@
+# `bloodmoon test`: how the parts meet
+
+For those who work on it. The design, for those who use it, is `docs/testing.md`.
+
+| Where | What |
+|---|---|
+| `testing/*.blood` | The command: finds the specs, compiles, starts the Luau machine, says what failed, watches |
+| `testing/watch.blood` | `--watch`: runs again only the specs that loaded what changed |
+| `testing/luau/host.luau` | The only Luau that knows the machine it runs in: reading files, `require`, the clock |
+| `testing/luau/core.luau` | `describe`, `it`, the hooks, and running them in order |
+| `testing/luau/modules.luau` | `require`: each module once, and the first error of one that fails. `jest.mock` and its family |
+| `testing/luau/timers.luau` | `jest.useFakeTimers` and its family |
+| `testing/luau/coroutines.luau` | A `coroutine` that keeps what was thrown, which the machine's own does not |
+| `testing/luau/expect.luau` | `expect` with Jest's matchers |
+| `testing/luau/chain.luau` | `expect` as TestEZ has it: `expect(x).to.equal(y)`, `.never` |
+| `testing/luau/mock.luau` | `jest.fn`, `jest.spyOn` and what they remember |
+| `testing/luau/show.luau` | Writes a value for a message |
+| `testing/luau/failure.luau` | Raises a failure |
+| `testing/luau/roblox/` | The stand-ins for Roblox: `game`, `Instance`, `Vector3`, `task`, ... |
+| `testing/luau/tests/` | Tests of the Luau above: `lune run testing/luau/tests/run.luau [TEXT]`. Those of the host start `lune`, or what `LUNE` names |
+
+## Rules for the Luau
+
+- Only what the Luau language and its standard library have, apart from `host.luau`: the machine may
+  change. No `@lune/...`, no file, no clock.
+- A module is reached with `require("./name")`, and changes nothing when it is loaded. What it needs from
+  outside comes as an argument: `make(host)` gives the module's functions.
+- `host` has `typeof(value): string`, which knows the stand-ins, and `task`, as Roblox's.
+- What Roblox has and we do not is an error that names it, never `nil` and never a guess.
+
+## A failure
+
+A matcher that fails raises a table with `error(failure, 0)`:
+
+```lua
+{
+	kind = "failure",
+	message = "expect(received).toBe(expected)\n\nExpected: 4\nReceived: 5", -- as Jest words it, without colors
+	expected = "4", -- written out, when the matcher has them
+	received = "5",
+	trace = debug.traceback(), -- where the matcher was called; the command finds the line of TypeScript
+}
+```
+
+Any other error of a test is a failure too, with its own text and place. `core.luau` hands the command one
+result per test: its path (`{ "units", "converts numbers" }`), `passed`, `failed`, `skipped` or `todo`, how
+long it took, and the failures.
+
+## How roblox-ts calls these
+
+A call becomes `x.f()` or `x:f()` in Luau after how the package declares `f`. `@rbxts/jest-globals` gives
+`expect(x).toBe(4)`; TestEZ mixes both, `to.equal(4)` but `to:throw()`. Everything here takes both forms.
+`undefined` and `null` are `nil`, so a table has no trailing
+`undefined`, and `toHaveBeenCalledWith(undefined)` needs `select("#", ...)`.

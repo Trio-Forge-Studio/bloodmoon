@@ -108,7 +108,9 @@ One that starts with `$` needs `"$rbxpackmode$": true`, as some packages have it
 `@flamework/core` itself that option also changes what is imported, and it is refused there.
 `HASH` is Hashids of how many identifiers came before, plus one, so it depends on the order
 in which the whole program asks: every class first, then the rest file by file. Primitives
-and literals are `$p:string`, `$pn:12` and `$ps:text`. A package's identifiers come from its
+and literals are `$p:string`, `$pn:12` and `$ps:text`. A mapped type, an object type or literal, and a
+function type have no name: theirs is `$p:error` in the file that writes them, so `Partial<T>` and `Record<K, V>` all share one.
+That of an object made with a spread is refused for now. A package's identifiers come from its
 own `flamework.build`.
 
 **Classes.** One that has a Flamework decorator (its type has `_flamework_Decorator`), or

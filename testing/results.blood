@@ -1,0 +1,132 @@
+namespace testing
+
+// What the Luau machine says of a run: a line of JSON for each test, and one for each file.
+
+@derive(Copy, Eq)
+pub enum Status { Passed, Failed, Skipped, Todo }
+
+pub struct Failure {
+    pub message: str
+    /// Where it happened, the innermost first.
+    pub stack: Vec<Origin>
+}
+
+pub struct Done {
+    /// The names of the blocks around it, then its own.
+    pub path: Vec<str>
+    pub status: Status
+    pub seconds: f64
+    pub failures: Vec<Failure>
+    /// Where it is declared.
+    pub at: Option<Origin>
+    /// What it printed, a line each.
+    pub output: Vec<str>
+}
+
+pub struct FileDone {
+    /// The spec, in TypeScript.
+    pub path: str
+    pub tests: Vec<Done> = []
+    /// What went wrong outside any test: the file could not be loaded, or a hook failed after its tests.
+    pub failures: Vec<Failure> = []
+    pub output: Vec<str> = []
+    pub seconds: f64 = 0.0
+    /// Whether it asks for the real Roblox, and so did not run.
+    pub is_for_roblox: bool = false
+    /// The Luau it was compiled to, and all that it loaded.
+    pub luau: str = ""
+    pub loaded: Vec<str> = []
+}
+
+pub fn FileDone.is_ok(f: FileDone) -> bool { f.failures.is_empty() && !f.tests.any({ t => t.status == Status.Failed }) }
+
+priv fn field(v: std.json.Value, name: str) -> str { if v.get_view(name) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+priv fn seconds(v: std.json.Value) -> f64 { if v.get_view("seconds") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 } }
+
+/// The items of a list. Luau has one empty table for both kinds, so `{}` is an empty list too.
+priv fn items(v: std.json.Value, name: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.get_view(name) is .Some(list) && list.is_array() {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(x) { out.push(x.to_owned()) }
+        }
+    }
+    out
+}
+
+priv fn Scripts.failures(mut s: Scripts, v: std.json.Value) -> Vec<Failure> needs { std.sys.Fs } {
+    let out: Vec<Failure> = []
+    for f in items(v, "failures") { out.push(Failure { message: s.led_back(field(f, "message")), stack: s.stack(field(f, "trace")) }) }
+    out
+}
+
+priv fn printed(v: std.json.Value) -> Vec<str> { [field(o, "text") for o in items(v, "output")] }
+
+/// The TypeScript that the Luau file at `path` was made of.
+pub fn source_of(path: str) -> str needs { std.sys.Fs } {
+    let luau = text_at(path) ?? ""
+    if origin_in(luau, luau.lines().len()) is .Some(o) { o.path.clone() } else { path.clone() }
+}
+
+/// Whether the comments a spec begins with ask for the real Roblox: `// @test-environment roblox`.
+pub fn asks_for_roblox(text: str) -> bool {
+    for l in text.lines() {
+        let line = l.trim()
+        if line.contains("@test-environment roblox") { return line.starts_with("/") || line.starts_with("*") }
+        if line != "" && !line.starts_with("/") && !line.starts_with("*") { return false }
+    }
+    false
+}
+
+/// Reads what a run printed. A line that is no JSON is what the machine itself had to say.
+pub fn read_results(text: str, mut stray: str) -> Vec<FileDone> needs { std.sys.Fs } {
+    let events: Vec<std.json.Value> = []
+    let s = Scripts {}
+    for line in text.lines() {
+        if line.trim() == "" { continue }
+        let v = std.json.Value.parse(line) catch {
+            std.json.Bad { .. } => {
+                stray.push("$line\n")
+                continue
+            }
+        }
+        // The names of the scripts come with the file, after its tests.
+        if v.get_view("names") is .Some(names) && names is .Object { keys, values } {
+            for i in 0..keys.len() { s.files.insert(keys[i].clone(), values[i].as_str() ?? "") }
+        }
+        events.push(move v)
+    }
+    let out: Vec<FileDone> = []
+    let now = FileDone { path: "" }
+    for v in events {
+        if field(v, "kind") == "test" {
+            let status = match field(v, "status") {
+                "passed" => Status.Passed
+                "skipped" => Status.Skipped
+                "todo" => Status.Todo
+                _ => Status.Failed
+            }
+            let stack = s.stack(field(v, "trace"))
+            now.tests.push(Done {
+                path: [p.as_str() ?? "" for p in items(v, "path")], status, seconds: seconds(v), failures: s.failures(v),
+                at: if stack.len() > 0 { .Some(stack[0].clone()) } else { .None }, output: printed(v),
+            })
+        } else if field(v, "kind") == "file" {
+            let file = field(v, "file")
+            now.path = source_of(file)
+            now.failures = s.failures(v)
+            now.output = printed(v)
+            now.seconds = seconds(v)
+            if v.get_view("names") is .Some(names) && names is .Object { keys, values } { now.loaded = [values[i].as_str() ?? "" for i in 0..values.len()] }
+            now.luau = move file
+            out.push(std.mem.replace(mut now, FileDone { path: "" }))
+        }
+    }
+    out
+}
+
+test "a spec asks for Roblox in the comments at its top" {
+    assert asks_for_roblox("// @test-environment roblox\nimport x;\n") && asks_for_roblox("/**\n * Falls.\n *\n * @test-environment roblox-player\n */\n")
+    assert !asks_for_roblox("import x;\n// @test-environment roblox\n") && !asks_for_roblox("const a = \"@test-environment roblox\";\n") && !asks_for_roblox("")
+}

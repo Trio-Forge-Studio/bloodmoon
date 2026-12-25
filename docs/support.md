@@ -239,8 +239,8 @@ asks more of a value than Luau does. In `--json` each entry has a `category`, `e
 
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
 Names may be written with escapes (`\u0061`), and what a merge left behind (`<<<<<<<`) is an error of its own.
-What is inside a regular expression is not looked at, and `import(…)` with a second argument and `import … with`
-say less than TypeScript does: roblox-ts takes none of them.
+What is inside a regular expression is not looked at. `import(…)` with a second argument and `import … with`
+are refused, as roblox-ts has no types for them.
 A `using` declaration is refused, as the types of roblox-ts have no `Disposable`; `for (using x of list)` is not.
 A type error says why, in TypeScript's words: which property is missing, where two types part, and
 what each overload of a call has against its arguments.

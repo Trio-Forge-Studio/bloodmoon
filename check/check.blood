@@ -501,7 +501,7 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
         return .None
     }
     let plain = a.nodes[name].data is .Ident(_)
-    let outside = a.nodes[a.parent(a.parent(name))].data is .Var { mods, .. } && (mods.exported || mods.declared)
+    let outside = a.nodes[a.parent(a.parent(name))].data is .Var { mods, .. } && (mods.exported || is_ambient(a, name))
     let unset = init is .None || (init is .Some(e) && c.is_undefined(a, e))
     if plain && !outside && !c.loose_any && ((!is_const && unset) || (init is .Some(e) && is_empty_array(a, e))) {
         // Its type follows what is assigned to it.
@@ -698,8 +698,8 @@ pub fn Checker.switch_statement(mut c: Checker, a: syntax.Ast, expr: u32, cases:
         if cond is .Some(e) {
             let ty = c.expr(a, e, .None)
             if !is_undefined(ty) && ty != NULL && !c.related(a, .Compare, subject, ty) && !c.related(a, .Compare, ty, subject) {
-                let why = c.explain_compared(a, ty, subject, 2678)
-                c.report(e, 2678, why.1.clone())
+                let why = c.explain_compared(a, ty, subject, 2322)
+                c.report(e, why.0, why.1.clone())
             }
         }
         c.statements(a, stmts)
@@ -1316,6 +1316,13 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
                 c.report_name(a, target, 2540, "Cannot assign to '$name' because it is a read-only property.")
                 return false
             }
+            if a.nodes[target].data is .Member { object, .. } {
+                let base = c.non_null(c.node_ty[object])
+                if c.t.is_union(base) && c.mixed_member(a, base, name) is .Some(p) && p.readonly {
+                    c.report_name(a, target, 2540, "Cannot assign to '$name' because it is a read-only property.")
+                    return false
+                }
+            }
             return c.signature_writable(a, target)
         }
         .Index { object, .. } => {
@@ -1329,9 +1336,7 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
                 return false
             }
             if !c.signature_writable(a, target) { return false }
-            let quiet = c.diags.len()
-            c.index_writable(a, target)
-            return c.diags.len() == quiet
+            return c.index_writable(a, target)
         }
         _ => {}
     }
