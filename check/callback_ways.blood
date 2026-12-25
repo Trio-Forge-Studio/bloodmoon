@@ -1,0 +1,69 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// In the first branch of `T extends string ? X : Y`, a `T` that is given is a `string` too, and one
+// that is asked for is any `T`: a callback `(item: T) => void` of that branch takes every `T`.
+// TypeScript keeps both in a substitution type, and picks one when it compares.
+
+/// How far into callbacks of callbacks it goes: a type may lead back to itself there.
+const MAX_WAYS: u64 = 6
+
+/// `ty` with `known` for `check` where it gives one. `keys` stays as it is.
+pub fn Checker.known_ways(mut c: Checker, a: syntax.Ast, ty: u32, keys: u32, check: u32, known: u32) -> u32 {
+    c.known_way(a, ty, [keys, check], [keys, known], true, 0)
+}
+
+/// The same, or `ty` as it is where it is asked for and not `given`.
+priv fn Checker.known_way(mut c: Checker, a: syntax.Ast, ty: u32, from: Vec<u32>, to: Vec<u32>, given: bool, depth: u64) -> u32 {
+    if !c.t.mentions(ty, from) { return ty }
+    if depth < MAX_WAYS && !c.t.delayed.contains(ty) {
+        let kind = c.t.kinds[ty].clone()
+        match kind {
+            .Union(items) => {
+                let out = [c.known_way(a, x, from, to, given, depth + 1) for x in items]
+                return if out == items { ty } else { c.t.union(out) }
+            }
+            .Object(at) if c.t.shapes[at].calls.len() > 0 => {
+                let shape = c.t.shapes[at].clone()
+                let bare = shape.props.len() + shape.news.len() + shape.more_index.len() == 0 && shape.num_index.is_none() && shape.str_index.is_none()
+                if bare && !shape.calls.any({ s => c.is_own_way(s, from) }) {
+                    let before = shape.calls.clone()
+                    for s in mut shape.calls { s = c.known_way_sig(a, s, from, to, given, depth + 1) }
+                    return if shape.calls == before { ty } else { c.t.object(move shape) }
+                }
+            }
+            _ => {}
+        }
+    }
+    if given { c.subst(a, ty, from, to) } else { ty }
+}
+
+/// Whether a signature has more in it than what it takes and returns.
+priv fn Checker.is_own_way(c: Checker, sig: u32, from: Vec<u32>) -> bool {
+    let s: view Sig = c.t.sigs[sig]
+    s.guard.is_some() || s.this_ty.is_some() || s.inferred || s.parts.len() > 0 || s.type_params.any { p => from.contains(p) || c.t.bound_mentions(p, from) }
+}
+
+priv fn Checker.known_way_sig(mut c: Checker, a: syntax.Ast, id: u32, from: Vec<u32>, to: Vec<u32>, given: bool, depth: u64) -> u32 {
+    let same = true
+    let takes: Vec<u32> = []
+    for i in 0..c.t.sigs[id].params.len() {
+        let was = c.param_ty(a, id, i)
+        let now = c.known_way(a, was, from, to, !given, depth)
+        if now != was { same = false }
+        takes.push(now)
+    }
+    let was = c.ret_of(a, id)
+    let ret = c.known_way(a, was, from, to, given, depth)
+    if same && ret == was { return id }
+    let sig = c.t.sigs[id].clone()
+    for i in 0..takes.len() {
+        if sig.params[i].held != takes[i] { sig.params[i].near = false }
+        sig.params[i].held = takes[i]
+    }
+    sig.ret = ret
+    sig.pending = false
+    sig.uses = []
+    sig.put = .None
+    c.t.sig(move sig)
+}
