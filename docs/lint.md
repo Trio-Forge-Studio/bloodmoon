@@ -99,8 +99,9 @@ Other differences:
 ## General rules
 
 Those of [ESLint](https://github.com/eslint/eslint) 10.17.0,
-[typescript-eslint](https://github.com/typescript-eslint/typescript-eslint) 8.77.0 and
-[eslint-plugin-unused-imports](https://github.com/sweepline/eslint-plugin-unused-imports) 4.4.1 that are here,
+[typescript-eslint](https://github.com/typescript-eslint/typescript-eslint) 8.77.0,
+[eslint-plugin-unused-imports](https://github.com/sweepline/eslint-plugin-unused-imports) 4.4.1 and
+[eslint-plugin-simple-import-sort](https://github.com/lydell/eslint-plugin-simple-import-sort) 14.0.0 that are here,
 held to the real ones in the same way. What these only suggest in an editor is no fix, and is not shown.
 
 | Rule | Usually | Types | Fix | Options |
@@ -130,6 +131,8 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `no-unassigned-vars` | error | | | |
 | `no-undef-init` | off | | yes | |
 | `prefer-const` | error | | yes | `destructuring`, `ignoreReadBeforeAssign` |
+| `simple-import-sort/exports` | off | | yes | |
+| `simple-import-sort/imports` | off | | yes | `groups` |
 | `unused-imports/no-unused-imports` | off | | yes | see below |
 | `unused-imports/no-unused-vars` | off | | | see below |
 
@@ -155,6 +158,11 @@ it. Here that is a use.
 `allowFunctionsWithoutTypeParameters`, `allowHigherOrderFunctions`, `allowIIFEs` and `allowTypedFunctionExpressions`. Its
 `allowedNames` is refused here. `@typescript-eslint/consistent-type-imports` takes `separate-type-imports` or
 `inline-type-imports` as `fixStyle`, and only `type-imports` as `prefer`: the other one, `no-type-imports`, is refused.
+
+`simple-import-sort/imports` takes `groups` as there: a list of lists of regular expressions, where `\u0000` stands
+before a module that is imported for its effects and behind one that is imported with `type`. It sorts as English does,
+but puts names with letters that English does not have behind the others, by their bytes. Like the real one it moves
+imports whose modules do something when they load, but for `import "a"`, which keep their order among themselves.
 
 An option that is a regular expression means what it does in JavaScript, with the flag `u`. What our engine cannot do is
 refused: `(?=...)`, `(?<=...)`, `(?!...)` around more than one character, `\1` and `\p{...}`.
@@ -200,6 +208,8 @@ same, also in its spaces.
   `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
 - `prefer-const`: none for `let { a: { b, c } } = o, d = 1` when something writes to `d` later. The rule counts
   what it reports, and there it comes to as many as it counts parts of the declaration.
+- `simple-import-sort/imports` and `simple-import-sort/exports`: where the last one is not ended with `;` once they are
+  sorted and more code stands on its line, that code goes on a line of its own.
 - `unused-imports/no-unused-imports`: `import a, { b }from "c"` becomes `import a from "c"`, not `import afrom "c"`. None
   between a statement that ends without a semicolon and a line that would then belong to it, such as `(a as F)()`.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.

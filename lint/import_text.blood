@@ -1,0 +1,325 @@
+namespace lint
+
+// The text of an import or export whose names are put in order, with the comments and line breaks between
+// them. `simple-import-sort` keeps all but empty lines.
+
+/// A comment in the source.
+pub struct Remark {
+    pub start: u32
+    pub end: u32
+    /// Written `/* */`.
+    pub block: bool
+}
+
+/// The comments from `from` on, up to the first code.
+pub fn comments_from(text: str, from: u32) -> Vec<Remark> {
+    let out: Vec<Remark> = []
+    let i = from.to_u64()
+    while i < text.len() {
+        if is_space(text.byte(i)) || is_inline_blank(text.byte(i)) {
+            i += 1
+            continue
+        }
+        let .Some(end) = remark_end(text, i) else { break }
+        out.push(Remark { start: i.to_u32(), end: end.to_u32(), block: text.byte(i + 1) == '*' })
+        i = end
+    }
+    out
+}
+
+/// Where the comment at `at` ends, or nothing when there is none.
+priv fn remark_end(text: str, at: u64) -> Option<u64> {
+    if syntax.byte_at(text, at) != '/' { return .None }
+    match syntax.byte_at(text, at + 1) {
+        '/' => {
+            let end = text.find_from("\n", at) ?? text.len()
+            .Some(if text.byte(end - 1) == '\r' { end - 1 } else { end })
+        }
+        '*' => .Some(std.num.min((text.find_from("*/", at + 2) ?? text.len()) + 2, text.len()))
+        _ => .None
+    }
+}
+
+/// A blank that ends no line.
+pub fn is_inline_blank(c: u8) -> bool { c is ' ' | '\t' | '\r' | 11 | 12 }
+
+/// Whether a line ends between `from` and `to`.
+pub fn breaks(text: str, from: u32, to: u32) -> bool { from < to && text[from..to].contains("\n") }
+
+/// How the file ends its lines.
+pub fn line_break(text: str) -> str {
+    let at = text.find("\n") ?? 0
+    if at > 0 && text.byte(at - 1) == '\r' { "\r\n" } else { "\n" }
+}
+
+/// The blanks `text` with one line break at most.
+pub fn without_empty_lines(text: str) -> str {
+    let out = ""
+    for p in blanks_of(text) { out.push(p.text) }
+    out
+}
+
+@derive(Copy, Eq)
+priv enum PieceKind {
+    Word
+    Mark
+    Line
+    Block
+    Blank
+    Break
+}
+
+priv struct Piece {
+    kind: PieceKind
+    text: str
+}
+
+/// The blanks before the first line break, that break, and the blanks behind the last one.
+priv fn blanks_of(text: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let .Some(first) = (try text.find("\n")).ok() else {
+        if text != "" { out.push(Piece { kind: .Blank, text: text.clone() }) }
+        return out
+    }
+    let start = if first > 0 && text.byte(first - 1) == '\r' { first - 1 } else { first }
+    let last = first
+    while (try text.find_from("\n", last + 1)).ok() is .Some(next) { last = next }
+    if start > 0 { out.push(Piece { kind: .Blank, text: text[..start].clone() }) }
+    out.push(Piece { kind: .Break, text: text[start..first + 1].clone() })
+    if last + 1 < text.len() { out.push(Piece { kind: .Blank, text: text[last + 1..].clone() }) }
+    out
+}
+
+/// All of an import or export, piece by piece.
+priv fn pieces_of(text: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        let from = i
+        if is_space(c) || is_inline_blank(c) {
+            while i < text.len() && (is_space(text.byte(i)) || is_inline_blank(text.byte(i))) { i += 1 }
+            out.append_move(blanks_of(text[from..i]))
+            continue
+        }
+        let kind = PieceKind.Mark
+        if remark_end(text, i) is .Some(end) {
+            kind = if text.byte(i + 1) == '*' { .Block } else { .Line }
+            i = end
+        } else if c == '"' || c == '\'' {
+            kind = .Word
+            i += 1
+            while i < text.len() && text.byte(i) != c { i += if text.byte(i) == '\\' { 2 } else { 1 } }
+            i = std.num.min(i + 1, text.len())
+        } else if syntax.is_word_part(c) || c == '\\' || c >= 128 {
+            kind = .Word
+            while i < text.len() && (syntax.is_word_part(text.byte(i)) || text.byte(i) == '\\' || text.byte(i) >= 128) { i += 1 }
+        } else {
+            i += 1
+        }
+        out.push(Piece { kind, text: text[from..i].clone() })
+    }
+    out
+}
+
+/// A name between braces, with what goes where it goes.
+priv struct Part {
+    before: Vec<Piece> = []
+    own: Vec<Piece> = []
+    after: Vec<Piece> = []
+    had_comma: bool = false
+}
+
+/// What stands between braces.
+priv struct Parts {
+    before: Vec<Piece> = []
+    items: Vec<Part> = []
+    after: Vec<Piece> = []
+}
+
+@derive(Copy, Eq)
+priv enum Stage { Before, Own, After }
+
+priv fn has_break(p: Piece) -> bool { p.text.contains("\n") }
+
+/// Whose each piece between the braces is. What stands behind a name on its line is that name's, and what
+/// stands behind the `{` on its line is nobody's.
+priv fn parts_of(pieces: Vec<Piece>) -> Parts {
+    let out = Parts {}
+    let now = Part {}
+    let stage = Stage.Before
+    for p in pieces {
+        let is_code = p.kind is .Word | .Mark
+        match stage {
+            .Before => {
+                if !is_code { now.before.push(p.clone()) }
+                if (is_code || p.kind is .Break) && out.before.len() == 0 && out.items.len() == 0 {
+                    out.before = now.before.clone()
+                    now = Part {}
+                }
+                if is_code {
+                    now.own.push(p.clone())
+                    stage = .Own
+                }
+            }
+            .Own => {
+                if p.kind is .Mark && p.text == "," {
+                    now.had_comma = true
+                    stage = .After
+                } else {
+                    now.own.push(p.clone())
+                }
+            }
+            .After => {
+                if is_code || (p.kind is .Block && has_break(p)) {
+                    out.items.push(now.clone())
+                    now = Part {}
+                    if is_code { now.own.push(p.clone()) } else { now.before.push(p.clone()) }
+                    stage = if is_code { .Own } else { .Before }
+                } else {
+                    now.after.push(p.clone())
+                    if p.kind is .Break {
+                        out.items.push(now.clone())
+                        now = Part {}
+                        stage = .Before
+                    }
+                }
+            }
+        }
+    }
+    match stage {
+        .Before => { out.after = now.before.clone() }
+        .Own => {
+            // The last one has no comma. Its line is its own, and the rest is the brace's.
+            let size = now.own.len()
+            while size > 0 && !(now.own[size - 1].kind is .Word) { size -= 1 }
+            let rest = now.own.slice(size, now.own.len())
+            now.own.truncate(size)
+            let to = rest.len()
+            if to > 0 && rest[to - 1].kind is .Blank { to -= 1 }
+            for i in 0..rest.len() {
+                if rest[i].kind is .Break || (rest[i].kind is .Block && has_break(rest[i])) {
+                    to = if rest[i].kind is .Break { i + 1 } else { i }
+                    break
+                }
+            }
+            now.after = rest.slice(0, to)
+            out.after = rest.slice(to, rest.len())
+            out.items.push(now)
+        }
+        .After => {
+            if now.after.len() > 0 && now.after[now.after.len() - 1].kind is .Blank {
+                out.after.push(now.after[now.after.len() - 1].clone())
+                now.after.truncate(now.after.len() - 1)
+            }
+            out.items.push(now)
+        }
+    }
+    out
+}
+
+/// Whether `pieces` begin with a comment that would belong to the name before without a line break.
+priv fn needs_break(pieces: Vec<Piece>) -> bool {
+    for p in pieces {
+        if p.kind is .Blank { continue }
+        return p.kind is .Line || (p.kind is .Block && !has_break(p))
+    }
+    false
+}
+
+/// What a name is sorted by: what others call it, then what this file calls it, then types first.
+priv struct SortedName { outer: str, own: str, type_only: bool }
+
+priv fn sorted_by(a: syntax.Ast, id: u32) -> Vec<SortedName> {
+    let is_import = a.nodes[id].data is .Import { .. }
+    let items: Vec<u32> = match a.nodes[id].data {
+        .Import { items, .. } | .ExportList { items, .. } => items.clone()
+        _ => []
+    }
+    let out: Vec<SortedName> = []
+    for i in items {
+        let .Specifier { name, from, type_only } = a.nodes[i].data else { continue }
+        let given = name_text(a, from ?? name)
+        let own = name_text(a, name)
+        out.push(if is_import { SortedName { outer: given, own, type_only } } else { SortedName { outer: own, own: given, type_only } })
+    }
+    out
+}
+
+pub fn types_first(x: bool, y: bool) -> std.Ordering { if x == y { .Equal } else if x { .Less } else { .Greater } }
+
+priv fn name_text(a: syntax.Ast, id: u32) -> str { if a.nodes[id].data is .Str(raw) { syntax.cooked(raw) } else { a.text(id).clone() } }
+
+/// The import or export `id` up to `end`, with the names in its braces in order.
+pub fn with_sorted_names(a: syntax.Ast, text: str, id: u32, end: u32) -> str {
+    let pieces = pieces_of(text[a.nodes[id].start..end])
+    let names = sorted_by(a, id)
+    let open = pieces.find_index { p => p.kind is .Mark && p.text == "{" }
+    let close = pieces.find_index { p => p.kind is .Mark && p.text == "}" }
+    let out = ""
+    let line = line_break(text)
+    if names.len() > 1 && open is .Some(from) && close is .Some(to) {
+        let parts = parts_of(pieces.slice(from + 1, to))
+        // They are as many, unless something is written that this does not know.
+        if parts.items.len() == names.len() {
+            put_pieces(mut out, pieces.slice(0, from + 1))
+            put_pieces(mut out, parts.before)
+            put_names(mut out, parts, names, line)
+            put_pieces(mut out, pieces.slice(to, pieces.len()))
+            return out
+        }
+    }
+    put_pieces(mut out, pieces)
+    out
+}
+
+priv fn put_pieces(mut out: str, pieces: Vec<Piece>) {
+    for p in pieces { out.push(p.text) }
+}
+
+/// Writes the names in order, and what belongs to none of them.
+priv fn put_names(mut out: str, parts: Parts, names: Vec<SortedName>, line: str) {
+    let order: Vec<u64> = [i for i in 0..names.len()]
+    order.sort_by { i, j =>
+        compare_names(names[i].outer, names[j].outer).then(compare_names(names[i].own, names[j].own)).then(types_first(names[i].type_only, names[j].type_only))
+    }
+    let last = order.len() - 1
+    // The comma behind the last name stays there, whichever that is.
+    let is_closed = parts.items[last].had_comma
+    // Whether the last thing written is a line break.
+    let is_broken = false
+    for k in 0..order.len() {
+        let item = parts.items[order[k]]
+        if k > 0 && needs_break(item.before) && !is_broken { out.push(line) }
+        put_pieces(mut out, item.before)
+        put_pieces(mut out, item.own)
+        let after = item.after.clone()
+        if k < last || is_closed {
+            out.push(",")
+        } else if item.had_comma {
+            // Without its comma, the blanks behind it would be too many.
+            let from = after.find_index({ p => !(p.kind is .Blank | .Break) }) ?? after.len()
+            after = after.slice(from, after.len())
+        }
+        is_broken = after.len() > 0 && after[after.len() - 1].kind is .Break
+        put_pieces(mut out, after)
+    }
+    if needs_break(parts.after) && !is_broken { out.push(line) }
+    put_pieces(mut out, parts.after)
+}
+
+priv fn ordered(text: str) -> str {
+    let a = syntax.parse_file(syntax.Ast.new(), "a.ts", text) catch { syntax.Syntax { .. } => { return "it does not parse" } }
+    let .File(stmts) = a.nodes[a.files[0].root].data else { return "" }
+    with_sorted_names(a, text, stmts[0], a.nodes[stmts[0]].end)
+}
+
+test "names in braces take their comments with them" {
+    assert ordered("import { b, a } from \"a\";") == "import { a,b } from \"a\";"
+    assert ordered("import {b,a,} from \"a\";") == "import {a,b,} from \"a\";"
+    assert ordered("import x, { type b, a as c, a as b } from \"a\"") == "import x, { a as b,a as c, type b } from \"a\""
+    assert ordered("export { a as z, z as a };") == "export { z as a,a as z };"
+    assert ordered("import {\n\tb, // of b\n\n\t// of a\n\ta\n} from \"a\";") == "import {\n\t// of a\n\ta,\n\tb// of b\n} from \"a\";"
+    assert ordered("import { /* of the brace */\n\tb, a /* of a */ } from \"a\";") == "import { /* of the brace */\na, /* of a */\tb } from \"a\";"
+    assert ordered("import {\r\n\tb,\r\n\r\n\ta // of a\r\n} from \"a\";") == "import {\r\n\ta, // of a\r\n\tb} from \"a\";"
+}

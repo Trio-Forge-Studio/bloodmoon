@@ -120,7 +120,26 @@ priv fn check_option(rule: About, name: str, value: std.json.Value) fails { Uncl
         let _ = pattern_of(text) catch { Unclear { text: why } => fail Unclear { text: "cannot read \"$name\": $why" } }
         return
     }
+    if rule.groups.contains(name) {
+        let _ = groups_in(value) catch { Unclear { text: why } => fail Unclear { text: "cannot read \"$name\": $why" } }
+        return
+    }
     if value.as_bool() is .None { fail Unclear { text: "takes true or false as \"$name\"" } }
+}
+
+/// A list of lists of patterns.
+priv fn groups_in(value: std.json.Value) -> Vec<Vec<Pattern>> fails { Unclear } {
+    let out: Vec<Vec<Pattern>> = []
+    if !value.is_array() { fail Unclear { text: "it is not a list of lists of patterns" } }
+    for i in 0..value.len() {
+        let .Some(one) = value.at_view(i) else { break }
+        let texts = project.texts(one)
+        if !one.is_array() || texts.len() != one.len() { fail Unclear { text: "it is not a list of lists of patterns" } }
+        let group: Vec<Pattern> = []
+        for text in texts { group.push(pattern_of(text)?) }
+        out.push(move group)
+    }
+    out
 }
 
 priv fn level_of(v: std.json.Value) -> Option<Level> {
@@ -163,13 +182,24 @@ pub fn Look.flag(l: Look, name: str, usual: bool) -> bool {
 /// The text that the option `name` of the rule that looks now has. `usual` when nobody says.
 pub fn Look.choice(l: Look, name: str, usual: str) -> str {
     for one in l.rules[l.at].options {
-        if name.find(".") is .Some(dot) {
+        if (try name.find(".")).ok() is .Some(dot) {
             if one.get_view(name[..dot]) is .Some(outer) && outer.get_view(name[dot + 1..]) is .Some(v) && v.as_str() is .Some(word) { return word.clone() }
         } else if one.get_view(name) is .Some(v) && v.as_str() is .Some(word) {
             return word.clone()
         }
     }
     usual.clone()
+}
+
+/// The patterns that the option `name` of the rule that looks now has, or nothing when nobody says.
+pub fn Look.groups_of(l: Look, name: str) -> Option<Vec<Vec<Pattern>>> {
+    for one in l.rules[l.at].options {
+        let .Some(v) = one.get_view(name) else { continue }
+        // They are some, or the settings were refused.
+        let found = groups_in(v) catch { Unclear { .. } => { return .None } }
+        return .Some(found)
+    }
+    .None
 }
 
 /// Whether `word` stands among the options of the rule that looks now.
@@ -215,6 +245,9 @@ test "settings that mean nothing are refused" {
     assert shown(access.replace("OPTION", "{ \"fields\": \"off\" }")).contains("has no option \"overrides.fields\"")
     assert shown(access.replace("OPTION", "{ \"methods\": true }")).contains("takes \"explicit\" or \"no-public\" or \"off\" as \"overrides.methods\"")
     assert shown(access.replace("OPTION", "\"off\"")).contains("has no option \"overrides\"")
+    let order = "{ \"lint\": { \"rules\": { \"simple-import-sort/imports\": [1, { \"groups\": OPTION }] } } }"
+    assert shown(order.replace("OPTION", "[\"^a\"]")).contains("it is not a list of lists of patterns")
+    assert shown(order.replace("OPTION", "[[\"^\\\\u0000\"], [\"(\"]]")).contains("cannot read \"groups\"")
     let unused = "{ \"lint\": { \"rules\": { \"@typescript-eslint/no-unused-vars\": [1, { OPTION }] } } }"
     assert shown(unused.replace("OPTION", "\"argsIgnorePattern\": 1")) == "/p/bloodmoon.json: error: \"@typescript-eslint/no-unused-vars\" takes a pattern as \"argsIgnorePattern\""
     assert shown(unused.replace("OPTION", "\"argsIgnorePattern\": \"(?i)a\"")).contains("cannot read \"argsIgnorePattern\": what is at character 1 has no meaning here")
