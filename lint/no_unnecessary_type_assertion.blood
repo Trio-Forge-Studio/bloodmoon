@@ -213,11 +213,20 @@ priv fn is_accepted(mut c: check.Checker, a: syntax.Ast, id: u32, value: u32, fr
     }
     if c.t.is_union(to) && is_nothing(a, value) { return false }
     // TypeScript lets nothing into a pattern that has no name there.
-    if a.nodes[around(a, id)].data is .Param { name, ty: .None, .. } && a.nodes[name].data is .ObjPat(_) {
+    if is_object_pattern(a, around(a, id)) {
         for p in c.all_props(a, from) { if c.prop(a, wanted, p.name) is .None { return false } }
     }
     if !have_same_arguments(c, from, wanted) && (is_hollow(mut c, a, from) || is_hollow(mut c, a, wanted)) && is_inferred_from(mut c, a, id) { return false }
     is_any || !loses_generics(mut c, a, from, wanted)
+}
+
+/// Whether `id` takes an object apart: a parameter without a type, or an assignment.
+priv fn is_object_pattern(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Param { name, ty: .None, .. } => a.nodes[name].data is .ObjPat(_)
+        .Assign { left, .. } => a.nodes[bare(a, left)].data is .Object(_)
+        _ => false
+    }
 }
 
 priv fn is_nothing(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Null || a.nodes[id].data is .Ident(name) && name == "undefined" }
@@ -238,12 +247,12 @@ priv fn loses_generics(mut c: check.Checker, a: syntax.Ast, from: u32, wanted: u
 }
 
 /// Whether `id` is given to a variable whose type has several members. TypeScript then takes it for the one
-/// that it was given: after `let a: number | undefined = b as number`, `a` is a `number`.
+/// that it was given: after `let a: number | undefined = b as number`, `a` is a `number`. So it is with each name of
+/// a pattern.
 priv fn narrows_name(c: check.Checker, a: syntax.Ast, id: u32, wanted: u32) -> bool {
-    if !c.t.is_union(wanted) { return false }
     match a.nodes[around(a, id)].data {
-        .Decl { .. } => true
-        .Assign { right, .. } => bare(a, right) == id
+        .Decl { .. } => c.t.is_union(wanted)
+        .Assign { left, right, .. } => bare(a, right) == id && (c.t.is_union(wanted) || is_in_parts(a, bare(a, left)))
         _ => false
     }
 }

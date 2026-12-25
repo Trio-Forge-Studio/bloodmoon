@@ -355,8 +355,8 @@ same, also in its spaces.
   where `a` is assigned: from there on `a` is a `number`, and without the `!` it is not. None in what a generic call
   is given, as in `state({ a: 1 as number | undefined })`, whose type may follow from it. None for
   `let a = (b ? "x" : "y") as "x" | "y"`, which would be any `string`. None for `({ x } = {} as T) => x`,
-  where `T` says what `x` is. None where the next line would belong to it,
-  as in `const a = b as F` with `(c)` below. `a === (b ?? c) as unknown as T` becomes `a === (b ?? c)`, not
+  where `T` says what `x` is, nor for `[a, b] = c as T`, which tells what `a` and `b` are from there on. None where
+  the next line would belong to it, as in `const a = b as F` with `(c)` below. `a === (b ?? c) as unknown as T` becomes `a === (b ?? c)`, not
   `a === b ?? c`. `return<T>a` becomes `return a`, and `a!in b` becomes `a in b`.
 - `@typescript-eslint/return-await`: none for `return await // why` with the value on the next line. Without the
   `await` the `return` would be alone, and give nothing.

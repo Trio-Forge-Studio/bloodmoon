@@ -11,7 +11,11 @@ pub fn asked_of(mut c: check.Checker, a: syntax.Ast, id: u32) -> Option<u32> {
         .Cond { cond, .. } => if cond == id { .None } else { asked_of(mut c, a, up) }
         .Decl { ty: .Some(ty), init: .Some(init), .. } | .Param { ty: .Some(ty), init: .Some(init), .. } | .CField { ty: .Some(ty), init: .Some(init), .. } => if init == id { .Some(written(mut c, a, ty)) } else { .None }
         .Param { ty: .None, init: .Some(init), .. } => if init == id { asked_param(mut c, a, up) } else { .None }
-        .Assign { op, left, right } => if right == id && (op == syntax.Op.Set || is_logical(op)) { type_at(c, a, bare(a, left)) } else { .None }
+        .Assign { op, left, right } => {
+            if right != id || !(op == syntax.Op.Set || is_logical(op)) { return .None }
+            let place = bare(a, left)
+            if is_in_parts(a, place) { .Some(asked_apart(mut c, a, place)) } else { type_at(c, a, place) }
+        }
         .Binary { op, left, right } => {
             if op == syntax.Op.And || op == syntax.Op.Comma { return if right == id { asked_of(mut c, a, up) } else { .None } }
             if !is_logical(op) { return .None }
@@ -65,6 +69,17 @@ pub fn written(mut c: check.Checker, a: syntax.Ast, ty: u32) -> u32 {
     let known = c.diags.len()
     let out = c.type_node(a, ty)
     // What is wrong with it was said already.
+    c.diags.truncate(known)
+    out
+}
+
+/// Whether what is assigned to `place` goes to the parts of it: `[a, b] = x`.
+pub fn is_in_parts(a: syntax.Ast, place: u32) -> bool { a.nodes[place].data is .Array(_) | .Object(_) }
+
+/// What the names in the pattern `place` of an assignment take.
+priv fn asked_apart(mut c: check.Checker, a: syntax.Ast, place: u32) -> u32 {
+    let known = c.diags.len()
+    let out = c.pattern_want(a, place)
     c.diags.truncate(known)
     out
 }
