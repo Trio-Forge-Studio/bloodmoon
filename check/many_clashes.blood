@@ -15,27 +15,37 @@ struct Alike {
 /// that they say of `names`, together with whether anything can be them.
 pub fn Checker.few_members(mut c: Checker, a: syntax.Ast, groups: Vec<Vec<u32>>, names: Vec<str>, mut known: Map<u32, str>) -> Vec<u32> {
     let clashing = c.may_clash(a, groups)
-    if clashing.len() > 0 && groups.len() != 2 {
-        // With three at once, each type they may clash by is told apart.
-        return [c.union_of_each(a, g, names, clashing, mut known) for g in groups]
+    let out = [c.union_of_each(a, g, names, [], mut known) for g in groups]
+    if clashing.len() == 0 { return out }
+    let open = [i for i in 0..groups.len() if groups[i].len() > 1]
+    // With three at once, each type they may clash by is told apart.
+    if open.len() > 2 { return [c.union_of_each(a, g, names, clashing, mut known) for g in groups] }
+    for i in 0..groups.len() {
+        if open.len() < 2 && !open.contains(i) { open.push(i) }
     }
-    if clashing.len() == 0 { return [c.union_of_each(a, g, names, [], mut known) for g in groups] }
-    let left = c.by_say(a, groups[0], names, clashing, mut known)
-    let right = c.by_say(a, groups[1], names, clashing, mut known)
+    // What the others hold, which are one type each, counts for every pair.
+    let rest: Vec<Vec<Option<Prop>>> = []
+    for i in 0..groups.len() {
+        if !open.contains(i) { rest.push([c.held_by(a, groups[i][0], n) for n in clashing]) }
+    }
+    let left = c.by_say(a, groups[open[0]], names, clashing, mut known)
+    let right = c.by_say(a, groups[open[1]], names, clashing, mut known)
     let lefts: Vec<u32> = []
     let rights: Vec<u32> = []
     for x in left {
         for y in right {
-            let first = c.clashes(a, x.held[0], y.held[0])
+            let first = c.clashes(a, x.held[0], y.held[0], rest)
             keep(mut lefts, x.types[0])
             keep(mut rights, y.types[0])
-            if c.other_pair(a, x, y, !first) is .Some(pair) {
+            if c.other_pair(a, x, y, rest, !first) is .Some(pair) {
                 keep(mut lefts, x.types[pair.0])
                 keep(mut rights, y.types[pair.1])
             }
         }
     }
-    [c.t.union(lefts), c.t.union(rights)]
+    out[open[0]] = c.t.union(lefts)
+    out[open[1]] = c.t.union(rights)
+    out
 }
 
 /// Something that is the same for types that clash with the same others by `name`.
@@ -148,34 +158,58 @@ priv fn held_text(a: syntax.Ast, held: Vec<Option<Prop>>) -> str {
 }
 
 /// A pair of one of `x` and one of `y` that nothing can be, or that something can be.
-priv fn Checker.other_pair(mut c: Checker, a: syntax.Ast, x: Alike, y: Alike, never: bool) -> Option<(u64, u64)> {
+priv fn Checker.other_pair(mut c: Checker, a: syntax.Ast, x: Alike, y: Alike, rest: Vec<Vec<Option<Prop>>>, never: bool) -> Option<(u64, u64)> {
     if !never {
         // Two that hold the same are quickly found, and nothing keeps those apart.
         let places: Map<str, u64> = Map.new()
         for j in 0..y.held.len() { places.insert(held_text(a, y.held[j]), j) }
         for i in 0..x.held.len() {
             if places.lookup(held_text(a, x.held[i])) is .Some(j) {
-                if !c.clashes(a, x.held[i], y.held[j]) { return .Some((i, j)) }
+                if !c.clashes(a, x.held[i], y.held[j], rest) { return .Some((i, j)) }
             }
         }
     }
     for i in 0..x.held.len() {
         for j in 0..y.held.len() {
-            if c.clashes(a, x.held[i], y.held[j]) == never { return .Some((i, j)) }
+            if c.clashes(a, x.held[i], y.held[j], rest) == never { return .Some((i, j)) }
         }
     }
     .None
 }
 
-/// Whether nothing can have both the properties `x` and those of `y`, as `clash_of` finds it.
-priv fn Checker.clashes(mut c: Checker, a: syntax.Ast, x: Vec<Option<Prop>>, y: Vec<Option<Prop>>) -> bool {
+/// Whether nothing can have the properties `x`, those of `y` and all of `rest`, as `clash_of` finds it.
+priv fn Checker.clashes(mut c: Checker, a: syntax.Ast, x: Vec<Option<Prop>>, y: Vec<Option<Prop>>, rest: Vec<Vec<Option<Prop>>>) -> bool {
     for i in 0..x.len() {
-        let .Some(p) = x[i] else { continue }
-        let .Some(q) = y[i] else { continue }
-        if p.decl != q.decl && (access_of(a, p.decl) is .Private || access_of(a, q.decl) is .Private) { return true }
-        if (p.opt && q.opt) || p.ty == q.ty || p.ty == NEVER || q.ty == NEVER { continue }
-        if !c.holds_units(p.ty) && !c.holds_units(q.ty) { continue }
-        if c.t.are_apart(p.ty, q.ty) || c.t.intersection([p.ty, q.ty]) == NEVER { return true }
+        // Most have only the two to look at.
+        if rest.len() == 0 && (x[i] is .None || y[i] is .None) { continue }
+        let types: Vec<u32> = []
+        let homes: Vec<u32> = []
+        let hidden = false
+        let asked = false
+        if x[i] is .Some(p) {
+            types.push(p.ty)
+            homes.push(p.decl)
+            asked = asked || !p.opt
+        }
+        if y[i] is .Some(p) {
+            types.push(p.ty)
+            homes.push(p.decl)
+            asked = asked || !p.opt
+        }
+        for other in rest {
+            if other[i] is .Some(p) {
+                types.push(p.ty)
+                homes.push(p.decl)
+                asked = asked || !p.opt
+            }
+        }
+        if types.len() < 2 { continue }
+        for d in homes { hidden = hidden || access_of(a, d) is .Private }
+        let place = homes[0]
+        if hidden && homes.any({ d => d != place }) { return true }
+        let start = types[0]
+        if !asked || types.contains(NEVER) || types.all({ t => t == start }) || !types.any({ t => c.holds_units(t) }) { continue }
+        if c.t.are_apart(types[0], types[1]) || c.t.intersection(types) == NEVER { return true }
     }
     false
 }
