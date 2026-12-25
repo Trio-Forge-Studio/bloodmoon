@@ -24,6 +24,7 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             let sym = w.used_by(id)
             let shown = w.shown_param(sym)
             if shown != "" { return w.put(shown) }
+            if w.leaks && sym != check.NO_SYM && w.c.b.syms[sym].kind is .TypeParam { return w.named_param(a, sym, name) }
             if w.is_hidden(a, sym) { return w.spelled_out(a, id, sym) }
             if a.file_of(id) == w.file { w.need(a, sym) } else { w.borrowed(a, id, .Type) }
             w.put(name)
@@ -86,7 +87,10 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.written(a, ty)
         }
         .TTypeof { expr, args } => {
-            if a.nodes[expr].data is .Ident(_) && w.is_hidden(a, w.used_by(expr)) {
+            let first = expr
+            while a.nodes[first].data is .Member { object, .. } { first = object }
+            if a.nodes[first].data is .Ident(_) && w.is_hidden(a, w.used_by(first)) {
+                if !w.is_made && w.report_local(a, first) { return }
                 let ty = w.c.type_node(a, id)
                 return w.of_type(a, ty)
             }
@@ -97,12 +101,18 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
         }
         .TThis => w.put("this")
         .TIndex { object, index } => {
+            // What a part of something hidden is, TypeScript works out.
+            if a.nodes[object].data is .TName { .. } && w.is_hidden(a, w.used_by(object)) {
+                let ty = w.c.type_node(a, id)
+                return w.of_type(a, ty)
+            }
             w.written(a, object)
             w.put("[")
             w.written(a, index)
             w.put("]")
         }
         .TCond { check: tested, bound, yes, no } => {
+            let known = w.params.len()
             w.written(a, tested)
             w.put(" extends ")
             w.written(a, bound)
@@ -110,9 +120,14 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.written(a, yes)
             w.put(" : ")
             w.written(a, no)
+            w.params.truncate(known)
         }
         .TInfer(param) => {
             w.put("infer ")
+            if w.is_made && !w.copies {
+                let sym = w.c.name_sym(a, param)
+                if w.shown_param(sym) == "" { w.enter_param(w.c.b.syms[sym].name, sym) }
+            }
             w.type_param(a, param)
         }
         .TMapped { param, renamed, ty, readonly, opt } => w.mapped(a, id, param, renamed, ty, readonly, opt)
@@ -567,7 +582,10 @@ priv fn Writer.param(mut w: Writer, a: syntax.Ast, func: u32, p: u32, _: u64, mu
     } else {
         w.put(if opt || (init is .Some(_) && !must) { "?: " } else { ": " })
         // A default before a parameter that has to be given leaves `undefined` to pass.
+        let whole = w.at
+        if !w.is_made { w.at = p }
         w.param_type(a, func, p, name, ty, init, at, (init is .Some(_) && must) || (is_prop && opt))
+        w.at = whole
     }
     w.around = outer
     if own { w.after(end) }

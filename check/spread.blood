@@ -122,14 +122,26 @@ priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32) 
         c.report(spread_node(a, expr), 2698, "Spread types may only be created from object types.")
         return [Brought { shape: Shape {} }]
     }
+    // A property that is read-only is made anew without that.
+    for i in 0..out.len() {
+        for j in 0..out[i].shape.props.len() {
+            if out[i].shape.props[j].readonly { copied(mut out[i].shape.props[j], false) }
+        }
+    }
     if maybe && out.len() == 1 {
         // What it is known to have, if it is there.
         out[0].waits = 0
-        for i in 0..out[0].shape.props.len() { out[0].shape.props[i].opt = true }
+        for i in 0..out[0].shape.props.len() { copied(mut out[0].shape.props[i], true) }
     } else if maybe {
         out.push(Brought { shape: Shape {} })
     }
     out
+}
+
+priv fn copied(mut p: Prop, is_optional: bool) {
+    p.mapped = false
+    p.copied = true
+    if is_optional { p.opt = true }
 }
 
 /// Puts `props` over those of `shape`: an optional one may leave what was there. As in
@@ -147,7 +159,7 @@ pub fn Checker.lay_over(mut c: Checker, a: syntax.Ast, mut shape: Shape, props: 
         if props[i].opt {
             let solid = c.unmarked(a, props[i].ty)
             let same = solid == c.unmarked(a, p.ty)
-            shape.props[i] = Prop { ty: if same { p.ty } else { c.narrow_union(a, [p.ty, solid]) }, ..p.clone() }
+            shape.props[i] = Prop { ty: if same { p.ty } else { c.narrow_union(a, [p.ty, solid]) }, mapped: false, copied: true, ..p.clone() }
         }
     }
 }
