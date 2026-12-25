@@ -66,8 +66,25 @@ pub fn Checker.class_index_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u3
 
 // ---- Bases ----
 
+/// Whether nothing the interface `sym` extends is in a circle, by interfaces alone. Then `sym` is in none
+/// either, and nothing above it leads back to it.
+priv fn Checker.is_straight(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    if c.ops.straight.lookup(sym) is .Some(known) { return known }
+    if !(c.b.syms[sym].kind is .Interface) { return false }
+    c.ops.traced += 1
+    // What comes back here on the way up is a circle.
+    c.ops.straight.insert(sym, false)
+    for base in c.listed_bases(a, sym) {
+        let .Ref { sym: up, .. } = c.t.kinds[base] else { continue }
+        if !c.is_straight(a, up) { return false }
+    }
+    c.ops.straight.insert(sym, true)
+    true
+}
+
 /// Whether the interface `sym` is among what `at` extends.
 priv fn Checker.leads_to(mut c: Checker, a: syntax.Ast, at: u32, sym: u32, mut seen: Set<u32>) -> bool {
+    c.ops.traced += 1
     // A class of the same name has a base of its own.
     if c.b.syms[at].kind is .Class && c.named_base(a, at) is .Some(up) {
         if up == sym { return true }
@@ -97,7 +114,7 @@ priv fn Checker.has_as_base(mut c: Checker, a: syntax.Ast, at: u32, sym: u32, mu
 /// The interface of the circle `sym` is in that is declared first, or `sym`. TypeScript checks
 /// that one first, so it is the one that loses its base, whatever was asked for before.
 pub fn Checker.first_of_circle(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
-    if !(c.b.syms[sym].kind is .Interface) { return sym }
+    if !(c.b.syms[sym].kind is .Interface) || c.is_straight(a, sym) { return sym }
     let round: Set<u32> = Set.new()
     if !c.leads_to(a, sym, sym, mut round) { return sym }
     let first = sym
@@ -112,6 +129,13 @@ pub fn Checker.first_of_circle(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
 
 /// What the interfaces declared as `sym` extend, without what leads back to `sym`.
 pub fn Checker.straight_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
+    if c.is_straight(a, sym) {
+        // Those above it get their bases first, as when a circle is looked for.
+        for base in c.listed_bases(a, sym) {
+            if c.t.kinds[base] is .Ref { sym: up, .. } && !c.bases.contains(up) { let _ = c.bases_of(a, up, c.formal(a, up)) }
+        }
+        return c.listed_bases(a, sym)
+    }
     let out: Vec<u32> = []
     // In a declaration file nobody is told: `interface Workspace extends Workspace`, which adds
     // to the one of the library.
