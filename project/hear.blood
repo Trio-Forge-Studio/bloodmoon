@@ -19,6 +19,8 @@ pub struct Ears {
     pub refused: Vec<str> = []
     /// A change came that it had not told of, so it is not relied on any more.
     pub is_deaf: bool = false
+    /// When everything was last asked.
+    asked_at: u64 = 0
 }
 
 /// Splits `eyes` into those the system tells about and the rest, having it watch more folders
@@ -64,45 +66,66 @@ pub fn touched(eyes: Vec<Asked>, paths: Vec<str>) -> Vec<u64> {
 
 priv fn leaf(path: str) -> str { std.text.ascii_lower_str(rojo.base_name(path)) }
 
-/// As [[wait]], but told by `w` of changes to what it can watch.
+/// As [[wait]], but told by `w` of changes to what it can watch. What changed while the build ran
+/// is told as well, so everything is asked only when a folder was not watched before.
 pub fn wait_told(mut w: watch.Watch, mut ears: Ears, eyes: Vec<Asked>) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let watched = ears.roots.len()
     let both = ears.split(eyes, { root => w.attach(root) is .Some(_) })
     let told = std.mem.take(mut both.0)
     let rest = std.mem.take(mut both.1)
-    // What changed while the build ran, or before a folder was watched.
-    let is_new = look(mut told, true)
-    if look(mut rest, true) { is_new = true }
-    let asked_at = std.sys.Clock.now()
-    let batch: Vec<watch.Event> = []
-    let lost: Vec<watch.Overflow> = []
+    let news = News {}
+    let is_new = look(mut rest, true, mut news)
+    if ears.roots.len() > watched || ears.is_deaf {
+        if look(mut told, true, mut news) { is_new = true }
+        ears.asked_at = std.sys.Clock.now()
+    }
     while !is_new {
-        let pause = if rest.len() > 0 || ears.is_deaf { PAUSE.to_u64() } else { DOUBT / 1000000 }
-        batch.clear()
-        lost.clear()
-        hear(mut w, mut ears, mut batch, mut lost, pause)
-        if lost.len() > 0 || ears.is_deaf {
-            is_new = look(mut told, lost.len() > 0)
-        } else if batch.len() > 0 {
-            let some = touched(told, [e.path.clone() for e in batch])
-            is_new = look_at(mut told, some, true)
-        }
-        if rest.len() > 0 && look(mut rest, false) { is_new = true }
-        if is_new || std.sys.Clock.now() - asked_at < DOUBT { continue }
-        asked_at = std.sys.Clock.now()
-        if look(mut told, true) {
+        is_new = hear_new(mut w, mut ears, mut told, if rest.len() > 0 || ears.is_deaf { PAUSE.to_u64() } else { DOUBT / 1000000 }, mut news)
+        if rest.len() > 0 && look(mut rest, false, mut news) { is_new = true }
+        if is_new || std.sys.Clock.now() - ears.asked_at < DOUBT { continue }
+        ears.asked_at = std.sys.Clock.now()
+        if look(mut told, true, mut news) {
             is_new = true
             // It may be about to tell.
-            batch.clear()
+            let batch: Vec<watch.Event> = []
+            let lost: Vec<watch.Overflow> = []
             hear(mut w, mut ears, mut batch, mut lost, LATE)
             if batch.len() == 0 && lost.len() == 0 { ears.is_deaf = true }
         }
     }
+    stay(news.quiet(), { pause =>
+        let is_more = hear_new(mut w, mut ears, mut told, pause, mut news)
+        if look(mut rest, false, mut news) { is_more = true }
+        if is_more { .Some(news.quiet()) } else { .None }
+    })
+}
+
+/// Returns once `hear` has answered nothing for `quiet` milliseconds. It gets how long to wait at
+/// most, and may come back sooner, as the system also tells of files that no build asked for. When
+/// something has changed, it answers how long to wait from then on.
+priv fn stay(quiet: i64, hear: (u64) -> Option<i64>) needs { std.sys.Clock } {
+    let long = quiet * 1000000
+    let from = std.sys.Clock.now()
     loop {
-        std.sys.Clock.sleep(std.time.millis(QUIET))
-        let is_more = look(mut told, false)
-        if look(mut rest, false) { is_more = true }
-        if !is_more { return }
+        let left = long - (std.sys.Clock.now() - from).to_i64()
+        if left <= 0 { return }
+        if hear((left.to_u64() + 999999) / 1000000) is .Some(more) {
+            long = more * 1000000
+            from = std.sys.Clock.now()
+        }
     }
+}
+
+/// Waits for the system to tell of something, `pause` milliseconds at most, and answers whether
+/// that changed an answer among `told`, which it notes in `news`.
+priv fn hear_new(mut w: watch.Watch, mut ears: Ears, mut told: Vec<Asked>, pause: u64, mut news: News) -> bool needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let batch: Vec<watch.Event> = []
+    let lost: Vec<watch.Overflow> = []
+    hear(mut w, mut ears, mut batch, mut lost, pause)
+    if lost.len() > 0 || ears.is_deaf { return look(mut told, lost.len() > 0, mut news) }
+    if batch.len() == 0 { return false }
+    let some = touched(told, [e.path.clone() for e in batch])
+    look_at(mut told, some, true, mut news)
 }
 
 /// Waits for the system to tell of something, `pause` milliseconds at most.

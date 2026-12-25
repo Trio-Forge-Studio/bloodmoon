@@ -17,7 +17,6 @@ test "settings of own rules that mean nothing are refused at their place" {
     assert refusal("{\n\"game/a\": { \"find\": \"a()\" } }") == "b.json:3:1: error: game/a: needs \"message\""
     assert refusal("{\n\"game/a\": { \"find\": 1 } }") == "b.json:3:21: error: game/a: \"find\" is not a text"
     assert refusal("{\n\"game/a\": { \"find\": \"a()\", \"message\": \" \" } }") == "b.json:3:40: error: game/a: \"message\" is empty"
-    assert refusal("{\n\"game/a\": { \"fix\": \"a\" } }") == "b.json:3:13: error: game/a: \"fix\" is not supported yet"
     assert refusal("{\n\"game/a\": { \"finds\": \"a\" } }") == "b.json:3:13: error: game/a: has no setting \"finds\""
 }
 
@@ -29,9 +28,9 @@ test "own rules have names that no rule of ours can have" {
 }
 
 test "a pattern that cannot be read is shown with a mark" {
-    assert refusal("{ \"game/a\": {\n\"find\": \"f(a + b)\", \"message\": \"No.\" } }") == "b.json:3:12: error: game/a: \"find\": this kind of code is not supported in a pattern yet\n  f(a + b)\n    ~~~~~"
+    assert refusal("{ \"game/a\": {\n\"find\": \"f(/a+b/)\", \"message\": \"No.\" } }") == "b.json:3:12: error: game/a: \"find\": this kind of code is not supported in a pattern yet\n  f(/a+b/)\n    ~~~~~"
     // The place is that in the file, where a line break is two characters.
-    assert refusal("{ \"game/a\": {\n\"find\": \"f(\\n  this)\", \"message\": \"No.\" } }") == "b.json:3:16: error: game/a: \"find\": this kind of code is not supported in a pattern yet\n    this)\n    ~~~~"
+    assert refusal("{ \"game/a\": {\n\"find\": \"f(\\n  /ab/)\", \"message\": \"No.\" } }") == "b.json:3:16: error: game/a: \"find\": this kind of code is not supported in a pattern yet\n    /ab/)\n    ~~~~"
 }
 
 test "holes that the pattern does not have are refused" {
@@ -43,7 +42,33 @@ test "holes that the pattern does not have are refused" {
     assert refusal(typed.replace("KEY", "\"$$B\"")) == "b.json:3:3: error: game/a: \"types\" has $$B, which is no hole of \"find\""
     assert refusal(typed.replace("KEY", "\"A\"")).ends_with("\"types\" has A, which is no hole of \"find\"")
     assert refusal(typed.replace("KEY", "\"$$_\"")).ends_with("\"types\" has $$_, which stands for anything")
-    assert refusal(typed.replace("KEY", "\"$$NAME\"")).ends_with("\"types\" has $$NAME, which only stands for a name in \"find\"")
+    assert refusal(typed.replace("KEY", "\"$$NAME\"")).ends_with("\"types\" has $$NAME, which only stands for a name or a type")
+}
+
+test "what is not there stands for nothing" {
+    assert refusal("{ \"game/a\": { \"find\": \"f($$X)\", \"message\": \"No.\", \"not inside\": \"g($$X, $$_)\", \"inside\": \"h($$Y, $$$$$$)\" } }") == ""
+    assert refusal("{ \"game/a\": { \"find\": \"f($$X)\", \"message\": \"No.\", \"not has\": \"g($$Y)\" } }").ends_with("\"not has\" has $$Y, which \"find\" does not: write $$_")
+    assert refusal("{ \"game/a\": { \"find\": \"f($$X)\", \"message\": \"$$Y\", \"has\": \"g($$Y)\" } }") == ""
+}
+
+test "other conditions that mean nothing" {
+    let rule = "{ \"game/a\": { \"find\": \"f($$X)\", \"message\": \"No.\",\nMORE } }"
+    for (more, why) in [
+        ("\"text\": { \"$$X\": \"(\" }", "3:18: error: game/a: \"text\": cannot read the pattern: a group needs `)`"),
+        ("\"text\": { \"$$Y\": \"a\" }", "3:11: error: game/a: \"text\" has $$Y, which is no hole of \"find\""),
+        ("\"files\": []", "3:10: error: game/a: \"files\" is not a list of patterns"),
+        ("\"not files\": 1", "3:14: error: game/a: \"not files\" is not a list of patterns"),
+        ("\"fix\": \"g($$Y)\"", "3:11: error: game/a: \"fix\": has $$Y, which \"find\" does not\n  g($$Y)\n    ~~"),
+        ("\"fix\": \"g($$X\"", "3:13: error: game/a: \"fix\": ')' expected.\n  g($$X\n      ~"),
+        ("\"fix\": \"g($$X);\"", "3:9: error: game/a: \"fix\": \"find\" is an expression, so this has no semicolon\n  g($$X);\n  ~~~~~~"),
+        ("\"fix\": \"g($$$$$$)\"", "3:11: error: game/a: \"fix\": has $$$$$$, and \"find\" does not have one\n  g($$$$$$)\n    ~~~"),
+        ("\"valid\": \"a\"", "3:11: error: game/a: \"valid\" is not a list"),
+        ("\"valid\": [\"a\", 1]", "3:16: error: game/a: \"valid\": an example is a text, or an object with \"code\""),
+        ("\"valid\": [{ \"code\": \"a\", \"fixed\": \"b\" }]", "3:26: error: game/a: \"valid\": an example has no \"fixed\"")
+    ] {
+        assert refusal(rule.replace("MORE", more)) == "b.json:$why"
+    }
+    assert refusal(rule.replace("MORE", "\"invalid\": [\"a\", { \"code\": \"a\", \"fixed\": \"b\" }], \"fix\": \"\"")).contains("this has to be one")
 }
 
 test "a type is one type" {
@@ -57,6 +82,86 @@ test "a type is one type" {
 test "control characters are taken out of a message" {
     assert plain("a\x1b[31mb\x07\x7f\u{9b}c") == "a[31mbc"
     assert plain("a(\r\n\t\tb,\n)\tc é") == "a( b, ) c é"
+}
+
+/// What the first own rule of `own` makes of `text`, whose types nobody asks for.
+priv fn repaired_by(own: str, text: str) -> str {
+    try {
+        let config = config_of(settings.parse("b.json", "{ \"lint\": { \"own\": { \"game/a\": $own } } }")?)?
+        let a = syntax.parse_file(syntax.Ast.new(), "a.ts", text)?
+        let edits: Vec<Finding> = []
+        for id in 0..a.nodes.len().to_u32() {
+            if start_of(a, id) != .Some(config.own[0].shape.start()) { continue }
+            let .Some(f) = config.own[0].shape.fits(a, id, Vec.filled(config.own[0].holes, .None)) else { continue }
+            if !near_fits(config.own[0].near, a, id, mut f) || !texts_fit(config.own[0].texts, f.held, a) { continue }
+            let .Some(x) = config.own[0].fix else { continue }
+            edits.push(Finding { start: 0, end: 0, name: "", level: .Error, text: "", fix: x.edit(a, id, f) })
+        }
+        fixed_by(text, edits)
+    } catch {
+        settings.Bad { text: why } => why.clone()
+        syntax.Syntax { text: why, .. } => why.clone()
+    }
+}
+
+/// `text` with the fixes of `found`, or `text` when there are none.
+priv fn fixed_by(text: str, found: Vec<Finding>) -> str { fixed(text, found) ?? text.clone() }
+
+/// A rule with a pattern and a fix.
+priv fn repair(find: str, fix: str) -> str { "{ \"find\": ${std.json.encode(find)}, \"fix\": ${std.json.encode(fix)}, \"message\": \"No.\" }" }
+
+test "a fix puts the code of the holes in its own" {
+    assert repaired_by(repair("print($$X)", "log.info($$X, 1)"), "print((a));\nprint(b.c);") == "log.info(a, 1);\nlog.info(b.c, 1);"
+    assert repaired_by(repair("$$A.$$K()", "$$A.new.$$K"), "a.b();") == "a.new.b;"
+    assert repaired_by(repair("$$X as any", "$$X as unknown"), "f(a as any)") == "f(a as unknown)"
+}
+
+test "a fix has parentheses where they count" {
+    let half = repair("half($$X)", "$$X / 2")
+    assert repaired_by(half, "f(half(a), half(b + c), half(b).d, -half(a));") == "f(a / 2, (b + c) / 2, (b / 2).d, -(a / 2));"
+    assert repaired_by(repair("get($$X)", "$$X.value"), "get(a ?? b); get(() => c); get(d());") == "(a ?? b).value; (() => c).value; d().value;"
+    assert repaired_by(repair("f($$X)", "g($$X)"), "f((a, b)); f(a + b);") == "g((a, b)); g(a + b);"
+    assert repaired_by(repair("lazy($$X)", "() => $$X"), "f(lazy({ a: 1 }), lazy(b));") == "f(() => ({ a: 1 }), () => b);"
+    assert repaired_by(repair("not($$X)", "!$$X"), "a\nnot(b)\nreturn(not(c))") == "a\n!b\nreturn(!c)"
+}
+
+test "a fix with any number of arguments" {
+    let rule = repair("print($$$$$$)", "log(1, $$$$$$)")
+    assert repaired_by(rule, "print(); print(a, /* b */ c);") == "log(1); log(1, a, /* b */ c);"
+    assert repaired_by(repair("print($$$$$$)", "log($$$$$$, 1)"), "print(); print(a);") == "log(1); log(a, 1);"
+}
+
+test "a fix of several statements keeps to the indentation, and stands where several can" {
+    let rule = repair("const $$N = new Instance($$C, $$P);", "const $$N = new Instance($$C);\n$$N.Parent = $$P;")
+    assert repaired_by(rule, "function f() {\n\tconst a = new Instance(\"Part\", b);\n}") == "function f() {\n\tconst a = new Instance(\"Part\");\n\ta.Parent = b;\n}"
+    let two = repair("f($$X);", "a($$X);\nb($$X);")
+    assert repaired_by(two, "if (c) f(d);") == "if (c) f(d);" && repaired_by(two, "if (c) { f(d); }") == "if (c) { a(d);\nb(d); }"
+    assert repaired_by(repair("f($$$$$$);", ""), "a;\nf(b);\nc;") == "a;\n\nc;"
+}
+
+test "a fix that would lose something is left out" {
+    let rule = repair("const $$N = make($$X);", "const $$N = create($$X);")
+    for text in ["export const a = make(b);", "const a: C = make(b);", "const a = make<D>(b);", "const a = /* why */ make(b);"] { assert repaired_by(rule, text) == text }
+    assert repaired_by(rule, "const a = make(b(/* why */ c));") == "const a = create(b(/* why */ c));"
+}
+
+test "a rule can want something around it, in it, or not there" {
+    let rule = "{ \"find\": \"f($$X)\", \"fix\": \"g($$X)\", \"message\": \"No.\", MORE }"
+    let text = "class A { destroy() {} b() { f(c); } }\nclass B { b() { f(c); h(f(d)); f(e(1)); } }"
+    assert repaired_by(rule.replace("MORE", "\"inside\": \"class $$_ { destroy() { $$$$$$ } }\""), text) == "class A { destroy() {} b() { g(c); } }\nclass B { b() { f(c); h(f(d)); f(e(1)); } }"
+    assert repaired_by(rule.replace("MORE", "\"not inside\": \"class $$_ { destroy() { $$$$$$ } }\", \"not has\": \"e($$_)\""), text) == "class A { destroy() {} b() { f(c); } }\nclass B { b() { g(c); h(g(d)); f(e(1)); } }"
+    assert repaired_by(rule.replace("MORE", "\"has\": \"e($$_)\""), text).ends_with("{ f(c); h(f(d)); g(e(1)); } }")
+    assert repaired_by(rule.replace("MORE", "\"text\": { \"$$X\": \"d\" }"), text).ends_with("{ f(c); h(g(d)); f(e(1)); } }")
+    // The same hole is the same code.
+    assert repaired_by(rule.replace("MORE", "\"inside\": \"if ($$X) { $$$$$$ }\""), "if (a) { f(a); f(b); }") == "if (a) { g(a); f(b); }"
+    assert repaired_by(rule.replace("MORE", "\"inside\": \"on($$E, $$$$$$)\"").replace("g($$X)", "g($$E)"), "on(a, () => f(b));") == "on(a, () => g(a));"
+}
+
+test "a rule can keep to some files" {
+    let rule = "{ \"game/a\": { \"find\": \"f()\", \"message\": \"No.\", \"files\": [\"src/server\", \"**/*.server.ts\"], \"not files\": \"src/server/tests\" } }"
+    let c = config_of(settings.parse("/p/b.json", "{ \"lint\": { \"own\": $rule } }")?)?
+    let looks = [path.clone() for path in ["src/server/a.ts", "src/server/tests/a.ts", "src/client/a.ts", "src/client/b.server.ts"] if c.own[0].looks_at("/p/$path", "/p")]
+    assert looks == ["src/server/a.ts", "src/client/b.server.ts"]
 }
 
 /// What the rules of `lint` find in `text`, which stands in a file called `name`, a line each.
