@@ -187,6 +187,13 @@ function compare(what, all) {
 }
 
 const both = async (all, f) => Promise.all(all.map(f));
+/** What a server says of itself. Rojo gives the places in another order each time. */
+const about = (s, info) => {
+	const all = s.shown(info);
+	for (const name of ["expectedPlaceIds", "unexpectedPlaceIds"]) all[name]?.sort((x, y) => x - y);
+	return all;
+};
+
 /** A model as XML, by Rojo itself: how it was packed does not matter, nor which numbers its instances have. */
 function xmlOf(model) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-model-"));
@@ -222,7 +229,7 @@ for (const c of CASES) {
 		for (const of of isShow ? [ROJO] : [ROJO, path.resolve(program)]) all.push(await Known.startOn(of, c.files, c.args));
 		const first = await both(all, s => s.read());
 		all.forEach((s, i) => ((s.known = first[i].instances), (s.cursor = first[i].messageCursor)));
-		compare("about", all.map(s => s.shown(s.info)));
+		compare("about", all.map(s => about(s, s.info)));
 		compare("tree", all.map((s, i) => s.tree(first[i].instances)));
 		if (c.asks) for (const ask of c.asks) {
 			const { method = "GET", at, body, headers, better } = typeof ask === "string" ? { at: ask } : ask;
@@ -241,7 +248,7 @@ for (const c of CASES) {
 			if (better && !isShow) console.log(`-- ${what}: not compared, ${better}`);
 			else compare(what, got.map(({ heard, tree }) => (isShow ? heard : { heard, tree })));
 		}
-		if (c.steps) compare("about, after", await both(all, async s => s.shown(decode((await s.ask("GET", "/api/rojo")).body))));
+		if (c.steps) compare("about, after", await both(all, async s => about(s, decode((await s.ask("GET", "/api/rojo")).body))));
 		if (isShow) console.log(all[0].said.replaceAll(all[0].home, "HOME"));
 	} catch (e) {
 		differing++;
