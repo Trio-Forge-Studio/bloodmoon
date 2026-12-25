@@ -134,6 +134,13 @@ build, then memory.
 - fletchette: a `public.mjs` from before #221 does not install `rbxts-transformer-flamework` (the project names it, does not depend
   on it); stock then warns and compiles without it. With #221's script it is the same. Left: Bloodmoon applies Flamework where
   stock skips a transformer that is not installed.
+- Unions deduped by sorting (#257), a7b8174, Blood 0.0.22, full builds, one core, CPU medians in turns: Velover/input-actions
+  8423 → 4154 ms (−50.7 %, 5 pairs), medium plain 1693 → 1707 ms (+0.8 %, 15 pairs, faster in 8), large plain 5747 → 5749 ms
+  (9 pairs, faster in 5). `Direction1D` there is an intersection of unions multiplied out into thousands of parts, and each part was
+  looked for in all those before it. Left: such an intersection is multiplied out again each time it is asked for, where
+  TypeScript keeps the result. Not taken: the result depends on the names known at that moment.
+- Classes that extend and override: 10 to 40 copies of the 77 biome brains cost about 0.9 ms a class, tsc about 1.1 ms. The cost
+  grows with their number, not faster, and nothing in it is over 1 % of a medium build. Left as it is.
 
 ## The checker
 
