@@ -64,6 +64,8 @@ function apart(one, other) {
 	const [a, b] = [one.split("\n"), other.split("\n")];
 	const i = a.findIndex((line, n) => line !== b[n]);
 	const at = i < 0 ? a.length : i;
+	// The first line is the exit code. What was said tells more, such as where it crashed.
+	if (at === 0) return `exit ${a[0]} on one core, ${b[0]} dealt\n${b.slice(1, 12).join("\n").slice(0, 1200)}`;
 	return `line ${at + 1}\n    one core: ${(a[at] ?? "(the end)").slice(0, 300)}\n    dealt:    ${(b[at] ?? "(the end)").slice(0, 300)}`;
 }
 
