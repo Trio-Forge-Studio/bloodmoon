@@ -343,6 +343,14 @@ build, then memory.
   gain either. `past_of` alone was not timed. With several cores #494 runs it beside the check. The branch is `speed-shape-scan`.
 - Binding in a full build, large, one core, by samples: 152 ms, of which imports 39. Working out what an import means once instead of
   twice would save 6 to 8 ms (estimated), so it was not built.
+- For where imports lead in Roblox (`Router.place`): the place of the importing file worked out once instead of for every import, and
+  whether a path is clean or under another found by searching, not byte by byte. No gain, dropped. Samples gave `Router.place` 80 ms of a full build of large; why that does not show is not known, so
+  do not take it up again from the samples alone. Programs in turn, the first one twice, both on 2bce80db, one core, wall: large
+  +55 ± 59 ms of 2,828 (16 rounds; the same program again +8 ± 50), medium +12 ± 12 of 921 (30; again +2 ± 18), small -5 ± 14 of
+  565 (40; again -5 ± 11). Peak and page faults the same. The branch is `speed-place-once`.
+- Writing the 2,401 files of large, with a small C program of its own, ext4, 11 runs, medians: 95 ms on one thread, 108 on two, 109 on
+  four, with 95, 170 and 231 ms of CPU. So several threads gain nothing. Written to names beside them first and renamed at the end,
+  the renames take 36: at best 59 ms less, if a core is free to write while files are still lowered, and 36 more on one core.
 
 ## Flamework
 
