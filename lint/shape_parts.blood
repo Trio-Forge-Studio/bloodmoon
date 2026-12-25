@@ -19,7 +19,8 @@ priv enum ShapePart {
     List { ids: Vec<u32> }
     /// A list that the code may have when that of the pattern is empty, as type arguments.
     Extras { ids: Vec<u32> }
-    /// The members of a class, in any order. The code may have more.
+    /// The members of a class, what it implements, or the decorators of it or of a member, in any order. The code may have
+    /// more.
     Members { ids: Vec<u32> }
     /// The members of an object, in any order.
     Props { ids: Vec<u32> }
@@ -32,7 +33,7 @@ priv enum ShapePart {
 }
 
 /// How many kinds [[kind_of]] tells apart.
-const KINDS: u64 = 41
+const KINDS: u64 = 44
 
 /// The kind of the node `id`, or nothing when no pattern can have it.
 priv fn kind_of(a: syntax.Ast, id: u32) -> Option<u64> {
@@ -78,6 +79,9 @@ priv fn kind_of(a: syntax.Ast, id: u32) -> Option<u64> {
         .CField { .. } => 38
         .CMethod { .. } => 39
         .TName { .. } => 40
+        .Extends { .. } => 41
+        .Ctor { .. } => 42
+        .Accessor { .. } => 43
         _ => { return .None }
     }
     .Some(kind)
@@ -123,19 +127,29 @@ priv fn shape_parts(a: syntax.Ast, id: u32) -> Vec<ShapePart> {
         .Return(expr) => [.Maybe(expr)]
         .Block(stmts) => [.List(stmts.clone())]
         .Class { name, type_params, base, implements, members, decorators, mods, .. } => {
-            // A base in a pattern would need `Extends`.
-            [.Title(name), .Extras(a.list(type_params).to_vec()), .Extra(base), .Extras(a.list(implements).to_vec()), .Members(members.clone()), .Extras(a.list(decorators).to_vec()), .Flag(mods.exported), .Flag(mods.is_default), .Flag(mods.declared), .Flag(mods.is_abstract)]
+            [.Title(name), .Extras(a.list(type_params).to_vec()), .Extra(base), .Members(a.list(implements).to_vec()), .Members(members.clone()), .Members(a.list(decorators).to_vec()), .Flag(mods.exported), .Flag(mods.is_default), .Flag(mods.declared), .Flag(mods.is_abstract)]
         }
         .CField { key, opt, ty, init, decorators, mods, definite } => {
-            let out: Vec<ShapePart> = [.Name(key), .Flag(opt), .Extra(ty), .Extra(init), .Extras(decorators.clone()), .Flag(definite)]
+            let out: Vec<ShapePart> = [.Name(key), .Flag(opt), .Extra(ty), .Extra(init), .Members(decorators.clone()), .Flag(definite)]
             for f in flags_of(mods) { out.push(f.clone()) }
             out
         }
         .CMethod { key, opt, func, decorators, mods } => {
-            let out: Vec<ShapePart> = [.Name(key), .Flag(opt), .One(func), .Extras(decorators.clone())]
+            let out: Vec<ShapePart> = [.Name(key), .Flag(opt), .One(func), .Members(decorators.clone())]
             for f in flags_of(mods) { out.push(f.clone()) }
             out
         }
+        .Ctor { func, mods } => {
+            let out: Vec<ShapePart> = [.One(func)]
+            for f in flags_of(mods) { out.push(f.clone()) }
+            out
+        }
+        .Accessor { key, func, is_get, decorators, mods } => {
+            let out: Vec<ShapePart> = [.Name(key), .Said(if is_get { "get" } else { "set" }), .One(func), .Members(decorators.clone())]
+            for f in flags_of(mods) { out.push(f.clone()) }
+            out
+        }
+        .Extends { expr, type_args } => [.One(expr), .Extras(type_args.clone())]
         .TName { name, args } => [.Said(name.clone()), .Extras(args.clone())]
         _ => []
     }

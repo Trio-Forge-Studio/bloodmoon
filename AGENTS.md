@@ -87,7 +87,8 @@ you start, and use `blood test -k TEXT` while working.
   `.github/workflows/checks.yml` are green there:
   - "blood check, lint, test", on Linux, with `golden/run.mjs`; the only one that runs for a pull
     request before the queue, at each push.
-  - "same as roblox-ts": `golden/conformance.mjs`, `benchmark/check.mjs`, and `oracle/order.mjs`, red when
+  - "same as roblox-ts": `golden/conformance.mjs`, `benchmark/check.mjs`, `oracle/files.mjs`, red when the files of
+    a project are in another order than TypeScript has them, and `oracle/order.mjs`, red when
     the types of a fixture are made in a worse order than on `main`.
   - "Windows": a build and `blood test`.
 - GitHub runs 20 jobs at once for all of us, and the queue waits with the rest: push when a step is
