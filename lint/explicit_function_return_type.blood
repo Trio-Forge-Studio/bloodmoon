@@ -37,7 +37,9 @@ priv fn gets_type(a: syntax.Ast, id: u32, up: u32) -> bool {
     match a.nodes[up].data {
         .Call { callee, .. } => bare(a, callee) != id
         .New { .. } => true
-        .Prop { .. } => is_in_typed_object(a, up)
+        .Prop { .. } | .MethodDef { .. } => is_in_typed_object(a, up)
+        // A getter of an object literal, which roblox-ts refuses.
+        .Refused { .. } => a.is_getter(a.parent(up)) is .Some(_) && is_in_typed_object(a, a.parent(up))
         _ => is_typed(a, up)
     }
 }
@@ -57,12 +59,12 @@ priv fn is_typed(a: syntax.Ast, id: u32) -> bool {
 /// Whether the entry `prop` is of an object that gets a type, or of one in it.
 priv fn is_in_typed_object(a: syntax.Ast, prop: u32) -> bool {
     let at = prop
-    while a.nodes[at].data is .Prop { .. } {
+    loop {
         at = around(a, at)
         if !(a.nodes[at].data is .Object(_)) { return false }
         at = around(a, at)
+        if !(a.nodes[at].data is .Prop { .. }) { return is_typed(a, at) }
     }
-    is_typed(a, at)
 }
 
 /// Whether the function in `up` is kept under a name, which `allowExpressions` is not about.

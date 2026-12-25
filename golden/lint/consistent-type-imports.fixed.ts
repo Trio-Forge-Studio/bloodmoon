@@ -48,7 +48,7 @@ import { // of y
 	z
 } from "ac";
 import type { ac } from "ad";
-import type abfrom "ad";
+import type ab from "ad";
 import * as ad from "ae";
 import type { ae } from "af";
 import type { ag } from "ag";
