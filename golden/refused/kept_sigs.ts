@@ -1,5 +1,5 @@
 // What can be called on a class or an interface is gathered once and kept: asked before its bases
-// are known, by several arguments, through `this`, and again after a call that failed.
+// are known, by several arguments, through `this`, and again after a call that failed. The same for index signatures.
 interface Base<T> { (n: number): string; tag: T }
 interface Maker<T> { new (n: number): T; tag: string }
 interface Plain extends Base<number> {}
@@ -38,6 +38,14 @@ interface Own extends Base<Own | Plain> {}⏎declare const own: Own;⏎const a: 
 interface Own extends Base<Own & Fluent> {}⏎declare const own: Own;⏎const a: number = own(1); const b: string = own.tag; own.tag("x");
 interface Own extends Base<Wrap<Own>> {}⏎type Wrap<T extends (n: number) => string> = { held: T; made: ReturnType<T> };⏎declare const own: Own;⏎const a: number = own(1); const b: number = own.tag.made; own.tag.held("x");
 interface Own extends Base<(x: Own) => ReturnType<Own>> {}⏎declare const own: Own;⏎const a: number = own(1); const b: number = own.tag(own); own.tag(1);
-interface Own extends Base<{ [K in "x" | "y"]: ReturnType<Own> }> {}⏎declare const own: Own;⏎const a: number = own(1); const b: number = own.tag.x;
+interface Own extends Base<{ [K in "x" | "y"]: ReturnType<Own> }> {}⏎declare const own: Own;⏎const a: number = own(1); const b: number = own.tag.x; // differs: since #454 the names of the mapped type are read while the bases of Own are
 class Made extends (undefined! as Maker<Made[]>) { own = 1 }⏎new Made("x"); const a: string = new Made(1); const b: number = new Made(1).own; new (undefined! as Maker<Made>)("x");
 class Outer<T extends Maker<object>> { constructor(public held: T, n: number) {} }⏎interface Shop extends Maker<Outer<Shop>> {}⏎declare const Shop: Shop;⏎class Inner extends Shop {}⏎new Inner("x"); const a: number = new Inner(1).held; new (new Inner(1).held)("x");
+interface Row<T> { [at: number]: string; tag: T }⏎interface Own extends Row<Own[]> { more: Own[0] }⏎declare const own: Own;⏎const a: number = own[1]; const b: number = own.more; const c: number = own.tag[0]![2];
+interface Row<T> { [at: number]: string; tag: T }⏎interface Own extends Row<{ x: Own[number] }> {}⏎declare const own: Own;⏎const a: number = own[1]; const b: number = own.tag.x;
+interface Row<T> { [at: number]: string; tag: T }⏎interface Own extends Row<{ [K in "x" | "y"]: Own[number] }> {}⏎declare const own: Own;⏎const a: number = own[1]; const b: number = own.tag.x; // differs: since #454 the names of the mapped type are read while the bases of Own are
+interface Row<T> { [at: number]: string; tag: T }⏎interface Left extends Row<Right> { left: Right[1] }⏎interface Right extends Row<Left> { right: Left[1] }⏎declare const left: Left;⏎const a: number = left[1]; const b: number = left.tag.right; const c: number = left.tag.tag.left; const d: number = left.tag[0];
+interface Row<T> { [at: number]: string; tag: T }⏎declare const own: Own;⏎const early = () => own[1];⏎interface Own extends Row<typeof early> {}⏎const a: number = own[1]; const b: number = early;
+interface Bound<T extends { [at: number]: string }> { [at: number]: string; tag: T }⏎interface Own extends Bound<Own> {}⏎declare const own: Own;⏎const a: number = own[1]; const b: number = own.tag[1]; const c: { [at: number]: number } = own;
+interface Round extends Round2 { [at: number]: string }⏎interface Round2 extends Round { [at: string]: string }⏎declare const round: Round;⏎const a: number = round[1]; const b: number = round["x"];
+declare const key: string;⏎class Named { [key] = 1; f() { return this.foo; } }⏎const c = new Named().foo; const a: { q: 1 } = new Named().foo; const b: { q: 1 } = new Named().f();
