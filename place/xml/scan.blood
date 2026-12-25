@@ -1,0 +1,309 @@
+namespace place.xml
+
+/// What stands next in a file. Text counts as the parser that Rojo uses has it: white space alone is
+/// none, but for that in `CDATA` or right after it.
+@derive(Copy, Eq)
+pub enum Next { Open, Close, Text, End }
+
+/// Reads XML piece by piece. `next` is what stands before the reader, which `open`, `close` and `text` take.
+pub struct Scan {
+    priv bytes: [u8]
+    priv at: u64 = 0
+    pub next: Next = .End
+    /// The name of the element that `next` opens or closes.
+    priv name: Span = Span {}
+    /// The attributes of the element that `next` opens.
+    priv attributes: Vec<Attribute> = []
+    /// The elements that are open.
+    priv around: Vec<Span> = []
+    /// Whether the element that was opened last has ended with it: `<a/>`.
+    priv is_closed: bool = false
+    /// The text that `next` is.
+    priv said: std.bytes.Bytes
+    /// Whether text is only white space so far.
+    priv is_blank: bool = true
+}
+
+@derive(Copy)
+struct Span { from: u64 = 0, to: u64 = 0 }
+
+@derive(Copy)
+struct Attribute { name: Span, value: Span }
+
+/// Begins to read. The first thing that is not white space has to be an element.
+pub fn Scan.new(bytes: [u8]) -> Scan fails { place.Wrong } {
+    if !std.bytes.is_valid_utf8(bytes) { fail place.Wrong { text: "it is not UTF-8" } }
+    for b in bytes {
+        if b < 32 && b != '\n' && b != '\t' && b != '\r' { fail place.Wrong { text: "it has a character that XML does not allow, $b" } }
+    }
+    let s = Scan { bytes, said: std.bytes.Bytes.new() }
+    if bytes.starts_with("\u{feff}") { s.at = 3 }
+    if bytes[s.at..].starts_with("<?xml") { s.declaration()? }
+    s.advance()?
+    s
+}
+
+/// `what` is wrong here.
+pub fn Scan.wrong(s: Scan, what: str) -> place.Wrong {
+    let line: u64 = 1
+    for b in s.bytes[..std.num.min(s.at, s.bytes.len)] {
+        if b == '\n' { line += 1 }
+    }
+    place.Wrong { text: "line $line: $what" }
+}
+
+priv fn Scan.of(s: Scan, span: Span) -> [u8] { s.bytes[span.from..span.to] }
+
+priv fn Scan.shown(s: Scan) -> str {
+    match s.next {
+        .Open => "<${std.bytes.to_str(s.of(s.name)) ?? "?"}>"
+        .Close => "</${std.bytes.to_str(s.of(s.name)) ?? "?"}>"
+        .Text => "text"
+        .End => "the end of the file"
+    }
+}
+
+/// The name of the element that stands next.
+pub fn Scan.tag(s: Scan) -> str { std.bytes.to_str(s.of(s.name)) ?? "" }
+
+/// Whether an element `tag` opens here.
+pub fn Scan.is_open(s: Scan, tag: str) -> bool { s.next == .Open && std.bytes.eq(s.of(s.name), tag) }
+
+pub fn Scan.is_close(s: Scan, tag: str) -> bool { s.next == .Close && std.bytes.eq(s.of(s.name), tag) }
+
+/// An attribute of the element that opens here.
+pub fn Scan.attribute(s: Scan, name: str) -> Option<str> fails { place.Wrong } {
+    for a in s.attributes {
+        if !std.bytes.eq(s.of(a.name), name) { continue }
+        let value = s.of(a.value)
+        if std.bytes.find_byte_opt(value, '&') is .None { return .Some(std.bytes.to_str(value) ?? "") }
+        let out = std.bytes.Bytes.new()
+        let i = a.value.from
+        while i < a.value.to {
+            if s.bytes[i] == '&' {
+                let meant = s.reference(i)?
+                out.push_scalar(meant.code)
+                i = meant.end
+            } else {
+                out.push_byte(s.bytes[i])
+                i += 1
+            }
+        }
+        return .Some(out.to_str() ?? "")
+    }
+    .None
+}
+
+priv fn Scan.has_attribute(s: Scan, name: [u8]) -> bool {
+    for a in s.attributes {
+        if s.of(a.name) == name { return true }
+    }
+    false
+}
+
+pub fn Scan.open(mut s: Scan, tag: str) fails { place.Wrong } {
+    if !s.is_open(tag) { fail s.wrong("expected <$tag>, got ${s.shown()}") }
+    s.advance()?
+}
+
+pub fn Scan.close(mut s: Scan, tag: str) fails { place.Wrong } {
+    if !s.is_close(tag) { fail s.wrong("expected </$tag>, got ${s.shown()}") }
+    s.advance()?
+}
+
+/// The text that stands here, "" when there is none.
+pub fn Scan.text(mut s: Scan) -> str fails { place.Wrong } {
+    if s.next != .Text { return "" }
+    let all = std.mem.replace(mut s.said, std.bytes.Bytes.new())
+    s.advance()?
+    while s.next == .Text {
+        all.push_bytes(s.said.view_of())
+        s.advance()?
+    }
+    all.into_str() ?? ""
+}
+
+/// The text of the element `tag`, which has nothing else in it.
+pub fn Scan.text_in(mut s: Scan, tag: str) -> str fails { place.Wrong } {
+    s.open(tag)?
+    let text = s.text()?
+    s.close(tag)?
+    text
+}
+
+/// Leaves out the element that opens here, with all that is in it.
+pub fn Scan.skip(mut s: Scan) fails { place.Wrong } {
+    let depth = s.around.len()
+    s.advance()?
+    while s.around.len() >= depth { s.advance()? }
+    s.advance()?
+}
+
+/// Goes to what comes next.
+priv fn Scan.advance(mut s: Scan) fails { place.Wrong } {
+    if s.is_closed {
+        s.is_closed = false
+        s.next = .Close
+        s.around.truncate(s.around.len() - 1)
+        return
+    }
+    s.said.clear()
+    loop {
+        let to = std.bytes.find_byte2(s.bytes, s.at, s.bytes.len, '<', '&')
+        if std.bytes.find(s.bytes, s.at, to, "]]>") != to { fail s.wrong("there is a ]]> that ends nothing") }
+        s.say(s.at, to)
+        s.at = to
+        if !s.is_blank && s.around.is_empty() { fail s.wrong("there is text outside of <roblox>") }
+        if to == s.bytes.len {
+            if !s.around.is_empty() { fail s.wrong("the file ends too early") }
+            s.next = .End
+            return
+        }
+        if s.bytes[to] == '&' {
+            let meant = s.reference(to)?
+            s.said.push_scalar(meant.code)
+            if !(meant.code is 9 | 10 | 13 | 32) { s.is_blank = false }
+            s.at = meant.end
+        } else if s.sees("<!--") {
+            s.at = s.after("-->")?
+        } else {
+            break
+        }
+    }
+    let is_text = !s.said.is_empty() && !s.is_blank
+    s.is_blank = true
+    if is_text {
+        s.next = .Text
+    } else if s.sees("<![CDATA[") {
+        let from = s.at + 9
+        s.at = s.after("]]>")?
+        s.said.clear()
+        s.say(from, s.at - 3)
+        s.next = .Text
+    } else if s.sees("</") {
+        s.closing()?
+    } else if s.sees("<?") || s.sees("<!") {
+        fail s.wrong("there is something here that no file of Roblox has")
+    } else {
+        s.opening()?
+    }
+}
+
+/// Takes what stands from `from` to `to` as text.
+priv fn Scan.say(mut s: Scan, from: u64, to: u64) {
+    if s.is_blank && !is_space(s.bytes[from..to]) { s.is_blank = false }
+    push_piece(mut s.said, s.bytes, from, to)
+}
+
+priv fn push_piece(mut out: std.bytes.Bytes, bytes: [u8], from: u64, to: u64) { out.push_bytes(bytes[from..to]) }
+
+priv fn Scan.sees(s: Scan, what: str) -> bool { s.bytes[s.at..].starts_with(what) }
+
+/// Where the first `what` from here on ends.
+priv fn Scan.after(s: Scan, what: str) -> u64 fails { place.Wrong } {
+    let i = std.bytes.find(s.bytes, s.at, s.bytes.len, what)
+    if i == s.bytes.len { fail s.wrong("the file ends before a $what") }
+    i + what.len()
+}
+
+/// Goes over `<?xml ... ?>`.
+priv fn Scan.declaration(mut s: Scan) fails { place.Wrong } {
+    let to = s.after("?>")?
+    let said = std.text.ascii_lower_str(std.bytes.to_str(s.bytes[s.at..to]) ?? "")
+    if said.contains("encoding") && !said.contains("utf-8") { fail s.wrong("Bloodmoon reads XML in UTF-8 only") }
+    s.at = to
+}
+
+priv fn Scan.closing(mut s: Scan) fails { place.Wrong } {
+    s.at += 2
+    s.name = s.word()?
+    s.spaces()
+    if !s.sees(">") { fail s.wrong("a closing tag has no end") }
+    s.at += 1
+    s.next = .Close
+    let is_same = s.around.len() > 0 && s.of(s.around[s.around.len() - 1]) == s.of(s.name)
+    if !is_same { fail s.wrong("${s.shown()} closes nothing") }
+    s.around.truncate(s.around.len() - 1)
+}
+
+priv fn Scan.opening(mut s: Scan) fails { place.Wrong } {
+    s.at += 1
+    s.name = s.word()?
+    s.next = .Open
+    s.attributes.clear()
+    loop {
+        let from = s.at
+        s.spaces()
+        if s.sees("/>") {
+            s.at += 2
+            s.is_closed = true
+            break
+        }
+        if s.sees(">") {
+            s.at += 1
+            break
+        }
+        if s.at == from { fail s.wrong("${s.shown()} has no end") }
+        let name = s.word()?
+        s.spaces()
+        if !s.sees("=") { fail s.wrong("an attribute of ${s.shown()} has no value") }
+        s.at += 1
+        s.spaces()
+        if !s.sees("\"") && !s.sees("'") { fail s.wrong("the value of an attribute of ${s.shown()} has no quotes") }
+        let quote = s.bytes[s.at]
+        let to = std.bytes.find_byte2(s.bytes, s.at + 1, s.bytes.len, quote, '<')
+        if to == s.bytes.len || s.bytes[to] == '<' { fail s.wrong("the value of an attribute of ${s.shown()} has no end") }
+        if s.has_attribute(s.of(name)) { fail s.wrong("${s.shown()} has an attribute twice") }
+        s.attributes.push(Attribute { name, value: Span { from: s.at + 1, to } })
+        s.at = to + 1
+    }
+    s.around.push(s.name)
+}
+
+/// The name that stands here.
+priv fn Scan.word(mut s: Scan) -> Span fails { place.Wrong } {
+    let from = s.at
+    while s.at < s.bytes.len && !is_end_of_word(s.bytes[s.at]) { s.at += 1 }
+    if s.at == from { fail s.wrong("expected a name") }
+    Span { from, to: s.at }
+}
+
+priv fn is_end_of_word(b: u8) -> bool {
+    match b { ' ' | '\n' | '\r' | '\t' | '<' | '>' | '/' | '=' | '"' | '\'' | '&' => true, _ => false }
+}
+
+priv fn Scan.spaces(mut s: Scan) {
+    while s.at < s.bytes.len && is_space(s.bytes[s.at..s.at + 1]) { s.at += 1 }
+}
+
+priv fn is_space(bytes: [u8]) -> bool {
+    for b in bytes {
+        if b != ' ' && b != '\n' && b != '\t' && b != '\r' { return false }
+    }
+    true
+}
+
+/// A character that is written as `&...;`, and where that ends.
+@derive(Copy)
+struct Meant { code: u32, end: u64 }
+
+priv fn Scan.reference(s: Scan, i: u64) -> Meant fails { place.Wrong } {
+    let most = std.num.min(i + 32, s.bytes.len)
+    let to = std.bytes.find_byte(s.bytes, i, most, ';')
+    if to == most { fail s.wrong("an & that begins nothing") }
+    let name = std.bytes.to_str(s.bytes[i + 1..to]) ?? ""
+    let code: u64 = match name {
+        "lt" => '<'
+        "gt" => '>'
+        "amp" => '&'
+        "apos" => '\''
+        "quot" => '"'
+        _ => {
+            let n = if name.starts_with("#x") { std.num.parse_u64_radix(name[2..], 16) ?? 0 } else if name.starts_with("#") { std.num.parse_u64(name[1..]) ?? 0 } else { 0 }
+            let is_one = n == 9 || n == 10 || n == 13 || (n >= 32 && n < 0xd800) || (n >= 0xe000 && n < 0xfffe) || (n >= 0x10000 && n < 0x110000)
+            if !is_one { fail s.wrong("&$name; is no character") }
+            n
+        }
+    }
+    Meant { code: code.to_u32(), end: to + 1 }
+}

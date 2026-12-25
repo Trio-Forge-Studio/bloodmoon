@@ -1,0 +1,261 @@
+namespace place.serve
+
+// The tree as Studio should have it, and what changed in it, change by change. This knows no protocol.
+
+/// A step from one state of the tree to the next. Nodes are named by their numbers in the `Pool`.
+pub struct Change {
+    /// The first has 1, and every one after it the next number.
+    pub number: u64
+    /// Which build of the compiler ended with it, or 0.
+    pub build: u64 = 0
+    pub added: Vec<Added> = []
+    /// The topmost ones: what is below them goes with them.
+    pub removed: Vec<u64> = []
+    pub updated: Vec<Updated> = []
+}
+
+pub struct Added { pub parent: u64, pub node: place.Node }
+
+/// What is different in a node. Nothing means as before.
+pub struct Updated {
+    pub id: u64
+    pub name: Option<str> = .None
+    pub class: Option<str> = .None
+    pub properties: Vec<Given> = []
+    pub keeps_unknown: Option<bool> = .None
+}
+
+/// A property with its new value, or none when it goes back to the default.
+pub struct Given { pub name: str, pub value: Option<place.Value> }
+
+/// What the node `id` is now, or nothing.
+pub struct Part { pub id: u64, pub node: Option<place.Node> }
+
+/// How many changes are kept for those who listen from an earlier one.
+const KEPT: u64 = 1000
+
+/// The tree and how it came to be so.
+pub struct Session {
+    pub tree: place.Node
+    /// The last changes, and how many there were before them.
+    priv changes: Vec<Change> = []
+    priv forgotten: u64 = 0
+    /// The last build that is in the tree, and the change it ended with.
+    priv build: u64 = 0
+    priv build_end: u64 = 0
+    /// By listener: the last change it was given.
+    priv given: Map<u64, u64>
+    priv listeners: u64 = 0
+}
+
+pub fn Session.new(move tree: place.Node) -> Session { Session { tree: move tree, given: Map.new() } }
+
+/// The number of the last change.
+pub fn Session.last(s: Session) -> u64 { s.forgotten + s.changes.len() }
+
+/// Takes the tree that `build` led to, or 0 when no build did, read with the `Pool` that all before it came from.
+/// Answers whether anything is different.
+pub fn Session.update(mut s: Session, move tree: place.Node, build: u64) -> bool {
+    take_over(mut tree, pair(s.tree, tree))
+    let change = Change { number: s.last() + 1, build }
+    compare(s.tree, tree, mut change)
+    s.tree = move tree
+    s.note(move change)
+}
+
+/// Keeps a change, if it is one, which ends its build. Answers whether it is.
+priv fn Session.note(mut s: Session, move change: Change) -> bool {
+    let build = change.build
+    let is_new = change.added.len() + change.removed.len() + change.updated.len() > 0
+    if is_new {
+        s.changes.push(move change)
+        if s.changes.len() >= 2 * KEPT {
+            s.changes.drop_front(KEPT)
+            s.forgotten += KEPT
+        }
+    }
+    if build != 0 {
+        s.build = build
+        s.build_end = s.last()
+    }
+    is_new
+}
+
+/// Puts `parts` in the place of the nodes they were, each read again, or takes those away that are nothing any more. No
+/// part is within another, and none is the root. `asked` tells where references lead in the whole. Answers whether
+/// anything is different.
+pub fn Session.swap(mut s: Session, move parts: Vec<Part>, build: u64, asked: (place.Node) -> Vec<place.files.Reference>) -> bool {
+    let olds: Map<u64, place.Node> = Map.new()
+    let change = Change { number: s.last() + 1, build }
+    for part in move parts {
+        let way: Vec<u64> = []
+        if !way_to(s.tree, part.id, mut way) { continue }
+        if part.node.take() is .Some(new) {
+            let old = put_at(mut s.tree, way, .Some(nobody()))
+            take_over(mut new, pair(old, new))
+            let _ = put_at(mut s.tree, way, .Some(move new))
+            olds.insert(part.id, move old)
+        } else {
+            let _ = put_at(mut s.tree, way, .None)
+            change.removed.push(part.id)
+        }
+    }
+    let links: Map<u64, Vec<place.files.Reference>> = Map.new()
+    for r in asked(s.tree) {
+        let all = links.remove(r.node) ?? []
+        all.push(r.clone())
+        links.insert(r.node, move all)
+    }
+    if links.len() > 0 { lead(mut s.tree, links, olds, false, mut change) }
+    compare_parts(s.tree, olds, mut change)
+    s.note(move change)
+}
+
+/// The way to the node `id` below `n`: which child, and which child of that. Answers whether there is one.
+priv fn way_to(n: place.Node, id: u64, mut way: Vec<u64>) -> bool {
+    for i in 0..n.children.len() {
+        way.push(i)
+        if n.children[i].id == id || way_to(n.children[i], id, mut way) { return true }
+        let _ = way.try_pop()
+    }
+    false
+}
+
+/// Stands for a node for as long as that is in other hands.
+priv fn nobody() -> place.Node { place.Node { id: 0, name: "", class: "" } }
+
+/// Puts `node` where `way` leads, or nothing. Answers what was there.
+priv fn put_at(mut root: place.Node, way: [u64], move node: Option<place.Node>) -> place.Node {
+    let above: Vec<place.Node> = []
+    let at = std.mem.replace(mut root, nobody())
+    let last = way[way.len - 1]
+    for i in way[..way.len - 1] {
+        let next = std.mem.replace(mut at.children[i], nobody())
+        above.push(move at)
+        at = move next
+    }
+    let old = if node.take() is .Some(new) { std.mem.replace(mut at.children[last], move new) } else { at.children.try_remove(last) ?? nobody() }
+    while above.try_pop() is .Some(n) {
+        n.children[way[above.len()]] = move at
+        at = move n
+    }
+    root = move at
+    old
+}
+
+/// Has the references of `n` and all below it lead where `links` says. What is not in a new part gets to `change`.
+priv fn lead(mut n: place.Node, links: Map<u64, Vec<place.files.Reference>>, olds: Map<u64, place.Node>, is_new: bool, mut change: Change) {
+    let is_new = is_new || olds.contains(n.id)
+    if links.get_view(n.id) is .Some(all) {
+        let u = Updated { id: n.id }
+        for i in 0..all.len() {
+            let r = all[i].clone()
+            let was: Option<u64> = if n.property(r.name) is .Some(.Ref(to)) { .Some(to) } else { .None }
+            if r.to == (was ?? 0) { continue }
+            if r.to == 0 { n.properties.retain { p => p.name != r.name } } else { n.set(r.name, .Ref(r.to)) }
+            u.properties.push(Given { name: r.name.clone(), value: if r.to == 0 { .None } else { .Some(.Ref(r.to)) } })
+        }
+        if !is_new && u.properties.len() > 0 { change.updated.push(move u) }
+    }
+    for c in mut n.children { lead(mut c, links, olds, is_new, mut change) }
+}
+
+/// Compares the new parts with what was there.
+priv fn compare_parts(n: place.Node, olds: Map<u64, place.Node>, mut change: Change) {
+    if olds.get_view(n.id) is .Some(old) {
+        compare(old, n, mut change)
+        return
+    }
+    for c in n.children { compare_parts(c, olds, mut change) }
+}
+
+/// The change that `build` ended with, if it is the last that came.
+priv fn Session.end_of(s: Session, build: u64) -> Option<u64> { if s.build == build { .Some(s.build_end) } else { .None } }
+
+/// The changes after the one with the number `from`, or none if some of them are forgotten.
+pub fn Session.since(s: Session, from: u64) -> Option<[Change]> {
+    if from < s.forgotten { return .None }
+    .Some(s.changes[std.num.min(from - s.forgotten, s.changes.len())..])
+}
+
+/// Someone listens, who has the tree as it was after the change with the number `from`. Answers their number.
+pub fn Session.join(mut s: Session, from: u64) -> u64 {
+    s.listeners += 1
+    s.given.insert(s.listeners, from)
+    s.listeners
+}
+
+/// The last change that `listener` was given.
+pub fn Session.had(s: Session, listener: u64) -> u64 { s.given.lookup(listener) ?? s.last() }
+
+/// Notes that `listener` was given every change there is. Who is ahead of them hears nothing until they are there.
+pub fn Session.give(mut s: Session, listener: u64) {
+    if s.had(listener) < s.last() { s.given.insert(listener, s.last()) }
+}
+
+pub fn Session.leave(mut s: Session, listener: u64) { let _ = s.given.remove(listener) }
+
+/// The last change that every listener was given, or none if nobody listens.
+priv fn Session.given_to_all(s: Session) -> Option<u64> {
+    let least: Option<u64> = .None
+    s.given.for_each { _, n => if least is .Some(m) && m <= n {} else { least = .Some(n) } }
+    least
+}
+
+/// Gives the nodes that were there before the numbers they had, also where a `Ref` names them.
+priv fn take_over(mut n: place.Node, known: Map<u64, u64>) {
+    n.id = known.lookup(n.id) ?? n.id
+    for p in mut n.properties {
+        if p.value is .Ref(id) {
+            p.value = .Ref(known.lookup(id) ?? id)
+        } else if p.value is .Content(.Object(id)) {
+            p.value = .Content(.Object(known.lookup(id) ?? id))
+        }
+    }
+    for c in mut n.children { take_over(mut c, known) }
+}
+
+/// Adds to `change` what is different below `old`, which is `new` now.
+priv fn compare(old: place.Node, new: place.Node, mut change: Change) {
+    let u = Updated { id: new.id }
+    if new.name != old.name { u.name = .Some(new.name.clone()) }
+    if new.class != old.class { u.class = .Some(new.class.clone()) }
+    if new.origin.keeps_unknown != old.origin.keeps_unknown { u.keeps_unknown = .Some(new.origin.keeps_unknown) }
+    for p in new.properties {
+        if old.property(p.name) is .Some(was) && place.same(was, p.value) { continue }
+        u.properties.push(Given { name: p.name.clone(), value: .Some(p.value.clone()) })
+    }
+    for p in old.properties {
+        if new.property(p.name) is .None { u.properties.push(Given { name: p.name.clone(), value: .None }) }
+    }
+    if u.name is .Some(_) || u.class is .Some(_) || u.keeps_unknown is .Some(_) || u.properties.len() > 0 { change.updated.push(move u) }
+    let at: Map<u64, u64> = Map.new()
+    for i in 0..old.children.len() { at.insert(old.children[i].id, i) }
+    for c in new.children {
+        if at.remove(c.id) is .Some(i) { compare(old.children[i], c, mut change) } else { change.added.push(Added { parent: new.id, node: c.clone() }) }
+    }
+    for c in old.children {
+        if at.contains(c.id) { change.removed.push(c.id) }
+    }
+}
+
+test "who listens is given each change once" {
+    let p = place.Pool.new()
+    let s = Session.new(p.node("a", "Folder"))
+    let early = s.join(0)
+    let ahead = s.join(1)
+    assert s.given_to_all() == .Some(0)
+    s.update(p.node("b", "Folder"), 3)
+    assert s.end_of(3) == .Some(1) && s.end_of(2) == .None
+    assert s.since(s.had(early)) is .Some(x) && x.len == 1
+    s.give(early)
+    s.give(ahead)
+    assert s.since(s.had(early)) is .Some(x) && x.len == 0
+    assert s.since(s.had(ahead)) is .Some(x) && x.len == 0
+    s.update(p.node("c", "Folder"), 4)
+    assert s.since(s.had(ahead)) is .Some(x) && x.len == 1 && x[0].number == 2
+    s.give(ahead)
+    assert s.given_to_all() == .Some(1)
+    s.leave(early)
+    assert s.given_to_all() == .Some(2)
+}

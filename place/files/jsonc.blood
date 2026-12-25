@@ -1,0 +1,283 @@
+namespace place.files
+
+// JSON as people write it in a project: comments, names without quotes, commas that are missing or too many at an end, `'` for `"`
+// and numbers in hexadecimal are fine. Where the text is wrong here, it is wrong for Rojo.
+
+/// How deep lists and objects may be within each other.
+const DEEPEST: u64 = 1000
+
+priv struct Scan {
+    text: str
+    at: u64 = 0
+}
+
+/// The value in `text`. Of fields with one name the last one counts. A number that JSON can hold but no
+/// 64 bits can becomes text, as in Rojo.
+pub fn parse_json(text: str) -> std.json.Value fails { place.Wrong } {
+    let s = Scan { text: text.clone() }
+    s.blanks()?
+    if s.is_done() { fail place.Wrong { text: "there is no JSON in it" } }
+    let v = s.value(0)?
+    s.blanks()?
+    if !s.is_done() { fail s.wrong("there is something after the value") }
+    v
+}
+
+priv fn Scan.is_done(s: Scan) -> bool { s.at >= s.text.len() }
+
+/// The next byte, or 0 at the end.
+priv fn Scan.peek(s: Scan) -> u8 { if s.is_done() { 0 } else { s.text.byte(s.at) } }
+
+priv fn Scan.wrong(s: Scan, why: str) -> place.Wrong {
+    let line: u64 = 1
+    let from: u64 = 0
+    for i in 0..std.num.min(s.at, s.text.len()) {
+        if s.text.byte(i) == '\n' {
+            line += 1
+            from = i + 1
+        }
+    }
+    place.Wrong { text: "line $line, column ${s.at - from + 1}: $why" }
+}
+
+/// How many bytes the blank at `at` has, or 0.
+priv fn blank_at(text: str, at: u64) -> u64 {
+    let c = text.byte(at)
+    if c == ' ' || (c >= 9 && c <= 13) { return 1 }
+    if c < 0xC2 { return 0 }
+    let d = std.text.decode_char(text, at)
+    if is_blank(d.c) { d.len } else { 0 }
+}
+
+/// Whether Unicode calls a character beyond ASCII white space.
+priv fn is_blank(c: u32) -> bool {
+    match c {
+        0x85 | 0xA0 | 0x1680 | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true
+        _ => c >= 0x2000 && c <= 0x200A
+    }
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn is_sign(c: u8) -> bool { c == '-' || c == '+' }
+
+priv fn is_quote(c: u8) -> bool { c == '"' || c == '\'' }
+
+/// Goes over blanks and comments.
+priv fn Scan.blanks(mut s: Scan) fails { place.Wrong } {
+    while !s.is_done() {
+        let n = blank_at(s.text, s.at)
+        if n > 0 {
+            s.at += n
+            continue
+        }
+        if s.peek() != '/' { return }
+        let next: u8 = if s.at + 1 < s.text.len() { s.text.byte(s.at + 1) } else { 0 }
+        if next == '/' {
+            while !s.is_done() && s.peek() != '\n' { s.at += 1 }
+        } else if next == '*' {
+            let .Some(end) = (try s.text.find_from("*/", s.at + 2)).ok() else { fail s.wrong("a comment has no end") }
+            s.at = end + 2
+        } else {
+            return
+        }
+    }
+}
+
+priv fn Scan.value(mut s: Scan, depth: u64) -> std.json.Value fails { place.Wrong } {
+    let c = s.peek()
+    if (c == '{' || c == '[') && depth == DEEPEST { fail s.wrong("too many lists within each other") }
+    if c == '{' { return s.object(depth)? }
+    if c == '[' { return s.list(depth)? }
+    if is_quote(c) { return .Str(s.quoted()?) }
+    if is_sign(c) || is_digit(c) { return s.number()? }
+    for (word, v) in [("true", std.json.Value.Bool(true)), ("false", std.json.Value.Bool(false)), ("null", std.json.Value.Null)] {
+        if s.text[s.at..].starts_with(word) && !is_in_word(s.text, s.at + word.len()) {
+            s.at += word.len()
+            return v.clone()
+        }
+    }
+    fail s.wrong("a value should stand here")
+}
+
+priv fn Scan.list(mut s: Scan, depth: u64) -> std.json.Value fails { place.Wrong } {
+    let items: Vec<std.json.Value> = []
+    s.at += 1
+    loop {
+        s.blanks()?
+        if s.peek() == ']' { break }
+        if s.is_done() { fail s.wrong("a list has no end") }
+        items.push(s.value(depth + 1)?)
+        s.blanks()?
+        if s.peek() == ',' { s.at += 1 }
+    }
+    s.at += 1
+    .List { items: move items.items }
+}
+
+priv fn Scan.object(mut s: Scan, depth: u64) -> std.json.Value fails { place.Wrong } {
+    let keys: Vec<str> = []
+    let values: Vec<std.json.Value> = []
+    let known: Map<str, u64> = Map.new()
+    s.at += 1
+    loop {
+        s.blanks()?
+        if s.peek() == '}' { break }
+        if s.is_done() { fail s.wrong("an object has no end") }
+        let key = if is_quote(s.peek()) { s.quoted()? } else { s.bare()? }
+        s.blanks()?
+        if s.peek() != ':' { fail s.wrong("a : should stand here") }
+        s.at += 1
+        s.blanks()?
+        let v = s.value(depth + 1)?
+        if known.lookup(key) is .Some(i) {
+            values[i] = move v
+        } else {
+            known.insert(key.clone(), keys.len())
+            keys.push(move key)
+            values.push(move v)
+        }
+        s.blanks()?
+        if s.peek() == ',' { s.at += 1 }
+    }
+    s.at += 1
+    .Object { keys: move keys.items, values: move values.items }
+}
+
+/// Whether the character at `at` can be in a name without quotes.
+priv fn is_in_word(text: str, at: u64) -> bool {
+    if at >= text.len() { return false }
+    let c = text.byte(at)
+    if c >= 0x80 { return blank_at(text, at) == 0 }
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || is_digit(c) || c == '_' || c == '-'
+}
+
+/// A name without quotes, or a number in the place of one.
+priv fn Scan.bare(mut s: Scan) -> str fails { place.Wrong } {
+    let from = s.at
+    if is_sign(s.peek()) || is_digit(s.peek()) {
+        let _ = s.number()?
+    } else {
+        while is_in_word(s.text, s.at) { s.at += std.text.decode_char(s.text, s.at).len }
+        if !s.is_done() && s.peek() != ':' && blank_at(s.text, s.at) == 0 { fail s.wrong("this cannot be in a name") }
+    }
+    let word = s.text[from..s.at].clone()
+    if word == "" || word == "true" || word == "false" || word == "null" {
+        s.at = from
+        fail s.wrong("the name of a field should stand here")
+    }
+    word
+}
+
+priv fn Scan.quoted(mut s: Scan) -> str fails { place.Wrong } {
+    let quote = s.peek()
+    let start = s.at
+    s.at += 1
+    let out = ""
+    loop {
+        let from = s.at
+        while !s.is_done() && s.peek() != quote && s.peek() != '\\' { s.at += 1 }
+        out.push(s.text[from..s.at])
+        if s.is_done() {
+            s.at = start
+            fail s.wrong("a text has no end")
+        }
+        s.at += 1
+        if s.text.byte(s.at - 1) == quote { return out }
+        let c = s.peek()
+        s.at += 1
+        if c == 'u' {
+            std.text.push_scalar(mut out, s.escaped()?)
+            continue
+        }
+        let plain: Option<u8> = match c {
+            '\\' | '/' => .Some(c)
+            'b' => .Some(8)
+            'f' => .Some(12)
+            'n' => .Some('\n')
+            'r' => .Some('\r')
+            't' => .Some('\t')
+            _ => if c == quote { .Some(c) } else { .None }
+        }
+        let .Some(b) = plain else {
+            s.at -= 1
+            fail s.wrong("no such escape")
+        }
+        std.text.push_scalar(mut out, b.to_u32())
+    }
+}
+
+/// The character of a `\u`, which stands before `at`. One beyond the first 65536 has two.
+priv fn Scan.escaped(mut s: Scan) -> u32 fails { place.Wrong } {
+    let first = s.hex4()?
+    if first < 0xD800 || first > 0xDFFF { return first }
+    if first < 0xDC00 && s.text[s.at..].starts_with("\\u") {
+        s.at += 2
+        let second = s.hex4()?
+        if second >= 0xDC00 && second <= 0xDFFF { return 0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00) }
+    }
+    fail s.wrong("half a character")
+}
+
+priv fn Scan.hex4(mut s: Scan) -> u32 fails { place.Wrong } {
+    let .Some(n) = std.json.decode_hex4(s.text, s.at) else {
+        fail s.wrong("four hexadecimal digits should stand here")
+    }
+    s.at += 4
+    n
+}
+
+priv fn Scan.digits(mut s: Scan, is_hex: bool) -> bool {
+    let from = s.at
+    loop {
+        let c = s.peek()
+        let low = c | 32
+        if !is_digit(c) && !(is_hex && low >= 'a' && low <= 'f') { return s.at > from }
+        s.at += 1
+    }
+}
+
+priv fn Scan.number(mut s: Scan) -> std.json.Value fails { place.Wrong } {
+    let from = s.at
+    let is_negative = s.peek() == '-'
+    if is_sign(s.peek()) { s.at += 1 }
+    let first = s.at
+    if s.peek() == '0' {
+        s.at += 1
+        if s.peek() | 32 == 'x' {
+            s.at += 1
+            if !s.digits(true) { fail s.wrong("a digit should stand here") }
+            let whole = s.text[from..s.at].clone()
+            return hex_value(whole, whole[first + 2 - from..], is_negative)
+        }
+    } else if !s.digits(false) {
+        fail s.wrong("a digit should stand here")
+    }
+    if s.peek() == '.' {
+        s.at += 1
+        if !s.digits(false) { fail s.wrong("a digit should stand here") }
+    }
+    if s.peek() | 32 == 'e' {
+        s.at += 1
+        if is_sign(s.peek()) { s.at += 1 }
+        if !s.digits(false) { fail s.wrong("a digit should stand here") }
+    }
+    let text = s.text[(if is_negative { from } else { first })..s.at].clone()
+    let .Some(x) = json_number(text) else { return .Str(s.text[from..s.at].clone()) }
+    if (std.num.parse_f64(text) ?? x) != x {
+        text = ""
+        std.text.push_f64_shortest(mut text, x)
+    }
+    .Number(std.json.Number { text: move text })
+}
+
+/// The number with these digits, or `whole` itself where 63 bits cannot hold it.
+priv fn hex_value(whole: str, digits: str, is_negative: bool) -> std.json.Value {
+    let n: u64 = 0
+    for i in 0..digits.len() {
+        if n >= 1 << 59 { return .Str(whole.clone()) }
+        let c = digits.byte(i)
+        n = n * 16 + (if c <= '9' { c - '0' } else { (c | 32) - 'a' + 10 }).to_u64()
+    }
+    .Number(std.json.Number { text: if is_negative { "-$n" } else { "$n" } })
+}

@@ -212,6 +212,24 @@ bloodmoon src/shared/module.ts               # print the Luau
 bloodmoon src/shared/module.ts -o out.luau   # or write it to a file
 ```
 
+## Places, models, sourcemaps and serving to Studio
+
+`pack` and `sourcemap` do what `rojo build` and `rojo sourcemap` do, for any Rojo project, with or without TypeScript:
+
+```sh
+bloodmoon pack -o game.rbxl                 # a place or a model: .rbxl, .rbxm, .rbxlx or .rbxmx
+bloodmoon pack path/to/project -o lib.rbxm  # of another folder or project file
+bloodmoon pack --plugin my-plugin.rbxm      # into Studio's folder of plugins
+bloodmoon sourcemap -o sourcemap.json       # also --include-non-scripts and --absolute
+bloodmoon serve                             # keeps Studio up to date, for Rojo's plugin; also --port, --address, --allowed-hosts
+```
+
+`serve` does what `rojo serve` does. It is new and has been held to Rojo's answers, but not been tried with Studio yet. It
+writes nothing back: two-way sync has to be off in the plugin. `pack` and `sourcemap` go on after each change with `--watch`. All three read all that Rojo 7.8.1 reads: scripts and `init` files, `emitLegacyScripts`,
+`.meta.json`, `.model.json`, `.rbxm` and `.rbxmx`, `.json`, `.toml`, `.yaml`, `.csv` and `.txt`, projects within projects,
+`syncRules`, `globIgnorePaths`, `$attributes`, `$id` and the attributes that link instances.
+[`rojo.md`](rojo.md#how-far-it-is) says where they differ from Rojo on purpose.
+
 ## Problems
 
 As in roblox-ts, a project's problems go to stdout; those of a single file go to stderr, since its

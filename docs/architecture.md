@@ -35,6 +35,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `dts/` | Writes the declarations of a file (`.d.ts`), as TypeScript does |
 | `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
 | `rojo/` | Rojo project files, and where each file ends up in Roblox |
+| `place/` | What Rojo does: places and models, sourcemaps, serving to Studio. `docs/rojo.md` has the plan and what works |
 | `testing/` | `bloodmoon test`, which is still being built: `docs/testing.md` is its design, `testing/README.md` says how the parts meet |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
 | `debug/` | The same for `rbxts-transform-debug`; see `docs/transformers.md` |
@@ -48,6 +49,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `oracle-flamework/` | The same with Flamework 1.3.2, for writing `golden/flamework/`; see `docs/flamework.md` |
 | `oracle-transformers/` | The transformers besides Flamework's, for writing `golden/projects/`; see `docs/transformers.md` |
 | `oracle-react/` | Stock roblox-ts with the real `@rbxts/react`; `node oracle-react/compare.mjs` holds Bloodmoon to it over `golden/react/` |
+| `oracle-rojo/` | Fetches the released Rojo and rbx-dom, to compare with and to write `golden/place/` and `place/classes.blood` |
 | `oracle-format/` | The Prettier `bloodmoon fmt` is held to, with its source and its parser's tree; `node golden/format.mjs` compares |
 | `npm/` | The npm packages, which nothing publishes yet; see `npm/README.md` |
 

@@ -1,0 +1,118 @@
+namespace place
+
+// Making it again after each change, for `--watch`.
+
+/// How long files have to stay as they are before they are read, in milliseconds: an editor may write several.
+const QUIET: u64 = 50
+/// How often everything is read again although the system told of nothing, in milliseconds. It cannot
+/// tell for all places: network drives, folders of Windows seen from WSL.
+const DOUBT: u64 = 10000
+/// What a change in is seen only then, unless the project has it itself.
+const UNSEEN: [str; 2] = [".git", "node_modules"]
+
+/// The system's word of changes to the files of a project.
+pub struct Ears {
+    /// The folders it watches with all in them, but for the [[UNSEEN]].
+    roots: Vec<str> = []
+    /// Those it cannot watch.
+    refused: Vec<str> = []
+}
+
+/// What to ask the system to watch with. It tells of files that stay as they are for `quiet` milliseconds.
+pub fn open_watch(quiet: u64 = 20) -> watch.Watch needs { std.sys.Fs } fails { std.sys.IoError } {
+    watch.Watch.open(watch.Config { ignore: [name.clone() for name in UNSEEN], coalesce_ms: quiet, gitignore: false })?
+}
+
+/// Has the system watch what `p` was read from. Answers whether any of it was not watched before, and so
+/// may have changed unheard.
+pub fn Ears.attach(mut e: Ears, mut w: watch.Watch, p: files.Project) -> bool needs { std.sys.Fs } { e.attach_tree(mut w, p.settings.home, p.root) }
+
+/// The same for a tree that stands apart from its project, whose folder is `home`.
+pub fn Ears.attach_tree(mut e: Ears, mut w: watch.Watch, home: str, root: Node) -> bool needs { std.sys.Fs } {
+    let dirs: Set<str> = Set.new()
+    dirs.insert(home.clone())
+    gather_folders(root, mut dirs)
+    let all: Vec<str> = []
+    for dir in dirs.items() { if (try std.sys.Fs.resolve(dir)) is .Ok(real) { all.push(real.replace("\\", "/")) } }
+    // An outer folder before those in it.
+    all.sort()
+    let is_new = false
+    for dir in all {
+        if e.roots.any({ root => is_seen(root, dir) }) || e.refused.contains(dir) { continue }
+        if w.attach(dir) is .Some(_) {
+            e.roots.push(dir.clone())
+            is_new = true
+        } else {
+            e.refused.push(dir.clone())
+        }
+    }
+    is_new
+}
+
+/// The folders that `n` and all below it were read from.
+priv fn gather_folders(n: Node, mut out: Set<str>) needs { std.sys.Fs } {
+    for file in n.origin.files { out.insert(rojo.parent(file)) }
+    if n.origin.source is .Some(source) && rojo.is_dir(source.path) { out.insert(source.path.clone()) }
+    for child in n.children { gather_folders(child, mut out) }
+}
+
+/// Whether watching `root` tells of what is in the folder `dir`.
+priv fn is_seen(root: str, dir: str) -> bool {
+    if dir == root { return true }
+    if !rojo.is_under(dir, root) { return false }
+    let rest = "${dir[root.len()..]}/"
+    !UNSEEN.any({ name => rest.contains("/$name/") })
+}
+
+/// Waits for a change, `limit` milliseconds at most, and then until there are no more. One to `made` is none.
+pub fn hear(mut w: watch.Watch, made: str, limit: u64) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let until = std.sys.Clock.now() + limit * 1000000
+    let is_heard = false
+    loop {
+        let now = std.sys.Clock.now()
+        if !is_heard && now >= until { return }
+        let batch: Vec<watch.Event> = []
+        let lost: Vec<watch.Overflow> = []
+        let _ = w.next_batch(mut batch, if is_heard { QUIET } else { (until - now) / 1000000 + 1 }) catch {
+            std.sys.IoError { .. } => {
+                // It is deaf from now on.
+                std.sys.Clock.sleep(std.time.millis(1000))
+                return
+            }
+        }
+        let _ = w.take_overflow(mut lost)
+        let is_more = lost.len() > 0 || batch.any({ event => rojo.base_name(event.path.replace("\\", "/")) != made })
+        if is_heard && !is_more { return }
+        if is_more { is_heard = true }
+    }
+}
+
+/// Makes `to` again, or prints again, whenever something else comes of the project than `last`. Returns only when it cannot.
+priv fn keep_making(command: str, asked: Asked, to: str, move last: Made) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc } fails { Failed } {
+    let w = open_watch() catch { std.sys.IoError { kind, .. } => fail Failed { text: "cannot watch for changes: ${kind.message()}" } }
+    defer watch.Watch.close(move w)
+    let ears = Ears {}
+    let limit: u64 = if ears.attach(mut w, last.project) { 0 } else { DOUBT }
+    // What was wrong the last time.
+    let wrong = ""
+    while true {
+        hear(mut w, rojo.base_name(to), limit)
+        let began = std.sys.Clock.now()
+        limit = DOUBT
+        match try make(command, asked, to) {
+            .Ok(made) => {
+                wrong = ""
+                let is_other = made.bytes != last.bytes
+                if ears.attach(mut w, made.project) { limit = 0 }
+                last = move made
+                if is_other { deliver(last, to)? }
+            }
+            .Err(Failed { text }) => {
+                if text != wrong { std.sys.Stdio.eprintln("error bloodmoon: $text") }
+                wrong = text.clone()
+            }
+        }
+        // Reading all of a large project for nothing should not be felt.
+        if limit > 0 { limit = std.num.max(DOUBT, (std.sys.Clock.now() - began) / 10000) }
+    }
+}

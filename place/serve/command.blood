@@ -1,0 +1,59 @@
+namespace place.serve
+
+/// The port that Rojo's plugin looks at first.
+const PORT: u16 = 34872
+
+/// `bloodmoon serve`: serves the project until it is stopped. Answers the exit status.
+pub fn serve(asked: place.Asked) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
+    let why = try {
+        let kit = place.Kit.new()
+        let project = place.files.read(asked.project, mut kit)?
+        for text in std.mem.take(mut project.warnings) { std.sys.Stdio.eprintln("warning bloodmoon: $text") }
+        let own: view place.files.Settings = project.settings
+        let address = address_of_door(if asked.address != "" { asked.address } else { own.serve_address ?? "" })?
+        let allowed = [std.text.ascii_lower_str(h.trim()) for h in (if asked.hosts.len() > 0 { asked.hosts } else { own.allowed_hosts })]
+        let hosts = Hosts { address, port: asked.port ?? own.serve_port ?? PORT, allowed: move allowed }
+        let home = own.home.clone()
+        return serve_at(hosts, home, Shown.new(move kit, move project)?)
+    } catch {
+        place.Problem { path, text } => "$path: $text"
+        place.Wrong { text } => text
+        std.os.Errno { .. } => "the system gives no random numbers"
+    }
+    std.sys.Stdio.eprintln("error bloodmoon: $why")
+    1
+}
+
+priv fn address_of_door(text: str) -> std.sys.IpAddr fails { place.Wrong } {
+    if text == "" { return .V4(std.sys.Ipv4Addr.LOCALHOST) }
+    std.sys.IpAddr.parse(text) catch { Malformed { .. } => fail place.Wrong { text: "$text is no IP address" } }
+}
+
+priv fn serve_at(hosts: Hosts, home: str, move shown: Shown) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
+    let where = if is_local(hosts.address) { "localhost:${hosts.port}" } else { std.sys.SocketAddr.from_ip(hosts.address, hosts.port).text() }
+    let name = shown.about.name.clone()
+    let state = std.sync.Mutex.new(move shown)
+    let is_over = std.sync.Atomic.new(false)
+    let why = try {
+        let at = std.sys.Net.listen(std.sys.SocketAddr.from_ip(hosts.address, hosts.port), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move at)
+        let poll = std.sys.Poll.open()?
+        let door = poll.waker(NEWS)?
+        defer std.sys.Waker.release(move door)
+        std.sys.Stdio.eprintln("Serving $name to Studio at $where. Connect with the Rojo plugin; http://$where/ shows what is served.")
+        if !is_local(hosts.address) {
+            std.sys.Stdio.eprintln("warning bloodmoon: others on the network can reach $where, and nothing asks them who they are: they can read the whole project. Serve on localhost, and let others in through a tunnel (SSH, Tailscale, WireGuard).")
+        }
+        scope {
+            let follower = fork { follow(home, state, door, is_over) }
+            let got = try keep_door(mut poll, at, hosts, state)
+            is_over.store(true, .Release)
+            std.tasks.Task.join_ok(move follower)
+            got?
+        }
+        ""
+    } catch { std.sys.IoError { kind, .. } => std.sys.IoKind.message(kind) }
+    let _ = std.sync.Mutex.into_inner(move state)
+    std.sys.Stdio.eprintln("error bloodmoon: cannot serve at $where: $why. Another program may have the port: choose one with --port.")
+    1
+}

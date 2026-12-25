@@ -23,7 +23,7 @@ project's license and copyright notice follows in full.
 | [Jest](https://github.com/jestjs/jest) | 28 | MIT | The wording of the messages of `bloodmoon test`, in `testing/luau` |
 | [Jest Roblox](https://github.com/rbxts-js/jest-roblox) | 3.16.0 | MIT | How matchers and mocks behave in Luau, which `testing/luau` follows |
 | [@rbxts/types](https://github.com/roblox-ts/types) | 1.0.965 | MIT | The names of methods, events and callbacks in `testing/luau/roblox/names.luau`, made from its declarations |
-| [rbx-dom](https://github.com/rojo-rbx/rbx-dom) | 1dc23ee | MIT | The classes, properties and enums in `testing/luau/roblox/database.luau`, a part of its database |
+| [rbx-dom](https://github.com/rojo-rbx/rbx-dom) | 1dc23ee | MIT | `place/`: the kinds of values, the database of classes in `place/classes.blood`, and how place and model files are read and written, translated from it; and `testing/luau/roblox/database.luau`, a part of that database. [Rojo](https://github.com/rojo-rbx/rojo) itself, which is under MPL-2.0, is not in Bloodmoon |
 | [Prettier](https://github.com/prettier/prettier) | 3.10.3 | MIT | The formatter, `format/`, translated from it |
 | [typescript-estree](https://github.com/typescript-eslint/typescript-eslint) | 8.72.2 | MIT | The shape of the tree the formatter works on: `format/convert*.blood`, translated from it |
 | [picomatch](https://github.com/micromatch/picomatch) | 2.3.2 | MIT | How the globs of config files and of the command line are read, `format/globs.blood`, translated from its `parse.js` |
@@ -35,7 +35,7 @@ project's license and copyright notice follows in full.
 | [brace-expansion](https://github.com/juliangruber/brace-expansion) | 5.1.6 | MIT | `format/braces.blood`, translated from it |
 | [jest-docblock](https://github.com/jestjs/jest) | 30.5.0 | MIT | `format/pragma.blood`, translated from it |
 | [vnopts](https://github.com/ikatyang-collab/vnopts) | 2.0.5 | MIT | The texts of errors about options, in `format/settings.blood` |
-| [Blood](https://github.com/anomalyco/blood) | 0.0.22 | MIT | Its standard library and its packages `watch` and `walk`, compiled into every Bloodmoon program |
+| [Blood](https://github.com/anomalyco/blood) | 0.0.22 | MIT | Its standard library and its packages `watch`, `walk`, `lz4`, `msgpack`, `toml` and `yaml`, compiled into every Bloodmoon program |
 | [Żmij](https://github.com/vitaut/zmij) | as in Blood | MIT | How Blood's standard library writes numbers |
 | [Dragonbox](https://github.com/jk-jeon/dragonbox) | as in Blood | Apache 2.0 with LLVM Exceptions | Parts of the same |
 | [Unicode Character Database](https://www.unicode.org/ucd/) | 15.1.0 | Unicode License V3 | Which characters can stand in a name: `syntax/unicode.blood`, made from `DerivedCoreProperties.txt`, and which take how many columns: `format/characters.blood`, made by way of the packages `emoji-regex`, `get-east-asian-width`, `narrow-emojis` and `is-es5-identifier-name` |
