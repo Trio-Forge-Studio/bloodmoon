@@ -283,6 +283,9 @@ The compiler refuses to read a member of an `any` itself, linter or not. What `n
 writing of one: `loose.a = 1`.
 Of `super()` in a class that extends an `any`, `no-unsafe-call` says nothing here: the compiler refuses it.
 
+Where a text names a union, such as `1 | "a"`, its members may stand in another order here. TypeScript puts them in the
+order in which it first met them. The compiler reads a whole file, and ESLint asks for one type after another.
+
 ## Where the real rule is wrong for Roblox
 
 These rules do here what the real ones do, which are made for JavaScript in a browser. Switch them off where
