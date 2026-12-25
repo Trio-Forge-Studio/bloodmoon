@@ -31,7 +31,23 @@ older roblox-ts, such as 3.0.0, some Luau changes as it would with `@next`, and 
 `include` end in `.luau`. If the Luau differs from that of the `@next` it names, that is a bug:
 [tell us](https://github.com/Trio-Forge-Studio/bloodmoon/issues).
 
-What it does not support yet is an error with a place in your code, never other Luau.
+What it does not support yet is an error with a place in your code.
+
+**Flamework:** build the server and the client with the same compiler. Bloodmoon may list the fields of a type in another
+order than roblox-ts, and a library that packs values in that order then packs them differently. The
+[changelog](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/CHANGELOG.md) has the other known limits.
+
+## More commands
+
+```sh
+npx bloodmoon test                  # runs your Jest and TestEZ specs without Studio
+npx bloodmoon lint                  # the rules of eslint-plugin-roblox-ts, and 65 general ones
+npx bloodmoon fmt                   # formats like Prettier 3.10.3
+npx bloodmoon pack -o game.rbxl     # a place or a model, as rojo build makes it
+npx bloodmoon sourcemap -o sourcemap.json
+```
+
+None of them needs another program.
 
 ## Systems
 
