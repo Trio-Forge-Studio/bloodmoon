@@ -1,6 +1,7 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- An object against a union of objects: only the members that tell the union apart are looked at,
--- so another member may need the variable whose type is being worked out.
+-- Of an object that is compared, only the members that decide are looked at: those that tell a union
+-- apart, and those up to the first that does not fit. Another member may need the variable whose type
+-- is being worked out.
 local function dark()
 	return {
 		size = 2,
@@ -36,9 +37,33 @@ local Square = measure(square())
 local Shapes = {
 	Square = Square,
 }
+local plain = function()
+	return {
+		count = 5,
+	}
+end
+local function texts(all)
+	return if all.count ~= nil then 1 else "text"
+end
+local counted = texts(plain())
+local plains = {
+	counted = counted,
+}
+local other = function()
+	return {
+		count = 6,
+	}
+end
+local compare = function(value)
+	return 7
+end
+local compared = compare(other())
+local others = {
+	compared = compared,
+}
 local function run()
 	print(Themes.Dark.size, Themes.Dark.name, Dark.size + 1)
-	print(Shapes.Square + 1)
+	print(Shapes.Square + 1, plains.counted + 1, others.compared + 1)
 end
 return {
 	run = run,
