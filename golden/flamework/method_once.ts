@@ -1,5 +1,4 @@
 // A method that uses only some of the type parameters around it is one type for all it does not use.
-import { Flamework } from "@flamework/core";
 
 interface Left {
 	left: 1;
@@ -15,7 +14,13 @@ interface Pair<A, B> {
 }
 type Pairs = Pair<Left, Right> | Pair<Left, Left>;
 
-export const once = Flamework.createGuard<Pairs["first"]>();
-export const twice = Flamework.createGuard<Pairs["second"]>();
-export const field = Flamework.createGuard<Pairs["field"]>();
-export const all = Flamework.createGuard<{ [K in keyof Pairs]: Pairs[K] }>();
+interface Generic<T, M> {
+	_flamework_macro_generic: [T, M];
+}
+/** @metadata macro */
+declare function guard<T>(value?: Generic<T, "guard">): unknown;
+
+export const once = guard<Pairs["first"]>();
+export const twice = guard<Pairs["second"]>();
+export const field = guard<Pairs["field"]>();
+export const all = guard<{ [K in keyof Pairs]: Pairs[K] }>();

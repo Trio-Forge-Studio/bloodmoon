@@ -2,11 +2,11 @@
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- A method that uses only some of the type parameters around it is one type for all it does not use.
 local t = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@rbxts", "t", "lib", "ts").t
-local Flamework = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@flamework", "core", "out").Flamework
-local once = Flamework.createGuard(t.callback)
-local twice = Flamework.createGuard(t.union(t.callback, t.callback))
-local field = Flamework.createGuard(t.callback)
-local all = Flamework.createGuard(t.interface({
+-- @metadata macro
+local once = guard(t.callback)
+local twice = guard(t.union(t.callback, t.callback))
+local field = guard(t.callback)
+local all = guard(t.interface({
 	first = t.callback,
 	second = t.union(t.callback, t.callback),
 	field = t.callback,
