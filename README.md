@@ -294,6 +294,12 @@ build, then memory.
 - What one series of 14 pairs can show on a machine that others use is about 5 %. Several programs in turn, with the first one in it
   twice, 40 to 70 rounds, trimmed means of the differences: errors of 2 to 4 % on large and 1 to 2 % on medium, and the program
   against itself still came out at -3.8 to +2.0 %. A gain under 3 % on an edit needs a count of what is done, not a clock.
+- Comparing the words of a token without copying them (`is_reserved(p.text_at(i))` and the like), tried and dropped, release
+  programs on 23ef260f, one core, programs in turn, the first one twice to show the noise: `fmt --check` over the large game,
+  196 rounds, 332 ms, +2.9 ± 2.9 (the same program again: +4.6 ± 3.0). Medium: new process, leaf 220 ms, -4.7 ± 1.9 (again: -2.0
+  ± 2.0), ordinary file 145, +0.5 ± 1.5; watch mode 147, -0.6 ± 2.1, and 97, -0.4 ± 1.2 (again: -3.7 ± 1.5). A text of up to
+  23 bytes is held in place, so copying a word asks for no memory. Lending all texts of tokens (#261) had shown 12 % of parsing alone,
+  on an older compiler; it does not fit since names can have escapes.
 
 ## Flamework
 
