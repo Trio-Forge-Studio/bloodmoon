@@ -1,0 +1,162 @@
+namespace project
+
+// TypeScript's `verifyCompilerOptions`: the options that do not go together. Each error stands at
+// the option in the project file itself, or at its `compilerOptions` when it comes from a file
+// that one extends.
+
+priv struct Rules {
+    config: Config
+    tree: Tree
+    wrong: Problems = Problems {}
+}
+
+/// Says `why` of the options `names`, at each of them that is written. With `at_value`, it is about
+/// what the option is set to.
+priv fn Rules.say(mut r: Rules, names: Vec<str>, at_value: bool, code: u32, why: str) {
+    let .Some((label, options)) = r.tree.member(r.tree.root, "compilerOptions") else { return r.wrong.say("error TS$code: $why") }
+    let told = false
+    for name in names {
+        let .Some(at) = r.tree.member(options, name) else { continue }
+        r.wrong.at_value(r.tree, if at_value { at.1 } else { at.0 }, code, why)
+        told = true
+    }
+    if !told { r.wrong.at_value(r.tree, label, code, why) }
+}
+
+priv fn Rules.not_with(mut r: Rules, name: str, other: str) {
+    if r.is_set(name) && r.is_set(other) { r.say([name.clone(), other.clone()], false, 5053, "Option '$name' cannot be specified with option '$other'.") }
+}
+
+/// Whether an option is set to something but `false` or an empty text.
+priv fn Rules.is_set(r: Rules, name: str) -> bool { r.config.has(name) && !r.config.is_off(name) && !(r.config.options.get_view(name) is .Some(v) && v is .Text("")) }
+
+priv fn Rules.needs(mut r: Rules, name: str, others: [str]) {
+    if !r.is_set(name) || others.any({ o => r.is_set(o) }) { return }
+    let all: Vec<str> = [name.clone(), others[0].clone()]
+    if others.len() == 1 { return r.say(all, false, 5052, "Option '$name' cannot be specified without specifying option '${others[0]}'.") }
+    r.say(all, false, 5069, "Option '$name' cannot be specified without specifying option '${others[0]}' or option '${others[1]}'.")
+}
+
+/// What is wrong with the options of `c`, as far as roblox-ts lets them be.
+pub fn option_rules(c: Config) -> Problems needs { std.sys.Fs } fails { Refused } {
+    let r = Rules { config: c.clone(), tree: read_tree(c.path)? }
+    r.not_with("sourceMap", "inlineSourceMap")
+    if r.is_set("inlineSourceMap") { r.not_with("mapRoot", "inlineSourceMap") }
+    if c.is_on("composite") {
+        if c.is_off("declaration") { r.say(["declaration"], false, 6304, "Composite projects may not disable declaration emit.") }
+        if c.is_off("incremental") { r.say(["declaration"], false, 6379, "Composite projects may not disable incremental compilation.") }
+    }
+    r.removed()
+    r.paths()
+    for name in ["inlineSources", "sourceRoot"] {
+        if r.is_set(name) && !c.is_on("sourceMap") && !c.is_on("inlineSourceMap") {
+            r.say([name.clone()], false, 5051, "Option '$name can only be used when either option '--inlineSourceMap' or option '--sourceMap' is provided.")
+        }
+    }
+    r.needs("mapRoot", ["sourceMap", "declarationMap"])
+    for name in ["declarationDir", "declarationMap", "emitDeclarationOnly"] { r.needs(name, ["declaration", "composite"]) }
+    r.not_with("lib", "noLib")
+    if c.is_on("isolatedModules") && c.is_off("preserveConstEnums") {
+        r.say(["isolatedModules", "preserveConstEnums"], false, 5091, "Option 'preserveConstEnums' cannot be disabled when 'isolatedModules' is enabled.")
+    }
+    r.needs("checkJs", ["allowJs"])
+    r.needs("emitDecoratorMetadata", ["experimentalDecorators"])
+    r.jsx()
+    if c.is_on("allowImportingTsExtensions") && !c.is_on("noEmit") && !c.is_on("emitDeclarationOnly") && !c.is_on("rewriteRelativeImportExtensions") {
+        r.say(["allowImportingTsExtensions"], true, 5096, "Option 'allowImportingTsExtensions' can only be used when either 'noEmit' or 'emitDeclarationOnly' is set.")
+    }
+    for name in ["resolvePackageJsonExports", "resolvePackageJsonImports", "customConditions"] {
+        if r.is_set(name) { r.say([name.clone()], false, 5098, "Option '$name' can only be used when 'moduleResolution' is set to 'node16', 'nodenext', or 'bundler'.") }
+    }
+    r.wrong.clone()
+}
+
+/// Options that TypeScript 5.5 took away.
+priv fn Rules.removed(mut r: Rules) {
+    let c = r.config.clone()
+    if c.text("ignoreDeprecations") != "" && c.text("ignoreDeprecations") != "5.0" { r.say(["ignoreDeprecations"], true, 5103, "Invalid value for '--ignoreDeprecations'.") }
+    if c.text("target") == "es3" { r.say(["target"], true, 5108, "Option 'target=ES3' has been removed. Please remove it from your configuration.") }
+    for name in ["noImplicitUseStrict", "keyofStringsOnly", "suppressExcessPropertyErrors", "suppressImplicitAnyIndexErrors", "noStrictGenericChecks", "charset", "out", "preserveValueImports"] {
+        if !r.is_set(name) { continue }
+        let instead = if name == "out" { "\n  Use 'outFile' instead." } else if name == "preserveValueImports" { "\n  Use 'verbatimModuleSyntax' instead." } else { "" }
+        r.say([name.clone()], false, 5102, "Option '$name' has been removed. Please remove it from your configuration.$instead")
+    }
+}
+
+priv fn stars(text: str) -> u64 { text.split("*").len() - 1 }
+
+/// What is wrong with `paths`.
+priv fn Rules.paths(mut r: Rules) {
+    let has_base = r.config.text("baseUrl") != ""
+    let .Some(held) = r.config.options.lookup("paths") else { return }
+    let .Json(all) = held else { return }
+    let .Object { keys, values } = all else { return }
+    // Those of a file it extends have no place of their own.
+    let list: u32 = if r.tree.member(r.tree.root, "compilerOptions") is .Some(options) && r.tree.member(options.1, "paths") is .Some(at) { at.1 } else { 0 }
+    for i in 0..keys.len() {
+        let key = keys[i].clone()
+        let place = r.tree.member(list, key)
+        if stars(key) > 1 { r.at_path(if place is .Some(at) { at.0 } else { 0 }, 5061, "Pattern '$key' can have at most one '*' character.") }
+        let value: u32 = if place is .Some(at) { at.1 } else { 0 }
+        if !values[i].is_array() {
+            r.at_path(value, 5063, "Substitutions for pattern '$key' should be an array.")
+            continue
+        }
+        if values[i].len() == 0 { r.at_path(value, 5066, "Substitutions for pattern '$key' shouldn't be an empty array.") }
+        let items = if value == 0 { [] } else { r.tree.items(value) }
+        for n in 0..values[i].len() {
+            let .Some(to) = values[i].at_view(n) else { continue }
+            let at: u32 = if n < items.len() { items[n] } else { 0 }
+            if to.as_str() is .Some(text) {
+                if stars(text) > 1 { r.at_path(at, 5062, "Substitution '$text' in pattern '$key' can have at most one '*' character.") }
+                if !has_base && !rojo.is_absolute(text) && !is_near(text) { r.at_path(at, 5090, "Non-relative paths are not allowed when 'baseUrl' is not set. Did you forget a leading './'?") }
+            } else {
+                let kind = if to.is_number() { "number" } else if to.is_bool() { "boolean" } else { "object" }
+                r.at_path(at, 5064, "Substitution '${if to.is_object() { "[object Object]" } else { std.json.encode(to) }}' for pattern '$key' has incorrect type, expected 'string', got '$kind'.")
+            }
+        }
+    }
+}
+
+priv fn is_near(path: str) -> bool { path == "." || path == ".." || path.starts_with("./") || path.starts_with("../") }
+
+priv fn Rules.at_path(mut r: Rules, id: u32, code: u32, why: str) {
+    if id == 0 { r.say([], false, code, why) } else { r.wrong.at_value(r.tree, id, code, why) }
+}
+
+/// What is wrong with the options about JSX, each on its own or together.
+priv fn Rules.jsx(mut r: Rules) {
+    let c = r.config.clone()
+    let way = c.text("jsx")
+    let own = c.text("jsxFactory")
+    let group = c.text("jsxFragmentFactory")
+    let space = c.text("reactNamespace")
+    if own != "" {
+        r.not_with("reactNamespace", "jsxFactory")
+        if !is_dotted(own) { r.say(["jsxFactory"], true, 5067, "Invalid value for 'jsxFactory'. '$own' is not a valid identifier or qualified-name.") }
+    } else if space != "" && !is_word(space) {
+        r.say(["reactNamespace"], true, 5059, "Invalid value for '--reactNamespace'. '$space' is not a valid identifier.")
+    }
+    r.needs("jsxFragmentFactory", ["jsxFactory"])
+    if group != "" && !is_dotted(group) { r.say(["jsxFragmentFactory"], true, 18035, "Invalid value for 'jsxFragmentFactory'. '$group' is not a valid identifier or qualified-name.") }
+    for name in ["jsxFactory", "jsxFragmentFactory", "reactNamespace", "jsxImportSource"] {
+        if c.text(name) == "" || !(if name == "jsxImportSource" { way == "react" } else { way == "react-jsx" || way == "react-jsxdev" }) { continue }
+        r.say([name.clone()], false, 5089, "Option '$name' cannot be specified when option 'jsx' is '$way'.")
+    }
+}
+
+test "options that do not go together are told where they are written" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/a.ts", "")?
+        std.sys.write_text("/p/base.json", "{\"compilerOptions\": {\"paths\": {\"a*b*\": [\"./x\"]}}}")?
+        std.sys.write_text("/p/tsconfig.json", r#"{ "extends": "./base",
+"compilerOptions": {
+"inlineSources": true,
+"jsxFactory": "a.b", "reactNamespace": "c",
+"target": "es3" } }"#)?
+        let said = option_rules(load("/p/tsconfig.json")?)?.lines()
+        for want in ["tsconfig.json:3:1: error TS5051:", "tsconfig.json:4:1: error TS5053:", "tsconfig.json:4:22: error TS5053:", "tsconfig.json:5:11: error TS5108:", "tsconfig.json:2:1: error TS5061: Pattern 'a*b*'"] { assert said.contains(want) }
+        assert said.lines().len() == 5
+    }
+}
