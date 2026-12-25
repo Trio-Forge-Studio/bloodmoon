@@ -4,10 +4,15 @@
 
 - Bloodmoon itself runs faster: builds of our benchmark games took 12 to 21 % less processor time on Linux. In watch mode,
   the build after a save looks at far fewer files: 0.68 s instead of 0.82 s for a game of 2,401 files on Windows.
-- On Linux, a build started with `npm run` or `npx` leans on the last one also where `bloodmoon` is installed twice, in the
-  project and globally. Until now each of them was a full build there, without a word. macOS probably has this fault still.
+- On Linux and macOS, a build started with `npm run` or `npx` leans on the last one also where `bloodmoon` is installed twice,
+  in the project and globally. Until now each of them was a full build there, without a word. Where Bloodmoon still cannot
+  keep a build because it does not find its own file, it says so.
 - After a Bloodmoon build, roblox-ts with `incremental` or `composite` builds everything once instead of leaving old Luau
   in place. So you can go back to roblox-ts in the same folder without deleting anything.
+- With `declaration` and `incremental`, and an `exclude` that does not name the output folder, a second build ended with
+  `error TS5055: Cannot write file … because it would overwrite input file`, although no source had changed: another new file in
+  the project was enough. It ends well now, as with roblox-ts. After an edit both refuse such a project. 0.1.0-alpha.2 has this
+  fault; name the folder of `outDir` in `exclude`, and it is gone there too, also after an edit.
 - It follows `erasableSyntaxOnly` in `tsconfig.json`.
 - Optional chains over unions that have a name, and fields named by a `unique symbol`, no longer give errors that roblox-ts does
   not have. Some wrong programs that 0.1.0-alpha.2 let through are refused, as by roblox-ts: an abstract field read in a
