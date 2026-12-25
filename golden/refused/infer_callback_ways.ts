@@ -41,3 +41,15 @@ export function f<T>(item: T, cb: T extends string ? ((item: T) => void) & { of:
 export function f<T>(item: T, cb: T extends (infer U)[] ? (item: T) => U : never) { const s: string = cb(item); }
 type Held<T extends string> = { of: T }; export function f<T>(item: T, cb: T extends string ? (item: Held<T>) => void : never) { cb({ of: item }); }
 export function f<T>(item: T, cb: T extends string ? (T extends "a" ? (item: T) => void : never) : never) { cb(item); }
+declare function same<U>(x: U): U; export function f<T>(cb: T extends string ? { of: T } : never) { const x: typeof n = same(cb.of); const s: string = same(cb.of); }
+declare function first<U>(x: U[]): U; export function f<T>(cb: T extends string ? T[] : never) { const x: typeof n = first(cb); const s: string = first(cb); }
+export function f<T>(item: T, cb: T extends string ? () => T : never) { const kept = cb(); let moved = cb(); moved = item; const s: string = kept; const x: typeof n = kept; }
+export function f<T>(item: T, cb: T extends string ? { of: T } : never) { cb.of = item; const s: string = cb.of; const all = [cb.of, item]; const x: typeof n = all; }
+export function f<T>(cb: T extends string ? { of: T } : never) { const { of } = cb; const size = of.size(); const x: typeof n = of; return of; } export const m: typeof n = f;
+export function f<T>(cb: T extends "a" | "b" ? { of: T; put(item: T): void } : never, item: T) { cb.put(item); const s: "a" | "b" = cb.of; if (cb.of === "a") { const x: typeof n = cb.of; } }
+export function f<T>(cb: T extends { a: number } ? { of: T; put(item: T): void } : never, item: T) { cb.put(item); const a: number = cb.of.a; const x: typeof n = cb.of; const b = { ...cb.of }; const y: typeof n = b; }
+export function f<T extends string | number>(item: T, one: T extends string ? { put(item: T): void; of: T } : never) { one.put(item); const x: typeof n = one.of; }
+type Only<T> = T extends string ? { of: T; all: T[]; put: (item: T) => void } : never; declare const o: Only<"a" | "b">; const x: typeof n = o; const y: typeof n = null! as Only<number>;
+type Only<T> = T extends string ? { of: T; put: (item: T) => void } : never; export function f<T extends "a">(o: Only<T>, item: T) { o.put(item); o.put("a"); const x: typeof n = o; }
+type Up<T> = T extends { a: infer A } ? (item: T, a: A) => T : never; export function f<T>(up: Up<T>, item: T) { const got = up(item, 1); const x: typeof n = got; }
+export function f<T>(cb: T extends string ? Map<T, T[]> : never, item: T) { cb.set(item, [item]); const got = cb.get(item); const x: typeof n = got; for (const [k, v] of cb) { const s: string = k; } }
