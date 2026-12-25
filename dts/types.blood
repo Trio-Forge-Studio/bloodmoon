@@ -30,15 +30,20 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             if shown != "" { return w.put(shown) }
             if w.leaks && sym != check.NO_SYM && w.c.b.syms[sym].kind is .TypeParam { return w.named_param(a, sym, name) }
             if w.is_hidden(a, sym) { return w.spelled_out(a, id, sym) }
-            if a.file_of(id) == w.file { w.need(a, sym) } else { w.borrowed(a, id, .Type) }
-            w.put_at(a.file_of(id) == w.file, a.nodes[id].start, name)
+            let own = a.file_of(id) == w.file
+            if own { w.need(a, sym) }
+            w.put_at(own, a.nodes[id].start, if own || w.means_same(a, id, .Type) { name } else { w.name_of(a, w.c.b.of[id], .Type) })
             w.type_args(a, args)
         }
         .TQualified { space, name, args } => {
-            w.need_entity(a, space)
-            w.echo(a, space)
-            w.put(".")
-            w.put_dotted(a, space, name)
+            if a.file_of(id) == w.file || w.c.b.of[id] == check.NO_SYM || w.means_same(a, first_name(a, space), .Space) {
+                if a.file_of(id) == w.file { w.need_entity(a, space) }
+                w.echo(a, space)
+                w.put(".")
+                w.put_dotted(a, space, name)
+            } else {
+                w.put(w.name_of(a, w.c.b.of[id], .Type))
+            }
             w.type_args(a, args)
         }
         .TArray(elem) => {
@@ -600,10 +605,18 @@ pub fn Writer.signature(mut w: Writer, a: syntax.Ast, func: u32) {
 }
 
 /// `<T>(a: A)`.
-pub fn Writer.head(mut w: Writer, a: syntax.Ast, func: u32) {
+pub fn Writer.head(mut w: Writer, a: syntax.Ast, func: u32) { w.head_for(a, func, .None) }
+
+/// The same, with a `this` that its text does not have.
+pub fn Writer.head_for(mut w: Writer, a: syntax.Ast, func: u32, this_ty: Option<u32>) {
     let .Func { type_params, params, ret, .. } = a.nodes[func].data else { return }
     w.type_params(a, a.list(type_params))
     w.put("(")
+    if this_ty is .Some(ty) {
+        w.put("this: ")
+        w.of_type(a, ty)
+        if params.len() > 0 { w.put(", ") }
+    }
     let needs = least(a, params)
     let at: u64 = 0
     for i in 0..params.len() {

@@ -1,0 +1,32 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What `erasableSyntaxOnly` refuses: all of TypeScript that leaves more than JavaScript once its
+// types are taken out.
+
+const ERASABLE: str = "This syntax is not allowed when 'erasableSyntaxOnly' is enabled."
+
+pub fn Checker.check_erasable(mut c: Checker, a: syntax.Ast, file: u64) {
+    if !a.files[file].rules.erasable { return }
+    for id in a.files[file].first..a.files[file].root + 1 {
+        match a.nodes[id].data {
+            .Enum { .. } | .ImportAlias { .. } | .ImportRequire { .. } | .ExportEquals(_) => if !is_ambient(a, id) { c.report(id, 1294, ERASABLE.clone()) }
+            .Param { is_prop: true, .. } => c.report(id, 1294, ERASABLE.clone())
+            .Namespace { name, .. } => {
+                let stays = if keeps_const_enums(a, id) { is_value(a, id) } else { has_values(a, id) }
+                if stays && !is_ambient(a, id) { c.report(name, 1294, ERASABLE.clone()) }
+            }
+            // `<T>x`, where the type comes first.
+            .As { expr, ty } => {
+                if a.nodes[ty].start < a.nodes[expr].start { c.report_over(id, .Some((a.nodes[id].start, past_type(a, id, ty))), 1294, ERASABLE.clone()) }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Where the `>` after the type `ty` of `<T>x` ends.
+priv fn past_type(a: syntax.Ast, id: u32, ty: u32) -> u32 {
+    let at = a.nodes[ty].end.to_u64()
+    (a.files[a.file_of(id)].text.find_from(">", at) ?? at).to_u32() + 1
+}
