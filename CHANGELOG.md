@@ -18,6 +18,7 @@
 - `string & {}` and `number & {}` are types of their own, as in TypeScript. An object that lacks `a` is no longer taken for
   `Record<"a" | (string & {}), number>`, and a Flamework macro that asks for the text of such a type gets its name.
   This repairs the known fault of 0.1.0-alpha.4.
+- A `declare class` or `declare function` may stand after the namespace of its name.
 - Small projects with many installed packages build faster: what a package holds that the project does not lead to is only
   looked through for what it declares to all files. alpha.4 read all of it as if it were imported.
 
