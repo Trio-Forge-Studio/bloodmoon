@@ -59,8 +59,9 @@ pub struct Rewritten {
 ///
 /// Like the original, it rewrites each file as soon as that one is checked: what it asks makes
 /// types, and unions follow the order types are made in. It stops at the first problem of the
-/// checker, unless `stubborn`: comments can silence them all.
-pub fn rewrite(a: syntax.Ast, move p: Project, modules: Vec<u64>, turns: Vec<u64>, stubborn: bool) -> Rewritten {
+/// checker, unless `stubborn`: comments can silence them all. With `is_part`, files that are not
+/// in `turns` were right before, and nothing they lead to has changed.
+pub fn rewrite(a: syntax.Ast, move p: Project, modules: Vec<u64>, turns: Vec<u64>, stubborn: bool, is_part: bool) -> Rewritten {
     let w = Pass { c: check.start(a), p: move p, order: Order.new(), busy: Set.new(), names: Set.new() }
     let texts: Vec<Option<str>> = []
     for _ in a.files { texts.push(.None) }
@@ -81,10 +82,12 @@ pub fn rewrite(a: syntax.Ast, move p: Project, modules: Vec<u64>, turns: Vec<u64
         if w.p.keeps_edits && texts[i] is .Some(_) { edits.insert(i, w.all_edits(a, i)) }
         w.forget(a, before)
     }
-    for i in 0..a.files.len() {
-        if !w.checked.contains(i) { w.c.check_file(a, i) }
+    if !is_part {
+        for i in 0..a.files.len() {
+            if !w.checked.contains(i) { w.c.check_file(a, i) }
+        }
     }
-    w.c.complete(a, [i for i in 0..a.files.len()])
+    w.c.complete(a, if is_part { turns.clone() } else { [i for i in 0..a.files.len()] })
     // A macro in the arguments of a decorator is read twice, and its problem said once.
     let diags: Vec<check.Diag> = []
     for d in w.diags {
