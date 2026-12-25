@@ -117,3 +117,51 @@ pub fn value_param(a: syntax.Ast, func: u32) -> Option<u32> {
     }
     .None
 }
+
+/// The functions of the getter and the setter that go with the accessor `m`, which is one of them.
+priv fn pair_of(a: syntax.Ast, m: u32) -> (Option<u32>, Option<u32>) {
+    let out: (Option<u32>, Option<u32>) = (.None, .None)
+    let .Some(own) = accessor_parts(a, m) else { return out }
+    for other in a.children(a.parent(m)) {
+        let .Some(one) = accessor_parts(a, other) else { continue }
+        if is_static(a, other) != is_static(a, m) || a.text(one.0) != a.text(own.0) { continue }
+        if one.2 { out.0 = .Some(one.1) } else { out.1 = .Some(one.1) }
+    }
+    out
+}
+
+/// The type written on the value the setter `func` takes.
+priv fn taken_type(a: syntax.Ast, func: Option<u32>) -> Option<u32> {
+    let .Some(f) = func else { return .None }
+    let .Some(p) = value_param(a, f) else { return .None }
+    if a.nodes[p].data is .Param { ty, .. } { ty } else { .None }
+}
+
+/// Whether the property `m` of an object literal has a getter and no setter.
+pub fn only_gets(a: syntax.Ast, m: u32) -> bool { a.is_getter(m) == Option<bool>.Some(true) && pair_of(a, m).1 is .None }
+
+/// The type that the accessor `m` of an object literal gives its property by what is written, or
+/// `.None` when the body of the getter says it.
+pub fn Checker.written_accessor(mut c: Checker, a: syntax.Ast, m: u32) -> Option<u32> {
+    let both = pair_of(a, m)
+    if both.0 is .Some(g) && a.nodes[g].data is .Func { ret: .Some(ty), .. } { return .Some(c.type_node(a, ty)) }
+    if taken_type(a, both.1) is .Some(ty) { return .Some(c.type_node(a, ty)) }
+    if both.0 is .Some(_) { .None } else { .Some(ANY) }
+}
+
+/// The type that the body of the getter among the accessors of `m` gives.
+pub fn Checker.gotten_type(mut c: Checker, a: syntax.Ast, m: u32) -> u32 {
+    let .Some(g) = pair_of(a, m).0 else { return ANY }
+    let sig = c.entered.lookup(g) ?? c.f.sigs.lookup(g) ?? c.signature(a, g)
+    c.ret_of(a, sig)
+}
+
+/// The getter beside the setter `func`, when it is one of a class or writes its type.
+pub fn getter_for(a: syntax.Ast, func: u32) -> Option<u32> {
+    if !is_setter(a, func) { return .None }
+    let m = a.parent(func)
+    let in_literal = a.nodes[m].data is .Refused { .. }
+    if in_literal { m = a.parent(m) }
+    let .Some(g) = pair_of(a, m).0 else { return .None }
+    if in_literal && a.nodes[g].data is .Func { ret: .None, .. } { .None } else { .Some(g) }
+}

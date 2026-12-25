@@ -608,10 +608,11 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
     c.note_place(id)
     c.visit_point(a, id)
     match a.nodes[id].data {
-        .Var { decls, .. } => {
+        .Var { decls, mods, .. } => {
             for d in decls {
                 if a.nodes[d].data is .Decl { ty, .. } { c.meet_declared(a, ty) }
                 c.declaration(a, d)
+                if mods.exported && a.nodes[d].data is .Decl { name, .. } && !is_ambient(a, id) { c.marks_module(a, name) }
             }
         }
         .Func { name: .Some(name), body, .. } => {
@@ -1096,7 +1097,7 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
             c.kept_private(a, gone)
             if !(a.nodes[gone].data is .Member { .. } | .Index { .. }) {
                 c.report(gone, 2703, "The operand of a 'delete' operator must be a property reference.")
-            } else if c.deletable(a, gone) && c.has_symbol(a, gone) && !(c.t.kinds[ty] is .Any | .Unknown | .Never) && (must_stay || !c.is_nullish(ty)) && (is_named || c.string_index(a, c.node_ty[a.children(gone)[0]]) is .None) {
+            } else if c.deletable(a, gone) && c.has_symbol(a, gone) && !(c.t.kinds[ty] is .Any | .Unknown | .Never) && (must_stay || !c.t.parts(ty).any({ p => p != NULL && c.is_nullish(p) })) && (is_named || c.string_index(a, c.node_ty[a.children(gone)[0]]) is .None) {
                 c.report(gone, 2790, "The operand of a 'delete' operator must be optional.")
             }
             BOOL

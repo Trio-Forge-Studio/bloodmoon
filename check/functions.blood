@@ -325,6 +325,10 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
             declared = c.type_node(a, t)
         } else if init is .Some(e) {
             declared = c.open_default(a, func, p, name, e)
+        } else if getter_for(a, func) is .Some(g) {
+            // A setter takes what the getter beside it gives.
+            let own = c.signature(a, g)
+            declared = c.ret_of(a, own)
         } else if rest && a.nodes[name].data is .Ident(_) && !has_context(a, func) {
             declared = c.array_of(ANY)
         } else if !rest && !has_context(a, func) {
@@ -846,7 +850,9 @@ priv fn name_place(a: syntax.Ast, func: u32) -> Option<(u32, Option<(u32, u32)>,
     if a.nodes[func].data is .Func { name: .Some(name), .. } {
         at = name
     } else {
-        match a.nodes[a.parent(func)].data {
+        let up = a.parent(func)
+        if a.nodes[up].data is .Refused { .. } && a.is_getter(a.parent(up)) is .Some(_) { up = a.parent(up) }
+        match a.nodes[up].data {
             .Prop { key, .. } | .MethodDef { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => { at = key }
             .PatItem { name, .. } => { at = name }
             .Decl { name, .. } if a.nodes[name].data is .Ident(_) => { at = name }
@@ -1301,8 +1307,7 @@ pub fn Checker.this_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 /// property of, or the object it is assigned to a property of.
 priv fn Checker.written_this(mut c: Checker, a: syntax.Ast, func: u32) -> Option<u32> {
     let up = a.parent(func)
-    // roblox-ts refuses a getter or setter of an object, whatever it does.
-    if a.nodes[up].data is .Refused { .. } && a.is_getter(a.parent(up)) is .Some(_) { return .Some(c.f.literal_ty.lookup(a.parent(a.parent(up))) ?? ANY) }
+    if a.nodes[up].data is .Refused { .. } && a.is_getter(a.parent(up)) is .Some(_) { up = a.parent(up) }
     if a.nodes[up].data is .Prop { .. } | .MethodDef { .. } {
         let literal = a.parent(up)
         // `ThisType<T>`, here or around.
@@ -1327,6 +1332,7 @@ priv fn Checker.written_this(mut c: Checker, a: syntax.Ast, func: u32) -> Option
 /// Whether where `func` is written says what its `this` is; see `written_this`.
 priv fn is_held_function(a: syntax.Ast, func: u32) -> bool {
     let up = a.parent(func)
+    if a.nodes[up].data is .Refused { .. } { up = a.parent(up) }
     if a.nodes[up].data is .Prop { .. } | .MethodDef { .. } { return true }
     while a.nodes[up].data is .Paren(_) { up = a.parent(up) }
     let .Assign { op: .Set, left, .. } = a.nodes[up].data else { return false }

@@ -1,0 +1,30 @@
+namespace check
+
+// Small things TypeScript's checker refuses as it comes to them, each by itself.
+
+/// Reports `__esModule` among the names of `export const`, which is how the module says what it is.
+pub fn Checker.marks_module(mut c: Checker, a: syntax.Ast, name: u32) {
+    match a.nodes[name].data {
+        .Ident(text) if text == "__esModule" => c.report(name, 1216, "Identifier expected. '__esModule' is reserved as an exported marker when transforming ECMAScript modules.")
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items {
+                if a.nodes[i].data is .PatItem { name: inner, .. } { c.marks_module(a, inner) }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether `any[by]` is an error: `by` can be no name of a property.
+pub fn Checker.cannot_name(mut c: Checker, a: syntax.Ast, by: u32) -> bool {
+    if by == BOOL { return true }
+    if c.t.kinds[by] is .Any | .Never || c.is_generic_index(a, by) { return false }
+    is_undefined(by) || !(c.assignable(a, by, STR) || c.assignable(a, by, NUM) || c.assignable(a, by, SYMBOL))
+}
+
+/// Whether the type parameter `sym` is that of the class or interface whose member is being named.
+pub fn Bound.names_by_param(b: Bound, a: syntax.Ast, sym: u32) -> bool {
+    if b.naming == NO_NODE || !(b.syms[sym].kind is .TypeParam) { return false }
+    let owner = a.parent(a.parent(b.naming))
+    a.nodes[owner].data is .Class { .. } | .Interface { .. } && a.parent(b.syms[sym].decls[0]) == owner
+}

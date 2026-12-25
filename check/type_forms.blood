@@ -92,12 +92,15 @@ priv fn Checker.indexed_type(mut c: Checker, a: syntax.Ast, id: u32, object: u32
         c.report(index, 2538, "Type 'any' cannot be used as an index type.")
         return ANY
     }
-    if from == ANY && !c.is_lib(id) && c.t.parts(by).any({ p => c.t.kinds[p] is .BoolLit { .. } }) {
+    if from == ANY && !c.is_lib(id) {
         let all: Vec<u32> = if by == BOOL { [by] } else { c.t.parts(by) }
+        let wrong = false
         for p in all {
-            if p == BOOL || c.t.kinds[p] is .BoolLit { .. } { c.report(index, 2538, "Type '${c.shown(a, p)}' cannot be used as an index type.") }
+            if !c.cannot_name(a, p) { continue }
+            c.report(index, 2538, "Type '${c.shown(a, p)}' cannot be used as an index type.")
+            wrong = true
         }
-        return ANY
+        if wrong { return ANY }
     }
     if !c.bars_symbol(a, from, by) && c.access(a, from, by) is .Some(ty) {
         if !c.is_lib(id) && c.t.kinds[from] is .Tuple { items, form } && c.tuple_fixed(items, form) == items.len() {
@@ -117,10 +120,32 @@ priv fn Checker.indexed_type(mut c: Checker, a: syntax.Ast, id: u32, object: u32
         return if c.t.parts(ty).contains(MISSING) { c.t.union([ty, UNDEFINED]) } else { ty }
     }
     if c.is_lib(id) { return ANY }
+    if c.implied_there(a, id, from) is .Some(more) && c.access(a, more, by) is .Some(ty) { return ty }
     c.missing_index(a, index, from, by)
     // A symbol is said to be wrong, and still reads the signature by string.
     if c.t.is_symbol(by) && c.index_for(a, from, STR) is .Some(i) { return i.ty }
     ANY
+}
+
+/// `ty` with what the conditional types around `id` say of it, where they hold: `A["x"]` in
+/// `A extends { x: 1 } ? A["x"] : 0`.
+priv fn Checker.implied_there(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -> Option<u32> {
+    let all: Vec<u32> = [ty]
+    let at = id
+    let turned = false
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .TCond { check, bound, yes, .. } if yes == at && !turned => {
+                if c.type_node(a, check) == ty { all.push(c.type_node(a, bound)) }
+            }
+            .Param { .. } => { turned = !turned }
+            .Alias { .. } | .Interface { .. } | .Class { .. } | .Block(_) | .File(_) | .Var { .. } => { break }
+            _ => {}
+        }
+        at = up
+    }
+    if all.len() == 1 { .None } else { .Some(c.t.intersection(all)) }
 }
 
 /// Reports an indexed access that names no member.

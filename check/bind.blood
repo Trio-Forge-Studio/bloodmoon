@@ -117,6 +117,10 @@ pub struct Bound {
     priv scopes: Vec<Scope>
     /// What the class being read extends.
     pub extending: Option<u32> = .None
+    /// The computed name being read, or `NO_NODE`.
+    pub naming: u32 = NO_NODE
+    /// The classes whose static members are being read.
+    pub fixed: Vec<u32> = []
     /// The function a declared class is as well.
     pub called: Map<u32, u32> = Map.new()
     /// By function: the assignments that declare its properties, and the function of each.
@@ -449,7 +453,12 @@ pub fn Bound.visit_opt(mut b: Bound, a: syntax.Ast, id: Option<u32>) {
 
 pub fn Bound.visit_key(mut b: Bound, a: syntax.Ast, key: u32) {
     b.check_key(a, key)
-    if a.nodes[key].data is .Computed(e) { b.visit(a, e) }
+    if a.nodes[key].data is .Computed(e) {
+        let outer = b.naming
+        b.naming = key
+        b.visit(a, e)
+        b.naming = outer
+    }
 }
 
 pub fn Bound.visit_all(mut b: Bound, a: syntax.Ast, ids: [u32]) {
@@ -494,6 +503,10 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             if is_keyword_type(name) || is_const_word(a, id) { return }
             if b.find(name, .Type) is .Some(sym) {
                 if b.is_own_param(a, sym) { return b.report(id, 2562, "Base class expressions cannot reference class type parameters.") }
+                if b.syms[sym].kind is .TypeParam && b.fixed.contains(a.parent(b.syms[sym].decls[0])) && !b.names_by_param(a, sym) {
+                    return b.report(id, 2302, "Static members cannot reference class type parameters.")
+                }
+                if b.names_by_param(a, sym) { return b.report(id, 2467, "A computed property name cannot reference a type parameter from its containing type.") }
                 b.of[id] = b.follow(a, id, sym, .Type)
             } else if !is_intrinsic(name) {
                 b.unknown(a, id, name, true)
