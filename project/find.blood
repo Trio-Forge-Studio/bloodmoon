@@ -8,6 +8,8 @@ pub struct Finder {
     pub root_dirs: Vec<str> = []
     /// Whether JSON files are modules.
     pub json: bool = false
+    /// `preserveSymlinks`: a package that is a link stays at the path of the link.
+    pub keeps_links: bool = false
     /// The projects this one refers to.
     pub others: Vec<Other> = []
     /// By path: what is in declaration files that are not written.
@@ -34,9 +36,14 @@ pub fn Finder.find_in(mut f: Finder, path: str, name: str) -> Option<Found> need
     let found: Option<Found> = .None
     let is_other = false
     for i in 0..f.others.len() {
-        let .Some(source) = f.others[i].written_from.lookup(path) else { continue }
-        found = f.others[i].finder.find(rojo.parent(source), name)
-        is_other = true
+        if f.others[i].written_from.lookup(path) is .Some(source) {
+            found = f.others[i].finder.find(rojo.parent(source), name)
+            is_other = true
+        } else if f.keeps_links && path.ends_with(".d.ts") && path.contains("/node_modules/") && f.others[i].written_from.contains(f.disk.real_path(path)) {
+            // It was found through a link, and so are those beside it.
+            found = f.others[i].finder.find(rojo.parent(path), name)
+            is_other = true
+        }
     }
     if !is_other { found = f.find(rojo.parent(path), name) }
     let .Some(to) = found else { return .None }
@@ -60,7 +67,7 @@ pub struct Mapped {
 }
 
 pub fn Finder.new(c: Config) -> Finder {
-    let f = Finder { base_url: c.text("baseUrl"), root_dirs: c.list("rootDirs"), json: c.is_on("resolveJsonModule") }
+    let f = Finder { base_url: c.text("baseUrl"), root_dirs: c.list("rootDirs"), json: c.is_on("resolveJsonModule"), keeps_links: c.is_on("preserveSymlinks") }
     let base = if f.base_url != "" { f.base_url.clone() } else { c.text("pathsBasePath") }
     if c.options.get_view("paths") is .Some(v) && v is .Json(given) && given is .Object { keys, values } {
         for i in 0..keys.len() {
@@ -88,6 +95,7 @@ priv fn Finder.look(mut f: Finder, dir: str, name: str) -> Option<Found> needs {
     if is_relative(name) || rojo.is_absolute(name) { return .None }
     // Only packages are followed to where they really are.
     let .Some(path) = f.package(dir, name) else { return .None }
+    if f.keeps_links { return .Some(Found { real: path.clone(), shown: path.clone() }) }
     let real = f.disk.real_path(path)
     // One whose name was only written in another case keeps it, to be reported.
     if std.text.ascii_lower_str(real) == std.text.ascii_lower_str(path) { real = path.clone() }
@@ -107,7 +115,7 @@ priv fn Finder.json_file(mut f: Finder, dir: str, name: str) -> Option<Found> ne
     let at = dir.clone()
     loop {
         let path = rojo.join(at, "node_modules/$name")
-        if f.disk.is_file(path) { return .Some(Found { real: f.disk.real_path(path), shown: path.clone() }) }
+        if f.disk.is_file(path) { return .Some(Found { real: if f.keeps_links { path.clone() } else { f.disk.real_path(path) }, shown: path.clone() }) }
         let up = rojo.parent(at)
         if up == at || up == "." { return .None }
         at = up
