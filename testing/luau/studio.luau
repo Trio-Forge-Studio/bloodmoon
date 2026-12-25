@@ -7,7 +7,8 @@
 --   on each ModuleScript the attribute BloodmoonFile, its Luau file; `studio_start.luau` adds BloodmoonSource
 --   on the script the attribute BloodmoonJob: { specs = { run = { files }, play = { files } }, name = text?, seconds = number? }
 --
--- Says the same lines of JSON as `host.luau`, each after a mark, and some of its own:
+-- Says the same lines of JSON as `host.luau`, each after a mark, with the number of its tests in that of a file, and some of
+-- its own:
 --   { kind = "session", mode }     the specs of this mode begin
 --   { kind = "begins", file, name }   a file, or a test in it: the one to blame when nothing follows
 --   { kind = "pulse" }             once a second. Without it a loop that never waits has stopped everything
@@ -74,6 +75,7 @@ end
 -- connections that the spec has left end with it.
 local function place_of(own: Script, path: string): spec.Place
 	local output: { any } = {}
+	local tests = 0
 	local by_file: { [string]: ModuleScript } = {}
 	local runtime: ModuleScript? = nil
 	local has_around = false
@@ -172,9 +174,14 @@ local function place_of(own: Script, path: string): spec.Place
 		end,
 		say = function(event: any)
 			make_whole(event)
-			say(event)
 			if event.kind == "file" then
+				-- So that one that did not arrive is missed.
+				event.tests = tests
+				say(event)
 				bring_out()
+			else
+				say(event)
+				tests += 1
 			end
 		end,
 		printed = function(): { any }

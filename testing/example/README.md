@@ -17,4 +17,5 @@ These have to fail, as they show what goes wrong:
 | `old` | "fails". One more is skipped |
 | `wrong` | All but "is right after all that", each with a message of its own and its line of TypeScript |
 
-All others pass. `fresh_a` and `fresh_b` are the same, and one of them runs after what the other has left behind.
+All others pass. The last lines: 4 failed, 7 passed, 11 total files; 9 failed, 1 skipped, 24 passed, 34 total tests. Without `--roblox` no Studio
+starts, 10 files are skipped, and `plain` passes. `fresh_a` and `fresh_b` are the same, and one of them runs after what the other has left behind.

@@ -1,6 +1,6 @@
 # `bloodmoon test`: the design
 
-What the command is to be. `testing/` has the first version, which does not run specs in Studio yet.
+What the command is to be. `testing/` has the first version, and the part for Studio.
 
 ## What it is for
 
@@ -130,10 +130,12 @@ computer. A spec says so in its first line, and is written with the same `descri
   changes `Workspace.Gravity`, put it back in `afterEach`.
 - Roblox ends a test that never waits after about 10 seconds. Should it not, the command names that test as failed after 30 seconds
   and starts Studio again for the files that are left.
+- A file that ends Studio is tried once more, after the others, and has failed when it does so again. Studio is started four times at most,
+  one after the other. A file that has no result then has failed too, and the last line says why.
 
 It is slow: 41 to 54 s for one start with both parts, measured ten times. Studio forgets a run that is asked for while it is still opening
 the place: 6 of 20 were lost that way. We wait until it is ready, and then lost 0 of 20. If one is lost all the same, the command starts
-Studio again by itself.
+Studio again by itself. These figures are of 24 December 2026, from a trial of the same method before the command had it.
 
 Open Cloud, Roblox's own servers, is not used: it has no physics, allows a few runs a minute, and wants an account's key and an upload.
 

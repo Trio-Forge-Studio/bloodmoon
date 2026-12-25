@@ -98,7 +98,8 @@ On 24 December 2026, on Windows, with `studio/try.ps1`. What it said is in `stud
 ### The runner, tried
 
 On 24 December 2026, on Windows, Studio 0.751, on a computer that others kept busy. `testing/luau/studio.luau` with
-`studio_start.luau`, started by a script: 8 spec files in Run mode and 2 in Play mode, in one start.
+`studio_start.luau`, started by a script: 8 spec files in Run mode and 2 in Play mode, in one start. **All figures here are of that
+older code**, before `spec.luau` was shared with the ordinary tests and before the command started Studio itself. The method is the same.
 
 - **Why results are lost.** Studio does a last piece of work once a place is open and all plugins have run, and it then takes
   a session that was asked for before that for ended. Its own log shows the order: "Handling request to start test", then
@@ -134,6 +135,20 @@ On 24 December 2026, on Windows, Studio 0.751, on a computer that others kept bu
   same moment. The test fails, and the next ones run. Should Roblox not end it, the missing pulse shows it after 30 s: that file fails,
   and Studio is started again for the rest.
 - The first frames of a session take up to 2 s each.
+
+### The command, tried
+
+On the same day and computer, through `bloodmoon test`: the 11 files of `testing/example` gave what its `README.md` says, in 84 s, and 2 files of
+another project took 58 s, one start each. No Studio was left open. That was before Studio was only started with `--roblox`, before the place
+was made of the tree that the ordinary tests read, and before a start was judged as `session.blood` does it now. **What is there
+now has not run in Studio.**
+
+### More about Studio
+
+- In Run mode the place, which was never published, has `PlaceId` 0, `GameId` 0 and an empty `JobId`. We did not read them in Play mode.
+- The plugins that somebody has installed load in our start of Studio too.
+- Studio stays open when only the program that started it is ended. So the command starts it in a group that Windows ends with the command.
+- roblox-ts refuses an exported function that is called `next`, so a helper of a spec needs another name.
 
 ## What React asks of Roblox
 

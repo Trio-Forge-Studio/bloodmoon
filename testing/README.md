@@ -12,7 +12,7 @@ For those who work on it. The design, for those who use it, is `docs/testing.md`
 | `testing/luau/host.luau` | The only Luau that knows this machine: reading files, loading Luau, stopping what never ends |
 | `testing/luau/spec.luau` | Running one spec file, wherever that is |
 | `testing/studio.blood` | Finds Roblox Studio, starts it for the specs that ask for it, and ends it again |
-| `testing/session.blood` | What Studio says while they run, and when nothing more is to come |
+| `testing/session.blood` | What Studio says while they run, when nothing more is to come, and whether to start it again |
 | `testing/studio_place.blood` | Makes the place that it opens |
 | `testing/luau/core.luau` | `describe`, `it`, the hooks, and running them in order |
 | `testing/luau/modules.luau` | `require`: each module once, and the first error of one that fails. `jest.mock` and its family |

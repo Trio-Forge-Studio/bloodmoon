@@ -15,8 +15,11 @@ const STARTS: u64 = 60 * SECOND
 const LOST: u64 = 15 * SECOND
 /// A session says something each second. Without that for so long, something in it never waits, and nothing else can run.
 const PULSE: u64 = 30 * SECOND
-/// And for anything but that. A test of TestEZ may take 300 seconds.
+/// And for anything but that, while a file runs. A test of TestEZ may take 300 seconds.
 const SILENT: u64 = 330 * SECOND
+
+/// How often Studio is started for the same specs. It can forget a session, end by itself, or be stopped by a spec.
+const STARTS_AT_MOST: u64 = 4
 
 /// Why listening ends.
 @derive(Copy, Eq)
@@ -27,7 +30,7 @@ pub enum Ending {
     Lost
     /// Nothing has begun.
     Late
-    /// The file that runs has stopped everything.
+    /// The session says nothing more: something in it has stopped everything, or never ends.
     Hung
     /// Studio is not there any more.
     Gone
@@ -43,14 +46,17 @@ pub struct Listener {
     pub done: Vec<str> = []
     /// Whether Studio got as far as to ask for a session.
     pub has_opened: bool = false
-    /// The same of the file that runs, which file that is, and the test in it.
+    /// The tests of the file that runs, as in `said`, and how many they are. Which file that is, and the test in it.
     priv running: str = ""
+    priv count: u64 = 0
     priv file: str = ""
     priv name: str = ""
     /// The first pieces of a line that is not whole yet.
     priv cut: str = ""
     priv is_open: bool = false
     priv is_lost: bool = false
+    /// What Studio itself said of a session that failed.
+    priv why: str = ""
     /// How long to wait for the next line, when the last one came, and the last one that was no pulse.
     priv limit: u64 = OPENS
     priv heard_at: u64
@@ -61,10 +67,13 @@ pub fn Listener.new(sessions: u64, now: u64) -> Listener { Listener { left: sess
 
 /// Takes a line of the output file. Answers when it is the last one of interest.
 pub fn Listener.hear(mut l: Listener, line: str, now: u64) -> Option<Ending> {
-    if !line.starts_with(SAID) || line.len() == SAID.len() { return .None }
-    let rest = line[SAID.len() + 1..].trim_end()
-    l.cut.push(rest)
-    if line.byte(SAID.len()) == '+' { return .None }
+    let mark = SAID.len()
+    if !line.starts_with(SAID) || line.len() == mark { return .None }
+    let has_more = line.byte(mark) == '+'
+    if !has_more && line.byte(mark) != ' ' { return .None }
+    // Blanks at the end of a piece are a part of the text.
+    l.cut.push(if line.ends_with("\r") { line[mark + 1..line.len() - 1] } else { line[mark + 1..] })
+    if has_more { return .None }
     let text = std.mem.take(mut l.cut)
     let event = std.json.Value.parse(text) catch { std.json.Bad { .. } => { return .None } }
     l.heard_at = now
@@ -81,21 +90,33 @@ pub fn Listener.hear(mut l: Listener, line: str, now: u64) -> Option<Ending> {
         }
         "begins" => {
             let file = field(event, "file")
-            if file != l.file { l.running.clear() }
+            if file != l.file { l.forget() }
             l.file = move file
             l.name = field(event, "name")
         }
-        "test" => l.running.push("$text\n")
+        "test" => {
+            l.running.push("$text\n")
+            l.count += 1
+        }
         "file" => {
-            l.said.push("${l.running}$text\n")
-            l.running.clear()
-            l.done.push(field(event, "file"))
+            // When a test is missing here, nobody would know that it has failed: the file has to run again.
+            let told = if event.get_view("tests") is .Some(n) { n.as_u64() ?? 0 } else { 0 }
+            if told == l.count {
+                l.said.push("${l.running}$text\n")
+                l.done.push(field(event, "file"))
+            }
+            l.forget()
             l.file = ""
         }
         "came back" => {
+            l.why = field(event, "why")
             if event.get_view("is_lost") is .Some(lost) && (lost.as_bool() ?? false) {
                 l.is_lost = true
                 if !l.is_open { l.limit = LOST }
+            } else {
+                // Without an end when a spec has ended it.
+                l.is_open = false
+                l.limit = STARTS
             }
         }
         "end" => {
@@ -111,22 +132,92 @@ pub fn Listener.hear(mut l: Listener, line: str, now: u64) -> Option<Ending> {
     .None
 }
 
-/// Whether nothing was said for too long.
-pub fn Listener.overdue(l: Listener, now: u64) -> Option<Ending> {
-    if now - l.heard_at <= l.limit && now - l.news_at <= SILENT { return .None }
-    .Some(if l.is_open { Ending.Hung } else if l.is_lost { Ending.Lost } else { Ending.Late })
+priv fn Listener.forget(mut l: Listener) {
+    l.running.clear()
+    l.count = 0
 }
 
-/// Says of the file that runs that it has failed: what stopped everything is the test it was at. `names` is the object with
-/// the file of each script, which the run itself says only at the end of a file.
-pub fn Listener.blame(mut l: Listener, names: str) {
-    if l.file == "" { return }
+/// Whether nothing was said for too long.
+pub fn Listener.overdue(l: Listener, now: u64) -> Option<Ending> {
+    let quiet = if l.file != "" { SILENT } else if l.is_open { STARTS } else { l.limit }
+    if now - l.heard_at <= l.limit && now - l.news_at <= quiet { return .None }
+    .Some(if l.is_lost { Ending.Lost } else if l.is_open { Ending.Hung } else { Ending.Late })
+}
+
+/// Says of the file that runs that it has failed, as it was what ended the start. `names` is the object with the file of
+/// each script, which the run itself says only at the end of a file.
+priv fn Listener.blame(mut l: Listener, end: Ending, names: str) {
     let what = if l.name == "" { "the file" } else { "the test \"${l.name}\"" }
-    let seconds = PULSE / SECOND
-    let why = object([("message", text("$what never waits and never ends: nothing else could run for $seconds seconds")), ("trace", text(""))])
-    l.said.push("${l.running}${object([("kind", text("file")), ("file", text(l.file)), ("seconds", "$seconds"), ("failures", "[$why]"), ("output", "[]"), ("names", names.clone())])}\n")
-    l.running.clear()
+    let message = if end != Ending.Hung {
+        "Roblox Studio stopped twice while $what ran"
+    } else if l.heard_at - l.news_at > SILENT - PULSE {
+        "$what took more than ${SILENT / SECOND} seconds"
+    } else {
+        "$what never waits and never ends: nothing else could run for ${PULSE / SECOND} seconds"
+    }
+    let why = object([("message", text(message)), ("trace", text(""))])
+    l.said.push("${l.running}${object([("kind", text("file")), ("file", text(l.file)), ("seconds", "0"), ("failures", "[$why]"), ("output", "[]"), ("names", names.clone())])}\n")
+    l.forget()
     l.done.push(std.mem.take(mut l.file))
+}
+
+/// The spec files for Studio, in Luau.
+pub struct ForStudio {
+    /// In Run mode.
+    pub run: Vec<str> = []
+    /// In Play mode, with a player.
+    pub play: Vec<str> = []
+}
+
+pub fn ForStudio.all(s: ForStudio) -> Vec<str> {
+    let all = s.run.clone()
+    all.append_move(s.play.clone())
+    all
+}
+
+/// What the starts of Studio, one after the other, make of the same specs.
+pub struct Course {
+    /// Those without a result as yet.
+    pub left: ForStudio
+    /// What was said of the others, for `read_results`.
+    pub said: str = ""
+    pub starts: u64 = 0
+    /// Why the last start brought no more.
+    pub why: str = ""
+    /// Those that ran when a start ended too soon.
+    priv suspects: Vec<str> = []
+    priv is_over: bool = false
+}
+
+/// Whether Studio is to be started once more.
+pub fn Course.goes_on(c: Course) -> bool { !c.is_over && c.starts < STARTS_AT_MOST && c.left.all().len() > 0 }
+
+/// Takes what one start has brought. The file that ran when it ended too soon is tried again, once, after the others.
+pub fn Course.take(mut c: Course, move l: Listener, end: Ending, names: str) {
+    c.starts += 1
+    if l.file != "" && (end == Ending.Hung || c.suspects.contains(l.file)) { l.blame(end, names) }
+    c.said.push(l.said)
+    c.left.run = l.rest_of(c.left.run)
+    c.left.play = l.rest_of(c.left.play)
+    if l.file != "" { c.suspects.push(l.file.clone()) }
+    // It waits for a login, say, and would again.
+    c.is_over = !l.has_opened
+    c.why = match end {
+        .Gone => if l.has_opened { "it ended by itself" } else { "it ended before it had opened the place" }
+        _ if !l.has_opened => "it did not open the place. Is somebody logged in to it?"
+        .Done => "some results did not arrive"
+        .Lost => "it forgot the run"
+        .Late => "the run did not begin"
+        .Hung => "nothing more came from it"
+    }
+    if l.why != "" { c.why.push(" (${l.why})") }
+}
+
+/// Those of `files` that are not done. The one that ran comes last, so that the others are done should it end Studio again.
+priv fn Listener.rest_of(l: Listener, files: Vec<str>) -> Vec<str> {
+    let rest = files.filter { s => s != l.file && !l.done.contains(s) }
+    if files.contains(l.file) { rest.push(l.file.clone()) }
+    rest
 }
 
 /// What one line after the other makes of a run, at the second each has before it.
@@ -148,11 +239,11 @@ test "the results are found between what Studio writes" {
         (12, "@bloodmoon+{\"kind\":\"test\",\"file\":\"/a\","),
         (12, "Something of Studio's own"),
         (12, "@bloodmoon \"status\":\"passed\"}\r"),
-        (13, "@bloodmoon {\"kind\":\"file\",\"file\":\"/a\"}"),
+        (13, "@bloodmoon {\"kind\":\"file\",\"file\":\"/a\",\"tests\":1}"),
         (13, "@bloodmoon {\"kind\":\"end\",\"mode\":\"run\"}")
     ])
     assert end == .Some(Ending.Done) && l.done == ["/a"]
-    assert l.said == "{\"kind\":\"test\",\"file\":\"/a\",\"status\":\"passed\"}\n{\"kind\":\"file\",\"file\":\"/a\"}\n"
+    assert l.said == "{\"kind\":\"test\",\"file\":\"/a\",\"status\":\"passed\"}\n{\"kind\":\"file\",\"file\":\"/a\",\"tests\":1}\n"
 }
 
 test "a lost session still says its results, but the next one never comes" {
@@ -167,8 +258,38 @@ test "a lost session still says its results, but the next one never comes" {
     assert heard(1, [(121, "")]).1 == .Some(Ending.Late)
 }
 
+test "a session that a spec has ended is not waited for" {
+    let (l, end) = heard(2, [
+        (1, "@bloodmoon {\"kind\":\"session\"}"),
+        (2, "@bloodmoon {\"kind\":\"begins\",\"file\":\"/a\"}"),
+        (3, "@bloodmoon {\"kind\":\"came back\",\"is_lost\":false}"),
+        (50, "@bloodmoon {\"kind\":\"done\"}")
+    ])
+    assert end == .Some(Ending.Done) && l.done.is_empty()
+}
+
+test "a file with a test that did not arrive is not done" {
+    let (l, _) = heard(1, [
+        (1, "@bloodmoon {\"kind\":\"begins\",\"file\":\"/a\"}"),
+        (1, "@bloodmoon {\"kind\":\"test\",\"file\":\"/a\",\"status\""),
+        (1, "@bloodmoon {\"kind\":\"test\",\"file\":\"/a\",\"status\":\"passed\"}"),
+        (1, "@bloodmoon {\"kind\":\"file\",\"file\":\"/a\",\"tests\":2}"),
+        (2, "@bloodmoon {\"kind\":\"begins\",\"file\":\"/b\"}"),
+        (2, "@bloodmoon {\"kind\":\"file\",\"file\":\"/b\",\"tests\":0}"),
+        (2, "@bloodmoonlight")
+    ])
+    assert l.done == ["/b"] && !l.said.contains("passed")
+}
+
+test "blanks at the end of a piece are kept" {
+    let (l, _) = heard(1, [(1, "@bloodmoon+{\"kind\":\"file\",\"file\":\"/a  \r"), (1, "@bloodmoon b\"}\r")])
+    assert l.done == ["/a  b"]
+}
+
 test "the test that stops everything is named" {
+    let c = Course { left: ForStudio { run: ["/a", "/b"] } }
     let (l, end) = heard(1, [
+        (1, "@bloodmoon {\"kind\":\"starts\"}"),
         (1, "@bloodmoon {\"kind\":\"session\"}"),
         (2, "@bloodmoon {\"kind\":\"begins\",\"file\":\"/a\"}"),
         (3, "@bloodmoon {\"kind\":\"begins\",\"file\":\"/a\",\"name\":\"one\"}"),
@@ -178,12 +299,56 @@ test "the test that stops everything is named" {
         (51, "")
     ])
     assert end == .Some(Ending.Hung)
-    l.blame("{}")
-    assert l.done == ["/a"]
+    c.take(move l, Ending.Hung, "{}")
+    assert c.goes_on() && c.left.run == ["/b"]
     provide { std.sys.MemFs } {
         let stray = ""
-        let found = read_results(l.said, mut stray)
+        let found = read_results(c.said, mut stray)
         assert stray == "" && found.len() == 1 && found[0].tests.len() == 1 && !found[0].is_ok()
         assert found[0].failures[0].message == "the test \"loops\" never waits and never ends: nothing else could run for 30 seconds"
     }
+}
+
+test "a test that only waits is stopped too" {
+    let lines: Vec<(u64, str)> = [(1, "@bloodmoon {\"kind\":\"session\"}")]
+    for i in 2..70 { lines.push((i, "@bloodmoon {\"kind\":\"pulse\"}")) }
+    // No file has begun, so there is nothing to wait for.
+    assert heard(1, lines).1 == .Some(Ending.Hung)
+    lines[1] = (2, "@bloodmoon {\"kind\":\"begins\",\"file\":\"/a\",\"name\":\"waits\"}")
+    assert heard(1, lines).1 is .None
+    for i in 70..340 { lines.push((i, "@bloodmoon {\"kind\":\"pulse\"}")) }
+    let (l, end) = heard(1, lines)
+    assert end == .Some(Ending.Hung)
+    let c = Course { left: ForStudio { play: ["/a"] } }
+    c.take(move l, Ending.Hung, "{}")
+    assert !c.goes_on() && c.said.contains("the test \\\"waits\\\" took more than 330 seconds")
+}
+
+/// A start in which `done` were done, and `runs` was running when it ended.
+priv fn started(done: Vec<str>, runs: str) -> Listener {
+    let l = Listener.new(1, 0)
+    let _ = l.hear("@bloodmoon {\"kind\":\"starts\"}", 1)
+    for file in done { let _ = l.hear("@bloodmoon {\"kind\":\"file\",\"file\":\"$file\"}", 1) }
+    if runs != "" { let _ = l.hear("@bloodmoon {\"kind\":\"begins\",\"file\":\"$runs\"}", 1) }
+    move l
+}
+
+test "a file that ends Studio is tried once more, after the others" {
+    let c = Course { left: ForStudio { run: ["/a", "/b", "/c"], play: ["/d"] } }
+    c.take(started(["/a"], "/b"), Ending.Gone, "{}")
+    assert c.goes_on() && c.left.run == ["/c", "/b"] && c.why == "it ended by itself"
+    c.take(started(["/c"], "/b"), Ending.Gone, "{}")
+    assert c.goes_on() && c.left.run.is_empty() && c.left.play == ["/d"] && c.said.contains("Roblox Studio stopped twice while the file ran")
+    c.take(started(["/d"], ""), Ending.Done, "{}")
+    assert !c.goes_on() && c.left.all().is_empty() && c.starts == 3
+}
+
+test "Studio is not started without end" {
+    let c = Course { left: ForStudio { play: ["/a"] } }
+    while c.goes_on() { c.take(started([], ""), Ending.Lost, "{}") }
+    assert c.starts == 4 && c.left.play == ["/a"] && c.why == "it forgot the run"
+    // Without a login the next one would not open either.
+    let other = Course { left: ForStudio { play: ["/a"] } }
+    other.take(Listener.new(1, 0), Ending.Late, "{}")
+    assert !other.goes_on() && other.why == "it did not open the place. Is somebody logged in to it?"
 }
