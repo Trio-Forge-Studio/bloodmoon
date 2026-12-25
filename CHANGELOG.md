@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-alpha.5
+
+- Small projects with many installed packages build faster: what a package holds that the project does not lead to is only
+  looked through for what it declares to all files. alpha.4 read all of it as if it were imported.
+
 ## 0.1.0-alpha.4
 
 - With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in roblox-ts's
@@ -88,6 +93,13 @@
 - `bloodmoon lint`: the `no-unsafe-…` rules now say when a type is lost to an error, such as a name that nobody declares,
   instead of calling it an `any`. They look at tuples with items that may be left out as the real rules do, and
   `no-unnecessary-type-assertion` knows what the `...rest` in `({ a, ...rest } = x as T)` takes.
+
+A known fault, which 0.1.0-alpha.3 has too:
+
+- It takes `string & {}` for `string`. With Flamework, a guard for `Record<"a" | "b" | (string & {}), number>` checks that every
+  value is a number, and not that `a` and `b` are there, as roblox-ts's does: data without them gets through. A macro that asks
+  for the text of such a type gets `"string"`. Without Flamework, an object that lacks `a` is taken for such a type without an
+  error. Until it is repaired, write the keys that must be there apart: `{ a: number; b: number } & Record<string, number>`.
 
 ## 0.1.0-alpha.3
 
