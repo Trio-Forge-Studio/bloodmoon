@@ -1,0 +1,82 @@
+namespace lint
+
+/// The code that the pattern `find` fits in `text`, and what stands for its holes, a line each.
+priv fn found_by(find: str, text: str) -> str {
+    let s = shape_of(find) catch { Misread { start, end, why } => { return "$start-$end $why" } }
+    let a = syntax.parse_file(syntax.Ast.new(), "a.ts", text) catch { syntax.Syntax { text: why, .. } => { return why.clone() } }
+    let out: Vec<str> = []
+    for id in 0..a.nodes.len().to_u32() {
+        if start_of(a, id) != .Some(s.start()) { continue }
+        let .Some(held) = s.fits(a, id) else { continue }
+        let line = a.text(id)
+        for i in 0..held.len() { if held[i] is .Some(h) { line.push(" ${s.holes[i]}=${h.text(a)}") } }
+        out.push(move line)
+    }
+    std.text.join(out, "\n")
+}
+
+test "a pattern fits code of the same shape" {
+    assert found_by("$$MAP.set($$KEY, $$VALUE)", "a.b.set((c), d());\na.set(b);\na.get(b, c);\na.set(b, c, d);") == "a.b.set((c), d()) MAP=a.b KEY=c VALUE=d()"
+    assert found_by("print($$X)", "print(1); print(a, b); a.print(1); print(...a);") == "print(1) X=1"
+    assert found_by("new Instance($$CLASS)", "new Instance(\"Part\"); new Instance(a, b); new Other(a); Instance(a);") == "new Instance(\"Part\") CLASS=\"Part\""
+    assert found_by("a?.b", "a.b; a?.b; (a)?.b;") == "a?.b\n(a)?.b"
+    assert found_by("f(g(1), \"a\")", "f(g(1), 'a'); f(g(2), 'a'); f(g(1), 'b');") == "f(g(1), 'a')"
+}
+
+test "blanks, comments, quotes and parentheses do not count" {
+    assert found_by("  f( /* one */ 'a' , 0x10 )", "f(\n  // why\n  (\"a\"), ((16)));\nf(`a`, 1_6);\nf('b', 16);") == "f(\n  // why\n  (\"a\"), ((16)))\nf(`a`, 1_6)"
+    assert found_by("(a).b", "((a)).b") == "((a)).b"
+    assert found_by("f(1n)", "f(1); f(1n);") == "f(1n)"
+}
+
+test "type arguments that the pattern does not have are no matter" {
+    assert found_by("use($$X)", "use<number>(1)") == "use<number>(1) X=1"
+}
+
+test "a hole that is there twice stands for the same code" {
+    assert found_by("f($$X, $$X)", "f(a.b, a . b); f(a, b); f(g('x', (1)), g(\"x\", /* one */ 1)); f(-a, +a); f(a - b, a + b);") == "f(a.b, a . b) X=a.b\nf(g('x', (1)), g(\"x\", /* one */ 1)) X=g('x', (1))"
+    assert found_by("f($$X, $$X)", "f((a + b) * c, a + b * c); f([a, , b], [a, b]); f(a?.b, a.b); f((x) => x, (x) => (x));") == "f((x) => x, (x) => (x)) X=(x) => x"
+    assert found_by("$$O.$$K.set($$K)", "a.b.set(b); a.b.set(c);") == "a.b.set(b) O=a K=b"
+    assert found_by("f($$_, $$_)", "f(a, b)") == "f(a, b)"
+}
+
+test "names behind a dot can be a hole" {
+    assert found_by("$$A.$$NAME()", "a.b(); a.b.c(1); d();") == "a.b() A=a NAME=b"
+    assert found_by("game.$$_()", "game.x(); game.y();") == "game.x()\ngame.y()"
+}
+
+test "any number of arguments" {
+    assert found_by("print($$$$$$)", "print(); print(a); print(a, ...b);") == "print()\nprint(a)\nprint(a, ...b)"
+    assert found_by("print($$A, $$$$$$)", "print(); print(a); print(a, b, c);") == "print(a) A=a\nprint(a, b, c) A=a"
+}
+
+test "with a semicolon a pattern is a statement" {
+    assert found_by("$$E.Connect($$$$$$);", "a.Connect(f);\nconst b = a.Connect(f);\n(d.Connect(f));") == "a.Connect(f); E=a\n(d.Connect(f)); E=d"
+    assert found_by("$$X;", "a; f(b);") == "a; X=a\nf(b); X=f(b)"
+}
+
+test "literals are values, not types or keys" {
+    assert found_by("\"a\"", "import b from \"a\"; let c: \"a\" = 'a'; enum E { \"a\" = 1 } d({ \"a\": \"a\" });") == "'a'\n\"a\""
+    assert found_by("1", "let c: 1 = 1; let d: -1; e({ 1: 2 }); f(1.0);") == "1\n1.0"
+}
+
+test "names in capitals are holes, and others that begin with a dollar are not" {
+    assert hole_name("$$A1_B") == .Some("A1_B") && hole_name("$$_") == .Some("_")
+    for word in ["$$", "$$print", "$$Ab", "$$1", "A", "$$$$A"] { assert hole_name(word) is .None }
+    assert found_by("$$print($$X)", "$$print(1); print(1);") == "$$print(1) X=1"
+}
+
+test "what cannot be read is told at its place" {
+    assert found_by("", "") == "0-0 it is empty" && found_by("// a", "") == "0-0 it is empty"
+    assert found_by("f(", "").contains("expected")
+    assert found_by("f(a) g(b)", "").starts_with("5-")
+    assert found_by("f(a); g(b);", "") == "6-11 a pattern is one expression or one statement"
+    assert found_by("$$X", "") == "0-2 it would find every expression"
+    for (find, place) in [("f(a + b)", "2-7"), ("f(this)", "2-6"), ("const a = 1;", "0-12"), ("f(() => 1)", "2-9"), ("a[0]", "0-4"), ("f<A>(b)", "2-3"), ("f(...a)", "2-6"), ("f(-1)", "2-4")] {
+        assert found_by(find, "") == "$place this kind of code is not supported in a pattern yet"
+    }
+    for (find, place) in [("f($$$$$$, a)", "2-5"), ("$$$$$$.a", "0-3"), ("a.$$$$$$", "0-5"), ("$$$$$$;", "0-3")] {
+        assert found_by(find, "") == "$place $$$$$$ can only be the last argument"
+    }
+    assert found_by("f($$$$$$ARGS)", "") == "2-9 $$$$$$ has no name"
+}
