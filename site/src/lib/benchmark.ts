@@ -110,8 +110,10 @@ export const bySize: Line[] = ["small", "medium", "large"].flatMap((of) => {
 	const run = newest(of, "plain");
 	return run ? [line(run, of, "plain", "full", `${run.sizes[of].files?.plain?.toLocaleString("en")} files`)] : [];
 });
+/** Whether `time` is as good as `best`: a difference of less than 5 % is none, as builds vary by more than that. */
+export const level = (time: number, best: number) => time < best * 1.05;
 /** The lines in which the other native compiler is the faster one. */
-export const behind = (lines: Line[]) => lines.filter(({ times: [, other, ours] }) => other !== undefined && ours !== undefined && other < ours);
+export const behind = (lines: Line[]) => lines.filter(({ times: [, other, ours] }) => other !== undefined && ours !== undefined && !level(ours, other));
 
 export const seconds = (s: number) => `${s.toFixed(s < 1 ? 2 : 1)} s`;
 export const range = (s: Scenario) => `${seconds(s.wall.min)} to ${seconds(s.wall.max)}`;
