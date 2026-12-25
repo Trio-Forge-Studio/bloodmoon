@@ -56,6 +56,20 @@ const mistakes = [
 		to: "out.some = .Some([p.ast.files[i].path.clone() for i in p.turns if some.contains(i)])",
 		script: "edits.mjs",
 	},
+	{
+		title: "with Flamework, a type that changed behind an import is not looked at",
+		file: "project/onward.blood",
+		from: "shape: shape(p.ast, i), links",
+		to: "shape: \"\", links",
+		script: "edits.mjs",
+	},
+	{
+		title: "with Flamework, a file is left alone when only its source is what it was",
+		file: "project/onward.blood",
+		from: "Known { text: text_of(p, router, i),",
+		to: "Known { text: if o.now.files.get_view(path) is .Some(k) { k.text.clone() } else { \"\" },",
+		script: "edits.mjs",
+	},
 ];
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-mistakes-"));

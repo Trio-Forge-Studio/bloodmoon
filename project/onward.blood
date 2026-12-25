@@ -6,6 +6,9 @@ namespace project
 // files, in the same order, and leaves the others. Everything is made where roblox-ts makes
 // everything. When something changed that every file sees, which roblox-ts misses, all the others are
 // made after those, and written unless only the order in them is another.
+//
+// Flamework has to go over all of these, as each decides the order of types for the next. Then those
+// that would become the Luau they have are left alone: see [[Held.spare]].
 
 /// What the builds of one process keep of a project with Flamework, beside its [[Past]].
 pub struct Ongoing {
@@ -31,6 +34,10 @@ pub struct Onward {
     stay: Map<str, str> = Map.new()
     /// By file that is made though roblox-ts would leave it, and has its output: the digest of that.
     beyond: Map<str, str> = Map.new()
+    /// By file with the output that the last build made: the digest of that.
+    there: Map<str, str> = Map.new()
+    /// As `now`, of the files as Flamework left them.
+    written: Past = Past { world: "" }
     ongoing: Ongoing = Ongoing {}
 }
 
@@ -110,7 +117,68 @@ pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router) -> On
         out.stay.insert(move path, move was)
     }
     out.some = .Some([p.ast.files[i].path.clone() for i in some])
+    out.there = move there
     out
+}
+
+/// Where [[Held.pasts]] has what a project's files were after Flamework.
+priv fn written_key(config: str) -> str { "flamework of $config" }
+
+/// Notes in `o` what Flamework made of the files of `p`, and leaves those alone that become the Luau they
+/// have. That is the rule of [[Held.remake]], with the text that Flamework left for the text of a file:
+/// it holds all of the build information, the settings and other files that Flamework writes down.
+priv fn Held.spare(mut held: Held, config: str, p: Program, router: Router, mut o: Onward) {
+    o.written = Past { world: o.now.world.clone() }
+    let old = Past { world: "" }
+    if held.pasts.get_view(written_key(config)) is .Some(was) { old = was.clone() }
+    let more = additions(p.ast)
+    for i in p.order {
+        let path = p.ast.files[i].path.clone()
+        // One that every file sees something of is in `world`, as far as its source goes.
+        if !o.now.files.contains(path) { continue }
+        if o.stay.contains(path) {
+            // In a new process, `p` has only its source.
+            if old.files.get_view(path) is .Some(was) { o.written.files.insert(move path, was.clone()) }
+            continue
+        }
+        o.written.files.insert(move path, Known { text: text_of(p, router, i), shape: shape(p.ast, i), links: "${std.hash.xxh64(links_of(p, i, more), 0)}" })
+    }
+    let paths = o.some.clone() ?? []
+    if paths.len() == 0 || old.world == "" || paths.any({ path => !o.written.files.contains(path) }) { return }
+    let .Some(reached) = o.written.reached(old, p) else { return }
+    let again: Set<str> = Set.new()
+    for i in reached.items_view() { let _ = again.insert(p.ast.files[i].path.clone()) }
+    let some: Vec<str> = []
+    for path in paths {
+        let .Some(was) = o.there.lookup(path) else {
+            some.push(path)
+            continue
+        }
+        if again.contains(path) {
+            some.push(path)
+            continue
+        }
+        held.unread.use(router.translator.output(path))
+        if old.files.get_view(path) is .Some(known) { o.written.files.insert(path.clone(), known.clone()) }
+        let _ = o.beyond.shift_remove(path)
+        o.stay.insert(path.clone(), was)
+    }
+    o.some = .Some(some)
+}
+
+/// Keeps what a build that was right made of `p`: `made` as [[Held.note]] has it, and which files had a
+/// warning, that is said again when roblox-ts makes them again.
+priv fn Held.note_onward(mut held: Held, config: str, now: Past, p: Program, o: Onward, made: Vec<(u64, str)>, warned: Set<u64>) {
+    held.note(config, now, p, made)
+    if !o.is_on { return }
+    let key = written_key(config)
+    let quiet: Vec<(u64, str)> = []
+    for m in made {
+        let path = p.ast.files[m.0].path
+        let is_known = if o.stay.contains(path) { o.written.files.get_view(path) is .Some(was) && was.made != "" } else { !warned.contains(m.0) }
+        quiet.push((m.0, if is_known { m.1.clone() } else { "" }))
+    }
+    held.note(key, o.written, p, quiet)
 }
 
 /// What stays of the output at `to` of the file at `path`, for which there is `text` now.

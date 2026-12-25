@@ -66,7 +66,7 @@ const aType = m => {
 const field = m => ({ name: `f${next++}`, type: aType(m), isOptional: chance(5) });
 const module = () => {
 	const id = next++;
-	const m = { id, path: `src/${pick(folders)}/${pick(["", "", "deep/"])}${pick(["a", "k", "z"])}${id}.ts`, fields: [], isGuarded: chance(2), isService: chance(3), needs: undefined, word: undefined, note: 0, fault: undefined };
+	const m = { id, path: `src/${pick(folders)}/${pick(["", "", "deep/"])}${pick(["a", "k", "z"])}${id}.ts`, fields: [], isGuarded: chance(2), isService: chance(3), needs: undefined, passes: undefined, word: undefined, note: 0, own: 0, fault: undefined };
 	for (let n = 1 + below(3); n > 0; n--) m.fields.push(field(m));
 	return m;
 };
@@ -74,11 +74,20 @@ const needed = m => {
 	const names = m.fields.flatMap(f => [...f.type.matchAll(/\bS(\d+)\b/g)].map(x => Number(x[1])));
 	return [...new Set(names)];
 };
+/** The module that `m` has the interface of the module `id` from: itself, or one that passes it on. */
+const giver = (m, id) => mods.find(o => o.passes === id && o.id < m.id) ?? by(id);
+/** What to test of an interface of `m`: a field, or what lies in it. How that is written in Luau hangs on its type. */
+const tested = m => {
+	const f = m.fields[0];
+	const inner = f.isOptional ? undefined : /^S(\d+)$/.exec(f.type);
+	return inner ? `${f.name}.${tested(by(Number(inner[1])))}` : f.name;
+};
 const textOf = m => {
 	const lines = [];
 	const core = [...(m.isGuarded || m.isService ? ["Flamework"] : []), ...(m.isService ? ["Service"] : [])];
 	if (core.length > 0) lines.push(`import { ${core.join(", ")} } from "@flamework/core";`);
-	for (const id of needed(m)) lines.push(`import type { S${id} } from "${spec(m.path, by(id).path)}";`);
+	for (const id of needed(m)) lines.push(`import type { S${id} } from "${spec(m.path, giver(m, id).path)}";`);
+	if (m.passes !== undefined) lines.push(`export type { S${m.passes} } from "${spec(m.path, by(m.passes).path)}";`);
 	if (m.needs !== undefined && m.isService) lines.push(`import { Service${m.needs} } from "${spec(m.path, by(m.needs).path)}";`);
 	lines.push(`export interface S${m.id} {`, ...m.fields.map(f => `\t${f.name}${f.isOptional ? "?" : ""}: ${f.type};`), "}");
 	if (m.word !== undefined) lines.push(`export const word${m.id} = "${m.word}";`);
@@ -88,6 +97,8 @@ const textOf = m => {
 		lines.push(`@Service()\nexport class Service${m.id} {${holds}\n\treadonly power = ${m.note};\n}`);
 		if (m.needs !== undefined) lines.push(`export const other${m.id} = Flamework.id<Service${m.needs}>();`);
 	}
+	for (const id of needed(m)) if (id % 2 === 0) lines.push(`export const has${m.id}S${id} = (x: S${id}) => (x.${tested(by(id))} ? 1 : 2);`);
+	if (m.own > 0) lines.push(`const own${m.id} = ${m.own};\nprint(own${m.id});`);
 	if (m.note > 0) lines.push(`export const note${m.id} = ${m.note};`);
 	if (m.fault !== undefined) lines.push(m.fault);
 	return `${lines.join("\n")}\n`;
@@ -114,7 +125,11 @@ const made = f => f.replace(/^src\//, "out/").replace(/\.ts$/, ".luau");
 const addedTo = new Set();
 const isAddedTo = f => mods.some(m => addedTo.has(m.id) && made(m.path) === f);
 
-const isNeeded = m => mods.some(o => needed(o).includes(m.id) || o.needs === m.id) || addition.to === m.id;
+const isNeeded = m => mods.some(o => needed(o).includes(m.id) || o.needs === m.id || o.passes === m.id) || addition.to === m.id;
+/** Whether `m` leads to the module `id`. */
+const leadsTo = (m, id, seen = new Set()) => m.id === id || (!seen.has(m.id) && (seen.add(m.id), [...needed(m), m.needs, m.passes].some(n => n !== undefined && leadsTo(by(n), id, seen))));
+/** One of the two modules that most others lead to. */
+const hub = () => pick([...mods].sort((a, b) => mods.filter(m => leadsTo(m, b.id)).length - mods.filter(m => leadsTo(m, a.id)).length).slice(0, 2));
 const kinds = [
 	() => { const m = pick(mods); const f = pick(m.fields); f.type = aType(m); return `another type of ${f.name} in ${m.path}: ${f.type}`; },
 	() => { const m = pick(mods); const f = pick(m.fields); f.type = aType(m); return `another type of ${f.name} in ${m.path}: ${f.type}`; },
@@ -122,6 +137,10 @@ const kinds = [
 	() => { const m = pick(mods); if (m.fields.length < 2) return undefined; m.fields.splice(below(m.fields.length), 1); return `a field less in ${m.path}`; },
 	() => { const m = pick(mods); m.note++; return `the inside of ${m.path}`; },
 	() => { const m = pick(mods); m.note++; return `the inside of ${m.path}`; },
+	() => { const m = hub(); m.own++; return `the inside of the hub ${m.path}`; },
+	() => { const m = hub(); m.own++; return `the inside of the hub ${m.path}`; },
+	() => { const m = hub(); const f = m.fields[0]; f.type = aType(m); return `another type of ${f.name} in the hub ${m.path}: ${f.type}`; },
+	() => { const m = pick(mods); const o = pick(older(m)); if (o === undefined) return undefined; m.passes = m.passes === undefined ? o.id : undefined; return m.passes === undefined ? `${m.path} passes nothing on` : `${m.path} passes S${o.id} on`; },
 	() => { const m = pick(mods); m.word = pick(WORDS); return `the word "${m.word}" in ${m.path}`; },
 	() => { const m = pick(mods); m.isGuarded = !m.isGuarded; return `${m.isGuarded ? "a" : "no"} guard in ${m.path}`; },
 	() => { const m = pick(mods); if (mods.some(o => o.needs === m.id)) return undefined; m.isService = !m.isService; if (!m.isService) m.needs = undefined; return `${m.isService ? "a" : "no"} service in ${m.path}`; },

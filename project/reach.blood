@@ -103,15 +103,7 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
     let place: Vec<Option<u32>> = []
     for i in 0..p.ast.files.len() {
         let path = p.ast.files[i].path.clone()
-        let links = std.bytes.Bytes.new()
-        for name in p.ast.files[i].links.keys_view() {
-            let to = p.ast.files[(p.ast.files[i].links.lookup(name) ?? 0).to_u64()].path.clone()
-            links.push_str("$name\n$to\n${p.shown.lookup("$path\n$name") ?? ""}\n")
-            // To TypeScript, these are imported with it.
-            for by in more.lookup(p.ast.files[i].links.lookup(name) ?? 0) ?? [] {
-                if by.to_u64() != i { links.push_str("${p.ast.files[by].path}\n") }
-            }
-        }
+        let links = links_of(p, i, more)
         if is_seen_by_all(p.ast, i) {
             h.update(std.bytes.of_str("$path\n${p.ast.files[i].text.len()}\n"))
             h.update(std.bytes.of_str(p.ast.files[i].text))
@@ -133,9 +125,7 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
             out.files.insert(move path, move known)
             continue
         }
-        let text = known_digest(p.ast.files[i].text)
-        // The source can move lines and still become the same text.
-        if r.marks.contains(path) { text = known_digest("$text ${r.told_marks(path)}") }
+        let text = text_of(p, r, i)
         let shown = if p.ast.files[i].origin == syntax.Origin.Module { shape(p.ast, i) } else { text.clone() }
         out.files.insert(move path, Known { text: move text, shape: move shown, links: "${std.hash.xxh64(links, 0)}", names: p.ast.spec_names(i), can_be_left: can_be_left(p.ast, i) })
     }
@@ -157,6 +147,29 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
     out.world = "${h.finish()}"
     out.globals.insert("", "${rest.finish()}")
     out
+}
+
+/// What tells the text of the file at `i` from another.
+priv fn text_of(p: Program, r: Router, i: u64) -> str {
+    let path = p.ast.files[i].path
+    let text = known_digest(p.ast.files[i].text)
+    // The source can move lines and still become the same text.
+    if r.marks.contains(path) { known_digest("$text ${r.told_marks(path)}") } else { text }
+}
+
+/// Says what the imports of the file at `i` mean. `more` has the [[additions]] of the program.
+priv fn links_of(p: Program, i: u64, more: Map<u32, Vec<u32>>) -> std.bytes.Bytes {
+    let path = p.ast.files[i].path.clone()
+    let links = std.bytes.Bytes.new()
+    for name in p.ast.files[i].links.keys_view() {
+        let to = p.ast.files[(p.ast.files[i].links.lookup(name) ?? 0).to_u64()].path.clone()
+        links.push_str("$name\n$to\n${p.shown.lookup("$path\n$name") ?? ""}\n")
+        // To TypeScript, these are imported with it.
+        for by in more.lookup(p.ast.files[i].links.lookup(name) ?? 0) ?? [] {
+            if by.to_u64() != i { links.push_str("${p.ast.files[by].path}\n") }
+        }
+    }
+    links
 }
 
 /// Says all of a project that has a part in the Luau of its files.
