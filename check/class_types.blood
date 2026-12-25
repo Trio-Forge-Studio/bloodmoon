@@ -389,7 +389,13 @@ pub fn Checker.class_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
         // What the interfaces of the same name add.
         let more = c.listed_shape(a, sym)
         for p in more.props {
-            if find_prop(c.t.shapes[at], p.name) is .None { c.t.shapes[at].props.push(p.clone()) }
+            let .Some(i) = find_prop(c.t.shapes[at], p.name) else {
+                c.t.shapes[at].props.push(p.clone())
+                continue
+            }
+            // Together they are one method, which may be missing when any of them says so.
+            let both = a.nodes[c.t.shapes[at].props[i].decl].data is .CMethod { .. } && a.nodes[p.decl].data is .MMethod { .. }
+            if both && p.opt { c.t.shapes[at].props[i].opt = true }
         }
         c.t.shapes[at].calls.append_copy(more.calls)
         types.append_copy(c.straight_bases(a, sym))
@@ -501,7 +507,8 @@ priv fn Checker.method_type(mut c: Checker, a: syntax.Ast, decl: u32, name: str)
     // Of several bodies only the first counts.
     real.truncate(1)
     let _ = whole
-    c.func_filled(place, if heads.len() > 0 { move heads } else { move real })
+    let own = if heads.len() > 0 { move heads } else { move real }
+    c.func_filled(place, if is_static(a, decl) { move own } else { c.with_interfaces(a, a.parent(decl), name, move own) })
 }
 
 priv fn Checker.accessor_type(mut c: Checker, a: syntax.Ast, decl: u32, func: u32, is_get: bool) -> u32 {

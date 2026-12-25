@@ -8,12 +8,9 @@ pub fn emits_namespace(a: syntax.Ast, id: u32) -> bool {
 /// Lowers `namespace N { ... }`: a table, and a block that fills it.
 pub fn Lower.namespace_declaration(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.Stmt>, id: u32) {
     if !emits_namespace(a, id) { return }
-    if l.c.b.unmerged.contains(id) {
-        l.refuse(id, rbxts.NO_NAMESPACE_MERGING)
-        return
-    }
     let .Namespace { name, body, .. } = a.nodes[id].data else { return }
     let sym = l.c.b.of[name]
+    if l.c.b.tables.lookup(sym) is .Some(first) && l.c.b.unmerged.contains(first) { return l.refuse_merged(id, sym, rbxts.NO_NAMESPACE_MERGING) }
     l.check_name(a, name)
     let table = l.declared(a, name)
     // A namespace that reads itself is hoisted below, and roblox-ts still declares it here.
@@ -30,6 +27,12 @@ pub fn Lower.namespace_declaration(mut l: Lower, a: syntax.Ast, mut done: Vec<lu
         code.push(l.exported_name(a, container, inner))
     }
     done.push(.Do(move code))
+}
+
+/// Refuses, at the first of them, declarations that leave a value each under one name. What any of
+/// them holds is not looked at then.
+pub fn Lower.refuse_merged(mut l: Lower, id: u32, sym: u32, why: str) {
+    if l.merged.insert(sym) { l.refuse(id, why) }
 }
 
 priv fn Lower.exported_name(mut l: Lower, a: syntax.Ast, container: luau.Expr, name: u32) -> luau.Stmt {

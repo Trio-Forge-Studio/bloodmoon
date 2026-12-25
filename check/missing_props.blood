@@ -1,0 +1,31 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+/// What a property that alone is missing of `whole` is called: with its key as it was written when
+/// that is in brackets, and by the member of an enum that it was made for.
+pub fn Checker.missing_name(mut c: Checker, a: syntax.Ast, whole: u32, p: Prop) -> str {
+    let kind = c.t.kinds[whole].clone()
+    if kind is .Mapped { .. } {
+        let at = c.slots_of(a, whole)
+        let .Some(i) = c.ops.slots[at].at.lookup(p.name) else { return c.said_name(a, p) }
+        let made_for = c.ops.slots[at].props[i].made_for
+        let from = c.ops.slots[at].props[i].decl
+        // One taken from an interface that writes `[E.A]` is made for that member too.
+        if from != 0 && written_key(a, from) is .Some(key) && a.nodes[key].data is .Computed(by) { made_for = c.node_ty[by] }
+        let literal = c.t.kinds[made_for].clone()
+        let .EnumLit { owner, member, .. } = literal else { return c.said_name(a, p) }
+        // One that has another name by `as` is not called by its key.
+        if c.key_from(made_for) is .Some(named) && named.0 != p.name { return c.said_name(a, p) }
+        // `E.A`, or `(typeof E)["a b"]`, which is `E["a b"]` here.
+        let space = c.b.syms[owner].name.clone()
+        let front = "(typeof $space)"
+        return if member.starts_with(front) { "[$space${member[front.len()..]}]" } else { "[$member]" }
+    }
+    if kind is .Inter(items) {
+        for i in items {
+            if c.prop(a, i, p.name) is .Some(own) { return c.missing_name(a, i, own) }
+        }
+    }
+    if p.decl != 0 && written_key(a, p.decl) is .Some(key) && a.nodes[key].data is .Computed(_) { return a.text(key) }
+    c.said_name(a, p)
+}

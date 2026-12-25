@@ -499,23 +499,32 @@ priv fn Checker.tell_args(mut c: Checker, a: syntax.Ast, mut say: Say, args: Vec
 /// Whether `key` is a string in brackets.
 priv fn has_text(a: syntax.Ast, key: u32) -> bool { a.nodes[key].data is .Computed(e) && a.nodes[e].data is .Str(_) }
 
-/// The name of a property in a message: with its quotes, when its declaration has any.
-priv fn Checker.said_name(c: Checker, a: syntax.Ast, p: Prop) -> str {
-    let key: Option<u32> = match a.nodes[p.decl].data {
+/// The key that the declaration of a property writes, of a type, a class or an object.
+pub fn written_key(a: syntax.Ast, decl: u32) -> Option<u32> {
+    match a.nodes[decl].data {
         .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } | .Prop { key, .. } | .MethodDef { key, .. } => .Some(key)
         _ => .None
     }
+}
+
+/// The name of a property in a message: with its quotes, when its declaration has any.
+pub fn Checker.said_name(c: Checker, a: syntax.Ast, p: Prop) -> str {
+    let key = written_key(a, p.decl)
     if key is .Some(k) && (a.nodes[k].data is .Str(_) || (p.key != 0 && a.nodes[k].data is .Computed(_)) || has_text(a, k)) { a.text(k) } else { c.t.prop_name(p) }
 }
 
 /// Says which properties are missing. Whether any is.
 priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) -> bool {
     let missing: Vec<str> = []
+    let last: Option<Prop> = .None
     let is_class = c.t.kinds[from] is .ClassOf { .. }
     if c.t.kinds[to] is .ClassOf { .. } && !is_class && c.function_prop(a, from, "prototype") is .None { missing.push("prototype") }
     for p in c.all_props(a, to) {
         if is_static(a, p.decl) && is_private_member(a, p.decl) { continue }
-        if !p.opt && c.function_prop(a, from, p.name) is .None { missing.push(c.said_name(a, p)) }
+        if !p.opt && c.function_prop(a, from, p.name) is .None {
+            missing.push(c.said_name(a, p))
+            last = .Some(p.clone())
+        }
     }
     if missing.len() == 0 { return false }
     let called = c.calls_of(a, from).len() > 0
@@ -527,7 +536,8 @@ priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     let want = c.shown_near(a, to)
     if missing.len() == 1 {
         let shown = c.shown_pair(a, from, to)
-        c.add_line(a, mut say, 2741, "Property '${missing[0]}' is missing in type '${shown.0}' but required in type '${shown.1}'.")
+        let lone = if last is .Some(p) { c.missing_name(a, to, p) } else { missing[0].clone() }
+        c.add_line(a, mut say, 2741, "Property '$lone' is missing in type '${shown.0}' but required in type '${shown.1}'.")
     } else if missing.len() > 5 {
         c.add_line(a, mut say, 2740, "Type '$have' is missing the following properties from type '$want': ${std.text.join(missing.slice(0, 4), ", ")}, and ${missing.len() - 4} more.")
     } else {
