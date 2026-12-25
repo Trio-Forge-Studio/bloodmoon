@@ -20,8 +20,7 @@ pub fn Writer.as_started(mut w: Writer, a: syntax.Ast, p: check.Prop) -> bool {
     if p.typed != 0 { return false }
     let .Some(init) = start_of(a, p.decl) else { return false }
     let readonly = a.nodes[p.decl].data is .CField { mods, .. } && mods.readonly
-    let ty = if w.c.t.is_exact() { w.c.t.without_missing(p.ty) } else { p.ty }
-    let adds = p.mapped && p.opt && is_optional(a, p.decl) && w.c.t.has_undefined(ty)
+    let adds = p.mapped && p.opt && is_optional(a, p.decl) && (!w.c.t.is_exact() || w.c.t.has_undefined(w.c.t.without_missing(p.ty)))
     let leaks = std.mem.replace(mut w.leaks, true)
     let done = w.of_start(a, p.decl, init, readonly, adds)
     w.leaks = leaks
@@ -35,7 +34,7 @@ pub fn Writer.of_start(mut w: Writer, a: syntax.Ast, decl: u32, init: u32, exact
     while a.nodes[core].data is .Paren(inner) { core = inner }
     if a.nodes[core].data is .As { ty, .. } && !(a.nodes[ty].data is .TName { name, .. } && name == "const") {
         if !adds { return w.of_expr(a, init, exact) }
-        if w.filled && names_params(w.c, a, ty) { return false }
+        if w.fills(a, ty) { return false }
         let given = w.c.type_node(a, ty)
         if !takes_undefined(a, ty) && w.c.t.has_undefined(given) { w.of_type(a, given) } else { w.with_undefined(a, ty) }
         return true
@@ -69,6 +68,37 @@ pub fn Writer.as_declared(mut w: Writer, a: syntax.Ast, p: check.Prop) -> bool {
 
 /// Whether `ty`, which may have the `undefined` of a `?`, is still what the type node `id` says.
 priv fn Writer.holds(mut w: Writer, a: syntax.Ast, id: u32, ty: u32, opt: bool) -> bool { w.is_same(a, id, ty) || opt && w.is_same(a, id, w.c.t.without(ty, check.UNDEFINED)) }
+
+/// Notes what is filled in in the signature `sig`, if anything is. Nothing else tells that of
+/// what is written within it.
+pub fn Writer.fill(mut w: Writer, a: syntax.Ast, sig: u32) {
+    if w.is_own(sig) { return }
+    let func = w.c.t.sigs[sig].node
+    let class = if a.nodes[func].data is .Func { kind: .Ctor, .. } { a.parent(a.parent(func)) } else { func }
+    let given: Vec<u32> = []
+    // One that constructs is made anew for each function its class stands in, and for each class
+    // that has it from the one it extends.
+    if a.nodes[class].data is .Class { name, .. } && w.c.t.kinds[w.c.t.sigs[sig].ret].clone() is .Ref { sym, args, .. } {
+        let all = w.c.formal(a, sym)
+        for i in 0..all.len() {
+            if i < args.len() && all[i] != args[i] { given.push(w.param_sym(all[i])) }
+        }
+        let from = w.c.b.of[name ?? class]
+        if given.len() == 0 && from != sym {
+            for p in w.c.formal(a, from) { given.push(w.param_sym(p)) }
+        }
+        if given.len() == 0 { return }
+    }
+    w.filled = true
+    w.filled_for = given
+}
+
+priv fn Writer.param_sym(w: Writer, ty: u32) -> u32 { if w.c.t.kinds[ty] is .Param { sym, .. } { sym } else { check.NO_SYM } }
+
+/// Whether something was filled in for a type parameter that the node `id` names.
+pub fn Writer.fills(w: Writer, a: syntax.Ast, id: u32) -> bool { w.filled && if w.filled_for.len() == 0 { names_params(w.c, a, id) } else { w.names_one(a, id, w.filled_for) } }
+
+priv fn Writer.names_one(w: Writer, a: syntax.Ast, id: u32, syms: Vec<u32>) -> bool { a.nodes[id].data is .TName { .. } && syms.contains(w.c.b.of[id]) || a.children(id).any { i => w.names_one(a, i, syms) } }
 
 /// Writes the type of the parameter `p` of a signature with something filled in as its
 /// declaration says it. Answers whether that still holds. One that `must` be given has an

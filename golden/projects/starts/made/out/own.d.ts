@@ -82,3 +82,36 @@ export declare const j: typeof i;
 export declare const k: {
     new (a: any | undefined, b: unknown | undefined, c: Array<1> | undefined, d: string | undefined, e: (1 & 2) | undefined, f: Array<1> | undefined, g: number): {};
 };
+export declare const l: (a: number | undefined, b?: 2, ...c: [1, 2?]) => number;
+export declare function m(a?: number, b?: Array<1>, ...c: [1?]): void;
+export declare function n(a?: Array<1>, ...c: [...Array<1>, 2]): void;
+export declare class Base<T> {
+    a: Array<T>;
+    b(): T[];
+    c: Array<string>;
+}
+export declare function o<T>(t: T): {
+    new (): {
+        e: Array<T>;
+        a: T[];
+        b(): T[];
+        c: Array<string>;
+    };
+};
+export declare const p: {
+    new (): {
+        e: number[];
+        a: Array<T>;
+        b(): number[];
+        c: Array<string>;
+    };
+};
+export declare const r: {
+    new (): {
+        f: Array<string>;
+        a: string[];
+        b(): string[];
+        c: Array<string>;
+    };
+};
+export declare const q: (((a: number | undefined, b?: 2, c_0: 1, c_1?: 2 | undefined) => number) | typeof m | typeof n)[];

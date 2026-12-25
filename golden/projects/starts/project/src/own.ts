@@ -67,3 +67,23 @@ export const j = {} as typeof i;
 export const k = class {
 	constructor(a: any = 1, b: unknown = 1, c: Array<1> = [], d: string | undefined = "", e: 1 & 2 = undefined!, f = {} as Array<1>, g: number) {}
 };
+export const l = (a = 1, b?: 2, ...c: [1, 2?]) => 1;
+export function m(a = 1, b: Array<1> = [], ...c: [1?]): void {}
+export function n(a: Array<1> = [], ...c: [...Array<1>, 2]): void {}
+export class Base<T> {
+	a = {} as Array<T>;
+	b() {
+		return this.a;
+	}
+	c = {} as Array<string>;
+}
+export function o<T>(t: T) {
+	return class Named extends Base<T> {
+		e = {} as Array<T>;
+	};
+}
+export const p = o(1);
+export const r = class extends Base<string> {
+	f = {} as Array<string>;
+};
+export const q = [l, m, n];

@@ -238,9 +238,99 @@ do
 	end
 end
 local k = _class_3
+local l = function(a, b, ...)
+	if a == nil then
+		a = 1
+	end
+	local c = { ... }
+	return 1
+end
+local function m(a, b, ...)
+	if a == nil then
+		a = 1
+	end
+	if b == nil then
+		b = {}
+	end
+	local c = { ... }
+end
+local function n(a, ...)
+	if a == nil then
+		a = {}
+	end
+	local c = { ... }
+end
+local Base
+do
+	Base = setmetatable({}, {
+		__tostring = function()
+			return "Base"
+		end,
+	})
+	Base.__index = Base
+	function Base.new(...)
+		local self = setmetatable({}, Base)
+		return self:constructor(...) or self
+	end
+	function Base:constructor()
+		self.a = {}
+		self.c = {}
+	end
+	function Base:b()
+		return self.a
+	end
+end
+local function o(t)
+	local _class_4
+	do
+		local super = Base
+		local Named = setmetatable({}, {
+			__tostring = function()
+				return "Named"
+			end,
+			__index = super,
+		})
+		Named.__index = Named
+		function Named.new(...)
+			local self = setmetatable({}, Named)
+			return self:constructor(...) or self
+		end
+		function Named:constructor(...)
+			super.constructor(self, ...)
+			self.e = {}
+		end
+		_class_4 = Named
+	end
+	return _class_4
+end
+local p = o(1)
+local _class_4
+do
+	local super = Base
+	_class_4 = setmetatable({}, {
+		__tostring = function()
+			return "Anonymous"
+		end,
+		__index = super,
+	})
+	_class_4.__index = _class_4
+	function _class_4.new(...)
+		local self = setmetatable({}, _class_4)
+		return self:constructor(...) or self
+	end
+	function _class_4:constructor(...)
+		super.constructor(self, ...)
+		self.f = {}
+	end
+end
+local r = _class_4
+local q = { l, m, n }
 return {
 	e = e,
 	h = h,
+	m = m,
+	n = n,
+	o = o,
 	a = a,
 	b = b,
 	c = c,
@@ -251,4 +341,9 @@ return {
 	i = i,
 	j = j,
 	k = k,
+	l = l,
+	Base = Base,
+	p = p,
+	r = r,
+	q = q,
 }

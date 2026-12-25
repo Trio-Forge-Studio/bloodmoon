@@ -25,7 +25,7 @@ priv fn Writer.said_by(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bo
         }
         .Null => w.put("null")
         .Func { kind: .Arrow | .Expr, .. } => {
-            if w.filled && names_params(w.c, a, id) { return false }
+            if w.fills(a, id) { return false }
             let outer = w.enter_params(a, id)
             let plain = w.is_plain
             if a.file_of(id) != w.file { w.is_plain = true }
@@ -47,7 +47,7 @@ priv fn Writer.said_by(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bo
                 return w.of_expr(a, core, true)
             }
             // In a signature with something filled in, so has this.
-            if w.filled && names_params(w.c, a, ty) { return false }
+            if w.fills(a, ty) { return false }
             w.written(a, ty)
         }
         .Unary { op: .Minus, expr } if a.nodes[expr].data is .Num(_) => if exact { w.negative(a, id, expr) } else { w.put("number") }
@@ -257,6 +257,11 @@ priv fn Writer.alias_of(w: Writer, a: syntax.Ast, ty: u32) -> Option<check.Alias
 /// Writes the name of a type parameter.
 pub fn Writer.named_param(mut w: Writer, a: syntax.Ast, sym: u32, name: str) {
     let shown = w.shown_param(sym)
+    // One inside may have taken the name, as in `class A<T> { a: T; get<T>(x: T) { return this.a } }`.
+    if shown != "" && w.is_covered(sym) {
+        w.enter_param(name, sym)
+        shown = w.shown_param(sym)
+    }
     if shown != "" { return w.put(shown) }
     // One that an `infer` in a function type names is named again behind that.
     let decls = w.c.b.syms[sym].decls.clone()
@@ -276,6 +281,18 @@ pub fn Writer.shown_param(w: Writer, sym: u32) -> str {
         if w.params[i].sym == sym && sym != check.NO_SYM { return w.params[i].name.clone() }
     }
     ""
+}
+
+/// Whether a function further in has a type parameter called like `sym`.
+priv fn Writer.is_covered(w: Writer, sym: u32) -> bool {
+    let i = w.params.len()
+    let later: Vec<str> = []
+    while i > 0 {
+        i -= 1
+        if w.params[i].sym == sym { return later.contains(w.params[i].name) }
+        later.push(w.params[i].name.clone())
+    }
+    false
 }
 
 priv fn Writer.takes_param(w: Writer, name: str) -> bool { w.params.any { p => p.name == name } }
@@ -794,7 +811,7 @@ pub fn names_params(c: check.Checker, a: syntax.Ast, id: u32) -> bool {
 // ---- Signatures the checker has ----
 
 /// Whether a signature is what its function's text says, with nothing filled in.
-priv fn Writer.is_own(w: Writer, sig: u32) -> bool {
+pub fn Writer.is_own(w: Writer, sig: u32) -> bool {
     let func = w.c.t.sigs[sig].node
     w.c.f.written.lookup(func) == .Some(sig) || w.c.f.sigs.lookup(func) == .Some(sig)
 }
@@ -813,6 +830,7 @@ priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
     let own = w.is_own(sig) && !(a.nodes[func].data is .Func { kind: .Ctor, .. })
     let outer = if own { w.enter_params(a, func) } else { w.params.len() }
     let filled = w.filled
+    let filled_for = w.filled_for.clone()
     if own {
         let plain = w.is_plain
         w.is_plain = true
@@ -821,7 +839,7 @@ priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
         w.kept = kept
         w.is_plain = plain
     } else {
-        if !w.is_own(sig) { w.filled = true }
+        w.fill(a, sig)
         w.made_head(a, w.c.t.sigs[sig].clone())
     }
     w.put(mark)
@@ -834,6 +852,7 @@ priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
         w.open.truncate(w.open.len() - 1)
     }
     w.filled = filled
+    w.filled_for = move filled_for
     w.params.truncate(outer)
     w.sigs.truncate(w.sigs.len() - 1)
 }
@@ -874,7 +893,7 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
     // One with a default is only optional when all that follow may be left out.
     let asked: u64 = 0
     for i in 0..made.params.len() {
-        if !made.params[i].opt && !made.params[i].rest { asked = i }
+        if !made.params[i].opt && !made.params[i].rest || w.starts_asked(made.params[i]) { asked = i }
     }
     w.put("(")
     let first = true
