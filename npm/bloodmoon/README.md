@@ -33,9 +33,18 @@ older roblox-ts, such as 3.0.0, some Luau changes as it would with `@next`, and 
 
 What it does not support yet is an error with a place in your code.
 
-**Flamework:** build the server and the client with the same compiler. Bloodmoon may list the fields of a type in another
-order than roblox-ts, and a library that packs values in that order then packs them differently. The
-[changelog](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/CHANGELOG.md) has the other known limits.
+## Systems
+
+| System | Needs |
+|---|---|
+| Windows x64 | Windows 10 |
+| Linux x64 | glibc 2.34 or newer, as in Ubuntu 22.04 and Debian 12: not Alpine |
+| Linux arm64 | the same |
+| macOS arm64 | macOS 15 |
+
+Each system has its program in a package of its own, an optional dependency of this one. npm
+installs only yours, and nothing is downloaded by a script. So keep optional dependencies: with
+`--omit=optional` there is no program.
 
 ## More commands
 
@@ -49,15 +58,8 @@ npx bloodmoon sourcemap -o sourcemap.json
 
 None of them needs another program.
 
-## Systems
+## Known limits
 
-| System | Needs |
-|---|---|
-| Windows x64 | Windows 10 |
-| Linux x64 | glibc 2.34 or newer, as in Ubuntu 22.04 and Debian 12: not Alpine |
-| Linux arm64 | the same |
-| macOS arm64 | macOS 15 |
-
-Each system has its program in a package of its own, an optional dependency of this one. npm
-installs only yours, and nothing is downloaded by a script. So keep optional dependencies: with
-`--omit=optional` there is no program.
+With Flamework, build the server and the client with the same compiler. Bloodmoon may list the fields of a type in another
+order than roblox-ts, and a library that packs values in that order then packs them differently. The
+[changelog](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/CHANGELOG.md) has the other known limits.
