@@ -110,7 +110,9 @@ seeds look at the same field in different places.
 The `math.random` figures come from Luau in Lune 0.11.2. In Roblox itself we measured nothing yet, `Random` included.
 
 - **The generator is sfc32,** which is public domain. What our Luau code makes of it passed 16 GB of the PractRand tests. Streams
-  from neighbouring seeds passed 4 GB, and from similar names 512 MB. PCG32 with neighbouring sequence numbers failed at 16 MB.
+  from neighbouring seeds passed 4 GB, and from similar names 512 MB. That
+  is because seed and names are mixed well before the first draw: two other good generators, given neighbouring numbers without
+  that, failed at 16 MB.
 - **What that speed means:** without native code, one number took 0.3 microseconds here, and shuffling 52 cards 24.
 - **A table walked with `pairs` has no fixed order,** so `weighted` takes a list or weights written in place, never a table made
   at run time.
