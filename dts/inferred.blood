@@ -101,7 +101,17 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
     }
     let kind = w.c.t.kinds[ty].clone()
     match kind {
-        .Any => w.put("any")
+        .Any => {
+            let .Some(lost) = w.c.t.losts.lookup(ty) else { return w.put("any") }
+            w.put(lost.name)
+            if lost.args.len() == 0 { return }
+            w.put("<")
+            for i in 0..lost.args.len() {
+                if i > 0 { w.put(", ") }
+                w.of_type(a, lost.args[i])
+            }
+            w.put(">")
+        }
         .Unknown => w.put("unknown")
         .Never => w.put("never")
         .Undefined => w.put("undefined")
@@ -348,7 +358,7 @@ priv fn Writer.made_tuple(mut w: Writer, a: syntax.Ast, items: Vec<u32>, form: u
 /// parentheses when a `?` follows it.
 priv fn Writer.optional(mut w: Writer, a: syntax.Ast, ty: u32, wrap: bool) {
     let given = if w.c.t.is_exact() { w.c.t.without_missing(ty) } else { ty }
-    if w.c.t.is_exact() || given == check.ANY || given == check.UNKNOWN || w.c.t.has_undefined(given) {
+    if w.c.t.is_exact() || w.c.t.is_any(given) || given == check.UNKNOWN || w.c.t.has_undefined(given) {
         if wrap { w.operand(a, given, true) } else { w.of_type(a, given) }
         return
     }
@@ -623,7 +633,7 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     if written is .Some(t) && mapped && p.opt && is_optional(a, p.decl) {
         let same = w.is_same(a, t, p.ty) && !names_union(mut w.c, a, t) || w.is_same(a, t, w.c.t.without(p.ty, check.UNDEFINED))
         let adds = !w.c.t.is_exact() || w.c.t.has_undefined(w.c.t.without_missing(p.ty))
-        if same && adds && !(p.ty == check.ANY || p.ty == check.UNKNOWN) { return w.and_undefined(a, t) }
+        if same && adds && !(w.c.t.is_any(p.ty) || p.ty == check.UNKNOWN) { return w.and_undefined(a, t) }
         if same { w.written(a, t) } else { w.optional(a, p.ty, false) }
     } else if written is .Some(t) && (w.is_same(a, t, p.ty) || p.opt && w.is_same(a, t, w.c.t.without(p.ty, check.UNDEFINED))) {
         w.written(a, t)

@@ -1,0 +1,45 @@
+namespace check
+
+// Beside `any`, TypeScript has types for what an error left without one: `errorType`, and one of
+// its own for each name that means nothing. They act as `any`, but roblox-ts refuses only `any`
+// itself. A declaration file that nobody checks may hold them without a word.
+
+/// A name that means nothing, as it is written: `Missing.Inner<string>`.
+pub struct Lost {
+    pub name: str
+    pub args: Vec<u32>
+}
+
+/// Whether `ty` acts as `any`: `isTypeAny`.
+pub fn Types.is_any(t: Types, ty: u32) -> bool { ty == ANY || t.is_lost(ty) }
+
+/// Whether `ty` is what an error left: `isErrorType`.
+pub fn Types.is_lost(t: Types, ty: u32) -> bool { ty >= ERROR && ty.to_u64() < t.kinds.len() && t.kinds[ty] is .Any }
+
+/// What is made of `ty`, which acts as `any`, without being it: a call of it gives this.
+pub fn Types.any_like(t: Types, ty: u32) -> u32 { if t.is_lost(ty) { ERROR } else { ANY } }
+
+/// The type of a name that means nothing.
+pub fn Types.lost_name(mut t: Types, name: str, move args: Vec<u32>) -> u32 {
+    let ty = t.intern(list_key("lost:$name:", args), .Any)
+    if !t.losts.contains(ty) { t.losts.insert(ty, Lost { name: name.clone(), args: move args }) }
+    ty
+}
+
+/// The type `A.B.name<args>` stands for, which may mean nothing.
+pub fn Checker.qualified_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, args: Vec<u32>) -> u32 {
+    if c.b.of[id] != NO_SYM { return c.named_type(a, id, name, args) }
+    let given: Vec<u32> = []
+    for x in args { given.push(c.type_node(a, x)) }
+    c.t.lost_name(path_text(a, id), move given)
+}
+
+/// `A.B.C` of `A.B.C<D>`.
+priv fn path_text(a: syntax.Ast, id: u32) -> str {
+    match a.nodes[id].data {
+        .TName { name, .. } => name.clone()
+        .TQualified { space, name, .. } => "${path_text(a, space)}.$name"
+        .Member { object, name, .. } => "${path_text(a, object)}.$name"
+        _ => a.text(id).clone()
+    }
+}

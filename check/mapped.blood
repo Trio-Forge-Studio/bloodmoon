@@ -130,7 +130,7 @@ priv fn Checker.map_over(mut c: Checker, a: syntax.Ast, node: u32, root: MapRoot
     match kind {
         .Later(_) => { return ty }
         .Any => {
-            if ty == WILD { return WILD }
+            if ty == WILD || c.t.is_lost(ty) { return ty }
             // A parameter that can only be an array or a tuple still maps to an array.
             let limit = c.t.kinds[root.outer[i]].clone()
             if root.renamed is .None && limit is .Param { bound: .Some(b), .. } && c.t.parts(b).all({ p => c.is_list(p) }) && b != NEVER {
@@ -183,8 +183,9 @@ priv fn Checker.defined_part(mut c: Checker, ty: u32) -> u32 {
 priv fn Checker.map_array(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, ty: u32, was_readonly: bool) -> u32 {
     let deep = c.ops.too_deep
     let elem = c.mapped_value(a, root, args, NUM, true)
-    if elem == ANY && c.ops.too_deep > deep { return ANY }
+    if c.t.is_any(elem) && c.ops.too_deep > deep { return ANY }
     if root.opt is .Add { elem = c.t.union([elem, c.t.missing]) }
+    if c.t.is_lost(elem) { return ERROR }
     if c.t.kinds[elem] is .Later(_) { return elem }
     let _ = ty
     if turned(was_readonly, root.readonly) { c.t.reference(c.b.lib_type("ReadonlyArray"), "ReadonlyArray", [elem]) } else { c.array_of(elem) }
@@ -215,7 +216,8 @@ priv fn Checker.map_tuple(mut c: Checker, a: syntax.Ast, node: u32, root: MapRoo
             types.push(c.element_type(a, list) ?? UNKNOWN)
         }
         // Nothing is left of a list with something that goes on forever in it.
-        if c.ops.too_deep > deep && types[n] == ANY { return ANY }
+        if c.ops.too_deep > deep && c.t.is_any(types[n]) { return ANY }
+        if types[n] == ERROR { return ERROR }
         if c.t.kinds[types[n]] is .Later(_) { return types[n] }
         made.flags.push(match root.opt {
             .Add => if flag is .Req { Elem.Opt } else { flag }
@@ -312,7 +314,7 @@ priv fn Checker.slots_of(mut c: Checker, a: syntax.Ast, ty: u32) -> u64 {
         if root.from is .Some(f) { from = c.apparent_from(a, c.subst(a, f, root.outer, args)) }
         let keys: Vec<u32> = []
         if root.lists {
-            if from == ANY {
+            if c.t.is_any(from) {
                 keys.push(STR)
             } else {
                 for p in c.key_names(a, from) { keys.push(c.key_type(p)) }
@@ -381,7 +383,7 @@ priv fn Checker.least_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
 }
 
 priv fn Checker.add_slot(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, from: u32, key: u32, name: u32, declared: bool, mut out: Slots) {
-    let has_from = from != UNKNOWN && from != ANY
+    let has_from = from != UNKNOWN && !c.t.is_any(from)
     if c.key_from(name) is .Some(named) {
         if out.at.lookup(named.0) is .Some(i) {
             out.props[i].made_for = c.t.union([out.props[i].made_for, key])
@@ -402,7 +404,7 @@ priv fn Checker.add_slot(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec
         return
     }
     // An enum whose values are only known when it runs can have any number.
-    let by: u32 = if name == ANY { STR } else if c.t.kinds[name] is .EnumLit { value: .Computed(_), .. } { NUM } else { name }
+    let by: u32 = if c.t.is_any(name) { STR } else if c.t.kinds[name] is .EnumLit { value: .Computed(_), .. } { NUM } else { name }
     if !c.t.is_signature_key(by) { return }
     let ty = c.mapped_value(a, root, args, key, false)
     if root.opt is .Add { ty = c.t.union([ty, c.t.missing]) }

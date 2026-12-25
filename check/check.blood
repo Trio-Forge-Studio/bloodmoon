@@ -286,7 +286,7 @@ pub fn Checker.named_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, arg
 pub fn Checker.named_now(mut c: Checker, a: syntax.Ast, id: u32, name: str, args: Vec<u32>) -> u32 {
     let given: Vec<u32> = []
     for i in args { given.push(c.type_node(a, i)) }
-    if c.is_broken(a, id) { return ANY }
+    if c.is_broken(a, id) { return ERROR }
     c.symbol_named(a, id, c.b.of[id], name, move given)
 }
 
@@ -307,19 +307,19 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
             "symbol" => SYMBOL
             "defined" => DEFINED
             "NonNullable" => if given.len() == 1 { c.non_null_param(given[0]) } else { ANY }
-            _ => ANY
+            _ => if is_built_in(name) { ANY } else { c.t.lost_name(name, move given) }
         }
     }
     let decl = c.b.syms[sym].decls[0]
     if c.b.syms[sym].kind is .TypeParam {
         if given.len() == 0 { return if in_static(a, id, decl) { ANY } else { c.type_param(a, decl) } }
         c.report(id, 2315, "Type '$name' is not generic.")
-        return ANY
+        return ERROR
     }
     if c.b.syms[sym].kind is .Enum | .ConstEnum | .EnumMember {
         if given.len() > 0 {
             c.report(id, 2315, "Type '$name' is not generic.")
-            return ANY
+            return ERROR
         }
         return if c.b.syms[sym].kind is .EnumMember { c.t.regular(c.enum_member_type(a, sym)) } else { c.enum_type(a, sym) }
     }
@@ -334,7 +334,7 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         } else {
             c.wrong_args(id, if a.nodes[decl].data is .Alias { .. } { name } else { shown }, c.fewest_type_args(a, formal), params.len())
         }
-        return ANY
+        return ERROR
     }
     if a.nodes[decl].data is .Alias { ty, .. } && !(a.nodes[ty].data is .TObject(_)) {
         if name == "NoInfer" && c.b.syms[sym].lib { return c.no_infer(given[0]) }
@@ -342,7 +342,7 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         let body = c.alias_body(a, id, sym, ty)
         if given.len() > 0 && c.ops.circles.contains(sym) {
             c.report(id, 2315, "Type '$name' is not generic.")
-            return ANY
+            return ERROR
         }
         return c.subst(a, body, formal, given)
     }
@@ -436,7 +436,7 @@ pub fn Checker.key_name(mut c: Checker, a: syntax.Ast, key: u32) -> Option<str> 
 /// The declared type of a symbol of the value namespace.
 pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     // The name is missing.
-    if sym == NO_SYM { return ANY }
+    if sym == NO_SYM { return ERROR }
     if c.b.syms[sym].kind is .Class { return c.class_value(a, sym) }
     if c.sym_ty.lookup(sym) is .Some(ty) { return ty }
     let decl = c.b.syms[sym].decls[0]
@@ -446,7 +446,7 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
         .Enum { .. } | .Namespace { .. } => c.sym_ty.insert(sym, c.t.space(sym, c.b.syms[sym].name))
         .ImportAlias { .. } | .Specifier { .. } if c.b.syms[sym].kind is .ImportAlias => {
             let to = c.b.value_of(sym)
-            c.sym_ty.insert(sym, if to == NO_SYM { ANY } else { c.symbol_type(a, to) })
+            c.sym_ty.insert(sym, if to == NO_SYM { ERROR } else { c.symbol_type(a, to) })
         }
         .EnumMember { .. } => { let _ = c.enum_member_type(a, sym) }
         .Func { .. } => {
@@ -667,7 +667,8 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             c.fl.settled.insert(expr, list)
             let there = c.solid(a, expr, list)
             let elem: u32 = ANY
-            if there == ANY {
+            if c.t.is_any(there) {
+                elem = there
             } else if c.iterated(a, there) is .Some(e) {
                 elem = e
             } else {
@@ -935,7 +936,7 @@ pub fn Checker.is_bound_lost(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     let at = ty
     for _ in 0..20 {
         let .Param { sym, bound: .Some(bound), .. } = c.t.kinds[at] else { return false }
-        if bound == ANY {
+        if c.t.is_any(bound) {
             for d in c.b.syms[sym].decls.clone() {
                 if a.nodes[d].data is .TypeParam { bound: .Some(b), .. } && c.names_nothing(a, b) { return true }
             }
@@ -949,7 +950,7 @@ pub fn Checker.is_bound_lost(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 /// The type of the property `name` of `base`. `site` is the access to remember it for.
 pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, name: str, site: Option<u32>) -> u32 {
     if name.starts_with("#") && a.nodes[node].data is .Member { .. } { return c.private_member(a, node, base, name, site) }
-    if base == ANY || base == SILENT { return base }
+    if c.t.is_any(base) || base == SILENT { return base }
     // `T & string` of a `T extends number`.
     if c.t.kinds[base] is .Inter(_) && c.base_bound(a, base) == .Some(NEVER) { return c.member_type(a, node, NEVER, name, site) }
     if c.function_prop(a, base, name) is .Some(p) {
@@ -979,7 +980,7 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
 }
 
 pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, index: u32, by: u32) -> u32 {
-    if base == ANY || c.is_never(base) { return base }
+    if c.t.is_any(base) || c.is_never(base) { return base }
     if by == SILENT { return by }
     if c.is_generic_index(a, by) {
         if c.only_by_string(a, base, by) is .Some(held) { return if c.reads_unsure(a, id) { c.maybe(held) } else { held } }
@@ -1159,7 +1160,7 @@ pub fn Checker.binary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         let first = c.expr_in(a, left, if op == syntax.Op.And { .None } else { wanted })
         // On its own, the second takes after the first. So it does where only a pattern
         // says what is wanted.
-        let follows = op != syntax.Op.And && ((wanted ?? ANY) == ANY || in_pattern(a, id))
+        let follows = op != syntax.Op.And && (c.t.is_any(wanted ?? ANY) || in_pattern(a, id))
         let second = c.expr_in(a, right, if follows { .Some(first) } else { wanted })
         c.check_left(a, id, op, left)
         if op == syntax.Op.Nullish { c.check_nullish(a, id, left, right) } else { c.check_truth(a, left) }
@@ -1205,7 +1206,7 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             if (c.assignable(a, x, STR) || c.assignable(a, y, STR)) && c.symbol_operand("+", left, x, right, y) { return ANY }
             if c.sure_of(a, x, NUM) && c.sure_of(a, y, NUM) { return NUM }
             if c.sure_of(a, x, STR) || c.sure_of(a, y, STR) { return STR }
-            if x == ANY || y == ANY { return ANY }
+            if c.t.is_any(x) || c.t.is_any(y) { return if c.t.is_lost(x) || c.t.is_lost(y) { ERROR } else { ANY } }
             let shown = c.shown_pair(a, c.base_of(x), c.base_of(y))
             c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${shown.0}' and '${shown.1}'.")
             ANY
@@ -1239,7 +1240,7 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
         }
         .Lt | .Gt | .Le | .Ge => {
             if c.symbol_operand(a.operator_text(id), left, x, right, y) { return BOOL }
-            if x == ANY || y == ANY { return BOOL }
+            if c.t.is_any(x) || c.t.is_any(y) { return BOOL }
             let from = c.compared_as(x)
             let to = c.compared_as(y)
             let left_num = c.assignable(a, from, NUM)
