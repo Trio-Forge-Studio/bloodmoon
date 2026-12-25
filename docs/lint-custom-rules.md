@@ -494,8 +494,9 @@ Three rules that Roblox projects want could not be written, as what makes the co
 - The same hole is the same text, as in `inside` and `has`. "The same variable" would say nothing of `this.map`, which most
   of the maps in question are.
 - It is always the whole file. No rule needed "only this class".
-- The file is searched once for each rule, and only when a finding passed all else. The places are kept, and each finding is
-  compared with them. Without such a rule there is nothing to search or keep.
+- The file is searched once for each rule, and only when a finding passed all else. The places are kept by the names
+  that their holes stand for, and each finding is compared with those that have its names. Without such a rule there is
+  nothing to search or keep.
 - A list for each condition comes with it, as `const a = …` and `this.a = …` are two patterns. A list for `find` is another
   matter: `fix`, `types` and where the search begins hang on it.
 - A map with players as keys is still no rule to copy: whether it lives longer than a call cannot be said.

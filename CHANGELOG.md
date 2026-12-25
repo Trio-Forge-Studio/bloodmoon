@@ -14,10 +14,11 @@
   namespace of types that is exported beside a function that is not compiles now.
 - `bloodmoon lint --fix` also takes back what would bring something that roblox-ts refuses, or that Bloodmoon does not support
   yet, in any file of a project without type errors. What Flamework and other transformers refuse it does not see.
-- With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in the same order as
-  with roblox-ts. Until now some fields of one kind could change places when the type is made of unions, `Omit` or `Pick`, and a
-  side built by roblox-ts misread them. Build both sides again. Data in such a layout that a game saved with an earlier
-  Bloodmoon may need that one to be read.
+- With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in roblox-ts's
+  order in the cases we know, among them types made of unions, `Omit` or `Pick`. Until now some fields of one kind could change
+  places there, and a side built by roblox-ts misread them. Build both sides again, and still both with the same compiler: the
+  order of a union's members can differ from roblox-ts's in other places. Data in such a layout that a game saved with an
+  earlier Bloodmoon may need that one to be read.
 - It follows `strictFunctionTypes` in `tsconfig.json` also when it is off.
 - `bloodmoon lint` has two more rules of typescript-eslint, both off until you name them: `consistent-type-assertions` wants
   every `<T>x` as `x as T`, or the other way round, and `no-duplicate-type-constituents` finds a type that is there twice, as in
@@ -53,8 +54,9 @@
   `players-already-there`.
 - It follows `strictBindCallApply`, `noImplicitThis`, `strictBuiltinIteratorReturn` and `forceConsistentCasingInFileNames` in
   `tsconfig.json` also when they are off. Of the options of `strict`, only `strictNullChecks` must stay on.
-- Their patterns can say what a class `extends` and `implements`. One more rule to copy uses it, `component-outlived`: a
-  component of Flamework that listens to a service and may go on doing so when it is destroyed.
+- Patterns of a project's own lint rules can say what a class `extends` and `implements`. One more rule to copy uses it,
+  `component-outlived`: a component of Flamework that listens to a service and may go on doing so when it is destroyed.
+- They can also say which decorators a class, a method or a field has, as in `@Component($$$) class $_ { }`.
 
 ## 0.1.0-alpha.3
 
