@@ -26,64 +26,76 @@ pub fn Ast.in_chain(a: Ast, id: u32) -> bool {
     }
 }
 
-/// The text `raw` stands for, its escapes replaced.
+/// The text `raw` stands for, its escapes replaced. `surrogates.blood` says how it has half characters.
 pub fn cooked(raw: str) -> str {
-    if !raw.contains("\\") && !raw.contains("\r") { return raw.clone() }
-    let out = std.bytes.Bytes.new()
+    if is_plain(raw) { return raw.clone() }
+    let out = ""
     let i: u64 = 0
     while i < raw.len() {
-        let c = raw.byte(i)
-        i += 1
+        let char = std.text.decode_char(raw, i)
+        let c: u32 = char.c
+        i += char.len
         if c == '\r' {
             // A line break is `\n` however the file spells it.
             if byte_at(raw, i) == '\n' { i += 1 }
-            out.push_byte('\n')
+            out.push("\n")
             continue
         }
         if c != '\\' || i >= raw.len() {
-            out.push_byte(c)
+            push_code(mut out, c)
             continue
         }
-        let e = raw.byte(i)
-        i += 1
+        let after = std.text.decode_char(raw, i)
+        let e: u32 = after.c
+        i += after.len
         match e {
-            'n' => out.push_byte('\n')
-            't' => out.push_byte('\t')
-            'r' => out.push_byte('\r')
-            'b' => out.push_byte(8)
-            'v' => out.push_byte(11)
-            'f' => out.push_byte(12)
-            '0' => out.push_byte(0)
+            'n' => out.push("\n")
+            't' => out.push("\t")
+            'r' => out.push("\r")
+            'b' => push_code(mut out, 8)
+            'v' => push_code(mut out, 11)
+            'f' => push_code(mut out, 12)
+            '0' => push_code(mut out, 0)
             '\n' => {}
             '\r' => {
                 if byte_at(raw, i) == '\n' { i += 1 }
             }
             'x' => {
-                push_char(mut out, hex_of(raw, i, i + 2))
-                i += 2
+                push_code(mut out, hex_of(raw, i, i + 2))
+                i = whole_from(raw, i + 2)
             }
             'u' => {
                 if byte_at(raw, i) == '{' {
                     let from = i + 1
                     while i < raw.len() && raw.byte(i) != '}' { i += 1 }
-                    push_char(mut out, hex_of(raw, from, i))
+                    push_code(mut out, hex_of(raw, from, i))
                     i += 1
                 } else {
-                    let code = hex_of(raw, i, i + 4)
-                    i += 4
-                    // A pair of surrogates is one character.
-                    if code >= 0xD800 && code < 0xDC00 && byte_at(raw, i) == '\\' && byte_at(raw, i + 1) == 'u' {
-                        let low = hex_of(raw, i + 2, i + 6)
-                        code = 0x10000 + (code - 0xD800) * 1024 + low - 0xDC00
-                        i += 6
-                    }
-                    push_char(mut out, code)
+                    push_code(mut out, hex_of(raw, i, i + 4))
+                    i = whole_from(raw, i + 4)
                 }
             }
-            _ => out.push_byte(e)
+            _ => push_code(mut out, e)
         }
     }
-    out.to_str() catch { std.Malformed { .. } => raw.clone() }
+    with_pairs(out)
+}
+
+/// `at`, or where the character it is inside of ends: fewer digits than asked for are an error, and
+/// what follows them is read on.
+priv fn whole_from(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && !s.is_char_boundary(i) { i += 1 }
+    i
+}
+
+/// Whether `raw` stands for itself.
+priv fn is_plain(raw: str) -> bool {
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if c == '\\' || c == '\r' || c == 0xF4 { return false }
+    }
+    true
 }
 
 priv fn hex_of(s: str, from: u64, to: u64) -> u32 {
@@ -94,28 +106,10 @@ priv fn hex_of(s: str, from: u64, to: u64) -> u32 {
     value
 }
 
-priv fn push_char(mut out: std.bytes.Bytes, code: u32) {
-    let last = (code % 64 + 128).to_u8()
-    if code < 0x80 {
-        out.push_byte(code.to_u8())
-    } else if code < 0x800 {
-        out.push_byte((code / 64 + 192).to_u8())
-        out.push_byte(last)
-    } else if code < 0x10000 {
-        out.push_byte((code / 4096 + 224).to_u8())
-        out.push_byte((code / 64 % 64 + 128).to_u8())
-        out.push_byte(last)
-    } else {
-        out.push_byte((code / 262144 % 8 + 240).to_u8())
-        out.push_byte((code / 4096 % 64 + 128).to_u8())
-        out.push_byte((code / 64 % 64 + 128).to_u8())
-        out.push_byte(last)
-    }
-}
-
 test "escapes stand for their characters" {
+    assert cooked("\\x1é") != "" && cooked("\\u00é😀\\") != ""
     assert cooked("a\\n\\x41\\u0042\\u{1F600}\\\\\\`") == "a\nAB\u{1F600}\\`"
-    assert cooked("\\uD83D\\uDE00") == "\u{1F600}"
+    assert cooked("\\uD83D\\uDE00") == "\u{1F600}" && cooked("\\u{D83D}\\u{DE00}") == "\u{1F600}"
 }
 
 /// Reports the name `#x` that was just read, in a chain with `?.`.
