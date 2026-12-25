@@ -66,6 +66,8 @@ with `declaration` are not split, for the same reason.
 Before that, one core reads the declarations of the packages from the moment `tsconfig.json` says which
 (`project/early.blood`), while another still lists the project's files and reads the Rojo project. What is wrong
 with the packages is told where the build asks for them, so an error of the project itself still comes first.
+A second core helps it to parse them: the files are cut in two parts of about the same length
+(`library/beside.blood`), and the trees of the second go behind those of the first.
 
 The groups follow from the files alone, never from how busy the machine is. Only a program of some
 size is split, and only on Windows: on Linux several groups took more than twice the processor time
