@@ -705,9 +705,23 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Interface { bases, members, .. } => { c.meet(a, c.b.of[a.children(id)[0]])
             for b in a.list(bases) { c.meet_base(a, b) }
             let sym = c.b.of[a.children(id)[0]]
-            let _ = c.own_shape(a, sym)
+            // TypeScript looks at a member with all that is written in it before the next one. Only where
+            // an index signature takes anything are the types of all made first, and not looked into.
+            let is_open = false
+            for m in members {
+                let .MIndex { value, .. } = a.nodes[m].data else { continue }
+                if a.is_absent_type(value) { continue }
+                let ty = c.type_node(a, value)
+                if ty == ANY || ty == UNKNOWN { is_open = true }
+            }
+            if !is_open {
+                for m in members { c.meet_written(a, m) }
+            }
+            if c.is_apart(a, sym, id) { c.own_slots(a, sym, members) } else { let _ = c.own_shape(a, sym) }
             c.check_merged(a, a.children(id)[0])
-            for m in members { c.meet_written(a, m) } }
+            if is_open {
+                for m in members { c.meet_written(a, m) }
+            } }
         .Refused { why, kids } => {
             let _ = c.refused(a, kids)
             if why == rbxts.NO_FOR_IN_STATEMENT { c.check_keyed(a, kids[1]) }
