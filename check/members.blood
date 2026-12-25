@@ -358,6 +358,14 @@ priv fn Checker.meets_listing(mut c: Checker, sym: u32) -> bool {
     true
 }
 
+/// Looks whether the base `ty` leads to an interface whose bases are being read, as TypeScript does
+/// before it takes one: `hasBaseType`.
+priv fn Checker.meets_above(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: Set<u32>) {
+    let .Ref { sym, .. } = c.t.kinds[ty] else { return }
+    if !(c.b.syms[sym].kind is .Interface) || !seen.insert(sym) || c.meets_listing(sym) { return }
+    for up in c.listed_bases(a, sym) { c.meets_above(a, up, mut seen) }
+}
+
 /// Reports the interface `sym`, whose bases ask for its own members.
 priv fn Checker.tell_circular(mut c: Checker, a: syntax.Ast, sym: u32) {
     for d in c.b.syms[sym].decls.clone() {
@@ -381,6 +389,10 @@ pub fn Checker.listed_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32>
             let ty = c.type_node(a, n)
             // TypeScript looks at each whether it can be one, which asks for the keys of a mapped type.
             let _ = c.can_be_base(a, ty)
+            if c.ops.listing.len() > 1 {
+                let seen: Set<u32> = Set.new()
+                c.meets_above(a, ty, mut seen)
+            }
             types.push(ty)
         }
     }
@@ -722,6 +734,8 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
     match kind {
         .Ref { sym, args, .. } if !(c.b.syms[sym].kind is .Class) => {
             let m = c.list_members(a, sym)
+            // TypeScript makes all members at once, and so asks for the bases also for one written here.
+            if c.ops.listing.len() > 0 && (c.meets_listing(sym) || !c.bases.contains(sym)) { let _ = c.bases_of(a, sym, args) }
             if c.ops.members[m].at.lookup(name) is .Some(i) { return .Some(c.slot_prop(m, i, UNKNOWN)) }
             for base in c.bases_for(a, sym, args, self_ty) {
                 if c.has_prop_for(a, base, name, self_ty) is .Some(p) { return .Some(p) }
