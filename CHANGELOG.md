@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-alpha.2
+
+- `bloodmoon pack` makes a place or a model of a Rojo project, and `bloodmoon sourcemap` its sourcemap, as `rojo build` and
+  `rojo sourcemap` of Rojo 7.8.1 do, for any Rojo project, with or without TypeScript.
+- `bloodmoon serve` keeps Studio up to date through Rojo's own plugin, as `rojo serve` does. It is new and has not been
+  tried much, and it writes nothing back from Studio.
+
 ## 0.1.0-alpha.1
 
 The first version on npm, a prototype.
