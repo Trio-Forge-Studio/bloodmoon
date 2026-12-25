@@ -1,4 +1,4 @@
-// node golden/public.mjs [--fetch] [--save] [--no-build] [--exe=PATH] [--set=N] [NAME]
+// node golden/public.mjs [--fetch] [--save] [--no-build] [--one-core] [--exe=PATH] [--set=N] [NAME]
 // Compiles the public projects that `public.json` lists with stock roblox-ts and with Bloodmoon,
 // and says which come out the same. With a NAME, only the projects whose repository has it, with
 // everything that differs. Their code stays in `oracle/.public/`, which git ignores: the list has
@@ -15,6 +15,10 @@
 // leave the files and the errors that a build from nothing gives, none missing and none too many. Where
 // one does not, roblox-ts does the same steps, and what it leaves there too is right: a build that fails
 // takes nothing away, and one can fail for what the last one wrote. What is left fails too.
+//
+// All of that is with one core. One build more, from nothing, is with four, for which Bloodmoon splits also a
+// small program into groups. It has to give the same files, messages, order of messages and exit code as with
+// one, or it fails. `--one-core` leaves it out. No time is taken of it.
 //
 // It fails as well when Bloodmoon takes longer than roblox-ts for a project, or three times as long as
 // `public_times.txt` has it, which `--save` writes too. Both compilers run one after the other, so
@@ -51,6 +55,8 @@ const option = name => args.find(a => a.startsWith(`--${name}=`))?.split("=")[1]
 const exe = option("exe") ?? path.join(root, process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon");
 const only = args.find(a => !a.startsWith("--"));
 const json = f => JSON.parse(fs.readFileSync(f, "utf8"));
+/// Bloodmoon with so many cores.
+const withCores = n => [exe, "--cores", String(n)];
 /// The transformers that are built in, but Flamework's.
 const BUILT_IN = ["rbxts-transform-debug", "rbxts-transform-env"];
 const pinned = json(path.join(root, "oracle/package.json")).dependencies;
@@ -269,7 +275,7 @@ const problems = (text, dir) => {
 /// in a place and a form of its own, so these are not compared, and `part` says so.
 const isInfo = f => f.endsWith(".tsbuildinfo");
 /// Those that lie in the project itself, not in what was kept of a build.
-const infos = dir => walk(dir).filter(f => isInfo(f) && !f.includes("node_modules") && !/^\.(stock|bloodmoon|again)/.test(f));
+const infos = dir => walk(dir).filter(f => isInfo(f) && !f.includes("node_modules") && !/^\.(stock|bloodmoon|again|cores)/.test(f));
 
 /// Takes away what builds of a project left, so that the next is one from nothing.
 const empty = (dir, config, top, hides) => {
@@ -298,7 +304,7 @@ const compile = (name, command, dir, config, top, hides) => {
 	const { stringHashes = {}, identifiers = {} } = book ? JSON.parse(fs.readFileSync(book, "utf8")) : {};
 	const hidden = Object.entries(stringHashes);
 	const said = `${done.stdout ?? ""}\n${done.stderr ?? ""}`;
-	return { ok: done.status === 0, said, found: problems(said, top), took, kept, noted, hidden, identifiers, signal: done.signal, timeout: done.error?.code === "ETIMEDOUT" };
+	return { ok: done.status === 0, status: done.status, said, found: problems(said, top), took, kept, noted, hidden, identifiers, signal: done.signal, timeout: done.error?.code === "ETIMEDOUT" };
 };
 
 /// What a compiler says without a place in the code, one line each.
@@ -386,7 +392,7 @@ const rebuild = (command, dir, config, top, hides, file) => {
 /// roblox-ts after the same steps, each as the kind of difference and the file.
 const again = (dir, config, top, hides) => {
 	const differs = ({ wanted, given }) => wanted.said !== given.said || wanted.files.size !== given.files.size || [...wanted.files].some(([f, text]) => given.files.get(f) !== text);
-	const ours = rebuild([exe], dir, config, top, hides);
+	const ours = rebuild(withCores(1), dir, config, top, hides);
 	if (!ours.some(differs)) return [];
 	const right = rebuild(["node", stock, "build"], dir, config, top, hides, ours.find(s => s.file)?.file);
 	const broke = right.some(s => s.wanted.broke || s.given.broke);
@@ -400,6 +406,28 @@ const again = (dir, config, top, hides) => {
 			if (a === b || (theirs && theirs.files.get(f) === b)) continue;
 			found.push([`${how}: ${b === undefined ? "missing" : a === undefined ? "extra" : "different"} ${path.extname(f)}`, f]);
 		}
+	}
+	return found;
+};
+
+/// Where a build with four cores is not as the one with one, each as the kind of difference and where it is.
+const unlike = (one, four, hides) => {
+	const found = [];
+	const end = b => (b.timeout ? "takes over five minutes" : b.signal ? `is stopped by ${b.signal}` : `exit code ${b.status}`);
+	if (end(one) !== end(four)) found.push(["4 cores: another exit code", `${end(one)}, with 4 cores ${end(four)}: ${plain(four.said).trim().split("\n").at(-1)}`]);
+	// What a build says ends with how long it took.
+	const [a, b] = [one, four].map(s => plain(s.said).replace(/\b\d+(\.\d+)? ?m?s\b/g, "<time>").split("\n"));
+	const n = a.findIndex((l, i) => l !== b[i]);
+	if (n >= 0 || a.length !== b.length) found.push([[...a].sort().join("\n") === [...b].sort().join("\n") ? "4 cores: messages in another order" : "4 cores: other messages", `${a[n] ?? ""}\n    with 4 cores: ${b[n < 0 ? a.length : n] ?? ""}`]);
+	const [had, has] = [one, four].map(s => new Set(walk(s.kept).filter(f => !isInfo(f))));
+	// The ids that Flamework makes up are others in each build.
+	const read = (s, f) => {
+		const bytes = fs.readFileSync(path.join(s.kept, f)).toString("latin1");
+		return (hides && /\.luau?$/.test(f) ? unhidden(bytes, s.hidden) : bytes).replace(FRESH, "<fresh>");
+	};
+	for (const f of new Set([...had, ...has])) {
+		const kind = !has.has(f) ? "missing" : !had.has(f) ? "extra" : read(one, f) !== read(four, f) ? "different" : undefined;
+		if (kind) found.push([`4 cores: ${kind} ${path.extname(f)}`, f]);
 	}
 	return found;
 };
@@ -465,17 +493,18 @@ const judge = p => {
 		// Nor is it one where a transformer stopped for another reason than the project's errors.
 		if (!right.found.length) throw new Error(`a transformer stopped roblox-ts: ${plain(right.said).trim().split("\n")[0].slice(0, 200)}`);
 	}
-	const byUs = () => compile("bloodmoon", [exe], dir, config, home, hides);
+	const byUs = () => compile("bloodmoon", withCores(1), dir, config, home, hides);
 	let ours = byUs();
 	// A busy machine may have been why.
 	if (ours.timeout) ours = byUs();
 	const stale = ours.timeout ? [] : again(dir, config, home, hides);
+	const split = args.includes("--one-core") || ours.timeout ? [] : unlike(ours, compile("cores", withCores(4), dir, config, home, hides), hides);
 	const now = { ours: ours.took, stock: right.took };
 	for (let n = 0; n < 2 && !ours.timeout && slowness(p.repo, now); n++) {
 		now.stock = Math.min(now.stock, compile("again", ["node", stock, "build"], dir, config, home, hides).took);
-		now.ours = Math.min(now.ours, compile("again", [exe], dir, config, home, hides).took);
+		now.ours = Math.min(now.ours, compile("again", withCores(1), dir, config, home, hides).took);
 	}
-	const r = { now, stale, slower: ours.timeout ? undefined : slowness(p.repo, now), p, right, ours, causes: new Map(), detail: [] };
+	const r = { now, stale, split, slower: ours.timeout ? undefined : slowness(p.repo, now), p, right, ours, causes: new Map(), detail: [] };
 	const add = (why, line) => { r.causes.set(why, (r.causes.get(why) ?? 0) + 1); r.detail.push(line); };
 	/// It stops without naming a place in the code.
 	const stops = () => {
@@ -558,6 +587,11 @@ for (const p of chosen) {
 		r.causes.set(why, (r.causes.get(why) ?? 0) + 1);
 		r.detail.push(`${why}: ${file}`);
 	}
+	for (const [why, where] of r.split ?? []) {
+		r.causes.set(why, (r.causes.get(why) ?? 0) + 1);
+		r.detail.push(`${why}: ${where}`);
+	}
+	if (r.split?.length && (r.is === "same" || r.is === "same refusals")) r.is = "other with 4 cores";
 	if (r.stale?.length && (r.is === "same" || r.is === "same refusals")) r.is = "differs when built again";
 	r.shown = `${r.is.padEnd(30)} ${p.repo}  ${r.why ?? (r.right.ok ? `${r.files ?? walk(r.right.kept).filter(f => /^(?!include).*\.luau?$/.test(f)).length} files` : `${r.right.found.length} errors by roblox-ts`)}${r.ours?.found.length ? `, ${r.ours.found.length} by Bloodmoon` : ""}`;
 	console.log(`${r.shown}${r.ours ? `, ${r.right.took} ms and ${r.ours.took} ms` : ""}`);
@@ -635,6 +669,8 @@ if (lost.length) console.log(`LOST: the same before, and not now\n${lost.map(r =
 if (wrong.length) console.log(`DIFFERENT LUAU\n${wrong.map(r => `  ${r.p.repo}`).join("\n")}`);
 const stale = results.filter(r => r.stale?.length);
 if (stale.length) console.log(`NOT AS FROM NOTHING when built again\n${stale.map(r => `  ${r.p.repo}: ${r.stale.length} differences, first ${r.stale[0][0]}`).join("\n")}`);
+const split = results.filter(r => r.split?.length);
+if (split.length) console.log(`OTHER WITH 4 CORES than with one\n${split.map(r => `  ${r.p.repo}: ${r.split.length} differences, first ${r.split[0][0]}`).join("\n")}`);
 const slower = results.filter(r => r.slower);
 if (slower.length) console.log(`SLOWER\n${slower.map(r => `  ${r.p.repo}: ${r.slower}`).join("\n")}`);
-if (lost.length || wrong.length || stale.length || slower.length) process.exitCode = 1;
+if (lost.length || wrong.length || stale.length || split.length || slower.length) process.exitCode = 1;
