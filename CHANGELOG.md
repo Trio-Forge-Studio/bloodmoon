@@ -2,6 +2,12 @@
 
 ## 0.1.0-alpha.2
 
+- The compiler takes more projects as they are. In `tsconfig.json` it follows `removeComments`, `noEmit`, `emitDeclarationOnly`,
+  `declarationMap`, `allowJs`, `checkJs`, `preserveSymlinks` and `noUncheckedSideEffectImports`, and every value of `jsx`, each as
+  roblox-ts does. An import may name a package of `typeRoots` without its scope: `"react"` for `"@rbxts/react"`.
+- Its type checks are closer to TypeScript's in many places. So more correct programs compile, and some wrong ones that
+  0.1.0-alpha.1 let through are refused, as by roblox-ts.
+- `--verbose` prints the steps of a build and how long each took.
 - `bloodmoon fmt` formats a project's `.ts` and `.tsx` files to the same bytes as Prettier 3.10.3.
   It reads the Prettier settings and ignore files a project has, in JSON or YAML, or a section
   `format` in `bloodmoon.json`. `--check` only names the files that are not formatted.

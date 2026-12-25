@@ -111,10 +111,9 @@ bloodmoon src/shared/module.ts # print the Luau of one file
 ## Not supported yet
 
 - Transformers other than the three built in.
-- `declarationMap`, and Flamework in projects that refer to each other.
+- Flamework in projects that refer to each other.
 - Some TypeScript options. Bloodmoon names each one it does not follow.
 - Importing from a module declared without a body, `declare module "x";`.
-- `jsx` other than `react`, and `jsxImportSource`.
 - Some refusals give another message or place than roblox-ts's.
 
 The full lists: [what works](docs/support.md), [Flamework](docs/flamework.md) and

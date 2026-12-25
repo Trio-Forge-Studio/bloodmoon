@@ -196,8 +196,8 @@ bloodmoon --version            # its own version, and that of the roblox-ts it m
 It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
 `--type`, `--rojo`, `-i`/`--includePath`, `--noInclude`, `--luau`, `--verbose`,
 `--writeOnlyChanged`, `--writeTransformedFiles`, `--logTruthyChanges`, `--optimizedLoops` and
-`--allowCommentDirectives`. A file that would not change is never written again, with or without
-`--writeOnlyChanged`.
+`--allowCommentDirectives`. As in roblox-ts, `--verbose` is taken on the command line only. A file that
+would not change is never written again, with or without `--writeOnlyChanged`.
 
 With `-w` (or `--watch`) it says what `rbxtsc -w` says and sees a save within 0.3 s. As there, a
 change to `node_modules` or to the output does not start a build, but the next one takes it in.
