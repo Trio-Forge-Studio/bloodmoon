@@ -1,0 +1,79 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Two makes of one declaration, as the method `add` of a `Box<A>` and of a `Box<string>`.
+
+/// Whether the signatures of `x` and `y` are those of one declaration, each with type arguments
+/// put in. TypeScript compares such ones pair by pair, with their own type parameters forgotten.
+/// Inside `class Box<A>` the methods of `Box<A>` itself are as they are written, not made.
+pub fn Checker.are_makes(mut c: Checker, a: syntax.Ast, x: u32, y: u32, given: Vec<u32>, wanted: Vec<u32>) -> bool {
+    if given.len() != wanted.len() { return false }
+    for i in 0..given.len() {
+        if c.t.sigs[given[i]].node != c.t.sigs[wanted[i]].node { return false }
+    }
+    c.identity(a, x) == c.identity(a, y) && !c.is_as_written(a, x, given) && !c.is_as_written(a, y, wanted)
+}
+
+/// Whether a type without a name of its own holds its signatures as they are written.
+priv fn Checker.is_as_written(mut c: Checker, a: syntax.Ast, ty: u32, sigs: Vec<u32>) -> bool {
+    match c.t.kinds[ty].clone() {
+        .Object(_) => sigs.any({ s => c.f.written.lookup(c.t.sigs[s].node) == Option<u32>.Some(s) })
+        // `(x: A) => B` and `{ (x: A): B }`, by what they use of the type parameters around them.
+        .Ref { sym, args, .. } if c.b.syms[sym].kind is .Alias => args.len() > 0 && args == c.formal(a, sym)
+        _ => false
+    }
+}
+
+/// Whether `args` for `params` leave `id` as it is, since each parameter in it stands for itself:
+/// `Box<A>` inside `class Box<A>`. A copy would be taken for another make.
+pub fn Types.keeps(t: Types, id: u32, params: Vec<u32>, args: Vec<u32>) -> bool {
+    let same: u64 = 0
+    for i in 0..std.num.min(params.len(), args.len()) {
+        if args[i] == params[i] { same += 1 }
+    }
+    if same == 0 { return false }
+    same == params.len() || !t.mentions(id, [params[i] for i in 0..params.len() if i >= args.len() || args[i] != params[i]])
+}
+
+/// `want` to compare `have` with. One of the two may be a signature as it is written and the other a
+/// make of it, which TypeScript gives type parameters of its own. They are the same ones here until then.
+pub fn Checker.other_make(mut c: Checker, a: syntax.Ast, have: u32, want: u32) -> u32 {
+    let own = c.t.sigs[want].type_params.clone()
+    if own.len() == 0 || have == want || c.t.sigs[have].type_params != own { return want }
+    let written = c.f.written.lookup(c.t.sigs[want].node)
+    let is_make = written == Option<u32>.Some(have)
+    if !is_make && written != Option<u32>.Some(want) { return want }
+    let pair = have.to_u64() * 4294967296 + want.to_u64()
+    if c.ops.others.lookup(pair) is .Some(known) { return known }
+    // Their limits may name one another: `<T, K extends keyof T>`.
+    let limits: Vec<Option<u32>> = [c.bound(a, p) for p in own]
+    let crossed = limits.any({ l => l is .Some(b) && c.t.mentions(b, own) })
+    let fresh: Vec<u32> = []
+    for i in 0..own.len() {
+        let .Param { sym, name, .. } = c.t.kinds[own[i]].clone() else { return want }
+        fresh.push(if crossed { c.t.twin_param(sym, name, "/made$want", UNKNOWN) } else { c.t.free_param(sym, name, limits[i], own, want) })
+    }
+    if crossed {
+        for i in 0..own.len() {
+            let .Param { sym, name, .. } = c.t.kinds[fresh[i]].clone() else { continue }
+            let limit: Option<u32> = if limits[i] is .Some(b) { .Some(c.subst(a, b, own, fresh)) } else { .None }
+            c.t.kinds[fresh[i]] = .Param { sym, name, bound: bound_by(limit) }
+        }
+        c.t.crossings = Map.new()
+        for p in fresh { let _ = c.ops.bounds.remove(p) }
+    }
+    // TypeScript's `getCanonicalSignature`: in a make those without a limit are the written ones again,
+    // though not in the limits of the others.
+    let to: Vec<u32> = [if is_make && limits[i] is .None { own[i] } else { fresh[i] } for i in 0..own.len()]
+    let made = c.applied(a, want, own, to)
+    c.t.sigs[made].type_params = move to
+    c.ops.others.insert(pair, made)
+    let _ = c.ops.canonical.insert(made)
+    made
+}
+
+/// Whether the type parameters of `have` are worked out from `want` before the two are compared.
+pub fn Checker.is_fitted(c: Checker, have: u32, want: u32) -> bool {
+    let own: view Vec<u32> = c.t.sigs[have].type_params
+    own.len() > 0 && (c.ops.canonical.contains(want) || own != c.t.sigs[want].type_params)
+}
