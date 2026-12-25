@@ -2,16 +2,25 @@
 
 ## 0.1.0-alpha.4
 
+- `bloodmoon lint`: the `no-unsafe-…` rules now say when a type is lost to an error, such as a name that nobody declares,
+  instead of calling it an `any`. They look at tuples with items that may be left out as the real rules do, and
+  `no-unnecessary-type-assertion` knows what the `...rest` in `({ a, ...rest } = x as T)` takes.
 - With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in the same order as
   with roblox-ts. Until now some fields of one kind could change places when the type is made of unions, `Omit` or `Pick`, and a
   side built by roblox-ts misread them. Build both sides again. Data in such a layout that a game saved with an earlier
   Bloodmoon may need that one to be read.
+- `bloodmoon lint` has two more rules of typescript-eslint, both off until you name them: `consistent-type-assertions` wants
+  every `<T>x` as `x as T`, or the other way round, and `no-duplicate-type-constituents` finds a type that is there twice, as in
+  `string | number | string`. Both have a fix, the first one only towards `x as T`.
 - With `declaration`, the members of a union come in roblox-ts's order in more places.
-- Types are read when something asks for them. Some small projects build in half the processor time or less, and most of the
-  others in about the same as before.
 - The type checks are closer to TypeScript's for conditional types, mapped types and types that lead back to themselves. Some
   correct programs that were refused compile now, such as a class whose base asks for the names of its own members. Some wrong
   ones are refused, as by roblox-ts: two uses of a generic alias whose arguments do not fit, or a type that cannot be a key.
+- Types are read when something asks for them. Some small projects build in half the processor time or less, and most of the
+  others in about the same as before.
+- Rules of a project's own can ask what stands elsewhere in the same file, with `elsewhere` and `not elsewhere`, and take a list
+  of patterns for each condition. Two more [rules to copy](docs/lint-examples.md) use it: `parent-last` and
+  `players-already-there`.
 
 ## 0.1.0-alpha.3
 
