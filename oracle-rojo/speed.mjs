@@ -1,8 +1,8 @@
-// node oracle-rojo/speed.mjs --bloodmoon PROGRAM [--sizes few,medium] [--ways stock,bloodmoon] [--edits 20]
+// node oracle-rojo/speed.mjs --bloodmoon PROGRAM [--sizes few,medium] [--ways stock,bloodmoon,live] [--edits 20]
 // How long from saving a `.ts` to its change on the socket that Studio's plugin listens to, in milliseconds:
 //   stock      rbxtsc -w, with rojo serve
 //   bloodmoon  bloodmoon -w, with rojo serve
-//   live       bloodmoon -w --serve: not there yet
+//   live       bloodmoon -w --serve
 // All ways run side by side, each on a copy of its own, and take turns: one edit each, then the next. Each
 // edit gives a constant a value it never had. `written` is when the compiler had written the Luau, `sent` how
 // long after that the change came. Sizes: `few`, or one of the benchmark game's: small, medium, large.
@@ -22,13 +22,9 @@ const args = process.argv.slice(2);
 const option = (name, otherwise) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : otherwise);
 const bloodmoon = path.resolve(option("bloodmoon", "bloodmoon"));
 const sizes = option("sizes", "few,medium").split(",");
-const ways = option("ways", "stock,bloodmoon").split(",");
+const ways = option("ways", "stock,bloodmoon,live").split(",");
 const edits = Number(option("edits", "20"));
 const rojo = path.join(import.meta.dirname, "bin", process.platform === "win32" ? "rojo.exe" : "rojo");
-if (ways.includes("live")) {
-	console.error("bloodmoon -w --serve is not there yet");
-	process.exit(2);
-}
 
 /** The packages of the game, stock roblox-ts among them. */
 function packages() {
@@ -66,7 +62,16 @@ function project(dir, size) {
 	return "server/main.server.ts";
 }
 
-/** A compiler that watches and a server beside it, in a project of their own. */
+/** Waits for the end of the first build of `program`, which has `said` something so far. */
+async function built(way, said, program) {
+	for (let i = 0; !/Found \d+ error/.test(said()); i++) {
+		if (program.exitCode !== null || i > 6000) throw new Error(`${way} does not watch: ${said()}`);
+		await sleep(50);
+	}
+	if (!/Found 0 errors/.test(said())) throw new Error(`${way} finds errors: ${said()}`);
+}
+
+/** A compiler that watches and a server, beside it or in it, in a project of their own. */
 class Pair {
 	static async start(way, size) {
 		const p = new Pair();
@@ -75,17 +80,18 @@ class Pair {
 		p.file = project(p.dir, size);
 		p.original = fs.readFileSync(path.join(p.dir, "src", p.file), "utf8");
 		p.output = path.join(p.dir, outputOf(p.file).replaceAll(path.sep, "/"));
-		const [of, ...words] = way === "stock" ? [process.execPath, path.join(modules, "roblox-ts/out/CLI/cli.js"), "build", "-w", "-p", p.dir] : [bloodmoon, "-w", "-p", p.dir];
-		p.compiler = spawn(of, words, { cwd: p.dir, stdio: ["ignore", "pipe", "pipe"] });
 		running.push(p);
-		let said = "";
-		for (const out of [p.compiler.stdout, p.compiler.stderr]) out.on("data", d => (said += d));
-		for (let i = 0; !/Found \d+ error/.test(said); i++) {
-			if (p.compiler.exitCode !== null || i > 6000) throw new Error(`${way} does not watch: ${said}`);
-			await sleep(50);
+		if (way === "live") {
+			p.served = await Served.start(bloodmoon, ["-w", "--serve", "--port", "PORT", "-p", p.dir]);
+			await built(way, () => p.served.said, p.served.process);
+		} else {
+			const [of, ...words] = way === "stock" ? [process.execPath, path.join(modules, "roblox-ts/out/CLI/cli.js"), "build", "-w", "-p", p.dir] : [bloodmoon, "-w", "-p", p.dir];
+			p.compiler = spawn(of, words, { cwd: p.dir, stdio: ["ignore", "pipe", "pipe"] });
+			let said = "";
+			for (const out of [p.compiler.stdout, p.compiler.stderr]) out.on("data", d => (said += d));
+			await built(way, () => said, p.compiler);
+			p.served = await Served.start(rojo, ["serve", p.dir, "--port", "PORT"]);
 		}
-		if (!/Found 0 errors/.test(said)) throw new Error(`${way} finds errors: ${said}`);
-		p.served = await Served.start(rojo, ["serve", p.dir, "--port", "PORT"]);
 		const { messageCursor } = decode((await p.served.ask("GET", `/api/read/${p.served.info.rootInstanceId}`)).body);
 		await p.served.listen(messageCursor, bytes => p.take?.(bytes, performance.now()));
 		return p;
@@ -113,7 +119,7 @@ class Pair {
 
 	stop() {
 		this.served?.stop();
-		this.compiler.kill("SIGKILL");
+		this.compiler?.kill("SIGKILL");
 	}
 }
 

@@ -1,0 +1,37 @@
+namespace bloodmoon
+
+/// Builds the project of [[lay]] once more, as a watch does. Answers what it handed over, and in how many pieces.
+priv fn hand_over(mut held: project.Held, handed: std.sync.Shared<std.sync.Mutex<place.serve.Handed>>, mut last: u64) -> (Vec<str>, u64) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    let _ = project.build_with(project.command(["-p", HOME.clone()], "/work")?, mut held)?
+    let (paths, build) = handed.with_mutex { mut h => h.take() }
+    let pieces = if build > last { build - last } else { 0 }
+    last = std.num.max(build, last)
+    (paths, pieces)
+}
+
+test "a build hands over all its Luau at once" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let poll = provide { std.sys.Host } { std.sys.Poll.open()? }
+    let bell = provide { std.sys.Host } { poll.waker(place.serve.NEWS)? }
+    defer std.sys.Waker.release(move bell)
+    let handed = std.sync.Shared.new_mutex<place.serve.Handed>(place.serve.Handed {})
+    defer std.sync.Shared.release_mutex(move handed)
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        provide { place.serve.Passing(handed.share(), bell.share()) } {
+            lay()?
+            write_at("$HOME/src/c.ts", "export const c = 1;\n")?
+            let held = project.Held { given: .Some(shared), is_kept: true, is_partial: true }
+            let last: u64 = 0
+            let _ = hand_over(mut held, handed, mut last)?
+            for i in 2..5 {
+                for name in ["a", "c"] { write_at("$HOME/src/$name.ts", "export const $name = $i;\n")? }
+                // What the test itself wrote.
+                let _ = std.sys.Fs.exists(HOME)?
+                last = handed.with_mutex({ mut h => h.take() }).1
+                let (paths, pieces) = hand_over(mut held, handed, mut last)?
+                assert pieces == 1
+                for name in ["a", "c"] { assert paths.contains("$HOME/out/$name.luau") }
+            }
+        }
+    }
+}

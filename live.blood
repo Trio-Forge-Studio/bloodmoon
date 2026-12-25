@@ -1,0 +1,82 @@
+namespace bloodmoon
+
+// `bloodmoon -w --serve`: the compiler and the server in one program.
+
+/// The words of a command line with `--serve`: those for the compiler, and those for the server.
+priv fn split_words(args: Vec<str>) -> (Vec<str>, Vec<str>) {
+    let own: Vec<str> = []
+    let served: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let word = args[i].clone()
+        i += 1
+        if word == "--serve" { continue }
+        let name = word[..word.find("=") ?? word.len()]
+        if name == "--port" || name == "--address" || name == "--allowed-hosts" {
+            let has_value = name != word
+            served.push(word)
+            if !has_value && i < args.len() {
+                served.push(args[i].clone())
+                i += 1
+            }
+        } else {
+            own.push(move word)
+        }
+    }
+    (own, served)
+}
+
+/// The Rojo project that the compiler goes by.
+priv fn project_to_serve(words: Vec<str>) -> str needs { std.sys.Fs } fails { project.Refused, std.sys.IoError } {
+    let cmd = project.command(words, ".")?
+    let config = project.load(project.find_config(cmd)?)?
+    let given = project.options_of(config.rbxts, cmd.given)?.rojo
+    if given != "" { return rojo.join(project.real_path(cmd.here), given) }
+    let (found, _) = rojo.find_config(config.dir)?
+    found ?? config.dir
+}
+
+/// Builds the project after each change, and serves it to Studio. Answers the exit status.
+priv fn build_and_serve(args: Vec<str>, style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
+    let (words, for_server) = split_words(args)
+    let why = try {
+        if !project.is_watch(words) { fail place.Wrong { text: "--serve goes with -w. To serve what is built already: bloodmoon serve" } }
+        let path = project_to_serve(words)?
+        let all = ["serve", path]
+        all.append_move(for_server)
+        let asked = match place.read_words(all) {
+            .Ok(asked) => asked
+            .Err(text) => fail place.Wrong { text }
+        }
+        // What is wrong with the port should not wait for the first build.
+        let hosts = place.serve.hosts_of(asked, place.files.settings_at(path)?)?
+        let at = place.serve.listen(hosts)?
+        defer std.sys.Net.close_quiet(move at)
+        let poll = std.sys.Poll.open()?
+        let bell = poll.waker(place.serve.NEWS)?
+        defer std.sys.Waker.release(move bell)
+        let handed = std.sync.Shared.new_mutex<place.serve.Handed>(place.serve.Handed {})
+        defer std.sync.Shared.release_mutex(move handed)
+        scope {
+            let _server = fork { place.serve.stand_by(path, mut poll, bell, at, hosts, handed) }
+            // Only the system knows how to stop a server that waits.
+            std.sys.Process.exit(provide { place.serve.Passing(handed.share(), bell.share()) } { project.keep_building(words, ".", style, project.own_stamp()) })
+        }
+        ""
+    } catch {
+        refused: project.Refused => {
+            let _ = project.tell(refused.show(style))
+            return 1
+        }
+        place.Problem { path, text } => "$path: $text"
+        place.Wrong { text } => text
+        std.sys.IoError { kind, path } => "$path: ${kind.message()}"
+    }
+    std.sys.Stdio.eprintln("error bloodmoon: $why")
+    1
+}
+
+test "the words for the server" {
+    let (own, served) = split_words(["-w", "--serve", "--port", "5", "-p", "a", "--allowed-hosts=x,y", "--address"])
+    assert own == ["-w", "-p", "a"] && served == ["--port", "5", "--allowed-hosts=x,y", "--address"]
+}
