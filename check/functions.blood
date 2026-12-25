@@ -305,14 +305,14 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
     // Until then it takes as many arguments as it is written with.
     let soon: Vec<SigParam> = []
     for p in params {
-        let .Param { name, init, opt, rest, .. } = a.nodes[p].data else { continue }
+        let .Param { name, ty, init, opt, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This { continue }
-        soon.push(SigParam { name: "param", ty: ANY, opt: opt || init is .Some(_), rest, filled: init is .Some(_) })
+        soon.push(SigParam { name: "param", held: if ty is .Some(_) { LATE } else { ANY }, opt: opt || init is .Some(_), rest, filled: init is .Some(_) })
     }
     c.t.sigs[sig].params = move soon
-    // Only a default can ask for it by then. TypeScript reads what is written in order.
-    let open = params.any({ p => a.nodes[p].data is .Param { ty: .None, .. } })
-    if open && ret is .Some(r) && !asks_params(a, r) { c.t.sigs[sig].ret = c.type_node(a, r) }
+    // What is written waits, and a default may ask for it by then.
+    c.t.sigs[sig].uses = c.sig_uses(a, func, formal)
+    c.t.sigs[sig].pending = ret is .Some(_)
     for p in params {
         let .Param { name, ty, init, opt, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This {
@@ -324,7 +324,8 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
         }
         let declared: u32 = ANY
         if ty is .Some(t) {
-            declared = c.type_node(a, t)
+            // Whether a rest parameter is a tuple decides how many arguments there can be.
+            declared = if rest && !(a.nodes[t].data is .TArray(_)) { c.type_node(a, t) } else { LATE }
         } else if init is .Some(e) {
             if has_context(a, func) { let _ = c.f.unread_defaults.insert(p) } else { declared = c.open_default(a, func, p, name, e) }
         } else if rest && a.nodes[name].data is .Ident(_) && !has_context(a, func) {
@@ -340,36 +341,21 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
             c.tell_circled(p)
         }
         let text = pattern_text(a, name)
-        if text == guarded && to is .Some(t) { guard = .Some(Guard { param: out.len(), ty: c.type_node(a, t) }) }
-        out.push(SigParam { name: move text, ty: declared, opt: opt || init is .Some(_), rest, filled: init is .Some(_) || (opt && ty is .None && !(a.nodes[name].data is .Ident(_))), near: opt && ty is .Some(_) })
+        if text == guarded && to is .Some(_) { guard = .Some(Guard { param: out.len(), ty: LATE }) }
+        if declared != LATE { c.t.sigs[sig].params[out.len()].held = declared }
+        out.push(SigParam { name: move text, held: declared, opt: opt || init is .Some(_), rest, filled: init is .Some(_) || (opt && ty is .None && !(a.nodes[name].data is .Ident(_))), near: opt && ty is .Some(_) })
     }
-    if guarded == "this" && to is .Some(t) { guard = .Some(Guard { param: THIS_PARAM, ty: c.type_node(a, t) }) }
-    let answer = if ret is .Some(r) { c.written_ret(a, sig, r) } else { ANY }
+    if guarded == "this" && to is .Some(_) { guard = .Some(Guard { param: THIS_PARAM, ty: LATE }) }
     let inferred = ret is .None && body is .Some(_)
     c.note_defaults(a, formal)
-    c.t.sigs[sig] = Sig { type_params: move formal, this_ty, params: move out, ret: answer, pending: inferred, inferred, guard, node: func, is_method }
+    // A default may have asked for some of it.
+    for i in 0..out.len() { out[i].held = c.t.sigs[sig].params[i].held }
+    let uses = c.t.sigs[sig].uses.clone()
+    let answer = c.t.sigs[sig].ret
+    let pending = inferred || (ret is .Some(_) && c.t.sigs[sig].pending)
+    c.t.sigs[sig] = Sig { type_params: move formal, this_ty, params: move out, ret: answer, pending, inferred, guard, node: func, is_method, uses: move uses }
     c.t.filling -= 1
     sig
-}
-
-/// What the return type `ret` of `sig` says. `typeof x` in it may ask what `sig` returns.
-priv fn Checker.written_ret(mut c: Checker, a: syntax.Ast, sig: u32, ret: u32) -> u32 {
-    if c.is_lib(ret) || !asks_params(a, ret) || !c.ask(c.t.sigs[sig].node) { return c.type_node(a, ret) }
-    c.t.sigs[sig].pending = true
-    let ty = c.type_node(a, ret)
-    c.t.sigs[sig].pending = false
-    if c.answered() { return ty }
-    c.circle(ret, 2577, "Return type annotation circularly references itself.")
-    ANY
-}
-
-/// Whether a return type may lead to the parameters.
-priv fn asks_params(a: syntax.Ast, id: u32) -> bool {
-    if a.nodes[id].data is .TTypeof { .. } | .TPred { .. } | .TAsserts { .. } { return true }
-    for child in a.children(id) {
-        if asks_params(a, child) { return true }
-    }
-    false
 }
 
 /// The signatures a function's declarations give it. An implementation is not one of them
@@ -439,9 +425,10 @@ priv fn Checker.either_sig(mut c: Checker, a: syntax.Ast, given: Vec<u32>) -> Op
         if out.params[i].rest { continue }
         let types: Vec<u32> = []
         for sig in sigs { types.push(c.param_at(a, sig, i) ?? UNKNOWN) }
-        out.params[i].ty = c.t.union(types)
+        out.params[i].held = c.t.union(types)
     }
     out.ret = c.t.intersection(rets)
+    out.pending = false
     out.guard = .None
     out.type_params = move formal
     .Some(c.t.sig(move out))
@@ -453,6 +440,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     let .Func { kind, params, type_params, ret, .. } = a.nodes[id].data else { return ANY }
     c.meet_params(a, id)
     let own = c.signature(a, id)
+    c.read_sig(a, own)
     // `function` in an object literal is a method, as it is for roblox-ts.
     if kind is .Expr && c.t.sigs[own].this_ty is .None && a.nodes[a.parent(a.skip_up(id))].data is .Prop { .. } { c.t.sigs[own].is_method = true }
     let sensitive = is_sensitive(a, id)
@@ -511,11 +499,12 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
             if at > written && !rest { next.params[at - 1].opt = true }
         } else if model is .Some(m) && sensitive && type_params.len() == 0 {
             if rest {
+                c.read_params(a, m)
                 let list = c.t.sigs[m].params.clone()
                 // The places of its elements are known once the list is.
                 if k is .Some(n) && !loose && list.len() > 0 && list[list.len() - 1].rest {
-                    let whole = c.fix_in(a, n, list[list.len() - 1].ty)
-                    list[list.len() - 1].ty = whole
+                    let whole = c.fix_in(a, n, list[list.len() - 1].held)
+                    list[list.len() - 1].held = whole
                 }
                 given = .Some(c.rest_from(a, c.spelled_out(a, list), at - 1))
             } else {
@@ -526,13 +515,13 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
             if init is .Some(e) {
                 if c.f.unread_defaults.remove(p) {
                     let own_ty = c.open_default(a, id, p, name, e)
-                    c.t.sigs[own].params[at - 1].ty = own_ty
-                    next.params[at - 1].ty = own_ty
+                    c.t.sigs[own].params[at - 1].held = own_ty
+                    next.params[at - 1].held = own_ty
                 }
                 if c.i.mode & INFERRING == 0 { c.tell_circled(p) }
                 continue
             }
-            next.params[at - 1].ty = if rest {
+            next.params[at - 1].held = if rest {
                 c.rest_pattern_type(a, name)
             } else {
                 let whole = c.pattern_type(a, name)
@@ -548,7 +537,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
         let is_pattern = a.nodes[name].data is .ObjPat(_) | .ArrPat(_)
         c.f.slots.insert(p, g)
         if called is .Some(_) {
-            next.params[at - 1].ty = g
+            next.params[at - 1].held = g
             continue
         }
         if k is .Some(n) { g = if loose { c.peek_in(a, n, g) } else { c.fix_in(a, n, g) } }
@@ -562,7 +551,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
         }
         // Where nothing is known, the pattern says what there is.
         if g == UNKNOWN && is_pattern { g = c.pattern_type(a, name) }
-        next.params[at - 1].ty = g
+        next.params[at - 1].held = g
     }
     if model is .Some(m) && sensitive {
         if next.this_ty is .None && c.t.sigs[m].this_ty is .Some(this) {
@@ -579,8 +568,8 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     c.f.sigs.insert(id, sig)
     c.f.made.insert(sig, Making { wanted: want, around, at: k, mode: c.i.mode & INFERRING })
     c.wait(id)
-    // What it returns is part of what the call around it learns from it.
-    if ret is .None && model is .Some(m) && k is .Some(_) {
+    // TypeScript reads what it returns as soon as its context is known, also where no call learns from it.
+    if ret is .None && model is .Some(m) {
         let unasked = c.may_return_any(a, m)
         if unasked { c.f.unasked.push(id) }
         let _ = c.ret_of(a, sig)
@@ -601,8 +590,9 @@ priv fn Checker.rebound_in(mut c: Checker, a: syntax.Ast, k: u64, model: u32, lo
     let from: Vec<u32> = []
     let to: Vec<u32> = []
     for p in own {
+        let .Some(b) = c.bound(a, p) else { continue }
         let kind = c.t.kinds[p].clone()
-        let .Param { sym, name, bound: .Some(b) } = kind else { continue }
+        let .Param { sym, name, .. } = kind else { continue }
         if !c.t.mentions(b, open) && !c.t.mentions(b, from) { continue }
         let held = if loose { c.peek_in(a, k, b) } else { c.fix_in(a, k, b) }
         let limit = c.subst(a, held, from, to)
@@ -626,7 +616,7 @@ priv fn Checker.infer_written(mut c: Checker, a: syntax.Ast, func: u32, own: Sig
         if a.nodes[name].data is .This { continue }
         if rest { break }
         if ty is .Some(_) && c.param_at(a, model, at) is .Some(slot) {
-            let mine = own.params[at].ty
+            let mine = own.params[at].held
             if opt || init is .Some(_) { mine = c.t.union([mine, UNDEFINED]) }
             c.infer_in(a, k, mine, slot, 0)
         }
@@ -738,7 +728,7 @@ priv fn Checker.same_making(c: Checker, id: u32, next: Sig, want: Option<u32>, a
     if made.around != around || made.wanted != want || c.t.sigs[old].this_ty != next.this_ty { return .None }
     if c.t.sigs[old].type_params != next.type_params { return .None }
     for i in 0..next.params.len() {
-        if c.t.sigs[old].params[i].ty != next.params[i].ty { return .None }
+        if c.t.sigs[old].params[i].held != next.params[i].held { return .None }
     }
     .Some(old)
 }
@@ -821,6 +811,7 @@ pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
         return ret
     }
     if c.t.sigs[sig].parts.len() > 0 { return c.any_ret(a, sig) }
+    if c.written_ret(a, sig) is .Some(ret) { return ret }
     let func = c.t.sigs[sig].node
     if c.is_asked(func) && c.told_return(a, func) is .Some(ty) { return ty }
     if !c.ask(func) { return ANY }
@@ -1066,8 +1057,8 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32) {
     let _ = c.done.insert(func)
     c.f.running.push(sig)
     c.bind_params(a, sig)
-    let whole: Option<u32> = if ret is .Some(_) { .Some(c.t.sigs[sig].ret) } else { c.setter_takes(a, func) }
-    if ret is .Some(r) { c.check_return_type(a, func, r, c.t.sigs[sig].ret) } else { let _ = c.outer_return(a, func, VOID) }
+    let whole: Option<u32> = if ret is .Some(_) { .Some(c.ret_of(a, sig)) } else { c.setter_takes(a, func) }
+    if ret is .Some(r) { c.check_return_type(a, func, r, c.ret_of(a, sig)) } else { let _ = c.outer_return(a, func, VOID) }
     let declared = c.inner_return(a, func, whole)
     let wanted = c.wanted_return(a, sig)
     if a.nodes[body].data is .Block(stmts) {
@@ -1105,7 +1096,7 @@ priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32) {
             c.node_ty[name] = c.t.sigs[sig].this_ty ?? ANY
             continue
         }
-        let held = c.t.sigs[sig].params[at].ty
+        let held = c.param_ty(a, sig, at)
         at += 1
         // A pattern with names takes apart what is there: that it may be missing is reported.
         let may_lack = if a.nodes[name].data is .Ident(_) { ty is .Some(_) || !rest } else { ty is .Some(_) && takes_nothing(a, name) }

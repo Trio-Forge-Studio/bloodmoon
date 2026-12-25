@@ -270,15 +270,16 @@ priv fn Checker.inner_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
             c.circle(written, 2313, "Type parameter '$name' has a circular constraint.")
         }
     }
-    if c.ops.bounding.len() == 0 || c.ops.circled == circles { c.ops.bounds.insert(ty, out) }
+    // While a bound is being read, what depends on it is not known yet.
+    if (c.ops.bounding.len() == 0 || c.ops.circled == circles) && c.t.reading == 0 { c.ops.bounds.insert(ty, out) }
     out
 }
 
 priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     let kind = c.t.kinds[ty].clone()
     match kind {
-        .Param { name, bound, .. } => {
-            let .Some(b) = bound else { return .None }
+        .Param { name, .. } => {
+            let .Some(b) = c.bound(a, ty) else { return .None }
             if name == "this" { .Some(b) } else { c.inner_bound(a, b) }
         }
         .Union(items) => {
@@ -341,6 +342,14 @@ priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
 /// An indexed access worked out further without knowing its type parameters.
 pub fn Checker.simpler(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     let .Access { object, index } = c.t.kinds[ty] else { return .None }
+    if c.ops.simpler.lookup(ty) is .Some(known) { return known }
+    let before = c.stir()
+    let out = c.find_simpler(a, ty, object, index)
+    if c.is_calm(before) && c.t.reading == 0 { c.ops.simpler.insert(ty, out) }
+    out
+}
+
+priv fn Checker.find_simpler(mut c: Checker, a: syntax.Ast, ty: u32, object: u32, index: u32) -> Option<u32> {
     let unsure = c.t.unsure.contains(ty)
     if c.t.is_union(index) {
         let out: Vec<u32> = []
@@ -389,7 +398,7 @@ pub fn Checker.simplest(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
 pub fn Checker.limit_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     let kind = c.t.kinds[ty].clone()
     match kind {
-        .Param { bound, .. } => bound
+        .Param { .. } => c.bound(a, ty)
         .Access { object, index } => {
             if index == NEVER { return .Some(NEVER) }
             if c.simpler(a, ty) is .Some(s) { return .Some(s) }

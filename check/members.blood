@@ -71,6 +71,25 @@ pub fn Checker.key_from(mut c: Checker, ty: u32) -> Option<(str, u32)> {
     }
 }
 
+/// Whether something may ask what `sym` holds without being able to list it: whether it is empty, or can be
+/// called. An interface with other members is neither, and TypeScript lists those when they are asked for.
+pub fn Checker.is_asked_unlisted(c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    let some = false
+    for d in c.b.syms[sym].decls {
+        match a.nodes[d].data {
+            .Interface { members, .. } => {
+                for m in members {
+                    if a.nodes[m].data is .MCall(_) | .MNew(_) { return true }
+                    some = true
+                }
+            }
+            .Alias { .. } | .TObject(_) | .TFunc(_) | .TNew { .. } => { return true }
+            _ => {}
+        }
+    }
+    !some
+}
+
 /// Whether the interface or object type `sym` is known to declare nothing.
 pub fn Checker.is_empty(c: Checker, sym: u32) -> bool {
     let .Some(at) = c.ops.members_of.lookup(sym) else { return false }
@@ -318,9 +337,14 @@ pub fn Checker.bases_for(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>
 /// What the interfaces declared as `sym` extend, before their arguments are known.
 pub fn Checker.listed_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     if c.ops.listed.lookup(sym) is .Some(known) { return known.clone() }
-    let nodes = c.ops.members[c.list_members(a, sym)].bases.clone()
+    // Not by `list_members`: what five hundred classes extend is often asked without their members.
     let types: Vec<u32> = []
-    for n in nodes { types.push(c.type_node(a, n)) }
+    for d in c.b.syms[sym].decls.clone() {
+        let .Interface { bases, .. } = a.nodes[d].data else { continue }
+        for n in a.list(bases) {
+            if !is_no_name(a, n) { types.push(c.type_node(a, n)) }
+        }
+    }
     c.ops.listed.insert(sym, types.clone())
     types
 }
@@ -452,7 +476,7 @@ priv fn Checker.stands_for(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
 
 /// Whether the part `ty` of a union waits for a type parameter and can be nothing at all, as
 /// `Extract<5, T>` where `T` is text: a member of the union is not asked of it.
-priv fn Checker.is_nothing(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+pub fn Checker.is_nothing(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } && c.base_bound(a, ty) is .Some(b) && b == NEVER
 }
 
@@ -512,36 +536,7 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
             let .Some(limit) = c.base_bound(a, ty) else { return .None }
             if limit == ty || (c.t.kinds[limit] is .Inter(held) && held.any({ i => c.is_open(i) })) { .None } else { c.prop_for(a, limit, name, self_ty) }
         }
-        .Union(items) => {
-            let types: Vec<u32> = []
-            let out = Prop { name: name.clone(), ty: NEVER, opt: false, decl: 0 }
-            let some = false
-            // What one class hides is no property of a union, unless all have it from that class.
-            let hidden = false
-            let apart = false
-            for i in items {
-                let .Some(p) = c.prop_for(a, i, name, i) else {
-                    if c.is_nothing(a, i) { continue }
-                    c.meet_text(name)
-                    let .Some(ty) = c.missing_prop(a, i, name) else { return .None }
-                    types.push(ty)
-                    out.readonly = out.readonly || c.reads_only(a, i, name)
-                    apart = true
-                    continue
-                }
-                hidden = hidden || !(access_of(a, p.decl) is .Public)
-                apart = apart || (some && p.decl != out.decl)
-                some = true
-                types.push(p.ty)
-                out.opt = out.opt || p.opt
-                out.readonly = out.readonly || p.readonly
-                if out.decl == 0 { out.decl = p.decl }
-                out.key = p.key
-            }
-            if !some || (hidden && apart) { return .None }
-            out.ty = c.t.union(types)
-            .Some(out)
-        }
+        .Union(items) => c.prop_of_union(a, ty, items, name)
         _ => {
             let up = c.stands_for(a, ty)
             if up == ty { .None } else { c.prop_for(a, up, name, self_ty) }
@@ -619,26 +614,10 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
             out
         }
         .Union(items) => {
+            if !typed { return c.heads_of_union(a, ty, items) }
             let out: Vec<Prop> = []
             for p in c.gather(a, items[0], items[0], false) {
-                if typed {
-                    if c.prop_for(a, ty, p.name, self_ty) is .Some(whole) { out.push(whole) }
-                    continue
-                }
-                let whole = p.clone()
-                let shared = for other in items {
-                    let .Some(q) = c.has_prop(a, other, p.name) else {
-                        if c.is_nothing(a, other) { continue }
-                        c.meet_text(p.name)
-                        break false
-                    }
-                    if q.decl != p.decl && !(access_of(a, p.decl) is .Public && access_of(a, q.decl) is .Public) { break false }
-                    whole.opt = whole.opt || q.opt
-                    whole.readonly = whole.readonly || q.readonly
-                } else {
-                    true
-                }
-                if shared { out.push(whole) }
+                if c.prop_of_union(a, ty, items, p.name) is .Some(whole) { out.push(whole) }
             }
             out
         }
@@ -667,6 +646,7 @@ pub fn Checker.has_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Op
 
 priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_ty: u32) -> Option<Prop> {
     let kind = c.t.kinds[ty].clone()
+    if c.no_infer_of(ty) is .Some(inner) { return c.has_prop_for(a, inner, name, self_ty) }
     match kind {
         .Ref { sym, args, .. } if !(c.b.syms[sym].kind is .Class) => {
             let m = c.list_members(a, sym)
@@ -677,21 +657,20 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
             .None
         }
         .Object(_) => c.prop(a, ty, name)
-        .Union(items) => {
-            let whole: Option<Prop> = .None
-            for i in items {
-                let .Some(p) = c.has_prop(a, i, name) else {
-                    if c.is_nothing(a, i) { continue }
-                    c.meet_text(name)
-                    return .None
-                }
-                let out = whole ?? p.clone()
-                out.opt = out.opt || p.opt
-                out.readonly = out.readonly || p.readonly
-                whole = .Some(move out)
+        .Ref { sym, args, .. } => {
+            for p in c.t.shapes[c.own_shape(a, sym)].props {
+                if p.name == name { return .Some(Prop { lazy: false, ..p.clone() }) }
             }
-            whole
+            for base in c.bases_for(a, sym, args, self_ty) {
+                if c.has_prop_for(a, base, name, self_ty) is .Some(p) { return .Some(p) }
+            }
+            .None
         }
+        .Mapped { .. } => {
+            let least = c.mapped_least(a, ty)
+            if least == ty { c.mapped_head(a, ty, name) } else { c.has_prop(a, least, name) }
+        }
+        .Union(items) => c.head_of_union(a, ty, items, name)
         .Inter(items) => {
             let whole: Option<Prop> = .None
             for i in items {

@@ -3,14 +3,29 @@ namespace check
 // What TypeScript asks of the types a program writes, used or not: that arguments fit the
 // bounds of their parameters, that keys exist, and that tuples and mapped types are well formed.
 
-/// Checks every type written in the program. The bodies of aliases and the branches of
-/// conditional types are otherwise only looked at when something needs them.
-pub fn Checker.check_types(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
-    for i in files {
-        // What packages declare is theirs to check.
-        if a.files[i].origin != syntax.Origin.Module { continue }
-        for id in a.files[i].first..a.files[i].root + 1 { c.check_type(a, id) }
+/// Checks every type written in the file `i`, once the rest of it is checked. The bodies of aliases
+/// and the branches of conditional types are otherwise only looked at when something needs them.
+pub fn Checker.check_types(mut c: Checker, a: syntax.Ast, i: u64) {
+    for id in a.files[i].first..a.files[i].root + 1 {
+        if !(c.ops.sound.get_cloned(id.to_u64()) ?? false) { c.check_type(a, id) }
     }
+}
+
+/// Checks the type `id` where it stands. What is wrong is said again at the end of the file, as
+/// nothing may be reported here.
+pub fn Checker.check_in_place(mut c: Checker, a: syntax.Ast, id: u32) {
+    if c.is_lib(id) || (c.ops.sound.get_cloned(id.to_u64()) ?? false) { return }
+    // The parameter it is about may have no type yet.
+    if a.nodes[id].data is .TPred { .. } | .TAsserts { .. } { return }
+    let site = c.site
+    let count = c.ops.count
+    let told = c.ops.told
+    c.check_type(a, id)
+    c.site = site
+    c.ops.count = count
+    if c.ops.told > told { return }
+    if c.ops.sound.len() == 0 { c.ops.sound = [false for _ in a.nodes] }
+    c.ops.sound[id] = true
 }
 
 priv fn Checker.check_type(mut c: Checker, a: syntax.Ast, id: u32) {
@@ -31,6 +46,7 @@ priv fn Checker.check_type(mut c: Checker, a: syntax.Ast, id: u32) {
         .TMapped { param, renamed, ty, .. } => {
             if a.nodes[param].data is .TypeParam { bound: .Some(keys), .. } {
                 let key = c.type_param(a, param)
+                let _ = c.bound(a, key)
                 if c.ops.circular.contains(key) {
                     c.report(keys, 2313, "Type parameter '${c.t.show(key)}' has a circular constraint.")
                 } else if renamed is .None {
@@ -153,8 +169,7 @@ priv fn Checker.check_args(mut c: Checker, a: syntax.Ast, formal: Vec<u32>, args
     }
     for i in 0..args.len() {
         if i >= formal.len() { return }
-        let kind = c.t.kinds[formal[i]].clone()
-        let .Param { bound: .Some(b), .. } = kind else { continue }
+        let .Some(b) = c.bound(a, formal[i]) else { continue }
         let limit = c.subst(a, b, formal, actual)
         if !c.assignable(a, known[i], limit) {
             // `keyof E` has the keys that a conditional type around it says `E` has.
@@ -340,7 +355,7 @@ priv fn Checker.known_key(mut c: Checker, a: syntax.Ast, param: u32, at: u32, mu
     let map = a.parent(param)
     if at != param && !from.contains(key) {
         let root = c.map_root(a, map)
-        if root.renamed is .None && root.over is .Some(i) && c.bound_of_param(root.outer[i]) is .Some(limit) {
+        if root.renamed is .None && root.over is .Some(i) && c.bound(a, root.outer[i]) is .Some(limit) {
             // What an array maps, and not the methods it has.
             if limit != NEVER && c.t.parts(limit).all({ p => c.is_list(p) }) {
                 from.push(key)
@@ -354,10 +369,6 @@ priv fn Checker.known_key(mut c: Checker, a: syntax.Ast, param: u32, at: u32, mu
     if known == plain || from.contains(key) { return }
     from.push(key)
     to.push(c.intersect(a, [known, key]))
-}
-
-priv fn Checker.bound_of_param(c: Checker, ty: u32) -> Option<u32> {
-    if c.t.kinds[ty] is .Param { bound, .. } { bound } else { .None }
 }
 
 /// Adds what holds once `check` fits `bound`.
