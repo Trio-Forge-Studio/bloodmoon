@@ -1,0 +1,37 @@
+namespace check
+
+/// How many types are made for a call that checks what it is given against a union of `n` keys
+/// and of objects that hold them, as libraries do that say in words what is wrong.
+priv fn types_made(n: u64) -> u64 fails { syntax.Syntax } {
+    let src = ""
+    let keys: Vec<str> = []
+    for i in 0..n {
+        src.push("interface K$i { readonly name: \"k$i\"; readonly kind: 1 }\n")
+        keys.push("K$i")
+    }
+    src.push("type Key = ${std.text.join(keys, " | ")};\n")
+    src.push(r#"
+    type Record<K extends string, V> = { [P in K]: V };
+    interface AnyKey { readonly kind: 1 }
+    interface One { code: Key; up?: never }
+    interface Two { code?: never; up?: Key }
+    type Shape = Key | One | Two;
+    type Spec = Shape | AnyKey | { readonly [name: string]: unknown };
+    type Check<V> = V extends AnyKey ? (V extends Shape ? V : "no") : V extends object ? (V extends One | Two ? V : { [P in keyof V]: "no" }) : "no";
+    declare function make<const B extends Record<string, Spec> = {}>(given?: B & { [K in keyof B]: Check<B[K]> }): B;
+    declare const key: K1;
+    const made = make({ pad: { up: key } });
+    "#)
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", src)?
+    let c = check(a)
+    assert c.diags.len() == 0
+    c.t.kinds.len()
+}
+
+test "twice as many keys in the bound of a type parameter are twice the work" {
+    let none = types_made(2)?
+    let some = types_made(30)? - none
+    let twice = types_made(60)? - none
+    // What grows with the square gives four times as many.
+    assert twice <= some * 3
+}
