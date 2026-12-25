@@ -65,10 +65,24 @@ local function each(lists)
 	end
 	return out
 end
+local function counted(n)
+	local parts = { "a", n, true }
+	local count
+	local last
+	-- roblox-ts reads a field of this name, which a list of Luau lacks.
+	local _binding = parts
+	local _binding_1 = table.move(_binding, 2, #_binding, 1, {})
+	count = _binding_1.length
+	local _binding_2 = parts
+	local _binding_3 = table.move(_binding_2, 2, #_binding_2, 1, {})
+	last = _binding_3[2]
+	return tostring(#{ count == n, last }) .. `{last}`
+end
 return {
 	copied = copied,
 	named = named,
 	known = known,
 	inside = inside,
 	each = each,
+	counted = counted,
 }

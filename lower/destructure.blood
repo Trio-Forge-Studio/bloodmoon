@@ -164,7 +164,7 @@ pub fn Lower.no_any_target(mut l: Lower, a: syntax.Ast, left: u32) {
         l.refuse(left, rbxts.NO_ANY)
         return
     }
-    let .Array(items) = a.nodes[left].data else { return }
+    let items = flat_items(a, left)
     for item in items {
         let at = a.skip_down(item)
         let ty = match a.nodes[at].data {
@@ -181,6 +181,20 @@ pub fn Lower.no_any_target(mut l: Lower, a: syntax.Ast, left: u32) {
             return
         }
     }
+}
+
+/// The items of the list pattern `id`, with those of a list after a `...` in its place.
+priv fn flat_items(a: syntax.Ast, id: u32) -> Vec<u32> {
+    let .Array(items) = a.nodes[id].data else { return [] }
+    let out: Vec<u32> = []
+    for item in items {
+        if a.nodes[item].data is .Spread(rest) && a.nodes[a.skip_down(rest)].data is .Array(_) {
+            out.append_move(flat_items(a, a.skip_down(rest)))
+        } else {
+            out.push(item)
+        }
+    }
+    out
 }
 
 /// Whether `id` is an object pattern with a `...` that takes `any`, which makes all of it `any`.
@@ -274,6 +288,11 @@ pub fn Lower.scatter(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, patte
                 let first: Vec<luau.Stmt> = []
                 if a.nodes[items[n]].data is .Spread(target) {
                     let value = l.read_rest(mut first, r, n)
+                    // A pattern there reads a list, also where TypeScript knows how long it is.
+                    let place = a.skip_down(target)
+                    if is_pattern(a, place) && l.c.element_type(a, l.c.node_ty[place]) is .Some(elem) {
+                        l.c.node_ty[place] = l.c.array_of(elem)
+                    }
                     l.write_part(a, mut out, target, .None, move first, value)
                     continue
                 }

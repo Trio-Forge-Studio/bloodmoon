@@ -34,3 +34,13 @@ export function each(lists: string[][]) {
     for ([, ...names] of lists) out.push(names.join("+"));
     return out;
 }
+
+export function counted(n: number) {
+    const parts: [string, number, boolean] = ["a", n, true];
+    let count: number;
+    let last: string | number | boolean;
+    // roblox-ts reads a field of this name, which a list of Luau lacks.
+    [, ...{ length: count }] = parts;
+    [, ...[, last]] = parts;
+    return [count === n, last].size() + `${last}`;
+}
