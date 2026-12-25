@@ -26,6 +26,9 @@ pub struct Matching {
     pub priority: i64 = 0
     pub contra: bool = false
     bivariant: bool = false
+    /// Whether what a function takes is matched the other way round also where `strictFunctionTypes`
+    /// is off, as `infer` does.
+    always_strict: bool = false
     /// The best priority given out since it was last reset.
     best: i64 = NONE
     visited: Map<str, i64> = Map.new()
@@ -49,9 +52,9 @@ const CONTRA_COND: i64 = 64
 pub const RETURN_TYPE: i64 = 128
 const LITERAL_KEYS: i64 = 256
 
-/// What each of `params` must be for `source` to be `target`.
-pub fn Checker.match_types(mut c: Checker, a: syntax.Ast, source: u32, target: u32, params: Vec<u32>) -> Map<u32, u32> {
-    let m = Matching { found: [], params: params.clone(), whole: target }
+/// What each of `params` must be for `source` to be `target`. A condition with `infer` is `always_strict`.
+pub fn Checker.match_types(mut c: Checker, a: syntax.Ast, source: u32, target: u32, params: Vec<u32>, always_strict: bool) -> Map<u32, u32> {
+    let m = Matching { found: [], params: params.clone(), whole: target, always_strict }
     for p in params { m.found.push(Found { param: p }) }
     c.match_in(a, source, target, mut m)
     c.settled_matches(a, m)
@@ -737,7 +740,7 @@ priv fn Checker.solve_now(mut c: Checker, a: syntax.Ast, given: u32, held: u32, 
     // The key counts as one as well: `slot` may stand inside a type that only names its parts.
     let params: Vec<u32> = [slot]
     if c.t.kinds[slot] is .Access { index, .. } { params.push(index) }
-    c.match_types(a, given, held, params).lookup(slot) ?? UNKNOWN
+    c.match_types(a, given, held, params, false).lookup(slot) ?? UNKNOWN
 }
 
 /// The type whose mapping by `target` is `source`: what `T` is, given a `Partial<T>`.
@@ -941,10 +944,11 @@ pub fn Checker.at_bounds(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
 priv fn Checker.match_sig(mut c: Checker, a: syntax.Ast, mine: u32, wanted: u32, mut m: Matching) {
     let saved = m.bivariant
     m.bivariant = m.bivariant || a.nodes[a.parent(c.t.sigs[wanted].node)].data is .MMethod { .. }
-    m.contra = !m.contra
+    let contra = m.contra
+    if !c.loose_params || m.always_strict { m.contra = !contra }
     // Nothing is known of what a function that was passed over takes.
     if !c.t.sigs[mine].stub { c.each_param(a, mine, wanted, mut m) }
-    m.contra = !m.contra
+    m.contra = contra
     m.bivariant = saved
     if c.guard_of(a, wanted) is .Some(g) && c.guard_of(a, mine) is .Some(h) {
         c.match_in(a, h.ty, g.ty, mut m)
