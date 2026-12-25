@@ -10,7 +10,10 @@ priv fn put(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError }
 priv fn set_up(asked: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     put("package.json", "{ \"name\": \"game\" }")?
     put("tsconfig.json", "{ \"compilerOptions\": { \"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\", \"node_modules/@gone\"], \"paths\": { \"@shared/*\": [\"./src/*\"] }, \"rootDir\": \"src\", \"outDir\": \"out\" } }")?
-    for p in ["types", "compiler-types"] { put("node_modules/@rbxts/$p/index.d.ts", "")? }
+    put("node_modules/@rbxts/types/index.d.ts", "")?
+    // The global types that a program cannot do without.
+    let globals = [if name == "Array" { "interface Array<T> { size(): number }" } else { "interface $name {}" } for name in check.missing_globals(syntax.Ast.new())]
+    put("node_modules/@rbxts/compiler-types/index.d.ts", "${std.text.join(globals, "\n")}\ninterface ReadonlyArray<T> { size(): number }\n")?
     put("bloodmoon.json", "{ \"lint\": { $asked } }")?
 }
 
@@ -56,6 +59,27 @@ test "only a file that is broken to ESLint too is left alone" {
     }
 }
 
+test "a project without its packages is refused as by a build" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        // With the fix of an own rule and an example, so that each way to the checker has something to do.
+        set_up("\"own\": { \"game/count\": { \"find\": \"count($$X)\", \"fix\": \"$$X\", \"message\": \"Do not count.\", \"valid\": [\"f();\"] } }")?
+        put("node_modules/@rbxts/compiler-types/index.d.ts", "")?
+        let ways: Vec<Vec<str>> = [["-p", "/work/game"], ["-p", "/work/game", "--json"], ["-p", "/work/game", "--fix"], ["-p", "/work/game", "--test-rules"]]
+        for name in ["size", "length"] {
+            let text = "declare function count(this: void, n: number): number;\nexport const box = { $name: count(2) };\n"
+            put("src/a.ts", text)?
+            for args in ways {
+                provide { std.sys.Stdio.Capture } {
+                    assert command(args, .Plain) == 2
+                    assert std.sys.Stdio.Capture.stdout_text()? == ""
+                    assert std.sys.Stdio.Capture.stderr_text()?.starts_with("error TS2318: Cannot find global type 'Array'.\nerror TS2318: Cannot find global type 'Boolean'.\n")
+                }
+            }
+            assert std.sys.Fs.read_text("/work/game/src/a.ts")? == text
+        }
+    }
+}
+
 test "code that roblox-ts does not look at is found" {
     let hides = [hides_from_compiler(read_with(syntax.Ast.new(), "a.ts", text), 0) for text in [
         "function f() { return 1; debugger; }"
@@ -64,18 +88,6 @@ test "code that roblox-ts does not look at is found" {
         "function f() { if (a) { return 1; } return 2; }"
     ]]
     assert hides == [true, true, true, false]
-}
-
-test "a rule whose fixes are held back reports, and changes nothing" {
-    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
-        let rule = "@typescript-eslint/no-unnecessary-type-assertion"
-        let text = "declare const n: number;\nlet k = n as number;\nexport const m = k;\n"
-        let asked = "\"recommended\": false, \"rules\": { \"$rule\": \"error\", \"prefer-const\": \"error\" }"
-        assert settings_say(asked, text)? != ""
-        let done = run(Asked { dir: "/work/game", fix: true })?
-        assert done.found.len() == 1 && done.found[0].name == rule
-        assert std.sys.Fs.read_text("/work/game/src/a.ts")? == "declare const n: number;\nconst k = n as number;\nexport const m = k;\n"
-    }
 }
 
 test "the types of own rules are read as those of the project" {

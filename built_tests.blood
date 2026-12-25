@@ -1,0 +1,100 @@
+namespace bloodmoon
+
+// A project whose own output is in its program, as its `exclude` does not name it. The answers are
+// those of roblox-ts, which `node golden/back.mjs` asks again.
+
+const OWN: str = "/work/own"
+
+/// What is done to the project after a build that was right, and whether the next one is.
+priv struct After {
+    what: str
+    /// A file to write, or to take away when there is no text.
+    path: str
+    text: Option<str> = .None
+    is_ok: bool
+}
+
+priv fn own_config(more: str) -> str { "{ \"compilerOptions\": { $OPTIONS, \"declaration\": true$more }, \"exclude\": [\"pages\"] }" }
+
+priv fn lay_own(config: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: [(str, str); 10] = [
+        ("package.json", "{ \"name\": \"@rbxts/own\" }"),
+        ("tsconfig.json", config.clone()),
+        ("node_modules/@rbxts/types/index.d.ts", ""),
+        ("node_modules/@rbxts/compiler-types/index.d.ts", ""),
+        ("src/index.ts", "import { b } from \"./other\";\nexport const a = b;\n"),
+        ("src/other.ts", "export const b = 1;\n"),
+        ("src/lone.ts", "const unused = 1;\nexport const c = 2;\n"),
+        ("src/shared.d.ts", "interface Known { a: number }\n"),
+        ("src/uses.ts", "export const u: Known = { a: 1 };\n"),
+        ("src/hand.d.ts", "export declare const hand: number;\n")
+    ]
+    for f in files { put("$OWN/${f.0}", f.1)? }
+}
+
+const INCREMENTAL: str = ", \"incremental\": true"
+
+test "a build that has nothing to compile does not say that it cannot write over its own output" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let shared = installed()?
+        let all: Vec<After> = [
+            After { what: "nothing", path: "", is_ok: true },
+            After { what: "a note", path: "NOTES.txt", text: .Some("a note"), is_ok: true },
+            After { what: "options that change nothing in the sources", path: "tsconfig.json", text: .Some(own_config("$INCREMENTAL, \"noUnusedLocals\": true")), is_ok: true },
+            After { what: "a source gone that nothing imports", path: "src/lone.ts", is_ok: true },
+            After { what: "another global declaration", path: "src/shared.d.ts", text: .Some("interface Known { a: string }\n"), is_ok: true },
+            After { what: "the output gone", path: "out", is_ok: true },
+            After { what: "a global declaration gone", path: "src/shared.d.ts", is_ok: false },
+            After { what: "Luau gone", path: "out/lone.luau", is_ok: false },
+            After { what: "declarations gone", path: "out/lone.d.ts", is_ok: false },
+            After { what: "a new source", path: "src/new.ts", text: .Some("export const n = 1;\n"), is_ok: false },
+            After { what: "an edit", path: "src/other.ts", text: .Some("export const b = 3;\n"), is_ok: false },
+            After { what: "a source gone that one imports", path: "src/other.ts", is_ok: false },
+        ]
+        let same = true
+        for is_watching in [false, true] {
+            for one in all {
+                provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test } {
+                    lay_own(own_config(INCREMENTAL))?
+                    let held = project.Held { given: .Some(shared.clone()), is_kept: true, is_partial: true }
+                    // A note after it, and another, are no reason either.
+                    for n in 0..4 {
+                        if n == 1 {
+                            if one.text is .Some(text) { put("$OWN/${one.path}", text)? } else if one.path != "" { std.sys.Fs.remove_tree("$OWN/${one.path}")? }
+                        } else if n > 1 {
+                            put("$OWN/MORE.txt", "$n")?
+                        }
+                        std.sys.Clock.Test.advance(std.time.millis(5000))
+                        let args: Vec<str> = ["-p", OWN.clone()]
+                        let wanted = n == 0 || one.is_ok
+                        let said = ""
+                        let is_ok = if is_watching {
+                            provide { std.sys.Stdio.Null } { project.watched_build(args, OWN, .Plain, mut held).1 == 0 }
+                        } else {
+                            let whole = project.build_again(args, OWN, .Plain, .Some("me"), .Some(shared.clone()))
+                            said = whole.text.clone()
+                            whole.is_ok
+                        }
+                        if is_ok == wanted && (wanted || is_watching || said.contains("error TS5055: Cannot write file '$OWN/out/")) { continue }
+                        std.sys.Stdio.eprintln("after ${one.what}, build ${n + 1}${if is_watching { " of a watch" } else { "" }} says: $said")
+                        same = false
+                    }
+                }
+            }
+        }
+        assert same
+    }
+}
+
+test "without what roblox-ts keeps of a build, the next one cannot write over its own output" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let shared = installed()?
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test } {
+            lay_own(own_config(""))?
+            assert project.build_again(["-p", OWN.clone()], OWN, .Plain, .Some("me"), .Some(shared.clone())).is_ok
+            put("$OWN/NOTES.txt", "a note")?
+            std.sys.Clock.Test.advance(std.time.millis(5000))
+            assert !project.build_again(["-p", OWN.clone()], OWN, .Plain, .Some("me"), .Some(shared.clone())).is_ok
+        }
+    }
+}

@@ -49,7 +49,7 @@ pub fn Bound.visit_import_type(mut b: Bound, a: syntax.Ast, id: u32) {
 }
 
 /// Whether `file` exports `name`, but nothing stands behind it.
-priv fn Bound.is_lost(b: Bound, file: u32, name: str) -> bool {
+pub fn Bound.is_lost(b: Bound, file: u32, name: str) -> bool {
     let seen: Vec<(u32, str)> = []
     b.exports[file].at(name) is .Some(_) && b.exported(file, name, mut seen).lost
 }
@@ -79,7 +79,7 @@ pub fn Checker.import_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let .TImport { names, args, is_typeof, .. } = a.nodes[id].data else { return ANY }
     if is_typeof { return c.import_query(a, id) }
     let sym = c.b.of[id]
-    if sym == NO_SYM { return ANY }
+    if sym == NO_SYM { return ERROR }
     let name = if names.len() > 0 { a.text(names[names.len() - 1]) } else { c.b.syms[sym].name.clone() }
     c.named_now(a, id, name, args)
 }
@@ -87,9 +87,9 @@ pub fn Checker.import_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 priv fn Checker.import_query(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let .TImport { path, names, args, .. } = a.nodes[id].data else { return ANY }
     let file = c.b.asked(a, path)
-    if file == NO_SYM || !c.b.is_module(a, file) { return ANY }
+    if file == NO_SYM || !c.b.is_module(a, file) { return ERROR }
     let t = c.b.whole(a, path)
-    if t.lost { return ANY }
+    if t.lost { return ERROR }
     if t.value == NO_SYM {
         let name = a.spec_text(path)
         if names.len() == 0 {
@@ -107,7 +107,7 @@ priv fn Checker.import_query(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
         let name = a.text(names[0])
         let seen: Vec<(u32, str)> = []
         let held = c.b.exported(file, name, mut seen)
-        if held.lost && c.b.is_lost(file, name) { return ANY }
+        if held.lost && c.b.is_lost(file, name) { return ERROR }
         if held.value == NO_SYM {
             c.report(names[0], 2694, "Namespace '$shown' has no exported member '$name'.")
             return ANY
@@ -119,7 +119,7 @@ priv fn Checker.import_query(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
         ty = c.symbol_type(a, t.value)
     }
     for i in first..names.len() {
-        if ty == ANY { return ANY }
+        if c.t.is_any(ty) { return ty }
         let name = a.text(names[i])
         let .Some(p) = c.prop(a, ty, name) else {
             c.report(names[i], 2694, "Namespace '$shown' has no exported member '$name'.")

@@ -71,6 +71,25 @@ pub fn Checker.key_from(mut c: Checker, ty: u32) -> Option<(str, u32)> {
     }
 }
 
+/// Whether something may ask what `sym` holds without being able to list it: whether it is empty, or can be
+/// called. An interface with other members is neither, and TypeScript lists those when they are asked for.
+pub fn Checker.is_asked_unlisted(c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    let some = false
+    for d in c.b.syms[sym].decls {
+        match a.nodes[d].data {
+            .Interface { members, .. } => {
+                for m in members {
+                    if a.nodes[m].data is .MCall(_) | .MNew(_) { return true }
+                    some = true
+                }
+            }
+            .Alias { .. } | .TObject(_) | .TFunc(_) | .TNew { .. } => { return true }
+            _ => {}
+        }
+    }
+    !some
+}
+
 /// Whether the interface or object type `sym` is known to declare nothing.
 pub fn Checker.is_empty(c: Checker, sym: u32) -> bool {
     let .Some(at) = c.ops.members_of.lookup(sym) else { return false }
@@ -303,9 +322,14 @@ pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>)
 /// What the interfaces declared as `sym` extend, before their arguments are known.
 pub fn Checker.listed_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     if c.ops.listed.lookup(sym) is .Some(known) { return known.clone() }
-    let nodes = c.ops.members[c.list_members(a, sym)].bases.clone()
+    // Not by `list_members`: what five hundred classes extend is often asked without their members.
     let types: Vec<u32> = []
-    for n in nodes { types.push(c.type_node(a, n)) }
+    for d in c.b.syms[sym].decls.clone() {
+        let .Interface { bases, .. } = a.nodes[d].data else { continue }
+        for n in a.list(bases) {
+            if !is_no_name(a, n) { types.push(c.type_node(a, n)) }
+        }
+    }
     c.ops.listed.insert(sym, types.clone())
     types
 }

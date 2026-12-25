@@ -46,12 +46,27 @@ Two parts, in `place/serve/`, that know little of each other:
 A plugin that answers "build 42 is applied" needs a second door, and nothing else. Rojo's plugin says
 nothing of the kind: with it, a session knows what was sent, not what was applied.
 
-**New contents come in by one function**, `place.serve.changed(paths, build, shown, door)` in `feed.blood`: these files have
+**New contents come in by one function**, `place.serve.changed(paths, handed, shown, door)` in `feed.blood`: these files have
 changed, been made or gone. It reads the smallest parts of the tree that can tell (`spot.blood`), puts them in,
 and wakes the door. Without paths it reads the whole project. It reads through `std.sys.Fs` alone, so the
 compiler can give contents that are not on the disk yet with a layer of it. `serve` calls it when the system tells
 of a change and files have stayed as they are for 10 ms, 50 ms when something is gone or empty; and every 10 seconds
 without one, for places the system cannot tell of.
+
+**`bloodmoon -w --serve`** (`live.blood`, `place/serve/live.blood`) is both programs in one, with `--port`, `--address` and
+`--allowed-hosts`. The compiler runs as it does without `--serve`, but each build over a layer of `std.sys.Fs`, `Passing`,
+that notes the path of each file it opens to write. The layer is not around the waiting: under one, Blood does not let
+the system tell of changes, and the compiler would ask for the time of every file again and again. A build writes all its
+Luau in a row and then reads something, and that ends the row: the paths are handed over, and the thread of the door calls
+`changed` at once, without waiting for the system. So:
+
+- What one build writes in a row is one message. Files that are only copied are written one by one, after the Luau, and may be more.
+- What it writes where the served project has nothing, as its notes for the next build, is not handed over.
+- What it removes goes with what it writes next, or when the system tells of it.
+- What the system tells of is not taken in while a row is being written, and takes along what is handed over.
+- The door is open from the start, so that a port that is taken is known before the first build, but nobody is answered until the project
+  can be read. With the output of an earlier run that is at once, and otherwise after the first build.
+- Hand-overs are counted, and a change in the session has that number as its `build`.
 
 What ours does otherwise than Rojo, on purpose:
 
@@ -138,8 +153,18 @@ Every address but the machine's own gives a warning at the start.
 
 Rojo waits 50 ms after a file has changed, and needs 73 to 120 ms from the written file to the push (7.7.1, Windows,
 600 files). A second program that waits for files can hardly be better. The gain is in not waiting: the compiler knows
-which outputs it is writing and has them in memory. `node oracle-rojo/speed.mjs` is to measure, from the saved `.ts` to
-the message on the socket: `rbxtsc -w` with `rojo serve`, `bloodmoon -w` with `rojo serve`, and `bloodmoon -w --serve`.
+which outputs it is writing and has them in memory. `node oracle-rojo/speed.mjs --bloodmoon PROGRAM` measures, from the saved `.ts` to
+the message on the socket, `rbxtsc -w` with `rojo serve` and `bloodmoon -w` with `rojo serve`, and `bloodmoon -w --serve`.
+
+Milliseconds on Linux, the median of 20 edits, with Rojo 7.8.1. "Written" is when the Luau is on the disk:
+
+| | 5 files, saved to sent | written to sent | 2,401 files, saved to sent | written to sent |
+| --- | ---: | ---: | ---: | ---: |
+| `rbxtsc -w` and `rojo serve` | 497 | 52 | 3,494 | 64 |
+| `bloodmoon -w` and `rojo serve` | 185 | 52 | 785 | 53 |
+| `bloodmoon -w --serve` | 137 | 1 | 754 | 7 |
+
+These were taken before the watch mode looked at fewer files, as it does since 0.1.0-alpha.3.
 
 A build that asks for none of this does none of it: no thread, no socket, no database.
 
@@ -175,7 +200,8 @@ bytes of a binary file are others, as they come from another LZ4.
 `serve` answers and tells what Rojo does for the cases of `oracle-rojo/protocol-cases.mjs`, but for what "Serving" lists. It has not met
 Studio yet.
 
-`-w --serve` is not there yet, nor is anything under "Later, or not at all".
+`-w --serve` sends what a build writes. `node oracle-rojo/live.mjs PROGRAM` holds it to `serve`, with edits that come at bad
+moments. Nothing under "Later, or not at all" is there yet.
 
 `node oracle-rojo/compare.mjs PROGRAM FOLDER...` holds a program to Rojo over all the projects in some folders, and
 `node oracle-rojo/models.mjs --tool PROGRAM` over models and places in both formats.

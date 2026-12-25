@@ -24,7 +24,7 @@ pub fn is_cast_place(a: syntax.Ast, place: u32) -> bool {
 /// The type a place takes. `target_of` tells the checker that it is not read.
 pub fn Checker.slot_type(mut c: Checker, a: syntax.Ast, place: u32) -> u32 {
     let slot = c.held_slot(a, place)
-    if slot == ANY || is_cast_place(a, place) { slot } else { c.write_type(a, a.skip_down(place), slot) }
+    if c.t.is_any(slot) || is_cast_place(a, place) { slot } else { c.write_type(a, a.skip_down(place), slot) }
 }
 
 /// The type a place that is written holds.
@@ -167,7 +167,7 @@ pub fn Checker.taken_apart(mut c: Checker, a: syntax.Ast, pattern: u32, ty: u32,
 
 /// What the item at `n` of an array pattern gets from `ty`, which can be taken apart.
 pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, given: u32, n: u64, has_default: bool) -> u32 {
-    if given == ANY { return ANY }
+    if c.t.is_any(given) { return given }
     if c.is_never(given) { return NEVER }
     // `{ [K in keyof T]: [K, T[K]] }[keyof T]` has the items of a pair.
     let ty = given
@@ -320,7 +320,7 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
         .Object(props) => {
             if props.len() == 0 {
                 if given == UNKNOWN || c.may_be_missing(a, given) { c.not_solid(a, pattern, given) }
-            } else if c.may_be_missing(a, given) && given != ANY {
+            } else if c.may_be_missing(a, given) && !c.t.is_any(given) {
                 c.lost_parts(a, props, given)
                 return
             }
@@ -552,7 +552,7 @@ priv fn Checker.item_want(mut c: Checker, a: syntax.Ast, name: u32, init: Option
     let ty = c.item_default(a, name, e)
     c.fl.aside -= 1
     c.unasked_only(a, e, told)
-    if ty == ANY { PATTERN_ANY } else { c.t.union([ty, UNDEFINED]) }
+    if c.t.is_any(ty) { PATTERN_ANY } else { c.t.union([ty, UNDEFINED]) }
 }
 
 /// Takes back what was reported under `id` since there were `told`, but for the properties that
@@ -600,7 +600,7 @@ pub fn Checker.item_with_default(mut c: Checker, a: syntax.Ast, item: u32, name:
 priv fn Checker.lacks_type(mut c: Checker, a: syntax.Ast, item: u32, name: u32) -> bool {
     if !(a.nodes[name].data is .ObjPat(_) | .ArrPat(_)) { return false }
     let up = a.parent(item)
-    if a.nodes[up].data is .ArrPat(_) || c.node_ty[up] == ANY { return true }
+    if a.nodes[up].data is .ArrPat(_) || c.t.is_any(c.node_ty[up]) { return true }
     let .PatItem { key: .Some(key), .. } = a.nodes[item].data else { return true }
     let .Some(text) = c.key_name(a, key) else { return true }
     c.prop(a, c.node_ty[up], text) is .None
@@ -643,9 +643,9 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
     c.node_ty[name] = ty
     if !(a.nodes[name].data is .Ident(_)) && c.is_bound_lost(a, ty) { return c.bind_from(a, name, ANY, source) }
     c.empty_pattern(a, name, ty, source)
-    if ty == ANY && !(a.nodes[name].data is .Ident(_)) {
+    if c.t.is_any(ty) && !(a.nodes[name].data is .Ident(_)) {
         // Its names are `any` too, whatever their defaults are.
-        for sym in c.names_of(a, name) { c.sym_ty.insert(sym, ANY) }
+        for sym in c.names_of(a, name) { c.sym_ty.insert(sym, ty) }
     }
     match a.nodes[name].data {
         .Ident(_) => {
@@ -679,7 +679,7 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
                 if rest {
                     c.rest_stands_last(a, inner, n + 1 == items.len(), init)
                     if init is .Some(e) { let _ = c.expr(a, e, .None) }
-                    let left = if ty == ANY { ANY } else { c.rest_items(a, items[n], ty, n) }
+                    let left = if c.t.is_any(ty) { ty } else { c.rest_items(a, items[n], ty, n) }
                     c.bind_from(a, inner, left, .None)
                     continue
                 }
