@@ -4,7 +4,7 @@ namespace project
 // can leave alone what a change does not reach.
 
 /// Changes with the way it is written down, and with what it means.
-const PASTS_FORM: str = "bloodmoon files 4"
+const PASTS_FORM: str = "bloodmoon files 8"
 
 /// Where builds of the project that `args` name keep it, when it has packages.
 pub fn pasts_path(args: Vec<str>, here: str) -> Option<str> needs { std.sys.Fs } {
@@ -28,6 +28,14 @@ pub fn Held.save(held: Held, path: str, own: str) -> bool needs { std.sys.Fs } {
             if root.contains("\n") || root.contains("\t") { return false }
             out.push_str("root\t$root\n")
         }
+        for file in past.globals.keys_view() {
+            if file.contains("\n") || file.contains("\t") { return false }
+            out.push_str("global\t$file\t${past.globals.lookup(file) ?? ""}\n")
+        }
+        for file in past.added.keys_view() {
+            if file.contains("\n") || file.contains("\t") { return false }
+            out.push_str("added\t$file\t${past.added.lookup(file) ?? ""}\n")
+        }
         for file in past.shared.keys_view() {
             let .Some(s) = past.shared.get_view(file) else { continue }
             if file.contains("\n") || file.contains("\t") { return false }
@@ -45,6 +53,15 @@ pub fn Held.save(held: Held, path: str, own: str) -> bool needs { std.sys.Fs } {
                 for name in k.names { out.push_str("\t$name") }
             }
             out.push_str("\n")
+        }
+    }
+    for config in held.built.keys_view() {
+        let .Some(built) = held.built.get_view(config) else { continue }
+        if config.contains("\n") || config.contains("\t") { return false }
+        out.push_str("built\t$config\t${built.options}\n")
+        for file in built.files.keys_view() {
+            if file.contains("\n") || file.contains("\t") { return false }
+            out.push_str("${if built.open.contains(file) { "open" } else { "held" }}\t$file\t${built.files.lookup(file) ?? ""}\n")
         }
     }
     let whole = std.bytes.Bytes.new()
@@ -66,7 +83,18 @@ pub fn Held.load(mut held: Held, path: str, own: str) needs { std.sys.Fs } {
     let past = Past { world: "" }
     for line in whole[cut + 1 + head.len()..].clone().split("\n") {
         let parts = line.split("\t")
-        if parts.len() == 3 {
+        if parts.len() == 3 && parts[0] == "global" {
+            past.globals.insert(parts[1].clone(), parts[2].clone())
+        } else if parts.len() == 3 && parts[0] == "added" {
+            past.added.insert(parts[1].clone(), parts[2].clone())
+        } else if parts.len() == 3 && parts[0] == "built" {
+            held.built.insert(parts[1].clone(), Built { options: parts[2].clone() })
+        } else if parts.len() == 3 && (parts[0] == "open" || parts[0] == "held") && held.built.len() > 0 {
+            held.built.with_value_mut(held.built.len() - 1) { b =>
+                b.files.insert(parts[1].clone(), parts[2].clone())
+                if parts[0] == "open" { let _ = b.open.insert(parts[1].clone()) }
+            }
+        } else if parts.len() == 3 {
             if config != "" { held.pasts.insert(config.clone(), past.clone()) }
             config = parts[1].clone()
             past = Past { world: parts[2].clone() }

@@ -24,24 +24,34 @@ pub struct Heard {
     pub wrong: Vec<place.Problem> = []
 }
 
-/// Takes in that the files at `paths` have changed, been made or gone, or that any may have when there are none, and has the
-/// door tell every listener what is different. `build` is the build of the compiler that wrote them, or 0. **This is the one
-/// way new contents get to Studio.** Everything is read through `std.sys.Fs`: who has contents that are not on the disk yet
-/// gives them with a layer of it.
-pub fn changed(paths: Vec<str>, build: u64, shown: std.sync.Mutex<Shown>, door: std.sys.Waker) -> Heard needs { std.sys.Fs } {
-    let heard = shown.with { mut s => s.take_in(paths, build) }
+/// Takes in that the files at `paths` have changed, been made or gone, or with `.None` that any may have, and those that the
+/// compiler has handed over since. Has the door tell every listener what is different. **This is the one way new contents get
+/// to Studio.** Everything is read through `std.sys.Fs`: who has contents that are not on the disk yet gives them with a
+/// layer of it.
+pub fn changed(paths: Option<Vec<str>>, handed: std.sync.Shared<std.sync.Mutex<Handed>>, shown: std.sync.Mutex<Shown>, door: std.sys.Waker) -> Heard needs { std.sys.Fs } {
+    let heard = shown.with { mut s =>
+        // Taken only now that nobody else reads: all that one build wrote is one change.
+        let (more, build) = handed.with_mutex { mut h => h.take() }
+        let all = paths.clone() ?? []
+        all.append_move(more)
+        let heard = s.take_in(if paths is .None { .None } else { .Some(all) }, build)
+        handed.with_mutex { mut h => h.places = .Some(s.project.named.clone()) }
+        heard
+    }
     if heard.is_new { door.wake() }
     heard
 }
 
-priv fn Shown.take_in(mut s: Shown, paths: Vec<str>, build: u64) -> Heard needs { std.sys.Fs } {
+priv fn Shown.take_in(mut s: Shown, given: Option<Vec<str>>, build: u64) -> Heard needs { std.sys.Fs } {
     let heard = Heard {}
     let ids: Set<u64> = Set.new()
     for id in std.mem.take(mut s.failed) { ids.insert(id) }
-    let is_whole = s.is_behind || paths.len() == 0 || paths.len() > MOST_PATHS
+    let paths = given.clone() ?? []
+    let is_whole = s.is_behind || given is .None || paths.len() > MOST_PATHS
     for path in paths {
         let is_there = (try std.sys.Fs.stat(path)).is_ok()
-        if !touch(s.session.tree, path, is_there, mut ids) { is_whole = true }
+        // Most files that no node is of are of no matter: a `.ts` beside its Luau.
+        if !touch(s.session.tree, path, is_there, mut ids) && place.files.may_have(s.project.named, path) { is_whole = true }
     }
     if is_whole || ids.contains(s.session.tree.id) {
         match (try place.files.read(s.project.settings.path, mut s.kit)) {
@@ -80,7 +90,7 @@ priv fn Shown.take_in(mut s: Shown, paths: Vec<str>, build: u64) -> Heard needs 
 }
 
 /// Keeps the session up to date with the files until `is_over`.
-pub fn follow(home: str, shown: std.sync.Mutex<Shown>, door: std.sys.Waker, is_over: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+pub fn follow(home: str, handed: std.sync.Shared<std.sync.Mutex<Handed>>, shown: std.sync.Mutex<Shown>, door: std.sys.Waker, is_over: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
     try {
         let w = place.open_watch(QUIET)?
         defer watch.Watch.close(move w)
@@ -89,11 +99,12 @@ pub fn follow(home: str, shown: std.sync.Mutex<Shown>, door: std.sys.Waker, is_o
         let read_at = std.sys.Clock.now() + DISTRUST * 1000000
         while !is_over.load(.Acquire) {
             let is_unheard = shown.with { mut s => ears.attach_tree(mut w, home, s.session.tree) }
-            if is_unheard { voice.take_in([], shown, door) }
-            let paths = settled(mut w)?
+            if is_unheard { voice.take_in(.None, handed, shown, door) }
+            let heard = settled(mut w)?
             let now = std.sys.Clock.now()
-            if paths is .None && now < read_at { continue }
-            voice.take_in(paths ?? [], shown, door)
+            if heard is .None && now < read_at { continue }
+            let paths = heard ?? []
+            voice.take_in(if paths.len() > 0 { .Some(paths) } else { .None }, handed, shown, door)
             // Reading all of a large project for nothing should not be felt.
             let took = std.sys.Clock.now() - now
             read_at = now + std.num.max(DISTRUST * 1000000, took * 100)
@@ -107,12 +118,13 @@ priv struct Voice {
     warnings: Set<str>
 }
 
-priv fn Voice.take_in(mut v: Voice, paths: Vec<str>, shown: std.sync.Mutex<Shown>, door: std.sys.Waker) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
-    let heard = changed(paths, 0, shown, door)
+priv fn Voice.take_in(mut v: Voice, paths: Option<Vec<str>>, handed: std.sync.Shared<std.sync.Mutex<Handed>>, shown: std.sync.Mutex<Shown>, door: std.sys.Waker) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    await_row(handed)
+    let heard = changed(paths, handed, shown, door)
     if heard.wrong.len() > 0 {
         // An editor may be half way.
         std.sys.Clock.sleep(std.time.millis(DOUBT.to_i64()))
-        heard = changed(paths, 0, shown, door)
+        heard = changed(paths, handed, shown, door)
     }
     let wrong = ["error bloodmoon: ${why.path}: ${why.text}" for why in heard.wrong]
     for text in wrong {

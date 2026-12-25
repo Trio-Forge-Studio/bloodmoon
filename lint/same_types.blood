@@ -82,7 +82,9 @@ priv fn are_same_signatures(mut c: check.Checker, a: syntax.Ast, one: Vec<u32>, 
         let theirs = c.t.sigs[other[i]].params.clone()
         if mine.len() != theirs.len() || is_generic(c, one[i]) || is_generic(c, other[i]) { return false }
         for k in 0..mine.len() {
-            if mine[k].opt != theirs[k].opt || !are_same(mut c, a, mine[k].ty, theirs[k].ty, within) { return false }
+            if mine[k].opt != theirs[k].opt { return false }
+            let held = (c.param_ty(a, one[i], k), c.param_ty(a, other[i], k))
+            if !are_same(mut c, a, held.0, held.1, within) { return false }
         }
         let rets = (return_of(mut c, a, one[i]), return_of(mut c, a, other[i]))
         if !are_same(mut c, a, rets.0, rets.1, within) { return false }
@@ -113,14 +115,14 @@ priv fn holds_open(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
 priv fn reaches(mut c: check.Checker, a: syntax.Ast, ty: u32, open: bool, mut seen: Vec<u32>, depth: u64) -> bool {
     if depth > DEEPEST || seen.contains(ty) { return false }
     seen.push(ty)
-    if if open { c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Keyof(_) } else { ty == check.ANY } { return true }
+    if if open { c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Keyof(_) } else { c.t.is_any(ty) } { return true }
     let inner = arguments_of(c, ty)
     if c.t.kinds[ty] is .Union(_) | .Inter(_) {
         inner.append_move(if c.t.is_union(ty) { c.t.parts(ty) } else { c.t.members_of(ty) })
     } else {
         for sig in c.calls_of(a, ty) {
             inner.push(return_of(mut c, a, sig))
-            for p in c.t.sigs[sig].params.clone() { inner.push(p.ty) }
+            for i in 0..c.t.sigs[sig].params.len() { inner.push(c.param_ty(a, sig, i)) }
         }
     }
     for one in inner { if reaches(mut c, a, one, open, mut seen, depth + 1) { return true } }

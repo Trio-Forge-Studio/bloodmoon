@@ -192,7 +192,7 @@ priv fn Checker.spread_list(mut c: Checker, a: syntax.Ast, x: Arg, want: Option<
             ty = if want is .Some(w) { c.argument(a, .Node(expr), w, k, mode) } else { c.expr(a, expr, .None) }
         }
     }
-    if ty == ANY || ty == NEVER { return (ty, true) }
+    if c.t.is_any(ty) || ty == NEVER { return (ty, true) }
     if c.is_all_lists(a, ty) {
         if want is .None { return (ty, true) }
         // It is copied: what gets it may change it.
@@ -226,7 +226,7 @@ priv fn Checker.is_all_lists(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 /// What a rest parameter makes of the list `ty`: one that can be changed. A list that is not
 /// known yet stays, when what it is at the least can be changed, and is `[...T]` otherwise.
 priv fn Checker.copied_list(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
-    if ty == ANY { return ty }
+    if c.t.is_any(ty) { return ty }
     let kind = c.t.kinds[ty].clone()
     if kind is .Tuple { items, form } {
         let open = c.t.forms[form].clone()
@@ -443,15 +443,16 @@ priv fn Checker.own_params(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     let own = c.t.sigs[sig].type_params.clone()
     let to: Vec<u32> = []
     for p in own {
+        let bound = c.bound(a, p)
         let kind = c.t.kinds[p].clone()
-        let .Param { sym, name, bound } = kind else { return sig }
+        let .Param { sym, name, .. } = kind else { return sig }
         to.push(c.t.inner_param(p, sym, name, bound))
     }
     for i in 0..to.len() {
         let kind = c.t.kinds[to[i]].clone()
-        if kind is .Param { sym, name, bound: .Some(b) } && c.t.mentions(b, own) {
+        if kind is .Param { sym, name, bound: .By(b) } && c.t.mentions(b, own) {
             let limit = c.subst(a, b, own, to)
-            c.t.kinds[to[i]] = .Param { sym, name, bound: .Some(limit) }
+            c.t.kinds[to[i]] = .Param { sym, name, bound: .By(limit) }
         }
     }
     let made = c.applied(a, sig, own, to)
@@ -721,8 +722,8 @@ priv fn Checker.nearest_sig(mut c: Checker, a: syntax.Ast, call: Call, sigs: Vec
         out.ret = c.t.intersection(rets)
         for i in 0..out.params.len() {
             let types: Vec<u32> = []
-            for s in sigs { types.push(c.param_at(a, s, i) ?? out.params[i].ty) }
-            if !out.params[i].rest { out.params[i].ty = c.t.union(types) }
+            for s in sigs { types.push(c.param_at(a, s, i) ?? c.param_ty(a, longest, i)) }
+            if !out.params[i].rest { out.params[i].held = c.t.union(types) }
         }
         out.pending = false
         out.guard = .None
@@ -811,10 +812,10 @@ pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_ar
     let link = c.link(a, callee, from, opt)
     let base = c.called(a, callee, link.ty)
     if base == SILENT { return SILENT }
-    if base == ANY {
+    if c.t.is_any(base) {
         if type_args.len() > 0 && !is_tagged(a, id) && c.diags.len() == said && !c.is_lost(a, callee) { c.report(id, 2347, "Untyped function calls may not accept type arguments.") }
         c.untyped_args(a, args)
-        return ANY
+        return c.t.any_like(base)
     }
     let sigs = c.calls_of(a, c.apparent(a, base))
     if sigs.len() == 0 { sigs = c.array_calls(a, callee, base) }

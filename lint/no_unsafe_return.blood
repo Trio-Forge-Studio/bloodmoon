@@ -14,10 +14,12 @@ priv fn no_unsafe_return(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u
 priv enum AnyIn { Nothing, All, List, Promise }
 
 priv fn any_in(mut c: check.Checker, a: syntax.Ast, ty: u32) -> AnyIn {
-    if ty == check.ANY { return .All }
+    if c.t.is_any(ty) { return .All }
     if is_list_of(c, ty, check.ANY) { return .List }
     for part in c.t.parts(ty) {
-        if c.promised(a, part) is .Some(_) && c.unpromised(a, part) == check.ANY { return .Promise }
+        if c.promised(a, part) is .None { continue }
+        let held = c.unpromised(a, part)
+        if c.t.is_any(held) { return .Promise }
     }
     .Nothing
 }
@@ -30,10 +32,10 @@ priv fn Look.check_result(mut l: Look, a: syntax.Ast, mut c: check.Checker, func
     // A type that says so makes an `any` intended.
     if ret is .Some(_) {
         for one in rets {
-            if one == ty || one == check.ANY || one == check.UNKNOWN { return }
+            if one == ty || c.t.is_any(one) || one == check.UNKNOWN { return }
             if !mods.is_async { continue }
             let settled = c.unpromised(a, one)
-            if settled == c.unpromised(a, ty) || settled == check.ANY || settled == check.UNKNOWN { return }
+            if settled == c.unpromised(a, ty) || c.t.is_any(settled) || settled == check.UNKNOWN { return }
         }
     }
     let found = any_in(mut c, a, ty)
@@ -51,8 +53,8 @@ priv fn Look.check_result(mut l: Look, a: syntax.Ast, mut c: check.Checker, func
         if is_told { return }
     }
     if found == AnyIn.Promise && !mods.is_async { return }
-    let shown = match found { .All => "any", .List => "any[]", _ => "Promise<any>" }
-    l.report(a, place, "Unsafe return of a value of type `$shown`.", .None)
+    let shown = match found { .All => if c.t.is_lost(ty) { "error" } else { "`any`" }, .List => "`any[]`", _ => "`Promise<any>`" }
+    l.report(a, place, "Unsafe return of a value of type $shown.", .None)
 }
 
 /// What the callers of `func` get, by each signature of what its place asks for, or else by its own.

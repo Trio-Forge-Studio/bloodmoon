@@ -103,13 +103,14 @@ priv fn Pass.place_args(mut w: Pass, a: syntax.Ast, id: u32, args: Vec<u32>, mov
 pub fn Pass.parameter_count(w: Pass, sig: u32) -> u64 {
     let n = w.c.t.sigs[sig].params.len()
     if n == 0 || !w.c.t.sigs[sig].params[n - 1].rest { return n }
-    if w.c.t.kinds[w.c.t.sigs[sig].params[n - 1].ty] is .Tuple { items, .. } { n - 1 + items.len() } else { n }
+    let list = w.c.t.sigs[sig].params[n - 1].held
+    if list != check.LATE && w.c.t.kinds[list] is .Tuple { items, .. } { n - 1 + items.len() } else { n }
 }
 
 /// The type of parameter `i`, without `undefined`.
 pub fn Pass.parameter(mut w: Pass, a: syntax.Ast, sig: u32, i: u64) -> u32 {
     let n = w.c.t.sigs[sig].params.len()
-    if i + 1 >= n && w.c.t.sigs[sig].params[n - 1].rest && w.c.t.kinds[w.c.t.sigs[sig].params[n - 1].ty] is .Tuple { items, .. } {
+    if i + 1 >= n && w.c.t.sigs[sig].params[n - 1].rest && w.c.t.kinds[w.c.param_ty(a, sig, n - 1)] is .Tuple { items, .. } {
         return w.c.non_null(items[i + 1 - n])
     }
     let ty = w.c.param_at(a, sig, i) ?? check.ANY
@@ -118,7 +119,7 @@ pub fn Pass.parameter(mut w: Pass, a: syntax.Ast, sig: u32, i: u64) -> u32 {
 
 /// The type of the property that marks `ty` as asking for something.
 pub fn Pass.mark(mut w: Pass, a: syntax.Ast, ty: u32, name: str) -> Option<u32> {
-    if ty == check.ANY || ty == check.NEVER { return .None }
+    if w.c.t.is_any(ty) || ty == check.NEVER { return .None }
     let .Some(p) = w.c.prop(a, ty, name) else { return .None }
     .Some(w.c.read_type(p))
 }
@@ -228,7 +229,7 @@ pub fn Pass.wanted_many(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> f
     if !w.is_object(ty) { fail Refused { text: "Unknown type '${w.c.t.show(ty)}' encountered" } }
     let names: Vec<str> = []
     let items: Vec<Wanted> = []
-    for p in w.c.all_props(a, ty) {
+    for p in w.props_in(a, ty) {
         if names.contains(p.name) { continue }
         let inner = w.mark(a, ty, p.name) ?? check.ANY
         let .Some(item) = w.wanted_many(a, inner)? else { return .None }

@@ -84,10 +84,12 @@ priv struct Done {
     files: Vec<syntax.SourceFile>
     found: Vec<report.Named>
     notes: Vec<str>
+    /// How often a whole project was lowered, to see what a build refuses.
+    lowered: u64
 }
 
 priv fn run(want: Asked) -> Done needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { settings.Bad, project.Refused } {
-    run_with(want, { path, text, found => repaired(path, text, without_held(found)) })?
+    run_with(want, { path, text, found => repaired(path, text, found) })?
 }
 
 /// [[run]], where `mend` makes the fixes of what was found in the file at a path with a text.
@@ -119,7 +121,6 @@ priv fn run_with(want: Asked, mend: |str, str, Vec<Finding>| -> Option<str>) -> 
         let c = check.check_some(a, checked)
         // Rules ask the checker more, so what it said of the project itself is kept.
         let said: Vec<check.Diag> = if want.fix && places.len() == own.len() { c.diags.clone() } else { [] }
-        if fixing.is_over && fixing.texts.len() > 0 && fixing.take_back(a, faults_in(a, own, places, said), here, mut notes) { continue }
         if hidden is .Some(at) { config.settle_types(told, a, mut c, at)? }
         // Shown in the order of their paths, whatever imports what.
         places.sort_by { x, y => a.files[x].path.cmp(a.files[y].path) }
@@ -134,23 +135,41 @@ priv fn run_with(want: Asked, mend: |str, str, Vec<Finding>| -> Option<str>) -> 
             }
             let seen = file(a, mut c, i, config)
             if want.fix && !fixing.is_over && round < ROUNDS && mend(a.files[i].path, a.files[i].text, seen) is .Some(text) {
-                fixing.note(a.files[i].path, text.clone(), without_held(seen))
+                fixing.note(a.files[i].path, text.clone(), seen)
                 is_fixed = true
             }
             if want.fix && !fixing.is_over && round < ROUNDS && config.own.any({ r => r.fix is .Some(_) }) {
-                for name in breaking(a.files[i].path, a.files[i].text, without_held(seen)) {
+                for name in breaking(a.files[i].path, a.files[i].text, seen) {
                     let note = "${shown_from(here, a.files[i].path)}: the fix of $name leaves code that does not parse, so it was not made"
                     if config.own_index(name) is .Some(_) && !notes.contains(note) { notes.push(note) }
                 }
             }
             for f in seen { found.push(report.Named { file: i, start: f.start, end: f.end, name: f.name.clone(), is_warning: f.level == Level.Warn, text: f.text.clone() }) }
         }
-        if is_fixed && round == 0 { fixing.before = faults_in(a, own, places, said) }
-        round += 1
-        if is_fixed { continue }
-        if fixing.texts.len() > 0 && !fixing.is_over {
+        if is_fixed {
+            if round == 0 { fixing.before = if places.len() == own.len() { faults_of(a, own, said) } else { faults_of(a, own, check.check_some(a, own).diags) } }
+            round += 1
+            continue
+        }
+        if fixing.texts.len() > 0 {
             fixing.is_over = true
-            if fixing.take_back(a, faults_in(a, own, places, said), here, mut notes) { continue }
+            // When not all files were looked at, another checker looks at all, so that the rules see what they see
+            // without `--fix`.
+            let whole = if places.len() == own.len() { move c } else { check.check_some(a, own) }
+            if places.len() != own.len() { said = whole.diags.clone() }
+            let now = faults_of(a, own, said)
+            // As in a build, only a program without an error of types is lowered. It is the last that the checker of
+            // this round is asked.
+            if now.len() == 0 {
+                now = refusals_of(a, own, said, move whole)
+                fixing.lowered += 1
+                if now.len() > 0 && !fixing.is_compared {
+                    fixing.before.append_move(refused_before(place)?)
+                    fixing.is_compared = true
+                    fixing.lowered += 1
+                }
+            }
+            if fixing.take_back(a, now, here, mut notes) { continue }
         }
         for path in fixing.texts.keys_view() {
             std.sys.write_text(path, fixing.texts.lookup(path) ?? "") catch { std.sys.IoError { .. } => fail project.Refused { text: "error: cannot write $path" } }
@@ -159,22 +178,19 @@ priv fn run_with(want: Asked, mend: |str, str, Vec<Finding>| -> Option<str>) -> 
         for f in mut files { f.path = shown_from(here, f.path) }
         let all = config.notes.clone()
         all.append_move(move notes)
-        return Done { files: move files, found: move found, notes: move all }
+        return Done { files: move files, found: move found, notes: move all, lowered: fixing.lowered }
     }
 }
 
-/// The errors of the files `own` of the project. `said` has those that came of checking `places`: when these are not
-/// all files, another checker looks at all, so that the rules see what they see without `--fix`.
-priv fn faults_in(a: syntax.Ast, own: Vec<u64>, places: Vec<u64>, said: Vec<check.Diag>) -> Vec<Fault> {
-    if places.len() == own.len() { faults_of(a, own, said) } else { faults_of(a, own, check.check_some(a, own).diags) }
+/// What a build of the project of `place` refuses while nothing is fixed.
+priv fn refused_before(place: str) -> Vec<Fault> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    let read = project.read_sources(place, Map.new(), [])?
+    let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
+    let own = [i for i in 0..a.files.len() if is_own(a.files[i].path, read.dir, read.files)]
+    let c = check.check_some(a, own)
+    let said = c.diags.clone()
+    refusals_of(a, own, said, move c)
 }
-
-/// Rules whose fixes `--fix` does not write for now: in real projects they left code that no longer compiles.
-/// The rules still have them, and are held to ESLint's with them.
-const HELD_BACK: [str; 2] = ["roblox-ts/misleading-lua-tuple-checks", "@typescript-eslint/no-unnecessary-type-assertion"]
-
-/// `found` without what the rules of [[HELD_BACK]] say.
-priv fn without_held(found: Vec<Finding>) -> Vec<Finding> { [f.clone() for f in found if !syntax.one_of(HELD_BACK, f.name)] }
 
 /// Whether the file at `path` is one of the project's own.
 priv fn is_own(path: str, dir: str, named: Vec<str>) -> bool {

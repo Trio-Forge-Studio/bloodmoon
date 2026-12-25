@@ -21,9 +21,9 @@ const dir = path.join(temp, "project");
 const at = await serve(packages);
 
 /** Runs npm in the project. The registry answers meanwhile, so it cannot be waited for in one go. */
-const npm = args =>
+const npm = (args, more = {}) =>
 	new Promise((done, fail) => {
-		const env = { ...process.env, npm_config_registry: at.url, npm_config_cache: path.join(temp, "cache"), npm_config_audit: "false", npm_config_fund: "false", npm_config_update_notifier: "false" };
+		const env = { ...process.env, npm_config_registry: at.url, npm_config_cache: path.join(temp, "cache"), npm_config_audit: "false", npm_config_fund: "false", npm_config_update_notifier: "false", ...more };
 		const child = spawn(`npm ${args}`, { cwd: dir, env, shell: true });
 		let said = "";
 		for (const from of [child.stdout, child.stderr]) from.on("data", text => (said += text));
@@ -42,6 +42,17 @@ try {
 	const files = fs.readdirSync(made, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => path.relative(made, path.join(e.parentPath, e.name)));
 	for (const f of files) assert.equal(fs.readFileSync(path.join(dir, f), "utf8"), fs.readFileSync(path.join(made, f), "utf8"), f);
 	console.log(`try: ${files.length} files are those of roblox-ts`);
+
+	// A second program of that name on PATH, as from `npm install --global`: the last build is still known for its own.
+	const other = path.join(temp, "other");
+	fs.mkdirSync(other);
+	for (const name of ["bloodmoon", "bloodmoon.exe"]) fs.writeFileSync(path.join(other, name), "", { mode: 0o755 });
+	const kept = path.join(dir, "node_modules/.cache/bloodmoon");
+	fs.rmSync(kept, { recursive: true, force: true });
+	const said = await npm("exec --no -- bloodmoon", { PATH: `${process.env.PATH}${path.delimiter}${other}` });
+	assert.doesNotMatch(said, /warning/);
+	assert.ok(fs.existsSync(kept) && fs.readdirSync(kept).length > 0, "a build is kept for the next");
+	console.log("try: a build is kept beside another bloodmoon on PATH");
 
 	// `bloodmoon test` finds the program that lies beside its own, also through npm's link.
 	const jest = path.join(dir, "node_modules/@rbxts/jest-globals");
@@ -71,7 +82,22 @@ try {
 	await assert.rejects(run("lint src/old.ts"), /src\/old\.ts:1:1.*roblox-ts\/prefer-task-library/, "the linter says where and which rule");
 	await run("lint --fix src/old.ts");
 	assert.equal(read("src/old.ts"), "task.wait(1);\n");
-	console.log("try: lint");
+	const own = {
+		find: "$X.size() === 0",
+		types: { $X: "ReadonlySet<unknown>" },
+		message: "Use $X.isEmpty().",
+		fix: "$X.isEmpty()",
+		valid: ["declare const list: number[]; print(list.size() === 0);"],
+		invalid: ["declare const names: Set<string>; print(names.size() === 0);"],
+	};
+	write("bloodmoon.json", JSON.stringify({ lint: { own: { "try/is-empty": own } } }));
+	write("src/own.ts", "print(new Set<string>().size() === 0);\n");
+	await run("lint --test-rules");
+	await assert.rejects(run("lint src/own.ts"), /src\/own\.ts:1:7.*try\/is-empty/, "the linter knows the project's own rule");
+	await run("lint --fix src/own.ts");
+	assert.equal(read("src/own.ts"), "print(new Set<string>().isEmpty());\n");
+	fs.rmSync(path.join(dir, "bloodmoon.json"));
+	console.log("try: lint, with a rule of the project's own");
 
 	await run("");
 	await run("sourcemap -o sourcemap.json");
@@ -117,13 +143,17 @@ try {
 			free.close(() => done(port));
 		});
 	});
-	await during(["serve", "--port", String(port)], async until => {
-		await until("an answer", async () => {
-			const answer = await fetch(`http://127.0.0.1:${port}/api/rojo`).catch(() => undefined);
-			return answer?.ok && Buffer.from(await answer.arrayBuffer()).includes("long_loops");
-		});
+	const answers = async () => {
+		const answer = await fetch(`http://127.0.0.1:${port}/api/rojo`).catch(() => undefined);
+		return answer?.ok && Buffer.from(await answer.arrayBuffer()).includes("long_loops");
+	};
+	await during(["serve", "--port", String(port)], until => until("an answer", answers));
+	await during(["-w", "--serve", "--port", String(port)], async until => {
+		await until("an answer", answers);
+		write("src/small.ts", "print(43);\n");
+		await until("the build after a change", () => read("out/small.luau").includes("print(43)"));
 	});
-	console.log("try: serve answers as Rojo does");
+	console.log("try: serve and -w --serve answer as Rojo does");
 } finally {
 	at.close();
 	fs.rmSync(temp, { recursive: true, force: true });

@@ -6,29 +6,41 @@ namespace lint
 /// themselves, and at the arguments of one generic type. `sender` is the expression, when there is one.
 pub fn is_unsafe_for(mut c: check.Checker, a: syntax.Ast, from: u32, to: u32, sender: Option<u32>) -> bool {
     let seen: Vec<(u32, u32)> = []
-    is_unsafe_within(c, a, from, to, sender is .Some(id) && is_bare_map(a, id), mut seen)
+    is_unsafe_within(mut c, a, from, to, sender is .Some(id) && is_bare_map(a, id), mut seen)
 }
 
-priv fn is_unsafe_within(c: check.Checker, a: syntax.Ast, from: u32, to: u32, is_map: bool, mut seen: Vec<(u32, u32)>) -> bool {
-    if from == check.ANY { return to != check.UNKNOWN && to != check.ANY }
+priv fn is_unsafe_within(mut c: check.Checker, a: syntax.Ast, from: u32, to: u32, is_map: bool, mut seen: Vec<(u32, u32)>) -> bool {
+    if c.t.is_any(from) { return to != check.UNKNOWN && !c.t.is_any(to) }
     if seen.any({ s => s.0 == from && s.1 == to }) { return false }
     seen.push((from, to))
-    let given = generic_parts(c, from)
-    let wanted = generic_parts(c, to)
+    let given = generic_parts(mut c, from)
+    let wanted = generic_parts(mut c, to)
     if is_map || given.0 == "" || given.0 != wanted.0 { return false }
     for i in 0..std.num.min(given.1.len(), wanted.1.len()) {
-        if is_unsafe_within(c, a, given.1[i], wanted.1[i], is_map, mut seen) { return true }
+        if is_unsafe_within(mut c, a, given.1[i], wanted.1[i], is_map, mut seen) { return true }
     }
     false
 }
 
-/// Which generic class, interface, list or tuple `ty` is, and what it is given. "" for any other type.
-priv fn generic_parts(c: check.Checker, ty: u32) -> (str, Vec<u32>) {
-    match c.t.kinds[ty] {
-        .Ref { sym, args, .. } => if c.b.syms[sym].kind is .Interface | .Class { ("$sym", args.clone()) } else { ("", []) }
-        .Tuple { items, form } => ("tuple $form ${items.len()}", items.clone())
-        _ => ("", [])
+/// Which generic class, interface, list or tuple `ty` is, and what it is given. "" for any other type, and for a tuple
+/// whose items have names: TypeScript takes each place where one is written for another tuple.
+priv fn generic_parts(mut c: check.Checker, ty: u32) -> (str, Vec<u32>) {
+    if c.t.kinds[ty] is .Ref { sym, args, .. } {
+        return if c.b.syms[sym].kind is .Interface | .Class { ("$sym", args.clone()) } else { ("", []) }
     }
+    if !(c.t.kinds[ty] is .Tuple { .. }) { return ("", []) }
+    let .Tuple { items, form } = c.t.kinds[ty].clone() else { return ("", []) }
+    if c.t.forms[form].names.len() > 0 { return ("", []) }
+    ("tuple $form ${items.len()}", tuple_items(mut c, items, form))
+}
+
+/// What the `items` of a tuple may be: one that may be left out may be `undefined`.
+pub fn tuple_items(mut c: check.Checker, items: Vec<u32>, form: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..items.len() {
+        out.push(if c.t.elem(form, i) == check.Elem.Opt { c.t.union([items[i], check.UNDEFINED]) } else { items[i] })
+    }
+    out
 }
 
 /// `new Map()`, which the library may say to hold `any`.
@@ -37,10 +49,13 @@ priv fn is_bare_map(a: syntax.Ast, id: u32) -> bool {
     args.len() == 0 && type_args.len() == 0 && a.nodes[bare(a, callee)].data is .Ident(name) && name == "Map"
 }
 
+/// What the real rules call `ty`, which acts as `any`: one that an error left has no name.
+pub fn any_word(c: check.Checker, ty: u32) -> str { if c.t.is_lost(ty) { "error typed" } else { "`any`" } }
+
 /// Whether `ty` is a list whose elements are all of type `held`. Not a tuple.
 pub fn is_list_of(c: check.Checker, ty: u32, held: u32) -> bool {
     match c.t.kinds[ty] {
-        .Ref { sym, args, .. } => (sym == c.array_sym || sym == c.readonly_sym) && args[0] == held
+        .Ref { sym, args, .. } => (sym == c.array_sym || sym == c.readonly_sym) && (args[0] == held || (held == check.ANY && c.t.is_any(args[0])))
         _ => false
     }
 }

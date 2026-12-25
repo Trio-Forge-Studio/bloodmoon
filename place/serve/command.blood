@@ -3,25 +3,44 @@ namespace place.serve
 /// The port that Rojo's plugin looks at first.
 const PORT: u16 = 34872
 
+const UNLUCKY: str = "the system gives no random numbers"
+
 /// `bloodmoon serve`: serves the project until it is stopped. Answers the exit status.
 pub fn serve(asked: place.Asked) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
     let why = try {
         let kit = place.Kit.new()
         let project = place.files.read(asked.project, mut kit)?
-        for text in std.mem.take(mut project.warnings) { std.sys.Stdio.eprintln("warning bloodmoon: $text") }
-        let own: view place.files.Settings = project.settings
-        let address = address_of_door(if asked.address != "" { asked.address } else { own.serve_address ?? "" })?
-        let allowed = [std.text.ascii_lower_str(h.trim()) for h in (if asked.hosts.len() > 0 { asked.hosts } else { own.allowed_hosts })]
-        let hosts = Hosts { address, port: asked.port ?? own.serve_port ?? PORT, allowed: move allowed }
-        let home = own.home.clone()
-        return serve_at(hosts, home, Shown.new(move kit, move project)?)
+        warn(mut project)
+        let hosts = hosts_of(asked, project.settings)?
+        let shown = Shown.new(move kit, move project)?
+        let at = listen(hosts)?
+        defer std.sys.Net.close_quiet(move at)
+        let poll = std.sys.Poll.open()?
+        let bell = poll.waker(NEWS)?
+        defer std.sys.Waker.release(move bell)
+        let handed = std.sync.Shared.new_mutex<Handed>(Handed {})
+        defer std.sync.Shared.release_mutex(move handed)
+        tend(mut poll, bell, at, hosts, handed, move shown)
+        return 1
     } catch {
         place.Problem { path, text } => "$path: $text"
         place.Wrong { text } => text
-        std.os.Errno { .. } => "the system gives no random numbers"
+        std.os.Errno { .. } => UNLUCKY
+        std.sys.IoError { kind, .. } => "cannot serve: ${kind.message()}"
     }
     std.sys.Stdio.eprintln("error bloodmoon: $why")
     1
+}
+
+priv fn warn(mut p: place.files.Project) needs { std.sys.Stdio } {
+    for text in std.mem.take(mut p.warnings) { std.sys.Stdio.eprintln("warning bloodmoon: $text") }
+}
+
+/// Where to serve, and to whom: as asked, or else as the project says.
+pub fn hosts_of(asked: place.Asked, own: place.files.Settings) -> Hosts fails { place.Wrong } {
+    let address = address_of_door(if asked.address != "" { asked.address } else { own.serve_address ?? "" })?
+    let allowed = [std.text.ascii_lower_str(h.trim()) for h in (if asked.hosts.len() > 0 { asked.hosts } else { own.allowed_hosts })]
+    Hosts { address, port: asked.port ?? own.serve_port ?? PORT, allowed: move allowed }
 }
 
 priv fn address_of_door(text: str) -> std.sys.IpAddr fails { place.Wrong } {
@@ -29,31 +48,35 @@ priv fn address_of_door(text: str) -> std.sys.IpAddr fails { place.Wrong } {
     std.sys.IpAddr.parse(text) catch { Malformed { .. } => fail place.Wrong { text: "$text is no IP address" } }
 }
 
-priv fn serve_at(hosts: Hosts, home: str, move shown: Shown) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
-    let where = if is_local(hosts.address) { "localhost:${hosts.port}" } else { std.sys.SocketAddr.from_ip(hosts.address, hosts.port).text() }
-    let name = shown.about.name.clone()
+priv fn name_of_door(h: Hosts) -> str { if is_local(h.address) { "localhost:${h.port}" } else { std.sys.SocketAddr.from_ip(h.address, h.port).text() } }
+
+/// Opens the door. Who comes waits until somebody keeps it.
+pub fn listen(hosts: Hosts) -> std.os.Fd needs { std.sys.Net } fails { place.Wrong } {
+    std.sys.Net.listen(std.sys.SocketAddr.from_ip(hosts.address, hosts.port), std.sys.ListenOptions {}) catch {
+        std.sys.IoError { kind, .. } => fail place.Wrong { text: "cannot serve at ${name_of_door(hosts)}: ${kind.message()}. Another program may have the port: choose one with --port." }
+    }
+}
+
+/// Serves what is `shown` to all who come to `at`, and keeps it as the files are. Returns when it cannot go on, and says why.
+priv fn tend(mut poll: std.sys.Poller, bell: std.sys.Waker, at: std.os.Fd, hosts: Hosts, handed: std.sync.Shared<std.sync.Mutex<Handed>>, move shown: Shown) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
+    let where = name_of_door(hosts)
+    std.sys.Stdio.eprintln("Serving ${shown.about.name} to Studio at $where. Connect with the Rojo plugin; http://$where/ shows what is served.")
+    if !is_local(hosts.address) {
+        std.sys.Stdio.eprintln("warning bloodmoon: others on the network can reach $where, and nothing asks them who they are: they can read the whole project. Serve on localhost, and let others in through a tunnel (SSH, Tailscale, WireGuard).")
+    }
+    let home = shown.project.settings.home.clone()
+    handed.with_mutex { mut h => h.places = .Some(shown.project.named.clone()) }
     let state = std.sync.Mutex.new(move shown)
     let is_over = std.sync.Atomic.new(false)
-    let why = try {
-        let at = std.sys.Net.listen(std.sys.SocketAddr.from_ip(hosts.address, hosts.port), std.sys.ListenOptions {})?
-        defer std.sys.Net.close_quiet(move at)
-        let poll = std.sys.Poll.open()?
-        let door = poll.waker(NEWS)?
-        defer std.sys.Waker.release(move door)
-        std.sys.Stdio.eprintln("Serving $name to Studio at $where. Connect with the Rojo plugin; http://$where/ shows what is served.")
-        if !is_local(hosts.address) {
-            std.sys.Stdio.eprintln("warning bloodmoon: others on the network can reach $where, and nothing asks them who they are: they can read the whole project. Serve on localhost, and let others in through a tunnel (SSH, Tailscale, WireGuard).")
+    // What was handed over before is heard of now.
+    bell.wake()
+    scope {
+        let follower = fork { follow(home, handed, state, bell, is_over) }
+        keep_door(mut poll, bell, at, hosts, handed, state) catch {
+            std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("error bloodmoon: cannot serve any more: ${kind.message()}")
         }
-        scope {
-            let follower = fork { follow(home, state, door, is_over) }
-            let got = try keep_door(mut poll, at, hosts, state)
-            is_over.store(true, .Release)
-            std.tasks.Task.join_ok(move follower)
-            got?
-        }
-        ""
-    } catch { std.sys.IoError { kind, .. } => std.sys.IoKind.message(kind) }
+        is_over.store(true, .Release)
+        std.tasks.Task.join_ok(move follower)
+    }
     let _ = std.sync.Mutex.into_inner(move state)
-    std.sys.Stdio.eprintln("error bloodmoon: cannot serve at $where: $why. Another program may have the port: choose one with --port.")
-    1
 }

@@ -84,11 +84,11 @@ priv fn Checker.by_binary(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, op: 
 
 /// The type of what `new` makes of a value of type `maker`, when it is a class.
 priv fn Checker.made_by(mut c: Checker, a: syntax.Ast, maker: u32) -> Option<u32> {
-    if maker == ANY || c.is_never(maker) { return .None }
+    if c.t.is_any(maker) || c.is_never(maker) { return .None }
     let out: Vec<u32> = []
     for part in c.t.parts(maker) {
         let kind = c.t.kinds[part].clone()
-        if kind is .Param { bound: .Some(bound), .. } {
+        if c.bound(a, part) is .Some(bound) {
             let .Some(made) = c.made_by(a, bound) else { return .None }
             out.push(made)
             continue
@@ -102,7 +102,7 @@ priv fn Checker.made_by(mut c: Checker, a: syntax.Ast, maker: u32) -> Option<u32
         let sigs = c.news_of(a, part)
         if sigs.len() == 0 && !c.can_call(a, part) && !c.is_untyped_function(a, part) { return .None }
         // Every function has the one of `Function`, which is `never`.
-        if c.function_prop(a, part, "prototype") is .Some(p) && p.ty != ANY {
+        if c.function_prop(a, part, "prototype") is .Some(p) && !c.t.is_any(p.ty) {
             out.push(p.ty)
             continue
         }
@@ -161,14 +161,14 @@ priv fn Checker.by_chain_comparison(mut c: Checker, a: syntax.Ast, ty: u32, valu
     for p in c.t.parts(given) {
         let gone = is_undefined(p) || (loose && p == NULL)
         all_gone = all_gone && gone
-        none_gone = none_gone && !gone && p != ANY && p != UNKNOWN
+        none_gone = none_gone && !gone && !c.t.is_any(p) && p != UNKNOWN
     }
     if (!equal && all_gone) || (equal && none_gone) { c.narrowed_to(a, ty, NOT_NULLISH) } else { ty }
 }
 
 /// `ty` when it equals something of type `value`, or does not.
 priv fn Checker.by_equality(mut c: Checker, a: syntax.Ast, ty: u32, value: u32, equal: bool, loose: bool) -> u32 {
-    if ty == ANY { return ty }
+    if c.t.is_any(ty) { return ty }
     if is_undefined(value) || value == NULL {
         let fact = if loose {
             if equal { IS_NULLISH } else { NOT_NULLISH }
@@ -304,7 +304,7 @@ priv fn Checker.by_key(mut c: Checker, a: syntax.Ast, ty: u32, name: u32, holds:
 }
 
 priv fn Checker.may_have(mut c: Checker, a: syntax.Ast, ty: u32, name: str, holds: bool) -> bool {
-    if ty != ANY && c.prop(a, ty, name) is .Some(p) { return p.opt || holds }
+    if !c.t.is_any(ty) && c.prop(a, ty, name) is .Some(p) { return p.opt || holds }
     c.index_by_name(a, ty, name) is .Some(_) || (is_numeric(name) && c.element_type(a, ty) is .Some(_)) || !holds
 }
 
@@ -332,13 +332,13 @@ priv fn Checker.by_type_name(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
         "boolean" => c.by_implied(a, ty, BOOL, TYPEOF_BOOLEAN)
         "undefined" => c.by_implied(a, ty, UNDEFINED, IS_UNDEFINED)
         "object" => {
-            if ty == ANY { return ty }
+            if c.t.is_any(ty) { return ty }
             let objects = c.by_implied(a, ty, NON_PRIMITIVE, TYPEOF_OBJECT)
             let nulls = c.by_implied(a, ty, NULL, IS_NULL)
             c.t.union([objects, nulls])
         }
         "function" => {
-            if ty == ANY { return ty }
+            if c.t.is_any(ty) { return ty }
             let sym = c.b.lib_type("Function")
             if sym == NO_SYM { return c.with_fact(a, ty, TYPEOF_FUNCTION) }
             c.by_implied(a, ty, c.t.reference(sym, "Function", []), TYPEOF_FUNCTION)
@@ -348,7 +348,7 @@ priv fn Checker.by_type_name(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
 }
 
 priv fn Checker.by_implied(mut c: Checker, a: syntax.Ast, ty: u32, implied: u32, fact: u32) -> u32 {
-    if ty == ANY || ty == UNKNOWN { return implied }
+    if c.t.is_any(ty) || ty == UNKNOWN { return implied }
     let out: Vec<u32> = []
     for p in c.t.parts(ty) {
         if c.related(a, .StrictSub, p, implied) {
@@ -437,7 +437,7 @@ priv fn Checker.keep_holding(mut c: Checker, a: syntax.Ast, ty: u32, access: u32
     let kept: Vec<u32> = []
     for p in c.t.parts(ty) {
         let mine: u32 = UNKNOWN
-        if p != ANY && c.holds(a, p, name) is .Some(found) {
+        if !c.t.is_any(p) && c.holds(a, p, name) is .Some(found) {
             mine = found
         } else if c.index_by_name(a, p, name) is .Some(found) {
             mine = c.t.union([found, UNDEFINED])
@@ -477,7 +477,7 @@ pub fn Checker.by_predicate(mut c: Checker, q: Query, a: syntax.Ast, start: u32,
     let ty = start
     let .Some(to) = p.ty else { return ty }
     // Neither says more of a value than `any`, of which anything may be read.
-    if ty == ANY && c.t.kinds[to] is .Ref { sym, .. } && sym != NO_SYM && (sym == c.b.lib_type("Function") || sym == c.b.lib_type("Object")) { return ty }
+    if c.t.is_any(ty) && c.t.kinds[to] is .Ref { sym, .. } && sym != NO_SYM && (sym == c.b.lib_type("Function") || sym == c.b.lib_type("Object")) { return ty }
     let .Call { args, .. } = a.nodes[id].data else { return ty }
     let .Some(given) = guard_target(a, id, args, Guard { param: p.param, ty: to }) else { return ty }
     if c.matches(a, q.reference, given) { return c.narrowed(a, ty, to, holds, false) }
@@ -519,8 +519,8 @@ pub fn Checker.narrowed(mut c: Checker, a: syntax.Ast, ty: u32, to: u32, holds: 
         return c.rejoin_unknown(c.t.union(out))
     }
     // `x instanceof Function` says nothing of an `any`.
-    if ty == ANY && c.is_least(to) { return ty }
-    if ty == ANY || ty == UNKNOWN || ty == to { return to }
+    if c.t.is_any(ty) && c.is_least(to) { return ty }
+    if c.t.is_any(ty) || ty == UNKNOWN || ty == to { return to }
     for want in c.t.parts(to) {
         let direct: Vec<u32> = []
         for p in c.t.parts(ty) {

@@ -34,20 +34,13 @@ pub fn is_watch(args: Vec<str>) -> bool { try { command(args, ".")?.is_watch } c
 /// only when the project cannot be read to begin with.
 /// `own` tells this Bloodmoon from any other.
 pub fn keep_building(args: Vec<str>, here: str, style: report.Style, own: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.os.Libc } {
-    try { try_project(args, here)? } catch {
+    let r = Rounds.new(args, here, style, own) catch {
         why => {
             let _ = tell(why.show(style))
             return 1
         }
     }
-    let r = Rounds { args: args.clone(), here: here.clone(), style, held: Held { is_kept: true, is_partial: true } }
-    if pasts_path(args, here) is .Some(path) && own is .Some(me) {
-        r.held.load(path, me)
-        r.held.clock = "$path.clock"
-        r.keeps = .Some((path.clone(), me.clone()))
-    }
-    let polls = try { command(args, here)?.polls } catch { Refused { .. } => true }
-    in_rounds(home_of(args, here), polls, { => r.next() })
+    in_rounds(r.home.clone(), r.polls, { => r.next() })
     1
 }
 
@@ -77,8 +70,12 @@ pub fn asked_text(path: str) -> Asked needs { std.sys.Fs } { Asked { ask: Ask.Te
 /// The folder of the project.
 priv fn home_of(args: Vec<str>, here: str) -> str needs { std.sys.Fs } { try { rojo.parent(find_config(command(args, here)?)?) } catch { Refused { .. } => here.clone() } }
 
-/// The builds of a watch, one after the other.
-priv struct Rounds {
+/// The builds of a watch, one after the other: [[in_rounds]] says when it is time for the [[Rounds.next]].
+pub struct Rounds {
+    /// The folder of the project.
+    pub home: str
+    /// Whether to ask for changes, rather than be told of them.
+    pub polls: bool
     args: Vec<str>
     here: str
     style: report.Style
@@ -88,8 +85,20 @@ priv struct Rounds {
     is_first: bool = true
 }
 
+/// Reads the project to see that it can be read, but builds nothing. `own` tells this Bloodmoon from any other.
+pub fn Rounds.new(args: Vec<str>, here: str, style: report.Style, own: Option<str>) -> Rounds needs { std.sys.Fs } fails { Refused } {
+    try_project(args, here)?
+    let r = Rounds { home: home_of(args, here), polls: command(args, here)?.polls, args: args.clone(), here: here.clone(), style, held: Held { is_kept: true, is_partial: true } }
+    if pasts_path(args, here) is .Some(path) && own is .Some(me) {
+        r.held.load(path, me)
+        r.held.clock = "$path.clock"
+        r.keeps = .Some((path.clone(), me.clone()))
+    }
+    r
+}
+
 /// Builds, and answers what to look at. Nothing once nobody can hear what it says.
-priv fn Rounds.next(mut r: Rounds) -> Option<Vec<Asked>> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+pub fn Rounds.next(mut r: Rounds) -> Option<Vec<Asked>> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     if !say(if r.is_first { "Starting compilation in watch mode..." } else { "File change detected. Starting incremental compilation..." }, r.style) { return .None }
     r.is_first = false
     let done = watched_build(r.args, r.here, r.style, mut r.held)
@@ -115,7 +124,7 @@ pub fn watched_build(args: Vec<str>, here: str, style: report.Style, mut held: H
     held.unread = vouched(std.mem.take(mut held.last), cores)
     let clock = std.time.wall_ns()
     let began = if held.clock == "" { Option<Start>.None } else { begin(held.clock) }
-    let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: began is .Some(_) })
+    let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: began is .Some(_), ahead: std.mem.take(mut held.unread.ahead) })
     let wrong: u64 = 0
     let text = provide { Traced(state.share()) } {
         try { build_with(command(args, here)?, mut held)?.show(style) } catch {

@@ -99,10 +99,10 @@ A project can forbid what only it forbids, with a piece of code that has holes:
 {
 	"lint": {
 		"own": {
-			"game/no-player-key": {
-				"find": "$MAP.set($KEY, $VALUE)",
-				"types": { "$KEY": "Player" },
-				"message": "$KEY is a Player, and stays in memory after leaving. Use $KEY.UserId."
+			"game/is-empty": {
+				"find": "$X.size() === 0",
+				"types": { "$X": "ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>" },
+				"message": "size() counts every entry of $X. Use $X.isEmpty()."
 			},
 			"game/no-print": { "find": "print($$$)", "message": "Use the logger." }
 		},
@@ -110,6 +110,8 @@ A project can forbid what only it forbids, with a piece of code that has holes:
 	}
 }
 ```
+
+[Rules to copy](lint-examples.md) has more of them, for what Roblox projects often want.
 
 - **The name** has two parts, as in `game/no-print`. The first is none that the rules here have, nor `eslint` or
   `bloodmoon`. A rule is an `error`, also with `"recommended": false`, until `rules` or a comment says otherwise. It has
@@ -132,18 +134,22 @@ A project can forbid what only it forbids, with a piece of code that has holes:
 What else a rule can ask for. All of them have to hold:
 
 ```jsonc
-"game/keep-connections": {
-	"find": "$EVENT.Connect($$$);",
-	"types": { "$EVENT": "RBXScriptSignal" },
-	"inside": "class $_ { destroy() { $$$ } }",
+"game/no-connect-in-connect": {
+	"find": "$SERVICE.$EVENT.Connect($$$);",
+	"types": { "$SERVICE": "Services[keyof Services]" },
+	"inside": "$_.Connect($$$)",
 	"not files": "src/tests",
-	"message": "Nothing keeps this connection, so destroy() cannot end it."
+	"message": "This connects to $SERVICE.$EVENT again each time the event around it fires."
 }
 ```
 
 - **`inside`** and **`has`** are patterns too: for something around what was found, however far, and for something in it.
   `not inside` and `not has` want that there is none. A hole that `find` has as well must be the same code. One that
   only `inside` or `has` has can stand in `types`, `text`, `message` and `fix`. The nearest that fits counts.
+- **`elsewhere`** is a pattern for something anywhere else in the same file, and `not elsewhere` wants that there is none.
+  What was found does not count, nor what is in it. It can only have holes that `find`, `inside` or `has` have.
+- Each of these six can be a list of patterns: any of them will do, and with `not` none may be there. Holes that only
+  the list has must be in each of its patterns.
 - **`text`** has a regular expression for the text of a hole, which fits when it is anywhere in it:
   `"text": { "$NAME": "^_" }`.
 - **`files`** and **`not files`** say where to look: a pattern or a list of them, written as in `ignores`.
@@ -153,10 +159,11 @@ What else a rule can ask for. All of them have to hold:
 `fix` is what `--fix` puts there instead, with the holes in it:
 
 ```jsonc
-"game/parent-last": {
-	"find": "const $NAME = new Instance($CLASS, $PARENT);",
-	"fix": "const $NAME = new Instance($CLASS);\n$NAME.Parent = $PARENT;",
-	"message": "Set Parent after the other properties."
+"game/is-not-empty": {
+	"find": "$X.size() > 0",
+	"types": { "$X": "ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>" },
+	"fix": "!$X.isEmpty()",
+	"message": "size() counts every entry of $X. Use !$X.isEmpty()."
 }
 ```
 
@@ -165,7 +172,7 @@ parentheses where it needs them: with `$X / 2`, `half(a + b)` becomes `(a + b) /
 the first. Whether the new code does the same is for the author of the rule to know. The linter sees to the rest:
 there is no fix where a comment would be lost, where the code has something that the pattern does not say (`export`, a type,
 another member), or where several statements would stand where only one can, as behind `if (a)`. A fix that leaves a
-file that does not parse is not made, and `--fix` says of which rule it was. One that brings a type error is taken back,
+file that does not parse is not made, and `--fix` says of which rule it was. One that brings a new error is taken back,
 [as with every rule](#what---fix-promises).
 
 ### Examples
@@ -173,11 +180,11 @@ file that does not parse is not made, and `--fix` says of which rule it was. One
 A rule can carry examples, which `bloodmoon lint --test-rules` tries:
 
 ```jsonc
-"valid": ["const p = new Instance(\"Part\");"],
+"valid": ["declare const list: string[]; print(list.size() > 0);"],
 "invalid": [
 	{
-		"code": "const p = new Instance(\"Part\", game.Workspace);",
-		"fixed": "const p = new Instance(\"Part\");\np.Parent = game.Workspace;"
+		"code": "declare const names: Set<string>; if (names.size() > 0) print(1);",
+		"fixed": "declare const names: Set<string>; if (!names.isEmpty()) print(1);"
 	}
 ]
 ```
@@ -191,7 +198,8 @@ should be, with 1 when one is not, which it tells at its place in `bloodmoon.jso
 
 - Names, `this`, `super`, strings, numbers, `true`, `false`, `null`, templates, arrays and objects.
 - Members, `a[b]`, calls, `new`, operators, assignments, `a ? b : c`, `as` and `!`.
-- Functions, arrow functions and classes with their members, but not what a class `extends`.
+- Functions, arrow functions, and classes with their methods and fields, but not with a `constructor`, `get` or `set`, nor
+  what a class `extends`.
 - `const`, `let`, `if`, `while`, `for (… of …)`, `return`, `throw` and blocks.
 - Names of types, such as `any` in `$X as any`.
 
@@ -202,11 +210,26 @@ can those of a class, which may have more than the pattern says.
 A mistake in a rule ends the run with 2 before any file is looked at, and is told at its place:
 
 ```
-bloodmoon.json:6:25: error: game/no-player-key: "types": Cannot find name 'Plyer'. Did you mean 'Player'?
+bloodmoon.json:6:55: error: game/is-empty: "types": Cannot find name 'RedonlySet'. Did you mean 'ReadonlySet'?
 ```
 
+**Names are compared as text.** The linter does not ask whether two are the same variable, so a rule can stay quiet where
+it should speak. With `"find": "$MAP.set($$$)"` and `"not elsewhere": "$MAP.delete($$$)"`, nothing is said of this file,
+though nobody deletes from the first `map`:
+
+```ts
+function join(map: Map<Player, number>, player: Player) {
+	map.set(player, 1);
+}
+function forget(map: Map<string, number>, name: string) {
+	map.delete(name);
+}
+```
+
+The other way round, a rule speaks where the entry is deleted under another name, or in another file.
+
 Patterns cannot count, follow a value, or see whether a name is Roblox's or the file's own. A rule has one `find`: a list of
-several is not supported yet. [The design](lint-custom-rules.md) says why it is all like this.
+several is not supported. [The design](lint-custom-rules.md) says why it is all like this.
 
 ## Rules of eslint-plugin-roblox-ts
 
@@ -218,7 +241,7 @@ the real one says of the files in `golden/lint`, and the tests compare.
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
 | `roblox-ts/lua-truthiness` | error | yes | |
-| `roblox-ts/misleading-lua-tuple-checks` | error | yes | [held back](#fixes-that-are-held-back) |
+| `roblox-ts/misleading-lua-tuple-checks` | error | yes | yes |
 | `roblox-ts/no-any` | error | | with `fixToUnknown` |
 | `roblox-ts/no-array-pairs` | error | yes | |
 | `roblox-ts/no-enum-merging` | off, refused | | |
@@ -276,11 +299,13 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/array-type` | off | | yes | `default`, `readonly` |
 | `@typescript-eslint/await-thenable` | off | yes | | `allowMixedPromiseArrays` |
 | `@typescript-eslint/ban-ts-comment` | error | | | see below |
+| `@typescript-eslint/consistent-type-assertions` | off | | with `as` | `arrayLiteralTypeAssertions`, `assertionStyle`, `objectLiteralTypeAssertions` |
 | `@typescript-eslint/consistent-type-imports` | off | | yes | `disallowTypeAnnotations`, `fixStyle`, `prefer` |
 | `@typescript-eslint/explicit-function-return-type` | off | | | see below |
 | `@typescript-eslint/explicit-member-accessibility` | off | | with `no-public` | `accessibility`, `overrides` |
 | `@typescript-eslint/no-array-constructor` | error | | yes | |
 | `@typescript-eslint/no-duplicate-enum-values` | error | | | |
+| `@typescript-eslint/no-duplicate-type-constituents` | off | yes | yes | `ignoreIntersections`, `ignoreUnions` |
 | `@typescript-eslint/no-empty-function` | off | | | `allow` |
 | `@typescript-eslint/no-empty-object-type` | error | | | `allowInterfaces`, `allowObjectTypes` |
 | `@typescript-eslint/no-explicit-any` | error | | with `fixToUnknown` | `fixToUnknown`, `ignoreRestArgs` |
@@ -294,7 +319,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-non-null-assertion` | off | | | |
 | `@typescript-eslint/no-require-imports` | error | | | `allowAsImport` |
 | `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
-| `@typescript-eslint/no-unnecessary-type-assertion` | off | yes | [held back](#fixes-that-are-held-back) | |
+| `@typescript-eslint/no-unnecessary-type-assertion` | off | yes | yes | |
 | `@typescript-eslint/no-unnecessary-type-constraint` | error | | | |
 | `@typescript-eslint/no-unsafe-argument` | off | yes | | |
 | `@typescript-eslint/no-unsafe-assignment` | off | yes | | |
@@ -383,9 +408,13 @@ of `restrict-template-expressions` and `typesToIgnore` of `no-unnecessary-type-a
 `no-floating-promises` asks for `void save()` where nobody waits on purpose, and `no-void`, which is on, says no to
 it. A project with both needs `"no-void": ["error", { "allowAsStatement": true }]`.
 
-Where a program has an error of types, such as a name that nobody declares, the real `no-unsafe-…` rules speak of an
-"error typed value" or a "type that cannot be resolved". Here that is an `any` like others. The compiler says what is
-wrong.
+Where a program reads a property that a type does not have, or one by a key whose type is a name that means nothing, the
+real `no-unsafe-…` rules speak of an "error typed value" or a "type that cannot be resolved". Here that is an `any` like
+others. And where a conditional type is given such a name, `no-unnecessary-type-assertion` may see another type than the
+real one. The compiler says what is wrong.
+
+`T<any>` given for a `T<string>` is no problem for the `no-unsafe-…` rules here when `T` is a tuple whose items have names,
+as in `type T<X> = [first: X]`.
 
 `@typescript-eslint/ban-ts-comment` takes `ts-expect-error`, `ts-ignore`, `ts-nocheck` and `ts-check`, each with `true`,
 `false` or `"allow-with-description"`, and `minimumDescriptionLength`. The object `{ "descriptionFormat": "..." }` is
@@ -431,6 +460,8 @@ In `[a as T] = x` the real one takes `T` for something that is written to, and c
 it. Here that is a use.
 
 `@typescript-eslint/array-type` takes `array`, `array-simple` or `generic` for both options.
+`@typescript-eslint/consistent-type-assertions` takes `as`, `angle-bracket` or `never` as `assertionStyle`, and `allow`,
+`allow-as-parameter` or `never` for the other two, which say nothing beside `never`: there the real one refuses them.
 `@typescript-eslint/explicit-member-accessibility` takes `explicit`, `no-public` or `off` as `accessibility`, and an object
 `overrides` with one of these for `accessors`, `constructors`, `methods`, `parameterProperties` and `properties`. Its
 `ignoredMethodNames` is refused here. `@typescript-eslint/explicit-function-return-type` takes
@@ -451,36 +482,28 @@ refused: `(?=...)`, `(?<=...)`, `(?!...)` around more than one character, `\1` a
 
 ## What `--fix` promises
 
-`--fix` brings no new type error, anywhere in the project. After its changes, and before it writes a file, it checks the
-whole project again, also when only some files were asked for. Where an error is there that was not there before, it
-takes back what it did in that file. When it did nothing there, it takes back the nearest file it changed among those
-that the file imports. When there is none, it takes back everything. It says so, with the error and the rules that had
-something to fix in the file:
+`--fix` brings no new error of a build, anywhere in the project: no type error, nothing that roblox-ts refuses, and nothing
+that Bloodmoon does not support yet. After its changes, and before it writes a file, it checks the whole project again, also
+when only some files were asked for. Where an error is there that was not there before, it takes back what it did in that
+file. When it did nothing there, it takes back the nearest file it changed among those that the file imports. When there is
+none, it takes back everything. It says so, with the error and the rules that had something to fix in the file:
 
 ```
 src/a.ts: the fixes in this file were taken back, since they would bring an error of types in src/b.ts: TS2322: Type 'string' is not assignable to type 'number'. They came from: curly, prefer-const. With the right one of these off, --fix makes the others.
 ```
 
 The problems are still reported. Errors that were there before stay, and hold nothing back. When a fix gives one of them
-another text, it counts as new.
+another text, it counts as new. So does what is refused in a file that had a type error before the fixes: nobody can tell
+whether it was there already.
 
-This is about type errors alone. `--fix` does not look for:
+What is refused is only looked for in a project without a type error, as in a build. When a type error is left after the
+fixes, `--fix` checks the types alone, and the next errors show once that one is gone.
 
-- what roblox-ts refuses in code without a type error, which the next build tells;
+`--fix` does not look for:
+
+- what Flamework or another transformer refuses, or makes of the code: it checks the code as you wrote it;
+- what depends on where Rojo puts a file, such as an import from a place that the file cannot reach. No fix moves a file;
 - code that behaves otherwise. Some fixes mean to change that, such as `wait()` to `task.wait()`.
-
-## Fixes that are held back
-
-Two rules report as ESLint does, but `--fix` leaves the code to you, on purpose. In public projects their fixes
-left code that no longer compiles:
-
-- `roblox-ts/misleading-lua-tuple-checks`: `const x = get()` becomes `const [x] = get()`, also where the program
-  uses the whole tuple later, as in `x[1]` or `return x`. The plugin's fix does the same.
-- `@typescript-eslint/no-unnecessary-type-assertion`: it takes out assertions that count, such as the one of
-  `new Box() as Box<string>`, where nothing else tells what the box holds.
-
-They come back when `--fix` leaves all of these projects as sound as it found them. What the section below says of
-the fixes of these two holds from then on.
 
 ## Where our fix is not the plugin's
 
@@ -530,6 +553,10 @@ same, also in its spaces.
   `a?.size()`, not `a.size()`. None where no call can stand, as in `a.length = 0` and `(map.size as F)()`.
 - `@typescript-eslint/array-type`: `keyof(A | B)[]` becomes `keyof Array<A | B>`, not `keyofArray<A | B>`, and
   `[ReadonlyArray<A>?]` becomes `[(readonly A[])?]`. None where the file has another `Array` or `ReadonlyArray`.
+- `@typescript-eslint/consistent-type-assertions`: `<A>a | b` becomes `(a as A) | b`, not `a as A | b`, where `A | b` is a type. So
+  does `<A>a & b`, and `<A>a ? -b : c`, where TypeScript takes the `?` for a part of the type. `<A>{ b: 1 }` where a statement
+  begins becomes `({ b: 1 } as A)`, not a block, and `return<A>a` becomes `return a as A`, not `returna as A`. None when a
+  comment stands in `<A>` or around what follows it.
 - `@typescript-eslint/consistent-type-imports`: `import a, { B }from "c"` becomes an `import a from "c"`, not
   `import afrom "c"`. None when a comment `//` stands between `a` and its comma.
 - `@typescript-eslint/explicit-member-accessibility`: none where the member would go on with the field before it, as
@@ -550,6 +577,8 @@ same, also in its spaces.
   code would do something else. None for a type of the program's own that it declares for all files.
 - `@typescript-eslint/prefer-as-const`: `"a" as ("a")` becomes `"a" as const`, not `"a" as (const)`, and
   `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
+- `no-undef-init`: none for `let a = undefined` where `a` is exported, or where a function or a class inside uses it. As `let a;`
+  it would be an `any` there.
 - `prefer-const`: none for `let { a: { b, c } } = o, d = 1` when something writes to `d` later. The rule counts
   what it reports, and there it comes to as many as it counts parts of the declaration.
 - `simple-import-sort/imports` and `simple-import-sort/exports`: where the last one is not ended with `;` once they are
@@ -572,8 +601,12 @@ same, also in its spaces.
   a `0`. None for `(a.b as number) = 1`, which also passes where `b` is `readonly`. None where
   the next line would belong to it, as in `const a = b as F` with `(c)` below. `a === (b ?? c) as unknown as T` becomes `a === (b ?? c)`, not
   `a === b ?? c`. `return<T>a` becomes `return a`, and `a!in b` becomes `a in b`.
+  None for `a ?? (b as T)` where nothing says what the whole may be: `b` may be `undefined`, and the rule only looks at `a`. None
+  for `a in (b as object)` and the like where `b` was an `unknown` before `if (b)`, since it may still be a text.
+  None for `a as A | undefined` where `a` may also be a `B`, even if each `B` fits an `A`.
 - `@typescript-eslint/return-await`: none for `return await // why` with the value on the next line. Without the
-  `await` the `return` would be alone, and give nothing.
+  `await` the `return` would be alone, and give nothing. With `"always"`, none for a promise that holds a type parameter: `await`
+  makes an `Awaited<T>` of the `T`, which is an error in a function that returns a `Promise<T>`.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule
