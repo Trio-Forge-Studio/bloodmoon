@@ -8,7 +8,7 @@ pub fn Checker.prop_of_union(mut c: Checker, a: syntax.Ast, ty: u32, items: Vec<
     let key = (ty, name.clone())
     if c.ops.union_props.lookup(key) is .Some(known) { return known }
     let before = c.stir()
-    let out: Option<Prop> = if c.ops.union_from.lookup(key) is .Some(sym) { c.same_in_all(a, sym, name) } else { .None }
+    let out: Option<Prop> = if c.ops.union_from.lookup(key) is .Some(syms) { c.prop_from(a, syms, name) } else { .None }
     if out is .None { out = c.find_in_union(a, items, name) }
     if c.is_calm(before) && c.is_lasting(a, ty, items) { c.ops.union_props.insert(move key, out.clone()) }
     out
@@ -29,11 +29,11 @@ pub fn Checker.heads_of_union(mut c: Checker, a: syntax.Ast, ty: u32, items: Vec
     if c.ops.names.lookup(ty) is .Some(known) { return known }
     let before = c.stir()
     let first = c.gather(a, items[0], items[0], false)
-    let single = c.declared_once(a, items, first)
-    let out = c.shared_heads(a, items, first, single)
+    let known = c.declarers(a, items, first)
+    let out = c.shared_heads(a, items, first, known)
     if c.is_calm(before) && c.is_lasting(a, ty, items) {
         c.ops.names.insert(ty, out.clone())
-        for name in single.keys_view().to_vec() { c.ops.union_from.insert((ty, name.clone()), single.lookup(name) ?? NO_SYM) }
+        for name in known.keys_view().to_vec() { c.ops.union_from.insert((ty, name.clone()), known.lookup(name) ?? []) }
     }
     out
 }
@@ -97,6 +97,25 @@ priv fn Checker.find_head(mut c: Checker, a: syntax.Ast, items: Vec<u32>, name: 
     whole
 }
 
+/// The property `name` of a union whose members have it from the interfaces `syms`, when it does not
+/// depend on the member.
+priv fn Checker.prop_from(mut c: Checker, a: syntax.Ast, syms: Vec<u32>, name: str) -> Option<Prop> {
+    let whole: Option<Prop> = .None
+    let types: Vec<u32> = []
+    for sym in syms {
+        let .Some(p) = c.same_in_all(a, sym, name) else { return .None }
+        types.push(p.ty)
+        let out = whole ?? p.clone()
+        out.opt = out.opt || p.opt
+        out.readonly = out.readonly || p.readonly
+        out.key = p.key
+        whole = .Some(move out)
+    }
+    let .Some(out) = whole else { return .None }
+    if types.len() > 1 { out.ty = c.t.union(types) }
+    .Some(out)
+}
+
 /// The property `name` that the interface `sym` declares, when it is the same in all that extend it:
 /// its type names neither `this` nor a type parameter.
 priv fn Checker.same_in_all(mut c: Checker, a: syntax.Ast, sym: u32, name: str) -> Option<Prop> {
@@ -108,13 +127,20 @@ priv fn Checker.same_in_all(mut c: Checker, a: syntax.Ast, sym: u32, name: str) 
     .Some(c.slot_prop(m, i, c.t.union([ty])))
 }
 
-/// Those of `first`, the properties of the first of `items`, that all of them have. `single` are the ones
-/// `declared_once` answers.
-priv fn Checker.shared_heads(mut c: Checker, a: syntax.Ast, items: Vec<u32>, first: Vec<Prop>, single: Map<str, u32>) -> Vec<Prop> {
+/// Those of `first`, the properties of the first of `items`, that all of them have. `known` is what
+/// `declarers` answers.
+priv fn Checker.shared_heads(mut c: Checker, a: syntax.Ast, items: Vec<u32>, first: Vec<Prop>, known: Map<str, Vec<u32>>) -> Vec<Prop> {
     let out: Vec<Prop> = []
     for p in first {
-        if single.contains(p.name) {
-            out.push(p.clone())
+        if known.lookup(p.name) is .Some(syms) {
+            let whole = p.clone()
+            for sym in syms.slice(1, syms.len()) {
+                let m = c.list_members(a, sym)
+                let .Some(i) = c.ops.members[m].at.lookup(p.name) else { continue }
+                whole.opt = whole.opt || c.ops.members[m].slots[i].opt
+                whole.readonly = whole.readonly || c.ops.members[m].slots[i].readonly
+            }
+            out.push(whole)
             continue
         }
         let whole = p.clone()
@@ -135,31 +161,60 @@ priv fn Checker.shared_heads(mut c: Checker, a: syntax.Ast, items: Vec<u32>, fir
     out
 }
 
-/// Which of `props` all of `items` have from one interface, and that no other interface they extend
-/// declares, with that interface. Nearly all that five hundred classes share comes from `Instance`, four steps up from each.
-priv fn Checker.declared_once(mut c: Checker, a: syntax.Ast, items: Vec<u32>, props: Vec<Prop>) -> Map<str, u32> {
-    let out: Map<str, u32> = Map.new()
+/// Which of `props` all of `items` have from interfaces, with those interfaces: each the nearest that
+/// declares it, in the order of `items`. Nearly all that five hundred classes share comes from `Instance`,
+/// four steps up from each, and from two or three that say it again.
+priv fn Checker.declarers(mut c: Checker, a: syntax.Ast, items: Vec<u32>, props: Vec<Prop>) -> Map<str, Vec<u32>> {
+    let out: Map<str, Vec<u32>> = Map.new()
     // By interface: how many of `items` extend it, and the last of them.
     let above: Map<u32, (u64, u64)> = Map.new()
     for i in 0..items.len() {
         if !c.count_above(a, items[i], i + 1, mut above) { return out }
     }
-    // By name: how many declare it, and one that does.
-    let by: Map<str, (u64, u32)> = Map.new()
-    for p in props { by.insert(p.name.clone(), (0, NO_SYM)) }
+    // By name: which interfaces declare it.
+    let by: Map<str, Vec<u32>> = Map.new()
+    for p in props { by.insert(p.name.clone(), []) }
     for sym in above.keys_view().to_vec() { c.count_names(a, sym, mut by) }
     for p in props {
-        let (count, sym) = by.lookup(p.name) ?? (0, NO_SYM)
-        if count != 1 { continue }
-        let reached = above.lookup(sym) ?? (0, 0)
-        if reached.0 == items.len() { out.insert(p.name.clone(), sym) }
+        let syms = by.lookup(p.name) ?? []
+        if syms.len() == 0 { continue }
+        if syms.len() == 1 {
+            let reached = above.lookup(syms[0]) ?? (0, 0)
+            if reached.0 == items.len() { out.insert(p.name.clone(), syms) }
+            continue
+        }
+        let nearest: Map<u32, u32> = Map.new()
+        let found: Vec<u32> = []
+        let all = for ty in items {
+            let from = c.nearest_of(a, ty, syms, mut nearest)
+            if from == NO_SYM { break false }
+            if !found.contains(from) { found.push(from) }
+        } else {
+            true
+        }
+        if all { out.insert(p.name.clone(), found) }
     }
+    out
+}
+
+/// The first of the interfaces `syms` met from the interface `ty` up, itself included. `known` keeps the
+/// answers.
+priv fn Checker.nearest_of(mut c: Checker, a: syntax.Ast, ty: u32, syms: Vec<u32>, mut known: Map<u32, u32>) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    let .Ref { sym, args, .. } = kind else { return NO_SYM }
+    if syms.contains(sym) { return sym }
+    if known.lookup(sym) is .Some(from) { return from }
+    let out: u32 = NO_SYM
+    for base in c.bases_of(a, sym, args) {
+        if out == NO_SYM { out = c.nearest_of(a, base, syms, mut known) }
+    }
+    known.insert(sym, out)
     out
 }
 
 /// Counts the interface `sym` for each of the names in `by` that it declares. Its members are only listed
 /// when a name has to be worked out: nothing else asks those of most classes.
-priv fn Checker.count_names(mut c: Checker, a: syntax.Ast, sym: u32, mut by: Map<str, (u64, u32)>) {
+priv fn Checker.count_names(mut c: Checker, a: syntax.Ast, sym: u32, mut by: Map<str, Vec<u32>>) {
     for d in c.b.syms[sym].decls.clone() {
         let .Interface { members, .. } = a.nodes[d].data else { continue }
         for m in members {
@@ -181,9 +236,11 @@ priv fn Checker.count_names(mut c: Checker, a: syntax.Ast, sym: u32, mut by: Map
 }
 
 /// Counts the interface `sym` for `name`, once however often it is written there.
-priv fn count_name(name: str, sym: u32, mut by: Map<str, (u64, u32)>) {
+priv fn count_name(name: str, sym: u32, mut by: Map<str, Vec<u32>>) {
     let .Some(known) = by.lookup(name) else { return }
-    if known.1 != sym { by.insert(name.clone(), (known.0 + 1, sym)) }
+    if known.contains(sym) { return }
+    known.push(sym)
+    by.insert(name.clone(), known)
 }
 
 /// Counts `turn` for the interface `ty` and all it extends. Answers no when something else is among them.
