@@ -21,6 +21,12 @@
 - Small projects with many installed packages build faster: what a package holds that the project does not lead to is only
   looked through for what it declares to all files. alpha.4 read all of it as if it were imported.
 
+A known fault, new in 0.1.0-alpha.4:
+
+- An interface that asks about itself inside a mapped type of what it extends is read wrongly: in
+  `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>` that member becomes `never`, and with `Own[number]` there it is
+  a false error TS2537. Without the mapped type, as in `Base<{ x: ReturnType<Own> }>`, it is right.
+
 ## 0.1.0-alpha.4
 
 - With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in roblox-ts's
