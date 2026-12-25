@@ -1,0 +1,53 @@
+namespace check
+
+// `typeof f<T>` in the signature of `f` itself. TypeScript puts type arguments in a signature
+// without reading its types, so such a type is no circle. Here it waits until the signature is read.
+
+/// Whether `typeof expr<…>` needs a signature that is still being read.
+pub fn Checker.asks_unread(mut c: Checker, a: syntax.Ast, expr: u32) -> bool {
+    if c.f.unread.len() == 0 { return false }
+    let ty = c.expr(a, expr, .None)
+    if !(c.t.kinds[ty] is .Object(_)) { return false }
+    for sig in c.calls_of(a, ty) {
+        if c.f.unread.contains(sig) { return true }
+    }
+    false
+}
+
+/// The type of `typeof f<…>` at `id`, worked out as soon as every signature is read.
+pub fn Checker.delay_query(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    let ty = c.delay_here(a, id)
+    c.ops.queries.insert(ty, id)
+    ty
+}
+
+/// What `typeof f<…>` at `id` is, for the type parameters around it.
+pub fn Checker.query_now(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    let .TTypeof { expr, args } = a.nodes[id].data else { return ANY }
+    if c.ops.written.lookup(id) is .Some(ty) { return ty }
+    let ty = c.type_applied(a, id, expr, args)
+    let out = c.t.regular(ty)
+    c.ops.written.insert(id, out)
+    out
+}
+
+/// Whether the delayed reference `id` is such a type, with a signature that is still being read.
+pub fn Checker.is_early_query(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    if c.f.unread.len() == 0 { return false }
+    let .Some(held) = c.t.delayed.get_view(id) else { return false }
+    a.nodes[held.0].data is .TTypeof { .. }
+}
+
+/// Marks the return types that are being read as circular: one of them needs what `typeof f<…>`
+/// in it has. Answers whether there was one.
+pub fn Checker.circle_unread(mut c: Checker) -> bool {
+    let nodes: Vec<u32> = [c.t.sigs[sig].node for sig in c.f.unread]
+    let found = false
+    for node in nodes {
+        if c.is_asked(node) {
+            let _ = c.ask(node)
+            found = true
+        }
+    }
+    found
+}

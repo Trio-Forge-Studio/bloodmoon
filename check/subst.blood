@@ -583,17 +583,19 @@ pub fn Checker.delay(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<u32>) -
 }
 
 /// Works out the delayed references once every alias is known.
-priv fn Checker.fill_delayed(mut c: Checker, a: syntax.Ast) {
+pub fn Checker.fill_delayed(mut c: Checker, a: syntax.Ast) {
     while c.ops.unread.len() > 0 {
         let node = c.ops.unread[c.ops.unread.len() - 1]
         c.ops.unread.truncate(c.ops.unread.len() - 1)
         let _ = c.written(a, node)
     }
+    let later: Vec<u32> = []
     while c.ops.waiting.len() > 0 {
         let id = c.ops.waiting[c.ops.waiting.len() - 1]
         c.ops.waiting.truncate(c.ops.waiting.len() - 1)
-        c.fill_one(a, id)
+        if c.is_early_query(a, id) { later.push(id) } else { c.fill_one(a, id) }
     }
+    c.ops.waiting = move later
 }
 
 /// Works out the delayed reference `id`.
@@ -629,6 +631,7 @@ pub fn Checker.fill_early(mut c: Checker, a: syntax.Ast, id: u32) {
     }
     for i in held { c.fill_early(a, i) }
     if !(c.t.kinds[id] is .Unknown) || id == UNKNOWN { return }
+    if c.is_early_query(a, id) && c.circle_unread() { return }
     if c.ops.held.contains(id) {
         c.ops.held = [h for h in c.ops.held if h != id]
     } else {
@@ -740,6 +743,7 @@ pub fn Checker.delay_here(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 /// The type of an array or tuple node, or of a name with arguments, worked out now.
 pub fn Checker.direct_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     match a.nodes[id].data {
+        .TTypeof { .. } => c.query_now(a, id)
         .TName { name, args } | .TQualified { name, args, .. } => c.named_now(a, id, name, args)
         .TArray(elem) => {
             let item = c.type_node(a, elem)
