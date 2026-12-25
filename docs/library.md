@@ -1,6 +1,6 @@
 # The library: design
 
-Status: proposed, and still being written. Nothing here is built and nothing is released. The name `bloodmoon/…`
+Status: proposed. Nothing here is built and nothing is released. The name `bloodmoon/…`
 and what is said under [Only what is used](#only-what-is-used) are decided; the rest can still change.
 
 The library comes in the package `bloodmoon`, with the compiler and always of its version. Each subject has a path, and
@@ -34,13 +34,15 @@ We searched 151 public projects for what they write themselves. These are text s
 | Path | What is in it | What we found |
 |---|---|---|
 | `bloodmoon/maths/random` | Streams that replay, picks, weights, shuffles, distributions, noise | 58 projects draw random numbers; 22 write `list[random index]` by hand |
-| `bloodmoon/maths/spline/<kind>` | One path for each kind of curve | 7 projects: few |
-| `bloodmoon/maths` | Lerp, remap, rounding to a step, smoothing that does not depend on the frame rate | About 40 write a lerp out, 14 the smoothing |
+| `bloodmoon/maths/spline/<kind>` | One path for each kind of curve: `catmull-rom`, `bezier`, `rounded` | 7 projects: few |
+| `bloodmoon/maths` | `roundTo`, `moveTowards`, and `damp`, a smoothing that does not depend on the frame rate | 27 round by hand, 14 write the smoothing |
 | `bloodmoon/networking` | Messages, requests, limits | 80 use remotes |
 | `bloodmoon/check` | `is<Save>(value)`, a check written from a type | 91 check types by hand or with `t` |
 | `bloodmoon/buffer` | `pack<Save>(value)` and `unpack`, as in networking, for saves | 26 pack data |
 | `bloodmoon/match` | `$match` | 38 compare a tag with `===` |
 | `bloodmoon/text`, perhaps later | `1.2K`, `03:25` | 20 |
+
+`math.lerp` and `math.map` are in Luau already, so we add neither, though about 40 projects still write a lerp out.
 
 Left out, because good packages exist and are widely used: signals, cleaning up, springs, interfaces and their state, saved
 data, entity systems.
@@ -127,6 +129,71 @@ trying them all.
 - Give what players can see another seed, not only another name.
 
 Later, if asked for: a secure stream, at about four times the cost, and more distributions.
+
+## `bloodmoon/maths/spline`
+
+A curve is made once from its points. After that, everything is said in studs along it, so speed is constant in the bends too.
+
+```ts
+import { catmullRom } from "bloodmoon/maths/spline/catmull-rom";
+
+// a cart on a track
+const track = catmullRom([a, b, c, d]);
+RunService.Heartbeat.Connect(dt => {
+	travelled += 30 * dt;
+	cart.CFrame = track.cframeAt(travelled);
+});
+
+// a closed race track, with cars that lean into the bends
+const circuit = catmullRom(corners, { closed: true });
+const bank = circuit.bank({ speed: 100, most: math.rad(30), over: 20 });
+car.CFrame = circuit.cframeAt(travelled, bank.at(travelled));
+const lap = circuit.nearestAround(car.Position, travelled) / circuit.length;
+
+// a rope whose points move every frame
+rope.move(knots);
+parts.forEach((part, i) => (part.Position = rope.positionAt(i * gap)));
+```
+```lua
+cart.CFrame = spline.cframeAt(track, travelled)
+```
+
+| Path | Goes through its points | For | When |
+|---|---|---|---|
+| `…/spline/catmull-rom` | Yes | Tracks, patrols, cameras | First |
+| `…/spline/bezier` | The ends of each piece, with handles between | Paths drawn by hand, throws | First |
+| `…/spline/rounded` | No, it rounds the corners | Roads, tower defence | First |
+| `…/spline/hermite` | Yes, with a speed at each | One move from here to there | Next |
+| `…/spline/b-spline` | No, it passes near | Very smooth cameras | Next |
+
+Inside, all of them are the same kind of piece. So a new kind is only a few lines, and all have the same functions:
+
+| Function | What it gives |
+|---|---|
+| `length`, `positionAt(studs)`, `directionAt(studs)` | |
+| `cframeAt(studs, roll?)` | Looks ahead and stays level, as `CFrame.lookAt` does |
+| `carriedCFrameAt(studs, roll?)` | Turns with the curve, for loops and vertical stretches, where a level one jumps by up to half a turn |
+| `nearest(point)` | The nearest place on the curve, in studs |
+| `nearestAround(point, studs)` | The same, but only around a known place. For laps: where a track crosses itself, `nearest` jumped to the other branch in 10 of 317 frames, this one never. In very sharp hairpins it lost the car once in 214 |
+| `bank({ speed, most, over })` | How far to lean at each place |
+| `move(points)` | New points in the same curve |
+
+Past its end an open curve stops, and a closed one goes round. Fewer than two points, or a point that is not a number, is an error at
+the start that names it.
+
+**How exact:** against a slow and very fine sum, the place was wrong by less than 0.00001 studs on ordinary tracks, and by at most
+0.04 on tracks with hairpins. `nearest` was right for all 600 points we tried on each of three curves, within 0.01 studs.
+
+**What it costs,** in Lune with Luau's own `vector`, which is nearest to Roblox. Making the `CFrame` and setting it on a part come on top, and we could
+not measure them:
+
+| Each frame | Microseconds | Of a frame at 60 a second |
+|---|---|---|
+| 1 follower | 0.8 | 0.005 % |
+| 100 followers | 82 | 0.5 % |
+| 1,000 followers | 837 | 5 % |
+| One `nearest` on 64 pieces | 7 | 0.04 % |
+| A rope of 16 moving points, with lengths and frames | 50 | 0.3 % |
 
 ## `bloodmoon/networking`
 
@@ -227,6 +294,27 @@ itself. Ours is a trial written by hand, as the compiler would write it.
 A client gets its code from the server it joins, so both normally have the same messages. They can differ in Studio, when only a part
 was synced. The name of the remote therefore holds a short code made from all messages: if it differs, the client
 says so in the output after a few seconds, and never reads one message as another. The same source always gives the same code.
+
+## `bloodmoon/check` and `bloodmoon/buffer`
+
+Networking needs both inside. Alone they are useful for whatever else comes from outside, and for saves:
+
+```ts
+import { is } from "bloodmoon/check";
+import { pack, unpack } from "bloodmoon/buffer";
+
+interface Save { coins: u16; level: u8; items: Array<string> }
+
+const data: unknown = HttpService.JSONDecode(answer);
+if (is<Save>(data)) print(data.coins);           // data is a Save here
+
+const packed = pack<Save>(save);                 // a buffer
+const again = unpack<Save>(packed);              // Save, or undefined
+```
+
+A save lives longer than its type. So `pack` writes a short code of the type in front, and `unpack` gives `undefined` when it is another
+one, never a wrong value. To change a type, keep the old one: `unpack<Save>(data) ?? upgrade(unpack<OldSave>(data))`.
+We have not tried keeping such a buffer in a DataStore yet.
 
 ## `bloodmoon/match`, and the other macros
 
@@ -332,3 +420,16 @@ houses that way: without those files it would start, and have none.
 
 **Set aside:** removing a game's own modules, which would save next to nothing in a finished game, and leaving out Flamework
 services. `Flamework.ignite()` starts every service whose file was loaded, and in these games all of them were.
+
+## Questions for the owner
+
+Decided already: the name `bloodmoon/…`; only the functions a game uses; a report on unused packages, and no removal.
+
+1. **Do `check` and `buffer` belong in the library?** We recommend yes. Networking needs both anyway.
+2. **`maths` or `math`?** We recommend `maths`: nobody then confuses it with Roblox's own `math`.
+3. **Should the same seed give the same draws for good?** We recommend yes. A better method later gets a new name, and worlds made from a
+   seed stay as they are.
+4. **A random stream that nobody can guess ahead, now or later?** We recommend later. It costs about four times as much, and drawing on
+   the server is enough for most games.
+5. **What to build first,** once compatibility and speed allow it? We recommend random: it is the smallest, and it proves that
+   only the used functions end up in a game. Then networking with `check` and `buffer`, then splines, then `match`.
