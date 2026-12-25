@@ -230,7 +230,7 @@ tests["a spec sees the date of today, and time that starts anew"] = function()
 			print(os.time())
 			print(DateTime.now().UnixTimestamp)
 			print(math.floor(tick()))
-			print(os.clock() < 1)
+			print(os.clock() < 10001)
 		end) end]],
 	}, { "out/a.spec.luau" })[1].a
 	help.same(message(done), "none")

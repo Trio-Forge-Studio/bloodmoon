@@ -3,6 +3,15 @@ local world, run, same, near, list, raises = help.world, help.run, help.same, he
 
 local tests = {}
 
+-- `debounce` and its like begin with a last time of 0, and take the first call for one long after it.
+tests["os.clock begins long after 0, and the other clocks do not"] = function()
+	local env = world().env
+	assert(env.os.clock() > 3600)
+	assert(env.elapsedTime() > 3600)
+	same(env.time(), 0)
+	near(env.tick(), 1_700_000_000, 0.001)
+end
+
 tests["task.wait takes the world's time and gives it back"] = function()
 	local w = world()
 	local env = w.env
