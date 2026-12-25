@@ -1,4 +1,4 @@
-// What an untimed reference wrote, kept on disk, and the times it had in an earlier series.
+// What an untimed reference wrote, kept on disk.
 //
 // A kept output is named by a hash of all that made it: every file of the project as the compiler
 // finds it (the edited source, tsconfig.json, Rojo project, package.json, flamework.build), the
@@ -66,32 +66,3 @@ const GAME = ["game", "generator", "lib/assemble.mjs"];
 
 /** The commit that last changed the game. */
 export const gameCommit = (rev = "HEAD") => git("log", "-1", "--format=%h", rev, "--", ...GAME);
-
-/**
- * The times `c` has in the results kept at the commit `rev`, for one size and variant. Undefined
- * when that commit has none. Throws when they are not times of the same thing: another state of the
- * game or of the packages, other versions, or other files edited.
- */
-export function earlierTimes(rev, { size, variant, c, edits, seed }) {
-	for (const file of git("ls-tree", "--full-tree", "--name-only", `${rev}:benchmark/results`).split("\n").filter(f => f.endsWith(".json"))) {
-		const old = JSON.parse(git("show", `${rev}:benchmark/results/${file}`));
-		const found = old.sizes?.[size]?.variants?.[variant];
-		const entry = found?.[c.id];
-		if (!entry || entry.untimed || !entry.scenarios?.full) continue;
-		const other = [];
-		try {
-			git("diff", "--quiet", rev, "--", ...GAME, `stacks/${c.stack}`);
-		} catch {
-			other.push("the game or its packages");
-		}
-		const { label: _, ...then } = old.versions[c.id];
-		if (JSON.stringify(then) !== JSON.stringify(c.version())) other.push(`versions (${JSON.stringify(then)})`);
-		if (old.sizes[size].edits.leaf !== edits.leaf || old.sizes[size].edits.hub !== edits.hub) other.push("the files edited");
-		if (old.settings.seed !== seed) other.push("the seed");
-		if (other.length > 0) throw new Error(`--earlier ${rev}: ${file} timed ${c.id} on something else: ${other.join(", ")}`);
-		const scenarios = {};
-		for (const [k, r] of Object.entries(entry.scenarios)) if (r.complete && r.right) scenarios[k] = { wall: r.wall, cpu: r.cpu, rss: r.rss, load: r.load };
-		return { results: rev, file, started: old.started, game: gameCommit(rev), scenarios, watch: found.watch?.filter(w => w.compiler === c.id && w.wall) };
-	}
-	return undefined;
-}
