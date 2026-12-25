@@ -217,6 +217,11 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         c.fill_early(a, given)
         c.fill_early(a, wanted)
     }
+    if c.t.kinds[given] is .StrLit { .. } | .NumLit { .. } && c.is_plain_access(a, wanted) {
+        // Each of two hundred names may meet each of two hundred of these.
+        c.match_parts(a, c.apparent(a, given), wanted, mut m)
+        return
+    }
     // Two uses of one alias are told apart by their arguments, however deep the types go.
     if c.alias_pair(a, given, wanted) is .Some(pair) {
         for i in 0..pair.args.len() {
@@ -365,13 +370,30 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         return
     }
     if !(have is .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .Inter(_) | .Space { .. } | .ClassOf { .. }) {
-        source = c.apparent(a, source)
-        if !(c.t.kinds[source] is .Ref { .. }) { return }
+        c.match_parts(a, c.apparent(a, source), target, mut m)
+        return
     }
     if enter(source, target, mut m) is .Some(outer) {
         c.match_objects(a, source, target, mut m)
         leave(source, target, outer, mut m)
     }
+}
+
+/// Matches what `source`, the interface of a primitive, has with `target`.
+priv fn Checker.match_parts(mut c: Checker, a: syntax.Ast, source: u32, target: u32, mut m: Matching) {
+    if !(c.t.kinds[source] is .Ref { .. }) { return }
+    if enter(source, target, mut m) is .Some(outer) {
+        c.match_objects(a, source, target, mut m)
+        leave(source, target, outer, mut m)
+    }
+}
+
+/// Whether `ty` is a `T[K]` of which no more is known while `T` and `K` are open.
+priv fn Checker.is_plain_access(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let .Access { object, .. } = c.t.kinds[ty] else { return false }
+    if c.t.kinds[object] is .Inter(_) | .Union(_) { return false }
+    let known = c.simpler(a, ty)
+    known is .None || known == .Some(ty)
 }
 
 /// Starts on a pair, unless it was matched before. Answers what `leave` needs.
