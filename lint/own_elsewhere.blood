@@ -9,19 +9,75 @@ pub struct Far {
     pub is_wanted: bool
 }
 
-/// By pattern of `far`, one list of them behind the other: the nodes of the file `file` that it fits, whatever its
-/// `holes` stand for.
-pub fn far_places(far: Vec<Far>, holes: u64, a: syntax.Ast, file: u64) -> Vec<Vec<u32>> {
+/// The nodes of a file that a pattern fits, whatever its holes stand for.
+pub struct FarPlaces {
+    priv all: Vec<u32> = []
+    /// The same nodes by their [[Shape.key]]: its place in `lists`. One without a key is only in `all`.
+    priv keys: Map<str, u64> = Map.new()
+    priv lists: Vec<Vec<u32>> = []
+}
+
+priv fn FarPlaces.add(mut p: FarPlaces, id: u32, key: Option<str>) {
+    p.all.push(id)
+    let .Some(k) = key else { return }
+    let at = p.keys.lookup(k) ?? p.lists.len()
+    if at == p.lists.len() {
+        p.keys.insert(k.clone(), at)
+        p.lists.push([])
+    }
+    p.lists[at].push(id)
+}
+
+/// What the holes of the pattern stand for, in short. Where it is not the same, neither is the code. Nothing when that
+/// cannot be said: a member of an object could stand for another hole, had others a say.
+priv fn Shape.key(s: Shape, a: syntax.Ast, held: Vec<Option<Held>>) -> Option<str> {
+    if s.a.nodes.any({ n => n.data is .Object(_) | .Class { .. } }) { return .None }
+    let out = ""
+    for i in 0..held.len() {
+        if !s.has_hole(i) { continue }
+        let .Some(h) = held[i] else { return .None }
+        out.push("${h.key(a)}\n")
+    }
+    .Some(out)
+}
+
+/// The names of a chain such as `a.b.c`, a string, or a single word. Empty for all other code, so that what [[hold]]
+/// takes for the same has the same key.
+priv fn Held.key(h: Held, a: syntax.Ast) -> str {
+    if h.is_name { return word_key(h.text(a)) }
+    let out = ""
+    let at = bare(a, h.id)
+    // A few names tell most of them apart.
+    for _ in 0..8 {
+        if a.nodes[at].data is .Member { object, name, .. } {
+            out.push(".$name")
+            at = bare(a, object)
+            continue
+        }
+        out.push(if text_value(a, at) is .Some(said) { "\"$said" } else { word_key(a.text(at)) })
+        break
+    }
+    out
+}
+
+/// `text`, when it is a single word.
+priv fn word_key(text: str) -> str {
+    for i in 0..text.len() { if !syntax.is_word_part(text.byte(i)) { return "" } }
+    text.clone()
+}
+
+/// By pattern of `far`, one behind the other: where it fits in the file `file`.
+pub fn far_places(far: Vec<Far>, holes: u64, a: syntax.Ast, file: u64) -> Vec<FarPlaces> {
     let nothing: Vec<Option<Held>> = Vec.filled(holes, .None)
-    let out: Vec<Vec<u32>> = []
-    for one in far { for _ in one.shapes { out.push([]) } }
+    let out: Vec<FarPlaces> = []
+    for one in far { for _ in one.shapes { out.push(FarPlaces {}) } }
     let left: Vec<u32> = [a.files[file].root]
     while (try left.pop()).ok() is .Some(id) {
         if start_of(a, id) is .Some(_) {
             let at: u64 = 0
             for one in far {
                 for shape in one.shapes {
-                    if shape.fits(a, id, nothing) is .Some(_) { out[at].push(id) }
+                    if shape.fits(a, id, nothing) is .Some(f) { out[at].add(id, shape.key(a, f.held)) }
                     at += 1
                 }
             }
@@ -34,20 +90,32 @@ pub fn far_places(far: Vec<Far>, holes: u64, a: syntax.Ast, file: u64) -> Vec<Ve
 /// Whether the file has elsewhere what `far` wants, and nothing that it does not want. The node `id` was found, whose
 /// holes stand for `held`: neither it nor what is in it counts. `places` is what [[far_places]] found.
 ///
-/// A place is compared as a whole, not only its holes: with others, a member of an object could stand for another hole.
-pub fn far_fits(far: Vec<Far>, places: Vec<Vec<u32>>, a: syntax.Ast, id: u32, held: Vec<Option<Held>>) -> bool {
+/// Only places with the same key can fit. Each is compared as a whole, as the key is not all that the holes stand for.
+pub fn far_fits(far: Vec<Far>, places: Vec<FarPlaces>, a: syntax.Ast, id: u32, held: Vec<Option<Held>>) -> bool {
     let at: u64 = 0
     for one in far {
         let is_there = false
         for shape in one.shapes {
-            for p in places[at] {
-                if is_there { break }
-                if a.nodes[p].start >= a.nodes[id].start && a.nodes[p].end <= a.nodes[id].end { continue }
-                is_there = shape.fits(a, p, held) is .Some(_)
-            }
+            if !is_there { is_there = shape.is_among(places[at], a, id, held) }
             at += 1
         }
         if is_there != one.is_wanted { return false }
     }
     true
+}
+
+/// Whether the pattern fits one of `places` outside the node `id`.
+priv fn Shape.is_among(s: Shape, places: FarPlaces, a: syntax.Ast, id: u32, held: Vec<Option<Held>>) -> bool {
+    let .Some(key) = s.key(a, held) else { return s.fits_any(places.all, a, id, held) }
+    let .Some(at) = places.keys.lookup(key) else { return false }
+    s.fits_any(places.lists[at], a, id, held)
+}
+
+/// Whether the pattern fits one of the nodes `some` that are not in the node `id`.
+priv fn Shape.fits_any(s: Shape, some: Vec<u32>, a: syntax.Ast, id: u32, held: Vec<Option<Held>>) -> bool {
+    for p in some {
+        if a.nodes[p].start >= a.nodes[id].start && a.nodes[p].end <= a.nodes[id].end { continue }
+        if s.fits(a, p, held) is .Some(_) { return true }
+    }
+    false
 }
