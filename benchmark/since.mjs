@@ -1,8 +1,8 @@
-// node benchmark/since.mjs (--run RUN | --program PATH) [--against VERSION | --old PATH] [--games small-plain,...] [--turns 24]
+// node benchmark/since.mjs (--run RUN | --program PATH) [--against VERSION | --old PATH] [--games small-plain,...] [--turns 24] [--usual-cores]
 //
 // Has Bloodmoon got slower since the last release? Builds games of the benchmark with the new program and with the one
-// on npm, in turns, both with `--cores 1` and held to one core, and compares the CPU time they take. For a person to run
-// before a release, on Linux. GitHub's machines are too noisy for a few percent. Whether the Luau is right, check.mjs says.
+// on npm, in turns, both with `--cores 1` and held to one core, and compares the CPU time they take. With `--usual-cores` both
+// run as people run them, and it compares how long they take. For a person to run before a release, on Linux. GitHub's machines are too noisy for a few percent. Whether the Luau is right, check.mjs says.
 //
 // Exit 0: not slower. 1: slower, by more than 3 % in one game. 3: the machine was too noisy to tell. 2: it could not be
 // measured at all. A higher peak memory is said, and fails nothing.
@@ -14,6 +14,8 @@
 //   --games a,b          SIZE-VARIANT (default: small-plain,medium-plain,small-flamework-v1)
 //   --turns N            builds of each program for each game (default: 24). A game that cannot be told goes on, up to
 //                        four times as many
+//   --usual-cores        start both without `--cores` and on every core, so that each takes as many as it does by itself. What
+//                        is compared is then the time that passes; the CPU time is said beside it, and fails nothing
 //   --save FILE          every build, as JSON
 //
 // The old program takes part twice, under two names. What the two differ by is what the machine makes up.
@@ -51,6 +53,11 @@ function fail(message) {
 
 if (process.platform !== "linux") fail("only on Linux: it reads the CPU time of a build from the cgroup of its processes. Nothing was measured.");
 const system = `linux-${process.arch}`;
+// On one core the CPU time says what the code costs. With more it says nothing of how long people wait.
+const usual = args.includes("--usual-cores");
+const judged = usual ? "wall" : "cpu";
+const NAMES = { wall: "time", cpu: "CPU time" };
+const how = usual ? "without --cores" : "--cores 1";
 const turns = Number(option("turns") ?? 24);
 if (!(turns >= 6)) fail("--turns: 6 or more");
 const games = (option("games") ?? "small-plain,medium-plain,small-flamework-v1").split(",").map(name => {
@@ -106,7 +113,9 @@ const PROGRAMS = { old: old.exe, again: old.exe, new: fresh.exe };
 async function build(game, dir, id) {
 	for (const p of ["out", "include", "node_modules/.cache"]) fs.rmSync(path.join(dir, p), { recursive: true, force: true });
 	writeFlameworkBuild(dir, STACK, game.variant, modules);
-	const m = await measure("taskset", ["-c", core, PROGRAMS[id], "--cores", "1", "-p", dir], { cwd: dir });
+	const m = usual
+		? await measure(PROGRAMS[id], ["-p", dir], { cwd: dir })
+		: await measure("taskset", ["-c", core, PROGRAMS[id], "--cores", "1", "-p", dir], { cwd: dir });
 	if (m.code !== 0 || !(m.cpu > 0)) fail(`the ${id === "new" ? "new" : "old"} program did not build ${game.name}: exit ${m.code}\n${(m.stdout + m.stderr).slice(0, 2000)}`);
 	return m;
 }
@@ -140,7 +149,7 @@ const percent = x => `${x >= 0 ? "+" : "−"}${Math.abs(100 * x).toFixed(1)} %`;
 const range = m => `${percent(m.value)} (${percent(m.low)} to ${percent(m.high)})`;
 
 const verdicts = [];
-const saved = { new: fresh.from, old: old.from, core, games: {} };
+const saved = { new: fresh.from, old: old.from, how, judged, games: {} };
 for (const game of games) {
 	const dir = path.join(work, game.name);
 	const generated = path.join(work, "generated", game.size);
@@ -169,9 +178,9 @@ for (const game of games) {
 			const order = [...ids.slice(first), ...ids.slice(0, first)];
 			for (const id of t % 2 ? order.reverse() : order) made[id].push(await build(game, dir, id));
 		}
-		const cpu = Object.fromEntries(Object.entries(made).map(([id, builds]) => [id, builds.map(b => b.cpu)]));
-		slower = more(cpu.new, [...cpu.old, ...cpu.again]);
-		noise = more(cpu.again, cpu.old);
+		const took = Object.fromEntries(Object.entries(made).map(([id, builds]) => [id, builds.map(b => b[judged])]));
+		slower = more(took.new, [...took.old, ...took.again]);
+		noise = more(took.again, took.old);
 		const apart = Math.abs(noise.value);
 		if (slower.value > LIMIT && slower.low > Math.max(MARGIN, apart)) verdict = "slower";
 		else if (slower.value <= LIMIT && slower.high <= LIMIT + MARGIN && apart <= LIMIT) verdict = "not slower";
@@ -180,14 +189,17 @@ for (const game of games) {
 
 	saved.games[game.name] = Object.fromEntries(Object.entries(made).map(([id, builds]) => [id, builds.map(({ cpu, user, system, wall, rss, others, window }) => ({ cpu, user, system, wall, rss, others, window }))]));
 	if (option("save")) fs.writeFileSync(option("save"), JSON.stringify(saved));
-	const ms = builds => `${(1000 * typical(builds.map(b => b.cpu))).toFixed(0)} ms`;
+	const usually = (builds, what) => typical(builds.map(b => b[what]));
+	const ms = (builds, what) => `${(1000 * usually(builds, what)).toFixed(0)} ms`;
+	const olds = [...made.old, ...made.again];
 	const all = [...made.old, ...made.again, ...made.new];
-	console.log(`\n${game.name}: ${verdict.toUpperCase()}`);
-	console.log(`    new against old       ${range(slower)}   CPU ${ms(made.new)} against ${ms([...made.old, ...made.again])}`);
+	console.log(`\n${game.name}, ${how}: ${verdict.toUpperCase()}`);
+	console.log(`    new against old       ${range(slower)}   ${NAMES[judged]} ${ms(made.new, judged)} against ${ms(olds, judged)}`);
 	console.log(`    old against itself    ${range(noise)}`);
+	if (usual) console.log(`    CPU time              ${percent(usually(made.new, "cpu") / usually(olds, "cpu") - 1)}   ${ms(made.new, "cpu")} against ${ms(olds, "cpu")}`);
 	console.log(`    ${made.new.length} turns, load ${started.toFixed(2)} at the start, ${during(all).toFixed(2)} cores used by other programs meanwhile`);
 	const peak = builds => median(builds.map(b => b.rss)) / 2 ** 20;
-	const [was, is] = [peak([...made.old, ...made.again]), peak(made.new)];
+	const [was, is] = [peak(olds), peak(made.new)];
 	if (is / was - 1 > MEMORY) console.log(`    MORE MEMORY: ${is.toFixed(0)} MiB against ${was.toFixed(0)}, ${percent(is / was - 1)}`);
 	else console.log(`    memory ${is.toFixed(0)} MiB against ${was.toFixed(0)}`);
 	if (other > 0) console.log(`    ${other} of ${files.size} files come out different`);
@@ -197,11 +209,11 @@ for (const game of games) {
 
 console.log("");
 if (verdicts.includes("slower")) {
-	say(`SLOWER by more than ${100 * LIMIT} %. What to do is in npm/README.md, "A release".`);
+	say(`SLOWER by more than ${100 * LIMIT} %, ${how}. What to do is in npm/README.md, "A release".`);
 	process.exit(1);
 }
 if (verdicts.includes("cannot tell")) {
 	say("CANNOT TELL: the machine was too noisy, or the difference too near to the limit. Run it again when less runs beside it.");
 	process.exit(3);
 }
-say(`not slower: at most ${100 * LIMIT} % more CPU time in each game`);
+say(`not slower, ${how}: at most ${100 * LIMIT} % more ${NAMES[judged]} in each game`);

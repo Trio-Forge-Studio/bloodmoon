@@ -81,12 +81,16 @@ runs the same in Git Bash on Windows and on Linux.
 ```sh
 node benchmark/since.mjs --run RUN                  # the program of that run of packages.yml against the latest on npm
 node benchmark/since.mjs --program PATH --old PATH  # any two programs, built the same way
+node benchmark/since.mjs --run RUN --usual-cores    # without --cores, as people run them
 ```
 
 It says whether Bloodmoon got slower since the last release: small and medium, plain, and small with Flamework, 24 full builds of each
 program in turns (A B C, C B A), with `--cores 1` and held to one core. It compares their CPU time. For a person to run, on Linux; the steps of a
 release (`npm/README.md`) say when, and what to do then.
 
+- **With `--usual-cores`** both start without `--cores` and may use every core, and the time that passes is compared, not the CPU time.
+  This shows what a new default does to people's builds; one core shows whether the code got slower. The CPU time is said beside it and fails
+  nothing. Each answer names which of the two it is.
 - **What is compared** is the mean of the faster half of the builds. Other work only ever adds to a build, so the slower half says more of the machine.
 - **The range beside each figure** says how sure it is: 97 of 100 draws from the same builds lie in it.
 - **The old program takes part twice**, under two names, so each run shows what the machine makes up.
