@@ -22,6 +22,28 @@ pub fn link(mut root: place.Node, mut notes: Notes) {
     if marks.len() > 0 { connect(mut root, marks) }
 }
 
+/// A property that an attribute asks for.
+pub struct Reference {
+    pub node: u64
+    pub name: str
+    /// 0 when it names nothing, or two instances.
+    pub to: u64
+}
+
+/// The references that attributes ask for in a tree that parts were put in since [[link]], from the top down.
+pub fn references(root: place.Node, mut notes: Notes) -> Vec<Reference> {
+    let marks: Map<str, u64> = Map.new()
+    gather(root, mut marks, mut notes)
+    let out: Vec<Reference> = []
+    gather_references(root, marks, mut out)
+    out
+}
+
+priv fn gather_references(n: place.Node, marks: Map<str, u64>, mut out: Vec<Reference>) {
+    for (name, to) in asked_of(n, marks) { out.push(Reference { node: n.id, name: name.clone(), to }) }
+    for child in n.children { gather_references(child, marks, mut out) }
+}
+
 /// Finds the nodes with an id. A 0 is for an id that more than one has.
 priv fn gather(n: place.Node, mut marks: Map<str, u64>, mut notes: Notes) {
     let mark = attribute(n, ID) ?? n.origin.mark.clone()
@@ -34,15 +56,22 @@ priv fn gather(n: place.Node, mut marks: Map<str, u64>, mut notes: Notes) {
 }
 
 priv fn connect(mut n: place.Node, marks: Map<str, u64>) {
+    for (name, id) in asked_of(n, marks) {
+        if id != 0 { n.set(name, .Ref(id)) }
+    }
+    for child in mut n.children { connect(mut child, marks) }
+}
+
+/// The properties that the attributes of `n` set, and where each leads, or 0.
+priv fn asked_of(n: place.Node, marks: Map<str, u64>) -> Vec<(str, u64)> {
     let found: Vec<(str, u64)> = []
     if n.property("Attributes") is .Some(.Attributes(all)) {
         for a in all {
             if !a.name.starts_with(TARGET) { continue }
-            if text_in(a.value) is .Some(mark) && marks.lookup(mark) is .Some(id) && id != 0 { found.push((a.name[TARGET.len()..].clone(), id)) }
+            if text_in(a.value) is .Some(mark) { found.push((a.name[TARGET.len()..].clone(), marks.lookup(mark) ?? 0)) }
         }
     }
-    for (name, id) in found { n.set(name, .Ref(id)) }
-    for child in mut n.children { connect(mut child, marks) }
+    found
 }
 
 /// The text of an attribute.
