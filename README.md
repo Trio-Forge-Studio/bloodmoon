@@ -336,6 +336,13 @@ build, then memory.
   ± 2.0), ordinary file 145, +0.5 ± 1.5; watch mode 147, -0.6 ± 2.1, and 97, -0.4 ± 1.2 (again: -3.7 ± 1.5). A text of up to
   23 bytes is held in place, so copying a word asks for no memory. Lending all texts of tokens (#261) had shown 12 % of parsing alone,
   on an older compiler; it does not fit since names can have escapes.
+- What a file shows to others (`shape`), found in one pass over its nodes and with names looked up without copying: no gain shown
+  in a full build. By samples `shape` is 38 of the 58 ms of `past_of` on large, and 20 to 25 less was the estimate, under 1 %.
+  Programs in turn against 107edb28, one core, wall: large +14 ± 52 ms of 2,928 (12 rounds; the same program again +26 ± 68), medium
+  -13 ± 27 of 1,028 (18; again -9 ± 19), small -26 ± 13 of 597 (18; again +1 ± 13), where all of `past_of` is 8 ms, so that is no
+  gain either. `past_of` alone was not timed. With several cores #494 runs it beside the check. The branch is `speed-shape-scan`.
+- Binding in a full build, large, one core, by samples: 152 ms, of which imports 39. Working out what an import means once instead of
+  twice would save 6 to 8 ms (estimated), so it was not built.
 
 ## Flamework
 
