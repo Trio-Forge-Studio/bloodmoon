@@ -19,10 +19,10 @@ const find = Module._resolveFilename;
 Module._resolveFilename = function (name, ...rest) {
 	return /^typescript(\/lib\/typescript(\.js)?)?$/.test(name) ? it : find.call(this, name, ...rest);
 };
-const read = Module._extensions[".js"];
-Module._extensions[".js"] = (module, file) => {
-	if (how === "five" || path.resolve(file) !== path.resolve(it)) return read(module, file);
-	let text = fs.readFileSync(file, "utf8");
+// Here, and not where a file is read, as oracle/guesses.mjs reads it by itself to make a change of its own.
+const compile = Module.prototype._compile;
+Module.prototype._compile = function (text, file, ...rest) {
+	if (how === "five" || path.resolve(file) !== path.resolve(it)) return compile.call(this, text, file, ...rest);
 	if (how !== "shipped") text = asSeven(text);
 	if (how === "") text = keepsReceivers(text);
 	const change = (from, to) => {
@@ -35,5 +35,5 @@ Module._extensions[".js"] = (module, file) => {
 	// Without `types`, 5.9.3 takes every package of the type roots and 6 none; roblox-ts refuses "*" there.
 	change("if (!usesWildcardTypes(options)) {\n    return options.types ?? [];", "if (options.types && !usesWildcardTypes(options)) {\n    return options.types ?? [];");
 	change("deduplicate(flatten(options.types.map(", "deduplicate(flatten((options.types ?? [\"*\"]).map(");
-	module._compile(text, file);
+	return compile.call(this, text, file, ...rest);
 };
