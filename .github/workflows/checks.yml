@@ -159,6 +159,32 @@ jobs:
             against=(--against order.json)
           fi
           node oracle/order.mjs --compare --save order.json "${against[@]}"
+      # TypeScript's own tests, each a program of its own: they show wide changes of the checker that no
+      # fixture and no public project does. Held against main as the order of the types is. What
+      # roblox-ts makes of them is known from golden/typescript-theirs.txt.
+      - name: Find how TypeScript's tests came out
+        id: typescript
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.ref != 'refs/heads/main' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: typescript.json
+          key: tests-of-typescript-${{ steps.main.outputs.commit }}
+          restore-keys: tests-of-typescript-
+      - name: node golden/typescript.mjs --check
+        id: typescript_check
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          MAIN: ${{ steps.typescript.outputs.cache-matched-key }}
+        run: |
+          against=()
+          if [ -f typescript.json ]; then
+            echo "Against main, $MAIN"
+            mv typescript.json typescript-main.json
+            against=(--against=typescript-main.json)
+          elif [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::warning::No commit of main has said how TypeScript's tests come out, so nothing is compared"
+          fi
+          node golden/typescript.mjs --check --exe="$PWD/bloodmoon" --keep=typescript.json "${against[@]}"
       # The files of a program in another order than TypeScript's: what several of them declare is then put
       # together otherwise, which the Luau of few projects shows.
       - run: node oracle/files.mjs
@@ -171,6 +197,12 @@ jobs:
         with:
           path: order.json
           key: order-${{ steps.main.outputs.commit }}
+      - name: Keep how TypeScript's tests came out
+        if: ${{ !cancelled() && steps.typescript_check.outcome == 'success' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: typescript.json
+          key: tests-of-typescript-${{ steps.main.outputs.commit }}
 
   windows:
     name: Windows
