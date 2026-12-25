@@ -88,6 +88,8 @@ const byBloodmoon = config => {
 	const found = new Map();
 	for (const p of JSON.parse(done.stdout)) {
 		const file = slashes(p.path);
+		// ESLint keeps to the folder of the project, also where its settings take in more.
+		if (file.startsWith("../") || path.isAbsolute(file)) continue;
 		if (/^TS\d/.test(p.code)) found.set(file, `${p.code}: ${p.message}`);
 		else if (!found.has(file)) found.set(file, []);
 		const own = found.get(file);

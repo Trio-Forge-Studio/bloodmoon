@@ -29,8 +29,23 @@ pub fn constrained(mut c: check.Checker, a: syntax.Ast, ty: u32) -> u32 {
         bound = b
     }
     if bound != ty && c.t.is_closed(bound) { return bound }
-    let waits = c.t.parts(ty).any { p => c.is_open(p) || c.t.kinds[p] is .Tpl { .. } | .Casing { .. } }
-    if waits { c.base_bound(a, ty) ?? ty } else { ty }
+    let plain = without_conditions(mut c, a, ty)
+    let waits = c.t.parts(plain).any { p => is_waiting(c, p) || c.t.kinds[p] is .Tpl { .. } | .Casing { .. } }
+    if waits { c.base_bound(a, plain) ?? plain } else { plain }
+}
+
+/// Whether `ty` waits for a type parameter, by itself or in an intersection: `T & {}`.
+pub fn is_waiting(c: check.Checker, ty: u32) -> bool { c.is_open(ty) || (c.t.kinds[ty] is .Inter(_) && !c.t.is_closed(ty)) }
+
+/// `ty`, where a condition that is already decided gives what it comes to: `Exclude<T, unknown>` is `never`.
+priv fn without_conditions(mut c: check.Checker, a: syntax.Ast, ty: u32) -> u32 {
+    if !c.t.parts(ty).any({ p => c.t.kinds[p] is .Cond { .. } }) { return ty }
+    let out: Vec<u32> = []
+    for p in c.t.parts(ty) {
+        let simple: Option<u32> = if c.t.kinds[p] is .Cond { .. } { c.simple_cond(a, p) } else { .None }
+        out.push(simple ?? p)
+    }
+    if out == c.t.parts(ty) { ty } else { c.t.union(out) }
 }
 
 /// The constrained type of the expression `id`, without the parentheses around it.
