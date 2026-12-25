@@ -97,7 +97,7 @@ const textOf = m => {
 		lines.push(`@Service()\nexport class Service${m.id} {${holds}\n\treadonly power = ${m.note};\n}`);
 		if (m.needs !== undefined) lines.push(`export const other${m.id} = Flamework.id<Service${m.needs}>();`);
 	}
-	for (const id of needed(m)) if (id % 2 === 0) lines.push(`export const has${m.id}S${id} = (x: S${id}) => (x.${tested(by(id))} ? 1 : 2);`);
+	for (const id of needed(m)) if (isAsked(id)) lines.push(`export const has${m.id}S${id} = (x: S${id}) => (x.${tested(by(id))} ? 1 : 2);`);
 	if (m.own > 0) lines.push(`const own${m.id} = ${m.own};\nprint(own${m.id});`);
 	if (m.note > 0) lines.push(`export const note${m.id} = ${m.note};`);
 	if (m.fault !== undefined) lines.push(m.fault);
@@ -130,6 +130,15 @@ const isNeeded = m => mods.some(o => needed(o).includes(m.id) || o.needs === m.i
 const leadsTo = (m, id, seen = new Set()) => m.id === id || (!seen.has(m.id) && (seen.add(m.id), [...needed(m), m.needs, m.passes].some(n => n !== undefined && leadsTo(by(n), id, seen))));
 /** One of the two modules that most others lead to. */
 const hub = () => pick([...mods].sort((a, b) => mods.filter(m => leadsTo(m, b.id)).length - mods.filter(m => leadsTo(m, a.id)).length).slice(0, 2));
+const isAsked = id => id % 4 !== 0;
+/** Another type for the first field of a module of which one without a guard asks whether that is true. */
+const anotherTruth = () => {
+	const m = pick(mods.filter(o => isAsked(o.id) && mods.some(x => !x.isGuarded && needed(x).includes(o.id))));
+	if (m === undefined) return undefined;
+	const f = m.fields[0];
+	f.type = pick(["number", "string", "boolean"].filter(x => x !== f.type));
+	return `another truth of ${f.name} in ${m.path}: ${f.type}`;
+};
 const kinds = [
 	() => { const m = pick(mods); const f = pick(m.fields); f.type = aType(m); return `another type of ${f.name} in ${m.path}: ${f.type}`; },
 	() => { const m = pick(mods); const f = pick(m.fields); f.type = aType(m); return `another type of ${f.name} in ${m.path}: ${f.type}`; },
@@ -140,6 +149,9 @@ const kinds = [
 	() => { const m = hub(); m.own++; return `the inside of the hub ${m.path}`; },
 	() => { const m = hub(); m.own++; return `the inside of the hub ${m.path}`; },
 	() => { const m = hub(); const f = m.fields[0]; f.type = aType(m); return `another type of ${f.name} in the hub ${m.path}: ${f.type}`; },
+	// Files without a guard keep their text then, and only their Luau asks in other words whether it is true.
+	() => anotherTruth(),
+	() => anotherTruth(),
 	() => { const m = pick(mods); const o = pick(older(m)); if (o === undefined) return undefined; m.passes = m.passes === undefined ? o.id : undefined; return m.passes === undefined ? `${m.path} passes nothing on` : `${m.path} passes S${o.id} on`; },
 	() => { const m = pick(mods); m.word = pick(WORDS); return `the word "${m.word}" in ${m.path}`; },
 	() => { const m = pick(mods); m.isGuarded = !m.isGuarded; return `${m.isGuarded ? "a" : "no"} guard in ${m.path}`; },

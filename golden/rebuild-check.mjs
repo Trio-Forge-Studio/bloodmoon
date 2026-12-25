@@ -67,7 +67,7 @@ const mistakes = [
 		title: "with Flamework, a file is left alone when only its source is what it was",
 		file: "project/onward.blood",
 		from: "Known { text: told_text(p, router, i),",
-		to: "Known { text: if o.now.files.get_view(path) is .Some(k) { k.text.clone() } else { \"\" },",
+		to: "Known { text: if o.now.files.get_view(p.ast.files[i].path) is .Some(k) { k.text.clone() } else { \"\" },",
 		script: "edits.mjs",
 	},
 ];
