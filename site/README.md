@@ -156,5 +156,9 @@ In each group of the charts the best stands first, and in the tables the shortes
 
 The site is a Worker with static assets, `bloodmoon`, at https://bloodmoon-rbx.dev:
 `wrangler.jsonc` says so. Whoever has the account builds it and runs `npx wrangler deploy` in `site/`.
+
+Between two releases `main` already describes the next one, so what is online comes from the branch `site-live`. It
+starts at the commit of a release, and gets from `main`, by `git cherry-pick`, only what holds for that release.
+
 A build for another address sets `SITE_URL`, which makes the absolute links, such as that of the
 social preview.
