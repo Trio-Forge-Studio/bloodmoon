@@ -63,6 +63,8 @@ priv struct Walk {
 
 pub struct Relating {
     priv done: Map<u64, bool> = Map.new()
+    /// Those of `done` that went through a type whose variance cannot be trusted.
+    priv loose: Set<u64> = Set.new()
     priv now: Walk = Walk {}
     /// By interface or alias.
     priv variances: Map<u32, Vec<u8>> = Map.new()
@@ -442,7 +444,10 @@ pub fn Checker.some_to(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, 
 /// Compares two structures once, assuming the pair while it is being compared.
 pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, sides: u8, state: u8) -> u8 {
     let key = ((rel_number(rel).to_u64() * 4 + state.to_u64()) << 58) | (x.to_u64() << 29) | y.to_u64()
-    if c.r.done.lookup(key) is .Some(known) { return if known { YES } else { NO } }
+    if c.r.done.lookup(key) is .Some(known) {
+        if c.r.loose.contains(key) { c.r.unreliable = true }
+        return if known { YES } else { NO }
+    }
     if c.r.now.left <= 0 {
         c.r.now.over = true
         return NO
@@ -461,17 +466,22 @@ pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
         c.r.now.to.push(y)
         if c.r.now.wide & TO_SIDE == 0 && c.nests(a, y, false, 3) { c.r.now.wide |= TO_SIDE }
     }
+    let before = std.mem.replace(mut c.r.unreliable, false)
     let out = if c.r.now.wide == BOTH_SIDES { MAYBE } else { c.relate_structure(a, rel, x, y, state) }
     if sides & FROM_SIDE != 0 { c.r.now.from.truncate(c.r.now.from.len() - 1) }
     if sides & TO_SIDE != 0 { c.r.now.to.truncate(c.r.now.to.len() - 1) }
     c.r.now.wide = wide
     if out == NO {
-        if !c.r.now.vague { c.r.done.insert(key, false) }
+        if !c.r.now.vague {
+            c.r.done.insert(key, false)
+            if c.r.unreliable { let _ = c.r.loose.insert(key) }
+        }
         c.r.now.left -= 1
         c.close(start, false)
     } else if out == YES || (c.r.now.from.len() == 0 && c.r.now.to.len() == 0) {
         c.close(start, out != UNSURE)
     }
+    c.r.unreliable = c.r.unreliable || before
     out
 }
 
@@ -480,7 +490,10 @@ pub fn Checker.close(mut c: Checker, start: u64, held: bool) {
     for i in start..c.r.now.maybe.len() {
         let key = c.r.now.maybe[i]
         let _ = c.r.now.open.remove(key)
-        if held && !c.r.now.vague { c.r.done.insert(key, true) }
+        if held && !c.r.now.vague {
+            c.r.done.insert(key, true)
+            if c.r.unreliable { let _ = c.r.loose.insert(key) }
+        }
         if held { c.r.now.left -= 1 }
     }
     c.r.now.maybe.truncate(start)
