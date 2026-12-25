@@ -3,12 +3,16 @@
 // Holds that a build which may lean on the last one leaves what a full build does. Two copies of
 // each project of golden/projects get the same random edits; EXE builds both after each, one of
 // them having forgotten the last build. Their files and what is said have to stay the same.
+// With Flamework, a build after an edit follows roblox-ts, which does not meet the members of a union
+// in the order of a full build then; golden/edits.mjs holds that. Here that order is left out, and
+// of flamework.build, which keeps what is no more, only what both have counts.
 // With --watch, one EXE that goes on watching builds the first copy instead. With --cases, the edits
 // are the cases of `cases.txt`, one after the other, with the project as it was in between.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { settled } from "./unions.mjs";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
@@ -51,6 +55,7 @@ function files(dir) {
 		for (const e of fs.readdirSync(path.join(dir, at), { withFileTypes: true })) {
 			const name = at === "" ? e.name : `${at}/${e.name}`;
 			if (name === "node_modules/.cache" || (isOther && name === "node_modules") || /^node_modules\/@rbxts\/(compiler-)?types$/.test(name)) continue;
+			if (e.isSymbolicLink()) continue;
 			out.set(name, e.isDirectory() ? "a folder" : fs.readFileSync(path.join(dir, name), "latin1"));
 			if (e.isDirectory()) walk(name);
 		}
@@ -61,6 +66,29 @@ function files(dir) {
 
 /** `text` without the time of the build, which rbxts-transform-debug writes and the two builds do not share. */
 const untimed = (name, text) => (name.startsWith("debug") ? text?.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z|\b1\d{9}(\d{3})?\b/g, "TIME") : text);
+/** What an identifier stands for, by identifier, in each of `sides` as the last build left them. */
+const known = [new Map(), new Map()];
+function learn(n, side) {
+	const text = side.get("flamework.build");
+	const build = text === undefined ? {} : JSON.parse(text);
+	const all = [...Object.entries(build.identifiers ?? {}), ...Object.entries(build.stringHashes ?? {})];
+	// One that an edit put there and that both refuse says nothing of the output that is still there.
+	if (all.length > 0) known[n] = new Map(all.map(([name, id]) => [id, name]));
+}
+const named = (text, all) => text.replace(/"((?:[^"\\]|\\.)*)"/g, (whole, id) => (all.has(id) ? `"= ${all.get(id)}"` : whole));
+/**
+ * Whether two builds of `f` by Flamework, among the files `a` and `b`, have alike what they have to. One that watches keeps
+ * the identifiers it gave, as roblox-ts does, when the settings ask for others. Then the names they stand for count.
+ */
+function alike(f, a, b) {
+	const [x, y] = [a.get(f), b.get(f)];
+	if (x === undefined || y === undefined) return x === y;
+	if (f === "flamework.build") {
+		const [old, all] = [x, y].map(t => JSON.parse(t));
+		return ["identifiers", "stringHashes"].every(k => Object.entries(all[k] ?? {}).every(([name, id]) => (watches ? old[k]?.[name] !== undefined : (old[k]?.[name] ?? id) === id)));
+	}
+	return /\.luau?$/.test(f) && settled(named(x, known[0])) === settled(named(y, known[1]));
+}
 const plain = (dir, said) => slashes(said.replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
 const run = (dir, words) => {
 	const done = spawnSync(exe, words, { cwd: dir, encoding: "utf8", env: { ...process.env, ...variables } });
@@ -110,6 +138,45 @@ class Watcher {
 const inLines = text => Object.fromEntries([...text.matchAll(/^(\w+)=(.*)$/gm)].map(m => [m[1], m[2]]));
 /** Where a file of a golden project goes: git would leave some of them out by their own names. */
 const placed = f => f.replace(/^dot-(?=env$|git\/)/, ".");
+
+/** What TypeScript and roblox-ts write: files of the output that a build has to make again when they are gone. */
+const isWritten = f => isMade(f) && /\.(luau|lua|d\.ts|d\.ts\.map)$/.test(f);
+/**
+ * A full build in `dir` without what earlier ones wrote, so that a file they all lose is missed. What
+ * is not written again comes back when something is wrong, or when this one is not to write.
+ */
+function runClean(dir, words) {
+	const all = files(dir);
+	// `noEmit` is for TypeScript alone, whose files stay as they were.
+	const keeps = [...all].some(([f, text]) => /^tsconfig[^/]*\.json$/.test(f) && /"noEmit"\s*:\s*true/.test(text));
+	const before = [...all].filter(([f]) => isWritten(f) && !(keeps && /\.d\.ts(\.map)?$/.test(f)) && !(words.includes("--noInclude") && /\/(Promise|RuntimeLib)\.luau?$/.test(f)));
+	for (const [f] of before) fs.rmSync(path.join(dir, f));
+	const said = run(dir, words);
+	const after = files(dir);
+	if (said.startsWith("0\n") && [...after.keys()].some(isWritten)) return said;
+	// Where it wrote after all, as the runtime library or a project that others refer to, it also
+	// took away what was left there.
+	const place = f => f.match(/^.*?(^|\/)(out|include|dist|build|runtime)\//)[0];
+	const wrote = new Set([...after.keys()].filter(isWritten).map(place));
+	for (const [f, text] of before) {
+		if (after.has(f) || wrote.has(place(f))) continue;
+		fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+		fs.writeFileSync(path.join(dir, f), text, "latin1");
+	}
+	return said;
+}
+
+/** Makes the links that `links.txt` of a project asks for, as `golden/projects.mjs` does. */
+function link(side) {
+	const list = path.join(side, "links.txt");
+	if (!fs.existsSync(list)) return;
+	for (const line of fs.readFileSync(list, "utf8").split("\n").filter(line => line !== "")) {
+		const [at, to] = line.split(" ").map(f => path.join(side, f));
+		fs.rmSync(at, { recursive: true, force: true });
+		fs.mkdirSync(path.dirname(at), { recursive: true });
+		fs.symlinkSync(to, at, "junction");
+	}
+}
 
 let marks = 0;
 /** Gives `to` the times of `from`. Node cannot do it to the last digit, which alone would tell them apart. */
@@ -364,6 +431,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		if (fs.existsSync(flamework)) fs.cpSync(path.join(flamework, "package.json"), path.join(side, "node_modules/rbxts-transformer-flamework/package.json"));
 	};
 	lay(again);
+	link(again);
 	const given = path.join(here, name, "args.txt");
 	const usual = fs.existsSync(given) ? fs.readFileSync(given, "utf8").split(/\s+/).filter(a => a !== "") : [];
 	const env = path.join(here, name, "env.txt");
@@ -372,6 +440,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	run(again, usual);
 	fs.rmSync(fresh, { recursive: true, force: true });
 	fs.cpSync(again, fresh, { recursive: true });
+	link(fresh);
 	const first = files(again);
 	const list = path.join(here, name, "cases.txt");
 	const cases = !fs.existsSync(list) ? [] : fs.readFileSync(list, "utf8").split(/^=== /m).slice(1).map(one => {
@@ -385,12 +454,19 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	let stood = 0;
 	let good = 0;
 	let isWrong = false;
+	const build = path.join(again, "flamework.build");
+	let left = fs.existsSync(build) ? fs.readFileSync(build) : undefined;
 	for (let n = 1; n <= (goesByCase ? 2 * cases.length : steps); n++) {
 		const [what, apply] = edit(again, first, cases, n, isWrong, told);
 		const words = !watches && below(8) === 0 ? [...usual, pick(["--json", "--noInclude", "--luau=false"])] : usual;
 		past.push(`${what}${words === usual ? "" : ` with ${words.at(-1)}`}`);
 		const changed = watches && files(again);
 		sides.forEach(apply);
+		// One that watches goes on from this file, as roblox-ts does, and refuses another version of it. A full build
+		// does not read it without `incremental`. There it stays as the last one that was right left it, or goes.
+		const settings = path.join(again, "tsconfig.json");
+		const reads = () => fs.existsSync(settings) && /"incremental": true/.test(fs.readFileSync(settings, "utf8"));
+		if (watches && left !== undefined && fs.existsSync(build) && !reads()) fs.writeFileSync(build, left);
 		if (watches) {
 			// Nobody watches packages, output and `.git`: the next build sees to them.
 			const now = files(again);
@@ -407,10 +483,11 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		const stamps = () => (fs.existsSync(kept) ? fs.readdirSync(kept).map(f => (fs.readFileSync(path.join(kept, f), "utf8") === "building\n" ? "" : fs.statSync(path.join(kept, f)).mtimeMs)).join() : "");
 		const before = stamps();
 		const builds = watcher?.builds;
-		const said = watches ? [await watcher.rest(), run(fresh, words)] : sides.map(side => run(side, words));
+		const said = watches ? [await watcher.rest(), runClean(fresh, words)] : [run(again, words), runClean(fresh, words)];
 		const compare = () => {
 			const [a, b] = sides.map(files);
-			return [...new Set([...a.keys(), ...b.keys()])].filter(f => untimed(name, a.get(f)) !== untimed(name, b.get(f)));
+			if (name === "flamework") [a, b].forEach((side, n) => learn(n, side));
+			return [...new Set([...a.keys(), ...b.keys()])].filter(f => untimed(name, a.get(f)) !== untimed(name, b.get(f)) && !(name === "flamework" && alike(f, a, b)));
 		};
 		let differs = compare();
 		// The machine may be busy with other things.
@@ -421,6 +498,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		if (watches ? builds === watcher.builds : before === stamps() && !/(^|,)(,|$)/.test(before)) stood++;
 		isWrong = !said[1].startsWith("0\n");
 		if (!isWrong) good++;
+		if (!isWrong && fs.existsSync(build)) left = fs.readFileSync(build);
 		if (said[0] === said[1] && differs.length === 0) continue;
 		wrong++;
 		console.log(`${name}, step ${n} of seed ${seed}: ${differs.join(", ")}\n  ${past.slice(-6).join("\n  ")}`);

@@ -67,6 +67,29 @@ array and a string know their size, so the type matters here: without `types`, t
 }
 ```
 
+### `parent-last`
+
+Once an instance has a parent, each change of a property has its price, so the parent comes last
+([Instance.new](https://create.roblox.com/docs/reference/engine/datatypes/Instance#new)). The rule only reports an
+instance that something is set on. There is no fix, since the line has to go behind the last of these.
+
+```jsonc
+"game/parent-last": {
+	"find": "new Instance($CLASS, $PARENT)",
+	"inside": ["const $NAME = $_;", "$NAME = $_;"],
+	"elsewhere": "$NAME.$_ = $_",
+	"message": "Set the parent of $NAME last, after its other properties.",
+	"valid": [
+		"const part = new Instance(\"Part\", game.Workspace); print(part);",
+		"const part = new Instance(\"Part\"); part.Name = \"Floor\"; part.Parent = game.Workspace;"
+	],
+	"invalid": [
+		"const part = new Instance(\"Part\", game.Workspace); part.Name = \"Floor\";",
+		"class Maps { folder?: Folder; start() { this.folder = new Instance(\"Folder\", game.Workspace); this.folder.Name = \"Maps\"; } }"
+	]
+}
+```
+
 ### `tween-on-client`
 
 The server sends the tweened property to every client in each frame, and it still looks rough there ([Improve
@@ -229,6 +252,53 @@ what [Improve performance](https://create.roblox.com/docs/performance-optimizati
 }
 ```
 
+### `players-already-there`
+
+A player who joined before the connection was made gets nothing of what it does. Whether that can happen depends on when
+the script starts, so this is something to check
+([Players](https://create.roblox.com/docs/reference/engine/classes/Players#PlayerAdded)). The rule is quiet as soon as
+the file asks for `GetPlayers()` anywhere else, also for another purpose. It speaks without need where players who are
+there are reached in another way, such as a remote that goes to all clients.
+
+```jsonc
+"game/players-already-there": {
+	"find": "$PLAYERS.PlayerAdded.Connect($$$)",
+	"types": { "$PLAYERS": "Players" },
+	"not elsewhere": "$PLAYERS.GetPlayers()",
+	"message": "This may miss players who are there already. Go over $PLAYERS.GetPlayers() too.",
+	"valid": [
+		"import { Players } from \"@rbxts/services\"; const greet = (p: Player) => print(p); Players.PlayerAdded.Connect(greet); for (const p of Players.GetPlayers()) greet(p);"
+	],
+	"invalid": [
+		"import { Players } from \"@rbxts/services\"; Players.PlayerAdded.Connect((p) => print(p));"
+	]
+}
+```
+
+### `component-outlived`
+
+What an instance fires ends when it is destroyed. The event of a service goes on, also when the component that listens to it
+is gone. The rule is for Flamework's components, and only sees a class that extends `BaseComponent` itself. It cannot
+tell whether a component is ever destroyed, so this is something to check. That is rare: in 90 public projects, it
+reported 8 connections in 4 of them.
+
+```jsonc
+"game/component-outlived": {
+	"find": "$SERVICE.$EVENT.Connect($$$);",
+	"types": { "$SERVICE": "Services[keyof Services]" },
+	"inside": "class $_ extends BaseComponent { }",
+	"message": "This may go on when the component is destroyed. Keep the connection, and disconnect it in destroy().",
+	"valid": [
+		"import { RunService } from \"@rbxts/services\"; declare class BaseComponent { destroy(): void } class Lamp extends BaseComponent { private c = RunService.Heartbeat.Connect(() => print(1)); destroy() { this.c.Disconnect(); super.destroy(); } }",
+		"declare class BaseComponent<A, I> { instance: I } class Door extends BaseComponent<{}, Part> { onStart() { this.instance.Touched.Connect(() => print(1)); } }",
+		"import { RunService } from \"@rbxts/services\"; class Clock { onStart() { RunService.Heartbeat.Connect(() => print(1)); } }"
+	],
+	"invalid": [
+		"import { RunService } from \"@rbxts/services\"; declare class BaseComponent<A, I> { instance: I } class Lamp extends BaseComponent<{}, Part> { onStart() { RunService.Heartbeat.Connect(() => print(1)); } }"
+	]
+}
+```
+
 ## What has been replaced
 
 ### `look-at`
@@ -299,11 +369,10 @@ know whether a span or a date is meant. A function of your own named `tick` is r
 
 These sound right, but a pattern cannot tell the good code from the bad yet. They reported too much that was fine:
 
-- **A `Map` with a `Player` as its key.** It keeps a player who left, unless something deletes the entry. Most code
-  does, and the rule would have to see that the rest of the file never does.
-- **`Players.PlayerAdded` without a loop over `Players.GetPlayers()`.** The same: the loop stands elsewhere in the
-  file.
-- **`new Instance("Part", parent)`.** It only costs something when properties are set afterwards.
+- **A `Map` with a `Player` as its key.** It keeps a player who left, unless something deletes the entry. A rule can ask
+  that the file has no `delete` elsewhere, but not whether the map lives longer than one call.
 - **A dropped connection in a class with `destroy()`.** Mostly the instance is destroyed there, which ends the
-  connection.
+  connection. For the events of services in a component there is [a rule](#component-outlived).
+- **Waiting in the constructor or `onInit` of a class of Flamework.** It holds up the start of all others. But most waits
+  there are a `WaitForChild` for something that is already there.
 - **A dropped result of `pcall`.** Mostly it is dropped on purpose.

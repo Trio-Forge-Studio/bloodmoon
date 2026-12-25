@@ -1,3 +1,4 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
 // What TypeScript asks of the types a program writes, used or not: that arguments fit the
@@ -162,6 +163,11 @@ priv fn Checker.check_args(mut c: Checker, a: syntax.Ast, formal: Vec<u32>, args
         actual.push(c.type_node(a, i))
         known.push(c.known_type(a, i))
     }
+    // The bound of one may go by another that has only its default here.
+    if actual.len() < formal.len() {
+        actual = c.fill_types(a, formal, actual)
+        known = c.fill_types(a, formal, known)
+    }
     for i in 0..args.len() {
         if i >= formal.len() { return }
         let .Some(b) = c.bound(a, formal[i]) else { continue }
@@ -184,9 +190,14 @@ priv fn Checker.check_index(mut c: Checker, a: syntax.Ast, id: u32, object: u32,
     if c.fits_keys(a, from, by) { return }
     // What a conditional type says of its parameters counts inside it, not for what it is itself.
     if c.t.kinds[by] is .Cond { .. } && c.fits_keys(a, from, c.type_node(a, index)) { return }
-    if c.is_generic_object(a, from) && c.key_from(by) is .Some(key) && c.prop(a, c.apparent(a, from), key.0) is .Some(p) && !(access_of(a, p.decl) is .Public) {
-        c.report(id, 4105, "Private or protected member '${key.0}' cannot be accessed on a type parameter.")
-        return
+    if c.is_generic_object(a, from) && c.key_from(by) is .Some(key) {
+        for part in c.t.parts(c.apparent(a, from)) {
+            // The first that has it tells.
+            let .Some(p) = c.prop(a, c.apparent(a, part), key.0) else { continue }
+            if access_of(a, p.decl) is .Public { break }
+            c.report(id, 4105, "Private or protected member '${key.0}' cannot be accessed on a type parameter.")
+            return
+        }
     }
     c.report(id, 2536, "Type '${c.shown(a, c.type_node(a, index))}' cannot be used to index type '${c.shown(a, c.type_node(a, object))}'.")
 }

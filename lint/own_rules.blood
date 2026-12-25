@@ -11,6 +11,7 @@ pub struct OwnRule {
     /// How many holes it has.
     priv holes: u64
     priv near: Vec<Near> = []
+    priv far: Vec<Far> = []
     /// By hole: what its text has to look like.
     priv texts: Vec<(u64, Pattern)> = []
     priv types: Vec<HoleType> = []
@@ -22,9 +23,9 @@ pub struct OwnRule {
     pub examples: Vec<Example> = []
 }
 
-/// What has to be around the code that a pattern fits or in it, or must not be.
+/// What has to be around the code that a pattern fits or in it, or must not be: any of some patterns.
 priv struct Near {
-    shape: Shape
+    shapes: Vec<Shape>
     is_around: bool
     is_wanted: bool
 }
@@ -46,7 +47,7 @@ priv enum MessagePart {
 }
 
 /// All that a rule can say.
-const SETTINGS: [str; 13] = ["find", "types", "message", "inside", "not inside", "has", "not has", "text", "files", "not files", "fix", "valid", "invalid"]
+const SETTINGS: [str; 15] = ["find", "types", "message", "inside", "not inside", "has", "not has", "elsewhere", "not elsewhere", "text", "files", "not files", "fix", "valid", "invalid"]
 
 /// The rules that `own` of the settings `s` declares.
 pub fn own_rules(s: settings.Settings, own: std.json.Value) -> Vec<OwnRule> fails { settings.Bad } {
@@ -88,10 +89,15 @@ priv fn own_rule(s: settings.Settings, path: Vec<str>, name: str, v: std.json.Va
     if shape is .None { fail s.wrong_key(path, "$name: needs \"find\"") }
     let near: Vec<Near> = []
     for (key, is_around, is_wanted) in [("inside", true, true), ("has", false, true), ("not inside", true, false), ("not has", false, false)] {
-        let before = holes.names.len()
-        if own_shape(s, path, name, v, key, mut holes)? is .Some(one) { near.push(Near { shape: one.clone(), is_around, is_wanted }) }
         // What is not there stands for nothing that could be told of.
-        if !is_wanted && holes.names.len() > before { fail s.wrong_value(below(path, key), 0, "$name: \"$key\" has $$${holes.names[before]}, which \"find\" does not: write $$_") }
+        let shapes = own_shapes(s, path, name, v, key, is_wanted, mut holes)?
+        if shapes.len() > 0 { near.push(Near { shapes: move shapes, is_around, is_wanted }) }
+    }
+    let far: Vec<Far> = []
+    for (key, is_wanted) in [("elsewhere", true), ("not elsewhere", false)] {
+        // It is looked for last, when the types and texts of all holes fit.
+        let shapes = own_shapes(s, path, name, v, key, false, mut holes)?
+        if shapes.len() > 0 { far.push(Far { shapes: move shapes, is_wanted }) }
     }
     let types = if v.get_view("types") is .Some(given) { hole_types(s, below(path, "types"), name, given.to_owned(), holes)? } else { [] }
     let texts = if v.get_view("text") is .Some(given) { hole_texts(s, below(path, "text"), name, given.to_owned(), holes)? } else { [] }
@@ -105,7 +111,7 @@ priv fn own_rule(s: settings.Settings, path: Vec<str>, name: str, v: std.json.Va
         fix = .Some(fix_of(text, found, holes) catch { Misread { start, end, why } => fail marked(s.wrong_value(below(path, "fix"), start, "$name: \"fix\": ${plain(why)}"), text, start, end) })
     }
     OwnRule {
-        name: name.clone(), shape: found.clone(), holes: holes.names.len(), near: move near, texts: move texts, types: move types
+        name: name.clone(), shape: found.clone(), holes: holes.names.len(), near: move near, far: move far, texts: move texts, types: move types
         files: own_files(s, path, name, v, "files")?, not_files: own_files(s, path, name, v, "not files")?
         message: move message, fix: move fix, examples: own_examples(s, path, name, v)?
     }
@@ -116,6 +122,39 @@ priv fn own_shape(s: settings.Settings, path: Vec<str>, name: str, v: std.json.V
     let .Some(text) = own_text(s, path, name, v, key)? else { return .None }
     let shape = shape_of(text, mut holes) catch { Misread { start, end, why } => fail marked(s.wrong_value(below(path, key), start, "$name: \"$key\": ${plain(why)}"), text, start, end) }
     .Some(move shape)
+}
+
+/// The patterns that the setting `key` of a rule is, when it is there: one, or a list of which any can fit. Whether
+/// they `can_name` holes that no pattern before them has.
+priv fn own_shapes(s: settings.Settings, path: Vec<str>, name: str, v: std.json.Value, key: str, can_name: bool, mut holes: Holes) -> Vec<Shape> fails { settings.Bad } {
+    let .Some(given) = v.get_view(key) else { return [] }
+    let place = below(path, key)
+    let texts: Vec<(Vec<str>, str)> = []
+    if !given.is_array() {
+        if own_text(s, path, name, v, key)? is .Some(text) { texts.push((place.clone(), text.clone())) }
+    } else {
+        if given.len() == 0 { fail s.wrong_value(place, 0, "$name: \"$key\" is an empty list") }
+        for i in 0..given.len() {
+            let here = below(place, "$i")
+            let one: Option<str> = if given.at_view(i) is .Some(item) { item.as_str() } else { .None }
+            let .Some(text) = one else { fail s.wrong_value(here, 0, "$name: \"$key\": a pattern is a text") }
+            if text.trim() == "" { fail s.wrong_value(here, 0, "$name: \"$key\": a pattern is empty") }
+            texts.push((move here, text.clone()))
+        }
+    }
+    let known = holes.names.len()
+    let out: Vec<Shape> = []
+    for (here, text) in texts {
+        let before = holes.names.len()
+        let shape = shape_of(text, mut holes) catch { Misread { start, end, why } => fail marked(s.wrong_value(here, start, "$name: \"$key\": ${plain(why)}"), text, start, end) }
+        if !can_name && holes.names.len() > known { fail s.wrong_value(here, 0, "$name: \"$key\" has $$${holes.names[known]}, which \"find\" does not: write $$_") }
+        for i in known..holes.names.len() {
+            // Whichever fits, each hole has to stand for something.
+            if out.len() > 0 && (i >= before || !shape.has_hole(i)) { fail s.wrong_value(here, 0, "$name: \"$key\": not every pattern of this list has $$${holes.names[i]}") }
+        }
+        out.push(move shape)
+    }
+    out
 }
 
 /// The files that the setting `key` of a rule names: a pattern or a list of them, as `ignores` has.
@@ -315,6 +354,8 @@ pub struct OwnLook {
     by_start: Vec<Vec<u64>>
     /// The names that are expressions. Only known when a pattern is one.
     uses: Set<u32> = Set.new()
+    /// By rule whose `elsewhere` was asked for: what [[far_places]] found in the file.
+    far: Map<u64, Vec<FarPlaces>> = Map.new()
 }
 
 /// The place of the rule `name` among those of the project's own.
@@ -363,15 +404,21 @@ pub fn Config.own_look(c: Config, a: syntax.Ast, file: u64, said: Directives, ch
 }
 
 /// Has the own rules look at the node `id`.
-pub fn Config.see_own(config: Config, look: OwnLook, a: syntax.Ast, mut c: check.Checker, id: u32, mut found: Vec<Finding>) {
+pub fn Config.see_own(config: Config, mut look: OwnLook, a: syntax.Ast, mut c: check.Checker, id: u32, mut found: Vec<Finding>) {
     let .Some(start) = start_of(a, id) else { return }
     if start == 0 && !look.uses.contains(id) { return }
-    for i in look.by_start[start] {
+    for at in 0..look.by_start[start].len() {
+        let i = look.by_start[start][at]
         let known: Vec<Option<Held>> = Vec.filled(config.own[i].holes, .None)
         let .Some(f) = config.own[i].shape.fits(a, id, known) else { continue }
         if !near_fits(config.own[i].near, a, id, mut f) || !texts_fit(config.own[i].texts, f.held, a) { continue }
-        // Asking whether a type fits is the most work, so it comes last.
+        // Asking whether a type fits is more work, so it comes late.
         if !types_fit(config.own[i].types, f.held, a, mut c) { continue }
+        if config.own[i].far.len() > 0 {
+            if !look.far.contains(i) { look.far.insert(i, far_places(config.own[i].far, config.own[i].holes, a, a.file_of(id))) }
+            let .Some(places) = look.far.get_view(i) else { continue }
+            if !far_fits(config.own[i].far, places, a, id, f.held) { continue }
+        }
         let fix: Option<Edit> = if config.own[i].fix is .Some(x) { x.edit(a, id, f) } else { .None }
         found.push(Finding { start: a.nodes[id].start, end: a.nodes[id].end, name: config.own[i].name.clone(), level: look.levels[i], text: message_of(config.own[i].message, f.held, a), fix: move fix })
     }
@@ -386,12 +433,12 @@ priv fn near_fits(near: Vec<Near>, a: syntax.Ast, id: u32, mut f: Fit) -> bool {
             let at = id
             while found is .None && a.parent(at) != at {
                 at = a.parent(at)
-                found = n.shape.fits(a, at, f.held)
+                found = first_fit(n.shapes, a, at, f.held)
             }
         } else {
             let left = a.children(id)
             while found is .None && (try left.pop()).ok() is .Some(at) {
-                if start_of(a, at) is .Some(_) { found = n.shape.fits(a, at, f.held) }
+                if start_of(a, at) is .Some(_) { found = first_fit(n.shapes, a, at, f.held) }
                 a.add_children(at, mut left)
             }
         }
@@ -399,6 +446,15 @@ priv fn near_fits(near: Vec<Near>, a: syntax.Ast, id: u32, mut f: Fit) -> bool {
         if move found is .Some(more) && n.is_wanted { f.held = more.held.clone() }
     }
     true
+}
+
+/// How the first of `shapes` that fits the node `id` does.
+priv fn first_fit(shapes: Vec<Shape>, a: syntax.Ast, id: u32, known: Vec<Option<Held>>) -> Option<Fit> {
+    for shape in shapes {
+        let f = shape.fits(a, id, known)
+        if f is .Some(_) { return f }
+    }
+    .None
 }
 
 priv fn texts_fit(texts: Vec<(u64, Pattern)>, held: Vec<Option<Held>>, a: syntax.Ast) -> bool {

@@ -94,6 +94,7 @@ priv fn repaired_by(own: str, text: str) -> str {
             if start_of(a, id) != .Some(config.own[0].shape.start()) { continue }
             let .Some(f) = config.own[0].shape.fits(a, id, Vec.filled(config.own[0].holes, .None)) else { continue }
             if !near_fits(config.own[0].near, a, id, mut f) || !texts_fit(config.own[0].texts, f.held, a) { continue }
+            if !far_fits(config.own[0].far, far_places(config.own[0].far, config.own[0].holes, a, 0), a, id, f.held) { continue }
             let .Some(x) = config.own[0].fix else { continue }
             edits.push(Finding { start: 0, end: 0, name: "", level: .Error, text: "", fix: x.edit(a, id, f) })
         }
@@ -155,6 +156,61 @@ test "a rule can want something around it, in it, or not there" {
     // The same hole is the same code.
     assert repaired_by(rule.replace("MORE", "\"inside\": \"if ($$X) { $$$$$$ }\""), "if (a) { f(a); f(b); }") == "if (a) { g(a); f(b); }"
     assert repaired_by(rule.replace("MORE", "\"inside\": \"on($$E, $$$$$$)\"").replace("g($$X)", "g($$E)"), "on(a, () => f(b));") == "on(a, () => g(a));"
+}
+
+test "a rule can ask what stands elsewhere in the file" {
+    let rule = "{ \"find\": \"$$MAP.set($$KEY, $$_)\", \"fix\": \"$$MAP.put($$KEY)\", \"message\": \"No.\", MORE }"
+    let never = rule.replace("MORE", "\"not elsewhere\": \"$$MAP.delete($$$$$$)\"")
+    assert repaired_by(never, "a.set(k, 1); b.set(k, 1); if (c) a.delete(k);") == "a.set(k, 1); b.put(k); if (c) a.delete(k);"
+    // Neither what was found nor what is in it counts.
+    assert repaired_by(never, "a.set(k, () => a.delete(k));") == "a.put(k);"
+    // Names are compared as text, whatever they stand for.
+    let two = "function f(map: A) { map.set(k, 1); }\nfunction g(map: B) { map.delete(k); }"
+    assert repaired_by(never, two) == two
+    let again = rule.replace("MORE", "\"elsewhere\": \"$$MAP.set($$KEY, $$_)\"")
+    assert repaired_by(again, "a.set(k, 1); a.set(l, 1); a.set(k, 2);") == "a.put(k); a.set(l, 1); a.put(k);"
+    // The first member could stand for the hole too, had nothing else a say.
+    let member = "{ \"find\": \"f($$X)\", \"fix\": \"g($$X)\", \"message\": \"No.\", \"elsewhere\": \"h({ $$_: $$X, $$$$$$ })\" }"
+    assert repaired_by(member, "f(a); f(b); f(c); h({ x: a, y: b });") == "g(a); g(b); f(c); h({ x: a, y: b });"
+}
+
+test "what stands elsewhere is the same code, however it is written" {
+    let rule = "{ \"find\": \"f($$X)\", \"fix\": \"g($$X)\", \"message\": \"No.\", \"elsewhere\": \"h($$X)\" }"
+    for (one, other) in [("a.b.c", "(a) . /* why */ b.c"), ("\"a\"", "'a'"), ("`a`", "\"a\""), ("this", "(this)"), ("a?.b", "a ?. b"), ("a.b().c", "a.b( ).c"), ("a[\"b\"]", "a['b']"), ("[]", "[ ]"), ("a ? b : c", "a ? (b) : c"), ("a1.b.c.d.e.f.g.h.i.j", "a1.b.c.d.e.f.g.h.i . j")] {
+        assert repaired_by(rule, "f($one); h($other);") == "g($one); h($other);"
+    }
+    for (one, other) in [("a.b", "a?.b"), ("a.b", "b.a"), ("a", "\"a\""), ("a.b()", "a.b(c)"), ("a1.b.c.d.e.f.g.h.i.j", "a2.b.c.d.e.f.g.h.i.j"), ("16", "0x10")] {
+        assert repaired_by(rule, "f($one); h($other);") == "f($one); h($other);"
+    }
+    // A name behind a dot is the same as that name alone.
+    let named = "{ \"find\": \"$$O.$$K()\", \"fix\": \"$$O.no()\", \"message\": \"No.\", \"elsewhere\": \"h($$K)\" }"
+    assert repaired_by(named, "a.b(); a.c(); a.this(); h(b); h(this); h('c');") == "a.no(); a.c(); a.no(); h(b); h(this); h('c');"
+}
+
+test "a condition can be a list, of which any will do" {
+    let rule = "{ \"find\": \"make($$P)\", \"fix\": \"$$N($$P)\", \"message\": \"No.\", \"inside\": [\"const $$N = $$_;\", \"$$N = $$_;\"], \"elsewhere\": \"$$N.$$_ = $$_\" }"
+    assert repaired_by(rule, "const a = make(p); a.b = 1; const c = make(p); this.d = make(p); this.d.e = 2;") == "const a = a(p); a.b = 1; const c = make(p); this.d = this.d(p); this.d.e = 2;"
+    // The nearest counts, whichever pattern it fits.
+    assert repaired_by(rule, "const a = () => { b = make(p); }; b.c = 1;") == "const a = () => { b = b(p); }; b.c = 1;"
+    let not_these = "{ \"find\": \"f($$X)\", \"fix\": \"g($$X)\", \"message\": \"No.\", MORE }"
+    assert repaired_by(not_these.replace("MORE", "\"not has\": [\"a\", \"b\"]"), "f(a); f(b); f(c);") == "f(a); f(b); g(c);"
+    assert repaired_by(not_these.replace("MORE", "\"has\": [\"a\", \"b\"]"), "f(a); f(b); f(c);") == "g(a); g(b); f(c);"
+    assert repaired_by(not_these.replace("MORE", "\"not elsewhere\": [\"h($$X)\", \"i($$X)\"]"), "f(a); f(b); f(c); h(a); i(b);") == "f(a); f(b); g(c); h(a); i(b);"
+}
+
+test "lists and patterns for elsewhere that mean nothing" {
+    let rule = "{ \"game/a\": { \"find\": \"f($$X)\", \"message\": \"No.\",\nMORE } }"
+    for (more, why) in [
+        ("\"inside\": []", "3:11: error: game/a: \"inside\" is an empty list"),
+        ("\"inside\": [1]", "3:12: error: game/a: \"inside\": a pattern is a text"),
+        ("\"has\": [\" \"]", "3:10: error: game/a: \"has\": a pattern is empty"),
+        ("\"inside\": [\"const $$N = $$_;\", \"g($$_)\"]", "3:31: error: game/a: \"inside\": not every pattern of this list has $$N"),
+        ("\"inside\": [\"g($$_)\", \"const $$N = $$_;\"]", "3:22: error: game/a: \"inside\": not every pattern of this list has $$N"),
+        ("\"elsewhere\": \"$$Y.a()\"", "3:15: error: game/a: \"elsewhere\" has $$Y, which \"find\" does not: write $$_"),
+        ("\"not elsewhere\": [\"a()\", \"b(\"]", "3:29: error: game/a: \"not elsewhere\": ')' expected.\n  b(\n    ~")
+    ] {
+        assert refusal(rule.replace("MORE", more)) == "b.json:$why"
+    }
 }
 
 test "a rule can keep to some files" {
