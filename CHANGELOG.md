@@ -5,6 +5,8 @@
 - `bloodmoon lint`: the `no-unsafe-…` rules now say when a type is lost to an error, such as a name that nobody declares,
   instead of calling it an `any`. They look at tuples with items that may be left out as the real rules do, and
   `no-unnecessary-type-assertion` knows what the `...rest` in `({ a, ...rest } = x as T)` takes.
+- `bloodmoon lint --fix` also takes back what would bring something that roblox-ts refuses, or that Bloodmoon does not support
+  yet, in any file of a project without type errors. What Flamework and other transformers refuse it does not see.
 - With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in the same order as
   with roblox-ts. Until now some fields of one kind could change places when the type is made of unions, `Omit` or `Pick`, and a
   side built by roblox-ts misread them. Build both sides again. Data in such a layout that a game saved with an earlier
@@ -12,6 +14,10 @@
 - `bloodmoon lint` has two more rules of typescript-eslint, both off until you name them: `consistent-type-assertions` wants
   every `<T>x` as `x as T`, or the other way round, and `no-duplicate-type-constituents` finds a type that is there twice, as in
   `string | number | string`. Both have a fix, the first one only towards `x as T`.
+- `bloodmoon lint --fix` leaves the code alone in five more places where its fix brought a type error: `no-undef-init` on a variable
+  without a type that a function inside uses, `return-await` with `always` where a promise holds a type parameter, and
+  `no-unnecessary-type-assertion` in `a ?? (b as T)`, in `a in (b as object)` and where a union loses a member. Until now it
+  took back all it had fixed in such a file.
 - With `declaration`, the members of a union come in roblox-ts's order in more places.
 - The type checks are closer to TypeScript's for conditional types, mapped types and types that lead back to themselves. Some
   correct programs that were refused compile now, such as a class whose base asks for the names of its own members. Some wrong
