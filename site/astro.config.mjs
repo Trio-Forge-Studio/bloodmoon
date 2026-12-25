@@ -79,7 +79,7 @@ export default defineConfig({
 					label: "Getting started",
 					items: [
 						page("Introduction", "introduction"),
-						page("Installation", "installation"),
+						page("Install", "installation"),
 						page("Your first project", "first-project"),
 						page("Moving from roblox-ts", "from-roblox-ts"),
 					],
