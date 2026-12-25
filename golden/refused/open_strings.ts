@@ -23,7 +23,7 @@ if (typeOf(name) === "string") { const a: 1 = name; } else { const a: 1 = name; 
 declare const mixed: Name | Size | undefined; if (typeIs(mixed, "string")) { const a: 1 = mixed; } else { const a: 1 = mixed; } // wording: a union that narrowing gives back loses its name
 declare const mixed: Name | Size | undefined; if (mixed) { const a: false = mixed; } else { const a: false = mixed; } const a: false = mixed ?? true; const b: false = mixed!; // wording: a union that narrowing gives back loses its name
 const a: Open = text; const b: string = open; const c: Name = text; const d: string = name; const e: Open = "a"; const f: Open = 1;
-const a: Name = 1; const b: Size = "a"; const c: Open = undefined; const d: Name = {}; const e: Open = {}; const f: "a" = open; const g: Brand = open; // wording: 'String', the interface TypeScript reads the text by
+const a: Name = 1; const b: Size = "a"; const c: Open = undefined; const d: Name = {}; const e: Open = {}; const f: "a" = open; const g: Brand = open;
 const a: Name[] = [1]; const b: { n: Name } = { n: 1 }; const c: () => Name = () => 1; const d: Name | undefined = 1; const e: Name | false = 1; 
 let a = name; a = 1; let b = open; b = 1; const c = open; const d: 1 = c; let e = [name]; const f: 1 = e; const g: 1 = { name, open }; let h = { name }; h.name = "b"; h.name = 1;
 const a: 1 = name + "a"; const b: 1 = open + 1; const c: 1 = size + 1; const d: 1 = size + size; const e: 1 = open + open; const f: 1 = size + open; const g: 1 = -size;
