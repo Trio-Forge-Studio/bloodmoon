@@ -654,7 +654,9 @@ same, also in its spaces.
   nor for `(b ? "x" : undefined) as "x"`, which would be any `string`, nor for a method that is not called, as
   `(a?.b as F)`: the compiler refuses `a?.b!`. None where a value has the type of a type parameter and `string` is what that
   one extends, nor for something that is assigned to. None where the next line begins with `(`, `[` or a backtick and would
-  become a part of it, nor when a comment would be lost.
+  become a part of it, nor when a comment would be lost. None for `const next = at.find() as A; at = next` in a loop, nor for
+  `const deeper = walk(n - 1) as A; return deeper` in a `walk` without a written return type: only the `as A` keeps
+  TypeScript from going round in a circle there. It is left in some places where it could go.
 - `@typescript-eslint/no-wrapper-object-types`: none for `String` and `Number`. A condition on a `string` also asks
   whether it is empty, one on a `number` whether it is 0, and one on a `String` or a `Number` neither, so that the
   code would do something else. None for a type of the program's own that it declares for all files.
@@ -695,6 +697,7 @@ same, also in its spaces.
   None for `a ?? (b as T)` where nothing says what the whole may be: `b` may be `undefined`, and the rule only looks at `a`. None
   for `a in (b as object)` and the like where `b` was an `unknown` before `if (b)`, since it may still be a text.
   None for `a as A | undefined` where `a` may also be a `B`, even if each `B` fits an `A`.
+  None in the loop and the `walk` that `non-nullable-type-assertion-style` leaves alone, for the same reason.
 - `@typescript-eslint/return-await`: none for `return await // why` with the value on the next line. Without the
   `await` the `return` would be alone, and give nothing. With `"always"`, none for a promise that holds a type parameter: `await`
   makes an `Awaited<T>` of the `T`, which is an error in a function that returns a `Promise<T>`.
