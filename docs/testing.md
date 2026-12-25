@@ -1,6 +1,6 @@
 # `bloodmoon test`: the design
 
-What the command is to be. It is being built in `testing/` and is not for users yet.
+What the command is to be. `testing/` has the first version, which does not run specs in Studio yet.
 
 ## What it is for
 

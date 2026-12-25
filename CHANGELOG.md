@@ -11,6 +11,13 @@
   `format` in `bloodmoon.json`. `--check` only names the files that are not formatted.
 - It does not take Prettier's plugins, nor config files that are code: those are an error, and no
   file is written.
+- `bloodmoon test` runs your specs, `*.spec.ts` and `*.test.ts`, without Studio, as they are: those written for
+  `@rbxts/jest-globals` and those for TestEZ. It is one command with nothing else to install, and a failure points into
+  your TypeScript. `bloodmoon test units` runs only the files with that in their path, `-t adds` only the tests with that
+  in their name, and `-w` runs again what a change reaches.
+- `bloodmoon test` uses Roblox's own Luau, but the rest of Roblox is imitated. A test that asks for a ray cast, a path, a
+  text size, a data store or the network fails and says which. There is no physics: a part stays where it is put. It
+  does not run specs in Studio, nor those of `@rbxts/lunit`, and it has no snapshots and no coverage.
 
 ## 0.1.0-alpha.1
 
