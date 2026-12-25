@@ -44,9 +44,15 @@ priv fn is_function(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Func 
 fn holds_function(a: syntax.Ast, decl: u32) -> bool {
     match a.nodes[decl].data {
         .Func { kind: .Decl, .. } => true
-        .Decl { name, init: .Some(e), .. } => a.nodes[name].data is .Ident(_) && a.nodes[a.parent(decl)].data is .Var { kind: .Const, .. } && is_function(a, e)
+        .Decl { .. } => a.nodes[a.parent(decl)].data is .Var { kind: .Const, .. } && begins_as_function(a, decl)
         _ => false
     }
+}
+
+/// Whether the variable of `decl` is written with a function.
+priv fn begins_as_function(a: syntax.Ast, decl: u32) -> bool {
+    let .Decl { name, init: .Some(e), .. } = a.nodes[decl].data else { return false }
+    a.nodes[name].data is .Ident(_) && is_function(a, e)
 }
 
 /// Whether `node` is a constant that holds a function, or its name.
@@ -68,10 +74,12 @@ pub fn Bound.note_expando(mut b: Bound, a: syntax.Ast, id: u32) {
     while a.nodes[first].data is .Member { object: inner, .. } { first = inner }
     if !(a.nodes[first].data is .Ident(_)) || b.uses.contains(first) { return }
     let root = b.of[first]
-    if root == NO_SYM || !(b.syms[root].kind is .Func | .Const | .Namespace) { return }
+    // TypeScript asks for a constant only when the name is written out.
+    if root == NO_SYM || !(b.syms[root].kind is .Func | .Const | .Namespace || (late && b.syms[root].kind is .Let)) { return }
     let sym = if first == object { root } else { b.entity(a, object) }
-    if sym == NO_SYM || !(b.syms[sym].kind is .Func | .Const) { return }
-    if !holds_function(a, b.syms[sym].decls[0]) || (name == "prototype" && a.nodes[right].data is .Object(_)) { return }
+    if sym == NO_SYM || !(b.syms[sym].kind is .Func | .Const || (late && b.syms[sym].kind is .Let)) { return }
+    let decl = b.syms[sym].decls[0]
+    if !(holds_function(a, decl) || (late && begins_as_function(a, decl))) || (name == "prototype" && a.nodes[right].data is .Object(_)) { return }
     let near = names_around(a, id, true)
     let far = names_around(a, id, false)
     let is_beside = false

@@ -584,6 +584,8 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop, mappe
         .MField { ty, opt, .. } => { written = if p.opt && !opt { .None } else { ty } }
         .CField { ty, opt, .. } => { written = if p.opt && !opt { .None } else { ty } }
         .CMethod { .. } => { is_method = !mapped }
+        // What an assignment gives a function.
+        .Member { .. } | .Index { .. } => {}
         _ => w.refuse("its type has a property Bloodmoon does not know how to write")
     }
     if a.file_of(p.decl) == w.file && !(a.nodes[p.decl].data is .PatItem { .. }) { w.lead(a.nodes[p.decl].full, a.nodes[p.decl].start) }
@@ -615,8 +617,10 @@ priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
     let key = match a.nodes[p.decl].data {
         .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key
         .PatItem { .. } => { return if is_word(p.name) || check.is_numeric(p.name) { p.name.clone() } else { quoted(p.name, false) } }
+        .Index { index, .. } => index
         _ => { return p.name.clone() }
     }
+    if a.nodes[p.decl].data is .Index { .. } && is_entity(a, key) { return w.entity_key(a, p, key) }
     match a.nodes[key].data {
         .Ident(name) => name.clone()
         .Num(text) => syntax.plain_number(text)
@@ -629,21 +633,24 @@ priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
             }
             quoted(value, false)
         }
-        .Computed(expr) if is_entity(a, expr) => {
-            let ty = w.c.expr(a, expr, .None)
-            match w.c.t.kinds[ty].clone() {
-                .StrLit { value, .. } => if is_word(value) { value.clone() } else { quoted(value, false) }
-                .NumLit { text, .. } if !text.starts_with("-") => text.clone()
-                .UniqueSym { .. } => {
-                    if a.file_of(key) != w.file { w.refuse("the name of a property is a symbol of another file") }
-                    w.need_entity(a, expr)
-                    "[${a.text(expr)}]"
-                }
-                _ => {
-                    w.refuse("the name of a property has to be worked out")
-                    p.name.clone()
-                }
-            }
+        .Computed(expr) if is_entity(a, expr) => w.entity_key(a, p, expr)
+        _ => {
+            w.refuse("the name of a property has to be worked out")
+            p.name.clone()
+        }
+    }
+}
+
+/// The name of `p`, whose key is the constant `expr`.
+priv fn Writer.entity_key(mut w: Writer, a: syntax.Ast, p: check.Prop, expr: u32) -> str {
+    let ty = w.c.expr(a, expr, .None)
+    match w.c.t.kinds[ty].clone() {
+        .StrLit { value, .. } => if is_word(value) { value.clone() } else { quoted(value, false) }
+        .NumLit { text, .. } if !text.starts_with("-") => text.clone()
+        .UniqueSym { .. } => {
+            if a.file_of(expr) != w.file { w.refuse("the name of a property is a symbol of another file") }
+            w.need_entity(a, expr)
+            "[${a.text(expr)}]"
         }
         _ => {
             w.refuse("the name of a property has to be worked out")

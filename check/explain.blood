@@ -499,13 +499,18 @@ priv fn Checker.tell_args(mut c: Checker, a: syntax.Ast, mut say: Say, args: Vec
 /// Whether `key` is a string in brackets.
 priv fn has_text(a: syntax.Ast, key: u32) -> bool { a.nodes[key].data is .Computed(e) && a.nodes[e].data is .Str(_) }
 
+/// Whether `key` is a name in brackets.
+priv fn is_named_key(a: syntax.Ast, key: u32) -> bool { a.nodes[key].data is .Computed(e) && is_entity(a, e) }
+
 /// The name of a property in a message: with its quotes, when its declaration has any.
 priv fn Checker.said_name(c: Checker, a: syntax.Ast, p: Prop) -> str {
     let key: Option<u32> = match a.nodes[p.decl].data {
         .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } | .Prop { key, .. } | .MethodDef { key, .. } => .Some(key)
+        .Index { index, .. } => { return a.text(if is_late(a, p.decl) { p.decl } else { index }) }
         _ => .None
     }
-    if key is .Some(k) && (a.nodes[k].data is .Str(_) || (p.key != 0 && a.nodes[k].data is .Computed(_)) || has_text(a, k)) { a.text(k) } else { c.t.prop_name(p) }
+    let .Some(k) = key else { return c.t.prop_name(p) }
+    if a.nodes[k].data is .Str(_) || (p.key != 0 && a.nodes[k].data is .Computed(_)) || has_text(a, k) || is_named_key(a, k) { a.text(k) } else { c.t.prop_name(p) }
 }
 
 /// Says which properties are missing. Whether any is.
@@ -515,7 +520,7 @@ priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     if c.t.kinds[to] is .ClassOf { .. } && !is_class && c.function_prop(a, from, "prototype") is .None { missing.push("prototype") }
     for p in c.all_props(a, to) {
         if is_static(a, p.decl) && is_private_member(a, p.decl) { continue }
-        if !p.opt && c.function_prop(a, from, p.name) is .None { missing.push(c.said_name(a, p)) }
+        if !p.opt && c.function_prop(a, from, p.name) is .None { missing.push(if c.t.kinds[to] is .Mapped { .. } { c.t.prop_name(p) } else { c.said_name(a, p) }) }
     }
     if missing.len() == 0 { return false }
     let called = c.calls_of(a, from).len() > 0
