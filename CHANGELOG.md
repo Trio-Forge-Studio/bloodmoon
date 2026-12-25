@@ -27,6 +27,10 @@
 
 Known limits, beside those of 0.1.0-alpha.1:
 
+- With Flamework, lists that are generated from a type (the fields of a serializer, the members of a union) can have
+  another order than with roblox-ts. A serializer sends a member of a union as its number in the list, so one value can
+  arrive as another, without an error. Compile client and server with the same compiler, and don't read packed data that the
+  other compiler wrote. This holds for 0.1.0-alpha.1 too, whose note names only the fields.
 - A project with very large key types compiles about as slowly as with roblox-ts.
 - `bloodmoon fmt` does not take Prettier's plugins, nor config files that are code: those are an error, and no
   file is written.
