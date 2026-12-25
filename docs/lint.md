@@ -232,6 +232,10 @@ of `restrict-template-expressions` and `typesToIgnore` of `no-unnecessary-type-a
 `no-floating-promises` asks for `void save()` where nobody waits on purpose, and `no-void`, which is on, says no to
 it. A project with both needs `"no-void": ["error", { "allowAsStatement": true }]`.
 
+Where a program has an error of types, such as a name that nobody declares, the real `no-unsafe-…` rules speak of an
+"error typed value" or a "type that cannot be resolved". Here that is an `any` like others. The compiler says what is
+wrong.
+
 The compiler refuses to read a member of an `any` itself, linter or not. What `no-unsafe-member-access` adds is the
 writing of one: `loose.a = 1`.
 
@@ -350,7 +354,8 @@ same, also in its spaces.
 - `@typescript-eslint/no-unnecessary-type-assertion`: none for `let a: number | undefined = b!`, nor with `as` or
   where `a` is assigned: from there on `a` is a `number`, and without the `!` it is not. None in what a generic call
   is given, as in `state({ a: 1 as number | undefined })`, whose type may follow from it. None for
-  `let a = (b ? "x" : "y") as "x" | "y"`, which would be any `string`. None where the next line would belong to it,
+  `let a = (b ? "x" : "y") as "x" | "y"`, which would be any `string`. None for `({ x } = {} as T) => x`,
+  where `T` says what `x` is. None where the next line would belong to it,
   as in `const a = b as F` with `(c)` below. `a === (b ?? c) as unknown as T` becomes `a === (b ?? c)`, not
   `a === b ?? c`. `return<T>a` becomes `return a`, and `a!in b` becomes `a in b`.
 - `@typescript-eslint/return-await`: none for `return await // why` with the value on the next line. Without the
