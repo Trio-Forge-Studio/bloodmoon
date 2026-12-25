@@ -44,6 +44,9 @@ picture gets the tab and the words, no icon.
 and one graph of schema.org whose parts name each other. The build also writes the sitemap, the web manifest and
 `llms.txt`.
 
+Each page of the documentation is also there as Markdown, for programs that read text: `/docs/lint/` is also
+`/docs/lint.md`. `src/lib/markdown-pages.mjs` makes it from the built page, and `llms.txt` lists them.
+
 - Each page of the documentation has a `description` and a `searchTitle` in its head: the title in a search,
   where nobody sees the sidebar.
 - A new profile of ours is one line in `profiles`. Only places that exist and are ours.
