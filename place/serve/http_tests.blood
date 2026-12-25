@@ -1,0 +1,160 @@
+namespace place.serve
+
+/// What comes of `text` when it arrives `step` bytes at a time: the bodies and paths of the requests, and how it ended.
+priv fn heard(text: str, step: u64) -> str {
+    let r = Reader.new()
+    let out = ""
+    let at: u64 = 0
+    let bytes = std.bytes.of_str(text)
+    while at < bytes.len() {
+        let to = std.num.min(at + step, bytes.len())
+        r.inbox.push_bytes(bytes.view_of()[at..to])
+        at = to
+        loop {
+            match (try r.next()) {
+                .Ok(.Some(q)) => out.push("${q.method} ${q.path()} ${q.body.to_str() ?? "?"}${if q.is_last { " last" } else { "" }}|")
+                .Ok(.None) => break
+                .Err(why) => return "$out${why.status}"
+            }
+        }
+    }
+    out
+}
+
+test "requests are read however they are cut" {
+    let two = "GET /a?b HTTP/1.1\r\nHost: x\r\n\r\nPOST /c HTTP/1.1\r\nContent-Length: 3\r\nConnection: Close\r\n\r\nxyz"
+    let chunked = "POST /d HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3;a=b\r\nabc\r\nA\r\n0123456789\r\n0\r\nX: y\r\n\r\nGET / HTTP/1.0\r\n\r\n"
+    for step in [1u64, 2, 3, 7, 1000] {
+        assert heard(two, step) == "GET /a |POST /c xyz last|"
+        assert heard(chunked, step) == "POST /d abc0123456789|GET /  last|"
+    }
+}
+
+test "what is no request is refused" {
+    let long = std.text.repeat("x", 70000)
+    let many = std.text.repeat("a: b\r\n", 101)
+    for (text, status) in [
+        ("hello\r\n\r\n", "400")
+        ("GET / HTTP/2.0\r\n\r\n", "400")
+        ("GET x HTTP/1.1\r\n\r\n", "400")
+        ("GET / HTTP/1.1\r\nno colon\r\n\r\n", "400")
+        ("GET / HTTP/1.1\r\nName : x\r\n\r\n", "400")
+        ("GET / HTTP/1.1\r\nX: $long\r\n\r\n", "431")
+        ("GET / HTTP/1.1\r\n$many\r\n", "431")
+        ("POST / HTTP/1.1\r\nContent-Length: x\r\n\r\n", "400")
+        ("POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n", "400")
+        ("POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n", "400")
+        ("POST / HTTP/1.1\r\nContent-Length: 99999999999999999999\r\n\r\n", "400")
+        ("POST / HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\n", "413")
+        ("POST / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n", "400")
+        ("POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n", "400")
+        ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nx\r\n", "400")
+        ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n", "413")
+        ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nabc\r\n", "400")
+        ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\nffffffffffffffff\r\n", "413")
+    ] {
+        assert heard(text, 1000000) == status
+        if text.len() < 1000 { assert heard(text, 1) == status }
+    }
+}
+
+test "noise ends in an answer, never in a trap" {
+    let words = ["GET ", "POST ", "/ ", "HTTP/1.1", "\r\n", "\r", "\n", "Content-Length: ", "5", "Transfer-Encoding: chunked", ":", " ", "a", "0\r\n", "é", "http://", "\r\n\r\n"]
+    let r = std.rand.Rng { state: 5 }
+    for _ in 0..3000 {
+        let text = ""
+        for _ in 0..r.below(14) { text.push(words[r.below(words.len())]) }
+        // Where it is cut does not matter.
+        assert heard(text, 1 + r.below(9)) == heard(text, 1000)
+    }
+}
+
+/// A client's frame, masked.
+priv fn frame(first: u8, content: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(first)
+    if content.len() < 126 { out.push_byte(128 | content.len().to_u8()) } else {
+        out.push_byte(254)
+        out.push_u16_be(content.len().to_u16())
+    }
+    out.push_bytes([1, 2, 3, 4])
+    for i in 0..content.len() { out.push_byte(content.byte(i) ^ (i & 3).to_u8() + 1) }
+    out
+}
+
+test "of what a listener says only pings and goodbyes are heard" {
+    let all = std.bytes.Bytes.new()
+    for part in [frame(130, "skipped"), frame(1, "a part"), frame(137, "ping"), frame(128, std.text.repeat("x", 500)), frame(138, "pong"), frame(136, "\u{3}x")] { all.push_bytes(part) }
+    for step in [1u64, 5, 4096] {
+        let l = Listener {}
+        let inbox = std.bytes.Bytes.new()
+        let out = ""
+        let at: u64 = 0
+        while at < all.len() {
+            let to = std.num.min(at + step, all.len())
+            inbox.push_bytes(all.view_of()[at..to])
+            at = to
+            while l.next(mut inbox) is .Some(said) {
+                match said {
+                    .Ping(content) => out.push("ping ${content.to_str() ?? "?"}|")
+                    .Bye(content) => out.push("bye ${content.len()}")
+                    .Broken => out.push("broken")
+                }
+            }
+        }
+        assert out == "ping ping|bye 2"
+    }
+}
+
+test "frames that no client may send" {
+    let no_mask: Vec<u8> = [129, 1, 65]
+    let big: Vec<u8> = [130, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0]
+    for bytes in [no_mask, big, frame(131, "x").view_of().to_vec(), frame(193, "x").view_of().to_vec(), frame(9, "x").view_of().to_vec(), frame(128, "x").view_of().to_vec(), frame(137, std.text.repeat("x", 126)).view_of().to_vec()] {
+        let inbox = std.bytes.Bytes.new()
+        inbox.push_bytes(bytes)
+        let l = Listener {}
+        assert l.next(mut inbox) is .Some(.Broken)
+    }
+}
+
+test "the key of the RFC" { assert accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" }
+
+// ---- Who may ask ----
+
+priv fn lets_in(address: str, move allowed: Vec<str>, head: str) -> bool fails { Malformed } {
+    let r = Reader.new()
+    r.inbox.push_str("GET / HTTP/1.1\r\n$head\r\n\r\n")
+    let hosts = Hosts { address: std.sys.IpAddr.parse(address)?, port: 34872, allowed }
+    (try r.next()) is .Ok(.Some(q)) && hosts.lets_in(q)
+}
+
+test "who may ask, as Rojo has it" {
+    for host in ["localhost:34872", "localhost", "LOCALHOST:34872", "localhost:", "localhost:034872", "127.0.0.1:34872", "127.0.0.2", "[::1]:34872", "[::ffff:127.0.0.1]", "[::1%lo]", "[::1%25lo]:34872"] {
+        assert lets_in("127.0.0.1", [], "Host: $host")?
+    }
+    for host in ["", "::1", "localhost.", "localhost:1", "localhost:999999999999999999999999", "evil.com", "evil.com:34872", "a@localhost", "[::1", "[]", "[127.0.0.1]", "127.1", "0x7f.1", "0.0.0.0", "10.0.0.9"] {
+        assert !lets_in("127.0.0.1", [], "Host: $host")?
+    }
+    assert !lets_in("127.0.0.1", [], "X: y")?
+    for origin in ["http://localhost:34872", "https://localhost", "localhost", "http://127.0.0.1:34872/x", "ftp://localhost"] {
+        assert lets_in("127.0.0.1", [], "Host: localhost\r\nOrigin: $origin")?
+    }
+    for origin in ["null", "", "http://evil.com", "https://localhost:443", "file://", "http://a@localhost", "http://localhost:34872, http://evil.com"] {
+        assert !lets_in("127.0.0.1", [], "Host: localhost\r\nOrigin: $origin")?
+    }
+}
+
+test "who may ask on other addresses" {
+    assert lets_in("192.168.1.5", [], "Host: 192.168.1.5:34872")?
+    assert !lets_in("192.168.1.5", [], "Host: 192.168.1.6:34872")?
+    assert !lets_in("192.168.1.5", [], "Host: evil.com")?
+    // Nobody is checked where nobody can say what the names are.
+    assert lets_in("0.0.0.0", [], "Host: evil.com")?
+    assert lets_in("8.8.8.8", [], "X: y")?
+    assert !lets_in("0.0.0.0", ["mypc.lan"], "Host: evil.com")?
+    assert !lets_in("0.0.0.0", ["mypc.lan"], "Host: 0.0.0.0")?
+    assert lets_in("0.0.0.0", ["mypc.lan"], "Host: MyPC.lan:34872")?
+    assert lets_in("127.0.0.1", ["10.0.0.9", "[fe80::1%eth0]"], "Host: 10.0.0.9")?
+    assert lets_in("127.0.0.1", ["10.0.0.9", "[fe80::1%eth0]"], "Host: [fe80::1]")?
+    assert !lets_in("127.0.0.1", ["mypc.lan:34872"], "Host: mypc.lan:34872")?
+}
