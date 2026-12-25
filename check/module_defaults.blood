@@ -1,0 +1,35 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// With `allowSyntheticDefaultImports`, which roblox-ts asks for, `import()` gives what has a `default` where
+// the module may have none: all it exports with `export =`, or what declarations do not tell of.
+
+/// What `import(spec)` promises, where the module as a whole is of type `ty`: that type, or the members it has
+/// beside a `default` of that type. Nothing can be called then.
+pub fn Checker.with_default(mut c: Checker, a: syntax.Ast, spec: u32, ty: u32) -> u32 {
+    if c.t.is_any(ty) || ty == UNKNOWN || !c.lends_default(a, c.b.asked(a, spec), ty) { return ty }
+    if c.lent.lookup(ty) is .Some(before) { return before }
+    let forms: Vec<Shape> = [Shape {}]
+    let whole: Vec<Vec<u32>> = [[]]
+    if c.is_spreadable(a, ty) { c.spread_into(a, spec, ty, Map.new(), mut forms, mut whole) }
+    for f in mut forms {
+        let own = [Prop { name: "default", ty, opt: false, decl: a.files[a.file_of(spec)].root, copied: true }]
+        for p in f.props {
+            if p.name != "default" { own.push(p.clone()) }
+        }
+        f.props = move own
+        f.spread = true
+    }
+    let made = c.joined_forms(forms, whole)
+    c.lent.insert(ty, made)
+    made
+}
+
+/// Whether the module `at`, which is of type `ty`, gets a `default` it does not say it has.
+priv fn Checker.lends_default(mut c: Checker, a: syntax.Ast, at: u32, ty: u32) -> bool {
+    let has_whole = c.b.exports[at].at(EQUALS) is .Some(_)
+    let is_told = at.to_u64() >= a.files.len() || a.files[at].path.ends_with(".d.ts")
+    if !is_told { return has_whole }
+    if has_whole { return c.prop(a, ty, "__esModule") is .None }
+    c.b.exports[at].at("default") is .None && c.b.exports[at].at("__esModule") is .None
+}
