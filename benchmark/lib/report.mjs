@@ -25,6 +25,28 @@ function counts(k) {
 	return `${k.identical} identical, ${different}, ${k.missing} missing${k.extra ? `, ${k.extra} extra` : ""}`;
 }
 
+/** What each watcher holds, from `lib/watch.mjs`; nothing for results from before it was recorded. */
+function watchMemory(watch, results) {
+	const ids = [...new Set(watch.filter(w => w.memory).map(w => w.compiler))];
+	if (ids.length === 0) return [];
+	const kinds = Object.keys(WATCH_EDITS).filter(k => watch.some(w => w.edit === k && w.memory));
+	const of = (id, edit) => watch.find(w => w.compiler === id && w.edit === edit)?.memory;
+	const lines = [
+		"Resident memory of each watcher, in MiB: what it holds once idle after its first build, and its peak from saving the file until everything is written, the highest of the edits of each kind. \"At most\": the sum of the peaks of several processes, which need not have come together.",
+		"",
+		`| Compiler | Idle | ${kinds.map(k => `Peak, ${WATCH_EDITS[k]}`).join(" | ")} |`,
+		`|---|---|${"---|".repeat(kinds.length)}`,
+	];
+	for (const id of ids) {
+		// Peaks of several processes need not have come together; one that came or went during an edit took its
+		// peak with it.
+		const bound = m => (m.partial && m.summed ? "about " : m.partial ? "at least " : m.summed ? "at most " : "");
+		const peak = m => (m ? `${bound(m)}${mib(m.peak)}` : "—");
+		lines.push(`| ${results.versions[id].label} | ${mib(of(id, "idle")?.resident)} | ${kinds.map(k => peak(of(id, k))).join(" | ")} |`);
+	}
+	return [...lines, ""];
+}
+
 // One row per compiler and variant: the medians, with CPU beside wall time, since a compiler
 // that waits (on the disk, on other processes) shows it as wall time above its CPU time.
 function summary(results) {
@@ -127,6 +149,7 @@ export function writeReport(results) {
 					else lines.push(`| ${results.versions[w.compiler].label} | ${WATCH_EDITS[w.edit] ?? w.edit} | ${w.wall ? range(w.wall) : "—"} | ${[w.check ? (w.check.unexplained + w.check.missing + w.check.extra > 0 ? "**wrong**: " : "") + counts(w.check) : results.versions[w.compiler] && vr[w.compiler]?.reference ? "output not compared" : "", w.note].filter(Boolean).join("; ")} |`);
 				}
 				lines.push("");
+				lines.push(...watchMemory(vr.watch, results));
 			}
 			for (const [id, entry] of Object.entries(vr)) {
 				if (id === "watch") continue;

@@ -1,7 +1,39 @@
 # Changelog
 
+## 0.1.0-alpha.3
+
+- Bloodmoon itself runs faster: builds of our benchmark games took 12 to 21 % less processor time on Linux. In watch mode,
+  the build after a save looks at far fewer files: 0.68 s instead of 0.82 s for a game of 2,401 files on Windows.
+- On Linux, a build started with `npm run` or `npx` leans on the last one also where `bloodmoon` is installed twice, in the
+  project and globally. Until now each of them was a full build there, without a word. macOS probably has this fault still.
+- After a Bloodmoon build, roblox-ts with `incremental` or `composite` builds everything once instead of leaving old Luau
+  in place. So you can go back to roblox-ts in the same folder without deleting anything.
+- It follows `erasableSyntaxOnly` in `tsconfig.json`.
+- Optional chains over unions that have a name, and fields named by a `unique symbol`, no longer give errors that roblox-ts does
+  not have. Some wrong programs that 0.1.0-alpha.2 let through are refused, as by roblox-ts: an abstract field read in a
+  constructor, or `new` on a union with an abstract class.
+- With `declarationMap`, imports are marked in the maps as roblox-ts marks them. With Flamework, "go to definition" now leads to
+  the right line of your source; roblox-ts's own maps lead a few lines off there.
+- A file that somebody put into a folder the last build made is removed by the next build, as by roblox-ts.
+- `bloodmoon fmt` formats import attributes, `with { … }`, as Prettier does.
+- `bloodmoon lint` takes rules of a project's own, in `lint.own` of `bloodmoon.json`: a piece of code with holes, the types that
+  the holes need, and what to say. A rule can also ask for what stands around the code or in it, name the files it is for, and
+  bring a fix. `bloodmoon lint --test-rules` tries each rule on the examples you give it.
+- `bloodmoon lint --fix` checks the whole project before it writes, and takes back what would bring a new type error. The fixes
+  that broke code in public projects are repaired (`no-inferrable-types`, `no-user-defined-lua-tuple`) or still held back
+  (`misleading-lua-tuple-checks`, `no-unnecessary-type-assertion`). Build again after it all the same: it does not see yet what
+  roblox-ts refuses in code without a type error.
+
 ## 0.1.0-alpha.2
 
+- The compiler takes more projects as they are. In `tsconfig.json` it follows `removeComments`, `noEmit`, `emitDeclarationOnly`,
+  `allowJs`, `checkJs`, `preserveSymlinks` and `noUncheckedSideEffectImports`, and every value of `jsx`, each as roblox-ts does.
+  `declarationMap` is followed too, but the maps can differ from roblox-ts's. With Flamework, lines in them can be off, in
+  other places than roblox-ts's, which are off too.
+  An import may name a package of `typeRoots` without its scope: `"react"` for `"@rbxts/react"`.
+- Its type checks are closer to TypeScript's in many places. So more correct programs compile, and some wrong ones that
+  0.1.0-alpha.1 let through are refused, as by roblox-ts.
+- `--verbose` prints the steps of a build and how long each took.
 - `bloodmoon fmt` formats a project's `.ts` and `.tsx` files to the same bytes as Prettier 3.10.3.
   It reads the Prettier settings and ignore files a project has, in JSON or YAML, or a section
   `format` in `bloodmoon.json`. `--check` only names the files that are not formatted.
@@ -21,7 +53,10 @@
 
 Known limits, beside those of 0.1.0-alpha.1:
 
-- A project with very large key types compiles about as slowly as with roblox-ts.
+- With Flamework, lists that are generated from a type (the fields of a serializer, the members of a union) can have
+  another order than with roblox-ts. A serializer sends a member of a union as its number in the list, so one value can
+  arrive as another, without an error. Compile client and server with the same compiler, and don't read packed data that the
+  other compiler wrote. This holds for 0.1.0-alpha.1 too, whose note names only the fields.
 - `bloodmoon fmt` does not take Prettier's plugins, nor config files that are code: those are an error, and no
   file is written.
 - `bloodmoon lint` does not load plugins of ESLint.

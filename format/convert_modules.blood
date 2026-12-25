@@ -20,8 +20,8 @@ pub fn Conv.module_part(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsu
                 kids.push(c.put(.Specifiers, made))
             }
             c.each(a, .Specifiers, items, mut kids)?
-            no_attributes(a, spec)?
             kids.push(c.kid(a, .Source, spec)?)
+            c.attributes(a, spec, mut kids)?
             let made = c.make(a, .ImportDeclaration, at, kids)
             c.flag(made, TYPE_ONLY, type_only)
             made
@@ -38,17 +38,17 @@ pub fn Conv.module_part(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsu
         .ExportList { items, spec, type_only } => {
             let kids: Vec<u32> = []
             c.each(a, .Specifiers, items, mut kids)?
-            if spec is .Some(path) { no_attributes(a, path)? }
             kids.push(c.maybe(a, .Source, spec)?)
+            if spec is .Some(path) { c.attributes(a, path, mut kids)? }
             let made = c.make(a, .ExportNamedDeclaration, at, kids)
             c.flag(made, TYPE_ONLY, type_only)
             made
         }
         .ExportAll { spec, name, type_only } => {
-            no_attributes(a, spec)?
             let to = c.maybe(a, .Exported, name)?
-            let source = c.kid(a, .Source, spec)?
-            let made = c.make(a, .ExportAllDeclaration, at, [to, source])
+            let kids: Vec<u32> = [to, c.kid(a, .Source, spec)?]
+            c.attributes(a, spec, mut kids)?
+            let made = c.make(a, .ExportAllDeclaration, at, kids)
             c.flag(made, TYPE_ONLY, type_only)
             made
         }
@@ -78,12 +78,6 @@ pub fn Conv.module_part(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsu
         }
         _ => { fail lost(at.0) }
     }
-}
-
-/// Refuses what follows the path of a module: `with { type: "json" }`, which the parser leaves out.
-pub fn no_attributes(a: syntax.Ast, path: u32) fails { Unsupported } {
-    let next = tok_from(a, a.nodes[path].end)
-    if tok_is(a, next, "with") || (tok_is(a, next, "assert") && !a.tokens[next].newline) || (a.tokens[next].tok == syntax.Tok.Comma && a.tokens[next + 1].tok != syntax.Tok.RParen) { fail Unsupported { at: a.tokens[next].start, text: "Bloodmoon does not format import attributes yet" } }
 }
 
 priv fn Conv.module_block(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {

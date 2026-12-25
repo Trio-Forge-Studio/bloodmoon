@@ -189,11 +189,14 @@ priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) 
         }
     }
     held.unread.end()
+    let infos = build_infos(site.config, site.out)
+    if infos.len() > 1 { forget(infos[1], made.files, o.loses())? }
     remove_stale(made.stale)?
     let from = held.steps.now()
     put_files(made.files, site.options.hands())?
     if made.files.len() > 0 { held.steps.done(notes, "writing compiled files", from) }
     o.sync()?
+    o.list_new(made.files)
 }
 
 /// Where each source goes.
@@ -342,6 +345,8 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         if !c.declares() { continue }
         let to = declarations_path(c, p, i)
         o.add(to, p.ast.files[i].path)?
+        // The map of the last build is no leftover.
+        if c.is_on("declarationMap") { o.from.insert(rojo.key("$to.map"), p.ast.files[i].path.clone()) }
         // What an earlier build wrote may be read as a part of the project.
         if read.contains(to) && !c.is_on("noEmit") { wrong.say("error TS5055: Cannot write file '$to' because it would overwrite input file.") }
     }
@@ -428,6 +433,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             }
         }
         router.shown = p.shown.clone()
+        p.origins = std.mem.replace(mut done.origins, Map.new())
         wrong.join(p.problems)
     }
     let order = in_turn(p, turns)
@@ -488,7 +494,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     wrong.settle()?
     if now is .Some(known) { held.note(c.path, known, p, lowered) }
     if c.declares() {
-        name_packages(mut p.ast, site.modules)
+        name_packages(mut p.ast, site.modules, p.copies)
         for i in p.order {
             let done = dts.file(move checker, p.ast, i, naming(c, p, i), c.is_on("stripInternal"), c.is_on("removeComments"), c.is_on("declarationMap"))
             wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))

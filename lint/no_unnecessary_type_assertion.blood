@@ -30,7 +30,8 @@ priv fn Look.check_cast(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u3
         }
         // `"a" | "b"` of a `? :` becomes `string` in a variable, unless something says what it is.
         let widens = c.t.is_union(given) && given != from
-        l.report(a, id, NO_CHANGE, if widens { .None } else { without_type(a, id, value, ty) })
+        let counts = widens || is_told_by(mut c, a, value)
+        l.report(a, id, NO_CHANGE, if counts { .None } else { without_type(a, id, value, ty) })
         return
     }
     let is_any = to == check.ANY && !is_passed_on(a, id)
@@ -38,7 +39,7 @@ priv fn Look.check_cast(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u3
     if asked is .Some(wanted) && !is_const && is_accepted(mut c, a, id, value, from, to, wanted, is_any) {
         // Without it something else may be inferred for the call around, or known of the variable from here on.
         let is_told = a.nodes[around(a, id)].data is .Param { ty: .None, .. }
-        let counts = is_told || is_inferred_from(mut c, a, id) || narrows_name(c, a, id, wanted)
+        let counts = is_told || is_inferred_from(mut c, a, id) || is_told_to_class(mut c, a, id) || narrows_name(c, a, id, wanted)
         l.report(a, id, ACCEPTED, if counts { .None } else { without_type(a, id, value, ty) })
         return
     }
@@ -52,7 +53,7 @@ priv fn Look.check_twice(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u
     let .Some(given) = type_at(c, a, first) else { return }
     let from = c.t.regular(given)
     if to != check.ANY && is_unchanged(mut c, a, from, to, value) {
-        l.report(a, id, NO_CHANGE, only(a, id, first))
+        l.report(a, id, NO_CHANGE, if is_told_by(mut c, a, first) { .None } else { only(a, id, first) })
         return
     }
     let .Some(wanted) = asked else { return }
@@ -114,6 +115,45 @@ priv fn is_inferred(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
             is_generic_function(mut c, a, ty)
         }
         _ => false
+    }
+}
+
+/// Whether `id` gets its type from an assertion around it, as `new Map()` does from `as Map<string, number>`.
+priv fn is_told_by(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = bare(a, id)
+    let parts: Vec<u32> = match a.nodes[at].data {
+        .New { callee, type_args, .. } => { return type_args.len() == 0 && makes_generic(mut c, a, bare(a, callee)) }
+        .Call { .. } => { return is_inferred(mut c, a, at) }
+        .Unary { op: .Await, expr } | .NonNull(expr) => [expr]
+        .Binary { op, left, right } => if is_logical(op) { [left, right] } else if op == syntax.Op.Comma { [right] } else { [] }
+        .Cond { yes, no, .. } => [yes, no]
+        .Array(items) => items.clone()
+        .Object(props) => {
+            let values: Vec<u32> = []
+            for p in props { if a.nodes[p].data is .Prop { value, .. } { values.push(value) } }
+            values
+        }
+        _ => []
+    }
+    for p in parts { if is_told_by(mut c, a, p) { return true } }
+    false
+}
+
+/// Whether `new` of the expression `callee` makes something with type arguments that it is not told.
+priv fn makes_generic(mut c: check.Checker, a: syntax.Ast, callee: u32) -> bool {
+    let .Some(ty) = type_at(c, a, callee) else { return false }
+    for sig in c.news_of(a, ty) { if c.t.sigs[sig].type_params.len() > 0 { return true } }
+    false
+}
+
+/// Whether `id` is in the arguments of such a `new`, so that what it is may tell them.
+priv fn is_told_to_class(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        if up == at || a.nodes[up].data is .Block(_) { return false }
+        if a.nodes[up].data is .New { callee, type_args, .. } && callee != at && type_args.len() == 0 && makes_generic(mut c, a, bare(a, callee)) { return true }
+        at = up
     }
 }
 
@@ -286,7 +326,8 @@ priv fn Look.check_non_null(mut l: Look, a: syntax.Ast, mut c: check.Checker, id
         }
         if !is_taken { return }
     }
-    l.report(a, id, ACCEPTED, if narrows_name(c, a, id, wanted) { .None } else { without_mark(a, id) })
+    let counts = narrows_name(c, a, id, wanted) || is_told_to_class(mut c, a, id)
+    l.report(a, id, ACCEPTED, if counts { .None } else { without_mark(a, id) })
 }
 
 /// Whether some member of `ty` waits for a type parameter that may be `undefined`.
@@ -324,6 +365,7 @@ priv fn without_mark(a: syntax.Ast, id: u32) -> Option<Edit> {
 /// The fix that takes `as T` or `<T>` away from the assertion `id`. None where what follows would then belong to
 /// `value`: a line that begins with a parenthesis.
 priv fn without_type(a: syntax.Ast, id: u32, value: u32, ty: u32) -> Option<Edit> {
+    if is_given_something(a, id) { return .None }
     let whole = a.files[a.file_of(id)].text
     let start = a.nodes[id].start
     let end = a.nodes[id].end
@@ -345,7 +387,7 @@ priv fn without_type(a: syntax.Ast, id: u32, value: u32, ty: u32) -> Option<Edit
 
 /// The fix that leaves only `value` of the assertions `id`, in the parentheses that it needs there.
 priv fn only(a: syntax.Ast, id: u32, value: u32) -> Option<Edit> {
-    if is_called_next(a, id) { return .None }
+    if is_called_next(a, id) || is_given_something(a, id) { return .None }
     let text = a.text(value)
     let is_weak = match a.nodes[value].data {
         .Binary { op, .. } => is_logical(op) || op is .Comma | .BitOr | .BitXor | .BitAnd | .Eq | .Ne | .LooseEq | .LooseNe
@@ -364,3 +406,6 @@ priv fn is_called_next(a: syntax.Ast, id: u32) -> bool {
     let next = a.next_from(id, a.nodes[id].end).to_u64()
     next < whole.len() && whole.byte(next) is '(' | '[' | '`'
 }
+
+/// Whether something is given to `id`. `(a.b as number) = 1` also passes where `b` is `readonly`.
+priv fn is_given_something(a: syntax.Ast, id: u32) -> bool { is_pattern(a, id) || a.nodes[around(a, id)].data is .Step { .. } }

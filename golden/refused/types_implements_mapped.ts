@@ -12,7 +12,7 @@ class A implements Record<string, number> { x = 1; }
 class A implements Record<"a" | "b", number> { a = 1; }
 type U = { a: number } | { b: number }; class A implements U { a = 1; }
 type U = "a"; class A implements U { a = 1; }
-type U = [number]; class A implements U { a = 1; } // wording: a tuple is shown by its name, and why it does not fit
+type U = [number]; class A implements U { a = 1; }
 type U = () => void; class A implements U { a = 1; }
 type U<T> = T extends string ? { a: 1 } : { b: 1 }; class A<T> implements U<T> { a = 1; }
 type U<T> = T extends string ? { a: 1 } : { b: 1 }; class A implements U<number> { a = 1; }
