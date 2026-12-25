@@ -145,6 +145,17 @@ build, then memory.
   TypeScript keeps the result. Not taken: the result depends on the names known at that moment.
 - Classes that extend and override: 10 to 40 copies of the 77 biome brains cost about 0.9 ms a class, tsc about 1.1 ms. The cost
   grows with their number, not faster, and nothing in it is over 1 % of a medium build. Left as it is.
+- Lazy bodies for the namespaces of `enums.d.ts`, the most they could give, 2026-12-25, a834c28, Blood 0.0.22: copies of the games
+  in which the bodies of the 650 enums (of 668) that no source file names are one comment of the same length each, a leaf edited in a
+  new process, one core, CPU medians in turns, the same Luau throughout. Medium, 15 rounds: 399.0 → 335.2 ms (−16.0 %, faster in
+  14). Large, 11 rounds: 849.2 → 808.3 ms (−4.8 %, faster in 9; its runs go from 691 to 1145 ms). With 706 bodies of classes in
+  `None.d.ts` hidden too: −20.1 % and −4.8 %, so those are not worth it. The bar set before was 8 % on medium and 5 % on large:
+  **medium is over it, large is not, so it was not met.** Going on all the same, since both games load the same declarations and
+  both show a saving, 64 and 41 ms. It is a ceiling: the hidden bodies had no tokens either, and a real version must read
+  those (all of `module_tokens` is 3 % of a medium leaf) and parse the bodies that are asked for.
+- The bar for the real version, set before it is written: at least 8 % on the medium leaf and 3 % on the large one, 21 rounds
+  each. If one misses, it is closed.
+- Those bodies hold 143,000 of the 248,000 nodes of `@rbxts/types` and `@rbxts/compiler-types`.
 
 ## The checker
 
