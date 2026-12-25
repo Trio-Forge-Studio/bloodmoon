@@ -166,6 +166,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-inferrable-types` | off | | yes | `ignoreParameters`, `ignoreProperties` |
 | `@typescript-eslint/no-misused-new` | error | | | |
 | `@typescript-eslint/no-misused-promises` | off | yes | | `checksConditionals`, `checksSpreads`, `checksVoidReturn` |
+| `@typescript-eslint/no-namespace` | error | | | `allowDeclarations`, `allowDefinitionFiles` |
 | `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
 | `@typescript-eslint/no-non-null-assertion` | off | | | |
 | `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
@@ -192,6 +193,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `no-case-declarations` | error | | | |
 | `no-compare-neg-zero` | error | | | |
 | `no-cond-assign` | error | | | `"always"` or `"except-parens"` |
+| `no-constant-binary-expression` | error | | | `checkRelationalComparisons` |
 | `no-constant-condition` | error | | | `checkLoops` |
 | `no-dupe-else-if` | error | | | |
 | `no-duplicate-case` | error | | | |
@@ -202,13 +204,17 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `no-ex-assign` | error | | | |
 | `no-extra-boolean-cast` | error | | yes | `enforceForInnerExpressions`, `enforceForLogicalOperands` |
 | `no-fallthrough` | error | | | `allowEmptyCase` |
+| `no-irregular-whitespace` | error | | | `skipComments`, `skipJSXText`, `skipRegExps`, `skipStrings`, `skipTemplates` |
+| `no-loss-of-precision` | error | | | |
 | `no-self-assign` | error | | | `props` |
 | `no-sequences` | error | | | `allowInParentheses` |
 | `no-sparse-arrays` | warn | | | |
 | `no-unassigned-vars` | error | | | |
 | `no-undef-init` | off | | yes | |
+| `no-unexpected-multiline` | error | | | |
 | `no-unsafe-finally` | error | | | |
 | `no-useless-catch` | error | | | |
+| `no-useless-escape` | error | | | |
 | `no-void` | error | | | `allowAsStatement` |
 | `prefer-const` | error | | yes | `destructuring`, `ignoreReadBeforeAssign` |
 | `require-yield` | error | | | |
@@ -221,6 +227,10 @@ The option `allowWithName` of `no-empty-object-type` is a regular expression, an
 `commentPattern` and `reportUnusedFallthroughComment` of `no-fallthrough`, and `ignoreDirectives` of
 `no-unused-expressions`. ESLint says nothing of a `case` that falls through in a `switch` that is never
 reached; here the rule does not look at that.
+
+`no-useless-escape` does not look at regular expressions, which the compiler refuses, and its option
+`allowRegexCharacters` is refused with them. For `no-irregular-whitespace` a line ends at a line feed, as for the
+compiler. ESLint also ends one at the characters U+2028 and U+2029, so that behind these it counts other lines.
 
 `checksVoidReturn` of `no-misused-promises` is `false`, or an object that switches off a part of it: `arguments`,
 `attributes`, `inheritedMethods`, `properties`, `returns` or `variables`. The real `checksConditionals` takes an
@@ -372,7 +382,7 @@ same, also in its spaces.
    `// unused comments: warn` there has comments that silence nothing reported too.
 2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
    of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/names.blood`, `lint/style.blood`,
-   `lint/conditions.blood`, `lint/statements.blood`, `lint/promises.blood`, `lint/values.blood`.
+   `lint/conditions.blood`, `lint/statements.blood`, `lint/promises.blood`, `lint/values.blood`, `lint/written.blood`.
    `lint/rules.blood` lists the groups and says what is known of a rule. Its usual level comes from the
    presets. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask of types,
    `lint/asked.blood` what the place of an expression asks for, `lint/what_waits.blood` what is a promise,
