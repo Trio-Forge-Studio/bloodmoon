@@ -36,3 +36,25 @@ export declare const deep: {
         };
     };
 };
+export declare const indexed: {
+    [x: string]: /*elided*/ any;
+    b: {
+        a: {
+            idiv: /*elided*/ any;
+            readonly _nominal_Number: /*elided*/ any;
+        };
+    };
+};
+export declare const kept: {
+    a: {
+        b: {
+            c: {
+                idiv: /*elided*/ any;
+                readonly _nominal_Number: /*elided*/ any;
+            };
+        };
+    };
+    named: {
+        in: /*elided*/ any;
+    };
+};

@@ -801,9 +801,10 @@ pub fn Checker.unmapped(mut c: Checker, a: syntax.Ast, source: u32, given_target
     // It is there before its members are, one of which may lead back to it.
     let id = c.t.object(Shape {})
     c.ops.undone.insert((source, target, of), id)
+    c.ops.unfilled.push(id)
     let props = c.all_props(a, source)
     let indexes = c.indexes_of(a, source)
-    let out = Shape {}
+    let out = Shape { undone: true, closed: !c.opens_compared(a, source) }
     for p in props {
         let from = c.read_type(p)
         let back = c.solve(a, from, held, slot)
@@ -814,6 +815,7 @@ pub fn Checker.unmapped(mut c: Checker, a: syntax.Ast, source: u32, given_target
         if i.key == STR { add_index(mut out, Index { key: STR, ty: c.solve(a, i.ty, held, slot), readonly: i.readonly }) }
     }
     if c.t.kinds[id] is .Object(shape) { c.t.shapes[shape] = move out }
+    c.ops.unfilled.truncate(c.ops.unfilled.len() - 1)
     .Some(id)
 }
 
@@ -1117,7 +1119,7 @@ priv fn Checker.match_indexes(mut c: Checker, a: syntax.Ast, source: u32, target
 pub fn Checker.has_open_index(c: Checker, ty: u32) -> bool {
     match c.t.kinds[ty] {
         // What can be called or constructed has no such members.
-        .Object(shape) => c.t.shapes[shape].calls.len() + c.t.shapes[shape].news.len() == 0
+        .Object(shape) => !c.t.shapes[shape].closed && c.t.shapes[shape].calls.len() + c.t.shapes[shape].news.len() == 0
         .Mapped { .. } | .Space { .. } => true
         .Ref { sym, .. } => {
             if !(c.b.syms[sym].kind is .Alias) { return false }
