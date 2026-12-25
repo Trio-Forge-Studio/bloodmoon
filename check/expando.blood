@@ -2,7 +2,7 @@
 namespace check
 
 // Properties that a function gets by assignment: `f.count = 0`, next to the declaration of `f`
-// or of a constant that holds a function.
+// or of a constant that holds a function. In `f[key] = 0` the type of `key` tells which one.
 
 /// The name that `f.name` or `f["name"]` spells out.
 priv fn spelled_name(a: syntax.Ast, access: u32) -> Option<str> {
@@ -16,6 +16,9 @@ priv fn spelled_name(a: syntax.Ast, access: u32) -> Option<str> {
         _ => .None
     }
 }
+
+/// Whether `f[key]` is written with a key whose type has to tell which property it is.
+pub fn is_late(a: syntax.Ast, access: u32) -> bool { a.nodes[access].data is .Index { opt: false, .. } && spelled_name(a, access) is .None }
 
 /// What holds the names declared next to `id`: a function, a class, a namespace or the file, and
 /// with `blocks` also the block or the loop around it.
@@ -57,7 +60,9 @@ priv fn right_of(a: syntax.Ast, left: u32) -> u32 { if a.nodes[a.parent(left)].d
 /// Notes the assignment `id` when it declares a property of a function.
 pub fn Bound.note_expando(mut b: Bound, a: syntax.Ast, id: u32) {
     let .Assign { op: .Set, left, right } = a.nodes[id].data else { return }
-    let .Some(name) = spelled_name(a, left) else { return }
+    let late = is_late(a, left)
+    let name = spelled_name(a, left) ?? ""
+    if name == "" && !late { return }
     let .Member { object, .. } | .Index { object, .. } = a.nodes[left].data else { return }
     let first = object
     while a.nodes[first].data is .Member { object: inner, .. } { first = inner }
@@ -77,10 +82,10 @@ pub fn Bound.note_expando(mut b: Bound, a: syntax.Ast, id: u32) {
     }
     if !is_beside { return }
     b.expando_of.insert(left, sym)
-    if b.member_of(sym, name, .Value) is .Some(_) { return }
+    if !late && b.member_of(sym, name, .Value) is .Some(_) { return }
     let list = b.expandos.lookup(sym) ?? []
     for old in list {
-        if !is_function(a, right) || is_function(a, right_of(a, old)) || spelled_name(a, old) != Option<str>.Some(name.clone()) { continue }
+        if late || !is_function(a, right) || is_function(a, right_of(a, old)) || spelled_name(a, old) != Option<str>.Some(name.clone()) { continue }
         // What a function is assigned to is a method, and there is a property already.
         for at in [old, left] { b.diags.push(Diag { node: at, code: 2300, text: "Duplicate identifier '$name'.", span: .Some(access_place(a, at)) }) }
         return
@@ -100,30 +105,66 @@ priv fn access_place(a: syntax.Ast, access: u32) -> (u32, u32) {
 }
 
 /// The assignments that declare the same property as `left`, in their order.
-priv fn Checker.same_expando(c: Checker, a: syntax.Ast, left: u32) -> Vec<u32> {
+priv fn Checker.same_expando(mut c: Checker, a: syntax.Ast, left: u32) -> Vec<u32> {
     let .Some(sym) = c.b.expando_of.lookup(left) else { return [] }
-    let name = spelled_name(a, left)
-    [other for other in c.b.expandos.lookup(sym) ?? [] if spelled_name(a, other) == name]
+    let name = c.expando_name(a, left)
+    let out: Vec<u32> = []
+    for other in c.b.expandos.lookup(sym) ?? [] {
+        if other == left || (name is .Some(mine) && c.expando_name(a, other) is .Some(its) && its.0 == mine.0) { out.push(other) }
+    }
+    out
+}
+
+/// The property that the assignment to `left` declares, and the type of its key when that is a
+/// number or a symbol, or else 0.
+priv fn Checker.expando_name(mut c: Checker, a: syntax.Ast, left: u32) -> Option<(str, u32)> {
+    if spelled_name(a, left) is .Some(name) {
+        let key: u32 = if a.nodes[left].data is .Index { index, .. } && a.nodes[index].data is .Num(_) { c.t.num_lit(name, false) } else { 0 }
+        return .Some((name, key))
+    }
+    if c.ops.expando_names.lookup(left) is .Some(known) { return .Some(known) }
+    let .Index { index, .. } = a.nodes[left].data else { return .None }
+    if !is_entity(a, index) { return .None }
+    // What is wrong with the key is said where the assignment is read.
+    let told = c.diags.len()
+    c.fl.aside += 1
+    let ty = c.expr(a, index, .None)
+    c.fl.aside -= 1
+    c.take_back(a, index, told)
+    let .Some(named) = c.key_from(ty) else { return .None }
+    c.ops.expando_names.insert(left, named.clone())
+    .Some(named)
 }
 
 /// Whether `decl` is an assignment that gives a function a method: it does not change its type.
-pub fn Checker.is_expando_method(c: Checker, a: syntax.Ast, decl: u32) -> bool {
+pub fn Checker.is_expando_method(mut c: Checker, a: syntax.Ast, decl: u32) -> bool {
     if !c.b.expando_of.contains(decl) { return false }
     for left in c.same_expando(a, decl) {
-        if !is_function(a, right_of(a, left)) { return false }
+        if is_late(a, left) || !is_function(a, right_of(a, left)) { return false }
     }
     true
+}
+
+/// Whether an assignment gives the function `sym` a property whose name is known.
+pub fn Checker.has_expandos(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    for left in c.b.expandos.lookup(sym) ?? [] {
+        if c.expando_name(a, left) is .Some(_) { return true }
+    }
+    false
 }
 
 /// Adds to the type `ty` of the function `sym` what is assigned to it.
 pub fn Checker.add_expandos(mut c: Checker, a: syntax.Ast, sym: u32, ty: u32) {
     let .Some(list) = c.b.expandos.lookup(sym) else { return }
     let .Object(at) = c.t.kinds[ty] else { return }
-    for left in list {
-        let .Some(name) = spelled_name(a, left) else { continue }
-        if c.t.shapes[at].props.any({ p => p.name == name }) { continue }
-        let key: u32 = if a.nodes[left].data is .Index { index, .. } && a.nodes[index].data is .Num(_) { c.t.num_lit(name, false) } else { 0 }
-        c.t.shapes[at].props.push(Prop { name, ty: ANY, opt: false, decl: left, lazy: true, key, method: is_function(a, right_of(a, left)) })
+    // Those that spell their name come first.
+    for late in [false, true] {
+        for left in list {
+            if is_late(a, left) != late { continue }
+            let .Some(named) = c.expando_name(a, left) else { continue }
+            if c.t.shapes[at].props.any({ p => p.name == named.0 }) { continue }
+            c.t.shapes[at].props.push(Prop { name: named.0.clone(), ty: ANY, opt: false, decl: left, lazy: true, key: named.1, method: !late && is_function(a, right_of(a, left)) })
+        }
     }
     if !(a.nodes[c.b.syms[sym].decls[0]].data is .Func { .. }) { return }
     for left in list {
@@ -163,17 +204,21 @@ pub fn Checker.expando_type(mut c: Checker, a: syntax.Ast, left: u32) -> u32 {
     if all.len() == 0 { return ANY }
     let first = right_of(a, all[0])
     if is_function(a, first) || (a.nodes[first].data is .Object(props) && props.len() == 0) { all.truncate(1) }
+    // Such a value asks for the type of its place, which is what it gives when only its key tells
+    // which place that is.
+    let circular = all.any({ other => is_late(a, other) }) && all.any({ other => takes_types(a, right_of(a, other)) })
+    if circular { c.circle(all[0], 7022, "'${a.text(all[0])}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.") }
     let types: Vec<u32> = []
     for other in all {
         let e = right_of(a, other)
         let given = c.expr(a, e, .None)
         if is_empty_array(a, e) {
-            c.report(a.parent(other), 7008, "Member '${spelled_name(a, other) ?? ""}' implicitly has an 'any[]' type.")
+            c.report(a.parent(other), 7008, "Member '${spelled_name(a, other) ?? a.text(other)}' implicitly has an 'any[]' type.")
             given = c.array_of(ANY)
         }
         types.push(c.t.widen(given))
     }
-    c.widened(a, c.t.union(types))
+    if circular { ANY } else { c.widened(a, c.t.union(types)) }
 }
 
 /// What the right side of such an assignment is held to while it is read: the property of that
@@ -182,7 +227,8 @@ pub fn Checker.expando_want(mut c: Checker, a: syntax.Ast, left: u32) -> Option<
     let .Some(sym) = c.b.expando_of.lookup(left) else { return .None }
     let .Decl { ty: .Some(ty), .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return .None }
     let whole = c.type_node(a, ty)
-    let .Some(p) = c.prop(a, whole, spelled_name(a, left) ?? "") else { return .None }
+    let .Some(named) = c.expando_name(a, left) else { return .None }
+    let .Some(p) = c.prop(a, whole, named.0) else { return .None }
     .Some(if p.opt { c.t.union([p.ty, UNDEFINED]) } else { p.ty })
 }
 
