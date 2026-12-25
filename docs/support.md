@@ -60,6 +60,7 @@ and the properties of what it gives, `import x = require()`, `import()`, JSON fi
 that change. `import("x").T` and `typeof import("x")` work as types. `declare global` in a module, or in one the program imports or refers to, adds to the names and
 interfaces every file sees. `declare module "x"` in a module adds to what the module `x` of the project or of a package exports.
 In a declaration file that is no module it says all that `x` exports, whatever file the name leads to, as `@rbxts/services/plugin` does.
+What several files declare together is in the order TypeScript has the files in, so a call takes the same overload.
 Two copies of one version of a package, in the `node_modules` of two packages, are one, as for TypeScript.
 
 Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, and what their check

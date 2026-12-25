@@ -86,8 +86,10 @@ priv fn spread_from(from: Vec<Vec<u32>>, at: u32, mut seen: Set<u32>, mut out: V
     }
 }
 
-/// The files of `order` in the order roblox-ts compiles them. `roots` are those of the project.
-pub fn turns(a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, mut loader: library.Loader) -> Vec<u64> needs { std.sys.Fs } {
+/// Puts the files of `a` in the order TypeScript has them in its program: `roots`, which are those
+/// of the project, each after what it leads to, and then what the packages declare for every file.
+/// Answers what each file uses.
+pub fn in_program(mut a: syntax.Ast, roots: Vec<str>, mut loader: library.Loader) -> Vec<Vec<u32>> needs { std.sys.Fs } {
     let index: Map<str, u32> = Map.new()
     for i in 0..a.files.len() { index.insert(a.files[i].path.clone(), i.to_u32()) }
     let (to, used) = reached(a, index, mut loader)
@@ -96,7 +98,14 @@ pub fn turns(a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, mut loader: librar
     for root in roots {
         if index.lookup(root) is .Some(at) { list_from(to, at, mut seen, mut all) }
     }
-    for i in order { list_from(to, i.to_u32(), mut seen, mut all) }
+    for i in 0..a.files.len() { list_from(to, i.to_u32(), mut seen, mut all) }
+    a.program = [at.to_u64() for at in all]
+    used
+}
+
+/// The files of `order` in the order roblox-ts compiles them. `used` has what each file uses.
+pub fn turns(a: syntax.Ast, order: Vec<u64>, used: Vec<Vec<u32>>) -> Vec<u64> {
+    let all = [i.to_u32() for i in a.in_program()]
     let from: Vec<Vec<u32>> = [[] for _ in 0..a.files.len()]
     for at in all {
         for next in used[at] {
@@ -130,7 +139,8 @@ priv fn turns_with(declares: str) -> str fails { syntax.Syntax } {
     }
     provide { std.sys.MemFs } {
         let loader = library.Loader.new(library.Options.standard("/"))
-        let order = turns(a, [1, 2, 3, 4], ["/a.ts", "/b.ts", "/c.ts", "/d.ts", "/x.d.ts"], mut loader)
+        let used = in_program(mut a, ["/a.ts", "/b.ts", "/c.ts", "/d.ts", "/x.d.ts"], mut loader)
+        let order = turns(a, [1, 2, 3, 4], used)
         std.text.join([a.files[i].path[1..2].clone() for i in order], "")
     }
 }

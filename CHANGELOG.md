@@ -9,6 +9,10 @@
 - With `declaration`, the members of a union come in roblox-ts's order in more places.
 - Types are read when something asks for them. Some small projects build in half the processor time or less, and most of the
   others in about the same as before.
+- What several files declare together, as an interface of `@rbxts/types` that a `.d.ts` file of the project adds to, is in the
+  order roblox-ts has it: that of `include` or `files`, with what a file imports or references before it, and the packages of
+  `typeRoots` last. The order decides which overload a call takes. Until now the project's own always won, also where
+  roblox-ts takes the package's, and then a method that gives a `LuaTuple` in one of them came out as other Luau.
 
 ## 0.1.0-alpha.3
 
