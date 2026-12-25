@@ -116,8 +116,8 @@ Read these again before a release goes out:
 
 ### When a page moves
 
-Add its old address to `redirects` in `astro.config.mjs`. The build writes a small page there that sends
-the reader on, so it needs nothing from Cloudflare.
+Add its old address to `public/_redirects`, with the slash at the end and without it. The build fails when the
+new address is not a page. `npm run serve` follows them, `npm run dev` does not.
 
 ### What a page may not show
 
