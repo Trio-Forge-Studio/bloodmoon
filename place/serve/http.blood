@@ -1,0 +1,257 @@
+namespace place.serve
+
+// As much of HTTP/1.1 as a plugin needs: requests from strangers, so everything has a limit.
+
+const MOST_HEAD: u64 = 65536
+const MOST_HEADERS: u64 = 100
+const MOST_BODY: u64 = 16777216
+
+pub struct Request {
+    pub method: str
+    /// With what follows `?`, as it was written.
+    pub target: str
+    /// Names in small letters.
+    pub headers: Vec<(str, str)>
+    pub body: std.bytes.Bytes
+    /// Whether the connection is over after the answer.
+    pub is_last: bool
+}
+
+/// What is no request that is answered: only the status is said, and the connection ends.
+pub struct Refused { pub status: u16 }
+
+pub struct Answer {
+    pub status: u16 = 200
+    pub kind: str = "application/msgpack"
+    pub body: Vec<u8> = []
+}
+
+/// Takes requests out of what a connection receives.
+pub struct Reader {
+    pub inbox: std.bytes.Bytes
+    /// How much of `inbox` is known to hold no end of a head.
+    priv searched: u64 = 0
+    /// The request whose body is not here yet.
+    priv open: Option<Request> = .None
+    priv body: Body = .Whole(0)
+}
+
+/// What is still to come of a body.
+priv enum Body {
+    Whole(u64)
+    /// The rest of a chunk, 0 between two of them.
+    Chunk(u64)
+    /// The line break after a chunk.
+    ChunkEnd
+    /// The lines after the last chunk.
+    Trailer
+}
+
+pub fn Reader.new() -> Reader { Reader { inbox: std.bytes.Bytes.new() } }
+
+/// The next request, if all of it is here.
+pub fn Reader.next(mut r: Reader) -> Option<Request> fails { Refused } {
+    if r.open is .None {
+        let end = r.end_of_head()?
+        if end == 0 { return .None }
+        let head = read_head(r.inbox.view_of()[..end - 4])?
+        r.body = body_of(head)?
+        r.open = .Some(move head)
+        r.inbox.consume(end)
+        r.searched = 0
+    }
+    if !r.take_body()? { return .None }
+    r.open.take()
+}
+
+/// Whether the client waits for a word before it sends the body.
+pub fn Reader.is_waited_for(r: Reader) -> bool {
+    r.inbox.len() == 0 && r.open is .Some(q) && q.body.len() == 0 && q.has_word("expect", "100-continue")
+}
+
+/// Where the head ends that `inbox` begins with, or 0 when it has no end yet.
+priv fn Reader.end_of_head(mut r: Reader) -> u64 fails { Refused } {
+    let b = r.inbox.view_of()
+    let at = r.searched
+    while at + 4 <= b.len {
+        if b[at] == '\r' && b[at + 1] == '\n' && b[at + 2] == '\r' && b[at + 3] == '\n' {
+            if at > MOST_HEAD { fail Refused { status: 431 } }
+            return at + 4
+        }
+        at += 1
+    }
+    r.searched = at
+    if at > MOST_HEAD { fail Refused { status: 431 } }
+    0
+}
+
+/// Moves what is here of the body to the open request. Answers whether that is all.
+priv fn Reader.take_body(mut r: Reader) -> bool fails { Refused } {
+    loop {
+        match r.body {
+            .Whole(left) => {
+                r.body = .Whole(left - r.take(left))
+                return r.body is .Whole(0)
+            }
+            .Chunk(0) => {
+                let .Some(line) = r.line()? else { return false }
+                let size = chunk_size(line)?
+                if size == 0 {
+                    r.body = .Trailer
+                    continue
+                }
+                if size > MOST_BODY || size + r.body_len() > MOST_BODY { fail Refused { status: 413 } }
+                r.body = .Chunk(size)
+            }
+            .Chunk(left) => {
+                let n = r.take(left)
+                if n < left {
+                    r.body = .Chunk(left - n)
+                    return false
+                }
+                r.body = .ChunkEnd
+            }
+            .ChunkEnd => {
+                let .Some(line) = r.line()? else { return false }
+                if line != "" { fail Refused { status: 400 } }
+                r.body = .Chunk(0)
+            }
+            .Trailer => {
+                let .Some(line) = r.line()? else { return false }
+                if line == "" { return true }
+            }
+        }
+    }
+}
+
+priv fn Reader.body_len(r: Reader) -> u64 { if r.open is .Some(q) { q.body.len() } else { 0 } }
+
+/// Moves up to `most` bytes to the body.
+priv fn Reader.take(mut r: Reader, most: u64) -> u64 {
+    let n = std.num.min(most, r.inbox.len())
+    if r.open.take() is .Some(q) {
+        q.body.push_bytes(r.inbox.view_of()[..n])
+        r.open = .Some(move q)
+    }
+    r.inbox.consume(n)
+    n
+}
+
+/// The next line without its end, if it is here.
+priv fn Reader.line(mut r: Reader) -> Option<str> fails { Refused } {
+    let b = r.inbox.view_of()
+    let end = std.bytes.find_byte(b, 0, b.len, '\n')
+    if std.num.min(end, b.len) > 1024 { fail Refused { status: 400 } }
+    if end >= b.len { return .None }
+    if end == 0 || b[end - 1] != '\r' { fail Refused { status: 400 } }
+    let text = std.text.from_utf8_slice(b[..end - 1]) catch { Malformed { .. } => fail Refused { status: 400 } }
+    r.inbox.consume(end + 1)
+    .Some(text)
+}
+
+/// The size a chunk's line gives, without what follows `;`.
+priv fn chunk_size(line: str) -> u64 fails { Refused } {
+    let digits = line[..line.find(";") ?? line.len()].trim()
+    // No size that is let in has more digits, but for zeros in front.
+    if digits.len() == 0 || digits.len() > 16 { fail Refused { status: 400 } }
+    let n: u64 = 0
+    for i in 0..digits.len() { n = (n << 4) | (digit_of(digits.byte(i)) ?? fail Refused { status: 400 }).to_u64() }
+    n
+}
+
+/// Reads the lines of a head, without the empty one after them.
+priv fn read_head(bytes: [u8]) -> Request fails { Refused } {
+    let text = std.text.from_utf8_slice(bytes) catch { Malformed { .. } => fail Refused { status: 400 } }
+    let lines = text.split("\r\n")
+    if lines.len() - 1 > MOST_HEADERS { fail Refused { status: 431 } }
+    let words = lines[0].split(" ")
+    if words.len() != 3 || words[0] == "" || !(words[2] == "HTTP/1.1" || words[2] == "HTTP/1.0") { fail Refused { status: 400 } }
+    let target = words[1].clone()
+    // A proxy is asked for a whole address.
+    if target.starts_with("http://") {
+        let from = target.find_from("/", 7) ?? target.len()
+        target = if from == target.len() { "/" } else { target[from..].clone() }
+    }
+    if !target.starts_with("/") { fail Refused { status: 400 } }
+    let q = Request { method: words[0].clone(), target, headers: [], body: std.bytes.Bytes.new(), is_last: false }
+    for i in 1..lines.len() {
+        let at = lines[i].find(":") ?? 0
+        let name = lines[i][..at]
+        if at == 0 || name.contains(" ") || name.contains("\t") { fail Refused { status: 400 } }
+        q.headers.push((std.text.ascii_lower_str(name.clone()), lines[i][at + 1..].trim().clone()))
+    }
+    q.is_last = if words[2] == "HTTP/1.0" { !q.has_word("connection", "keep-alive") } else { q.has_word("connection", "close") }
+    q
+}
+
+priv fn body_of(q: Request) -> Body fails { Refused } {
+    let size: Option<u64> = .None
+    for (name, value) in q.headers {
+        if name == "transfer-encoding" {
+            // Both at once is how a request is smuggled past a proxy.
+            if std.text.ascii_lower_str(value) != "chunked" || q.header("content-length") is .Some(_) { fail Refused { status: 400 } }
+            return .Chunk(0)
+        }
+        if name != "content-length" { continue }
+        if value == "" || value.len() > 18 || !is_number(value) { fail Refused { status: 400 } }
+        let n = std.num.parse_u64(value) ?? 0
+        if size is .Some(other) && other != n { fail Refused { status: 400 } }
+        size = .Some(n)
+    }
+    let n = size ?? 0
+    if n > MOST_BODY { fail Refused { status: 413 } }
+    .Whole(n)
+}
+
+/// Whether there is nothing but digits.
+priv fn is_number(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' { return false }
+    }
+    true
+}
+
+pub fn Request.header(q: Request, name: str) -> Option<view str> {
+    for h in q.headers {
+        if h.0 == name { return .Some(h.1) }
+    }
+    .None
+}
+
+/// Whether one of the words of the header `name`, between commas, is `word`, in small or capital letters.
+pub fn Request.has_word(q: Request, name: str, word: str) -> bool {
+    for h in q.headers {
+        if h.0 != name { continue }
+        for w in h.1.split(",") {
+            if std.text.ascii_lower_str(w.trim()) == word { return true }
+        }
+    }
+    false
+}
+
+/// The target without what follows `?`.
+pub fn Request.path(q: Request) -> view str { q.target[..q.target.find("?") ?? q.target.len()] }
+
+/// Writes an answer. A `HEAD` gets everything but the body.
+pub fn push_answer(mut out: std.bytes.Bytes, a: Answer, is_last: bool, is_head: bool) {
+    push_status(mut out, a.status)
+    if a.kind != "" { out.push_str("content-type: ${a.kind}\r\n") }
+    out.push_str("content-length: ${a.body.len()}\r\n")
+    if is_last { out.push_str("connection: close\r\n") }
+    out.push_str("\r\n")
+    if !is_head { out.push_bytes(a.body) }
+}
+
+pub fn push_status(mut out: std.bytes.Bytes, status: u16) {
+    let reason = match status {
+        101 => "Switching Protocols"
+        200 => "OK"
+        400 => "Bad Request"
+        403 => "Forbidden"
+        404 => "Not Found"
+        413 => "Payload Too Large"
+        431 => "Request Header Fields Too Large"
+        _ => "Internal Server Error"
+    }
+    out.push_str("HTTP/1.1 $status $reason\r\n")
+}

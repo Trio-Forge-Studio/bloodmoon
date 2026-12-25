@@ -346,18 +346,13 @@ priv fn Checker.member_names(mut c: Checker, a: syntax.Ast, decl: u32, statics: 
             _ => { continue }
         }
         let named = c.key_name(a, key)
-        match a.nodes[m].data {
-            .CField { .. } => c.closed_name(a, key, 1166)
-            .CMethod { func, .. } if a.nodes[func].data is .Func { body: .None, .. } => c.closed_name(a, key, if is_ambient(a, decl) { 1165 } else { 1168 })
-            _ => {}
-        }
         let .Some(name) = named else {
             // One whose name is only known at run time is no property.
             c.key_kind(a, key)
             continue
         }
-        let symbol = if name.starts_with("@@") { c.node_ty[a.children(key)[0]] } else { 0 }
-        if find_prop(shape, name) is .None { shape.props.push(Prop { name, ty: ANY, opt: optional, decl: m, lazy: true, readonly, key: symbol }) }
+        let known = if name.starts_with("@@") { c.node_ty[a.children(key)[0]] } else { c.key_written(a, key) }
+        if find_prop(shape, name) is .None { shape.props.push(Prop { name, ty: ANY, opt: optional, decl: m, lazy: true, readonly, key: known }) }
     }
     if !again { let _ = c.named_now.remove(place) }
     shape
@@ -460,6 +455,7 @@ pub fn Checker.member_decl_type(mut c: Checker, a: syntax.Ast, decl: u32, name: 
             if c.auto_field(a, decl) is .Some(ty) { return ty }
             // Declarations do not say what is private to a class.
             if mods.access == .Private && is_ambient(a, decl) { return ANY }
+            if is_repeated(a, decl) { return ANY }
             c.report(decl, 7008, "Member '${shown(a, key)}' implicitly has an 'any' type.")
             ANY
         }

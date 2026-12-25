@@ -1,0 +1,110 @@
+namespace place.serve
+
+// Who may ask. Another site's page in the browser of the person can send requests to this machine, also with the
+// name of that site leading here, but it cannot choose the `Host` and the `Origin` that the browser writes.
+
+pub struct Hosts {
+    /// The address that is served on.
+    pub address: std.sys.IpAddr
+    pub port: u16
+    /// The names and addresses besides, in small letters.
+    pub allowed: Vec<str> = []
+}
+
+/// Whether requests are checked: not where others are meant to come by names that nobody can list for them,
+/// unless some are listed.
+pub fn Hosts.is_checked(h: Hosts) -> bool { h.allowed.len() > 0 || is_local(h.address) || is_private(h.address) }
+
+/// Whether the request comes by a name of this server, and from a page of it if from any.
+pub fn Hosts.lets_in(h: Hosts, q: Request) -> bool {
+    if !h.is_checked() { return true }
+    let has_host = false
+    for (name, value) in q.headers {
+        if name == "host" {
+            has_host = true
+            if !h.knows(value) { return false }
+        }
+        if name == "origin" && !h.knows(site_of(value)) { return false }
+    }
+    has_host
+}
+
+/// `localhost:1` of `http://localhost:1/x`.
+priv fn site_of(origin: str) -> str {
+    let from = try { origin.find("://")? + 3 } catch { NotFound {} => 0 }
+    let rest = origin[from..]
+    rest[..rest.find("/") ?? rest.len()].clone()
+}
+
+/// Whether `site`, a name or an address and maybe a port, is this server.
+priv fn Hosts.knows(h: Hosts, site: str) -> bool {
+    if site.starts_with("[") {
+        let end = site.find("]") ?? 0
+        if end == 0 || !h.is_port(site[end + 1..]) { return false }
+        return address_of(site[1..end]) is .Some(ip) && ip.is_v6 && h.is_address(ip.ip)
+    }
+    let end = site.find(":") ?? site.len()
+    if !h.is_port(site[end..]) { return false }
+    let name = std.text.ascii_lower_str(site[..end].clone())
+    if name == "localhost" || (name != "" && h.allowed.contains(name)) { return true }
+    address_of(name) is .Some(ip) && h.is_address(ip.ip)
+}
+
+/// Whether what follows a host is nothing, or `:` and nothing or this port.
+priv fn Hosts.is_port(h: Hosts, text: str) -> bool {
+    if text == "" || text == ":" { return true }
+    if !text.starts_with(":") { return false }
+    let n: u64 = 0
+    for i in 1..text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' || n > 65535 { return false }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    n == h.port.to_u64()
+}
+
+priv fn Hosts.is_address(h: Hosts, ip: std.sys.IpAddr) -> bool {
+    is_local(ip) || (is_same(ip, h.address) && !is_any(ip)) || h.allowed.any({ name => address_of(name.replace("[", "").replace("]", "")) is .Some(other) && is_same(other.ip, ip) })
+}
+
+priv struct Address { ip: std.sys.IpAddr, is_v6: bool }
+
+/// The address that `text` writes, without a zone. One of IPv4 inside IPv6 is that of IPv4.
+priv fn address_of(text: str) -> Option<Address> {
+    let bare = text[..text.find("%") ?? text.len()]
+    if (try std.sys.Ipv4Addr.parse(bare)).ok() is .Some(ip) { return .Some(Address { ip: .V4(ip), is_v6: false }) }
+    let .Some(ip) = (try std.sys.Ipv6Addr.parse(bare)).ok() else { return .None }
+    .Some(Address { ip: plain(.V6(ip)), is_v6: true })
+}
+
+priv fn plain(ip: std.sys.IpAddr) -> std.sys.IpAddr {
+    if ip is .V6(x) && x.hi == 0 && x.lo >> 32 == 0xffff { .V4(std.sys.Ipv4Addr.from_bits((x.lo & 0xffffffff).to_u32())) } else { ip }
+}
+
+/// Whether only this machine reaches `ip`.
+pub fn is_local(ip: std.sys.IpAddr) -> bool {
+    match plain(ip) {
+        .V4(x) => x.bits() >> 24 == 127
+        .V6(x) => x.hi == 0 && x.lo == 1
+    }
+}
+
+priv fn is_same(a: std.sys.IpAddr, b: std.sys.IpAddr) -> bool { plain(a).text() == plain(b).text() }
+
+priv fn is_any(ip: std.sys.IpAddr) -> bool {
+    match ip {
+        .V4(x) => x.bits() == 0
+        .V6(x) => x.hi == 0 && x.lo == 0
+    }
+}
+
+/// Whether `ip` is one of a network at home or at work, or of this link alone.
+priv fn is_private(ip: std.sys.IpAddr) -> bool {
+    match plain(ip) {
+        .V4(x) => {
+            let n = x.bits()
+            n >> 24 == 10 || n >> 20 == 0xac1 || n >> 16 == 0xc0a8 || n >> 16 == 0xa9fe || n >> 22 == 0x191
+        }
+        .V6(x) => x.hi >> 57 == 0x7e || x.hi >> 54 == 0x3fa
+    }
+}

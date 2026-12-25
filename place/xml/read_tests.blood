@@ -1,0 +1,84 @@
+namespace place.xml
+
+priv fn again(text: str) -> str fails { place.Wrong } {
+    let kit = place.Kit.new()
+    let roots = read(text, mut kit)?
+    std.bytes.to_str(write(roots, mut kit)?) ?? "?"
+}
+
+/// What a `Folder` with these properties becomes.
+priv fn folder(properties: str) -> str {
+    let made = try { again("<roblox version=\"4\"><Item class=\"Folder\" referent=\"A\"><Properties>$properties</Properties></Item></roblox>")? } catch {
+        place.Wrong { text } => return "refused: $text"
+    }
+    let words = [line.trim().clone() for line in made.lines()]
+    std.text.join(words[4..words.len() - 3].to_vec(), "")
+}
+
+test "what is written is read again as the same" {
+    let text = """
+        <roblox version="4">
+          <Item class="Model" referent="0">
+            <Properties>
+              <string name="Name">a</string>
+              <BinaryString name="AttributesSerialize">AQAAAAEAAABBAwE=</BinaryString>
+              <Ref name="PrimaryPart">1</Ref>
+              <BinaryString name="Tags">YQBi</BinaryString>
+            </Properties>
+            <Item class="Part" referent="1">
+              <Properties>
+                <string name="Name"><![CDATA[ b]]></string>
+                <Color3uint8 name="Color3uint8">16711680</Color3uint8>
+                <SharedString name="Odd">6o8WPbOGgpJeRJHF5Y1Lsw==</SharedString>
+                <OptionalCoordinateFrame name="Place">
+                </OptionalCoordinateFrame>
+                <Vector3 name="size">
+                  <X>1</X>
+                  <Y>0.1</Y>
+                  <Z>-3</Z>
+                </Vector3>
+              </Properties>
+            </Item>
+          </Item>
+          <SharedStrings>
+            <SharedString md5="6o8WPbOGgpJeRJHF5Y1Lsw==">aGVsbG8=</SharedString>
+          </SharedStrings>
+        </roblox>
+        """
+    assert again(text)? == text.trim()
+}
+
+test "text is read as the parser of Rojo has it" {
+    assert folder("<string name='X'> a&lt;&#x41;<!-- c -->b </string>") == "<string name=\"X\"><![CDATA[ a<Ab ]]></string>"
+    assert folder("<string name='X'>  </string>") == "<string name=\"X\"></string>"
+    assert folder("<string name='X'><![CDATA[ ]]></string>") == "<string name=\"X\"><![CDATA[ ]]></string>"
+    assert folder("<string name='X'><![CDATA[a]]]]><![CDATA[>b]]></string>") == "<string name=\"X\">a]]&gt;b</string>"
+    assert folder("<BinaryString name='X'> aG\nk </BinaryString>") == "<BinaryString name=\"X\"><![CDATA[aGk=]]></BinaryString>"
+    assert folder("<Nope name='X'><a/></Nope><int name='Y'>5</int>") == "<int name=\"Y\">5</int>"
+}
+
+test "an old property becomes the one that took its place" {
+    let part = "<roblox version=\"4\"><Item class=\"Part\"><Properties><int name=\"BrickColor\">21</int></Properties></Item></roblox>"
+    assert again(part)?.contains("<Color3uint8 name=\"Color3uint8\">12855324</Color3uint8>")
+}
+
+test "broken files are refused" {
+    for bad in [
+        "", "x", "<", "<roblox", "<roblox version=\"4\">", "<roblox version=\"5\"></roblox>", "<roblox version=\"4\"></rob>",
+        "<roblox version=\"4\"><Item class=\"A\"></roblox>", "<roblox version=\"4\"><Item></Item></roblox>", "<roblox version=\"4", "<!DOCTYPE a><roblox version=\"4\"></roblox>",
+        "<roblox version=\"4\" version=\"4\"></roblox>", "<roblox version=\"4\"><!--", "<roblox version=\"4\"><![CDATA[", "\u{1}", "<?xml", "<roblox version=\"4\">&#0;</roblox>"
+    ] {
+        assert (try again(bad)).is_err()
+    }
+    for bad in [
+        "<string name='X'>a]]>b</string>", "<string name='X'>&nope;</string>", "<string name='X'>&", "<string>a</string>", "<int name='X'>2147483648</int>",
+        "<int name='X'></int>", "<float name='X'>1,5</float>", "<bool name='X'>1</bool>", "<BinaryString name='X'>a</BinaryString>", "<Vector3 name='X'><X>1</X></Vector3>",
+        "<Color3uint8 name='X'>-1</Color3uint8>", "<UniqueId name='X'>0</UniqueId>", "<NumberSequence name='X'>0 1</NumberSequence>",
+        "<int name='Name'>5</int>"
+    ] {
+        assert folder(bad).starts_with("refused")
+    }
+    let deep = "<roblox version=\"4\">"
+    for _ in 0..5000 { deep.push("<Item class=\"A\">") }
+    assert (try again(deep)).is_err()
+}

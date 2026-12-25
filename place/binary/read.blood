@@ -1,7 +1,207 @@
 namespace place.binary
 
+/// How deep instances can stand in one another. What a `Node` has below it is freed and written by functions
+/// that call themselves.
+pub const MAX_DEPTH: u32 = 1000
+
+/// The instances of a class that a file has, which stand together.
+priv struct Group {
+    class: str
+    from: u64
+    to: u64
+    /// The properties that they have already.
+    given: Set<str>
+}
+
+priv struct Reading {
+    nodes: Vec<place.Node>
+    names: Names
+    groups: Vec<Group>
+    /// Which group has the number that the file gives a class.
+    group_of: Map<u32, u64>
+    family: Family
+}
+
+/// Which instance is in which, by their places in `Reading.nodes`.
+priv struct Family {
+    roots: Vec<u64>
+    first: Vec<u32>
+    last: Vec<u32>
+    /// The one after it, in the same parent.
+    next: Vec<u32>
+    parent: Vec<u32>
+}
+
+priv const NOBODY: u32 = 0xffff_ffff
+
 /// The instances of a `.rbxm` or `.rbxl`.
 pub fn read(bytes: [u8], mut kit: place.Kit) -> Vec<place.Node> fails { place.Wrong } {
-    let _ = (bytes.len, kit.pool.blobs.len())
-    fail place.Wrong { text: "Bloodmoon does not read .rbxm yet" }
+    if bytes.len < 32 || bytes[..16] != MAGIC { fail place.Wrong { text: "this is no binary model or place of Roblox" } }
+    if bytes[24..32] != b"\0\0\0\0\0\0\0\0" { fail place.Wrong { text: "the head of the file is broken" } }
+    let c = place.Cursor.new(bytes[32..])
+    let r = Reading {
+        nodes: []
+        names: Names { shared: [], nodes: Map.new() }
+        groups: []
+        group_of: Map.new()
+        family: Family { roots: [], first: [], last: [], next: [], parent: [] }
+    }
+    let data: Vec<u8> = []
+    loop {
+        let name = read_chunk(mut c, mut data)?
+        let chunk = place.Cursor.new(data)
+        match name {
+            "SSTR" => read_shared(mut chunk, mut r, mut kit.pool)?
+            "INST" => read_instances(mut chunk, mut r, mut kit.pool)?
+            "PROP" => read_property(mut chunk, mut r, mut kit)?
+            "PRNT" => read_parents(mut chunk, mut r)?
+            "END\0" => break
+            // Such as META, which says nothing about the instances.
+            _ => {}
+        }
+    }
+    gather(move r)?
+}
+
+priv fn read_shared(mut c: place.Cursor, mut r: Reading, mut pool: place.Pool) fails { place.Wrong } {
+    let version = c.u32()?
+    if version != 0 { fail place.Wrong { text: "shared strings of version $version" } }
+    for _ in 0..c.u32()? {
+        // A hash, which not everybody writes.
+        let _ = c.bytes(16)?
+        r.names.shared.push(pool.blob(c.blob()?))
+    }
+}
+
+priv fn read_instances(mut c: place.Cursor, mut r: Reading, mut pool: place.Pool) fails { place.Wrong } {
+    let id = c.u32()?
+    let class = c.text()?
+    let _ = c.u8()?
+    let n = c.u32()?
+    let from = r.nodes.len()
+    for referent in read_referents(mut c, n.to_u64())? {
+        if r.names.nodes.contains(referent) { fail place.Wrong { text: "two instances have the number $referent" } }
+        let node = pool.node(class, class)
+        r.names.nodes.insert(referent, node.id)
+        r.nodes.push(node)
+    }
+    if r.group_of.contains(id) { fail place.Wrong { text: "two classes have the number $id" } }
+    r.group_of.insert(id, r.groups.len())
+    r.groups.push(Group { class, from, to: r.nodes.len(), given: Set.new() })
+}
+
+priv fn read_property(mut c: place.Cursor, mut r: Reading, mut kit: place.Kit) fails { place.Wrong } {
+    let id = c.u32()?
+    let name = c.text()?
+    let group = r.group_of.lookup(id) ?? fail place.Wrong { text: "there is no class with the number $id" }
+    // Roblox leaves out what it cannot write yet, and so does everybody.
+    if c.left() == 0 { return }
+    let kind = c.u8()?
+    if kind_name(kind) == "" { return }
+    put_property(mut c, mut r, mut kit, group, name, kind) catch { place.Wrong { text } => fail place.Wrong { text: "${r.groups[group].class}.$name: $text" } }
+}
+
+priv fn put_property(mut c: place.Cursor, mut r: Reading, mut kit: place.Kit, group: u64, name: str, kind: u8) fails { place.Wrong } {
+    let from = r.groups[group].from
+    let n = r.groups[group].to - from
+    if name == "Name" {
+        for i in 0..n { r.nodes[from + i].name = std.text.from_utf8_lossy(c.blob()?) }
+        return
+    }
+    // What nobody knows stays as the file has it. Not every text is one, so it stays as bytes.
+    let known = kit.data.known(r.groups[group].class, name) ?? place.Known {
+        name: name.clone()
+        kind: .Value(if kind == 1 { "BinaryString" } else { kind_name(kind) })
+        written: name.clone()
+        written_kind: .Value("")
+        moved: .None
+    }
+    if known.written == "" { return }
+    let values = take_values(mut c, kind, known.kind.name(), n, r.names, kit.pool)?
+    if known.moved is .Some(how) {
+        let i = from
+        for v in values {
+            if place.migrated(how.by, v) is .Some(now) {
+                for to in how.to {
+                    // The new property counts, wherever it stands.
+                    if r.groups[group].given.contains(to) && r.nodes[i].property(to) is .Some(_) { continue }
+                    r.nodes[i].properties.push(place.Property { name: to.clone(), value: now.clone() })
+                }
+            }
+            i += 1
+        }
+        for to in how.to { let _ = r.groups[group].given.insert(to.clone()) }
+        return
+    }
+    let is_new = r.groups[group].given.insert(known.name.clone())
+    let i = from
+    for v in move values {
+        if is_new { r.nodes[i].properties.push(place.Property { name: known.name.clone(), value: v }) } else { r.nodes[i].set(known.name, v) }
+        i += 1
+    }
+}
+
+priv fn read_parents(mut c: place.Cursor, mut r: Reading) fails { place.Wrong } {
+    let version = c.u8()?
+    if version != 0 { fail place.Wrong { text: "parents of version $version" } }
+    let n = c.u32()?.to_u64()
+    let children = read_referents(mut c, n)?
+    let parents = read_referents(mut c, n)?
+    let count = r.nodes.len()
+    while r.family.parent.len() < count {
+        r.family.first.push(NOBODY)
+        r.family.last.push(NOBODY)
+        r.family.next.push(NOBODY)
+        r.family.parent.push(NOBODY)
+    }
+    for i in 0..n {
+        let child = r.place_of(children[i])?
+        // Whoever has a parent is a root or somebody's child, and so cannot be given another.
+        if r.family.parent[child] != NOBODY { fail place.Wrong { text: "the instance ${children[i]} has two parents" } }
+        if parents[i] == -1 {
+            r.family.parent[child] = child.to_u32()
+            r.family.roots.push(child)
+            continue
+        }
+        let parent = r.place_of(parents[i])?
+        r.family.parent[child] = parent.to_u32()
+        let before = r.family.last[parent]
+        if before == NOBODY { r.family.first[parent] = child.to_u32() } else { r.family.next[before.to_u64()] = child.to_u32() }
+        r.family.last[parent] = child.to_u32()
+    }
+}
+
+/// The place in `nodes` of the instance with this number.
+priv fn Reading.place_of(r: Reading, referent: i32) -> u64 fails { place.Wrong } {
+    // The nodes of one file have numbers that follow one another.
+    let id = r.names.nodes.lookup(referent) ?? fail place.Wrong { text: "there is no instance with the number $referent" }
+    id - r.nodes[0].id
+}
+
+/// Puts the instances into one another. Those that no root has below it are left out.
+priv fn gather(move r: Reading) -> Vec<place.Node> fails { place.Wrong } {
+    let Reading { nodes, family, .. } = move r
+    // Parents before their children, and the last child first: so backwards, a parent has all its children
+    // in their order before it goes into its own parent.
+    let order: Vec<u64> = Vec.with_capacity(nodes.len())
+    let waiting: Vec<(u64, u32)> = [(root, 1u32) for root in family.roots]
+    while waiting.len() > 0 {
+        let (at, depth) = waiting[waiting.len() - 1]
+        waiting.truncate(waiting.len() - 1)
+        if depth > MAX_DEPTH { fail place.Wrong { text: "instances more than $MAX_DEPTH deep in one another" } }
+        order.push(at)
+        let child = family.first[at]
+        while child != NOBODY {
+            waiting.push((child.to_u64(), depth + 1))
+            child = family.next[child.to_u64()]
+        }
+    }
+    let roots: Vec<place.Node> = []
+    for k in 0..order.len() {
+        let at = order[order.len() - 1 - k]
+        let node = std.mem.replace(mut nodes[at], place.Node { id: 0, name: "", class: "" })
+        let parent = family.parent[at].to_u64()
+        if parent == at { roots.push(node) } else { nodes[parent].children.push(node) }
+    }
+    roots
 }

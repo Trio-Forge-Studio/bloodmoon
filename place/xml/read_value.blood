@@ -1,0 +1,276 @@
+namespace place.xml
+
+/// Reads the value in the element that opens here, or goes over the element and answers nothing when it is of a
+/// kind that is not known. The names of instances and blobs go to `named`.
+priv fn read_value(mut s: Scan, mut named: Vec<str>) -> Option<place.Value> fails { place.Wrong } {
+    let tag = s.tag()
+    .Some(match tag {
+        "string" | "ProtectedString" => .String(s.text_in(tag)?)
+        "bool" => .Bool(bool_in(mut s, tag)?)
+        "int" => .Int32(whole_in(mut s, tag, -2147483648, 2147483647)?.to_i32())
+        "int64" => .Int64(whole_in(mut s, tag, std.i64.MIN, std.i64.MAX)?)
+        "token" => .Enum(whole_in(mut s, tag, 0, 4294967295)?.to_u32())
+        "float" => .Float32(float_in(mut s, tag)?)
+        "double" => {
+            let text = s.text_in(tag)?
+            .Float64(std.num.parse_f64(text) ?? fail s.wrong("$text is no number"))
+        }
+        "SecurityCapabilities" => {
+            let text = s.text_in(tag)?
+            .SecurityCapabilities(std.num.parse_u64(text) ?? fail s.wrong("$text is no whole number"))
+        }
+        "Color3uint8" => .Color3uint8(packed_color(whole_in(mut s, tag, 0, 4294967295)?))
+        "UniqueId" => {
+            let text = s.text_in(tag)?
+            let id = place.unique(text) ?? fail s.wrong("$text is no UniqueId")
+            if id.random < 0 { fail s.wrong("$text is no UniqueId") }
+            .UniqueId(id)
+        }
+        "BinaryString" => .BinaryString(base64_in(mut s, tag)?)
+        "Ref" => {
+            let name = s.text_in(tag)?
+            if name != "null" { named.push(name.clone()) }
+            .Ref(if name == "null" { 0 } else { named.len() })
+        }
+        "SharedString" => .SharedString(name_in(mut s, tag, mut named)?)
+        "NetAssetRef" => .NetAssetRef(name_in(mut s, tag, mut named)?)
+        "AssetContentMap" => {
+            let text = s.text_in(tag)?
+            .AssetContentMap(asset_contents(text) ?? fail s.wrong("this is no AssetContentMap"))
+        }
+        "NumberRange" => {
+            let n = numbers_in(mut s, tag)?
+            if n.len() != 2 { fail s.wrong("a NumberRange has two numbers") }
+            .NumberRange(place.Vector2 { x: n[0], y: n[1] })
+        }
+        "NumberSequence" => {
+            let n = numbers_in(mut s, tag)?
+            if n.len() < 6 || n.len() % 3 != 0 { fail s.wrong("a NumberSequence has three numbers for each of two or more points") }
+            .NumberSequence([place.NumberPoint { time: n[3 * i], value: n[3 * i + 1], envelope: n[3 * i + 2] } for i in 0..n.len() / 3])
+        }
+        "ColorSequence" => {
+            let n = numbers_in(mut s, tag)?
+            if n.len() < 10 || n.len() % 5 != 0 { fail s.wrong("a ColorSequence has five numbers for each of two or more points") }
+            .ColorSequence([place.ColorPoint { time: n[5 * i], color: place.Vector3 { x: n[5 * i + 1], y: n[5 * i + 2], z: n[5 * i + 3] } } for i in 0..n.len() / 5])
+        }
+        _ => {
+            if !is_parted(tag) {
+                s.skip()?
+                return .None
+            }
+            s.open(tag)?
+            let v = read_parts(mut s, tag)?
+            s.close(tag)?
+            v
+        }
+    })
+}
+
+/// Whether a value of this kind is made of elements.
+priv fn is_parted(tag: str) -> bool {
+    match tag {
+        "Axes" | "Color3" | "Content" | "ContentId" | "CoordinateFrame" | "Faces" | "Font" | "OptionalCoordinateFrame" | "PhysicalProperties" => true
+        "Ray" | "Rect2D" | "UDim" | "UDim2" | "Vector2" | "Vector2int16" | "Vector3" | "Vector3int16" => true
+        _ => false
+    }
+}
+
+priv fn read_parts(mut s: Scan, tag: str) -> place.Value fails { place.Wrong } {
+    match tag {
+        "Axes" => .Axes(whole_in(mut s, "axes", 0, 7)?.to_u8())
+        "Faces" => .Faces(whole_in(mut s, "faces", 0, 63)?.to_u8())
+        "Vector2" => .Vector2(read_vector2(mut s)?)
+        "Vector3" => .Vector3(read_vector3(mut s)?)
+        "Vector2int16" => .Vector2int16(place.Vector2int16 { x: short_in(mut s, "X")?, y: short_in(mut s, "Y")? })
+        "Vector3int16" => .Vector3int16(place.Vector3int16 { x: short_in(mut s, "X")?, y: short_in(mut s, "Y")?, z: short_in(mut s, "Z")? })
+        "UDim" => .UDim(place.UDim { scale: float_in(mut s, "S")?, offset: offset_in(mut s, "O")? })
+        "UDim2" => .UDim2(place.UDim2 {
+            x: place.UDim { scale: float_in(mut s, "XS")?, offset: offset_in(mut s, "XO")? }
+            y: place.UDim { scale: float_in(mut s, "YS")?, offset: offset_in(mut s, "YO")? }
+        })
+        "Ray" => {
+            s.open("origin")?
+            let origin = read_vector3(mut s)?
+            s.close("origin")?
+            s.open("direction")?
+            let direction = read_vector3(mut s)?
+            s.close("direction")?
+            .Ray(place.Region3 { min: origin, max: direction })
+        }
+        "Rect2D" => {
+            s.open("min")?
+            let min = read_vector2(mut s)?
+            s.close("min")?
+            s.open("max")?
+            let max = read_vector2(mut s)?
+            s.close("max")?
+            .Rect(place.Rect { min, max })
+        }
+        "CoordinateFrame" => .CFrame(read_cframe(mut s)?)
+        "OptionalCoordinateFrame" => {
+            if !s.is_open("CFrame") { return .OptionalCFrame(.None) }
+            s.open("CFrame")?
+            let c = read_cframe(mut s)?
+            s.close("CFrame")?
+            .OptionalCFrame(.Some(c))
+        }
+        "Color3" => {
+            // Old files have it as one number.
+            let text = s.text()?
+            if text != "" {
+                let c = packed_color(whole(s, text, 0, 4294967295)?)
+                return .Color3(place.Vector3 { x: c.r.to_f32() / 255.0, y: c.g.to_f32() / 255.0, z: c.b.to_f32() / 255.0 })
+            }
+            .Color3(place.Vector3 { x: float_in(mut s, "R")?, y: float_in(mut s, "G")?, z: float_in(mut s, "B")? })
+        }
+        "ContentId" => .ContentId(read_address(mut s, false)?)
+        "Content" => {
+            let is_none = s.is_open("null")
+            let uri = read_address(mut s, true)?
+            .Content(if is_none { .None } else { .Uri(uri) })
+        }
+        "Font" => .Font(read_font(mut s)?)
+        _ => .PhysicalProperties(read_physics(mut s)?)
+    }
+}
+
+priv fn read_vector2(mut s: Scan) -> place.Vector2 fails { place.Wrong } { place.Vector2 { x: float_in(mut s, "X")?, y: float_in(mut s, "Y")? } }
+
+priv fn read_vector3(mut s: Scan) -> place.Vector3 fails { place.Wrong } {
+    place.Vector3 { x: float_in(mut s, "X")?, y: float_in(mut s, "Y")?, z: float_in(mut s, "Z")? }
+}
+
+priv fn read_cframe(mut s: Scan) -> place.CFrame fails { place.Wrong } {
+    let n: [f32; 12] = [0.0; 12]
+    for i in 0..12 { n[i] = float_in(mut s, CFRAME_PARTS[i])? }
+    place.CFrame {
+        at: place.Vector3 { x: n[0], y: n[1], z: n[2] }
+        x: place.Vector3 { x: n[3], y: n[4], z: n[5] }
+        y: place.Vector3 { x: n[6], y: n[7], z: n[8] }
+        z: place.Vector3 { x: n[9], y: n[10], z: n[11] }
+    }
+}
+
+/// The address of an asset, "" for none.
+priv fn read_address(mut s: Scan, is_content: bool) -> str fails { place.Wrong } {
+    if s.is_open("null") {
+        s.open("null")?
+        s.close("null")?
+        return ""
+    }
+    s.text_in(if is_content && s.is_open("uri") { "uri" } else { "url" })?
+}
+
+priv fn read_font(mut s: Scan) -> place.Font fails { place.Wrong } {
+    // Some old files have fonts with nothing in them, which are the usual one.
+    if s.next == .Close { return place.font_of("rbxasset://fonts/families/SourceSansPro.json", 400, 0, "") }
+    s.open("Family")?
+    let family = read_address(mut s, false)?
+    s.close("Family")?
+    let weight = whole_in(mut s, "Weight", 0, 65535)?.to_u16()
+    let style: u8 = if s.text_in("Style")? == "Italic" { 1 } else { 0 }
+    let font = place.font_of(family, weight, style, "")
+    if s.is_open("CachedFaceId") {
+        s.open("CachedFaceId")?
+        font.cached_face = .Some(read_address(mut s, false)?)
+        s.close("CachedFaceId")?
+    }
+    font
+}
+
+priv fn read_physics(mut s: Scan) -> Option<place.Physics> fails { place.Wrong } {
+    if !bool_in(mut s, "CustomPhysics")? { return .None }
+    .Some(place.Physics {
+        density: float_in(mut s, "Density")?
+        friction: float_in(mut s, "Friction")?
+        elasticity: float_in(mut s, "Elasticity")?
+        friction_weight: float_in(mut s, "FrictionWeight")?
+        elasticity_weight: float_in(mut s, "ElasticityWeight")?
+        acoustic_absorption: if s.is_open("AcousticAbsorption") { float_in(mut s, "AcousticAbsorption")? } else { 1.0 }
+    })
+}
+
+/// Colors as one number, in an element of its own or in a `Color3`.
+priv fn packed_color(n: i64) -> place.Rgb { place.Rgb { r: ((n >> 16) & 255).to_u8(), g: ((n >> 8) & 255).to_u8(), b: (n & 255).to_u8() } }
+
+/// The bytes of a list of blobs by key, as JSON. Nothing when it is something else.
+priv fn asset_contents(text: str) -> Option<place.AssetContentMap> {
+    let map = place.AssetContentMap {}
+    if text.trim() == "" { return .Some(map) }
+    let said = std.json.Value.parse(text) catch { std.json.Bad { .. } => { return .None } }
+    let .List { items } = said else { return .None }
+    for item in items.view_of() {
+        let .Some(key) = item.get_view("key") else { return .None }
+        let .Some(data) = item.get_view("data") else { return .None }
+        let bytes = loose_base64(data.as_str()?)?
+        map.entries.push(place.AssetContent { key: key.as_str()?, bytes })
+    }
+    map.entries.sort_by { x, y => x.key.cmp(y.key) }
+    for i in 1..map.entries.len() {
+        if map.entries[i].key == map.entries[i - 1].key { return .None }
+    }
+    .Some(map)
+}
+
+// ---- What stands in an element without others ----
+
+priv fn bool_in(mut s: Scan, tag: str) -> bool fails { place.Wrong } {
+    match s.text_in(tag)? {
+        "true" => true
+        "false" => false
+        text => fail s.wrong("$text is neither true nor false")
+    }
+}
+
+priv fn whole(s: Scan, text: str, least: i64, most: i64) -> i64 fails { place.Wrong } {
+    let n = std.num.parse_i64(text) ?? fail s.wrong("$text is no whole number that fits")
+    if n < least || n > most { fail s.wrong("$n does not fit: it has to be from $least to $most") }
+    n
+}
+
+priv fn whole_in(mut s: Scan, tag: str, least: i64, most: i64) -> i64 fails { place.Wrong } {
+    let text = s.text_in(tag)?
+    whole(s, text, least, most)?
+}
+
+priv fn short_in(mut s: Scan, tag: str) -> i16 fails { place.Wrong } { whole_in(mut s, tag, -32768, 32767)?.to_i16() }
+
+priv fn offset_in(mut s: Scan, tag: str) -> i32 fails { place.Wrong } { whole_in(mut s, tag, -2147483648, 2147483647)?.to_i32() }
+
+priv fn float_in(mut s: Scan, tag: str) -> f32 fails { place.Wrong } {
+    let text = s.text_in(tag)?
+    std.num.parse_f32(text) ?? fail s.wrong("$text is no number")
+}
+
+/// Numbers with spaces between them.
+priv fn numbers_in(mut s: Scan, tag: str) -> Vec<f32> fails { place.Wrong } {
+    let out: Vec<f32> = []
+    for piece in s.text_in(tag)?.split(" ") {
+        if piece != "" { out.push(std.num.parse_f32(piece) ?? fail s.wrong("$piece is no number")) }
+    }
+    out
+}
+
+priv fn name_in(mut s: Scan, tag: str, mut named: Vec<str>) -> u32 fails { place.Wrong } {
+    named.push(s.text_in(tag)?)
+    (named.len() - 1).to_u32()
+}
+
+priv fn base64_in(mut s: Scan, tag: str) -> Vec<u8> fails { place.Wrong } {
+    let text = s.text_in(tag)?
+    loose_base64(text) ?? fail s.wrong("this is no base64")
+}
+
+/// The bytes that `text` says, which may have white space in it.
+priv fn loose_base64(text: str) -> Option<Vec<u8>> {
+    let bytes: [u8] = text
+    let dense = std.bytes.Bytes.with_capacity(bytes.len)
+    let from: u64 = 0
+    for i in 0..bytes.len {
+        if bytes[i] > ' ' { continue }
+        dense.push_bytes(bytes[from..i])
+        from = i + 1
+    }
+    dense.push_bytes(bytes[from..])
+    place.from_base64(dense)
+}

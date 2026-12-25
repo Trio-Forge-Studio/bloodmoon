@@ -1,0 +1,342 @@
+namespace place.serve
+
+// What Rojo's plugin may ask, and the answers of protocol 5. `docs/rojo.md` has the whole of it.
+
+/// The version of Rojo that this speaks like.
+const VERSION: str = "7.8.1"
+
+/// What is served.
+pub struct Shown {
+    pub kit: place.Kit
+    pub session: Session
+    /// A UUID, another for each run.
+    pub id: str
+    pub about: About
+    /// What the tree was read by. The tree itself is in the session.
+    pub project: place.files.Project
+    /// Whether the last reading of the whole project failed.
+    pub is_behind: bool = false
+    /// The nodes that could not be read again, which the next change does.
+    pub failed: Vec<u64> = []
+    /// Whether it was said already that nothing is written back.
+    priv has_warned: bool = false
+}
+
+/// What the project says of itself. It stays as it was at the start, as with Rojo.
+pub struct About {
+    pub name: str
+    pub expected_places: Option<Vec<u64>> = .None
+    pub unexpected_places: Option<Vec<u64>> = .None
+    pub game: Option<u64> = .None
+    pub place: Option<u64> = .None
+}
+
+pub fn Shown.new(move kit: place.Kit, move project: place.files.Project) -> Shown needs { std.sys.Random } fails { std.os.Errno } {
+    let tree = std.mem.replace(mut project.root, kit.pool.node("", ""))
+    let own: view place.files.Settings = project.settings
+    let about = About { name: tree.name.clone(), expected_places: own.place_ids.clone(), unexpected_places: own.blocked_place_ids.clone(), game: own.game_id, place: own.place_id }
+    Shown { kit: move kit, session: Session.new(move tree), id: some_uuid()?, about: move about, project: move project }
+}
+
+/// A random UUID, version 4.
+priv fn some_uuid() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let b = std.sys.Random.bytes(16)?
+    b[6] = (b[6] & 15) | 64
+    b[8] = (b[8] & 63) | 128
+    let out = ""
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { out.push("-") }
+        out.push(place.hex(b[i].to_u64(), 2))
+    }
+    out
+}
+
+/// What a request is answered with.
+pub enum Reply {
+    Say(Answer)
+    /// The connection becomes a WebSocket that gets the changes after `cursor`.
+    Listen { cursor: u64, key: str }
+}
+
+pub fn Shown.reply(mut s: Shown, q: Request) -> Reply needs { std.sys.Stdio } {
+    let path = q.path().to_owned()
+    if !path.starts_with("/api") {
+        if q.method == "GET" && (path == "/" || path == "/show-instances") { return .Say(Answer { kind: "text/html", body: s.page() }) }
+        let body = "{\"kind\":\"NotFound\",\"details\":${std.json.encode("Route not found: $path")}}"
+        return .Say(Answer { status: 404, kind: "application/json", body: std.bytes.of_str(body) })
+    }
+    if path.starts_with("/api/socket/") && q.method == "GET" { return s.listen(q, path["/api/socket/".len()..]) }
+    .Say(match q.method {
+        "GET" => {
+            if path == "/api/rojo" { s.info() } else if path.starts_with("/api/read/") { s.read(path["/api/read/".len()..]) } else { no_route(path) }
+        }
+        "POST" => {
+            if path == "/api/serialize" { s.serialize(q.body) } else if path == "/api/ref-patch" { s.ref_patch(q.body) } else if path == "/api/write" { s.write(q.body) } else if path.starts_with("/api/open/") { s.open(path["/api/open/".len()..]) } else { no_route(path) }
+        }
+        _ => no_route(path)
+    })
+}
+
+priv fn no_route(path: str) -> Answer { problem(404, "NotFound", "Route not found: $path") }
+
+pub fn problem(status: u16, kind: str, details: str) -> Answer {
+    let w = msgpack.Writer.new()
+    w.write_map_len(2)
+    put_text(mut w, "kind")
+    put_text(mut w, kind)
+    put_text(mut w, "details")
+    put_text(mut w, details)
+    Answer { status, body: w.finish() }
+}
+
+priv fn bad(details: str) -> Answer { problem(400, "BadRequest", details) }
+
+/// Begins an answer that has `entries` besides the session.
+priv fn Shown.begin(s: Shown, entries: u32) -> msgpack.Writer {
+    let w = msgpack.Writer.new()
+    w.write_map_len(entries + 1)
+    put_text(mut w, "sessionId")
+    put_text(mut w, s.id)
+    w
+}
+
+priv fn Shown.info(s: Shown) -> Answer {
+    let w = s.begin(8)
+    put_text(mut w, "serverVersion")
+    put_text(mut w, VERSION)
+    put_text(mut w, "protocolVersion")
+    w.write_uint8(5)
+    put_text(mut w, "projectName")
+    put_text(mut w, s.about.name)
+    for (name, all) in [("expectedPlaceIds", s.about.expected_places.clone()), ("unexpectedPlaceIds", s.about.unexpected_places.clone())] {
+        put_text(mut w, name)
+        if all is .Some(all) {
+            w.write_array_len(all.len().to_u32())
+            for id in all { w.write_uint64(id) }
+        } else {
+            w.write_nil()
+        }
+    }
+    for (name, id) in [("gameId", s.about.game), ("placeId", s.about.place)] {
+        put_text(mut w, name)
+        if id is .Some(id) { w.write_uint64(id) } else { w.write_nil() }
+    }
+    put_text(mut w, "rootInstanceId")
+    put_id(mut w, s.session.tree.id)
+    Answer { body: w.finish() }
+}
+
+priv fn Shown.read(s: Shown, list: str) -> Answer {
+    let ids: Set<u64> = Set.new()
+    for text in list.split(",") {
+        let .Some(id) = read_id(text) else { return bad("Malformed ID list") }
+        ids.insert(id)
+    }
+    let found: Vec<Found> = []
+    find(s.session.tree, 0, ids, false, mut found)
+    let w = s.begin(2)
+    put_text(mut w, "messageCursor")
+    w.write_uint64(s.session.last())
+    put_text(mut w, "instances")
+    let n: u64 = 0
+    for f in found { n += count(f.node) }
+    w.write_map_len(n.to_u32())
+    for f in found { put_nodes(mut w, f.node, f.parent, s.kit.pool) }
+    Answer { body: w.finish() }
+}
+
+priv struct Found { parent: u64, node: view place.Node }
+
+/// Collects the nodes with these ids. With `is_deep` also those below another.
+priv fn find(n: view place.Node, parent: u64, ids: Set<u64>, is_deep: bool, mut out: Vec<Found>) {
+    if ids.contains(n.id) {
+        out.push(Found { parent, node: n })
+        if !is_deep { return }
+    }
+    for c in n.children { find(c, n.id, ids, is_deep, mut out) }
+}
+
+priv fn Shown.listen(s: Shown, q: Request, cursor: str) -> Reply {
+    if !q.has_word("upgrade", "websocket") || !q.has_word("connection", "upgrade") { return .Say(bad("/api/socket must be called as a websocket upgrade request")) }
+    let digits = if cursor.starts_with("+") { cursor[1..] } else { cursor[..] }
+    let n: u64 = 0
+    if digits == "" { return .Say(bad("Malformed message cursor: cannot parse integer from empty string")) }
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        if c < '0' || c > '9' { return .Say(bad("Malformed message cursor: invalid digit found in string")) }
+        n = n * 10 + (c - '0').to_u64()
+        if n >> 32 != 0 { return .Say(bad("Malformed message cursor: number too large to fit in target type")) }
+    }
+    if q.header("sec-websocket-version") != .Some("13") { return .Say(problem(500, "InternalError", "WebSocket upgrade failed: No \"Sec-WebSocket-Version: 13\" header")) }
+    let .Some(key) = q.header("sec-websocket-key") else { return .Say(problem(500, "InternalError", "WebSocket upgrade failed: No \"Sec-WebSocket-Key\" header")) }
+    if s.session.since(n) is .None { return .Say(bad("Changes after message $n are not kept any more: connect again")) }
+    .Listen { cursor: n, key: key.to_owned() }
+}
+
+/// The message with `changes`, the last of which has the number `cursor`.
+pub fn Shown.message(s: Shown, changes: [Change]) -> Vec<u8> {
+    let w = s.begin(2)
+    put_text(mut w, "packetType")
+    put_text(mut w, "messages")
+    put_text(mut w, "body")
+    w.write_map_len(2)
+    put_text(mut w, "messageCursor")
+    w.write_uint64(if changes.len > 0 { changes[changes.len - 1].number } else { s.session.last() })
+    put_text(mut w, "messages")
+    w.write_array_len(changes.len.to_u32())
+    for c in changes { put_change(mut w, c, s.kit.pool) }
+    w.finish()
+}
+
+/// The ids in a body that asks for something of these nodes.
+priv fn Shown.asked(s: Shown, body: [u8], struct_name: str) -> Result<Vec<str>, Answer> {
+    let doc = match (try msgpack.decode_doc(body)) {
+        .Ok(doc) => doc
+        .Err(e) => return .Err(bad("Invalid body: it is no MessagePack"))
+    }
+    let root = doc.root()
+    if !(doc.kind(root) is .Map) { return .Err(bad("Invalid body: expected struct $struct_name")) }
+    let session = match session_in(doc) {
+        .Ok(id) => id
+        .Err(answer) => return .Err(answer)
+    }
+    let .Some(list) = doc.get(root, "ids") else { return .Err(bad("Invalid body: missing field `ids`")) }
+    if !(doc.kind(list) is .Array) { return .Err(bad("Invalid body: `ids` is no list")) }
+    let ids: Vec<str> = []
+    let it = doc.array_iter(list)
+    while it.next() is .Some(node) {
+        let .Some(text) = doc.as_str(node) else { return .Err(bad("Invalid body: an id is no text")) }
+        if read_id(text) is .None { return .Err(bad("Invalid body: invalid digit found in string")) }
+        ids.push(text.clone())
+    }
+    if session != s.id { return .Err(bad(OTHER)) }
+    .Ok(move ids)
+}
+
+const OTHER: str = "Wrong session ID"
+
+/// The session that a body names, in small letters.
+priv fn session_in(doc: msgpack.Doc) -> Result<str, Answer> {
+    let .Some(node) = doc.get(doc.root(), "sessionId") else { return .Err(bad("Invalid body: missing field `sessionId`")) }
+    let id = std.text.ascii_lower_str((doc.as_str(node) ?? "").clone())
+    let digits = id.replace("-", "")
+    if digits.len() != 32 || read_id(digits) is .None { return .Err(bad("Invalid body: the session is no UUID")) }
+    .Ok(move id)
+}
+
+/// A model with the instances that a plugin cannot make by itself: each alone, in an `ObjectValue` called like its id.
+priv fn Shown.serialize(mut s: Shown, body: [u8]) -> Answer {
+    let ids = match s.asked(body, "SerializeRequest") {
+        .Ok(ids) => ids
+        .Err(answer) => return answer
+    }
+    let wanted: Set<u64> = Set.new()
+    for id in ids { wanted.insert(read_id(id) ?? 0) }
+    let found: Vec<Found> = []
+    find(s.session.tree, 0, wanted, true, mut found)
+    let at: Map<u64, u64> = Map.new()
+    for i in 0..found.len() { at.insert(found[i].node.id, i) }
+    let folder = s.kit.pool.node("Folder", "Folder")
+    for id in ids {
+        let .Some(i) = at.lookup(read_id(id) ?? 0) else { return bad("provided id $id is not in the tree") }
+        // The same one may be asked for twice, and no two nodes have one number.
+        let node = s.kit.pool.node(found[i].node.name, found[i].node.class)
+        node.properties = found[i].node.properties.clone()
+        let holder = s.kit.pool.node(id_text(found[i].node.id), "ObjectValue")
+        holder.set("Value", .Ref(node.id))
+        holder.children.push(move node)
+        folder.children.push(move holder)
+    }
+    let model = match (try place.binary.write([folder], mut s.kit)) {
+        .Ok(model) => model
+        .Err(why) => return problem(500, "InternalError", why.text)
+    }
+    let w = s.begin(1)
+    put_text(mut w, "modelContents")
+    w.write_bin_header(model.len().to_u32())
+    w.write_raw_bytes(model)
+    Answer { body: w.finish() }
+}
+
+/// The properties everywhere that lead to one of the nodes asked for: what a plugin sets again once it has made them anew.
+priv fn Shown.ref_patch(s: Shown, body: [u8]) -> Answer {
+    let ids = match s.asked(body, "RefPatchRequest") {
+        .Ok(ids) => ids
+        .Err(answer) => return answer
+    }
+    let wanted: Set<u64> = Set.new()
+    for id in ids { wanted.insert(read_id(id) ?? 0) }
+    // The id of no node at all.
+    let _ = wanted.remove(0)
+    let all: Vec<Updated> = []
+    leading_to(s.session.tree, wanted, mut all)
+    let w = s.begin(1)
+    put_text(mut w, "patch")
+    put_change(mut w, Change { number: 0, updated: move all }, s.kit.pool)
+    Answer { body: w.finish() }
+}
+
+priv fn leading_to(n: place.Node, wanted: Set<u64>, mut out: Vec<Updated>) {
+    let u = Updated { id: n.id }
+    for p in n.properties {
+        if p.value is .Ref(id) && wanted.contains(id) { u.properties.push(Given { name: p.name.clone(), value: .Some(.Ref(id)) }) }
+    }
+    if u.properties.len() > 0 { out.push(move u) }
+    for c in n.children { leading_to(c, wanted, mut out) }
+}
+
+/// Nothing is written back from Studio. Rojo tells the plugin the same of what it cannot write, and says so where it runs.
+priv fn Shown.write(mut s: Shown, body: [u8]) -> Answer needs { std.sys.Stdio } {
+    let doc = match (try msgpack.decode_doc(body)) {
+        .Ok(doc) => doc
+        .Err(_) => return bad("Invalid body: it is no MessagePack")
+    }
+    let root = doc.root()
+    if !(doc.kind(root) is .Map) { return bad("Invalid body: expected struct WriteRequest") }
+    let session = match session_in(doc) {
+        .Ok(id) => id
+        .Err(answer) => return answer
+    }
+    for name in ["removed", "added", "updated"] {
+        if doc.get(root, name) is .None { return bad("Invalid body: missing field `$name`") }
+    }
+    if session != s.id { return bad(OTHER) }
+    if !s.has_warned {
+        std.sys.Stdio.eprintln("warning bloodmoon: Studio wants to write its changes to the files, and Bloodmoon does not do that: turn two-way sync off in the plugin")
+        s.has_warned = true
+    }
+    Answer { body: s.begin(0).finish() }
+}
+
+/// No program is started for who asks over the network.
+priv fn Shown.open(s: Shown, text: str) -> Answer {
+    let .Some(id) = read_id(text) else { return bad("Invalid instance ID") }
+    let ids: Set<u64> = Set.new()
+    ids.insert(id)
+    let found: Vec<Found> = []
+    find(s.session.tree, 0, ids, false, mut found)
+    if found.len() == 0 { return problem(404, "BadRequest", "Instance not found") }
+    problem(403, "Forbidden", "Bloodmoon does not open files")
+}
+
+/// For a person who looks with a browser.
+priv fn Shown.page(s: Shown) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let name = plain_text(s.about.name)
+    out.push_str("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>$name - Bloodmoon</title></head><body><h1>$name</h1><p>Bloodmoon serves this project to Studio: connect with the Rojo plugin. Change ${s.session.last()}.</p><ul>")
+    push_items(mut out, s.session.tree, 0)
+    out.push_str("</ul></body></html>")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn push_items(mut out: std.bytes.Bytes, n: place.Node, depth: u64) {
+    out.push_str("<li><details${if depth < 2 { " open" } else { "" }}><summary>${plain_text(n.name)} <small>${plain_text(n.class)}</small></summary>")
+    if n.children.len() > 0 {
+        out.push_str("<ul>")
+        for c in n.children { push_items(mut out, c, depth + 1) }
+        out.push_str("</ul>")
+    }
+    out.push_str("</details></li>")
+}
+
+priv fn plain_text(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
