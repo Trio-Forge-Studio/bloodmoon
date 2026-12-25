@@ -161,6 +161,13 @@ priv fn Checker.context_return(mut c: Checker, a: syntax.Ast, func: u32) -> Opti
 /// Types `yield expr` and `yield* expr`.
 pub fn Checker.yield_expression(mut c: Checker, a: syntax.Ast, id: u32, expr: Option<u32>, all: bool, wanted: Option<u32>) -> u32 {
     let func = func_of(a, id)
+    if a.nodes[func].data is .CField { .. } {
+        // Not of the generator around the class, which says all the same what comes back.
+        if expr is .Some(e) { let _ = c.expr(a, e, .None) }
+        let around = whole_func(a, func)
+        if a.nodes[around].data is .Func { ret: .None, mods, .. } && mods.is_gen && (wanted is .None || wanted == Option<u32>.Some(ANY)) { c.untyped_yield(id) }
+        return ANY
+    }
     let .Func { ret, mods, .. } = a.nodes[func].data else { return ANY }
     // The parser has reported it.
     if !mods.is_gen { return ANY }
@@ -204,10 +211,27 @@ pub fn Checker.yield_expression(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
     }
     if all { return if inner is .Some(of) { of.returns } else { ANY } }
     if asked is .Some(of) { return of.next }
-    if written is .None && !is_dropped(a, id) && (wanted is .None || wanted == Option<u32>.Some(ANY)) {
-        c.report(id, 7057, "'yield' expression implicitly results in an 'any' type because its containing generator lacks a return-type annotation.")
-    }
+    if written is .None && !is_dropped(a, id) && !names_method(a, id) && (wanted is .None || wanted == Option<u32>.Some(ANY)) { c.untyped_yield(id) }
     ANY
+}
+
+priv fn Checker.untyped_yield(mut c: Checker, id: u32) {
+    c.report(id, 7057, "'yield' expression implicitly results in an 'any' type because its containing generator lacks a return-type annotation.")
+}
+
+/// Whether `id` is in the name of a method, which to TypeScript is the function it runs in, and
+/// that method is no generator.
+priv fn names_method(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while !(a.nodes[at].data is .Func { .. } | .File(_)) {
+        let up = a.parent(at)
+        if a.nodes[at].data is .Computed(_) {
+            if a.nodes[up].data is .CMethod { func, .. } | .MethodDef { func, .. } { return !mods_of(a, func).is_gen }
+            if a.nodes[up].data is .Accessor { .. } || a.is_getter(up) is .Some(_) { return true }
+        }
+        at = up
+    }
+    false
 }
 
 /// Reads every `yield` under `id` for what it gives, as TypeScript does before it knows what
