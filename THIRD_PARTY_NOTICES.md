@@ -21,7 +21,7 @@ project's license and copyright notice follows in full.
 | [git-repo-info](https://github.com/rwjblue/git-repo-info) | 2.1.1 | MIT | `debug/git.blood`, translated from it |
 | [Hashids](https://github.com/niieani/hashids.js) | 2.3.0 | MIT | `encode` for one number, in `flamework/hashids.blood` |
 | [rbx-dom](https://github.com/rojo-rbx/rbx-dom) | 1dc23ee | MIT | `place/`: the kinds of values, the database of classes in `place/classes.blood`, and how place and model files are read and written, translated from it. [Rojo](https://github.com/rojo-rbx/rojo) itself, which is under MPL-2.0, is not in Bloodmoon |
-| [Blood](https://github.com/anomalyco/blood) | 0.0.22 | MIT | Its standard library and its packages `watch`, `walk`, `csv`, `lz4`, `msgpack`, `toml` and `yaml`, compiled into every Bloodmoon program |
+| [Blood](https://github.com/anomalyco/blood) | 0.0.22 | MIT | Its standard library and its packages `watch`, `walk`, `lz4`, `msgpack`, `toml` and `yaml`, compiled into every Bloodmoon program |
 | [Żmij](https://github.com/vitaut/zmij) | as in Blood | MIT | How Blood's standard library writes numbers |
 | [Dragonbox](https://github.com/jk-jeon/dragonbox) | as in Blood | Apache 2.0 with LLVM Exceptions | Parts of the same |
 | [Unicode Character Database](https://www.unicode.org/ucd/) | 15.1.0 | Unicode License V3 | Which characters can stand in a name: `syntax/unicode.blood`, made from `DerivedCoreProperties.txt` |
