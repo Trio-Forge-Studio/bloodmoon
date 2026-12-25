@@ -21,6 +21,8 @@ pub struct Graph {
     pub given: Set<u32>
     /// By function: the nodes `from..to` drawn for it.
     pub spans: Map<u32, (u32, u32)>
+    /// By file: whether it is in the graph.
+    priv drawn: Vec<bool>
 }
 
 @derive(Copy, Eq)
@@ -76,23 +78,52 @@ priv struct Drawing {
     has_return: bool
     has_effects: bool
     in_pattern: bool
+    /// The first and the last syntax node of the file being drawn.
+    first: u32 = 0
+    last: u32 = 0
 }
 
-/// Draws the graph of every module of `a`.
-pub fn draw(a: syntax.Ast, b: Bound) -> Graph {
-    let g = Graph { nodes: [], at: [], ends: Map.new(), exits: Map.new(), falls: Map.new(), returns: Set.new(), last_write: Map.new(), given: Set.new(), spans: Map.new() }
-    for _ in 0..a.nodes.len() { g.at.push(NO_FLOW) }
+/// Draws the graph of `files` of `a`, those that are modules. [[Checker.point]] draws the others once
+/// something asks for them: a check of a few files needs little of the rest.
+pub fn draw(a: syntax.Ast, b: Bound, files: Vec<u64>) -> Graph {
+    let g = nothing_drawn()
+    g.at = Vec.filled(a.nodes.len(), NO_FLOW)
+    g.drawn = Vec.filled(a.files.len(), false)
+    g.nodes.push(FlowNode { kind: .Unreachable, node: NO_NODE, prev: NO_FLOW, before: [], from: 0, to: 0, shared: false, used: false })
+    draw_more(move g, a, b, files)
+}
+
+priv fn nothing_drawn() -> Graph {
+    Graph { nodes: [], at: [], ends: Map.new(), exits: Map.new(), falls: Map.new(), returns: Set.new(), last_write: Map.new(), given: Set.new(), spans: Map.new(), drawn: [] }
+}
+
+/// Adds `files` to `g`, those that are modules and not in it yet. The points that are there stay.
+priv fn draw_more(move g: Graph, a: syntax.Ast, b: Bound, files: Vec<u64>) -> Graph {
     let d = Drawing {
         g: move g, cur: DEAD, breaks: NO_FLOW, continues: NO_FLOW, returns: NO_FLOW, throws: NO_FLOW, yes: NO_FLOW, no: NO_FLOW,
         before_switch: DEAD, has_return: false, has_effects: false, in_pattern: false
     }
-    let _ = d.add(.Unreachable, NO_NODE, NO_FLOW)
-    for f in a.files {
-        if f.origin != syntax.Origin.Module { continue }
+    for i in files {
+        if d.g.drawn[i] || a.files[i].origin != syntax.Origin.Module { continue }
+        d.g.drawn[i] = true
+        d.first = a.files[i].first
+        d.last = a.files[i].root
         d.cur = d.add(.Start, NO_NODE, NO_FLOW)
-        d.visit(a, b, f.root)
+        d.visit(a, b, a.files[i].root)
     }
     move d.g
+}
+
+/// The point of the program where `id` starts, or `NO_FLOW` outside the program's own modules. Draws the
+/// file it is in when nothing asked for that before.
+pub fn Checker.point(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    if c.fl.g.at[id] != NO_FLOW || c.is_lib(id) { return c.fl.g.at[id] }
+    let i = a.file_of(id)
+    if c.fl.g.drawn[i] || a.files[i].origin != syntax.Origin.Module { return NO_FLOW }
+    let g = std.mem.replace(mut c.fl.g, nothing_drawn())
+    c.fl.g = draw_more(move g, a, c.b, [i])
+    c.fl.make_room()
+    c.fl.g.at[id]
 }
 
 priv fn Drawing.add(mut d: Drawing, kind: FlowKind, node: u32, prev: u32) -> u32 {
@@ -261,19 +292,29 @@ priv fn Drawing.visit(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32) {
             for i in items {
                 let .Specifier { name, from, type_only: false } = a.nodes[i].data else { continue }
                 let sym = b.of[from ?? name]
-                if sym != NO_SYM { d.g.last_write.insert(sym, NEVER_SETTLED) }
+                if sym == NO_SYM || !d.is_here(b, sym) { continue }
+                d.g.last_write.insert(sym, NEVER_SETTLED)
             }
         }
         _ => d.inside(a, b, id)
     }
 }
 
+/// Whether the file being drawn declares `sym`.
+priv fn Drawing.is_here(d: Drawing, b: Bound, sym: u32) -> bool {
+    if b.syms[sym].decls.len() == 0 { return false }
+    let decl = b.syms[sym].decls[0]
+    decl >= d.first && decl <= d.last
+}
+
 /// Remembers where a variable is last assigned.
 priv fn Drawing.note_write(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32) {
     let sym = b.of[id]
     if sym == NO_SYM || assignment_of(a, id) is .None { return }
-    if target_of(a, id) == Assigned.Definite { let _ = d.g.given.insert(sym) }
+    // TypeScript looks for assignments in the file of the variable only.
+    if !d.is_here(b, sym) { return }
     let decl = b.syms[sym].decls[0]
+    if target_of(a, id) == Assigned.Definite { let _ = d.g.given.insert(sym) }
     if d.g.last_write.lookup(sym) == .Some(NEVER_SETTLED) { return }
     if whole_func(a, id) != whole_func(a, decl) {
         d.g.last_write.insert(sym, NEVER_SETTLED)

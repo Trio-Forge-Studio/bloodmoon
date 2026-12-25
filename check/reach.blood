@@ -37,7 +37,7 @@ priv fn Checker.can_reach(mut c: Checker, a: syntax.Ast, start: u32) -> bool {
 /// code. That is only reported when the project asks for it; what it finds is kept, and
 /// `step_back` tells where that shows.
 pub fn Checker.visit_point(mut c: Checker, a: syntax.Ast, id: u32) {
-    if c.fl.aside > 0 || c.is_lib(id) || c.fl.g.at[id] == NO_FLOW { return }
+    if c.fl.aside > 0 || c.is_lib(id) || c.point(a, id) == NO_FLOW { return }
     let runs = match a.nodes[id].data {
         .Var { .. } => !(a.nodes[a.parent(id)].data is .ForOf { .. })
         .Eval(_) | .If { .. } | .Do { .. } | .While { .. } | .For { .. } | .ForOf { .. } | .Continue | .Break | .Return(_) | .Switch { .. } | .Throw(_) | .Try { .. } => true
@@ -175,6 +175,7 @@ priv fn Checker.covers(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
 
 /// Whether the end of `func`'s body can be reached, so that it can return without a `return`.
 pub fn Checker.falls_through(mut c: Checker, a: syntax.Ast, func: u32) -> bool {
+    let _ = c.point(a, func)
     let .Some(end) = c.fl.g.ends.lookup(func) else { return false }
     c.reaches(a, end)
 }
@@ -184,6 +185,7 @@ pub fn Checker.is_lost_name(c: Checker, a: syntax.Ast, ty: u32) -> bool { a.node
 
 /// Reports a function that can end without giving what it declares.
 pub fn Checker.lacks_return(mut c: Checker, a: syntax.Ast, func: u32, ret: u32, to: u32) {
+    let _ = c.point(a, func)
     // That a setter has a type at all is the error then.
     if a.nodes[a.parent(func)].data is .Accessor { is_get: false, .. } || c.t.is_any(to) || is_undefined(to) || c.is_lost_name(a, ret) || a.nodes[a.parent(func)].data is .Ctor { .. } || c.t.parts(to).contains(VOID) { return }
     if c.is_never(to) {
@@ -375,7 +377,7 @@ priv fn Checker.implied_guard(mut c: Checker, a: syntax.Ast, func: u32) -> Optio
     for p in params {
         let .Param { name, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This { continue }
-        if a.nodes[name].data is .Ident(_) && !rest && c.b.of[name] != NO_SYM && !c.is_assigned(c.b.of[name]) {
+        if a.nodes[name].data is .Ident(_) && !rest && c.b.of[name] != NO_SYM && !c.is_assigned(a, c.b.of[name]) {
             let ty = c.symbol_type(a, c.b.of[name])
             if ty != BOOL && c.refined(a, func, expr, name, ty) is .Some(to) { return .Some(Guard { param: at, ty: to }) }
         }
@@ -386,7 +388,7 @@ priv fn Checker.implied_guard(mut c: Checker, a: syntax.Ast, func: u32) -> Optio
 
 /// What `name` is exactly when `expr` is true.
 priv fn Checker.refined(mut c: Checker, a: syntax.Ast, func: u32, expr: u32, name: u32, ty: u32) -> Option<u32> {
-    let before = c.fl.g.at[expr]
+    let before = c.point(a, expr)
     let yes = c.fl.g.condition(.Yes, expr, before)
     let when_true = c.flow_type(a, name, ty, ty, func, yes)
     if when_true == ty { return .None }

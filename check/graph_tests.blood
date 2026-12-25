@@ -1,0 +1,26 @@
+namespace check
+
+const HELPERS: str = "let count = 0;\nexport { count };\nexport const step = (by: number | undefined) => { const is = by !== undefined; if (is) { count += by; } return count; };\nexport function pick(x: string | number, n: number) { while (n > 0) { if (typeIs(x, \"string\")) return x; n -= 1; } return n > 1 ? undefined : n; }\nexport class Box { size; constructor(n: number) { if (n > 1) { this.size = n; } else { this.size = \"none\"; } } get half() { return this.size === \"none\" ? undefined : this.size; } }\n"
+const USES: str = "import { Box, count, pick, step } from \"./helpers\";\nexport const a = pick(\"x\", 1);\nexport const b = new Box(2);\nexport const c = b.half;\nexport const d = step(count);\nexport const e = b.size;\n"
+
+test "a check of one file draws the others when it asks for them, and finds the same" {
+    let globals = "declare function typeIs(x: unknown, name: \"string\"): x is string;\ninterface Array<T> { length: number }\n"
+    let a = syntax.parse_as(syntax.Ast.new(), "globals.d.ts", globals, .Global)?
+    a = syntax.parse_file(move a, "helpers.ts", HELPERS)?
+    a = syntax.parse_file(move a, "uses.ts", USES)?
+    a = syntax.parse_file(move a, "idle.ts", "export const idle = (n?: number) => (n === undefined ? 1 : n);\n")?
+    a.files[2].links.insert("./helpers", 1)
+    let whole = start(a)
+    let part = start_with(a, [2])
+    assert whole.fl.g.drawn == [false, true, true, true]
+    assert part.fl.g.drawn == [false, false, true, false]
+    for i in [2] {
+        whole.check_file(a, i)
+        part.check_file(a, i)
+    }
+    whole.complete(a, [2])
+    part.complete(a, [2])
+    assert part.fl.g.drawn == [false, true, true, false]
+    assert part.diags.len() == 0 && whole.diags.len() == 0
+    for id in a.files[2].first..=a.files[2].root { assert part.t.show(part.node_ty[id]) == whole.t.show(whole.node_ty[id]) }
+}
