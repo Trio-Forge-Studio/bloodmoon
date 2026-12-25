@@ -1,7 +1,7 @@
 export declare const plain: ({ a, "b-c": b, 0: c, d: { e } }: {
+    0?: number | undefined;
     a?: number | undefined;
     "b-c"?: number | undefined;
-    0?: number | undefined;
     d?: {
         e?: string | undefined;
     } | undefined;
@@ -30,9 +30,9 @@ interface Profile {
     pet?: string;
 }
 export declare function partly(given?: Partial<Profile>, all?: Required<Profile>): ({
-    name: string;
     coins?: number | undefined;
     pet?: string;
+    name: string;
 } | {
     coins?: number | undefined;
     pet?: string;

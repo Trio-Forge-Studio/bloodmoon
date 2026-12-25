@@ -33,8 +33,8 @@ export declare const a5: {
     [N.k]: () => number;
 };
 export declare const a7: {
-    z: number;
     plain: number;
+    z: number;
 };
 export declare const a8: {
     [some]: number;

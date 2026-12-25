@@ -174,8 +174,8 @@ export declare const m3: (some: string) => (x: number) => {
     [x: string]: number;
 };
 export declare const m4: {
-    z: number;
     b: number;
+    z: number;
 };
 export declare class X7 {
     static readonly [count /** behind */]: 2;

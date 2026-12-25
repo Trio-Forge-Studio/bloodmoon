@@ -49,10 +49,10 @@ export const isBrand = guard<string & {
 export const isPair = guard<Name | {
     a: Name;
 }>(t["unionList"]([
-    t["string"],
     t["interface"]({
         "a": t["union"](t["string"], t["literal"]("a", "b"))
     }),
+    t["string"],
     t["literal"]("a", "b")
 ]) as never);
 interface Marked {

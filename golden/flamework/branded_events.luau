@@ -6,7 +6,7 @@ local Networking = TS.import(script, game:GetService("ReplicatedStorage"), "rbxt
 local events = Networking.createEvent("branded_events@events")
 local functions = Networking.createFunction("branded_events@functions")
 local server = events:createServer({}, {
-	incomingIds = { "scores", "slots", "mapped", "maps", "lists" },
+	incomingIds = { "lists", "mapped", "maps", "scores", "slots" },
 	incoming = {
 		scores = { { t.map(t.string, t.number) }, nil },
 		slots = { { t.map(t.number, t.string), t.optional(t.map(t.string, t.optional(t.number))) }, nil },
@@ -42,7 +42,7 @@ local client = events:createClient({}, {
 		}), t.map(t.string, t.number)) }, nil },
 	},
 	incomingUnreliable = {},
-	outgoingIds = { "scores", "slots", "mapped", "maps", "lists" },
+	outgoingIds = { "lists", "mapped", "maps", "scores", "slots" },
 	outgoingUnreliable = {},
 	namespaceIds = { "bags" },
 	namespaces = {
