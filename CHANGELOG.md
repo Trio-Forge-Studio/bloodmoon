@@ -1,13 +1,7 @@
 # Changelog
 
-## 0.1.0-alpha.1
+## 0.1.0-alpha.2
 
-The first version on npm, a prototype. It runs on Windows x64, Linux x64 and arm64, and macOS arm64.
-
-- `bloodmoon` compiles a roblox-ts project as it is, to the same Luau as `roblox-ts@next` (3.0.0-dev-d850993),
-  and refuses the same programs. It takes the options of `rbxtsc`, `-w` with them. What it does not support yet is
-  an error with a place in the code.
-- Flamework 1.3.2, `rbxts-transform-debug` and `rbxts-transform-env` are built in, and run when `tsconfig.json` lists them.
 - `bloodmoon fmt` formats a project's `.ts` and `.tsx` files to the same bytes as Prettier 3.10.3.
   It reads the Prettier settings and ignore files a project has, in JSON or YAML, or a section
   `format` in `bloodmoon.json`. `--check` only names the files that are not formatted.
@@ -22,6 +16,25 @@ The first version on npm, a prototype. It runs on Windows x64, Linux x64 and arm
   `rojo sourcemap` of Rojo 7.8.1 do, for any Rojo project, with or without TypeScript.
 - A trial: `bloodmoon serve` keeps Studio up to date through Rojo's own plugin, as `rojo serve` does. It gives Rojo's answers,
   but nobody has used it with Studio yet. It writes nothing back from Studio.
+- `--help` tells of all these commands, and of the options most projects need.
+
+Known limits, beside those of 0.1.0-alpha.1:
+
+- `bloodmoon fmt` does not take Prettier's plugins, nor config files that are code: those are an error, and no
+  file is written.
+- `bloodmoon lint` does not load plugins of ESLint.
+- `bloodmoon test` uses Roblox's own Luau, but the rest of Roblox is imitated. A test that asks for a ray cast, a path, a
+  text size, a data store or the network fails and says which. There is no physics: a part stays where it is put. It
+  does not run specs in Studio, nor those of `@rbxts/lunit`, and it has no snapshots and no coverage.
+
+## 0.1.0-alpha.1
+
+The first version on npm, a prototype. It runs on Windows x64, Linux x64 and arm64, and macOS arm64.
+
+- `bloodmoon` compiles a roblox-ts project as it is, to the same Luau as `roblox-ts@next` (3.0.0-dev-d850993),
+  and refuses the same programs. It takes the options of `rbxtsc`, `-w` with them. What it does not support yet is
+  an error with a place in the code.
+- Flamework 1.3.2, `rbxts-transform-debug` and `rbxts-transform-env` are built in, and run when `tsconfig.json` lists them.
 
 Known limits:
 
@@ -29,9 +42,4 @@ Known limits:
   list, such as a library that packs network messages, then packs them differently. So build the server and the client with
   the same compiler. And do not read data that a game packed and saved when it was built with the other one: it may be
   read wrongly, without an error.
-- `bloodmoon fmt` does not take Prettier's plugins, nor config files that are code: those are an error, and no
-  file is written.
-- `bloodmoon lint` does not load plugins of ESLint.
-- `bloodmoon test` uses Roblox's own Luau, but the rest of Roblox is imitated. A test that asks for a ray cast, a path, a
-  text size, a data store or the network fails and says which. There is no physics: a part stays where it is put. It
-  does not run specs in Studio, nor those of `@rbxts/lunit`, and it has no snapshots and no coverage.
+- On one public project of 86 a build does not end. 0.1.0-alpha.2 repairs that.
