@@ -344,7 +344,7 @@ const rebuild = (command, dir, config, top, hides, file) => {
 		let tries = [file];
 		if (!file) {
 			// One that is surely compiled: a file of the output is named after it.
-			const stems = [...nothing.files.keys()].filter(f => /\.luau?$/.test(f)).map(f => f.slice(f.indexOf("/") + 1).replace(/(\.(client|server))?\.luau?$/, "").replace(/(^|\/)init$/, "$1index"));
+			const stems = [...nothing.files.keys()].filter(f => f.startsWith(`${config.outDir}/`) && /\.luau?$/.test(f)).map(f => f.slice(config.outDir.length + 1).replace(/(\.(client|server))?\.luau?$/, "").replace(/(^|\/)init$/, "$1index"));
 			const sources = walk(dir).filter(f => /\.tsx?$/.test(f) && !/\.d\.ts$|(^|\/)(node_modules|\.[^/]*)\//.test(f) && !outs.some(o => f.startsWith(`${o}/`)));
 			const fit = sources.filter(f => {
 				const stem = f.replace(/(\.(client|server))?\.tsx?$/, "");
@@ -353,7 +353,7 @@ const rebuild = (command, dir, config, top, hides, file) => {
 				return /^export (const|function|class|interface|type) /m.test(text) && !/^export =/m.test(text);
 			});
 			tries = [...new Set([2, 1, 3].map(n => fit[(fit.length * n) >> 2]).filter(f => f))];
-			if (!tries.length) console.log("  no file to add a line to");
+			if (!tries.length) console.log(`  no file of ${config.repo} to add a line to`);
 		}
 		for (const [n, f] of tries.entries()) {
 			edited = path.join(dir, f);
@@ -371,7 +371,7 @@ const rebuild = (command, dir, config, top, hides, file) => {
 			}
 			steps.push({ how: "built after an edit", wanted, given, file: f });
 			// An edit that shows nowhere would test nothing.
-			if (nothing.ok && ![...wanted.files.values()].some(text => text.includes("bloodmoonWasHere"))) console.log(`  the line added to ${f} is not in the output`);
+			if (nothing.ok && ![...wanted.files.values()].some(text => text.includes("bloodmoonWasHere"))) console.log(`  the line added to ${f} of ${config.repo} is not in the output`);
 			break;
 		}
 	} finally {
@@ -442,11 +442,11 @@ const judge = p => {
 	const home = path.join(top, p.dir ?? "");
 	const file = path.join(home, p.config ?? "tsconfig.json");
 	const dir = path.dirname(file);
-	const config = { outDir: "out", name: p.config ? path.basename(file) : "" };
+	const config = { repo: p.repo, outDir: "out", name: p.config ? path.basename(file) : "" };
 	const text = fs.readFileSync(file, "utf8");
 	onlyKnown(file);
 	const out = text.match(/"outDir"\s*:\s*"([^"]+)"/);
-	if (out) config.outDir = out[1];
+	if (out) config.outDir = path.posix.normalize(out[1]).replace(/\/$/, "");
 	const hides = salted(file);
 	const byStock = () => compile("stock", ["node", stock, "build"], dir, config, home, hides);
 	let right = byStock();

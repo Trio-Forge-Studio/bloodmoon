@@ -320,6 +320,7 @@ priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, tra
     held.left = 0
     let p = read_program(c, mut finder, move known.0, move known.1, Map.new(), false, move ahead, Leaving {})?
     let made = try compile_program(site, behind, translator, again, given, mut p, mut finder, mut held, mut o, mut notes, mut secrets)
+    if made is .Ok(_) && std.mem.replace(mut p.built, .None) is .Some(built) { held.built.insert(c.path.clone(), built) }
     held.keep(c.path, move p.ast, given, Map.new())
     match move made {
         .Ok(files) => files
@@ -340,6 +341,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     if c.declares() {
         for f in p.ast.files { read.insert(f.path.clone()) }
     }
+    let overwritten: Vec<str> = []
     for i in p.order {
         o.add_source(translator, p.ast.files[i].path)?
         if !c.declares() { continue }
@@ -348,8 +350,10 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         // The map of the last build is no leftover.
         if c.is_on("declarationMap") { o.from.insert(rojo.key("$to.map"), p.ast.files[i].path.clone()) }
         // What an earlier build wrote may be read as a part of the project.
-        if read.contains(to) && !c.is_on("noEmit") { wrong.say("error TS5055: Cannot write file '$to' because it would overwrite input file.") }
+        if read.contains(to) && !c.is_on("noEmit") { overwritten.push(to) }
     }
+    let is_clear = wrong.is_clear()
+    for to in overwritten { wrong.say("error TS5055: Cannot write file '$to' because it would overwrite input file.") }
     if c.missing.len() > 0 {
         for f in c.missing { wrong.say("error TS6053: File '$f' not found.") }
         wrong.settle()?
@@ -361,6 +365,16 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let apart = misplaced(router, site, p)
     if apart != "" { fail Refused { text: move apart } }
     held.steps.say(notes, "compiling as ${router.kind.word()}..")
+    let built = built_of(site, router, p)
+    p.built = built.clone()
+    if overwritten.len() > 0 && is_clear && !site.options.write_transformed && has_output(c, p, translator) {
+        if built is .Some(now) && held.built.get_view(c.path) is .Some(old) && now.stays(old, p) {
+            let found = Problems {}
+            let files = hand_written(c, o, mut finder, mut found)
+            found.settle()?
+            return Made { files: move files }
+        }
+    }
 
     for i in p.order {
         let f = p.ast.files[i].clone()
@@ -434,6 +448,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         }
         router.shown = p.shown.clone()
         p.origins = std.mem.replace(mut done.origins, Map.new())
+        p.built = built.clone()
         wrong.join(p.problems)
     }
     let order = in_turn(p, turns)
@@ -467,7 +482,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             return made
         }
         .Some(.Checked(all)) => move all
-        _ => check_timed(p.ast, [i for i in 0..p.ast.files.len()], w)
+        _ => check_timed(p.ast, checked_in_turn(p.ast, order), w)
     }
     let found = placed(checker.diags, mut wrong)
     // Only the files being compiled may not silence TypeScript.
@@ -475,12 +490,15 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         if !p.order.contains(i) { wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, true))) }
     }
     let lowered: Vec<(u64, str)> = []
+    let declared = Declared {}
+    if c.declares() { name_packages(mut p.ast, site.modules, p.copies) }
     // roblox-ts goes on to a file's Luau until the first file with an error, and reads the types of all.
     for i in order {
         let from = w.now()
         let own = report.sorted(report.before_lowering(p.ast, i, found, site.options.comment_directives))
         let is_told = own.len() > 0 && before.tell(p.ast.files[i].path, site.options, mut wrong)
         if !is_told { wrong.add(p.ast, own) }
+        if c.declares() && !is_told { checker = declared.write(move checker, c, p, i, mut wrong) }
         if !wrong.is_clear() { continue }
         let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, site.options))
         w.stop(i, from)
@@ -494,19 +512,9 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     wrong.settle()?
     if now is .Some(known) { held.note(c.path, known, p, lowered) }
     if c.declares() {
-        name_packages(mut p.ast, site.modules, p.copies)
-        for i in p.order {
-            let done = dts.file(move checker, p.ast, i, naming(c, p, i), c.is_on("stripInternal"), c.is_on("removeComments"), c.is_on("declarationMap"))
-            wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
-            if !c.is_on("noEmit") { made.files.append_move(declaration_files(c, p, i, done)) }
-            checker = move done.checker
-        }
-        for f in o.declarations {
-            match written_again(c, mut finder, f.0) {
-                .Ok(text) => made.files.push((f.1.clone(), text.clone()))
-                .Err(why) => wrong.join(why)
-            }
-        }
+        wrong.add(p.ast, declared.unwritten)
+        made.files.append_move(std.mem.take(mut declared.files))
+        made.files.append_move(hand_written(c, o, mut finder, mut wrong))
         wrong.settle()?
     }
     // Nothing else is left in it.

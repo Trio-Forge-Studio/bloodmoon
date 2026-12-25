@@ -161,7 +161,9 @@ random edits to the projects of `golden/projects`. Run it when you change `proje
 
 `node golden/back.mjs ./bloodmoon.exe` holds that one can go from roblox-ts to Bloodmoon and back in the
 same folder: `project/info.blood` has roblox-ts forget the build it noted in its `.rbxtsc.tsbuildinfo`
-once Bloodmoon has changed the output.
+once Bloodmoon has changed the output. It also asks both about a project that has its own output in its
+program. There roblox-ts says that it cannot write the output (TS5055), but only when it has a file to
+compile, and `project/built.blood` knows when it has none.
 
 ### Watching
 

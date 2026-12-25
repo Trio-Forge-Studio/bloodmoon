@@ -38,7 +38,8 @@ declaration that may come out differently is an error at its place. The `.d.ts` 
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
 `stripInternal` leaves out what is marked `@internal`. With `removeComments` the Luau has only
 the comments roblox-ts adds itself, and a `.d.ts` file only a `/*! */` at its top. With `declarationMap`
-each `.d.ts` file of a source gets its source map, also with a `sourceRoot` or a `mapRoot`.
+each `.d.ts` file of a source gets its source map, also with a `sourceRoot` or a `mapRoot`. What is
+wrong with the declarations of a file is said beside its type errors, and before what roblox-ts refuses in it.
 
 JSX is made in every way the option `jsx` names, by the variable of `jsxFactory`, `reactNamespace` or a `@jsx`
 comment, and typed by a module where `react-jsx`, `jsxImportSource` or a comment asks for one. As in roblox-ts, a
@@ -152,6 +153,16 @@ Bloodmoon refuses those.
 - On purpose: with `declarationMap` and a transformer such as Flamework, the `.d.ts.map` files lead to the
   lines of your source. Those of roblox-ts lead to lines of the text it has after the transformer, which
   is in no file. Without a transformer the maps are the same.
+- On purpose: with `incremental` or `composite`, roblox-ts does not look for errors in files that did not change
+  since its last build, nor in those that import nothing that changed. Bloodmoon tells you of an error in any file
+  at once, as both do when they build from nothing:
+  - when you turn on an option that finds more, such as `noUnusedLocals`, you see what it finds in all your files.
+    roblox-ts ends well, and says it of each file once you edit that file;
+  - when you change a declaration that files see without an import, you see the files that no longer fit it.
+    roblox-ts ends well until you edit one of them.
+- On purpose: when the output folder is part of the program (`declaration`, and an `exclude` that does not name the
+  folder) and there is no `incremental`, a second build with nothing changed ends well. roblox-ts refuses it with TS5055.
+  Once anything in the project is new, both refuse it. Name the folder in `exclude`.
 - Not decided yet: with an `@rbxts/types` that is too old for `@next`, such as 1.0.925, roblox-ts stops at
   `MacroManager could not find method for vector.add`. Bloodmoon builds the project.
 
