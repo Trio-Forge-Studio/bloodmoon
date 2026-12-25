@@ -13,3 +13,12 @@ type T1<B extends { [K in keyof B]: Extract<B[Exclude<keyof B, K>], { val: strin
 type T1<B extends { [K in keyof B]: Extract<B[K], { val: string }>["val"] }> = B;⏎const x: T1<{ a: 1 }> = 0;
 type C<T> = T extends number ? number : never;⏎declare function f<T extends { [K in keyof T]: C<T[K]> }>(): T[keyof T]["foo"];
 type V = { val: string };⏎declare function f<T extends { [K in keyof T]: Extract<T[K], V>["val"] extends Extract<T[Exclude<keyof T, K>], V>["val"] ? never : any }>(vals: T): void;⏎declare const a: { val: "a" };⏎f({ main: a, other: a });
+type G<K extends { a: N }, N = 1> = K;⏎const x: G<{ a: 2 }> = 0;
+type G<K extends { a: N }, N = 1> = K;⏎const x: G<{ a: 1 }> = 0;
+interface G<K extends { a: N[] }, M = string, N = M> { k: K }⏎declare const x: G<{ a: number[] }>;⏎declare const y: G<{ a: number[] }, number>;
+class G<K extends M, M = K[]> { k?: K }⏎declare const x: G<1>;
+class G<K extends { a: N }, N = 1> { k?: K }⏎class H extends G<{ a: 2 }> {}⏎new G<{ a: 3 }>();
+type Deep<T, N extends number, D extends 1[] = []> = N extends D["length" & keyof D] ? never : T extends object ? { [K in keyof T]: K | Deep<T[K], N, [1, ...D]> }[keyof T] : never;⏎interface A { b: B } interface B { a: A }⏎type G<T, K extends Deep<T, N>, N extends number = 4> = K;⏎const x: G<A, "b"> = 0;⏎const y: G<A, "c"> = 0;
+function f<K extends { a: N }, N = 1>(k?: K): N { throw k; }⏎const x: 0 = f<{ a: 2 }>();
+type O = { get [someText + "x"](): string; readonly [otherText + "x"]: 1 };⏎declare const someText: string, otherText: string;
+interface O { get [someText + "x"](): string; [otherText + "x"](): 1 }⏎declare const someText: string, otherText: string;
