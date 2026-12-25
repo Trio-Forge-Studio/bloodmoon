@@ -55,7 +55,7 @@ Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthro
 before ES2022. With `rewriteRelativeImportExtensions`, or with `allowImportingTsExtensions` beside `noEmit` or
 `emitDeclarationOnly`, a module can be named as its file, `./a.ts`. Not yet: `verbatimModuleSyntax`, with which roblox-ts
 refuses every `import … from` and every `export` of a value. An option that is not followed is an error, never ignored.
-As with roblox-ts, `noEmit` still writes the Luau, but no `.d.ts` file of a source, `emitDeclarationOnly` changes
+`importHelpers` asks for the module `tslib` where TypeScript does, and changes nothing in the Luau. As with roblox-ts, `noEmit` still writes the Luau, but no `.d.ts` file of a source, `emitDeclarationOnly` changes
 nothing, and `allowJs` refuses a project that has JavaScript.
 
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
@@ -192,9 +192,8 @@ Bloodmoon refuses those.
 
 ## What does not yet
 
-- In projects: `import *` and `import()` of an `export =` that can be called with
-  `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's, `rbxts-transform-debug`
-  and `rbxts-transform-env`,
+- In projects: `import *` of an `export =` that can be called with `esModuleInterop`, Flamework in projects
+  that refer to each other, transformers but Flamework's, `rbxts-transform-debug` and `rbxts-transform-env`,
   `verbatimModuleSyntax` and the other options `project/options.blood` lists. Of those of `strict`,
   only `strictNullChecks` cannot be turned off.
 - Properties of functions whose names a constant or a symbol holds (`f[key] = 1`).
