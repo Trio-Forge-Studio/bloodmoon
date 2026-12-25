@@ -9,6 +9,7 @@
 - With `declaration`, the members of a union come in roblox-ts's order in more places.
 - Types are read when something asks for them. Some small projects build in half the processor time or less, and most of the
   others in about the same as before.
+- A `declare class` or `declare function` may stand after the namespace of its name.
 
 ## 0.1.0-alpha.3
 
