@@ -34,7 +34,11 @@ pub fn Writer.reach(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning)
     let home = a.file_of(decl).to_u32()
     if home.to_u64() == w.file || !(a.files[home].origin is .Module | .Package) { return .None }
     if s.home != check.NO_SYM {
-        // What is in the namespace a file is, is in what importing that file gives.
+        // What is in the namespace that a file is, that file has like any other.
+        if w.is_all_of(home, s.home) {
+            let .Some(best) = w.best_way(a, home, Way { file: home, name: s.name.clone(), spec: w.spec_of(a, home) }, sym, what) else { return .None }
+            return .Some("${w.imported(a, best)}.${best.name}")
+        }
         if w.way_to(a, s.home, .Space) is .Some(up) && up.is_whole { return .Some("${w.imported(a, up)}.${s.name}") }
         let .Some(outer) = w.reach(a, s.home, .Space) else { return .None }
         return .Some("$outer.${s.name}")
@@ -60,7 +64,20 @@ priv fn Writer.way_to(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meanin
     if home.to_u64() == w.file || !(a.files[home].origin is .Module | .Package) { return .None }
     if a.nodes[decl].data is .File(_) || home_of(a, decl) != a.files[home].root { return .None }
     let .Some(own) = w.way(a, home, sym, what) else { return .None }
-    let ways: Vec<Way> = [own]
+    w.best_way(a, home, own, sym, what)
+}
+
+/// Whether the namespace `space` is all that `file` exports, by `export =`.
+priv fn Writer.is_all_of(w: Writer, file: u32, space: u32) -> bool {
+    if w.c.b.exports[file].at(check.EQUALS) is .None { return false }
+    let seen: Vec<(u32, str)> = []
+    let t = w.c.b.exported(file, check.EQUALS, mut seen)
+    t.space == space && space != check.NO_SYM
+}
+
+/// `own`, the way through the file `home` that declares `sym`, or a better one through another.
+priv fn Writer.best_way(w: Writer, a: syntax.Ast, home: u32, own: Way, sym: u32, what: check.Meaning) -> Option<Way> {
+    let ways: Vec<Way> = [own.clone()]
     // Those that the file imports come before all others.
     for id in a.specs(w.file) {
         if a.files[w.file].links.lookup(a.spec_text(id)) is .Some(to) && w.way(a, to, sym, what) is .Some(other) { ways.push(other) }
@@ -93,6 +110,7 @@ priv fn Writer.way(w: Writer, a: syntax.Ast, file: u32, sym: u32, what: check.Me
     if w.c.b.exports[file].at(check.EQUALS) is .Some(_) {
         let seen: Vec<(u32, str)> = []
         let t = w.c.b.exported(file, check.EQUALS, mut seen)
+        if t.space != check.NO_SYM && w.c.b.syms[sym].home == t.space { return .Some(Way { file, name: w.c.b.syms[sym].name.clone(), spec: w.spec_of(a, file) }) }
         if t.value != sym && t.ty != sym && t.space != sym { return .None }
         return .Some(Way { file, name: "", spec: w.spec_of(a, file), is_whole: true })
     }

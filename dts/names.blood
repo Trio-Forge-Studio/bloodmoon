@@ -60,10 +60,16 @@ pub fn Writer.need_name(mut w: Writer, a: syntax.Ast, s: u32, name: str) { let _
 /// The symbol a name in the source uses: the import, for one that is imported.
 pub fn Writer.used_by(w: Writer, id: u32) -> u32 { if w.copies { check.NO_SYM } else { w.c.b.uses.lookup(id) ?? w.c.b.of[id] } }
 
-/// Notes the first name of `A.B.C`.
-pub fn Writer.need_entity(mut w: Writer, a: syntax.Ast, id: u32) {
+/// The first name of `A.B.C`.
+pub fn first_name(a: syntax.Ast, id: u32) -> u32 {
     let at = id
     while a.nodes[at].data is .Member { object, .. } { at = object }
+    at
+}
+
+/// Notes the first name of `A.B.C`.
+pub fn Writer.need_entity(mut w: Writer, a: syntax.Ast, id: u32) {
+    let at = first_name(a, id)
     if !(a.nodes[at].data is .Ident(_)) { return }
     let sym = w.used_by(at)
     if a.file_of(id) == w.file { w.need(a, sym) } else { w.borrowed(a, at, .Value) }
@@ -71,17 +77,30 @@ pub fn Writer.need_entity(mut w: Writer, a: syntax.Ast, id: u32) {
 
 /// Checks that a name from another file's text means the same here.
 pub fn Writer.borrowed(mut w: Writer, a: syntax.Ast, id: u32, what: check.Meaning) {
+    if !w.means_same(a, id, what) { w.refuse("a type of another file uses the name `${a.text(id)}`") }
+}
+
+/// Whether a name from another file's text means the same here. Notes the use then.
+pub fn Writer.means_same(mut w: Writer, a: syntax.Ast, id: u32, what: check.Meaning) -> bool {
     let sym = w.c.b.of[id]
-    if sym == check.NO_SYM || w.c.b.syms[sym].kind is .TypeParam { return }
+    if sym == check.NO_SYM || w.c.b.syms[sym].kind is .TypeParam { return true }
     let name = match a.nodes[id].data {
         .Ident(name) | .TName { name, .. } => name.clone()
         _ => ""
     }
+    let i = w.spaces.len()
+    while i > 0 {
+        i -= 1
+        let .Some(near) = w.c.b.member_of(w.spaces[i], name, what) else { continue }
+        if near != sym { return false }
+        w.need(a, sym)
+        return true
+    }
     if w.stands_for(name, what) == sym {
         w.need(a, w.c.b.files[w.file].look(name, what) ?? check.NO_SYM)
-        return
+        return true
     }
-    if w.spaces.len() > 0 || w.c.b.globals.look(name, what) != .Some(sym) { w.refuse("a type of another file uses the name `$name`") }
+    w.c.b.files[w.file].look(name, what) is .None && w.c.b.globals.look(name, what) == .Some(sym)
 }
 
 /// What `name` is at the top of the file.
@@ -115,10 +134,8 @@ priv fn Writer.find_name(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Mea
             w.need(a, sym)
             return .Some(name)
         }
-        // Something nearer has the name.
-        for m in [check.Meaning.Value, .Type, .Space] {
-            if w.c.b.member_of(w.spaces[i], name, m) is .Some(_) { return .None }
-        }
+        // Something nearer has the name. A value does not hide a type.
+        if w.c.b.member_of(w.spaces[i], name, what) is .Some(_) { return .None }
     }
     if home == check.NO_SYM && a.file_of(decl) == w.file {
         if home_of(a, decl) != a.files[w.file].root { return .None }
