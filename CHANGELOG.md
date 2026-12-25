@@ -17,7 +17,7 @@
 - It follows `erasableSyntaxOnly` in `tsconfig.json`.
 - Optional chains over unions that have a name, and fields named by a `unique symbol`, no longer give errors that roblox-ts does
   not have. Some wrong programs that 0.1.0-alpha.2 let through are refused, as by roblox-ts: an abstract field read in a
-  constructor, `new` on a union with an abstract class, or a value whose type is the same alias with arguments that do not fit.
+  constructor, or `new` on a union with an abstract class.
 - With `skipLibCheck`, a declaration file may name types that are not installed. Values of such a type compile now, as with
   roblox-ts. 0.1.0-alpha.2 refused them as `any`.
 - With `declarationMap`, imports are marked in the maps as roblox-ts marks them. With Flamework, "go to definition" now leads to
