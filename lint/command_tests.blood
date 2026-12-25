@@ -72,3 +72,18 @@ test "a rule whose fixes are held back reports, and changes nothing" {
         assert std.sys.Fs.read_text("/work/game/src/a.ts")? == "declare const n: number;\nconst k = n as number;\nexport const m = k;\n"
     }
 }
+
+test "the types of own rules are read as those of the project" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        put("src/b.ts", "export interface Coin { worth: number }\n")?
+        let rule = "\"recommended\": false, \"own\": { \"game/no-coin\": { \"find\": \"drop($$X)\", \"types\": { \"$$X\": \"TYPE\" }, \"message\": \"$$X is a coin.\" } }"
+        let text = "import { Coin } from \"@shared/b\";\ndeclare function drop(this: void, what: unknown): void;\nexport function f(a: Coin, b: string) {\n\tdrop(a);\n\tdrop(b);\n}\n"
+        assert settings_say(rule.replace("TYPE", "import('./src/b').Coin"), text)? == "a is a coin."
+        assert settings_say(rule.replace("TYPE", "import('@shared/b').Coin | string"), text)? == "a is a coin.\nb is a coin."
+        let why = settings_say(rule.replace("TYPE", "import('./src/b').Coins"), text) catch {
+            settings.Bad { text: said } => said.clone()
+            _ => ?
+        }
+        assert why.starts_with("/work/game/bloodmoon.json:1:") && why.contains("error: game/no-coin: \"types\": ") && why.contains("Coins")
+    }
+}

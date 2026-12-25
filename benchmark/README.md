@@ -183,6 +183,13 @@ rbxts-rs's watcher restarts its 100 ms debounce on every inotify event in the fo
 reads included, so reading the output every few milliseconds held its rebuild back by 5 to 35
 seconds. Anything that keeps reading files under `out/` (a tool polling it) would do the same.
 
+It also records the resident memory of each watcher, summed over its processes: what it holds after
+30 idle seconds following its first build, and its peak during each edit, from saving the file until
+nothing more is written. The peak is the kernel's own (`VmHWM`, reset before each edit through
+`/proc/PID/clear_refs`), so nothing is sampled while an edit is timed. With one process it
+is exact; with more, their peaks are added though they may not have come together, so the table says "at
+most", and the JSON has each apart.
+
 `--lune` runs each build's startup in Lune 0.11.2 with stand-ins for Roblox (`lune/startup.luau`):
 the server's Scripts, then a client's LocalScripts, each loading every module they import and running
 Flamework's ignition or the plain wiring. It reports errors, not gameplay.
