@@ -8,13 +8,30 @@ priv fn put(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError }
 
 /// What the command says of `text` in a project with only `rule` on.
 priv fn command_says(rule: str, text: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, settings.Bad, project.Refused } {
+    settings_say("\"recommended\": false, \"rules\": { \"$rule\": \"warn\" }", text)?
+}
+
+/// What the command says of `text` in a project with the settings `asked` for the linter.
+priv fn settings_say(asked: str, text: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, settings.Bad, project.Refused } {
     put("package.json", "{ \"name\": \"game\" }")?
     put("tsconfig.json", "{ \"compilerOptions\": { \"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\", \"node_modules/@gone\"], \"paths\": { \"@shared/*\": [\"./src/*\"] }, \"rootDir\": \"src\", \"outDir\": \"out\" } }")?
     for p in ["types", "compiler-types"] { put("node_modules/@rbxts/$p/index.d.ts", "")? }
-    put("bloodmoon.json", "{ \"lint\": { \"recommended\": false, \"rules\": { \"$rule\": \"warn\" } } }")?
+    put("bloodmoon.json", "{ \"lint\": { $asked } }")?
     put("src/a.ts", text)?
     let done = run(Asked { dir: "/work/game" })?
     std.text.join([f.text.clone() for f in done.found], "\n")
+}
+
+test "a comment that names no rule is judged where ESLint finds nothing either" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        let idle = "Unused eslint-disable directive (no problems were reported)."
+        assert settings_say("", "export class A { b() { return 1; } } // eslint-disable-line\n")? == idle
+        // The compiler refuses a getter, so that the rule about them is off here.
+        assert settings_say("", "export class A { get b() { return 1; } } // eslint-disable-line\n")? == ""
+        assert settings_say("\"rules\": { \"roblox-ts/no-get-set\": \"off\" }", "export class A { get b() { return 1; } } // eslint-disable-line\n")? == idle
+        // It does not look behind a `return`, where ESLint has `no-debugger`.
+        assert settings_say("", "export function f() {\n\treturn 1;\n\tdebugger; // eslint-disable-line\n}\n")? == ""
+    }
 }
 
 test "a rule sees the scopes of the project" {
