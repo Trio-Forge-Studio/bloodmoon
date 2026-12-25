@@ -76,6 +76,7 @@ export default defineConfig({
 				ThemeSelect: "./src/components/ThemeToggle.astro",
 				Footer: "./src/components/docs/Footer.astro",
 				Head: "./src/components/docs/Head.astro",
+				SkipLink: "./src/components/docs/SkipLink.astro",
 			},
 			sidebar,
 		}),
