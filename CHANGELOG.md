@@ -15,6 +15,13 @@
   case, write `{ a: number; b: number } & Record<string, number>`.
 - A guard for a type with two index signatures of which one has branded keys, as `Record<UserId | ItemId, number>` with two brands,
   is an error now, as with roblox-ts: Flamework cannot make one. alpha.4 made a guard that did not check them.
+- More of Flamework's guards are as with roblox-ts now:
+  - The guard for a branded enum, as `Rank & { readonly brand: 1 }`, refused every value. It checks the enum.
+  - The guard for a type that is made with `new`, as `new () => Shape`, took anything. It is roblox-ts's `t.interface({})`, and so is the
+    one for `thread`, which asks for a table.
+  - A type with a field whose key is a unique symbol, also `Symbol.iterator` of an interface that extends an array, is an error.
+    Its guard asked for a field with a number for a name.
+  - `createGuard<DataModel>()`, and the same for `ServiceProvider`, `GenericSettings` and `UserSettings`, no longer crashes.
 - `string & {}` and `number & {}` are types of their own, as in TypeScript. An object that lacks `a` is no longer taken for
   `Record<"a" | (string & {}), number>`, and a Flamework macro that asks for the text of such a type gets its name.
   This repairs the known fault of 0.1.0-alpha.4.
