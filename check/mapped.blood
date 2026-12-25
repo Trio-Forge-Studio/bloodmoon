@@ -228,11 +228,16 @@ priv fn Checker.name_for(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec
 
 /// The `as` of the mapped type `ty`, for whichever key.
 pub fn Checker.map_name(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let .Mapped { node, .. } = c.t.kinds[ty] else { return .None }
+    c.name_at(a, ty, c.map_root(a, node).key)
+}
+
+/// The same for `key`.
+pub fn Checker.name_at(mut c: Checker, a: syntax.Ast, ty: u32, key: u32) -> Option<u32> {
     let kind = c.t.kinds[ty].clone()
     let .Mapped { node, args } = kind else { return .None }
     let root = c.map_root(a, node)
-    if root.renamed is .None { return .None }
-    .Some(c.name_for(a, root, args, root.key))
+    if root.renamed is .None { .None } else { .Some(c.name_for(a, root, args, key)) }
 }
 
 /// Whether the `as` of the mapped type `ty` keeps the names it does not leave out.
@@ -466,10 +471,16 @@ pub fn Checker.known_at(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
 /// The member for `index` of a mapped type whose keys are not known yet.
 pub fn Checker.mapped_at(mut c: Checker, a: syntax.Ast, ty: u32, index: u32) -> Option<u32> {
     let kind = c.t.kinds[ty].clone()
-    let .Mapped { node, args } = kind else { return .None }
+    let .Mapped { node, .. } = kind else { return .None }
+    if c.map_root(a, node).renamed is .Some(_) && !c.only_leaves_out(a, ty) { return .None }
+    .Some(c.held_at(a, ty, index))
+}
+
+/// What the mapped type `ty` says its member for the key `index` holds, whatever its name.
+pub fn Checker.held_at(mut c: Checker, a: syntax.Ast, ty: u32, index: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, args } = kind else { return ty }
     let root = c.map_root(a, node)
-    if root.renamed is .Some(_) && !c.only_leaves_out(a, ty) { return .None }
     let held = c.mapped_value(a, root, args, index, false)
-    if root.opt is .Add { held = c.t.union([held, c.t.missing]) }
-    .Some(held)
+    if root.opt is .Add { c.t.union([held, c.t.missing]) } else { held }
 }
