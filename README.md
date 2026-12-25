@@ -158,7 +158,10 @@ build, then memory.
   looked for in all those before it. Measured before #264 (df313c32), and the two figures
   of input-actions do not hold after it: right before it one of its calls took 2.5 s, right after it 39.2 s. The 277 members wanted
   there were multiplied out into 168,416, and `is_discriminant` asked each of them for each property. Repaired by #403.
-  **With #403, with and without #257: not measured, stopped before it started.** Left: such an intersection is multiplied out again each time it is asked for, where
+  **With #403, 2026-12-25,** the programs GitHub built, one core, CPU medians in turns, the same 16 errors told by all: 1777f435 with
+  #257 taken back 28,439 ms, 1777f435 itself 7,908 ms (−72.2 %, 9 pairs, faster in 9), peak memory 176 → 208 MiB. Right before
+  #403, one run: 21.1 s. So #257 is worth more there after #403 than when it was first measured.
+  Left: such an intersection is multiplied out again each time it is asked for, where
   TypeScript keeps the result. Not taken: the result depends on the names known at that moment.
 - Classes that extend and override: 10 to 40 copies of the 77 biome brains cost about 0.9 ms a class, tsc about 1.1 ms. The cost
   grows with their number, not faster, and nothing in it is over 1 % of a medium build. Left as it is.
