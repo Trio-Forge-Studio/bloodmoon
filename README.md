@@ -260,6 +260,40 @@ build, then memory.
   112.5 MiB (+3.7 MiB). So `Data` at 64 bytes would give about 2 % CPU and 3.5 % memory on medium, 8.7 MiB on large. It
   needs `Func`, `Class` and `Jsx` to lose a field each (`Class` holds 71 bytes in any order), which changes their readers
   in `check/`, `lower/`, `dts/`: not now.
+- 2026-12-25, a7b81741, release with symbols, `--cores 1`, large, sampled over 10 edits on a busy machine (shares, not
+  timings). ms of CPU an edit, for the benchmark's leaf (reaches 785 of 2,401 files) and an ordinary file (reaches 17, the
+  median; 9 to 46 are the quarters on medium, 11 to 109 on large). New process: 819 and 646. Watch mode: 836 and 664.
+  So four fifths of an edit do not depend on the file edited.
+- The ordinary file, new process: reading the library 102, allocation and copying 88, `read_graph` 62, `recall` 38,
+  `Finder.find_in` 37, `outputs_of` 26, `misplaced` 22, `past_of` 20, binding 40 (nearly all of it the library's
+  declarations). Watch mode: no `recall` and no library, but `wait_told` 108 and `Past.leave` 53.
+- Only loading the trees that the check asks for can win at most the difference: 173 of the leaf's 819, nothing for an
+  ordinary file. Set aside for edits; a full build or an edit of a hub may still want it.
+- Keeping the binding in watch mode: at most 76 for the leaf (with the flow graph) and 35 for an ordinary file, of which
+  about 35 are the library's in both. By reading, symbol numbers are only compared for equality and used as places. What
+  stands in the way: all is by node number, and a changed file moves the nodes after it; files are bound together, phase
+  by phase; and the check adds symbols to `Bound` and changes the kind of one (`check_part`). The library's nodes come
+  first, so its part could be kept alone, unless the program declares globals or adds to modules.
+- One leaf build in a new process, large, asks the system for 7,081 `fstatat`, 3,719 `open` (about 2,700 of them folder
+  listings), 1,904 `read`, and has 8,248 minor page faults. That is 119 ms of the 793 in that series; in watch mode 205 of 737.
+- To see what is live at the peak: a full build of large (3871d9f7, `--cores 1`) has 237 MiB live, of which one block of 74.7 is
+  `Ast.nodes` for 573,000 nodes. It holds about 52 MiB of nodes; the rest is room from doubling, and not resident.
+- What an ordinary edit costs since: main with #276, #278, #394 and #421, large, sampled, ms of an edit (leaf new and watch, ordinary
+  new and watch): all 785, 624, 618, 543; `read_program` 205, 143, 121, 120; `check_timed` 108, 99, 49, 50; `library_of` 112
+  and 114 in a new process; `read_graph` 59, 54, 56, 57; `past_of` 40, 42, 24, 28. In `read_program` for an ordinary file, all of it for
+  files that did not change: `find_in` 32 to 34, its own body 27 to 34, `turns` 12, `Copies.one_of` 6, `Names.admit` 5 to 9.
+- Tried, no gain: ending the process without freeing the program, checkers, finder and trace (they stay in `Held`, and `main`
+  leaves by the C library's `exit`). By samples freeing at the end is 25 to 40 ms of 785, but against main, 14 pairs and 42
+  rounds on large, 14 and 65 on medium, new process: -0.1 ± 9.8 and +8.3 ± 5.1 ms of 505 and 359 on large, -6.3 ± 3.8 and
+  +1.3 ± 2.8 ms of 258 and 172 on medium, where the same program again gave -19 to +7. A full build of large: 2.682 and 2.700 s on
+  one core, 3.040 and 3.001 on two. Why the samples promised more is not known. Peak within 1 MiB. The branch is `speed-end-unfreed`.
+- `std.os.exit` ends without what C calls at the end, so a program with counters (`--pgo generate`) writes no counts, without a
+  word, and `release/build.mjs` would learn nothing from whole projects. The C library's `exit` writes them.
+- A save in watch mode with #276 still read what the edited file leads to: 1,808 read calls for the leaf on large, 972 on medium,
+  272 for an ordinary file. With kept trees taken for what the system says is the same: 240 in all four (branch `speed-held-texts`).
+- What one series of 14 pairs can show on a machine that others use is about 5 %. Several programs in turn, with the first one in it
+  twice, 40 to 70 rounds, trimmed means of the differences: errors of 2 to 4 % on large and 1 to 2 % on medium, and the program
+  against itself still came out at -3.8 to +2.0 %. A gain under 3 % on an edit needs a count of what is done, not a clock.
 
 ## Flamework
 
