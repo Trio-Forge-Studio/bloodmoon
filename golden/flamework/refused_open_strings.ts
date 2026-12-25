@@ -1,9 +1,11 @@
 // A list a macro asks for has no value for `string & {}`, as it has none for any `string`.
-import { Modding } from "@flamework/core";
+interface Many<T> {
+	_flamework_macro_many: T;
+}
 
 type Name = "a" | (string & {});
 /** @metadata macro */
-export function many<T>(value?: Modding.Many<T>) {
+function many<T>(value?: Many<T>) {
 	return value;
 }
 many<Name[]>();

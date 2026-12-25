@@ -1,7 +1,13 @@
 // `string & {}`, which keeps the literals beside it apart for an editor, in guards, ids and lists.
-import {} from "@rbxts/t";
-import { Flamework, Modding } from "@flamework/core";
-import { t } from "@rbxts/t";
+import { t as t } from "@rbxts/t";
+interface Generic<T, M> {
+    _flamework_macro_generic: [
+        T,
+        M
+    ];
+}
+/** @metadata macro */
+declare function guard<T>(meta?: Generic<T, "guard">): unknown;
 type Name = "a" | "b" | (string & {});
 type Size = 1 | (number & {});
 type Open = string & {};
@@ -17,12 +23,12 @@ interface Props {
     ];
     either: (string & {}) | (number & {}) | undefined;
 }
-export const isName = Flamework.createGuard<Name>(t["union"](t["string"], t["literal"]("a", "b")) as never);
-export const isOpen = Flamework.createGuard<Open>(t["string"] as never);
-export const isSize = Flamework.createGuard<Size>(t["union"](t["number"], t["literal"](1)) as never);
-export const isTurned = Flamework.createGuard<{} & string>(t["string"] as never);
-export const isMaybe = Flamework.createGuard<Name | undefined>(t["optional"](t["union"](t["string"], t["literal"]("a", "b"))) as never);
-export const isProps = Flamework.createGuard<Props>(t["interface"]({
+export const isName = guard<Name>(t["union"](t["string"], t["literal"]("a", "b")) as never);
+export const isOpen = guard<Open>(t["string"] as never);
+export const isSize = guard<Size>(t["union"](t["number"], t["literal"](1)) as never);
+export const isTurned = guard<{} & string>(t["string"] as never);
+export const isMaybe = guard<Name | undefined>(t["optional"](t["union"](t["string"], t["literal"]("a", "b"))) as never);
+export const isProps = guard<Props>(t["interface"]({
     "name": t["optional"](t["union"](t["string"], t["literal"]("a", "b"))),
     "open": t["string"],
     "size": t["union"](t["number"], t["literal"](1)),
@@ -34,13 +40,13 @@ export const isProps = Flamework.createGuard<Props>(t["interface"]({
     "pair": t["strictArray"](t["union"](t["string"], t["literal"]("a", "b")), t["optional"](t["union"](t["number"], t["literal"](1)))),
     "either": t["optional"](t["union"](t["string"], t["number"]))
 }) as never);
-export const isList = Flamework.createGuard<Array<string & {}>>(t["array"](t["string"]) as never);
-export const isMap = Flamework.createGuard<Map<Name, Size>>(t["map"](t["union"](t["string"], t["literal"]("a", "b")), t["union"](t["number"], t["literal"](1))) as never);
-export const isKeys = Flamework.createGuard<keyof Record<Name, 1>>(t["union"](t["string"], t["literal"]("a", "b")) as never);
-export const isBrand = Flamework.createGuard<string & {
+export const isList = guard<Array<string & {}>>(t["array"](t["string"]) as never);
+export const isMap = guard<Map<Name, Size>>(t["map"](t["union"](t["string"], t["literal"]("a", "b")), t["union"](t["number"], t["literal"](1))) as never);
+export const isKeys = guard<keyof Record<Name, 1>>(t["union"](t["string"], t["literal"]("a", "b")) as never);
+export const isBrand = guard<string & {
     readonly brand: 1;
 }>(t["string"] as never);
-export const isPair = Flamework.createGuard<Name | {
+export const isPair = guard<Name | {
     a: Name;
 }>(t["unionList"]([
     t["string"],
@@ -49,13 +55,11 @@ export const isPair = Flamework.createGuard<Name | {
     }),
     t["literal"]("a", "b")
 ]) as never);
-export const isPlain = Flamework.createGuard<"a" | (string & NonNullable<unknown>)>(t["union"](t["string"], t["literal"]("a")) as never);
-export const text = "open_strings@Props" as never as string;
+export const isPlain = guard<"a" | (string & NonNullable<unknown>)>(t["union"](t["string"], t["literal"]("a")) as never);
 /** @metadata macro */
-export function name<T>(id?: Modding.Generic<T, "text">, guard?: Modding.Generic<T, "guard">) {
-    return [id, guard];
+export function name<T>(id?: Generic<T, "text">, shape?: Generic<T, "guard">) {
+    return [id, shape];
 }
 name<Name>("Name" as never, t["union"](t["string"], t["literal"]("a", "b")) as never);
 name<Open>("Open" as never, t["string"] as never);
 name<Size>("Size" as never, t["union"](t["number"], t["literal"](1)) as never);
-print(t.string(name));
