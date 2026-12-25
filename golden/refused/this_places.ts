@@ -17,8 +17,8 @@ let let = 1;
 const let = 1;
 let a = 1, let = 2;
 class C<T> { [T]: number = 1; } // differs: the message
-class C<T extends string> { ["a" as T] = 1; } // differs: a second problem of the name
-interface I<T extends string> { ["a" as T]: number } // differs: a second problem of the name
+class C<T extends string> { ["a" as T] = 1; }
+interface I<T extends string> { ["a" as T]: number }
 enum E { A = this.B, B = 1 }
 namespace N { export const x = this; }
 namespace N { export function f() { return this; } }

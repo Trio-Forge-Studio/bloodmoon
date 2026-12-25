@@ -1,0 +1,13 @@
+import make, { n } from "./lib.ts";
+import type { K } from "./lib.ts";
+import type { Only } from "./only.d.ts";
+import * as sub from "./sub/index.ts";
+import required = require("./view.tsx");
+import { hidden } from "./sub/hidden";
+export const k: K & Only = { k: n, o: 1 };
+export const made = make();
+export const c = sub.c;
+export const h = hidden;
+export const s = required.shown;
+export const later = import("./view.tsx");
+export type T = import("./lib.ts").K;

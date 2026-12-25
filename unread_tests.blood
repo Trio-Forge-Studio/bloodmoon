@@ -205,3 +205,37 @@ test "changes within one tick of the clock are all seen" {
         }
     }
 }
+
+test "a watch does not read what the changed file leads to" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let disk = std.sync.Shared.new_mutex<Disk>(Disk {})
+    defer std.sync.Shared.release_mutex(move disk)
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        provide { Ticking(disk.share()) } {
+            lay()?
+            write_at("$HOME/src/c.ts", "export const c = 1;\nexport const more = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];\n")?
+            for cores in ["1", "4"] {
+                let args: Vec<str> = ["-p", HOME.clone(), "--cores", cores.clone()]
+                let held = project.Held { given: .Some(shared.clone()), is_kept: true, is_partial: true, clock: "$HOME/node_modules/clock" }
+                assert project.watched_build(args, "/work", .Plain, mut held).1 == 0
+                for n in 0..4 {
+                    write_at("$HOME/src/b.ts", "import { a } from \"./a\";\nprint(a, $n);\n")?
+                    let _ = read_since(disk)
+                    assert project.watched_build(args, "/work", .Plain, mut held).1 == 0
+                    let read = read_since(disk)
+                    // The first build is as old as what it read.
+                    assert read.contains("$HOME/src/b.ts") && (n == 0 || !read.contains("$HOME/src/a.ts"))
+                    assert std.sys.Fs.read_text("$HOME/out/b.luau")?.contains(", $n)")
+                }
+                // It is read once it is another.
+                write_at("$HOME/src/a.ts", "export const a = \"$cores\";\n")?
+                assert project.watched_build(args, "/work", .Plain, mut held).1 == 0
+                assert std.sys.Fs.read_text("$HOME/out/a.luau")?.contains("\"$cores\"")
+                write_at("$HOME/src/a.ts", "export const b = 1;\n")?
+                assert project.watched_build(args, "/work", .Plain, mut held).1 == 1
+                write_at("$HOME/src/a.ts", "export const a = 1;\n")?
+                assert project.watched_build(args, "/work", .Plain, mut held).1 == 0
+            }
+        }
+    }
+}

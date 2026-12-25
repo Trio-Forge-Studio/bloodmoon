@@ -139,3 +139,83 @@ test "a build begun on half a file is followed by one of the whole" {
         }
     }
 }
+
+/// Lays the game with names that mean the output before the source, and builds it twice: a build is
+/// followed by one that finds what it wrote.
+priv fn lay_loop(more: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    lay_game()?
+    let options = std.sys.Fs.read_text("$HOME/tsconfig.json")?
+    write_at("tsconfig.json", options.replace("\"rootDir\"", "$more, \"baseUrl\": \".\", \"paths\": { \"x/*\": [\"out/*\", \"src/*\"] }, \"rootDir\""))?
+}
+
+/// What a build says that takes over nothing.
+priv fn fresh_build(args: Vec<str>) -> u64 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let held = Held { given: .Some(syntax.Ast.new()) }
+    watched_build(args, "/work", .Plain, mut held).1
+}
+
+test "a name that means the output leads there once a build wrote it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_loop("\"declaration\": true")?
+        write_at("src/main.ts", "import { a } from \"x/a\";\nexport const b = a;\n")?
+        let held = Held { given: .Some(syntax.Ast.new()), is_kept: true, is_partial: true }
+        let args: Vec<str> = ["-p", HOME.clone()]
+        let first = provide { std.sys.Stdio.Null } { watched_build(args, "/work", .Plain, mut held).1 }
+        assert first == 0
+        assert std.sys.Fs.exists("$HOME/out/a.d.ts")?
+        write_at("src/main.ts", "import { a } from \"x/a\";\nexport const b = a;\nexport const c = 2;\n")?
+        // roblox-ts says it too.
+        let said = provide { std.sys.Stdio.Capture } {
+            let _ = watched_build(args, "/work", .Plain, mut held)
+            std.sys.Stdio.Capture.stdout_text()?
+        }
+        assert said.contains("TS5055") && said.contains("out/a.d.ts")
+    }
+}
+
+test "a JSON file that a build copied and then reads is the one of the next build" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_loop("\"resolveJsonModule\": true")?
+        write_at("src/n.json", "{ \"n\": 1 }")?
+        let main = "import x from \"x/n.json\";\nexport const n: number = x.n;\n"
+        write_at("src/main.ts", main)?
+        let held = Held { given: .Some(syntax.Ast.new()), is_kept: true, is_partial: true }
+        let args: Vec<str> = ["-p", HOME.clone()]
+        assert watched_build(args, "/work", .Plain, mut held).1 == 0
+        assert std.sys.Fs.exists("$HOME/out/n.json")?
+        write_at("src/main.ts", "${main}export const c = 2;\n")?
+        assert watched_build(args, "/work", .Plain, mut held).1 == 0
+        // This build still reads the old copy, and then replaces it.
+        write_at("src/n.json", "{ \"n\": \"s\" }")?
+        assert watched_build(args, "/work", .Plain, mut held).1 == 0
+        write_at("src/main.ts", "${main}export const c = 3;\n")?
+        assert watched_build(args, "/work", .Plain, mut held).1 == 1
+        assert fresh_build(args) == 1
+    }
+}
+
+test "a build in a new process does not stand on code that the last one wrote" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        let args: Vec<str> = ["-p", HOME.clone(), "--verbose"]
+        let given: Option<syntax.Ast> = .Some(syntax.Ast.new())
+        lay_loop("\"resolveJsonModule\": true")?
+        assert build_again(args, "/work", .Plain, .Some("me"), given).is_ok
+        std.sys.Clock.Test.advance(std.time.millis(5000))
+        // Luau is no code to it.
+        assert build_again(args, "/work", .Plain, .Some("me"), given).text.contains(STANDS)
+        write_at("src/n.json", "{ \"n\": 1 }")?
+        for stands in [false, false, true] {
+            std.sys.Clock.Test.advance(std.time.millis(5000))
+            let said = build_again(args, "/work", .Plain, .Some("me"), given)
+            assert said.is_ok && said.text.contains(STANDS) == stands
+        }
+        lay_loop("\"declaration\": true")?
+        write_at("src/main.ts", "import { a } from \"x/a\";\nexport const b = a;\n")?
+        assert build_again(args, "/work", .Plain, .Some("me"), given).is_ok
+        for _ in 0..2 {
+            std.sys.Clock.Test.advance(std.time.millis(5000))
+            let said = build_again(args, "/work", .Plain, .Some("me"), given)
+            assert !said.is_ok && said.text.contains("TS5055") && said.text.contains("out/a.d.ts")
+        }
+    }
+}

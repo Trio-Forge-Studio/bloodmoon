@@ -1,0 +1,108 @@
+namespace check
+
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+
+// An alias that is named through an import keeps the type arguments that are written there, and
+// shows without the defaults of the others: `Names<string>`, where the file that declares it has
+// `Names<string, Instance>`. TypeScript makes two types of these, and so does this.
+
+/// Notes that the type name `id` goes through `import A = B.C` when it does; `sym` is what `name`
+/// stands for. For what `import` brings, `uses` has it.
+pub fn Bound.note_through(mut b: Bound, id: u32, name: str, sym: u32) {
+    if b.aliases.len() == 0 { return }
+    let i = b.scopes.len()
+    while i > 0 {
+        i -= 1
+        let hit = b.scopes[i].look(name, .Type) ?? b.member_of(b.scopes[i].owner, name, .Type) ?? NO_SYM
+        if hit == NO_SYM || b.through(hit, .Type) != .Some(sym) { continue }
+        if hit != sym {
+            b.ways.insert(id, hit)
+            if b.syms[sym].kind is .Alias { let _ = b.passed.insert(id) }
+        }
+        return
+    }
+}
+
+/// The same for `space.name`, where `owner` is the space and `held` what it has by that name: a
+/// file may hand on what another one declares.
+pub fn Bound.note_member(mut b: Bound, a: syntax.Ast, id: u32, owner: u32, name: str, held: u32, sym: u32) {
+    if !(b.syms[sym].kind is .Alias) { return }
+    let far = held != sym
+    if !far && b.syms[owner].kind is .Module {
+        let seen: Vec<u32> = []
+        far = b.hands_on(a, a.file_of(b.syms[owner].decls[0]).to_u32(), name, mut seen)
+    }
+    if far { let _ = b.passed.insert(id) }
+}
+
+/// Whether `file` exports `name` in a list, or by `import name = …`. What `export *` finds is
+/// what the other file has.
+priv fn Bound.hands_on(b: Bound, a: syntax.Ast, file: u32, name: str, mut seen: Vec<u32>) -> bool {
+    if file.to_u64() >= b.exports.len() || seen.contains(file) { return false }
+    seen.push(file)
+    if b.exports[file].at(name) is .Some(i) { return a.nodes[b.exports[file].list[i].node].data is .Specifier { .. } | .ImportAlias { .. } }
+    for s in b.exports[file].stars {
+        if s.file == NO_SYM { continue }
+        let way: Vec<(u32, str)> = []
+        if !b.exported(s.file, name, mut way).lost { return b.hands_on(a, s.file, name, mut seen) }
+    }
+    false
+}
+
+/// `made`, which the alias `sym` gives for its arguments, as the name at `id` has it, where only
+/// `given` are written.
+pub fn Checker.as_given(mut c: Checker, id: u32, made: u32, sym: u32, given: Vec<u32>) -> u32 {
+    if !c.b.uses.contains(id) && !c.b.passed.contains(id) { return made }
+    let is_own = if c.t.kinds[made] is .Ref { sym: of, .. } && of == sym { true } else { c.t.names.lookup(made) is .Some(own) && own.sym == sym }
+    // A tuple or a list that waits for an alias which is open is not known yet.
+    if !is_own || c.t.kinds[made] is .Unknown { return made }
+    c.called_with(made, sym, given)
+}
+
+/// `ty` under the alias `sym` with the arguments `args`, a type of its own.
+pub fn Checker.called_with(mut c: Checker, ty: u32, sym: u32, args: Vec<u32>) -> u32 {
+    let name = c.b.syms[sym].name.clone()
+    let id = c.t.intern(list_key("A$ty:$sym:$name:", args), c.t.kinds[ty].clone())
+    c.t.names.insert(id, AliasName { name, args: args.clone(), sym })
+    c.keep_place(ty, id)
+    id
+}
+
+/// Whether `own` leaves arguments to their defaults.
+pub fn Checker.is_short(mut c: Checker, a: syntax.Ast, own: AliasName) -> bool {
+    own.sym != NO_SYM && c.b.syms[own.sym].kind is .Alias && own.args.len() < c.formal(a, own.sym).len()
+}
+
+/// The arguments of `own`, with the defaults of those it leaves out.
+pub fn Checker.all_args(mut c: Checker, a: syntax.Ast, own: AliasName) -> Vec<u32> {
+    if !c.is_short(a, own) { return own.args.clone() }
+    c.fill_types(a, c.formal(a, own.sym), own.args)
+}
+
+/// Whether the type name at `id`, with `written` type arguments, is that of a generic alias. One whose
+/// type parameters all have defaults needs none.
+pub fn Checker.uses_generic(mut c: Checker, a: syntax.Ast, id: u32, written: u64) -> bool {
+    if written > 0 { return true }
+    let sym = c.b.of[id]
+    sym != NO_SYM && c.b.syms[sym].kind is .Alias && c.params_of(a, sym).len() > 0
+}
+
+/// Whether what `node` names is an alias declared outside of every function, though `sym`, which stands
+/// for it, is declared in one. TypeScript leaves it the name it has.
+pub fn keeps_outer(a: syntax.Ast, b: Bound, node: u32, sym: u32) -> bool {
+    let at = node
+    while a.nodes[at].data is .TParen(inner) { at = inner }
+    if !(a.nodes[at].data is .TName { .. } | .TQualified { .. }) { return false }
+    let of = b.of[at]
+    of != NO_SYM && b.syms[of].kind is .Alias && is_local(a, b, sym) && !is_local(a, b, of)
+}
+
+/// Whether `sym` is declared in a function.
+priv fn is_local(a: syntax.Ast, b: Bound, sym: u32) -> bool {
+    let at = b.syms[sym].decls[0]
+    while !(a.nodes[at].data is .File(_)) && a.parent(at) != at {
+        if a.nodes[at].data is .Func { .. } { return true }
+        at = a.parent(at)
+    }
+    false
+}

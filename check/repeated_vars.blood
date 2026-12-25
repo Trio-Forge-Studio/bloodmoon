@@ -1,0 +1,28 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// A `var` that is declared again, which is the same variable. A `.d.ts` file of a project may say
+// again what a package declares.
+
+/// Whether `decl` declares a variable once more that `first` declares, both with `var`.
+pub fn is_repeated_var(a: syntax.Ast, decl: u32, first: u32) -> bool { decl != first && is_var(a, decl) && is_var(a, first) }
+
+/// Types the name of the declaration `id` when it is not the first of its variable, which keeps
+/// the type of the first. Answers whether that is what it is.
+pub fn Checker.repeats_var(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let .Decl { name, .. } = a.nodes[id].data else { return false }
+    let .Ident(text) = a.nodes[name].data else { return false }
+    let sym = c.b.of[name]
+    if sym == NO_SYM || !is_repeated_var(a, id, c.b.syms[sym].decls[0]) { return false }
+    let first = c.symbol_type(a, sym)
+    c.declare_names(a, id)
+    let own = c.sym_ty.lookup(sym) ?? first
+    c.sym_ty.insert(sym, first)
+    // One without a type takes any.
+    let whole = if first == AUTO { ANY } else { first }
+    if own == AUTO { own = ANY }
+    if whole != ERROR && own != ERROR && !c.identical(a, whole, own) {
+        c.report(name, 2403, "Subsequent variable declarations must have the same type.  Variable '$text' must be of type '${c.shown(a, whole)}', but here has type '${c.shown(a, own)}'.")
+    }
+    true
+}

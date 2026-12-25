@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 // While building, this file lies in a bundle, so the folder of the site is the one that Astro runs in.
 const site = path.basename(process.cwd()) === "site" ? process.cwd() : fileURLToPath(new URL("../../", import.meta.url));
 
-/** @param {string[]} args */
-function git(args) {
+/** What git answers, or nothing where it cannot. @param {string[]} args */
+export function git(args) {
 	try {
 		return execFileSync("git", args, { cwd: site, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 	} catch {

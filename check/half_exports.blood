@@ -1,0 +1,140 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Declarations under one name of which only some are exported.
+
+// What a declaration is, as TypeScript's binder tells them apart.
+const BLOCK: u32 = 1
+const VAR: u32 = 2
+const FUNC: u32 = 4
+const CLASS: u32 = 8
+const ENUM: u32 = 16
+const CONST_ENUM: u32 = 32
+const SPACE_WITH_VALUES: u32 = 64
+const INTERFACE: u32 = 128
+const ALIAS: u32 = 256
+const ANY_VALUE: u32 = 127
+const ANY_TYPE: u32 = 440
+
+// What a declaration gives its name a meaning as.
+const AS_VALUE: u32 = 1
+const AS_TYPE: u32 = 2
+const AS_SPACE: u32 = 4
+
+/// What a statement declares its names as.
+@derive(Copy)
+struct Declared {
+    what: u32
+    /// What it cannot share a name with.
+    stops: u32
+    means: u32
+}
+
+/// The declarations of one name that TypeScript takes for one thing.
+struct Together {
+    held: u32 = 0
+    exported: u32 = 0
+    unsaid: u32 = 0
+    defaults: u32 = 0
+    /// Whether something is among them at which TypeScript looks for this: anything but a function.
+    asked: bool = false
+    names: Vec<(u32, u32)> = []
+}
+
+priv fn declared(a: syntax.Ast, s: u32) -> Option<Declared> {
+    match a.nodes[s].data {
+        .Var { kind, .. } => .Some(if kind == syntax.VarKind.Var { Declared { what: VAR, stops: ANY_VALUE - VAR, means: AS_VALUE } } else { Declared { what: BLOCK, stops: ANY_VALUE, means: AS_VALUE } })
+        .Func { .. } => .Some(Declared { what: FUNC, stops: ANY_VALUE - FUNC - SPACE_WITH_VALUES - CLASS, means: AS_VALUE })
+        .Class { .. } => .Some(Declared { what: CLASS, stops: (ANY_VALUE | ANY_TYPE) - SPACE_WITH_VALUES - INTERFACE - FUNC, means: AS_VALUE | AS_TYPE })
+        .Interface { .. } => .Some(Declared { what: INTERFACE, stops: ANY_TYPE - INTERFACE - CLASS, means: AS_TYPE })
+        .Alias { .. } => .Some(Declared { what: ALIAS, stops: ANY_TYPE, means: AS_TYPE })
+        .Enum { is_const: true, .. } => .Some(Declared { what: CONST_ENUM, stops: (ANY_VALUE | ANY_TYPE) - CONST_ENUM, means: AS_VALUE | AS_TYPE })
+        .Enum { .. } => .Some(Declared { what: ENUM, stops: (ANY_VALUE | ANY_TYPE) - ENUM - SPACE_WITH_VALUES, means: AS_VALUE | AS_TYPE })
+        .Namespace { .. } => .Some(if is_value(a, s) {
+            Declared { what: SPACE_WITH_VALUES, stops: ANY_VALUE - FUNC - CLASS - ENUM - SPACE_WITH_VALUES, means: AS_VALUE | AS_SPACE }
+        } else {
+            Declared { what: 0, stops: 0, means: AS_SPACE }
+        })
+        _ => .None
+    }
+}
+
+/// Reports the names that `stmts`, of a module or namespace, declare for one meaning both with
+/// `export` and without.
+pub fn Bound.check_half_exported(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
+    if !stmts.any({ s => declares(a, s).1.exported }) { return }
+    let groups: Vec<Together> = []
+    let known: Map<str, u64> = Map.new()
+    // Functions come first, as in `hoist`.
+    for functions in [true, false] {
+        for s in stmts {
+            if (a.nodes[s].data is .Func { .. }) != functions { continue }
+            let .Some(one) = declared(a, s) else { continue }
+            let (names, mods) = declares(a, s)
+            for n in names {
+                let .Ident(text) = a.nodes[n].data else { continue }
+                if text == "" { continue }
+                let i = known.lookup(text) ?? groups.len()
+                if i == groups.len() {
+                    groups.push(Together {})
+                    known.insert(text.clone(), i)
+                }
+                // One that clashes with those before it is told of as that.
+                if groups[i].held & one.stops != 0 { continue }
+                groups[i].names.push((n, one.means))
+                if !(a.nodes[s].data is .Func { .. }) { groups[i].asked = true }
+                if mods.exported && mods.is_default {
+                    groups[i].defaults = groups[i].defaults | one.means
+                } else if mods.exported {
+                    groups[i].exported = groups[i].exported | one.means
+                } else {
+                    groups[i].unsaid = groups[i].unsaid | one.means
+                }
+                // What is exported does not stand in the way of what is not.
+                if !mods.exported { groups[i].held = groups[i].held | one.what }
+            }
+        }
+    }
+    for g in groups {
+        if !g.asked { continue }
+        let half = g.exported & g.unsaid
+        let apart = g.defaults & (g.exported | g.unsaid)
+        if half == 0 && apart == 0 { continue }
+        for (n, means) in g.names {
+            let text = a.text(n)
+            if means & apart != 0 {
+                b.report_once(n, 2652, "Merged declaration '$text' cannot include a default export declaration. Consider adding a separate 'export default $text' declaration instead.")
+            } else if means & half != 0 {
+                b.report_once(n, 2395, "Individual declarations in merged declaration '$text' must be all exported or all local.")
+            }
+        }
+    }
+}
+
+/// Whether `decl` is not exported while `old`, of the same name, is: they do not clash then.
+pub fn Bound.is_aside(b: Bound, a: syntax.Ast, decl: u32, old: u32) -> bool {
+    if !b.syms[old].exported { return false }
+    // What a declared namespace or module holds is exported without a word.
+    let top = b.scopes.len() - 1
+    if b.scopes[top].ambient && !b.scopes[top].lists { return false }
+    let at = decl
+    while (a.nodes[at].data is .Decl { .. } | .PatItem { .. } | .ObjPat(_) | .ArrPat(_)) { at = a.parent(at) }
+    !declares(a, at).1.exported
+}
+
+/// Notes the names that `stmts`, of a namespace, declare without `export` and another of its bodies with it.
+/// They hide what is exported, and do not add to it.
+pub fn Bound.note_own(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
+    let top = b.scopes.len() - 1
+    let owner = b.scopes[top].owner
+    if owner == NO_SYM || (b.scopes[top].ambient && !b.scopes[top].lists) { return }
+    for s in stmts {
+        let (names, mods) = declares(a, s)
+        if mods.exported { continue }
+        for n in names {
+            let .Ident(text) = a.nodes[n].data else { continue }
+            let held = b.member_of(owner, text, .Value) is .Some(_) || b.member_of(owner, text, .Type) is .Some(_) || b.member_of(owner, text, .Space) is .Some(_)
+            if held && !stmts.any({ t => declares(a, t).1.exported && declares(a, t).0.any({ m => a.text(m) == text }) }) { let _ = b.scopes[top].own.insert(text.clone()) }
+        }
+    }
+}

@@ -52,10 +52,10 @@ declare global { interface A { m?(): void } } export {}; declare global { interf
 export {}; interface Array<T> { size?(): T }
 function f?() {} f();
 export function f(): void; function f() {}
-function f(): void; export function f() {} // differs: what comes later counts as exported alone, which is said once more
+function f(): void; export function f() {}
 export function f(): void; export function f(a?: number) { print(a); }
 declare function f(): void; function f() {}
-declare function f(): void; export declare function f(a: number): void; // differs: what comes later counts as exported alone, which is said once more
+declare function f(): void; export declare function f(a: number): void;
 export declare function f(): void; declare function f(a: number): void;
 namespace N { export function f(): void; function f() {} }
 namespace N { function f(): void; export function f() {} f(); }

@@ -1,3 +1,4 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
 // `keyof T`, `T[K]`, template literal types and the intrinsic string types.
@@ -73,11 +74,7 @@ pub fn Checker.keyof_now(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
         .Any | .Never => ANY_KEY
         .Unknown => NEVER
         .Param { .. } | .Access { .. } | .Cond { .. } => c.t.keyof(ty)
-        .Union(items) => {
-            let keys: Vec<u32> = []
-            for i in items { keys.push(c.keyof(a, i)) }
-            c.intersect(a, keys)
-        }
+        .Union(items) => if c.may_shrink(a, ty) { c.t.keyof(ty) } else { c.shared_keys(a, items) }
         .Inter(items) => {
             if c.clash_of(a, ty) is .Some(_) { return ANY_KEY }
             // `T & {}` may be `never` once `T` is known, so this waits.
@@ -138,7 +135,7 @@ priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u3
     let named = c.key_from(index)
     if named is .Some(n) {
         let hidden = n.0.starts_with("#") && c.has_private(a, object, n.0)
-        if !hidden && c.prop(a, object, n.0) is .Some(p) { return .Some(c.read_type(p)) }
+        if !hidden && c.function_prop(a, object, n.0) is .Some(p) { return .Some(c.read_type(p)) }
         // An element of a tuple past those with a place of their own.
         let tuples = c.t.parts(object).all { p => c.t.kinds[p] is .Tuple { .. } }
         if tuples && object != NEVER {
@@ -267,6 +264,7 @@ priv fn Checker.inner_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
     let out = c.find_bound(a, ty)
     c.ops.gone_through.truncate(deep)
     let circular = c.ops.bounding[depth].1
+    if circular { let _ = c.ops.endless.insert(ty) }
     c.ops.bounding.truncate(depth)
     if circular && c.t.kinds[ty] is .Param { sym, name, .. } && name != "this" {
         if c.param_decl(a, sym) is .Some(decl) && !c.is_lib(decl) && c.bound_of(a, decl) is .Some(written) {
@@ -325,6 +323,8 @@ priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
             c.inner_bound(a, held)
         }
         .Cond { .. } => {
+            // `Exclude<T, T>` is `never`, not what `T` may be.
+            if c.simple_cond(a, ty) is .Some(s) && s != ty { return c.inner_bound(a, s) }
             let .Some(b) = c.cond_bound(a, ty) else { return .None }
             c.inner_bound(a, b)
         }
@@ -425,7 +425,7 @@ pub fn Checker.intersect(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
     let whole = c.t.intersection(ids)
     if std.mem.replace(mut c.t.crowded, false) {
         c.too_wide()
-        return ANY
+        return ERROR
     }
     if !c.t.is_union(whole) { return c.without_bound(a, whole) }
     let parts = c.t.parts(whole)
@@ -464,7 +464,7 @@ pub fn Checker.template_type(mut c: Checker, texts: Vec<str>, types: Vec<u32>) -
         if types[i] == NEVER { return NEVER }
         if c.t.kinds[types[i]] is .Later(_) { return types[i] }
         if !c.t.is_union(types[i]) { continue }
-        if c.cross_too_far(types) { return ANY }
+        if c.cross_too_far(types) { return ERROR }
         let out: Vec<u32> = []
         for p in c.t.parts(types[i]) {
             let each = types.clone()

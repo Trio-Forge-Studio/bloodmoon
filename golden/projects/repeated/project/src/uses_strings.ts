@@ -1,0 +1,16 @@
+import { n1, n2, n3, n4, n5, n6, n7, N8, N9, n10, n11, n12, n13, n14 } from "./strings";
+export const m1 = n1;
+export const m2 = n2;
+export const m3 = n3;
+export const m4 = n4;
+export const m5 = n5;
+export const m6 = n6();
+export const m7 = n7(undefined!);
+export const m8 = { ...new N8() };
+export const m9 = {} as N9;
+export const m10 = n10;
+export const m11 = n11;
+export const m12 = n12;
+export const m13 = n13;
+export const m14 = n14;
+export const m15 = { ...m9, a: 1 };

@@ -1,0 +1,64 @@
+// Translated from TypeScript's emitter.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// Names for what the source gives none, such as `_default` and `K_base`: the first of `K_base`,
+// `K_base_1`, `K_base_2` … that nothing in the file has.
+
+/// The name for the statement `s`, which is `base` when nothing else is called that.
+pub fn Writer.fresh_name(mut w: Writer, a: syntax.Ast, s: u32, base: str) -> str {
+    if w.made.lookup(s) is .Some(known) { return known }
+    let name = base.clone()
+    let n: u64 = 0
+    while w.is_taken(a, name) {
+        n += 1
+        name = "${base}_$n"
+    }
+    w.made.insert(s, name.clone())
+    name
+}
+
+/// Whether something in the file is called `name`, or something TypeScript has added to it.
+pub fn Writer.is_taken(w: Writer, a: syntax.Ast, name: str) -> bool {
+    for s in w.made.keys_view() { if w.made.lookup(s) is .Some(held) && held == name { return true } }
+    let at: u64 = 0
+    loop {
+        let from = w.src.find_from(name, at) ?? w.src.len()
+        if from == w.src.len() { return false }
+        at = from + name.len()
+        let is_part = (from > 0 && syntax.is_word_part(w.src.byte(from - 1))) || (at < w.src.len() && syntax.is_word_part(w.src.byte(at)))
+        if !is_part && w.is_name_at(a, from.to_u32(), name) { return true }
+    }
+}
+
+/// Whether the text at `at` is a name, and not in a comment or a string. TypeScript counts strings
+/// that name a property.
+priv fn Writer.is_name_at(w: Writer, a: syntax.Ast, at: u32, name: str) -> bool {
+    let inner = a.files[w.file].root
+    let size = w.src.len().to_u32() + 1
+    for id in 0..a.nodes.len() {
+        let i = id.to_u32()
+        if a.nodes[i].start > at || a.nodes[i].end <= at || a.nodes[i].end - a.nodes[i].start > size || a.file_of(i) != w.file { continue }
+        inner = i
+        size = a.nodes[i].end - a.nodes[i].start
+    }
+    if a.nodes[inner].data is .Str(_) | .TplText(_) {
+        if a.nodes[inner].end - a.nodes[inner].start != name.len().to_u32() + 2 { return false }
+        return match a.nodes[a.parent(inner)].data {
+            .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } | .EnumMember { key, .. } => key == inner
+            .PatItem { key: .Some(key), .. } => key == inner
+            .Index { index, .. } => index == inner
+            _ => false
+        }
+    }
+    if a.nodes[inner].data is .Tpl { .. } | .TTpl { .. } | .JsxText { .. } { return false }
+    // What is between the parts of a node are its words, its marks and comments.
+    let from = a.nodes[inner].start
+    for i in a.children(inner) { if a.nodes[i].end <= at && a.nodes[i].end > from { from = a.nodes[i].end } }
+    let i = from.to_u64()
+    while i <= at.to_u64() {
+        let end = comment_end(w.src, i)
+        if end > at.to_u64() && end > i { return false }
+        i = std.num.max(end, i + 1)
+    }
+    true
+}

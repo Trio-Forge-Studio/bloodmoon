@@ -69,7 +69,7 @@ function cargoTool({ id, label, pin, crate, binary, variants, reference, diverge
 	};
 }
 
-const BLOODMOON_EXE = path.join(TOOLS, "bloodmoon");
+export const BLOODMOON_EXE = path.join(TOOLS, "bloodmoon");
 const BLOODMOON_STAMP = path.join(TOOLS, "bloodmoon.json");
 
 export const COMPILERS = [
@@ -148,6 +148,11 @@ export const COMPILERS = [
 		...bloodmoon,
 		id: "bloodmoon-cores-1",
 		label: "Bloodmoon --cores 1",
+		// A stamp may name the program (`label`: "Bloodmoon 0.1.0-alpha.2", one that was published).
+		version: () => {
+			const { label = "Bloodmoon", ...stamp } = bloodmoon.version();
+			return { ...stamp, label: `${label} --cores 1` };
+		},
 		scenarios: ["full"],
 		build: dir => ({ file: BLOODMOON_EXE, args: ["--cores", "1", "-p", dir] }),
 		watch: undefined,

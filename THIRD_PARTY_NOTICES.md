@@ -52,7 +52,8 @@ The website in `site/` has notices of its own, for its theme and its fonts: [`si
 
 The parts of Bloodmoon that come from TypeScript are changed. They are translated from
 TypeScript into Blood and restructured around Bloodmoon's own tree and types. They are not
-TypeScript's files, and TypeScript's authors are not responsible for them.
+TypeScript's files, and TypeScript's authors are not responsible for them. Each such file in `check/`,
+`syntax/` and `dts/` says at its top which of TypeScript's files it comes from.
 
 TypeScript 5.9.3 has no `NOTICE` file. Its package ships `ThirdPartyNoticeText.txt`, which
 covers material in TypeScript from DefinitelyTyped, Unicode, the DOM and Web Background

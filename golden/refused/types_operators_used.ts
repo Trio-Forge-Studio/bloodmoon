@@ -46,7 +46,7 @@ type E1 = ExtractMembers<Part, number>; const a: undefined = undefined! as keyof
 // ---
 type E2 = ExcludeMembers<{ a: 1; b: string }, string>; const b: undefined = undefined! as E2;
 // ---
-const c: InstancePropertyNames<Part> = "Foo"; // wording: a type written in place, or an alias, is shown in short
+const c: InstancePropertyNames<Part> = "Foo";
 // ---
 const d: InstanceMethodNames<Part> = "Anchored";
 // ---

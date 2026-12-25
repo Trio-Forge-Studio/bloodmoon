@@ -1,0 +1,11 @@
+import type { K } from "./lib.ts";
+import type { Only } from "./only.d.ts";
+import * as sub from "./sub/index.ts";
+import required = require("./view.tsx");
+export declare const k: K & Only;
+export declare const made: sub.C;
+export declare const c: sub.C;
+export declare const h: import("./sub/hidden").Shown;
+export declare const s: sub.View;
+export declare const later: Promise<typeof required>;
+export type T = import("./lib.ts").K;

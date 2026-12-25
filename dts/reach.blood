@@ -56,6 +56,18 @@ priv fn Writer.imported(mut w: Writer, a: syntax.Ast, way: Way) -> str {
     "import(${quoted(shown, true)})"
 }
 
+/// `import("./file")` for a type written as `sym` of the module `file`, by what this file calls the
+/// module that it would name `sym` through.
+pub fn Writer.import_of(mut w: Writer, a: syntax.Ast, file: u32, sym: u32, what: check.Meaning) -> str {
+    let from = file
+    let top = sym
+    while top != check.NO_SYM && w.c.b.syms[top].home != check.NO_SYM { top = w.c.b.syms[top].home }
+    if top != check.NO_SYM && w.find_name(a, sym, what) is .None && w.way_to(a, top, if top == sym { what } else { .Space }) is .Some(way) { from = way.file }
+    let spec = w.spec_of(a, from)
+    if spec == "" { w.refuse("a type of another file has an `import()`") }
+    w.imported(a, Way { file: from, name: "", spec: move spec })
+}
+
 /// The file TypeScript would name `sym` through. `sym` is in no namespace.
 priv fn Writer.way_to(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning) -> Option<Way> {
     let s = w.c.b.syms[sym].clone()
@@ -104,8 +116,7 @@ priv fn Writer.best_way(w: Writer, a: syntax.Ast, home: u32, own: Way, sym: u32,
     .Some(ways[best].clone())
 }
 
-/// What `file` exports `sym` as, if it does. The name is "" when there is more than one, or when
-/// the file is what it exports.
+/// The first name that `file` exports `sym` as, if it does. The name is "" when the file is what it exports.
 priv fn Writer.way(w: Writer, a: syntax.Ast, file: u32, sym: u32, what: check.Meaning) -> Option<Way> {
     let found: Vec<str> = []
     if w.c.b.exports[file].at(check.EQUALS) is .Some(_) {
@@ -120,21 +131,45 @@ priv fn Writer.way(w: Writer, a: syntax.Ast, file: u32, sym: u32, what: check.Me
         if t.value == sym || t.ty == sym || t.space == sym { found.push(name.clone()) }
     }
     if found.len() == 0 { return .None }
-    .Some(Way { file, name: if found.len() == 1 { found[0].clone() } else { "" }, spec: w.spec_of(a, file) })
+    .Some(Way { file, name: found[0].clone(), spec: w.spec_of(a, file) })
 }
 
-/// The first name the module `whole` exports `sym` as.
-pub fn Writer.renamed(w: Writer, a: syntax.Ast, whole: u32, sym: u32) -> Option<str> {
+/// What `sym` is called in the module `whole`, which has a name here: by what its own declaration
+/// exports it as, or else by the first list that does. For what is in `sym`, `holds`, TypeScript
+/// goes through a list first.
+pub fn Writer.renamed(w: Writer, a: syntax.Ast, whole: u32, sym: u32, holds: bool) -> Option<str> {
     if !(w.c.b.syms[whole].kind is .Module) { return .None }
     let file = w.c.b.module_of(a, w.c.b.syms[whole].decls[0])
+    let listed: Option<str> = .None
+    let own: Option<str> = .None
     for name in w.c.b.names_of(file) {
-        // TypeScript passes over a default that is something with a name of its own.
-        if name == "default" && w.c.b.exports[file].at(name) is .Some(i) && (w.c.b.exports[file].list[i].from is .Some(_) || w.c.b.is_listed(w.c.b.exports[file].list[i])) { continue }
         let seen: Vec<(u32, str)> = []
         let t = w.c.b.exported(file, name, mut seen)
-        if t.value == sym || t.ty == sym || t.space == sym { return .Some(name.clone()) }
+        if t.value != sym && t.ty != sym && t.space != sym { continue }
+        let files: Vec<u32> = []
+        if is_declared_as(w.c.b, file, name, mut files) {
+            if own is .None { own = .Some(name.clone()) }
+        } else if listed is .None && name != "default" {
+            // TypeScript passes over a default that is something with a name of its own.
+            listed = .Some(name.clone())
+        }
     }
-    .None
+    if own is .None || (holds && listed is .Some(_)) { listed } else { own }
+}
+
+/// Whether what `file` exports as `name` is declared as that, there or in a file whose exports it
+/// has all, and not by a list or an expression.
+priv fn is_declared_as(b: check.Bound, file: u32, name: str, mut seen: Vec<u32>) -> bool {
+    if file == check.NO_SYM || seen.contains(file) { return false }
+    seen.push(file)
+    if b.exports[file].at(name) is .Some(i) {
+        let e = b.exports[file].list[i].clone()
+        return e.from is .None && !b.is_listed(e)
+    }
+    for s in b.exports[file].stars {
+        if is_declared_as(b, s.file, name, mut seen) { return true }
+    }
+    false
 }
 
 /// What the import `near` calls `sym`, which its file exports beside the value that it is (`export =`).
@@ -177,7 +212,36 @@ priv fn Writer.spec_of(w: Writer, a: syntax.Ast, file: u32) -> str {
         return if name == "" && !rojo.is_under(a.files[w.file].path, around) { place_of(a.files[w.file].path, path, false) } else { name }
     }
     if w.naming.has_roots || !rojo.is_under(path, w.naming.dir) { return "" }
-    place_of(a.files[w.file].path, path, false)
+    match ending_in(a, w.file) {
+        .None => place_of(a.files[w.file].path, path, false)
+        // A declaration file has no such name.
+        .Ts => {
+            let near = place_of(a.files[w.file].path, path, true)
+            if path.ends_with(".d.ts") { near } else if path.ends_with(".tsx") { "$near.tsx" } else { "$near.ts" }
+        }
+        // What `jsx` says decides the name of the other.
+        .Js => if path.ends_with(".tsx") { "" } else { "${place_of(a.files[w.file].path, path, true)}.js" }
+    }
+}
+
+/// The endings of the module names that TypeScript writes in a file.
+priv enum Ending { None, Js, Ts }
+
+/// The ending that the file `at` gives the files it imports itself: where names such as `./a.ts` are
+/// allowed, that when any is, and else what the first has, for which `./a.ts` counts as `./a.js`.
+priv fn ending_in(a: syntax.Ast, at: u64) -> Ending {
+    let is_js = false
+    let is_allowed = a.files[at].rules.ts_names
+    for id in a.specs(at) {
+        let name = a.spec_text(id)
+        if name != "." && name != ".." && !name.starts_with("./") && !name.starts_with("../") { continue }
+        let js = name.ends_with(".js") || name.ends_with(".jsx")
+        let ts = name.ends_with(".ts") || name.ends_with(".tsx")
+        if !is_allowed { return if js || ts { .Js } else { .None } }
+        if ts { return .Ts }
+        if js { is_js = true }
+    }
+    if is_js { .Js } else { .None }
 }
 
 priv fn in_package(path: str) -> bool { path.contains("/node_modules/") }

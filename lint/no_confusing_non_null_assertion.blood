@@ -1,0 +1,20 @@
+namespace lint
+
+/// `@typescript-eslint/no-confusing-non-null-assertion`: a `!` right before `=`, `==`, `===`, `in` or
+/// `instanceof`, where it looks like a part of the operator or like a `not`.
+priv fn no_confusing_non_null_assertion(mut l: Look, a: syntax.Ast, id: u32) {
+    let (left, text) = match a.nodes[id].data {
+        .Assign { op: .Set, left, .. } => (left, "Confusing combination of non-null assertion and assignment like `a! = b`, which looks very similar to `a != b`.")
+        .Binary { op: .Eq | .LooseEq, left, .. } => (left, "Confusing combination of non-null assertion and equality test like `a! == b`, which looks very similar to `a !== b`.")
+        .Binary { op: .In, left, .. } => (left, looks_like_not("in"))
+        .Binary { op: .InstanceOf, left, .. } => (left, looks_like_not("instanceof"))
+        _ => return
+    }
+    // The left side may only end with it, as `1 + a!` does. In `(a!) = b` a parenthesis stands between.
+    if !a.text(left).ends_with("!") || is_default(a, id) { return }
+    l.report(a, id, text, .None)
+}
+
+priv fn looks_like_not(op: str) -> str {
+    "Confusing combination of non-null assertion and `$op` operator like `a! $op b`, which might be misinterpreted as `!(a $op b)`."
+}

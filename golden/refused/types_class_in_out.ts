@@ -16,7 +16,7 @@ interface A<in T> { a: 1 } declare const a: A<1>; const b: A<number> = a; const 
 interface A<in out T> { a: T } declare const a: A<1>; const b: A<number> = a;
 class A<in out T> { a!: T; } declare const a: A<1>; const b: A<number> = a;
 type A<in out T> = { a: T }; declare const a: A<1>; const b: A<number> = a;
-type A<in out T> = () => T; declare const a: A<1>; const b: A<number> = a; // missed: what it says of its own is not checked
+type A<in out T> = () => T; declare const a: A<1>; const b: A<number> = a;
 class A<out in T> { a!: T; }
 class A<in in T> { a!: T; } class B<out out T> { a!: T; }
 function f<in T>(t: T) {} class A { m<out T>(t: T) {} } type F = <in T>(t: T) => void; interface I { m<in T>(): void; <in T>(): void; new <out T>(): void }

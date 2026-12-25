@@ -1,12 +1,15 @@
-// node golden/conformance.mjs [--save] [--no-build] [--refresh] [TEXT]
+// node golden/conformance.mjs [--save] [--no-build] [--refresh] [--one-core] [TEXT]
 // Compiles every file of roblox-ts's own test suite with Bloodmoon, as one program over the real
 // @rbxts declarations, and says how many come out as stock roblox-ts has them.
 // Exits with 1 when a file that `conformance.txt` counts as
 // the same no longer is. The cases are the `it(...)` of the tests, each compiled on its own, and
 // the snippets are the programs inside roblox-ts's tests of its compiler.
+// The suite is then built as a project too, with one core and with four, for which Bloodmoon splits it into groups:
+// both have to give the same files, messages, order of messages and exit code.
 //   --save      write the numbers to `conformance.txt`
 //   --no-build  use the `bloodmoon.exe` that is there
 //   --refresh   compile the roblox-ts side again; it is otherwise done only when its input changed
+//   --one-core  leave out the builds as a project
 //   TEXT        only the files and cases whose path contains TEXT, with the first difference of each
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -338,3 +341,34 @@ if (lost.length) {
 	process.exitCode = 1;
 }
 if (flag("--save")) fs.writeFileSync(board, summary);
+
+/// What a build of these files of the suite as a project gives with so many cores.
+const built = (list, cores) => {
+	const config = path.join(suite, "tsconfig.cores.json");
+	const out = path.join(suite, "out");
+	fs.writeFileSync(config, JSON.stringify({ extends: "./tsconfig.json", include: [], files: ["src/services.d.ts", ...list.map(f => `src/${f}`)] }));
+	fs.rmSync(out, { recursive: true, force: true });
+	const done = spawnSync(exe, ["--cores", String(cores), "--allowCommentDirectives", "-p", config], { cwd: suite, encoding: "utf8", timeout: 120_000, maxBuffer: 1 << 28 });
+	fs.rmSync(config);
+	const files = new Map((fs.existsSync(out) ? walk(out) : []).map(f => [slashes(path.relative(out, f)), fs.readFileSync(f, "latin1")]));
+	return { end: done.error?.code ?? done.signal ?? `exit code ${done.status}`, said: `${done.stdout}\n${done.stderr}`.replace(/\b\d+(\.\d+)? ?m?s\b/g, "<time>").split("\n"), files };
+};
+if (!flag("--one-core")) {
+	// A type error keeps roblox-ts's own refusals back, and either keeps the files back. The test of project
+	// references would need those projects built first.
+	const typed = everything.filter(f => !f.includes("projectReferences") && (answers.get(f).ok || (answers.get(f).text && problems(answers.get(f).text).every(p => !p.code))));
+	const parts = { "all files": everything, "those without type errors": typed, "those that compile": typed.filter(f => answers.get(f).ok) };
+	for (const [name, list] of Object.entries(parts)) {
+		const [one, four] = [1, 4].map(cores => built(list, cores));
+		const found = [];
+		if (name === "those that compile" && one.files.size === 0) found.push(`nothing is written, so nothing was compared: ${one.said.find(l => l)}`);
+		if (one.end !== four.end) found.push(`${one.end}, with 4 cores ${four.end}: ${four.said.filter(l => l).at(-1)}`);
+		const n = one.said.findIndex((l, i) => l !== four.said[i]);
+		if (n >= 0 || one.said.length !== four.said.length) found.push(`message ${n + 1}: ${one.said[n]}\n    with 4 cores: ${four.said[n < 0 ? one.said.length : n]}`);
+		for (const f of new Set([...one.files.keys(), ...four.files.keys()])) if (one.files.get(f) !== four.files.get(f)) found.push(f);
+		console.log(`As a project, ${name}: ${one.end}, ${one.said.length} lines of messages, ${one.files.size} files${found.length ? "" : ", the same with 4 cores"}`);
+		if (!found.length) continue;
+		console.log(`OTHER WITH 4 CORES, ${found.length} differences\n${found.slice(0, 10).map(l => `  ${l}`).join("\n")}`);
+		process.exitCode = 1;
+	}
+}

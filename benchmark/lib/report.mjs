@@ -1,4 +1,6 @@
 // The Markdown table of a run's results.
+import { TENTH, drift } from "./steady.mjs";
+
 const s = x => (x === undefined || Number.isNaN(x) ? "—" : x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2));
 const mib = x => (x === undefined ? "—" : `${(x / 1048576).toFixed(0)}`);
 const percent = x => `${(x * 100).toFixed(1)}%`;
@@ -51,7 +53,6 @@ function watchMemory(watch, results) {
 // that waits (on the disk, on other processes) shows it as wall time above its CPU time.
 function summary(results) {
 	const lines = [];
-	const marks = footnotes();
 	const order = ["full", "noop", "leaf", "hub", "hubType"].filter(k => results.settings.scenarios?.includes(k) ?? true);
 	const head = order.flatMap(k => [`${SCENARIOS[k]} wall`, "CPU"]);
 	lines.push("## Summary", "", "Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written, and the CPU it takes while nothing changes, in percent of one core.", "");
@@ -60,46 +61,48 @@ function summary(results) {
 		for (const [variant, vr] of Object.entries(sr.variants)) {
 			for (const [id, entry] of Object.entries(vr)) {
 				if (id === "watch") continue;
-				// Of another day: marked, and explained under the table.
-				const old = entry.earlier;
-				const mark = old ? marks.of(old) : "";
 				const cells = order.flatMap(k => {
 					const r = entry.scenarios[k];
-					if (old?.scenarios[k]) return [s(old.scenarios[k].wall.median) + mark, s(old.scenarios[k].cpu.median) + mark];
 					if (!r || entry.untimed) return ["—", "—"];
 					return r.complete && r.right ? [s(r.wall.median), s(r.cpu.median)] : ["not a time", "—"];
 				});
 				const full = entry.scenarios.full;
 				const watch = edit => {
 					const w = vr.watch?.find(x => x.compiler === id && x.edit === edit);
-					const was = old?.watch?.find(x => x.edit === edit);
-					return w?.wall ? s(w.wall.median) : was ? s(was.wall.median) + mark : "—";
+					return w?.wall ? s(w.wall.median) : "—";
 				};
 				const idle = vr.watch?.find(x => x.compiler === id && x.edit === "idle");
 				const verdicts = entry.untimed ? [`reference, ${vr.watch?.some(x => x.compiler === id && x.wall) ? "only its leaf edit in watch mode" : "not"} timed in this series`] : [...new Set(Object.keys(entry.scenarios).map(k => verdict(entry, k)))];
-				lines.push(`| ${size} | ${variant} | ${results.versions[id].label} | ${cells.join(" | ")} | ${full?.complete && full.right && !entry.untimed ? mib(full.rss.median) : old?.scenarios.full ? mib(old.scenarios.full.rss.median) + mark : "—"} | ${watch("leaf")} | ${watch("hub")} | ${watch("hubType")} | ${idle ? percent(idle.share) : "—"} | ${verdicts.join("; ")} |`);
+				lines.push(`| ${size} | ${variant} | ${results.versions[id].label} | ${cells.join(" | ")} | ${full?.complete && full.right && !entry.untimed ? mib(full.rss.median) : "—"} | ${watch("leaf")} | ${watch("hub")} | ${watch("hubType")} | ${idle ? percent(idle.share) : "—"} | ${verdicts.join("; ")} |`);
 			}
 		}
 	}
-	lines.push("", ...marks.notes(results));
+	lines.push("");
 	return lines;
 }
 
-// `*`, `**`: one for each earlier series times are taken from.
-function footnotes() {
-	const seen = new Map();
-	const id = old => `${old.results}:${old.file}`;
-	return {
-		of(old) {
-			if (!seen.has(id(old))) seen.set(id(old), { old, mark: "\\*".repeat(seen.size + 1) });
-			return seen.get(id(old)).mark;
-		},
-		notes: results =>
-			[...seen.values()].flatMap(({ old, mark }) => [
-				`${mark} Not timed in this series, but in the one of ${old.started.slice(0, 16).replace("T", " ")} UTC (\`git show ${old.results}:benchmark/results/${old.file}\`), on the game of commit ${old.game}${old.game === results.game ? ", which is the game of this series too" : ""}, with the same versions. Other load, so compare it with less trust than two times of one series.`,
-				"",
-			]),
-	};
+/** How quiet the machine was, by `lib/quiet.mjs`. */
+export const quietness = ({ others: o }) => `${o.during > o.limit || o.before > o.limit || o.after > o.limit ? "Not quiet" : "Quiet during the series"}: other programs used ${o.before.toFixed(2)} cores before it, ${o.during.toFixed(2)} at most during the counted builds of one compiler in one scenario, and ${o.after.toFixed(2)} after it, by the kernel's count. A build during which they used more than ${o.limit} does not count and was made again${o.again === undefined ? "" : `: ${o.again} of ${o.builds}`}.`;
+
+/** How many builds of each compiler were made again, so that anybody sees whether that favours one. */
+function madeAgain(results) {
+	if (!results.machine.others?.again) return [];
+	const each = Object.entries(results.versions).flatMap(([id, { label }]) => {
+		const all = Object.values(results.sizes).flatMap(z => Object.values(z.variants).flatMap(vr => Object.values(vr[id]?.scenarios ?? {}).flatMap(r => r.runs)));
+		return all.length === 0 ? [] : [`${label} ${all.filter(b => b.disturbed).length} of ${all.length}`];
+	});
+	return [`Builds that did not count and were made again, as other programs were at work: ${each.join(", ")}.`, ""];
+}
+
+/** Whether the machine kept its speed, by the fixed program of `lib/steady.mjs`. */
+function steadiness({ steady }) {
+	if (!steady) return [];
+	const { points, program, size } = steady;
+	const [wall, cpu] = [drift(points, "wall"), drift(points, "cpu")];
+	const times = points.map(p => `${s(p.wall)} s (${p.moment})`).join(", ");
+	const by = `${percent(wall)} of wall and ${percent(cpu)} of CPU time`;
+	const said = wall > TENTH || cpu > TENTH ? `**The machine did not keep its speed**: from its fastest to its slowest it took ${by} more. This series is to be taken again.` : `The machine kept its speed: from its fastest to its slowest it took ${by} more.`;
+	return [`One fixed program, Bloodmoon ${program.commit.slice(0, 40)}, built the plain ${size} game in turns with the rest: ${times}. ${said} Times of another series are not to be compared with these.`, ""];
 }
 
 export function writeReport(results) {
@@ -109,11 +112,14 @@ export function writeReport(results) {
 	lines.push(
 		`Machine: ${m.host}, ${m.distro ?? m.os}, ${m.cpu}, ${m.logicalCpus} logical CPUs${m.cgroupCpuLimit ? `, limited to ${m.cgroupCpuLimit} CPUs` : ""}, ${(m.memory / 2 ** 30).toFixed(0)} GiB. ${m.note}`,
 		"",
-		`Load average at the start: ${m.load.one.toFixed(2)} / ${m.load.five.toFixed(2)} / ${m.load.fifteen.toFixed(2)}${m.loadAfter ? `; at the end: ${m.loadAfter.one.toFixed(2)} / ${m.loadAfter.five.toFixed(2)} / ${m.loadAfter.fifteen.toFixed(2)}` : ""}. Each timed build also records the one-minute load when it started (in the JSON).`,
+		`Load average at the start: ${m.load.one.toFixed(2)} / ${m.load.five.toFixed(2)} / ${m.load.fifteen.toFixed(2)}${m.loadAfter ? `${m.loadDuring ? `; when a build started: ${m.loadDuring.min.toFixed(2)} to ${m.loadDuring.max.toFixed(2)}` : ""}; at the end: ${m.loadAfter.one.toFixed(2)} / ${m.loadAfter.five.toFixed(2)} / ${m.loadAfter.fifteen.toFixed(2)}` : ""}. Each timed build also records the one-minute load when it started (in the JSON).`,
 		"",
 		`Runs: ${results.settings.runs} of each scenario, interleaved across compilers. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.${results.settings.slot ? " The warm-ups, each scenario (its rounds, interleaved) and each round of watch mode ran while the machine's queue held back every other build; work outside the queue could still run." : ""}`,
 		"",
 	);
+	lines.push(...madeAgain(results));
+	if (results.notKept) lines.push(`**Not a series to keep**: ${results.notKept.join("; ")}.`, "");
+	lines.push(...steadiness(results));
 	lines.push(...summary(results));
 	lines.push("## Versions", "", "| Compiler | Versions |", "|---|---|");
 	for (const [id, v] of Object.entries(results.versions)) {
@@ -143,10 +149,10 @@ export function writeReport(results) {
 			}
 			lines.push("");
 			if (vr.watch) {
-				lines.push(`Watch mode, from saving the file to its Luau being written.${results.settings.watch === "together" ? " All the watchers of a variant ran at once, and each edit was given to one after the other. The output after each edit is compared with that of the reference's own watcher, where it ran." : ""}`, "", "| Compiler | Edit | Seconds | Output |", "|---|---|---|---|");
+				lines.push(`Watch mode, from saving the file to its Luau being written.${results.settings.watch === "together" ? " All the watchers of a variant ran at once, and each edit was given to one after the other. The output after each edit is compared with that of the reference's own watcher, where it ran." : ""}`, "", "| Compiler | Edit | Seconds | CPU s | Output |", "|---|---|---|---|---|");
 				for (const w of vr.watch) {
-					if (w.edit === "idle") lines.push(`| ${results.versions[w.compiler].label} | none, for ${w.window.toFixed(0)} s | — | ${s(w.cpu)} s of CPU: ${percent(w.share)} of one core |`);
-					else lines.push(`| ${results.versions[w.compiler].label} | ${WATCH_EDITS[w.edit] ?? w.edit} | ${w.wall ? range(w.wall) : "—"} | ${[w.check ? (w.check.unexplained + w.check.missing + w.check.extra > 0 ? "**wrong**: " : "") + counts(w.check) : results.versions[w.compiler] && vr[w.compiler]?.reference ? "output not compared" : "", w.note].filter(Boolean).join("; ")} |`);
+					if (w.edit === "idle") lines.push(`| ${results.versions[w.compiler].label} | none, for ${w.window.toFixed(0)} s | — | ${s(w.cpu)} | ${percent(w.share)} of one core |`);
+					else lines.push(`| ${results.versions[w.compiler].label} | ${WATCH_EDITS[w.edit] ?? w.edit} | ${w.wall ? range(w.wall) : "—"} | ${w.cpu ? range(w.cpu) : "—"} | ${[w.check ? (w.check.unexplained + w.check.missing + w.check.extra > 0 ? "**wrong**: " : "") + counts(w.check) : results.versions[w.compiler] && vr[w.compiler]?.reference ? "output not compared" : "", w.note].filter(Boolean).join("; ")} |`);
 				}
 				lines.push("");
 				lines.push(...watchMemory(vr.watch, results));
