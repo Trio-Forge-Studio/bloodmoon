@@ -28,7 +28,9 @@ pub struct Matching {
     bivariant: bool = false
     /// The best priority given out since it was last reset.
     best: i64 = NONE
-    visited: Map<str, i64> = Map.new()
+    visited: Map<(u32, u32), i64> = Map.new()
+    /// The targets that one of `params` occurs in, of those looked at so far.
+    open: Map<u32, bool> = Map.new()
     depth: u64 = 0
     /// The references whose arguments are being matched.
     refs: Vec<(u32, u32)> = []
@@ -204,7 +206,12 @@ priv fn Checker.match_pairs(mut c: Checker, a: syntax.Ast, mut sources: Vec<u32>
 }
 
 pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, mut m: Matching) {
-    if !c.t.mentions(wanted, m.params) || c.is_no_infer(wanted) { return }
+    if !m.open.contains(wanted) {
+        if !c.t.mentions(wanted, m.params) { return }
+        m.open.insert(wanted, true)
+    }
+    if c.is_no_infer(wanted) { return }
+    c.ops.matched += 1
     // It is no `never` that anything could be.
     if given == SILENT { return }
     if c.ops.held.len() > 0 {
@@ -264,23 +271,20 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
     if want is .Access { object, index } {
         if c.simpler(a, target) is .Some(s) && s != target {
             c.match_in(a, source, s, mut m)
-            return
-        }
-        // `(T & { a: string })[K]` is `T[K] & { a: string }[K]` here, though not elsewhere.
-        if c.is_generic_index(a, index) && c.t.kinds[object] is .Inter(_) | .Union(_) {
+        } else if c.is_generic_index(a, index) && c.t.kinds[object] is .Inter(_) | .Union(_) {
+            // `(T & { a: string })[K]` is `T[K] & { a: string }[K]` here, though not elsewhere.
             let whole = c.t.is_union(object)
             let out: Vec<u32> = []
             for i in if whole { c.t.parts(object) } else { c.t.inter_parts(object) } {
                 if c.access_by(a, i, index, c.t.unsure.contains(target)) is .Some(held) { out.push(held) }
             }
             if out.len() > 0 { c.match_in(a, source, if whole { c.t.union(out) } else { c.t.intersection(out) }, mut m) }
-            return
         }
         if have is .Access { object: from, index: by } {
             c.match_in(a, from, object, mut m)
             c.match_in(a, by, index, mut m)
+            return
         }
-        return
     }
     if want is .Ref { sym, args, name } && have is .Ref { sym: other, args: mine, .. } {
         if sym == other || (name != "" && c.is_list(source) && c.is_list(target)) {
@@ -348,7 +352,7 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         return
     }
     if have is .Union(items) {
-        for s in items { c.match_in(a, s, target, mut m) }
+        for s in c.told_apart(a, items, target) { c.match_in(a, s, target, mut m) }
         return
     }
     if want is .Tpl { texts, types } {
@@ -373,7 +377,7 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
 
 /// Starts on a pair, unless it was matched before. Answers what `leave` needs.
 priv fn enter(source: u32, target: u32, mut m: Matching) -> Option<i64> {
-    let key = "$source,$target"
+    let key = (source, target)
     if m.visited.lookup(key) is .Some(known) {
         m.best = std.num.min(m.best, known)
         return .None
@@ -391,9 +395,43 @@ priv fn enter(source: u32, target: u32, mut m: Matching) -> Option<i64> {
 }
 
 priv fn leave(source: u32, target: u32, outer: i64, mut m: Matching) {
-    m.visited.insert("$source,$target", m.best)
+    m.visited.insert((source, target), m.best)
     m.best = std.num.min(m.best, outer)
     m.depth -= 1
+}
+
+/// Those of `sources` that `target` can tell apart. Nothing is inferred for a `T[K]`, which is only compared
+/// with the properties of each, and all strings have those of `String`. Each of the two hundred names of
+/// a `BrickColor` would meet each of two hundred conditions.
+priv fn Checker.told_apart(mut c: Checker, a: syntax.Ast, sources: Vec<u32>, target: u32) -> Vec<u32> {
+    if sources.len() == 1 || !c.is_only_compared(a, target) { return sources.clone() }
+    let out: Vec<u32> = []
+    let text = false
+    let number = false
+    for s in sources {
+        if c.t.kinds[s] is .StrLit { .. } {
+            if !text { out.push(s) }
+            text = true
+        } else if c.t.kinds[s] is .NumLit { .. } {
+            if !number { out.push(s) }
+            number = true
+        } else {
+            out.push(s)
+        }
+    }
+    out
+}
+
+/// Whether `ty` is a `T[K]`, or a union of such once more is known of it.
+priv fn Checker.is_only_compared(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let .Access { object, .. } = c.t.kinds[ty] else { return false }
+    let known = c.simpler(a, ty) ?? ty
+    if known == ty { return !(c.t.kinds[object] is .Inter(_) | .Union(_)) }
+    for part in c.t.parts(known) {
+        if c.t.kinds[part] is .Access { .. } && part != ty && c.is_only_compared(a, part) { continue }
+        return false
+    }
+    true
 }
 
 priv fn Checker.match_union(mut c: Checker, a: syntax.Ast, source: u32, targets: Vec<u32>, mut m: Matching) {
@@ -404,7 +442,7 @@ priv fn Checker.match_union(mut c: Checker, a: syntax.Ast, source: u32, targets:
     let circular = false
     for t in targets {
         if bare.contains(t) { continue }
-        for s in sources {
+        for s in c.told_apart(a, sources, t) {
             let outer = m.best
             m.best = NONE
             c.match_in(a, s, t, mut m)
@@ -601,7 +639,8 @@ priv fn Checker.match_objects(mut c: Checker, a: syntax.Ast, source: u32, target
         }
         if root.renamed is .None && !c.is_keyed_by_checked(a, node, keys) && c.match_mapped(a, source, target, keys, mut m) { return }
     }
-    if c.is_unrelated(a, source, target) { return }
+    // Nothing is inferred for `T[K]`, but TypeScript has compared the two by then.
+    if c.is_unrelated(a, source, target) || want is .Access { .. } { return }
     if want is .Tuple { items, form } && c.is_list(source) {
         // Roblox's arrays have no `length`, and a readonly tuple no `push`: TypeScript takes the
         // two for unrelated, and infers nothing.
@@ -613,9 +652,10 @@ priv fn Checker.match_objects(mut c: Checker, a: syntax.Ast, source: u32, target
         c.match_indexes(a, source, target, mut m)
         return
     }
-    for p in c.all_props(a, target) {
-        if !c.t.mentions(p.ty, m.params) { continue }
-        if c.prop(a, source, p.name) is .Some(mine) {
+    for head in c.prop_names(a, target) {
+        if c.prop(a, source, head.name) is .Some(mine) {
+            let p = c.prop(a, target, head.name) ?? head.clone()
+            if !c.t.mentions(p.ty, m.params) { continue }
             // What `?` adds is not part of what the property holds.
             let given = c.without_mark(mine)
             let slot = c.without_mark(p)
@@ -686,12 +726,12 @@ priv fn Checker.match_mapped(mut c: Checker, a: syntax.Ast, source: u32, target:
             if c.unmapped(a, source, target, of) is .Some(back) { c.match_with(a, back, of, more, mut m) }
             true
         }
-        .Param { bound, .. } => {
+        .Param { .. } => {
             // The `...rest` of a pattern gives no key.
             let is_pattern = c.t.kinds[source] is .Object(shape) && (c.t.shapes[shape].pattern || c.t.shapes[shape].was_pattern)
             let named = if is_pattern { c.t.union([c.key_type(p) for p in c.key_names(a, source)]) } else { c.keyof(a, source) }
             c.match_with(a, named, keys, KEYS, mut m)
-            if bound is .Some(b) && c.match_mapped(a, source, target, b, mut m) { return true }
+            if c.bound(a, keys) is .Some(b) && c.match_mapped(a, source, target, b, mut m) { return true }
             let types: Vec<u32> = []
             for p in c.all_props(a, source) { types.push(c.read_type(p)) }
             for i in c.indexes_of(a, source) { types.push(i.ty) }
@@ -960,23 +1000,22 @@ priv fn Checker.match_sig(mut c: Checker, a: syntax.Ast, mine: u32, wanted: u32,
 
 /// Matches the parameters of two signatures by position.
 pub fn Checker.each_param(mut c: Checker, a: syntax.Ast, mine: u32, wanted: u32, mut m: Matching) {
-    let give = c.param_list(a, mine)
-    let take = c.param_list(a, wanted)
-    let give_rest = give.len() > 0 && give[give.len() - 1].rest
-    let take_rest = take.len() > 0 && take[take.len() - 1].rest
-    let plain = if take_rest { take.len() - 1 } else { take.len() }
-    let count = if give_rest { plain } else { std.num.min(give.len(), plain) }
+    let give_rest = c.has_rest(mine)
+    let take_rest = c.has_rest(wanted)
+    let plain = if take_rest { c.param_count(wanted) - 1 } else { c.param_count(wanted) }
+    let count = if give_rest { plain } else { std.num.min(c.param_count(mine), plain) }
     let my_self = c.t.sigs[mine].this_ty
     let their_self = c.t.sigs[wanted].this_ty
     if my_self is .Some(x) && their_self is .Some(y) { c.match_from(a, x, y, mut m) }
     for i in 0..count {
-        let .Some(x) = c.listed_at(a, give, i) else { break }
-        let .Some(y) = c.listed_at(a, take, i) else { break }
+        let .Some(x) = c.param_at(a, mine, i) else { break }
+        let .Some(y) = c.param_at(a, wanted, i) else { break }
         c.match_from(a, x, y, mut m)
     }
     if take_rest {
-        let rest = c.rest_from(a, give, count)
-        c.match_from(a, rest, take[take.len() - 1].ty, mut m)
+        let rest = c.rest_from(a, c.param_list(a, mine), count)
+        let take = c.param_list(a, wanted)
+        c.match_from(a, rest, take[take.len() - 1].held, mut m)
     }
 }
 
@@ -989,22 +1028,25 @@ priv fn Checker.match_from(mut c: Checker, a: syntax.Ast, source: u32, target: u
 }
 
 /// The parameters of a signature, with a rest parameter that is a tuple spelled out.
-pub fn Checker.param_list(mut c: Checker, a: syntax.Ast, sig: u32) -> Vec<SigParam> { c.spelled_out(a, c.t.sigs[sig].params.clone()) }
+pub fn Checker.param_list(mut c: Checker, a: syntax.Ast, sig: u32) -> Vec<SigParam> {
+    c.read_params(a, sig)
+    c.spelled_out(a, c.t.sigs[sig].params.clone())
+}
 
 /// `params`, with a rest parameter that is a tuple spelled out.
 pub fn Checker.spelled_out(mut c: Checker, a: syntax.Ast, params: Vec<SigParam>) -> Vec<SigParam> {
     let out = params.clone()
     if out.len() == 0 || !out[out.len() - 1].rest { return out }
     let last = out[out.len() - 1].clone()
-    let kind = c.t.kinds[last.ty].clone()
+    let kind = c.t.kinds[last.held].clone()
     let .Tuple { items, form } = kind else { return out }
     out.truncate(out.len() - 1)
     let fixed = c.tuple_fixed(items, form)
     for i in 0..fixed {
         let label = c.t.forms[form].names.get_cloned(i) ?? ""
-        out.push(SigParam { name: move label, ty: items[i], opt: c.t.elem(form, i) is .Opt, rest: false })
+        out.push(SigParam { name: move label, held: items[i], opt: c.t.elem(form, i) is .Opt, rest: false })
     }
-    if fixed < items.len() { out.push(SigParam { name: c.t.forms[form].names.get_cloned(fixed) ?? "", ty: c.tuple_slice(a, items, form, fixed, items.len()), opt: false, rest: true }) }
+    if fixed < items.len() { out.push(SigParam { name: c.t.forms[form].names.get_cloned(fixed) ?? "", held: c.tuple_slice(a, items, form, fixed, items.len()), opt: false, rest: true }) }
     out
 }
 
@@ -1013,8 +1055,8 @@ pub fn Checker.listed_at(mut c: Checker, a: syntax.Ast, list: Vec<SigParam>, i: 
     let n = list.len()
     if n > 0 && list[n - 1].rest && i >= n - 1 {
         let at = c.t.num_lit("${i - (n - 1)}", false)
-        let kind = c.t.kinds[list[n - 1].ty].clone()
-        let .Union(lists) = kind else { return c.access(a, list[n - 1].ty, at) }
+        let kind = c.t.kinds[list[n - 1].held].clone()
+        let .Union(lists) = kind else { return c.access(a, list[n - 1].held, at) }
         let types: Vec<u32> = []
         for l in lists {
             // A list that is too short gives `undefined`.
@@ -1027,15 +1069,15 @@ pub fn Checker.listed_at(mut c: Checker, a: syntax.Ast, list: Vec<SigParam>, i: 
         return if types.len() == 0 { .None } else { .Some(c.t.union(types)) }
     }
     if i >= n { return .None }
-    .Some(if list[i].opt { c.t.union([list[i].ty, UNDEFINED]) } else { list[i].ty })
+    .Some(if list[i].opt { c.t.union([list[i].held, UNDEFINED]) } else { list[i].held })
 }
 
 /// The parameters from `from` on, as the tuple or array a rest parameter would take.
 pub fn Checker.rest_from(mut c: Checker, a: syntax.Ast, list: Vec<SigParam>, from: u64) -> u32 {
     let n = list.len()
     if n > 0 && list[n - 1].rest && from + 1 >= n {
-        if from + 1 == n { return list[n - 1].ty }
-        return c.array_of(c.access(a, list[n - 1].ty, NUM) ?? ANY)
+        if from + 1 == n { return list[n - 1].held }
+        return c.array_of(c.access(a, list[n - 1].held, NUM) ?? ANY)
     }
     let least: u64 = 0
     for i in 0..n {
@@ -1044,7 +1086,7 @@ pub fn Checker.rest_from(mut c: Checker, a: syntax.Ast, list: Vec<SigParam>, fro
     let types: Vec<u32> = []
     let form = Form {}
     for i in from..n {
-        types.push(if list[i].opt && i < least { c.t.union([list[i].ty, UNDEFINED]) } else { list[i].ty })
+        types.push(if list[i].opt && i < least { c.t.union([list[i].held, UNDEFINED]) } else { list[i].held })
         form.flags.push(if list[i].rest { Elem.Variadic } else if i < least { Elem.Req } else { Elem.Opt })
         // A pattern gives its place no name.
         form.names.push(if list[i].name.starts_with("{") || list[i].name.starts_with("[") { "" } else { list[i].name.clone() })
@@ -1061,9 +1103,9 @@ priv fn Checker.match_indexes(mut c: Checker, a: syntax.Ast, source: u32, target
         if !c.t.mentions(want.ty, m.params) { continue }
         if c.has_open_index(source) {
             let types: Vec<u32> = []
-            for p in c.all_props(a, source) {
+            for p in c.prop_names(a, source) {
                 let key = c.key_type(p)
-                if c.key_applies(a, key, want.key) { types.push(p.ty) }
+                if c.key_applies(a, key, want.key) && c.prop(a, source, p.name) is .Some(held) { types.push(held.ty) }
             }
             for i in c.indexes_of(a, source) {
                 if c.key_applies(a, i.key, want.key) { types.push(i.ty) }

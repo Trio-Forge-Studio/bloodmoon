@@ -1,0 +1,95 @@
+namespace lint
+
+/// `@typescript-eslint/no-duplicate-type-constituents`: `A | A` and `A & A`, also where only the types are the same,
+/// and `undefined` for a parameter that may be left out.
+priv fn no_duplicate_type_constituents(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let is_union = a.nodes[id].data is .TUnion(_)
+    if !is_union && !(a.nodes[id].data is .TInter(_)) { return }
+    if l.flag(if is_union { "ignoreUnions" } else { "ignoreIntersections" }, false) || is_part_of_same(a, id) { return }
+    let seen: Vec<(u32, u32)> = []
+    l.check_parts(a, mut c, id, is_union && is_for_optional(a, id), mut seen)
+}
+
+/// Looks at the parts of the union or intersection `id`, and at those of its parts that are one of the same kind.
+/// `seen` has the type and the node of each part until now.
+priv fn Look.check_parts(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, is_optional: bool, mut seen: Vec<(u32, u32)>) {
+    let (kind, items) = match a.nodes[id].data {
+        .TUnion(items) => ("Union", items.clone())
+        .TInter(items) => ("Intersection", items.clone())
+        _ => { return }
+    }
+    for i in 0..items.len() {
+        let part = bare(a, items[i])
+        // The plugin points from the type itself, behind its brackets, to the last bracket after it.
+        let start = a.nodes[part].start
+        let end = a.nodes[items[i]].end
+        let same = seen.find_index({ s => same_tree(a, s.1, part) })
+        let ty = NO_TYPE
+        if same is .None && !is_made_apart(c, a, part) {
+            let given = written(mut c, a, part)
+            ty = c.t.regular(given)
+            if c.t.is_lost(ty) { continue }
+            same = seen.find_index({ s => s.0 == ty })
+        }
+        if same is .Some(at) {
+            l.report_at(start, end, "$kind type constituent is duplicated with ${a.text(seen[at].1)}.", without_part(a, id, items, i))
+            continue
+        }
+        if is_optional && ty == check.UNDEFINED { l.report_at(start, end, "Explicit undefined is unnecessary on an optional parameter.", without_part(a, id, items, i)) }
+        seen.push((ty, part))
+        if is_part_of_same(a, part) { l.check_parts(a, mut c, part, is_optional, mut seen) }
+    }
+}
+
+/// What [[Look.check_parts]] keeps for a part that is the same as no other one.
+const NO_TYPE: u32 = 4294967295
+
+/// Whether TypeScript makes a type of its own of what is written at `id`, also when another is written alike. In the
+/// declaration of an alias it does for `B<A>`, `A[]` and `[A]` where `A` is an alias, whose type may not be known yet.
+priv fn is_made_apart(c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    let waits = match a.nodes[id].data {
+        .TArray(_) | .TTuple(_) => c.must_delay(a, id)
+        .TName { .. } | .TQualified { .. } => c.b.of[id] != check.NO_SYM && c.b.syms[c.b.of[id]].kind is .Interface | .Class && c.must_delay(a, id)
+        .TParen(_) | .TUnion(_) | .TInter(_) | .TReadonly(_) | .TElem { .. } => false
+        _ => { return false }
+    }
+    waits || a.children(id).any { x => is_made_apart(c, a, x) }
+}
+
+/// Whether the type `id` is a union in a union, or an intersection in an intersection.
+priv fn is_part_of_same(a: syntax.Ast, id: u32) -> bool {
+    let up = around(a, id)
+    match a.nodes[id].data {
+        .TUnion(_) => a.nodes[up].data is .TUnion(_)
+        .TInter(_) => a.nodes[up].data is .TInter(_)
+        _ => false
+    }
+}
+
+/// Whether the type `id` is that of `name?` among the parameters of a function.
+priv fn is_for_optional(a: syntax.Ast, id: u32) -> bool {
+    let up = around(a, id)
+    let .Param { name, opt: true, is_prop: false, .. } = a.nodes[up].data else { return false }
+    a.nodes[name].data is .Ident(_) && a.nodes[a.parent(up)].data is .Func { .. }
+}
+
+/// Takes the part `i` of the union or intersection `id` out, with the brackets around it and the mark before it, or
+/// the one behind it when there is none before. None where that would join two words.
+priv fn without_part(a: syntax.Ast, id: u32, items: Vec<u32>, i: u64) -> Option<Edit> {
+    let text = a.files[a.file_of(id)].text
+    let first = a.nodes[id].start
+    let mark = if i > 0 { a.next_mark(items[i - 1]) } else if syntax.byte_at(text, first.to_u64()) is '|' | '&' { first } else { a.next_mark(items[0]) }
+    let edits: Vec<Edit> = [nothing(mark, mark + 1)]
+    let at = items[i]
+    while in_parens(a, at) is .Some(inner) {
+        edits.push(nothing(a.nodes[at].start, a.nodes[at].start + 1))
+        edits.push(nothing(a.nodes[at].end - 1, a.nodes[at].end))
+        at = inner
+    }
+    edits.push(nothing(a.nodes[at].start, a.nodes[at].end))
+    let .Some(all) = joined(text, move edits) else { return .None }
+    let joins = all.text == "" && all.start > 0 && syntax.is_word_part(text.byte(all.start.to_u64() - 1)) && syntax.is_word_part(syntax.byte_at(text, all.end.to_u64()))
+    if joins { .None } else { .Some(all) }
+}
+
+priv fn nothing(start: u32, end: u32) -> Edit { Edit { start, end, text: "" } }

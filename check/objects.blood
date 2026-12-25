@@ -21,6 +21,12 @@ pub fn is_numeric(name: str) -> bool {
 }
 
 pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec<u32>, wanted: Option<u32>) -> u32 {
+    // TypeScript checks the computed names before anything else.
+    let computed: Map<u32, Option<str>> = Map.new()
+    for p in props {
+        let .Prop { key, .. } | .MethodDef { key, .. } = a.nodes[p].data else { continue }
+        if a.nodes[key].data is .Computed(_) { computed.insert(key, c.key_name(a, key)) }
+    }
     let fixed = c.in_const(a, id, wanted)
     let target = c.literal_target(a, props, wanted, false)
     let for_funcs = c.want_of_funcs(a, id, wanted)
@@ -42,7 +48,7 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         match a.nodes[p].data {
             .Prop { key, value: held } => {
                 c.untyped_setter(a, props, p)
-                name = c.key_name(a, key)
+                name = computed.lookup(key) ?? c.key_name(a, key)
                 if name is .None { by = c.node_ty[a.children(key)[0]] }
                 value = held
             }
@@ -51,7 +57,7 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
                 value = held
             }
             .MethodDef { key, func } => {
-                name = c.key_name(a, key)
+                name = computed.lookup(key) ?? c.key_name(a, key)
                 if name is .None { by = c.node_ty[a.children(key)[0]] }
                 value = func
             }

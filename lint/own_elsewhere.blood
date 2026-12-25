@@ -1,0 +1,53 @@
+namespace lint
+
+// `elsewhere` of a project's own rules: what else the file of a finding has to have, or must not. The file is searched
+// once for each rule, and only when a finding passed all else that the rule asks for.
+
+/// What has to be elsewhere in the file, or must not be: any of some patterns.
+pub struct Far {
+    pub shapes: Vec<Shape>
+    pub is_wanted: bool
+}
+
+/// By pattern of `far`, one list of them behind the other: the nodes of the file `file` that it fits, whatever its
+/// `holes` stand for.
+pub fn far_places(far: Vec<Far>, holes: u64, a: syntax.Ast, file: u64) -> Vec<Vec<u32>> {
+    let nothing: Vec<Option<Held>> = Vec.filled(holes, .None)
+    let out: Vec<Vec<u32>> = []
+    for one in far { for _ in one.shapes { out.push([]) } }
+    let left: Vec<u32> = [a.files[file].root]
+    while (try left.pop()).ok() is .Some(id) {
+        if start_of(a, id) is .Some(_) {
+            let at: u64 = 0
+            for one in far {
+                for shape in one.shapes {
+                    if shape.fits(a, id, nothing) is .Some(_) { out[at].push(id) }
+                    at += 1
+                }
+            }
+        }
+        a.add_children(id, mut left)
+    }
+    out
+}
+
+/// Whether the file has elsewhere what `far` wants, and nothing that it does not want. The node `id` was found, whose
+/// holes stand for `held`: neither it nor what is in it counts. `places` is what [[far_places]] found.
+///
+/// A place is compared as a whole, not only its holes: with others, a member of an object could stand for another hole.
+pub fn far_fits(far: Vec<Far>, places: Vec<Vec<u32>>, a: syntax.Ast, id: u32, held: Vec<Option<Held>>) -> bool {
+    let at: u64 = 0
+    for one in far {
+        let is_there = false
+        for shape in one.shapes {
+            for p in places[at] {
+                if is_there { break }
+                if a.nodes[p].start >= a.nodes[id].start && a.nodes[p].end <= a.nodes[id].end { continue }
+                is_there = shape.fits(a, p, held) is .Some(_)
+            }
+            at += 1
+        }
+        if is_there != one.is_wanted { return false }
+    }
+    true
+}

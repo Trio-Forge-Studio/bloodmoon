@@ -20,20 +20,23 @@ priv fn no_unsafe_argument(mut l: Look, a: syntax.Ast, mut c: check.Checker, id:
         _ => { return }
     }
     if args.len() == 0 || is_any_at(c, a, bare(a, called)) { return }
-    let .Some(sig) = signature_of(c, id) else { return }
-    let places = places_of(mut c, a, sig)
+    // Also where the call is an error: by the signature that comes nearest, and a spread without any.
+    let places = if c.i.calls.get_view(id) is .Some(found) { places_of(mut c, a, found.sig) } else { Places {} }
     for arg in args {
         let at = bare(a, arg)
         if a.nodes[at].data is .Spread(list) {
             let .Some(ty) = type_at(c, a, bare(a, list)) else { continue }
-            if c.t.is_any(ty) { l.report(a, at, "Unsafe spread of an `any` type.", .None) }
-            if is_list_of(c, ty, check.ANY) { l.report(a, at, "Unsafe spread of an `${c.shown(a, ty)}` array type.", .None) }
+            if c.t.is_any(ty) { l.report(a, at, "Unsafe spread of an ${any_word(c, ty)} type.", .None) }
+            if is_list_of(c, ty, check.ANY) {
+                let of_lost = c.t.kinds[ty] is .Ref { args, .. } && c.t.is_lost(args[0])
+                l.report(a, at, "Unsafe spread of an ${if of_lost { "error" } else { "`${c.shown(a, ty)}`" }} array type.", .None)
+            }
             let .Tuple { items, form } = c.t.kinds[ty].clone() else { continue }
-            for one in items {
+            for one in tuple_items(mut c, items, form) {
                 let place = places.at(next)
                 next += 1
                 if place is .Some(to) && is_unsafe_for(mut c, a, one, to, .None) {
-                    l.report(a, at, "Unsafe spread of a tuple type. The argument is of type `${c.shown(a, one)}` and is assigned to a parameter of type `${c.shown(a, to)}`.", .None)
+                    l.report(a, at, "Unsafe spread of a tuple type. The argument is ${if c.t.is_lost(one) { "" } else { "of type " }}${name_or_lost(mut c, a, one)} and is assigned to a parameter of type ${name_or_lost(mut c, a, to)}.", .None)
                 }
             }
             if c.t.forms[form].flags.any({ f => f == check.Elem.Rest || f == check.Elem.Variadic }) { places.is_past = true }
@@ -43,9 +46,11 @@ priv fn no_unsafe_argument(mut l: Look, a: syntax.Ast, mut c: check.Checker, id:
         next += 1
         let .Some(to) = place else { continue }
         let .Some(ty) = type_at(c, a, at) else { continue }
-        if is_unsafe_for(mut c, a, ty, to, .Some(at)) { l.report(a, at, "Unsafe argument of type `${c.shown(a, ty)}` assigned to a parameter of type `${c.shown(a, to)}`.", .None) }
+        if is_unsafe_for(mut c, a, ty, to, .Some(at)) { l.report(a, at, "Unsafe argument of type ${name_or_lost(mut c, a, ty)} assigned to a parameter of type ${name_or_lost(mut c, a, to)}.", .None) }
     }
 }
+
+priv fn name_or_lost(mut c: check.Checker, a: syntax.Ast, ty: u32) -> str { if c.t.is_lost(ty) { any_word(c, ty) } else { "`${c.shown(a, ty)}`" } }
 
 /// What a signature takes, one by one.
 priv struct Places {
@@ -58,13 +63,15 @@ priv struct Places {
 
 priv fn places_of(mut c: check.Checker, a: syntax.Ast, sig: u32) -> Places {
     let out = Places {}
-    for p in c.t.sigs[sig].params.clone() {
+    for i in 0..c.t.sigs[sig].params.len() {
+        let p = c.t.sigs[sig].params[i].clone()
+        let held = c.param_ty(a, sig, i)
         if !p.rest {
-            out.types.push(if p.opt && !p.filled { c.t.union([p.ty, check.UNDEFINED]) } else { p.ty })
+            out.types.push(if p.opt && !p.filled { c.t.union([held, check.UNDEFINED]) } else { held })
             continue
         }
-        let whole = constrained(mut c, a, p.ty)
-        if c.t.kinds[whole] is .Tuple { items, .. } { out.rest = items.clone() } else { out.rest = [c.element_type(a, whole) ?? whole] }
+        let whole = constrained(mut c, a, held)
+        if c.t.kinds[whole].clone() is .Tuple { items, form } { out.rest = tuple_items(mut c, items, form) } else { out.rest = [c.element_type(a, whole) ?? whole] }
     }
     out
 }

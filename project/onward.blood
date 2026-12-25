@@ -1,0 +1,254 @@
+namespace project
+
+// What roblox-ts writes after an edit in a project with Flamework is not what a full build
+// writes: it makes the files that changed and all that import them, and the types it meets on
+// the way come in another order. Flamework writes that order down. So here an edit makes the same
+// files, in the same order, and leaves the others. Everything is made where roblox-ts makes
+// everything. When something changed that every file sees, which roblox-ts misses, all the others are
+// made after those, and written unless only the order in them is another.
+//
+// Flamework has to go over all of these, as each decides the order of types for the next. Then those
+// that would become the Luau they have are left alone: see [[Held.spare]].
+
+/// What the builds of one process keep of a project with Flamework, beside its [[Past]].
+pub struct Ongoing {
+    /// By file: what Flamework made of it, when that is not its text.
+    texts: Map<str, str> = Map.new()
+    /// The files that the project file led to.
+    names: Vec<str> = []
+}
+
+/// How a build with Flamework goes on from the last one.
+pub struct Onward {
+    /// Whether the project is one of those.
+    is_on: bool = false
+    /// Whether the code was wrong. roblox-ts ends there, and has to be started again.
+    is_over: bool = false
+    /// Whether what `flamework.build` has still stands.
+    goes_on: bool = false
+    /// The paths of the files to make, in order. Without it, all of them.
+    some: Option<Vec<str>> = .None
+    /// What the next build will want to know.
+    now: Past = Past { world: "" }
+    /// By file that stays: the digest of its output.
+    stay: Map<str, str> = Map.new()
+    /// By file that is made though roblox-ts would leave it, and has its output: the digest of that.
+    beyond: Map<str, str> = Map.new()
+    /// By file with the output that the last build made: the digest of that.
+    there: Map<str, str> = Map.new()
+    /// As `now`, of the files as Flamework left them.
+    written: Past = Past { world: "" }
+    ongoing: Ongoing = Ongoing {}
+}
+
+/// Whether builds of `c` go on from each other the way roblox-ts does. With other transformers
+/// beside Flamework, or declarations, every build is a full one yet.
+priv fn Held.goes_onward(held: Held, c: Config) -> bool { held.is_partial && !c.declares() && c.transformers.len() == 1 && c.entry(FLAMEWORK) is .Some(_) }
+
+/// Compares `p`, the source, with what the last build knew, for a project that goes onward.
+pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router) -> Onward needs { std.sys.Fs, std.tasks.Tasks } {
+    let c = site.config.clone()
+    if !held.goes_onward(c) { return Onward {} }
+    let now = past_of(site, router, p)
+    now.globals.insert("", "${now.globals.lookup("") ?? ""}-${package_builds(p, site)}")
+    let last = held.ongoing.remove(c.path)
+    let is_first = last is .None
+    let ongoing = last ?? Ongoing {}
+    let is_same_list = ongoing.names == c.files
+    let out = Onward { is_on: true, now: move now, ongoing: Ongoing { names: c.files.clone() } }
+    let is_incremental = c.is_on("incremental") || c.is_on("composite")
+    if is_first && !is_incremental || !rojo.is_file(rojo.join(c.dir, "flamework.build")) { return out }
+    let .Some(old) = held.pasts.get_view(c.path) else {
+        out.goes_on = !is_first
+        return out
+    }
+    let (there, any) = held.outputs_kept(old, p, router, site.options)
+    // Somebody took the output away, to begin again.
+    if !any && is_first { return out }
+    out.goes_on = true
+    // Without `incremental`, roblox-ts begins again with another list of files.
+    if old.globals.lookup("") != out.now.globals.lookup("") || p.ast.problems.len() > 0 || !is_same_list && !is_incremental { return out }
+    if is_same_list { out.ongoing.texts = ongoing.texts.clone() }
+    let changed: Vec<u32> = []
+    for at in p.listed {
+        let path = p.ast.files[at].path
+        let .Some(has) = out.now.files.get_view(path) else {
+            if old.globals.lookup(path) != out.now.globals.lookup(path) { changed.push(at) }
+            continue
+        }
+        if old.files.get_view(path) is .Some(was) && was.text == has.text && was.links == has.links { continue }
+        changed.push(at)
+    }
+    let some = turns_from(p.leads, changed, p.order, c.is_direct())
+    let taken: Set<u64> = Set.new()
+    for i in some { let _ = taken.insert(i) }
+    // Nor does what somebody else wrote stay.
+    for i in p.order {
+        if !there.contains(p.ast.files[i].path) && taken.insert(i) { some.push(i) }
+    }
+    // What roblox-ts leaves out of date.
+    let late = turns_from(p.leads, changed, p.order, false)
+    let reached: Set<u32> = Set.new()
+    // Files that every file sees something of may show something else through what they import.
+    let is_wide = old.globals.keys_view().any({ path => !out.now.globals.contains(path) })
+    for i in turns_from(p.leads, changed, [i for i in 0..p.ast.files.len()], false) {
+        reached.insert(i.to_u32())
+        if !is_wide { is_wide = is_open(p.ast, i) }
+    }
+    // A module does not import what adds to it.
+    let more = additions(p.ast)
+    for i in p.order {
+        let path = p.ast.files[i].path
+        let is_added = (more.lookup(i.to_u32()) ?? []).any { by => reached.contains(by) }
+        if is_wide || is_added || old.added.lookup(path) != out.now.added.lookup(path) { late.push(i) }
+    }
+    for i in late {
+        if !taken.insert(i) { continue }
+        some.push(i)
+        let path = p.ast.files[i].path.clone()
+        let was = there.lookup(path) ?? ""
+        out.beyond.insert(move path, move was)
+    }
+    for i in p.order {
+        if taken.contains(i) { continue }
+        let path = p.ast.files[i].path.clone()
+        let was = there.lookup(path) ?? ""
+        held.unread.use(router.translator.output(path))
+        out.stay.insert(move path, move was)
+    }
+    out.some = .Some([p.ast.files[i].path.clone() for i in some])
+    out.there = move there
+    out
+}
+
+/// Where [[Held.pasts]] has what a project's files were after Flamework.
+priv fn written_key(config: str) -> str { "flamework of $config" }
+
+/// Notes in `o` what Flamework made of the files of `p`, and leaves those alone that become the Luau they
+/// have. That is the rule of [[Held.remake]], with the text that Flamework left for the text of a file:
+/// it holds all of the build information, the settings and other files that Flamework writes down.
+pub fn Held.spare(mut held: Held, config: str, p: Program, router: Router, mut o: Onward) {
+    o.written = Past { world: o.now.world.clone() }
+    let old = held.pasts.lookup(written_key(config)) ?? Past { world: "" }
+    let more = additions(p.ast)
+    for i in p.order {
+        let path = p.ast.files[i].path.clone()
+        // One that every file sees something of is in `world`, as far as its source goes.
+        if !o.now.files.contains(path) { continue }
+        if o.stay.contains(path) {
+            // In a new process, `p` has only its source.
+            if old.files.lookup(path) is .Some(was) { o.written.files.insert(move path, move was) }
+            continue
+        }
+        o.written.files.insert(move path, Known { text: told_text(p, router, i), shape: shape(p.ast, i), links: "${std.hash.xxh64(links_of(p, i, more), 0)}" })
+    }
+    let paths = o.some.clone() ?? []
+    if paths.len() == 0 || old.world == "" || paths.any({ path => !o.written.files.contains(path) }) { return }
+    let .Some(reached) = o.written.reached(old, p) else { return }
+    let again: Set<str> = Set.new()
+    for i in reached.items_view() { let _ = again.insert(p.ast.files[i].path.clone()) }
+    let some: Vec<str> = []
+    for path in paths {
+        let .Some(was) = o.there.lookup(path) else {
+            some.push(path.clone())
+            continue
+        }
+        if again.contains(path) {
+            some.push(path.clone())
+            continue
+        }
+        held.unread.use(router.translator.output(path))
+        if old.files.lookup(path) is .Some(known) { o.written.files.insert(path.clone(), move known) }
+        let _ = o.beyond.shift_remove(path)
+        o.stay.insert(path.clone(), move was)
+    }
+    o.some = .Some(move some)
+}
+
+/// Keeps what a build that was right made of `p`: `made` as [[Held.note]] has it, and which of the files
+/// [[Held.spare]] may not leave alone the next time.
+pub fn Held.note_onward(mut held: Held, config: str, now: Past, p: Program, o: Onward, made: Vec<(u64, str)>, unsure: Set<u64>) {
+    held.note(config, now, p, made)
+    if !o.is_on { return }
+    let key = written_key(config)
+    let quiet: Vec<(u64, str)> = []
+    for m in made {
+        let path = p.ast.files[m.0].path
+        let is_known = if o.stay.contains(path) { o.written.files.get_view(path) is .Some(was) && was.made != "" } else { !unsure.contains(m.0) }
+        quiet.push((m.0, if is_known { m.1.clone() } else { "" }))
+    }
+    held.note(key, o.written, p, quiet)
+}
+
+/// What stays of the output at `to` of the file at `path`, for which there is `text` now.
+pub fn Onward.keeps(o: Onward, path: str, to: str, text: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(was) = o.beyond.lookup(path) else { return .None }
+    if known_digest(text) == was { return .Some(was) }
+    if text_at(to) is .Some(before) && is_alike(before, text) { .Some(was) } else { .None }
+}
+
+/// By file whose output is what the last build made: the digest of that. And whether any file
+/// has an output at all.
+priv fn Held.outputs_kept(held: Held, old: Past, p: Program, router: Router, options: Options) -> (Map<str, str>, bool) needs { std.sys.Fs, std.tasks.Tasks } {
+    let out: Map<str, str> = Map.new()
+    let any = false
+    // The file, its output, and what that was.
+    let rest: Vec<(str, str, str)> = []
+    for i in p.order {
+        let path = p.ast.files[i].path.clone()
+        let to = router.translator.output(path)
+        let was = old.made_of(path) ?? ""
+        if was != "" && held.unread.holds(to, was) {
+            any = true
+            out.insert(move path, move was)
+        } else {
+            rest.push((move path, move to, move was))
+        }
+    }
+    let found = std.tasks.par_map_dynamic(rest, share_of(rest.len(), options.hands())) { r => if text_at(r.1) is .Some(text) { known_digest(text) } else { "" } }
+    for n in 0..rest.len() {
+        if found[n] == "" { continue }
+        any = true
+        if found[n] == rest[n].2 { out.insert(rest[n].0.clone(), found[n].clone()) }
+    }
+    (move out, any)
+}
+
+/// Tells the packages' Flamework builds from others, whose identifiers any file may have, and
+/// the name of the project itself.
+priv fn package_builds(p: Program, site: Site) -> str needs { std.sys.Fs } {
+    let h = std.hash.Xxh64.new(0)
+    let dirs: Set<str> = Set.new()
+    for f in p.ast.files {
+        let parts = f.path.split("/node_modules/")
+        if parts.len() < 2 { continue }
+        let names = parts[parts.len() - 1].split("/")
+        let name = if names[0].starts_with("@") && names.len() > 1 { "${names[0]}/${names[1]}" } else { names[0].clone() }
+        let dir = f.path[0..f.path.len() - parts[parts.len() - 1].len()].clone()
+        let _ = dirs.insert("$dir$name")
+    }
+    for dir in dirs.items_view() {
+        let at = rojo.join(dir, "flamework.build")
+        if rojo.is_file(at) && text_at(at) is .Some(text) { h.update(std.bytes.of_str("$at\n${text.len()}\n$text")) }
+    }
+    if text_at(rojo.join(rojo.parent(site.modules), "package.json")) is .Some(text) {
+        let about = std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Null }
+        if about.get_view("name") is .Some(name) { h.update(std.bytes.of_str(name.encode())) }
+    }
+    "${h.finish()}"
+}
+
+/// Takes up what Flamework made of the source, and gives the text of every file it changed, now
+/// or in an earlier build of this process.
+pub fn Onward.take(mut o: Onward, p: Program, changed: Map<str, str>) -> Map<str, str> {
+    if o.some is .None { o.ongoing.texts = changed.clone() }
+    for path in o.some ?? [] {
+        if changed.lookup(path) is .Some(text) { o.ongoing.texts.insert(path.clone(), move text) } else { let _ = o.ongoing.texts.shift_remove(path) }
+    }
+    let there: Set<str> = Set.new()
+    for i in p.order { let _ = there.insert(p.ast.files[i].path.clone()) }
+    for path in [t.clone() for t in o.ongoing.texts.keys_view()] {
+        if !there.contains(path) { let _ = o.ongoing.texts.shift_remove(path) }
+    }
+    o.ongoing.texts.clone()
+}

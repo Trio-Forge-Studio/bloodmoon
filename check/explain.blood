@@ -323,7 +323,7 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
         return
     }
     if source is .Keyof(_) && !(target is .Union(_) | .Inter(_)) { return c.tell(a, mut say, ANY_KEY, to, 2322) }
-    if source is .Param { bound: .Some(b), .. } {
+    if c.bound(a, from) is .Some(b) {
         if !(target is .Param { .. }) && b != UNKNOWN { c.tell(a, mut say, b, to, 2322) }
         return
     }
@@ -435,13 +435,10 @@ priv fn Checker.in_order_shown(c: Checker, items: Vec<u32>) -> Vec<u32> {
 }
 
 priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, source: Kind, to: u32, target: Kind) {
-    if c.told_by_args(a, from, to) is .Some(pair) && pair.how.len() == pair.args.len() && !asks_members(pair.how, pair.wanted) && !pair.how.any({ v => v & 7 == 0 }) {
-        return c.tell_args(a, mut say, pair.args, pair.wanted, pair.how)
-    }
     if source is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && args.len() > 0 {
         let how = c.variances_of(a, sym)
         // TypeScript goes by the members when a parameter goes both ways, or none can tell.
-        let inside = c.r.marked.contains(from) || c.r.marked.contains(to) || how.len() != args.len() || how.any({ v => v & (UNRELIABLE | UNMEASURABLE) != 0 || v & 7 == 0 })
+        let inside = c.r.marked.contains(from) || c.r.marked.contains(to) || how.len() != args.len() || how.any({ v => v & UNRELIABLE != 0 || v & 7 == 0 })
         if !inside {
             c.tell_args(a, mut say, args, wanted, how)
             return
@@ -661,7 +658,6 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
         if s == t { continue }
         let inner: Option<u32> = if callback { .None } else { c.lone_sig(a, c.non_null(s)) }
         let outer: Option<u32> = if callback { .None } else { c.lone_sig(a, c.non_null(t)) }
-        if outer is .Some(_) && (c.was_open(a, mine, i) || c.was_open(a, want, i)) { outer = .None }
         if inner is .Some(p) && outer is .Some(q) && c.guard_of(a, p) is .None && c.guard_of(a, q) is .None && c.is_nullish(s) == c.is_nullish(t) {
             if c.sig_fits(a, q, p, true, !strict) { continue }
             c.tell_sig(a, mut say, q, p, false, true, !strict)
@@ -669,7 +665,7 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
             if c.fits_told(a, t, s) || (!callback && !strict && c.fits_told(a, s, t)) { continue }
             c.tell(a, mut say, t, s, 2322)
         }
-        return c.add_line(a, mut say, 2328, "Types of parameters '${c.param_name(mine, i)}' and '${c.param_name(want, i)}' are incompatible.")
+        return c.add_line(a, mut say, 2328, "Types of parameters '${c.param_name(a, mine, i)}' and '${c.param_name(a, want, i)}' are incompatible.")
     }
     if c.guard_of(a, want) is .Some(_) {
         if c.guard_of(a, mine) is .None {
@@ -692,7 +688,7 @@ priv fn Checker.tell_guard(mut c: Checker, a: syntax.Ast, mut say: Say, mine: u3
     if (given.param == THIS_PARAM) != (asked.param == THIS_PARAM) {
         c.add_line(a, mut say, 2518, "A 'this'-based type guard is not compatible with a parameter-based type guard.")
     } else if given.param != asked.param {
-        c.add_line(a, mut say, 1227, "Parameter '${c.param_name(mine, given.param)}' is not in the same position as parameter '${c.param_name(want, asked.param)}'.")
+        c.add_line(a, mut say, 1227, "Parameter '${c.param_name(a, mine, given.param)}' is not in the same position as parameter '${c.param_name(a, want, asked.param)}'.")
     } else {
         c.tell(a, mut say, given.ty, asked.ty, 2322)
     }
@@ -702,16 +698,16 @@ priv fn Checker.tell_guard(mut c: Checker, a: syntax.Ast, mut say: Say, mine: u3
 }
 
 priv fn Checker.shown_guard(mut c: Checker, a: syntax.Ast, sig: u32, guard: Guard) -> str {
-    let name = if guard.param == THIS_PARAM { "this" } else { c.param_name(sig, guard.param) }
-    "${if c.t.sigs[sig].ret == VOID { "asserts " } else { "" }}$name is ${c.shown_near(a, guard.ty)}"
+    let name = if guard.param == THIS_PARAM { "this" } else { c.param_name(a, sig, guard.param) }
+    "${if c.ret_of(a, sig) == VOID { "asserts " } else { "" }}$name is ${c.shown_near(a, guard.ty)}"
 }
 
-priv fn Checker.param_name(c: Checker, sig: u32, i: u64) -> str {
+priv fn Checker.param_name(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> str {
     let n = c.t.sigs[sig].params.len()
     let at = std.num.min(i, n - 1)
-    let name = c.t.sigs[sig].params[at].name
+    let name = c.t.sigs[sig].params[at].name.clone()
     // A rest parameter that is a tuple is one for each of its elements.
-    if c.t.sigs[sig].params[at].rest && c.t.kinds[c.t.sigs[sig].params[at].ty] is .Tuple { items, form } && items.len() > 0 {
+    if c.t.sigs[sig].params[at].rest && c.t.kinds[c.param_ty(a, sig, at)] is .Tuple { items, form } && items.len() > 0 {
         let k = std.num.min(i - at, items.len() - 1)
         let label = c.t.forms[form].names.get_cloned(k) ?? ""
         return if label != "" { label } else if c.t.elem(form, k) is .Rest | .Variadic { name.clone() } else { "${name}_$k" }

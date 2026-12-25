@@ -18,6 +18,9 @@
 // as there are cores and memory for, or `--jobs`. The exit code is 1 when a fixture got worse,
 // and 2 when the comparison could not be made.
 //
+// A folder in place of a file is a project, all of it: roblox-ts compiles it, with nothing written and
+// without its transformers, and the comparison counts it as one file.
+//
 // Each file is a program of its own, checked first, as roblox-ts checks a file before it compiles
 // it: once its macros have asked for the methods they stand for. It runs ../bloodmoon.exe, or $BLOODMOON: build it first with `blood build --dev -o bloodmoon.exe`.
 import crypto from "node:crypto";
@@ -70,6 +73,10 @@ function noting() {
 	return module.exports;
 }
 const ts = noting();
+const { ProjectGraph } = require(path.join(here, "node_modules/roblox-ts/out/Project/classes/ProjectGraph.js"));
+const { compileFiles } = require(path.join(here, "node_modules/roblox-ts/out/Project/functions/compileFiles.js"));
+const { getChangedSourceFiles } = require(path.join(here, "node_modules/roblox-ts/out/Project/functions/getChangedSourceFiles.js"));
+const { DiagnosticService } = require(path.join(here, "node_modules/roblox-ts/out/TSTransformer/classes/DiagnosticService.js"));
 const { MacroManager } = require(path.join(here, "node_modules/roblox-ts/out/TSTransformer/classes/MacroManager.js"));
 
 const comparing = args.includes("--compare");
@@ -94,6 +101,45 @@ host.getSourceFile = (name, ...rest) => {
 	return read.get(name);
 };
 
+const isFolder = file => fs.statSync(file).isDirectory();
+
+/** Compiles the project in `dir` in memory. Gives its program and the files that are compiled, in order. */
+function compile(dir) {
+	const { data, config, pathTranslator } = new ProjectGraph(path.join(dir, "tsconfig.json"), {}).root;
+	delete config.options.plugins;
+	const builder = ts.createEmitAndSemanticDiagnosticsBuilderProgram(config.fileNames, config.options, ts.createIncrementalCompilerHost(config.options), undefined, undefined, config.projectReferences);
+	const program = builder.getProgram();
+	const sources = getChangedSourceFiles(builder);
+	const writer = require("fs-extra");
+	const write = writer.outputFileSync;
+	writer.outputFileSync = () => {};
+	// A file roblox-ts refuses does not keep it from the next: what is asked for tells of one file.
+	const hasErrors = DiagnosticService.hasErrors;
+	let wrong;
+	DiagnosticService.hasErrors = () => {
+		const first = DiagnosticService.flush().find(d => d.category === ts.DiagnosticCategory.Error);
+		wrong ??= first;
+		return first !== undefined;
+	};
+	try {
+		const { diagnostics } = compileFiles(program, data, pathTranslator, sources);
+		wrong ??= diagnostics.find(d => d.category === ts.DiagnosticCategory.Error);
+		if (wrong) console.log(`  roblox-ts refuses ${wrong.file?.fileName}: ${ts.flattenDiagnosticMessageText(wrong.messageText, " ").slice(0, 200)}`);
+	} finally {
+		writer.outputFileSync = write;
+		DiagnosticService.hasErrors = hasErrors;
+	}
+	return { program, sources };
+}
+
+function check(file) {
+	const program = ts.createProgram([file], options, host);
+	const source = program.getSourceFile(file);
+	new MacroManager(program.getTypeChecker());
+	ts.getPreEmitDiagnostics(program, source);
+	return { program, sources: [source] };
+}
+
 /** As Bloodmoon's `--order`: unions as `{ key, members: [{ id, label }] }`, and by type where it was made. */
 function theirs(file) {
 	const places = new Map();
@@ -104,10 +150,8 @@ function theirs(file) {
 		places.set(type.id, node);
 		all.push(type);
 	};
-	const program = ts.createProgram([file], options, host);
-	const source = program.getSourceFile(file);
-	new MacroManager(program.getTypeChecker());
-	ts.getPreEmitDiagnostics(program, source);
+	const whole = isFolder(file);
+	const { program, sources } = whole ? compile(file) : check(file);
 	globalThis.typeMade = undefined;
 	const checker = program.getTypeChecker();
 	const sameType = typeWriter(ts, checker);
@@ -117,11 +161,12 @@ function theirs(file) {
 		return `${p.line + 1}:${p.character + 1}`;
 	};
 	const labels = new Map();
+	let source;
 	const add = (kind, node, type) => {
 		if (!type?.isUnion() || type.flags & ts.TypeFlags.Boolean) return;
 		if (type.types.some(t => t.id > last)) return;
 		for (const t of type.types) if (!labels.has(t.id)) labels.set(t.id, sameType(t));
-		unions.push({ key: `${kind}\t${at(source, node.getStart(source))}-${at(source, node.end)}`, members: type.types.map(t => ({ id: t.id, label: labels.get(t.id) })) });
+		unions.push({ key: `${whole ? `${source.fileName}\t` : ""}${kind}\t${at(source, node.getStart(source))}-${at(source, node.end)}`, members: type.types.map(t => ({ id: t.id, label: labels.get(t.id) })) });
 	};
 	const visit = node => {
 		if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) add("written", node, checker.getTypeFromTypeNode(node));
@@ -132,7 +177,7 @@ function theirs(file) {
 		else if (ts.isIdentifier(node) && ts.isVariableDeclaration(node.parent)) add("expression", node, checker.getTypeAtLocation(node));
 		ts.forEachChild(node, visit);
 	};
-	visit(source);
+	for (source of sources) visit(source);
 	const made = new Map();
 	const named = [];
 	for (const type of all) {
@@ -147,7 +192,7 @@ function theirs(file) {
 			continue;
 		}
 		const own = ts.getSourceFileOfNode(node);
-		made.set(id, `${own === source ? "" : `${own.fileName}:`}${at(own, ts.skipTrivia(own.text, node.pos))} ${node.getText(own).slice(0, 50).replace(/[\n\t\r]/g, " ")}`);
+		made.set(id, `${own === sources[0] && !whole ? "" : `${own.fileName}:`}${at(own, ts.skipTrivia(own.text, node.pos))} ${node.getText(own).slice(0, 50).replace(/[\n\t\r]/g, " ")}`);
 	}
 	return { unions, made, named };
 }
@@ -156,16 +201,18 @@ function theirs(file) {
 const PATIENCE = 120_000;
 
 function ours(file) {
-	const run = spawnSync(exe, ["--project", here, "--order", file], { encoding: "utf8", maxBuffer: 1 << 28, timeout: counting ? PATIENCE : undefined });
+	const run = spawnSync(exe, isFolder(file) ? ["--order", file] : ["--project", here, "--order", file], { encoding: "utf8", maxBuffer: 1 << 29, timeout: counting ? PATIENCE : undefined });
 	if (counting && run.error?.code === "ETIMEDOUT") return { error: `Bloodmoon did not end in ${PATIENCE / 1000} seconds` };
 	if (counting && run.error) throw run.error;
 	if (run.status !== 0) return { error: (run.stderr || String(run.error ?? `exit ${run.status}`)).trim() };
 	const unions = [];
 	const made = new Map();
 	const named = [];
+	let within = "";
 	for (const line of run.stdout.split("\n")) {
 		const [what, ...rest] = line.split("\t");
-		if (what === "U") unions.push({ key: `${rest[0]}\t${rest[1]}`, members: rest.slice(2).map(m => ({ id: Number(m.slice(0, m.indexOf(" "))), label: m.slice(m.indexOf(" ") + 1) })) });
+		if (what === "F") within = `${rest[0]}\t`;
+		if (what === "U") unions.push({ key: `${within}${rest[0]}\t${rest[1]}`, members: rest.slice(2).map(m => ({ id: Number(m.slice(0, m.indexOf(" "))), label: m.slice(m.indexOf(" ") + 1) })) });
 		if (what === "M") made.set(Number(rest[0]), rest[1]);
 		if (what === "T") {
 			named.push({ id: Number(rest[0]), label: rest[2] });
@@ -228,7 +275,7 @@ function compare(file) {
 	const name = path.relative(process.cwd(), file);
 	const want = theirs(file);
 	const counted = {
-		text: hash(fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n")),
+		text: isFolder(file) ? "" : hash(fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n")),
 		typescript: hash(JSON.stringify(want.unions.map(u => [u.key, u.members.map(m => m.label)]))),
 		failed: false,
 		unions: want.unions.length,
@@ -252,14 +299,14 @@ function compare(file) {
 		const theirs = u.members.map(m => m.label);
 		const mine = byKey.get(u.key);
 		if (!mine || [...mine].sort().join("\n") !== [...theirs].sort().join("\n")) {
-			counted.unmatched.push(u.key.replace("\t", " "));
-			if (verbose) early.push(`# ${name} ${u.key.replace("\t", " ")}: only TypeScript has ${theirs.join(" | ")}${mine ? `, not ${mine.join(" | ")}` : ""}`);
+			counted.unmatched.push(u.key.replaceAll("\t", " "));
+			if (verbose) early.push(`# ${name} ${u.key.replaceAll("\t", " ")}: only TypeScript has ${theirs.join(" | ")}${mine ? `, not ${mine.join(" | ")}` : ""}`);
 			continue;
 		}
 		if (mine.join("\n") !== theirs.join("\n")) wrong.push({ key: u.key, theirs, mine });
 		else counted.same++;
 	}
-	counted.apart = wrong.map(w => w.key.replace("\t", " "));
+	counted.apart = wrong.map(w => w.key.replaceAll("\t", " "));
 	const { count, moved } = moments(want, have);
 	counted.types = count;
 	counted.moved = moved.length;
@@ -286,7 +333,7 @@ function compare(file) {
 		lines.push(`  Bloodmoon makes  ${cut(first.label)}  at ${first.place}`);
 		lines.push(`         only then ${cut(at[i].label)}  at ${other.find(m => m.label === at[i].label).place}`);
 	}
-	if (verbose) for (const w of wrong) lines.push(`  ${w.key.replace("\t", " ")}\n    want ${w.theirs.join(" | ")}\n    have ${w.mine.join(" | ")}`);
+	if (verbose) for (const w of wrong) lines.push(`  ${w.key.replaceAll("\t", " ")}\n    want ${w.theirs.join(" | ")}\n    have ${w.mine.join(" | ")}`);
 	return { counted, moments: early, lines };
 }
 
@@ -381,7 +428,7 @@ async function main() {
 			if (!fs.existsSync(file)) throw new Error(`there is no ${file}`);
 			const want = theirs(file);
 			console.log(`# ${path.relative(process.cwd(), file)}`);
-			for (const u of want.unions) console.log(`${u.key.replace("\t", " ")}: ${u.members.map(m => m.label).join(" | ")}`);
+			for (const u of want.unions) console.log(`${u.key.replaceAll("\t", " ")}: ${u.members.map(m => m.label).join(" | ")}`);
 			for (const m of sequence(want)) console.log(`  ${m.label}  at ${m.place}`);
 		}
 		return;

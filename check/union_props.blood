@@ -1,0 +1,259 @@
+namespace check
+
+// The properties of a union, each worked out once. `Instances[keyof Instances]` has five hundred
+// members, and a call that infers from it compares each of them with all of it.
+
+/// The property `name` of the union `ty` of `items`.
+pub fn Checker.prop_of_union(mut c: Checker, a: syntax.Ast, ty: u32, items: Vec<u32>, name: str) -> Option<Prop> {
+    let key = (ty, name.clone())
+    if c.ops.union_props.lookup(key) is .Some(known) { return known }
+    let before = c.stir()
+    let out: Option<Prop> = if c.ops.union_from.lookup(key) is .Some(syms) { c.prop_from(a, syms, name) } else { .None }
+    if out is .None { out = c.find_in_union(a, items, name) }
+    if c.is_calm(before) && c.is_lasting(a, ty, items) { c.ops.union_props.insert(move key, out.clone()) }
+    out
+}
+
+/// The property `name` of the union `ty` of `items`, without its type.
+pub fn Checker.head_of_union(mut c: Checker, a: syntax.Ast, ty: u32, items: Vec<u32>, name: str) -> Option<Prop> {
+    let key = (ty, name.clone())
+    if c.ops.union_heads.lookup(key) is .Some(known) { return known }
+    let before = c.stir()
+    let out = c.find_head(a, items, name)
+    if c.is_calm(before) && c.is_lasting(a, ty, items) { c.ops.union_heads.insert(move key, out.clone()) }
+    out
+}
+
+/// The properties all of `items` have, the members of the union `ty`, without their types.
+pub fn Checker.heads_of_union(mut c: Checker, a: syntax.Ast, ty: u32, items: Vec<u32>) -> Vec<Prop> {
+    if c.ops.names.lookup(ty) is .Some(known) { return known }
+    let before = c.stir()
+    let first = c.gather(a, items[0], items[0], false)
+    let known = c.declarers(a, items, first)
+    let out = c.shared_heads(a, items, first, known)
+    if c.is_calm(before) && c.is_lasting(a, ty, items) {
+        c.ops.names.insert(ty, out.clone())
+        for name in known.keys_view().to_vec() { c.ops.union_from.insert((ty, name.clone()), known.lookup(name) ?? []) }
+    }
+    out
+}
+
+/// Whether the members of the union `ty` are classes and interfaces that are read only once.
+priv fn Checker.is_lasting(mut c: Checker, a: syntax.Ast, ty: u32, items: Vec<u32>) -> bool {
+    if c.ops.lasting.lookup(ty) is .Some(known) { return known }
+    let out = for i in items {
+        if !c.has_members(a, i) { break false }
+    } else {
+        true
+    }
+    c.ops.lasting.insert(ty, out)
+    out
+}
+
+priv fn Checker.find_in_union(mut c: Checker, a: syntax.Ast, items: Vec<u32>, name: str) -> Option<Prop> {
+    let types: Vec<u32> = []
+    let out = Prop { name: name.clone(), ty: NEVER, opt: false, decl: 0 }
+    let some = false
+    // What one class hides is no property of a union, unless all have it from that class.
+    let hidden = false
+    let apart = false
+    for i in items {
+        c.ops.asked += 1
+        let .Some(p) = c.prop_for(a, i, name, i) else {
+            c.meet_text(name)
+            let .Some(ty) = c.missing_prop(a, i, name) else { return .None }
+            types.push(ty)
+            out.readonly = out.readonly || c.reads_only(a, i, name)
+            apart = true
+            continue
+        }
+        hidden = hidden || !(access_of(a, p.decl) is .Public)
+        apart = apart || (some && p.decl != out.decl)
+        some = true
+        types.push(p.ty)
+        out.opt = out.opt || p.opt
+        out.readonly = out.readonly || p.readonly
+        if out.decl == 0 { out.decl = p.decl }
+        out.key = p.key
+    }
+    if !some || (hidden && apart) { return .None }
+    out.ty = c.t.union(types)
+    .Some(out)
+}
+
+priv fn Checker.find_head(mut c: Checker, a: syntax.Ast, items: Vec<u32>, name: str) -> Option<Prop> {
+    let whole: Option<Prop> = .None
+    for i in items {
+        c.ops.asked += 1
+        let .Some(p) = c.has_prop(a, i, name) else {
+            c.meet_text(name)
+            return .None
+        }
+        let out = whole ?? p.clone()
+        out.opt = out.opt || p.opt
+        out.readonly = out.readonly || p.readonly
+        whole = .Some(move out)
+    }
+    whole
+}
+
+/// The property `name` of a union whose members have it from the interfaces `syms`, when it does not
+/// depend on the member.
+priv fn Checker.prop_from(mut c: Checker, a: syntax.Ast, syms: Vec<u32>, name: str) -> Option<Prop> {
+    let whole: Option<Prop> = .None
+    let types: Vec<u32> = []
+    for sym in syms {
+        let .Some(p) = c.same_in_all(a, sym, name) else { return .None }
+        types.push(p.ty)
+        let out = whole ?? p.clone()
+        out.opt = out.opt || p.opt
+        out.readonly = out.readonly || p.readonly
+        out.key = p.key
+        whole = .Some(move out)
+    }
+    let .Some(out) = whole else { return .None }
+    if types.len() > 1 { out.ty = c.t.union(types) }
+    .Some(out)
+}
+
+/// The property `name` that the interface `sym` declares, when it is the same in all that extend it:
+/// its type names neither `this` nor a type parameter.
+priv fn Checker.same_in_all(mut c: Checker, a: syntax.Ast, sym: u32, name: str) -> Option<Prop> {
+    if c.formal(a, sym).len() > 0 { return .None }
+    let m = c.list_members(a, sym)
+    let .Some(i) = c.ops.members[m].at.lookup(name) else { return .None }
+    let ty = c.member_slot(a, sym, i)
+    if c.this_types.lookup(sym) is .Some(this) && c.t.mentions(ty, [this]) { return .None }
+    .Some(c.slot_prop(m, i, c.t.union([ty])))
+}
+
+/// Those of `first`, the properties of the first of `items`, that all of them have. `known` is what
+/// `declarers` answers.
+priv fn Checker.shared_heads(mut c: Checker, a: syntax.Ast, items: Vec<u32>, first: Vec<Prop>, known: Map<str, Vec<u32>>) -> Vec<Prop> {
+    let out: Vec<Prop> = []
+    for p in first {
+        if known.lookup(p.name) is .Some(syms) {
+            let whole = p.clone()
+            for sym in syms.slice(1, syms.len()) {
+                let m = c.list_members(a, sym)
+                let .Some(i) = c.ops.members[m].at.lookup(p.name) else { continue }
+                whole.opt = whole.opt || c.ops.members[m].slots[i].opt
+                whole.readonly = whole.readonly || c.ops.members[m].slots[i].readonly
+            }
+            out.push(whole)
+            continue
+        }
+        let whole = p.clone()
+        let shared = for other in items {
+            c.ops.asked += 1
+            let .Some(q) = c.has_prop(a, other, p.name) else {
+                c.meet_text(p.name)
+                break false
+            }
+            if q.decl != p.decl && !(access_of(a, p.decl) is .Public && access_of(a, q.decl) is .Public) { break false }
+            whole.opt = whole.opt || q.opt
+            whole.readonly = whole.readonly || q.readonly
+        } else {
+            true
+        }
+        if shared { out.push(whole) }
+    }
+    out
+}
+
+/// Which of `props` all of `items` have from interfaces, with those interfaces: each the nearest that
+/// declares it, in the order of `items`. Nearly all that five hundred classes share comes from `Instance`,
+/// four steps up from each, and from two or three that say it again.
+priv fn Checker.declarers(mut c: Checker, a: syntax.Ast, items: Vec<u32>, props: Vec<Prop>) -> Map<str, Vec<u32>> {
+    let out: Map<str, Vec<u32>> = Map.new()
+    // By interface: how many of `items` extend it, and the last of them.
+    let above: Map<u32, (u64, u64)> = Map.new()
+    for i in 0..items.len() {
+        if !c.count_above(a, items[i], i + 1, mut above) { return out }
+    }
+    // By name: which interfaces declare it.
+    let by: Map<str, Vec<u32>> = Map.new()
+    for p in props { by.insert(p.name.clone(), []) }
+    for sym in above.keys_view().to_vec() { c.count_names(a, sym, mut by) }
+    for p in props {
+        let syms = by.lookup(p.name) ?? []
+        if syms.len() == 0 { continue }
+        if syms.len() == 1 {
+            let reached = above.lookup(syms[0]) ?? (0, 0)
+            if reached.0 == items.len() { out.insert(p.name.clone(), syms) }
+            continue
+        }
+        let nearest: Map<u32, u32> = Map.new()
+        let found: Vec<u32> = []
+        let all = for ty in items {
+            let from = c.nearest_of(a, ty, syms, mut nearest)
+            if from == NO_SYM { break false }
+            if !found.contains(from) { found.push(from) }
+        } else {
+            true
+        }
+        if all { out.insert(p.name.clone(), found) }
+    }
+    out
+}
+
+/// The first of the interfaces `syms` met from the interface `ty` up, itself included. `known` keeps the
+/// answers.
+priv fn Checker.nearest_of(mut c: Checker, a: syntax.Ast, ty: u32, syms: Vec<u32>, mut known: Map<u32, u32>) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    let .Ref { sym, args, .. } = kind else { return NO_SYM }
+    if syms.contains(sym) { return sym }
+    if known.lookup(sym) is .Some(from) { return from }
+    let out: u32 = NO_SYM
+    for base in c.bases_of(a, sym, args) {
+        if out == NO_SYM { out = c.nearest_of(a, base, syms, mut known) }
+    }
+    known.insert(sym, out)
+    out
+}
+
+/// Counts the interface `sym` for each of the names in `by` that it declares. Its members are only listed
+/// when a name has to be worked out: nothing else asks those of most classes.
+priv fn Checker.count_names(mut c: Checker, a: syntax.Ast, sym: u32, mut by: Map<str, Vec<u32>>) {
+    for d in c.b.syms[sym].decls.clone() {
+        let .Interface { members, .. } = a.nodes[d].data else { continue }
+        for m in members {
+            let key: u32 = match a.nodes[m].data {
+                .MField { key: k, .. } => k
+                .MMethod { key: k, .. } => k
+                .MAccessor { key: k, .. } => k
+                _ => { continue }
+            }
+            if a.nodes[key].data is .Ident(name) {
+                count_name(name, sym, mut by)
+                continue
+            }
+            let at = c.list_members(a, sym)
+            for i in 0..c.ops.members[at].slots.len() { count_name(c.ops.members[at].slots[i].name, sym, mut by) }
+            return
+        }
+    }
+}
+
+/// Counts the interface `sym` for `name`, once however often it is written there.
+priv fn count_name(name: str, sym: u32, mut by: Map<str, Vec<u32>>) {
+    let .Some(known) = by.lookup(name) else { return }
+    if known.contains(sym) { return }
+    known.push(sym)
+    by.insert(name.clone(), known)
+}
+
+/// Counts `turn` for the interface `ty` and all it extends. Answers no when something else is among them.
+priv fn Checker.count_above(mut c: Checker, a: syntax.Ast, ty: u32, turn: u64, mut above: Map<u32, (u64, u64)>) -> bool {
+    if c.is_no_infer(ty) { return false }
+    let kind = c.t.kinds[ty].clone()
+    let .Ref { sym, args, .. } = kind else { return false }
+    if c.b.syms[sym].kind is .Class { return false }
+    let known = above.lookup(sym) ?? (0, 0)
+    if known.1 == turn { return true }
+    above.insert(sym, (known.0 + 1, turn))
+    for base in c.bases_of(a, sym, args) {
+        if !c.count_above(a, base, turn, mut above) { return false }
+    }
+    true
+}

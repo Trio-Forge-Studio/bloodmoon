@@ -2,7 +2,8 @@
 // `const at = await serve("npm/out")`, then `npm install --registry ${at.url}`. It also takes what
 // `npm publish` sends, into its memory: `at.packages` is what it has, `at.trusted` what `npm trust`
 // set, and `at.refuse(name)` says no to a package until `at.allow(name)`. After `at.hold(name)` it takes the
-// package, but does not serve what it took until `at.show(name)`, as npm does for some minutes.
+// package, but does not serve what it took until `at.show(name)`, as npm does for some minutes. With
+// `at.holdFile(name)` it lists the package and only its files are missing, until `at.showFile(name)`: npm does that too.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -16,13 +17,14 @@ export async function serve(dir) {
 	const trusted = new Map();
 	const refused = new Set();
 	const held = new Set();
+	const without = new Set();
 	const take = (name, { versions, "dist-tags": tags, _attachments }) => {
 		const has = packages.get(name) ?? { name, "dist-tags": {}, versions: {} };
 		const [version] = Object.keys(versions);
 		if (refused.has(name) || Object.hasOwn(has.versions, version)) return 403;
 		const file = `${name.replace("/", "-")}-${version}.tgz`;
 		const bytes = Buffer.from(Object.values(_attachments)[0].data, "base64");
-		sent.set(file, bytes);
+		sent.set(file, { name, bytes });
 		has.versions[version] = { ...versions[version], dist: { ...versions[version].dist, tarball: url + file, shasum: crypto.createHash("sha1").update(bytes).digest("hex") } };
 		has["dist-tags"] = { latest: version, ...has["dist-tags"], ...tags };
 		packages.set(name, has);
@@ -49,7 +51,7 @@ export async function serve(dir) {
 			});
 			return;
 		}
-		if (sent.has(wanted)) return answer.end(sent.get(wanted));
+		if (sent.has(wanted) && !without.has(sent.get(wanted).name)) return answer.end(sent.get(wanted).bytes);
 		const file = path.join(dir ?? "", path.basename(wanted));
 		if (dir && wanted.endsWith(".tgz") && fs.existsSync(file)) return answer.end(fs.readFileSync(file));
 		const cut = wanted.lastIndexOf("/");
@@ -68,5 +70,5 @@ export async function serve(dir) {
 		const version = { ...manifest, dist: { tarball: `${url}${file}`, integrity, shasum } };
 		packages.set(manifest.name, { name: manifest.name, "dist-tags": { latest: manifest.version }, versions: { [manifest.version]: version } });
 	}
-	return { url, packages, trusted, refuse: name => refused.add(name), allow: name => refused.delete(name), hold: name => held.add(name), show: name => held.delete(name), close: () => server.close() };
+	return { url, packages, trusted, refuse: name => refused.add(name), allow: name => refused.delete(name), hold: name => held.add(name), show: name => held.delete(name), holdFile: name => without.add(name), showFile: name => without.delete(name), close: () => server.close() };
 }

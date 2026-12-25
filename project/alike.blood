@@ -1,0 +1,74 @@
+namespace project
+
+// The members of a union come in the order TypeScript met them, and Flamework writes them down in it.
+// Such a list accepts the same in every order.
+
+/// The calls whose arguments, or the members of whose one table, may come in any order.
+const LISTS: [str; 5] = ["t.union(", "t.literal(", "t.intersection(", "t.unionList({", "t.literalList({"]
+
+/// Whether two texts of Luau differ in nothing but the order of such lists.
+pub fn is_alike(a: str, b: str) -> bool {
+    if a == b { return true }
+    if a.len() != b.len() || !a.contains("t.") { return false }
+    let (one, one_end) = settled(a, 0, false)
+    let (other, other_end) = settled(b, 0, false)
+    one_end == a.len() && other_end == b.len() && one == other
+}
+
+/// `text` from `from`, with each list in an order of its own, and where that ends. Inside of brackets
+/// it ends at the one that closes them, or at a comma when `is_item`.
+priv fn settled(text: str, from: u64, is_item: bool) -> (str, u64) {
+    let s: [u8] = text
+    let out = std.bytes.Bytes.new()
+    let at = from
+    // How many brackets are open.
+    let depth: u64 = 0
+    while at < s.len() {
+        let c = s[at]
+        if c == '"' || c == '\'' || c == '`' {
+            let end = at + 1
+            while end < s.len() && s[end] != c { end += if s[end] == '\\' { 2 } else { 1 } }
+            let stop = if end + 1 < s.len() { end + 1 } else { s.len() }
+            out.push_bytes(s[at..stop])
+            at = stop
+            continue
+        }
+        if is_item && depth == 0 && (c == ',' || c == ')' || c == '}') { break }
+        if c == '(' || c == '{' || c == '[' { depth += 1 }
+        if (c == ')' || c == '}' || c == ']') && depth > 0 { depth -= 1 }
+        let head = if c == 't' && (at == 0 || !is_in_name(s[at - 1])) { list_at(s, at) } else { 0 }
+        if head == 0 {
+            out.push_byte(c)
+            at += 1
+            continue
+        }
+        out.push_bytes(s[at..at + head])
+        at += head
+        let items: Vec<str> = []
+        loop {
+            let (item, end) = settled(text, at, true)
+            items.push(item.trim().clone())
+            at = end
+            if at >= s.len() || s[at] != ',' { break }
+            at += 1
+        }
+        items.sort()
+        out.push_str(std.text.join(items, ", "))
+        // What closes it.
+        let end = if at + 2 < s.len() && s[at] == '}' { at + 2 } else if at < s.len() { at + 1 } else { at }
+        out.push_bytes(s[at..end])
+        at = end
+    }
+    (std.text.from_utf8(std.bytes.Bytes.into_vec(move out)) catch { std.Malformed { .. } => text.clone() }, at)
+}
+
+priv fn is_in_name(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' }
+
+/// How long the beginning of a list at `at` is, or 0.
+priv fn list_at(s: [u8], at: u64) -> u64 {
+    for head in LISTS {
+        let h: [u8] = head
+        if at + h.len() <= s.len() && s[at..at + h.len()] == h { return h.len() }
+    }
+    0
+}

@@ -82,7 +82,22 @@ try {
 	await assert.rejects(run("lint src/old.ts"), /src\/old\.ts:1:1.*roblox-ts\/prefer-task-library/, "the linter says where and which rule");
 	await run("lint --fix src/old.ts");
 	assert.equal(read("src/old.ts"), "task.wait(1);\n");
-	console.log("try: lint");
+	const own = {
+		find: "$X.size() === 0",
+		types: { $X: "ReadonlySet<unknown>" },
+		message: "Use $X.isEmpty().",
+		fix: "$X.isEmpty()",
+		valid: ["declare const list: number[]; print(list.size() === 0);"],
+		invalid: ["declare const names: Set<string>; print(names.size() === 0);"],
+	};
+	write("bloodmoon.json", JSON.stringify({ lint: { own: { "try/is-empty": own } } }));
+	write("src/own.ts", "print(new Set<string>().size() === 0);\n");
+	await run("lint --test-rules");
+	await assert.rejects(run("lint src/own.ts"), /src\/own\.ts:1:7.*try\/is-empty/, "the linter knows the project's own rule");
+	await run("lint --fix src/own.ts");
+	assert.equal(read("src/own.ts"), "print(new Set<string>().isEmpty());\n");
+	fs.rmSync(path.join(dir, "bloodmoon.json"));
+	console.log("try: lint, with a rule of the project's own");
 
 	await run("");
 	await run("sourcemap -o sourcemap.json");
@@ -128,13 +143,17 @@ try {
 			free.close(() => done(port));
 		});
 	});
-	await during(["serve", "--port", String(port)], async until => {
-		await until("an answer", async () => {
-			const answer = await fetch(`http://127.0.0.1:${port}/api/rojo`).catch(() => undefined);
-			return answer?.ok && Buffer.from(await answer.arrayBuffer()).includes("long_loops");
-		});
+	const answers = async () => {
+		const answer = await fetch(`http://127.0.0.1:${port}/api/rojo`).catch(() => undefined);
+		return answer?.ok && Buffer.from(await answer.arrayBuffer()).includes("long_loops");
+	};
+	await during(["serve", "--port", String(port)], until => until("an answer", answers));
+	await during(["-w", "--serve", "--port", String(port)], async until => {
+		await until("an answer", answers);
+		write("src/small.ts", "print(43);\n");
+		await until("the build after a change", () => read("out/small.luau").includes("print(43)"));
 	});
-	console.log("try: serve answers as Rojo does");
+	console.log("try: serve and -w --serve answer as Rojo does");
 } finally {
 	at.close();
 	fs.rmSync(temp, { recursive: true, force: true });

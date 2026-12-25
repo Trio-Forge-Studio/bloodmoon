@@ -81,9 +81,59 @@ pub fn is_in_parts(a: syntax.Ast, place: u32) -> bool { a.nodes[place].data is .
 /// What the names in the pattern `place` of an assignment take.
 priv fn asked_apart(mut c: check.Checker, a: syntax.Ast, place: u32) -> u32 {
     let known = c.diags.len()
-    let out = c.pattern_want(a, place)
+    let named = c.pattern_want(a, place)
+    let out = with_rests(mut c, a, place, named)
     c.diags.truncate(known)
     out
+}
+
+/// What the pattern `place` takes, when its names take a `named`: each `...rest` in it takes what it holds itself.
+priv fn with_rests(mut c: check.Checker, a: syntax.Ast, place: u32, named: u32) -> u32 {
+    let .Object(items) = a.nodes[place].data else { return named }
+    let props = c.all_props(a, named)
+    let is_other = false
+    for i in items {
+        let .Prop { key, value } = a.nodes[i].data else { continue }
+        let .Some(name) = c.key_name(a, key) else { continue }
+        let inner = bare(a, check.split_default(a, value).0)
+        for n in 0..props.len() {
+            if props[n].name != name { continue }
+            let held = props[n].ty
+            let ty = with_rests(mut c, a, inner, held)
+            if ty != held {
+                props[n].ty = ty
+                is_other = true
+            }
+        }
+    }
+    let out = if is_other { c.t.object(check.Shape { props: move props }) } else { named }
+    for i in items {
+        let .Spread(target) = a.nodes[i].data else { continue }
+        let rest = c.slot_type(a, target)
+        out = with_rest(mut c, a, out, rest)
+    }
+    out
+}
+
+/// The object type `named` with what `rest` has, or `any` when TypeScript spreads no `rest`.
+priv fn with_rest(mut c: check.Checker, a: syntax.Ast, named: u32, rest: u32) -> u32 {
+    if c.t.is_any(named) || c.t.is_any(rest) || !c.is_spreadable(a, rest) { return check.ANY }
+    let solid = c.non_null(rest)
+    let own = c.all_props(a, named)
+    let out: Vec<u32> = []
+    for part in c.t.parts(solid) {
+        let props = c.all_props(a, part)
+        let all: Vec<check.Prop> = []
+        for p in own { if !props.any({ x => x.name == p.name }) { all.push(p.clone()) } }
+        for p in props {
+            let one = p.clone()
+            // Nothing may be there to spread.
+            if solid != rest { one.opt = true }
+            all.push(move one)
+        }
+        out.push(c.t.object(check.Shape { props: move all }))
+    }
+    if out.len() == 0 { named } else { c.t.union(out) }
 }
 
 /// The signature that the call `id` was found to be of, with the types it was given.

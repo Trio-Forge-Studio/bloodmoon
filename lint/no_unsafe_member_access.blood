@@ -3,20 +3,23 @@ namespace lint
 /// `@typescript-eslint/no-unsafe-member-access`: a member of an `any`, or one whose name is an `any`.
 priv fn no_unsafe_member_access(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
     match a.nodes[id].data {
-        .Member { name, .. } => {
+        .Member { object, name, .. } => {
             if !is_member(a, id) || !l.is_unsafe(a, c, id) { return }
             let place = name_place(a, id)
-            l.report_at(place.0, place.1, "Unsafe member access .$name on an `any` value.", .None)
+            l.report_at(place.0, place.1, "Unsafe member access .$name on ${any_value(c, a, object)}.", .None)
         }
-        .Index { index, opt, .. } => {
+        .Index { object, index, opt, .. } => {
             let at = bare(a, index)
-            if l.is_unsafe(a, c, id) { l.report(a, at, "Unsafe member access [${a.text(at)}] on an `any` value.", .None) }
+            if l.is_unsafe(a, c, id) { l.report(a, at, "Unsafe member access [${a.text(at)}] on ${any_value(c, a, object)}.", .None) }
             if (opt && l.flag("allowOptionalChaining", false)) || a.nodes[at].data is .Step { .. } { return }
-            if is_any_at(c, a, at) { l.report(a, at, "Computed name [${a.text(at)}] resolves to an `any` value.", .None) }
+            if !is_any_at(c, a, at) { return }
+            l.report(a, at, if is_lost_at(c, a, at) { "The type of computed name [${a.text(at)}] cannot be resolved." } else { "Computed name [${a.text(at)}] resolves to an `any` value." }, .None)
         }
         _ => {}
     }
 }
+
+priv fn any_value(c: check.Checker, a: syntax.Ast, object: u32) -> str { if is_lost_at(c, a, bare(a, object)) { "a type that cannot be resolved" } else { "an `any` value" } }
 
 /// Whether `id` is the first member taken out of an `any`. What comes behind it is no news.
 priv fn Look.is_unsafe(l: Look, a: syntax.Ast, c: check.Checker, id: u32) -> bool {

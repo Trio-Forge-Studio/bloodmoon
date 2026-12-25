@@ -282,15 +282,22 @@ test "of what Flamework wrote, only what a change reaches is made anew" {
     let shared = provide { std.sys.Host } { installed()? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         lay()?
-        write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"experimentalDecorators\": true, \"plugins\": [{ \"transform\": \"rbxts-transformer-flamework\", \"salt\": \"game\" }] } }")?
+        write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"incremental\": true, \"experimentalDecorators\": true, \"plugins\": [{ \"transform\": \"rbxts-transformer-flamework\", \"salt\": \"game\" }] } }")?
         write_at("$HOME/node_modules/rbxts-transformer-flamework/package.json", "{ \"name\": \"rbxts-transformer-flamework\", \"version\": \"1.3.2\" }")?
         let cmd = project.command(["-p", HOME.clone()], "/work")?
         let held = project.Held { given: .Some(shared.clone()), is_partial: true }
         // By change: how many files it reaches.
-        let steps: [(str, str, u64); 4] = [
+        let steps: [(str, str, u64); 10] = [
             ("src/c.ts", "export const c = 1;\n", 3), ("src/c.ts", "export const c = 2;\n", 1), ("src/a.ts", "export const a = \"x\";\n", 2),
+            // Flamework goes over `b.ts` as well, which imports it. It does not show `b.ts` anything else.
+            ("src/a.ts", "export const a = \"x\";\nfunction own(): number { return 1; }\n", 1), ("src/a.ts", "export const a = \"x\";\nfunction own(): number { return 2; }\n", 1),
+            // `b.ts` is made as well: a statement that runs counts as something a file shows, with what it names,
+            // as a call can narrow what is exported. That is so without Flamework too.
+            ("src/a.ts", "export const a = \"x\";\nfunction own(): number { return 2; }\nprint(own());\n", 2), ("src/a.ts", "export const a = 1;\nfunction own(): number { return 2; }\nprint(own());\n", 2),
+            // Nothing to compile: the same text again, and a file that is no part of the program.
+            ("src/a.ts", "export const a = 1;\nfunction own(): number { return 2; }\nprint(own());\n", 0), ("NOTES.txt", "a note", 0),
             // Another transformer, or other words for it, reaches every file.
-            ("tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"experimentalDecorators\": true, \"plugins\": [{ \"transform\": \"rbxts-transformer-flamework\", \"salt\": \"other\" }] } }", 3)
+            ("tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"incremental\": true, \"experimentalDecorators\": true, \"plugins\": [{ \"transform\": \"rbxts-transformer-flamework\", \"salt\": \"other\" }] } }", 3)
         ]
         for s in steps {
             write_at("$HOME/${s.0}", s.1)?
@@ -299,5 +306,33 @@ test "of what Flamework wrote, only what a change reaches is made anew" {
         }
         assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("c = 2")
         assert std.sys.Fs.exists("$HOME/flamework.build")?
+        // Without `incremental`, roblox-ts makes everything in each new process.
+        write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"experimentalDecorators\": true, \"plugins\": [{ \"transform\": \"rbxts-transformer-flamework\", \"salt\": \"game\" }] } }")?
+        for text in ["export const c = 3;\n", "export const c = 4;\n"] {
+            write_at("$HOME/src/c.ts", text)?
+            let _ = project.build_with(cmd, mut held)?
+            assert held.anew == 3
+        }
+        // While it watches, Flamework goes on from its last build and refuses one of another version. A new process
+        // does not read that without `incremental`.
+        let watching = project.Held { given: .Some(shared.clone()), is_kept: true, is_partial: true }
+        let _ = project.build_with(cmd, mut watching)?
+        write_at("$HOME/flamework.build", "{ \"version\": 1, \"flameworkVersion\": \"1.0.0\", \"identifiers\": {} }")?
+        write_at("$HOME/src/c.ts", "export const c = 5;\n")?
+        assert (try project.build_with(cmd, mut watching)).is_err()
+        let new = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut new)?
+        assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("c = 5")
     }
+}
+
+test "guards that differ only in the order of a union are alike" {
+    let a = "f(t.union(t.literalList({ \"b)\", \"a\" }), t.number), t.interface({ x: t.literal(\"zebra\", \"apple\") }))"
+    let b = "f(t.union(t.number, t.literalList({ \"a\", \"b)\" })), t.interface({ x: t.literal(\"apple\", \"zebra\") }))"
+    assert project.is_alike(a, b)
+    // The same words, and another meaning.
+    assert !project.is_alike("t.interface({ a: t.number, b: t.string })", "t.interface({ a: t.string, b: t.number })")
+    assert !project.is_alike("f(t.literal(\"a\", \"b\"), t.literal(\"c\"))", "f(t.literal(\"a\", \"c\"), t.literal(\"b\"))")
+    assert !project.is_alike("f(at.union(a, b))", "f(at.union(b, a))")
+    assert !project.is_alike("t.union(a, b)", "t.union(a, c)")
 }

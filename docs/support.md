@@ -134,6 +134,10 @@ surprising, Bloodmoon does the same, since its output is defined as roblox-ts's.
 exceptions are a few programs on which roblox-ts crashes or writes Luau that does not load;
 Bloodmoon refuses those.
 
+- To be fixed in 0.1.0-alpha.4: a project that declares another version of a method which a package already declares (its own
+  `WaitForChild` in `interface Instance`, for example) may get that version where roblox-ts takes the package's. An
+  error may be missing, and in rare cases the Luau differs. Until then, leave such a version out and cast at the call.
+  Names that the package does not have are not touched by it.
 - To be fixed: in a `.d.ts` file, a union nobody wrote can have its members in another order.
   TypeScript puts them in the order it first met each type anywhere in the program, and Bloodmoon
   still meets a few at another moment, mostly those of the `@rbxts/types` library. The members are
@@ -165,6 +169,26 @@ Bloodmoon refuses those.
   Once anything in the project is new, both refuse it. Name the folder in `exclude`.
 - Not decided yet: with an `@rbxts/types` that is too old for `@next`, such as 1.0.925, roblox-ts stops at
   `MacroManager could not find method for vector.add`. Bloodmoon builds the project.
+- On purpose: with Flamework, roblox-ts makes only the edited files and those that import them, in watch
+  mode and with `incremental`. A file that uses an edited type without an import keeps a guard of the
+  old one, until it is saved itself or everything is built. Bloodmoon makes such files again:
+
+  ```ts
+  // globals.ts: the edit changes `size` from number to string
+  export {};
+  declare global { interface LateShape { size: string } }
+
+  // guard.ts: after it, roblox-ts still has t.interface({ size: t.number }) here
+  export const isLate = Flamework.createGuard<LateShape>();
+  ```
+
+  The same goes for `.d.ts` files with global declarations, and for the guards in a module that another
+  file adds to with `declare module`. When such an edit makes a file wrong that
+  nobody saved, roblox-ts finds 0 errors and goes on, and Bloodmoon says the error. With
+  `assumeChangesOnlyAffectDirectDependencies`, roblox-ts leaves also the files that import the edited
+  one through another; Bloodmoon makes them again. In everything else, a build after an edit
+  gives what roblox-ts gives after the same edit, such as the order of `t.literal("b", "a")`, where
+  its full build may have another.
 
 ## What does not yet
 

@@ -25,22 +25,28 @@ large game a scenario takes longer, so leave that for a machine of its own.
 
 ## The figures on the website
 
-[bloodmoon-rbx.dev](https://bloodmoon-rbx.dev) shows a full build of the medium game: 594 TypeScript files, on a shared
-Linux server, the median of 5 builds each. They are of 24 December 2026, with roblox-ts 3.0.0-dev-d850993, rbxts-rs 0.1.7 and
-flamework-rs 0.1.5, and the Bloodmoon of that day (`results/medium-plain.md`, `results/medium-flamework.md`).
-What the bars there do not say:
+[bloodmoon-rbx.dev](https://bloodmoon-rbx.dev) shows a full build of the medium game: 594 TypeScript files, on a quiet Linux
+server, the median of 5 builds each. They are of 25 December 2026, with roblox-ts 3.0.0-dev-d850993, rbxts-rs 0.1.7, flamework-rs
+0.1.5 and Bloodmoon 0.1.0-alpha.2 from npm (`results/medium.md`, and `results/full-large-small.md` for the other sizes).
 
-- **[rbxts-rs](https://github.com/rbxts-rs/rbxts-rs) is another native compiler for roblox-ts games, and a fast one.** On the
-  large game, of 2,401 files, it is ahead of Bloodmoon: 3.4 s against 5.4 s (`results/large-plain.md`).
-- **With Flamework it is ahead too**: 1.3 s against 2.9 s for a full build, and 0.4 s against 2.7 s after a small edit.
-  It builds Flamework 2, the other two Flamework 1.
-- **Its Luau differs from that of roblox-ts** in 33 of the 596 files, on purpose, as it documents. Bloodmoon's is the
+- **[rbxts-rs](https://github.com/rbxts-rs/rbxts-rs) is the fastest for a full build**, at every size: 0.52 s against Bloodmoon's 0.89 s
+  for the medium game, 0.30 against 0.47 s for the small one, and 1.26 against 2.87 s for the large one of 2,401 files. It works on
+  several cores, and Bloodmoon 0.1.0-alpha.2 worked on one. All could use 8.
+- **With Flamework, flamework-rs is ahead too**: 0.65 s against 1.17 s for a full build, and 0.21 against 0.93 s after a small edit.
+  It is ahead after every edit. It builds Flamework 2, the other two Flamework 1.
+- **Bloodmoon is ahead when nothing changed** (0.02 against 0.21 s), and without Flamework after a change in the body of a
+  file that many others use (0.19 against 0.46 s). After one in a file that few others use, the two are level there (0.21 and 0.20 s).
+  After a change to types that many files use, rbxts-rs is ahead (0.45 against 0.75 s).
+- **The Luau of rbxts-rs differs from that of roblox-ts** in 33 of the 596 files, on purpose, as it documents. Bloodmoon's is the
   same in all of them.
-- **Other programs ran on the machine**, which slows rbxts-rs most, as it uses several cores. Without Flamework its
-  builds took 1.2 to 3.4 s, and Bloodmoon's 1.6 to 1.8 s.
+- **Other programs** on the server used about a quarter of a core. A build during which they used more than half a core was
+  made again.
+
+**Corrected on 25 December 2026.** The figures before were from a busy machine: 2.5 s for rbxts-rs and 1.6 s for Bloodmoon. The load
+slowed rbxts-rs most, as it works on several cores, and hid that it is ahead.
 
 [How fast it is](https://bloodmoon-rbx.dev/docs/speed/) has the other scenarios. The website reads its figures from
-`results/` by itself; those here are written by hand, so a new series of the medium or the large game changes them too.
+`results/` by itself; those here are written by hand, so a new series changes them too.
 
 ## The check before a merge
 
@@ -48,13 +54,15 @@ What the bars there do not say:
 blood build --dev -o bloodmoon.exe            # or a release build, or any binary
 node benchmark/check.mjs                      # takes ./bloodmoon.exe (or ./bloodmoon)
 node benchmark/check.mjs --bloodmoon PATH     # another binary; also $BLOODMOON
-node benchmark/check.mjs --variants plain --keep   # one variant, and keep its project folder
+node benchmark/check.mjs --variants plain --keep   # one variant, and keep its project folders
+node benchmark/check.mjs --cores 2                 # another number of cores than 1 and 4
 ```
 
 It compiles the small game, plain and with Flamework 1.3.2, and compares every file Bloodmoon
 writes under `out/` and `include/` with what stock roblox-ts 3.0.0-dev-d850993 writes from the same
-project, byte for byte. It times nothing. It exits 0 when all is the same, and otherwise names each
-file that differs, with the first line that does.
+project, byte for byte. Each is built with `--cores 1` and with `--cores 4`, as how many Bloodmoon
+takes by itself depends on the system: one on Linux, four on Windows. It times nothing. It exits 0
+when all is the same, and otherwise names each file that differs, with the first line that does.
 
 It keeps what it needs in one folder per machine, shared by every checkout:
 `%LOCALAPPDATA%\bloodmoon-benchmark` on Windows, `~/.cache/bloodmoon-benchmark` elsewhere, or
@@ -65,7 +73,7 @@ It keeps what it needs in one folder per machine, shared by every checkout:
   the packages, which takes about a minute. The five latest are kept for each variant.
 - Each run assembles its projects there, with the packages hard-linked, and deletes them after.
 
-After the first run, a check takes a few seconds: two Bloodmoon builds. It needs Node and npm, and
+After the first run, a check takes a few seconds: four Bloodmoon builds. It needs Node and npm, and
 runs the same in Git Bash on Windows and on Linux.
 
 ## The game
@@ -173,7 +181,7 @@ For each size, variant and compiler, in its own copy of the project:
 Each build runs in a systemd scope of its own, so its cgroup holds every process it starts. Its
 CPU time is the cgroup's, and its peak memory is the peak of the summed resident memory of those
 processes, sampled every 5 ms. The cgroup's own peak, which also counts page cache, is in the JSON.
-Runs of a scenario are interleaved across compilers, and the tables give the median and the range.
+Runs of a scenario are interleaved across compilers and variants, and the tables give the median and the range.
 A cold build of each comes first and is not timed.
 
 **A time counts only if the build is complete and right.** After every timed build, its whole
@@ -196,15 +204,34 @@ and a file that differs only by them counts as right; the table counts them apar
 Each check undoes only its own difference in both texts and compares what is left, ignoring
 whitespace. A difference of whitespace alone is not explained.
 
+**The machine has to be quiet.** Other work slows a compiler that uses many cores more than one that uses
+one, so a busy machine changes who is ahead, and not only how long all of them take. The load average does
+not tell: it counts the threads of the compiler that is timed. So the runner reads the kernel's count of all
+processor time (`/proc/stat`) before the series, around every build and after it, and takes off what
+the build and the runner used (`lib/quiet.mjs`). It does not start when other programs use more than half
+a core. A build during which they did does not count: the runner makes it again, in up to ten more rounds, and
+the report says how many it was for each compiler. Only what others used decides that, never how long the
+build took. A series that ends without enough builds, or with a busy machine, does not go into `results/`. Half a
+core is a tenth of the five this server is given. As a compiler's own work is not counted, none can break
+the limit alone, however many cores it uses.
+
+**Times of two series are not to be compared.** The speed of a shared machine changes: the same program
+built the large game in 6.2 s one evening and in 2.6 s the next morning. So every time in a table comes from
+one series, in which all compilers and variants take turns in the same rounds, and the runner times one fixed
+program at the beginning, in the middle and at the end (`lib/steady.mjs`; `--steady PATH` names another than
+the Bloodmoon that is timed). When its times differ by more than a tenth, the series does not go into `results/`
+either. What is refused is written to `benchmark/work/not-kept`, says why, and the runner exits with 1.
+`--trial` takes a series on any machine, and puts it there too.
+
 Watch mode (`--watch`) is timed apart, for the compilers that have one: from saving the file to its
 Luau being written. The runner looks at the output with `stat` and reads it only when it changed.
 rbxts-rs's watcher restarts its 100 ms debounce on every inotify event in the folders it watches,
 reads included, so reading the output every few milliseconds held its rebuild back by 5 to 35
 seconds. Anything that keeps reading files under `out/` (a tool polling it) would do the same.
 
-It also records the resident memory of each watcher, summed over its processes: what it holds after
-30 idle seconds following its first build, and its peak during each edit, from saving the file until
-nothing more is written. The peak is the kernel's own (`VmHWM`, reset before each edit through
+It also records the CPU time of each edit and the resident memory of each watcher, both summed over its
+processes: what it holds after 30 idle seconds following its first build, and its peak during each edit,
+from saving the file until nothing more is written. The peak is the kernel's own (`VmHWM`, reset before each edit through
 `/proc/PID/clear_refs`), so nothing is sampled while an edit is timed. With one process it
 is exact; with more, their peaks are added though they may not have come together, so the table says "at
 most", and the JSON has each apart.
@@ -217,19 +244,31 @@ Flamework's ignition or the plain wiring. It reports errors, not gameplay.
 
 Each run writes `results/NAME.md` (the tables, a summary first) and `NAME.json` (every build).
 `node benchmark/report.mjs benchmark/results/NAME.json` writes the Markdown again from the JSON. Only the
-newest results of each size are kept here; older ones are in the history of git.
+newest results of each kind are kept here; older ones are in the history of git.
+
+**Of a quiet machine**, with all compilers in turns and the fixed program beside them. The website's figures are these:
 
 | File | What |
 |---|---|
-| `small.md` | small game (195 files), plain and flamework-v1, every compiler, Bloodmoon 8dc50a1 |
-| `medium-plain.md` | medium game (594 files), plain, every compiler, Bloodmoon 8dc50a1 |
-| `medium-flamework.md` | the same with Flamework v1 and v2 |
-| `large-plain.md` | large game (2,401 files), plain, Bloodmoon 8dc50a1; stock built only to compare outputs |
-| `large-flamework-v1.md`, `large-flamework-v2.md` | large game with Flamework, one variant each, every compiler, Bloodmoon 813cbec: older than the rest, and without "Hub, type"; the next complete series replaces them |
-| `leaf-plain.md` | medium and large, plain, only the leaf edit, in new processes and in watch mode, 3 runs: Bloodmoon f0aed93 (built by Blood 0.0.19) and rbxts-rs, on a busy machine. Which of its lines to trust is said below |
+| `medium.md` | medium game (594 files), plain and with Flamework v1 and v2, all five kinds of build, every compiler, Bloodmoon 0.1.0-alpha.2 from npm |
+| `full-large-small.md` | a full build of the large (2,401 files) and the small game (195 files), plain, every compiler, Bloodmoon 0.1.0-alpha.2 from npm |
+
+Both have 5 counted builds of each kind. They have no watch mode and no Lune check.
+
+**Of a busy machine**, before the runner watched for that. Other programs ran beside these series, nobody measured how
+much, and that slows a compiler that uses several cores, as rbxts-rs does, more than Bloodmoon. **So do not read from their
+times who is ahead, or by how much, and do not compare them with the two above.** What they say about the output holds.
+They stay for what the two above do not have, until a series of a quiet machine replaces them:
+
+| File | What |
+|---|---|
+| `small.md` | small game, plain and flamework-v1, all kinds of build, every compiler, Bloodmoon 8dc50a1 |
+| `large-plain.md` | large game, plain, Bloodmoon 8dc50a1; stock built only to compare outputs |
+| `large-flamework-v1.md`, `large-flamework-v2.md` | large game with Flamework, one variant each, every compiler, Bloodmoon 813cbec: older than the rest, and without "Hub, type" |
+| `leaf-plain.md` | medium and large, plain, only the leaf edit, in new processes and in watch mode, 3 runs: Bloodmoon f0aed93 (built by Blood 0.0.19) and rbxts-rs |
 | `medium-plain-blood-022.md` | medium, plain: the same commit of Bloodmoon (23e60a1) built by Blood 0.0.19 and by Blood 0.0.22, every scenario and watch mode |
 
-Each but `leaf-plain.md` has 5 runs of each scenario, interleaved, watch mode and the Lune check of each build. From
+Each of these but `leaf-plain.md` has 5 runs of each scenario, interleaved, watch mode and the Lune check of each build. From
 ad5cd5a on (small and medium), watch mode also gives the CPU a watcher takes while idle, Bloodmoon
 has one, and Bloodmoon's full build is timed with `--cores 1` too. From 8dc50a1 on, the hub is
 edited twice: "Hub, body" changes only its code, "Hub, type" changes its exported types too.
@@ -241,20 +280,6 @@ the project at each step, the lockfile of the packages, the versions of roblox-t
 transformers and Node, and the command line (`lib/references.mjs`). When one changes, all is made
 again. `--prepare` makes what is
 missing and stops, so that a series on a quiet machine holds only timed builds.
-
-`--earlier COMMIT` gives those compilers the times they have in the results at that commit. The
-report marks each and says the day and the commit of the game. The runner refuses them when the game,
-the packages, the versions, the seed or the edited files are not the same now. The large game has not
-changed since stock was timed on it, in the results at c1c9e76.
-
-`leaf-plain.md` was measured at a one-minute load of 4 to 10 on 5 cores, against 2 to 4 for the other series.
-Bloodmoon's times for a new process on medium hold (0.43 to 0.55 s). The others show an order of
-size: rbxts-rs on medium ranges from 0.36 to 0.85 s, the first of the three runs on large took both
-compilers twice as long as the next two, and in watch mode the two compilers were timed 25 minutes
-(medium) and an hour and a half (large) apart. The next complete series replaces it.
-
-Against rbxts-rs's README (a 656-file project on Windows: 1.05 s against 16.1 s for stock, 15 times
-as fast; 1.15 s against 27.9 s with Flamework, 24 times), the medium game gives rbxts-rs 1.60 s
-against 20.3 s, 13 times (17 times in a quieter run before, 0.98 s against 16.7 s), and flamework-rs
-1.43 s against 35.5 s, 25 times: its figures hold here. Times of the tools that take several cores
-move most with the load of this shared machine; the range next to each median says by how much.
+A build that is made again after the usual rounds is compared with the last kept output of the same edit after the
+same edit before it. That needs three rounds, so the runner refuses `--untimed` with fewer `--runs`, but for a full
+build alone and with `--trial`.

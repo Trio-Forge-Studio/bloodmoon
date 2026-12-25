@@ -1,7 +1,8 @@
-// node benchmark/check.mjs [--bloodmoon PATH] [--variants plain,flamework-v1] [--keep] [-- OPTION...]
+// node benchmark/check.mjs [--bloodmoon PATH] [--variants plain,flamework-v1] [--cores 1,4] [--keep] [-- OPTION...]
 //
 // Compiles the small benchmark game, plain and with Flamework 1.3.2, with a Bloodmoon binary,
-// and compares what it writes with what stock roblox-ts 3.0.0-dev-d850993 writes, byte for byte.
+// and compares what it writes with what stock roblox-ts 3.0.0-dev-d850993 writes, byte for byte. Each is built
+// with each number of `--cores`, as how many Bloodmoon takes by itself depends on the system.
 // Both get each OPTION too: `-- --no-optimizedLoops`. It times nothing. Exit 0 when every file is the same, 1 otherwise.
 //
 // The binary: `--bloodmoon PATH`, else $BLOODMOON, else `bloodmoon.exe` or `bloodmoon` at the top of
@@ -15,7 +16,7 @@
 //   packages change (a hash of all three names it). Making it takes about a minute.
 // - `work/`: a project folder for each run, its packages hard-linked, deleted afterwards.
 //
-// After the first run, a check is the time of two Bloodmoon builds and a few hundred small files.
+// After the first run, a check is the time of four Bloodmoon builds and a few hundred small files.
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -37,6 +38,7 @@ const option = name => {
 	return i >= 0 ? args[i + 1] : undefined;
 };
 const variants = (option("variants") ?? "plain,flamework-v1").split(",").filter(Boolean);
+const cores = (option("cores") ?? "1,4").split(",").filter(Boolean);
 const keep = args.includes("--keep");
 
 function fail(message) {
@@ -187,8 +189,13 @@ const bloodmoon = findBloodmoon();
 let failed = false;
 for (const variant of variants) {
 	const want = reference(variant);
-	const dir = project("bloodmoon", variant);
-	const built = run(bloodmoon, ["-p", dir, ...extras], { cwd: dir });
+	for (const n of cores) checkBuild(variant, n, want);
+}
+
+/** Builds `variant` with `n` cores and compares what it wrote with `want`. */
+function checkBuild(variant, n, want) {
+	const dir = project(`bloodmoon-${n}`, variant);
+	const built = run(bloodmoon, ["--cores", n, "-p", dir, ...extras], { cwd: dir });
 	if (built.error) fail(`cannot run ${bloodmoon}: ${built.error.message}`);
 	const got = outputs(dir);
 	const different = [];
@@ -203,7 +210,7 @@ for (const variant of variants) {
 	failed ||= !ok;
 	const identical = Object.keys(want).length - different.length - missing.length;
 	console.log(
-		`${ok ? "ok  " : "FAIL"} ${variant}: exit ${built.status ?? built.signal}, ${identical} identical, ${different.length} different, ${missing.length} missing, ${extra.length} extra`,
+		`${ok ? "ok  " : "FAIL"} ${variant}, --cores ${n}: exit ${built.status ?? built.signal}, ${identical} identical, ${different.length} different, ${missing.length} missing, ${extra.length} extra`,
 	);
 	if (built.status !== 0) {
 		const text = (built.stdout + built.stderr).replaceAll(dir + path.sep, "").replaceAll(dir + "/", "");

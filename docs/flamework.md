@@ -168,6 +168,21 @@ refused.
 | Networking | `infer`, `keyof` over mapped types, distribution over unions |
 | Paths, imports | Module resolution and Rojo |
 
+## What hangs on the order of types
+
+Mostly the order of types only shows in texts and in the order of tests. In these places it decides
+about data, so another order than stock's makes a program that does something else:
+
+| What | What the order decides |
+|---|---|
+| A macro that asks for a list of a union, `Many<T[]>` | The place of each member. A serializer that sends the place of a literal in its list gives another value on the other side when that side was compiled in another order |
+| A type that turns the keys of an object into a list | The order of the fields in the bytes a serializer writes; `golden/flamework/packed_order.ts` holds it |
+| A parameter that takes several macros, `Generic<T, "id"> \| Generic<T, "text">` | Which one it gets: the first |
+| Identifiers of the modes `short`, `tiny` and `obfuscated` | Their number, where a macro lists the identifiers of a union. Otherwise that is the order of files and declarations |
+
+Client and server of one build agree in any case. After a change of the order that types are made in, run
+`node oracle/order.mjs --compare` and read the diff of `golden/flamework/` with this table at hand.
+
 ## Known limits of the comparison
 
 `blood test` has the declarations of `@rbxts` but no package of Flamework, and `golden/projects/flamework` small packages of its own.

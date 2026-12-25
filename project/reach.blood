@@ -13,6 +13,11 @@ pub struct Past {
     pub roots: Vec<str> = []
     /// The files with Luau that every file sees something of, which are not in `files`.
     pub shared: Map<str, Shown> = Map.new()
+    /// The parts of `world`: by file of the project that every file sees something of, what tells it
+    /// from what it was, and under "" all the rest.
+    pub globals: Map<str, str> = Map.new()
+    /// By file that others add to with `declare module`: what tells those from what they were.
+    pub added: Map<str, str> = Map.new()
 }
 
 /// What is known of such a file. `Past.world` changes with it.
@@ -53,6 +58,18 @@ priv fn is_seen_by_all(a: syntax.Ast, i: u64) -> bool {
     a.children(a.files[i].root).any { s => a.nodes[s].data is .Global(_) | .Namespace { .. } | .ExportAs(_) && !is_named_space(a, s) }
 }
 
+/// Whether files that import neither the file at `i` nor what it adds to can see something of it.
+priv fn is_open(a: syntax.Ast, i: u64) -> bool {
+    if a.files[i].origin is .Global | .Roblox { return true }
+    a.children(a.files[i].root).any { s =>
+        match a.nodes[s].data {
+            .Global(_) | .ExportAs(_) => true
+            .Namespace { name, .. } => !is_named_space(a, s) && a.files[i].links.lookup(a.spec_text(name)) is .None
+            _ => false
+        }
+    }
+}
+
 /// `$getModuleTree` finds modules by what it is called with, which are no names of `spec_names`,
 /// and neither are references. Those of packages are read all the same.
 priv fn can_be_left(a: syntax.Ast, i: u64) -> bool {
@@ -73,21 +90,32 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
     site.tell(mut say)
     r.tell(mut say)
     h.update(say)
+    let rest = std.hash.Xxh64.new(0)
+    rest.update(say)
     let out = Past { world: "" }
+    let more = additions(p.ast)
+    for to in more.keys_view() {
+        let own = std.bytes.Bytes.new()
+        for i in more.lookup(to) ?? [] { own.push_str("${p.ast.files[i].path}\n${known_digest(p.ast.files[i].text)}\n") }
+        out.added.insert(p.ast.files[to].path.clone(), "${std.hash.xxh64(own, 0)}")
+    }
     // By file: where it is in `out.files`.
     let place: Vec<Option<u32>> = []
     for i in 0..p.ast.files.len() {
         let path = p.ast.files[i].path.clone()
-        let links = std.bytes.Bytes.new()
-        for name in p.ast.files[i].links.keys_view() {
-            let to = p.ast.files[(p.ast.files[i].links.lookup(name) ?? 0).to_u64()].path.clone()
-            links.push_str("$name\n$to\n${p.shown.lookup("$path\n$name") ?? ""}\n")
-        }
+        let links = links_of(p, i, more)
         if is_seen_by_all(p.ast, i) {
             h.update(std.bytes.of_str("$path\n${p.ast.files[i].text.len()}\n"))
             h.update(std.bytes.of_str(p.ast.files[i].text))
             h.update(std.bytes.of_str(r.told_marks(path)))
             h.update(links)
+            if path.contains("/node_modules/") {
+                rest.update(std.bytes.of_str("$path\n${p.ast.files[i].text.len()}\n"))
+                rest.update(std.bytes.of_str(p.ast.files[i].text))
+                rest.update(links)
+            } else {
+                out.globals.insert(path.clone(), "${known_digest(p.ast.files[i].text)}-${std.hash.xxh64(links, 0)}")
+            }
             place.push(.None)
             continue
         }
@@ -97,9 +125,7 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
             out.files.insert(move path, move known)
             continue
         }
-        let text = known_digest(p.ast.files[i].text)
-        // The source can move lines and still become the same text.
-        if r.marks.contains(path) { text = known_digest("$text ${r.told_marks(path)}") }
+        let text = told_text(p, r, i)
         let shown = if p.ast.files[i].origin == syntax.Origin.Module { shape(p.ast, i) } else { text.clone() }
         out.files.insert(move path, Known { text: move text, shape: move shown, links: "${std.hash.xxh64(links, 0)}", names: p.ast.spec_names(i), can_be_left: can_be_left(p.ast, i) })
     }
@@ -119,7 +145,31 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
     }
     out.roots = [path.clone() for path in roots.items_view()]
     out.world = "${h.finish()}"
+    out.globals.insert("", "${rest.finish()}")
     out
+}
+
+/// What tells the text of the file at `i` from another.
+priv fn told_text(p: Program, r: Router, i: u64) -> str {
+    let path = p.ast.files[i].path
+    let text = known_digest(p.ast.files[i].text)
+    // The source can move lines and still become the same text.
+    if r.marks.contains(path) { known_digest("$text ${r.told_marks(path)}") } else { text }
+}
+
+/// Says what the imports of the file at `i` mean. `more` has the [[additions]] of the program.
+priv fn links_of(p: Program, i: u64, more: Map<u32, Vec<u32>>) -> std.bytes.Bytes {
+    let path = p.ast.files[i].path.clone()
+    let links = std.bytes.Bytes.new()
+    for name in p.ast.files[i].links.keys_view() {
+        let to = p.ast.files[(p.ast.files[i].links.lookup(name) ?? 0).to_u64()].path.clone()
+        links.push_str("$name\n$to\n${p.shown.lookup("$path\n$name") ?? ""}\n")
+        // To TypeScript, these are imported with it.
+        for by in more.lookup(p.ast.files[i].links.lookup(name) ?? 0) ?? [] {
+            if by.to_u64() != i { links.push_str("${p.ast.files[by].path}\n") }
+        }
+    }
+    links
 }
 
 /// Says all of a project that has a part in the Luau of its files.
@@ -266,8 +316,9 @@ priv fn text_at(path: str) -> Option<str> needs { std.sys.Fs } {
     try { .Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
 }
 
-/// What [[Held.note]] keeps of the Luau of file `file`: the digest of what `stays`, or of `text`, or nothing after a warning.
-pub fn note_of(file: u64, text: str, stays: Option<str>, warnings: Vec<check.Diag>) -> (u64, str) { (file, stays.clone() ?? if warnings.len() > 0 { "" } else { known_digest(text) }) }
+/// What [[Held.note]] keeps of the Luau of file `file`: the digest of what `stays`, or of `text`, or nothing after a
+/// warning, so that the file is made again each time, unless `is_quiet`.
+pub fn note_of(file: u64, text: str, stays: Option<str>, warnings: Vec<check.Diag>, is_quiet: bool) -> (u64, str) { (file, stays.clone() ?? if warnings.len() > 0 && !is_quiet { "" } else { known_digest(text) }) }
 
 /// Keeps what a build that was right made of `p`, by file as [[note_of]] gives it.
 pub fn Held.note(mut held: Held, config: str, now: Past, p: Program, made: Vec<(u64, str)>) {

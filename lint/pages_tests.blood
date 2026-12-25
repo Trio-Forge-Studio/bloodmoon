@@ -1,0 +1,144 @@
+namespace lint
+
+// The rules that the pages of `docs/` show, with their examples tried as `--test-rules` does. A page that no longer says
+// what the linter does fails here.
+
+/// The rules of the page `text`, as the member `own` of the settings has them: each block that begins with a name. One
+/// that begins with `"valid"` has the examples of the rule before it.
+priv fn rules_shown(text: str) -> str {
+    let out: Vec<str> = []
+    let block = ""
+    let is_code = false
+    for line in text.replace("\r", "").lines() {
+        if !line.starts_with("```") {
+            if is_code { block.push("$line\n") }
+            continue
+        }
+        if is_code && block.starts_with("\"valid\"") && out.len() > 0 {
+            let last = out.len() - 1
+            let rule = out[last].trim()
+            out[last] = "${rule[..rule.len() - 1]},\n$block}"
+        } else if is_code && block.starts_with("\"") {
+            out.push(block.clone())
+        }
+        block = ""
+        is_code = line == "```jsonc"
+    }
+    std.text.join(out, ",\n")
+}
+
+/// The names in the headings of the rules on the page `text`.
+priv fn rules_named(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.replace("\r", "").lines() {
+        if !line.starts_with("### `") { continue }
+        // What stands between the marks is every other part.
+        let is_name = false
+        for part in line.split("`") {
+            if is_name { out.push("game/$part") }
+            is_name = !is_name
+        }
+    }
+    out
+}
+
+/// What is wrong with the examples of the rules `config` from the settings `told`, a line each.
+priv fn examples_wrong(told: settings.Settings, mut config: Config) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio } fails { bloodmoon.NotInstalled, settings.Bad, syntax.Syntax } {
+    let a = bloodmoon.installed()?
+    let first = a.files.len()
+    for r in config.own {
+        for e in r.examples {
+            let path = "example${a.files.len()}.ts"
+            a = syntax.parse_file(move a, path, e.code)?
+        }
+    }
+    let files = [i for i in first..a.files.len()]
+    let types = config.types_file("")
+    if types is .Some(one) {
+        files.push(a.files.len())
+        a = syntax.parse_file(move a, one.0, one.1)?
+    }
+    let c = check.check_some(a, files)
+    if types is .Some(_) { config.settle_types(told, a, mut c, a.files.len() - 1)? }
+    let out: Vec<str> = []
+    let at = first
+    for r in config.own {
+        let alone = Config { active: [], own: [r.clone()], unused: .Off }
+        alone.own[0].files = []
+        alone.own[0].not_files = []
+        for e in r.examples {
+            let why = verdict(a, mut c, at, alone, e)
+            if why != "" { out.push("${r.name}: ${e.code}: $why") }
+            at += 1
+        }
+    }
+    out
+}
+
+/// The settings that the page `text` shows. The packages of the tests do not have `@rbxts/services`, which declares each
+/// service as a constant of its type.
+priv fn settings_shown(path: str, text: str) -> settings.Settings fails { settings.Bad } {
+    let own = ""
+    let end = " } from \\\"@rbxts/services\\\";"
+    for part in rules_shown(text).split("import { ") {
+        // The first part has no import before it.
+        let names = part.split(end)[0]
+        if names.len() == part.len() {
+            own.push(part)
+            continue
+        }
+        let declared = std.text.join(["${n.trim()}: ${n.trim()}" for n in names.split(",")], ", ")
+        own.push("declare const $declared;${part[names.len() + end.len()..]}")
+    }
+    settings.parse(path, "{ \"lint\": { \"own\": {\n$own\n} } }")?
+}
+
+/// What is wrong with the page of rules to copy whose text is `text`, a line each.
+priv fn page_wrong(text: str) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio } fails { bloodmoon.NotInstalled, settings.Bad, syntax.Syntax } {
+    let told = settings_shown("docs/lint-examples.md", text)?
+    let config = config_of(told)?
+    let named = rules_named(text)
+    let out: Vec<str> = []
+    if named.len() == 0 { out.push("no heading names a rule") }
+    for name in named { if config.own_index(name) is .None { out.push("$name: has a heading, and no rule") } }
+    for r in config.own {
+        if !named.contains(r.name) { out.push("${r.name}: has no heading") }
+        if !r.examples.any({ e => e.is_valid }) { out.push("${r.name}: has no \"valid\" example") }
+        if !r.examples.any({ e => !e.is_valid }) { out.push("${r.name}: has no \"invalid\" example") }
+    }
+    out.append_move(examples_wrong(told, mut config)?)
+    out
+}
+
+test "the rules to copy do what their examples say" {
+    provide { std.sys.Host } {
+        let wrong = page_wrong(std.sys.Fs.read_text("docs/lint-examples.md")?)?
+        for line in wrong { std.sys.Stdio.eprintln("docs/lint-examples.md: $line") }
+        assert wrong.len() == 0
+    }
+}
+
+test "the examples of rules in the linter's own page are right" {
+    provide { std.sys.Host } {
+        let told = settings_shown("docs/lint.md", std.sys.Fs.read_text("docs/lint.md")?)?
+        let config = config_of(told)?
+        assert config.own.any({ r => r.examples.len() > 0 })
+        let wrong = examples_wrong(told, mut config)?
+        for line in wrong { std.sys.Stdio.eprintln("docs/lint.md: $line") }
+        assert wrong.len() == 0
+    }
+}
+
+test "a mistake on the page of rules to copy is seen" {
+    provide { std.sys.Host } {
+        let rule = "```jsonc\n\"game/a\": {\n\t\"find\": \"f($$X)\",\n\t\"types\": { \"$$X\": \"Player\" },\n\t\"message\": \"No.\",\n\t\"valid\": [\"declare const f: (a: unknown) => void; f(1);\"],\n\t\"invalid\": [\"declare const f: (a: unknown) => void, p: Player; f(p);\"]\n}\n```\n"
+        let page = "# Rules\n\n### `a`\n\n$rule"
+        assert page_wrong(page)? == []
+        assert page_wrong(page.replace("f(1);", "f(1 as unknown as Player);"))?[0].contains("finds something in this \"valid\" example")
+        assert page_wrong(page.replace("f(p);", "f(q);"))?[0].contains("finds nothing in this \"invalid\" example")
+        assert page_wrong(page.replace("### `a`", "### `a` and `b`"))? == ["game/b: has a heading, and no rule"]
+        assert page_wrong(page.replace("### `a`", "### a"))? == ["no heading names a rule", "game/a: has no heading"]
+        assert page_wrong(page.replace("\t\"valid\": [\"declare const f: (a: unknown) => void; f(1);\"],\n", ""))? == ["game/a: has no \"valid\" example"]
+        assert rules_named(page.replace("```jsonc", "```")) == ["game/a"] && rules_shown(page.replace("```jsonc", "```")) == ""
+    }
+}

@@ -67,6 +67,29 @@ array and a string know their size, so the type matters here: without `types`, t
 }
 ```
 
+### `parent-last`
+
+Once an instance has a parent, each change of a property has its price, so the parent comes last
+([Instance.new](https://create.roblox.com/docs/reference/engine/datatypes/Instance#new)). The rule only reports an
+instance that something is set on. There is no fix, since the line has to go behind the last of these.
+
+```jsonc
+"game/parent-last": {
+	"find": "new Instance($CLASS, $PARENT)",
+	"inside": ["const $NAME = $_;", "$NAME = $_;"],
+	"elsewhere": "$NAME.$_ = $_",
+	"message": "Set the parent of $NAME last, after its other properties.",
+	"valid": [
+		"const part = new Instance(\"Part\", game.Workspace); print(part);",
+		"const part = new Instance(\"Part\"); part.Name = \"Floor\"; part.Parent = game.Workspace;"
+	],
+	"invalid": [
+		"const part = new Instance(\"Part\", game.Workspace); part.Name = \"Floor\";",
+		"class Maps { folder?: Folder; start() { this.folder = new Instance(\"Folder\", game.Workspace); this.folder.Name = \"Maps\"; } }"
+	]
+}
+```
+
 ### `tween-on-client`
 
 The server sends the tweened property to every client in each frame, and it still looks rough there ([Improve
@@ -229,6 +252,29 @@ what [Improve performance](https://create.roblox.com/docs/performance-optimizati
 }
 ```
 
+### `players-already-there`
+
+A player who joined before the connection was made gets nothing of what it does. Whether that can happen depends on when
+the script starts, so this is something to check
+([Players](https://create.roblox.com/docs/reference/engine/classes/Players#PlayerAdded)). The rule is quiet as soon as
+the file asks for `GetPlayers()` anywhere else, also for another purpose. It speaks without need where players who are
+there are reached in another way, such as a remote that goes to all clients.
+
+```jsonc
+"game/players-already-there": {
+	"find": "$PLAYERS.PlayerAdded.Connect($$$)",
+	"types": { "$PLAYERS": "Players" },
+	"not elsewhere": "$PLAYERS.GetPlayers()",
+	"message": "This may miss players who are there already. Go over $PLAYERS.GetPlayers() too.",
+	"valid": [
+		"import { Players } from \"@rbxts/services\"; const greet = (p: Player) => print(p); Players.PlayerAdded.Connect(greet); for (const p of Players.GetPlayers()) greet(p);"
+	],
+	"invalid": [
+		"import { Players } from \"@rbxts/services\"; Players.PlayerAdded.Connect((p) => print(p));"
+	]
+}
+```
+
 ## What has been replaced
 
 ### `look-at`
@@ -299,11 +345,8 @@ know whether a span or a date is meant. A function of your own named `tick` is r
 
 These sound right, but a pattern cannot tell the good code from the bad yet. They reported too much that was fine:
 
-- **A `Map` with a `Player` as its key.** It keeps a player who left, unless something deletes the entry. Most code
-  does, and the rule would have to see that the rest of the file never does.
-- **`Players.PlayerAdded` without a loop over `Players.GetPlayers()`.** The same: the loop stands elsewhere in the
-  file.
-- **`new Instance("Part", parent)`.** It only costs something when properties are set afterwards.
+- **A `Map` with a `Player` as its key.** It keeps a player who left, unless something deletes the entry. A rule can ask
+  that the file has no `delete` elsewhere, but not whether the map lives longer than one call.
 - **A dropped connection in a class with `destroy()`.** Mostly the instance is destroyed there, which ends the
   connection.
 - **A dropped result of `pcall`.** Mostly it is dropped on purpose.

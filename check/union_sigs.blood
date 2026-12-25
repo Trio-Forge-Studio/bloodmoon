@@ -24,6 +24,7 @@ pub fn Checker.union_sigs(mut c: Checker, a: syntax.Ast, lists: Vec<Vec<u32>>) -
                 out.push(sig)
                 continue
             }
+            c.read_sig(a, sig)
             let made = c.t.sigs[sig].clone()
             for other in shared {
                 if other != sig { made.this_ty = c.both_this(a, made.this_ty, c.t.sigs[other].this_ty) }
@@ -115,10 +116,10 @@ priv fn Checker.any_guard(mut c: Checker, a: syntax.Ast, parts: Vec<u32>) -> Opt
     for p in parts {
         if c.guard_of(a, p) is .Some(g) {
             // `asserts` and `is` do not go together.
-            if c.t.sigs[p].ret == VOID || (param is .Some(n) && n != g.param) { return .None }
+            if c.ret_of(a, p) == VOID || (param is .Some(n) && n != g.param) { return .None }
             param = .Some(g.param)
             types.push(g.ty)
-        } else if c.t.sigs[p].pending || c.ret_of(a, p) != FALSE {
+        } else if (c.t.sigs[p].pending && c.t.sigs[p].inferred) || c.ret_of(a, p) != FALSE {
             return .None
         }
     }
@@ -157,9 +158,9 @@ priv fn Checker.combined(mut c: Checker, a: syntax.Ast, left: u32, right: u32) -
         let ty = c.intersect(a, [c.param_at(a, longest, i) ?? UNKNOWN, c.param_at(a, shorter, i) ?? UNKNOWN])
         let rest = open && !extra && i == count - 1
         let name = c.shared_name(left, next, i, n, m)
-        params.push(SigParam { name: move name, ty: if rest { c.array_of(ty) } else { ty }, opt: !rest && i >= least, rest })
+        params.push(SigParam { name: move name, held: if rest { c.array_of(ty) } else { ty }, opt: !rest && i >= least, rest })
     }
-    if extra { params.push(SigParam { name: "args", ty: c.array_of(c.param_at(a, shorter, count) ?? ANY), opt: false, rest: true }) }
+    if extra { params.push(SigParam { name: "args", held: c.array_of(c.param_at(a, shorter, count) ?? ANY), opt: false, rest: true }) }
     let made = c.t.sigs[left].clone()
     made.params = move params
     made.type_params = if mine.len() > 0 { move mine } else { move others }
@@ -184,7 +185,7 @@ priv fn Checker.name_at(c: Checker, sig: u32, i: u64) -> str {
     if i < last && !c.t.sigs[sig].params[i].rest { return c.t.sigs[sig].params[i].name.clone() }
     let p = c.t.sigs[sig].params[last - 1].clone()
     let at = i - (last - 1)
-    if c.t.kinds[p.ty] is .Tuple { form, .. } {
+    if p.held != LATE && c.t.kinds[p.held] is .Tuple { form, .. } {
         let label = c.t.forms[form].names.get_cloned(at) ?? ""
         return if label == "" { "${p.name}_$at" } else { label }
     }

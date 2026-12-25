@@ -2,15 +2,16 @@ namespace check
 
 // The parameters of a signature by position, whatever its rest parameter is.
 
-/// The rest parameter's type, if the signature has one.
+/// The rest parameter's type, if the signature has one, or `LATE` for an array nothing asked for.
 pub fn Checker.rest_ty(c: Checker, sig: u32) -> Option<u32> {
     let n = c.t.sigs[sig].params.len()
-    if n > 0 && c.t.sigs[sig].params[n - 1].rest { .Some(c.t.sigs[sig].params[n - 1].ty) } else { .None }
+    if n > 0 && c.t.sigs[sig].params[n - 1].rest { .Some(c.t.sigs[sig].params[n - 1].held) } else { .None }
 }
 
 /// Whether a signature takes any number of arguments.
 pub fn Checker.has_rest(c: Checker, sig: u32) -> bool {
     let .Some(list) = c.rest_ty(sig) else { return false }
+    if list == LATE { return true }
     let .Tuple { items, form } = c.t.kinds[list] else { return true }
     for i in 0..items.len() {
         if c.t.elem(form, i) is .Rest | .Variadic { return true }
@@ -22,6 +23,7 @@ pub fn Checker.has_rest(c: Checker, sig: u32) -> bool {
 pub fn Checker.param_count(c: Checker, sig: u32) -> u64 {
     let n = c.t.sigs[sig].params.len()
     let .Some(list) = c.rest_ty(sig) else { return n }
+    if list == LATE { return n }
     let .Tuple { items, form } = c.t.kinds[list] else { return n }
     let fixed = c.tuple_fixed(items, form)
     if fixed < items.len() { n + fixed } else { n + fixed - 1 }
@@ -34,7 +36,7 @@ pub fn Checker.min_args(mut c: Checker, a: syntax.Ast, sig: u32) -> u64 {
     for i in 0..n {
         if !c.t.sigs[sig].params[i].opt && !c.t.sigs[sig].params[i].rest { least = i + 1 }
     }
-    if c.rest_ty(sig) is .Some(list) && c.t.kinds[list] is .Tuple { items, form } {
+    if c.rest_ty(sig) is .Some(list) && list != LATE && c.t.kinds[list] is .Tuple { items, form } {
         let needed: u64 = 0
         while needed < items.len() && c.t.elem(form, needed) == Elem.Req { needed += 1 }
         if needed > 0 { least = n - 1 + needed }
@@ -49,7 +51,8 @@ pub fn Checker.min_args(mut c: Checker, a: syntax.Ast, sig: u32) -> u64 {
 
 /// The rest parameter as an array, when the signature has one without end.
 pub fn Checker.open_rest(mut c: Checker, a: syntax.Ast, sig: u32) -> Option<u32> {
-    let .Some(list) = c.rest_ty(sig) else { return .None }
+    let .Some(known) = c.rest_ty(sig) else { return .None }
+    let list = if known == LATE { c.param_ty(a, sig, c.t.sigs[sig].params.len() - 1) } else { known }
     if c.t.is_any(list) { return .Some(c.array_of(ANY)) }
     let .Tuple { items, form } = c.t.kinds[list].clone() else { return .Some(list) }
     if !c.has_rest(sig) { return .None }

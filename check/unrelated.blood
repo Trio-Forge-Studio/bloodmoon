@@ -18,22 +18,47 @@ pub fn Checker.is_unrelated(mut c: Checker, a: syntax.Ast, source: u32, target: 
         return !open && (held_open(c.t, items, form) || wanted.len() < items.len())
     }
     if c.is_list(source) && c.is_list(target) || have is .Mapped { .. } || want is .Mapped { .. } { return false }
-    let extra = for p in c.prop_names(a, source) {
-        if !p.opt && c.prop(a, target, p.name) is .None { break true }
-    } else {
-        false
+    if want is .Param { .. } | .Access { .. } | .Cond { .. } {
+        let up = c.base_bound(a, target) ?? target
+        if c.t.is_union(up) { return c.is_unrelated(a, source, up) }
+        // All strings have the properties of `String`.
+        let whole = c.apparent(a, up)
+        if whole != up && c.has_members(a, whole) { return c.is_unrelated(a, source, whole) }
     }
-    if !extra { return false }
-    let wanted = c.prop_names(a, target)
-    for p in wanted {
-        if !p.opt && c.prop(a, source, p.name) is .None { return true }
-    }
-    for p in wanted {
+    if !c.has_members(a, source) || !c.has_members(a, target) { return c.lacks_both_ways(a, source, target) }
+    let pair = (source, target)
+    if c.ops.unrelated.lookup(pair) is .Some(known) { return known }
+    let before = c.stir()
+    let out = c.lacks_both_ways(a, source, target)
+    if c.is_calm(before) && c.t.reading == 0 { c.ops.unrelated.insert(pair, out) }
+    out
+}
+
+/// Whether each of the two needs a property that the other lacks, or has another value for.
+priv fn Checker.lacks_both_ways(mut c: Checker, a: syntax.Ast, source: u32, target: u32) -> bool {
+    // `Instances[T]` is compared with each class in it, and each has what all of them share: only
+    // what holds one value can tell them apart.
+    let is_part = c.t.is_union(target) && c.t.parts(target).contains(source)
+    let telling: Option<Vec<Prop>> = if is_part { c.ops.tellers.lookup(target) } else { .None }
+    let before = c.stir()
+    let units: Vec<Prop> = []
+    // What `target` lacks is looked for only when `source` lacks something, as TypeScript does.
+    let lacks = for p in telling ?? c.prop_names(a, target) {
         if p.opt { continue }
+        if !is_part && c.has_prop(a, source, p.name) is .None { break true }
         let .Some(there) = c.prop(a, target, p.name) else { continue }
         if !c.t.is_unit(there.ty) { continue }
+        units.push(p.clone())
         let .Some(mine) = c.prop(a, source, p.name) else { continue }
-        if !c.t.is_any(mine.ty) && c.t.regular(mine.ty) != c.t.regular(there.ty) { return true }
+        if !c.t.is_any(mine.ty) && c.t.regular(mine.ty) != c.t.regular(there.ty) { break true }
+    } else {
+        // All were looked at.
+        if telling is .None && c.is_calm(before) && (c.ops.lasting.lookup(target) ?? false) { c.ops.tellers.insert(target, move units) }
+        false
+    }
+    if !lacks { return false }
+    for p in c.prop_names(a, source) {
+        if !p.opt && c.has_prop(a, target, p.name) is .None { return true }
     }
     false
 }

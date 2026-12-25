@@ -90,7 +90,7 @@ function r<T extends EnumItem>(e: T): T["Name"] { return e.Name; }
 // ---
 const r1: undefined = r(Enum.KeyCode.A);
 // ---
-type KC = Enum.KeyCode["Name"]; const r2: KC = "Nope"; // wording: a type written in place, or an alias, is shown in short
+type KC = Enum.KeyCode["Name"]; const r2: KC = "Nope";
 // ---
 const r3: undefined = undefined! as (typeof Enum)["KeyCode"]["A"]["Value"];
 // ---

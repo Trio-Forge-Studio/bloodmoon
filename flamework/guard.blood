@@ -112,8 +112,8 @@ pub fn Pass.guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } 
         .Later(why) => fail Refused { text: why.clone() }
         .ClassOf { .. } => fail Refused { text: "Bloodmoon does not support ${w.c.t.show(ty)} in a guard yet" }
         .Space { .. } => fail Refused { text: "Bloodmoon does not support ${w.c.t.show(ty)} in a guard yet" }
-        .Param { bound, .. } => {
-            let .Some(limit) = bound else { fail Refused { text: "could not find constraint of type parameter" } }
+        .Param { .. } => {
+            let .Some(limit) = w.c.bound(a, ty) else { fail Refused { text: "could not find constraint of type parameter" } }
             return w.guard(a, limit)?
         }
         .Symbol => fail w.unknown(ty)
@@ -156,11 +156,11 @@ pub fn Pass.guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } 
 
 pub fn Pass.object_guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } {
     let t = w.guards()
-    let props = w.c.all_props(a, ty)
+    let props = w.props_in(a, ty)
     let indexes = w.indexes(a, ty)
     if props.len() == 0 && indexes.len() == 0 { return "$t[\"any\"]" }
     let made: Vec<str> = []
-    if props.len() > 0 { made.push("$t[\"interface\"]({${w.fields(a, props, true)?}})") }
+    if props.len() > 0 { made.push("$t[\"interface\"]({${w.fields(a, ty, props, true)?}})") }
     if indexes.len() > 1 { fail Refused { text: "Flamework cannot generate types with multiple index signatures." } }
     if indexes.len() == 1 {
         let key = w.guard(a, indexes[0].0)?
@@ -179,10 +179,10 @@ pub fn Pass.indexes(mut w: Pass, a: syntax.Ast, ty: u32) -> Vec<(u32, u32)> {
             if w.c.t.shapes[shape].num_index is .Some(value) { out.push((check.NUM, value)) }
         }
         .Ref { sym, args, .. } => {
-            let own = w.c.own_shape(a, sym)
             let formal = w.c.formal(a, sym)
-            if w.c.t.shapes[own].str_index is .Some(value) { out.push((check.STR, w.c.subst(a, value, formal, args))) }
-            if w.c.t.shapes[own].num_index is .Some(value) { out.push((check.NUM, w.c.subst(a, value, formal, args))) }
+            for i in w.c.own_indexes(a, sym) {
+                if i.key == check.STR || i.key == check.NUM { out.push((i.key, w.c.subst(a, i.ty, formal, args))) }
+            }
             for base in w.c.bases_of(a, sym, args) { w.add_indexes(a, base, mut out) }
         }
         .Inter(items) => {
@@ -204,12 +204,24 @@ pub fn Pass.add_indexes(mut w: Pass, a: syntax.Ast, from: u32, mut out: Vec<(u32
     }
 }
 
-/// `"name": guard` for each property. An interface leaves out what nothing can be checked of,
+/// The properties of `ty`. Those of an interface come without their types, which TypeScript makes
+/// when they are read one by one: see [[Pass.typed]].
+pub fn Pass.props_in(mut w: Pass, a: syntax.Ast, ty: u32) -> Vec<check.Prop> {
+    if w.c.t.kinds[ty] is .Ref { .. } { w.c.prop_names(a, ty) } else { w.c.all_props(a, ty) }
+}
+
+/// The property `p` of `ty`, as [[Pass.props_in]] lists it, with its type.
+pub fn Pass.typed(mut w: Pass, a: syntax.Ast, ty: u32, p: check.Prop) -> check.Prop {
+    if w.c.t.kinds[ty] is .Ref { .. } && w.c.prop(a, ty, p.name) is .Some(whole) { whole.clone() } else { p.clone() }
+}
+
+/// `"name": guard` for each of these properties of `owner`. An interface leaves out what nothing can be checked of,
 /// and the unique symbols that only mark it, as `Boolean` has one.
-pub fn Pass.fields(mut w: Pass, a: syntax.Ast, props: Vec<check.Prop>, is_interface: bool) -> str fails { Refused } {
+pub fn Pass.fields(mut w: Pass, a: syntax.Ast, owner: u32, props: Vec<check.Prop>, is_interface: bool) -> str fails { Refused } {
     let out: Vec<str> = []
     for p in props {
-        let ty = w.c.read_type(p)
+        let whole = w.typed(a, owner, p)
+        let ty = w.c.read_type(whole)
         if is_interface && (ty == check.UNKNOWN || ty == check.NEVER || w.c.t.kinds[ty] is .UniqueSym { .. }) { continue }
         out.push("${literal(p.name)}: ${w.guard(a, ty)?}")
     }
@@ -306,5 +318,5 @@ pub fn Pass.instance_guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { R
     }
     let base = "$t[\"instanceIsA\"](\"$class_name\")"
     if children.len() == 0 { return move base }
-    w.listed("intersection", [move base, "$t[\"children\"]({${w.fields(a, children, false)?}})"])
+    w.listed("intersection", [move base, "$t[\"children\"]({${w.fields(a, ty, children, false)?}})"])
 }

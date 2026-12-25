@@ -1,0 +1,73 @@
+namespace check
+
+// Comparing an interface of the library with one it extends. TypeScript compares every member, and
+// so do we the first time, which makes their types when TypeScript does. After that only those
+// that can differ are left: the ones that say `this`, and what is declared again on the way.
+
+/// What the types that extend an interface have to be compared by.
+pub struct Heirs {
+    /// The members that depend on `this`.
+    names: Vec<str>
+    all: Set<str>
+}
+
+/// The members of `y` in which `x`, which extends it, can differ. `.None` when it does not, or
+/// when nothing was compared with `y` so far.
+pub fn Checker.heir_names(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> Option<Vec<str>> {
+    if !c.is_heir(a, rel, x, y) { return .None }
+    if !c.r.heirs.contains(y) { return .None }
+    let own: Vec<str> = []
+    let _ = c.names_before(a, x, y, mut own)
+    let .Some(known) = c.r.heirs.get_view(y) else { return .None }
+    let out = known.names.clone()
+    for name in own {
+        if known.all.contains(name) && !out.contains(name) { out.push(name.clone()) }
+    }
+    .Some(out)
+}
+
+/// Remembers what `heir_names` answers from then on, once `x` was found to fit `y`.
+pub fn Checker.note_heir(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) {
+    if c.r.heirs.contains(y) || !c.is_heir(a, rel, x, y) { return }
+    let known = Heirs { names: [], all: Set.new() }
+    for p in c.prop_names(a, y) {
+        let _ = known.all.insert(p.name.clone())
+        if c.is_one_member(a, p.decl) { continue }
+        let mine = c.prop(a, y, p.name)
+        let its = c.prop_for(a, y, p.name, x)
+        if mine is .Some(m) && its is .Some(i) && m.ty == i.ty { continue }
+        known.names.push(p.name.clone())
+    }
+    c.r.heirs.insert(y, move known)
+}
+
+/// Whether `x` and `y` are different interfaces of the library, and `x` extends `y`.
+priv fn Checker.is_heir(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> bool {
+    if rel != Rel.Assign && rel != Rel.Compare { return false }
+    if !c.is_lib_interface(x) || !c.is_lib_interface(y) { return false }
+    c.climbs_to(a, x, y)
+}
+
+priv fn Checker.is_lib_interface(c: Checker, ty: u32) -> bool {
+    let .Ref { sym, name, .. } = c.t.kinds[ty] else { return false }
+    name != "" && c.b.syms[sym].lib && !(c.b.syms[sym].kind is .Class)
+}
+
+priv fn Checker.climbs_to(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
+    let kind = c.t.kinds[x].clone()
+    let .Ref { sym, args, .. } = kind else { return false }
+    for up in c.bases_of(a, sym, args) {
+        if up == y || c.climbs_to(a, up, y) { return true }
+    }
+    false
+}
+
+/// Collects the names `x` and what it extends declare, but for `y` and what that extends.
+priv fn Checker.names_before(mut c: Checker, a: syntax.Ast, x: u32, y: u32, mut out: Vec<str>) {
+    let kind = c.t.kinds[x].clone()
+    let .Ref { sym, args, .. } = kind else { return }
+    if x == y { return }
+    let m = c.list_members(a, sym)
+    for s in c.ops.members[m].slots { out.push(s.name.clone()) }
+    for up in c.bases_of(a, sym, args) { c.names_before(a, up, y, mut out) }
+}
