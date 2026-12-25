@@ -28,7 +28,7 @@ pub fn Checker.bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     let .Param { sym, name, bound } = kind else { return .None }
     // It may name itself: `T extends Comparable<T>`.
     c.t.kinds[ty] = .Param { sym, name: name.clone(), bound: .Free }
-    c.ops.reading += 1
+    c.t.reading += 1
     let found: Option<u32> = match bound {
         // `T extends any` says nothing of `T`, and does not make it `any`.
         .Written { decl, .. } if c.bound_of(a, decl) is .Some(b) && a.text(b) == "any" => .Some(UNKNOWN)
@@ -36,19 +36,28 @@ pub fn Checker.bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
         .Put { of, params, args } => if c.bound(a, of) is .Some(b) { .Some(c.subst(a, b, params, args)) } else { .None }
         _ => .None
     }
-    c.ops.reading -= 1
     if found is .Some(l) && bound is .Written { .. } && c.leads_back(a, l, ty) {
         // It is reported with its list, and says nothing.
         c.ops.circular.insert(ty, l)
         found = .None
     }
     if c.t.kinds[ty] is .Param { .. } { c.t.kinds[ty] = .Param { sym, name: move name, bound: bound_by(found) } }
+    c.t.reading -= 1
     found
 }
 
 /// The bound of the type parameter `ty`, once something asked for it: checking does that for the
 /// type of every expression.
 pub fn Types.limit(t: Types, ty: u32) -> Option<u32> { if t.kinds[ty] is .Param { bound: .By(b), .. } { .Some(b) } else { .None } }
+
+/// Whether the bound of the type parameter `ty`, or of one that it is bound by, waits to be read.
+pub fn Types.is_unread(t: Types, ty: u32, depth: u64) -> bool {
+    match t.kinds[ty] {
+        .Param { bound: .Written { .. }, .. } | .Param { bound: .Put { .. }, .. } => true
+        .Param { bound: .By(limit), .. } => depth < 20 && t.parts(limit).any({ p => t.is_unread(p, depth + 1) })
+        _ => false
+    }
+}
 
 /// The type parameter `of`, whose bound names some of `params`, with `args` in their place. Its
 /// default has `outer` for the type parameters around it.
