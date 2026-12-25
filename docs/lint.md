@@ -106,6 +106,10 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | Rule | Usually | Types | Fix | Options |
 |---|---|---|---|---|
 | `@typescript-eslint/adjacent-overload-signatures` | off | | | `ignoreAccessors` |
+| `@typescript-eslint/array-type` | off | | yes | `default`, `readonly` |
+| `@typescript-eslint/consistent-type-imports` | off | | yes | `disallowTypeAnnotations`, `fixStyle`, `prefer` |
+| `@typescript-eslint/explicit-function-return-type` | off | | | see below |
+| `@typescript-eslint/explicit-member-accessibility` | off | | with `no-public` | `accessibility`, `overrides` |
 | `@typescript-eslint/no-duplicate-enum-values` | error | | | |
 | `@typescript-eslint/no-empty-object-type` | error | | | `allowInterfaces`, `allowObjectTypes` |
 | `@typescript-eslint/no-explicit-any` | error | | with `fixToUnknown` | `fixToUnknown`, `ignoreRestArgs` |
@@ -113,6 +117,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-inferrable-types` | off | | yes | `ignoreParameters`, `ignoreProperties` |
 | `@typescript-eslint/no-misused-new` | error | | | |
 | `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
+| `@typescript-eslint/no-non-null-assertion` | off | | | |
 | `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
 | `@typescript-eslint/no-unnecessary-type-constraint` | error | | | |
 | `@typescript-eslint/no-unsafe-declaration-merging` | error | | | |
@@ -142,6 +147,15 @@ are refused here: `enableAutofixRemoval`, `ignoreClassWithStaticInitBlock`, `ign
 In `[a as T] = x` the real one takes `T` for something that is written to, and calls it unused when nothing else names
 it. Here that is a use.
 
+`@typescript-eslint/array-type` takes `array`, `array-simple` or `generic` for both options.
+`@typescript-eslint/explicit-member-accessibility` takes `explicit`, `no-public` or `off` as `accessibility`, and an object
+`overrides` with one of these for `accessors`, `constructors`, `methods`, `parameterProperties` and `properties`. Its
+`ignoredMethodNames` is refused here. `@typescript-eslint/explicit-function-return-type` takes
+`allowConciseArrowFunctionExpressionsStartingWithVoid`, `allowDirectConstAssertionInArrowFunctions`, `allowExpressions`,
+`allowFunctionsWithoutTypeParameters`, `allowHigherOrderFunctions`, `allowIIFEs` and `allowTypedFunctionExpressions`. Its
+`allowedNames` is refused here. `@typescript-eslint/consistent-type-imports` takes `separate-type-imports` or
+`inline-type-imports` as `fixStyle`, and only `type-imports` as `prefer`: the other one, `no-type-imports`, is refused.
+
 An option that is a regular expression means what it does in JavaScript, with the flag `u`. What our engine cannot do is
 refused: `(?=...)`, `(?<=...)`, `(?!...)` around more than one character, `\1` and `\p{...}`.
 
@@ -157,15 +171,21 @@ same, also in its spaces.
 - `no-object-math`: `2 * (a + b)` becomes `(a + b).mul(2)`, not `a + b.mul(2))`. `(2) * a` becomes `a.mul(2)`,
   `a * (2 + n)` becomes `a.mul(2 + n)`, `-(a + b)` becomes `(a + b).mul(-1)`, `await p + a` becomes
   `(await p).add(a)`, `a + (f(), b)` becomes `a.add((f(), b))`, and `(a) /* + */ + (b)` becomes `(a).add(b)`.
-  None for a type of the program's own called `Vector3` or the like.
+  None for a type of the program's own called `Vector3` or the like, also when `declare global` declares it.
 - `no-post-fix-new`: `(X.new)()` becomes `new X()`, not `new X)()`. `f().X.new()` becomes `new (f().X)()`, not
   `new f().X()`. None for `X?.new()`, `X.new?.()`, `a?.X.new()` and `super.new()`, and none where `X` has some
   `new` after all, such as `{ new: any }`.
 - `prefer-get-players`: none for a `Players` that is not known to have `GetPlayers`.
-- `prefer-task-library`: none where `wait`, `delay` or `spawn` is a function of the program's own, or where the
-  file has another `task`.
+- `prefer-task-library`: none where `wait`, `delay` or `spawn` is a function of the program's own, or one that
+  `declare global` gives other parameters, or where the file has another `task`.
 - `size-method`: `(a ?? b).length` becomes `(a ?? b).size()`, not `a ?? b.size()`, and `a?.length` becomes
   `a?.size()`, not `a.size()`. None where no call can stand, as in `a.length = 0` and `(map.size as F)()`.
+- `@typescript-eslint/array-type`: `keyof(A | B)[]` becomes `keyof Array<A | B>`, not `keyofArray<A | B>`, and
+  `[ReadonlyArray<A>?]` becomes `[(readonly A[])?]`. None where the file has another `Array` or `ReadonlyArray`.
+- `@typescript-eslint/consistent-type-imports`: `import a, { B }from "c"` becomes an `import a from "c"`, not
+  `import afrom "c"`. None when a comment `//` stands between `a` and its comma.
+- `@typescript-eslint/explicit-member-accessibility`: none where the member would go on with the field before it, as
+  in `a = b`, then `public [c] = 1` on the next line.
 - `@typescript-eslint/no-explicit-any`: none for `keyof any`, unless the program declares a type `PropertyKey`
   for all files. The real one writes that name, which the declarations of Roblox do not have.
 - `@typescript-eslint/no-inferrable-types`: none for `a: string = String(b)`, nor with `Number`, `Boolean`, `NaN`
@@ -192,7 +212,8 @@ same, also in its spaces.
    Where the rule's fix is wrong, put the case in a fixture that says `// fixes differ: WHY` below its first
    line, what ours writes in `lint/repairs_tests.blood`, and a line in the section above.
 2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
-   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/names.blood`. `lint/rules.blood` lists the groups
+   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/names.blood`,
+   `lint/style.blood`. `lint/rules.blood` lists the groups
    and says what is known of a rule. Its usual level comes from the presets. `lint/found.blood` has what it
    reports with, `lint/types.blood` what it can ask of types, and `Look.learn_names` who declares, reads and writes each
    name of the file. ESLint's tree has no parentheses: `bare` and `around` step over them.

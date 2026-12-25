@@ -1,0 +1,77 @@
+namespace lint
+
+/// Rules on the house style of a project. All are off until the settings name them. To add one: a line in
+/// each of the four lists below.
+@derive(Copy, Eq)
+pub enum StyleRule {
+    ArrayType
+    ConsistentTypeImports
+    ExplicitFunctionReturnType
+    ExplicitMemberAccessibility
+    NoNonNullAssertion
+}
+
+priv fn style_rules() -> Vec<Rule> {
+    [
+        .Style(.ArrayType),
+        .Style(.ConsistentTypeImports),
+        .Style(.ExplicitFunctionReturnType),
+        .Style(.ExplicitMemberAccessibility),
+        .Style(.NoNonNullAssertion)
+    ]
+}
+
+pub fn StyleRule.about(r: StyleRule) -> About {
+    match r {
+        .ArrayType => About {
+            name: "@typescript-eslint/array-type"
+            options: ["default", "readonly"]
+            texts: [("default", ["array", "array-simple", "generic"]), ("readonly", ["array", "array-simple", "generic"])]
+        }
+        .ConsistentTypeImports => About {
+            name: "@typescript-eslint/consistent-type-imports"
+            options: ["disallowTypeAnnotations", "fixStyle", "prefer"]
+            texts: [("fixStyle", ["separate-type-imports", "inline-type-imports"]), ("prefer", ["type-imports"])]
+        }
+        .ExplicitFunctionReturnType => About {
+            name: "@typescript-eslint/explicit-function-return-type"
+            options: ["allowConciseArrowFunctionExpressionsStartingWithVoid", "allowDirectConstAssertionInArrowFunctions", "allowExpressions", "allowFunctionsWithoutTypeParameters", "allowHigherOrderFunctions", "allowIIFEs", "allowTypedFunctionExpressions"]
+            late: true
+        }
+        .ExplicitMemberAccessibility => {
+            let options = ["accessibility", "overrides.accessors", "overrides.constructors", "overrides.methods", "overrides.parameterProperties", "overrides.properties"]
+            About {
+                name: "@typescript-eslint/explicit-member-accessibility"
+                options: [o.clone() for o in options]
+                texts: [(o.clone(), ["explicit", "no-public", "off"]) for o in options]
+            }
+        }
+        .NoNonNullAssertion => About { name: "@typescript-eslint/no-non-null-assertion" }
+    }
+}
+
+pub fn StyleRule.visit(r: StyleRule, mut l: Look, a: syntax.Ast, id: u32) {
+    match r {
+        .ArrayType => array_type(mut l, a, id)
+        .ConsistentTypeImports => consistent_type_imports(mut l, a, id)
+        .ExplicitFunctionReturnType => explicit_function_return_type(mut l, a, id)
+        .ExplicitMemberAccessibility => explicit_member_accessibility(mut l, a, id)
+        .NoNonNullAssertion => {
+            if a.nodes[id].data is .NonNull(_) { l.report(a, id, "Forbidden non-null assertion.", .None) }
+        }
+    }
+}
+
+/// `edits`, which do not overlap, as one: from the start of the first to the end of the last, as ESLint does.
+pub fn as_one(text: str, move edits: Vec<Edit>) -> Option<Edit> {
+    if edits.len() == 0 { return .None }
+    edits.sort_by { x, y => if x.start != y.start { x.start.cmp(y.start) } else { x.end.cmp(y.end) } }
+    let out = ""
+    let at = edits[0].start
+    for e in edits {
+        out.push(text[at..e.start])
+        out.push(e.text)
+        at = e.end
+    }
+    .Some(Edit { start: edits[0].start, end: at, text: out })
+}

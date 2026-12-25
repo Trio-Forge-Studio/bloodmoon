@@ -105,6 +105,10 @@ priv fn set(move active: Vec<Active>, rule: Rule, v: std.json.Value) -> Vec<Acti
 
 /// Refuses an option that the rule does not have, or a value that it does not take.
 priv fn check_option(rule: About, name: str, value: std.json.Value) fails { Unclear } {
+    if value.is_object() && rule.options.any({ o => o.starts_with("$name.") }) {
+        for (inner, v) in settings.entries(value) { check_option(rule, "$name.$inner", v)? }
+        return
+    }
     if !rule.options.contains(name) { fail Unclear { text: "has no option \"$name\"" } }
     for (option, words) in rule.texts {
         if option != name { continue }
@@ -159,7 +163,11 @@ pub fn Look.flag(l: Look, name: str, usual: bool) -> bool {
 /// The text that the option `name` of the rule that looks now has. `usual` when nobody says.
 pub fn Look.choice(l: Look, name: str, usual: str) -> str {
     for one in l.rules[l.at].options {
-        if one.get_view(name) is .Some(v) && v.as_str() is .Some(word) { return word.clone() }
+        if name.find(".") is .Some(dot) {
+            if one.get_view(name[..dot]) is .Some(outer) && outer.get_view(name[dot + 1..]) is .Some(v) && v.as_str() is .Some(word) { return word.clone() }
+        } else if one.get_view(name) is .Some(v) && v.as_str() is .Some(word) {
+            return word.clone()
+        }
     }
     usual.clone()
 }
@@ -203,6 +211,10 @@ test "settings that mean nothing are refused" {
     assert shown("{ \"lint\": { \"rules\": { \"roblox-ts/no-null\": [1, { \"a\": 1 }] } } }") == "/p/bloodmoon.json: error: \"roblox-ts/no-null\" has no option \"a\""
     assert shown("{ \"lint\": { \"rules\": { \"prefer-const\": [1, { \"destructuring\": \"some\" }] } } }") == "/p/bloodmoon.json: error: \"prefer-const\" takes \"any\" or \"all\" as \"destructuring\""
     assert shown("{ \"lint\": { \"rules\": { \"prefer-const\": [1, { \"ignoreReadBeforeAssign\": 1 }] } } }") == "/p/bloodmoon.json: error: \"prefer-const\" takes true or false as \"ignoreReadBeforeAssign\""
+    let access = "{ \"lint\": { \"rules\": { \"@typescript-eslint/explicit-member-accessibility\": [1, { \"overrides\": OPTION }] } } }"
+    assert shown(access.replace("OPTION", "{ \"fields\": \"off\" }")).contains("has no option \"overrides.fields\"")
+    assert shown(access.replace("OPTION", "{ \"methods\": true }")).contains("takes \"explicit\" or \"no-public\" or \"off\" as \"overrides.methods\"")
+    assert shown(access.replace("OPTION", "\"off\"")).contains("has no option \"overrides\"")
     let unused = "{ \"lint\": { \"rules\": { \"@typescript-eslint/no-unused-vars\": [1, { OPTION }] } } }"
     assert shown(unused.replace("OPTION", "\"argsIgnorePattern\": 1")) == "/p/bloodmoon.json: error: \"@typescript-eslint/no-unused-vars\" takes a pattern as \"argsIgnorePattern\""
     assert shown(unused.replace("OPTION", "\"argsIgnorePattern\": \"(?i)a\"")).contains("cannot read \"argsIgnorePattern\": what is at character 1 has no meaning here")
