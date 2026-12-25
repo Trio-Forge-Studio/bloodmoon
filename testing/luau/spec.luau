@@ -212,6 +212,11 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 			-- TestEZ: a spec gives a function that declares its tests, `export = () => { ... }`.
 			value()
 		elseif not uses_jest and core.count() == 0 then
+			for _, file in names do
+				if string.find(file, "/@rbxts/lunit/", 1, true) then
+					error("@rbxts/lunit is not supported. A spec can use @rbxts/jest-globals or TestEZ.", 0)
+				end
+			end
 			error("there are no tests in this file: it neither imports @rbxts/jest-globals, nor exports a function as TestEZ wants", 0)
 		end
 		if uses_jest and core.count() == 0 then

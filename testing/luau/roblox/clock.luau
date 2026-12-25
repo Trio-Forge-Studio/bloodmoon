@@ -54,8 +54,7 @@ return function(report: (any, string) -> (), epoch: () -> number)
 		end
 	end
 
-	-- The error is caught inside the thread, where its trace still is and nothing has changed the value: Lune's
-	-- `coroutine.resume` gives a text of its own in place of what was thrown.
+	-- The error is caught inside the thread, where its trace still is.
 	local function create(work: (...any) -> ...any): thread
 		return coroutine.create(function(...)
 			xpcall(work, function(thrown)

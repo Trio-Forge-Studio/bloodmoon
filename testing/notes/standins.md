@@ -83,7 +83,7 @@ deferred threads run, first come first served, until none is left.
 In Roblox it is Luau's own `vector` value, so two equal ones are the same key of a table. A table is not, so the stand-in
 keeps one object per value. One difference stays: `0` and `-0` are one key in Roblox; here the sign of a zero is dropped, so
 `tostring(-Vector3.xAxis)` has no `-0`. **If the machine is one day our own build of Luau, give its `vector` type a
-metatable instead**: then `Vector3` is exact and fast. Luau code cannot do that, and Lune does not offer it.
+metatable instead**: then `Vector3` is exact and fast. Luau code cannot do that by itself. Our build can now: `host.vector(metatable)` in `machine/`.
 
 ## Tried with real libraries
 
@@ -91,9 +91,8 @@ In this world, unchanged: roblox-ts's `RuntimeLib` and `Promise` (`Promise.delay
 instances it makes, names and nests. Two things came of it:
 
 - React asks `game:DefineFastFlag` and looks at the text of the error. So what Roblox *refuses* to scripts must be refused in its words.
-- **Lune's `coroutine.resume` and `pcall` of a `coroutine.wrap` do not give what was thrown**: a text gets "runtime error: " and a trace, a
-  table becomes a text. Our threads catch inside the thread. For a program that calls `coroutine.resume` itself, `host.luau` has to
-  put a `coroutine` in the environment that does the same.
+- With Lune, `coroutine.resume` did not give what was thrown but a text of its own. So our threads catch inside the thread, which
+  Roblox's own Luau does not need, but which also keeps the trace.
 
 ## One side or both
 

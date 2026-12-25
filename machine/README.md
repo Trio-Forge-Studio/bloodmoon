@@ -12,12 +12,14 @@ node machine/try.mjs              # all of it, with times, and which libraries t
 It needs what Bloodmoon needs: Blood, and Clang 16 or newer, named in `BLOOD_CC` or found as `clang`; on Linux also the package
 `libstdc++-dev`. `bloodmoon-luau SCRIPT [FILE]` runs a Luau file, which finds what the
 other file says with `host.read("job")`. `require` takes a path from the file that asks: `"./name"`, `"../name"`, and `"@self/name"` in an `init.luau`.
+The Luau of `testing/luau` is in the program, as `own/host.luau` and so on. The tests of that Luau run in it too:
+`bloodmoon-luau testing/luau/tests/run.luau`.
 
 | Where | What |
 |---|---|
 | `src/machine.blood` | The door: `open`, `close`, `give`, `seal`, `load`, `run`, `told`, and the text of an error in what `run` and `load` give. Its top lists what a program finds in `host` |
 | `src/main.blood` | The program |
-| `build.mjs`, `try.mjs` | What compiles the C++, and what tries the whole |
+| `build.mjs`, `try.mjs` | What compiles the C++ and puts the Luau of `testing/luau` in, and what tries the whole |
 | `shim.cpp` | The only C++ of ours. No exception of Luau leaves it, and it never calls Blood |
 | `luau/` | Luau 0.751 as Roblox publishes it, commit 658989e, MIT: `LICENSE.txt` and `lua_LICENSE.txt` |
 

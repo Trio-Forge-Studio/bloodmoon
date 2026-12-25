@@ -6,7 +6,7 @@ Checked with Luau 0.751 (2026-12-18), Lune 0.11.2 (Luau 0.748 inside), Blood 0.0
 ## Recommendation
 
 **The official Luau, in a small second program: `bloodmoon-luau`, in `machine/`.** Decided on 2026-12-24. No machine in Blood is planned; what
-one would take is kept below. Lune stays until `testing/luau/host.luau` has moved over.
+one would take is kept below. `testing/luau` runs in it, and no longer in Lune.
 
 - It is Roblox's own language code, so a passing test means what it means there. Lune changes errors (below).
 - A Blood program that starts Luau, compiles a file and prints its first line takes about 7 ms; Lune 43 ms.
@@ -26,7 +26,7 @@ one would take is kept below. Lune stays until `testing/luau/host.luau` has move
 | Stop an endless test | yes, checked, `pcall` cannot hold it | only by killing the program | yes |
 | Line of an error, traceback | yes | yes, inside a text | yes |
 | Coverage | yes, checked, by line | no: nothing in Lune reads it | yes |
-| Work | days: the machine is done, the host has to move | done | many months |
+| Work | done | done | many months |
 
 ## Figures
 
@@ -40,8 +40,19 @@ One run each on a busy machine, whole process; the series of 15 is **open**.
 | 20 million rounds of simple arithmetic | open | open | open |
 | tables: 5 rounds of 20 000 items, sorted and walked | open | open | open |
 
-The tests are `describe`, `it` and `expect` written in 20 lines of Luau: adding, `table.concat`, comparing tables, errors caught,
+The small tests are `describe`, `it` and `expect` written in 20 lines of Luau: adding, `table.concat`, comparing tables, errors caught,
 `string.format`. No Roblox world is in them; ours will cost more than the machine does.
+
+Specs as they are, with our stand-ins, one run each: the same Luau of `testing/luau` first in Lune, then in `bloodmoon-luau`. Every test ended the
+same, with the same message.
+
+| | Lune | `bloodmoon-luau` |
+|---|---|---|
+| 100 small tests in ten files | 1.11 s | 0.15 s |
+| Prism, 44 tests | 1.58 s | 0.32 s |
+| Sentinel, 96 tests | 2.35 s | 0.20 s |
+| rust-classes, 87 tests | 0.91 s | 0.15 s |
+| Slither, 29 tests, most of it their own work | 11.45 s | 8.41 s |
 
 ## 1. Luau linked in
 
@@ -81,7 +92,9 @@ What came of it is in `machine/src/machine.blood`: `open(most)`, `close`, `give(
 | `list(folder)` | its names, sorted, those of folders with a `/` at the end; nil when it is none |
 | `compile(source)`, `load(bytecode, name, environment)` | compiled once, loaded as often as wanted; an error as `name:line: text` |
 | `vector(metatable)` | the metatable of Luau's own vectors |
-| `limit(seconds)` | from now on, what runs in a coroutine is stopped after that time; gives why the last one was stopped, or nil |
+| `limit(seconds)` | from now on, what runs in a coroutine is stopped after that time; gives why the last one was stopped, and where, or nil |
+
+The program gives each script `require`, and has the Luau of `testing/luau` in it, under `own/`.
 
 The spike had an `ask` that stopped the program until Blood answered. It is gone: a Luau program can only stop where no C function is
 below it, so not in a metamethod or a `table.sort`, and files are all that the host asks for.
@@ -102,6 +115,13 @@ static void interrupt(lua_State* L, int gc) // Luau calls it at every loop, call
 ```
 
 One long call inside C (`string.rep` of a huge size) is not interrupted.
+
+The clock is read at every 64th call. At each one, a loop of 100 million empty steps took 7.8 s instead of 1.7; now it takes 2.4.
+
+**A trap:** `luau_load` takes an environment, but looks up what a script uses of it in the globals of the *thread*, and keeps what it
+finds when they are safe, as they are after `luaL_sandbox`. So a `print` of our own was never called. The shim loads in a thread whose globals are the
+environment. And Luau answers `type(x)`, `typeof(x)`, `getmetatable(x)` and `vector.create(...)` without calling them, unless
+`disabledBuiltins` names them.
 
 With `host.limit`, a coroutine of the program is stopped with `lua_yield` in place of `lua_break`: the program itself goes on and can say
 which test took too long. The same call of `interrupt` stops a program that uses too much memory.

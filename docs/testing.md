@@ -1,7 +1,6 @@
 # `bloodmoon test`: the design
 
-What the command is to be. It is being built in `testing/`; until the machine below is built in, it needs
-[Lune](https://github.com/lune-org/lune) and is not for users yet.
+What the command is to be. It is being built in `testing/` and is not for users yet.
 
 ## What it is for
 

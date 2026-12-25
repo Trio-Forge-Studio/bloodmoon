@@ -302,7 +302,7 @@ tests["a world nobody holds is freed"] = function()
 		end)
 		held[at] = w
 	end
-	-- Lune cannot be told to collect, so this makes garbage until it has.
+	-- Luau cannot be told to collect, so this makes garbage until it has.
 	local limit = gcinfo() * 3
 	for _ = 1, 200 do
 		if next(held) == nil or gcinfo() > limit then

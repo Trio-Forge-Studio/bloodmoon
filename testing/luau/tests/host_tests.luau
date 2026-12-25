@@ -114,9 +114,11 @@ tests["a spec that does not load does not hide the others"] = function()
 			expect(run:IsServer() and run:IsClient() and not run:IsRunning()).to.equal(true)
 		end)
 	end]]
+	files["node_modules/@rbxts/lunit/out/init.lua"] = "return {}"
+	files["out/h.spec.luau"] = "return { a = require(game.ReplicatedStorage.packages['@rbxts'].lunit.out) }"
 	files["out/g.spec.luau"] = "return require(game.ReplicatedStorage.packages['@rbxts']['jest-utils'])"
 	local specs = {}
-	for i, name in { "a", "b", "c", "d", "e", "gone", "g", "f" } do
+	for i, name in { "a", "b", "c", "d", "e", "gone", "g", "h", "f" } do
 		specs[i] = `out/{name}.spec.luau`
 	end
 	local done = run(files, specs)
@@ -129,6 +131,7 @@ tests["a spec that does not load does not hide the others"] = function()
 			e = "Your test suite must contain at least one test.",
 			gone = "no place for this file",
 			g = "a spec can only import @rbxts/jest-globals",
+			h = "@rbxts/lunit is not supported. A spec can use @rbxts/jest-globals or TestEZ.",
 		}
 	do
 		if not string.find(message(done[name]), text, 1, true) then
