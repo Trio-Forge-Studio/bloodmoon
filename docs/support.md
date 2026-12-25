@@ -196,6 +196,7 @@ and the `@rbxts/compiler-types` that goes with it. Run it where you would run `r
 bloodmoon                      # build the project in this folder
 bloodmoon -p path/to/project   # build another one
 bloodmoon -w                   # go on, and build again after each change
+bloodmoon -w --serve           # and serve it to Studio as well, for Rojo's plugin (docs/rojo.md)
 bloodmoon --json               # print problems as JSON
 bloodmoon --cores 1            # use one core: less memory, but longer for a large project
 bloodmoon --version            # its own version, and that of the roblox-ts it matches

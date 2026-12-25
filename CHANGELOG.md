@@ -23,6 +23,8 @@
   that broke code in public projects are repaired: those of `misleading-lua-tuple-checks`, `no-inferrable-types`,
   `no-unnecessary-type-assertion` and `no-user-defined-lua-tuple`. Build again after it all the same: it does not see yet what
   roblox-ts refuses in code without a type error.
+- A trial: `bloodmoon -w --serve` is `bloodmoon -w` and `bloodmoon serve` in one program. What a build writes is sent to Studio at once,
+  without waiting for the system to tell of the files. Nobody has used it with Studio yet.
 
 ## 0.1.0-alpha.2
 
