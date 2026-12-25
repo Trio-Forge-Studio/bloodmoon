@@ -307,7 +307,7 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
         .Func { name, mods, .. } => {
             if w.is_split(a, s) { w.put("declare ") } else { let _ = w.modifiers(a, mods, if name is .Some(n) { a.nodes[n].start } else { a.nodes[s].end }, exports, false) }
             w.put("function ")
-            if name is .Some(n) { w.name(a, n) }
+            if name is .Some(n) { w.named(a, n) }
             w.signature(a, s)
             w.put(";")
             w.props_behind(a, s, exports)
@@ -316,17 +316,16 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
         .Interface { name, type_params, bases, members, mods } => {
             let _ = w.modifiers(a, mods, a.nodes[name].start, exports, true)
             w.put("interface ")
-            w.echo(a, name)
+            w.named(a, name)
             w.type_params(a, a.list(type_params))
-            w.mark_clause(a, a.list(bases), 7)
-            w.type_list(a, " extends ", a.list(bases))
+            w.clause(a, "extends", a.list(bases), w.past_params(a, a.list(type_params), a.nodes[name].end))
             w.put(" ")
             w.members(a, members)
         }
         .Alias { name, type_params, ty, mods } => {
             let _ = w.modifiers(a, mods, a.nodes[name].start, exports, true)
             w.put("type ")
-            w.name(a, name)
+            w.named(a, name)
             w.type_params(a, a.list(type_params))
             w.put(" = ")
             w.written(a, ty)
@@ -335,7 +334,7 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
         .Enum { name, members, is_const, mods } => {
             let kept = w.modifiers(a, mods, a.nodes[name].start, exports, false)
             w.put(if is_const && !kept { "const enum " } else { "enum " })
-            w.echo(a, name)
+            w.named(a, name)
             w.put(" ")
             w.enum_members(a, members)
         }
@@ -512,16 +511,17 @@ priv fn Writer.namespace(mut w: Writer, a: syntax.Ast, s: u32) {
     let .Namespace { name, body } = a.nodes[s].data else { return }
     let is_module = a.nodes[name].data is .Str(_)
     w.put(if is_module { "module " } else { "namespace " })
-    w.echo(a, name)
+    w.named(a, name)
     let at = body
     let spaces: Vec<u32> = [w.c.b.of[name]]
     while a.nodes[at].data is .Namespace { name: inner, body: next, .. } {
         w.put(".")
-        w.echo(a, inner)
+        w.named(a, inner)
         spaces.push(w.c.b.of[inner])
         at = next
     }
     w.put(" ")
+    w.before(a.nodes[at].full)
     let count = w.spaces.len()
     for i in 0..spaces.len() - 1 { w.spaces.push(spaces[i]) }
     w.space(a, at, spaces[spaces.len() - 1], check.is_ambient(a, s), false)
@@ -550,8 +550,7 @@ priv fn Writer.space(mut w: Writer, a: syntax.Ast, body: u32, sym: u32, ambient:
         w.open_statements(a, body)
         w.statements(a, stmts, 0, is_global || shape.lists || hides, ambient && !lists)
         if hides && !shape.lists { w.put("export {};") }
-        w.before(w.past(a.nodes[stmts[stmts.len() - 1]].end))
-        w.close_block()
+        w.close_statements(a, stmts)
     }
     w.stop(a, body)
     w.bodies.truncate(w.bodies.len() - 1)
@@ -567,11 +566,16 @@ priv fn Writer.enum_members(mut w: Writer, a: syntax.Ast, all: Vec<u32>) {
         w.lead(a.nodes[members[i]].full, a.nodes[members[i]].start)
         w.start(a, members[i])
         w.echo(a, key)
-        if a.nodes[key].end != a.nodes[members[i]].end { w.after(a.nodes[key].end) }
-        match w.c.enum_value(a, members[i]) {
-            .Text(text) => w.put(" = ${quoted(text, true)}")
-            .Number(n) => w.put(" = ${check.js_number(n)}")
-            .Unknown => {}
+        let end = a.nodes[key].end
+        if end != a.nodes[members[i]].end { w.after(end) }
+        let value = match w.c.enum_value(a, members[i]) {
+            .Text(text) => quoted(text, true)
+            .Number(n) => check.js_number(n)
+            .Unknown => ""
+        }
+        if value != "" {
+            w.equals(true, end, a.nodes[members[i]].end)
+            w.put(value)
         }
         w.stop(a, members[i])
         w.close_member(a, members, i)
@@ -604,6 +608,10 @@ priv fn Writer.variables(mut w: Writer, a: syntax.Ast, kind: syntax.VarKind, dec
             w.between(a.nodes[d].full)
             w.before(a.nodes[d].full)
         }
+        if first {
+            w.between(a.nodes[d].full)
+            w.before(a.nodes[d].full)
+        }
         first = false
         let outer = w.around
         w.around = (a.nodes[d].full, a.nodes[d].end)
@@ -613,6 +621,7 @@ priv fn Writer.variables(mut w: Writer, a: syntax.Ast, kind: syntax.VarKind, dec
         w.stop(a, d)
         w.around = outer
         w.after(a.nodes[d].end)
+        if d != decls[decls.len() - 1] { w.before(a.nodes[d].end) }
     }
     w.stop(a, decls[decls.len() - 1])
 }
@@ -644,13 +653,13 @@ priv fn Writer.pattern(mut w: Writer, a: syntax.Ast, name: u32, exported: bool, 
 /// What follows the name of a variable.
 priv fn Writer.variable(mut w: Writer, a: syntax.Ast, name: u32, ty: Option<u32>, init: Option<u32>, is_const: bool) {
     if ty is .Some(t) {
-        if is_const && w.imports_literal(a, t) { return }
+        if is_const && w.imports_literal(a, t, a.nodes[t].end, a.nodes[a.parent(name)].end) { return }
         w.put(": ")
         w.written(a, t)
         return
     }
     let given = w.c.symbol_type(a, w.c.b.of[name])
-    if is_const && w.literal(a, given) { return }
+    if is_const && w.literal(a, given, a.nodes[name].end, a.nodes[a.parent(name)].end) { return }
     if is_const && init is .Some(e) {
         w.check_widened(a, e, given)
         if a.nodes[e].data is .Unary { op: .Plus, expr } {
@@ -668,16 +677,17 @@ priv fn Writer.variable(mut w: Writer, a: syntax.Ast, name: u32, ty: Option<u32>
 
 /// As `literal`, for the type written as `typeof import("x").v`. Every other type someone writes
 /// is for good what it says.
-pub fn Writer.imports_literal(mut w: Writer, a: syntax.Ast, node: u32) -> bool {
+pub fn Writer.imports_literal(mut w: Writer, a: syntax.Ast, node: u32, from: u32, whole: u32) -> bool {
     let at = node
     while a.nodes[at].data is .TParen(inner) { at = inner }
     if !(a.nodes[at].data is .TImport { is_typeof: true, .. }) { return false }
     let ty = w.c.type_node(a, at)
-    w.literal(a, ty)
+    w.literal(a, ty, from, whole)
 }
 
 /// Writes ` = value` for what holds one literal for good, and says whether it did.
-pub fn Writer.literal(mut w: Writer, a: syntax.Ast, ty: u32) -> bool {
+/// It follows what ends at `from`, in a declaration that ends at `whole`.
+pub fn Writer.literal(mut w: Writer, a: syntax.Ast, ty: u32, from: u32, whole: u32) -> bool {
     let text = match w.c.t.kinds[ty] {
         .StrLit { value, fresh: true } => quoted(value, true)
         .NumLit { text, fresh: true } => text.clone()
@@ -691,7 +701,8 @@ pub fn Writer.literal(mut w: Writer, a: syntax.Ast, ty: u32) -> bool {
         _ => ""
     }
     if text == "" { return false }
-    w.put(" = $text")
+    w.equals(from > 0, from, whole)
+    w.put(text)
     true
 }
 

@@ -3,28 +3,28 @@ namespace dts
 
 pub fn Writer.class(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
     let .Class { name, type_params, base, implements, members, mods } = a.nodes[s].data else { return }
-    let _ = w.modifiers(a, mods, if name is .Some(n) { a.nodes[n].start } else { a.nodes[s].end }, exports, false)
-    w.put(if name is .None { "class" } else { "class " })
-    if name is .Some(n) { w.echo(a, n) }
+    let kept = w.modifiers(a, mods, if name is .Some(n) { a.nodes[n].start } else { a.nodes[s].end }, exports, false)
+    w.class_word(a, s, name, kept)
+    let past = w.past_params(a, a.list(type_params), if name is .Some(n) { a.nodes[n].end } else { a.nodes[s].start })
     let known = w.params.len()
     if !w.copies {
         for p in a.list(type_params) { w.enter_param(w.c.b.syms[w.c.name_sym(a, p)].name, w.c.name_sym(a, p)) }
     }
     w.type_params(a, a.list(type_params))
     if base is .Some(b) {
-        w.mark_clause(a, [b], 7)
-        w.put(" extends ")
         if base_value(a, s) is .Some(_) && a.nodes[b].data is .Extends { type_args, .. } {
+            w.mark_clause(a, [b], 7)
+            w.put(" extends ")
             w.start(a, b)
             w.put(base_name(a, s))
             w.type_args(a, type_args)
             w.stop(a, b)
         } else {
-            w.written(a, b)
+            w.clause(a, "extends", [b], past)
         }
+        past = a.nodes[b].end
     }
-    w.mark_clause(a, a.list(implements), 10)
-    w.type_list(a, " implements ", a.list(implements))
+    w.clause(a, "implements", a.list(implements), past)
     w.put(" ")
     w.open_block()
     for m in members {
@@ -53,6 +53,30 @@ pub fn Writer.class(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
     }
     w.close_block()
     w.params.truncate(known)
+}
+
+/// Writes `class` and the name `name`. `kept` when the words before it are those of the source.
+pub fn Writer.class_word(mut w: Writer, a: syntax.Ast, s: u32, name: Option<u32>, kept: bool) {
+    let start = a.nodes[s].start
+    w.put("class")
+    // TypeScript looks for comments behind the word where the statement starts, when it has made
+    // the words before `class` anew.
+    if kept {
+        let words = w.words_of(a, s, a.nodes[s].end)
+        if words.len() > 0 {
+            let last = words[words.len() - 1].clone()
+            start = after_space(w.src, last.0 + last.1.len().to_u32()).to_u32()
+        }
+    }
+    let end = start + 5
+    if w.src[start..].starts_with("class") {
+        w.after(end)
+        w.know(end, after_space(w.src, end).to_u32())
+    }
+    if name is .Some(n) {
+        w.put(" ")
+        w.named(a, n)
+    }
 }
 
 /// What the class `s` extends, when that is an expression and no name.
@@ -89,14 +113,17 @@ priv fn Writer.param_fields(mut w: Writer, a: syntax.Ast, func: u32, params: Vec
         if !is_prop || w.is_internal_param(a, p, at - 1) { continue }
         w.at = p
         w.lead(a.nodes[p].full, a.nodes[p].start)
+        let outer = w.around
+        w.around = (a.nodes[p].full, a.nodes[p].end)
         w.member_mods(a, p, a.nodes[name].start, mods)
-        w.echo(a, name)
-        if opt { w.put_after(a, name, "?") }
+        w.member_key(a, name, opt)
         if mods.access != syntax.Access.Private {
             w.put(": ")
             w.param_type(a, func, p, name, ty, init, at - 1, opt)
         }
         w.put(";")
+        w.around = outer
+        w.after(a.nodes[p].end)
         w.end_line()
     }
 }
@@ -155,19 +182,13 @@ priv fn Writer.class_member(mut w: Writer, a: syntax.Ast, class: u32, m: u32) {
     w.member_mods(a, m, limit, mods)
     match a.nodes[m].data {
         .CField { key, opt, ty, init, .. } => {
-            w.key(a, key)
-            w.after(a.nodes[key].end)
-            if opt { w.put_after(a, key, "?") }
+            w.member_key(a, key, opt)
             if !hidden { w.field_type(a, class, m, ty, init, mods.readonly) }
             w.put(";")
         }
         .CMethod { key, opt, func, .. } => {
-            w.key(a, key)
-            w.after(a.nodes[key].end)
-            if !hidden {
-                if opt { w.put_after(a, key, "?") }
-                w.signature(a, func)
-            }
+            w.member_key(a, key, opt && !hidden)
+            if !hidden { w.signature(a, func) }
             w.put(";")
         }
         .Ctor { func, .. } => {
@@ -177,9 +198,8 @@ priv fn Writer.class_member(mut w: Writer, a: syntax.Ast, class: u32, m: u32) {
         }
         .Accessor { key, func, is_get, .. } => {
             if hidden {
-                w.put(if is_get { "get " } else { "set " })
-                w.key(a, key)
-                w.after(a.nodes[key].end)
+                w.accessor_word(a, m, key, is_get)
+                w.member_key(a, key, false)
                 w.put(if is_get { "();" } else { "(value);" })
             } else {
                 w.class_accessor(a, class, key, func, is_get)
@@ -210,16 +230,21 @@ priv fn Writer.class_accessor(mut w: Writer, a: syntax.Ast, class: u32, key: u32
         if f == func { own = ty } else { other = ty }
         if reads { getter = .Some(f) }
     }
-    w.put(if is_get { "get " } else { "set " })
-    w.key(a, key)
-    w.after(a.nodes[key].end)
+    w.accessor_word(a, a.parent(func), key, is_get)
+    w.member_key(a, key, false)
     w.put("(")
+    let outer = w.around
+    let past: u32 = 0
     if !is_get {
         if a.nodes[func].data is .Func { params, .. } && params.len() > 0 && a.nodes[params[params.len() - 1]].data is .Param { name, .. } {
-            w.between(a.nodes[params[params.len() - 1]].full)
-            w.before(a.nodes[params[params.len() - 1]].full)
-            w.start(a, params[params.len() - 1])
+            let p = params[params.len() - 1]
+            past = a.nodes[p].end
+            w.between(a.nodes[p].full)
+            w.before(a.nodes[p].full)
+            w.around = (a.nodes[p].full, past)
+            w.start(a, p)
             w.binding(a, name)
+            w.after(a.nodes[name].end)
         }
         w.put(": ")
     } else {
@@ -234,19 +259,25 @@ priv fn Writer.class_accessor(mut w: Writer, a: syntax.Ast, class: u32, key: u32
         w.put("any")
     }
     if !is_get && a.nodes[func].data is .Func { params, .. } && params.len() > 0 { w.stop(a, params[params.len() - 1]) }
+    w.around = outer
+    if past > 0 {
+        w.after(past)
+        w.before(past)
+    }
     w.put(if is_get { ";" } else { ");" })
 }
 
 /// `: T`, or ` = value` for a field that always holds one literal.
 priv fn Writer.field_type(mut w: Writer, a: syntax.Ast, class: u32, m: u32, ty: Option<u32>, init: Option<u32>, readonly: bool) {
     if ty is .Some(t) {
-        if readonly && w.imports_literal(a, t) { return }
+        if readonly && w.imports_literal(a, t, a.nodes[t].end, a.nodes[m].end) { return }
         w.put(": ")
         w.written(a, t)
         return
     }
     let given = w.field(a, class, m)
-    if readonly && w.literal(a, given) { return }
+    let name = if a.nodes[m].data is .CField { key, .. } { a.nodes[key].end } else { 0 }
+    if readonly && w.literal(a, given, name, a.nodes[m].end) { return }
     if readonly && init is .Some(e) { w.check_widened(a, e, given) }
     given = w.c.t.widen(given)
     w.put(": ")

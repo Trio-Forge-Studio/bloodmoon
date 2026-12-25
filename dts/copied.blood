@@ -146,23 +146,50 @@ priv fn Writer.words(mut w: Writer, from: u32, to: u32) {
     }
 }
 
+/// Writes the words before the name `name` of the statement `s`, the last of which says what it is.
+/// TypeScript drops the comments behind that one, when they are on its line.
+priv fn Writer.copy_words(mut w: Writer, a: syntax.Ast, s: u32, name: u32) {
+    let from = w.copy_mods(a, s, a.nodes[name].start)
+    let to = from
+    while syntax.is_word_part(w.src.byte(to.to_u64())) { to += 1 }
+    w.put("${w.src[from..to]} ")
+    if after_space(w.src, to) != a.nodes[name].start.to_u64() { w.refuse("it is not a declaration") }
+    w.named(a, name)
+}
+
+/// Writes the words before a statement or a member that are nodes to TypeScript, up to `limit`.
+/// Answers where what follows them starts.
+priv fn Writer.copy_mods(mut w: Writer, a: syntax.Ast, id: u32, limit: u32) -> u32 {
+    let words = w.words_of(a, id, limit)
+    if words.len() == 0 { return a.nodes[id].start }
+    let last = words[words.len() - 1].clone()
+    let end = last.0 + last.1.len().to_u32()
+    w.put_words(words)
+    let next = after_space(w.src, end).to_u32()
+    w.know(end, next)
+    next
+}
+
 priv fn Writer.copy_statement(mut w: Writer, a: syntax.Ast, s: u32) {
     let start = a.nodes[s].start
     match a.nodes[s].data {
         .Var { decls, .. } => {
-            w.words(start, a.nodes[decls[0]].start)
+            let list = w.list_start(a, decls)
+            let _ = w.copy_mods(a, s, list)
+            let word = list
+            while syntax.is_word_part(w.src.byte(word.to_u64())) { word += 1 }
+            w.put("${w.src[list..word]} ")
+            w.know(word, a.nodes[decls[0]].start)
             for i in 0..decls.len() {
                 let .Decl { name, ty, init, definite } = a.nodes[decls[i]].data else { continue }
-                if i > 0 {
-                    w.step(a, decls, i, ", ")
-                    w.before(a.nodes[decls[i]].full)
-                }
+                w.step(a, decls, i, ", ")
+                w.before(a.nodes[decls[i]].full)
                 let outer = w.around
                 w.around = (a.nodes[decls[i]].full, a.nodes[decls[i]].end)
                 if !(a.nodes[name].data is .Ident(_)) || definite { w.refuse("it is not a declaration") }
                 w.name(a, name)
                 w.copy_type(a, ty)
-                w.copy_value(a, init)
+                w.copy_value(a, init, a.nodes[ty ?? name].end, a.nodes[decls[i]].end)
                 w.around = outer
                 w.after(a.nodes[decls[i]].end)
             }
@@ -171,8 +198,7 @@ priv fn Writer.copy_statement(mut w: Writer, a: syntax.Ast, s: u32) {
         .Func { name, body, mods, .. } => {
             if body is .Some(_) { w.refuse("it is not a declaration") }
             if name is .Some(n) {
-                w.words(start, a.nodes[n].start)
-                w.name(a, n)
+                w.copy_words(a, s, n)
             } else {
                 if !mods.is_default || mods.declared || mods.is_async || mods.is_gen { w.refuse("it is not a declaration") }
                 w.put("export default function ")
@@ -182,16 +208,14 @@ priv fn Writer.copy_statement(mut w: Writer, a: syntax.Ast, s: u32) {
         }
         .Class { .. } => w.copy_class(a, s)
         .Interface { name, type_params, bases, members, .. } => {
-            w.words(start, a.nodes[name].start)
-            w.echo(a, name)
+            w.copy_words(a, s, name)
             w.type_params(a, a.list(type_params))
-            w.type_list(a, " extends ", a.list(bases))
+            w.clause(a, "extends", a.list(bases), w.past_params(a, a.list(type_params), a.nodes[name].end))
             w.put(" ")
             w.members(a, members)
         }
         .Alias { name, type_params, ty, .. } => {
-            w.words(start, a.nodes[name].start)
-            w.name(a, name)
+            w.copy_words(a, s, name)
             w.type_params(a, a.list(type_params))
             if type_params.len() > 0 {
                 // What follows `>` is left out.
@@ -203,18 +227,16 @@ priv fn Writer.copy_statement(mut w: Writer, a: syntax.Ast, s: u32) {
             w.put(";")
         }
         .Enum { name, members, .. } => {
-            w.words(start, a.nodes[name].start)
-            w.echo(a, name)
+            w.copy_words(a, s, name)
             w.put(" ")
             w.copy_enum(a, members)
         }
         .Namespace { name, body, .. } => {
-            w.words(start, a.nodes[name].start)
-            w.echo(a, name)
+            w.copy_words(a, s, name)
             let at = body
             while a.nodes[at].data is .Namespace { name: inner, body: next, .. } {
                 w.put(".")
-                w.echo(a, inner)
+                w.named(a, inner)
                 at = next
             }
             if a.nodes[at].start == a.nodes[at].end { w.put(";") } else { w.copy_body(a, at) }
@@ -284,10 +306,10 @@ priv fn Writer.copy_body(mut w: Writer, a: syntax.Ast, body: u32) {
         return
     }
     w.put(" ")
+    w.before(a.nodes[body].full)
     w.open_statements(a, body)
     w.copy_statements(a, stmts, 0)
-    w.before(w.past(a.nodes[stmts[stmts.len() - 1]].end))
-    w.close_block()
+    w.close_statements(a, stmts)
 }
 
 /// `: T`, if there is one.
@@ -297,10 +319,12 @@ priv fn Writer.copy_type(mut w: Writer, a: syntax.Ast, ty: Option<u32>) {
     w.written(a, t)
 }
 
-/// ` = value`, if there is one.
-priv fn Writer.copy_value(mut w: Writer, a: syntax.Ast, init: Option<u32>) {
+/// ` = value`, if there is one, after what ends at `from` in a declaration that ends at `whole`.
+priv fn Writer.copy_value(mut w: Writer, a: syntax.Ast, init: Option<u32>, from: u32, whole: u32) {
     let .Some(e) = init else { return }
-    w.put(" = ")
+    w.equals(true, from, whole)
+    w.before(a.nodes[e].full)
+    w.know(a.nodes[e].full, a.nodes[e].start)
     w.copy_plain(a, e)
 }
 
@@ -308,12 +332,11 @@ priv fn Writer.copy_value(mut w: Writer, a: syntax.Ast, init: Option<u32>) {
 priv fn Writer.copy_plain(mut w: Writer, a: syntax.Ast, e: u32) {
     match a.nodes[e].data {
         .Ident(_) | .Num(_) | .Str(_) | .True | .False | .Null => w.echo(a, e)
-        .Member { object, name, opt: false } => {
-            w.copy_plain(a, object)
-            w.put(".$name")
-        }
+        .Member { .. } if is_entity(a, e) => w.access(a, e)
         .Unary { op: .Minus, expr } if a.nodes[expr].data is .Num(_) => {
             w.put("-")
+            w.before(a.nodes[expr].full)
+            w.know(a.nodes[expr].full, a.nodes[expr].start)
             w.echo(a, expr)
         }
         .Binary { left, right, .. } => {
@@ -334,7 +357,7 @@ priv fn Writer.copy_enum(mut w: Writer, a: syntax.Ast, members: Vec<u32>) {
         w.lead(a.nodes[members[i]].full, a.nodes[members[i]].start)
         w.key(a, key)
         if init is .Some(_) { w.after(a.nodes[key].end) }
-        w.copy_value(a, init)
+        w.copy_value(a, init, a.nodes[key].end, a.nodes[members[i]].end)
         w.close_member(a, members, i)
     }
     w.close_block()
@@ -344,15 +367,16 @@ priv fn Writer.copy_class(mut w: Writer, a: syntax.Ast, s: u32) {
     let .Class { name, type_params, base, implements, members, decorators, .. } = a.nodes[s].data else { return }
     let .Some(n) = name else { return w.refuse("the class has no name") }
     if decorators.len() > 0 { w.refuse("it is not a declaration") }
-    w.words(a.nodes[s].start, a.nodes[n].start)
-    w.echo(a, n)
+    let _ = w.copy_mods(a, s, a.nodes[n].start)
+    w.class_word(a, s, .Some(n), true)
     w.type_params(a, a.list(type_params))
+    let past = w.past_params(a, a.list(type_params), a.nodes[n].end)
     if base is .Some(b) {
         if a.nodes[b].data is .Extends { expr, .. } && !is_entity(a, expr) { w.refuse("the class extends an expression") }
-        w.put(" extends ")
-        w.written(a, b)
+        w.clause(a, "extends", [b], past)
+        past = a.nodes[b].end
     }
-    w.type_list(a, " implements ", a.list(implements))
+    w.clause(a, "implements", a.list(implements), past)
     w.put(" ")
     w.open_block()
     for m in members {
@@ -369,34 +393,31 @@ priv fn Writer.copy_class(mut w: Writer, a: syntax.Ast, s: u32) {
 }
 
 priv fn Writer.copy_member(mut w: Writer, a: syntax.Ast, m: u32) {
-    let start = a.nodes[m].start
     match a.nodes[m].data {
         .CField { key, opt, ty, init, decorators, definite, .. } => {
             if decorators.len() > 0 || definite { w.refuse("it is not a declaration") }
-            w.words(start, a.nodes[key].start)
-            w.key(a, key)
-            w.after(a.nodes[key].end)
-            if opt { w.put("?") }
+            let _ = w.copy_mods(a, m, a.nodes[key].start)
+            w.member_key(a, key, opt)
             w.copy_type(a, ty)
-            w.copy_value(a, init)
+            // TypeScript looks for the `=` after the `?`.
+            let past = if opt { after_space(w.src, a.nodes[key].end).to_u32() + 1 } else { a.nodes[key].end }
+            w.copy_value(a, init, if ty is .Some(t) { a.nodes[t].end } else { past }, a.nodes[m].end)
         }
         .CMethod { key, opt, func, decorators, .. } => {
             if decorators.len() > 0 { w.refuse("it is not a declaration") }
-            w.words(start, a.nodes[key].start)
-            w.key(a, key)
-            w.after(a.nodes[key].end)
-            if opt { w.put("?") }
+            let _ = w.copy_mods(a, m, a.nodes[key].start)
+            w.member_key(a, key, opt)
             w.copy_signature(a, func)
         }
-        .Ctor { func, mods } => {
-            w.member_mods(a, m, 0, mods)
+        .Ctor { func, .. } => {
+            let _ = w.copy_mods(a, m, a.nodes[m].end)
             w.put("constructor")
             w.copy_signature(a, func)
         }
-        .Accessor { key, func, .. } => {
-            w.words(start, a.nodes[key].start)
-            w.key(a, key)
-            w.after(a.nodes[key].end)
+        .Accessor { key, func, is_get, .. } => {
+            let _ = w.copy_mods(a, m, a.nodes[key].start)
+            w.accessor_word(a, m, key, is_get)
+            w.member_key(a, key, false)
             w.copy_signature(a, func)
         }
         .MIndex { .. } => {

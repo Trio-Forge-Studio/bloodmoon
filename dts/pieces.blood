@@ -1,0 +1,145 @@
+// Translated from TypeScript's emitter.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// The words, marks and names between the larger parts of a declaration, with the comments that
+// TypeScript keeps beside them. To it some of them are nodes, such as `readonly`, `?` and `...`,
+// which have the comments before and after them. Of others, such as `class` and `=`, it looks for
+// comments by their place, and of most, such as `extends` and `]`, it does not.
+
+/// Writes `text`, which comes next in the source after `full`, with the comments before it.
+/// Answers where it ends. Nothing is known of what is not `own`, which has no comments.
+pub fn Writer.lead_piece(mut w: Writer, own: bool, full: u32, text: str) -> u32 {
+    if !own {
+        w.put(text)
+        return 0
+    }
+    w.before(full)
+    let at = after_space(w.src, full).to_u32()
+    w.know(full, at)
+    w.put_at(true, at, text)
+    at + text.len().to_u32()
+}
+
+/// The same with the comments after it too.
+pub fn Writer.piece(mut w: Writer, own: bool, full: u32, text: str) -> u32 {
+    let end = w.lead_piece(own, full, text)
+    if own { w.after(end) }
+    end
+}
+
+/// Writes a name that is declared, and the comments around it.
+pub fn Writer.named(mut w: Writer, a: syntax.Ast, id: u32) {
+    if a.file_of(id) == w.file {
+        w.before(a.nodes[id].full)
+        w.know(a.nodes[id].full, a.nodes[id].start)
+    }
+    w.name(a, id)
+}
+
+/// Writes `a.b.c` in a type, on one line.
+pub fn Writer.dotted(mut w: Writer, a: syntax.Ast, id: u32) {
+    let .Member { object, name, .. } = a.nodes[id].data else { return w.echo(a, id) }
+    let own = a.file_of(id) == w.file
+    if own { w.start(a, id) }
+    w.dotted(a, object)
+    let _ = w.dot(own, a.nodes[object].end, name)
+    if own { w.stop(a, id) }
+}
+
+/// Writes `.name` after what ends at `end`, and answers where it ends.
+pub fn Writer.dot(mut w: Writer, own: bool, end: u32, name: str) -> u32 {
+    if !own {
+        w.put(".$name")
+        return 0
+    }
+    w.after(end)
+    let at = after_space(w.src, end).to_u32()
+    w.know(end, at)
+    w.put(".")
+    w.lead_piece(true, at + 1, name)
+}
+
+/// Writes `a.b.c` in an expression, where TypeScript keeps the lines it is on.
+pub fn Writer.access(mut w: Writer, a: syntax.Ast, id: u32) {
+    let .Member { object, name, .. } = a.nodes[id].data else { return w.echo(a, id) }
+    if a.file_of(id) != w.file { return w.echo(a, id) }
+    let depth = w.depth
+    let end = a.nodes[object].end
+    let dot = after_space(w.src, end).to_u32()
+    let next = after_space(w.src, dot + 1).to_u32()
+    w.start(a, id)
+    w.access(a, object)
+    w.after(end)
+    if w.src[end..dot].contains("\n") {
+        w.end_line()
+        w.depth += 1
+    }
+    w.before(end)
+    w.know(end, dot)
+    w.put(".")
+    w.after(dot + 1)
+    if w.src[dot + 1..next].contains("\n") {
+        w.end_line()
+        w.depth += 1
+    }
+    let _ = w.lead_piece(true, dot + 1, name)
+    w.depth = depth
+    w.stop(a, id)
+}
+
+/// Writes ` = ` after what ends at `end`. TypeScript takes the next mark in the source for the `=`
+/// also where there is none. `whole` is where the declaration ends.
+pub fn Writer.equals(mut w: Writer, own: bool, end: u32, whole: u32) {
+    if !own { return w.put(" = ") }
+    let at = after_space(w.src, end).to_u32()
+    w.put(" ")
+    w.before(end)
+    w.know(end, at)
+    w.put("=")
+    if at + 1 != whole { w.after(at + 1) }
+    w.put(" ")
+}
+
+/// Writes ` extends ` or ` implements ` and what follows, which stands in the source after `from`.
+pub fn Writer.clause(mut w: Writer, a: syntax.Ast, word: str, ids: [u32], from: u32) {
+    if ids.len() == 0 { return }
+    if a.file_of(ids[0]) == w.file {
+        w.between(from)
+        w.before(from)
+        w.know(from, after_space(w.src, from).to_u32())
+    }
+    w.mark_clause(a, ids, word.len().to_u32())
+    w.type_list(a, " $word ", ids)
+}
+
+/// Where a list of type parameters has ended, after its `>`, or `from` when there are none.
+pub fn Writer.past_params(w: Writer, a: syntax.Ast, ids: [u32], from: u32) -> u32 {
+    if ids.len() == 0 || a.file_of(ids[0]) != w.file { return from }
+    after_space(w.src, w.past(a.nodes[ids[ids.len() - 1]].end)).to_u32() + 1
+}
+
+/// `[name: key]` of an index signature, whose `[` is at `open`.
+pub fn Writer.index_param(mut w: Writer, a: syntax.Ast, open: u32, key: u32) {
+    let full = open + 1
+    let end = a.nodes[key].end
+    let from = after_space(w.src, full).to_u32()
+    let to = from
+    while syntax.is_word_part(w.src.byte(to.to_u64())) { to += 1 }
+    w.put("[")
+    w.depth += 1
+    w.between(full)
+    w.before(full)
+    w.know(full, a.nodes[key].full)
+    let outer = w.around
+    w.around = (full, end)
+    w.put_at(true, from, w.src[from..to].clone())
+    w.after(to)
+    w.put(": ")
+    w.written(a, key)
+    w.around = outer
+    w.after(end)
+    w.before(end)
+    w.know(end, after_space(w.src, end).to_u32())
+    w.depth -= 1
+    w.put("]")
+}
