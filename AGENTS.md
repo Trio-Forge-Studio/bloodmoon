@@ -29,9 +29,10 @@ blood pkg fetch               # once per machine: the packages of package.lock
 node oracle/setup.mjs         # once per checkout and when the pin moves: stock roblox-ts and its source
 node golden/refresh.mjs       # rewrite the expected files; with NAMEs, only theirs
 node golden/conformance.mjs   # roblox-ts's own tests, 10 s after the build; fails when a file got worse
-node golden/public.mjs NAME   # a public project, by both compilers; without NAME all of them, 15 minutes
+node golden/public.mjs NAME   # a public project, by both compilers; without NAME all of them, half an hour and more
 node golden/typescript.mjs NAME   # TypeScript's own tests whose path has NAME, by both compilers
 node golden/run.mjs           # run the fixtures: their Luau must print what JavaScript prints
+node golden/dealt.mjs EXE     # several cores, with the files dealt to them at random, give what one gives
 node benchmark/check.mjs      # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte
 blood test                    # unit tests and golden comparisons
 blood check && blood lint     # before every pull request

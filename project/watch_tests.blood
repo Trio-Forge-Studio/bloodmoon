@@ -53,6 +53,25 @@ test "a change to what a build read is seen, and none to what it wrote or to pac
     }
 }
 
+test "a package that comes or changes between two builds is asked for again" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_game()?
+        write_at("src/a.ts", "/// <reference types=\"lamp\" />\nexport const a = LAMP + LAMP;\n")?
+        // Nothing stands for the packages: what is known of them is what the builds keep.
+        let held = Held { is_kept: true, is_partial: true }
+        let args: Vec<str> = ["-p", HOME.clone()]
+        assert watched_build(args, "/work", .Plain, mut held).1 > 0
+        write_at("node_modules/@rbxts/lamp/one.d.ts", "declare const LAMP: number;\n")?
+        write_at("node_modules/@rbxts/lamp/two.d.ts", "declare const LAMP: string;\n")?
+        for (name, wanted) in [("one", "LAMP + LAMP"), ("two", "LAMP .. LAMP"), ("one", "LAMP + LAMP")] {
+            write_at("node_modules/@rbxts/lamp/package.json", "{ \"types\": \"$name.d.ts\" }")?
+            std.sys.Clock.Test.advance(std.time.millis(5000))
+            assert watched_build(args, "/work", .Plain, mut held).1 == 0
+            assert std.sys.Fs.read_text("$HOME/out/a.luau")?.contains(wanted)
+        }
+    }
+}
+
 test "the words for watching" {
     assert is_watch(["-w"]) && is_watch(["build", "--watch", "--usePolling"])
     assert !is_watch([]) && !is_watch(["--watch=false"])

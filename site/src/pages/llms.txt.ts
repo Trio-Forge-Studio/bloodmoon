@@ -1,5 +1,6 @@
 // The documentation as a list for language models: https://llmstxt.org
 import type { APIRoute } from "astro";
+import { markdownPath } from "../lib/markdown-path.mjs";
 import { siteDescription, siteName } from "../lib/meta";
 import { parts } from "../lib/parts";
 import { npm, repo } from "../lib/site";
@@ -7,7 +8,7 @@ import { version } from "../lib/source";
 
 export const GET: APIRoute = async ({ site }) => {
 	const at = (path: string) => new URL(path, site).href;
-	const lists = (await parts()).map(({ label, pages }) => `## ${label}\n\n${pages.map((p) => `- [${p.title}](${at(p.path)}): ${p.description}`).join("\n")}`);
+	const lists = (await parts()).map(({ label, pages }) => `## ${label}\n\n${pages.map((p) => `- [${p.title}](${at(markdownPath(p.path)!)}): ${p.description}`).join("\n")}`);
 	const text = `# ${siteName}
 
 > ${siteDescription}
@@ -15,6 +16,8 @@ export const GET: APIRoute = async ({ site }) => {
 Bloodmoon takes a roblox-ts project as it is and writes the same Luau as roblox-ts@next, in a fraction of the time. It is a
 prototype: not ready for production, and free under the MIT license. These pages are about version ${version}. Install it with
 \`npm install --save-dev bloodmoon\`. It is not affiliated with roblox-ts, Flamework or Roblox.
+
+Each page below is Markdown. Without \`.md\` at the end, and with a slash in its place, it is the same page for a browser.
 
 ${lists.join("\n\n")}
 

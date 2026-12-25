@@ -297,6 +297,18 @@ priv fn Checker.with_this(c: Checker, sym: u32, self_ty: u32, mut formal: Vec<u3
 
 /// What a reference's bases become with its arguments.
 pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) -> Vec<u32> {
+    // What a class extends is known once its shape is.
+    if !c.bases.contains(sym) { c.read_bases(a, sym) }
+    let .Some(raw) = c.bases.get_view(sym) else { return [] }
+    if raw.len() == 0 { return [] }
+    let closed = true
+    for i in 0..raw.len() { closed = closed && c.t.is_closed(raw[i]) }
+    let held = raw.to_owned()
+    if closed { return held }
+    c.subst_all(a, held, c.formal(a, sym), args)
+}
+
+priv fn Checker.read_bases(mut c: Checker, a: syntax.Ast, sym: u32) {
     if c.b.syms[sym].kind is .Class { let _ = c.own_shape(a, sym) }
     if !c.bases.contains(sym) {
         let first = c.first_of_circle(a, sym)
@@ -313,13 +325,6 @@ pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>)
             if c.t.row_of(t) is .Some(row) { c.t.rows.insert(sym, row) }
         }
     }
-    let .Some(raw) = c.bases.get_view(sym) else { return [] }
-    if raw.len() == 0 { return [] }
-    let closed = true
-    for i in 0..raw.len() { closed = closed && c.t.is_closed(raw[i]) }
-    let held = raw.to_owned()
-    if closed { return held }
-    c.subst_all(a, held, c.formal(a, sym), args)
 }
 
 /// The same, while the members of `self_ty` are collected, which has these bases itself or through
@@ -685,6 +690,7 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
             .None
         }
         .Object(_) => c.prop(a, ty, name)
+        .Space { sym, .. } => c.space_prop(a, sym, name)
         .Ref { sym, args, .. } => {
             for p in c.t.shapes[c.own_shape(a, sym)].props {
                 if p.name == name { return .Some(Prop { lazy: false, ..p.clone() }) }
@@ -711,7 +717,8 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
             }
             whole
         }
-        .Param { .. } | .Access { .. } | .Cond { .. } => {
+        // A literal has what `String` or `Number` has.
+        .Param { .. } | .Access { .. } | .Cond { .. } | .Str | .StrLit { .. } | .Tpl { .. } | .Casing { .. } | .Num | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } => {
             let up = c.stands_for(a, ty)
             if up == ty { .None } else { c.has_prop(a, up, name) }
         }
