@@ -39,9 +39,9 @@
 
 A known fault, new in 0.1.0-alpha.4:
 
-- An interface that asks about itself inside a mapped type of what it extends is read wrongly: in
-  `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>` that member becomes `never`, and with `Own[number]` there it is
-  a false error TS2537. Without the mapped type, as in `Base<{ x: ReturnType<Own> }>`, it is right.
+- An interface that asks inside a mapped type for what it gets from the interface it extends is read wrongly: in
+  `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`, where `Base` can be called, that member becomes `never`, and with
+  `Own[number]` there it is a false error TS2537. Without the mapped type, as in `Base<{ x: ReturnType<Own> }>`, it is right.
 
 ## 0.1.0-alpha.4
 
