@@ -51,6 +51,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `oracle-transformers/` | The transformers besides Flamework's, for writing `golden/projects/`; see `docs/transformers.md` |
 | `oracle-react/` | Stock roblox-ts with the real `@rbxts/react`; `node oracle-react/compare.mjs` holds Bloodmoon to it over `golden/react/` |
 | `oracle-rojo/` | Fetches the released Rojo and rbx-dom, to compare with and to write `golden/place/` and `place/classes.blood` |
+| `oracle-7/` | TypeScript 7.1.2, and stock roblox-ts on TypeScript 6.0.3 with the order of 7.1.2: what Bloodmoon will be held to. `types.mjs`, `order.mjs` and `output.mjs` compare them with 5.9.3; `DEFAULTS.md` has what a project does not say |
 | `oracle-format/` | The Prettier `bloodmoon fmt` is held to, with its source and its parser's tree; `node golden/format.mjs` compares |
 | `npm/` | The npm packages, which nothing publishes yet; see `npm/README.md` |
 
