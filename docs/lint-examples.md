@@ -373,4 +373,6 @@ These sound right, but a pattern cannot tell the good code from the bad yet. The
   that the file has no `delete` elsewhere, but not whether the map lives longer than one call.
 - **A dropped connection in a class with `destroy()`.** Mostly the instance is destroyed there, which ends the
   connection. For the events of services in a component there is [a rule](#component-outlived).
+- **Waiting in the constructor or `onInit` of a class of Flamework.** It holds up the start of all others. But most waits
+  there are a `WaitForChild` for something that is already there.
 - **A dropped result of `pcall`.** Mostly it is dropped on purpose.

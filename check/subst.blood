@@ -1,3 +1,4 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
 // Putting types in the place of type parameters, which evaluates what waited for them.
@@ -47,6 +48,10 @@ pub struct Ops {
     pub lists: Map<u32, u32> = Map.new()
     /// The type parameters that `look_ahead` made and gave their bounds.
     pub twins: Set<u32> = Set.new()
+    /// A signature beside a make of it, by the two, and what `other_make` gave for it.
+    pub others: Map<u64, u32> = Map.new()
+    /// The signatures `other_make` gave.
+    pub canonical: Set<u32> = Set.new()
     /// Type parameters whose own bound leads back to them, and that bound.
     pub circular: Map<u32, u32> = Map.new()
     /// By node of a written type: whether it was checked, with nothing to say.
@@ -259,6 +264,8 @@ priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u
                 let own = c.t.sigs[shape.calls[0]].type_params.clone()
                 if !params.any({ p => !own.contains(p) }) { return id }
             }
+            // A copy of a function would be taken for another make of it.
+            if shape.calls.len() + shape.news.len() > 0 && c.t.keeps(id, params, args) { return id }
             for s in mut shape.calls { s = c.subst_inner(a, s, params, args) }
             for s in mut shape.news { s = c.subst_inner(a, s, params, args) }
             for i in mut shape.more_index { i.ty = c.subst(a, i.ty, params, args) }
@@ -588,7 +595,7 @@ pub fn Checker.anon_type(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
 // ---- Aliases ----
 
 /// Whether `node` may stand for an alias, so that working it out may lead back to one.
-priv fn Checker.may_be_alias(c: Checker, a: syntax.Ast, id: u32) -> bool {
+pub fn Checker.may_be_alias(c: Checker, a: syntax.Ast, id: u32) -> bool {
     match a.nodes[id].data {
         .TName { .. } | .TQualified { .. } => {
             let sym = c.b.of[id]
@@ -677,7 +684,7 @@ pub fn Checker.delay(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<u32>) -
 }
 
 /// Works out the delayed references once every alias is known.
-priv fn Checker.fill_delayed(mut c: Checker, a: syntax.Ast) {
+pub fn Checker.fill_delayed(mut c: Checker, a: syntax.Ast) {
     while c.ops.unread.len() > 0 {
         let node = c.ops.unread[c.ops.unread.len() - 1]
         c.ops.unread.truncate(c.ops.unread.len() - 1)
