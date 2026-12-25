@@ -3,7 +3,8 @@
 //
 // `.github/workflows/release.yml` runs both: npm trusts that workflow, so there is no token here, and
 // npm notes with each package which commit and which run it is from. `$npm_config_registry` names another
-// registry, for `try_release.mjs`.
+// registry, for `try_release.mjs`, and `$RELEASE_WAIT` how many seconds `publish` waits at most until the
+// registry serves what it took.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -15,6 +16,9 @@ const MAIN = "bloodmoon";
 const PACKAGES = ["win32-x64", "linux-x64", "linux-arm64", "darwin-arm64"].map(s => `@rofoundry/bloodmoon-${s}`).concat(MAIN);
 /** What the rule on `main` asks for: the jobs of `checks.yml`. */
 const JOBS = ["blood check, lint, test", "same as roblox-ts", "Windows"];
+
+/** npm serves a new version some minutes after it took it: 3 for 0.1.0-alpha.2. */
+const WAIT = Number(process.env.RELEASE_WAIT ?? 45 * 60) * 1000;
 
 function stop(why) {
 	console.error(`release: ${why}`);
@@ -62,6 +66,26 @@ async function tagOf(version) {
 	return versions.some(v => !v.includes("-")) ? version.split("-")[1].split(".")[0] : "latest";
 }
 
+/** Waits until the registry serves each package as the file that was sent, under its tag. */
+async function served(found, version, tag) {
+	const since = Date.now();
+	let left = PACKAGES;
+	for (;;) {
+		const late = [];
+		for (const name of left) {
+			const has = await ask(name);
+			const there = has?.["dist-tags"][tag] === version && has.versions[version]?.dist;
+			if (!there) late.push(name);
+			else if (there.shasum !== found.get(name).shasum) stop(`${name} ${version} is served, but is another file`);
+			else console.log(`release: npm serves ${name} ${version}`);
+		}
+		left = late;
+		if (left.length === 0) return;
+		if (Date.now() - since >= WAIT) stop(`npm took all of ${version}, but does not serve ${left.join(", ")} yet. Nothing is lost: wait until it does, then run this job again, which publishes nothing twice`);
+		await new Promise(done => setTimeout(done, Math.min(WAIT / 10, 15_000)));
+	}
+}
+
 async function publish(dir) {
 	const found = new Map();
 	for (const file of fs.readdirSync(dir).filter(f => f.endsWith(".tgz"))) {
@@ -87,6 +111,8 @@ async function publish(dir) {
 		const done = spawnSync("npm", ["publish", `./${file}`, "--tag", tag, "--access", "public", "--registry", registry], { cwd: dir, stdio: "inherit", shell: process.platform === "win32" });
 		if (done.status !== 0) stop(`${name} did not go out. Run this job again: it goes on here`);
 	}
+	console.log("release: npm took all of them. Waiting until it serves them");
+	await served(found, version, tag);
 	console.log(`release: ${version} is out, tagged ${tag}`);
 }
 

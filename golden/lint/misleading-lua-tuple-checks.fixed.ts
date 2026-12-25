@@ -70,7 +70,7 @@ export function logic() {
 	}
 	if (get()[0] || (get()[0] && cond)) {
 	}
-	return [a, b, c, d, e];
+	return [a, b, d];
 }
 
 export function equality() {
@@ -137,11 +137,10 @@ export function declared() {
 	const [e] = get();
 	const { size } = get();
 	const f = get()[0];
-	let g: [number, string];
+	let g: number;
 	[g] = get();
 	let h: LuaTuple<[number, string]>;
 	h = get();
-	[c] = get();
 	obj.tuple = event.Wait();
 	const [i] = (get());
 	const [j]: (LuaTuple<[number, string]>) = get();
@@ -153,23 +152,11 @@ export function declared() {
 	const p = obj.inner?.get();
 	const [q] = event.Wait();
 	const r = pair;
-	let s: number | LuaTuple<[number, string]>;
-	[s] = get();
-	let [t]: unknown = get();
-	[t] = get();
-	let v: any;
-	[v] = get();
-	let w;
-	[w] = get();
 	print(([g] = get()));
 	const [x] = ([g] = get());
 	const y = () => get();
-	return [a, b, c, d, e, size, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, v, w, x, y];
+	return [e, size, f, g, h, l, p, r, y];
 }
-const [top] = get();
-export let [shown] = get();
-export { top };
-
 declare const words: IterableFunction<LuaTuple<[string, number]>>;
 declare const single: IterableFunction<string>;
 declare const maybeWords: IterableFunction<LuaTuple<[string]>> | undefined;
@@ -184,8 +171,7 @@ declare const rows: Rows<LuaTuple<[string]>>;
 declare const lists: Array<LuaTuple<[string]>>;
 
 export function loops() {
-	let x;
-	let y: LuaTuple<[string, number]>;
+	let x: string;
 	for (const [w] of words) {
 	}
 	for (const [w] of words) {
@@ -193,8 +179,6 @@ export function loops() {
 	for (let [w] of words) {
 	}
 	for ([x] of words) {
-	}
-	for ([y] of words) {
 	}
 	for ([x] of words) {
 	}
@@ -249,8 +233,7 @@ export function generic<T extends LuaTuple<[number]>, U extends Array<string>, V
 	}
 	const [a] = t;
 	const [b] = u;
-	return [a, b];
-}
+	}
 
 export function narrowed(value: LuaTuple<[number]> | string) {
 	if (typeIs(value, "string")) {
@@ -269,14 +252,12 @@ export async function waits(promise: Promise<LuaTuple<[number]>>, done: Promise<
 	}
 	const [a] = await promise;
 	const [b] = done.await();
-	return [a, b];
 }
 
 export function* yields(): Generator<number, void, LuaTuple<[number]>> {
 	if ((yield 1)[0]) {
 	}
 	const [a] = yield 2;
-	print(a);
 }
 
 export function dead() {

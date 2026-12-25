@@ -86,6 +86,7 @@ pub fn Rounds.new(args: Vec<str>, here: str, style: report.Style, own: Option<st
     let r = Rounds { home: home_of(args, here), polls: command(args, here)?.polls, args: args.clone(), here: here.clone(), style, held: Held { is_kept: true, is_partial: true } }
     if pasts_path(args, here) is .Some(path) && own is .Some(me) {
         r.held.load(path, me)
+        r.held.clock = "$path.clock"
         r.keeps = .Some((path.clone(), me.clone()))
     }
     r
@@ -114,7 +115,11 @@ priv fn try_project(args: Vec<str>, here: str) needs { std.sys.Fs } fails { Refu
 
 /// One build: what to look at after it, and how many errors it has.
 pub fn watched_build(args: Vec<str>, here: str, style: report.Style, mut held: Held) -> (Vec<Asked>, u64) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
-    let state = blank_trace()
+    let cores = cores_for(args)
+    held.unread = vouched(std.mem.take(mut held.last), cores)
+    let clock = std.time.wall_ns()
+    let began = if held.clock == "" { Option<Start>.None } else { begin(held.clock) }
+    let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: began is .Some(_) })
     let wrong: u64 = 0
     let text = provide { Traced(state.share()) } {
         try { build_with(command(args, here)?, mut held)?.show(style) } catch {
@@ -128,7 +133,9 @@ pub fn watched_build(args: Vec<str>, here: str, style: report.Style, mut held: H
     if style != report.Style.Json { text = steps.among(text) }
     let t = trace_in(move state)
     if text != "" { let _ = tell(text.trim()) }
-    let _ = t.settle(1)
+    held.unread.tell(mut t)
+    if t.settle(cores) && began is .Some(from) { t.sift_stamps(from, clock) } else { t.drop_stamps() }
+    held.last = t.asked.clone()
     (eyes_of(t, held), wrong)
 }
 
