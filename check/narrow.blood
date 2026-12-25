@@ -147,6 +147,9 @@ priv fn Checker.by_comparison(mut c: Checker, q: Query, a: syntax.Ast, start: u3
             return c.keep_holding(a, ty, access, kept)
         }
     }
+    for pair in [(left, y), (right, x)] {
+        if c.reads_constructor(q, a, pair.0) { return if equal { c.by_constructor(a, ty, pair.1) } else { ty } }
+    }
     // `f(x) === true`: the test itself, or its opposite.
     if a.nodes[right].data is .True | .False && !is_access(a, left) { return c.narrow(q, a, ty, left, equal == (a.nodes[right].data is .True)) }
     if a.nodes[left].data is .True | .False && !is_access(a, right) { return c.narrow(q, a, ty, right, equal == (a.nodes[left].data is .True)) }
@@ -186,7 +189,7 @@ priv fn Checker.by_equality(mut c: Checker, a: syntax.Ast, ty: u32, value: u32, 
             if c.t.is_object(value) { return NON_PRIMITIVE }
         }
         for p in c.t.parts(ty) {
-            if c.overlaps(a, p, value) { kept.push(p) }
+            if c.overlaps(a, p, value) || (loose && converts(p) && (value == BOOL || value == STR || value == NUM)) { kept.push(p) }
         }
         return c.with_literals_of(c.t.union(kept), value)
     }
@@ -196,6 +199,9 @@ priv fn Checker.by_equality(mut c: Checker, a: syntax.Ast, ty: u32, value: u32, 
     }
     c.t.union(kept)
 }
+
+/// Whether `==` compares a value of `ty` with one of another primitive type.
+priv fn converts(ty: u32) -> bool { ty == STR || ty == NUM || ty >= FRESH_FALSE && ty <= TRUE }
 
 /// Whether `ty` is only primitives and `object`.
 priv fn Checker.is_all_plain(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
@@ -330,6 +336,7 @@ priv fn Checker.by_type_name(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
         "number" => c.by_implied(a, ty, NUM, TYPEOF_NUMBER)
         "bigint" => c.by_implied(a, ty, BIGINT, TYPEOF_BIGINT)
         "boolean" => c.by_implied(a, ty, BOOL, TYPEOF_BOOLEAN)
+        "symbol" => c.by_implied(a, ty, SYMBOL, TYPEOF_SYMBOL)
         "undefined" => c.by_implied(a, ty, UNDEFINED, IS_UNDEFINED)
         "object" => {
             if c.t.is_any(ty) { return ty }
@@ -343,7 +350,7 @@ priv fn Checker.by_type_name(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
             if sym == NO_SYM { return c.with_fact(a, ty, TYPEOF_FUNCTION) }
             c.by_implied(a, ty, c.t.reference(sym, "Function", []), TYPEOF_FUNCTION)
         }
-        _ => c.with_fact(a, ty, typeof_fact(name))
+        _ => c.by_implied(a, ty, NON_PRIMITIVE, TYPEOF_HOST)
     }
 }
 
@@ -495,7 +502,7 @@ pub fn Checker.by_predicate(mut c: Checker, q: Query, a: syntax.Ast, start: u32,
 }
 
 /// Whether `ty` is the interface `Object` or `Function`.
-priv fn Checker.is_least(c: Checker, ty: u32) -> bool {
+pub fn Checker.is_least(c: Checker, ty: u32) -> bool {
     let .Ref { sym, name, .. } = c.t.kinds[ty] else { return false }
     name is "Object" | "Function" && c.b.syms[sym].lib
 }

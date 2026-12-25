@@ -1,0 +1,56 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// `x.constructor === C`, which says of `x` that `C` made it.
+
+/// Whether `id` reads the constructor of the reference.
+pub fn Checker.reads_constructor(mut c: Checker, q: Query, a: syntax.Ast, id: u32) -> bool {
+    let object = match a.nodes[id].data {
+        .Member { object, name, .. } => if name == "constructor" { object } else { return false }
+        .Index { object, index, .. } => {
+            let .Str(raw) | .TplText(raw) = a.nodes[index].data else { return false }
+            if cooked(raw) == "constructor" { object } else { return false }
+        }
+        _ => { return false }
+    }
+    c.matches(a, q.reference, object)
+}
+
+/// `ty` when its constructor is the value `maker`. That it is not says nothing.
+pub fn Checker.by_constructor(mut c: Checker, a: syntax.Ast, ty: u32, maker: u32) -> u32 {
+    let types: Vec<u32> = []
+    for of in c.t.parts(c.value_type(a, maker, .None)) {
+        if c.t.kinds[of] is .ClassOf { sym, name, .. } {
+            // What its type arguments were cannot be told.
+            let any: Vec<u32> = [ANY for _ in c.formal(a, sym)]
+            types.push(c.t.reference(sym, name, any))
+            continue
+        }
+        if !c.can_call(a, of) && c.news_of(a, of).len() == 0 { return ty }
+        let .Some(p) = c.function_prop(a, of, "prototype") else { return ty }
+        types.push(p.ty)
+    }
+    let made = c.t.union(types)
+    if types.len() == 0 || made == ANY || c.is_least(made) { return ty }
+    if ty == ANY { return made }
+    let kept: Vec<u32> = []
+    for p in c.t.parts(ty) {
+        if c.is_made_as(a, p, made) { kept.push(p) }
+    }
+    c.t.union(kept)
+}
+
+/// Whether the constructor of `made` makes a `ty`: one of a class only by its name.
+priv fn Checker.is_made_as(mut c: Checker, a: syntax.Ast, ty: u32, made: u32) -> bool {
+    let mine = c.plain_class(a, ty)
+    let its = c.plain_class(a, made)
+    if mine is .None && its is .None { return c.related(a, .Sub, ty, made) }
+    mine == its
+}
+
+/// The class that `ty` is what `new` gives of, when it has no type arguments.
+priv fn Checker.plain_class(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let .Ref { sym, args, .. } = c.t.kinds[ty].clone() else { return .None }
+    if sym == NO_SYM || !(c.b.syms[sym].kind is .Class) || c.formal(a, sym) != args { return .None }
+    .Some(sym)
+}

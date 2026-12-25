@@ -15,13 +15,24 @@ pub fn is_setter(a: syntax.Ast, func: u32) -> bool { getter_of(a, func) == Optio
 /// Whether `func` is the body of a getter.
 pub fn Checker.is_getter(c: Checker, a: syntax.Ast, func: u32) -> bool { getter_of(a, func) == Option<bool>.Some(true) }
 
+/// The name of the accessor whose body is `func`, or `func`.
+priv fn accessor_name(a: syntax.Ast, func: u32) -> u32 {
+    let up = a.parent(func)
+    if a.nodes[up].data is .Accessor { key, .. } { return key }
+    if a.nodes[a.parent(up)].data is .Prop { key, .. } { key } else { func }
+}
+
+/// Reports the getter `func` when it can end without giving what its setter asks for.
+pub fn Checker.gets_too_little(mut c: Checker, a: syntax.Ast, func: u32) {
+    let .Func { ret: .None, .. } = a.nodes[func].data else { return }
+    if c.setter_takes(a, func) is .Some(to) && c.falls_through(a, func) { c.lacks_return(a, func, accessor_name(a, func), to) }
+}
+
 /// Reports the getter `func` when it never returns.
 pub fn Checker.gets_nothing(mut c: Checker, a: syntax.Ast, func: u32) {
     // TypeScript does not ask here whether a call gives back control.
     if c.fl.g.returns.contains(func) || c.fl.g.ends.lookup(func) is .None { return }
-    let up = a.parent(func)
-    let key: Option<u32> = if a.nodes[up].data is .Accessor { key, .. } { .Some(key) } else if a.nodes[a.parent(up)].data is .Prop { key, .. } { .Some(key) } else { .None }
-    c.report(key ?? func, 2378, "A 'get' accessor must return a value.")
+    c.report(accessor_name(a, func), 2378, "A 'get' accessor must return a value.")
 }
 
 /// Reports the getter `m` when it and its setter do not go together.
