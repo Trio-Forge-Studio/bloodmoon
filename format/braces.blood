@@ -1,0 +1,165 @@
+namespace format
+
+/// `a{b,c}` as `ab` and `ac`, for editorconfig and for the globs of the command line. What is no
+/// choice and no range stays as it is, like `{a}`. For editorconfig `{1..3}` and `{a..c}` are
+/// ranges, and a backslash that keeps a brace from opening goes away.
+pub fn expand_braces(text: str, is_editorconfig: bool) -> Vec<str> fails { BadGlob } {
+    if !text.contains("{") { return [text.clone()] }
+    let done: Vec<str> = []
+    // Each a text and the place from which on it is still to be looked at.
+    let left: Vec<(str, u64)> = [(text.clone(), 0)]
+    while left.len() > 0 {
+        if left.len() + done.len() > MOST_EXPANDED { fail BadGlob { why: "it stands for too many globs" } }
+        let last = left.len() - 1
+        let whole = left[last].0.clone()
+        let from = left[last].1
+        left.truncate(last)
+        let open = next_brace(whole, from)
+        if open >= whole.len() {
+            done.push(if is_editorconfig { without_brace_escapes(whole) } else { whole })
+            continue
+        }
+        let cuts = brace_cuts(whole, open)?
+        let close = cuts[cuts.len() - 1]
+        let before = whole[..open].clone()
+        let after = whole[close + 1..].clone()
+        let choices: Vec<str> = []
+        if cuts.len() > 1 {
+            let start = open + 1
+            for cut in cuts {
+                choices.push(whole[start..cut].clone())
+                start = cut + 1
+            }
+        } else {
+            let inner = whole[open + 1..close].clone()
+            if inner.contains("..") {
+                if !is_editorconfig { fail BadGlob { why: "ranges in it are not supported" } }
+                choices = brace_range(inner)?
+            }
+        }
+        if before.ends_with("$") { fail BadGlob { why: "`$` before a brace is not supported" } }
+        if choices.len() == 0 {
+            // `{a},b}` is a choice after all.
+            if is_editorconfig && (whole[open + 1..close].contains("{") || (after.contains("}") && (after.contains(",") || after.contains("..")))) { fail BadGlob { why: "its braces are not supported" } }
+            left.push((whole, open + 1))
+            continue
+        }
+        for i in 0..choices.len() { left.push(("$before${choices[choices.len() - 1 - i]}$after", open)) }
+    }
+    done
+}
+
+const MOST_EXPANDED: u64 = 5000
+
+/// The next `{` that is not escaped, or the length.
+priv fn next_brace(text: str, from: u64) -> u64 {
+    let i = from
+    while i < text.len() && text.byte(i) != '{' { i += if text.byte(i) == '\\' { 2 } else { 1 } }
+    std.num.min(i, text.len())
+}
+
+priv fn without_brace_escapes(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '\\' && i + 1 < text.len() {
+            if text.byte(i + 1) is '\\' | '{' | '}' | ',' | '.' { i += 1 } else {
+                out.push_byte('\\')
+                i += 1
+            }
+        }
+        out.push_byte(text.byte(i))
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The commas of the brace at `open`, then its end.
+priv fn brace_cuts(text: str, open: u64) -> Vec<u64> fails { BadGlob } {
+    let cuts: Vec<u64> = []
+    let depth: u64 = 0
+    let i = open + 1
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '\\' {
+            i += 1
+        } else if b == '{' {
+            depth += 1
+        } else if b == ',' && depth == 0 {
+            cuts.push(i)
+        } else if b == '}' {
+            if depth == 0 {
+                cuts.push(i)
+                return cuts
+            }
+            depth -= 1
+        }
+        i += 1
+    }
+    fail BadGlob { why: "it opens a brace it does not close" }
+}
+
+/// What `1..3`, `1..9..2`, `01..10` or `a..e` stands for; nothing when it is no range.
+priv fn brace_range(inner: str) -> Vec<str> fails { BadGlob } {
+    let ends = inner.split("..")
+    if ends.len() < 2 || ends.len() > 3 { return [] }
+    let step: i64 = 1
+    if ends.len() == 3 {
+        if !is_whole_number(ends[2]) { return [] }
+        let given = whole_number(ends[2])
+        step = std.num.max(if given < 0 { 0 - given } else { given }, 1)
+    }
+    let out: Vec<str> = []
+    if is_one_letter(ends[0]) && is_one_letter(ends[1]) {
+        for n in brace_steps(ends[0].byte(0).to_i64(), ends[1].byte(0).to_i64(), step)? {
+            // Between `Z` and `a` there are signs.
+            if !std.text.is_ascii_alpha(n.to_u8()) { fail BadGlob { why: "a range like this one is not supported" } }
+            out.push(std.text.from_scalar(n.to_u32()))
+        }
+        return out
+    }
+    if !is_whole_number(ends[0]) || !is_whole_number(ends[1]) { return [] }
+    let is_padded = is_padded_number(ends[0]) || is_padded_number(ends[1])
+    let width = std.num.max(ends[0].len(), ends[1].len())
+    for n in brace_steps(whole_number(ends[0]), whole_number(ends[1]), step)? {
+        let digits = std.text.show(if n < 0 { 0 - n } else { n })
+        let sign = if n < 0 { "-" } else { "" }
+        while is_padded && digits.len() + sign.len() < width { digits = "0$digits" }
+        out.push("$sign$digits")
+    }
+    out
+}
+
+priv fn brace_steps(from: i64, to: i64, step: i64) -> Vec<i64> fails { BadGlob } {
+    let count = (if from < to { to - from } else { from - to }) / step
+    if count > MOST_EXPANDED.to_i64() { fail BadGlob { why: "it stands for too many globs" } }
+    let out: Vec<i64> = []
+    for i in 0..count + 1 { out.push(if from < to { from + i * step } else { from - i * step }) }
+    out
+}
+
+priv fn is_one_letter(text: str) -> bool { text.len() == 1 && std.text.is_ascii_alpha(text.byte(0)) }
+
+/// `-?\d+`, of a length that fits.
+priv fn is_whole_number(text: str) -> bool {
+    let from: u64 = if text.starts_with("-") { 1 } else { 0 }
+    for i in from..text.len() {
+        if !std.text.is_ascii_digit(text.byte(i)) { return false }
+    }
+    text.len() > from && text.len() < 16
+}
+
+/// The number of a text that `is_whole_number`.
+priv fn whole_number(text: str) -> i64 {
+    let n: i64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != '-' { n = n * 10 + (text.byte(i) - '0').to_i64() }
+    }
+    if text.starts_with("-") { 0 - n } else { n }
+}
+
+/// `^-?0\d`
+priv fn is_padded_number(text: str) -> bool {
+    let from: u64 = if text.starts_with("-") { 1 } else { 0 }
+    text.len() > from + 1 && text.byte(from) == '0'
+}

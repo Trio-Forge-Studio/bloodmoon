@@ -1,0 +1,121 @@
+namespace format
+
+// Formats the text of one file, as `core.js` of Prettier does, and writes it back. Nothing is
+// written that was not read again and found to say the same.
+
+/// A text as the printer takes it: without a byte order mark, and with `\n` for every line break.
+pub struct Source {
+    pub text: str
+    has_mark: bool
+    /// How the first line ends, for `endOfLine: "auto"`.
+    first_end: EndOfLine
+}
+
+pub fn Source.new(whole: str) -> Source {
+    let has_mark = whole.starts_with("\u{FEFF}")
+    let text = if has_mark { whole[3..].clone() } else { whole.clone() }
+    let at = text.find("\r") ?? text.len()
+    let first_end: EndOfLine = if at == text.len() { .Lf } else if text.matches_at(at, "\r\n") { .Crlf } else { .Cr }
+    // It is the first `\r` that counts, not the first line break.
+    Source { text: with_newlines(text), has_mark, first_end }
+}
+
+priv fn with_newlines(text: str) -> str { if text.contains("\r") { text.replace("\r\n", "\n").replace("\r", "\n") } else { text.clone() } }
+
+/// The options for this text, with what `endOfLine: "auto"` means here.
+priv fn Source.options(s: Source, options: Options) -> Options {
+    let o = options
+    if o.end_of_line == .Auto { o.end_of_line = s.first_end }
+    o
+}
+
+/// The text as it is printed, with the byte order mark it had.
+pub fn Source.print(s: Source, path: str, options: Options) -> str fails { Unsupported } {
+    if trimmed(s.text) == "" { return s.mark() }
+    match read_for(path, s.text, options.experimental_ternaries) {
+        .Err(e) => fail Unsupported { at: e.at, text: e.text.clone() }
+        .Ok(t) => s.print_read(t, options)?
+    }
+}
+
+/// The same, of the tree of this text.
+priv fn Source.print_read(s: Source, t: Tree, options: Options) -> str fails { Unsupported } { "${s.mark()}${print_tree(t, s.options(options))?}" }
+
+priv fn Source.mark(s: Source) -> str { if s.has_mark { "\u{FEFF}" } else { "" } }
+
+/// Why a file is left alone.
+pub struct Trouble { pub line: u64, pub column: u64, pub text: str }
+
+/// The formatted text of a file.
+pub fn format_text(path: str, whole: str, given: Options) -> str fails { Trouble } {
+    let options = Options { plain_ts: path.ends_with(".ts"), ..given }
+    let source = Source.new(whole)
+    if options.require_pragma && !has_pragma(source.text) { return whole.clone() }
+    if options.check_ignore_pragma && has_ignore_pragma(source.text) { return whole.clone() }
+    if options.insert_pragma && !options.require_pragma && !has_pragma(source.text) {
+        // What is wrong is told where it stands in the file.
+        if trimmed(source.text) != "" && read(path, source.text) is .Err(e) { fail trouble_at(source.text, e.at, e.text) }
+        source.text = insert_pragma(source.text)
+    }
+    if trimmed(source.text) == "" { return source.mark() }
+    match read_for(path, source.text, options.experimental_ternaries) {
+        .Err(e) => fail trouble_at(source.text, e.at, e.text)
+        .Ok(before) => {
+            let out = source.print_read(before, options) catch { Unsupported { at, text } => fail trouble_at(source.text, at, text) }
+            check_result(path, source.text, before, out)?
+            out
+        }
+    }
+}
+
+/// Reads `out`, which was made from `source`, and fails when it does not say the same. That it
+/// comes out the same a second time is not asked: some files do not with Prettier either.
+priv fn check_result(path: str, source: str, before: Tree, out: str) fails { Trouble } {
+    let again = Source.new(out)
+    if again.text == source { return }
+    match read(path, again.text) {
+        .Err(e) => fail trouble_at(source, 0, "Bloodmoon printed this file so that it cannot be read again (${e.text}). This is a bug of Bloodmoon; the file is left as it is")
+        .Ok(after) => {
+            if difference(before, after) is .Some(at) { fail trouble_at(source, at, "Bloodmoon would change what this says. This is a bug of Bloodmoon; the file is left as it is") }
+        }
+    }
+}
+
+priv fn trouble_at(text: str, at: u32, why: str) -> Trouble {
+    let place = syntax.line_col(text, at)
+    Trouble { line: place.0, column: place.1, text: why.clone() }
+}
+
+/// Puts a new text in a file. It is written beside the file and then takes its place, so that the
+/// file is whole at every moment. One that has several names is written where it is.
+pub fn write_back(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.bytes.of_str(text)
+    let stat = std.sys.Fs.stat(path)?
+    // A file that must not be written could still be replaced.
+    std.sys.Fs.close(std.sys.Fs.open(path, .Append)?)?
+    if stat.nlink > 1 || !(stat.kind is .File) {
+        // `std.sys.Fs.write` would put a new file under this one name.
+        let there = std.sys.Fs.open(path, .Truncate)?
+        let wrote = try std.sys.Fs.write_all(there, bytes)
+        std.sys.Fs.close(there)?
+        return wrote?
+    }
+    let seed = std.sys.Fs.temp_seed(path)
+    let beside = "$path.${seed.0}-${seed.1}.tmp"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(beside), .CreateNew, stat.mode.to_u32())?
+    let wrote = try write_whole(fd, bytes, stat)
+    let closed = try std.sys.Fs.close(fd)
+    let moved: Result<(), std.sys.IoError> = .Ok(())
+    if wrote is .Ok(_) && closed is .Ok(_) { moved = try std.sys.Fs.rename(beside, path) }
+    if wrote is .Ok(_) && closed is .Ok(_) && moved is .Ok(_) { return }
+    let _ = try std.sys.Fs.remove(beside)
+    wrote?
+    closed?
+    moved?
+}
+
+priv fn write_whole(fd: std.os.Fd, bytes: Vec<u8>, old: std.sys.Stat) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // The new file may have fewer permissions than asked for.
+    if std.sys.Fs.stat_fd(fd)?.mode != old.mode { std.sys.set_file_mode(fd, old.mode.to_u32())? }
+    std.sys.Fs.write_all(fd, bytes)?
+}

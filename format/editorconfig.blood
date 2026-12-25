@@ -1,0 +1,280 @@
+namespace format
+
+// `.editorconfig`, as editorconfig-without-wasm 0.2.1 reads it, with the globs of minimatch
+// 11.0.6. What has no meaning there, like a line that is no property, makes the whole file empty.
+
+pub struct EditorConfig {
+    /// No file further up counts.
+    pub is_root: bool = false
+    pub sections: Vec<EditorSection> = []
+}
+
+pub struct EditorSection {
+    /// Each matches whole paths. None when the section never matches.
+    priv globs: Vec<Regex>
+    pub properties: Vec<EditorProperty>
+}
+
+pub struct EditorProperty {
+    pub name: str
+    pub value: str
+    /// The number when the value is one.
+    pub number: Option<f64>
+}
+
+/// Reads the `.editorconfig` that stands in `folder`.
+pub fn EditorConfig.new(text: str, folder: str) -> EditorConfig fails { BadGlob } {
+    let names: Vec<str> = [""]
+    let bodies: Vec<Vec<EditorProperty>> = [[]]
+    let now: u64 = 0
+    let whole = if text.starts_with("\u{FEFF}") { text[3..].clone() } else { text.clone() }
+    for given in whole.replace("\r\n", "\n").replace("\r", "\n").split("\n") {
+        let line = trimmed(given)
+        if line == "" || line.starts_with("#") || line.starts_with(";") { continue }
+        if line.starts_with("[") {
+            if !line.ends_with("]") { return EditorConfig {} }
+            let name = if line.len() < 2 { "" } else { line[1..line.len() - 1].clone() }
+            now = 0
+            for i in 1..names.len() { if names[i] == name { now = i } }
+            if now == 0 {
+                now = names.len()
+                names.push(name)
+                bodies.push([])
+            }
+            continue
+        }
+        let .Ok(equals) = try line.find("=") else { return EditorConfig {} }
+        let name = trimmed(line[..equals].clone())
+        let value = trimmed(line[equals + 1..].clone())
+        let is_new = true
+        for p in mut bodies[now] {
+            if p.name == name {
+                p.value = value.clone()
+                is_new = false
+            }
+        }
+        if is_new { bodies[now].push(EditorProperty { name, value, number: .None }) }
+    }
+    let out = EditorConfig {}
+    for i in 0..names.len() {
+        let properties: Vec<EditorProperty> = []
+        for p in bodies[i] { set_property(mut properties, editor_property(p.name, p.value)) }
+        if i == 0 {
+            for p in properties {
+                if p.name == "root" { out.is_root = p.value != "" && p.value != "false" && (p.number ?? 1.0) != 0.0 }
+            }
+            continue
+        }
+        out.sections.push(EditorSection { globs: section_globs(names[i], folder)?, properties: move properties })
+    }
+    out
+}
+
+/// The properties of the sections that match `path`, a whole path, over those there are already.
+pub fn EditorConfig.add_to(c: EditorConfig, path: str, mut all: Vec<EditorProperty>) {
+    for section in c.sections {
+        let is_match = false
+        for glob in section.globs { is_match = is_match || glob.test(path) }
+        if !is_match { continue }
+        for p in section.properties { set_property(mut all, p.clone()) }
+    }
+}
+
+priv fn set_property(mut all: Vec<EditorProperty>, move property: EditorProperty) {
+    for i in 0..all.len() {
+        if all[i].name == property.name {
+            all[i] = property
+            return
+        }
+    }
+    all.push(property)
+}
+
+/// The value of a property.
+pub fn editor_value(all: Vec<EditorProperty>, name: str) -> Option<EditorProperty> {
+    for p in all {
+        if p.name == name { return .Some(p.clone()) }
+    }
+    .None
+}
+
+/// A property as the library hands it on. A value that is JSON is what JSON says, but for `null`.
+priv fn editor_property(name: str, value: str) -> EditorProperty {
+    let key = ascii_lowered(name)
+    let is_known = key is "charset" | "end_of_line" | "indent_size" | "indent_style" | "insert_final_newline" | "trim_trailing_whitespace"
+    let text = if is_known { ascii_lowered(value) } else { value.clone() }
+    let number: Option<f64> = .None
+    match try read_json(value, false) {
+        .Ok(.Number(n)) => { number = .Some(n) }
+        .Ok(.Text(s)) => { text = s.clone() }
+        .Ok(.Null) => { text = value.clone() }
+        _ => {}
+    }
+    EditorProperty { name: key, value: text, number }
+}
+
+pub fn ascii_lowered(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for b in std.bytes.of_str(text) { out.push_byte(std.text.ascii_lower(b)) }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Without what JavaScript's `trim` takes away.
+pub fn trimmed(text: str) -> str {
+    let from: u64 = 0
+    while from < text.len() {
+        let c = std.text.decode_char(text, from)
+        if !is_js_space(c.c) { break }
+        from += c.len
+    }
+    let to = text.len()
+    while to > from {
+        let at = text.floor_char_boundary(to - 1)
+        if !is_js_space(std.text.decode_char(text, at).c) { break }
+        to = at
+    }
+    text[from..to].clone()
+}
+
+pub fn is_js_space(c: u32) -> bool {
+    match c {
+        9 | 10 | 11 | 12 | 13 | 32 | 0xA0 | 0x1680 | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 | 0xFEFF => true
+        _ => c >= 0x2000 && c <= 0x200A
+    }
+}
+
+/// The expressions for the name of a section.
+priv fn section_globs(name: str, folder: str) -> Vec<Regex> fails { BadGlob } {
+    if name == "" { return [] }
+    for part in name.split("/") {
+        if unescaped(part) == ".." { return [] }
+    }
+    let glob = if !name.contains("/") { "**/$name" } else if name.starts_with("/") { name[1..].clone() } else { name.clone() }
+    glob = glob.replace("\\\\", "\\\\\\\\").replace("**", "{*,**/**/**}")
+    let rows: Vec<str> = [glob.clone()]
+    if has_braces(glob) { rows = expand_braces(glob, true)? }
+    let out: Vec<Regex> = []
+    let start = if folder == "/" { "" } else { regex_text(folder) }
+    for row in rows {
+        let source = "^$start\\/${row_source(row)?}$$"
+        out.push(Regex.new(source, false) catch { BadRegex { .. } => fail BadGlob { why: "it is not supported" } })
+    }
+    out
+}
+
+/// A part of a path without its escaped characters.
+priv fn unescaped(part: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < part.len() {
+        if part.byte(i) == '\\' { i += 1 } else { out.push_byte(part.byte(i)) }
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// `/\{(?:(?!\{).)*\}/`
+priv fn has_braces(text: str) -> bool {
+    let is_open = false
+    for b in std.bytes.of_str(text) {
+        if b == '{' { is_open = true }
+        if b == '}' && is_open { return true }
+    }
+    false
+}
+
+/// The expression for a glob without choices.
+priv fn row_source(row: str) -> str fails { BadGlob } {
+    let parts: Vec<str> = []
+    for part in row.split("/") {
+        // Several slashes are one, and so are several `**`.
+        if part == ".." { fail BadGlob { why: "`..` in it is not supported" } }
+        if part != "" && !(part == "**" && parts.len() > 0 && parts[parts.len() - 1] == "**") { parts.push(part.clone()) }
+    }
+    // That would only be a folder.
+    if row == "" || row.ends_with("/") { return "[]" }
+    let out = std.bytes.Bytes.new()
+    for i in 0..parts.len() {
+        let is_last = i + 1 == parts.len()
+        if parts[i] == "**" {
+            out.push_str(if is_last { r"[^\/]+(?:\/[^\/]+)*" } else { r"(?:[^\/]+\/)*" })
+            continue
+        }
+        out.push_str(part_source(parts[i])?)
+        if !is_last { out.push_str(r"\/") }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The expression for what stands between two slashes.
+priv fn part_source(part: str) -> str fails { BadGlob } {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < part.len() {
+        let c = part.byte(i)
+        if i + 1 < part.len() && part.byte(i + 1) == '(' && c is '!' | '?' | '+' | '*' | '@' { fail BadGlob { why: "`$part` is not supported" } }
+        if c == '[' {
+            let set = section_set(part, i)?
+            if set.1 > 0 {
+                out.push_str(set.0)
+                i = set.1
+                continue
+            }
+        }
+        if c == '*' {
+            out.push_str(r"[^\/]*")
+            i += 1
+        } else if c == '?' {
+            out.push_str(r"(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[^\/\uD800-\uDFFF])")
+            i += 1
+        } else {
+            if c == '\\' && i + 1 < part.len() { i += 1 }
+            let next = std.text.decode_char(part, i)
+            out.push_str(regex_text(std.text.from_scalar(next.c)))
+            i += next.len
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The expression for the `[...]` at `start` and the place after it, which is 0 when nothing
+/// closes it, so that it is text.
+priv fn section_set(part: str, start: u64) -> (str, u64) fails { BadGlob } {
+    let i = start + 1
+    let is_negated = i < part.len() && (part.byte(i) == '!' || part.byte(i) == '^')
+    if is_negated { i += 1 }
+    let body = ""
+    let is_first = true
+    // The character a `-` was read after.
+    let from: Option<u32> = .None
+    while i < part.len() {
+        if part.byte(i) == ']' && !is_first {
+            // minimatch takes the character before the `-` for part of a range that never came.
+            if body == "" { return ("[]", part.len()) }
+            return (if is_negated { "(?:[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[^\\/\\uD800-\\uDFFF$body])" } else { "[$body]" }, i + 1)
+        }
+        is_first = false
+        if part.byte(i) == '[' && i + 1 < part.len() && part.byte(i + 1) == ':' { fail BadGlob { why: "`[:` in it is not supported" } }
+        if part.byte(i) == '\\' {
+            i += 1
+            if i >= part.len() { return ("", 0) }
+        }
+        let next = std.text.decode_char(part, i)
+        let c: u32 = next.c
+        if c >= 0x10000 { fail BadGlob { why: "a character between `[` and `]` is not supported" } }
+        i += next.len
+        if from is .Some(first) {
+            if c > first { body.push("${set_member(first)}-${set_member(c)}") } else if c == first { body.push(set_member(c)) }
+            from = .None
+        } else if i + 1 < part.len() && part.byte(i) == '-' && part.byte(i + 1) == ']' {
+            body.push("${set_member(c)}\\-")
+            i += 1
+        } else if i < part.len() && part.byte(i) == '-' {
+            from = .Some(c)
+            i += 1
+        } else {
+            body.push(set_member(c))
+        }
+    }
+    ("", 0)
+}

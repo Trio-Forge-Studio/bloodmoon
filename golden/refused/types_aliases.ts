@@ -31,8 +31,8 @@ declare class Pair<P> { constructor(left: P); constructor(left: P, more: number)
 { const f: { b: { m: Many<Kind> } } = { b: 1 }; }
 { const f: { b: Array<Key> } = { b: 1 }; }
 { const f: { b: Array<Maker<Key>> } = { b: 1 }; }
-{ const f: { b: string | number | undefined } = { b: true }; } // wording: the lines under the message
-{ const f: { b: Key | undefined } = { b: true }; } // wording: the lines under the message
+{ const f: { b: string | number | undefined } = { b: true }; }
+{ const f: { b: Key | undefined } = { b: true }; }
 { const f: { b: Kind | Key } = { b: true }; }
 { const f: { b: Maker<string> | undefined } = { b: true }; }
 { const f: { b: (Key | boolean) & { q: 1 } } = { b: true }; }

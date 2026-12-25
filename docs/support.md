@@ -21,7 +21,7 @@ act as an index signature. A declared class can be a function as well. A functio
 that assignments next to it declare, as `f.count = 0`. As with roblox-ts, that stops when it runs: Luau cannot index a function.
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, also of what a package exports, `paths`,
-`rootDirs` and `rbxts`, imports from the sources and from packages, also through links, Rojo project
+`rootDirs` and `rbxts`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps), Rojo project
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
 that are copied or removed. Nothing but `include` is written when the code is wrong. As in roblox-ts,
 the types of Roblox are known by where they are: those that a link or a folder further up brings in
@@ -48,6 +48,7 @@ Files import and export in every form: lists, names that are strings, `export de
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
 that change. `import("x").T` and `typeof import("x")` work as types. `declare global` in a module, or in one the program imports or refers to, adds to the names and
 interfaces every file sees. `declare module "x"` in a module adds to what the module `x` of the project or of a package exports.
+In a declaration file that is no module it says all that `x` exports, whatever file the name leads to, as `@rbxts/services/plugin` does.
 
 Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, and what their check
 says of a branch, type parameters that narrow as the union they are bounded by, mapped types,
@@ -130,6 +131,8 @@ Bloodmoon refuses those.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
+- Not decided yet: with an `@rbxts/types` that is too old for `@next`, such as 1.0.925, roblox-ts stops at
+  `MacroManager could not find method for vector.add`. Bloodmoon builds the project.
 
 ## What does not yet
 
@@ -144,7 +147,7 @@ Bloodmoon refuses those.
   `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - Properties of functions whose names a constant or a symbol holds (`f[key] = 1`), and those of an exported function
   declaration where `declaration` writes a `.d.ts` file.
-- `declare module` for a module that has no file, an exported `let` in a namespace written `module A`, and a declared class or
+- Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
@@ -210,7 +213,7 @@ bloodmoon src/shared/module.ts               # print the Luau
 bloodmoon src/shared/module.ts -o out.luau   # or write it to a file
 ```
 
-## Places, models and sourcemaps
+## Places, models, sourcemaps and serving to Studio
 
 `pack` and `sourcemap` do what `rojo build` and `rojo sourcemap` do, for any Rojo project, with or without TypeScript:
 
@@ -219,12 +222,14 @@ bloodmoon pack -o game.rbxl                 # a place or a model: .rbxl, .rbxm, 
 bloodmoon pack path/to/project -o lib.rbxm  # of another folder or project file
 bloodmoon pack --plugin my-plugin.rbxm      # into Studio's folder of plugins
 bloodmoon sourcemap -o sourcemap.json       # also --include-non-scripts and --absolute
+bloodmoon serve                             # keeps Studio up to date, for Rojo's plugin; also --port, --address, --allowed-hosts
 ```
 
-Both go on after each change with `--watch`. They read all that Rojo 7.8.1 reads: scripts and `init` files, `emitLegacyScripts`,
+`serve` does what `rojo serve` does. It is new and has been held to Rojo's answers, but not been tried with Studio yet. It
+writes nothing back: two-way sync has to be off in the plugin. `pack` and `sourcemap` go on after each change with `--watch`. All three read all that Rojo 7.8.1 reads: scripts and `init` files, `emitLegacyScripts`,
 `.meta.json`, `.model.json`, `.rbxm` and `.rbxmx`, `.json`, `.toml`, `.yaml`, `.csv` and `.txt`, projects within projects,
 `syncRules`, `globIgnorePaths`, `$attributes`, `$id` and the attributes that link instances.
-Not yet: `serve`. [`rojo.md`](rojo.md#how-far-it-is) says where they differ from Rojo on purpose.
+[`rojo.md`](rojo.md#how-far-it-is) says where they differ from Rojo on purpose.
 
 ## Problems
 

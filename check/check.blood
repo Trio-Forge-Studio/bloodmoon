@@ -307,7 +307,10 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         return ANY
     }
     if c.b.syms[sym].kind is .Enum | .ConstEnum | .EnumMember {
-        if given.len() > 0 { c.report(id, 2315, "Type '$name' is not generic.") }
+        if given.len() > 0 {
+            c.report(id, 2315, "Type '$name' is not generic.")
+            return ANY
+        }
         return if c.b.syms[sym].kind is .EnumMember { c.t.regular(c.enum_member_type(a, sym)) } else { c.enum_type(a, sym) }
     }
     let params = c.params_of(a, sym)
@@ -479,6 +482,7 @@ pub fn Checker.declare_names(mut c: Checker, a: syntax.Ast, root: u32) {
 /// Checks a declaration: its names get their types, and its value must fit the one written.
 pub fn Checker.declaration(mut c: Checker, a: syntax.Ast, id: u32) {
     if !c.declared.contains(id) { c.declare_names(a, id) }
+    c.read_skimmed(a, id)
     let .Decl { name, ty: .Some(_), init: .Some(e), .. } = a.nodes[id].data else { return }
     let declared = c.node_ty[name]
     let given = c.expr(a, e, .Some(declared))
@@ -648,6 +652,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             }
             c.check_sent(a, expr, there, 2763)
             if a.nodes[init].data is .Var { .. } {
+                c.no_key_pattern(a, id)
                 c.statement(a, init)
             } else {
                 c.assign_part(a, init, init, .None, elem, .None)
@@ -983,6 +988,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
             }
             return UNDEFINED
         }
+        if c.shared_item(a, base, text) is .Some(ty) { return c.maybe_at(a, id, ty) }
         if c.t.is_union(base) && c.all_tuples(base) {
             return c.item_of_any(a, base, index, text)
         }

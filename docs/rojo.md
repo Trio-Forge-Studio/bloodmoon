@@ -5,7 +5,7 @@ place or a model from a project file, write a sourcemap, and keep Studio up to d
 Rojo decides. The same project gives the same instances with the same properties as Rojo 7.8.1, and
 the project files people have work as they are.
 
-This page is a plan first. What works is said under "How far it is".
+What works, and what is still a plan, is said under "How far it is".
 
 ## Commands
 
@@ -179,18 +179,16 @@ file formats and the database, is under MIT: it may be translated, and is in `TH
 
 ## How far it is
 
-<<<<<<< HEAD
-Instances, values and the database are there. `pack` and `sourcemap` read a project with everything in it, with `--watch`
-too, and give what Rojo gives for the projects of `golden/place`. `serve` answers and tells what Rojo does for the cases of `oracle-rojo/protocol-cases.mjs`; it has not met
-Studio yet. `node oracle-rojo/live.mjs PROGRAM` does the same for `bloodmoon -w --serve`, with edits that come at bad moments.
-=======
 `pack` and `sourcemap` work, with `--watch` too. They read everything that "First version" lists, and give what Rojo 7.8.1
 gives: the same XML byte for byte, the same chunks in a binary file, the same sourcemap, and the same projects refused. That holds for the
 projects of `golden/place`, for the test files of rbx-dom, and for the 104 project files of 65 public repositories. The compressed
 bytes of a binary file are others, as they come from another LZ4.
 
-`serve` and `-w --serve` are not there yet, nor is anything under "Later, or not at all".
->>>>>>> pole/rojo
+`serve` answers and tells what Rojo does for the cases of `oracle-rojo/protocol-cases.mjs`, but for what "Serving" lists. It has not met
+Studio yet.
+
+`-w --serve` sends what a build writes. `node oracle-rojo/live.mjs PROGRAM` holds it to `serve`, with edits that come at bad
+moments. Nothing under "Later, or not at all" is there yet.
 
 `node oracle-rojo/compare.mjs PROGRAM FOLDER...` holds a program to Rojo over all the projects in some folders, and
 `node oracle-rojo/models.mjs --tool PROGRAM` over models and places in both formats.

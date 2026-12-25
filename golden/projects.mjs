@@ -6,6 +6,7 @@
 // NAME/args.txt        what the command line says besides the folder
 // NAME/env.txt         environment variables, a line `NAME=VALUE` for each. `dot-env` in the project
 //                      stands for its `.env`
+// NAME/project/links.txt  links to make, a line `PATH FOLDER` for each, both from the project's folder
 // NAME/cases.txt       `=== a case`, then files that replace or join the project's: `--- PATH`
 // NAME/files.txt       written: every file there is after a build that was not there before
 // NAME/made/           written: those files, but for the runtime library's
@@ -134,6 +135,15 @@ async function build(name, extra) {
 		if (file === "args.txt") args = text;
 		else if (file === "env.txt") env = text;
 		else put(path.join(dir, file), text);
+	}
+	const links = path.join(dir, "links.txt");
+	if (fs.existsSync(links)) {
+		for (const line of fs.readFileSync(links, "utf8").split("\n").filter(line => line !== "")) {
+			const [at, to] = line.split(" ");
+			fs.mkdirSync(path.dirname(path.join(dir, at)), { recursive: true });
+			fs.symlinkSync(path.join(dir, to), path.join(dir, at), "junction");
+		}
+		fs.rmSync(links);
 	}
 	const variables = env.split("\n").filter(line => line !== "").map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]);
 	const other = configs().match(/rbxts-transform-(?:debug|env)\b/g);

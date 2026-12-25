@@ -25,5 +25,5 @@ namespace N { new.target; } const o = { a: new.target, get b() { return new.targ
 class N { [Symbol.iterator](x: number) { return [1][Symbol.iterator](); } } for (const x of new N()) {}
 class N { [Symbol.iterator]?(): Iterator<number>; } for (const x of new N()) {}
 class N { *[Symbol.iterator]() { yield "a"; } } for (const x of new N()) { const y: number = x; }
-class N { *[Symbol.iterator]() { yield 1; } } class M extends N {} const [a, b] = new M(); const s: string = a; new Set(new M()); // wording: the message
+class N { *[Symbol.iterator]() { yield 1; } } class M extends N {} const [a, b] = new M(); const s: string = a; new Set(new M());
 declare const o: { [Symbol.iterator](): Iterator<string> }; for (const x of o) { const y: number = x; } const z = [...o];

@@ -1,0 +1,430 @@
+namespace format
+
+// The YAML of config files: maps, lists, scalars on one line, quotes, comments and the flow style.
+// The rest is refused with the place where it stands, also what would be right in YAML. A scalar
+// means what the core schema of YAML 1.2 says, as in the package `yaml` 2.9.1.
+
+priv struct YamlReader {
+    text: str
+    at: u64 = 0
+    /// Where the line of `at` begins.
+    line: u64 = 0
+    depth: u64 = 0
+    /// How many flow maps and lists are open.
+    flows: u64 = 0
+}
+
+pub fn read_yaml(text: str) -> Setting fails { Unsupported } {
+    let r = YamlReader { text: text.clone() }
+    if text.starts_with("\u{FEFF}") {
+        r.at = 3
+        r.line = 3
+    }
+    let odd = lone_return(text)
+    if odd < text.len() { fail Unsupported { at: odd.to_u32(), text: "A line break like this one is not supported" } }
+    r.next_line()?
+    if r.text.matches_at(r.at, "---") && r.column() == 0 && r.is_space_at(r.at + 3) {
+        r.at += 3
+        r.end_line()?
+        if r.text.matches_at(r.at, "---") && r.column() == 0 { r.no("Several documents in one file are")? }
+    }
+    if r.is_done() { return .Null }
+    let value = r.node(-1)?
+    if !r.is_done() { r.no("This is not YAML, or YAML like this is")? }
+    value
+}
+
+/// A `\r` without a `\n`, or the length.
+priv fn lone_return(text: str) -> u64 {
+    for i in 0..text.len() {
+        if text.byte(i) == '\r' && (i + 1 == text.len() || text.byte(i + 1) != '\n') { return i }
+    }
+    text.len()
+}
+
+priv fn YamlReader.is_done(r: YamlReader) -> bool { r.at >= r.text.len() }
+
+priv fn YamlReader.byte_at(r: YamlReader, at: u64) -> u8 { if at < r.text.len() { r.text.byte(at) } else { '\n' } }
+
+priv fn YamlReader.peek(r: YamlReader) -> u8 { r.byte_at(r.at) }
+
+priv fn YamlReader.is_end_at(r: YamlReader, at: u64) -> bool { r.byte_at(at) == '\n' || r.byte_at(at) == '\r' }
+
+/// Whether a space, a tab or the end of the line stands at a place.
+priv fn YamlReader.is_space_at(r: YamlReader, at: u64) -> bool { r.byte_at(at) == ' ' || r.byte_at(at) == '\t' || r.is_end_at(at) }
+
+priv fn YamlReader.column(r: YamlReader) -> i64 { (r.at - r.line).to_i64() }
+
+/// Always fails.
+priv fn YamlReader.no(r: YamlReader, what: str) fails { Unsupported } { fail Unsupported { at: r.at.to_u32(), text: "$what not supported" } }
+
+priv fn YamlReader.skip_spaces(mut r: YamlReader) { while r.peek() == ' ' || r.peek() == '\t' { r.at += 1 } }
+
+/// Steps over what is left of the line, when that is nothing or a comment.
+priv fn YamlReader.takes_end(mut r: YamlReader) -> bool {
+    let from = r.at
+    r.skip_spaces()
+    if r.peek() == '#' && (r.at > from || r.at == r.line || r.is_space_at(r.at - 1)) {
+        while !r.is_end_at(r.at) { r.at += 1 }
+    }
+    if r.is_end_at(r.at) { return true }
+    r.at = from
+    false
+}
+
+/// From the end of a line to the first character of the next one that says something.
+priv fn YamlReader.end_line(mut r: YamlReader) fails { Unsupported } {
+    if !r.takes_end() { r.no("What stands here is")? }
+    r.next_line()?
+}
+
+priv fn YamlReader.next_line(mut r: YamlReader) fails { Unsupported } {
+    while true {
+        while !r.is_done() && r.is_end_at(r.at) {
+            r.at += 1
+            r.line = r.at
+        }
+        if r.is_done() { return }
+        while r.peek() == ' ' { r.at += 1 }
+        if r.takes_end() { continue }
+        if r.peek() == '\t' { r.no("A tab at the start of a line is")? }
+        if r.column() == 0 && r.peek() == '%' { r.no("A directive is")? }
+        return
+    }
+}
+
+/// The end of a document, which is not the end of the file.
+priv fn YamlReader.is_marker(r: YamlReader) -> bool { r.column() == 0 && (r.text.matches_at(r.at, "---") || r.text.matches_at(r.at, "...")) && r.is_space_at(r.at + 3) }
+
+priv fn YamlReader.is_item(r: YamlReader) -> bool { r.peek() == '-' && r.is_space_at(r.at + 1) }
+
+/// What begins here, in something that stands at the column `outer`. Ends at the next line.
+priv fn YamlReader.node(mut r: YamlReader, outer: i64) -> Setting fails { Unsupported } {
+    if r.depth >= MOST_DEPTH { r.no("So many things in each other are")? }
+    if r.is_marker() { r.no("Several documents in one file are")? }
+    r.depth += 1
+    let value: Setting = .Null
+    if r.is_item() {
+        value = r.items()?
+    } else if r.is_key()? {
+        value = r.block_map()?
+    } else {
+        value = r.scalar(outer)?
+        r.end_line()?
+    }
+    r.depth -= 1
+    value
+}
+
+/// Whether a key of a map stands here. A flow map or list is none.
+priv fn YamlReader.is_key(r: YamlReader) -> bool fails { Unsupported } {
+    let c = r.peek()
+    if c == '[' || c == '{' { return false }
+    let probe = YamlReader { text: r.text.clone(), at: r.at, line: r.line }
+    if c == '"' || c == '\'' {
+        probe.quoted()?
+        probe.skip_spaces()
+    } else {
+        probe.plain(false)?
+    }
+    probe.peek() == ':' && probe.is_space_at(probe.at + 1)
+}
+
+priv fn YamlReader.block_map(mut r: YamlReader) -> Setting fails { Unsupported } {
+    let column = r.column()
+    let entries: Vec<SettingEntry> = []
+    while true {
+        if r.is_marker() { r.no("Several documents in one file are")? }
+        if r.is_item() || !r.is_key()? { r.no("This is not YAML, or YAML like this is")? }
+        let name = r.key(entries)?
+        r.skip_spaces()
+        r.at += 1
+        let value: Setting = .Null
+        if r.takes_end() {
+            r.next_line()?
+            if !r.is_done() && (r.column() > column || (r.column() == column && r.is_item())) { value = r.node(column)? }
+        } else {
+            r.skip_spaces()
+            if r.is_item() || r.is_key()? { r.no("This is not YAML, or YAML like this is")? }
+            value = r.scalar(column)?
+            r.end_line()?
+        }
+        entries.push(SettingEntry { name, value })
+        if r.is_done() || r.column() < column { break }
+        if r.column() > column { r.no("Text over several lines is")? }
+    }
+    .Map(entries)
+}
+
+/// The name of an entry. `:` has not been read yet.
+priv fn YamlReader.key(mut r: YamlReader, entries: Vec<SettingEntry>) -> str fails { Unsupported } {
+    let from = r.at
+    let name = ""
+    if r.peek() == '"' || r.peek() == '\'' {
+        name = r.quoted()?
+    } else {
+        name = r.plain(false)?
+        if !(yaml_scalar(name) is .Text(_)) || name == "<<" {
+            r.at = from
+            r.no("A name like this one is only supported in quotes; without them it is")?
+        }
+    }
+    for e in entries {
+        if e.name == name { fail Unsupported { at: from.to_u32(), text: "Map keys must be unique" } }
+    }
+    name
+}
+
+priv fn YamlReader.items(mut r: YamlReader) -> Setting fails { Unsupported } {
+    let column = r.column()
+    let items: Vec<Setting> = []
+    while true {
+        r.at += 1
+        if r.takes_end() {
+            r.next_line()?
+            items.push(if !r.is_done() && r.column() > column { r.node(column)? } else { .Null })
+        } else {
+            while r.peek() == ' ' { r.at += 1 }
+            if r.peek() == '\t' { r.no("A tab after `-` is")? }
+            items.push(r.node(column)?)
+        }
+        if r.is_done() || r.column() < column || (r.column() == column && !r.is_item()) { break }
+        if r.column() > column { r.no("Text over several lines is")? }
+    }
+    .List(items)
+}
+
+/// A scalar, or a map or list in the flow style.
+priv fn YamlReader.scalar(mut r: YamlReader, outer: i64) -> Setting fails { Unsupported } {
+    let c = r.peek()
+    if c == '"' || c == '\'' { return .Text(r.quoted()?) }
+    if c == '{' || c == '[' { return r.flow(outer)? }
+    yaml_scalar(r.plain(false)?)
+}
+
+/// A scalar without quotes. `:` stays where it is when it ends one.
+priv fn YamlReader.plain(mut r: YamlReader, is_flow: bool) -> str fails { Unsupported } {
+    let c = r.peek()
+    if c is '&' | '*' | '!' | '|' | '>' | '%' | '@' | '`' | '"' | '\'' | '#' | ',' | '[' | ']' | '{' | '}' { r.no("Text that begins with this character is only supported in quotes; without them it is")? }
+    if c is '-' | '?' | ':' {
+        let next = r.byte_at(r.at + 1)
+        if r.is_space_at(r.at + 1) || (is_flow && next is ',' | '[' | ']' | '{' | '}') { r.no("Text that begins with this character is only supported in quotes; without them it is")? }
+    }
+    let from = r.at
+    let end = r.at
+    while !r.is_end_at(r.at) {
+        let b = r.peek()
+        if b == '#' && r.at > from && r.is_space_at(r.at - 1) { break }
+        if b == ':' && (r.is_space_at(r.at + 1) || (is_flow && r.byte_at(r.at + 1) is ',' | '[' | ']' | '{' | '}')) { break }
+        if is_flow && b is ',' | '[' | ']' | '{' | '}' { break }
+        if b < 32 && b != '\t' { r.no("This character is")? }
+        r.at += 1
+        if b != ' ' && b != '\t' { end = r.at }
+    }
+    if r.peek() != ':' { r.at = end }
+    r.text[from..end].clone()
+}
+
+priv fn YamlReader.quoted(mut r: YamlReader) -> str fails { Unsupported } {
+    let quote = r.peek()
+    r.at += 1
+    let out = std.bytes.Bytes.new()
+    while true {
+        if r.is_end_at(r.at) { r.no("Text over several lines, or without a quote at its end, is")? }
+        let c = r.peek()
+        r.at += 1
+        if c == quote {
+            if quote == '"' || r.peek() != '\'' { break }
+            r.at += 1
+        }
+        if c == '\\' && quote == '"' { r.escape(mut out)? } else { out.push_byte(c) }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// What stands after a backslash.
+priv fn YamlReader.escape(mut r: YamlReader, mut out: std.bytes.Bytes) fails { Unsupported } {
+    let c = r.peek()
+    let size: u64 = match c {
+        'x' => 2
+        'u' => 4
+        'U' => 8
+        _ => 0
+    }
+    if size > 0 {
+        let code: u32 = 0
+        for i in 1..=size {
+            let .Some(digit) = hex_digit(r.byte_at(r.at + i).to_u32()) else {
+                r.no("This escape is")?
+                return
+            }
+            if code >= 0x110000 { r.no("This escape is")? }
+            code = code * 16 + digit
+        }
+        if code >= 0x110000 || (code >= 0xD800 && code < 0xE000) { r.no("This escape is")? }
+        out.push_str(std.text.from_scalar(code))
+        r.at += size + 1
+        return
+    }
+    let code: u32 = match c {
+        '0' => 0
+        'a' => 7
+        'b' => 8
+        't' | '\t' => 9
+        'n' => 10
+        'v' => 11
+        'f' => 12
+        'r' => 13
+        'e' => 27
+        ' ' => 32
+        '"' => 34
+        '/' => 47
+        '\\' => 92
+        'N' => 0x85
+        '_' => 0xA0
+        'L' => 0x2028
+        'P' => 0x2029
+        _ => 0xFFFFFFFF
+    }
+    if code == 0xFFFFFFFF { r.no("This escape is")? }
+    out.push_str(std.text.from_scalar(code))
+    r.at += 1
+}
+
+/// Steps over spaces, line breaks and comments between the parts of a flow map or list.
+priv fn YamlReader.skip_flow(mut r: YamlReader, outer: i64) fails { Unsupported } {
+    while r.takes_end() {
+        if r.is_done() { r.no("A map or list without an end is")? }
+        while r.is_end_at(r.at) {
+            if r.is_done() { r.no("A map or list without an end is")? }
+            r.at += 1
+            r.line = r.at
+        }
+        while r.peek() == ' ' { r.at += 1 }
+        let start = r.at
+        r.skip_spaces()
+        if r.is_end_at(r.at) || r.peek() == '#' { continue }
+        // Only JSON has tabs there: a map or list that is the whole file.
+        if r.at > start && outer >= 0 { r.no("A tab at the start of a line is")? }
+        let is_end = r.flows == 1 && r.column() == outer && (r.peek() == ']' || r.peek() == '}')
+        if r.column() <= outer && !is_end { r.no("A line with less indentation than what it belongs to is")? }
+        if r.is_marker() { r.no("Several documents in one file are")? }
+    }
+    r.skip_spaces()
+}
+
+priv fn YamlReader.flow(mut r: YamlReader, outer: i64) -> Setting fails { Unsupported } {
+    if r.depth >= MOST_DEPTH { r.no("So many things in each other are")? }
+    r.depth += 1
+    r.flows += 1
+    let is_map = r.peek() == '{'
+    let close: u8 = if is_map { '}' } else { ']' }
+    r.at += 1
+    let entries: Vec<SettingEntry> = []
+    let items: Vec<Setting> = []
+    while true {
+        r.skip_flow(outer)?
+        if r.peek() == close { break }
+        if is_map {
+            let is_quoted = r.peek() == '"' || r.peek() == '\''
+            let name = ""
+            if is_quoted { name = r.key(entries)? } else { name = r.flow_key(entries)? }
+            r.skip_spaces()
+            if r.peek() != ':' || !(is_quoted || r.is_space_at(r.at + 1)) { r.no("A name without `: ` and a value is")? }
+            r.at += 1
+            r.skip_flow(outer)?
+            let value: Setting = if r.peek() == ',' || r.peek() == '}' { .Null } else { r.flow_value(outer)? }
+            entries.push(SettingEntry { name, value })
+        } else {
+            items.push(r.flow_value(outer)?)
+        }
+        r.skip_flow(outer)?
+        if r.peek() == close { break }
+        if r.peek() != ',' { r.no("What stands here is")? }
+        r.at += 1
+    }
+    r.at += 1
+    r.depth -= 1
+    r.flows -= 1
+    if is_map { .Map(entries) } else { .List(items) }
+}
+
+priv fn YamlReader.flow_key(mut r: YamlReader, entries: Vec<SettingEntry>) -> str fails { Unsupported } {
+    let from = r.at
+    let name = r.plain(true)?
+    if !(yaml_scalar(name) is .Text(_)) || name == "<<" {
+        r.at = from
+        r.no("A name like this one is only supported in quotes; without them it is")?
+    }
+    for e in entries {
+        if e.name == name { fail Unsupported { at: from.to_u32(), text: "Map keys must be unique" } }
+    }
+    name
+}
+
+priv fn YamlReader.flow_value(mut r: YamlReader, outer: i64) -> Setting fails { Unsupported } {
+    let c = r.peek()
+    if c == '"' || c == '\'' { return .Text(r.quoted()?) }
+    if c == '{' || c == '[' { return r.flow(outer)? }
+    yaml_scalar(r.plain(true)?)
+}
+
+/// What a scalar without quotes means.
+priv fn yaml_scalar(text: str) -> Setting {
+    match text {
+        "" | "~" | "null" | "Null" | "NULL" => return .Null
+        "true" | "True" | "TRUE" => return .Bool(true)
+        "false" | "False" | "FALSE" => return .Bool(false)
+        ".nan" | ".NaN" | ".NAN" => return .Number(INFINITY - INFINITY)
+        ".inf" | ".Inf" | ".INF" | "+.inf" | "+.Inf" | "+.INF" => return .Number(INFINITY)
+        "-.inf" | "-.Inf" | "-.INF" => return .Number(0.0 - INFINITY)
+        _ => {}
+    }
+    let is_hex = text.starts_with("0x")
+    if is_hex || text.starts_with("0o") {
+        let value: f64 = 0.0
+        for i in 2..text.len() {
+            let .Some(digit) = hex_digit(text.byte(i).to_u32()) else { return .Text(text.clone()) }
+            if !is_hex && digit > 7 { return .Text(text.clone()) }
+            value = value * (if is_hex { 16.0 } else { 8.0 }) + digit.to_f64()
+        }
+        return if text.len() > 2 { .Number(value) } else { .Text(text.clone()) }
+    }
+    let .Some(plain) = decimal(text) else { return .Text(text.clone()) }
+    let .Ok(value) = try std.num.parse_f64(plain) else { return .Text(text.clone()) }
+    .Number(if text.starts_with("-") { 0.0 - value } else { value })
+}
+
+/// `[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?` without its sign and as JSON has it.
+priv fn decimal(text: str) -> Option<str> {
+    let i: u64 = if text.starts_with("-") || text.starts_with("+") { 1 } else { 0 }
+    let whole = digits_at(text, i)
+    i += whole.len()
+    let part = ""
+    if i < text.len() && text.byte(i) == '.' {
+        part = digits_at(text, i + 1)
+        i += 1 + part.len()
+    }
+    if whole == "" && part == "" { return .None }
+    let out = if whole == "" { "0" } else { whole.clone() }
+    if part != "" { out.push(".$part") }
+    if i < text.len() && (text.byte(i) == 'e' || text.byte(i) == 'E') {
+        i += 1
+        out.push("e")
+        if i < text.len() && (text.byte(i) == '-' || text.byte(i) == '+') {
+            if text.byte(i) == '-' { out.push("-") }
+            i += 1
+        }
+        let power = digits_at(text, i)
+        if power == "" { return .None }
+        out.push(power)
+        i += power.len()
+    }
+    if i == text.len() { .Some(out) } else { .None }
+}
+
+priv fn digits_at(text: str, from: u64) -> str {
+    let to = from
+    while to < text.len() && std.text.is_ascii_digit(text.byte(to)) { to += 1 }
+    text[from..to].clone()
+}

@@ -87,6 +87,7 @@ pub fn parse_scanned(move ast: Ast, path: str, text: str, origin: Origin, move t
     if stopped is .None && p.ast.too_deep(first, root) is .Some(id) { fail Syntax { at: p.ast.nodes[id].start, text: TOO_DEEP.clone() } }
     let file = SourceFile { path: path.clone(), text: std.mem.take(mut p.src), root, first, lists, origin, directives, partial: stopped is .Some(_), broken, syntax_errors }
     if tsx { jsx_pragmas(mut file)? }
+    if p.ast.keeps_tokens { p.ast.tokens = std.mem.take(mut p.toks) }
     p.ast.files.push(move file)
     p.ast.problems.append_move(std.mem.take(mut p.problems))
     p.ast
@@ -268,12 +269,16 @@ pub fn Parser.binding_or(mut p: Parser, code: u32, text: str) -> u32 fails { Syn
                     if !p.comma(at) { break }
                     continue
                 }
-                let name = p.new_name(0, "")
-                if p.eat(.Colon) {
-                    name = p.binding()?
-                    p.late(p.ast.nodes[name].start, p.ast.nodes[name].end, 2566, "A rest element cannot have a property name.")
+                // `...a: b` is refused once it is read.
+                let named = p.peek(1) == Tok.Colon
+                let given: Option<u32> = .None
+                if named {
+                    given = .Some(p.prop_key()?)
+                    p.expect(.Colon, ":")
                 }
-                items.push(p.finish(at, .PatItem { key: .None, name, init: .None, rest: true }))
+                let name = if named { p.binding()? } else { p.new_name(0, "") }
+                let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
+                items.push(p.finish(at, .PatItem { key: given, name, init, rest: true }))
             } else {
                 let plain = p.can_name(0)
                 let key = p.prop_key()?

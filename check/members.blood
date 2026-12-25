@@ -50,9 +50,17 @@ pub fn Checker.key_of(mut c: Checker, a: syntax.Ast, key: u32) -> Option<(str, u
     if c.key_name(a, key) is .Some(name) { .Some((name, 0)) } else { .None }
 }
 
-/// The property a key of type `ty` names.
+/// The property a key of type `ty` names, and the type `keyof` gives back for it, or 0 for that
+/// of its name. A member of an enum stays that member.
 pub fn Checker.key_from(mut c: Checker, ty: u32) -> Option<(str, u32)> {
     let kind = c.t.plain(ty)
+    if c.t.kinds[ty] is .EnumLit { .. } {
+        return match kind {
+            .StrLit { value, .. } => .Some((value, c.t.regular(ty)))
+            .NumLit { text, .. } => .Some((text.clone(), c.t.regular(ty)))
+            _ => .None
+        }
+    }
     match kind {
         .StrLit { value, .. } => .Some((value, 0))
         .NumLit { text, .. } => .Some((text.clone(), c.t.num_lit(text, false)))
@@ -129,7 +137,11 @@ pub fn Checker.list_members(mut c: Checker, a: syntax.Ast, sym: u32) -> u64 {
                 continue
             }
             if out.at.lookup(named.0) is .Some(i) {
+                // A method that may be left out in one place may be left out.
+                if opt && a.nodes[out.slots[i].decls[0]].data is .MMethod { .. } && !out.slots[i].decls.any({ old => !may_join(a, old, m) }) { out.slots[i].opt = true }
                 out.slots[i].decls.push(m)
+                // The setter may stand in another declaration of the type.
+                if a.nodes[m].data is .MAccessor { .. } && !readonly { out.slots[i].readonly = false }
             } else {
                 out.at.insert(named.0.clone(), out.slots.len())
                 out.slots.push(Slot { name: named.0.clone(), key: named.1, opt, readonly, decls: [m], ty: .None, busy: false })
@@ -702,7 +714,7 @@ priv fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self
             if held is .Some(known) { return known }
             let lists: Vec<Vec<u32>> = []
             for i in items {
-                lists.push(c.sigs_of(a, i, news, i))
+                lists.push(if !news && c.is_function_type(i) { [c.any_call()] } else { c.sigs_of(a, i, news, i) })
                 if lists[lists.len() - 1].len() == 0 { return [] }
             }
             if lists.len() == 0 { return [] }
