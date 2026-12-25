@@ -1,7 +1,7 @@
 # Which Luau machine runs the tests
 
 Checked with Luau 0.751 (2026-12-18), Lune 0.11.2 (Luau 0.748 inside), Blood 0.0.22 and clang 19 on Linux x86-64.
-"Checked" means a program was run or the source was read; the rest says "I assume". Times still open are marked **open**.
+"Checked" means a program was run or the source was read; the rest says "I assume".
 
 ## Recommendation
 
@@ -30,15 +30,18 @@ one would take is kept below. `testing/luau` runs in it, and no longer in Lune.
 
 ## Figures
 
-One run each on a busy machine, whole process; the series of 15 is **open**.
+Processor time of the whole program in milliseconds, the middle of 11 runs (Lune: 15, at another hour). The machine was busy, so the time by
+the clock said little: only the order of size counts. Ours has a limit set, as in a run of specs.
 
-| | `luau` | Blood program with Luau | Lune |
+| | `luau` | `bloodmoon-luau` | Lune |
 |---|---|---|---|
-| first line of a one-line file | 8 ms | 7 ms | 43 ms |
-| 100 small tests in one file | 10 ms | 9 ms | 89 ms (CPU 60) |
-| memory, both | 9 MB | 9 MB | 21 MB |
-| 20 million rounds of simple arithmetic | open | open | open |
-| tables: 5 rounds of 20 000 items, sorted and walked | open | open | open |
+| first line of a one-line file | 9 | 13 | 68 |
+| 100 small tests in one file | 10 | 11 | 78 |
+| 20 million rounds of simple arithmetic | 1240 | 1350 | 400 |
+| tables: 5 rounds of 20 000 items, sorted and walked | 800 | 850 | 790 |
+| memory for the first two | 9 MB | 9 MB | 21 MB |
+
+Lune is ahead in plain arithmetic, I assume because it compiles to machine code, which we left out. No spec we ran was slower for it.
 
 The small tests are `describe`, `it` and `expect` written in 20 lines of Luau: adding, `table.concat`, comparing tables, errors caught,
 `string.format`. No Roblox world is in them; ours will cost more than the machine does.
