@@ -93,7 +93,6 @@ export default defineConfig({
 						page("Packages from npm", "packages"),
 						page("Flamework", "flamework"),
 						page("UI with React", "react"),
-						page("Tests", "tests"),
 						page("Build on GitHub Actions", "github-actions"),
 					],
 				},
