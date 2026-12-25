@@ -9,12 +9,26 @@ pub struct Project {
     /// What the tree was read by: one for each project file, by their numbers.
     pub rules: Vec<Rules> = []
     pub warnings: Vec<str> = []
+    /// Its project files, and where each `$path` in them leads, whether or not anything is there.
+    pub named: Vec<str> = []
 }
 
 /// What reading a tree finds besides nodes.
 pub struct Notes {
     pub rules: Vec<Rules> = []
     pub warnings: Vec<str> = []
+    pub named: Vec<str> = []
+}
+
+priv fn Notes.name(mut n: Notes, path: str) { if !n.named.contains(path) { n.named.push(path.clone()) } }
+
+/// Whether what is at `path` can matter to the project, though no node was read from there or from its folder.
+pub fn Project.may_have(p: Project, path: str) -> bool { p.named.any { at => rojo.is_under(path, at) || rojo.is_under(at, path) } }
+
+/// What the project file at `path` says of itself, without reading its tree.
+pub fn settings_at(path: str) -> Settings needs { std.sys.Fs } fails { place.Problem } {
+    let (home, name) = find_project(path)?
+    read_config(under(home, name), home)?.settings.clone()
 }
 
 const DEFAULTS: [str; 2] = ["default.project.json", "default.project.jsonc"]
@@ -35,7 +49,7 @@ pub fn read(path: str, mut kit: place.Kit) -> Project needs { std.sys.Fs } fails
     root.origin.source = .Some(place.Source { path: move file, rules: 0, way: .Some([]) })
     finish(mut root)
     link(mut root, mut notes)
-    Project { settings: move settings, root: move root, rules: move notes.rules, warnings: move notes.warnings }
+    Project { settings: move settings, root: move root, rules: move notes.rules, warnings: move notes.warnings, named: move notes.named }
 }
 
 /// Reads again what `old`, a node of the project, came from, with everything below it. `parent` is the class
@@ -43,9 +57,10 @@ pub fn read(path: str, mut kit: place.Kit) -> Project needs { std.sys.Fs } fails
 /// for [[link]], once the new node is in the tree.
 pub fn read_again(mut p: Project, old: place.Node, parent: str, mut kit: place.Kit) -> Option<place.Node> needs { std.sys.Fs } fails { place.Problem } {
     let .Some(source) = old.origin.source else { return .None }
-    let notes = Notes { rules: std.mem.take(mut p.rules) }
+    let notes = Notes { rules: std.mem.take(mut p.rules), named: std.mem.take(mut p.named) }
     let found = try again(source, old.name, parent, mut notes, mut kit)
     p.rules = std.mem.take(mut notes.rules)
+    p.named = std.mem.take(mut notes.named)
     p.warnings.append_move(std.mem.take(mut notes.warnings))
     let .Some(new) = found? else { return .None }
     finish(mut new)
@@ -94,6 +109,7 @@ priv fn read_project(path: str, name: str, outer: Rules, mut notes: Notes, mut k
 priv fn tree_of(move whole: Config, name: str, outer: Rules, mut notes: Notes, mut kit: place.Kit) -> Option<place.Node> needs { std.sys.Fs } fails { place.Problem } {
     let path = whole.settings.path.clone()
     let real = under(real_path(whole.settings.home)?, last_of(path))
+    notes.name(path)
     if outer.within.contains(real) { fail place.Problem { path, text: "the project is within itself" } }
     let how = move whole.rules
     how.number = notes.rules.len().to_u32()
@@ -124,7 +140,11 @@ priv fn describe(v: std.json.Value, name: str, parent: str, at: Spot, how: Rules
     let said = Said.of(keys.view_of(), values.view_of()) catch { place.Wrong { text } => fail at.wrong(name, text) }
     let base: Option<place.Node> = .None
     if said.path is .Some(given) {
-        base = read_path(tidy(how.home, given)?, how, mut notes, mut kit)?
+        let to = tidy(how.home, given)?
+        notes.name(to)
+        // The system tells of what is behind a link by its own path.
+        if (try std.sys.Fs.resolve(to)) is .Ok(real) { notes.name(real.replace("\\", "/")) }
+        base = read_path(to, how, mut notes, mut kit)?
     }
     let known = known_class(name, parent, mut kit.data)
     let is_plain = match base { .None => true, .Some(b) => b.class == "Folder" }
