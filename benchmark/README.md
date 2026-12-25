@@ -217,19 +217,34 @@ Flamework's ignition or the plain wiring. It reports errors, not gameplay.
 
 Each run writes `results/NAME.md` (the tables, a summary first) and `NAME.json` (every build).
 `node benchmark/report.mjs benchmark/results/NAME.json` writes the Markdown again from the JSON. Only the
-newest results of each size are kept here; older ones are in the history of git.
+newest results of each kind are kept here; older ones are in the history of git.
+
+**Of a quiet machine**, with all compilers in turns and the fixed program beside them. The website's figures are these:
 
 | File | What |
 |---|---|
-| `small.md` | small game (195 files), plain and flamework-v1, every compiler, Bloodmoon 8dc50a1 |
-| `medium-plain.md` | medium game (594 files), plain, every compiler, Bloodmoon 8dc50a1 |
-| `medium-flamework.md` | the same with Flamework v1 and v2 |
-| `large-plain.md` | large game (2,401 files), plain, Bloodmoon 8dc50a1; stock built only to compare outputs |
-| `large-flamework-v1.md`, `large-flamework-v2.md` | large game with Flamework, one variant each, every compiler, Bloodmoon 813cbec: older than the rest, and without "Hub, type"; the next complete series replaces them |
-| `leaf-plain.md` | medium and large, plain, only the leaf edit, in new processes and in watch mode, 3 runs: Bloodmoon f0aed93 (built by Blood 0.0.19) and rbxts-rs, on a busy machine. Which of its lines to trust is said below |
+| `medium.md` | medium game (594 files), plain and with Flamework v1 and v2, all five kinds of build, every compiler, Bloodmoon 0.1.0-alpha.2 from npm |
+| `full-large-small.md` | a full build of the large (2,401 files) and the small game (195 files), plain, every compiler, Bloodmoon 0.1.0-alpha.2 from npm |
+
+Both have 5 counted builds of each kind. They have no watch mode and no Lune check. How quiet the machine was is at
+the top of each: what other programs used, by the kernel's count, and how long one fixed program took at the beginning,
+in the middle and at the end. A build during which others used more than half a core was made again. The runner that
+does this is not in this folder yet; the one here does not look at the machine.
+
+**Of a busy machine**, before anything watched for that. Other programs ran beside these series, nobody measured how
+much, and that slows a compiler that uses several cores, as rbxts-rs does, more than Bloodmoon. **So do not read from their
+times who is ahead, or by how much, and do not compare them with the two above.** What they say about the output holds.
+They stay for what the two above do not have, until a series of a quiet machine replaces them:
+
+| File | What |
+|---|---|
+| `small.md` | small game, plain and flamework-v1, all kinds of build, every compiler, Bloodmoon 8dc50a1 |
+| `large-plain.md` | large game, plain, Bloodmoon 8dc50a1; stock built only to compare outputs |
+| `large-flamework-v1.md`, `large-flamework-v2.md` | large game with Flamework, one variant each, every compiler, Bloodmoon 813cbec: older than the rest, and without "Hub, type" |
+| `leaf-plain.md` | medium and large, plain, only the leaf edit, in new processes and in watch mode, 3 runs: Bloodmoon f0aed93 (built by Blood 0.0.19) and rbxts-rs |
 | `medium-plain-blood-022.md` | medium, plain: the same commit of Bloodmoon (23e60a1) built by Blood 0.0.19 and by Blood 0.0.22, every scenario and watch mode |
 
-Each but `leaf-plain.md` has 5 runs of each scenario, interleaved, watch mode and the Lune check of each build. From
+Each of these but `leaf-plain.md` has 5 runs of each scenario, interleaved, watch mode and the Lune check of each build. From
 ad5cd5a on (small and medium), watch mode also gives the CPU a watcher takes while idle, Bloodmoon
 has one, and Bloodmoon's full build is timed with `--cores 1` too. From 8dc50a1 on, the hub is
 edited twice: "Hub, body" changes only its code, "Hub, type" changes its exported types too.
@@ -246,15 +261,3 @@ missing and stops, so that a series on a quiet machine holds only timed builds.
 report marks each and says the day and the commit of the game. The runner refuses them when the game,
 the packages, the versions, the seed or the edited files are not the same now. The large game has not
 changed since stock was timed on it, in the results at c1c9e76.
-
-`leaf-plain.md` was measured at a one-minute load of 4 to 10 on 5 cores, against 2 to 4 for the other series.
-Bloodmoon's times for a new process on medium hold (0.43 to 0.55 s). The others show an order of
-size: rbxts-rs on medium ranges from 0.36 to 0.85 s, the first of the three runs on large took both
-compilers twice as long as the next two, and in watch mode the two compilers were timed 25 minutes
-(medium) and an hour and a half (large) apart. The next complete series replaces it.
-
-Against rbxts-rs's README (a 656-file project on Windows: 1.05 s against 16.1 s for stock, 15 times
-as fast; 1.15 s against 27.9 s with Flamework, 24 times), the medium game gives rbxts-rs 1.60 s
-against 20.3 s, 13 times (17 times in a quieter run before, 0.98 s against 16.7 s), and flamework-rs
-1.43 s against 35.5 s, 25 times: its figures hold here. Times of the tools that take several cores
-move most with the load of this shared machine; the range next to each median says by how much.
