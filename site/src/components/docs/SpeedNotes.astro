@@ -1,7 +1,7 @@
 ---
-// What the bars of the landing page do not show, from the same results (lib/benchmark.ts): with `ahead`, where
-// rbxts-rs is the faster one, each only as long as it is; without, when and how the figures were taken.
-import { day, range, rows, runs, same, scenario, seconds, size, us, usable } from "../../lib/benchmark";
+// What the bars of the landing page do not show, from the same results (lib/benchmark.ts): with `ahead`, every
+// build in which another native compiler is the faster one; without, when and with what the figures were taken.
+import { behind, byKind, bySize, day, native, range, rows, seconds } from "../../lib/benchmark";
 
 interface Props {
 	ahead?: boolean;
@@ -10,57 +10,81 @@ const plain = rows.find((r) => r.variant === "plain");
 const flamework = rows.find((r) => r.variant === "flamework-v1");
 if (!plain || !flamework) throw new Error("benchmark/results has no complete run of the medium game");
 
-const large = runs.find((r) => usable(scenario(r, "large", "plain", "rbxts-rs", "full")) && same(scenario(r, "large", "plain", us, "full")));
-const pair = (of: (id: number) => ReturnType<typeof scenario>) => {
-	const both = [of(0), of(1)];
-	return both.every(usable) && both[0]!.wall.median < both[1]!.wall.median ? both.map((s) => seconds(s!.wall.median)) : undefined;
-};
-const big = large && pair((i) => scenario(large, "large", "plain", ["rbxts-rs", us][i], "full"));
-const full = pair((i) => flamework.full[i + 1]);
-const edit = pair((i) => scenario(flamework.run, size, ["flamework-v2", "flamework-v1"][i], ["flamework-rs", us][i], "leaf"));
-const check = plain.full[1].check;
-const version = plain.run.versions["rbxts-rs"]?.label;
+const medium = `${plain.files} files`;
+const groups = [
+	{ name: `Without Flamework, ${medium}`, id: native.plain.id, lines: behind(byKind("plain")) },
+	{ name: "Without Flamework, everything from nothing", id: native.plain.id, lines: behind(bySize).filter((l) => l.label !== medium) },
+	{ name: `With Flamework, ${medium}`, id: native.flamework.id, lines: behind(byKind("flamework")) },
+].filter((g) => g.lines.length);
+if (Astro.props.ahead && !groups.length) throw new Error("no other compiler is ahead any more: take the section of the page about speed out");
+const { check, rss } = plain.full[1];
+const mib = (bytes: number) => Math.round(bytes / 2 ** 20);
+const ours = plain.full[2].rss.median;
+const label = (id: string) => plain.run.versions[id]?.label ?? id;
 ---
 
 {
 	Astro.props.ahead ? (
 		<>
-		<ul>
-			{big && (
-				<li>
-					<strong>On a large game</strong> of {large!.sizes.large.files?.plain?.toLocaleString("en")} files, rbxts-rs takes {big[0]} and
-					Bloodmoon {big[1]}.
-				</li>
+			<table>
+				<thead>
+					<tr>
+						<th>What is built</th>
+						<th>The faster one</th>
+						<th>Bloodmoon</th>
+					</tr>
+				</thead>
+				{groups.map((g) => (
+					<tbody>
+						<tr>
+							<th colspan="3" scope="rowgroup">
+								{g.name}
+							</th>
+						</tr>
+						{g.lines.map((l) => (
+							<tr>
+								<td>{l.label}</td>
+								<td class="t">
+									{g.id} {seconds(l.times[1]!)}
+								</td>
+								<td class="t">{seconds(l.times[2]!)}</td>
+							</tr>
+						))}
+					</tbody>
+				))}
+			</table>
+			{mib(rss.median) < mib(ours) && (
+				<p>
+					For everything from nothing, without Flamework, rbxts-rs also needs less memory: {mib(rss.median)} MiB, and Bloodmoon {mib(ours)} MiB.
+				</p>
 			)}
-			{full && (
-				<li>
-					<strong>With Flamework</strong>, flamework-rs takes {full[0]} for everything and Bloodmoon {full[1]}.
-				</li>
+			{check && check.different > 0 && (
+				<p>
+					The Luau of rbxts-rs differs from that of roblox-ts in {check.different} of {check.different + check.identical} files of the medium
+					game, on purpose, as it documents. Bloodmoon's is the same in all of them.
+				</p>
 			)}
-			{edit && (
-				<li>
-					<strong>With Flamework, after a small change</strong>, the difference is largest: {edit[0]} against {edit[1]}.
-				</li>
-			)}
-		</ul>
-		{check && check.different > 0 && (
-			<p>
-				The Luau of rbxts-rs differs from that of roblox-ts in {check.different} of {check.different + check.identical} files of the medium
-				game, on purpose, as it documents. Bloodmoon's is the same in all of them.
-			</p>
-		)}
 		</>
 	) : (
 		<ul>
 			<li>
-				<strong>When:</strong> the medium game on {day(plain.run)}
-				{day(flamework.run) !== day(plain.run) && `, with Flamework on ${day(flamework.run)}`}, with roblox-ts@next, {version} and
-				Bloodmoon of that day.
+				<strong>When and with what:</strong> the medium game on {day(plain.run)}
+				{day(flamework.run) !== day(plain.run) && `, with Flamework on ${day(flamework.run)}`}, with {label("roblox-ts-dev").replace(/ 3\.0\.0-dev.*/, "@next")},{" "}
+				{label("rbxts-rs")} and {label("bloodmoon")}.
 			</li>
 			<li>
-				<strong>How far the builds lie apart:</strong> other programs ran beside them, which slows rbxts-rs most, as it uses several cores.
-				Without Flamework it took {range(plain.full[1])}, and Bloodmoon {range(plain.full[2])}.
+				<strong>How far the builds lie apart:</strong> without Flamework, rbxts-rs took {range(plain.full[1])}, and Bloodmoon {range(plain.full[2])}.
 			</li>
 		</ul>
 	)
 }
+
+<style>
+	.t {
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+	}
+	th[scope="rowgroup"] {
+		text-align: start;
+	}
+</style>
