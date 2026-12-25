@@ -20,9 +20,10 @@
 - With Flamework, a build after an edit makes the files that roblox-ts makes, in its order, so both write the same after the same
   edit. It also makes the files that use a global type you changed without importing it. roblox-ts leaves their old guards in place.
 - The guards that Flamework writes list what they accept in roblox-ts's order in more places. They accept the same as before.
-- A project that reads its own output, as with `declaration` and `"paths": { "x/*": ["out/*", "src/*"] }`, no longer hears from the
-  second build that all is right where roblox-ts says `error TS5055`. After a build that changed such a file, the next one without
-  an edit builds everything once more.
+- With `declaration`, a build that changed `.d.ts` files is followed by one more whole build, the next time you start one, also
+  when you edited nothing. The same goes for `.json` files that a build copies to the output. Watch mode and projects that
+  write only Luau are not touched. Until now a project whose imports can lead to its own output, as with
+  `"paths": { "x/*": ["out/*", "src/*"] }`, was told the second time that all is right where roblox-ts gives an error.
 - The type checks are closer to TypeScript's for conditional types, mapped types and types that lead back to themselves. Some
   correct programs that were refused compile now, such as a class whose base asks for the names of its own members. Some wrong
   ones are refused, as by roblox-ts: two uses of a generic alias whose arguments do not fit, or a type that cannot be a key.
