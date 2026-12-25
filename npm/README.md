@@ -40,6 +40,8 @@ either.
      `## VERSION` in `CHANGELOG.md`.
    - Exit 3, it cannot tell: that is no yes. Run it again when less runs on the machine.
    - A line `MORE MEMORY` stops nothing, but should have a reason.
+   - When the last release went out although it was slower, compare with the one before it as well: `--against VERSION`. Against the slow one
+     alone, the next would pass without having repaired anything.
 3. When the checks of `main` are green:
    `gh workflow run release.yml --ref main -f version=VERSION`.
 4. When npm has it, deploy the site from a commit of `main` with that version: `npm ci`, `npm run build` and `npx wrangler deploy` in `site/`. Its pages
