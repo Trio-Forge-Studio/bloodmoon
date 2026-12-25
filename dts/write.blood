@@ -30,7 +30,9 @@ pub struct Writer {
     /// Object types and signatures being written, to notice one that holds itself.
     pub open: Vec<u32> = []
     /// The type parameters of the functions around what is being written, by name.
-    pub params: Vec<(str, u32)> = []
+    pub params: Vec<Shown> = []
+    /// It writes something with type parameters nothing around it declares, as TypeScript does.
+    pub leaks: bool = false
     /// The type parameters that the condition being written infers.
     pub infers: Vec<u32> = []
     /// It writes a declaration file again, with all that is in it.
@@ -52,6 +54,15 @@ pub struct Writer {
     pub is_plain: bool = false
     /// Of a file it writes again, where it knows what becomes of the comments.
     pub known: Vec<(u32, u32)> = []
+}
+
+/// What a type parameter is called in what is being written.
+pub struct Shown {
+    pub name: str
+    /// `check.NO_SYM` once nothing is called this any more. The name stays taken.
+    pub sym: u32
+    /// The mapped type whose keys it stands for.
+    pub of: u32 = check.ANY
 }
 
 /// The declarations of a file, or why there are none, and the checker to go on with.
@@ -213,7 +224,8 @@ priv fn Writer.is_kept(w: Writer, a: syntax.Ast, s: u32, ambient: bool) -> bool 
         .Func { name, body, .. } => (open || (name is .Some(n) && w.is_needed(a, n))) && !(body is .Some(_) && has_overloads(a, s))
         .Class { name, .. } => open || (name is .Some(n) && w.is_needed(a, n))
         .Var { decls, .. } => {
-            if open { return true }
+            // A pattern may have no name in it at all.
+            if open { return decls.any({ d => a.nodes[d].data is .Decl { name, .. } && has_name(a, name) }) }
             for d in decls {
                 if a.nodes[d].data is .Decl { name, .. } && w.any_needed(a, name) { return true }
             }
@@ -222,6 +234,13 @@ priv fn Writer.is_kept(w: Writer, a: syntax.Ast, s: u32, ambient: bool) -> bool 
         .Namespace { name, .. } => open || a.nodes[name].data is .Str(_) || w.is_needed(a, name)
         .Interface { name, .. } | .Alias { name, .. } | .Enum { name, .. } | .ImportAlias { name, .. } | .ImportRequire { name, .. } => open || w.is_needed(a, name)
         _ => false
+    }
+}
+
+priv fn has_name(a: syntax.Ast, name: u32) -> bool {
+    match a.nodes[name].data {
+        .ObjPat(items) | .ArrPat(items) => items.any({ i => a.nodes[i].data is .PatItem { name: inner, .. } && has_name(a, inner) })
+        _ => true
     }
 }
 
@@ -468,7 +487,13 @@ priv fn Writer.space(mut w: Writer, a: syntax.Ast, body: u32, sym: u32, ambient:
     let hides = shape.hides && !ambient
     let any = for s in stmts { if w.is_kept(a, s, ambient && !lists) { break true } } else { false }
     if !any {
-        w.put("{ }")
+        // TypeScript keeps an empty one on one line only when it was written on one.
+        if a.text(body).contains("\n") {
+            w.open_block()
+            w.close_block()
+        } else {
+            w.put("{ }")
+        }
     } else {
         w.open_statements(a, body)
         w.statements(a, stmts, 0, is_global || shape.lists || hides, ambient && !lists)
@@ -538,7 +563,10 @@ priv fn Writer.pattern(mut w: Writer, a: syntax.Ast, name: u32, exported: bool, 
     match a.nodes[name].data {
         .ObjPat(items) | .ArrPat(items) => {
             for i in items {
-                if a.nodes[i].data is .PatItem { name: inner, .. } { w.pattern(a, inner, exported, mut first) }
+                if a.nodes[i].data is .PatItem { name: inner, .. } {
+                    w.at = i
+                    w.pattern(a, inner, exported, mut first)
+                }
             }
         }
         .Ident(_) => {

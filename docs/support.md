@@ -142,10 +142,8 @@ Bloodmoon refuses those.
 
 ## What does not yet
 
-- In declarations: inferred types with a conditional or mapped type of an alias nothing exports that has
-  something filled in, `#private` members of a class that is a value, names in brackets that are not
-  a constant or a symbol, interfaces and enums declared in a function, and comments between the words
-  of a type. Write the type out.
+- In declarations: names in brackets that are not a constant or a symbol, and comments between the
+  words of a type. Write the type out.
 - In projects: comments between the words of the types in a `.d.ts` file that `declaration` puts in the
   output, `declarationMap`, `import *` and `import()` of an `export =` that can be called with
   `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's, `rbxts-transform-debug`

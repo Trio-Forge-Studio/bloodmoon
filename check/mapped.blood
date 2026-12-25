@@ -321,9 +321,11 @@ priv fn Checker.slots_of(mut c: Checker, a: syntax.Ast, ty: u32) -> u64 {
         } else {
             keys = c.least_key_list(a, c.subst(a, root.keys, root.outer, args))
         }
+        // Those that `as` gives other names are declared nowhere.
+        let declared = root.renamed is .None || c.only_leaves_out(a, ty)
         for key in keys {
             let name = c.name_for(a, root, args, key)
-            for n in c.t.parts(name) { c.add_slot(a, root, args, from, key, n, mut out) }
+            for n in c.t.parts(name) { c.add_slot(a, root, args, from, key, n, declared, mut out) }
         }
     }
     c.ops.slots[at] = move out
@@ -378,7 +380,7 @@ priv fn Checker.least_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     }
 }
 
-priv fn Checker.add_slot(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, from: u32, key: u32, name: u32, mut out: Slots) {
+priv fn Checker.add_slot(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, from: u32, key: u32, name: u32, declared: bool, mut out: Slots) {
     let has_from = from != UNKNOWN && from != ANY
     if c.key_from(name) is .Some(named) {
         if out.at.lookup(named.0) is .Some(i) {
@@ -393,7 +395,7 @@ priv fn Checker.add_slot(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec
             slot.readonly = turned(p.readonly, root.readonly)
             slot.strip = p.opt && !slot.opt
             // Named outright, even a private member is one that anyone sees.
-            slot.decl = if is_open(a, p.decl) { p.decl } else { 0 }
+            slot.decl = if declared && is_open(a, p.decl) { p.decl } else { 0 }
         }
         out.at.insert(named.0.clone(), out.props.len())
         out.props.push(move slot)
@@ -418,7 +420,7 @@ priv fn Checker.add_slot(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec
 /// The member at `i` of the mapped type `ty`.
 priv fn Checker.map_prop(mut c: Checker, a: syntax.Ast, ty: u32, at: u64, i: u64, typed: bool) -> Prop {
     let slot = c.ops.slots[at].props[i].clone()
-    let out = Prop { name: slot.name.clone(), ty: UNKNOWN, opt: slot.opt, decl: slot.decl, readonly: slot.readonly, key: slot.key }
+    let out = Prop { name: slot.name.clone(), ty: UNKNOWN, opt: slot.opt, decl: slot.decl, readonly: slot.readonly, key: slot.key, mapped: true }
     if !typed { return out }
     if slot.ty is .Some(known) {
         out.ty = known
