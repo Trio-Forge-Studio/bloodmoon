@@ -32,17 +32,17 @@ function n(o: unknown) { if (o !== undefined) return "a" in o; }
 // ---
 type Many<T> = T & { _many: T }; type R1<T> = [T] extends [string] ? ["a", 1] : [T] extends [Set<infer V>] ? ["set", R1<V>] : ["b", 2]; function a<T>(m: Many<R1<T>>) { const x: { q: 1 } = m[1]; }
 // ---
-type Many<T> = T & { _many: T }; type R2<T> = [T] extends [string] ? ["a", 1] : [T] extends [unknown[]] ? R3<T> : ["b", 2]; type R3<T extends unknown[]> = ["array", R2<T[number]>]; function b<T>(m: Many<R2<T>>) { const x: { q: 1 } = m[1]; } // wording: shown without its alias
+type Many<T> = T & { _many: T }; type R2<T> = [T] extends [string] ? ["a", 1] : [T] extends [unknown[]] ? R3<T> : ["b", 2]; type R3<T extends unknown[]> = ["array", R2<T[number]>]; function b<T>(m: Many<R2<T>>) { const x: { q: 1 } = m[1]; }
 // ---
 type Many<T> = T & { _many: T }; type R4<T> = [T] extends [string] ? ["a", 1] : { [K in keyof T]: 1 }; function d<T>(m: Many<R4<T>>) { const x: { q: 1 } = m[1]; }
 // ---
-type Many<T> = T & { _many: T }; type R5<T> = [T] extends [string] ? ["a", 1] : T extends object ? ["raw", { [k in keyof T]-?: [k, R5<T[k]>]; }[keyof T][]] : ["blob"]; function e<T>(m: Many<R5<T>>) { const x: { q: 1 } = m[1]; } // wording: a type written in place, or an alias, is shown in short
+type Many<T> = T & { _many: T }; type R5<T> = [T] extends [string] ? ["a", 1] : T extends object ? ["raw", { [k in keyof T]-?: [k, R5<T[k]>]; }[keyof T][]] : ["blob"]; function e<T>(m: Many<R5<T>>) { const x: { q: 1 } = m[1]; }
 // ---
 type Many<T> = T & { _many: T }; type R6<T> = [T] extends [string] ? ["a", 1] : undefined extends T ? ["o", R6<NonNullable<T>>] : ["blob"]; function f<T>(m: Many<R6<T>>) { const x: { q: 1 } = m[1]; }
 // ---
 type Many<T> = T & { _many: T }; type R1<T> = [T] extends [string] ? ["a", 1] : [T] extends [Set<infer V>] ? ["set", R1<V>] : ["b", 2]; function g<T extends unknown[]>(m: Many<R1<T>>) { const x: { q: 1 } = m[1]; }
 // ---
-type Many<T> = T & { _many: T }; type R2<T> = [T] extends [string] ? ["a", 1] : [T] extends [unknown[]] ? R3<T> : ["b", 2]; type R3<T extends unknown[]> = ["array", R2<T[number]>]; function h<T extends unknown[]>(m: Many<R2<T>>) { const x: { q: 1 } = m[1]; } // wording: shown without its alias
+type Many<T> = T & { _many: T }; type R2<T> = [T] extends [string] ? ["a", 1] : [T] extends [unknown[]] ? R3<T> : ["b", 2]; type R3<T extends unknown[]> = ["array", R2<T[number]>]; function h<T extends unknown[]>(m: Many<R2<T>>) { const x: { q: 1 } = m[1]; }
 // ---
 type Many<T> = T & { _many: T }; type R5<T> = [T] extends [string] ? ["a", 1] : T extends object ? ["raw", { [k in keyof T]-?: [k, R5<T[k]>]; }[keyof T][]] : ["blob"]; function j<T extends unknown[]>(m: Many<R5<T>>) { const x: { q: 1 } = m[1]; }
 // ---
