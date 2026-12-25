@@ -71,6 +71,7 @@ says of a branch, type parameters that narrow as the union they are bounded by, 
 also over enums, classes and namespaces, indexed access, `keyof`, template literal types, `Uppercase` and its like as
 JavaScript changes the case of text, strings with half of a character (`"\uD83D"`), `unique symbol`, every form of tuple, `this`
 types and guards, `in` and `out` marks, recursive aliases up to TypeScript's limit (TS2589), types that grow each time, and merged interfaces.
+`string & {}`, `number & {}` and the like stay types of their own, so `"a" | (string & {})` keeps its `"a"`, also as the keys of a `Record`.
 Every alias of `@rbxts/compiler-types/types/typeUtils.d.ts` gives TypeScript's answer. The types a
 program writes are checked whether it uses them or not: the bounds of their arguments, the keys
 they ask for, and the order of a tuple's elements. Interfaces must fit what they extend, their
