@@ -1,65 +1,15 @@
 ---
-// The times of the benchmark, read from benchmark/results/*.json while building. `variant` shows
-// what each kind of build took for the medium game; `sizes` a full build of each size. A table
-// comes from the newest run that has Bloodmoon and the other native compiler for it, and a time of Bloodmoon shows
-// only when what it wrote was the same as roblox-ts's for every file.
-import { listRepo, readRepo } from "../../lib/golden";
+// The times of the benchmark (lib/benchmark.ts), the shortest of each line in bold. `variant` shows what each
+// kind of build took for the medium game; `sizes` a full build of each size.
+import { byKind, bySize, native, seconds, type Variant } from "../../lib/benchmark";
 
-interface Scenario {
-	complete?: boolean;
-	right?: boolean;
-	wall: { median: number };
-	check?: { different: number; missing: number };
-}
-interface Results {
-	started: string;
-	sizes: Record<string, { files?: Record<string, number>; variants: Record<string, Record<string, { scenarios?: Record<string, Scenario> }>> }>;
-}
 interface Props {
-	variant?: "plain" | "flamework";
+	variant?: Variant;
 	sizes?: boolean;
 }
-
-const native = {
-	plain: { ours: "plain", theirs: "plain", id: "rbxts-rs" },
-	flamework: { ours: "flamework-v1", theirs: "flamework-v2", id: "flamework-rs" },
-};
-const kinds = [
-	["full", "Everything, from nothing"],
-	["noop", "Again, with nothing changed"],
-	["leaf", "After a change in a file few others use"],
-	["hub", "After a change inside a file many others use"],
-	["hubType", "After a change to types many files use"],
-] as const;
-
-const runs = listRepo("benchmark/results")
-	.filter((f) => f.endsWith(".json"))
-	.map((f) => JSON.parse(readRepo(`benchmark/results/${f}`)) as Results)
-	.sort((a, b) => b.started.localeCompare(a.started));
-
-const time = (run: Results, size: string, variant: string, id: string, kind: string): string | undefined => {
-	const s = run.sizes?.[size]?.variants?.[variant]?.[id]?.scenarios?.[kind];
-	if (!s?.wall || s.complete === false || s.right === false) return undefined;
-	if (id === "bloodmoon" && (s.check?.different !== 0 || s.check?.missing !== 0)) return undefined;
-	const t = s.wall.median;
-	return `${t < 0.1 ? t.toFixed(2) : t.toFixed(1)} s`;
-};
-
 const { variant = "plain", sizes } = Astro.props;
-const v = native[variant];
-const has = (run: Results, size: string) => time(run, size, v.ours, "bloodmoon", "full") && time(run, size, v.theirs, v.id, "full");
-const row = (run: Results, size: string, kind: string, label: string) => ({
-	label,
-	times: [time(run, size, v.ours, "roblox-ts-dev", kind), time(run, size, v.theirs, v.id, kind), time(run, size, v.ours, "bloodmoon", kind)],
-});
-const medium = runs.find((r) => has(r, "medium"));
-if (!medium) throw new Error("benchmark/results has no complete run of the medium game");
-const rows = sizes
-	? ["small", "medium", "large"].flatMap((size) => {
-			const run = runs.find((r) => has(r, size));
-			return run ? [row(run, size, "full", `${run.sizes[size].files?.[v.ours]} files`)] : [];
-		})
-	: kinds.map(([kind, label]) => row(medium, "medium", kind, label)).filter((r) => r.times[2]);
+const lines = sizes ? bySize : byKind(variant);
+const best = (times: (number | undefined)[]) => Math.min(...times.filter((t) => t !== undefined));
 ---
 
 <table>
@@ -67,17 +17,17 @@ const rows = sizes
 		<tr>
 			<th>{sizes ? "Size of the game" : "What is built"}</th>
 			<th>roblox-ts</th>
-			<th>{v.id}</th>
+			<th>{native[variant].id}</th>
 			<th>Bloodmoon</th>
 		</tr>
 	</thead>
 	<tbody>
 		{
-			rows.map((r) => (
+			lines.map((l) => (
 				<tr>
-					<td>{r.label}</td>
-					{r.times.map((t) => (
-						<td class="t">{t ?? "not timed"}</td>
+					<td>{l.label}</td>
+					{l.times.map((t) => (
+						<td class="t">{t === undefined ? "not timed" : t === best(l.times) ? <strong>{seconds(t)}</strong> : seconds(t)}</td>
 					))}
 				</tr>
 			))

@@ -68,6 +68,51 @@ export const rows: Row[] = shown.flatMap(({ variant, label, other }) => {
 	return [];
 });
 
-export const seconds = (s: number) => `${s < 0.1 ? s.toFixed(2) : s.toFixed(1)} s`;
-export const range = (s: Scenario) => `${s.wall.min.toFixed(1)} to ${seconds(s.wall.max)}`;
+/** The kinds of build that the tables of the page about speed have, in their order. */
+export const kinds = [
+	["full", "Everything, from nothing"],
+	["noop", "Again, with nothing changed"],
+	["leaf", "After a change in a file few others use"],
+	["hub", "After a change inside a file many others use"],
+	["hubType", "After a change to types many files use"],
+] as const;
+
+export type Variant = "plain" | "flamework";
+/** What is compared without and with Flamework. */
+export const native = {
+	plain: { ours: "plain", theirs: "plain", id: "rbxts-rs" },
+	flamework: { ours: "flamework-v1", theirs: "flamework-v2", id: "flamework-rs" },
+};
+
+/** One line of a table: the median of roblox-ts, the other native compiler and Bloodmoon, as far as each was timed. */
+export interface Line {
+	label: string;
+	times: (number | undefined)[];
+}
+const line = (run: Results, of: string, variant: Variant, kind: string, label: string): Line => {
+	const { ours, theirs, id } = native[variant];
+	const ourRun = scenario(run, of, ours, us, kind);
+	const timed = (s?: Scenario) => (usable(s) ? s!.wall.median : undefined);
+	// A time of Bloodmoon counts only when what it wrote was the same as roblox-ts's for every file.
+	return { label, times: [timed(scenario(run, of, ours, them, kind)), timed(scenario(run, of, theirs, id, kind)), same(ourRun) ? timed(ourRun) : undefined] };
+};
+/** The newest run that has both native compilers for a full build. */
+const newest = (of: string, variant: Variant) => runs.find((r) => line(r, of, variant, "full", "").times.slice(1).every((t) => t !== undefined));
+
+/** Each kind of build of the medium game. */
+export function byKind(variant: Variant): Line[] {
+	const run = newest(size, variant);
+	if (!run) throw new Error("benchmark/results has no complete run of the medium game");
+	return kinds.map(([kind, label]) => line(run, size, variant, kind, label)).filter((l) => l.times[2] !== undefined);
+}
+/** A full build of each size, without Flamework. */
+export const bySize: Line[] = ["small", "medium", "large"].flatMap((of) => {
+	const run = newest(of, "plain");
+	return run ? [line(run, of, "plain", "full", `${run.sizes[of].files?.plain?.toLocaleString("en")} files`)] : [];
+});
+/** The lines in which the other native compiler is the faster one. */
+export const behind = (lines: Line[]) => lines.filter(({ times: [, other, ours] }) => other !== undefined && ours !== undefined && other < ours);
+
+export const seconds = (s: number) => `${s.toFixed(s < 1 ? 2 : 1)} s`;
+export const range = (s: Scenario) => `${seconds(s.wall.min)} to ${seconds(s.wall.max)}`;
 export const day = (r: Results) => new Date(r.started).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
