@@ -54,13 +54,15 @@ slowed rbxts-rs most, as it works on several cores, and hid that it is ahead.
 blood build --dev -o bloodmoon.exe            # or a release build, or any binary
 node benchmark/check.mjs                      # takes ./bloodmoon.exe (or ./bloodmoon)
 node benchmark/check.mjs --bloodmoon PATH     # another binary; also $BLOODMOON
-node benchmark/check.mjs --variants plain --keep   # one variant, and keep its project folder
+node benchmark/check.mjs --variants plain --keep   # one variant, and keep its project folders
+node benchmark/check.mjs --cores 2                 # another number of cores than 1 and 4
 ```
 
 It compiles the small game, plain and with Flamework 1.3.2, and compares every file Bloodmoon
 writes under `out/` and `include/` with what stock roblox-ts 3.0.0-dev-d850993 writes from the same
-project, byte for byte. It times nothing. It exits 0 when all is the same, and otherwise names each
-file that differs, with the first line that does.
+project, byte for byte. Each is built with `--cores 1` and with `--cores 4`, as how many Bloodmoon
+takes by itself depends on the system: one on Linux, four on Windows. It times nothing. It exits 0
+when all is the same, and otherwise names each file that differs, with the first line that does.
 
 It keeps what it needs in one folder per machine, shared by every checkout:
 `%LOCALAPPDATA%\bloodmoon-benchmark` on Windows, `~/.cache/bloodmoon-benchmark` elsewhere, or
@@ -71,7 +73,7 @@ It keeps what it needs in one folder per machine, shared by every checkout:
   the packages, which takes about a minute. The five latest are kept for each variant.
 - Each run assembles its projects there, with the packages hard-linked, and deletes them after.
 
-After the first run, a check takes a few seconds: two Bloodmoon builds. It needs Node and npm, and
+After the first run, a check takes a few seconds: four Bloodmoon builds. It needs Node and npm, and
 runs the same in Git Bash on Windows and on Linux.
 
 ## The game
@@ -179,7 +181,7 @@ For each size, variant and compiler, in its own copy of the project:
 Each build runs in a systemd scope of its own, so its cgroup holds every process it starts. Its
 CPU time is the cgroup's, and its peak memory is the peak of the summed resident memory of those
 processes, sampled every 5 ms. The cgroup's own peak, which also counts page cache, is in the JSON.
-Runs of a scenario are interleaved across compilers, and the tables give the median and the range.
+Runs of a scenario are interleaved across compilers and variants, and the tables give the median and the range.
 A cold build of each comes first and is not timed.
 
 **A time counts only if the build is complete and right.** After every timed build, its whole
@@ -202,15 +204,34 @@ and a file that differs only by them counts as right; the table counts them apar
 Each check undoes only its own difference in both texts and compares what is left, ignoring
 whitespace. A difference of whitespace alone is not explained.
 
+**The machine has to be quiet.** Other work slows a compiler that uses many cores more than one that uses
+one, so a busy machine changes who is ahead, and not only how long all of them take. The load average does
+not tell: it counts the threads of the compiler that is timed. So the runner reads the kernel's count of all
+processor time (`/proc/stat`) before the series, around every build and after it, and takes off what
+the build and the runner used (`lib/quiet.mjs`). It does not start when other programs use more than half
+a core. A build during which they did does not count: the runner makes it again, in up to ten more rounds, and
+the report says how many it was for each compiler. Only what others used decides that, never how long the
+build took. A series that ends without enough builds, or with a busy machine, does not go into `results/`. Half a
+core is a tenth of the five this server is given. As a compiler's own work is not counted, none can break
+the limit alone, however many cores it uses.
+
+**Times of two series are not to be compared.** The speed of a shared machine changes: the same program
+built the large game in 6.2 s one evening and in 2.6 s the next morning. So every time in a table comes from
+one series, in which all compilers and variants take turns in the same rounds, and the runner times one fixed
+program at the beginning, in the middle and at the end (`lib/steady.mjs`; `--steady PATH` names another than
+the Bloodmoon that is timed). When its times differ by more than a tenth, the series does not go into `results/`
+either. What is refused is written to `benchmark/work/not-kept`, says why, and the runner exits with 1.
+`--trial` takes a series on any machine, and puts it there too.
+
 Watch mode (`--watch`) is timed apart, for the compilers that have one: from saving the file to its
 Luau being written. The runner looks at the output with `stat` and reads it only when it changed.
 rbxts-rs's watcher restarts its 100 ms debounce on every inotify event in the folders it watches,
 reads included, so reading the output every few milliseconds held its rebuild back by 5 to 35
 seconds. Anything that keeps reading files under `out/` (a tool polling it) would do the same.
 
-It also records the resident memory of each watcher, summed over its processes: what it holds after
-30 idle seconds following its first build, and its peak during each edit, from saving the file until
-nothing more is written. The peak is the kernel's own (`VmHWM`, reset before each edit through
+It also records the CPU time of each edit and the resident memory of each watcher, both summed over its
+processes: what it holds after 30 idle seconds following its first build, and its peak during each edit,
+from saving the file until nothing more is written. The peak is the kernel's own (`VmHWM`, reset before each edit through
 `/proc/PID/clear_refs`), so nothing is sampled while an edit is timed. With one process it
 is exact; with more, their peaks are added though they may not have come together, so the table says "at
 most", and the JSON has each apart.
@@ -232,12 +253,9 @@ newest results of each kind are kept here; older ones are in the history of git.
 | `medium.md` | medium game (594 files), plain and with Flamework v1 and v2, all five kinds of build, every compiler, Bloodmoon 0.1.0-alpha.2 from npm |
 | `full-large-small.md` | a full build of the large (2,401 files) and the small game (195 files), plain, every compiler, Bloodmoon 0.1.0-alpha.2 from npm |
 
-Both have 5 counted builds of each kind. They have no watch mode and no Lune check. How quiet the machine was is at
-the top of each: what other programs used, by the kernel's count, and how long one fixed program took at the beginning,
-in the middle and at the end. A build during which others used more than half a core was made again. The runner that
-does this is not in this folder yet; the one here does not look at the machine.
+Both have 5 counted builds of each kind. They have no watch mode and no Lune check.
 
-**Of a busy machine**, before anything watched for that. Other programs ran beside these series, nobody measured how
+**Of a busy machine**, before the runner watched for that. Other programs ran beside these series, nobody measured how
 much, and that slows a compiler that uses several cores, as rbxts-rs does, more than Bloodmoon. **So do not read from their
 times who is ahead, or by how much, and do not compare them with the two above.** What they say about the output holds.
 They stay for what the two above do not have, until a series of a quiet machine replaces them:
@@ -262,8 +280,6 @@ the project at each step, the lockfile of the packages, the versions of roblox-t
 transformers and Node, and the command line (`lib/references.mjs`). When one changes, all is made
 again. `--prepare` makes what is
 missing and stops, so that a series on a quiet machine holds only timed builds.
-
-`--earlier COMMIT` gives those compilers the times they have in the results at that commit. The
-report marks each and says the day and the commit of the game. The runner refuses them when the game,
-the packages, the versions, the seed or the edited files are not the same now. The large game has not
-changed since stock was timed on it, in the results at c1c9e76.
+A build that is made again after the usual rounds is compared with the last kept output of the same edit after the
+same edit before it. That needs three rounds, so the runner refuses `--untimed` with fewer `--runs`, but for a full
+build alone and with `--trial`.

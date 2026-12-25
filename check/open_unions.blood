@@ -1,0 +1,56 @@
+namespace check
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+
+// Unions whose members may turn out to be `never` once a type parameter is known, so that nobody
+// can tell their keys yet: `{ kind: T } & ({ kind: "a"; x: 1 } | { kind: "b"; y: 1 })`.
+
+/// Whether `ty` is such a union. TypeScript's `isGenericReducibleType`.
+pub fn Checker.may_shrink(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let .Union(items) = c.t.kinds[ty].clone() else { return false }
+    for i in items {
+        if c.t.kinds[i] is .Inter(parts) && !c.t.is_closed(i) && c.may_clash(a, parts.clone()) { return true }
+    }
+    false
+}
+
+/// Whether some argument for a type parameter makes the intersection of `parts` `never`.
+priv fn Checker.may_clash(mut c: Checker, a: syntax.Ast, parts: Vec<u32>) -> bool {
+    let homes = [i for i in parts if c.t.is_object(i)]
+    if homes.len() < 2 { return false }
+    let names: Set<str> = Set.new()
+    for home in homes {
+        for p in c.prop_names(a, home) {
+            if p.opt || !names.insert(p.name.clone()) { continue }
+            let types: Vec<u32> = []
+            for i in homes {
+                if c.prop(a, i, p.name) is .Some(there) { types.push(c.read_type(there)) }
+            }
+            if types.len() > 1 && c.types_may_clash(a, types) { return true }
+        }
+    }
+    false
+}
+
+/// Whether nothing is all of `types` when each type parameter is something of its own.
+priv fn Checker.types_may_clash(mut c: Checker, a: syntax.Ast, types: Vec<u32>) -> bool {
+    let known: Vec<u32> = []
+    for ty in types {
+        if c.t.kinds[ty] is .Param { .. } || c.t.is_closed(ty) {
+            known.push(ty)
+            continue
+        }
+        let params: Vec<u32> = []
+        let seen: Set<u32> = Set.new()
+        c.free_params(ty, mut params, mut seen)
+        known.push(c.subst(a, ty, params, [NEVER for _ in params]))
+    }
+    if known.contains(NEVER) || !known.any({ t => c.holds_units(t) }) { return false }
+    known.any({ t => c.t.kinds[t] is .Param { .. } }) || c.t.intersection(known) == NEVER
+}
+
+/// The keys that every one of `items` has.
+pub fn Checker.shared_keys(mut c: Checker, a: syntax.Ast, items: Vec<u32>) -> u32 {
+    let keys: Vec<u32> = []
+    for i in items { keys.push(c.keyof(a, i)) }
+    c.intersect(a, keys)
+}

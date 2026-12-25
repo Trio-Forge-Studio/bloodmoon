@@ -1,6 +1,6 @@
 namespace lint
 
-/// `no-undef-init`: `let a = undefined`.
+/// `no-undef-init`: `let a = undefined`. There is no fix where `let a;` would be an `any`.
 priv fn no_undef_init(mut l: Look, a: syntax.Ast, id: u32) {
     let .Decl { name, ty, init: .Some(init), .. } = a.nodes[id].data else { return }
     if !(a.nodes[bare(a, init)].data is .Ident("undefined")) { return }
@@ -13,7 +13,24 @@ priv fn no_undef_init(mut l: Look, a: syntax.Ast, id: u32) {
     let text = a.files[l.file].text
     let value = text[end..a.nodes[id].end]
     // Beside the value there is only `=` and parentheses, so that a slash begins a comment.
-    let is_fixed = kind == syntax.VarKind.Let && a.nodes[name].data is .Ident(_) && !value.contains("/")
+    let is_told = ty is .Some(_) || !is_seen_outside(l.names, a, id, used_name(a, name))
+    let is_fixed = is_told && kind == syntax.VarKind.Let && a.nodes[name].data is .Ident(_) && !value.contains("/")
     let fix: Option<Edit> = if is_fixed { .Some(Edit { start: end, end: a.nodes[id].end, text: "" }) } else { .None }
     l.report(a, id, "It's not necessary to initialize '${text[a.nodes[name].start..end]}' to undefined.", fix)
+}
+
+/// Whether the variable `text` that `id` declares is exported, or used in a function, a class or a namespace inside the one it
+/// belongs to. TypeScript follows what a variable without a type holds only up to there.
+priv fn is_seen_outside(n: Names, a: syntax.Ast, id: u32, text: str) -> bool {
+    let .Some(found) = n.seen_from(n.scope_at(a, id), text) else { return false }
+    let name = n.names[found].clone()
+    if is_exported(a, name) { return true }
+    for u in name.uses {
+        let at = n.uses[u].from
+        while at > name.scope {
+            if !(n.scopes[at].kind is .Block) { return true }
+            at = n.scopes[at].up
+        }
+    }
+    false
 }

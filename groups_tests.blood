@@ -1,0 +1,27 @@
+namespace bloodmoon
+
+/// The files of `src`, as a build on `cores` cores makes them.
+priv fn made_on(cores: str, shared: syntax.Ast, files: Vec<(str, str)>) -> Vec<(str, str)> needs { std.tasks.Tasks } fails { std.sys.IoError } {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed } {
+        lay()?
+        for f in files { std.sys.write_text("$HOME/src/${f.0}", f.1)? }
+        let said = project.build_again(["-p", HOME.clone(), "--cores", cores.clone()], "/work", .Plain, .None, .Some(shared.clone()))
+        let out: Vec<(str, str)> = [("said", said.text.clone())]
+        out.append_move(listing("$HOME/out")?)
+        out
+    }
+}
+
+// `on` says no `this`, but another member of `Shape` does, so its two copies are compared, and for
+// that it matters whether anything else in the file is called `Shape`.
+test "every group knows which interfaces share their name" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let shape = "export interface Shape { me(): this; on(told: (size: number) => void): void }\ninterface Round extends Shape { size: number }\ndeclare const round: Round;\nexport const it: Shape = round;\n"
+    let both = "$shape\nexport const Shape = 1;\n"
+    let files: Vec<(str, str)> = [("a.ts", shape.clone()), ("b.ts", both.clone()), ("c.ts", shape.clone()), ("d.ts", both.clone())]
+    provide { std.tasks.PoolTasks } {
+        let one = made_on("1", shared, files)?
+        assert one[0].1 == "" && one.len() >= 5
+        for cores in ["2", "3", "4"] { assert made_on(cores, shared, files)? == one }
+    }
+}

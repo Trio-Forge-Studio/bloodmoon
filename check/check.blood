@@ -264,10 +264,12 @@ priv fn Checker.type_of(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
             c.t.regular(ty)
         }
         .TTypeof { expr, args } => {
-            // What an expression makes is used at once, also when an alias asks for its type.
-            let aside = c.begin_compare()
+            // What an expression makes is used at once, also when an alias asks for its type. A type that is
+            // written waits like any other: in `type T = typeof x`, that of `x` may lead back to `T`.
+            let is_written = c.has_written_type(a, expr)
+            let aside = if is_written { SetAside { open: 0, held: [], unread: [] } } else { c.begin_compare() }
             let ty = if args.len() > 0 { c.type_applied(a, id, expr, args) } else { c.expr(a, expr, .None) }
-            c.end_compare(aside)
+            if !is_written { c.end_compare(aside) }
             c.t.regular(ty)
         }
         .TKeyof(of) => {
@@ -497,7 +499,7 @@ pub fn Checker.declare_names(mut c: Checker, a: syntax.Ast, root: u32) {
 
 /// Checks a declaration: its names get their types, and its value must fit the one written.
 pub fn Checker.declaration(mut c: Checker, a: syntax.Ast, id: u32) {
-    if !c.declared.contains(id) { c.declare_names(a, id) }
+    if !c.declared.contains(id) && !c.repeats_var(a, id) { c.declare_names(a, id) }
     c.read_skimmed(a, id)
     let .Decl { name, ty: .Some(_), init: .Some(e), .. } = a.nodes[id].data else { return }
     let declared = c.node_ty[name]
@@ -551,7 +553,7 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
 
 /// What reading a property gives: `undefined` too, when it is optional.
 pub fn Checker.read_type(mut c: Checker, p: Prop) -> u32 {
-    if p.opt { c.t.union([p.ty, c.t.missing]) } else { p.ty }
+    if p.opt && p.undone == 0 { c.t.union([p.ty, c.t.missing]) } else { p.ty }
 }
 
 /// Whether `ty` is an array or a tuple, or an interface built on one. `ArrayLike` is
@@ -689,9 +691,23 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Interface { bases, members, .. } => { c.meet(a, c.b.of[a.children(id)[0]])
             for b in a.list(bases) { c.meet_base(a, b) }
             let sym = c.b.of[a.children(id)[0]]
-            let _ = c.own_shape(a, sym)
+            // TypeScript looks at a member with all that is written in it before the next one. Only where
+            // an index signature takes anything are the types of all made first, and not looked into.
+            let is_open = false
+            for m in members {
+                let .MIndex { value, .. } = a.nodes[m].data else { continue }
+                if a.is_absent_type(value) { continue }
+                let ty = c.type_node(a, value)
+                if ty == ANY || ty == UNKNOWN { is_open = true }
+            }
+            if !is_open {
+                for m in members { c.meet_written(a, m) }
+            }
+            if c.is_apart(a, sym, id) { c.own_slots(a, sym, members) } else { let _ = c.own_shape(a, sym) }
             c.check_merged(a, a.children(id)[0])
-            for m in members { c.meet_written(a, m) } }
+            if is_open {
+                for m in members { c.meet_written(a, m) }
+            } }
         .Refused { why, kids } => {
             let _ = c.refused(a, kids)
             if why == rbxts.NO_FOR_IN_STATEMENT { c.check_keyed(a, kids[1]) }
@@ -1055,6 +1071,12 @@ pub fn put_prop(mut shape: Shape, p: Prop) {
 }
 
 pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp, expr: u32) -> u32 {
+    // Whatever it is, the answer is the same. TypeScript reads it at the end, and here the body it stands in
+    // is read again for good.
+    if op is .Void && c.fl.aside > 0 {
+        c.fl.unread += 1
+        return UNDEFINED
+    }
     let ty = c.expr(a, expr, .None)
     if ty == SILENT { return SILENT }
     match op {
