@@ -1,19 +1,39 @@
 # Changelog
 
+## 0.1.0-alpha.4
+
+- With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in the same order as
+  with roblox-ts. Until now some fields of one kind could change places when the type is made of unions, `Omit` or `Pick`, and a
+  side built by roblox-ts misread them. Build both sides again. Data in such a layout that a game saved with an earlier
+  Bloodmoon may need that one to be read.
+- With `declaration`, the members of a union come in roblox-ts's order in more places.
+- Types are read when something asks for them. Some small projects build in half the processor time or less, and most of the
+  others in about the same as before.
+
 ## 0.1.0-alpha.3
 
 - Bloodmoon itself runs faster: builds of our benchmark games took 12 to 21 % less processor time on Linux. In watch mode,
-  the build after a save looks at far fewer files: 0.68 s instead of 0.82 s for a game of 2,401 files on Windows.
-- On Linux, a build started with `npm run` or `npx` leans on the last one also where `bloodmoon` is installed twice, in the
-  project and globally. Until now each of them was a full build there, without a word. macOS probably has this fault still.
+  the build after a save looks at far fewer files and begins sooner: about 0.6 s instead of 0.8 s for a game of 2,401 files
+  on Windows. Code that asks one object to fit two large unions at once is checked about three times as fast.
+- On Linux and macOS, a build started with `npm run` or `npx` leans on the last one also where `bloodmoon` is installed twice,
+  in the project and globally. Until now each of them was a full build there, without a word. Where Bloodmoon still cannot
+  keep a build because it does not find its own file, it says so.
 - After a Bloodmoon build, roblox-ts with `incremental` or `composite` builds everything once instead of leaving old Luau
   in place. So you can go back to roblox-ts in the same folder without deleting anything.
+- With `declaration` and `incremental`, and an `exclude` that does not name the output folder, a second build ended with
+  `error TS5055: Cannot write file … because it would overwrite input file`, although no source had changed: another new file in
+  the project was enough. It ends well now, as with roblox-ts. After an edit both refuse such a project. 0.1.0-alpha.2 has this
+  fault; name the folder of `outDir` in `exclude`, and it is gone there too, also after an edit.
 - It follows `erasableSyntaxOnly` in `tsconfig.json`.
 - Optional chains over unions that have a name, and fields named by a `unique symbol`, no longer give errors that roblox-ts does
   not have. Some wrong programs that 0.1.0-alpha.2 let through are refused, as by roblox-ts: an abstract field read in a
   constructor, or `new` on a union with an abstract class.
+- With `skipLibCheck`, a declaration file may name types that are not installed. Values of such a type compile now, as with
+  roblox-ts. 0.1.0-alpha.2 refused them as `any`.
 - With `declarationMap`, imports are marked in the maps as roblox-ts marks them. With Flamework, "go to definition" now leads to
   the right line of your source; roblox-ts's own maps lead a few lines off there.
+- With `declaration`, what is wrong with the declarations of a file is said beside its type errors, as by roblox-ts, and no longer only
+  once everything else is right.
 - A file that somebody put into a folder the last build made is removed by the next build, as by roblox-ts.
 - `bloodmoon fmt` formats import attributes, `with { … }`, as Prettier does.
 - `bloodmoon lint` takes rules of a project's own, in `lint.own` of `bloodmoon.json`: a piece of code with holes, the types that
@@ -27,6 +47,13 @@
   roblox-ts refuses in code without a type error.
 - A trial: `bloodmoon -w --serve` is `bloodmoon -w` and `bloodmoon serve` in one program. What a build writes is sent to Studio at once,
   without waiting for the system to tell of the files. Nobody has used it with Studio yet.
+
+A known fault, which 0.1.0-alpha.2 has too:
+
+- A project that declares another version of a method which a package already declares (its own `WaitForChild` in
+  `interface Instance`, for example) may get that version where roblox-ts takes the package's: an error may be missing, and
+  in rare cases the Luau differs. Until 0.1.0-alpha.4, leave such a version out and cast at the call. Adding new names to a
+  type of Roblox is not touched.
 
 ## 0.1.0-alpha.2
 

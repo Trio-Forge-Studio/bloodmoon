@@ -140,11 +140,11 @@ pub fn Checker.check_file(mut c: Checker, a: syntax.Ast, i: u64) {
     if a.files[i].origin != syntax.Origin.Module { return }
     c.statements(a, a.children(a.files[i].root))
     c.finish_bodies(a)
+    c.check_types(a, i)
 }
 
 /// Checks what waits for all of `files` to be checked, and gathers what is wrong.
 pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
-    c.check_types(a, files)
     for i in files {
         if a.files[i].origin == syntax.Origin.Module {
             c.check_unused(a, i)
@@ -185,6 +185,7 @@ pub fn Checker.report(mut c: Checker, node: u32, code: u32, move text: str) { c.
 
 /// Reports something about `node` at the bytes of `span`.
 pub fn Checker.report_over(mut c: Checker, node: u32, span: Option<(u32, u32)>, code: u32, move text: str) {
+    c.ops.told += 1
     // A lazily typed initializer is checked twice.
     for d in c.diags {
         if d.node == node && d.code == code && d.text == text && d.span == span { return }
@@ -263,7 +264,11 @@ priv fn Checker.type_of(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
             c.t.regular(ty)
         }
         .TTypeof { expr, args } => {
-            c.t.regular(if args.len() > 0 { c.type_applied(a, id, expr, args) } else { c.expr(a, expr, .None) })
+            // What an expression makes is used at once, also when an alias asks for its type.
+            let aside = c.begin_compare()
+            let ty = if args.len() > 0 { c.type_applied(a, id, expr, args) } else { c.expr(a, expr, .None) }
+            c.end_compare(aside)
+            c.t.regular(ty)
         }
         .TKeyof(of) => {
             let ty = c.type_node(a, of)
@@ -349,7 +354,7 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
     c.meet(a, sym)
     // Lowering asks whether it is empty, and cannot list its members then.
     let plain = given.len() == 0
-    if plain { let _ = c.list_members(a, sym) }
+    if plain && c.is_asked_unlisted(a, sym) { let _ = c.list_members(a, sym) }
     let all = c.outer(a, sym)
     all.append_move(move given)
     // What is imported under a name of its own is still shown by the one it was declared with.
@@ -357,10 +362,7 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
     if own == "" || own == "default" || name.contains(".") { own = name.clone() }
     let made = c.t.reference(sym, own, move all)
     if plain && a.nodes[decl].data is .Alias { .. } && c.is_empty(sym) {
-        if c.t.hollow.insert(made) {
-            c.ops.apparents = Map.new()
-            c.t.crossings = Map.new()
-        }
+        if c.t.hollow.insert(made) { c.t.crossings = Map.new() }
     }
     made
 }
@@ -393,20 +395,11 @@ pub fn Checker.type_param(mut c: Checker, a: syntax.Ast, decl: u32) -> u32 {
     // Its bound may name it: `T extends Comparable<T>`.
     let ty = c.t.param(sym, name, .None)
     c.sym_ty.insert(sym, ty)
-    let limit = if c.bound_of(a, decl) is .Some(b) { Option.Some(c.type_node(a, b)) } else { c.implied_bound(a, decl) }
-    // `T extends any` says nothing of `T`, and does not make it `any`.
-    if limit == .Some(ANY) && c.bound_of(a, decl) is .Some(b) && a.text(b) == "any" { limit = .Some(UNKNOWN) }
-    if limit is .Some(l) && c.leads_back(l, ty) {
-        // It is reported with its list, and says nothing.
-        c.ops.circular.insert(ty, l)
-        return ty
-    }
-    if limit is .Some(_) && c.t.kinds[ty] is .Param { .. } {
-        c.t.kinds[ty] = .Param { sym, name, bound: limit }
-        c.ops.bounds = Map.new()
-        c.ops.apparents = Map.new()
-        c.t.crossings = Map.new()
-    }
+    if !(c.t.kinds[ty] is .Param { .. }) { return ty }
+    let written = c.bound_of(a, decl)
+    let uses = if written is .Some(b) { c.outer_params(a, b) } else { [] }
+    c.t.kinds[ty] = .Param { sym, name, bound: .Written { decl, uses: move uses } }
+    if written is .None { let _ = c.bound(a, ty) }
     ty
 }
 
@@ -580,23 +573,27 @@ pub fn Checker.param_at(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> Opti
     if c.f.defaults.len() > 0 { c.takes_default(a, c.t.sigs[sig].node, i) }
     if c.f.raw_defaults.len() > 0 { c.asked_first(a, sig, i) }
     let n = c.t.sigs[sig].params.len()
-    if n > 0 && i + 1 >= n && c.t.sigs[sig].params[n - 1].rest {
-        // What lies past the places of `[1, ...T]` is asked of all of it.
-        let whole = c.t.sigs[sig].params[n - 1].ty
-        if c.t.kinds[whole] is .Tuple { items, form } && c.has_open_spread(whole) && i + 1 - n >= c.tuple_fixed(items, form) { return c.access(a, whole, c.t.num_lit("${i + 1 - n}", false)) }
+    if i < n && !c.t.sigs[sig].params[i].rest {
+        let ty = c.param_ty(a, sig, i)
+        return .Some(if c.t.sigs[sig].params[i].opt { c.t.union([ty, UNDEFINED]) } else { ty })
     }
+    if !(n > 0 && c.t.sigs[sig].params[n - 1].rest) { return .None }
+    // What lies past the places of `[1, ...T]` is asked of all of it.
+    let whole = c.param_ty(a, sig, n - 1)
+    if c.t.kinds[whole] is .Tuple { items, form } && c.has_open_spread(whole) && i + 1 - n >= c.tuple_fixed(items, form) { return c.access(a, whole, c.t.num_lit("${i + 1 - n}", false)) }
     let list = c.param_list(a, sig)
     c.listed_at(a, list, i)
 }
 
-pub fn Checker.required(c: Checker, sig: u32) -> u64 {
+pub fn Checker.required(mut c: Checker, a: syntax.Ast, sig: u32) -> u64 {
+    c.read_params(a, sig)
     let least: u64 = 0
     let types: Vec<u32> = []
     for p in c.t.sigs[sig].params {
         if !p.rest {
-            types.push(p.ty)
+            types.push(p.held)
             if !p.opt { least = types.len() }
-        } else if c.t.kinds[p.ty] is .Tuple { items, form } && c.tuple_least(items, form) > 0 {
+        } else if c.t.kinds[p.held] is .Tuple { items, form } && c.tuple_least(items, form) > 0 {
             // A rest parameter that is a tuple asks for its elements.
             least = types.len() + c.tuple_least(items, form)
             types.append_copy(items)
@@ -630,7 +627,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         }
         .Func { name: .Some(name), body, .. } => {
             if c.b.of[name] == NO_SYM { return }
-            c.meet_params(a, id)
+            c.check_head(a, id)
             let _ = c.symbol_type(a, c.b.of[name])
             c.check_overloads(a, id, c.b.of[name])
             if body is .Some(_) { c.declare_function(a, id, c.b.of[name]) }
@@ -935,7 +932,8 @@ pub fn Checker.receiver(mut c: Checker, a: syntax.Ast, object: u32, ty: u32) -> 
 pub fn Checker.is_bound_lost(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     let at = ty
     for _ in 0..20 {
-        let .Param { sym, bound: .Some(bound), .. } = c.t.kinds[at] else { return false }
+        let .Param { sym, .. } = c.t.kinds[at] else { return false }
+        let .Some(bound) = c.bound(a, at) else { return false }
         if c.t.is_any(bound) {
             for d in c.b.syms[sym].decls.clone() {
                 if a.nodes[d].data is .TypeParam { bound: .Some(b), .. } && c.names_nothing(a, b) { return true }
