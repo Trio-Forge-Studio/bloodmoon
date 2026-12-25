@@ -64,7 +64,8 @@ C = value.define("Color3", {
 	absent = "GetLuminance GetContrastRatio GetContrastingColor",
 	tostring = function(raw: vector): string
 		-- What Studio's Windows writes for the NaN of 0 / 0.
-		return (string.gsub(string.format("%.6g, %.6g, %.6g", raw.x, raw.y, raw.z), "-nan", "-nan(ind)"))
+		-- As Windows writes it, wherever this runs.
+		return (string.gsub(string.format("%.6g, %.6g, %.6g", raw.x, raw.y, raw.z), "%-nan%(?%a*%)?", "-nan(ind)"))
 	end,
 })
 C.__eq = function(a: any, b: any): boolean
