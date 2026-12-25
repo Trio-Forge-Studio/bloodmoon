@@ -249,7 +249,11 @@ pub fn Checker.not_callable(mut c: Checker, a: syntax.Ast, id: u32, callee: u32,
         }
     }
     let code: u32 = if built { 2351 } else { 2349 }
-    c.report_over(callee, if built || a.nodes[id].data is .Tagged { .. } { .None } else { call_place(a, id) }, code, "This expression is not $able.\n  $why")
+    let over: Option<(u32, u32)> = if built || a.nodes[id].data is .Tagged { .. } { .None } else { call_place(a, id) }
+    if a.nodes[id].data is .Call { args, .. } && args.len() == 0 && c.node_prop.lookup(callee) is .Some(decl) && is_got(a, decl) {
+        return c.report_over(callee, over, 6234, "This expression is not callable because it is a 'get' accessor. Did you mean to use it without '()'?\n  $why")
+    }
+    c.report_over(callee, over, code, "This expression is not $able.\n  $why")
 }
 
 /// A type as it is looked at for its members: `Number` for a number.
@@ -257,7 +261,14 @@ pub fn Checker.shown_apparent(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
     if c.t.is_stringy(ty) { return "String" }
     if c.t.is_numeric(ty) { return "Number" }
     if ty == BOOL || c.t.kinds[ty] is .BoolLit { .. } { return "Boolean" }
-    if c.t.kinds[ty] is .BigInt | .BigLit { .. } { return "{}" }
+    if c.t.kinds[ty] is .BigInt | .BigLit { .. } | .NonPrimitive { return "{}" }
+    if c.t.kinds[ty].clone() is .Inter { items: parts } {
+        let open = parts.any({ p => c.t.is_primitive(p) || c.t.kinds[p] is .NonPrimitive | .Param { .. } })
+        if !open { return c.shown(a, ty) }
+        let all = [c.shown_apparent(a, p) for p in parts]
+        let some = [t.clone() for t in all if t != "{}" && t != "unknown"]
+        return if some.len() == 0 { "{}" } else { std.text.join(some, " & ") }
+    }
     if c.t.kinds[ty] is .Param { bound, .. } { return if bound is .Some(b) && b != ty { c.shown_apparent(a, b) } else { "unknown" } }
     c.shown(a, ty)
 }

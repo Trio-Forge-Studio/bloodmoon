@@ -10,7 +10,12 @@ pub fn asked_of(mut c: check.Checker, a: syntax.Ast, id: u32) -> Option<u32> {
         .Paren(_) | .NonNull(_) => asked_of(mut c, a, up)
         .Cond { cond, .. } => if cond == id { .None } else { asked_of(mut c, a, up) }
         .Decl { ty: .Some(ty), init: .Some(init), .. } | .Param { ty: .Some(ty), init: .Some(init), .. } | .CField { ty: .Some(ty), init: .Some(init), .. } => if init == id { .Some(written(mut c, a, ty)) } else { .None }
-        .Assign { op, left, right } => if right == id && (op == syntax.Op.Set || is_logical(op)) { type_at(c, a, bare(a, left)) } else { .None }
+        .Param { ty: .None, init: .Some(init), .. } => if init == id { asked_param(mut c, a, up) } else { .None }
+        .Assign { op, left, right } => {
+            if right != id || !(op == syntax.Op.Set || is_logical(op)) { return .None }
+            let place = bare(a, left)
+            if is_in_parts(a, place) { .Some(asked_apart(mut c, a, place)) } else { type_at(c, a, place) }
+        }
         .Binary { op, left, right } => {
             if op == syntax.Op.And || op == syntax.Op.Comma { return if right == id { asked_of(mut c, a, up) } else { .None } }
             if !is_logical(op) { return .None }
@@ -51,6 +56,7 @@ pub fn asked_of(mut c: check.Checker, a: syntax.Ast, id: u32) -> Option<u32> {
 /// with a type or assigned, and at names that an object takes. Parentheses hide the rest.
 pub fn given_to(mut c: check.Checker, a: syntax.Ast, id: u32) -> Option<u32> {
     match a.nodes[a.parent(id)].data {
+        .Param { ty: .None, .. } => .None
         .Call { .. } | .New { .. } | .Decl { .. } | .Param { .. } | .CField { .. } | .JsxExpr { .. } | .Short(_) => asked_of(mut c, a, id)
         .Assign { op, .. } => if op == syntax.Op.Set { asked_of(mut c, a, id) } else { .None }
         .Prop { .. } => if a.nodes[id].data is .Ident(_) { asked_of(mut c, a, id) } else { .None }
@@ -67,10 +73,56 @@ pub fn written(mut c: check.Checker, a: syntax.Ast, ty: u32) -> u32 {
     out
 }
 
+/// Whether what is assigned to `place` goes to the parts of it: `[a, b] = x`.
+pub fn is_in_parts(a: syntax.Ast, place: u32) -> bool { a.nodes[place].data is .Array(_) | .Object(_) }
+
+/// What the names in the pattern `place` of an assignment take.
+priv fn asked_apart(mut c: check.Checker, a: syntax.Ast, place: u32) -> u32 {
+    let known = c.diags.len()
+    let out = c.pattern_want(a, place)
+    c.diags.truncate(known)
+    out
+}
+
 /// The signature that the call `id` was found to be of, with the types it was given.
 pub fn signature_of(c: check.Checker, id: u32) -> Option<u32> {
     let .Some(found) = c.i.calls.get_view(id) else { return .None }
     if found.failed { .None } else { .Some(found.sig) }
+}
+
+/// The signature of the function `func` itself. One that is a value has it in the type it was given: asked by
+/// its node, the checker may write another, whose parameters do not know what the place around tells them.
+pub fn own_signature(mut c: check.Checker, a: syntax.Ast, func: u32) -> u32 {
+    if a.nodes[func].data is .Func { kind, .. } && (kind == syntax.FuncKind.Arrow || kind == syntax.FuncKind.Expr) {
+        if type_at(c, a, func) is .Some(ty) {
+            let sigs = c.calls_of(a, ty)
+            if sigs.len() == 1 { return sigs[0] }
+        }
+    }
+    c.signature(a, func)
+}
+
+/// What the function `func` returns.
+pub fn own_return(mut c: check.Checker, a: syntax.Ast, func: u32) -> u32 {
+    let sig = own_signature(mut c, a, func)
+    return_of(mut c, a, sig)
+}
+
+/// What a call of the signature `sig` gives. Where nobody asked before, the checker reads the function for it,
+/// and forgets of which signatures the calls in there and in the functions around it are. Rules still ask that.
+pub fn return_of(mut c: check.Checker, a: syntax.Ast, sig: u32) -> u32 {
+    if !c.t.sigs[sig].pending { return c.t.sigs[sig].ret }
+    for part in c.t.sigs[sig].parts.clone() { let _ = return_of(mut c, a, part) }
+    if c.t.sigs[sig].put.clone() is .Some(put) { let _ = return_of(mut c, a, put.sig) }
+    let top = c.t.sigs[sig].node
+    while function_around(a, top) is .Some(up) { top = up }
+    let kept: Vec<(u32, check.Resolved)> = []
+    for i in check.first_node(a, top)..top {
+        if c.i.calls.get_view(i) is .Some(found) { kept.push((i, found.to_owned())) }
+    }
+    let out = c.ret_of(a, sig)
+    for one in kept { c.i.calls.insert(one.0, one.1.clone()) }
+    out
 }
 
 pub fn function_around(a: syntax.Ast, id: u32) -> Option<u32> {
@@ -84,13 +136,30 @@ pub fn function_around(a: syntax.Ast, id: u32) -> Option<u32> {
 
 pub fn is_logical(op: syntax.Op) -> bool { op == syntax.Op.And || op == syntax.Op.Or || op == syntax.Op.Nullish }
 
+/// What the place of its function asks of the parameter `id` without a type. Where it asks nothing, the names of
+/// a pattern say what it takes.
+priv fn asked_param(mut c: check.Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    let func = a.parent(id)
+    let .Func { params, .. } = a.nodes[func].data else { return .None }
+    if asked_of(mut c, a, func) is .Some(whole) {
+        let sigs = c.calls_of(a, c.non_null(whole))
+        if sigs.len() == 1 { return c.param_at(a, sigs[0], params.find_index({ p => p == id }) ?? 0) }
+    }
+    let .Param { name, .. } = a.nodes[id].data else { return .None }
+    let is_some = match a.nodes[name].data {
+        .ObjPat(items) | .ArrPat(items) => items.len() > 0
+        _ => false
+    }
+    if is_some { .Some(c.pattern_type(a, name)) } else { .None }
+}
+
 /// What the function `func` is to return, or an `async` one to settle to or to pass on.
 priv fn asked_return(mut c: check.Checker, a: syntax.Ast, func: u32) -> Option<u32> {
     let .Func { ret, mods, .. } = a.nodes[func].data else { return .None }
     if mods.is_gen { return .None }
     let ty: u32 = 0
     if ret is .Some(_) {
-        ty = c.ret_of(a, c.signature(a, func))
+        ty = own_return(mut c, a, func)
     } else {
         let .Some(whole) = asked_of(mut c, a, func) else { return .None }
         let .Some(given) = only_return(mut c, a, whole) else { return .None }
@@ -105,7 +174,7 @@ priv fn only_return(mut c: check.Checker, a: syntax.Ast, ty: u32) -> Option<u32>
     for part in c.t.parts(ty) {
         let sigs = c.calls_of(a, part)
         if sigs.len() > 1 { return .None }
-        for sig in sigs { out.push(c.ret_of(a, sig)) }
+        for sig in sigs { out.push(return_of(mut c, a, sig)) }
     }
     if out.len() == 0 { .None } else { .Some(c.t.union(out)) }
 }

@@ -56,6 +56,9 @@ priv struct Walk {
     partial: u8 = YES
     /// It met a type Bloodmoon cannot work out, which every use has to report.
     vague: bool = false
+    /// How many more pairs it may remember, and whether it wanted more.
+    left: i64 = 2000000
+    over: bool = false
 }
 
 pub struct Relating {
@@ -74,6 +77,23 @@ pub struct Relating {
     /// By object literal type: itself without its freshness, and widened.
     pub regulars: Map<u32, u32> = Map.new()
     pub widened: Map<u32, u32> = Map.new()
+    /// The pairs that took too many comparisons, which was reported.
+    priv endless: Set<(u8, u32, u32)> = Set.new()
+}
+
+/// How many pairs TypeScript remembers in one comparison, with those of all before counted for an eighth.
+const MOST_PAIRS: i64 = 16000000
+
+priv fn Relating.begin(r: Relating, rel: Rel) -> Walk { Walk { rel, left: (MOST_PAIRS - r.done.len().to_i64()) / 8 } }
+
+priv fn rel_number(rel: Rel) -> u8 {
+    match rel {
+        .Same => 0
+        .StrictSub => 1
+        .Sub => 2
+        .Assign => 3
+        .Compare => 4
+    }
 }
 
 /// Whether a value of type `from` can go where `to` is wanted.
@@ -88,10 +108,26 @@ pub fn Checker.identical(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool 
 
 pub fn Checker.related(mut c: Checker, a: syntax.Ast, rel: Rel, from: u32, to: u32) -> bool {
     if from == to { return true }
-    let outer = std.mem.replace(mut c.r.now, Walk { rel })
+    if c.is_endless(rel, from, to) { return false }
+    let walk = c.r.begin(rel)
+    let outer = std.mem.replace(mut c.r.now, move walk)
     let out = c.relate(a, rel, from, to, BOTH_SIDES, 0)
+    let over = c.r.now.over
     c.r.now = move outer
+    if over {
+        let _ = c.r.endless.insert((rel_number(rel), from, to))
+        let said = c.endless_text(a, from, to)
+        c.report(c.site, said.0, said.1.clone())
+        return false
+    }
     out != NO
+}
+
+/// Whether comparing the two was given up.
+pub fn Checker.is_endless(c: Checker, rel: Rel, from: u32, to: u32) -> bool { c.r.endless.len() > 0 && c.r.endless.contains((rel_number(rel), from, to)) }
+
+pub fn Checker.endless_text(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> (u32, str) {
+    (2859, "Excessive complexity comparing types '${c.shown_near(a, from)}' and '${c.shown_near(a, to)}'.")
 }
 
 /// `related`, asked while signatures are compared: what is being compared around it holds.
@@ -102,7 +138,8 @@ pub fn Checker.still_related(mut c: Checker, a: syntax.Ast, rel: Rel, from: u32,
 /// Whether `from` takes its part in fitting an intersection that holds `to`.
 pub fn Checker.fits_part(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
     let rel = c.r.told
-    let outer = std.mem.replace(mut c.r.now, Walk { rel })
+    let walk = c.r.begin(rel)
+    let outer = std.mem.replace(mut c.r.now, move walk)
     let out = c.relate(a, rel, from, to, TO_SIDE, TO_INTER)
     c.r.now = move outer
     out != NO
@@ -112,7 +149,8 @@ pub fn Checker.fits_part(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> b
 /// `compare_sigs`.
 pub fn Checker.sig_fits(mut c: Checker, a: syntax.Ast, have: u32, want: u32, callback: bool, lax: bool) -> bool {
     let rel = c.r.told
-    let outer = std.mem.replace(mut c.r.now, Walk { rel })
+    let walk = c.r.begin(rel)
+    let outer = std.mem.replace(mut c.r.now, move walk)
     let out = c.compare_sigs(a, rel, have, want, callback, lax, false, false, 0)
     c.r.now = move outer
     out != NO
@@ -148,7 +186,7 @@ pub fn Checker.relate_operator(mut c: Checker, a: syntax.Ast, x: u32, y: u32, st
     let before = std.mem.replace(mut c.r.now.partial, YES)
     let found = c.op_fits(a, x, y, state)
     let sure = std.mem.replace(mut c.r.now.partial, before)
-    if c.t.kinds[x] is .Cond { .. } | .Mapped { .. } || c.t.kinds[y] is .Cond { .. } | .Mapped { .. } { c.r.unreliable = true }
+    if c.t.kinds[x] is .Mapped { .. } || c.t.kinds[y] is .Mapped { .. } { c.r.unreliable = true }
     // `a${string}` takes `a${number}`, so what is in them does not tell.
     if !c.r.unreliable && c.t.kinds[x] is .Tpl { .. } && c.t.kinds[y] is .Tpl { .. } && c.t.mentions(x, [MARK_WIDE, MARK_NARROW, MARK_OTHER]) { c.r.unreliable = true }
     let .Some(fits) = found else { return .None }
@@ -308,6 +346,7 @@ pub fn Checker.relate(mut c: Checker, a: syntax.Ast, rel: Rel, from: u32, to: u3
 
 pub fn Checker.relate_members(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, state: u8) -> u8 {
     if c.t.kinds[x] is .Union(items) {
+        if c.t.is_union(y) && (c.t.is_crossed_from(x, y) || c.t.is_joined_from(y, x)) { return YES }
         let sources = items.clone()
         if rel == Rel.Compare { return c.some_from(a, rel, sources, y, state) }
         return c.each_from(a, rel, sources, y, state)
@@ -402,15 +441,12 @@ pub fn Checker.some_to(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, 
 
 /// Compares two structures once, assuming the pair while it is being compared.
 pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, sides: u8, state: u8) -> u8 {
-    let which: u64 = match rel {
-        .Same => 0
-        .StrictSub => 1
-        .Sub => 2
-        .Assign => 3
-        .Compare => 4
-    }
-    let key = ((which * 4 + state.to_u64()) << 58) | (x.to_u64() << 29) | y.to_u64()
+    let key = ((rel_number(rel).to_u64() * 4 + state.to_u64()) << 58) | (x.to_u64() << 29) | y.to_u64()
     if c.r.done.lookup(key) is .Some(known) { return if known { YES } else { NO } }
+    if c.r.now.left <= 0 {
+        c.r.now.over = true
+        return NO
+    }
     if c.r.now.open.contains(key) { return MAYBE }
     if c.r.now.from.len() >= 100 || c.r.now.to.len() >= 100 { return NO }
     let start = c.r.now.maybe.len()
@@ -431,6 +467,7 @@ pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
     c.r.now.wide = wide
     if out == NO {
         if !c.r.now.vague { c.r.done.insert(key, false) }
+        c.r.now.left -= 1
         c.close(start, false)
     } else if out == YES || (c.r.now.from.len() == 0 && c.r.now.to.len() == 0) {
         c.close(start, out != UNSURE)
@@ -444,6 +481,7 @@ pub fn Checker.close(mut c: Checker, start: u64, held: bool) {
         let key = c.r.now.maybe[i]
         let _ = c.r.now.open.remove(key)
         if held && !c.r.now.vague { c.r.done.insert(key, true) }
+        if held { c.r.now.left -= 1 }
     }
     c.r.now.maybe.truncate(start)
 }
@@ -715,11 +753,13 @@ pub fn Checker.same_inside(mut c: Checker, a: syntax.Ast, x: u32, source: Kind, 
     if source is .Mapped { .. } && target is .Mapped { .. } && c.is_generic_mapped(a, x) && c.is_generic_mapped(a, y) { return if c.same_maps(a, x, y) { YES } else { NO } }
     if !c.t.is_object(x) || !c.t.is_object(y) { return NO }
     if c.is_list(x) != c.is_list(y) { return NO }
-    let mine = c.all_props(a, x)
-    if mine.len() != c.all_props(a, y).len() { return NO }
+    // The first that differs is enough: the types of those after it are not asked for.
+    let mine = c.prop_names(a, x)
+    if mine.len() != c.prop_names(a, y).len() { return NO }
     let out = YES
-    for p in mine {
-        let .Some(q) = c.prop(a, y, p.name) else { return NO }
+    for head in mine {
+        let .Some(q) = c.prop(a, y, head.name) else { return NO }
+        let .Some(p) = c.prop(a, x, head.name) else { return NO }
         if p.opt != q.opt || p.readonly != q.readonly { return NO }
         out = std.num.min(out, c.relate(a, .Same, p.ty, q.ty, BOTH_SIDES, 0))
         if out == NO { return NO }

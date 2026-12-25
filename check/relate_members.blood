@@ -16,12 +16,14 @@ pub fn Checker.relate_props(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: 
     let mine: Vec<Option<Prop>> = []
     for p in wanted {
         let have = c.function_prop(a, x, p.name)
-        if have is .None && !optional && (every || !p.opt) { return NO }
+        // Static members `#x` are not asked for.
+        if have is .None && !optional && (every || !p.opt) && !(is_static(a, p.decl) && is_private_member(a, p.decl)) { return NO }
         mine.push(move have)
     }
     if c.literal_node(y) != 0 {
-        for p in c.all_props(a, x) {
-            if !skip.contains(p.name) && c.prop(a, y, p.name) is .None && !is_undefined(p.ty) { return NO }
+        for head in c.prop_names(a, x) {
+            if skip.contains(head.name) || c.prop(a, y, head.name) is .Some(_) { continue }
+            if c.prop(a, x, head.name) is .Some(p) && !is_undefined(p.ty) { return NO }
         }
     }
     let out = YES
@@ -293,9 +295,10 @@ pub fn Checker.relate_indexes(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y
             one = c.relate(a, rel, have.ty, want.ty, BOTH_SIDES, state)
         } else if state & FROM_INTER == 0 && (rel != Rel.StrictSub || c.is_fresh(x)) && c.opens_compared(a, x) {
             one = YES
-            for p in c.all_props(a, x) {
-                let key = c.key_type(p)
+            for head in c.prop_names(a, x) {
+                let key = c.key_type(head)
                 if !c.key_applies(a, key, want.key) { continue }
+                let .Some(p) = c.prop(a, x, head.name) else { continue }
                 // An optional property may be left out, which an index by name allows for.
                 let held = if want.key == NUM || c.t.is_exact() { c.own_type(p) } else { p.ty }
                 one = std.num.min(one, c.relate(a, rel, held, want.ty, BOTH_SIDES, state))
@@ -324,8 +327,10 @@ pub fn Checker.relate_discriminated(mut c: Checker, a: syntax.Ast, rel: Rel, x: 
     let telling: Vec<Prop> = []
     let choices: Vec<Vec<u32>> = []
     let count: u64 = 1
-    for p in c.all_props(a, x) {
-        if !c.is_discriminant(a, whole, p.name) { continue }
+    // By their names: the types of the others are not asked for here, as one may need what is compared.
+    for head in c.prop_names(a, x) {
+        if !c.is_discriminant(a, whole, head.name) { continue }
+        let .Some(p) = c.prop(a, x, head.name) else { continue }
         let types = c.t.parts(c.read_type(p))
         count *= types.len()
         if count > 25 || count == 0 { return NO }

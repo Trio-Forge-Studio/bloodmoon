@@ -79,10 +79,13 @@ ESLint may find what this linter does not look for. So nothing is said of
 - a rule that is not here;
 - a rule that the compiler stands in for, "refused" in the table below, unless the settings switch it on;
 - a rule that needs types, in a file that has none, such as a declaration file;
-- a comment that names no rule, while a rule is on that is not here. That is so with `recommended` until all rules of
-  the presets are here.
+- a comment that names no rule, while `rules` switches one on that is not here;
+- a comment that names no rule, where a "refused" rule of the table below finds something;
+- a comment that names no rule, in a file with code that the compiler lets pass without looking: what stands behind
+  a `return`, a `break` or a `continue`, and what uses a `RegExp` that the project declares. ESLint has rules about
+  such code that are not here (`lint/needless.blood`).
 
-The last does not hold for `bloodmoon-disable` and its kin, nor does the second: ESLint does not look at these.
+Only the first and the third hold for `bloodmoon-disable` and its kin: ESLint does not look at these.
 
 A comment over several lines that stands between code leaves a line break, not a space. Without one,
 `return /* ... */ a` would return something else.
@@ -154,9 +157,11 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/adjacent-overload-signatures` | off | | | `ignoreAccessors` |
 | `@typescript-eslint/array-type` | off | | yes | `default`, `readonly` |
 | `@typescript-eslint/await-thenable` | off | yes | | `allowMixedPromiseArrays` |
+| `@typescript-eslint/ban-ts-comment` | error | | | see below |
 | `@typescript-eslint/consistent-type-imports` | off | | yes | `disallowTypeAnnotations`, `fixStyle`, `prefer` |
 | `@typescript-eslint/explicit-function-return-type` | off | | | see below |
 | `@typescript-eslint/explicit-member-accessibility` | off | | with `no-public` | `accessibility`, `overrides` |
+| `@typescript-eslint/no-array-constructor` | error | | yes | |
 | `@typescript-eslint/no-duplicate-enum-values` | error | | | |
 | `@typescript-eslint/no-empty-function` | off | | | `allow` |
 | `@typescript-eslint/no-empty-object-type` | error | | | `allowInterfaces`, `allowObjectTypes` |
@@ -166,19 +171,24 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-inferrable-types` | off | | yes | `ignoreParameters`, `ignoreProperties` |
 | `@typescript-eslint/no-misused-new` | error | | | |
 | `@typescript-eslint/no-misused-promises` | off | yes | | `checksConditionals`, `checksSpreads`, `checksVoidReturn` |
+| `@typescript-eslint/no-namespace` | error | | | `allowDeclarations`, `allowDefinitionFiles` |
 | `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
 | `@typescript-eslint/no-non-null-assertion` | off | | | |
+| `@typescript-eslint/no-require-imports` | error | | | `allowAsImport` |
 | `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
 | `@typescript-eslint/no-unnecessary-type-assertion` | off | yes | yes | |
 | `@typescript-eslint/no-unnecessary-type-constraint` | error | | | |
 | `@typescript-eslint/no-unsafe-argument` | off | yes | | |
 | `@typescript-eslint/no-unsafe-assignment` | off | yes | | |
+| `@typescript-eslint/no-unsafe-call` | off | yes | | |
 | `@typescript-eslint/no-unsafe-declaration-merging` | error | | | |
 | `@typescript-eslint/no-unsafe-function-type` | error | | | |
 | `@typescript-eslint/no-unsafe-member-access` | off | yes | | `allowOptionalChaining` |
 | `@typescript-eslint/no-unsafe-return` | off | yes | | |
+| `@typescript-eslint/no-unsafe-unary-minus` | off | yes | | |
 | `@typescript-eslint/no-unused-expressions` | error | | | `allowShortCircuit`, `allowTaggedTemplates`, `allowTernary`, `enforceForJSX` |
 | `@typescript-eslint/no-unused-vars` | error | | | see below |
+| `@typescript-eslint/no-var-requires` | off | | | |
 | `@typescript-eslint/no-wrapper-object-types` | error | | yes | |
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
 | `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
@@ -186,12 +196,15 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/restrict-plus-operands` | off | yes | | `allowAny`, `allowBoolean`, `allowNullish`, `allowNumberAndString`, `allowRegExp`, `skipCompoundAssignments` |
 | `@typescript-eslint/restrict-template-expressions` | off | yes | | `allowAny`, `allowArray`, `allowBoolean`, `allowNever`, `allowNullish`, `allowNumber`, `allowRegExp` |
 | `@typescript-eslint/return-await` | off | yes | yes | `"in-try-catch"`, `"always"`, `"never"` or `"error-handling-correctness-only"` |
+| `@typescript-eslint/triple-slash-reference` | error | | | `lib`, `path`, `types` |
 | `curly` | off | | yes | `"all"`, `"multi"`, `"multi-line"` or `"multi-or-nest"`, and `"consistent"` |
 | `for-direction` | error | | | |
 | `no-async-promise-executor` | error | | | |
 | `no-case-declarations` | error | | | |
+| `no-class-assign` | off | | | |
 | `no-compare-neg-zero` | error | | | |
 | `no-cond-assign` | error | | | `"always"` or `"except-parens"` |
+| `no-constant-binary-expression` | error | | | `checkRelationalComparisons` |
 | `no-constant-condition` | error | | | `checkLoops` |
 | `no-dupe-else-if` | error | | | |
 | `no-duplicate-case` | error | | | |
@@ -202,25 +215,45 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `no-ex-assign` | error | | | |
 | `no-extra-boolean-cast` | error | | yes | `enforceForInnerExpressions`, `enforceForLogicalOperands` |
 | `no-fallthrough` | error | | | `allowEmptyCase` |
+| `no-global-assign` | error | | | `exceptions` |
+| `no-inner-declarations` | off | | | `"functions"` or `"both"`, and `blockScopedFunctions` |
+| `no-irregular-whitespace` | error | | | `skipComments`, `skipJSXText`, `skipRegExps`, `skipStrings`, `skipTemplates` |
+| `no-loss-of-precision` | error | | | |
+| `no-prototype-builtins` | error | | | |
 | `no-self-assign` | error | | | `props` |
 | `no-sequences` | error | | | `allowInParentheses` |
+| `no-shadow-restricted-names` | error | | | `reportGlobalThis` |
 | `no-sparse-arrays` | warn | | | |
 | `no-unassigned-vars` | error | | | |
 | `no-undef-init` | off | | yes | |
+| `no-unexpected-multiline` | error | | | |
 | `no-unsafe-finally` | error | | | |
+| `no-unsafe-optional-chaining` | error | | | `disallowArithmeticOperators` |
+| `no-unused-private-class-members` | error | | | |
+| `no-useless-assignment` | error | | | |
 | `no-useless-catch` | error | | | |
+| `no-useless-escape` | error | | | |
+| `no-var` | error | | yes | |
 | `no-void` | error | | | `allowAsStatement` |
 | `prefer-const` | error | | yes | `destructuring`, `ignoreReadBeforeAssign` |
+| `prefer-rest-params` | error | | | |
+| `prefer-spread` | error | | | |
+| `preserve-caught-error` | error | | | `errorClassNames`, `requireCatchParameter` |
 | `require-yield` | error | | | |
 | `simple-import-sort/exports` | off | | yes | |
 | `simple-import-sort/imports` | off | | yes | `groups` |
 | `unused-imports/no-unused-imports` | off | | yes | see below |
 | `unused-imports/no-unused-vars` | off | | | see below |
+| `use-isnan` | error | | | `enforceForIndexOf`, `enforceForSwitchCase` |
 
 The option `allowWithName` of `no-empty-object-type` is a regular expression, and is not here. Nor are
 `commentPattern` and `reportUnusedFallthroughComment` of `no-fallthrough`, and `ignoreDirectives` of
 `no-unused-expressions`. ESLint says nothing of a `case` that falls through in a `switch` that is never
 reached; here the rule does not look at that.
+
+`no-useless-escape` does not look at regular expressions, which the compiler refuses, and its option
+`allowRegexCharacters` is refused with them. For `no-irregular-whitespace` a line ends at a line feed, as for the
+compiler. ESLint also ends one at the characters U+2028 and U+2029, so that behind these it counts other lines.
 
 `checksVoidReturn` of `no-misused-promises` is `false`, or an object that switches off a part of it: `arguments`,
 `attributes`, `inheritedMethods`, `properties`, `returns` or `variables`. The real `checksConditionals` takes an
@@ -232,8 +265,26 @@ of `restrict-template-expressions` and `typesToIgnore` of `no-unnecessary-type-a
 `no-floating-promises` asks for `void save()` where nobody waits on purpose, and `no-void`, which is on, says no to
 it. A project with both needs `"no-void": ["error", { "allowAsStatement": true }]`.
 
+Where a program has an error of types, such as a name that nobody declares, the real `no-unsafe-…` rules speak of an
+"error typed value" or a "type that cannot be resolved". Here that is an `any` like others. The compiler says what is
+wrong.
+
+`@typescript-eslint/ban-ts-comment` takes `ts-expect-error`, `ts-ignore`, `ts-nocheck` and `ts-check`, each with `true`,
+`false` or `"allow-with-description"`, and `minimumDescriptionLength`. The object `{ "descriptionFormat": "..." }` is
+refused. A character is what Unicode calls one: the real rule counts a flag, or a letter with its accent beside it, as
+one of them, and here it is two. `@typescript-eslint/triple-slash-reference` takes `always` or `never` for its three
+options, and `prefer-import` for `types`.
+
+`allow` of `@typescript-eslint/no-require-imports` and `@typescript-eslint/no-var-requires` is refused, as it is a list
+of regular expressions. In `errorClassNames` of `preserve-caught-error` only names are taken, not objects. What
+`preserve-caught-error`, `use-isnan` and `no-prototype-builtins` suggest in an editor is not shown.
+
 The compiler refuses to read a member of an `any` itself, linter or not. What `no-unsafe-member-access` adds is the
 writing of one: `loose.a = 1`.
+Of `super()` in a class that extends an `any`, `no-unsafe-call` says nothing here: the compiler refuses it.
+
+Where a text names a union, such as `1 | "a"`, its members may stand in another order here. TypeScript puts them in the
+order in which it first met them. The compiler reads a whole file, and ESLint asks for one type after another.
 
 ## Where the real rule is wrong for Roblox
 
@@ -322,6 +373,9 @@ same, also in its spaces.
   `import afrom "c"`. None when a comment `//` stands between `a` and its comma.
 - `@typescript-eslint/explicit-member-accessibility`: none where the member would go on with the field before it, as
   in `a = b`, then `public [c] = 1` on the next line.
+- `@typescript-eslint/no-array-constructor`: none for `new Array(5, 0)`, which in Roblox is a list of five 0 and not
+  `[5, 0]`. `new Array()` becomes `[]` only where the place says what the list holds, as in
+  `const a: number[] = new Array()`.
 - `@typescript-eslint/no-explicit-any`: none for `keyof any`, unless the program declares a type `PropertyKey`
   for all files. The real one writes that name, which the declarations of Roblox do not have.
 - `@typescript-eslint/no-inferrable-types`: none for `a: string = String(b)`, nor with `Number`, `Boolean`, `NaN`
@@ -350,8 +404,9 @@ same, also in its spaces.
 - `@typescript-eslint/no-unnecessary-type-assertion`: none for `let a: number | undefined = b!`, nor with `as` or
   where `a` is assigned: from there on `a` is a `number`, and without the `!` it is not. None in what a generic call
   is given, as in `state({ a: 1 as number | undefined })`, whose type may follow from it. None for
-  `let a = (b ? "x" : "y") as "x" | "y"`, which would be any `string`. None where the next line would belong to it,
-  as in `const a = b as F` with `(c)` below. `a === (b ?? c) as unknown as T` becomes `a === (b ?? c)`, not
+  `let a = (b ? "x" : "y") as "x" | "y"`, which would be any `string`. None for `({ x } = {} as T) => x`,
+  where `T` says what `x` is, nor for `[a, b] = c as T`, which tells what `a` and `b` are from there on. None where
+  the next line would belong to it, as in `const a = b as F` with `(c)` below. `a === (b ?? c) as unknown as T` becomes `a === (b ?? c)`, not
   `a === b ?? c`. `return<T>a` becomes `return a`, and `a!in b` becomes `a in b`.
 - `@typescript-eslint/return-await`: none for `return await // why` with the value on the next line. Without the
   `await` the `return` would be alone, and give nothing.
@@ -367,12 +422,14 @@ same, also in its spaces.
    `// unused comments: warn` there has comments that silence nothing reported too.
 2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
    of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/names.blood`, `lint/style.blood`,
-   `lint/conditions.blood`, `lint/statements.blood`, `lint/promises.blood`, `lint/values.blood`.
+   `lint/conditions.blood`, `lint/statements.blood`, `lint/promises.blood`, `lint/values.blood`, `lint/written.blood`,
+   `lint/own_names.blood`.
    `lint/rules.blood` lists the groups and says what is known of a rule. Its usual level comes from the
    presets. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask of types,
    `lint/asked.blood` what the place of an expression asks for, `lint/what_waits.blood` what is a promise,
    `lint/same_code.blood` whether two expressions are the same, and `Look.learn_names` who declares, reads and
-   writes each name of the file: `lint/names_of_a_file.blood` answers every question about names. ESLint's tree
+   writes each name of the file: `lint/names_of_a_file.blood` answers every question about names. `lint/flow.blood` says which
+   code can run after which. ESLint's tree
    has no parentheses: `bare` and `around` step over them.
 3. `blood test lint/golden_tests.blood`, then the table above.
 4. `node oracle-lint/public.mjs --rules NAME` compares the rule with the real one over the public projects of

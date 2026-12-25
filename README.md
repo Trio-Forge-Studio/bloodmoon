@@ -19,7 +19,7 @@ Only the command changes.
 - **Nothing to change.** Your `tsconfig.json`, packages, types and Rojo project stay.
 - **Flamework built in**, as 1.3.2, and so are `rbxts-transform-debug` and
   `rbxts-transform-env`.
-- **No guessing.** What Bloodmoon cannot build yet is an error at its place, never wrong Luau.
+- **No guessing.** What Bloodmoon cannot build yet is an error at its place.
 - **One program.** It runs without Node.js.
 
 ## Speed
@@ -75,20 +75,29 @@ return {
 
 ## Install
 
-There is no release yet. Prebuilt executables and an npm package are planned. Until then, build
-it from source with [Blood](https://github.com/anomalyco/blood), and a C compiler in `BLOOD_CC`
-(on Linux, Clang 16 or newer):
+In a roblox-ts project:
+
+```sh
+npm install --save-dev bloodmoon
+```
+
+Then write `bloodmoon` for `rbxtsc` in the scripts of `package.json`. It runs on Windows x64, macOS on
+Apple silicon, and Linux x64 and arm64 with glibc 2.34 or newer. The
+[documentation](https://bloodmoon-rbx.dev/docs/installation/) goes step by step.
+
+To build it from source, you need [Blood](https://github.com/anomalyco/blood), and a C compiler in
+`BLOOD_CC` (on Linux, Clang 16 or newer):
 
 ```sh
 git clone https://github.com/Trio-Forge-Studio/bloodmoon
 cd bloodmoon
 blood pkg fetch
-blood build -o bloodmoon.exe
+blood build -o bloodmoon.exe   # on Windows; elsewhere -o bloodmoon
 ```
 
 ## Use
 
-Run it where you would run `rbxtsc`, with the same options:
+Run it where you would run `rbxtsc`, with the same options, in a script or behind `npx`:
 
 ```sh
 bloodmoon                      # build the project in this folder

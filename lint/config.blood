@@ -45,7 +45,9 @@ priv fn is_elsewhere(name: str) -> bool { rule_named(name) is .None && !is_needl
 priv fn usual_rules() -> Vec<Active> {
     let out: Vec<Active> = []
     for (name, level) in PRESETS {
-        if rule_named(name) is .Some(rule) { out.push(Active { rule, level: if rule.about().refused { Level.Off } else { level } }) }
+        let .Some(rule) = rule_named(name) else { continue }
+        let is_refused = rule.about().refused
+        out.push(Active { rule, level: if is_refused { Level.Off } else { level }, quiet: is_refused && level != Level.Off })
     }
     out
 }
@@ -152,6 +154,14 @@ priv fn check_option(rule: About, name: str, value: std.json.Value) fails { Uncl
         }
         return
     }
+    if rule.names.contains(name) {
+        if !value.is_array() || project.texts(value).len() != value.len() { fail Unclear { text: "takes a list of names as \"$name\"" } }
+        return
+    }
+    if rule.numbers.contains(name) {
+        if value.as_u64() is .None { fail Unclear { text: "takes a number as \"$name\"" } }
+        return
+    }
     if rule.patterns.contains(name) {
         let .Some(text) = value.as_str() else { fail Unclear { text: "takes a pattern as \"$name\"" } }
         let _ = pattern_of(text) catch { Unclear { text: why } => fail Unclear { text: "cannot read \"$name\": $why" } }
@@ -189,15 +199,15 @@ priv fn level_of(v: std.json.Value) -> Option<Level> {
 }
 
 /// The rules that run on one file, whose comments may set some. ESLint knows more rules than are here,
-/// so what a comment says of others is no mistake.
-pub fn Config.rules_for(c: Config, d: Directives) -> Vec<Active> {
+/// so what a comment says of others is no mistake. With `quiet`, also those that only ESLint asks.
+pub fn Config.rules_for(c: Config, d: Directives, quiet: bool) -> Vec<Active> {
     let out = c.active.clone()
     for (name, v) in d.sets {
         let .Some(rule) = rule_named(name) else { continue }
         // ESLint says so when the comment gives a level that is none. Here it changes nothing.
         out = set(out.clone(), rule, v) catch { Unclear { .. } => out.clone() }
     }
-    out.retain { r => r.level != Level.Off }
+    out.retain { r => r.level != Level.Off || (quiet && r.quiet) }
     out
 }
 
@@ -240,6 +250,17 @@ pub fn Look.choice(l: Look, name: str, usual: str) -> str {
     usual.clone()
 }
 
+/// The number that the option `name` of the rule that looks now has. `usual` when nobody says.
+pub fn Look.count(l: Look, name: str, usual: u64) -> u64 {
+    for one in l.rules[l.at].options {
+        if one.get_view(name) is .Some(v) { return v.as_u64() ?? usual }
+    }
+    usual
+}
+
+/// Whether the settings say anything of the option `name` of the rule that looks now.
+pub fn Look.has_option(l: Look, name: str) -> bool { l.rules[l.at].options.any { one => one.get_view(name) is .Some(_) } }
+
 /// Whether the option `name` of the rule that looks now is a list with `word` in it.
 pub fn Look.lists(l: Look, name: str, word: str) -> bool {
     for one in l.rules[l.at].options {
@@ -270,7 +291,7 @@ pub fn Look.has_word(l: Look, word: str) -> bool {
 priv fn shown(text: str) -> str {
     try {
         let c = config_of(settings.parse("/p/bloodmoon.json", text)?)?
-        std.text.join(["${a.rule.about().name}:${if a.level == Level.Warn { "warn" } else { "error" }}" for a in c.rules_for(Directives {})], " ")
+        std.text.join(["${a.rule.about().name}:${if a.level == Level.Warn { "warn" } else { "error" }}" for a in c.rules_for(Directives {}, false)], " ")
     } catch { settings.Bad { text: why } => why.clone() }
 }
 
@@ -288,8 +309,8 @@ test "general rules are as the presets have them, and those the compiler stands 
 test "a rule keeps the place where it was first named" {
     let given = "{ \"lint\": { \"rules\": { \"roblox-ts/lua-truthiness\": \"off\" } } }"
     let c = config_of(settings.parse("/p/bloodmoon.json", given)?)?
-    let on = c.rules_for(reading("/* eslint roblox-ts/lua-truthiness: 2 */"))
-    assert [r.rule.about().name.clone() for r in on] == [r.rule.about().name.clone() for r in usual().rules_for(Directives {})]
+    let on = c.rules_for(reading("/* eslint roblox-ts/lua-truthiness: 2 */"), false)
+    assert [r.rule.about().name.clone() for r in on] == [r.rule.about().name.clone() for r in usual().rules_for(Directives {}, false)]
 }
 
 test "whether a comment that silences nothing matters" {
@@ -300,7 +321,7 @@ test "whether a comment that silences nothing matters" {
 }
 
 test "rules that are asked for and not here are known" {
-    for (rules, wanted) in [("\"no-void\": 2", false), ("\"no-var\": 2", false), ("\"other/rule\": 2", true), ("\"other/rule\": \"off\"", false)] {
+    for (rules, wanted) in [("\"no-void\": 2", false), ("\"eqeqeq\": 2", false), ("\"other/rule\": 2", true), ("\"other/rule\": \"off\"", false)] {
         let c = config_of(settings.parse("/p/bloodmoon.json", "{ \"lint\": { \"recommended\": false, \"rules\": { $rules } } }")?)?
         assert c.lacks == wanted
     }

@@ -20,4 +20,4 @@ interface I extends Loose, Same {} type Same = { z?: string | number }; print({}
 interface I extends Loose, Same {} type Same = { z: string | undefined }; print({} as I);
 interface I extends Loose, Same {} interface Same { readonly z?: string } print({} as I);
 const a: 1 = up, b: "A" = up, c: { a: 1 } = up, d: Lowercase<string> = up, e: Lowercase<string> = t; print(a, b, c, d, e);
-declare const lo: Uppercase<`a${string}`>; const a: object = lo, b: number = lo, c: boolean | number = up; print(a, b, c); // wording: the text with its cases taken off
+declare const lo: Uppercase<`a${string}`>; const a: object = lo, b: number = lo, c: boolean | number = up; print(a, b, c);

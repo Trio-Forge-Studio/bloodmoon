@@ -35,7 +35,13 @@ With `declaration`, each file also gets its `.d.ts`: written types as they stand
 TypeScript prints them, by the aliases that made them, with `import("./file").Name` for what the file does not import, only what others can see, and imports by the path of the file they mean. A
 declaration that may come out differently is an error at its place. The `.d.ts` files among the
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
-`stripInternal` leaves out what is marked `@internal`.
+`stripInternal` leaves out what is marked `@internal`. With `removeComments` the Luau has only
+the comments roblox-ts adds itself, and a `.d.ts` file only a `/*! */` at its top.
+
+JSX is made in every way the option `jsx` names, by the variable of `jsxFactory`, `reactNamespace` or a `@jsx`
+comment, and typed by a module where `react-jsx`, `jsxImportSource` or a comment asks for one. As in roblox-ts, a
+fragment that nothing names is made from a variable `Fragment`, and only `"jsx": "react"` asks whether what makes the
+elements is in scope.
 
 Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthroughCasesInSwitch`,
 `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`,
@@ -65,7 +71,8 @@ with `...rest` over lists and objects, except a value of type `any` with `[...]`
 crashes.
 A literal that is taken apart at once may hold only what its pattern names, an empty pattern asks
 as much of its value as another, and a default sees only the parameters before its own.
-A parameter that is a pattern without a type has the type its defaults say.
+A parameter that is a pattern without a type has the type its defaults say. In a callback it has the one its
+context says, which its default must fit.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
 Parameters that come from one of several lists narrow one another the same way: `(kind, value) => …`.
 What a pattern takes from a variable has the type its property is known to have there: `if (o.name) { const { name } = o; … }`.
@@ -149,9 +156,6 @@ Bloodmoon refuses those.
   declaration where `declaration` writes a `.d.ts` file.
 - Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
-- `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
-  `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
-  none of them names is made from a variable `Fragment`.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
   `golden/refused` ends with a comment that says so.
 

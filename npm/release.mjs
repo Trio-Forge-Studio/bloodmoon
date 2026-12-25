@@ -48,6 +48,7 @@ async function check(version) {
 	}
 
 	for (const name of PACKAGES) {
+		if (!(await ask(name))) stop(`${name} is not on npm yet, and npm trusts a workflow only for a package that is: publish its first version by hand`);
 		if (!(await ask(`${name}/${version}`))) continue;
 		stop(name === MAIN ? `${version} is out already` : `a part of ${version} is out already: run the failed job of its run again, or take a new version`);
 	}
