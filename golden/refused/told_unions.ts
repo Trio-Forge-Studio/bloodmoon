@@ -1,8 +1,8 @@
 // The same where a union holds the type itself: the two unions are a pair of their own, which is told of once.
 export {};
 // ---
-class Base { n: Base | string = "a"; fn() { return 10; } } class Derived extends Base { n: Derived | string = "a"; fn() { return 10 as number | string; } } // wording: `fn` gives `number | string`, in the order it is written
-class Base { n: Base | string = "a"; fn() { return 10; } } class Other implements Base { n: Other | string = "a"; fn() { return 10 as number | string; } } // wording: `fn` gives `number | string`, in the order it is written
+class Base { n: Base | string = "a"; fn() { return 10; } } class Derived extends Base { n: Derived | string = "a"; fn() { return 10 as number | string; } }
+class Base { n: Base | string = "a"; fn() { return 10; } } class Other implements Base { n: Other | string = "a"; fn() { return 10 as number | string; } }
 interface A { n: A | string; x: string } interface B { n: B | string; x: number } declare const a: A; const b: B = a;
 interface A { n: A | string; x: string } interface B { n: B | string; x: number } declare const a: A | string; const b: B | string = a;
 interface A { n: A | string; x: string } interface B { n: B | string; x: number } declare const a: A; const b: B | string = a;
