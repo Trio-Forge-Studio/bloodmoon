@@ -73,6 +73,7 @@ priv fn Checker.waits_on_condition(c: Checker, ty: u32) -> bool {
 
 priv fn Checker.elaborate_object(mut c: Checker, a: syntax.Ast, props: Vec<u32>, given: u32, wanted: u32) -> bool {
     let found = false
+    let spread = props.any({ p => a.nodes[p].data is .Spread(_) })
     for p in props {
         let name: u32 = 0
         let value: Option<u32> = .None
@@ -89,6 +90,11 @@ priv fn Checker.elaborate_object(mut c: Checker, a: syntax.Ast, props: Vec<u32>,
         let key = if named.1 == 0 { c.t.str_lit(named.0, false) } else { named.1 }
         let .Some(slot) = c.best_slot(a, given, wanted, key) else { continue }
         let .Some(mine) = c.access(a, given, key) else { continue }
+        if spread && value is .Some(v) {
+            // What is written there is wrong by itself, whatever else a `...` may put in its place.
+            let own = c.in_place(a, v, c.node_ty[v], .Some(slot))
+            if !c.assignable(a, own, slot) { mine = own }
+        }
         let code: u32 = if a.nodes[p].data is .Prop { .. } && a.nodes[name].data is .Computed(e) && !(a.nodes[e].data is .Str(_) | .TplText(_) | .Num(_)) { 2418 } else { 2322 }
         if c.elaborate_as(a, name, value, mine, slot, code) { found = true }
     }
