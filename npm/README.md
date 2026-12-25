@@ -27,9 +27,10 @@ either.
    `gh workflow run release.yml --ref main -f version=VERSION`.
 
 `release.yml` looks whether that commit may go out (`release.mjs check`), builds and tries the four
-systems, and publishes the five packages, `bloodmoon` last (`release.mjs publish`). When it stops
-halfway, run its failed job again, not a new release: it goes on with the same files. A version on
-npm can never be used again, so after something worse, take the next one.
+systems, and publishes the five packages, `bloodmoon` last (`release.mjs publish`). npm takes some
+minutes before it serves a new version, so the run waits for that and ends when all five can be
+installed. When it stops halfway, run its failed job again, not a new release: it goes on with the
+same files. A version on npm can never be used again, so after something worse, take the next one.
 
 There is no token anywhere: npm trusts `release.yml` of this repository, with the environment `npm`.
 If one of these three names changes, so must the setting of each package on npm.
