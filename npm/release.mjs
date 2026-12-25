@@ -12,7 +12,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 const repo = path.join(import.meta.dirname, "..");
 const registry = (process.env.npm_config_registry ?? "https://registry.npmjs.org/").replace(/\/?$/, "/");
 const MAIN = "bloodmoon";
-const PACKAGES = ["win32-x64", "linux-x64", "linux-arm64", "darwin-arm64"].map(s => `@bloodmoon-rbx/${s}`).concat(MAIN);
+const PACKAGES = ["win32-x64", "linux-x64", "linux-arm64", "darwin-arm64"].map(s => `@rofoundry/bloodmoon-${s}`).concat(MAIN);
 /** What the rule on `main` asks for: the jobs of `checks.yml`. */
 const JOBS = ["blood check, lint, test", "same as roblox-ts", "Windows"];
 

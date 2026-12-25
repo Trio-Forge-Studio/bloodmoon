@@ -39,8 +39,9 @@ if (release && lacking.length > 0) {
 const version = /^ {4}version: "([^"]+)"$/m.exec(fs.readFileSync(path.join(repo, "package.blood"), "utf8"))[1];
 const main = JSON.parse(fs.readFileSync(path.join(here, "bloodmoon/package.json"), "utf8"));
 if (release) delete main.private;
-// The scope `@bloodmoon` is somebody else's. Any scope comes before `bloodmoon` by name: see README.md.
-const name = system => `@bloodmoon-rbx/${system}`;
+// The scope `@bloodmoon` is somebody else's, and `@rofoundry` holds other things too. Any scope comes before
+// `bloodmoon` by name: see README.md.
+const name = system => `@rofoundry/bloodmoon-${system}`;
 const NOTICES = ["LICENSE", "THIRD_PARTY_NOTICES.md"];
 
 fs.mkdirSync(out, { recursive: true });

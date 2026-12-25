@@ -13,7 +13,7 @@ import { serve } from "./registry.mjs";
 const here = import.meta.dirname;
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-release-"));
 const SYSTEMS = ["win32-x64", "linux-x64", "linux-arm64", "darwin-arm64"];
-const ORDER = [...SYSTEMS.map(s => `@bloodmoon-rbx/${s}`), "bloodmoon"];
+const ORDER = [...SYSTEMS.map(s => `@rofoundry/bloodmoon-${s}`), "bloodmoon"];
 
 /** Runs a program with `at` as npm's registry. The registry answers meanwhile. */
 function run(program, args, at, input = "") {

@@ -22,7 +22,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = 'Trio-Forge-Studio/bloodmoon'
-$names = '@bloodmoon-rbx/win32-x64', '@bloodmoon-rbx/linux-x64', '@bloodmoon-rbx/linux-arm64', '@bloodmoon-rbx/darwin-arm64', 'bloodmoon'
+$names = '@rofoundry/bloodmoon-win32-x64', '@rofoundry/bloodmoon-linux-x64', '@rofoundry/bloodmoon-linux-arm64', '@rofoundry/bloodmoon-darwin-arm64', 'bloodmoon'
 $npm = if ($env:OS -eq 'Windows_NT') { 'npm.cmd' } else { 'npm' }
 
 function Stop-Here($why) { Write-Host "`nStopped: $why" -ForegroundColor Red; exit 1 }
