@@ -342,6 +342,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
 | `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
 | `@typescript-eslint/prefer-nullish-coalescing` | off | yes | | `allowRuleToRunWithoutStrictNullChecksIKnowWhatIAmDoing`, `ignoreBooleanCoercion`, `ignoreConditionalTests`, `ignoreIfStatements`, `ignoreMixedLogicalExpressions`, `ignorePrimitives`, `ignoreTernaryTests` |
+| `@typescript-eslint/prefer-optional-chain` | off | yes | yes | `allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing`, `checkAny`, `checkBigInt`, `checkBoolean`, `checkNumber`, `checkString`, `checkUnknown`, `requireNullish` |
 | `@typescript-eslint/require-await` | off | yes | | |
 | `@typescript-eslint/restrict-plus-operands` | off | yes | | `allowAny`, `allowBoolean`, `allowNullish`, `allowNumberAndString`, `allowRegExp`, `skipCompoundAssignments` |
 | `@typescript-eslint/restrict-template-expressions` | off | yes | | `allowAny`, `allowArray`, `allowBoolean`, `allowNever`, `allowNullish`, `allowNumber`, `allowRegExp` |
@@ -432,8 +433,8 @@ options, and `prefer-import` for `types`.
 
 `allow` of `@typescript-eslint/no-require-imports` and `@typescript-eslint/no-var-requires` is refused, as it is a list
 of regular expressions. In `errorClassNames` of `preserve-caught-error` only names are taken, not objects. What
-`no-prototype-builtins`, `no-unsafe-enum-comparison`, `prefer-nullish-coalescing`, `preserve-caught-error`,
-`switch-exhaustiveness-check` and `use-isnan` suggest in an editor is not shown.
+`no-prototype-builtins`, `no-unsafe-enum-comparison`, `prefer-nullish-coalescing`, `prefer-optional-chain`,
+`preserve-caught-error`, `switch-exhaustiveness-check` and `use-isnan` suggest in an editor is not shown.
 
 `ignorePrimitives` of `prefer-nullish-coalescing` is `true`, or an object with `bigint`, `boolean`, `number` and `string`.
 `allowRuleToRunWithoutStrictNullChecksIKnowWhatIAmDoing` changes nothing here: `strictNullChecks` is always on.
@@ -597,6 +598,14 @@ same, also in its spaces.
   code would do something else. None for a type of the program's own that it declares for all files.
 - `@typescript-eslint/prefer-as-const`: `"a" as ("a")` becomes `"a" as const`, not `"a" as (const)`, and
   `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
+- `@typescript-eslint/prefer-optional-chain`: the Luau is another text afterwards, often a longer one, and does the same. So
+  there is none in the places below. They are rare: in 129 public projects the real rule has a fix for 433 of its 862 problems,
+  and ours leaves out one of them, for the third reason.
+  - where what stands in front may be false in another way than `undefined`: a `string`, a `number`, a `boolean`, an `any`;
+  - where something would be done less often, as in `next() && next().a` and `a[i++] && a[i++].b`;
+  - for `a !== undefined && a.b`, which gives `false` where `a?.b` gives `undefined`, and for `a && a.b !== undefined`,
+    except in a condition or behind `!`, where only the truthiness counts;
+  - for `a && a.b!`, `super.a && super.a()`, comments in between, and parentheses such as `(b && a) && a.b`.
 - `no-undef-init`: none for `let a = undefined` where `a` is exported, or where a function or a class inside uses it. As `let a;`
   it would be an `any` there.
 - `prefer-const`: none for `let { a: { b, c } } = o, d = 1` when something writes to `d` later. The rule counts

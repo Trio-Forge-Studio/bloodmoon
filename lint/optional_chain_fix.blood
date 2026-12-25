@@ -1,0 +1,179 @@
+namespace lint
+
+/// One link of a chain: `.b`, `["b"]` or `(b)`.
+priv struct Link {
+    /// Without the dot.
+    text: str
+    is_opt: bool
+    /// Whether a `!` stands before it.
+    is_sure: bool
+    has_dot: bool = false
+    is_call: bool = false
+}
+
+/// A chain, taken apart.
+priv struct Links {
+    /// What it begins with.
+    root: u32
+    links: Vec<Link>
+    /// Whether a `!` stands at its end.
+    is_sure: bool
+}
+
+/// The one chain that `chain`, the checks from the node `first` to the place `end`, can be written as. The real rule only
+/// suggests it where the type could change. Ours has none either where the program could do something else with it: in Luau
+/// `a and a.b` and `a?.b` part for a `false`, and a call that is made once less may have done something.
+priv fn optional_chain(l: Look, a: syntax.Ast, mut c: check.Checker, top: u32, op: syntax.Op, chain: Vec<Check>, has_ending: bool, first: u32, end: u32) -> Option<Edit> {
+    if !l.flag("allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing", false) && (has_ending || !keeps_type(c, a, chain, op)) { return .None }
+    let start = a.nodes[first].start
+    if comments_of(a, a.file_of(top)).any({ one => one.start >= start && one.start < end }) || splits_parentheses(a, chain, top, start, end) { return .None }
+    let last = chain[chain.len() - 1]
+    let whole = links_in(a, last.name)
+    if whole.is_sure || a.nodes[whole.root].data is .Super { return .None }
+    let is_condition = op == syntax.Op.Or || only_truth_counts(a, top)
+    let made: Vec<Link> = []
+    for i in 0..chain.len() {
+        let one = chain[i]
+        let part = links_in(a, one.name)
+        if i + 1 < chain.len() {
+            if does_something(a, one.id) || !is_begun_by(a, whole, part) || !is_undefined_or_true(a, mut c, one) { return .None }
+            // `a !== undefined && a.b` gives `false` where `a?.b` gives `undefined`, and the other way round.
+            if !is_condition && (one.says == Says.Truthy) != (last.says == Says.Truthy) { return .None }
+        }
+        let known = made.len()
+        if part.links.len() <= known { continue }
+        made.append_move([link.clone() for link in part.links[known..]])
+        if i > 0 { made[known].is_opt = true }
+    }
+    let text = root_text(a, whole.root)
+    for link in made {
+        // Without its `!` the program may have a type error.
+        if link.is_sure && link.is_call && !link.is_opt { return .None }
+        text.push(if link.is_opt { "?." } else if link.is_sure && link.has_dot { "!." } else if link.is_sure { "!" } else if link.has_dot { "." } else { "" })
+        text.push(link.text)
+    }
+    .Some(up_to(a, first, end, with_check(a, last, text)))
+}
+
+/// Whether the plugin is sure that the chain has the type of what it stands for: the last check gives `true` or `false`, or
+/// one of them may be `undefined` anyway.
+priv fn keeps_type(c: check.Checker, a: syntax.Ast, chain: Vec<Check>, op: syntax.Op) -> bool {
+    match chain[chain.len() - 1].says {
+        .NotNullish | .Nullish | .NotUndefined | .Undefined => return true
+        .Falsy => { if op == syntax.Op.Or { return true } }
+        _ => {}
+    }
+    chain.any { one => may_be_undefined(c, a, one.id) }
+}
+
+/// Whether one of the parentheses in `top` has only its beginning or only its end between `start` and `end`.
+priv fn splits_parentheses(a: syntax.Ast, chain: Vec<Check>, top: u32, start: u32, end: u32) -> bool {
+    for one in chain {
+        let at = one.id
+        while at != top {
+            at = a.parent(at)
+            let node = a.nodes[at]
+            if node.data is .Paren(_) && (node.start >= start) != (node.end <= end) { return true }
+        }
+    }
+    false
+}
+
+/// Whether only the truthiness of `id` counts: as a condition or behind `!`, also through `&&` and `||`.
+priv fn only_truth_counts(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = around(a, at)
+        match a.nodes[up].data {
+            .Binary { op: .And | .Or, .. } => { at = up }
+            .Unary { op: .Not, .. } => return true
+            _ => return if condition_of(a, up) is .Some(cond) { bare(a, cond) == at } else { false }
+        }
+    }
+}
+
+/// Whether what `one` looks at is `undefined` whenever it is false. A type parameter is what it extends.
+priv fn is_undefined_or_true(a: syntax.Ast, mut c: check.Checker, one: Check) -> bool {
+    let .Some(ty) = type_of(mut c, a, one.name) else { return false }
+    let is_asked = one.says == Says.Truthy || one.says == Says.Falsy
+    for p in members_of(c, ty) {
+        if c.t.kinds[p] is .Undefined | .Null { continue }
+        if c.t.kinds[p] is .Any | .Unknown { return false }
+        if is_asked && (c.is_open(p) || c.t.kinds[p] is .Never | .Void | .BigInt || is_false_literal(c, p) || may_be_falsy(mut c, a, p)) { return false }
+    }
+    true
+}
+
+/// Whether evaluating `id` can do more than read: a function in it is only made.
+priv fn does_something(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { .. } => false
+        .Call { .. } | .New { .. } | .ImportCall { .. } | .Tagged { .. } | .Yield { .. } | .Assign { .. } | .Step { .. } | .Unary { op: .Await | .Delete, .. } => true
+        .Jsx { .. } | .JsxFragment(_) | .Class { .. } | .Refused { .. } => true
+        _ => a.children(id).any { x => does_something(a, x) }
+    }
+}
+
+/// Takes the chain `id` apart.
+priv fn links_in(a: syntax.Ast, id: u32) -> Links {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .NonNull(inner) => {
+            let out = links_in(a, inner)
+            out.is_sure = true
+            out
+        }
+        .Member { object, name, opt } => {
+            let out = links_in(a, object)
+            out.links.push(Link { text: name.clone(), is_opt: opt, is_sure: out.is_sure, has_dot: true })
+            out.is_sure = false
+            out
+        }
+        .Index { object, index, opt } => {
+            let out = links_in(a, object)
+            out.links.push(Link { text: "[${a.text(bare(a, index))}]", is_opt: opt, is_sure: out.is_sure })
+            out.is_sure = false
+            out
+        }
+        .Call { callee, opt, .. } => {
+            let out = links_in(a, callee)
+            // The arguments, and the types before them.
+            let from = a.next_mark(callee)
+            if opt { from = a.next_from(at, from + 2) }
+            let text = a.files[a.file_of(at)].text[from..a.nodes[at].end].clone()
+            out.links.push(Link { text: move text, is_opt: opt, is_sure: out.is_sure, is_call: true })
+            out.is_sure = false
+            out
+        }
+        _ => Links { root: at, links: [], is_sure: false }
+    }
+}
+
+/// Whether `whole` begins with all of `part`, whatever `?.` and `!` stand in them.
+priv fn is_begun_by(a: syntax.Ast, whole: Links, part: Links) -> bool {
+    if part.links.len() >= whole.links.len() || !same_tree(a, whole.root, part.root) { return false }
+    for i in 0..part.links.len() {
+        let one = part.links[i]
+        let other = whole.links[i]
+        if one.has_dot != other.has_dot || one.is_call != other.is_call || !(one.text == other.text || same_tokens(one.text, other.text)) { return false }
+    }
+    true
+}
+
+/// What a chain begins with, in parentheses where it needs them.
+priv fn root_text(a: syntax.Ast, id: u32) -> str {
+    let text = a.text(id)
+    if a.is_operand(id) { text } else { "($text)" }
+}
+
+/// `chain` with what the check `last` asks of it.
+priv fn with_check(a: syntax.Ast, last: Check, chain: str) -> str {
+    if last.says == Says.Truthy { return chain.clone() }
+    if last.says == Says.Falsy { return "!$chain" }
+    let .Binary { left, right, .. } = a.nodes[last.id].data else { return chain.clone() }
+    let (own, other) = if last.is_yoda { (bare(a, right), left) } else { (bare(a, left), right) }
+    let asked = if own != last.name && a.nodes[own].data is .Unary { op: .Typeof, .. } { "typeof $chain" } else { chain.clone() }
+    let value = if a.is_operand(bare(a, other)) { a.text(bare(a, other)) } else { a.text(other) }
+    let mark = a.operator_text(last.id)
+    if last.is_yoda { "$value $mark $asked" } else { "$asked $mark $value" }
+}
