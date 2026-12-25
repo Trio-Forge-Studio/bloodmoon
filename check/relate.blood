@@ -75,6 +75,9 @@ pub struct Relating {
     pub marked: Set<u32> = Set.new()
     /// How the types that `explain` tells of are compared.
     pub told: Rel = .Assign
+    /// The pairs `explain` is inside of, which hold for what it looks at in them, and what holds with them.
+    pub telling: Vec<(u32, u32)> = []
+    pub told_fits: Set<u64> = Set.new()
     pub mark_names: Vec<str> = []
     /// `UNMEASURABLE` and `UNRELIABLE`, once a comparison went through a type that gives reason for them.
     pub doubt: u8 = 0
@@ -450,6 +453,7 @@ pub fn Checker.some_to(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, 
 /// Compares two structures once, assuming the pair while it is being compared.
 pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, sides: u8, state: u8) -> u8 {
     let key = ((rel_number(rel).to_u64() * 4 + state.to_u64()) << 58) | (x.to_u64() << 29) | y.to_u64()
+    if c.r.telling.len() > 0 && rel == c.r.told && c.is_told_to_fit(x, y, key) { return MAYBE }
     if c.r.done.lookup(key) is .Some(known) {
         if c.r.doubts.lookup(key) is .Some(doubt) { c.r.doubt |= doubt }
         return if known { YES } else { NO }
@@ -496,7 +500,9 @@ pub fn Checker.close(mut c: Checker, start: u64, held: bool) {
     for i in start..c.r.now.maybe.len() {
         let key = c.r.now.maybe[i]
         let _ = c.r.now.open.remove(key)
-        if held && !c.r.now.vague {
+        if held && c.r.telling.len() > 0 && key >> 60 == rel_number(c.r.told).to_u64() {
+            let _ = c.r.told_fits.insert(key)
+        } else if held && !c.r.now.vague {
             c.r.done.insert(key, true)
             if c.r.doubt != 0 { c.r.doubts.insert(key, c.r.doubt) }
         }
@@ -813,6 +819,7 @@ pub fn Checker.variances_of(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u8> 
     let asked = c.f.asks_from
     if !c.r.in_variances { c.f.asks_from = c.f.asks.len() }
     let inside = std.mem.replace(mut c.r.in_variances, true)
+    let telling = std.mem.replace(mut c.r.telling, [])
     for i in 0..formal.len() {
         if c.written_variance(a, formal[i]) is .Some(how) {
             out.push(how)
@@ -838,6 +845,7 @@ pub fn Checker.variances_of(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u8> 
         out.push(how)
     }
     c.r.in_variances = inside
+    c.r.telling = move telling
     c.f.asks_from = asked
     c.r.doubt = outer
     c.r.variances.insert(sym, out.clone())
