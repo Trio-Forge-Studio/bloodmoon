@@ -5,7 +5,7 @@
 - `bloodmoon fmt` formats a project's `.ts` and `.tsx` files to the same bytes as Prettier 3.10.3.
   It reads the Prettier settings and ignore files a project has, in JSON or YAML, or a section
   `format` in `bloodmoon.json`. `--check` only names the files that are not formatted.
-- `bloodmoon lint` finds code that compiles but is probably wrong. It has the 24 rules of eslint-plugin-roblox-ts and 65
+- `bloodmoon lint` finds code that compiles but is probably wrong. It has the 24 rules of eslint-plugin-roblox-ts and many
   others of ESLint, typescript-eslint and two plugins for imports, under their names there, and it takes ESLint's comments.
   `--fix` repairs what can be repaired. The settings are a section `lint` in `bloodmoon.json`.
 - `bloodmoon test` runs your specs, `*.spec.ts` and `*.test.ts`, without Studio, as they are: those written for
@@ -20,6 +20,7 @@
 
 Known limits, beside those of 0.1.0-alpha.1:
 
+- A project with very large key types compiles about as slowly as with roblox-ts.
 - `bloodmoon fmt` does not take Prettier's plugins, nor config files that are code: those are an error, and no
   file is written.
 - `bloodmoon lint` does not load plugins of ESLint.
@@ -42,4 +43,3 @@ Known limits:
   list, such as a library that packs network messages, then packs them differently. So build the server and the client with
   the same compiler. And do not read data that a game packed and saved when it was built with the other one: it may be
   read wrongly, without an error.
-- On one public project of 86 a build does not end. 0.1.0-alpha.2 repairs that.
