@@ -219,6 +219,8 @@ const compile = (name, command, dir, config, top, hides) => {
 	fs.rmSync(kept, { recursive: true, force: true });
 	for (const o of outs) fs.rmSync(o, { recursive: true, force: true });
 	for (const f of walk(dir).filter(f => f.endsWith(".tsbuildinfo") && !f.includes("node_modules"))) fs.rmSync(path.join(dir, f));
+	// What an earlier build of ours kept would be neither the work nor the time of this one.
+	for (let d = dir; d.startsWith(top); d = path.dirname(d)) fs.rmSync(path.join(d, "node_modules/.cache/bloodmoon"), { recursive: true, force: true });
 	// Or the second would take the ids that the first made up.
 	if (hides) for (const d of [dir, top]) fs.rmSync(path.join(d, "flamework.build"), { force: true });
 	const start = Date.now();
