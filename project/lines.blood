@@ -1,0 +1,73 @@
+namespace project
+
+// Which line of the source each part of a changed file comes from. All transformers read the
+// source and nothing else, so one list of edits leads back from what they made together.
+
+/// The marks of `text` once `edits` are made. What was put in stands for the place it was put at.
+pub fn marks_after(text: str, move edits: Vec<flamework.Edit>) -> Vec<lower.Mark> {
+    let lines = lower.marks_of(text)
+    let out: Vec<lower.Mark> = []
+    edits.sort_by(flamework.in_place)
+    let from: u32 = 0
+    let size: u32 = 0
+    for e in edits {
+        size = mark_kept(lines, from, e.start, size, mut out)
+        out.push(lower.Mark { at: size, line: line_of(lines, if e.is_ahead { next_code(text, e.end) } else { e.start }) })
+        size += e.text.len().to_u32()
+        from = e.end
+    }
+    let _ = mark_kept(lines, from, text.len().to_u32(), size, mut out)
+    out
+}
+
+/// Marks what stays of the source, from `from` to `to`, and is at `at` now. Answers where it ends.
+priv fn mark_kept(lines: Vec<lower.Mark>, from: u32, to: u32, at: u32, mut out: Vec<lower.Mark>) -> u32 {
+    let line = line_of(lines, from)
+    out.push(lower.Mark { at, line })
+    while line.to_u64() < lines.len() && lines[line.to_u64()].at < to {
+        out.push(lower.Mark { at: at + lines[line.to_u64()].at - from, line: line + 1 })
+        line += 1
+    }
+    at + to - from
+}
+
+/// The line that `at` is on, among all of a file.
+priv fn line_of(lines: Vec<lower.Mark>, at: u32) -> u32 {
+    let from: u64 = 0
+    let to = lines.len()
+    while from < to {
+        let mid = (from + to) / 2
+        if lines[mid].at <= at { from = mid + 1 } else { to = mid }
+    }
+    from.to_u32()
+}
+
+/// Where the first code after `at` is.
+priv fn next_code(text: str, at: u32) -> u32 {
+    let newline = false
+    let found = syntax.skip_trivia(text, at.to_u64(), mut newline) catch { syntax.Syntax { .. } => at.to_u64() }
+    found.to_u32()
+}
+
+/// The marks of the file at `at` for `--markLines`.
+pub fn Router.marks_in(r: Router, a: syntax.Ast, at: u64) -> Vec<lower.Mark> { r.marks.lookup(a.files[at].path) ?? lower.marks_of(a.files[at].text) }
+
+/// Says the marks of a changed file.
+pub fn Router.told_marks(r: Router, path: str) -> str {
+    let .Some(marks) = r.marks.lookup(path) else { return "" }
+    std.text.join(["${m.at}:${m.line}" for m in marks], " ")
+}
+
+test "a place in a changed file is on its line of the source" {
+    let text = "a\n@b\nc;\n// d\ne(\n1)\n"
+    let edits: Vec<flamework.Edit> = [
+        // Takes the second line away.
+        flamework.Edit { start: 2, end: 5, text: "" },
+        flamework.before_statement(7, ["x", "y"]),
+        flamework.Edit { start: 13, end: 16, text: "z\nz(" },
+    ]
+    let made = flamework.apply(text, 0, text.len().to_u32(), edits.clone())
+    assert made == "a\nc;\nx\ny\n// d\nz\nz(1)\n"
+    let place = lower.Place { runtime: .Package, marks: marks_after(text, edits.clone()) }
+    assert [place.line_at(at) for at in [0u32, 2, 5, 7, 9, 14, 16, 18, 19]] == [1, 3, 5, 5, 4, 5, 5, 6, 6]
+}

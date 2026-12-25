@@ -26,6 +26,10 @@ on the source, so Bloodmoon runs all on it and puts their edits together, in the
 The macros of one inside the other's come out as well, also in the arguments of a decorator, which
 Flamework moves. Where both would write the same code, there is an error.
 
+`bloodmoon test` leads a failure back through these edits, to the line of the source
+(`project/lines.blood`). Code that a transformer wrote or moved has the line of the place it was put
+at.
+
 List `rbxts-transform-debug` before `rbxts-transformer-flamework`. The other way round, the original
 crashes on `$print`, `$warn`, `$error`, `$assert`, `$dbg` and `$nameof` with something in them that
 Flamework makes anew: one of its macros, or a function with statements. Bloodmoon then shows an
