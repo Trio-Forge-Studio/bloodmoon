@@ -49,10 +49,16 @@ pub struct Ops {
     pub twins: Set<u32> = Set.new()
     /// Type parameters whose own bound leads back to them, and that bound.
     pub circular: Map<u32, u32> = Map.new()
+    /// By node of a written type: whether it was checked, with nothing to say.
+    pub sound: Vec<bool> = []
+    /// How often something was reported, said before or not.
+    pub told: u64 = 0
     /// Types whose bounds are being worked out, and whether that led back to them.
     pub bounding: Vec<(u32, bool)> = []
     /// How many circles were met in all.
     pub circled: u64 = 0
+    /// The types whose bound leads back to them.
+    pub endless: Set<u32> = Set.new()
     /// What the bound now asked for has gone through, by `identity`.
     pub gone_through: Vec<u64> = []
     /// The mapped types that name no property.
@@ -77,6 +83,8 @@ pub struct Ops {
     pub again: Set<u32> = Set.new()
     /// By what a delayed reference turned out to be: the node it was written as.
     pub written_as: Map<u32, u32> = Map.new()
+    /// By mapped type: what `nests` takes it for.
+    pub mapped_from: Map<u32, u32> = Map.new()
     /// By signature, type parameters and arguments: the signature whose return type waits.
     pub puts: Map<str, u32> = Map.new()
     /// By union: what can be called on it, and what `new` can use.
@@ -103,9 +111,27 @@ pub struct Ops {
     /// By a hash of a type and what was put in it: its place in `mades`.
     priv made: Map<u64, u64> = Map.new()
     priv mades: Vec<Made> = []
-    /// By class or interface with its arguments: its properties, with their types and without.
+    /// By class or interface with its arguments: its properties, with their types and without. For a
+    /// union only without.
     pub props: Map<u32, Vec<Prop>> = Map.new()
     pub names: Map<u32, Vec<Prop>> = Map.new()
+    /// By union and name: the property, with its type and without. `.None` when it has none.
+    pub union_props: Map<(u32, str), Option<Prop>> = Map.new()
+    pub union_heads: Map<(u32, str), Option<Prop>> = Map.new()
+    /// By union and name: the interfaces its members have the property from.
+    pub union_from: Map<(u32, str), Vec<u32>> = Map.new()
+    /// By union: whether what is found of it stays so.
+    pub lasting: Map<u32, bool> = Map.new()
+    /// By union: the properties all its members have and that hold one value.
+    pub tellers: Map<u32, Vec<Prop>> = Map.new()
+    /// By the classes and interfaces compared: whether nothing can be inferred for the second from the first.
+    pub unrelated: Map<(u32, u32), bool> = Map.new()
+    /// By indexed access: what it is without knowing its type parameters.
+    pub simpler: Map<u32, Option<u32>> = Map.new()
+    /// How often a member of a union was asked for a property.
+    pub asked: u64 = 0
+    /// How often one type was matched with another to infer from it.
+    pub matched: u64 = 0
     /// By the type of a `typeof f<string>`: where that is written.
     pub queries: Map<u32, u32> = Map.new()
     /// By what an element named in `JSX.IntrinsicElements` takes and is: the type of what makes it.
@@ -122,10 +148,25 @@ pub struct Ops {
     pub put_off: Map<u32, u32> = Map.new()
     /// How many times something was asked for while it was being worked out.
     pub looped: u64 = 0
+    /// The types whose members are being collected, where their bases are worked out.
+    pub climbs: Vec<u32> = []
     /// How many members of mapped types needed their own type.
     pub selves: u64 = 0
     /// Whether such a member is being told of.
     pub telling: bool = false
+    /// How many return types are being worked out inside one another, and the conditional types
+    /// being settled, each with how many there were around it.
+    pub returning: u64 = 0
+    /// The functions those are of.
+    pub returners: Vec<u32> = []
+    pub settling: Vec<(str, u64)> = []
+    /// Of the return type being worked out: how many there were around the one it asked for again,
+    /// if it did.
+    pub cut: u64 = 0
+    /// Those return types, by how many there are around them, that turned out to be `any`; and what
+    /// they were made of.
+    pub self_asked: Vec<u64> = []
+    pub lost_returns: Set<str> = Set.new()
     pub depth: u64 = 0
     pub count: u64 = 0
 }
@@ -141,7 +182,7 @@ const MAX_FILLED: u64 = 5000
 pub fn Checker.too_deep(mut c: Checker) -> u32 {
     c.ops.too_deep += 1
     c.report(c.site, 2589, "Type instantiation is excessively deep and possibly infinite.")
-    ANY
+    ERROR
 }
 
 /// `id` with each of `params` replaced by the argument beside it.
@@ -242,8 +283,7 @@ priv fn Checker.look_ahead(mut c: Checker, a: syntax.Ast, own: Vec<u32>, mut fro
         grew = false
         for p in own {
             if known.contains(p) { continue }
-            let .Param { bound: .Some(b), .. } = c.t.kinds[p] else { continue }
-            if !c.t.mentions(b, known) { continue }
+            if !c.t.bound_mentions(p, known) { continue }
             known.push(p)
             news.push(p)
             grew = true
@@ -252,8 +292,7 @@ priv fn Checker.look_ahead(mut c: Checker, a: syntax.Ast, own: Vec<u32>, mut fro
     let ahead = false
     for i in 0..own.len() {
         if !news.contains(own[i]) { continue }
-        let .Param { bound: .Some(b), .. } = c.t.kinds[own[i]] else { continue }
-        if c.t.mentions(b, [p for p in own.slice(i, own.len()) if news.contains(p)]) { ahead = true }
+        if c.t.bound_mentions(own[i], [p for p in own.slice(i, own.len()) if news.contains(p)]) { ahead = true }
     }
     if !ahead { return false }
     // Their name is every bound with only the arguments in it, and then they get their own.
@@ -276,7 +315,7 @@ priv fn Checker.look_ahead(mut c: Checker, a: syntax.Ast, own: Vec<u32>, mut fro
         if !c.ops.twins.insert(twin) { continue }
         let .Param { sym, name, .. } = c.t.kinds[news[i]].clone() else { continue }
         let limit = c.subst(a, c.limit_of(a, news[i]) ?? UNKNOWN, full, twins)
-        c.t.kinds[twin] = .Param { sym, name, bound: .Some(limit) }
+        c.t.kinds[twin] = .Param { sym, name, bound: .By(limit) }
         c.t.crossings = Map.new()
     }
     for t in twins.slice(to.len(), twins.len()) { let _ = c.ops.bounds.remove(t) }
@@ -306,9 +345,9 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
     let from = params.clone()
     let to = args.clone()
     // What leads back to itself may grow each time, so it only goes as far as it is asked to.
-    let waits = sig.pending || c.t.returns_itself(id)
+    let grows = (sig.pending && (sig.inferred || sig.parts.len() > 0)) || c.t.returns_itself(id)
     let key = "$id"
-    if waits {
+    if grows {
         for i in 0..params.len() { key.push(",${params[i]}:${args[i]}") }
         if c.ops.puts.lookup(key) is .Some(made) { return made }
     }
@@ -316,30 +355,20 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
     let ahead = c.look_ahead(a, sig.type_params, mut from, mut to)
     for i in 0..sig.type_params.len() {
         let own = sig.type_params[i]
-        let kind = c.t.kinds[own].clone()
         if ahead && from.find_index({ x => x == own }) is .Some(at) {
             sig.type_params[i] = to[at]
             continue
         }
         if from.contains(own) { continue }
-        let .Param { sym, name, bound } = kind else { continue }
         let around = c.t.outer_of(own)
         let named = c.t.any_mentions(around, from)
-        let bounded = bound is .Some(b) && c.t.mentions(b, from)
+        let bounded = c.t.bound_mentions(own, from)
         // `map<U>(): Box<U>` of a `Box<U>`: that `U` is another one.
         let taken = args.any { x => c.t.mentions(x, [own, SURELY]) }
         if bounded || taken || named {
-            let limit = bound
-            if bound is .Some(b) && bounded { limit = .Some(c.subst(a, b, from, to)) }
-            let fresh: u32 = own
-            if taken {
-                fresh = c.t.free_param(sym, name, limit, args, id)
-                if around.len() > 0 { c.t.set_outer(own, fresh, c.subst_all(a, around, from, to)) }
-            } else if named {
-                fresh = c.t.with_default(own, sym, name, limit, c.subst_all(a, around, from, to))
-            } else {
-                fresh = c.t.rebound(own, sym, name, limit)
-            }
+            if named { around = c.subst_all(a, around, from, to) }
+            let fresh = if taken { c.free_param(a, own, from, to, id) } else { c.t.put_param(own, from, to, around.clone()) }
+            if taken && around.len() > 0 { c.t.set_outer(own, fresh, move around) }
             from.push(own)
             to.push(fresh)
             sig.type_params[i] = fresh
@@ -347,24 +376,77 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
     }
     // One that got an argument is no parameter any more.
     sig.type_params = [p for p in sig.type_params if !(params.find_index { x => x == p } is .Some(i) && args[i] != p)]
+    // TypeScript puts the arguments into a parameter's type when something asks for that.
     for p in mut sig.params {
-        let ty = c.subst(a, p.ty, from, to)
-        if ty != p.ty { p.near = false }
-        p.ty = ty
+        if p.held == LATE { continue }
+        if from.find_index({ x => x == p.held }) is .Some(i) {
+            p.near = p.near && p.held == to[i]
+            p.held = to[i]
+        } else if c.t.mentions(p.held, from) {
+            // How many arguments a rest parameter takes has to be known, unless it is an array.
+            p.held = if p.rest && !(c.t.kinds[p.held] is .Ref { .. }) { c.subst(a, p.held, from, to) } else { LATE }
+        }
     }
     if sig.this_ty is .Some(ty) {
         let this = c.subst(a, ty, from, to)
         sig.this_ty = .Some(this)
         sig.is_method = this != VOID
     }
-    if !waits { sig.ret = c.subst(a, sig.ret, from, to) }
-    if sig.guard is .Some(g) { sig.guard = .Some(Guard { param: g.param, ty: c.subst(a, g.ty, from, to) }) }
-    if !waits { return c.t.sig(move sig) }
-    sig.pending = true
+    if grows {
+        sig.pending = true
+    } else if !sig.pending {
+        if from.find_index({ x => x == sig.ret }) is .Some(i) { sig.ret = to[i] } else if c.t.mentions(sig.ret, from) { sig.pending = true }
+    }
+    if sig.guard is .Some(g) && g.ty != LATE && c.t.mentions(g.ty, from) { sig.guard = .Some(Guard { param: g.param, ty: LATE }) }
     sig.put = .Some(Put { sig: id, params: move from, args: move to })
     let made = c.t.sig(move sig)
-    c.ops.puts.insert(move key, made)
+    if grows { c.ops.puts.insert(move key, made) }
     made
+}
+
+/// `subst` for what the function at `func` returns, and whether that asked for itself.
+pub fn Checker.subst_ret(mut c: Checker, a: syntax.Ast, func: u32, ret: u32, params: Vec<u32>, args: Vec<u32>) -> (u32, Option<Cut>) {
+    if c.ops.lost_returns.len() > 0 && c.ops.lost_returns.contains(return_key(ret, params, args)) { return (ANY, .None) }
+    let around = std.mem.replace(mut c.ops.cut, 0)
+    c.ops.returning += 1
+    c.ops.returners.push(func)
+    let level = c.ops.returning
+    let out = c.subst(a, ret, params, args)
+    c.ops.returning -= 1
+    c.ops.returners.truncate(c.ops.returners.len() - 1)
+    let cut = std.mem.replace(mut c.ops.cut, around)
+    if c.ops.self_asked.contains(level) {
+        c.ops.self_asked = [l for l in c.ops.self_asked if l != level]
+        c.ops.lost_returns.insert(return_key(ret, params, args))
+        return (ANY, .None)
+    }
+    if cut == 0 { return (out, .None) }
+    (out, .Some(Cut { level: cut, key: return_key(ret, params, args) }))
+}
+
+priv fn return_key(ret: u32, params: Vec<u32>, args: Vec<u32>) -> str {
+    let key = "$ret"
+    for i in 0..params.len() { key.push(",${params[i]}:${args[i]}") }
+    key
+}
+
+/// Finding what `infer` stands for asks what `sig` returns. While that is being worked out it is an
+/// error, where comparing types takes it for `any`.
+pub fn Checker.ask_return(mut c: Checker, a: syntax.Ast, sig: u32) {
+    let .Some(cut) = c.t.sigs[sig].cut.clone() else { return }
+    if c.ops.returning < cut.level || c.ops.self_asked.contains(cut.level) { return }
+    // So it is for all that were asked on the way back to it.
+    for level in cut.level..=c.ops.returning {
+        if !c.ops.self_asked.contains(level) { c.ops.self_asked.push(level) }
+        if level > cut.level { c.returns_itself(a, c.ops.returners[level - 1]) }
+    }
+    c.ops.lost_returns.insert(cut.key.clone())
+    c.ops.looped += 1
+    c.returns_itself(a, c.t.sigs[sig].node)
+}
+
+priv fn Checker.returns_itself(mut c: Checker, a: syntax.Ast, func: u32) {
+    if a.nodes[func].data is .Func { ret: .Some(ret), .. } { c.circle(ret, 2577, "Return type annotation circularly references itself.") } else { c.self_returned(a, func) }
 }
 
 // ---- Type nodes that keep the type parameters around them ----
@@ -645,7 +727,7 @@ pub struct SetAside {
     pub unread: Vec<u32>
 }
 
-/// Begins a comparison that decides a conditional type. TypeScript reads what it compares now,
+/// Begins a comparison that decides a conditional type, or an expression that `typeof` asks for. TypeScript reads what it compares now,
 /// also when an alias is still being worked out: what the comparison makes is filled at once,
 /// and what waited before when it comes to it.
 pub fn Checker.begin_compare(mut c: Checker) -> SetAside {

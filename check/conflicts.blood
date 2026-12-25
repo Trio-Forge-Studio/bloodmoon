@@ -60,6 +60,7 @@ priv fn Checker.find_clash(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Con
     let asked: Set<str> = Set.new()
     for i in items {
         if c.t.is_primitive(i) || c.t.kinds[i] is .NonPrimitive { continue }
+        if c.t.kinds[i] is .Keyof(_) { c.meet_texts_of_keys(a) }
         let from = c.apparent(a, i)
         for p in c.prop_names(a, from) {
             if !p.opt { let _ = asked.insert(p.name.clone()) }
@@ -87,8 +88,23 @@ priv fn Checker.find_clash(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Con
     .None
 }
 
+/// What waits as `keyof T` has the members that strings, numbers and symbols share. TypeScript looks for
+/// each member of a string in the other two, and makes the literal type of the names they lack.
+priv fn Checker.meet_texts_of_keys(mut c: Checker, a: syntax.Ast) {
+    let texts = c.apparent(a, STR)
+    if texts == STR { return }
+    let others: Vec<u32> = [c.apparent(a, NUM), c.apparent(a, SYMBOL)]
+    for p in c.prop_names(a, texts) {
+        for other in others {
+            if c.has_prop(a, other, p.name) is .Some(_) { continue }
+            c.meet_text(p.name)
+            break
+        }
+    }
+}
+
 /// Whether `ty` holds only single values.
-priv fn Checker.holds_units(c: Checker, ty: u32) -> bool { c.t.parts(ty).all({ p => c.t.is_unit(p) || c.t.kinds[p] is .Tpl { .. } }) }
+pub fn Checker.holds_units(c: Checker, ty: u32) -> bool { c.t.parts(ty).all({ p => c.t.is_unit(p) || c.t.kinds[p] is .Tpl { .. } }) }
 
 /// The line that says why the intersection `ty` is `never`.
 pub fn Checker.why_never(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<(u32, str)> {

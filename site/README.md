@@ -133,7 +133,8 @@ same Luau as roblox-ts for every file; with none, the section is not there. The 
 against roblox-ts, the smallest of the variants shown, rounded down. Below the bars stands
 only a link to `benchmark/README.md`. Where rbxts-rs is ahead, what differs in its Luau, and how far its times ranged
 stand there, by hand, and on the `speed` page, where `<SpeedNotes>` follows the figures. After a new series,
-put "The figures on the website" in `benchmark/README.md` right.
+put "The figures on the website" in `benchmark/README.md` right, and "In short" and the other sentences of the `speed` page.
+In each group of the charts the best stands first, and in the tables the shortest time is bold.
 
 ## Deploying
 

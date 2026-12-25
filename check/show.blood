@@ -20,6 +20,8 @@ pub struct Room {
     /// Writes the namespaces that names are in, but for those of `within`.
     placed: bool = false
     within: str = ""
+    /// The type parameters that the `extends` being written infers.
+    infers: Vec<(u32, Option<u32>)> = []
 }
 
 const ROOM: u64 = 160
@@ -93,6 +95,8 @@ pub fn Types.show_new(t: Types, sig: u32) -> str {
 }
 
 pub fn Types.show_at(t: Types, id: u32, mut room: Room) -> str {
+    // Not read yet: it is past what an error shows.
+    if id == LATE { return "..." }
     // This stops a type that leads back to itself.
     if room.depth > (if room.whole { 6 } else { 30 }) { return "..." }
     room.depth += 1
@@ -128,7 +132,13 @@ priv fn Types.text_of(t: Types, id: u32, mut room: Room) -> str {
         .NumLit { text, .. } => plain(text, mut room)
         .BigLit { text, .. } => plain("${text}n", mut room)
         .BoolLit { value, .. } => plain("$value", mut room)
-        .Param { name, .. } => t.applied(name, [], mut room)
+        .Param { name, .. } => {
+            let .Some(at) = room.infers.find_index({ i => i.0 == id }) else { return t.applied(name, [], mut room) }
+            room.used += name.len() + 6
+            let .Some(limit) = room.infers[at].1 else { return "infer $name" }
+            room.used += 9
+            "infer $name extends ${t.show_at(limit, mut room)}"
+        }
         .Union(all) => {
             let pieces = t.union_pieces(id, all, room.whole)
             if pieces.len() == 0 { return plain("never", mut room) }
@@ -174,7 +184,9 @@ priv fn Types.text_of(t: Types, id: u32, mut room: Room) -> str {
             let .Some(p) = t.split.lookup(id) else { return "a conditional type" }
             let check = t.show_at(p.check, mut room)
             if t.is_function_text(p.check, check, room.whole) || t.is_choice_text(p.check, check, room.whole) { check = "($check)" }
+            let around = std.mem.replace(mut room.infers, p.infers.clone())
             let bound = t.show_at(p.bound, mut room)
+            room.infers = move around
             if t.is_choice_text(p.bound, bound, room.whole) { bound = "($bound)" }
             let yes = t.show_at(p.yes, mut room)
             let no = t.show_at(p.no, mut room)
@@ -478,7 +490,7 @@ priv fn Types.sig_text(t: Types, sig: u32, arrow: str, mut room: Room) -> str {
     let own: Vec<str> = []
     for p in t.sigs[sig].type_params {
         let .Param { name, bound, .. } = t.kinds[p] else { continue }
-        let text = if bound is .Some(b) { "$name extends ${t.show_at(b, mut room)}" } else { name.clone() }
+        let text = if bound is .By(b) { "$name extends ${t.show_at(b, mut room)}" } else { name.clone() }
         if t.defaults.lookup(p) is .Some(d) { text.push(" = ${t.show_at(d, mut room)}") }
         own.push(text)
     }
@@ -497,12 +509,16 @@ priv fn Types.sig_text(t: Types, sig: u32, arrow: str, mut room: Room) -> str {
     let at: u64 = 0
     for p in t.sigs[sig].params {
         at += 1
+        if p.held == LATE {
+            out.push("${p.name}: ...")
+            continue
+        }
         if p.filled && at <= asked && !room.whole {
-            out.push("${p.name}: ${t.show_optional(p.ty, mut room)}")
+            out.push("${p.name}: ${t.show_optional(p.held, mut room)}")
             room.used += p.name.len() + 3
             continue
         }
-        if p.rest && t.kinds[p.ty] is .Tuple { items, form } && t.ends_open(form, items.len()) {
+        if p.rest && t.kinds[p.held] is .Tuple { items, form } && t.ends_open(form, items.len()) {
             for i in 0..items.len() {
                 let how = t.elem(form, i)
                 let label = t.forms[form].names.get_cloned(i) ?? ""
@@ -516,7 +532,7 @@ priv fn Types.sig_text(t: Types, sig: u32, arrow: str, mut room: Room) -> str {
         }
         let dots = if p.rest { "..." } else { "" }
         let mark = if p.opt { "?" } else { "" }
-        let ty = if p.opt && !p.filled && !(p.near && room.near) && !room.whole { t.show_optional(p.ty, mut room) } else { t.show_at(p.ty, mut room) }
+        let ty = if p.opt && !p.filled && !(p.near && room.near) && !room.whole { t.show_optional(p.held, mut room) } else { t.show_at(p.held, mut room) }
         out.push("$dots${p.name}$mark: $ty")
         room.used += p.name.len() + 3
     }

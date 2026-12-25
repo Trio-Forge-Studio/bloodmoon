@@ -64,22 +64,57 @@ priv fn Checker.cond_in(mut c: Checker, a: syntax.Ast, node: u32, given: Vec<u32
     let key = if for_bound { "C$node" } else { "$node" }
     for x in args { key.push(",$x") }
     if c.ops.settled.lookup(key) is .Some(known) { return known }
+    // What a method returns may ask whether its own class fits another, and so for what the method
+    // returns. TypeScript takes that for `any`: `isResolvingReturnTypeOfSignature`.
+    let around = c.ops.returning
+    if around > 1 && c.ops.settling.find_index({ s => s.1 > 0 && s.1 < around && s.0 == key }) is .Some(i) {
+        c.ops.looped += 1
+        c.ops.cut = c.ops.settling[i].1
+        return ANY
+    }
+    c.ops.settling.push((key.clone(), around))
     let root = c.cond_root(a, node)
     let out: u32 = NEVER
     if root.spread is .Some(i) { args[i] = c.reduced(a, args[i]) }
     if root.spread is .Some(i) && c.t.kinds[args[i]] is .Union(_) | .Never {
-        let each: Vec<u32> = []
-        for p in c.t.parts(args[i]) {
-            let one = args.clone()
-            one[i] = p
-            each.push(c.cond_in(a, node, one, for_bound))
-        }
-        out = c.t.union(each)
+        out = c.cond_of_each(a, node, root, args, i, for_bound)
     } else {
         out = c.settle_cond(a, node, args, for_bound)
     }
+    c.ops.settling.truncate(c.ops.settling.len() - 1)
     c.ops.settled.insert(move key, out)
     out
+}
+
+/// The conditional type at `node` for each member of the union that `args[i]` is. `T extends "a" ? X : Y`
+/// is the same `Y` for all texts but `"a"`, so one of them answers for the others.
+priv fn Checker.cond_of_each(mut c: Checker, a: syntax.Ast, node: u32, root: CondRoot, args: Vec<u32>, i: u64, for_bound: bool) -> u32 {
+    let each: Vec<u32> = []
+    // The literal that is checked for, once a member was told from it.
+    let bound: Option<u32> = .None
+    let tried = root.infers.len() > 0
+    for p in c.t.parts(args[i]) {
+        let is_literal = c.t.kinds[p] is .StrLit { .. } | .NumLit { .. }
+        if is_literal && bound is .Some(b) && p != b {
+            let is_fresh = c.t.kinds[p] is .StrLit { fresh: true, .. } | .NumLit { fresh: true, .. }
+            if !is_fresh || c.t.regular(p) != b { continue }
+        }
+        let one = args.clone()
+        one[i] = p
+        each.push(c.cond_in(a, node, one, for_bound))
+        if tried || !is_literal { continue }
+        tried = true
+        if c.t.mentions(root.bound, [root.check]) { continue }
+        let known = c.t.regular(c.subst(a, root.bound, root.outer, args))
+        if !(c.t.kinds[known] is .StrLit { .. } | .NumLit { .. }) { continue }
+        let .TCond { no, .. } = a.nodes[node].data else { continue }
+        if known == c.t.regular(p) {
+            tried = false
+        } else if !c.t.mentions(c.written(a, no), [root.check]) {
+            bound = .Some(known)
+        }
+    }
+    c.t.union(each)
 }
 
 /// Whether the check must wait for a type parameter.
@@ -92,6 +127,14 @@ priv fn Checker.must_wait(mut c: Checker, a: syntax.Ast, ty: u32, tuples: bool) 
         if c.is_generic(a, i) { return true }
     }
     false
+}
+
+/// The conditional type at `node` that waits. Declared by an alias, it goes by the name of that one,
+/// also when a union was spread over it: `Exclude<5, T> | Exclude<T, T>`.
+priv fn Checker.waiting_cond(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<u32>) -> u32 {
+    let out = c.t.cond(node, args.clone())
+    if !c.t.names.contains(out) && c.first_alias(a, out) is .Some(first) { c.t.names.insert(out, first.0) }
+    out
 }
 
 priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_args: Vec<u32>, for_bound: bool) -> u32 {
@@ -133,7 +176,7 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
             }
         }
         if waits || c.must_wait(a, bound, root.tuples) {
-            extra.push(c.t.cond(node, args.clone()))
+            extra.push(c.waiting_cond(a, node, args))
             return c.t.union(extra)
         }
         let next: u32 = NEVER
@@ -162,7 +205,7 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
             next = c.written(a, no)
         } else {
             if !certain {
-                extra.push(c.t.cond(node, args.clone()))
+                extra.push(c.waiting_cond(a, node, args))
                 return c.t.union(extra)
             }
             next = c.written(a, yes)
@@ -195,14 +238,14 @@ pub fn Checker.opened(mut c: Checker, a: syntax.Ast, ty: u32, permissive: bool) 
     for p in params {
         let kind = c.t.kinds[p].clone()
         let .Param { sym, name, bound } = kind else { continue }
-        args.push(if permissive { WILD } else if bound is .None { p } else { c.t.rebound(p, sym, name, .None) })
+        args.push(if permissive { WILD } else if bound is .Free { p } else { c.t.rebound(p, sym, name, .None) })
     }
     let out = c.subst(a, ty, params, args)
     if out == WILD { ANY } else { out }
 }
 
 /// Collects the type parameters in `ty`.
-priv fn Checker.free_params(c: Checker, ty: u32, mut out: Vec<u32>, mut seen: Set<u32>) {
+pub fn Checker.free_params(c: Checker, ty: u32, mut out: Vec<u32>, mut seen: Set<u32>) {
     if ty <= ANY_KEY || !seen.insert(ty) { return }
     let items: Vec<u32> = []
     if c.t.delayed.get_view(ty) is .Some(held) {
@@ -222,7 +265,10 @@ priv fn Checker.free_params(c: Checker, ty: u32, mut out: Vec<u32>, mut seen: Se
                 for s in c.t.shapes[shape].calls {
                     // Its own type parameters are not free.
                     for p in c.t.sigs[s].type_params { let _ = seen.insert(p) }
-                    for p in c.t.sigs[s].params { items.push(p.ty) }
+                    for p in c.t.sigs[s].params {
+                        if p.held != LATE { items.push(p.held) }
+                    }
+                    if c.t.sigs[s].waits() { items.append_copy(if c.t.sigs[s].put is .Some(put) { put.args } else { c.t.sigs[s].uses }) }
                     if !c.t.sigs[s].pending { items.push(c.t.sigs[s].ret) }
                 }
             }
@@ -239,8 +285,7 @@ priv fn Checker.inferred(mut c: Checker, a: syntax.Ast, check: u32, bound: u32, 
     let params = outer.clone()
     params.append_copy(infers)
     for i in 0..infers.len() {
-        let kind = c.t.kinds[infers[i]].clone()
-        let .Param { bound: .Some(raw), .. } = kind else { continue }
+        let .Some(raw) = c.bound(a, infers[i]) else { continue }
         let actual = args.clone()
         actual.append_copy(out)
         let limit = c.subst(a, raw, params, actual)
@@ -281,8 +326,7 @@ priv fn Checker.bound_at(mut c: Checker, a: syntax.Ast, decl: u32) -> Option<u32
             let i = args.find_index { x => x == at } ?? params.len()
             if i >= params.len() { return .None }
             let formal = c.type_param_types(a, params)
-            let kind = c.t.kinds[formal[i]].clone()
-            let .Param { bound: .Some(b), .. } = kind else { return .None }
+            let .Some(b) = c.bound(a, formal[i]) else { return .None }
             if !c.t.mentions(b, formal) { return .Some(b) }
             let actual: Vec<u32> = []
             for j in 0..formal.len() { actual.push(if j < args.len() { c.type_node(a, args[j]) } else { UNKNOWN }) }
@@ -442,6 +486,11 @@ pub fn Checker.spread_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
     let .Cond { node, args } = kind else { return .None }
     let root = c.cond_root(a, node)
     let .Some(i) = root.spread else { return .None }
+    // One whose bound leads back to it has none.
+    if c.t.kinds[args[i]] is .Access { .. } {
+        if !c.ops.endless.contains(args[i]) { let _ = c.base_bound(a, args[i]) }
+        if c.ops.endless.contains(args[i]) { return .None }
+    }
     let .Some(limit) = c.limit_of(a, args[i]) else { return .None }
     if limit == args[i] { return .None }
     let with_bound = args.clone()

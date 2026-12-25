@@ -42,6 +42,13 @@ pub fn Checker.lose_alias(mut c: Checker, ty: u32) -> Option<AliasName> {
     if c.t.kinds[ty] is .Ref { name, .. } && name != "" { c.t.names.remove(ty) } else { .None }
 }
 
+/// The same for what lacks a member or hides one: a class, an interface or a list shows as itself
+/// there, and not by the name of an alias for it.
+pub fn Checker.shown_bare(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
+    let named = c.t.kinds[ty] is .Ref { name, .. } && name != ""
+    if named || c.t.kinds[ty] is .Tuple { .. } { c.shown_open(a, ty) } else { c.shown_near(a, ty) }
+}
+
 /// The same, by what an alias of it stands for. The types in it keep their aliases.
 pub fn Checker.shown_open(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
     let own = c.t.names.remove(ty)
@@ -130,11 +137,18 @@ priv fn Checker.settle_shown(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: S
             return
         }
         .Cond { node, .. } => {
-            if c.cond_root(a, node).infers.len() > 0 { return }
+            let infers: Vec<(u32, Option<u32>)> = []
+            for p in c.cond_root(a, node).infers.clone() {
+                let limit: Option<u32> = .None
+                if c.t.kinds[p] is .Param { sym, .. } && c.param_decl(a, sym) is .Some(decl) && c.bound_of(a, decl) is .Some(written) {
+                    limit = .Some(c.type_node(a, written))
+                }
+                infers.push((p, limit))
+            }
             let sides = c.compared(a, ty)
             let ways = c.branches(a, ty)
             for i in [sides.0, sides.1, ways.0, ways.1] { c.settle_shown(a, i, mut seen) }
-            c.t.split.insert(ty, CondParts { check: sides.0, bound: sides.1, yes: ways.0, no: ways.1 })
+            c.t.split.insert(ty, CondParts { check: sides.0, bound: sides.1, yes: ways.0, no: ways.1, infers: move infers })
             return
         }
         _ => { return }
@@ -145,17 +159,21 @@ priv fn Checker.settle_shown(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: S
         if is_single_quoted(a, p.decl) { let _ = c.t.singles.insert(p.decl) }
         c.settle_shown(a, p.ty, mut seen)
     }
-    let sigs = c.calls_of(a, ty)
-    sigs.append_copy(c.news_of(a, ty))
+    // Those that show: asking again would copy them.
+    let at = c.t.drawn_shape(ty) ?? { return }
+    let sigs = c.t.shapes[at].calls.clone()
+    sigs.append_copy(c.t.shapes[at].news)
     for sig in sigs {
+        c.read_sig(a, sig)
         c.settle_shown(a, c.ret_of(a, sig), mut seen)
         c.settle_params(a, sig, mut seen)
     }
 }
 
 priv fn Checker.settle_params(mut c: Checker, a: syntax.Ast, sig: u32, mut seen: Set<u32>) {
-    for p in c.t.sigs[sig].params.clone() { c.settle_shown(a, p.ty, mut seen) }
+    for i in 0..c.t.sigs[sig].params.len() { c.settle_shown(a, c.param_ty(a, sig, i), mut seen) }
     for p in c.t.sigs[sig].type_params.clone() {
+        let _ = c.bound(a, p)
         if c.base_bound(a, p) is .Some(b) { c.settle_shown(a, b, mut seen) }
         if c.default_of(a, p) is .Some(d) {
             c.t.defaults.insert(p, d)
