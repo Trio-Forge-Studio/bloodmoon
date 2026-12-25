@@ -52,7 +52,7 @@ export {}; function f(x: unknown): y is string { return true; } function g(...x:
 export {}; function f(a: number = "a", b = missing): void; function f() {} type F = ({ a = 1 }: { a?: number }) => void; declare class D { m(a = 1, { b = 2 } = {}): void }
 export {}; if (1) enum E {} if (1) interface I {} if (1) namespace N {} if (1) function f() {} f(); while (1) { if (1) let z = 1; } if (1) const [q] = [1]; else let r = 1; do let s = 1; while (0) for (const x of [1]) const y = x; label: const m = 1; if (1) label2: let n = 1;
 export function f( {⏎	return 2;⏎}
-interface T { a: 1 } type X = T[>]; type Y = T[keyof]; // differs: `keyof` without a type
+interface T { a: 1 } type X = T[>]; type Y = T[keyof];
 declare let a: { b?: { c: number } }; a?.b?.c =;
 const { ...a, b } = { b: 1 }; const [
 export function f({ ...a, b }: { b: number }) {} f(;

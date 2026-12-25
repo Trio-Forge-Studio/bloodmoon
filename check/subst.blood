@@ -22,6 +22,8 @@ pub struct Ops {
     pub outer: Map<u32, Vec<u32>> = Map.new()
     /// By alias: its type, before its arguments are known.
     pub bodies: Map<u32, u32> = Map.new()
+    /// The aliases that lead to themselves, which take no arguments for that.
+    pub circles: Set<u32> = Set.new()
     /// By type node of an operator: its type, before anything is put in.
     pub written: Map<u32, u32> = Map.new()
     pub conds: Map<u32, CondRoot> = Map.new()
@@ -110,12 +112,20 @@ pub struct Ops {
     pub makers: Map<(u32, u32), u32> = Map.new()
     /// By symbol: whether it is a class or an interface that is read only once.
     pub once: Map<u32, bool> = Map.new()
+    /// The mapped types whose keys are being worked out, and whether those lead back to them.
+    pub rooting: Vec<(u32, bool)> = []
+    /// How often an evaluation went on forever.
+    pub too_deep: u64 = 0
     /// How many members of mapped types are being worked out.
     pub mapping: u64 = 0
     /// By the type of a method: the symbol of the type that puts off its signatures.
     pub put_off: Map<u32, u32> = Map.new()
     /// How many times something was asked for while it was being worked out.
     pub looped: u64 = 0
+    /// How many members of mapped types needed their own type.
+    pub selves: u64 = 0
+    /// Whether such a member is being told of.
+    pub telling: bool = false
     pub depth: u64 = 0
     pub count: u64 = 0
 }
@@ -129,6 +139,7 @@ const MAX_FILLED: u64 = 5000
 
 /// Reports the evaluation that goes on forever.
 pub fn Checker.too_deep(mut c: Checker) -> u32 {
+    c.ops.too_deep += 1
     c.report(c.site, 2589, "Type instantiation is excessively deep and possibly infinite.")
     ANY
 }
@@ -665,12 +676,16 @@ pub fn Checker.end_compare(mut c: Checker, aside: SetAside) {
 pub fn Checker.alias_body(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, ty: u32) -> u32 {
     if c.ops.bodies.lookup(sym) is .Some(body) { return body }
     let decl = c.b.syms[sym].decls[0]
-    if !c.ask(decl) { return ANY }
+    if !c.ask(decl) {
+        let _ = c.ops.circles.insert(sym)
+        return ANY
+    }
     c.ops.open += 1
     let body = c.type_node(a, ty)
     c.ops.open -= 1
     if !c.answered() {
         if !c.is_lib(decl) { c.circle(decl, 2456, "Type alias '${c.b.syms[sym].name}' circularly references itself.") }
+        let _ = c.ops.circles.insert(sym)
         body = ANY
     }
     let formal = c.formal(a, sym)

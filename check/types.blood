@@ -268,6 +268,8 @@ pub struct Types {
     pub brands: Set<u32>
     /// By interface that extends a `LuaTuple<T>`: `T`.
     pub rows: Map<u32, u32> = Map.new()
+    /// The members of the last big union that was made, none of which another one takes.
+    pub settled: Set<u32> = Set.new()
     /// Aliases of `{}`, such as `defined`: an intersection takes them for `{}` itself.
     pub hollow: Set<u32> = Set.new()
     /// The declarations of members named between `'`, of the types shown so far.
@@ -663,7 +665,9 @@ priv fn Types.union_of(mut t: Types, ids: Vec<u32>) -> u32 {
     let has_num = flat.contains(NUM)
     let has_big = flat.contains(BIGINT)
     let has_symbol = flat.contains(SYMBOL)
+    let big = flat.len() > 40
     let patterns = [p for p in flat if t.is_pattern(p)]
+    if big && flat.all({ p => t.settled.contains(p) }) { patterns = [] }
     let kept: Vec<u32> = []
     for p in flat {
         let drop = match t.kinds[p] {
@@ -689,6 +693,10 @@ priv fn Types.union_of(mut t: Types, ids: Vec<u32>) -> u32 {
         kept = move rest
     }
     kept.sort()
+    if big && patterns.len() > 0 {
+        t.settled = Set.new()
+        for p in kept { let _ = t.settled.insert(p) }
+    }
     let key = list_key("u:", kept)
     let id = t.intern(move key, .Union(move kept))
     t.with_names(id, ids)
