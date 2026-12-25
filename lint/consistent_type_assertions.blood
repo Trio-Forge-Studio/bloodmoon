@@ -1,0 +1,128 @@
+namespace lint
+
+/// `@typescript-eslint/consistent-type-assertions`: whether a program says `x as T`, `<T>x` or neither, and whether
+/// it may say so of an object or a list that is written out.
+priv fn consistent_type_assertions(mut l: Look, a: syntax.Ast, id: u32) {
+    let .As { expr, ty } = a.nodes[id].data else { return }
+    let value = bare(a, expr)
+    let to = bare(a, ty)
+    let is_behind = a.nodes[ty].start > a.nodes[expr].start
+    let cast = a.text(to).clone()
+    match l.choice("assertionStyle", "as") {
+        "never" => { if !is_const_word(a, to) { l.report(a, id, "Do not use any type assertions.", .None) } }
+        "angle-bracket" if is_behind => l.report(a, id, "Use '<$cast>' instead of 'as $cast'.", .None)
+        "as" if !is_behind => l.report(a, id, "Use 'as $cast' instead of '<$cast>'.", with_as(a, id, value, to))
+        _ => {
+            let (option, text) = match a.nodes[value].data {
+                .Object(_) => ("objectLiteralTypeAssertions", "Always prefer const x: T = { ... }.")
+                .Array(_) => ("arrayLiteralTypeAssertions", "Always prefer const x: T[] = [ ... ].")
+                _ => { return }
+            }
+            let allowed = l.choice(option, "allow")
+            if allowed == "allow" || (allowed == "allow-as-parameter" && is_handed_on(a, id)) { return }
+            if is_const_word(a, to) || a.nodes[to].data is .TName { name: "any" | "unknown", .. } { return }
+            l.report(a, id, text, .None)
+        }
+    }
+}
+
+/// Whether the type `id` is the `const` of `as const`.
+priv fn is_const_word(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .TName { name: "const", .. } }
+
+/// Whether the assertion `id` is given to a call, thrown, put into an element, or what a name has when it is given
+/// nothing.
+priv fn is_handed_on(a: syntax.Ast, id: u32) -> bool {
+    let up = around(a, id)
+    match a.nodes[up].data {
+        .Call { .. } | .New { .. } | .Throw(_) | .Param { .. } | .PatItem { .. } | .ShortInit { .. } => true
+        .JsxExpr { spread, .. } => !spread
+        .Assign { op: .Set, .. } => is_pattern(a, up)
+        .Tpl { .. } => a.nodes[a.parent(up)].data is .Tagged { .. }
+        _ => false
+    }
+}
+
+/// `<T>x`, which is the node `id`, as `x as T`. None where a comment would be lost.
+priv fn with_as(a: syntax.Ast, id: u32, value: u32, to: u32) -> Option<Edit> {
+    if has_comment(a, id, a.nodes[id].start, a.nodes[to].start) || has_comment(a, id, a.nodes[to].end, a.nodes[value].start) { return .None }
+    if has_comment(a, id, a.nodes[value].end, a.nodes[id].end) { return .None }
+    let first = if is_loose_before_as(a, value) { "(${a.text(value)})" } else { a.text(value).clone() }
+    let text = "$first as ${a.text(to)}"
+    let is_grouped = a.nodes[a.parent(id)].data is .Paren(_)
+    instead(a, id, if !is_grouped && (is_held_tight(a, id) || type_goes_on(a, id) || is_other_start(a, id, first)) { "($text)" } else { text })
+}
+
+/// Whether `as T` behind the expression `id` would belong to a part of it, or needs parentheses for the plugin.
+priv fn is_loose_before_as(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Binary { op, .. } => !(op is .Shl | .Shr | .UShr | .Add | .Sub | .Mul | .Div | .Mod | .Pow)
+        .Func { kind, .. } => kind is .Arrow
+        // `<T><U>x`: the inner one is still what it was.
+        .As { expr, ty } => a.nodes[ty].start > a.nodes[expr].start
+        .Assign { .. } | .Cond { .. } | .Yield { .. } | .Satisfies { .. } | .Applied { .. } | .ImportCall { .. } => true
+        .Refused { .. } => !a.text(id).starts_with("/")
+        _ => false
+    }
+}
+
+/// Whether what is around the assertion `id` binds at least as tight as `as`. The plugin has parentheses then, also
+/// where they are not needed.
+priv fn is_held_tight(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[a.parent(id)].data {
+        .Unary { .. } | .Step { .. } | .NonNull(_) | .As { .. } | .Satisfies { .. } | .Applied { .. } => true
+        .Call { .. } | .New { .. } | .ImportCall { .. } | .Tagged { .. } | .Member { .. } | .Index { .. } | .Array(_) => true
+        .Func { .. } => true
+        .Binary { op, .. } => op is .Lt | .Gt | .Le | .Ge | .In | .InstanceOf | .Shl | .Shr | .UShr | .Add | .Sub | .Mul | .Div | .Mod | .Pow
+        _ => false
+    }
+}
+
+/// Whether what stands behind the assertion `id` would be read as a part of a type before it: `as T | b`, `as T & b`,
+/// and the `?` of `as T ? -b : c`. The plugin forgets that.
+priv fn type_goes_on(a: syntax.Ast, id: u32) -> bool {
+    let text = a.files[a.file_of(id)].text
+    let at = a.next_mark(id)
+    let next = syntax.byte_at(text, at.to_u64() + 1)
+    match syntax.byte_at(text, at.to_u64()) {
+        '|' => next != '|'
+        '&' => next != '&'
+        '?' => next != '?' && !can_begin_type(a, id, at + 1)
+        _ => false
+    }
+}
+
+/// Whether TypeScript takes what stands from `from` on for a type, and so the `?` before it for that of `a ? b : c`.
+priv fn can_begin_type(a: syntax.Ast, id: u32, from: u32) -> bool {
+    let text = a.files[a.file_of(id)].text
+    let at = a.next_from(id, from)
+    let next = syntax.byte_at(text, at.to_u64() + 1)
+    match syntax.byte_at(text, at.to_u64()) {
+        '+' | '~' | '/' | '#' | '@' => false
+        '-' => next >= '0' && next <= '9'
+        '(' => can_begin_type(a, id, at + 1)
+        _ => !syntax.one_of(["await", "class", "delete", "super", "yield"], first_word(text[at..]))
+    }
+}
+
+/// The word that `text` begins with, or nothing.
+priv fn first_word(text: str) -> str {
+    let end: u64 = 0
+    while syntax.is_word_part(syntax.byte_at(text, end)) { end += 1 }
+    text[..end]
+}
+
+/// Whether `first` in place of the assertion `id` would begin a block, a function or a class there: a statement, the
+/// default export, or what an arrow gives. The plugin forgets that.
+priv fn is_other_start(a: syntax.Ast, id: u32, first: str) -> bool {
+    if !first.starts_with("{") && !syntax.one_of(["async", "class", "function"], first_word(first)) { return false }
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Eval(_) | .ExportDefault(_) => { return true }
+            .Func { body, .. } => { return body == .Some(at) }
+            _ => { if up == at || a.nodes[up].start != a.nodes[id].start { return false } }
+        }
+        at = up
+    }
+}
