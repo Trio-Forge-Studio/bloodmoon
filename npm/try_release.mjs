@@ -16,10 +16,10 @@ const SYSTEMS = ["win32-x64", "linux-x64", "linux-arm64", "darwin-arm64"];
 const ORDER = [...SYSTEMS.map(s => `@rofoundry/bloodmoon-${s}`), "bloodmoon"];
 
 /** Runs a program with `at` as npm's registry. The registry answers meanwhile. */
-function run(program, args, at, input = "") {
+function run(program, args, at, input = "", more = {}) {
 	const rc = path.join(temp, "npmrc");
 	fs.writeFileSync(rc, `registry=${at.url}\n//${new URL(at.url).host}/:_authToken=nothing\n`);
-	const env = { ...process.env, npm_config_registry: at.url, npm_config_userconfig: rc, npm_config_cache: path.join(temp, "cache"), npm_config_update_notifier: "false" };
+	const env = { ...process.env, npm_config_registry: at.url, npm_config_userconfig: rc, npm_config_cache: path.join(temp, "cache"), npm_config_update_notifier: "false", ...more };
 	// Not in GitHub's words, so that npm does not ask GitHub who it is.
 	delete env.GITHUB_ACTIONS;
 	return new Promise(done => {
@@ -42,7 +42,7 @@ async function pack(name, text) {
 	return out;
 }
 
-const publish = (dir, at) => run(process.execPath, [path.join(here, "release.mjs"), "publish", dir], at);
+const publish = (dir, at, more) => run(process.execPath, [path.join(here, "release.mjs"), "publish", dir], at, "", more);
 const servers = [];
 const registry = async () => (servers.push(await serve()), servers.at(-1));
 
@@ -68,6 +68,26 @@ try {
 	went = await publish(one, at);
 	assert.equal(went.status, 0, "again, with all of it there");
 	console.log(`release: goes on after a stop, and is ${version}, latest`);
+
+	const slow = await registry();
+	slow.hold("bloodmoon");
+	went = await publish(one, slow, { RELEASE_WAIT: "2" });
+	assert.equal(went.status, 1, went.said);
+	assert.match(went.said, /does not serve bloodmoon yet/);
+	assert.doesNotMatch(went.said, /is out, tagged/);
+	const again = publish(one, slow, { RELEASE_WAIT: "600" });
+	slow.show("bloodmoon");
+	went = await again;
+	assert.equal(went.status, 0, went.said);
+	const late = await registry();
+	late.hold(ORDER[1]);
+	const waits = publish(one, late, { RELEASE_WAIT: "30" });
+	while (late.packages.size < ORDER.length) await new Promise(done => setTimeout(done, 50));
+	setTimeout(() => late.show(ORDER[1]), 1000);
+	went = await waits;
+	assert.equal(went.status, 0, went.said);
+	assert.match(went.said, /Waiting until it serves them[^]*serves bloodmoon [^]*serves @rofoundry\/bloodmoon-linux-x64 [^]*is out, tagged latest/);
+	console.log("release: says that a version is out only when the registry serves it");
 
 	const later = await registry();
 	later.packages.set("bloodmoon", { name: "bloodmoon", "dist-tags": { latest: "0.0.1" }, versions: { "0.0.1": {} } });

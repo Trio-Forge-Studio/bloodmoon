@@ -100,43 +100,48 @@ pub fn written_again(c: Config, mut f: Finder, path: str) -> Result<str, Problem
     }
 }
 
-/// Notes what the project calls each file of its packages, which are in the folder `modules`.
-pub fn name_packages(mut a: syntax.Ast, modules: str) needs { std.sys.Fs } {
+/// Notes what the project calls each file of its packages, which are in the folder `modules`. One
+/// with `copies` goes by the best name that any of them has.
+pub fn name_packages(mut a: syntax.Ast, modules: str, copies: Map<str, Vec<str>>) needs { std.sys.Fs } {
     let abouts: Map<str, std.json.Value> = Map.new()
     for f in mut a.files {
-        // The files of a package's own packages are not the project's to name.
-        if !rojo.is_under(f.path, modules) || rojo.relative(modules, f.path).contains("node_modules/") { continue }
-        let parts = rojo.relative(modules, f.path).split("/")
-        let count: u64 = if parts[0].starts_with("@") { 2 } else { 1 }
-        if parts.len() <= count { continue }
-        let name = std.text.join(parts.slice(0, count), "/")
-        if !abouts.contains(name) { abouts.insert(name.clone(), package_json(rojo.join(modules, name))) }
-        let about = abouts.lookup(name) ?? .Null
-        if about.get_view("typesVersions") is .Some(_) { continue }
-        // A folder inside with a `package.json` can have a name of its own.
-        let nested = false
-        for i in count + 1..parts.len() {
-            if rojo.is_file(rojo.join(modules, "${std.text.join(parts.slice(0, i), "/")}/package.json")) { nested = true }
+        let best = package_name(f.path, modules, mut abouts)
+        for other in copies.lookup(f.path) ?? [] {
+            if best != "" && !best.contains("/node_modules/") { break }
+            let name = package_name(other, modules, mut abouts)
+            if best == "" || (name != "" && !name.contains("/node_modules/")) { best = move name }
         }
-        if nested { continue }
-        let main = "index.js"
-        for key in ["main", "types", "typings"] {
-            if about.get_view(key) is .Some(v) && v.as_str() is .Some(text) && text != "" { main = text }
-        }
-        let dir = rojo.join(modules, name)
-        let stem = f.path[0..f.path.len() - source_ext(f.path).len()].clone()
-        let entry = rojo.join(dir, main)
-        if bare_name(entry) == stem || (stem == "$entry/index" && about.get_view("type") is .None) {
-            f.module_name = name
-            continue
-        }
-        if stem.ends_with("/index") {
-            let folder = rojo.parent(stem)
-            // A file with the folder's name is what that name would mean.
-            if ![".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json"].any({ e => rojo.is_file("$folder$e") }) { stem = folder }
-        }
-        f.module_name = rojo.relative(modules, stem)
+        if best != "" { f.module_name = move best }
     }
+}
+
+/// What the project calls the file at `path` of a package. A name that goes through the packages of
+/// another package has `/node_modules/` in it. "" when Bloodmoon does not know.
+priv fn package_name(path: str, modules: str, mut abouts: Map<str, std.json.Value>) -> str needs { std.sys.Fs } {
+    if !rojo.is_under(path, modules) { return "" }
+    let .Some(dir) = package_folder(path) else { return "" }
+    if !abouts.contains(dir) { abouts.insert(dir.clone(), package_json(dir)) }
+    let about = abouts.lookup(dir) ?? .Null
+    if about.get_view("typesVersions") is .Some(_) { return "" }
+    // A folder inside with a `package.json` can have a name of its own.
+    let at = rojo.parent(path)
+    while at.len() > dir.len() {
+        if rojo.is_file("$at/package.json") { return "" }
+        at = rojo.parent(at)
+    }
+    let main = "index.js"
+    for key in ["main", "types", "typings"] {
+        if about.get_view(key) is .Some(v) && v.as_str() is .Some(text) && text != "" { main = text }
+    }
+    let stem = path[0..path.len() - source_ext(path).len()].clone()
+    let entry = rojo.join(dir, main)
+    if bare_name(entry) == stem || (stem == "$entry/index" && about.get_view("type") is .None) { return rojo.relative(modules, dir) }
+    if stem.ends_with("/index") {
+        let folder = rojo.parent(stem)
+        // A file with the folder's name is what that name would mean.
+        if ![".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json"].any({ e => rojo.is_file("$folder$e") }) { stem = folder }
+    }
+    rojo.relative(modules, stem)
 }
 
 /// A path without what TypeScript takes for its extension.

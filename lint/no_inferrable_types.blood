@@ -3,23 +3,24 @@ namespace lint
 /// `@typescript-eslint/no-inferrable-types`: a type that the literal behind it says already.
 priv fn no_inferrable_types(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
     match a.nodes[id].data {
-        .Decl { name, ty: .Some(ty), init: .Some(init), .. } => l.inferrable(a, c, (a.nodes[id].start, a.nodes[id].end), name, ty, init)
+        .Decl { name, ty: .Some(ty), init: .Some(init), .. } => l.inferrable(a, c, (a.nodes[id].start, a.nodes[id].end), name, ty, init, true)
         .Param { name, ty: .Some(ty), init: .Some(init), .. } => {
             if l.flag("ignoreParameters", false) || !(a.nodes[a.parent(id)].data is .Func { body: .Some(_), .. }) { return }
             // Without the modifiers and decorators before it.
-            l.inferrable(a, c, (a.nodes[name].start, a.nodes[id].end), name, ty, init)
+            l.inferrable(a, c, (a.nodes[name].start, a.nodes[id].end), name, ty, init, stands_alone(a, a.parent(id)))
         }
         .CField { key, ty: .Some(ty), init: .Some(init), opt, mods, .. } => {
             // Without its type a `readonly` one would have that of the literal.
             if l.flag("ignoreProperties", false) || opt || mods.readonly || mods.is_abstract { return }
-            l.inferrable(a, c, (a.nodes[id].start, a.nodes[id].end), key, ty, init)
+            l.inferrable(a, c, (a.nodes[id].start, a.nodes[id].end), key, ty, init, true)
         }
         _ => {}
     }
 }
 
-/// Reports what stands at `place` when `init` shows that its type is `ty`, which stands behind `name`.
-priv fn Look.inferrable(mut l: Look, a: syntax.Ast, c: check.Checker, place: (u32, u32), name: u32, ty: u32, init: u32) {
+/// Reports what stands at `place` when `init` shows that its type is `ty`, which stands behind `name`. `may_go` is
+/// whether only `init` would say the type then.
+priv fn Look.inferrable(mut l: Look, a: syntax.Ast, c: check.Checker, place: (u32, u32), name: u32, ty: u32, init: u32, may_go: bool) {
     let shown = match a.nodes[bare(a, ty)].data {
         .TName { name: given, .. } => given.clone()
         .TLit(expr) => a.text(expr).clone()
@@ -37,7 +38,7 @@ priv fn Look.inferrable(mut l: Look, a: syntax.Ast, c: check.Checker, place: (u3
     // The colon is the token before the type, and `?` or `!` the one before that.
     let colon = a.nodes[ty].full - 1
     let mark = a.next_from(name, a.nodes[name].end)
-    let fix: Option<Edit> = if is_known == Known.ByName || is_needed(a, value, shown) {
+    let fix: Option<Edit> = if !may_go || is_known == Known.ByName || is_needed(a, value, shown) {
         .None
     } else if mark < colon {
         .Some(Edit { start: mark, end: a.nodes[ty].end, text: a.files[l.file].text[mark + 1..colon].clone() })
@@ -45,6 +46,23 @@ priv fn Look.inferrable(mut l: Look, a: syntax.Ast, c: check.Checker, place: (u3
         .Some(Edit { start: colon, end: a.nodes[ty].end, text: "" })
     }
     l.report_at(place.0, place.1, "Type $shown trivially inferred from a $shown literal, remove type annotation.", fix)
+}
+
+/// Whether nothing around the function `func` says what its parameters are. In `use((n: number = 1) => n)` the
+/// parameter gets its type from `use` when it has none of its own, and not from the 1.
+priv fn stands_alone(a: syntax.Ast, func: u32) -> bool {
+    if a.nodes[func].data is .Func { kind: .Decl, .. } { return true }
+    let at = func
+    loop {
+        at = a.parent(at)
+        match a.nodes[at].data {
+            .CMethod { .. } | .Ctor { .. } => { return true }
+            .Paren(_) | .Object(_) | .Array(_) | .Prop { .. } | .MethodDef { .. } => {}
+            .Decl { name, ty: .None, .. } => { return a.nodes[name].data is .Ident(_) }
+            .CField { ty: .None, .. } => { return true }
+            _ => { return false }
+        }
+    }
 }
 
 /// Whether a variable given `value` has another type without the one that is written: a `const` that
