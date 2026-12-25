@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-alpha.6
+
+- An interface or a class may ask for its own members inside a mapped type in what it extends, as
+  `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`. That member was `never`, and for a class there was a false
+  error, "Type 'Own' recursively references itself as a base type." 0.1.0-alpha.4 and 0.1.0-alpha.5 have this fault.
+
 ## 0.1.0-alpha.5
 
 - With Flamework, the guards for some records took too much. All versions before have this fault, so update if your code has such a type:
