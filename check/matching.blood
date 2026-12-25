@@ -171,8 +171,9 @@ priv fn Checker.tells_some(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 }
 
 /// Whether the two are the same type, or a literal and its primitive.
-priv fn Checker.same_or_base(c: Checker, s: u32, t: u32) -> bool {
-    s == t || (t == STR && c.t.kinds[s] is .StrLit { .. }) || (t == NUM && c.t.kinds[s] is .NumLit { .. }) || (t == BIGINT && c.t.kinds[s] is .BigLit { .. })
+priv fn Checker.same_or_base(mut c: Checker, s: u32, t: u32) -> bool {
+    // A callback that returns `"none"` has just written it.
+    c.t.regular(s) == c.t.regular(t) || (t == STR && c.t.kinds[s] is .StrLit { .. }) || (t == NUM && c.t.kinds[s] is .NumLit { .. }) || (t == BIGINT && c.t.kinds[s] is .BigLit { .. })
 }
 
 /// Whether the two are written as the same generic type.
@@ -309,7 +310,10 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         } else if source == STR || c.t.parts(source).all({ p => c.t.is_unit(p) }) {
             let empty = Shape {}
             for p in c.t.parts(source) {
-                if c.key_from(p) is .Some(k) { empty.props.push(Prop { name: k.0, ty: ANY, opt: false, decl: 0, key: k.1 }) }
+                // TypeScript only looks at strings, and goes by the name of an enum's member.
+                let .StrLit { value, .. } = c.t.plain(p) else { continue }
+                let key: u32 = if c.name_in_enum(a, p) is .Some(own) { c.t.str_lit(own, false) } else { 0 }
+                empty.props.push(Prop { name: value, ty: ANY, opt: false, decl: 0, key })
             }
             if source == STR { empty.str_index = .Some(DEFINED) }
             let held = c.t.object(move empty)

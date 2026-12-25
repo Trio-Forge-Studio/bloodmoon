@@ -219,7 +219,7 @@ pub fn Checker.param_type(mut c: Checker, a: syntax.Ast, sym: u32, decl: u32, ro
             c.annotated_by_itself(root, c.b.syms[sym].name)
             held = ANY
         }
-        if opt { held = c.t.union([held, UNDEFINED]) }
+        if opt && root == decl { held = c.t.union([held, UNDEFINED]) }
     } else if init is .Some(e) {
         if !c.ask(root) { return ANY }
         let given = c.value_type(a, e, .None)
@@ -245,7 +245,7 @@ pub fn Checker.param_circles(mut c: Checker, a: syntax.Ast, decl: u32) {
 }
 
 /// The variables a name or pattern declares.
-priv fn Checker.names_of(c: Checker, a: syntax.Ast, name: u32) -> Vec<u32> {
+pub fn Checker.names_of(c: Checker, a: syntax.Ast, name: u32) -> Vec<u32> {
     let out: Vec<u32> = []
     match a.nodes[name].data {
         .Ident(_) => {
@@ -316,12 +316,18 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
         } else if rest && a.nodes[name].data is .Ident(_) && !has_context(a, func) {
             declared = c.array_of(ANY)
         } else if !rest && !has_context(a, func) {
-            declared = c.pattern_type(a, name)
+            let whole = c.pattern_type(a, name)
+            declared = c.widened_pattern(a, name, whole)
+            // The pattern takes apart what its defaults are, before callers see them.
+            if declared != whole { c.f.raw_defaults.insert(p, (declared, whole)) }
+            c.tell_circled(p)
+        } else if rest && a.nodes[name].data is .ArrPat(_) && !has_context(a, func) {
+            declared = c.rest_pattern_type(a, name)
             c.tell_circled(p)
         }
         let text = pattern_text(a, name)
         if text == guarded && to is .Some(t) { guard = .Some(Guard { param: out.len(), ty: c.type_node(a, t) }) }
-        out.push(SigParam { name: move text, ty: declared, opt: opt || init is .Some(_), rest, filled: init is .Some(_), near: opt && ty is .Some(_) })
+        out.push(SigParam { name: move text, ty: declared, opt: opt || init is .Some(_), rest, filled: init is .Some(_) || (opt && ty is .None && !(a.nodes[name].data is .Ident(_))), near: opt && ty is .Some(_) })
     }
     if guarded == "this" && to is .Some(t) { guard = .Some(Guard { param: THIS_PARAM, ty: c.type_node(a, t) }) }
     let answer = if ret is .Some(r) { c.written_ret(a, sig, r) } else { ANY }
@@ -499,7 +505,12 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
                 if c.i.mode & INFERRING == 0 { c.tell_circled(p) }
                 continue
             }
-            next.params[at - 1].ty = if rest { c.array_of(ANY) } else { c.pattern_type(a, name) }
+            next.params[at - 1].ty = if rest {
+                c.rest_pattern_type(a, name)
+            } else {
+                let whole = c.pattern_type(a, name)
+                c.widened_pattern(a, name, whole)
+            }
             if c.i.mode & INFERRING == 0 { c.tell_circled(p) }
             let _ = c.i.untyped.insert(p)
             for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
@@ -1058,7 +1069,9 @@ priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32) {
         }
         let held = c.t.sigs[sig].params[at].ty
         at += 1
-        if opt { held = c.t.union([held, UNDEFINED]) }
+        // A pattern with names takes apart what is there: that it may be missing is reported.
+        let may_lack = if a.nodes[name].data is .Ident(_) { ty is .Some(_) || !rest } else { ty is .Some(_) && takes_nothing(a, name) }
+        if opt && may_lack { held = c.t.union([held, UNDEFINED]) }
         // The default may use the parameter's own type.
         if a.nodes[name].data is .Ident(_) { c.bind_types(a, name, held) } else if opt { c.report(p, 2463, "A binding pattern parameter cannot be optional in an implementation signature.") }
         if init is .Some(e) {
@@ -1148,7 +1161,7 @@ priv fn Checker.has_code(c: Checker, a: syntax.Ast, func: u32) -> bool {
 /// Whether `node` is the `a` of a literal `{ a = 1 }`, where TypeScript only reads the value.
 pub fn Checker.is_unasked(c: Checker, a: syntax.Ast, node: u32) -> bool {
     let up = a.parent(node)
-    a.nodes[up].data is .ShortInit { name, .. } && name == node && c.diags.any({ d => d.node == up && d.code == 1312 })
+    a.nodes[up].data is .ShortInit { name, .. } && name == node && (c.diags.any({ d => d.node == up && d.code == 1312 }) || c.fl.kept.any({ d => d.node == up && d.code == 1312 }))
 }
 
 /// `return`, with or without a value.

@@ -12,17 +12,26 @@ priv fn is_package_folder(name: str) -> bool {
 
 priv fn has_wildcard(part: str) -> bool { part.contains("*") || part.contains("?") }
 
-/// Whether `name` fits `part`, where `*` is any text and `?` any one byte.
+/// Whether `name` fits `part`, where `*` is any text and `?` any one character.
 priv fn fits(part: str, name: str) -> bool {
     if part.len() == 0 { return name.len() == 0 }
     if part.byte(0) == '*' {
         for i in 0..=name.len() {
-            if fits(part[1..], name[i..]) { return true }
+            if name.is_char_boundary(i) && fits(part[1..], name[i..]) { return true }
         }
         return false
     }
     if name.len() == 0 { return false }
-    (part.byte(0) == '?' || part.byte(0) == name.byte(0)) && fits(part[1..], name[1..])
+    let size = first_size(name)
+    if part.byte(0) == '?' { return fits(part[1..], name[size..]) }
+    first_size(part) == size && part[0..size] == name[0..size] && fits(part[size..], name[size..])
+}
+
+/// How many bytes the first character of `text` takes.
+priv fn first_size(text: str) -> u64 {
+    let size: u64 = 1
+    while !text.is_char_boundary(size) { size += 1 }
+    size
 }
 
 /// Whether an `include` pattern takes the file `path`; both are lists of names.
@@ -52,5 +61,6 @@ test "patterns take what TypeScript's do" {
     assert !includes(all, ["p", "node_modules", "c.ts"]) && !includes(all, ["p", ".git", "c.ts"])
     assert includes(["p", "node_modules", "*"], ["p", "node_modules", "c.ts"])
     assert includes(["a*.spec.?s"], ["abc.spec.ts"]) && !includes(["a*.spec.?s"], ["abc.spec.tsx"])
+    assert includes(["é*.t?"], ["é à.tś"]) && includes(["?.ts"], ["é.ts"]) && !includes(["è.ts"], ["é.ts"])
     assert excludes(["p", "**", "x"], ["p", "a", "x", "b.ts"]) && !excludes(["p", "x"], ["p", "xy"])
 }
