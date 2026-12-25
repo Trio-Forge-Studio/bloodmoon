@@ -24,7 +24,8 @@ Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with
 `rootDirs` and `rbxts`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps) and by the
 bare name of a folder of `typeRoots` (`"react"` for `"@rbxts/react"`), Rojo project
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
-that are copied or removed. Nothing but `include` is written when the code is wrong. As in roblox-ts,
+that are copied or removed. Where the types of a package are its source, or lead to it, that is compiled too, and its Luau put
+beside it. Nothing but `include` is written when the code is wrong. As in roblox-ts,
 the types of Roblox are known by where they are: those that a link or a folder further up brings in
 are types like any other, so `math.clamp` is a value there and not a builtin.
 

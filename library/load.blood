@@ -158,6 +158,11 @@ priv fn Loader.add(mut l: Loader, path: str) needs { std.sys.Fs } fails { Missin
     let real = l.real_file(path)
     if !l.seen.insert(real.clone()) { return }
     let .Some(text) = read_declarations(real) else { fail Missing { code: 6053, text: "File '$path' not found." } }
+    // The types of a package can be its source.
+    if !real.ends_with(".d.ts") && (real.ends_with(".ts") || real.ends_with(".tsx")) {
+        l.modules.push(move real)
+        return
+    }
     // Nobody hears of what a declaration file refers to and is not there.
     if real.ends_with(".d.ts") {
         for r in refs(text) { let _ = try l.follow(real, r) }
@@ -224,10 +229,18 @@ priv fn file_or_dir(path: str) -> Option<str> needs { std.sys.Fs } {
     if read(std.path.join(path, "package.json")) is .Some(about) && types_field(about) is .Some(entry) {
         let to = rojo.normalize(std.path.join(path, entry))
         if entry.ends_with(".d.ts") && is_file(to) { return .Some(to) }
-        if with_extension(without_script_extension(to)) is .Some(found) { return .Some(found) }
-        if with_extension(std.path.join(to, "index")) is .Some(found) { return .Some(found) }
+        // It may name a source, though nothing else here does.
+        if as_source(without_script_extension(to)) is .Some(found) { return .Some(found) }
+        if as_source(std.path.join(to, "index")) is .Some(found) { return .Some(found) }
     }
     with_extension(std.path.join(path, "index"))
+}
+
+priv fn as_source(path: str) -> Option<str> needs { std.sys.Fs } {
+    for ext in [".ts", ".tsx"] {
+        if is_file("$path$ext") { return .Some("$path$ext") }
+    }
+    with_extension(path)
 }
 
 priv fn with_extension(path: str) -> Option<str> needs { std.sys.Fs } {
