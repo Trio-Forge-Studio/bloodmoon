@@ -50,7 +50,7 @@ installs only yours, and nothing is downloaded by a script. So keep optional dep
 
 ```sh
 npx bloodmoon test                  # runs your Jest and TestEZ specs without Studio
-npx bloodmoon lint                  # the rules of eslint-plugin-roblox-ts, and 65 general ones
+npx bloodmoon lint                  # the rules of eslint-plugin-roblox-ts, and many general ones
 npx bloodmoon fmt                   # formats like Prettier 3.10.3
 npx bloodmoon pack -o game.rbxl     # a place or a model, as rojo build makes it
 npx bloodmoon sourcemap -o sourcemap.json
