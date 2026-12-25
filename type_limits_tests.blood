@@ -1,0 +1,20 @@
+namespace bloodmoon
+
+// Types that lead back to themselves where TypeScript 5.9.3, which makes the expected files, crashes.
+// What is expected here is what 7.1.2 says.
+
+test "the keys of a mapped type may ask for the keys of the same one further in" {
+    let flat = "type Flat<S extends object> = { [K in keyof S as K extends string ? S[K] extends object ? `$${K}.$${keyof Flat<S[K]> & string}` : K : never]: 1 };"
+    let user = "type User = { id: number; address: { street: string; at: { x: number } } };"
+    assert compile(syntax.Ast.new(), "t.ts", "$flat\n$user\nconst a: Flat<User> = { id: 1, 'address.street': 1, 'address.at.x': 1 };") is .Ok(_)
+    assert compile(syntax.Ast.new(), "t.ts", "$flat\n$user\nconst a: keyof Flat<User> = 'address.at';") is .Err(why) && why.starts_with("t.ts:3:7: error TS2322: Type '\"address.at\"' is not assignable to type ")
+}
+
+test "a template type that doubles each time stops at TypeScript's limits" {
+    let less = "type Less<N extends number> = N extends 5 ? 4 : N extends 4 ? 3 : N extends 3 ? 2 : N extends 2 ? any : 0;"
+    let grow = "type Grow<N extends number, S extends string> = N extends 0 ? S : Grow<Less<N>, `$${S}_$${S}`>;"
+    for start in ["'a'", "string"] {
+        let made = compile(syntax.Ast.new(), "t.ts", "$less\n$grow\ntype Long = { [P in Grow<5, $start> as `$${P}_key`]: any };")
+        assert made == Result<str, str>.Err("t.ts:3:21: error TS2589: Type instantiation is excessively deep and possibly infinite.\n")
+    }
+}
