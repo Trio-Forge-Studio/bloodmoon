@@ -30,7 +30,11 @@ pub fn Checker.type_applied(mut c: Checker, a: syntax.Ast, id: u32, expr: u32, t
     let before = c.diags.len()
     let ty = c.expr(a, expr, .None)
     let reported = c.diags.len() > before || c.is_lost(a, expr)
+    // Reading `f` may have led here already, and what was found then stays.
+    if c.ops.applied.lookup((id, ty)) is .Some(known) { return known }
+    let calm = c.stir()
     let out = c.apply_type_args(a, id, ty, type_args, reported)
+    if a.nodes[id].data is .TTypeof { .. } && c.is_calm(calm) { c.ops.applied.insert((id, ty), out) }
     if a.nodes[id].data is .TTypeof { .. } && out != ty && c.t.kinds[out] is .Object(_) { c.ops.queries.insert(out, id) }
     out
 }
@@ -137,7 +141,7 @@ priv fn Checker.args_fit(mut c: Checker, a: syntax.Ast, formal: Vec<u32>, args: 
         let .Some(b) = c.bound(a, formal[i]) else { continue }
         let limit = c.subst(a, b, formal, args)
         if !c.assignable(a, args[i], limit) {
-            c.report(nodes[i], 2344, "Type '${c.shown(a, args[i])}' does not satisfy the constraint '${c.shown(a, limit)}'.")
+            c.unbound(a, nodes[i], args[i], limit)
             return false
         }
     }

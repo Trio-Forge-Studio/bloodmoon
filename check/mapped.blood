@@ -493,9 +493,25 @@ pub fn Checker.mapped_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     let root = c.map_root(a, node)
     let keys = c.map_keys(a, ty)
     let .Some(name) = root.renamed else { return keys }
-    if c.is_generic_mapped(a, ty) && (!c.goes_by_key(a, name, root.key) || !c.only_leaves_out(a, ty)) { return c.t.keyof(ty) }
+    if c.is_generic_mapped(a, ty) {
+        if !c.goes_by_key(a, name, root.key) { return c.t.keyof(ty) }
+        // What the names come to may ask for the keys of the same mapped type, one level further in,
+        // without an end. TypeScript 5.9.3 crashes there, and 7.1.2 always leaves such keys open.
+        let around: u64 = 0
+        for n in c.ops.keying {
+            if n == node { around += 1 }
+        }
+        if around == MAX_KEYING { return c.t.keyof(ty) }
+        c.ops.keying.push(node)
+        let same = c.only_leaves_out(a, ty)
+        c.ops.keying.truncate(c.ops.keying.len() - 1)
+        if !same { return c.t.keyof(ty) }
+    }
     c.mapped_names(a, ty)
 }
+
+/// How often the keys of a mapped type may ask for keys of the same one.
+const MAX_KEYING: u64 = 4
 
 /// Whether the `as` of a mapped type gives several keys the names it gives each: TypeScript's
 /// `hasDistributiveNameType`.
