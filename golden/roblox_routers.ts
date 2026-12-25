@@ -1,4 +1,4 @@
-// Remotes by name, animations, enums in switches, stats, overlaps and paths.
+// Remotes by name, animations, enums in switches, stats, overlaps and paths. One of its unions of numbers stands in another order than TypeScript's: `docs/flamework.md` says why at BrickColor.
 type Handler<T extends Callback> = (player: Player, ...args: Parameters<T>) => ReturnType<T>;
 interface Api { buy(id: string, n: number): boolean; name(): string }
 type Keys<T> = { [K in keyof T]: T[K] extends Callback ? K : never }[keyof T];

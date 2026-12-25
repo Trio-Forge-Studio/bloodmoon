@@ -1,5 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Services: messages, purchases, input, tags, tweens and teleports.
+-- Services: messages, purchases, input, tags, tweens and teleports. Three of its unions of numbers stand in another order than TypeScript's: `docs/flamework.md` says why at BrickColor.
 local CollectionService = game:GetService("CollectionService")
 local HttpService = game:GetService("HttpService")
 local MarketplaceService = game:GetService("MarketplaceService")

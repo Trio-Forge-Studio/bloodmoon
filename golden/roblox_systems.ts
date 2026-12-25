@@ -1,4 +1,4 @@
-// Services: messages, purchases, input, tags, tweens and teleports.
+// Services: messages, purchases, input, tags, tweens and teleports. Three of its unions of numbers stand in another order than TypeScript's: `docs/flamework.md` says why at BrickColor.
 const CollectionService = game.GetService("CollectionService");
 const HttpService = game.GetService("HttpService");
 const MarketplaceService = game.GetService("MarketplaceService");
