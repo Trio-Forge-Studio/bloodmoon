@@ -70,6 +70,12 @@ of one, for reasons still to be found (`Options.hands`). `--cores N` makes N gro
 with random mistakes in it. Run it when you make the lowering or the checker remember something new
 from one file to the next.
 
+`node golden/dealt.mjs EXE` looks for the same in more ways: it deals the files of the fixtures, of
+roblox-ts's tests and of the refused cases to two, three or four groups at random, with `--deal SEED`, an
+option that nothing else uses and `--help` does not name. What it prints of a difference has the
+number that brings it back. GitHub deals in the same few ways for every pull request; before a release, run it
+with `--seed new`.
+
 ### The order of evaluation
 
 roblox-ts keeps a value in a variable only when what runs before its use could change it. To
@@ -224,7 +230,8 @@ shows everything that differs in one.
 `node golden/typescript.mjs` does it for TypeScript's own tests, those of one file: it fetches them into
 `oracle/typescript/`, asks roblox-ts once what it makes of each, and counts what differs in
 `golden/typescript.txt`. With a NAME it shows what differs in the tests whose path has it. It is run by
-hand and is no part of the checks before a merge.
+hand and is no part of the checks before a merge. GitHub does it too, for the programs of two runs of the checks:
+`gh workflow run typescript.yml -f run=RUN -f against=OTHER`, where `changed.txt` has the tests that differ between them.
 
 `node bench/run.mjs` times every stage next to stock roblox-ts, and `node bench/run.mjs grow`
 finds what costs more than its share as a program grows.
