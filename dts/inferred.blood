@@ -67,9 +67,11 @@ priv fn is_literal(a: syntax.Ast, id: u32) -> bool {
 /// Writes a type the checker worked out.
 pub fn Writer.of_type(mut w: Writer, a: syntax.Ast, ty: u32) {
     let outer = w.is_made
+    let known = w.params.len()
     w.is_made = true
     w.made_type(a, ty)
     w.is_made = outer
+    if !outer { w.params.truncate(known) }
 }
 
 priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
@@ -112,9 +114,10 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         .BigLit { text, .. } => w.put("${text}n")
         .BoolLit { value, .. } => w.put("$value")
         .Param { sym, name, bound } => {
-            if !w.infers.contains(ty) { return w.named_param(sym, name) }
-            w.put("infer $name")
-            if bound is .Some(b) {
+            if !w.infers.contains(ty) { return w.named_param(a, sym, name) }
+            if w.shown_param(sym) == "" { w.enter_param(name, sym) }
+            w.put("infer ${w.shown_param(sym)}")
+            if bound is .Some(b) && !w.is_implied(a, sym, b) {
                 w.put(" extends ")
                 w.of_type(a, b)
             }
@@ -186,6 +189,16 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
     }
 }
 
+/// Whether the place of an `infer` says what it has to be. TypeScript does not trust the type
+/// arguments of a name in that.
+priv fn Writer.is_implied(mut w: Writer, a: syntax.Ast, sym: u32, bound: u32) -> bool {
+    let decl = w.c.b.syms[sym].decls[0]
+    let up = a.parent(a.parent(decl))
+    while a.nodes[up].data is .TParen(_) { up = a.parent(up) }
+    if a.nodes[up].data is .TName { .. } { return false }
+    w.c.implied_bound(a, decl) == .Some(bound)
+}
+
 /// The alias that made a type, where the file can name it.
 priv fn Writer.alias_of(w: Writer, a: syntax.Ast, ty: u32) -> Option<check.AliasName> {
     let .Some(own) = w.c.t.names.lookup(ty) else { return .None }
@@ -194,22 +207,30 @@ priv fn Writer.alias_of(w: Writer, a: syntax.Ast, ty: u32) -> Option<check.Alias
 }
 
 /// Writes the name of a type parameter.
-priv fn Writer.named_param(mut w: Writer, sym: u32, name: str) {
+pub fn Writer.named_param(mut w: Writer, a: syntax.Ast, sym: u32, name: str) {
     let shown = w.shown_param(sym)
     if shown != "" { return w.put(shown) }
+    // One that an `infer` in a function type names is named again behind that.
+    let decls = w.c.b.syms[sym].decls.clone()
+    if w.leaks || w.is_made && decls.len() > 0 && a.nodes[a.parent(decls[0])].data is .TInfer(_) {
+        w.enter_param(name, sym)
+        return w.put(w.shown_param(sym))
+    }
     if w.takes_param(name) { w.refuse("its type has two type parameters called `$name`") }
     w.put(name)
 }
 
 /// What a type parameter of the functions around is called, or nothing.
 pub fn Writer.shown_param(w: Writer, sym: u32) -> str {
-    for p in w.params {
-        if p.1 == sym && sym != check.NO_SYM { return p.0.clone() }
+    let i = w.params.len()
+    while i > 0 {
+        i -= 1
+        if w.params[i].sym == sym && sym != check.NO_SYM { return w.params[i].name.clone() }
     }
     ""
 }
 
-priv fn Writer.takes_param(w: Writer, name: str) -> bool { w.params.any { p => p.0 == name } }
+priv fn Writer.takes_param(w: Writer, name: str) -> bool { w.params.any { p => p.name == name } }
 
 /// Notes the type parameters of `func`, before it is written. Answers how many there were.
 pub fn Writer.enter_params(mut w: Writer, a: syntax.Ast, func: u32) -> u64 {
@@ -220,15 +241,15 @@ pub fn Writer.enter_params(mut w: Writer, a: syntax.Ast, func: u32) -> u64 {
         let sym = w.c.name_sym(a, p)
         let name = w.c.b.syms[sym].name.clone()
         // What was written stays as it is.
-        if w.is_made { w.enter_param(name, sym) } else { w.params.push((name, sym)) }
+        if w.is_made { w.enter_param(name, sym) } else { w.params.push(Shown { name, sym }) }
     }
     outer
 }
 
 /// What a type is written as, as far as that asks for parentheses.
-priv enum Look { Word, Func, Choice, Union, Inter, Operator, Query }
+pub enum Look { Word, Func, Choice, Union, Inter, Operator, Query }
 
-priv fn Writer.look_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Look {
+pub fn Writer.look_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Look {
     if w.alias_of(a, ty) is .Some(own) { return if own.name == check.KEYOF { .Operator } else { .Word } }
     if w.c.ops.queries.contains(ty) { return .Query }
     if w.shape_of(a, ty) is .Some(at) {
@@ -245,6 +266,7 @@ priv fn Writer.look_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Look {
         }
         .Inter(_) => if w.c.t.is_clash(ty) || w.c.t.branded(ty) is .Some(_) { .Word } else { .Inter }
         .Cond { .. } => .Choice
+        .Mapped { .. } => if w.is_wrapped(a, ty) { .Choice } else { .Word }
         .Param { .. } if w.infers.contains(ty) => .Operator
         .Keyof(_) => .Operator
         .Space { .. } | .ClassOf { .. } => .Query
@@ -255,7 +277,7 @@ priv fn Writer.look_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Look {
 }
 
 /// Writes one type of a union or an intersection.
-priv fn Writer.constituent(mut w: Writer, a: syntax.Ast, ty: u32) {
+pub fn Writer.constituent(mut w: Writer, a: syntax.Ast, ty: u32) {
     let wrap = w.look_of(a, ty) is .Union | .Inter | .Func | .Choice
     if wrap { w.put("(") }
     w.of_type(a, ty)
@@ -263,7 +285,7 @@ priv fn Writer.constituent(mut w: Writer, a: syntax.Ast, ty: u32) {
 }
 
 /// Writes a type behind `keyof`, or `before` a `[`.
-priv fn Writer.operand(mut w: Writer, a: syntax.Ast, ty: u32, before: bool) {
+pub fn Writer.operand(mut w: Writer, a: syntax.Ast, ty: u32, before: bool) {
     let wrap = match w.look_of(a, ty) {
         .Word => false
         .Operator | .Query => before
@@ -274,69 +296,14 @@ priv fn Writer.operand(mut w: Writer, a: syntax.Ast, ty: u32, before: bool) {
     if wrap { w.put(")") }
 }
 
-/// Writes a conditional type that waits for a type parameter.
-priv fn Writer.made_choice(mut w: Writer, a: syntax.Ast, ty: u32) {
-    let .Cond { node, .. } = w.c.t.kinds[ty] else { return }
-    let root = w.c.cond_root(a, node)
-    let sides = w.c.compared(a, ty)
-    let ways = w.c.branches(a, ty)
-    // TypeScript names what is distributed, unless that is a type parameter.
-    if !(w.c.t.kinds[sides.0] is .Param { .. }) && root.spread is .Some(_) { w.refuse("its type is a condition about something filled in") }
-    w.put_in(a, sides.0, w.look_of(a, sides.0) is .Func | .Choice)
-    w.put(" extends ")
-    let outer = std.mem.replace(mut w.infers, root.infers.clone())
-    w.put_in(a, sides.1, w.look_of(a, sides.1) is .Choice)
-    w.infers = move outer
-    w.put(" ? ")
-    w.of_type(a, ways.0)
-    w.put(" : ")
-    w.of_type(a, ways.1)
-}
+/// Writes what a condition asks about.
+pub fn Writer.checked(mut w: Writer, a: syntax.Ast, ty: u32) { w.put_in(a, ty, w.look_of(a, ty) is .Func | .Choice) }
 
 /// Writes a type, in parentheses when `wrap` says so.
-priv fn Writer.put_in(mut w: Writer, a: syntax.Ast, ty: u32, wrap: bool) {
+pub fn Writer.put_in(mut w: Writer, a: syntax.Ast, ty: u32, wrap: bool) {
     if wrap { w.put("(") }
     w.of_type(a, ty)
     if wrap { w.put(")") }
-}
-
-/// Writes a mapped type that waits for a type parameter.
-priv fn Writer.made_map(mut w: Writer, a: syntax.Ast, ty: u32) {
-    let .Mapped { node, .. } = w.c.t.kinds[ty] else { return }
-    let _ = w.c.map_parts(a, ty)
-    let .Some(p) = w.c.t.maps.lookup(ty) else { return }
-    // TypeScript puts such a type in a condition when its keys are no type parameter's any more.
-    if !(w.c.t.kinds[p.keys] is .Param { .. }) && maps_param(w.c, a, node) { w.refuse("its type maps something filled in") }
-    w.put("{ ${p.readonly}[${p.name} in ")
-    if p.lists {
-        w.put("keyof ")
-        w.operand(a, p.keys, false)
-    } else {
-        w.of_type(a, p.keys)
-    }
-    if p.renamed is .Some(n) {
-        w.put(" as ")
-        w.of_type(a, n)
-    }
-    w.put("]${p.opt}: ")
-    w.of_type(a, p.value)
-    w.put("; }")
-}
-
-/// Whether the keys of the mapped type at `node` are written as those of a type parameter, or as
-/// one.
-priv fn maps_param(c: check.Checker, a: syntax.Ast, node: u32) -> bool {
-    let .TMapped { param, .. } = a.nodes[node].data else { return false }
-    let .TypeParam { bound: .Some(keys), .. } = a.nodes[param].data else { return true }
-    let at = keys
-    loop {
-        match a.nodes[at].data {
-            .TParen(inner) => { at = inner }
-            .TKeyof(inner) => { at = inner }
-            .TName { .. } => { return c.b.of[at] != check.NO_SYM && c.b.syms[c.b.of[at]].kind is .TypeParam }
-            _ => { return false }
-        }
-    }
 }
 
 /// The members of a type written in place, or of one that is only its members.
@@ -345,6 +312,7 @@ pub fn Writer.shape_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Option<u32> {
     match kind {
         .Object(at) => .Some(at)
         .Ref { name: "", .. } => .Some(w.c.draw(a, ty))
+        .Mapped { .. } => if w.c.is_generic_mapped(a, ty) { .None } else { .Some(w.c.draw(a, ty)) }
         .Ref { sym, .. } | .ClassOf { sym, .. } if w.is_spelled(a, sym) => .Some(w.c.draw(a, ty))
         _ => .None
     }
@@ -490,6 +458,12 @@ pub fn Writer.is_enum(w: Writer, ty: u32) -> bool {
 /// Writes a type without a name.
 priv fn Writer.object(mut w: Writer, a: syntax.Ast, ty: u32, at: u32) {
     if w.open.contains(at) {
+        // One that an alias is written as is named by it, though it could not be before.
+        let own = match w.c.t.kinds[ty] {
+            .Ref { sym, name, .. } => if name == "" { alias_around(w.c.b, a, w.c.b.syms[sym].decls[0]) } else { sym }
+            _ => if w.c.t.names.lookup(ty) is .Some(alias) { alias.sym } else { check.NO_SYM }
+        }
+        if is_written_as(w.c.b, a, own) && !w.report_unnamed(a, own) { w.refuse("its type names itself, which this file cannot") }
         w.put("/*elided*/ any")
         return
     }
@@ -537,12 +511,26 @@ priv fn Writer.object(mut w: Writer, a: syntax.Ast, ty: u32, at: u32) {
             w.put(";")
             w.end_line()
         }
-        // What a type maps has fields only.
-        let mapped = w.c.t.kinds[ty] is .Mapped { .. }
-        for p in shape.props { w.property(a, p, mapped) }
+        for p in shape.props { w.property(a, p) }
         w.close_block()
     }
     w.open.truncate(w.open.len() - 1)
+}
+
+/// The alias that is declared as the type at `node` and nothing around it.
+priv fn alias_around(b: check.Bound, a: syntax.Ast, node: u32) -> u32 {
+    let at = a.parent(node)
+    while a.nodes[at].data is .TParen(_) { at = a.parent(at) }
+    if a.nodes[at].data is .Alias { name, .. } { b.of[name] } else { check.NO_SYM }
+}
+
+/// Whether the alias `sym` stands for members, a function or a mapped type and nothing around it.
+priv fn is_written_as(b: check.Bound, a: syntax.Ast, sym: u32) -> bool {
+    if sym == check.NO_SYM { return false }
+    let .Alias { ty, .. } = a.nodes[b.syms[sym].decls[0]].data else { return false }
+    let at = ty
+    while a.nodes[at].data is .TParen(inner) { at = inner }
+    a.nodes[at].data is .TObject { .. } | .TFunc(_) | .TNew { .. } | .TMapped { .. }
 }
 
 /// Whether `func` is declared by a statement of a file or a namespace.
@@ -552,21 +540,25 @@ priv fn is_named(a: syntax.Ast, func: u32) -> bool {
     a.nodes[up].data is .File(_) || (a.nodes[up].data is .Block(_) && a.nodes[a.parent(up)].data is .Namespace { .. } | .Global(_))
 }
 
-priv fn Writer.property(mut w: Writer, a: syntax.Ast, p: check.Prop, mapped: bool) {
+priv fn Writer.property(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     let outer = w.around
     // What a pattern says of its parameter is written nowhere as a property.
-    let own = a.file_of(p.decl) == w.file && !(a.nodes[p.decl].data is .PatItem { .. })
+    // What a mapped type gives or a spread made anew has no comments.
+    let own = !p.mapped && !p.copied && a.file_of(p.decl) == w.file && !(a.nodes[p.decl].data is .PatItem { .. })
     let is_field = a.nodes[p.decl].data is .MField { .. } | .CField { .. }
     let end = if own && is_field { w.past(a.nodes[p.decl].end) } else { a.nodes[p.decl].end }
     w.around = if own { (a.nodes[p.decl].full, end) } else { NOWHERE }
-    w.property_alone(a, p, mapped)
+    w.property_alone(a, p)
     w.around = outer
     if own && !(a.nodes[p.decl].data is .MethodDef { .. } | .MMethod { .. } | .CMethod { .. }) { w.after(end) }
     w.end_line()
 }
 
-priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop, mapped: bool) {
+priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     let readonly = p.readonly
+    let mapped = p.mapped
+    // What a type maps has fields only, and so has what a spread made anew.
+    let is_made = mapped || p.copied
     let written: Option<u32> = .None
     let is_method = false
     if !(check.access_of(a, p.decl) is .Public) {
@@ -577,16 +569,25 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop, mappe
             if a.nodes[value].data is .As { ty, .. } && !(a.nodes[ty].data is .TName { name, .. } && name == "const") { written = .Some(ty) }
         }
         .Short(_) => {}
-        .MethodDef { .. } | .MMethod { .. } => { is_method = !mapped }
+        .MethodDef { .. } | .MMethod { .. } => { is_method = !is_made }
         .Accessor { .. } if !(a.nodes[a.parent(p.decl)].data is .Class { .. }) => {}
+        .Param { ty: .Some(t), opt, .. } if mapped => {
+            // TypeScript adds the `undefined` of the parameter, whatever became of it.
+            if opt && !p.opt && w.is_same(a, t, p.ty) {
+                w.put("${if readonly { "readonly " } else { "" }}${w.made_key(a, p)}: ")
+                return w.and_undefined(a, t)
+            }
+        }
         .Param { .. } | .PatItem { .. } => {}
         // One that a mapped type made optional has the `undefined` that adds in its type.
-        .MField { ty, opt, .. } => { written = if p.opt && !opt { .None } else { ty } }
-        .CField { ty, opt, .. } => { written = if p.opt && !opt { .None } else { ty } }
-        .CMethod { .. } => { is_method = !mapped }
+        .MField { ty: .Some(t), opt, .. } => { written = if p.opt && !opt && !(w.c.t.has_undefined(p.ty) && w.c.type_node(a, t) == p.ty) { .None } else { .Some(t) } }
+        .CField { ty: .Some(t), opt, .. } => { written = if p.opt && !opt && !(w.c.t.has_undefined(p.ty) && w.c.type_node(a, t) == p.ty) { .None } else { .Some(t) } }
+        .MField { .. } | .CField { .. } => {}
+        .CMethod { .. } => { is_method = !is_made }
+        _ if p.decl == 0 && is_made => {}
         _ => w.refuse("its type has a property Bloodmoon does not know how to write")
     }
-    if a.file_of(p.decl) == w.file && !(a.nodes[p.decl].data is .PatItem { .. }) { w.lead(a.nodes[p.decl].full, a.nodes[p.decl].start) }
+    if !is_made && a.file_of(p.decl) == w.file && !(a.nodes[p.decl].data is .PatItem { .. }) { w.lead(a.nodes[p.decl].full, a.nodes[p.decl].start) }
     let name = w.made_key(a, p)
     let mark = if p.opt { "?" } else { "" }
     if is_method {
@@ -600,7 +601,12 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop, mappe
     }
     if readonly { w.put("readonly ") }
     w.put("$name$mark: ")
-    if written is .Some(t) && (w.is_same(a, t, p.ty) || p.opt && w.is_same(a, t, w.c.t.without(p.ty, check.UNDEFINED))) {
+    if written is .Some(t) && mapped && p.opt && is_optional(a, p.decl) {
+        let same = w.is_same(a, t, p.ty) && !names_union(mut w.c, a, t) || w.is_same(a, t, w.c.t.without(p.ty, check.UNDEFINED))
+        let adds = !w.c.t.is_exact() || w.c.t.has_undefined(w.c.t.without_missing(p.ty))
+        if same && adds && !(p.ty == check.ANY || p.ty == check.UNKNOWN) { return w.and_undefined(a, t) }
+        if same { w.written(a, t) } else { w.optional(a, p.ty, false) }
+    } else if written is .Some(t) && (w.is_same(a, t, p.ty) || p.opt && w.is_same(a, t, w.c.t.without(p.ty, check.UNDEFINED))) {
         w.written(a, t)
     } else if p.opt {
         w.optional(a, p.ty, false)
@@ -610,11 +616,19 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop, mappe
     w.put(";")
 }
 
+/// A name that a type gives a property.
+priv fn free_key(name: str) -> str {
+    if is_word(name) { return name.clone() }
+    if check.is_numeric(name) { return if name.starts_with("-") { "[$name]" } else { name.clone() } }
+    quoted(name, false)
+}
+
 /// The name of a property that a type nobody wrote has.
 priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
     let key = match a.nodes[p.decl].data {
         .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key
         .PatItem { .. } => { return if is_word(p.name) || check.is_numeric(p.name) { p.name.clone() } else { quoted(p.name, false) } }
+        _ if p.decl == 0 => { return free_key(p.name) }
         _ => { return p.name.clone() }
     }
     match a.nodes[key].data {
@@ -660,11 +674,38 @@ priv fn is_word(text: str) -> bool {
     true
 }
 
+/// Writes the text of a type with one more `undefined`, as the last thing of a property.
+priv fn Writer.and_undefined(mut w: Writer, a: syntax.Ast, id: u32) {
+    let wrap = a.nodes[id].data is .TFunc(_) | .TNew { .. } | .TCond { .. } | .TInter(_)
+    if wrap { w.put("(") }
+    w.written(a, id)
+    w.put(if wrap { ") | undefined;" } else { " | undefined;" })
+}
+
+/// Whether the field `decl` was declared with a `?`.
+priv fn is_optional(a: syntax.Ast, decl: u32) -> bool { a.nodes[decl].data is .MField { opt: true, .. } | .CField { opt: true, .. } }
+
+/// Whether a union is written with the name of another. TypeScript tells it from the same members
+/// put together otherwise.
+priv fn names_union(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .TParen(ty) => names_union(mut c, a, ty)
+        .TUnion(items) => {
+            for i in items {
+                if a.nodes[i].data is .TName { .. } && c.b.of[i] != check.NO_SYM && c.b.syms[c.b.of[i]].kind is .Alias && c.t.is_union(c.type_node(a, i)) { return true }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
 /// Whether the type node `id` stands for `ty` without anything filled in.
 priv fn Writer.is_same(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) -> bool {
     if w.c.type_node(a, id) == ty { return true }
     // Types without a name are new each time, unless a type parameter is given there is one.
-    w.shape_of(a, ty) is .Some(_) && !names_params(w.c, a, id)
+    let own = w.c.type_node(a, id)
+    w.shape_of(a, ty) is .Some(_) && !names_params(w.c, a, id) && w.c.t.show(own) == w.c.t.show(ty)
 }
 
 /// Whether a type node uses a type parameter from outside it.
@@ -723,7 +764,7 @@ pub fn Writer.enter_param(mut w: Writer, name: str, sym: u32) {
         i += 1
         shown = "${name}_$i"
     }
-    w.params.push((shown, sym))
+    w.params.push(Shown { name: shown, sym })
 }
 
 /// Writes the parameters of a signature with something filled in.
@@ -735,7 +776,7 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
         let .Param { sym, name, bound } = w.c.t.kinds[made.type_params[i]].clone() else { continue }
         w.put(if i == 0 { "<" } else { ", " })
         if a.nodes[w.c.b.syms[sym].decls[0]].data is .TypeParam { is_const: true, .. } { w.put("const ") }
-        w.named_param(sym, name)
+        w.named_param(a, sym, name)
         if bound is .Some(b) {
             w.put(" extends ")
             w.of_type(a, b)

@@ -1,0 +1,87 @@
+// Translated from TypeScript's diagnostics.ts of its declaration transformer (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// Errors about what a declaration would have to name and cannot: what a function declares for
+// itself, and what another file keeps to itself.
+
+/// The declaration an error is about: `code` when the name is of another file, two more when it is
+/// of this one.
+priv struct Blamed {
+    code: u32
+    what: str
+}
+
+/// Reports that what is being written has the type or the enum `sym`, as TypeScript does. Answers
+/// whether that is why it cannot be named.
+pub fn Writer.report_unnamed(mut w: Writer, a: syntax.Ast, sym: u32) -> bool {
+    let s = w.c.b.syms[sym].clone()
+    if s.kind is .TypeParam || s.home != check.NO_SYM || !(w.is_in_function(a, sym) || w.is_private(a, sym)) { return false }
+    let home = a.file_of(s.decls[0])
+    if a.nodes[w.at].data is .ExportDefault(_) | .ExportEquals(_) {
+        w.tell(a, w.at, 4082, "Default export of the module has or is using private name '${s.name}'.")
+        return true
+    }
+    if a.nodes[w.at].data is .Extends { .. } {
+        let of = if a.nodes[a.parent(w.at)].data is .Class { name: .Some(n), .. } { Option.Some(a.text(n).clone()) } else { Option<str>.None }
+        if of is .Some(name) {
+            w.tell(a, w.at, 4020, "'extends' clause of exported class '$name' has or is using private name '${s.name}'.")
+        } else {
+            w.tell(a, w.at, 4021, "'extends' clause of exported class has or is using private name '${s.name}'.")
+        }
+        return true
+    }
+    let .Some(by) = w.blamed(a) else { return false }
+    if home == w.file {
+        w.tell(a, w.at, by.code + 2, "${by.what} has or is using private name '${s.name}'.")
+    } else {
+        w.tell(a, w.at, by.code, "${by.what} has or is using name '${s.name}' from external module \"${check.without_ext(a.files[home].path)}\" but cannot be named.")
+    }
+    true
+}
+
+/// Reports that what a function is written to return names the variable `id` of its own body.
+/// Answers whether it did.
+pub fn Writer.report_local(mut w: Writer, a: syntax.Ast, id: u32) -> bool {
+    if !(a.nodes[w.at].data is .Func { .. } | .CMethod { .. }) { return false }
+    let .Some(by) = w.blamed(a) else { return false }
+    w.tell(a, id, by.code + 2, "${by.what} has or is using private name '${a.text(id)}'.")
+    true
+}
+
+/// What the errors about the declaration being written say.
+priv fn Writer.blamed(w: Writer, a: syntax.Ast) -> Option<Blamed> {
+    match a.nodes[w.at].data {
+        .Decl { name, .. } | .PatItem { name, .. } => .Some(Blamed { code: 4023, what: "Exported variable '${a.text(name)}'" })
+        .Func { .. } => .Some(Blamed { code: 4058, what: "Return type of exported function" })
+        .CField { key, mods, .. } => .Some(if mods.is_static { Blamed { code: 4026, what: "Public static property '${a.text(key)}' of exported class" } } else { Blamed { code: 4029, what: "Public property '${a.text(key)}' of exported class" } })
+        .CMethod { mods, .. } => .Some(if mods.is_static { Blamed { code: 4050, what: "Return type of public static method from exported class" } } else { Blamed { code: 4053, what: "Return type of public method from exported class" } })
+        .Param { name, .. } => {
+            let func = a.parent(w.at)
+            let own = "Parameter '${a.text(name)}' of"
+            match a.nodes[a.parent(func)].data {
+                .Ctor { .. } => .Some(Blamed { code: 4061, what: "$own constructor from exported class" })
+                .CMethod { mods, .. } => .Some(if mods.is_static { Blamed { code: 4068, what: "$own public static method from exported class" } } else { Blamed { code: 4071, what: "$own public method from exported class" } })
+                _ => if a.nodes[func].data is .Func { kind: .Decl, .. } { .Some(Blamed { code: 4076, what: "$own exported function" }) } else { .None }
+            }
+        }
+        _ => .None
+    }
+}
+
+/// Adds an error, once.
+priv fn Writer.tell(mut w: Writer, _: syntax.Ast, node: u32, code: u32, text: str) {
+    for d in w.diags {
+        if d.node == node && d.code == code && d.text == text { return }
+    }
+    w.diags.push(check.Diag { node, code, text: text.clone() })
+}
+
+/// Whether a function declares `sym` for itself.
+pub fn Writer.is_in_function(w: Writer, a: syntax.Ast, sym: u32) -> bool {
+    let at = w.c.b.syms[sym].decls[0]
+    while a.parent(at) != at && !(a.nodes[at].data is .File(_)) {
+        at = a.parent(at)
+        if a.nodes[at].data is .Func { .. } { return true }
+    }
+    false
+}
