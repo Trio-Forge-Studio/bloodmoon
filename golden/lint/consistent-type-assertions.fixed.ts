@@ -1,0 +1,58 @@
+// rules: @typescript-eslint/consistent-type-assertions
+declare const a: unknown;
+declare const n: number;
+declare const flag: boolean;
+declare function use(...args: Array<unknown>): number;
+declare class Box { constructor(value?: unknown); value: unknown }
+const kept = a as string;
+const one = a as string;
+const two = ["a", "b"] as const;
+const three = a as string | number;
+const four = { x: 1 } as { x: number };
+const five = a as Array<string>;
+const six = a as () => void;
+const seven = a as string;
+const eight = (a as string).size();
+const nine = n + 1 as number;
+const ten = n << 1 as number;
+const eleven = (n < 1) as unknown;
+const twelve = (n === 1) as unknown;
+const thirteen = (flag ? 1 : 2) as unknown;
+const fourteen = (() => 1) as unknown;
+const fifteen = function () { return 1; } as unknown;
+const sixteen = -n as unknown;
+const seventeen = !flag as unknown;
+const eighteen = use(1) as unknown;
+const nineteen = new Box(1) as unknown;
+const twenty = (n as unknown) as string;
+const twentyOne = (n as unknown) as string;
+const twentyTwo = (n satisfies number) as unknown;
+const twentyThree = (flag && n) as unknown;
+use((a as string));
+use((a as string));
+use(1, (a as string), ...a as Array<string>);
+new Box((a as string));
+const list = [(a as string), (a as string)];
+const object = { x: a as string, [a as string]: 1 };
+const sum = 1 + (a as number);
+const minus = -(a as number);
+const same = a as number === 1;
+const less = (a as number) < 1;
+const both = flag && a as boolean;
+const either = a as boolean || flag;
+const or = a as number | undefined ?? 1;
+const picked = a as boolean ? n : 1;
+const nested = flag ? a as string : a as string;
+const text = `${a as string}`;
+const at = object[("x" as "x")];
+const arrow = () => (a as string);
+const made = () => ({} as Box);
+const sure = a! as string;
+const checked = (a as string) satisfies string;
+function given(x = a as string): string { return x as string; }
+function told(): unknown { return a as string; }
+for (const x of a as Array<string>) print(x);
+if (a as boolean) print(1);
+while (a as boolean) print(1);
+throw a as string;
+export default a as string;

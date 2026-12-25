@@ -239,9 +239,9 @@ pub fn Checker.ret_or_any(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     if c.t.sigs[sig].pending && c.is_asked(c.t.sigs[sig].node) { ANY } else { c.ret_of(a, sig) }
 }
 
-/// Whether a signature was written as a method, whose parameters go both ways.
+/// Whether a signature was written as a method or as the constructor of a class, whose parameters go both ways.
 pub fn Checker.is_method_sig(c: Checker, a: syntax.Ast, sig: u32) -> bool {
-    a.nodes[c.t.sigs[sig].node].data is .Func { kind: .Method, .. }
+    a.nodes[c.t.sigs[sig].node].data is .Func { kind: .Method | .Ctor, .. }
 }
 
 /// The only signature of a type that has nothing else.
@@ -483,11 +483,14 @@ pub fn Checker.function_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) 
     if c.prop(a, ty, name) is .Some(p) { .Some(p) } else { c.member_of_function(a, ty, name) }
 }
 
-/// The property `name` of `Function`, when `ty` can be called and is not `Function` itself.
+/// The property `name` that every function has, or every class, when `ty` is one and not `Function` itself.
 pub fn Checker.member_of_function(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
-    let sym = c.b.lib_type("Function")
-    if sym == NO_SYM || (!c.can_call(a, ty) && c.news_of(a, ty).len() == 0) { return .None }
-    let whole = c.t.reference(sym, "Function", [])
+    let calls = c.can_call(a, ty)
+    if (!calls && c.news_of(a, ty).len() == 0) || c.is_function_type(ty) { return .None }
+    let of = if c.loose_calls { "Function" } else if calls { "CallableFunction" } else { "NewableFunction" }
+    let sym = c.b.lib_type(of)
+    if sym == NO_SYM { return .None }
+    let whole = c.t.reference(sym, of, [])
     if whole == ty { .None } else { c.prop(a, whole, name) }
 }
 
