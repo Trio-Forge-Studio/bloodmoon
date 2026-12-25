@@ -27,6 +27,9 @@
   order of a union's members can differ from roblox-ts's in other places. Data in such a layout that a game saved with an
   earlier Bloodmoon may need that one to be read.
 - It follows `strictFunctionTypes` in `tsconfig.json` also when it is off.
+- It follows `rewriteRelativeImportExtensions` and `allowImportingTsExtensions` in `tsconfig.json`, with which a module can be
+  named as its file: `import { x } from "./x.ts"`. With `declaration`, the names of modules that nobody wrote end as those of the
+  file do, as with roblox-ts: `import("./y.js").Y` in a file that imports from `"./x.js"`.
 - `bloodmoon lint` has two more rules of typescript-eslint, both off until you name them: `consistent-type-assertions` wants
   every `<T>x` as `x as T`, or the other way round, and `no-duplicate-type-constituents` finds a type that is there twice, as in
   `string | number | string`. Both have a fix, the first one only towards `x as T`.
@@ -64,6 +67,8 @@
 - Patterns of a project's own lint rules can say what a class `extends` and `implements`. One more rule to copy uses it,
   `component-outlived`: a component of Flamework that listens to a service and may go on doing so when it is destroyed.
 - They can also say which decorators a class, a method or a field has, as in `@Component($$$) class $_ { }`.
+- A pattern such as `class $_ { $M() { } destroy() { } }` also fits a class that has `destroy` first. Until now `$M` took its
+  place, and the rule said nothing. The same goes for the members of an object.
 
 ## 0.1.0-alpha.3
 
