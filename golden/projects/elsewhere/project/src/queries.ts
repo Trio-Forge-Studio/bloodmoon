@@ -23,3 +23,12 @@ export const r10 = {} as { a: typeof En.A };
 export interface Ri { a: typeof inner }
 export type Rt = { a: typeof inner };
 export function rf(x: typeof inner, y = {} as typeof inner): { z: typeof inner } { return { z: x }; }
+export const r11 = { fn, a: [fn], b: fn as typeof fn | undefined };
+function twice(x: number): number;
+function twice(x: string): string;
+function twice(x: unknown) { return x as never; }
+export const r12 = { twice };
+const listed = { q: 1 };
+class Listed { a = 1; }
+export { listed as l1, listed as l2, Listed as L1, Listed as L2, Listed };
+export const r13 = {} as { a: typeof listed; b: typeof Listed; c: Listed };

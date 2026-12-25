@@ -112,3 +112,27 @@ priv fn plain_access(a: syntax.Ast, id: u32) -> str {
     let .Member { object, name, .. } = a.nodes[id].data else { return a.text(id).clone() }
     "${plain_access(a, object)}.$name"
 }
+
+/// The name for the function declared at `func`, whose type is `shape`. None when nothing here can
+/// name it, and it is written as what it takes and gives.
+pub fn Writer.name_of_function(mut w: Writer, a: syntax.Ast, func: u32, shape: check.Shape) -> Option<str> {
+    if w.c.b.of.len().to_u32() <= func { return .None }
+    let .Func { name: .Some(n), .. } = a.nodes[func].data else { return .None }
+    let sym = w.c.b.of[n]
+    if w.find_name(a, sym, .Value) is .Some(name) { return .Some(name) }
+    if w.reach(a, sym, .Value) is .Some(name) { return .Some(name) }
+    // One with members is a namespace too, which only has its name.
+    if shape.props.len() == 0 && w.is_never_named(a, sym) { return .None }
+    .Some(w.name_of(a, sym, .Value))
+}
+
+/// Whether `sym` is of a file or a namespace that keeps it, or the namespace around it, to itself.
+priv fn Writer.is_never_named(w: Writer, a: syntax.Ast, sym: u32) -> bool {
+    let s = w.c.b.syms[sym].clone()
+    if s.decls.len() == 0 { return false }
+    for d in s.decls {
+        if s.home == check.NO_SYM && a.nodes[d].data is .Namespace { .. } && a.nodes[s.decls[0]].data is .Func { .. } { return false }
+    }
+    if s.home != check.NO_SYM { return w.is_never_named(a, s.home) }
+    home_of(a, s.decls[0]) != a.files[a.file_of(s.decls[0])].root || w.is_private(a, sym)
+}

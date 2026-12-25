@@ -90,3 +90,22 @@ export declare const d13: {
 export declare const d14: {
     q: number;
 } | undefined;
+export declare const d15: {
+    fn: (x: number) => number;
+    a: ((x: number) => number)[];
+    b: ((x: number) => number) | undefined;
+};
+export declare const d16: {
+    twice: {
+        (x: number): number;
+        (x: string): string;
+    };
+};
+export declare const d17: {
+    a: {
+        q: number;
+    };
+    b: typeof import("./queries").L1;
+    c: import("./queries").L1;
+};
+export declare const d18: (x: number) => number;

@@ -23,6 +23,14 @@ local d12 = {
 }
 local d13 = rf(r1.a[1])
 local d14 = r1.b
+local _queries_1 = TS.import(script, script.Parent, "queries")
+local r11 = _queries_1.r11
+local r12 = _queries_1.r12
+local r13 = _queries_1.r13
+local d15 = r11
+local d16 = r12
+local d17 = r13
+local d18 = r11.fn
 return {
 	d1 = d1,
 	d2 = d2,
@@ -35,4 +43,8 @@ return {
 	d12 = d12,
 	d13 = d13,
 	d14 = d14,
+	d15 = d15,
+	d16 = d16,
+	d17 = d17,
+	d18 = d18,
 }

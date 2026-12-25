@@ -10,3 +10,8 @@ export const d11 = { ...({} as Rt) };
 export const d12 = { m: rf };
 export const d13 = rf(r1.a[0]);
 export const d14 = r1.b;
+import { r11, r12, r13 } from "./queries";
+export const d15 = r11;
+export const d16 = r12;
+export const d17 = r13;
+export const d18 = r11.fn;

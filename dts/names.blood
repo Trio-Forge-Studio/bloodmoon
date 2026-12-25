@@ -126,7 +126,10 @@ pub fn Writer.name_of(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meanin
 
 /// TypeScript looks from the inside out, and in the file prefers any import that leads to the
 /// name, the first one first.
-pub fn Writer.find_name(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning) -> Option<str> {
+pub fn Writer.find_name(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning) -> Option<str> { w.find_path(a, sym, what, false) }
+
+/// The same, for a namespace on the way to something that it `holds`.
+priv fn Writer.find_path(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning, holds: bool) -> Option<str> {
     let name = w.c.b.syms[sym].name.clone()
     let decl = w.c.b.syms[sym].decls[0]
     let home = w.c.b.syms[sym].home
@@ -164,18 +167,18 @@ pub fn Writer.find_name(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Mean
         }
         let whole = w.meant(near, .Space)
         if whole == check.NO_SYM { continue }
+        // Its file may export it by another name.
+        if home == check.NO_SYM && w.renamed(a, whole, sym, holds) is .Some(there) {
+            w.need(a, near)
+            return .Some("$other.$there")
+        }
         if w.c.b.member_of(whole, name, what) == .Some(sym) {
             w.need(a, near)
             return .Some("$other.$name")
         }
-        // Its file may export it by another name.
-        if home == check.NO_SYM && w.renamed(a, whole, sym) is .Some(there) {
-            w.need(a, near)
-            return .Some("$other.$there")
-        }
     }
     if home != check.NO_SYM {
-        let .Some(outer) = w.find_name(a, home, .Space) else { return .None }
+        let .Some(outer) = w.find_path(a, home, .Space, true) else { return .None }
         return .Some("$outer.$name")
     }
     if !scope.contains(name) && w.c.b.globals.look(name, what) == .Some(sym) { .Some(name) } else { .None }

@@ -95,4 +95,25 @@ export type Rt = {
 export declare function rf(x: typeof inner, y?: typeof inner): {
     z: typeof inner;
 };
-export {};
+export declare const r11: {
+    fn: typeof fn;
+    a: (typeof fn)[];
+    b: typeof fn | undefined;
+};
+declare function twice(x: number): number;
+declare function twice(x: string): string;
+export declare const r12: {
+    twice: typeof twice;
+};
+declare const listed: {
+    q: number;
+};
+declare class Listed {
+    a: number;
+}
+export { listed as l1, listed as l2, Listed as L1, Listed as L2, Listed };
+export declare const r13: {
+    a: typeof listed;
+    b: typeof Listed;
+    c: Listed;
+};

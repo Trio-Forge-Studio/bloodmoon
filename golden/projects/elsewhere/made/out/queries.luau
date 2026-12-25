@@ -94,6 +94,37 @@ local function rf(x, y)
 		z = x,
 	}
 end
+local r11 = {
+	fn = fn,
+	a = { fn },
+	b = fn,
+}
+local function twice(x)
+	return x
+end
+local r12 = {
+	twice = twice,
+}
+local listed = {
+	q = 1,
+}
+local Listed
+do
+	Listed = setmetatable({}, {
+		__tostring = function()
+			return "Listed"
+		end,
+	})
+	Listed.__index = Listed
+	function Listed.new(...)
+		local self = setmetatable({}, Listed)
+		return self:constructor(...) or self
+	end
+	function Listed:constructor()
+		self.a = 1
+	end
+end
+local r13 = {}
 return {
 	fp = fp,
 	rf = rf,
@@ -110,4 +141,12 @@ return {
 	r8 = r8,
 	r9 = r9,
 	r10 = r10,
+	r11 = r11,
+	r12 = r12,
+	l1 = listed,
+	l2 = listed,
+	L1 = Listed,
+	L2 = Listed,
+	Listed = Listed,
+	r13 = r13,
 }

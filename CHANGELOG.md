@@ -5,6 +5,8 @@
 - With `declaration`, the declaration files keep comments wherever roblox-ts keeps them, also between the words of a line. Classes
   with members such as `[name] = 1`, whose name is only known when the program runs, get declarations; until now they were
   refused. An object with such a property is written `[name]: number`, as by roblox-ts, and no longer `[x: string]: number`.
+- With `declaration`, an inferred type may come from another file whose names the file does not import, such as `typeof x` or a
+  member named by a `unique symbol`. This was refused, and is now written as roblox-ts writes it, or refused where it does.
 
 ## 0.1.0-alpha.3
 
