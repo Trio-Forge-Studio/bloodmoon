@@ -101,7 +101,8 @@ priv fn Checker.finds_this(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
     if decls.any({ d => a.nodes[d].data is .Class { .. } }) { return true }
     for d in decls {
         let .Interface { bases, members, .. } = a.nodes[d].data else { continue }
-        if members.any({ m => a.text(m).contains("this") && writes_this(a, m) }) { return true }
+        let text: view str = a.files[a.file_of(d)].text[0..]
+        if members.any({ m => may_write_this(text[a.nodes[m].start..a.nodes[m].end]) && writes_this(a, m) }) { return true }
         for base in a.list(bases) {
             let up = c.b.of[base]
             if up == NO_SYM || !c.b.syms[up].decls.any({ x => a.nodes[x].data is .Interface { .. } }) { return true }
@@ -110,6 +111,17 @@ priv fn Checker.finds_this(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
         }
     }
     false
+}
+
+/// Whether `this` stands in `text` other than as a parameter, `(this: Part)`, as all methods of Roblox's
+/// classes have it.
+priv fn may_write_this(text: str) -> bool {
+    let at: u64 = 0
+    loop {
+        let i = text.find_from("this", at) catch { std.NotFound { .. } => { return false } }
+        at = i + 4
+        if i == 0 || at == text.len() || text.byte(i - 1) != '(' || text.byte(at) != ':' { return true }
+    }
 }
 
 /// Whether the type `this` is written under `id`: `this is T` writes it too.
