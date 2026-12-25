@@ -23,8 +23,12 @@
   refused, because we asked `make` for `Item | undefined`; roblox-ts asks for `Item`.
 - Half of a character, as `"\uD83D"`, is read as in JavaScript: two halves that meet are one character. In a `const enum` such a
   text came out as Luau that does not load. `Uppercase` and `Lowercase` follow JavaScript also for letters such as `ß`.
-- Small projects with many installed packages build faster: what a package holds that the project does not lead to is only
-  looked through for what it declares to all files. alpha.4 read all of it as if it were imported.
+- Small projects with many installed packages build faster, for example in 0.20 instead of 0.23 s for a small one (Linux, one
+  core): what a package holds that the project does not lead to is only looked through for what it declares to all files. alpha.4
+  read all of it as if it were imported.
+- Projects with very large unions, or that often look up single properties of strings or numbers, take less processor time for a
+  full build: 11 to 26 % less in the four public projects where we measured it.
+- Some small projects need less memory to build on Linux: 62 instead of 77 MB for one with Flamework.
 
 A known fault, new in 0.1.0-alpha.4:
 
