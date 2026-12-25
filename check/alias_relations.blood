@@ -10,12 +10,29 @@ pub struct AliasArgs {
     pub how: Vec<u8>
 }
 
-/// Whether `x` fits `y` because both are the same alias, with arguments that fit.
-pub fn Checker.relate_aliases(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> bool {
-    if !c.can_be_alias(x) || !c.can_be_alias(y) { return false }
-    if c.r.marked.contains(x) || c.r.marked.contains(y) { return false }
-    let .Some(pair) = c.alias_args(a, x, y) else { return false }
-    c.relate_args(a, rel, pair.args, pair.wanted, pair.how, 0) != NO
+/// Whether `x` fits `y`, where both are the same alias and its arguments tell.
+pub fn Checker.relate_aliases(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, state: u8) -> Option<u8> {
+    if !c.can_be_alias(x) || !c.can_be_alias(y) { return .None }
+    if c.r.marked.contains(x) || c.r.marked.contains(y) { return .None }
+    let .Some(pair) = c.alias_args(a, x, y) else { return .None }
+    let out = c.relate_args(a, rel, pair.args, pair.wanted, pair.how, state)
+    if out == NO && !settles(pair) { return .None }
+    .Some(out)
+}
+
+/// Whether arguments that do not fit settle it. Else what the alias stands for is compared.
+priv fn settles(pair: AliasArgs) -> bool {
+    for i in 0..pair.how.len() {
+        if pair.how[i] & (UNMEASURABLE | UNRELIABLE) != 0 || (pair.how[i] & 7 == COVARIANT && pair.wanted[i] == VOID) { return false }
+    }
+    true
+}
+
+/// The same for an error, which goes by what is inside when a parameter goes both ways.
+pub fn Checker.told_by_args(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> Option<AliasArgs> {
+    if !c.can_be_alias(x) || !c.can_be_alias(y) || c.r.marked.contains(x) || c.r.marked.contains(y) { return .None }
+    let .Some(pair) = c.alias_args(a, x, y) else { return .None }
+    if settles(pair) && !pair.how.any({ v => v & 7 == 0 }) { .Some(pair) } else { .None }
 }
 
 priv fn Checker.can_be_alias(c: Checker, ty: u32) -> bool { c.t.kinds[ty] is .Mapped { .. } | .Cond { .. } | .Object(_) | .Ref { name: "", .. } }
