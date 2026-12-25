@@ -459,3 +459,23 @@ build, then memory.
   always go back to the system. Set where a build splits, that limit may have grown while files were read, so the saving may be smaller
   there, and both have to be set. Not measured. It is not built either: Blood lets a C function (`mallopt`) be provided only in `main`, and
   to hand it down to the split some 13 functions and over a hundred `provide` lines of tests would have to name it.
+- **Two groups from 12,000 nodes of the program's own code, three from 40,000**, measured with a program of #463 whose split can be set (b3f58113), full builds
+  in turns in a new process, load 2 to 4, medians of 15 (100 files), 11 (small), 9 (medium), 4 (large). Wall / CPU / peak against one core:
+
+  | | nodes | 2 | 3 | 4 |
+  |---|---|---|---|---|
+  | 100 files | 24,185 | 0.84 / 1.23 / 1.11 | 0.89 / 1.51 / 1.28 | |
+  | small | 54,280 | 0.78 / 1.20 / 1.19 | 0.80 / 1.53 / 1.33 | 0.76 / 1.55 / 1.49 |
+  | medium | 113,246 | 0.79 / 1.19 / 1.27 | 0.67 / 1.28 / 1.39 | 0.67 / 1.45 / 1.56 |
+  | large | 374,938 | 0.79 / 1.13 / 1.18 | 0.65 / 1.18 / 1.30 | 0.62 / 1.45 / 1.43 |
+
+  A fourth group wins nothing certain at 171,000 and 243,000 nodes. On large that is being measured again.
+- **How the files are split** matters on large only. With four groups, medians of 8: as many nodes in each 1,646 ms, by characters with nine tenths of a fair
+  share for the first group 1,483, with a whole share 1,546. Dealing files out in small pieces wins nothing more.
+- **Memory that is touched for the first time is most of the time in the system.** Large, one core: 47,420 page faults, 0.36 s. Four groups: 79,077 faults,
+  0.6 to 1.0 s. A group more is paid in time for its memory too.
+- **Tried and dropped: letting glibc's heaps grow by 64 MiB at a time** (`MALLOC_TOP_PAD_`). A first series showed 12 % less on large, a second one an hour later
+  1 % (1,700 and 1,679 ms). In the first the system had free blocks of 2 MiB to give (51,407 and 34,091 faults), in the second none (79,077 and 79,225).
+  That alone shifts a series by about 10 %, so keep the page faults beside the times.
+- **Dealing the files to groups at random finds what one split hides.** On a42909a6, before #485, six ways of six crash on the benchmark game. On 8d1da11f,
+  7,160 comparisons with one core over 140 ways show no difference in files, errors or their order (`golden/dealt.mjs`, #509).
