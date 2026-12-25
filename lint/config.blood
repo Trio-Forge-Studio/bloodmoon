@@ -109,7 +109,17 @@ priv fn check_option(rule: About, name: str, value: std.json.Value) fails { Uncl
     for (option, words) in rule.texts {
         if option != name { continue }
         if value.as_str() is .Some(word) && words.contains(word) { return }
+        if rule.or_flags.contains(name) && value.as_bool() is .Some(_) { return }
         fail Unclear { text: "takes ${std.text.join(["\"$w\"" for w in words], " or ")} as \"$name\"" }
+    }
+    for (option, words) in rule.lists {
+        if option != name { continue }
+        if !value.is_array() { fail Unclear { text: "takes a list as \"$name\"" } }
+        for i in 0..value.len() {
+            if value.at_view(i) is .Some(one) && one.as_str() is .Some(word) && words.contains(word) { continue }
+            fail Unclear { text: "takes only ${std.text.join(["\"$w\"" for w in words], ", ")} in \"$name\"" }
+        }
+        return
     }
     if rule.patterns.contains(name) {
         let .Some(text) = value.as_str() else { fail Unclear { text: "takes a pattern as \"$name\"" } }
@@ -211,6 +221,12 @@ test "settings that mean nothing are refused" {
     assert shown("{ \"lint\": { \"rules\": { \"roblox-ts/no-null\": [1, { \"a\": 1 }] } } }") == "/p/bloodmoon.json: error: \"roblox-ts/no-null\" has no option \"a\""
     assert shown("{ \"lint\": { \"rules\": { \"prefer-const\": [1, { \"destructuring\": \"some\" }] } } }") == "/p/bloodmoon.json: error: \"prefer-const\" takes \"any\" or \"all\" as \"destructuring\""
     assert shown("{ \"lint\": { \"rules\": { \"prefer-const\": [1, { \"ignoreReadBeforeAssign\": 1 }] } } }") == "/p/bloodmoon.json: error: \"prefer-const\" takes true or false as \"ignoreReadBeforeAssign\""
+    let loops = "{ \"lint\": { \"recommended\": false, \"rules\": { \"no-constant-condition\": [1, { \"checkLoops\": VALUE }] } } }"
+    assert shown(loops.replace("VALUE", "false")) == "no-constant-condition:warn" && shown(loops.replace("VALUE", "\"all\"")) == "no-constant-condition:warn"
+    assert shown(loops.replace("VALUE", "\"some\"")).contains("takes \"all\" or \"allExceptWhileTrue\" or \"none\" as \"checkLoops\"")
+    let empty = "{ \"lint\": { \"recommended\": false, \"rules\": { \"@typescript-eslint/no-empty-function\": [1, { \"allow\": VALUE }] } } }"
+    assert shown(empty.replace("VALUE", "[\"methods\", \"getters\"]")) == "@typescript-eslint/no-empty-function:warn"
+    assert shown(empty.replace("VALUE", "true")).contains("takes a list as \"allow\"") && shown(empty.replace("VALUE", "[\"method\"]")).contains("in \"allow\"")
     let unused = "{ \"lint\": { \"rules\": { \"@typescript-eslint/no-unused-vars\": [1, { OPTION }] } } }"
     assert shown(unused.replace("OPTION", "\"argsIgnorePattern\": 1")) == "/p/bloodmoon.json: error: \"@typescript-eslint/no-unused-vars\" takes a pattern as \"argsIgnorePattern\""
     assert shown(unused.replace("OPTION", "\"argsIgnorePattern\": \"(?i)a\"")).contains("cannot read \"argsIgnorePattern\": what is at character 1 has no meaning here")
