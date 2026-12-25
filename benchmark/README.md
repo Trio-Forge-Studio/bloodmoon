@@ -25,22 +25,27 @@ large game a scenario takes longer, so leave that for a machine of its own.
 
 ## The figures on the website
 
-[bloodmoon-rbx.dev](https://bloodmoon-rbx.dev) shows a full build of the medium game: 594 TypeScript files, on a shared
-Linux server, the median of 5 builds each. They are of 24 December 2026, with roblox-ts 3.0.0-dev-d850993, rbxts-rs 0.1.7 and
-flamework-rs 0.1.5, and the Bloodmoon of that day (`results/medium-plain.md`, `results/medium-flamework.md`).
-What the bars there do not say:
+[bloodmoon-rbx.dev](https://bloodmoon-rbx.dev) shows a full build of the medium game: 594 TypeScript files, on a quiet Linux
+server, the median of 5 builds each. They are of 25 December 2026, with roblox-ts 3.0.0-dev-d850993, rbxts-rs 0.1.7, flamework-rs
+0.1.5 and Bloodmoon 0.1.0-alpha.2 from npm.
 
-- **[rbxts-rs](https://github.com/rbxts-rs/rbxts-rs) is another native compiler for roblox-ts games, and a fast one.** On the
-  large game, of 2,401 files, it is ahead of Bloodmoon: 3.4 s against 5.4 s (`results/large-plain.md`).
-- **With Flamework it is ahead too**: 1.3 s against 2.9 s for a full build, and 0.4 s against 2.7 s after a small edit.
+- **[rbxts-rs](https://github.com/rbxts-rs/rbxts-rs) is the fastest for a full build**, at every size: 0.52 s against Bloodmoon's 0.89 s
+  for the medium game, 0.30 against 0.47 s for the small one, and 1.26 against 2.87 s for the large one of 2,401 files. It works on
+  several cores, and Bloodmoon 0.1.0-alpha.2 worked on one. All could use 8.
+- **With Flamework, flamework-rs is ahead too**: 0.65 s against 1.17 s for a full build, and 0.21 against 0.93 s after a small edit.
   It builds Flamework 2, the other two Flamework 1.
-- **Its Luau differs from that of roblox-ts** in 33 of the 596 files, on purpose, as it documents. Bloodmoon's is the
+- **Bloodmoon is ahead when nothing changed** (0.02 against 0.21 s), and without Flamework after a change in the body of a
+  file that many others use (0.19 against 0.46 s).
+- **The Luau of rbxts-rs differs from that of roblox-ts** in 33 of the 596 files, on purpose, as it documents. Bloodmoon's is the
   same in all of them.
-- **Other programs ran on the machine**, which slows rbxts-rs most, as it uses several cores. Without Flamework its
-  builds took 1.2 to 3.4 s, and Bloodmoon's 1.6 to 1.8 s.
+- **Other programs** on the server used about a quarter of a core. A build during which they used more than half a core was
+  made again.
+
+**Corrected on 25 December 2026.** The figures before were from a busy machine: 2.5 s for rbxts-rs and 1.6 s for Bloodmoon. The load
+slowed rbxts-rs most, as it works on several cores, and hid that it is ahead.
 
 [How fast it is](https://bloodmoon-rbx.dev/docs/speed/) has the other scenarios. The website reads its figures from
-`results/` by itself; those here are written by hand, so a new series of the medium or the large game changes them too.
+`results/` by itself; those here are written by hand, so a new series changes them too.
 
 ## The check before a merge
 
