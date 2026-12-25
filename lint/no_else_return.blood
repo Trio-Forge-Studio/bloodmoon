@@ -23,7 +23,9 @@ priv fn no_else_return(mut l: Look, a: syntax.Ast, id: u32) {
 
 /// Reports `other`, what the `else` of `owner` does. `first` is the `if` that begins the chain.
 priv fn Look.needless_else(mut l: Look, a: syntax.Ast, first: u32, owner: u32, other: u32) {
-    l.report(a, other, "Unnecessary 'else' after 'return'.", without_else(a, first, owner, other))
+    l.learn_names(a)
+    let fix = without_else(l.names, a, first, owner, other)
+    l.report(a, other, "Unnecessary 'else' after 'return'.", fix)
 }
 
 /// Whether the statement `id` stands in a list, so that another can stand behind it.
@@ -56,15 +58,15 @@ priv fn ends_in_return(a: syntax.Ast, id: u32) -> bool {
 
 /// The fix that leaves what stands behind the `else`. It writes the whole function, as ESLint does, so
 /// that no other fix touches it in the same round.
-priv fn without_else(a: syntax.Ast, first: u32, owner: u32, other: u32) -> Option<Edit> {
+priv fn without_else(n: Names, a: syntax.Ast, first: u32, owner: u32, other: u32) -> Option<Edit> {
     let .If { yes, .. } = a.nodes[owner].data else { return .None }
     let whole = a.files[a.file_of(other)].text
     let start = a.nodes[other].start
     let end = a.nodes[other].end
     let is_block = false
-    if a.nodes[other].data is .Block(stmts) {
+    if a.nodes[other].data is .Block(_) {
         is_block = true
-        if !are_free(a, first, names_of_list(a, stmts)) { return .None }
+        if !are_free(n, a, first, other) { return .None }
     }
     // Without the `else`, a line may belong to the one above.
     let opens = whole.byte((if is_block { a.next_from(other, start + 1) } else { start }).to_u64())
@@ -96,120 +98,25 @@ priv fn without_else(a: syntax.Ast, first: u32, owner: u32, other: u32) -> Optio
 /// Whether a line that begins with `c` can belong to the one above.
 priv fn joins(c: u8) -> bool { c is '[' | '(' | '/' | '+' | '`' | '-' }
 
-/// Whether `names` can be declared where the `if` `id` stands: nothing there is called so, and nothing
-/// around it that has the name is used there.
-priv fn are_free(a: syntax.Ast, id: u32, names: Vec<str>) -> bool {
+/// Whether all that the block `inner` declares can be declared where the `if` `id` stands: nothing there is
+/// called so, and nothing from around it that has the name is used there.
+priv fn are_free(n: Names, a: syntax.Ast, id: u32, inner: u32) -> bool {
+    let names: Vec<str> = []
+    for one in n.names {
+        if n.scopes[one.scope].node == inner { names.push(one.text.clone()) }
+    }
     if names.len() == 0 { return true }
-    let list = a.parent(id)
-    let scope = list
-    let known: Vec<str> = []
-    match a.nodes[list].data {
-        .Case { .. } => {
-            scope = a.parent(list)
-            if a.nodes[scope].data is .Switch { cases, .. } {
-                for one in cases { if a.nodes[one].data is .Case { stmts, .. } { known.append_move(names_of_list(a, stmts)) } }
-            }
-        }
-        .Block(stmts) | .File(stmts) => known.append_move(names_of_list(a, stmts))
-        _ => { return false }
+    let scope = n.scope_at(a, a.parent(id))
+    let home = n.scopes[scope].home
+    let up = n.scopes[scope].up
+    let is_caught = scope != home && a.nodes[n.scopes[up].node].data is .Catch { .. }
+    for name in names {
+        if n.own(scope, name) is .Some(_) || (is_caught && n.own(up, name) is .Some(_)) { return false }
+        // A `var` in a block belongs to the function, and still keeps others from its name there.
+        if n.own(home, name) is .Some(at) && n.names[at].defs.any({ d => a.within(d.node, n.scopes[scope].node) }) { return false }
     }
-    let from = a.nodes[scope].start
-    let up = a.parent(scope)
-    match a.nodes[up].data {
-        .Func { kind, params, type_params, .. } => {
-            scope = up
-            from = if kind == syntax.FuncKind.Arrow { a.nodes[up].start } else { opening(a, up) }
-            for p in params { if a.nodes[p].data is .Param { name, .. } { add_names(a, name, mut known) } }
-            for p in a.list(type_params) { if a.nodes[p].data is .TypeParam { name, .. } { known.push(a.text(name)) } }
-        }
-        .Catch { decl: .Some(decl), .. } => { if a.nodes[decl].data is .Decl { name, .. } { add_names(a, name, mut known) } }
-        _ => {}
-    }
-    if names.any({ n => known.contains(n) }) { return false }
-    !has_var(a, scope, scope, names) && !uses_from_outside(a, scope, scope, from, names)
-}
-
-/// Whether a `var` under `id`, in the same function as `scope`, declares one of `names`.
-priv fn has_var(a: syntax.Ast, id: u32, scope: u32, names: Vec<str>) -> bool {
-    match a.nodes[id].data {
-        .Func { .. } | .Class { .. } => { if id != scope { return false } }
-        .Var { kind: .Var, decls, .. } => {
-            let own: Vec<str> = []
-            for d in decls { if a.nodes[d].data is .Decl { name, .. } { add_names(a, name, mut own) } }
-            if own.any({ n => names.contains(n) }) { return true }
-        }
-        _ => {}
-    }
-    a.children(id).any { child => has_var(a, child, scope, names) }
-}
-
-/// Whether something under `id` has one of `names` and means one that is not declared under `scope`,
-/// behind `from`. This goes by the names in the file: one that no block inside declares comes from outside.
-priv fn uses_from_outside(a: syntax.Ast, id: u32, scope: u32, from: u32, names: Vec<str>) -> bool {
-    let shown = match a.nodes[id].data {
-        .Ident(name) => name.clone()
-        .TName { name, .. } => name.clone()
-        _ => ""
-    }
-    if shown != "" && a.nodes[id].start >= from && names.contains(shown) && is_reference(a, id) && !is_declared_inside(a, id, scope, shown) { return true }
-    a.children(id).any { child => uses_from_outside(a, child, scope, from, names) }
-}
-
-/// Whether the name `id` is no key and declares nothing.
-priv fn is_reference(a: syntax.Ast, id: u32) -> bool {
-    match a.nodes[a.parent(id)].data {
-        .Prop { key, .. } | .MethodDef { key, .. } | .CMethod { key, .. } | .CField { key, .. } | .Accessor { key, .. } | .EnumMember { key, .. } => key != id
-        .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } => key != id
-        .Decl { name, .. } | .Param { name, .. } | .TypeParam { name, .. } | .Interface { name, .. } | .Alias { name, .. } | .Enum { name, .. } | .Namespace { name, .. } => name != id
-        .Func { name, .. } | .Class { name, .. } => name != .Some(id)
-        .PatItem { key, name, .. } => name != id && key != .Some(id)
-        _ => true
-    }
-}
-
-/// Whether something between the reference `id` and `scope` declares `name`.
-priv fn is_declared_inside(a: syntax.Ast, id: u32, scope: u32, name: str) -> bool {
-    let at = id
-    while at != scope {
-        at = a.parent(at)
-        let known: Vec<str> = []
-        match a.nodes[at].data {
-            .Block(stmts) => known.append_move(names_of_list(a, stmts))
-            .Switch { cases, .. } => { for one in cases { if a.nodes[one].data is .Case { stmts, .. } { known.append_move(names_of_list(a, stmts)) } } }
-            .For { init: .Some(init), .. } | .ForOf { init, .. } => known.append_move(names_of_list(a, [init]))
-            .Catch { decl: .Some(decl), .. } => { if a.nodes[decl].data is .Decl { name: own, .. } { add_names(a, own, mut known) } }
-            .Func { name: own, params, type_params, .. } => {
-                if own is .Some(o) && at != scope { known.push(a.text(o)) }
-                for p in params { if a.nodes[p].data is .Param { name: one, .. } { add_names(a, one, mut known) } }
-                for p in a.list(type_params) { if a.nodes[p].data is .TypeParam { name: one, .. } { known.push(a.text(one)) } }
-            }
-            .Class { name: .Some(own), .. } => known.push(a.text(own))
-            _ => {}
-        }
-        if known.contains(name) { return true }
-    }
-    false
-}
-
-/// The names that the statements `stmts` declare for their own block: not those of a `var`.
-priv fn names_of_list(a: syntax.Ast, stmts: Vec<u32>) -> Vec<str> {
-    let out: Vec<str> = []
-    for s in stmts {
-        match a.nodes[s].data {
-            .Var { kind, decls, .. } if kind != syntax.VarKind.Var => { for d in decls { if a.nodes[d].data is .Decl { name, .. } { add_names(a, name, mut out) } } }
-            .Func { name: .Some(name), .. } | .Class { name: .Some(name), .. } => out.push(a.text(name))
-            .Enum { name, .. } | .Interface { name, .. } | .Alias { name, .. } | .Namespace { name, .. } => out.push(a.text(name))
-            _ => {}
-        }
-    }
-    out
-}
-
-/// Adds the names that the pattern `id` declares, or that it is.
-priv fn add_names(a: syntax.Ast, id: u32, mut out: Vec<str>) {
-    match a.nodes[id].data {
-        .Ident(name) => out.push(name.clone())
-        .ObjPat(items) | .ArrPat(items) => { for i in items { if a.nodes[i].data is .PatItem { name, .. } { add_names(a, name, mut out) } } }
-        _ => {}
+    !n.uses.any { u =>
+        let is_own = if u.name is .Some(at) { n.is_inside(n.names[at].scope, scope) } else { false }
+        !is_own && n.is_inside(u.from, scope) && names.contains(used_name(a, u.id))
     }
 }

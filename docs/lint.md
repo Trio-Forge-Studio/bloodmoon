@@ -313,7 +313,8 @@ same, also in its spaces.
    presets. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask of types,
    `lint/asked.blood` what the place of an expression asks for, `lint/what_waits.blood` what is a promise,
    `lint/same_code.blood` whether two expressions are the same, and `Look.learn_names` who declares, reads and
-   writes each name of the file. ESLint's tree has no parentheses: `bare` and `around` step over them.
+   writes each name of the file: `lint/names_of_a_file.blood` answers every question about names. ESLint's tree
+   has no parentheses: `bare` and `around` step over them.
 3. `blood test lint/golden_tests.blood`, then the table above.
 4. `node oracle-lint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
    `golden/public.json`: rule, place and text of every problem.
