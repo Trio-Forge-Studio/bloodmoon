@@ -387,9 +387,8 @@ of `restrict-template-expressions` and `typesToIgnore` of `no-unnecessary-type-a
 `no-floating-promises` asks for `void save()` where nobody waits on purpose, and `no-void`, which is on, says no to
 it. A project with both needs `"no-void": ["error", { "allowAsStatement": true }]`.
 
-Where a program has an error of types, such as a name that nobody declares, the real `no-unsafe-…` rules speak of an
-"error typed value" or a "type that cannot be resolved". Here that is an `any` like others. The compiler says what is
-wrong.
+Where a program reads a property that a type does not have, the real `no-unsafe-…` rules speak of an "error typed value" or a
+"type that cannot be resolved". Here that is an `any` like others. The compiler says what is wrong.
 
 `@typescript-eslint/ban-ts-comment` takes `ts-expect-error`, `ts-ignore`, `ts-nocheck` and `ts-check`, each with `true`,
 `false` or `"allow-with-description"`, and `minimumDescriptionLength`. The object `{ "descriptionFormat": "..." }` is
