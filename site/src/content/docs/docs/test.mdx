@@ -1,0 +1,212 @@
+---
+title: Test your code
+description: "Write a test for your game and run it in the terminal with bloodmoon test, without opening Studio: a first test, what of Roblox is there, and what is not."
+---
+
+import { Printed } from "../../../components/docs";
+import { repo } from "../../../lib/site";
+
+At the end of this page your game has its first test, and one command says whether it still passes.
+
+A test is a small piece of code that calls yours and checks the answer. You keep it beside your code, and it
+tells you when a later change breaks something. `bloodmoon test` runs all of them in your terminal, in
+Roblox's own Luau, without opening Studio.
+
+We continue with the game of [Your first game](/docs/first-game/).
+
+If you have tests already, written for `@rbxts/jest-globals` or for TestEZ, go to [Run them](#3-run-it): they work as
+they are.
+
+## 1. Install the functions for tests
+
+```sh
+npm install --save-dev @rbxts/jest-globals
+```
+
+This package gives you `describe`, `it` and `expect`. It is Jest, a well-known way to write tests, made for Roblox.
+
+## 2. Write a test
+
+Make the file `src/shared/moon.spec.ts`, beside `moon.ts`:
+
+```ts title="src/shared/moon.spec.ts"
+import { describe, expect, it } from "@rbxts/jest-globals";
+import { createMoon, moveMoon } from "./moon";
+
+describe("the moon", () => {
+	it("hangs in the air", () => {
+		const moon = createMoon();
+		expect(moon.Anchored).toBe(true);
+	});
+
+	it("stays near the spawn", () => {
+		const moon = createMoon();
+		for (let i = 0; i < 100; i++) {
+			moveMoon(moon);
+			expect(moon.Position.Magnitude).toBeLessThan(50);
+		}
+	});
+});
+```
+
+- **The name of the file** ends in `.spec.ts` or `.test.ts`, or in `.tsx` instead of `.ts`. That is how Bloodmoon finds
+  it. There is nothing to set.
+- **`describe`** gives a group of tests a name.
+- **`it`** is one test. Its name says what should be true.
+- **`expect`** compares. `toBe` asks for the same value, `toBeLessThan` for a smaller number.
+
+The first test makes a moon and asks whether it is anchored, since it would fall otherwise. The second moves it a hundred
+times.
+
+## 3. Run it
+
+```sh
+npx bloodmoon test
+```
+
+```txt
+PASS src/shared/moon.spec.ts (2 tests, 15 ms)
+
+Files: 1 passed, 1 total
+Tests: 2 passed, 2 total
+Time:  220 ms
+```
+
+`PASS` means that every test of the file is fine. Your folder `out/` was not touched.
+
+To have a short name for it, add `"test": "bloodmoon test"` to the `scripts` in `package.json`. Then `npm run test` does the
+same.
+
+## 4. See one fail
+
+In `src/shared/moon.ts`, write `false` where it says `moon.Anchored = true`, save, and run the tests again:
+
+```txt
+FAIL src/shared/moon.spec.ts (2 tests, 14 ms)
+
+  ● the moon › hangs in the air
+
+    expect(received).toBe(expected)
+
+    Expected: true
+    Received: false
+
+      5 |   it("hangs in the air", () => {
+      6 |     const moon = createMoon();
+    > 7 |     expect(moon.Anchored).toBe(true);
+      8 |   });
+      9 |
+
+      at src/shared/moon.spec.ts:7
+
+
+Files: 1 failed, 1 total
+Tests: 1 failed, 1 passed, 2 total
+Time:  446 ms
+```
+
+Read it from the top: the file, the test that failed, what it expected and what it got, and the line of your TypeScript. Write
+`true` again, and the test passes.
+
+When your code has an error that [the build](/docs/build-and-watch/) would show, you see that error instead, and no test runs.
+
+## Run only some
+
+| Command | What it runs |
+|---|---|
+| `npx bloodmoon test` | All tests |
+| `npx bloodmoon test moon` | Those in files with `moon` in their path |
+| `npx bloodmoon test -t hangs` | Those with `hangs` in their name |
+| `npx bloodmoon test -w` | All of them, then after each save those that use what changed |
+
+`-w` goes on until you press `Ctrl+C`. The command ends with 0 when all pass and with 1 when one fails, so
+[GitHub Actions](/docs/github-actions/#check-more-than-the-build) turns red with it.
+
+## Tests written for TestEZ
+
+TestEZ is the older way to write tests on Roblox. Its tests run too:
+
+```ts title="src/shared/moon.spec.ts"
+/// <reference types="@rbxts/testez/globals" />
+import { createMoon } from "./moon";
+
+export = () => {
+	describe("the moon", () => {
+		it("hangs in the air", () => {
+			expect(createMoon().Anchored).to.equal(true);
+		});
+	});
+};
+```
+
+The package is `@rbxts/testez`.
+
+## Leave the tests out of the game
+
+A build turns the tests into Luau too, so they end up in the game. Nothing runs them there. To leave them out, add this line to
+`default.project.json`, below `name`:
+
+```json title="default.project.json"
+"globIgnorePaths": ["**/*.spec.luau"],
+```
+
+`bloodmoon test` finds them all the same.
+
+## What of Roblox is there
+
+The Luau that runs your tests is Roblox's own. The rest of Roblox is imitated:
+
+| Part | What your test finds |
+|---|---|
+| Instances | Properties with Roblox's usual values, children, attributes, tags and their events |
+| Values | `Vector3`, `CFrame`, `Color3`, `UDim2`, `TweenInfo`, `Enum` and the like |
+| Time | `task` and the clocks. Time passes at once: `task.wait(3)` takes no real time |
+| Players | Players and their characters. There is nobody until the test adds somebody |
+| Remotes | `RemoteEvent` and `RemoteFunction`. The test is server and client at once, so a remote reaches the same place |
+| Tweens | `TweenService`, by the same clock |
+| `HttpService` | JSON and GUIDs, but no requests |
+
+Each file of tests gets a new, empty world.
+
+## What is not there
+
+Ray casts, paths, the size of texts, data stores and the network are not there. A test that asks for one fails, and says which:
+
+<Printed
+	lines={["src/shared/ray.spec.ts:4: WorldRoot:Raycast does not exist in bloodmoon test. Mock it, or run this spec in Roblox."]}
+/>
+
+To mock something is to put a function of your own in its place, for the test alone. `jest.fn()` makes one that also remembers
+how it was called.
+
+**There is no physics.** A part stays where you put it, and nothing falls or touches by itself.
+
+Not supported: snapshots, coverage, tests written for `@rbxts/lunit`, and packages that come as Roblox model files, such as
+React before 17.3. `bloodmoon test` does not run tests in Studio either.
+
+## A test that passes here can fail in Roblox
+
+The imitation is close, but it is not Roblox. So play the game too before you publish. These differ:
+
+- **Speed.** The time in a test is not real, so do not measure how fast something is.
+- **`expect(promise).rejects.toThrow("text")`** takes any reason here. Jest on Roblox wants an error of its own kind, and fails
+  with a plain text.
+- **`mockResolvedValue` and `mockRejectedValue`** work here. Jest on Roblox does not have them.
+
+And some tests fail here that pass there. An error in `task.spawn`, or in a function connected to an event, fails the test that is
+running. Roblox only writes it to the Output.
+
+<p>The <a href={`${repo}/blob/main/testing/notes/differences.md`}>whole list</a> is in the repository.</p>
+
+## If it does not work
+
+**`no spec files, whose names end in .spec.ts or .test.ts`.** There is no such file in the project. If it goes on with **`with that in their
+path`**, none has the text you typed after `test`.
+
+**`Cannot find module '@rbxts/jest-globals'`.** Do [step 1](#1-install-the-functions-for-tests).
+
+**`Exceeded timeout of 5000 ms for the test`.** The test waited for more than five seconds of the game's time, for example with
+`task.wait(10)`. Give it more, in milliseconds, after the function: `it("waits long", () => { … }, 20000)`.
+
+**`bloodmoon test` is still being built.** Your Bloodmoon is older than this page. Update it with
+`npm install --save-dev bloodmoon@latest`.

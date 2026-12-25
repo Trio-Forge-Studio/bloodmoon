@@ -9,3 +9,4 @@ export { default as SetAside } from "./SetAside.astro";
 export { default as Mistake } from "./Mistake.astro";
 export { default as Flow } from "./Flow.astro";
 export { default as SpeedTable } from "./SpeedTable.astro";
+export { default as Printed } from "./Printed.astro";
