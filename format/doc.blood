@@ -65,6 +65,12 @@ pub const NO_PARTS: Parts = Parts {}
 pub struct Docs {
     pub nodes: Vec<Doc>
     priv lists: Vec<u32>
+    /// The texts of one ASCII character that were made, by that character.
+    priv signs: Vec<u32> = []
+    /// The round of `propagate_breaks` that was last in each document, and how many there were:
+    /// a file with many templates has many.
+    priv seen: Vec<u32> = []
+    priv rounds: u32 = 0
     /// How many group ids were given out.
     pub groups: u32 = 0
 }
@@ -113,12 +119,27 @@ priv fn Docs.add(mut d: Docs, move doc: Doc) -> u32 {
 
 pub fn Docs.text(mut d: Docs, s: str) -> u32 {
     if s == "" { return EMPTY }
+    let sign = s.byte(0)
+    if s.len() == 1 && sign < 0x80 {
+        if d.signs.len() == 0 { for _ in 0..0x80 { d.signs.push(EMPTY) } }
+        if d.signs[sign] == EMPTY { d.signs[sign] = d.add(.Text { text: s.clone(), width: width(s).to_u32() }) }
+        return d.signs[sign]
+    }
     d.add(.Text { text: s.clone(), width: width(s).to_u32() })
 }
 
 pub fn Docs.concat(mut d: Docs, parts: [u32]) -> u32 {
     let ids = d.ids(parts)
     d.add(.Concat(ids))
+}
+
+/// `concat` of the parts that are not `EMPTY`.
+pub fn Docs.concat_some(mut d: Docs, parts: [u32]) -> u32 {
+    let from = d.lists.len().to_u32()
+    for part in parts {
+        if part != EMPTY { d.lists.push(part) }
+    }
+    d.add(.Concat(Parts { from, count: d.lists.len().to_u32() - from }))
 }
 
 pub fn Docs.indent(mut d: Docs, contents: u32) -> u32 { d.add(.Indent(contents)) }
@@ -235,8 +256,8 @@ priv fn Docs.find(d: Docs, root: u32, any_line: bool) -> bool {
 /// Prettier's `propagateBreaks`: a group with a hard line or a broken group inside breaks, unless it
 /// is a conditional one. Each group is entered once.
 pub fn Docs.propagate_breaks(mut d: Docs, root: u32) {
-    let seen: Vec<bool> = []
-    for _ in 0..d.nodes.len() { seen.push(false) }
+    d.rounds += 1
+    while d.seen.len() < d.nodes.len() { d.seen.push(0) }
     // A negative entry leaves the group of that index.
     let stack: Vec<i64> = [root.to_i64()]
     let groups: Vec<u32> = []
@@ -253,8 +274,8 @@ pub fn Docs.propagate_breaks(mut d: Docs, root: u32) {
             .Group { contents, states, conditional, .. } => {
                 groups.push(id)
                 stack.push(-(id.to_i64()) - 1)
-                if seen[id] { continue }
-                seen[id] = true
+                if d.seen[id] == d.rounds { continue }
+                d.seen[id] = d.rounds
                 if conditional {
                     let list = d.list(states)
                     let i = list.len()

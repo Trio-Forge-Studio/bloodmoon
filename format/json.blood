@@ -1,0 +1,272 @@
+namespace format
+
+// JSON and JSON5, for config files.
+
+priv struct JsonReader {
+    text: str
+    at: u64 = 0
+    /// JSON5: comments, names without quotes and the like.
+    is_loose: bool
+    depth: u64 = 0
+}
+
+const INFINITY: f64 = 1.0 / 0.0
+/// Deeper than any config file, and not so deep that reading it could overflow.
+const MOST_DEPTH: u64 = 200
+
+/// Reads JSON, or JSON5 with `is_loose`.
+pub fn read_json(text: str, is_loose: bool) -> Setting fails { Unsupported } {
+    let r = JsonReader { text: text.clone(), is_loose }
+    let value = r.value()?
+    r.skip()?
+    if r.at < r.text.len() { r.wrong()? }
+    value
+}
+
+priv fn JsonReader.peek(r: JsonReader) -> u8 { if r.at < r.text.len() { r.text.byte(r.at) } else { 0 } }
+
+/// Always fails, with what stands here.
+priv fn JsonReader.wrong(r: JsonReader) fails { Unsupported } {
+    let text = "Unexpected end of the file"
+    if r.at < r.text.len() {
+        let c = std.text.from_scalar(std.text.decode_char(r.text, r.at).c)
+        text = "Unexpected token ${std.json.encode(c)}"
+    }
+    fail Unsupported { at: r.at.to_u32(), text }
+}
+
+priv fn JsonReader.skip(mut r: JsonReader) fails { Unsupported } {
+    while r.at < r.text.len() {
+        let c = r.peek()
+        if c is ' ' | '\t' | '\n' | '\r' {
+            r.at += 1
+            continue
+        }
+        if !r.is_loose { return }
+        if c == '/' && r.text.matches_at(r.at, "//") {
+            while r.at < r.text.len() && !is_line_end(std.text.decode_char(r.text, r.at).c) { r.at += std.text.decode_char(r.text, r.at).len }
+        } else if c == '/' && r.text.matches_at(r.at, "/*") {
+            let .Ok(end) = try r.text.find_from("*/", r.at + 2) else {
+                r.at = r.text.len()
+                r.wrong()?
+                return
+            }
+            r.at = end + 2
+        } else {
+            let next = std.text.decode_char(r.text, r.at)
+            if !is_js_space(next.c) { return }
+            r.at += next.len
+        }
+    }
+}
+
+priv fn is_line_end(c: u32) -> bool { c == 10 || c == 13 || c == 0x2028 || c == 0x2029 }
+
+priv fn JsonReader.value(mut r: JsonReader) -> Setting fails { Unsupported } {
+    r.skip()?
+    let c = r.peek()
+    if c == '{' || c == '[' {
+        if r.depth >= MOST_DEPTH { fail Unsupported { at: r.at.to_u32(), text: "It is nested too deep" } }
+        r.depth += 1
+        let value = if c == '{' { r.map()? } else { r.list()? }
+        r.depth -= 1
+        return value
+    }
+    if c == '"' || (c == '\'' && r.is_loose) { return .Text(r.string()?) }
+    if r.takes_word("null") { return .Null }
+    if r.takes_word("true") { return .Bool(true) }
+    if r.takes_word("false") { return .Bool(false) }
+    .Number(r.number()?)
+}
+
+/// Steps over a word when it stands here on its own.
+priv fn JsonReader.takes_word(mut r: JsonReader, word: str) -> bool {
+    let end = r.at + word.len()
+    if !r.text.matches_at(r.at, word) || (end < r.text.len() && r.text.byte(end) < 128 && is_name_byte(r.text.byte(end))) { return false }
+    r.at = end
+    true
+}
+
+priv fn is_name_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b == '$' || b == '\\' || b >= 128 }
+
+priv fn JsonReader.map(mut r: JsonReader) -> Setting fails { Unsupported } {
+    r.at += 1
+    let entries: Vec<SettingEntry> = []
+    while true {
+        r.skip()?
+        if r.peek() == '}' && (entries.len() == 0 || r.is_loose) { break }
+        let name = ""
+        if r.peek() == '"' || (r.peek() == '\'' && r.is_loose) {
+            name = r.string()?
+        } else {
+            let from = r.at
+            while r.is_loose && r.at < r.text.len() && is_name_byte(r.peek()) && !(r.at == from && std.text.is_ascii_digit(r.peek())) {
+                if r.peek() >= 128 || r.peek() == '\\' { fail Unsupported { at: r.at.to_u32(), text: "Names like this one are only supported in quotes" } }
+                r.at += 1
+            }
+            if r.at == from { r.wrong()? }
+            name = r.text[from..r.at].clone()
+        }
+        r.skip()?
+        if r.peek() != ':' { r.wrong()? }
+        r.at += 1
+        let value = r.value()?
+        set_entry(mut entries, name, value)
+        r.skip()?
+        if r.peek() == '}' { break }
+        if r.peek() != ',' { r.wrong()? }
+        r.at += 1
+        r.skip()?
+        if r.peek() == '}' && !r.is_loose { r.wrong()? }
+    }
+    r.at += 1
+    .Map(entries)
+}
+
+priv fn JsonReader.list(mut r: JsonReader) -> Setting fails { Unsupported } {
+    r.at += 1
+    let items: Vec<Setting> = []
+    while true {
+        r.skip()?
+        if r.peek() == ']' && (items.len() == 0 || r.is_loose) { break }
+        items.push(r.value()?)
+        r.skip()?
+        if r.peek() == ']' { break }
+        if r.peek() != ',' { r.wrong()? }
+        r.at += 1
+    }
+    r.at += 1
+    .List(items)
+}
+
+priv fn JsonReader.string(mut r: JsonReader) -> str fails { Unsupported } {
+    let quote = r.peek()
+    r.at += 1
+    let out = std.bytes.Bytes.new()
+    while true {
+        if r.at >= r.text.len() { r.wrong()? }
+        let c = r.peek()
+        if c == quote { break }
+        if c == '\\' {
+            r.at += 1
+            r.escape(mut out)?
+            continue
+        }
+        if (c < 32 && !r.is_loose) || c == '\n' || c == '\r' { r.wrong()? }
+        out.push_byte(c)
+        r.at += 1
+    }
+    r.at += 1
+    std.text.from_utf8_lossy(out)
+}
+
+/// What stands after a backslash.
+priv fn JsonReader.escape(mut r: JsonReader, mut out: std.bytes.Bytes) fails { Unsupported } {
+    if r.at >= r.text.len() { r.wrong()? }
+    let c = r.peek()
+    if c == 'u' || (c == 'x' && r.is_loose) {
+        r.at += 1
+        let code = r.hex(if c == 'u' { 4 } else { 2 })?
+        if code >= 0xD800 && code < 0xDC00 && r.text.matches_at(r.at, r"\u") {
+            r.at += 2
+            let low = r.hex(4)?
+            if low >= 0xDC00 && low < 0xE000 { code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00) }
+        }
+        if code >= 0xD800 && code < 0xE000 { fail Unsupported { at: r.at.to_u32(), text: "Half a character is not supported" } }
+        out.push_str(std.text.from_scalar(code))
+        return
+    }
+    let one: u8 = match c {
+        'b' => 8
+        'f' => 12
+        'n' => 10
+        'r' => 13
+        't' => 9
+        '"' | '\\' | '/' => c
+        _ => 0
+    }
+    if one == 0 {
+        if !r.is_loose { r.wrong()? }
+        if c == '\r' && r.text.matches_at(r.at, "\r\n") {
+            r.at += 2
+            return
+        }
+        if c >= '1' && c <= '9' { r.wrong()? }
+        if c == '0' && r.at + 1 < r.text.len() && std.text.is_ascii_digit(r.text.byte(r.at + 1)) { r.wrong()? }
+        let next = std.text.decode_char(r.text, r.at)
+        r.at += next.len
+        // A line break after a backslash is nothing.
+        if is_line_end(next.c) { return }
+        if c == 'v' { out.push_byte(11) } else if c == '0' { out.push_byte(0) } else { out.push_str(std.text.from_scalar(next.c)) }
+        return
+    }
+    out.push_byte(one)
+    r.at += 1
+}
+
+priv fn JsonReader.hex(mut r: JsonReader, size: u64) -> u32 fails { Unsupported } {
+    let value: u32 = 0
+    for _ in 0..size {
+        let .Some(digit) = hex_digit(r.peek().to_u32()) else {
+            r.wrong()?
+            return 0
+        }
+        value = value * 16 + digit
+        r.at += 1
+    }
+    value
+}
+
+priv fn JsonReader.digits(mut r: JsonReader) -> u64 {
+    let from = r.at
+    while std.text.is_ascii_digit(r.peek()) { r.at += 1 }
+    r.at - from
+}
+
+priv fn JsonReader.number(mut r: JsonReader) -> f64 fails { Unsupported } {
+    let is_negative = r.peek() == '-'
+    if is_negative || (r.peek() == '+' && r.is_loose) { r.at += 1 }
+    let value = r.size()?
+    if is_negative { 0.0 - value } else { value }
+}
+
+/// A number without its sign.
+priv fn JsonReader.size(mut r: JsonReader) -> f64 fails { Unsupported } {
+    if r.is_loose && r.takes_word("Infinity") { return INFINITY }
+    if r.is_loose && r.takes_word("NaN") { return INFINITY - INFINITY }
+    let from = r.at
+    if r.is_loose && (r.text.matches_at(r.at, "0x") || r.text.matches_at(r.at, "0X")) {
+        r.at += 2
+        let value: f64 = 0.0
+        let first = r.at
+        while hex_digit(r.peek().to_u32()) is .Some(digit) {
+            value = value * 16.0 + digit.to_f64()
+            r.at += 1
+        }
+        if r.at == first { r.wrong()? }
+        return value
+    }
+    let is_zero = r.peek() == '0'
+    let whole = r.digits()
+    if whole == 0 && !(r.is_loose && r.peek() == '.') { r.wrong()? }
+    if is_zero && whole > 1 {
+        r.at = from + 1
+        r.wrong()?
+    }
+    let text = if whole == 0 { "0" } else { r.text[from..r.at].clone() }
+    if r.peek() == '.' {
+        r.at += 1
+        let start = r.at
+        let count = r.digits()
+        if count == 0 && !(r.is_loose && whole > 0) { r.wrong()? }
+        if count > 0 { text.push(".${r.text[start..r.at]}") }
+    }
+    if r.peek() == 'e' || r.peek() == 'E' {
+        let start = r.at
+        r.at += 1
+        if r.peek() == '+' || r.peek() == '-' { r.at += 1 }
+        if r.digits() == 0 { r.wrong()? }
+        text.push(r.text[start..r.at])
+    }
+    std.num.parse_f64(text) catch { std.Malformed { .. } => fail Unsupported { at: from.to_u32(), text: "This number is not supported" } }
+}

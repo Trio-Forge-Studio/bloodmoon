@@ -1,0 +1,87 @@
+namespace format
+
+/// Runs the command in a folder of files, and gives the exit code, what it printed and what it said.
+priv fn run_command(args: str) -> (u8, str, str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let words = [w.clone() for w in args.split(" ") if w != ""]
+    let code = format_command(words[..])
+    (code, std.sys.Stdio.Capture.stdout_text() ?? "", std.sys.Stdio.Capture.stderr_text() ?? "")
+}
+
+priv fn put_source(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+test "only files that change are written, and nothing else stays behind" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        put_source("/p/a.ts", "let a = 'x'")?
+        put_source("/p/b.ts", "let b = 1;\n")?
+        put_source("/p/node_modules/c.ts", "let c = 1")?
+        let checked = run_command("/p --check")
+        assert checked.0 == 1
+        assert checked.1 == "/p/a.ts\n"
+        assert checked.2 == "Checked 2 files, 1 not formatted\n"
+        assert std.sys.Fs.read_text("/p/a.ts")? == "let a = 'x'"
+        let ran = run_command("/p")
+        assert ran.0 == 0
+        assert ran.2 == "Formatted 1 file of 2\n"
+        assert std.sys.Fs.read_text("/p/a.ts")? == "let a = \"x\";\n"
+        assert std.sys.Fs.read_text("/p/node_modules/c.ts")? == "let c = 1"
+        assert std.sys.Fs.list("/p")?.len() == 3
+        assert run_command("/p --check").0 == 0
+    }
+}
+
+test "a file with an error stays, and the others are formatted" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        put_source("/p/a.ts", "let = = 1")?
+        put_source("/p/b.ts", "b")?
+        let ran = run_command("/p")
+        assert ran.0 == 2
+        assert ran.2.contains("a.ts:1:")
+        assert ran.2.contains("1 file left alone")
+        assert std.sys.Fs.read_text("/p/a.ts")? == "let = = 1"
+        assert std.sys.Fs.read_text("/p/b.ts")? == "b;\n"
+    }
+}
+
+test "nothing is written when a config file is wrong" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        put_source("/p/a.ts", "a")?
+        put_source("/p/z/b.ts", "b")?
+        put_source("/p/z/.prettierrc", "semi: 1")?
+        assert run_command("/p").0 == 2
+        assert std.sys.Fs.read_text("/p/a.ts")? == "a"
+    }
+}
+
+test "a byte order mark and the ends of lines" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        put_source("/p/a.ts", "\u{FEFF}a\r\nb\r\n")?
+        put_source("/p/.prettierrc", "endOfLine: auto")?
+        assert run_command("/p").0 == 0
+        assert std.sys.Fs.read_text("/p/a.ts")? == "\u{FEFF}a;\r\nb;\r\n"
+    }
+}
+
+test "what comes in goes out" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        put_source("/p/.prettierrc", "semi: false")?
+        std.sys.Stdio.Capture.feed_text("a;")
+        assert run_command("--stdin-filepath /p/a.ts") == (0u8, "a\n", "")
+        std.sys.Stdio.Capture.feed_text("a;")
+        assert run_command("--stdin-filepath /p/node_modules/a.ts").1 == "a;"
+        std.sys.Stdio.Capture.feed_text("let = =")
+        assert run_command("--stdin-filepath /p/a.ts").0 == 2
+    }
+}
+
+test "words the command does not know" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        assert run_command("--chekc").0 == 2
+        assert run_command("--stdin-filepath a.ts b.ts").0 == 2
+        assert run_command("--help").0 == 0
+    }
+}

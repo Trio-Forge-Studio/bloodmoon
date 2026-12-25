@@ -13,7 +13,7 @@ test "files come out as Prettier writes them" {
                 options = options_of(text[9..end]) ?? options
             }
             if format_source(name, text, options) != std.sys.Fs.read_text("golden/format/$name.txt")? { wrong.push(name.clone()) }
-            if compare_result(name, text, options) != "" { wrong.push("what $name says") }
+            if (try format_text(name, text, options)) is .Err(_) { wrong.push("what $name says") }
         }
         assert std.text.join(wrong, ", ") == ""
     }
@@ -40,4 +40,14 @@ test "a result that says something else is noticed" {
     assert !same_said("a - (b - c)", "a - b - c")
     assert !same_said("a // x", "a")
     assert !same_said("a?.b.c", "(a?.b).c")
+}
+
+/// Whether `difference` finds something else said in `b`.
+priv fn is_told(a: str, b: str) -> bool { !same_said(a, b) }
+
+test "words that the tree does not have are missed" {
+    assert is_told("type A = 1", "type B = 1")
+    assert same_said("class A { declare private readonly a: 'x' }", "class A {\n  private declare readonly a: \"x\";\n}")
+    assert same_said("a = /x/gi, b = { 'c': 0XA }", "a = /x/gi, b = { c: 0xa };") && is_told("a = /x/g", "a = /x/i")
+    assert formatted("import a from \"b\" with { type: \"json\" }").contains("import attributes")
 }

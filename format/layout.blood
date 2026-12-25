@@ -26,6 +26,8 @@ priv struct Indent {
     length: u64
     queue: Vec<IndentStep>
     root: u32
+    /// The one with a step `Indent` more, once it was made.
+    deeper: u32 = 0
 }
 
 /// What lays a document out.
@@ -72,7 +74,7 @@ pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
                 }
             }
             .Indent(contents) => {
-                let made = l.make_indent(indent, .Indent)
+                let made = l.deeper(indent)
                 commands.push(Command { indent: made, mode, doc: contents, from: 0 })
             }
             .Align { kind, n, text, contents } => {
@@ -162,11 +164,11 @@ pub fn Docs.print(mut d: Docs, root: u32, page: Page) -> str {
             .IndentIfBreak { contents, group, negate } => {
                 let group_mode = if group != 0 { l.modes[group] } else { mode }
                 if group_mode == Mode.Break {
-                    let at = if negate { indent } else { l.make_indent(indent, .Indent) }
+                    let at = if negate { indent } else { l.deeper(indent) }
                     commands.push(Command { indent: at, mode, doc: contents, from: 0 })
                 }
                 if group_mode == Mode.Flat {
-                    let at = if negate { l.make_indent(indent, .Indent) } else { indent }
+                    let at = if negate { l.deeper(indent) } else { indent }
                     commands.push(Command { indent: at, mode, doc: contents, from: 0 })
                 }
             }
@@ -303,6 +305,14 @@ priv fn trailing_spaces(text: str, before: u64) -> u64 {
     let i = n
     while i > 0 && (text.byte(i - 1) == ' ' || text.byte(i - 1) == '\t') { i -= 1 }
     if i == 0 { before + n } else { n - i }
+}
+
+priv fn Layout.deeper(mut l: Layout, at: u32) -> u32 {
+    let known = l.indents[at].deeper
+    if known != 0 { return known }
+    let made = l.make_indent(at, .Indent)
+    l.indents[at].deeper = made
+    made
 }
 
 priv fn Layout.make_indent(mut l: Layout, at: u32, move step: IndentStep) -> u32 {

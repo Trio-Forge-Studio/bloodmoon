@@ -14,7 +14,76 @@ pub fn difference(a: Tree, b: Tree) -> Option<u32> {
     for i in 0..mine.len() {
         if mine[i] != theirs[i] { return .Some(a.notes[0].start) }
     }
-    .None
+    word_difference(a, b)
+}
+
+/// Where the first token stands that `b` has not in its place. This also finds what the parser reads
+/// and leaves out of the tree. Signs that the printer adds and takes away are not looked at.
+priv fn word_difference(a: Tree, b: Tree) -> Option<u32> {
+    let i: u64 = 0
+    let j: u64 = 0
+    loop {
+        while i < a.tokens.len() && a.is_free(a.tokens[i]) { i += 1 }
+        while j < b.tokens.len() && b.is_free(b.tokens[j]) { j += 1 }
+        if i == a.tokens.len() && j == b.tokens.len() { return .None }
+        if i == a.tokens.len() || j == b.tokens.len() { return .Some(if i < a.tokens.len() { a.tokens[i].start } else { a.text.len().to_u32() }) }
+        let x = a.tokens[i]
+        let y = b.tokens[j]
+        if a.is_modifier(x) && b.is_modifier(y) {
+            // Prettier puts them in an order of its own.
+            if a.modifiers_from(mut i) != b.modifiers_from(mut j) { return .Some(x.start) }
+            continue
+        }
+        if a.text[x.start..x.end] != b.text[y.start..y.end] && token_text(x.tok, a.text[x.start..x.end].clone()) != token_text(y.tok, b.text[y.start..y.end].clone()) { return .Some(x.start) }
+        i += 1
+        j += 1
+    }
+}
+
+priv fn Tree.is_modifier(t: Tree, one: syntax.Token) -> bool {
+    one.tok is .Word && t.text[one.start..one.end] is "declare" | "public" | "private" | "protected" | "static" | "abstract" | "override" | "readonly" | "const" | "in" | "out"
+}
+
+/// The modifiers from token `i` on, sorted. Moves `i` behind them.
+priv fn Tree.modifiers_from(t: Tree, mut i: u64) -> str {
+    let out: Vec<str> = []
+    while i < t.tokens.len() && (t.is_modifier(t.tokens[i]) || t.is_free(t.tokens[i])) {
+        if t.is_modifier(t.tokens[i]) { out.push(t.text[t.tokens[i].start..t.tokens[i].end].clone()) }
+        i += 1
+    }
+    out.sort()
+    std.text.join(out, " ")
+}
+
+/// A piece of a template without what a table of tests may gain and lose.
+priv fn without_blanks(text: str) -> str { text.replace(" ", "").replace("\t", "").replace("\n", "").replace("|", "") }
+
+/// Whether the printer may add this token or leave it out.
+priv fn Tree.is_free(t: Tree, one: syntax.Token) -> bool {
+    match one.tok {
+        .Eof | .LParen | .RParen | .LBrace | .RBrace | .Comma | .Semi | .Pipe | .Amp | .JsxText | .JsxBlank => true
+        // `{" "}` between tags.
+        .Str => t.text[one.start..one.end].trim().len() <= 2 || t.text[one.start + 1..one.end - 1].trim() == ""
+        _ => false
+    }
+}
+
+/// What a token says, however it is written.
+priv fn token_text(tok: syntax.Tok, raw: str) -> str {
+    match tok {
+        .Str => {
+            // The parser marks a regular expression so too. Its flags get sorted.
+            if !raw.starts_with("/") { return plain_string(raw.replace("&quot;", "\"").replace("&apos;", "'")) }
+            let end = raw.rfind("/") ?? 0
+            let flags = std.bytes.of_str(raw[end..])
+            flags.sort()
+            "${raw[..end]}${std.text.from_utf8_lossy(flags)}"
+        }
+        .Num => number_text(raw.lower())
+        .Word => plain_name(raw)
+        .TplWhole | .TplHead | .TplMid | .TplTail => without_blanks(raw)
+        _ => raw.clone()
+    }
 }
 
 /// Every comment without the blanks around its lines, which move with it, sorted.
@@ -145,7 +214,7 @@ priv fn Tree.said(t: Tree, id: u32) -> str {
         .NumericLiteral => number_text(t.raw(id).clone())
         .BigIntLiteral => t.raw(id).lower()
         .RegExpLiteral => t.regex_pattern(id)
-        .TemplateElement => if t.is_test_table(t.parent(id)) { t.raw(id).clone().replace(" ", "").replace("\t", "") } else { t.raw(id).clone() }
+        .TemplateElement => if t.is_test_table(t.parent(id)) { without_blanks(t.raw(id).clone()) } else { t.raw(id).clone() }
         .PrivateIdentifier => plain_name(t.raw(id).clone())
         .JSXIdentifier | .BooleanLiteral => t.raw(id).clone()
         .JSXElement | .JSXFragment => t.jsx_said(id)

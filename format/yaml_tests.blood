@@ -1,0 +1,25 @@
+namespace format
+
+priv fn yaml(text: str) -> str {
+    (read_yaml(text) catch { Unsupported { at, .. } => return "!! $at" }).show()
+}
+
+test "the YAML of config files" {
+    assert yaml("semi: false\ntabWidth: 4 # c\nendOfLine: auto\n") == "{ semi: false, tabWidth: 4, endOfLine: \"auto\" }"
+    assert yaml("overrides:\n  - files: \"*.ts\"\n    options:\n      semi: true\n  - files: ['a', b]\n") == "{ overrides: [{ files: \"*.ts\", options: { semi: true } }, { files: [\"a\", \"b\"] }] }"
+    assert yaml("overrides:\n- files: a\n") == "{ overrides: [{ files: \"a\" }] }"
+    assert yaml("---\na: ~\n") == "{ a: null }"
+    assert yaml("{\"semi\": false}") == "{ semi: false }"
+    assert yaml("# nothing\n") == "null"
+}
+
+test "words that only look like something else" { assert yaml("a: yes\nb: True\nc: 1.50\nd: '1'\n") == "{ a: \"yes\", b: true, c: 1.5, d: \"1\" }" }
+
+test "what is not read is an error with its place" {
+    assert yaml("a: &x 1\nb: *x\n") == "!! 3"
+    assert yaml("a: |\n  text\n").starts_with("!! ")
+    assert yaml("a: !!str 1\n").starts_with("!! ")
+    assert yaml("a: 1\n\tb: 2\n").starts_with("!! ")
+    assert yaml("a: 1\na: 2\n").starts_with("!! ")
+    assert yaml("a: 1\n---\nb: 2\n").starts_with("!! ")
+}

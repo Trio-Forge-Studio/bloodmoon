@@ -1,28 +1,28 @@
 namespace format
 
-// `bloodmoon fmt`.
+// `bloodmoon fmt`. What people ask it for is in `command.blood`; the modes here are for scripts.
 
 /// Runs `bloodmoon fmt` with the words after it.
-pub fn main_of(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+pub fn main_of(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
     let mode = if args.len() > 0 { args[0].clone() } else { "" }
     if mode == "--tree" {
         for path in args[1..] { say(path, dump_tree(path)) }
         return 0
     }
     if mode == "--print" {
-        for path in args[1..] { say(path, format_source(path, source(path), Options {})) }
+        for path in args[1..] { say(path, printed(path, Options {})) }
         return 0
     }
     if mode == "--same" {
-        for path in args[1..] { say(path, compare_result(path, source(path), Options {})) }
+        for path in args[1..] { say(path, checked(path, Options {})) }
         return 0
     }
-    if mode == "--print-with" && args.len() > 1 {
+    if (mode == "--print-with" || mode == "--same-with") && args.len() > 1 {
         let .Some(options) = options_of(args[1]) else { return 2 }
-        for path in args[2..] { say(path, format_source(path, source(path), options)) }
+        for path in args[2..] { say(path, if mode == "--same-with" { checked(path, options) } else { printed(path, options) }) }
         return 0
     }
-    2
+    format_command(args)
 }
 
 /// Prints what a mode for `oracle-format/` has to say of one file.
@@ -49,6 +49,12 @@ priv fn dump_tree(path: str) -> str needs { std.sys.Fs } {
     }
 }
 
+/// The formatted text of a file, with the byte order mark it had.
+priv fn printed(path: str, given: Options) -> str needs { std.sys.Fs } {
+    let source = Source.new(std.sys.Fs.read_text(path) ?? "")
+    source.print(path, Options { plain_ts: path.ends_with(".ts"), ..given }) catch { Unsupported { at, text } => "!! $at $text\n" }
+}
+
 /// The formatted text, or `!! at text` when that cannot be done.
 priv fn format_source(path: str, text: str, given: Options) -> str {
     let options = Options { plain_ts: path.ends_with(".ts"), ..given }
@@ -61,13 +67,10 @@ priv fn format_source(path: str, text: str, given: Options) -> str {
     }
 }
 
-/// Whether the formatted text says the same as the source: nothing, or `!! at text`.
-priv fn compare_result(path: str, text: str, options: Options) -> str {
-    let made = format_source(path, text, options)
-    if made.starts_with("!! ") { return "" }
-    let .Ok(before) = read(path, text) else { return "" }
-    match read(path, made) {
-        .Err(e) => "!! ${e.at} the result cannot be read: ${e.text}\n"
-        .Ok(after) => if difference(before, after) is .Some(at) { "!! $at the result says something else\n" } else { "" }
-    }
+/// Why the command would leave a file alone although it can be printed, or nothing.
+priv fn checked(path: str, given: Options) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if printed(path, given).starts_with("!! ") { return "" }
+    let _ = format_text(path, text, given) catch { Trouble { line, column, text: why } => return "!! $line:$column $why\n" }
+    ""
 }
