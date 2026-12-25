@@ -88,6 +88,10 @@ pub struct Bound {
     pub listed: Set<u32> = Set.new()
     /// Each statement that adds to a module, and the file it adds to.
     pub augmented: Vec<(u32, u32)> = []
+    /// The modules that files of global declarations declare, by name; see [[Bound.number_ambient]].
+    pub ambient: Map<str, u32> = Map.new()
+    /// Each such declaration, and the module it is of.
+    pub outside: Vec<(u32, u32)> = []
     pub clashes: Vec<Clash> = []
     /// The same for `import A = N.B`, by its statement.
     pub alias_clashes: Vec<Clash> = []
@@ -182,6 +186,7 @@ pub fn bind(a: syntax.Ast) -> Bound {
     }
     b.push()
     b.builtins(a)
+    b.number_ambient(a)
     for i in 0..a.files.len() {
         let stmts = a.children(a.files[i].root)
         if has_own_names(a, i) { b.hoist_globals(a, stmts) }
@@ -190,7 +195,8 @@ pub fn bind(a: syntax.Ast) -> Bound {
         if has_own_names(a, i) {
             b.declare_imports(a, stmts)
             b.note_lists(a, stmts)
-            b.exports.push(b.list_exports(a, i, stmts))
+            // A declaration file that exports nothing by a list exports everything.
+            b.exports.push(b.list_exports(a, stmts, a.files[i].origin is .Package && !lists_exports(a, stmts)))
             if a.files[i].origin == syntax.Origin.Module && !a.files[i].path.ends_with(".d.ts") { b.check_reserved(a, stmts) }
         } else {
             b.exports.push(Exports {})
@@ -198,6 +204,7 @@ pub fn bind(a: syntax.Ast) -> Bound {
         b.leave(a, i)
     }
     b.fill_global_this()
+    b.declare_ambient(a)
     b.augment(a)
     b.declare_umd(a)
     b.link(a)
