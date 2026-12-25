@@ -17,11 +17,18 @@ struct Side {
     open: Vec<Vec<u32>>
 }
 
+/// What a literal is asked to be, and the names that all of it has and some of it only as optional ones,
+/// where those are known already.
+pub struct Wants {
+    pub ty: u32
+    pub lacking: Option<Vec<str>> = .None
+}
+
 /// What `members_wanted` gives, or as much of it as the literal with `props` can tell apart.
-pub fn Checker.literal_wants(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wanted: u32, as_sig: bool) -> u32 {
+pub fn Checker.literal_wants(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wanted: u32, as_sig: bool) -> Wants {
     let given = c.want_for(a, wanted, as_sig)
-    if !c.has_waiting(given) || !c.crosses_many(a, given) { return c.members_wanted(a, wanted, as_sig) }
-    let .Some(written) = names_written(a, props) else { return c.members_wanted(a, wanted, as_sig) }
+    if !c.has_waiting(given) || !c.crosses_many(a, given) { return Wants { ty: c.members_wanted(a, wanted, as_sig) } }
+    let .Some(written) = names_written(a, props) else { return Wants { ty: c.members_wanted(a, wanted, as_sig) } }
     let names = written.clone()
     let sides: Vec<Side> = []
     let others: Vec<u32> = []
@@ -45,10 +52,29 @@ pub fn Checker.literal_wants(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wan
         let out = c.t.union(types)
         // That the literal leaves out a name which all of them have tells something too. All of these few have
         // each name that all of them have, so none is missed.
-        let more = [n.clone() for n in c.optional_names(a, out) if !names.contains(n)]
-        if more.len() == 0 { return out }
+        let lacking = c.lacking_names(a, out)
+        let more = [n.clone() for n in lacking if !names.contains(n)]
+        if more.len() == 0 { return Wants { ty: out, lacking: .Some(lacking) } }
         for n in more { names.push(n.clone()) }
     }
+}
+
+/// `optional_names` without the types: what a name holds in a pair may be another two big unions.
+priv fn Checker.lacking_names(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<str> {
+    let parts = [p for p in c.t.parts(ty) if !c.t.is_primitive(p) && c.clash_of(a, p) is .None]
+    let out: Vec<str> = []
+    if parts.len() == 0 { return out }
+    for p in c.prop_names(a, parts[0]) {
+        let opt = p.opt
+        let every = for i in 1..parts.len() {
+            let .Some(q) = c.has_prop(a, parts[i], p.name) else { break false }
+            opt = opt || q.opt
+        } else {
+            true
+        }
+        if every && opt { out.push(p.name.clone()) }
+    }
+    out
 }
 
 /// The intersections `sides` with one of each of the types that say the same of `names`.
