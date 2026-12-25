@@ -209,6 +209,10 @@ When nothing changed since the last build, Bloodmoon says what that one said and
 change it compiles only the files the change can reach, but for projects with `declaration`.
 For this it keeps two small files in `node_modules/.cache/bloodmoon`, which you can delete at any time.
 
+`--verbose` prints the steps of a build with roblox-ts's own lines, each with its time. They come together
+at the end of the build, and list the files that were compiled, not those a change does not reach.
+A build that had nothing to do says so instead. With `--json` there are none.
+
 To see the Luau of one file, give its path. It uses the packages of the nearest folder whose
 `node_modules` has `@rbxts/compiler-types`:
 

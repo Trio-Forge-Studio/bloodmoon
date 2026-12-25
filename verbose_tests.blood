@@ -1,0 +1,43 @@
+namespace bloodmoon
+
+/// What a build with `--verbose` says, with `N` for each time.
+priv fn steps_of(shared: syntax.Ast, more: Vec<str>) -> project.Said needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let args: Vec<str> = ["-p", HOME.clone(), "--verbose"]
+    args.append_cloned(more)
+    let said = project.build_again(args, "/work", .Plain, .Some("me"), .Some(shared.clone()))
+    let lines: Vec<str> = []
+    for line in said.text.lines() {
+        let at = line.find(" ( ") catch { NotFound { .. } => {
+            lines.push(line.clone())
+            continue
+        } }
+        lines.push(if line.ends_with(" ms )") { "${line[0..at]} ( N ms )" } else { line.clone() })
+    }
+    project.Said { is_ok: said.is_ok, text: std.text.join(lines, "\n").replace("\\", "/") }
+}
+
+test "--verbose says the steps of a build as roblox-ts does" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        let start = "copy include files ( N ms )\nBuilding project: $HOME/tsconfig.json\ncompiling as game..\n"
+        for cores in ["1", "2"] {
+            let kept = "$HOME/node_modules/.cache"
+            if std.sys.Fs.exists(kept)? { std.sys.Fs.remove_tree(kept)? }
+            std.sys.write_text("$HOME/src/a.ts", "export const a = 1;\n")?
+            let first = steps_of(shared, ["--cores", cores.clone()])
+            assert first.text == "${start}1/2 compile game/src/a.ts ( N ms )\n2/2 compile game/src/b.ts ( N ms )\nwriting compiled files ( N ms )"
+            // Only what is made anew is a step.
+            assert steps_of(shared, ["--cores", cores.clone()]).text == "nothing has changed since the last build"
+            std.sys.write_text("$HOME/src/a.ts", "export const a = 2;\n")?
+            let _ = steps_of(shared, ["--cores", cores.clone()])
+        }
+        // One that stands does not say its steps again, but all else.
+        std.sys.write_text("$HOME/src/a.ts", "export const a: string = 2;\n")?
+        let wrong = steps_of(shared, ["--noInclude"])
+        assert !wrong.is_ok
+        assert wrong.text.starts_with("Building project: $HOME/tsconfig.json\ncompiling as game..\n1/2 compile game/src/a.ts ( N ms )\n2/2 compile game/src/b.ts ( N ms )\n$HOME/src/a.ts:1:14: error TS2322:")
+        assert steps_of(shared, ["--noInclude"]).text.starts_with("nothing has changed since the last build\n$HOME/src/a.ts:1:14: error TS2322:")
+        assert !project.build_again(["-p", HOME.clone(), "--verbose"], "/work", .Json, .Some("me"), .Some(shared.clone())).text.contains("compile")
+    }
+}

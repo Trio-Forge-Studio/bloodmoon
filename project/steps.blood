@@ -1,0 +1,121 @@
+namespace project
+
+// What `--verbose` says of a build: roblox-ts's own lines, each with the time that step took.
+// They are said together when the build is over, among its warnings as roblox-ts has them.
+
+/// The steps of a build so far. None are taken down unless somebody asks for them.
+pub struct Steps {
+    pub is_on: bool = false
+    lines: Vec<Step> = []
+}
+
+priv struct Step {
+    text: str
+    /// How many lines of warnings came before it.
+    after: u64
+}
+
+/// How long each file of a program took to check and to lower, in nanoseconds. Several cores
+/// add to it. Empty when nobody asks, and then the clock is not read.
+pub struct Stopwatch { took: Vec<std.sync.Atomic<u64>> = [] }
+
+/// Says a step that takes no time.
+pub fn Steps.say(mut s: Steps, notes: Problems, text: str) {
+    if s.is_on { s.lines.push(Step { text: text.clone(), after: notes.text.lines().len() }) }
+}
+
+/// The time to give to [[Steps.done]], or 0 when nobody asks.
+pub fn Steps.now(s: Steps) -> u64 needs { std.sys.Clock } { if s.is_on { std.sys.Clock.now() } else { 0 } }
+
+/// Says a step that began at `from`.
+pub fn Steps.done(mut s: Steps, notes: Problems, text: str, from: u64) needs { std.sys.Clock } {
+    if s.is_on { s.say(notes, timed(text, std.sys.Clock.now() - from)) }
+}
+
+priv fn timed(text: str, took: u64) -> str { "$text ( ${took / 1000000} ms )" }
+
+/// Says the files at `some` of `p`, which were made anew.
+pub fn Steps.files(mut s: Steps, notes: Problems, p: Program, some: Vec<u64>, here: str, w: Stopwatch) {
+    if !s.is_on { return }
+    let all = "${some.len()}"
+    for n in 0..some.len() {
+        let at = "${n + 1}"
+        while at.len() < all.len() { at = " $at" }
+        let took = w.of(some[n])
+        s.say(notes, timed("$at/$all compile ${native(rojo.relative(here, p.ast.files[some[n]].path))}", took))
+    }
+}
+
+/// `text`, which begins with the build's warnings, with the steps where they belong.
+pub fn Steps.among(s: Steps, text: str) -> str {
+    if s.lines.len() == 0 { return text.clone() }
+    let out: Vec<str> = []
+    let next: u64 = 0
+    let given: Vec<str> = if text == "" { [] } else { text.lines() }
+    for n in 0..given.len() {
+        while next < s.lines.len() && s.lines[next].after <= n {
+            out.push(s.lines[next].text.clone())
+            next += 1
+        }
+        out.push(given[n].clone())
+    }
+    for i in next..s.lines.len() { out.push(s.lines[i].text.clone()) }
+    std.text.join(out, "\n")
+}
+
+/// A path as the system writes it.
+pub fn native(path: str) -> str { if std.os.windows() { path.replace("/", "\\") } else { path.clone() } }
+
+pub fn Steps.stopwatch(s: Steps, p: Program) -> Stopwatch { if s.is_on { Stopwatch { took: [std.sync.Atomic.new(0u64) for _ in p.ast.files] } } else { Stopwatch {} } }
+
+/// The time to give to [[Stopwatch.stop]], or 0 when nobody asks.
+pub fn Stopwatch.now(w: Stopwatch) -> u64 needs { std.sys.Clock } { if w.took.len() > 0 { std.sys.Clock.now() } else { 0 } }
+
+/// Adds the time since `from` to what the file at `file` took.
+pub fn Stopwatch.stop(w: Stopwatch, file: u64, from: u64) needs { std.sys.Clock } {
+    let all = w.took.view_of()
+    if file < all.len() { let _ = all[file].fetch_add(std.sys.Clock.now() - from, .Relaxed) }
+}
+
+/// What the file at `file` took so far.
+priv fn Stopwatch.of(w: Stopwatch, file: u64) -> u64 {
+    let all = w.took.view_of()
+    if file < all.len() { all[file].load(.Relaxed) } else { 0 }
+}
+
+/// Notes in `to` what the file at `file` of `p` took.
+pub fn Stopwatch.keep(w: Stopwatch, p: Program, file: u64, mut to: Map<str, u64>) {
+    if w.took.len() > 0 { to.insert(p.ast.files[file].path.clone(), w.of(file)) }
+}
+
+/// Goes on from what the files at the paths of `known` took in a program before `p`.
+pub fn Stopwatch.take_up(w: Stopwatch, p: Program, known: Map<str, u64>) {
+    if known.len() == 0 { return }
+    let all = w.took.view_of()
+    for i in 0..all.len() { all[i].store(known.lookup(p.ast.files[i].path) ?? 0, .Relaxed) }
+}
+
+/// Checks the files at `some` of `a`, as `check.check_some` does.
+pub fn check_timed(a: syntax.Ast, some: Vec<u64>, w: Stopwatch) -> check.Checker needs { std.sys.Clock } {
+    let c = check.start(a)
+    for i in some {
+        let from = w.now()
+        c.check_file(a, i)
+        w.stop(i, from)
+    }
+    c.complete(a, some)
+    c
+}
+
+test "the steps of a build stand among its warnings" {
+    let s = Steps { is_on: true }
+    let notes = Problems {}
+    notes.say("first")
+    s.say(notes, "one")
+    s.say(notes, "two")
+    notes.say("second")
+    s.say(notes, "three")
+    assert s.among("first\nsecond\na.ts:1:1: error") == "first\none\ntwo\nsecond\nthree\na.ts:1:1: error"
+    assert s.among("first\nsecond") == "first\none\ntwo\nsecond\nthree"
+    assert Steps {}.among("a\nb") == "a\nb"
+}
