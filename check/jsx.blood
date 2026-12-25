@@ -164,7 +164,7 @@ priv fn tag_end(text: str, at: u32) -> u32 {
 
 /// Checks the attributes and children of an element against its component, of type `ty`.
 priv fn Checker.jsx_component(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u32, given: Vec<u32>, attrs: Vec<u32>, children: Vec<u32>) {
-    if ty == ANY {
+    if c.t.is_any(ty) {
         let _ = c.jsx_attributes(a, id, attrs, children, .None)
         return
     }
@@ -351,7 +351,7 @@ priv fn Checker.jsx_context(mut c: Checker, a: syntax.Ast, id: u32, maker: u32, 
 priv fn Checker.jsx_class_props(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, attrs: Vec<u32>) -> u32 {
     let .Some(holder) = c.jsx_name(a, id, "ElementAttributesProperty") else { return c.param_at(a, sig, 0) ?? UNKNOWN }
     let made = c.ret_of(a, sig)
-    if holder == "" || made == ANY { return made }
+    if holder == "" || c.t.is_any(made) { return made }
     if c.prop(a, made, holder) is .Some(p) { return c.read_type(p) }
     if attrs.len() > 0 {
         c.report_over(id, .Some(c.jsx_opening(a, id)), 2607, "JSX element class does not support attributes because it does not have a '$holder' property.")
@@ -475,7 +475,7 @@ priv fn Checker.jsx_target(mut c: Checker, a: syntax.Ast, attrs: Vec<u32>, wante
 /// The type of an element's attributes and children, as one object.
 priv fn Checker.jsx_attributes(mut c: Checker, a: syntax.Ast, id: u32, attrs: Vec<u32>, children: Vec<u32>, wanted: Option<u32>) -> Given {
     let target: Option<u32> = .None
-    if wanted is .Some(w) && w != ANY && w != UNKNOWN { target = .Some(c.jsx_target(a, attrs, c.members_wanted(a, w, false))) }
+    if wanted is .Some(w) && !c.t.is_any(w) && w != UNKNOWN { target = .Some(c.jsx_target(a, attrs, c.members_wanted(a, w, false))) }
     // One shape for each way the unions spread into it can turn out.
     let forms: Vec<Shape> = [Shape { literal: id, jsx: true }]
     let whole: Vec<Vec<u32>> = [[]]
@@ -503,7 +503,7 @@ priv fn Checker.jsx_attributes(mut c: Checker, a: syntax.Ast, id: u32, attrs: Ve
             .Spread(expr) => {
                 let ty = c.expr_in(a, expr, target)
                 c.node_ty[at] = ty
-                if ty == ANY {
+                if c.t.is_any(ty) {
                     any = true
                     continue
                 }
@@ -575,7 +575,7 @@ priv fn Checker.jsx_value(mut c: Checker, a: syntax.Ast, id: u32, want: Option<u
         .JsxText { .. } => {}
         .JsxExpr { expr: .Some(e), spread } => {
             ty = c.expr_in(a, e, want)
-            if spread && ty != ANY && !c.is_array(ty) { c.report(id, 2609, "JSX spread child must be an array type.") }
+            if spread && !c.t.is_any(ty) && !c.is_array(ty) { c.report(id, 2609, "JSX spread child must be an array type.") }
         }
         _ => { ty = c.expr_in(a, id, want) }
     }
@@ -618,7 +618,7 @@ priv fn Checker.jsx_children(mut c: Checker, a: syntax.Ast, id: u32, children: V
 /// Reports what is wrong with an element's attributes, given what its component takes: the
 /// attributes that are wrong, or else the first thing TypeScript would find.
 priv fn Checker.jsx_fits(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, attrs: Vec<u32>, made: Given, target: u32) {
-    if made.ty == ANY || target == ANY || target == UNKNOWN || c.assignable(a, made.ty, target) { return }
+    if c.t.is_any(made.ty) || c.t.is_any(target) || target == UNKNOWN || c.assignable(a, made.ty, target) { return }
     let is_fragment = a.nodes[id].data is .JsxFragment(_)
     if !is_fragment {
         let found = false

@@ -45,7 +45,7 @@ pub fn Checker.relate_props(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: 
 pub fn Checker.relate_prop(mut c: Checker, a: syntax.Ast, rel: Rel, have: Prop, want: Prop, lax: bool, state: u8) -> u8 {
     if !c.heads_fit(a, rel, have, want) { return NO }
     if have.decl != want.decl && is_private_member(a, want.decl) { return YES }
-    let open = want.ty == ANY || (want.ty == UNKNOWN && rel != Rel.StrictSub)
+    let open = c.t.is_any(want.ty) || (want.ty == UNKNOWN && rel != Rel.StrictSub)
     let out = if open || (have.ty == want.ty && have.opt == want.opt) { YES } else { c.relate(a, rel, c.own_type(have), c.own_type(want), BOTH_SIDES, state) }
     if out != NO && !lax && have.opt && !want.opt { return NO }
     out
@@ -121,9 +121,11 @@ pub fn Checker.applied(mut c: Checker, a: syntax.Ast, sig: u32, formal: Vec<u32>
 pub fn Checker.is_top_sig(mut c: Checker, a: syntax.Ast, sig: u32) -> bool {
     let s = c.t.sigs[sig].clone()
     if s.type_params.len() > 0 || s.params.len() != 1 || !s.params[0].rest { return false }
-    if s.this_ty is .Some(t) && t != ANY { return false }
+    if s.this_ty is .Some(t) && !c.t.is_any(t) { return false }
     let held = if c.is_array(s.params[0].ty) { c.element_type(a, s.params[0].ty) ?? UNKNOWN } else { s.params[0].ty }
-    (held == ANY || held == NEVER) && (c.ret_of(a, sig) == ANY || c.ret_of(a, sig) == UNKNOWN)
+    if !c.t.is_any(held) && held != NEVER { return false }
+    let gives = c.ret_of(a, sig)
+    c.t.is_any(gives) || gives == UNKNOWN
 }
 
 pub fn Checker.relate_sig(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, want: u32, state: u8) -> u8 {
@@ -185,7 +187,7 @@ pub fn Checker.compare_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, 
         out = std.num.min(out, one)
     }
     let wanted = c.ret_or_any(a, want)
-    if wanted == VOID || wanted == ANY { return out }
+    if wanted == VOID || c.t.is_any(wanted) { return out }
     if c.guard_of(a, want) is .Some(g) {
         let .Some(h) = c.guard_of(a, mine) else { return NO }
         if h.param != g.param { return NO }
@@ -296,7 +298,7 @@ pub fn Checker.relate_indexes(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y
     if by_text && c.t.kinds[x] is .Mapped { node, .. } && c.is_generic_mapped(a, x) { any_key = c.mapped_at(a, x, c.map_root(a, node).key) }
     let out = YES
     for want in wanted {
-        if rel != Rel.StrictSub && !primitive && by_text && want.ty == ANY { continue }
+        if rel != Rel.StrictSub && !primitive && by_text && c.t.is_any(want.ty) { continue }
         let one = NO
         if any_key is .Some(ty) {
             one = c.relate(a, rel, ty, want.ty, BOTH_SIDES, state)
