@@ -5,6 +5,7 @@ import starlight from "@astrojs/starlight";
 import { darkTheme, lightTheme } from "./src/lib/code-themes.mjs";
 import checkPages from "./src/lib/check-pages.mjs";
 import { changed } from "./src/lib/dates.mjs";
+import markdownPages from "./src/lib/markdown-pages.mjs";
 import noPlumbing from "./src/lib/no-plumbing.mjs";
 import { sidebar } from "./src/lib/sidebar.mjs";
 
@@ -79,6 +80,7 @@ export default defineConfig({
 			},
 			sidebar,
 		}),
+		markdownPages(),
 		noPlumbing(),
 		checkPages(),
 	],
