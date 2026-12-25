@@ -34,3 +34,11 @@ export declare const merged: Promise<{
 }>;
 export declare const six: Promise<number>;
 export declare function all(): Promise<string>;
+export declare const parts: Promise<{
+    default: typeof import("./parts");
+    get(n: number): string;
+    one: 1;
+    many: number;
+    Inner: typeof import("./parts").Inner;
+    Kind: typeof import("./parts").Kind;
+}>;

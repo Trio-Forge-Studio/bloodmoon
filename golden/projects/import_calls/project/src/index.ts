@@ -16,3 +16,4 @@ export async function all() {
 	const f = await import("./call");
 	return f.default(2);
 }
+export const parts = import("./parts");

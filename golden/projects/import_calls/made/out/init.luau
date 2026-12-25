@@ -60,6 +60,9 @@ local all = TS.async(function()
 	end))
 	return f.default(2)
 end)
+local parts = TS.Promise.new(function(resolve)
+	resolve(TS.import(script, script, "parts"))
+end)
 return {
 	all = all,
 	call = call,
@@ -76,4 +79,5 @@ return {
 	five = five,
 	merged = merged,
 	six = six,
+	parts = parts,
 }
