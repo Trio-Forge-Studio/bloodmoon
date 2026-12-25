@@ -176,7 +176,7 @@ pub fn Checker.compare_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, 
     let mine_n = c.param_count(mine)
     let mine_rest = c.odd_rest(a, mine)
     let want_rest = c.odd_rest(a, want)
-    let strict = !callback && !c.is_method_sig(a, want)
+    let strict = !callback && !c.loose_params && !c.is_method_sig(a, want)
     let out = YES
     if c.t.sigs[mine].this_ty is .Some(this) && this != VOID && c.t.sigs[want].this_ty is .Some(other) {
         let ok = if strict { NO } else { c.relate(a, rel, this, other, BOTH_SIDES, state) }
@@ -483,11 +483,14 @@ pub fn Checker.function_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) 
     if c.prop(a, ty, name) is .Some(p) { .Some(p) } else { c.member_of_function(a, ty, name) }
 }
 
-/// The property `name` of `Function`, when `ty` can be called and is not `Function` itself.
+/// The property `name` that every function has, or every class, when `ty` is one and not `Function` itself.
 pub fn Checker.member_of_function(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
-    let sym = c.b.lib_type("Function")
-    if sym == NO_SYM || (!c.can_call(a, ty) && c.news_of(a, ty).len() == 0) { return .None }
-    let whole = c.t.reference(sym, "Function", [])
+    let calls = c.can_call(a, ty)
+    if (!calls && c.news_of(a, ty).len() == 0) || c.is_function_type(ty) { return .None }
+    let of = if c.loose_calls { "Function" } else if calls { "CallableFunction" } else { "NewableFunction" }
+    let sym = c.b.lib_type(of)
+    if sym == NO_SYM { return .None }
+    let whole = c.t.reference(sym, of, [])
     if whole == ty { .None } else { c.prop(a, whole, name) }
 }
 
