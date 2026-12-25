@@ -4,13 +4,14 @@ namespace settings
 // text is gone through again.
 
 /// Where a member of an object stands: the byte its key begins at, and the one its value does.
+@derive(Copy)
 priv struct Place {
     key: u64
     value: u64
 }
 
-/// What is wrong with the value that the keys of `path` lead to. For a text, `inside` says at which byte of what
-/// it stands for.
+/// What is wrong with the value that the keys of `path` lead to. An item of a list has its number for a key. For a
+/// text, `inside` says at which byte of what it stands for.
 pub fn Settings.wrong_value(s: Settings, path: Vec<str>, inside: u64, why: str) -> Bad {
     let .Some(place) = place_of(s.text, path) else { return Bad { text: "${s.path}: error: $why" } }
     s.wrong_at(byte_inside(s.text, place.value, inside), why)
@@ -32,7 +33,8 @@ priv fn place_of(text: str, path: Vec<str>) -> Option<Place> {
     let start = code_from(text, if text.starts_with("\u{feff}") { 3 } else { 0 })
     let at = Place { key: start, value: start }
     for name in path {
-        let .Some(next) = member_of(text, at.value, name) else { return .None }
+        let found = if syntax.byte_at(text, at.value) == '[' { item_of(text, at.value, name) } else { member_of(text, at.value, name) }
+        let .Some(next) = found else { return .None }
         at = move next
     }
     .Some(at)
@@ -52,6 +54,21 @@ priv fn member_of(text: str, open: u64, name: str) -> Option<Place> {
         at = code_from(text, at + 1)
     }
     found
+}
+
+/// The item number `name` of the list that begins at `open`.
+priv fn item_of(text: str, open: u64, name: str) -> Option<Place> {
+    let left = std.num.parse_u64(name) catch {
+        std.Malformed { .. } => { return .None }
+        std.Overflow { .. } => { return .None }
+    }
+    let at = code_from(text, open + 1)
+    while left > 0 && at < text.len() && text.byte(at) != ']' {
+        at = code_from(text, past_value(text, at))
+        if syntax.byte_at(text, at) == ',' { at = code_from(text, at + 1) }
+        left -= 1
+    }
+    if left > 0 || syntax.byte_at(text, at) is 0 | ']' { .None } else { .Some(Place { key: at, value: at }) }
 }
 
 /// The text that a JSON string stands for.
@@ -153,6 +170,12 @@ test "a value says where it stands" {
     // Behind a tab that is written with two characters, and a letter with six.
     assert why_at(text, ["lint", "b"], 2) == "b.json:5:34: error: no" && why_at(text, ["lint", "b"], 5) == "b.json:5:41: error: no"
     assert why_at(text, ["lint", "d"], 0) == "b.json: error: no"
+}
+
+test "an item of a list says where it stands" {
+    let text = "{ \"lint\": { \"a\": [1, // [\n[2, 3], { \"b\": \"x\" },] } }"
+    assert why_at(text, ["lint", "a", "0"], 0) == "b.json:1:19: error: no" && why_at(text, ["lint", "a", "1", "1"], 0) == "b.json:2:5: error: no"
+    assert why_at(text, ["lint", "a", "2", "b"], 0) == "b.json:2:17: error: no" && why_at(text, ["lint", "a", "3"], 0) == "b.json: error: no"
 }
 
 test "a key says where it stands" {
