@@ -38,6 +38,13 @@
 - A trial: `bloodmoon -w --serve` is `bloodmoon -w` and `bloodmoon serve` in one program. What a build writes is sent to Studio at once,
   without waiting for the system to tell of the files. Nobody has used it with Studio yet.
 
+A known fault, which 0.1.0-alpha.2 has too:
+
+- A project that declares another version of a method which a package already declares (its own `WaitForChild` in
+  `interface Instance`, for example) may get that version where roblox-ts takes the package's: an error may be missing, and
+  in rare cases the Luau differs. Until 0.1.0-alpha.4, leave such a version out and cast at the call. Adding new names to a
+  type of Roblox is not touched.
+
 ## 0.1.0-alpha.2
 
 - The compiler takes more projects as they are. In `tsconfig.json` it follows `removeComments`, `noEmit`, `emitDeclarationOnly`,
