@@ -39,12 +39,24 @@ pub fn Bound.home(b: Bound, exported: bool) -> u32 {
     if exported || (b.scopes[top].ambient && !b.scopes[top].lists) { b.scopes[top].owner } else { NO_SYM }
 }
 
-/// What `name` already stands for in the innermost scope.
-pub fn Bound.held(b: Bound, name: str, what: Meaning) -> Option<u32> {
+/// What `name` already stands for in the innermost scope, where something of that name is declared,
+/// and `exported` or not. What only another block of the namespace exports does not count for a
+/// name that this one keeps to itself.
+pub fn Bound.held(b: Bound, a: syntax.Ast, name: str, what: Meaning, exported: bool) -> Option<u32> {
     let top = b.scopes.len() - 1
     if b.scopes[top].look(name, what) is .Some(sym) { return .Some(sym) }
     let hit = b.member_of(b.scopes[top].owner, name, what)
-    if hit is .Some(sym) && b.is_listed_only(sym) { .None } else { hit }
+    let .Some(sym) = hit else { return .None }
+    if b.is_listed_only(sym) { return .None }
+    if b.home(exported) == NO_SYM && !b.syms[sym].decls.any({ d => space_around(a, d) == b.scopes[top].node }) { return .None }
+    hit
+}
+
+/// The namespace whose body the declaration `decl` is in, or 0.
+priv fn space_around(a: syntax.Ast, decl: u32) -> u32 {
+    let at = a.parent(decl)
+    while at != 0 && !(a.nodes[at].data is .Namespace { .. }) { at = a.parent(at) }
+    at
 }
 
 /// The export `name` of a namespace, or the member of an enum.
@@ -112,8 +124,8 @@ pub fn Bound.declare_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
     // `declare module "x"` is found by its path, not by a name.
     if a.nodes[name].data is .Ident(text) {
         let real = is_value(a, id)
-        sym = b.held(text, .Space) ?? NO_SYM
-        let value = b.held(text, .Value)
+        sym = b.held(a, text, .Space, mods.exported) ?? NO_SYM
+        let value = b.held(a, text, .Value, mods.exported)
         if sym == NO_SYM && value is .Some(func) && (b.syms[func].kind is .Func | .Class) {
             // What a function or class holds is its own.
             sym = func
@@ -144,7 +156,7 @@ pub fn Bound.declare_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
         b.of[name] = sym
         if !ambient && has_values(a, id) { b.leaves_table(a, id, sym) }
     }
-    b.scopes.push(Scope { values: Map.new(), types: Map.new(), spaces: Map.new(), owner: sym, ambient, lists: has_list(a, space_body(a, body)) })
+    b.scopes.push(Scope { values: Map.new(), types: Map.new(), spaces: Map.new(), owner: sym, node: id, ambient, lists: has_list(a, space_body(a, body)) })
     b.hoist(a, space_body(a, body))
     b.locals.insert(id, b.close())
 }
@@ -226,12 +238,12 @@ pub fn Bound.declare_alias(mut b: Bound, a: syntax.Ast, id: u32) {
     let .Ident(text) = a.nodes[name].data else { return }
     let meanings: Vec<Meaning> = [.Value, .Type, .Space]
     for what in meanings {
-        let .Some(old) = b.held(text, what) else { continue }
+        let .Some(old) = b.held(a, text, what, mods.exported) else { continue }
         if !(b.syms[old].kind is .ImportAlias) { continue }
         b.report_once(declared_as(a, b.syms[old].decls[0], text), 2300, "Duplicate identifier '$text'.")
         return b.report_once(name, 2300, "Duplicate identifier '$text'.")
     }
-    let olds = [b.held(text, .Value), b.held(text, .Type), b.held(text, .Space)]
+    let olds = [b.held(a, text, .Value, mods.exported), b.held(a, text, .Type, mods.exported), b.held(a, text, .Space, mods.exported)]
     let sym = b.symbol(text, .ImportAlias, id, mods.exported)
     for i in 0..3 {
         if olds[i] is .Some(_) { b.alias_clashes.push(Clash { name: id, sym, what: meanings[i] }) } else { b.put(text, meanings[i], sym) }
