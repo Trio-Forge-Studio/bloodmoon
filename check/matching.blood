@@ -196,7 +196,9 @@ priv fn Checker.same_origin(c: Checker, s: u32, t: u32) -> bool {
 priv fn Checker.match_pairs(mut c: Checker, a: syntax.Ast, mut sources: Vec<u32>, mut targets: Vec<u32>, close: bool, mut m: Matching) {
     let used: Vec<u32> = []
     let met: Vec<u32> = []
-    for t in targets.clone() {
+    let open = targets.clone()
+    if close { open = c.deepest_first([t for t in targets if sources.any { s => c.same_origin(s, t) }]) }
+    for t in open {
         for s in sources.clone() {
             let fits = if close { c.same_origin(s, t) } else { c.same_or_base(s, t) }
             if !fits { continue }
@@ -232,7 +234,8 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
     }
     if given == wanted {
         let held: Vec<u32> = match c.t.kinds[given] {
-            .Union(items) | .Inter(items) => items.clone()
+            .Union(_) => c.sorted_parts(a, given)
+            .Inter(items) => items.clone()
             _ => []
         }
         if held.len() > 0 {
@@ -243,9 +246,9 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
     let source = given
     let target = wanted
     let first = c.t.kinds[target].clone()
-    if first is .Union(items) {
-        let targets = items.clone()
-        let sources = c.t.parts(source)
+    if first is .Union(_) {
+        let targets = c.sorted_parts(a, target)
+        let sources = c.sorted_parts(a, source)
         if c.t.kinds[source] is .Never { sources = [source] }
         c.match_pairs(a, mut sources, mut targets, false, mut m)
         c.match_pairs(a, mut sources, mut targets, true, mut m)
@@ -343,8 +346,8 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         }
         return
     }
-    if want is .Union(items) {
-        c.match_union(a, source, items, mut m)
+    if want is .Union(_) {
+        c.match_union(a, source, c.sorted_parts(a, target), mut m)
         return
     }
     if want is .Inter(items) {
@@ -355,8 +358,8 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         if bare.len() == 1 { c.match_with(a, source, bare[0], NAKED, mut m) }
         return
     }
-    if have is .Union(items) {
-        for s in c.told_apart(a, items, target) { c.match_in(a, s, target, mut m) }
+    if have is .Union(_) {
+        for s in c.told_apart(a, c.sorted_parts(a, source), target) { c.match_in(a, s, target, mut m) }
         return
     }
     if want is .Tpl { texts, types } {
@@ -440,7 +443,7 @@ priv fn Checker.is_only_compared(mut c: Checker, a: syntax.Ast, ty: u32) -> bool
 
 priv fn Checker.match_union(mut c: Checker, a: syntax.Ast, source: u32, targets: Vec<u32>, mut m: Matching) {
     let bare = [t for t in targets if m.params.contains(t)]
-    let sources = c.t.parts(source)
+    let sources = c.sorted_parts(a, source)
     if c.t.kinds[source] is .Never { sources = [source] }
     let matched: Vec<u32> = []
     let circular = false

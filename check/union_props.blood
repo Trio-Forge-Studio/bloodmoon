@@ -10,7 +10,7 @@ pub fn Checker.prop_of_union(mut c: Checker, a: syntax.Ast, ty: u32, items: Vec<
     if c.ops.union_props.lookup(key) is .Some(known) { return known }
     let before = c.stir()
     let out: Option<Prop> = if c.ops.union_from.lookup(key) is .Some(syms) { c.prop_from(a, syms, name) } else { .None }
-    if out is .None { out = c.find_in_union(a, items, name) }
+    if out is .None { out = c.find_in_union(a, c.sorted_parts(a, ty), name) }
     if c.is_calm(before) && c.is_lasting(a, ty, items) { c.ops.union_props.insert(move key, out.clone()) }
     out
 }
@@ -20,7 +20,7 @@ pub fn Checker.head_of_union(mut c: Checker, a: syntax.Ast, ty: u32, items: Vec<
     let key = (ty, name.clone())
     if c.ops.union_heads.lookup(key) is .Some(known) { return known }
     let before = c.stir()
-    let out = c.find_head(a, items, name)
+    let out = c.find_head(a, c.sorted_parts(a, ty), name)
     if c.is_calm(before) && c.is_lasting(a, ty, items) { c.ops.union_heads.insert(move key, out.clone()) }
     out
 }
@@ -46,15 +46,21 @@ pub fn Checker.head_props(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> {
     let members = c.sorted_parts(a, ty)
     for m in members {
         if c.indexes_of(a, m).len() > 0 { continue }
-        let props = c.gather(a, m, m, false)
+        let props = c.prop_names(a, m)
         if least is .Some(l) && l.len() <= props.len() { continue }
         least = .Some(move props)
     }
     if least is .Some(l) { return l.clone() }
     let out: Vec<Prop> = []
     let seen: Set<str> = Set.new()
+    // The longest tuple so far, by whether it can be written to: a shorter one has no name of its own.
+    let longest: Map<bool, u64> = Map.new()
     for m in members {
-        for p in c.gather(a, m, m, false) {
+        if c.t.kinds[m] is .Tuple { items, form } {
+            if longest.lookup(form.readonly) is .Some(most) && items.len() <= most { continue }
+            longest.insert(form.readonly, items.len())
+        }
+        for p in c.prop_names(a, m) {
             if seen.insert(p.name.clone()) { out.push(p.clone()) }
         }
     }

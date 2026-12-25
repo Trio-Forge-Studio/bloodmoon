@@ -1,0 +1,30 @@
+// Translated from TypeScript's checker/inference.go (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+/// `targets` with those that nest the most type arguments first, and else in their own order: what is inferred through more layers
+/// of arguments says more. From `string[] | string[][]` to `T[] | T[][]`, `T` is `string` (`compareTypesAndDepth`).
+pub fn Checker.deepest_first(c: Checker, targets: Vec<u32>) -> Vec<u32> {
+    if targets.len() < 2 { return targets.clone() }
+    let depths: Vec<(u64, u64)> = []
+    for i in 0..targets.len() { depths.push((c.type_depth(targets[i], 3), i)) }
+    depths.sort_by { x, y => if x.0 != y.0 { y.0.cmp(x.0) } else { x.1.cmp(y.1) } }
+    [targets[d.1] for d in depths]
+}
+
+/// How deep the type arguments of `ty` go, `most` at the most (`getTypeDepth`).
+priv fn Checker.type_depth(c: Checker, ty: u32, most: u64) -> u64 {
+    if most == 0 { return 0 }
+    if c.t.alias_of(ty) is .Some(own) && own.name != KEYOF && own.args.len() > 0 { return c.args_depth(own.args, most - 1) + 1 }
+    match c.t.kinds[ty] {
+        .Ref { args, .. } if args.len() > 0 => c.args_depth(args, most - 1) + 1
+        .Tuple { items, .. } if items.len() > 0 => c.args_depth(items, most - 1) + 1
+        .Union(items) | .Inter(items) => c.args_depth(items, most)
+        _ => 0
+    }
+}
+
+priv fn Checker.args_depth(c: Checker, types: Vec<u32>, most: u64) -> u64 {
+    let out: u64 = 0
+    for t in types { out = std.num.max(out, c.type_depth(t, most)) }
+    out
+}
