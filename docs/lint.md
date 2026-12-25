@@ -439,7 +439,8 @@ writing of one: `loose.a = 1`.
 Of `super()` in a class that extends an `any`, `no-unsafe-call` says nothing here: the compiler refuses it.
 
 `no-unsafe-enum-comparison` and `switch-exhaustiveness-check` look at enums that a program declares with `enum`. Those of
-Roblox, such as `Enum.PartType`, are no enums to TypeScript, and neither rule says anything of them.
+Roblox, such as `Enum.PartType`, are no enums to TypeScript, so neither rule tells you which of their items is missing or
+compared with something else. Only `requireDefaultForNonUnion` asks for a `default` in a `switch` over one.
 
 Where a text names a union, such as `1 | "a"`, its members may stand in another order here. TypeScript puts them in the
 order in which it first met them. The compiler reads a whole file, and ESLint asks for one type after another.

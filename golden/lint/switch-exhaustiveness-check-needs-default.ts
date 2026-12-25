@@ -4,6 +4,7 @@ declare const n: number;
 declare const some: "a" | number;
 declare const branded: ("x" & { brand: 1 }) | "y";
 declare const never: never;
+declare const shape: Enum.PartType;
 switch (pair) {
 	case "a":
 	default:
@@ -83,4 +84,15 @@ switch (never) {
 	default:
 }
 switch (never) {}
+switch (shape) {
+	case Enum.PartType.Ball:
+}
+switch (shape) {
+	case Enum.PartType.Ball:
+	default:
+}
+switch (shape) {
+	case Enum.PartType.Ball:
+	// no default
+}
 export {};
