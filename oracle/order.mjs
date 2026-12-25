@@ -1,5 +1,6 @@
 // node oracle/order.mjs FILE.ts...        the unions of each file and where their members come from
 // node oracle/order.mjs --compare [-v] [--moments] [FILE.ts...]
+// node oracle/order.mjs --compare --seven [-v] [FILE.ts...]
 // node oracle/order.mjs --compare [--save RESULT.json] [--against RESULT.json] [--jobs N] [FILE.ts...]
 //
 // TypeScript sorts the members of a union by the moment each type was first made. That order is
@@ -17,6 +18,9 @@
 // a type made at another moment. With either of them several files are checked side by side, as many
 // as there are cores and memory for, or `--jobs`. The exit code is 1 when a fixture got worse,
 // and 2 when the comparison could not be made.
+//
+// `--seven` compares with the order of TypeScript 7.1.2, which does not tell when a type was made: that of the 6.0.3 of
+// oracle-7/six.cjs, which `oracle-7/order.mjs` holds to 7.1.2 itself. Run oracle-7/setup.mjs first.
 //
 // A folder in place of a file is a project, all of it: roblox-ts compiles it, with nothing written and
 // without its transformers, and the comparison counts it as one file.
@@ -54,6 +58,7 @@ if (counting && isMainThread)
 	});
 const saving = valueOf("--save");
 const against = valueOf("--against");
+const seven = args.includes("--seven");
 const jobs = valueOf("--jobs");
 if (jobs !== undefined && !(Number(jobs) >= 1)) throw new Error("--jobs needs a number");
 
@@ -62,7 +67,7 @@ const require = createRequire(path.join(here, "node_modules/roblox-ts/package.js
 /** Stock TypeScript, except that `globalThis.typeMade` hears of each new type and what is being checked. */
 function noting() {
 	const file = require.resolve("typescript");
-	const text = fs.readFileSync(file, "utf8");
+	const text = seven ? require(path.join(here, "../oracle-7/six.cjs")).asSeven(fs.readFileSync(path.join(here, "../oracle-7/node_modules/typescript-6/lib/typescript.js"), "utf8")) : fs.readFileSync(file, "utf8");
 	const made = "typeCount++;\n    result.id = typeCount;";
 	if (text.split(made).length !== 2) throw new Error("typescript.js makes types in another way than this script knows");
 	const module = new Module(file);
@@ -90,6 +95,7 @@ const files = asked.length > 0 ? asked.map(f => path.resolve(f)) : [...fixtures(
 const config = ts.readConfigFile(path.join(here, "tsconfig.json"), ts.sys.readFile).config;
 const { options } = ts.convertCompilerOptionsFromJson(config.compilerOptions, here);
 Object.assign(options, { rootDir: undefined, noEmit: true });
+if (seven) Object.assign(options, { stableTypeOrdering: true, ignoreDeprecations: "6.0", types: ["*"] });
 const host = ts.createCompilerHost(options);
 host.getCurrentDirectory = () => here;
 // Every program reads the same library.
@@ -201,7 +207,7 @@ function theirs(file) {
 const PATIENCE = 120_000;
 
 function ours(file) {
-	const run = spawnSync(exe, isFolder(file) ? ["--order", file] : ["--project", here, "--order", file], { encoding: "utf8", maxBuffer: 1 << 29, timeout: counting ? PATIENCE : undefined });
+	const run = spawnSync(exe, isFolder(file) ? ["--order", file] : ["--project", here, seven ? "--sorted" : "--order", file], { encoding: "utf8", maxBuffer: 1 << 29, timeout: counting ? PATIENCE : undefined });
 	if (counting && run.error?.code === "ETIMEDOUT") return { error: `Bloodmoon did not end in ${PATIENCE / 1000} seconds` };
 	if (counting && run.error) throw run.error;
 	if (run.status !== 0) return { error: (run.stderr || String(run.error ?? `exit ${run.status}`)).trim() };
