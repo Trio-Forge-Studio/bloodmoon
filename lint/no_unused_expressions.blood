@@ -1,0 +1,46 @@
+namespace lint
+
+/// `@typescript-eslint/no-unused-expressions`: an expression that does nothing but give a value, which
+/// nobody takes.
+priv fn no_unused_expressions(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Eval(expr) = a.nodes[id].data else { return }
+    if is_directive(a, id, expr) || !l.is_unused(a, expr) { return }
+    l.report(a, id, "Expected an assignment or function call and instead saw an expression.", .None)
+}
+
+/// Whether ESLint knows that `id` only gives a value. What it does not know does something.
+priv fn Look.is_unused(l: Look, a: syntax.Ast, id: u32) -> bool {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .Cond { yes, no, .. } => !l.flag("allowTernary", false) || l.is_unused(a, yes) || l.is_unused(a, no)
+        .Binary { op, right, .. } => {
+            let is_logical = op == syntax.Op.And || op == syntax.Op.Or || op == syntax.Op.Nullish
+            !is_logical || !l.flag("allowShortCircuit", false) || l.is_unused(a, right)
+        }
+        .Unary { op, .. } => !(op is .Void | .Delete | .Await)
+        .Tagged { .. } => !l.flag("allowTaggedTemplates", false)
+        .Jsx { .. } | .JsxFragment { .. } => l.flag("enforceForJSX", false)
+        .As { expr, .. } | .NonNull(expr) | .Applied { expr, .. } => l.is_unused(a, expr)
+        .Array(_) | .Object(_) | .Func { .. } | .Class { .. } | .Ident(_) | .Member { .. } | .Index { .. } | .This => true
+        .Num(_) | .Str(_) | .TplText(_) | .Tpl { .. } | .True | .False | .Null => true
+        .Refused { .. } => is_regex(a, at)
+        _ => false
+    }
+}
+
+/// Whether the statement `id` is a word to the engine, such as `"use strict"`: a text without
+/// parentheses, before all else in a file, a function or a namespace.
+priv fn is_directive(a: syntax.Ast, id: u32, expr: u32) -> bool {
+    if !(a.nodes[expr].data is .Str(_)) { return false }
+    let up = a.parent(id)
+    let stmts = match a.nodes[up].data {
+        .File(all) => all.clone()
+        .Block(all) if a.nodes[a.parent(up)].data is .Func { .. } | .Namespace { .. } => all.clone()
+        _ => { return false }
+    }
+    for s in stmts {
+        if s == id { return true }
+        if !(a.nodes[s].data is .Eval(first) && a.nodes[first].data is .Str(_)) { return false }
+    }
+    false
+}

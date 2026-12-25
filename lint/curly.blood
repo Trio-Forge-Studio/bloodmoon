@@ -1,0 +1,155 @@
+namespace lint
+
+/// `curly`: braces around what an `if` or a loop does: always, or only where they are needed.
+priv fn curly(mut l: Look, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .If { .. } => {
+            if before_else(a, id) is .None { l.check_chain(a, id) }
+        }
+        .While { body, .. } => l.check_braces(a, l.braces_of(a, body, "'while' condition"))
+        .Do { body, .. } => l.check_braces(a, l.braces_of(a, body, "'do'"))
+        .For { body, .. } => l.check_braces(a, l.braces_of(a, body, "'for' condition"))
+        .ForOf { body, .. } => l.check_braces(a, l.braces_of(a, body, "'for-of'"))
+        _ => {}
+    }
+}
+
+/// What the settings say of the braces around one body.
+priv struct Braces {
+    body: u32
+    has: bool
+    /// Nothing when both are fine.
+    wants: Option<bool>
+    /// What stands before the body, as the text of the problem has it.
+    behind: str
+}
+
+priv fn Look.check_chain(mut l: Look, a: syntax.Ast, id: u32) {
+    let all: Vec<Braces> = []
+    let at = id
+    while a.nodes[at].data is .If { yes, no, .. } {
+        all.push(l.braces_of(a, yes, "'if' condition"))
+        let .Some(other) = no else { break }
+        if !(a.nodes[other].data is .If { .. }) { all.push(l.braces_of(a, other, "'else'")) }
+        at = other
+    }
+    if l.has_word("consistent") {
+        let wants = all.any { one => one.wants ?? one.has }
+        for i in 0..all.len() { all[i].wants = .Some(wants) }
+    }
+    for one in all { l.check_braces(a, one) }
+}
+
+priv fn Look.braces_of(l: Look, a: syntax.Ast, body: u32, behind: str) -> Braces {
+    let stmts: Vec<u32> = []
+    let has = false
+    if a.nodes[body].data is .Block(inside) {
+        stmts = inside.clone()
+        has = true
+    }
+    let wants: Option<bool> = if has && (stmts.len() != 1 || are_needed(a, body, stmts[0])) {
+        .Some(true)
+    } else if l.has_word("multi") {
+        .Some(false)
+    } else if l.has_word("multi-line") {
+        if is_behind(a, body) { .None } else { .Some(true) }
+    } else if l.has_word("multi-or-nest") {
+        .Some(if has { !is_one_line(a, stmts[0]) || starts_with_comment(a, stmts[0]) } else { !is_one_line(a, body) })
+    } else {
+        .Some(true)
+    }
+    Braces { body, has, wants, behind: behind.clone() }
+}
+
+priv fn Look.check_braces(mut l: Look, a: syntax.Ast, one: Braces) {
+    let .Some(wants) = one.wants else { return }
+    if wants == one.has { return }
+    let body = one.body
+    if wants {
+        l.report(a, body, "Expected { after ${one.behind}.", .Some(Edit { start: a.nodes[body].start, end: a.nodes[body].end, text: "{${a.text(body)}}" }))
+    } else {
+        l.report(a, body, "Unnecessary { after ${one.behind}.", without_braces(a, body))
+    }
+}
+
+/// The fix that leaves what stands in the block `body`, or nothing where that would need a semicolon, or
+/// a block.
+priv fn without_braces(a: syntax.Ast, body: u32) -> Option<Edit> {
+    let .Block(stmts) = a.nodes[body].data else { return .None }
+    // These need a block. ESLint only knows it of what JavaScript has.
+    if a.nodes[stmts[0]].data is .Interface { .. } | .Alias { .. } | .Enum { .. } | .Namespace { .. } | .Func { .. } { return .None }
+    // `if (a) ;` is an error for TypeScript, though not behind `else` or a loop.
+    if a.nodes[stmts[0]].data is .Empty && a.nodes[a.parent(body)].data is .If { yes, .. } && yes == body { return .None }
+    if lacks_semicolon(a, body, stmts[0]) { return .None }
+    let start = a.nodes[body].start
+    let whole = a.files[a.file_of(body)].text
+    let first = whole.byte(a.next_from(body, start + 1).to_u64())
+    let is_joined = a.nodes[body].full == start && syntax.is_word_part(whole.byte(start.to_u64() - 1)) && (syntax.is_word_part(first) || first == '/')
+    .Some(Edit { start, end: a.nodes[body].end, text: "${if is_joined { " " } else { "" }}${whole[start + 1..a.nodes[body].end - 1]}" })
+}
+
+/// Whether `stmt`, the last in the block `body`, would run into what follows without the braces.
+priv fn lacks_semicolon(a: syntax.Ast, body: u32, stmt: u32) -> bool {
+    let whole = a.files[a.file_of(body)].text
+    let next = a.next_mark(body)
+    let text = a.text(stmt)
+    if text.ends_with(";") || next.to_u64() >= whole.len() || ends_in_block(a, stmt) { return false }
+    if !whole[a.nodes[stmt].end..next].contains("\n") { return true }
+    whole.byte(next.to_u64()) is '[' | '(' | '/' | '`' | '+' | '-' || text.ends_with("++") || text.ends_with("--")
+}
+
+/// Whether the statement `id` ends with the brace of a block that is no part of an expression.
+priv fn ends_in_block(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Block(_) => true
+        .If { yes, no, .. } => ends_in_block(a, no ?? yes)
+        .While { body, .. } | .For { body, .. } | .ForOf { body, .. } => ends_in_block(a, body)
+        .Try { .. } => true
+        .Func { body, .. } => body is .Some(_)
+        _ => false
+    }
+}
+
+/// Whether the only statement `stmt` of the block `body` cannot do without it: it declares a name, or an
+/// `else` behind the block would belong to an `if` inside.
+priv fn are_needed(a: syntax.Ast, body: u32, stmt: u32) -> bool {
+    match a.nodes[stmt].data {
+        .Var { kind, .. } => kind != syntax.VarKind.Var
+        .Func { body: own, .. } => own is .Some(_)
+        .Class { .. } => true
+        _ => is_open(a, stmt) && is_else(a, a.next_mark(body), body)
+    }
+}
+
+/// Whether an `else` behind the statement `id` would belong to an `if` in it.
+priv fn is_open(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .If { no, .. } => if no is .Some(other) { is_open(a, other) } else { true }
+        .While { body, .. } | .For { body, .. } | .ForOf { body, .. } => is_open(a, body)
+        _ => false
+    }
+}
+
+priv fn is_else(a: syntax.Ast, at: u32, id: u32) -> bool { word_at(a.files[a.file_of(id)].text, at) == "else" }
+
+/// Whether the statement `id` ends on the line of what stands before it.
+priv fn is_behind(a: syntax.Ast, id: u32) -> bool {
+    if a.nodes[id].data is .Empty { return true }
+    let whole = a.files[a.file_of(id)].text
+    !whole[a.nodes[id].full..end_of_code(a, id)].contains("\n")
+}
+
+priv fn is_one_line(a: syntax.Ast, id: u32) -> bool {
+    if a.nodes[id].data is .Empty { return true }
+    let whole = a.files[a.file_of(id)].text
+    !whole[a.nodes[id].start..end_of_code(a, id)].contains("\n")
+}
+
+/// Where the statement `id` ends without its semicolon.
+priv fn end_of_code(a: syntax.Ast, id: u32) -> u32 {
+    let text = a.text(id)
+    if !text.ends_with(";") { return a.nodes[id].end }
+    a.nodes[id].start + text[..text.len() - 1].trim_end().len().to_u32()
+}
+
+priv fn starts_with_comment(a: syntax.Ast, id: u32) -> bool { comments_of(a, a.file_of(id)).any { one => one.start >= a.nodes[id].full && one.start < a.nodes[id].start } }

@@ -1,0 +1,112 @@
+namespace lint
+
+/// `no-constant-condition`: a condition that is always true or always false. ESLint speaks of an `if`
+/// or a `? :` before it looks inside, and of a loop when it leaves it.
+priv fn no_constant_condition(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let .Some(cond) = condition_of(a, id) else { return }
+    let tested = bare(a, cond)
+    let is_loop = !(a.nodes[id].data is .If { .. } | .Cond { .. })
+    if is_loop != l.leaving { return }
+    if is_loop {
+        let loops = loops_checked(l)
+        if loops == "none" { return }
+        if loops == "allExceptWhileTrue" && a.nodes[id].data is .While { .. } && a.nodes[tested].data is .True { return }
+    }
+    if !is_constant(a, c, tested, true) || (is_loop && is_left_by_yield(a, id)) { return }
+    l.report(a, tested, "Unexpected constant condition.", .None)
+}
+
+/// Which loops the settings ask for: a word, or true for all and false for none.
+priv fn loops_checked(l: Look) -> str {
+    if !l.flag("checkLoops", true) { return "none" }
+    if l.flag("checkLoops", false) { return "all" }
+    l.choice("checkLoops", "allExceptWhileTrue")
+}
+
+/// Whether a `yield` lets the caller of the function end the loop `id`. ESLint does not count one that
+/// stands where a `for` begins.
+priv fn is_left_by_yield(a: syntax.Ast, id: u32) -> bool {
+    let first: Option<u32> = if a.nodes[id].data is .For { init, .. } { init } else { .None }
+    a.children(id).any { child => first != .Some(child) && has_yield(a, child) }
+}
+
+priv fn has_yield(a: syntax.Ast, id: u32) -> bool {
+    if a.nodes[id].data is .Yield { .. } { return true }
+    if a.nodes[id].data is .Func { kind, .. } && kind != syntax.FuncKind.Arrow { return false }
+    a.children(id).any { child => has_yield(a, child) }
+}
+
+/// Whether the expression `id` is always the same, as far as ESLint tells by its form, or with
+/// `as_bool` always true or always false.
+priv fn is_constant(a: syntax.Ast, c: check.Checker, id: u32, as_bool: bool) -> bool {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .Num(_) | .Str(_) | .TplText(_) | .True | .False | .Null | .Object(_) | .Func { .. } | .Class { .. } | .Hole => true
+        .Refused { .. } => is_regex(a, at)
+        .Tpl { texts, exprs } => (as_bool && texts.any({ t => syntax.cooked(t) != "" })) || exprs.all({ e => is_constant(a, c, e, false) })
+        .Array(items) => as_bool || items.all({ i => is_constant(a, c, i, false) })
+        .Spread(expr) => is_constant(a, c, expr, as_bool)
+        .Unary { op, expr } => match op {
+            .Await => false
+            .Void => true
+            .Not => is_constant(a, c, expr, true)
+            .Typeof => as_bool || is_constant(a, c, expr, false)
+            _ => is_constant(a, c, expr, false)
+        }
+        .Binary { op, left, right } => match op {
+            .Comma => is_constant(a, c, right, as_bool)
+            .And | .Or | .Nullish => is_settled(a, c, op, left, right, as_bool)
+            .In => false
+            _ => is_constant(a, c, left, false) && is_constant(a, c, right, false)
+        }
+        .New { .. } => as_bool
+        .Assign { op, right, .. } => match op {
+            .Set => is_constant(a, c, right, as_bool)
+            .And | .Or => as_bool && decides(a, right, op)
+            _ => false
+        }
+        .Call { callee, args, .. } => {
+            let own = bare(a, callee)
+            if a.in_chain(at) || !(a.nodes[own].data is .Ident(name) && name == "Boolean") { return false }
+            (args.len() == 0 || is_constant(a, c, args[0], true)) && is_global(a, c, own)
+        }
+        .Ident(name) => name == "undefined" && is_global(a, c, at)
+        _ => false
+    }
+}
+
+/// [[is_constant]] for `left op right`, where `op` is `&&`, `||` or `??`.
+priv fn is_settled(a: syntax.Ast, c: check.Checker, op: syntax.Op, left: u32, right: u32, as_bool: bool) -> bool {
+    let first = is_constant(a, c, left, as_bool)
+    let second = is_constant(a, c, right, as_bool)
+    (first && second) || (first && decides(a, left, op)) || (as_bool && second && decides(a, right, op))
+}
+
+/// Whether the operand `id` settles what `op` gives, as `true` does for `||` and `false` for `&&`.
+priv fn decides(a: syntax.Ast, id: u32, op: syntax.Op) -> bool {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .Unary { op: .Void, .. } => op == syntax.Op.And
+        .Binary { op: own, left, right } => own == op && op != syntax.Op.Nullish && (decides(a, left, op) || decides(a, right, op))
+        .Assign { op: own, right, .. } => own == op && op != syntax.Op.Nullish && decides(a, right, op)
+        _ => {
+            let .Some(on) = truth_of(a, at) else { return false }
+            if on { op == syntax.Op.Or } else { op == syntax.Op.And }
+        }
+    }
+}
+
+/// Whether the literal `id` counts as true in JavaScript.
+priv fn truth_of(a: syntax.Ast, id: u32) -> Option<bool> {
+    match a.nodes[id].data {
+        .Num(text) => .Some(syntax.number_value(if a.is_bigint(id) { text.replace("n", "") } else { text.clone() }) != .Some(0.0))
+        .Str(raw) => .Some(syntax.cooked(raw) != "")
+        .True => .Some(true)
+        .False | .Null => .Some(false)
+        .Refused { .. } => if is_regex(a, id) { .Some(true) } else { .None }
+        _ => .None
+    }
+}
+
+/// Whether the refused node `id` is a regular expression.
+priv fn is_regex(a: syntax.Ast, id: u32) -> bool { a.text(id).starts_with("/") }

@@ -1,0 +1,84 @@
+namespace lint
+
+// What rules ask of promises. Those of Roblox are no JavaScript's, but the library declares them under the
+// same name, which is what typescript-eslint goes by.
+
+/// Whether a value of type `ty` can be the library's `Promise`, or something built on it.
+pub fn is_promise(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
+    for part in c.t.parts(constrained(mut c, a, ty)) {
+        if is_builtin(mut c, a, part, ["Promise"]) { return true }
+    }
+    false
+}
+
+/// Whether a value of type `ty` can be waited for: some member of it has a method `then`.
+pub fn is_thenable(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
+    for part in c.t.parts(constrained(mut c, a, ty)) {
+        if c.promised(a, part) is .Some(_) { return true }
+    }
+    false
+}
+
+/// Whether to wait for a value makes sense.
+@derive(Copy, Eq)
+pub enum Waits { Always, Never, May }
+
+pub fn waits(mut c: check.Checker, a: syntax.Ast, ty: u32) -> Waits {
+    let known = constrained(mut c, a, ty)
+    if c.t.kinds[known] is .Any | .Unknown | .Param { .. } { return .May }
+    if is_thenable(mut c, a, known) { .Always } else { .Never }
+}
+
+/// Whether a function of type `ty` gives a promise.
+pub fn gives_promises(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
+    for part in c.t.parts(constrained(mut c, a, ty)) {
+        for sig in c.calls_of(a, part) {
+            if is_thenable(mut c, a, c.ret_of(a, sig)) { return true }
+        }
+    }
+    false
+}
+
+/// Whether `ty` is a function whose result nobody takes, and never one that may give a promise.
+pub fn gives_nothing(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
+    let out = false
+    for part in c.t.parts(ty) {
+        for sig in c.calls_of(a, part) {
+            let ret = c.ret_of(a, sig)
+            if is_thenable(mut c, a, ret) { return false }
+            if ret == check.VOID { out = true }
+        }
+    }
+    out
+}
+
+/// What the call of `callee` is on, and the name of the method, also as `a["b"]`.
+pub fn called_member(a: syntax.Ast, callee: u32) -> Option<(u32, str)> {
+    match a.nodes[bare(a, callee)].data {
+        .Member { object, name, .. } => .Some((object, name.clone()))
+        .Index { object, index, .. } => {
+            let .Some(name) = literal_name(a, index) else { return .None }
+            .Some((object, name))
+        }
+        _ => .None
+    }
+}
+
+/// Whether the statement or the body of an arrow function that begins with `id` would be a block, a function
+/// or a class if `first` stood there: what `id` begins with, as text.
+pub fn begins_wrong(a: syntax.Ast, id: u32, first: str) -> bool {
+    let is_brace = first.starts_with("{")
+    if !is_brace && !(word_at(first, 0) == "function" || word_at(first, 0) == "class") { return false }
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Eval(_) => { return true }
+            .Func { kind: .Arrow, body: .Some(body), .. } if body == at => { return is_brace }
+            .Paren(_) => { return false }
+            _ => {}
+        }
+        if up == at || a.nodes[up].start != a.nodes[at].start { return false }
+        at = up
+    }
+}

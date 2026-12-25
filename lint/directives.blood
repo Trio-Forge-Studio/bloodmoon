@@ -10,6 +10,23 @@ priv struct Switch {
     off: bool
     /// "" for every rule.
     rule: str
+    /// The place of its comment among [[Directives.told]].
+    by: u64
+    /// Whether it kept a problem back, or ended what another switched off.
+    used: bool = false
+}
+
+/// A comment that switches rules, for [[Directives.unused]].
+priv struct Told {
+    start: u32
+    end: u32
+    /// Whether it is written `bloodmoon-`, so that ESLint does not look at it.
+    is_ours: bool
+    /// Whether it switches rules on again.
+    is_enable: bool
+    /// The rules it names, each once, or `[""]` for all, and how that is written.
+    rules: Vec<str>
+    list: str
 }
 
 /// What the comments of a file say to the linter.
@@ -22,6 +39,8 @@ pub struct Directives {
     pub sets: Vec<(str, std.json.Value)> = []
     /// What is wrong with a comment, with its place.
     pub wrong: Vec<(u32, u32, str)> = []
+    /// The comments that `blocks` and `lines` are from.
+    priv told: Vec<Told> = []
 }
 
 /// Reads the comments of file `file`.
@@ -41,10 +60,14 @@ priv fn read_directives(text: str, comments: Vec<syntax.Comment>) -> Directives 
         if !label.starts_with("eslint") || (!c.block && !one_line) { continue }
         let from = syntax.line_col(text, c.start)
         let to = syntax.line_col(text, comment_end(c))
+        let by = d.told.len()
         match label {
-            "eslint" => d.sets.append_move(levels_in(value))
-            "eslint-disable" => d.blocks.append_move([Switch { line: from.0, column: from.1, off: true, rule: rule.clone() } for rule in names_in(value)])
-            "eslint-enable" => d.blocks.append_move([Switch { line: from.0, column: from.1, off: false, rule: rule.clone() } for rule in names_in(value)])
+            "eslint" => {
+                d.sets.append_move(levels_in(value))
+                continue
+            }
+            "eslint-disable" => d.blocks.append_move([Switch { line: from.0, column: from.1, off: true, rule: rule.clone(), by } for rule in names_in(value)])
+            "eslint-enable" => d.blocks.append_move([Switch { line: from.0, column: from.1, off: false, rule: rule.clone(), by } for rule in names_in(value)])
             "eslint-disable-line" | "eslint-disable-next-line" => {
                 let here = label == "eslint-disable-line"
                 if here && from.0 != to.0 {
@@ -53,12 +76,13 @@ priv fn read_directives(text: str, comments: Vec<syntax.Comment>) -> Directives 
                 }
                 let line = if here { from.0 } else { to.0 + 1 }
                 for rule in names_in(value) {
-                    d.lines.push(Switch { line, column: 1, off: true, rule: rule.clone() })
-                    d.lines.push(Switch { line: line + 1, column: 0, off: false, rule: rule.clone() })
+                    d.lines.push(Switch { line, column: 1, off: true, rule: rule.clone(), by })
+                    d.lines.push(Switch { line: line + 1, column: 0, off: false, rule: rule.clone(), by })
                 }
             }
-            _ => {}
+            _ => { continue }
         }
+        d.told.push(Told { start: c.start, end: comment_end(c), is_ours: written.starts_with("bloodmoon-"), is_enable: label == "eslint-enable", rules: names_in(value), list: value.clone() })
     }
     d.lines.sort_by { x, y => if x.line != y.line { x.line.cmp(y.line) } else { x.column.cmp(y.column) } }
     d
@@ -87,9 +111,13 @@ priv fn said(comment: str) -> (str, str) {
 
 priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
 
-/// The rules in a list, or `[""]` for all of them when it names none.
+/// The rules in a list, each once, or `[""]` for all of them when it names none.
 priv fn names_in(list: str) -> Vec<str> {
-    let out = [unquoted(part.trim()) for part in list.split(",")].filter { name => name != "" }
+    let out: Vec<str> = []
+    for part in list.split(",") {
+        let name = unquoted(part.trim())
+        if name != "" && !out.contains(name) { out.push(name) }
+    }
     if out.len() == 0 { [""] } else { out }
 }
 
@@ -137,15 +165,29 @@ priv fn split_list(list: str) -> Vec<str> {
 }
 
 /// Whether a comment switches `rule` off at this line and column.
-pub fn Directives.silences(d: Directives, rule: str, line: u64, column: u64) -> bool { is_off(d.blocks, rule, line, column) || is_off(d.lines, rule, line, column) }
+pub fn Directives.silences(d: Directives, rule: str, line: u64, column: u64) -> bool {
+    silencer(d.blocks, rule, line, column) is .Some(_) || silencer(d.lines, rule, line, column) is .Some(_)
+}
 
-priv fn is_off(switches: Vec<Switch>, rule: str, line: u64, column: u64) -> bool {
-    let off = false
+/// Marks the comment that silences the problem `rule` has there: it is of use.
+pub fn Directives.credit(mut d: Directives, rule: str, line: u64, column: u64) {
+    if silencer(d.blocks, rule, line, column) is .Some(at) {
+        d.blocks[at].used = true
+    } else if silencer(d.lines, rule, line, column) is .Some(at) {
+        d.lines[at].used = true
+    }
+}
+
+/// Which of `switches` has `rule` off there: the last one, when several do.
+priv fn silencer(switches: Vec<Switch>, rule: str, line: u64, column: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    let at: u64 = 0
     for s in switches {
         if s.line > line || (s.line == line && s.column > column) { break }
-        if s.rule == "" || s.rule == rule { off = s.off }
+        if s.rule == "" || s.rule == rule { found = if s.off { .Some(at) } else { .None } }
+        at += 1
     }
-    off
+    found
 }
 
 priv fn reading(text: str) -> Directives { read_directives(text, comments_in(text, [])) }

@@ -1,0 +1,64 @@
+// rules: @typescript-eslint/no-unnecessary-type-assertion
+declare const n: number;
+declare const maybe: number | undefined;
+declare const loose: any;
+declare const dark: unknown;
+declare const obj: { a?: number; b: number };
+declare const lit: "a";
+declare const inst: Instance;
+declare const pair: LuaTuple<[number, string]>;
+declare function find(): Part | undefined;
+declare function use(...args: Array<unknown>): void;
+declare function wants(a: number | undefined): void;
+let late: number;
+declare const list: Array<number>;
+use(n as number, n!, maybe!, maybe as number, maybe as number | undefined);
+use(loose as any, loose as number, dark as unknown, dark as number);
+use(obj.a!, obj.b!, obj!.b, obj.a as number);
+use(lit as "a", lit as string, "a" as "a", "a" as const, 1 as number);
+use(inst as Instance, inst as Part, find()!, find() as Part, find()!.Name);
+use(pair as LuaTuple<[number, string]>, pair as unknown);
+use(n!!, (n)!, (n as number) + 1, <number>n, (n) as number);
+use(late!);
+const a = n as number;
+const b = 1 as number;
+const c = "a" as "a";
+let d = "a" as "a";
+let e: number | undefined = maybe;
+e = maybe!;
+wants(maybe!);
+late = n!;
+obj.a! = 1;
+maybe!;
+if (maybe) use(maybe!, maybe as number);
+const f = [n as number, n!];
+const g = { a: n as number };
+const h = () => n as number;
+const i = [1, 2] as Array<number>;
+const j = {} as { a?: number };
+function generic<T, U extends number>(t: T, u: U, w: T | undefined) {
+	use(t!, t as T, u!, u as number, w!);
+}
+type Shape = { a: number };
+interface Same { a: number }
+declare const shape: Shape;
+declare function same<V>(v: V): V;
+declare function over(a: number): void;
+declare function over(a: string | number | undefined): void;
+declare function takes(a: { a: number | undefined }): void;
+declare let either: "a" | "b";
+enum Kind { One, Two }
+declare const kind: Kind;
+use(shape as Same, shape as { a: number; b?: string }, kind as number, n as Kind, either as "a" | "b", either as string);
+use(same(n) as number, same<number>(n) as number, same(n as number | undefined), same({ a: n as number }));
+use(loose as unknown as number, n as unknown as number, (n + 1) as unknown as number, n as unknown as string);
+over(maybe as number);
+over(n as number | undefined);
+takes({ a: n as number | undefined });
+takes({ a: maybe! });
+const k = () => <Shape>{ a: 1 };
+const o = [n, (() => {})() as undefined, undefined as number | undefined];
+use(`${n}` as string, [] as Array<number>, find as () => Part | undefined);
+use(list!.size(), list![0]!, obj?.a!, ({ a: 1 } as Shape).a);
+export { k, o };
+export { a, b, c, d, e, f, g, h, i, j, generic };

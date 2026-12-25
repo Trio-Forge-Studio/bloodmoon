@@ -1,0 +1,105 @@
+namespace lint
+
+/// `@typescript-eslint/explicit-member-accessibility`: members of a class that do not say who may use
+/// them, or that say `public`, which they are anyway.
+priv fn explicit_member_accessibility(mut l: Look, a: syntax.Ast, id: u32) {
+    let usual = l.choice("accessibility", "explicit")
+    let start = a.nodes[id].start
+    match a.nodes[id].data {
+        .Param { name, decorators, is_prop: true, mods, .. } => {
+            let wanted = l.choice("overrides.parameterProperties", usual)
+            // ESLint leaves `public` where it is all that makes a field of the parameter.
+            if wanted == "no-public" && !mods.readonly { return }
+            let own = Member { kind: "parameter property", name: a.text(name), start: behind(a, decorators, start), name_at: a.nodes[name].start, end: a.nodes[name].end }
+            l.check_access(a, id, own, wanted)
+        }
+        .Ctor { .. } => {
+            let at = start
+            while word_of_node(a, id, at) is "public" | "protected" | "private" { at = after_word(a, id, at) }
+            // It may be written in quotes.
+            let end = at + (if word_of_node(a, id, at) == "" { 13 } else { 11 })
+            let wanted = l.choice("overrides.constructors", usual)
+            l.check_access(a, id, Member { kind: "method definition", name: "constructor", start, name_at: at, end }, wanted)
+        }
+        .CMethod { key, decorators, .. } => {
+            let wanted = l.choice("overrides.methods", usual)
+            l.check_access(a, id, member_of(a, "method definition", key, behind(a, decorators, start)), wanted)
+        }
+        .CField { key, decorators, .. } => {
+            let wanted = l.choice("overrides.properties", usual)
+            l.check_access(a, id, member_of(a, "class property", key, behind(a, decorators, start)), wanted)
+        }
+        .Accessor { key, is_get, .. } => {
+            // The tree does not keep the decorators of these, which roblox-ts refuses.
+            if a.text(id).starts_with("@") { return }
+            let wanted = l.choice("overrides.accessors", usual)
+            l.check_access(a, id, member_of(a, if is_get { "get property accessor" } else { "set property accessor" }, key, start), wanted)
+        }
+        _ => {}
+    }
+}
+
+/// What the rule says of a member.
+priv struct Member {
+    kind: str
+    name: str
+    /// Where it begins behind its decorators.
+    start: u32
+    name_at: u32
+    end: u32
+}
+
+priv fn member_of(a: syntax.Ast, kind: str, key: u32, start: u32) -> Member {
+    Member { kind: kind.clone(), name: shown_key(a, key), start, name_at: a.nodes[key].start, end: a.nodes[key].end }
+}
+
+priv fn Look.check_access(mut l: Look, a: syntax.Ast, id: u32, m: Member, wanted: str) {
+    // `#name` has no such modifier.
+    if wanted == "off" || m.name.starts_with("#") { return }
+    let at = m.start
+    while at < m.name_at && !(word_of_node(a, id, at) is "public" | "protected" | "private") { at = after_word(a, id, at) }
+    if at >= m.name_at {
+        if wanted == "explicit" { l.report_at(m.start, m.end, "Missing accessibility modifier on ${m.kind} ${m.name}.", .None) }
+        return
+    }
+    if wanted != "no-public" || word_of_node(a, id, at) != "public" { return }
+    let fix: Option<Edit> = if at == a.nodes[id].start && joins_before(a, id, after_word(a, id, at)) { .None } else { .Some(Edit { start: at, end: past_spaces(a, id, at + 6), text: "" }) }
+    l.report_at(at, at + 6, "Public accessibility modifier on ${m.kind} ${m.name}.", fix)
+}
+
+/// Whether the member `id`, once it begins with what stands at `at`, would go on with the value of the
+/// field before it.
+priv fn joins_before(a: syntax.Ast, id: u32, at: u32) -> bool {
+    let .Class { members, .. } = a.nodes[a.parent(id)].data else { return false }
+    let i = members.find_index({ m => m == id }) ?? 0
+    if i == 0 || a.text(members[i - 1]).ends_with(";") { return false }
+    let .CField { init: .Some(_), .. } = a.nodes[members[i - 1]].data else { return false }
+    // The `;` may stand alone.
+    if syntax.byte_at(a.files[a.file_of(id)].text, a.next_mark(members[i - 1]).to_u64()) == ';' { return false }
+    let first = syntax.byte_at(a.files[a.file_of(id)].text, at.to_u64())
+    first == '[' || first == '*' || word_of_node(a, id, at) is "in" | "instanceof"
+}
+
+/// Where what follows `decorators` begins, or `start` when there are none.
+priv fn behind(a: syntax.Ast, decorators: Vec<u32>, start: u32) -> u32 {
+    if decorators.len() == 0 { start } else { a.next_mark(decorators[decorators.len() - 1]) }
+}
+
+/// The word at `at` in the file of `id`, which is empty when a mark stands there.
+pub fn word_of_node(a: syntax.Ast, id: u32, at: u32) -> str {
+    let text = a.files[a.file_of(id)].text
+    let end = at.to_u64()
+    while end < text.len() && syntax.is_word_part(text.byte(end)) { end += 1 }
+    text[at.to_u64()..end].clone()
+}
+
+/// Where the next word or mark begins after the one at `at`.
+pub fn after_word(a: syntax.Ast, id: u32, at: u32) -> u32 { a.next_from(id, at + std.num.max(word_of_node(a, id, at).len(), 1).to_u32()) }
+
+/// The first byte from `at` on that is not blank. A comment may begin there.
+pub fn past_spaces(a: syntax.Ast, id: u32, at: u32) -> u32 {
+    let text = a.files[a.file_of(id)].text
+    let i = at.to_u64()
+    while i < text.len() && is_blank(text.byte(i)) { i += 1 }
+    i.to_u32()
+}

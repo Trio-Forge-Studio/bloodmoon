@@ -38,8 +38,12 @@ pub struct Look {
     pub rules: Vec<Active>
     /// The place among `rules` of the one that looks.
     pub at: u64 = 0
+    /// Whether what stands inside the node was looked at already.
+    pub leaving: bool = false
     /// What the project says of npm scopes.
     pub scopes: Scopes = Scopes {}
+    /// Empty until [[Look.learn_names]].
+    pub names: Names = Names {}
 }
 
 /// Reports the node `id`, as ESLint's `context.report({ node })` does.
@@ -61,7 +65,7 @@ pub fn up_to(a: syntax.Ast, id: u32, end: u32, text: str) -> Edit {
     let whole = a.files[a.file_of(id)].text
     let lead = if start > 0 && syntax.is_word_part(whole.byte(start.to_u64() - 1)) && syntax.is_word_part(text.byte(0)) {
         " "
-    } else if (text.starts_with("(") || text.starts_with("[")) && goes_on(a, id) {
+    } else if can_go_on(text) && goes_on(a, id) {
         ";"
     } else {
         ""
@@ -69,8 +73,10 @@ pub fn up_to(a: syntax.Ast, id: u32, end: u32, text: str) -> Edit {
     Edit { start, end, text: "$lead$text" }
 }
 
-/// Whether the node `id` begins a statement that a parenthesis or a bracket at its start would make a
-/// part of the one before.
+/// Whether `text` on a line of its own can belong to what stands above.
+priv fn can_go_on(text: str) -> bool { !text.starts_with("++") && !text.starts_with("--") && text.len() > 0 && text.byte(0) is '(' | '[' | '`' | '+' | '-' | '/' | '<' }
+
+/// Whether the node `id` begins a statement that [[can_go_on]] would make a part of the one before.
 priv fn goes_on(a: syntax.Ast, id: u32) -> bool {
     let at = id
     while !(a.nodes[at].data is .Eval(_)) {
@@ -137,6 +143,9 @@ priv fn in_parens(a: syntax.Ast, id: u32) -> Option<u32> {
     }
 }
 
+/// Whether `id` is the name `name`.
+pub fn is_named(a: syntax.Ast, id: u32, name: str) -> bool { a.nodes[id].data is .Ident(given) && given == name }
+
 /// `id` without the parentheses around it, for which ESLint has no node.
 pub fn bare(a: syntax.Ast, id: u32) -> u32 {
     let at = id
@@ -149,6 +158,22 @@ pub fn around(a: syntax.Ast, id: u32) -> u32 {
     let up = a.parent(id)
     while in_parens(a, up) is .Some(_) { up = a.parent(up) }
     up
+}
+
+/// Whether the list or the object `id` is a pattern that is given something: `[a, b] = list`.
+pub fn is_pattern(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Array(_) | .Object(_) | .Spread(_) | .Paren(_) => {}
+            .Prop { value, .. } => { if value != at { return false } }
+            .Assign { left, .. } => { return left == at }
+            .ForOf { init, .. } => { return init == at }
+            _ => { return false }
+        }
+        at = up
+    }
 }
 
 /// Whether ESLint has a `MemberExpression` for the `Member` `id`: not in a type, where it is a

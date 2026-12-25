@@ -43,7 +43,7 @@ const rules = Object.fromEntries(chosen.map(rule => [rule, "error"]));
 
 const store = fs.realpathSync.native(path.join(root, "oracle/public"));
 const settings = path.join(store, "bloodmoon.json");
-fs.writeFileSync(settings, JSON.stringify({ lint: { recommended: false, rules } }));
+fs.writeFileSync(settings, JSON.stringify({ lint: { recommended: false, rules, reportUnusedDisableDirectives: "off" } }));
 process.on("exit", () => fs.rmSync(settings, { force: true }));
 
 const slashes = file => file.replaceAll("\\", "/");

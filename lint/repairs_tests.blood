@@ -302,3 +302,214 @@ test "tuples become arrays where the function is at hand" {
         ])
     }
 }
+
+test "names of JavaScript that Roblox does not have are neither written nor trusted" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        let rule = "@typescript-eslint/no-explicit-any [{ \"fixToUnknown\": true }]"
+        assert repairs(library, rule, "export function all() {", [
+            left("let a: keyof any;"),
+            pair("let b: any;", "let b: unknown;")
+        ])
+        assert repairs(library, rule, "declare global { type PropertyKey = string | number | symbol }\nexport function all() {", [
+            pair("let a: keyof any;", "let a: PropertyKey;"),
+            pair("let b: keyof (any);", "let b: PropertyKey;")
+        ])
+        assert repairs(library, rule, "declare global { type PropertyKey = string | number | symbol }\ntype PropertyKey = 1;\nexport function all() {", [left("let a: keyof any;")])
+        assert repairs(library, "@typescript-eslint/no-inferrable-types", "declare function String(value: unknown): \"a\" | \"b\";\ndeclare const NaN: any;\nexport function all() {", [
+            left("let a: string = String(1);"),
+            left("let b: number = -NaN;"),
+            pair("let c: symbol = Symbol(\"c\");", "let c = Symbol(\"c\");"),
+            pair("const d: undefined = undefined;", "const d = undefined;"),
+            left("let h: undefined = undefined;"),
+            left("const i: symbol = Symbol();"),
+            left("const e: number = 1;"),
+            left("const f: boolean = !c;"),
+            pair("const g: string = `$${e}`;", "const g = `$${e}`;")
+        ])
+        assert repairs(library, "@typescript-eslint/no-inferrable-types", "declare global { function String(value: unknown): \"a\" | \"b\" }\nexport function all() {", [left("let a: string = String(1);")])
+    }
+}
+
+test "what something writes to later stays a variable" {
+    provide { std.sys.Host } {
+        assert repairs(bloodmoon.installed()?, "prefer-const", "declare const o: { c: { d: number; e: number } };\ndeclare const list: Array<Array<number>>;\ndeclare function use(...args: Array<unknown>): number;\nexport function all() {", [
+            left("let { c: { d, e } } = o, f = 1;"),
+            left("f = 2;"),
+            left("let [[g, h]] = list, i = 1;"),
+            left("use(() => i++);"),
+            pair("let { c: { d: j, e: k } } = o, l = 1;", "const { c: { d: j, e: k } } = o, l = 1;")
+        ])
+    }
+}
+
+test "an import goes without a trace in what is around it" {
+    provide { std.sys.Host } {
+        let head = "declare function use(...args: Array<unknown>): unknown;"
+        assert repairs(bloodmoon.installed()?, "unused-imports/no-unused-imports", head, [
+            pair("import a, { b }from \"c\";", "import a from \"c\";"),
+            pair("import d, { e, }from \"c\";", "import d from \"c\";"),
+            pair("import f , { g }from \"c\";", "import f from \"c\";"),
+            left("use(a, d, f)\nimport h from \"c\"\n(use as () => void)()"),
+            left("use()\nimport i from \"c\";\n[1].size()"),
+            left("use()\nimport j from \"c\"; // behind\n`a`.size()"),
+            pair("use();\nimport k from \"c\"\n(use as () => void)()", "use();\n(use as () => void)()"),
+            pair("use()\nimport l from \"c\"\nuse()", "use()\nuse()"),
+            pair("export function all() {", "export function all() {")
+        ])
+    }
+}
+
+test "a type gets its small name where nothing depends on the other" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        let rule = "@typescript-eslint/no-wrapper-object-types"
+        assert repairs(library, rule, "export function all() {", [
+            left("let a: String, b: Number;"),
+            pair("let c: Symbol, d: Boolean, e: Object;", "let c: symbol, d: boolean, e: object;")
+        ])
+        assert repairs(library, rule, "declare global { interface Object { own: number } }\nexport function all() {", [left("let a: Object;")])
+    }
+}
+
+test "a cast stays where it says that a function is meant, and a statement stays one" {
+    provide { std.sys.Host } {
+        let head = "declare const a: number | undefined;\ndeclare const made: () => number;\ndeclare const maybe: (() => number) | undefined;\ndeclare const later: Promise<number>;\ndeclare let v: number;\ndeclare function use(...args: Array<unknown>): number;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "no-extra-boolean-cast", head, [
+            left("if (!!made) use(1);"),
+            left("if (!!(made)) use(1); else made();"),
+            left("if (!!later) use(1);"),
+            left("use(!!made ? 1 : 2);"),
+            pair("if (!!made) made();", "if (made) made();"),
+            pair("use(!!made ? made() : 2);", "use(made ? made() : 2);"),
+            pair("if (!!maybe) use(1);", "if (maybe) use(1);"),
+            pair("use(!!!made);", "use(!made);"),
+            pair("use(1)\n!!(v = 1) ? use(1) : use(2)", "use(1)\n;(v = 1) ? use(1) : use(2)"),
+            pair("use(1)\n!![a] ? use(1) : use(2)", "use(1)\n;[a] ? use(1) : use(2)"),
+            pair("use(1)\n!!`$${a}` ? use(1) : use(2)", "use(1)\n;`$${a}` ? use(1) : use(2)"),
+            pair("use(1)\n!!-v ? use(1) : use(2);", "use(1)\n;-v ? use(1) : use(2);"),
+            pair("use(1)\n!!v ? use(1) : use(2);", "use(1)\nv ? use(1) : use(2);"),
+            left("!!{ a }.a ? use(1) : use(2);"),
+            left("use(() => !!{ a }.a ? 1 : 2);"),
+            pair("if (!!{ a }.a) use(1);", "if ({ a }.a) use(1);")
+        ])
+        assert repairs(bloodmoon.installed()?, "no-extra-boolean-cast [{ \"enforceForLogicalOperands\": true }]", head, [
+            left("if (!!made && v > 1) use(1);"),
+            left("if (v > 1 && !!made) use(1);"),
+            left("use(!(!!made && v > 1));"),
+            pair("if (!!made && made() > 1) use(1);", "if (made && made() > 1) use(1);"),
+            pair("if (v > 1 && !!made) made();", "if (v > 1 && made) made();"),
+            pair("use(!(!!made || v > 1));", "use(!(made || v > 1));")
+        ])
+    }
+}
+
+test "what can only stand in a block keeps its braces" {
+    provide { std.sys.Host } {
+        let head = "declare const a: boolean;\ndeclare function use(...args: Array<unknown>): number;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "curly [\"multi\"]", head, [
+            left("if (a) { type Local = number; }"),
+            left("if (a) { interface Shape { x: number } }"),
+            left("if (a) use(1); else { type Local = string; }"),
+            left("while (a) { enum Kind { One } }"),
+            left("if (a) { ; }"),
+            pair("while (a) { ; }", "while (a)  ; "),
+            pair("if (a) use(1); else { ; }", "if (a) use(1); else  ; "),
+            pair("if (a) { use(1); }", "if (a)  use(1); "),
+            pair("if (a) use(1); else{use(2);}", "if (a) use(1); else use(2);")
+        ])
+    }
+}
+
+test "what the program declares for all files is its own" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        let head = "declare global {\n\tnamespace Mine { interface Vector3 { X: number } }\n\tinterface Vector3 { mine: number }\n\tfunction wait(why: string): void;\n}\ndeclare const mine: Mine.Vector3;\ndeclare const real: Vector3;\ndeclare function use(...args: Array<unknown>): number;\nexport function all() {"
+        assert repairs(library, "roblox-ts/no-object-math", head, [left("use(mine + mine);"), pair("use(real + real);", "use(real.add(real));")])
+        assert repairs(library, "roblox-ts/prefer-task-library", head, [left("wait(\"a\");"), pair("spawn(use);", "task.spawn(use);")])
+    }
+}
+
+test "array types stay types, and mean the array of the library" {
+    provide { std.sys.Host } {
+        let rule = "@typescript-eslint/array-type"
+        assert repairs(bloodmoon.installed()?, rule, "export function all() {", [
+            pair("type A = [ReadonlyArray<number>?, Array<number>?];", "type A = [(readonly number[])?, number[]?];"),
+            pair("type B = [first?: ReadonlyArray<number>, ...rest: Array<number>];", "type B = [first?: readonly number[], ...rest: number[]];")
+        ])
+        assert repairs(bloodmoon.installed()?, "$rule [{ \"default\": \"generic\" }]", "interface Array<T> { mine: T; }\nexport function all() {", [
+            left("type A = number[];"),
+            pair("type B = readonly number[];", "type B = ReadonlyArray<number>;")
+        ])
+        assert repairs(bloodmoon.installed()?, "$rule [{ \"default\": \"generic\" }]", "export function all() {", [pair("type A = keyof(string | number)[];", "type A = keyof Array<string | number>;")])
+    }
+}
+
+test "a member that loses its modifier does not go on with the one before" {
+    provide { std.sys.Host } {
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/explicit-member-accessibility [{ \"accessibility\": \"no-public\" }]", "declare const key: \"k\";\nexport class All {", [
+            pair("a = [1]\npublic b = 2", "a = [1]\nb = 2"),
+            left("c = [1]\npublic [key] = 2"),
+            left("d = 1\npublic *e() {}"),
+            left("f = 1\npublic in = 2"),
+            pair("g = 1;\npublic [\"h\"] = 2", "g = 1;\n[\"h\"] = 2"),
+            pair("i\npublic [\"j\"] = 2\n;", "i\n[\"j\"] = 2\n;"),
+            pair("k = 1\n;\npublic [\"l\"] = 2", "k = 1\n;\n[\"l\"] = 2")
+        ])
+    }
+}
+
+test "imports of types keep their words apart, and no comment takes code with it" {
+    provide { std.sys.Host } {
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/consistent-type-imports", "", [
+            left("import A // of A\n\t, { b } from \"a\";"),
+            pair("import c, { D }from \"b\";", "import type { D } from \"b\";\nimport c from \"b\";"),
+            pair("import E, {}from \"c\";", "import type E from \"c\";"),
+            left("export const all: [A, D, E] = [b, c];"),
+            left("export function end() {")
+        ])
+    }
+}
+
+test "sorted imports and exports do not run into what follows" {
+    provide { std.sys.Host } {
+        assert repairs(bloodmoon.installed()?, "simple-import-sort/imports", "", [
+            pair("import b from \"b\"\nimport a from \"a\"; const c = 1;", "import a from \"a\"; \nimport b from \"b\"\nconst c = 1;"),
+            left("export function end() {")
+        ])
+        assert repairs(bloodmoon.installed()?, "simple-import-sort/exports", "", [
+            pair("export * from \"b\"\nexport * from \"a\"; const d = 1;", "export * from \"a\"; \nexport * from \"b\"\nconst d = 1;"),
+            left("export function end() {")
+        ])
+    }
+}
+
+test "an assertion stays where the code counts on it" {
+    provide { std.sys.Host } {
+        let head = "declare const n: number;\ndeclare const maybe: number | undefined;\ndeclare const loose: boolean;\ndeclare function same<V>(v: V): V;\ndeclare function use(...args: Array<unknown>): number;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/no-unnecessary-type-assertion", head, [
+            left("let a: number | undefined = maybe!;"),
+            left("a = maybe as number;"),
+            left("use(same({ a: n as number | undefined }));"),
+            left("const d = use as (...args: Array<unknown>) => number\n(n > 1 ? use : use)(1);"),
+            left("let f = (loose ? \"a\" : \"b\") as \"a\" | \"b\";"),
+            pair("use(loose === (loose ?? n > 1) as unknown as boolean);", "use(loose === (loose ?? n > 1));"),
+            pair("const g = (loose ?? n > 1) as unknown as boolean;", "const g = loose ?? n > 1;"),
+            pair("if (n!in [1]) use(1);", "if (n in [1]) use(1);"),
+            pair("if (loose) return<number>n;", "if (loose) return n;"),
+            pair("use(maybe as number);", "use(maybe);")
+        ])
+    }
+}
+
+test "a return keeps what it returns without await" {
+    provide { std.sys.Host } {
+        let head = "declare const p: Promise<number>;\ndeclare const a: boolean;\nexport async function all() {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/return-await", head, [
+            left("if (a) return await // why\np;"),
+            pair("if (a) return await\np;", "if (a) return p;"),
+            pair("if (a) return await /* why */ p;", "if (a) return /* why */ p;"),
+            pair("return await p;", "return p;")
+        ])
+    }
+}

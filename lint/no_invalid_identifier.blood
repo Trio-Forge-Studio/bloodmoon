@@ -8,23 +8,23 @@ priv fn no_invalid_identifier(mut l: Look, a: syntax.Ast, id: u32) {
     match a.nodes[id].data {
         .Var { decls, .. } => {
             for d in decls {
-                if a.nodes[d].data is .Decl { name, .. } { pattern_names(a, name, mut names) }
+                if a.nodes[d].data is .Decl { name, .. } { names_in_pattern(a, name, mut names) }
             }
         }
         // One without a body is another kind of node, which the plugin does not look at.
         .Func { kind, name, params, body: .Some(_), .. } => {
             if name is .Some(n) { names.push(n) }
             for p in params {
-                if a.nodes[p].data is .Param { name: n, .. } { pattern_names(a, n, mut names) }
+                if a.nodes[p].data is .Param { name: n, .. } { names_in_pattern(a, n, mut names) }
             }
             in_method = kind is .Method | .Ctor
         }
         .Class { name: .Some(name), .. } | .Enum { name, .. } => names.push(name)
         .Namespace { name, body, .. } => {
-            if !(a.nodes[body].data is .Namespace { .. }) && !(a.nodes[a.parent(id)].data is .Namespace { .. }) { pattern_names(a, name, mut names) }
+            if !(a.nodes[body].data is .Namespace { .. }) && !(a.nodes[a.parent(id)].data is .Namespace { .. }) { names_in_pattern(a, name, mut names) }
         }
         .Catch { decl: .Some(decl), .. } => {
-            if a.nodes[decl].data is .Decl { name, .. } { pattern_names(a, name, mut names) }
+            if a.nodes[decl].data is .Decl { name, .. } { names_in_pattern(a, name, mut names) }
         }
         .Import { items, .. } => {
             if items.any({ i => is_renamed(a, i) }) { names = import_names(a, id) }
@@ -48,6 +48,18 @@ priv fn why_not(name: str) -> Option<str> {
     if lower.is_taken(name) { return .Some("Avoid using '$name' as an identifier, as it is a reserved for usage by the roblox-ts compiler.") }
     if !luau.is_name(name) { return .Some("Identifier '$name' contains invalid characters. Only letters, digits, and underscores are allowed.") }
     .None
+}
+
+/// The names an import declares, in order.
+priv fn import_names(a: syntax.Ast, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let .Import { name, space, items, .. } = a.nodes[id].data else { return out }
+    if name is .Some(n) { out.push(n) }
+    if space is .Some(n) { out.push(n) }
+    for i in items {
+        if a.nodes[i].data is .Specifier { name: n, .. } { out.push(n) }
+    }
+    out
 }
 
 /// Whether a name in an import list is `a as b`.
