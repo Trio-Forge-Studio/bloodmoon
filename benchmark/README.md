@@ -18,7 +18,7 @@ node benchmark/generator/generate.mjs medium  # look at what the generator makes
 The results go to `benchmark/results/NAME.json` and `NAME.md`.
 
 With `--slot`, the warm-ups, each scenario (its rounds, interleaved across compilers, and the build
-back to the original source) and each watcher wait for a turn alone from the machine's own queue
+back to the original source) and each round of watch mode wait for a turn alone from the machine's own queue
 script: the builds that run end first, and new ones wait. A turn lasts up to about 7 minutes (the
 medium game with stock timed, or the large one with stock `--untimed`); with stock timed on the
 large game a scenario takes longer, so leave that for a machine of its own.

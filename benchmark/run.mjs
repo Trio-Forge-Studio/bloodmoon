@@ -24,7 +24,7 @@
 //   --earlier COMMIT             give the --untimed compilers the times they have in the results at
 //                                COMMIT, marked as such; refused when the game or the versions differ
 //   --slot PATH                  take turns through this machine's queue script (lib/slot.mjs):
-//                                the warm-ups, each scenario (its rounds) and each watcher alone
+//                                the warm-ups, each scenario (its rounds) and each round of watch mode
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
