@@ -28,16 +28,20 @@ const STANDS: str = "nothing has changed since the last build"
 /// `own` tells this Bloodmoon from any other; without it nothing is kept. `shared` stands for
 /// the declarations of its packages when it is given.
 pub fn build_again(args: Vec<str>, here: str, style: report.Style, own: Option<str>, shared: Option<syntax.Ast>) -> Said needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
-    let .Some(place) = place_of(args, here, style, own) else {
-        let held = Held { given: shared.clone() }
-        return build_said(args, here, style, mut held)
-    }
+    let held = Held { given: shared.clone() }
+    build_into(args, here, style, own, mut held)
+}
+
+/// The same, with a new `held` that the caller has.
+pub fn build_into(args: Vec<str>, here: str, style: report.Style, own: Option<str>, mut held: Held) -> Said needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let .Some(place) = place_of(args, here, style, own) else { return build_said(args, here, style, mut held) }
     let cores = cores_for(args)
     let (last, unread) = recall(place, cores)
     if last is .Some(said) { return said }
     let clock = std.time.wall_ns()
     let began = begin(place.path)
-    let held = Held { given: shared.clone(), is_partial: true, unread: move unread }
+    held.is_partial = true
+    held.unread = move unread
     let files = pasts_path(args, here)
     if files is .Some(path) && own is .Some(me) { held.load(path, me) }
     let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: true })
@@ -49,6 +53,7 @@ pub fn build_again(args: Vec<str>, here: str, style: report.Style, own: Option<s
         t.sift_stamps(from, clock)
         let _ = keep(place, t, said)
     }
+    if held.is_last { held.traces.push(move t) }
     said
 }
 

@@ -6,6 +6,13 @@ pub struct Held {
     pub given: Option<syntax.Ast> = .None
     /// Whether to keep what is read, for another build.
     pub is_kept: bool = false
+    /// Whether the process ends after this build. What it is done with then stays here, as the
+    /// system takes back all memory at once, and freeing it piece by piece takes long.
+    pub is_last: bool = false
+    programs: Vec<Program> = []
+    finders: Vec<Finder> = []
+    traces: Vec<Trace> = []
+    checkers: Vec<check.Checker> = []
     /// The folders the last build writes to, once it knows them.
     pub made: Vec<str> = []
     libraries: Vec<HeldLibrary> = []
@@ -79,10 +86,20 @@ pub fn Held.still(mut h: Held, at: u64) -> bool needs { std.sys.Fs } {
     true
 }
 
-/// Takes back the program of the project file at `config`, for the next build. Its first `count`
-/// files are what [[Held.library]] gave. `kept` has trees of files that it left without one.
-pub fn Held.keep(mut h: Held, config: str, move program: syntax.Ast, count: u64, move kept: Map<str, syntax.Ast>) {
-    if !h.is_kept || program.files.len() < count { return }
+/// Takes back the program `p` of the project file at `config`, for the next build. Its first `count`
+/// files are what [[Held.library]] gave. Of `finder`, nothing is taken over.
+pub fn Held.keep(mut h: Held, config: str, move p: Program, move finder: Finder, count: u64) {
+    if h.is_last {
+        h.programs.push(move p)
+        h.finders.push(move finder)
+    } else if h.is_kept {
+        h.keep_trees(config, move p.ast, count, move p.kept)
+    }
+}
+
+/// `kept` has trees of files that `program` left without one.
+priv fn Held.keep_trees(mut h: Held, config: str, move program: syntax.Ast, count: u64, move kept: Map<str, syntax.Ast>) {
+    if program.files.len() < count { return }
     let left = [f.path.clone() for f in program.files if f.left is .Some(_)]
     let trees = trees_after(mut program, count, Map.new())
     for path in left {
