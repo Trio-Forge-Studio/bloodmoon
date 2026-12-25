@@ -168,6 +168,56 @@ jobs:
           path: order.json
           key: order-${{ steps.main.outputs.commit }}
 
+  # On this branch only, by hand: against stock on TypeScript 6.0.3 with the order of 7.1.2 (oracle-7/stock.cjs).
+  seven:
+    name: order of TypeScript 7
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BLOODMOON: ${{ github.workspace }}/bloodmoon
+      HOOK: --require=${{ github.workspace }}/oracle-7/stock.cjs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/blood
+        with:
+          version: ${{ env.BLOOD }}
+      - run: blood build -o bloodmoon
+      - run: |
+          node oracle/setup.mjs
+          node oracle-7/setup.mjs
+          node oracle-flamework/setup.mjs
+          mkdir seven
+      - name: Compare
+        if: ${{ !cancelled() }}
+        run: |
+          set +e
+          node oracle/order.mjs --compare --seven -v > seven/order.txt 2>&1
+          node oracle/order.mjs --compare --seven -v oracle-7/order/*.ts > seven/rare.txt 2>&1
+          NODE_OPTIONS=$HOOK node oracle-flamework/compare.mjs > seven/flamework.txt 2>&1
+          NODE_OPTIONS=$HOOK node oracle/declarations.mjs --compare > seven/declarations.txt 2>&1
+          NODE_OPTIONS=$HOOK node benchmark/check.mjs > seven/game.txt 2>&1
+          tail -n 4 seven/*.txt
+      # What this stock makes of everything expected, as a patch.
+      - name: Refresh
+        if: ${{ !cancelled() }}
+        run: |
+          set +e
+          NODE_OPTIONS=$HOOK node oracle-7/refused.mjs seven/refused.json 2>&1 | tee seven/refused.log
+          NODE_OPTIONS=$HOOK node golden/refresh.mjs 2>&1 | tee seven/refresh.log
+          NODE_OPTIONS=$HOOK node oracle-flamework/refresh.mjs 2>&1 | tee seven/flamework-refresh.log
+          git add --intent-to-add golden
+          git diff --binary -- golden > seven/golden.patch
+          git diff --stat -- golden | tail -n 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: seven
+          path: seven
+          retention-days: 3
+
   windows:
     name: Windows
     if: github.event_name != 'pull_request'

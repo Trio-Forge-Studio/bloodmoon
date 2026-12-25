@@ -62,7 +62,7 @@ export function diagnose(files, written) {
 			} catch (error) {
 				// A few programs crash roblox-ts, which is a refusal too.
 				DiagnosticService.flush();
-				out[name].push({ start: 0, length: 0, code: "crash", text: error.message.split("\n")[0] });
+				out[name].push({ start: 0, length: 0, code: "crash", text: String(error.message ?? error).split("\n")[0] });
 				continue;
 			}
 			for (const d of diagnostics) {
