@@ -49,3 +49,38 @@ export function decode(bytes, { maps = false } = {}) {
 	if (at !== b.length) throw new Error(`${b.length - at} bytes after the value`);
 	return whole;
 }
+/** Writes one MessagePack value. Every number that is no small integer is a double. */
+export function encode(v) {
+	const out = [];
+	const head = (kind, n) => {
+		const b = Buffer.alloc(5);
+		b[0] = kind;
+		b.writeUInt32BE(n, 1);
+		out.push(b);
+	};
+	const put = v => {
+		if (v === null || v === undefined) out.push(Buffer.of(0xc0));
+		else if (typeof v === "boolean") out.push(Buffer.of(v ? 0xc3 : 0xc2));
+		else if (typeof v === "number") {
+			const b = Buffer.alloc(9);
+			b[0] = 0xcb;
+			b.writeDoubleBE(v, 1);
+			out.push(Number.isInteger(v) && v >= 0 && v < 128 ? Buffer.of(v) : b);
+		} else if (typeof v === "string") {
+			const bytes = Buffer.from(v);
+			head(0xdb, bytes.length);
+			out.push(bytes);
+		} else if (Buffer.isBuffer(v)) {
+			head(0xc6, v.length);
+			out.push(v);
+		} else if (Array.isArray(v)) {
+			head(0xdd, v.length);
+			v.forEach(put);
+		} else {
+			head(0xdf, Object.keys(v).length);
+			for (const [k, x] of Object.entries(v)) (put(k), put(x));
+		}
+	};
+	put(v);
+	return Buffer.concat(out);
+}
