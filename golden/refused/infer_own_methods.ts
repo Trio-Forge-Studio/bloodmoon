@@ -4,7 +4,7 @@ type R = Record<string, unknown>;
 type Back<T> = (params: T) => void;
 type Calls<A> = { [K in keyof A]?: (params: A[K]) => void };
 // ---
-export class A<T extends R> {⏎private calls: { [K in keyof T]?: Back<T[K]> } = {};⏎add<K extends string, P>(name: K): A<T & Record<K, P>> { return this; }⏎plain<K extends string, P>(name: K, from: A<T>): A<T & Record<K, P>> { return from; }⏎} // wording: the arguments of `Back` do not speak for it here
+export class A<T extends R> {⏎private calls: { [K in keyof T]?: Back<T[K]> } = {};⏎add<K extends string, P>(name: K): A<T & Record<K, P>> { return this; }⏎plain<K extends string, P>(name: K, from: A<T>): A<T & Record<K, P>> { return from; }⏎}
 export class A<T extends R> {⏎private calls: Calls<T> = {};⏎add<K extends string, P>(name: K): A<T & Record<K, P>> { return this; }⏎}
 export class A<T extends R> {⏎private calls: Calls<T> = {};⏎plain<K extends string, P>(name: K, from: A<T>): A<T & Record<K, P>> { return from; }⏎}
 export class A<T extends R> {⏎calls: Calls<T> = {};⏎add<K extends string, P>(name: K): A<T & Record<K, P>> { return this; }⏎more<K extends string, P>(name: K): A<T & Record<K, P>> { return this; }⏎}
