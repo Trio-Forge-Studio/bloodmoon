@@ -1,0 +1,109 @@
+namespace check
+
+// Whether two types have one and the same member. TypeScript gives what extends an interface or a
+// class the members themselves, and copies those that `this` may change. What is one member needs no
+// comparison, so its type is not even asked for.
+
+/// Whether the member declared by `decl` is one in every type that has it.
+pub fn Checker.is_one_member(mut c: Checker, a: syntax.Ast, decl: u32) -> bool {
+    if decl == 0 { return false }
+    if c.r.ones.lookup(decl) is .Some(known) { return known }
+    let owner = a.parent(decl)
+    let one = match a.nodes[owner].data {
+        .Interface { name, type_params, .. } => {
+            type_params.len() == 0 && !is_inside_code(a, owner) && (!c.uses_this(a, c.b.of[name]) || c.is_thisless(a, c.b.of[name], decl))
+        }
+        .Class { type_params, .. } => type_params.len() == 0 && !is_inside_code(a, owner) && c.is_thisless(a, c.b.of[owner], decl)
+        _ => false
+    }
+    c.r.ones.insert(decl, one)
+    one
+}
+
+/// Whether a member of `sym` is written so that it cannot say `this`. TypeScript only looks at the
+/// outside: any union may.
+priv fn Checker.is_thisless(mut c: Checker, a: syntax.Ast, sym: u32, decl: u32) -> bool {
+    match a.nodes[decl].data {
+        .MField { ty, .. } => is_plain_type(a, ty)
+        .CField { ty: .Some(t), .. } => is_plain_type(a, .Some(t))
+        .CField { ty: .None, init, .. } => init is .None
+        .MMethod { func, .. } | .CMethod { func, .. } => is_plain_func(a, func) && !c.is_declared_again(a, sym, decl)
+        _ => false
+    }
+}
+
+/// Whether another declaration goes with the method `decl`.
+priv fn Checker.is_declared_again(c: Checker, a: syntax.Ast, sym: u32, decl: u32) -> bool {
+    let key = a.text(a.children(decl)[0])
+    let met: u64 = 0
+    for d in c.b.syms[sym].decls {
+        let members: Vec<u32> = match a.nodes[d].data {
+            .Interface { members, .. } | .Class { members, .. } => members.clone()
+            _ => []
+        }
+        for m in members {
+            if a.nodes[m].data is .MMethod { .. } | .CMethod { .. } && a.text(a.children(m)[0]) == key { met += 1 }
+        }
+    }
+    met > 1
+}
+
+priv fn is_plain_func(a: syntax.Ast, func: u32) -> bool {
+    let .Func { type_params, params, ret: .Some(ret), .. } = a.nodes[func].data else { return false }
+    if !is_plain_type(a, .Some(ret)) { return false }
+    for p in params {
+        if a.nodes[p].data is .Param { ty, init, .. } && (!is_plain_type(a, ty) || (ty is .None && init is .Some(_))) { return false }
+    }
+    for p in a.list(type_params) {
+        if a.nodes[p].data is .TypeParam { bound, .. } && !is_plain_type(a, bound) { return false }
+    }
+    true
+}
+
+/// A name, a literal or an array of those.
+priv fn is_plain_type(a: syntax.Ast, ty: Option<u32>) -> bool {
+    let .Some(t) = ty else { return true }
+    match a.nodes[t].data {
+        .TLit { .. } => true
+        .TArray(elem) => is_plain_type(a, .Some(elem))
+        .TName { args, .. } | .TQualified { args, .. } => {
+            for g in args {
+                if !is_plain_type(a, .Some(g)) { return false }
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+/// Whether TypeScript copies the member of `decl` for each type that has it though it says neither
+/// `this` nor a type parameter: with several declarations it does not look closer.
+priv fn Checker.has_copies(mut c: Checker, a: syntax.Ast, decl: u32) -> bool {
+    if decl == 0 || c.is_one_member(a, decl) { return false }
+    let .Interface { name, .. } = a.nodes[a.parent(decl)].data else { return false }
+    let sym = c.b.of[name]
+    sym != NO_SYM && c.b.has_more_decls(sym)
+}
+
+/// Whether `sym`, an interface outside of code, is declared more than once. A value and a namespace of
+/// the same name count: for TypeScript they are one symbol, as `Instance` is.
+priv fn Bound.has_more_decls(b: Bound, sym: u32) -> bool {
+    if b.syms[sym].decls.len() > 1 { return true }
+    let name = b.syms[sym].name.clone()
+    if b.globals.types.lookup(name) == .Some(sym) { return b.globals.values.contains(name) || b.globals.spaces.contains(name) }
+    b.twofold.contains(sym)
+}
+
+/// Reads what TypeScript reads of the functions in `ty` when it compares two copies of the member of
+/// `decl`. Here they are one type, which fits itself.
+pub fn Checker.compare_copies(mut c: Checker, a: syntax.Ast, decl: u32, ty: u32) {
+    if !(c.t.kinds[ty] is .Object(_)) || !c.has_copies(a, decl) { return }
+    for whole in c.calls_of(a, ty) {
+        let sig = c.erased(a, whole)
+        for i in 0..c.param_count(sig) {
+            if c.param_at(a, sig, i) is .Some(p) { let _ = c.lone_sig(a, c.non_null(p)) }
+        }
+        let ret = c.ret_or_any(a, sig)
+        if ret != VOID && !c.t.is_any(ret) { let _ = c.guard_of(a, sig) }
+    }
+}
