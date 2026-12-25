@@ -253,21 +253,63 @@ priv fn is_accepted(mut c: check.Checker, a: syntax.Ast, id: u32, value: u32, fr
         return false
     }
     if c.t.is_union(to) && is_nothing(a, value) { return false }
-    // TypeScript lets nothing into a pattern that has no name there.
-    if is_object_pattern(a, around(a, id)) {
-        for p in c.all_props(a, from) { if c.prop(a, wanted, p.name) is .None { return false } }
+    if object_pattern(a, around(a, id)) is .Some(place) {
+        let fits = false
+        for one in c.t.parts(wanted) { if !fits && c.assignable(a, from, one) && names_all(mut c, a, from, one, place) { fits = true } }
+        if !fits { return false }
     }
     if !have_same_arguments(c, from, wanted) && (is_hollow(mut c, a, from) || is_hollow(mut c, a, wanted)) && is_inferred_from(mut c, a, id) { return false }
     is_any || !loses_generics(mut c, a, from, wanted)
 }
 
-/// Whether `id` takes an object apart: a parameter without a type, or an assignment.
-priv fn is_object_pattern(a: syntax.Ast, id: u32) -> bool {
-    match a.nodes[id].data {
-        .Param { name, ty: .None, .. } => a.nodes[name].data is .ObjPat(_)
-        .Assign { left, .. } => a.nodes[bare(a, left)].data is .Object(_)
-        _ => false
+/// The pattern with which `id` takes an object apart: a parameter without a type, or an assignment.
+priv fn object_pattern(a: syntax.Ast, id: u32) -> Option<u32> {
+    let place = match a.nodes[id].data {
+        .Param { name, ty: .None, .. } => name
+        .Assign { left, .. } => bare(a, left)
+        _ => { return .None }
     }
+    if a.nodes[place].data is .ObjPat(_) | .Object(_) { .Some(place) } else { .None }
+}
+
+/// Whether the object pattern `place`, which takes a `wanted`, has a name for all that `from` holds, and so has each
+/// pattern in it. TypeScript lets nothing else in but what is `undefined`.
+priv fn names_all(mut c: check.Checker, a: syntax.Ast, from: u32, wanted: u32, place: u32) -> bool {
+    if c.t.is_any(from) || c.t.is_any(wanted) { return true }
+    let inner = patterns_in(mut c, a, place)
+    for each in c.t.parts(from) {
+        for p in c.all_props(a, each) { if p.ty != check.UNDEFINED && c.prop(a, wanted, p.name) is .None { return false } }
+        for one in inner {
+            let .Some(held) = c.prop(a, each, one.0) else { continue }
+            let .Some(asked) = c.prop(a, wanted, one.0) else { continue }
+            if !names_all(mut c, a, held.ty, asked.ty, one.1) { return false }
+        }
+    }
+    true
+}
+
+/// The object patterns that stand in the object pattern `place`, each with the name of what it takes. One that takes
+/// something else when there is nothing has the type of that, and counts only where that is written out.
+priv fn patterns_in(mut c: check.Checker, a: syntax.Ast, place: u32) -> Vec<(str, u32)> {
+    let items: Vec<u32> = match a.nodes[place].data {
+        .ObjPat(items) | .Object(items) => items.clone()
+        _ => []
+    }
+    let out: Vec<(str, u32)> = []
+    for i in items {
+        let (key, at, other) = match a.nodes[i].data {
+            .PatItem { key: .Some(key), name, init, rest: false } => (key, name, init)
+            .Prop { key, value } => {
+                let (left, right) = check.split_default(a, value)
+                (key, bare(a, left), right)
+            }
+            _ => { continue }
+        }
+        if !(a.nodes[at].data is .ObjPat(_) | .Object(_)) { continue }
+        if other is .Some(given) && !(a.nodes[bare(a, given)].data is .Object(_)) { continue }
+        if c.key_name(a, key) is .Some(name) { out.push((name, at)) }
+    }
+    out
 }
 
 priv fn is_nothing(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Null || a.nodes[id].data is .Ident(name) && name == "undefined" }

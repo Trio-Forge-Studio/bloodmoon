@@ -146,6 +146,10 @@ What else a rule can ask for. All of them have to hold:
 - **`inside`** and **`has`** are patterns too: for something around what was found, however far, and for something in it.
   `not inside` and `not has` want that there is none. A hole that `find` has as well must be the same code. One that
   only `inside` or `has` has can stand in `types`, `text`, `message` and `fix`. The nearest that fits counts.
+- **`elsewhere`** is a pattern for something anywhere else in the same file, and `not elsewhere` wants that there is none.
+  What was found does not count, nor what is in it. It can only have holes that `find`, `inside` or `has` have.
+- Each of these six can be a list of patterns: any of them will do, and with `not` none may be there. Holes that only
+  the list has must be in each of its patterns.
 - **`text`** has a regular expression for the text of a hole, which fits when it is anywhere in it:
   `"text": { "$NAME": "^_" }`.
 - **`files`** and **`not files`** say where to look: a pattern or a list of them, written as in `ignores`.
@@ -209,8 +213,23 @@ A mistake in a rule ends the run with 2 before any file is looked at, and is tol
 bloodmoon.json:6:55: error: game/is-empty: "types": Cannot find name 'RedonlySet'. Did you mean 'ReadonlySet'?
 ```
 
+**Names are compared as text.** The linter does not ask whether two are the same variable, so a rule can stay quiet where
+it should speak. With `"find": "$MAP.set($$$)"` and `"not elsewhere": "$MAP.delete($$$)"`, nothing is said of this file,
+though nobody deletes from the first `map`:
+
+```ts
+function join(map: Map<Player, number>, player: Player) {
+	map.set(player, 1);
+}
+function forget(map: Map<string, number>, name: string) {
+	map.delete(name);
+}
+```
+
+The other way round, a rule speaks where the entry is deleted under another name, or in another file.
+
 Patterns cannot count, follow a value, or see whether a name is Roblox's or the file's own. A rule has one `find`: a list of
-several is not supported yet. [The design](lint-custom-rules.md) says why it is all like this.
+several is not supported. [The design](lint-custom-rules.md) says why it is all like this.
 
 ## Rules of eslint-plugin-roblox-ts
 
@@ -280,11 +299,13 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/array-type` | off | | yes | `default`, `readonly` |
 | `@typescript-eslint/await-thenable` | off | yes | | `allowMixedPromiseArrays` |
 | `@typescript-eslint/ban-ts-comment` | error | | | see below |
+| `@typescript-eslint/consistent-type-assertions` | off | | with `as` | `arrayLiteralTypeAssertions`, `assertionStyle`, `objectLiteralTypeAssertions` |
 | `@typescript-eslint/consistent-type-imports` | off | | yes | `disallowTypeAnnotations`, `fixStyle`, `prefer` |
 | `@typescript-eslint/explicit-function-return-type` | off | | | see below |
 | `@typescript-eslint/explicit-member-accessibility` | off | | with `no-public` | `accessibility`, `overrides` |
 | `@typescript-eslint/no-array-constructor` | error | | yes | |
 | `@typescript-eslint/no-duplicate-enum-values` | error | | | |
+| `@typescript-eslint/no-duplicate-type-constituents` | off | yes | yes | `ignoreIntersections`, `ignoreUnions` |
 | `@typescript-eslint/no-empty-function` | off | | | `allow` |
 | `@typescript-eslint/no-empty-object-type` | error | | | `allowInterfaces`, `allowObjectTypes` |
 | `@typescript-eslint/no-explicit-any` | error | | with `fixToUnknown` | `fixToUnknown`, `ignoreRestArgs` |
@@ -387,9 +408,13 @@ of `restrict-template-expressions` and `typesToIgnore` of `no-unnecessary-type-a
 `no-floating-promises` asks for `void save()` where nobody waits on purpose, and `no-void`, which is on, says no to
 it. A project with both needs `"no-void": ["error", { "allowAsStatement": true }]`.
 
-Where a program has an error of types, such as a name that nobody declares, the real `no-unsafe-…` rules speak of an
-"error typed value" or a "type that cannot be resolved". Here that is an `any` like others. The compiler says what is
-wrong.
+Where a program reads a property that a type does not have, or one by a key whose type is a name that means nothing, the
+real `no-unsafe-…` rules speak of an "error typed value" or a "type that cannot be resolved". Here that is an `any` like
+others. And where a conditional type is given such a name, `no-unnecessary-type-assertion` may see another type than the
+real one. The compiler says what is wrong.
+
+`T<any>` given for a `T<string>` is no problem for the `no-unsafe-…` rules here when `T` is a tuple whose items have names,
+as in `type T<X> = [first: X]`.
 
 `@typescript-eslint/ban-ts-comment` takes `ts-expect-error`, `ts-ignore`, `ts-nocheck` and `ts-check`, each with `true`,
 `false` or `"allow-with-description"`, and `minimumDescriptionLength`. The object `{ "descriptionFormat": "..." }` is
@@ -435,6 +460,8 @@ In `[a as T] = x` the real one takes `T` for something that is written to, and c
 it. Here that is a use.
 
 `@typescript-eslint/array-type` takes `array`, `array-simple` or `generic` for both options.
+`@typescript-eslint/consistent-type-assertions` takes `as`, `angle-bracket` or `never` as `assertionStyle`, and `allow`,
+`allow-as-parameter` or `never` for the other two, which say nothing beside `never`: there the real one refuses them.
 `@typescript-eslint/explicit-member-accessibility` takes `explicit`, `no-public` or `off` as `accessibility`, and an object
 `overrides` with one of these for `accessors`, `constructors`, `methods`, `parameterProperties` and `properties`. Its
 `ignoredMethodNames` is refused here. `@typescript-eslint/explicit-function-return-type` takes
@@ -521,6 +548,10 @@ same, also in its spaces.
   `a?.size()`, not `a.size()`. None where no call can stand, as in `a.length = 0` and `(map.size as F)()`.
 - `@typescript-eslint/array-type`: `keyof(A | B)[]` becomes `keyof Array<A | B>`, not `keyofArray<A | B>`, and
   `[ReadonlyArray<A>?]` becomes `[(readonly A[])?]`. None where the file has another `Array` or `ReadonlyArray`.
+- `@typescript-eslint/consistent-type-assertions`: `<A>a | b` becomes `(a as A) | b`, not `a as A | b`, where `A | b` is a type. So
+  does `<A>a & b`, and `<A>a ? -b : c`, where TypeScript takes the `?` for a part of the type. `<A>{ b: 1 }` where a statement
+  begins becomes `({ b: 1 } as A)`, not a block, and `return<A>a` becomes `return a as A`, not `returna as A`. None when a
+  comment stands in `<A>` or around what follows it.
 - `@typescript-eslint/consistent-type-imports`: `import a, { B }from "c"` becomes an `import a from "c"`, not
   `import afrom "c"`. None when a comment `//` stands between `a` and its comma.
 - `@typescript-eslint/explicit-member-accessibility`: none where the member would go on with the field before it, as
