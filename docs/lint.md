@@ -520,7 +520,9 @@ same, also in its spaces.
   interface, and on a function that is an argument or in an object. `$tuple` has a fix only when the function
   around it has one. None for a `LuaTuple` or `$tuple` of the program's own. None for `LuaTuple<[boolean, any]>`, nor
   for `LuaTuple<[boolean, T]>` where `T` is a type parameter, which may be given an `any`: roblox-ts refuses
-  `const [a, b] = get()` where `get` returns a list with an `any`, and takes a tuple with one.
+  `const [a, b] = get()` where `get` returns a list with an `any`, and takes a tuple with one. None for
+  `LuaTuple<A | B>`, also behind a name for the type: with `[true, ...Array<defined>] | [false, ...Array<undefined>]`,
+  `x[1] as defined` after `if (x[0] === false)` is right for the tuple and an error for the list.
 - `prefer-get-players`: none for a `Players` that is not known to have `GetPlayers`.
 - `prefer-task-library`: none where `wait`, `delay` or `spawn` is a function of the program's own, or one that
   `declare global` gives other parameters, or where the file has another `task`.
@@ -597,6 +599,7 @@ same, also in its spaces.
 4. `node oracle-lint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
    `golden/public.json`: rule, place and text of every problem.
 5. For a rule with a fix, `node oracle-lint/fixes.mjs` builds the public projects, repairs them with `--fix` and builds them
-   again. A new error is a mistake of ours, and so is a second `--fix` that still changes something. It tells two things
-   apart: a project that builds before shows also what became of its Luau, and one that has errors before shows only
-   whether the types say more than they did. What changed is in `oracle/fixed`, rule by rule.
+   again. A new error is a mistake of ours, and so are fixes that `--fix` took back because they would have brought one, and
+   a second `--fix` that still changes something. It tells two things apart: a project that builds before shows also what
+   became of its Luau, and one that has errors before shows only whether the types say more than they did. What changed is
+   in `oracle/fixed`, rule by rule.
