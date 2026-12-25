@@ -3,8 +3,9 @@
 ## 0.1.0-alpha.2
 
 - The compiler takes more projects as they are. In `tsconfig.json` it follows `removeComments`, `noEmit`, `emitDeclarationOnly`,
-  `declarationMap`, `allowJs`, `checkJs`, `preserveSymlinks` and `noUncheckedSideEffectImports`, and every value of `jsx`, each as
-  roblox-ts does. An import may name a package of `typeRoots` without its scope: `"react"` for `"@rbxts/react"`.
+  `allowJs`, `checkJs`, `preserveSymlinks` and `noUncheckedSideEffectImports`, and every value of `jsx`, each as roblox-ts does.
+  `declarationMap` is followed too, but in some maps a place in an import differs from roblox-ts.
+  An import may name a package of `typeRoots` without its scope: `"react"` for `"@rbxts/react"`.
 - Its type checks are closer to TypeScript's in many places. So more correct programs compile, and some wrong ones that
   0.1.0-alpha.1 let through are refused, as by roblox-ts.
 - `--verbose` prints the steps of a build and how long each took.
@@ -27,7 +28,10 @@
 
 Known limits, beside those of 0.1.0-alpha.1:
 
-- A project with very large key types compiles about as slowly as with roblox-ts.
+- With Flamework, lists that are generated from a type (the fields of a serializer, the members of a union) can have
+  another order than with roblox-ts. A serializer sends a member of a union as its number in the list, so one value can
+  arrive as another, without an error. Compile client and server with the same compiler, and don't read packed data that the
+  other compiler wrote. This holds for 0.1.0-alpha.1 too, whose note names only the fields.
 - `bloodmoon fmt` does not take Prettier's plugins, nor config files that are code: those are an error, and no
   file is written.
 - `bloodmoon lint` does not load plugins of ESLint.
