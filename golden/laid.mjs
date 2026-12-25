@@ -31,9 +31,9 @@ export function casesOf(name) {
  * Lays the project `name` in `dir`, in place of what is there, with the files `extra` over it. The declarations of
  * Roblox have to be in the project itself, since roblox-ts knows them by their path: they wait in `own`
  * between two projects. Gives what the command line and the environment say, the transformers that are not
- * Flamework's, and whether that one is there.
+ * Flamework's, and whether that one is there. For whom only `reads` the project, they need not be installed.
  */
-export function lay(dir, own, name, extra) {
+export function lay(dir, own, name, extra, reads = false) {
 	const inside = path.join(dir, "node_modules/@rbxts");
 	for (const p of LIBRARY) {
 		if (fs.existsSync(path.join(inside, p))) fs.renameSync(path.join(inside, p), path.join(own, p));
@@ -46,7 +46,7 @@ export function lay(dir, own, name, extra) {
 	for (const p of LIBRARY) fs.renameSync(path.join(own, p), path.join(inside, p));
 	const configs = () => fs.readdirSync(dir).filter(f => f.endsWith(".json")).map(f => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
 	const hasFlamework = configs().includes("rbxts-transformer-flamework") || extra.some(([, text]) => text.includes("rbxts-transformer-flamework"));
-	if (hasFlamework) {
+	if (hasFlamework && !(reads && !fs.existsSync(flamework))) {
 		if (!fs.existsSync(flamework)) throw new Error("run `node oracle-flamework/setup.mjs` first");
 		fs.symlinkSync(flamework, path.join(dir, "node_modules/rbxts-transformer-flamework"), "junction");
 		// It makes its program with the TypeScript of the roblox-ts it finds in the project.
@@ -75,6 +75,7 @@ export function lay(dir, own, name, extra) {
 	}
 	const other = [...new Set(configs().match(/rbxts-transform-(?:debug|env)\b/g))];
 	for (const one of other) {
+		if (reads && !fs.existsSync(path.join(others, one))) continue;
 		if (!fs.existsSync(path.join(others, one))) throw new Error("run `node oracle-transformers/setup.mjs` first");
 		// What it declares is in the project, for `blood test` too.
 		fs.symlinkSync(path.join(others, one, "out"), path.join(dir, "node_modules", one, "out"), "junction");

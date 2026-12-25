@@ -238,5 +238,5 @@ the pin to it: the names of the version, the lock files, the oracles, `oracle/ro
    moved too, `node golden/typescript.mjs`.
 
 `benchmark/results` keeps the version it was measured with. When TypeScript moves, the checker has to
-follow: read its release notes, and run `node oracle/types.mjs --compare`, `oracle/tree.mjs` and
-`oracle/order.mjs` over every fixture first.
+follow: read its release notes, and run `node oracle/types.mjs --compare`, `oracle/tree.mjs`,
+`oracle/order.mjs` and `oracle/files.mjs` over every fixture first.

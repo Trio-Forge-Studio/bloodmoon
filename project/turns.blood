@@ -40,9 +40,9 @@ priv fn declared(a: syntax.Ast) -> Map<str, Vec<u32>> {
 }
 
 /// The files each file of `a`, whose places are in `index`, leads to, in the order TypeScript
-/// follows them, and then those it uses: a module that is declared is where that is done, and
+/// follows them, which finds no `.tsx` where nothing `has_jsx`, and then those it uses: a module that is declared is where that is done, and
 /// TypeScript takes every file for one that uses a module with several declarations.
-priv fn reached(a: syntax.Ast, index: Map<str, u32>, mut loader: library.Loader) -> (Vec<Vec<u32>>, Vec<Vec<u32>>) needs { std.sys.Fs } {
+priv fn reached(a: syntax.Ast, index: Map<str, u32>, has_jsx: bool, mut loader: library.Loader) -> (Vec<Vec<u32>>, Vec<Vec<u32>>) needs { std.sys.Fs } {
     let out: Vec<Vec<u32>> = []
     let used: Vec<Vec<u32>> = []
     let modules = declared(a)
@@ -55,9 +55,13 @@ priv fn reached(a: syntax.Ast, index: Map<str, u32>, mut loader: library.Loader)
         let to = referred(mut loader, index, a.files[i].path, a.files[i].text)
         let uses = to.clone()
         if a.files[i].links.len() > 0 || modules.len() > 0 {
-            for name in a.spec_names(i) {
+            let names = a.spec_names(i)
+            // What a file only adds to does not come before it.
+            let asked = names.len() - a.additions(i).len()
+            for k in 0..names.len() {
+                let name = names[k].clone()
                 let link = a.files[i].links.lookup(name)
-                if link is .Some(at) { to.push(at) }
+                if link is .Some(at) && k < asked && (has_jsx || !a.files[at].path.ends_with(".tsx")) { to.push(at) }
                 if modules.lookup(name) is .Some(files) { uses.append_copy(files) } else if link is .Some(at) { uses.push(at) }
             }
         }
@@ -89,10 +93,10 @@ priv fn spread_from(from: Vec<Vec<u32>>, at: u32, mut seen: Set<u32>, mut out: V
 /// Puts the files of `a` in the order TypeScript has them in its program: `roots`, which are those
 /// of the project, each after what it leads to, and then what the packages declare for every file.
 /// Answers what each file uses.
-pub fn in_program(mut a: syntax.Ast, roots: Vec<str>, mut loader: library.Loader) -> Vec<Vec<u32>> needs { std.sys.Fs } {
+pub fn in_program(mut a: syntax.Ast, roots: Vec<str>, has_jsx: bool, mut loader: library.Loader) -> Vec<Vec<u32>> needs { std.sys.Fs } {
     let index: Map<str, u32> = Map.new()
     for i in 0..a.files.len() { index.insert(a.files[i].path.clone(), i.to_u32()) }
-    let (to, used) = reached(a, index, mut loader)
+    let (to, used) = reached(a, index, has_jsx, mut loader)
     let seen: Set<u32> = Set.new()
     let all: Vec<u32> = []
     for root in roots {
@@ -143,7 +147,7 @@ priv fn turns_with(declares: str) -> str fails { syntax.Syntax } {
     }
     provide { std.sys.MemFs } {
         let loader = library.Loader.new(library.Options.standard("/"))
-        let used = in_program(mut a, ["/a.ts", "/b.ts", "/c.ts", "/d.ts", "/x.d.ts"], mut loader)
+        let used = in_program(mut a, ["/a.ts", "/b.ts", "/c.ts", "/d.ts", "/x.d.ts"], false, mut loader)
         let order = turns(a, [1, 2, 3, 4], used)
         std.text.join([a.files[i].path[1..2].clone() for i in order], "")
     }
@@ -153,4 +157,29 @@ test "what uses a declared module comes after the file that declares it" {
     assert turns_with("declare const nothing: number;")? == "acdb"
     assert turns_with("declare module 'p' { export * from 'p/index'; }")? == "adcb"
     assert turns_with("declare module 'p' { export * from 'p/index'; }\ndeclare module 'p' { const m: number; }")? == "adbc"
+}
+
+test "files that refer to each other in a circle begin with the first of their package" {
+    provide { std.sys.MemFs } {
+        let at = "/p/node_modules/@rbxts/circle"
+        let files = [
+            ("two", "/// <reference path=\"index.d.ts\" />\ndeclare const two: 2;"), ("one", "/// <reference path=\"two.d.ts\" />\ndeclare const one: 1;"),
+            ("index", "/// <reference path=\"one.d.ts\" />\ndeclare const zero: 0;")
+        ]
+        std.sys.Fs.make_dir_all(at)?
+        std.sys.write_text("$at/package.json", "{ \"types\": \"index.d.ts\" }")?
+        let a = syntax.Ast.new()
+        for f in files {
+            std.sys.write_text("$at/${f.0}.d.ts", f.1)?
+            a = syntax.parse_as(move a, "$at/${f.0}.d.ts", f.1, .Global)?
+        }
+        // Whatever comes first among those that were read.
+        a = syntax.parse_as(move a, "$at/other.d.ts", "/// <reference path=\"two.d.ts\" />", .Global)?
+        let loader = library.Loader.new(library.Options { dir: "/p", type_roots: ["/p/node_modules/@rbxts"], types: .None })
+        let _ = in_program(mut a, [], false, mut loader)
+        assert a.in_program() == [0, 1, 2, 3]
+        let late = library.Loader.new(library.Options { dir: "/p", type_roots: [], types: .None })
+        let _ = in_program(mut a, [], false, mut late)
+        assert a.in_program() == [1, 2, 0, 3]
+    }
 }

@@ -43,6 +43,10 @@ priv struct Reader {
     index: Map<str, u32> = Map.new()
     /// Every import: the file it is in, its module name, and the file that means.
     links: Vec<Link> = []
+    /// The same of every `declare module` that adds to a module. It brings no file in.
+    additions: Vec<Link> = []
+    /// Whether the files of `loader.unread` were read all the same.
+    has_unread: bool = false
     problems: Problems = Problems {}
     /// By file: what a transformer made of it, to read instead.
     changed: Map<str, str> = Map.new()
@@ -90,13 +94,26 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
             r.declarations(path)?
             i += 1
         }
-        if n >= r.loader.files.len() { break }
+        if n >= r.loader.files.len() {
+            if !r.needs_unread() { break }
+            // Files that nobody imports are there for whoever adds to them.
+            for found in r.loader.unread.clone() {
+                let path = r.names.admit(r.copies.one_of(found, found), .None)
+                r.visit(path)?
+            }
+            continue
+        }
         let f = r.loader.files[n].clone()
         n += 1
         // It is there already when it is also a file of the project.
         if r.ast.files.any({ known => known.path == f.path }) { continue }
         let at = r.parse(f.path, f.text, f.origin)?
         r.follow_declared(at)?
+    }
+    for one in r.additions {
+        let to = one.to.clone()
+        to.real = r.names.known(r.copies.one_of(to.real, to.shown))
+        if r.index.contains(to.real) { r.links.push(Link { from: one.from.clone(), name: one.name.clone(), to: move to }) }
     }
     for i in r.order {
         let path = r.ast.files[i].path.clone()
@@ -136,7 +153,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
         r.ast.files[i].interop = c.is_on("esModuleInterop")
         r.ast.files[i].rules = rules_of(c)
     }
-    let used = in_program(mut r.ast, c.files, mut r.loader)
+    let used = in_program(mut r.ast, c.files, c.text("jsx") != "", mut r.loader)
     let turns = if r.changed.len() == 0 { turns(r.ast, r.order, used) } else { [] }
     finder = move r.finder
     Program { ast: move r.ast, order: move r.order, turns: move turns, problems: move r.problems, shown: move shown, asked: move asked, unread: move r.unread, leaving: move r.leaving, copies: move r.copies.others, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
@@ -232,17 +249,38 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
     // What makes its elements may be a module it does not name.
     jsx_makers(r.options, mut r.ast.files[at])
     r.follow(path, imports(r.ast, at))?
+    r.note_additions(at)
     r.order.push(at)
 }
 
-/// The module names in file `at`, and where they are.
+/// The module names that file `at` imports, and where they are.
 priv fn imports(a: syntax.Ast, at: u64) -> Vec<(str, u32, u32)> {
     // Nobody has to be told a place in a file that is as it was in a build that was right.
     if a.is_left(at) { return [(name.clone(), 0, 0) for name in a.spec_names(at)] }
     let out: Vec<(str, u32, u32)> = []
     if a.files[at].jsx_module != "" { out.push((a.files[at].jsx_module.clone(), 0, 0)) }
-    for s in a.specs(at) { out.push((a.spec_text(s), a.nodes[s].start, a.nodes[s].end)) }
+    let asked = a.specs(at)
+    asked.truncate(asked.len() - a.additions(at).len())
+    for s in asked { out.push((a.spec_text(s), a.nodes[s].start, a.nodes[s].end)) }
     out
+}
+
+/// Keeps what file `at` adds to, until it is known which files the program has.
+priv fn Reader.note_additions(mut r: Reader, at: u64) needs { std.sys.Fs } {
+    let path = r.ast.files[at].path.clone()
+    for s in r.ast.additions(at) {
+        let name = r.ast.spec_text(s)
+        let .Some(to) = r.finder.find_in(path, name) else { continue }
+        r.additions.push(Link { from: path.clone(), name: move name, to: move to })
+    }
+}
+
+/// Whether one of them may be in a package that TypeScript has in the program and no file imports.
+/// True once.
+priv fn Reader.needs_unread(mut r: Reader) -> bool {
+    if r.has_unread || r.loader.unread.len() == 0 || !r.additions.any({ one => !r.index.contains(one.to.real) }) { return false }
+    r.has_unread = true
+    true
 }
 
 /// Finds and reads the modules the file at `path` names.
@@ -275,6 +313,7 @@ priv fn Reader.declarations(mut r: Reader, path: str) needs { std.sys.Fs } fails
     }
     let at = r.parse(path, text, if own { .Package } else { .Global })?
     if may_import(text) { r.follow(path, imports(r.ast, at))? }
+    r.note_additions(at)
 }
 
 /// Whether a declaration file can lead to others. One without imports of its own may still name

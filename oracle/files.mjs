@@ -13,7 +13,7 @@
 // has not, or when it lacks one for no known reason. These are known, and `-v` lists them:
 //   copy    a second copy of one version of a package, in place of which TypeScript takes the first as well
 //   unused  a module of declarations that nobody imports and that declares nothing outside of itself
-//   unread  a file with errors in its syntax, which ends a build
+//   script  JavaScript, with `allowJs`: roblox-ts makes nothing of it
 // It runs ../bloodmoon.exe, or $BLOODMOON.
 import fs from "node:fs";
 import os from "node:os";
@@ -51,21 +51,15 @@ function theirs(config) {
 		if (!parsed.has(key)) parsed.set(key, getSourceFile(name, version, ...rest));
 		return parsed.get(key);
 	};
-	return ts.createProgram(fileNames, options, host, undefined, undefined, projectReferences).getSourceFiles();
+	return ts.createProgram({ rootNames: fileNames, options, host, projectReferences }).getSourceFiles();
 }
 
-/** Bloodmoon's: the files of its program in order, and those it could not read. */
+/** Bloodmoon's: the files of its program in order. */
 function ours(config) {
 	const run = spawnSync(exe, ["--files", config], { encoding: "utf8", maxBuffer: 1 << 28 });
 	if (run.error) throw run.error;
 	if (run.status !== 0) return { error: (run.stderr || run.stdout || `exit ${run.status}`).trim().split("\n")[0] };
-	const files = [];
-	const unread = new Set();
-	for (const line of run.stdout.split("\n")) {
-		if (line.startsWith("F\t")) files.push(line.slice(2));
-		if (line.startsWith("U\t")) unread.add(line.slice(2));
-	}
-	return { files, unread };
+	return { files: run.stdout.split("\n").filter(line => line !== "") };
 }
 
 /** Whether a file is a module of declarations that says nothing of what is outside of it. */
@@ -85,13 +79,21 @@ function compare(config, base) {
 	if (have.error) return { failed: have.error };
 	const short = f => (f.startsWith(`${base}/`) ? f.slice(base.length + 1) : f);
 	const mine = new Set(have.files);
+	// Which copy of a package gives its name to both does not matter, only where it comes.
+	for (const { fileName, redirectInfo } of want) {
+		const first = redirectInfo?.redirectTarget.fileName;
+		if (first === undefined || mine.has(first) || !mine.has(fileName)) continue;
+		have.files[have.files.indexOf(fileName)] = first;
+		mine.delete(fileName);
+		mine.add(first);
+	}
 	const names = new Set(want.map(f => f.fileName));
 	const wrong = [];
 	const known = [];
 	for (const f of want) {
 		if (mine.has(f.fileName)) continue;
 		if (f.redirectInfo) known.push(`copy    ${short(f.fileName)}`);
-		else if (have.unread.has(f.fileName)) known.push(`unread  ${short(f.fileName)}`);
+		else if (/\.[cm]?jsx?$/.test(f.fileName)) known.push(`script  ${short(f.fileName)}`);
 		else if (keepsToItself(f)) known.push(`unused  ${short(f.fileName)}`);
 		else wrong.push(`only TypeScript has ${short(f.fileName)}`);
 	}
@@ -134,7 +136,7 @@ if (asked.length === 0) {
 	fs.mkdirSync(own);
 	for (const name of projects()) {
 		for (const [title, extra] of [["", []], ...casesOf(name)]) {
-			const { args } = lay(dir, own, name, extra);
+			const { args } = lay(dir, own, name, extra, true);
 			const at = args.indexOf("-p");
 			const config = slashes(path.join(dir, at < 0 ? "" : args[at + 1], "tsconfig.json"));
 			try {
