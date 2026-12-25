@@ -1,0 +1,103 @@
+namespace lint
+
+// `bloodmoon lint --test-rules`: the examples that a project's own rules carry. Each is a file of the program that
+// nobody sees, so that it has the project's own packages and types.
+
+pub struct Example {
+    /// Where it stands in the settings of its rule: `valid` or `invalid`, its place there, and for some `code`.
+    priv path: Vec<str>
+    code: str
+    is_valid: bool
+    /// What the fixes make of it.
+    fixed: Option<str> = .None
+}
+
+/// The examples of the rule `name`, whose settings are `v`.
+priv fn own_examples(s: settings.Settings, path: Vec<str>, name: str, v: std.json.Value) -> Vec<Example> fails { settings.Bad } {
+    let out: Vec<Example> = []
+    for (key, is_valid) in [("valid", true), ("invalid", false)] {
+        let .Some(list) = v.get_view(key) else { continue }
+        if !list.is_array() { fail s.wrong_value(below(path, key), 0, "$name: \"$key\" is not a list") }
+        for i in 0..list.len() {
+            let .Some(one) = list.at_view(i) else { break }
+            let here = below([key.clone()], "$i")
+            if one.as_str() is .Some(code) {
+                out.push(Example { path: move here, code: code.clone(), is_valid })
+                continue
+            }
+            let at = path.clone()
+            at.append_move(here.clone())
+            let given = one.to_owned()
+            let code: Option<str> = if given.get_view("code") is .Some(c) { c.as_str() } else { .None }
+            let .Some(text) = code else { fail s.wrong_value(at, 0, "$name: \"$key\": an example is a text, or an object with \"code\"") }
+            let fixed: Option<str> = .None
+            for (inner, value) in settings.entries(given) {
+                if inner == "code" { continue }
+                if inner != "fixed" || is_valid { fail s.wrong_key(below(at, inner), "$name: \"$key\": an example has no \"${plain(inner)}\"") }
+                let .Some(after) = value.as_str() else { fail s.wrong_value(below(at, inner), 0, "$name: \"fixed\" is not a text") }
+                fixed = .Some(after.clone())
+            }
+            out.push(Example { path: below(here, "code"), code: text.clone(), is_valid, fixed: move fixed })
+        }
+    }
+    out
+}
+
+/// The file of the example number `at` of all, in the folder `dir` of the project.
+priv fn example_path(dir: str, at: u64) -> str { rojo.join(dir, ".bloodmoon.json.example$at.ts") }
+
+/// What is wrong with the examples of the rules in `config`, a line each, and what to say when nothing is. The
+/// project is in the project file `place`.
+priv fn tried(config: Config, told: settings.Settings, place: str) -> (Vec<str>, str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { settings.Bad, project.Refused } {
+    let dir = rojo.parent(place)
+    let aside: Vec<(str, str)> = []
+    for r in config.own {
+        for e in r.examples { aside.push((example_path(dir, aside.len()), e.code.clone())) }
+    }
+    let count = aside.len()
+    if config.types_file(dir) is .Some(one) { aside.push(one.clone()) }
+    let read = project.read_sources(place, Map.new(), aside)?
+    let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
+    let files: Vec<u64> = []
+    for one in aside { if a.files.find_index({ f => f.path == one.0 }) is .Some(at) { files.push(at) } }
+    if files.len() != aside.len() { fail project.Refused { text: "error: the examples cannot be read" } }
+    let c = check.check_some(a, files)
+    let own = config.clone()
+    if files.len() > count { own.settle_types(told, a, mut c, files[count])? }
+    let out: Vec<str> = []
+    let next: u64 = 0
+    for i in 0..own.own.len() {
+        // The rule alone, whatever the settings say of it.
+        let alone = Config { active: [], own: [own.own[i].clone()], unused: .Off }
+        alone.own[0].level = .Error
+        alone.own[0].files = []
+        alone.own[0].not_files = []
+        for e in own.own[i].examples {
+            let at = files[next]
+            next += 1
+            let why = verdict(a, mut c, at, alone, e)
+            if why == "" { continue }
+            let path: Vec<str> = ["lint", "own", own.own[i].name.clone()]
+            for part in e.path { path.push(part.clone()) }
+            out.push(told.wrong_value(path, 0, "${own.own[i].name}: $why").text.clone())
+        }
+    }
+    let none = [r.name.clone() for r in own.own if r.examples.len() == 0]
+    let left = if none.len() == 0 { "" } else { " Without examples: ${std.text.join(none, ", ")}." }
+    (move out, "$count ${if count == 1 { "example is" } else { "examples are" }} as they should be.$left")
+}
+
+/// What is wrong with the example `e`, which is file `at`, for the one rule of `config`. "" when nothing is.
+priv fn verdict(a: syntax.Ast, mut c: check.Checker, at: u64, config: Config, e: Example) -> str {
+    for p in a.problems { if p.file == at { return "this example cannot be read: ${plain(p.text)}" } }
+    let found = file(a, mut c, at, config)
+    if e.is_valid { return if found.len() == 0 { "" } else { "the rule finds something in this \"valid\" example: ${found[0].text}" } }
+    if found.len() == 0 {
+        // Most often the example lacks a name, so that nothing has a type.
+        for d in c.diags { if a.file_of(d.node) == at { return "the rule finds nothing in this \"invalid\" example. It has a mistake: ${plain(d.text)}" } }
+        return "the rule finds nothing in this \"invalid\" example"
+    }
+    let .Some(wanted) = e.fixed else { return "" }
+    let now = fixed(e.code, found) ?? e.code
+    if now == wanted { "" } else { "the fix makes this of the example: ${plain(std.json.encode(now))}" }
+}
