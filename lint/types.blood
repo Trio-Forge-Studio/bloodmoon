@@ -20,8 +20,14 @@ priv fn was_read(c: check.Checker, a: syntax.Ast, id: u32) -> bool {
 }
 
 /// `ty`, or what is known of a type that waits for a type parameter, also as a member of a union.
-/// This is what the plugin's `getConstrainedType` answers.
-pub fn constrained(mut c: check.Checker, a: syntax.Ast, ty: u32) -> u32 {
+/// This is what typescript-eslint's `getConstrainedTypeAtLocation` answers.
+pub fn constrained(mut c: check.Checker, a: syntax.Ast, ty: u32) -> u32 { constrained_as(mut c, a, ty, true) }
+
+/// The same for `getConstrainedType` of eslint-plugin-roblox-ts, which leaves an intersection as it is:
+/// `LuaTuple<T>` keeps its name.
+pub fn loosely_constrained(mut c: check.Checker, a: syntax.Ast, ty: u32) -> u32 { constrained_as(mut c, a, ty, false) }
+
+priv fn constrained_as(mut c: check.Checker, a: syntax.Ast, ty: u32, into_inter: bool) -> u32 {
     // A bound that waits for nothing keeps the name it was written with.
     let bound = ty
     for _ in 0..50 {
@@ -32,7 +38,7 @@ pub fn constrained(mut c: check.Checker, a: syntax.Ast, ty: u32) -> u32 {
     let plain = without_conditions(mut c, a, ty)
     let waits = c.t.parts(plain).any { p => c.t.kinds[p] is .Tpl { .. } | .Casing { .. } }
     for p in c.t.parts(plain) {
-        if is_waiting(mut c, p) { waits = true }
+        if c.is_open(p) || (into_inter && is_waiting(mut c, p)) { waits = true }
     }
     if waits { c.base_bound(a, plain) ?? plain } else { plain }
 }
@@ -55,6 +61,12 @@ priv fn without_conditions(mut c: check.Checker, a: syntax.Ast, ty: u32) -> u32 
 pub fn type_of(mut c: check.Checker, a: syntax.Ast, id: u32) -> Option<u32> {
     let .Some(ty) = type_at(c, a, bare(a, id)) else { return .None }
     .Some(constrained(mut c, a, ty))
+}
+
+/// The same for the rules of eslint-plugin-roblox-ts.
+pub fn loose_type_of(mut c: check.Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    let .Some(ty) = type_at(c, a, bare(a, id)) else { return .None }
+    .Some(loosely_constrained(mut c, a, ty))
 }
 
 /// Whether `ty` is one of the library types `names` or is built on one: every member of a union, and
