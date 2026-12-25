@@ -15,6 +15,8 @@ pub struct Room {
     near: bool = false
     /// The types with members that are being written.
     open: Vec<u32> = []
+    /// The members that mapped types were undone to, among those.
+    undone: Vec<Undone> = []
     /// Writes the namespaces that names are in, but for those of `within`.
     placed: bool = false
     within: str = ""
@@ -216,7 +218,8 @@ priv fn Types.members_text(t: Types, id: u32, shape: u32, mut room: Room) -> str
         room.take_name(name)
         return "typeof $name"
     }
-    if room.open.contains(id) {
+    let is_undone = t.shapes[shape].props.len() > 0 && t.shapes[shape].props[0].undone != 0 && !t.shapes[shape].props[0].copied
+    if room.open.contains(id) && !is_undone {
         if t.functions.lookup(id) is .Some(name) && name != "" {
             room.take_name(name)
             return "typeof $name"
@@ -371,7 +374,7 @@ priv fn Types.tuple_text(t: Types, items: Vec<u32>, form: u32, mut room: Room) -
     for i in 0..items.len() {
         if t.elem(form, i) is .Opt && !room.full && !room.whole {
             // Its size is only known once it is written.
-            let apart = Room { used: room.used, whole: room.whole, depth: room.depth, open: room.open.clone(), placed: room.placed, within: room.within.clone() }
+            let apart = Room { used: room.used, whole: room.whole, depth: room.depth, open: room.open.clone(), undone: room.undone.clone(), placed: room.placed, within: room.within.clone() }
             let text = t.show_maybe(items[i], mut apart)
             pieces.push(Piece { ty: items[i], text: move text, used: apart.used - room.used })
         } else {
@@ -432,24 +435,38 @@ priv fn Types.shape_text(t: Types, at: u32, mut room: Room) -> str {
     for i in 0..n {
         if room.is_full() && i + 4 < n {
             out.push("... ${n - i - 1} more ...")
-            t.prop_text(shape.props[n - 1], mut out, mut room)
+            t.prop_text(at, n - 1, mut out, mut room)
             break
         }
-        t.prop_text(shape.props[i], mut out, mut room)
+        t.prop_text(at, i, mut out, mut room)
     }
     room.used += 2
     "{ ${std.text.join(out, "; ")}; }"
 }
 
-priv fn Types.prop_text(t: Types, p: Prop, mut out: Vec<str>, mut room: Room) {
+priv fn Types.prop_text(t: Types, shape: u32, i: u64, mut out: Vec<str>, mut room: Room) {
+    let p: view Prop = t.shapes[shape].props[i]
     let front = if p.readonly { "readonly " } else { "" }
     let name = "${t.prop_name(p)}${if p.opt { "?" } else { "" }}"
     room.used += p.name.len() + 1
+    if p.undone != 0 && !p.copied {
+        let it = Undone { shape, at: i, node: p.undone, plain: p.from_plain }
+        if is_elided(room.undone, it) {
+            out.push("$front$name: ${plain(if room.whole { "any" } else { "..." }, mut room)}")
+            return
+        }
+        room.undone.push(it)
+        let ty = t.show_at(p.ty, mut room)
+        room.undone.truncate(room.undone.len() - 1)
+        room.used += front.len()
+        out.push("$front$name: $ty")
+        return
+    }
     if !p.readonly && t.method_sigs(p.ty, p.method) is .Some(calls) {
         for c in calls { out.push("$name${t.sig_text(c, ": ", mut room)}") }
         return
     }
-    let ty = if p.opt { t.show_maybe(p.ty, mut room) } else { t.show_at(p.ty, mut room) }
+    let ty = if p.opt && p.undone == 0 { t.show_maybe(p.ty, mut room) } else { t.show_at(p.ty, mut room) }
     room.used += front.len()
     out.push("$front$name: $ty")
 }

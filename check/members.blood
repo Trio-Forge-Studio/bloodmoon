@@ -500,8 +500,9 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
                 if c.prop_for(a, i, name, self_ty) is .Some(p) {
                     if found is .Some(old) {
                         // What one may leave out is `undefined` there, which the other may take.
-                        let both = if old.opt == p.opt { c.t.intersection([old.ty, p.ty]) } else { c.t.intersection([c.read_type(old), c.read_type(p)]) }
-                        found = .Some(Prop { name: name.clone(), ty: both, opt: old.opt && p.opt, decl: old.decl, readonly: old.readonly && p.readonly, key: old.key })
+                        let undone = std.num.max(old.undone, p.undone)
+                        let both = if old.opt == p.opt && undone == 0 { c.t.intersection([old.ty, p.ty]) } else { c.t.intersection([c.read_type(old), c.read_type(p)]) }
+                        found = .Some(Prop { name: name.clone(), ty: both, opt: old.opt && p.opt, decl: old.decl, readonly: old.readonly && p.readonly, key: old.key, undone, copied: undone > 0 })
                     } else {
                         found = .Some(p)
                     }
@@ -519,6 +520,7 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
             // What one class hides is no property of a union, unless all have it from that class.
             let hidden = false
             let apart = false
+            let adds = false
             for i in items {
                 let .Some(p) = c.prop_for(a, i, name, i) else {
                     if c.is_nothing(a, i) { continue }
@@ -533,12 +535,18 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
                 apart = apart || (some && p.decl != out.decl)
                 some = true
                 types.push(p.ty)
+                if p.opt && p.undone == 0 { adds = true }
+                if p.undone > 0 {
+                    out.undone = p.undone
+                    out.copied = true
+                }
                 out.opt = out.opt || p.opt
                 out.readonly = out.readonly || p.readonly
                 if out.decl == 0 { out.decl = p.decl }
                 out.key = p.key
             }
             if !some || (hidden && apart) { return .None }
+            if adds { out.undone = 0 }
             out.ty = c.t.union(types)
             .Some(out)
         }
