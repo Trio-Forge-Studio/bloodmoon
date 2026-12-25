@@ -275,6 +275,30 @@ there are reached in another way, such as a remote that goes to all clients.
 }
 ```
 
+### `component-outlived`
+
+What an instance fires ends when it is destroyed. The event of a service goes on, also when the component that listens to it
+is gone. The rule is for Flamework's components, and only sees a class that extends `BaseComponent` itself. It cannot
+tell whether a component is ever destroyed, so this is something to check. That is rare: in 90 public projects, it
+reported 8 connections in 4 of them.
+
+```jsonc
+"game/component-outlived": {
+	"find": "$SERVICE.$EVENT.Connect($$$);",
+	"types": { "$SERVICE": "Services[keyof Services]" },
+	"inside": "class $_ extends BaseComponent { }",
+	"message": "This may go on when the component is destroyed. Keep the connection, and disconnect it in destroy().",
+	"valid": [
+		"import { RunService } from \"@rbxts/services\"; declare class BaseComponent { destroy(): void } class Lamp extends BaseComponent { private c = RunService.Heartbeat.Connect(() => print(1)); destroy() { this.c.Disconnect(); super.destroy(); } }",
+		"declare class BaseComponent<A, I> { instance: I } class Door extends BaseComponent<{}, Part> { onStart() { this.instance.Touched.Connect(() => print(1)); } }",
+		"import { RunService } from \"@rbxts/services\"; class Clock { onStart() { RunService.Heartbeat.Connect(() => print(1)); } }"
+	],
+	"invalid": [
+		"import { RunService } from \"@rbxts/services\"; declare class BaseComponent<A, I> { instance: I } class Lamp extends BaseComponent<{}, Part> { onStart() { RunService.Heartbeat.Connect(() => print(1)); } }"
+	]
+}
+```
+
 ## What has been replaced
 
 ### `look-at`
@@ -348,5 +372,5 @@ These sound right, but a pattern cannot tell the good code from the bad yet. The
 - **A `Map` with a `Player` as its key.** It keeps a player who left, unless something deletes the entry. A rule can ask
   that the file has no `delete` elsewhere, but not whether the map lives longer than one call.
 - **A dropped connection in a class with `destroy()`.** Mostly the instance is destroyed there, which ends the
-  connection.
+  connection. For the events of services in a component there is [a rule](#component-outlived).
 - **A dropped result of `pcall`.** Mostly it is dropped on purpose.

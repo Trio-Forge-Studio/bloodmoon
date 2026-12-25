@@ -75,7 +75,7 @@ test "what cannot be read is told at its place" {
     assert found_by("f(a) g(b)", "").starts_with("5-")
     assert found_by("f(a); g(b);", "") == "6-11 a pattern is one expression or one statement"
     assert found_by("$$X", "") == "0-2 it would find every expression" && found_by("($$X)", "") == "0-4 it would find every expression"
-    for (find, place) in [("f(/a/)", "2-5"), ("import a from \"a\";", "0-18"), ("class A extends B {}", "16-17"), ("f(b as A[])", "7-10"), ("try { a(); } catch { }", "0-22")] {
+    for (find, place) in [("f(/a/)", "2-5"), ("import a from \"a\";", "0-18"), ("class A { constructor() {} }", "10-26"), ("f(b as A[])", "7-10"), ("try { a(); } catch { }", "0-22")] {
         assert found_by(find, "") == "$place this kind of code is not supported in a pattern yet"
     }
     for (find, place) in [("$$$$$$.a", "0-3"), ("a.$$$$$$", "0-5"), ("$$$$$$;", "0-3"), ("-$$$$$$", "1-4"), ("const a = $$$$$$;", "10-13")] {
@@ -117,6 +117,22 @@ test "functions and classes say what they have to have" {
     assert found_by("($$$$$$) => { $$$$$$ }", "() => a; (b, c) => { a; };") == "(b, c) => { a; }"
     assert found_by("function $$N($$$$$$) { $$$$$$ }", "function a(b: C): D { return b; }") == "function a(b: C): D { return b; } N=a loose"
     assert found_by("class $$_ { destroy() { $$$$$$ } }", "class A { x = 1; destroy() { a(); } }\nconst B = class { destroy() {} };\nclass C { destroy(b: D) {} }") == "class A { x = 1; destroy() { a(); } } loose\nclass { destroy() {} }"
+}
+
+test "a class can say what it extends" {
+    let code = "class A extends B {}\nclass C extends B<D, E> { x = 1; }\nclass F extends g.B {}\nclass H {}\nclass I extends A {}"
+    assert found_by("class $$_ extends B { }", code) == "class A extends B {}\nclass C extends B<D, E> { x = 1; } loose"
+    assert found_by("class $$_ extends B<$$X, $$$$$$> { }", code) == "class C extends B<D, E> { x = 1; } X=D loose"
+    assert found_by("class $$_ extends B<D> { }", code) == ""
+    assert found_by("class $$N extends $$BASE { }", code) == "class A extends B {} N=A BASE=B\nclass C extends B<D, E> { x = 1; } N=C BASE=B loose\nclass F extends g.B {} N=F BASE=g.B\nclass I extends A {} N=I BASE=A"
+    assert found_by("class H { }", code) == "class H {}"
+    assert found_by("class A { }", code) == "class A extends B {} loose"
+}
+
+test "a class can say what it implements, in any order" {
+    let code = "class A implements B {}\nclass C extends D implements E, B {}\nclass F implements E {}"
+    assert found_by("class $$_ implements B { }", code) == "class A implements B {}\nclass C extends D implements E, B {} loose"
+    assert found_by("class $$N implements B, E { }", code) == "class C extends D implements E, B {} N=C loose"
 }
 
 test "literals of a type are no expressions" {
