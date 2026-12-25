@@ -2,6 +2,22 @@
 
 ## 0.1.0-alpha.5
 
+- With Flamework, the guards for some records took too much. Both alpha.3 and alpha.4 have this fault, so update if your code has such a type:
+  - A record or an index signature whose keys are branded, as `Record<UserId, number>` or `[id: UserId]: number` with
+    `type UserId = string & { readonly brand: 1 }`, or a branded number. Its guard asked only that there is a value. In an interface
+    with other fields, those were checked and the signature was not.
+  - `Record<"a" | "b" | (string & {}), number>`. Its guard did not ask for `a` and `b`.
+
+  Look for them in the types you give to `createGuard`, and in the arguments and results of Flamework's events and functions.
+  **There a server took any value but `nil` for such an argument from a client**, so code behind it could meet data it does not
+  expect. The guards are now the same as roblox-ts's. If you cannot update, write the key as plain text or a plain number,
+  `Record<string, number>` or `Record<number, number>`: that gives the guard roblox-ts writes for the brand. For the second
+  case, write `{ a: number; b: number } & Record<string, number>`.
+- A guard for a type with two index signatures of which one has branded keys, as `Record<UserId | ItemId, number>` with two brands,
+  is an error now, as with roblox-ts: Flamework cannot make one. alpha.4 made a guard that did not check them.
+- `string & {}` and `number & {}` are types of their own, as in TypeScript. An object that lacks `a` is no longer taken for
+  `Record<"a" | (string & {}), number>`, and a Flamework macro that asks for the text of such a type gets its name.
+  This repairs the known fault of 0.1.0-alpha.4.
 - Small projects with many installed packages build faster: what a package holds that the project does not lead to is only
   looked through for what it declares to all files. alpha.4 read all of it as if it were imported.
 
