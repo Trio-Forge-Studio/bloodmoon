@@ -168,7 +168,6 @@ Bloodmoon refuses those.
 
 ## What does not yet
 
-- In declarations: names in brackets that are not a constant or a symbol. Write the type out.
 - In projects: `import *` and `import()` of an `export =` that can be called with
   `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's, `rbxts-transform-debug`
   and `rbxts-transform-env`,

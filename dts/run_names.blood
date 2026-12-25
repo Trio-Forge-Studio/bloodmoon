@@ -1,0 +1,193 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// Members whose names are only known when the program runs, such as `[name]: 1` where `name` is a
+// string. To TypeScript they come to an index signature, but where a declaration can say `name`
+// too, it writes the members instead: one for each kind of key they come to.
+
+/// Writes the members that the index signature `i` of a type nobody wrote stands for. Answers
+/// whether it did.
+pub fn Writer.named_index(mut w: Writer, a: syntax.Ast, i: check.Index) -> bool {
+    if i.named == 0 { return false }
+    let names = w.c.t.run_names[i.named].clone()
+    if !w.can_name(a, names) { return false }
+    for n in names {
+        if n.is_known { continue }
+        let key = bracketed_key(a, n.member)
+        let .Computed(expr) = a.nodes[key].data else { continue }
+        let own = a.file_of(n.member) == w.file
+        let end = a.nodes[n.member].end
+        let outer = w.around
+        w.around = if own { (a.nodes[n.member].full, end) } else { NOWHERE }
+        if own { w.lead(a.nodes[n.member].full, a.nodes[n.member].start) }
+        w.start(a, n.member)
+        if i.readonly { w.put("readonly ") }
+        if own { w.before(a.nodes[key].full) }
+        w.start(a, key)
+        w.computed(a, expr)
+        w.stop(a, key)
+        if own { w.after(a.nodes[key].end) }
+        w.run_named_type(a, n)
+        w.stop(a, n.member)
+        w.around = outer
+        if own { w.after(end) }
+        w.end_line()
+    }
+    true
+}
+
+/// Writes the members of the class `s` whose names are only known when the program runs. They
+/// come before the others, those of the class itself first.
+pub fn Writer.run_named_members(mut w: Writer, a: syntax.Ast, s: u32, sym: u32) {
+    if w.copies { return }
+    let .Class { members, .. } = a.nodes[s].data else { return }
+    if !members.any({ m => is_run_named(mut w, a, m) }) { return }
+    for statics in [true, false] {
+        for i in w.c.class_indexes(a, sym, statics) {
+            // One that is written stays where it is.
+            if i.named == 0 { continue }
+            let mark = if statics { "static " } else { "" }
+            let names = w.c.t.run_names[i.named].clone()
+            if !w.can_name(a, names) {
+                w.put(mark)
+                w.index_signature(a, i)
+                continue
+            }
+            for n in names {
+                if n.is_known { continue }
+                let .Computed(expr) = a.nodes[bracketed_key(a, n.member)].data else { continue }
+                w.put("$mark${if i.readonly { "readonly " } else { "" }}")
+                w.start(a, bracketed_key(a, n.member))
+                w.computed(a, expr)
+                w.stop(a, bracketed_key(a, n.member))
+                w.run_named_type(a, n)
+                w.end_line()
+            }
+        }
+    }
+}
+
+/// Whether the class member `m` has a name that is only known when the program runs.
+pub fn is_run_named(mut w: Writer, a: syntax.Ast, m: u32) -> bool {
+    let key = bracketed_key(a, m)
+    a.nodes[key].data is .Computed(_) && w.c.key_name(a, key) is .None
+}
+
+/// Writes an index signature that nobody wrote.
+pub fn Writer.index_signature(mut w: Writer, a: syntax.Ast, i: check.Index) {
+    let label = w.c.t.labels[i.label].clone()
+    w.put("${if i.readonly { "readonly " } else { "" }}[${if label == "" { "x" } else { label }}: ")
+    w.of_type(a, i.key)
+    w.put("]: ")
+    w.of_type(a, i.ty)
+    w.put(";")
+    w.end_line()
+}
+
+priv fn Writer.run_named_type(mut w: Writer, a: syntax.Ast, n: check.RunName) {
+    let opt = match a.nodes[n.member].data {
+        .CField { opt, .. } | .CMethod { opt, .. } => opt
+        _ => false
+    }
+    w.put(if opt { "?: " } else { ": " })
+    w.of_type(a, n.ty)
+    w.put(";")
+}
+
+/// The name of a member of an object literal or a class, or the member when it has none.
+priv fn bracketed_key(a: syntax.Ast, m: u32) -> u32 {
+    match a.nodes[m].data {
+        .Prop { key, .. } | .MethodDef { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key
+        _ => m
+    }
+}
+
+/// Whether each of `names` is a name, maybe with dots, that can be said here. Notes their use then.
+priv fn Writer.can_name(mut w: Writer, a: syntax.Ast, names: Vec<check.RunName>) -> bool {
+    let found: Vec<u32> = []
+    for n in names {
+        let .Computed(expr) = a.nodes[bracketed_key(a, n.member)].data else { return false }
+        if !is_entity(a, expr) { return false }
+        let .Some(sym) = w.seen(a, first_name(a, expr)) else { return false }
+        if !n.is_known { found.push(sym) }
+    }
+    for sym in found { w.need(a, sym) }
+    true
+}
+
+/// What the name `id` means where the declaration being written stands, whatever it means where it
+/// is written, or nothing when a declaration cannot say it there.
+priv fn Writer.seen(mut w: Writer, a: syntax.Ast, id: u32) -> Option<u32> {
+    let name = a.text(id)
+    let i = w.sigs.len()
+    while i > 0 {
+        i -= 1
+        if param_called(a, w.sigs[i], name) is .Some(p) { return if is_declaring(a, w.sigs[i]) { .Some(w.c.b.of[p]) } else { .None } }
+    }
+    let real = w.used_by(id)
+    let func = func_at(a, w.at)
+    if func is .Some(f) {
+        if param_called(a, f, name) is .Some(p) { return .Some(w.c.b.of[p]) }
+        if real != check.NO_SYM && w.is_local_of(a, real, f) { return .None }
+    }
+    let at = w.spaces.len()
+    while at > 0 {
+        at -= 1
+        if real != check.NO_SYM && w.c.b.syms[real].decls.len() > 0 && home_of(a, w.c.b.syms[real].decls[0]) == w.bodies[at] { return .Some(real) }
+        if w.c.b.member_of(w.spaces[at], name, .Value) is .Some(near) { return .Some(near) }
+    }
+    for what in [check.Meaning.Value, check.Meaning.Space] {
+        if w.c.b.files[w.file].look(name, what) is .Some(near) { return .Some(near) }
+    }
+    w.c.b.globals.look(name, .Value)
+}
+
+/// The function whose parameters the declaration `at` is among or has.
+priv fn func_at(a: syntax.Ast, at: u32) -> Option<u32> {
+    match a.nodes[at].data {
+        .Func { .. } => .Some(at)
+        .CMethod { func, .. } | .Ctor { func, .. } | .Accessor { func, .. } => .Some(func)
+        .Param { .. } if a.nodes[a.parent(at)].data is .Func { .. } => .Some(a.parent(at))
+        _ => .None
+    }
+}
+
+/// Whether `func` stands in a declaration file with its parameters, so that they can be named.
+priv fn is_declaring(a: syntax.Ast, func: u32) -> bool {
+    let up = a.parent(func)
+    match a.nodes[up].data {
+        .CMethod { mods, .. } | .Accessor { mods, .. } => mods.access == syntax.Access.Public && !is_class_value(a, a.parent(up))
+        .Ctor { .. } => !is_class_value(a, a.parent(up))
+        _ => a.nodes[func].data is .Func { kind: .Decl, .. }
+    }
+}
+
+priv fn is_class_value(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Class { is_expr: true, .. } }
+
+/// The name `name` among the parameters of `func`, also in a pattern.
+priv fn param_called(a: syntax.Ast, func: u32, name: str) -> Option<u32> {
+    let .Func { params, .. } = a.nodes[func].data else { return .None }
+    for p in params {
+        if a.nodes[p].data is .Param { name: n, .. } && called_in(a, n, name) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+priv fn called_in(a: syntax.Ast, id: u32, name: str) -> Option<u32> {
+    match a.nodes[id].data {
+        .Ident(own) => if own == name { .Some(id) } else { .None }
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items {
+                if a.nodes[i].data is .PatItem { name: inner, .. } && called_in(a, inner, name) is .Some(found) { return .Some(found) }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// Whether the body of `func` declares `sym` itself.
+priv fn Writer.is_local_of(w: Writer, a: syntax.Ast, sym: u32, func: u32) -> bool {
+    if w.c.b.syms[sym].decls.len() == 0 { return false }
+    a.nodes[func].data is .Func { body: .Some(b), .. } && home_of(a, w.c.b.syms[sym].decls[0]) == b
+}
