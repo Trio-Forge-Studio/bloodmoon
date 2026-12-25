@@ -21,7 +21,8 @@ act as an index signature. A declared class can be a function as well. A functio
 that assignments next to it declare, as `f.count = 0`. As with roblox-ts, that stops when it runs: Luau cannot index a function.
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, also of what a package exports, `paths`,
-`rootDirs` and `rbxts`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps), Rojo project
+`rootDirs` and `rbxts`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps) and by the
+bare name of a folder of `typeRoots` (`"react"` for `"@rbxts/react"`), Rojo project
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
 that are copied or removed. Nothing but `include` is written when the code is wrong. As in roblox-ts,
 the types of Roblox are known by where they are: those that a link or a folder further up brings in
@@ -36,7 +37,8 @@ TypeScript prints them, by the aliases that made them, with `import("./file").Na
 declaration that may come out differently is an error at its place. The `.d.ts` files among the
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
 `stripInternal` leaves out what is marked `@internal`. With `removeComments` the Luau has only
-the comments roblox-ts adds itself, and a `.d.ts` file only a `/*! */` at its top.
+the comments roblox-ts adds itself, and a `.d.ts` file only a `/*! */` at its top. With `declarationMap`
+each `.d.ts` file of a source gets its source map, also with a `sourceRoot` or a `mapRoot`.
 
 JSX is made in every way the option `jsx` names, by the variable of `jsxFactory`, `reactNamespace` or a `@jsx`
 comment, and typed by a module where `react-jsx`, `jsxImportSource` or a comment asks for one. As in roblox-ts, a
@@ -45,7 +47,7 @@ elements is in scope.
 
 Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthroughCasesInSwitch`,
 `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`,
-`noUncheckedIndexedAccess`, `noUncheckedSideEffectImports`, `exactOptionalPropertyTypes`, `emitDecoratorMetadata`, `isolatedModules` and `preserveConstEnums` are followed, and so are
+`noUncheckedIndexedAccess`, `noUncheckedSideEffectImports`, `exactOptionalPropertyTypes`, `emitDecoratorMetadata`, `isolatedModules`, `erasableSyntaxOnly` and `preserveConstEnums` are followed, and so are
 `strictPropertyInitialization`, `useUnknownInCatchVariables`, `allowUnreachableCode`,
 `allowUnusedLabels`, `noImplicitAny` and `useDefineForClassFields` when they are off, the last also where `target` is
 before ES2022. Not yet: `verbatimModuleSyntax`. An option that is not followed is an error, never ignored.
@@ -57,6 +59,7 @@ and the properties of what it gives, `import x = require()`, `import()`, JSON fi
 that change. `import("x").T` and `typeof import("x")` work as types. `declare global` in a module, or in one the program imports or refers to, adds to the names and
 interfaces every file sees. `declare module "x"` in a module adds to what the module `x` of the project or of a package exports.
 In a declaration file that is no module it says all that `x` exports, whatever file the name leads to, as `@rbxts/services/plugin` does.
+Two copies of one version of a package, in the `node_modules` of two packages, are one, as for TypeScript.
 
 Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, and what their check
 says of a branch, type parameters that narrow as the union they are bounded by, mapped types,
@@ -148,12 +151,13 @@ Bloodmoon refuses those.
 - In declarations: names in brackets that are not a constant or a symbol, and comments between the
   words of a type. Write the type out.
 - In projects: comments between the words of the types in a `.d.ts` file that `declaration` puts in the
-  output, `declarationMap`, `import *` and `import()` of an `export =` that can be called with
+  output, `import *` and `import()` of an `export =` that can be called with
   `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's, `rbxts-transform-debug`
   and `rbxts-transform-env`,
-  `verbatimModuleSyntax` and the other options `project/options.blood` lists.
-- Properties of functions whose names a constant or a symbol holds (`f[key] = 1`), and those of an exported function
-  declaration where `declaration` writes a `.d.ts` file.
+  `verbatimModuleSyntax` and the other options `project/options.blood` lists. Those of `strict` that
+  cannot be turned off are `strictNullChecks`, `strictFunctionTypes`, `strictBindCallApply`, `noImplicitThis` and
+  `strictBuiltinIteratorReturn`.
+- Properties of functions whose names a constant or a symbol holds (`f[key] = 1`).
 - Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
@@ -194,8 +198,8 @@ bloodmoon --version            # its own version, and that of the roblox-ts it m
 It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
 `--type`, `--rojo`, `-i`/`--includePath`, `--noInclude`, `--luau`, `--verbose`,
 `--writeOnlyChanged`, `--writeTransformedFiles`, `--logTruthyChanges`, `--optimizedLoops` and
-`--allowCommentDirectives`. A file that would not change is never written again, with or without
-`--writeOnlyChanged`.
+`--allowCommentDirectives`. As in roblox-ts, `--verbose` is taken on the command line only. A file that
+would not change is never written again, with or without `--writeOnlyChanged`.
 
 With `-w` (or `--watch`) it says what `rbxtsc -w` says and sees a save within 0.3 s. As there, a
 change to `node_modules` or to the output does not start a build, but the next one takes it in.
@@ -208,6 +212,10 @@ files' times instead, which sees every save at once but keeps the processor busy
 When nothing changed since the last build, Bloodmoon says what that one said and stops. After a
 change it compiles only the files the change can reach, but for projects with `declaration`.
 For this it keeps two small files in `node_modules/.cache/bloodmoon`, which you can delete at any time.
+
+`--verbose` prints the steps of a build with roblox-ts's own lines, each with its time. They come together
+at the end of the build, and list the files that were compiled, not those a change does not reach.
+A build that had nothing to do says so instead. With `--json` there are none.
 
 To see the Luau of one file, give its path. It uses the packages of the nearest folder whose
 `node_modules` has `@rbxts/compiler-types`:

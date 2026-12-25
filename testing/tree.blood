@@ -7,7 +7,7 @@ namespace testing
 // `children` when it has any. The `source` of a script is the path of its Luau. When no file has just
 // that, as it comes from a model or Rojo made it of data, it is `{ at, size }`: that many bytes after
 // the first `at` of the file `code`. All of React is megabytes, which most specs never load, and which
-// take long to read as JSON. Other properties are not told.
+// take long to read as JSON. `testing/told.blood` says what is told of properties.
 
 /// A Rojo project, read for a test run.
 pub struct Grown {
@@ -71,7 +71,7 @@ pub fn code_file(n: place.Node) -> Option<str> {
 }
 
 /// Writes `n` as JSON, for the host, and to `code` what scripts without a file hold.
-priv fn push_instance(mut out: std.bytes.Bytes, mut code: std.bytes.Bytes, n: place.Node, has_specs: bool) {
+priv fn push_instance(mut out: std.bytes.Bytes, mut code: std.bytes.Bytes, mut t: Teller, n: place.Node, mut kit: place.Kit, has_specs: bool) {
     out.push_str("{\"name\":")
     std.json.push_str(mut out, n.name)
     out.push_str(",\"class\":")
@@ -90,11 +90,12 @@ priv fn push_instance(mut out: std.bytes.Bytes, mut code: std.bytes.Bytes, n: pl
             out.push_str(",\"source\":{\"at\":$at,\"size\":${code.len() - at}}")
         }
     }
+    push_told(mut out, mut code, mut t, n, mut kit)
     let count: u64 = 0
     for child in n.children {
         if !has_specs && code_file(child) is .Some(path) && is_spec(path) { continue }
         out.push_str(if count == 0 { ",\"children\":[" } else { "," })
-        push_instance(mut out, mut code, child, has_specs)
+        push_instance(mut out, mut code, mut t, child, mut kit, has_specs)
         count += 1
     }
     if count > 0 { out.push_byte(']') }
@@ -134,7 +135,9 @@ pub fn plant(d: Derived, mut last: Planted) -> Vec<place.Problem> needs { std.sy
     let g = read_tree(d)?
     let out = std.bytes.Bytes.new()
     let code = std.bytes.Bytes.new()
-    push_instance(mut out, mut code, g.project.root, false)
+    let t = Teller {}
+    find_named(mut t, g.project.root)
+    push_instance(mut out, mut code, mut t, g.project.root, mut g.kit, false)
     last.shape = "${std.hash.xxh64(out, 0)} ${std.hash.xxh64(code, 0)}"
     last.asked = g.asked.clone()
     let seen = Seen {}
@@ -149,7 +152,7 @@ pub fn plant(d: Derived, mut last: Planted) -> Vec<place.Problem> needs { std.sy
         std.json.push_str(mut out, path)
     }
     out.push_str(",\"root\":")
-    push_instance(mut out, mut code, g.project.root, true)
+    push_instance(mut out, mut code, mut t, g.project.root, mut g.kit, true)
     out.push_byte('}')
     project.put_file(code_path, std.bytes.Bytes.into_vec(move code))?
     project.put_file(d.tree(), std.bytes.Bytes.into_vec(move out))?

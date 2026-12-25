@@ -34,7 +34,11 @@ pub fn Writer.reach(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning)
     let home = a.file_of(decl).to_u32()
     if home.to_u64() == w.file || !(a.files[home].origin is .Module | .Package) { return .None }
     if s.home != check.NO_SYM {
-        // What is in the namespace a file is, is in what importing that file gives.
+        // What is in the namespace that a file is, that file has like any other.
+        if w.is_all_of(home, s.home) {
+            let .Some(best) = w.best_way(a, home, Way { file: home, name: s.name.clone(), spec: w.spec_of(a, home) }, sym, what) else { return .None }
+            return .Some("${w.imported(a, best)}.${best.name}")
+        }
         if w.way_to(a, s.home, .Space) is .Some(up) && up.is_whole { return .Some("${w.imported(a, up)}.${s.name}") }
         let .Some(outer) = w.reach(a, s.home, .Space) else { return .None }
         return .Some("$outer.${s.name}")
@@ -45,9 +49,10 @@ pub fn Writer.reach(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning)
 }
 
 /// `import("./file")` for the file of a way.
-priv fn Writer.imported(w: Writer, a: syntax.Ast, way: Way) -> str {
+priv fn Writer.imported(mut w: Writer, a: syntax.Ast, way: Way) -> str {
     let path = a.files[way.file].path
     let shown = if w.naming.by_place && w.inside == 0 && !in_package(path) { place_of(a.files[w.file].path, path, true) } else { way.spec.clone() }
+    if shown.contains("/node_modules/") { w.report_distant(a, shown) }
     "import(${quoted(shown, true)})"
 }
 
@@ -60,7 +65,20 @@ priv fn Writer.way_to(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meanin
     if home.to_u64() == w.file || !(a.files[home].origin is .Module | .Package) { return .None }
     if a.nodes[decl].data is .File(_) || home_of(a, decl) != a.files[home].root { return .None }
     let .Some(own) = w.way(a, home, sym, what) else { return .None }
-    let ways: Vec<Way> = [own]
+    w.best_way(a, home, own, sym, what)
+}
+
+/// Whether the namespace `space` is all that `file` exports, by `export =`.
+priv fn Writer.is_all_of(w: Writer, file: u32, space: u32) -> bool {
+    if w.c.b.exports[file].at(check.EQUALS) is .None { return false }
+    let seen: Vec<(u32, str)> = []
+    let t = w.c.b.exported(file, check.EQUALS, mut seen)
+    t.space == space && space != check.NO_SYM
+}
+
+/// `own`, the way through the file `home` that declares `sym`, or a better one through another.
+priv fn Writer.best_way(w: Writer, a: syntax.Ast, home: u32, own: Way, sym: u32, what: check.Meaning) -> Option<Way> {
+    let ways: Vec<Way> = [own.clone()]
     // Those that the file imports come before all others.
     for id in a.specs(w.file) {
         if a.files[w.file].links.lookup(a.spec_text(id)) is .Some(to) && w.way(a, to, sym, what) is .Some(other) { ways.push(other) }
@@ -93,8 +111,8 @@ priv fn Writer.way(w: Writer, a: syntax.Ast, file: u32, sym: u32, what: check.Me
     if w.c.b.exports[file].at(check.EQUALS) is .Some(_) {
         let seen: Vec<(u32, str)> = []
         let t = w.c.b.exported(file, check.EQUALS, mut seen)
-        if t.value != sym && t.ty != sym && t.space != sym { return .None }
-        return .Some(Way { file, name: "", spec: w.spec_of(a, file), is_whole: true })
+        if t.space != check.NO_SYM && w.c.b.syms[sym].home == t.space { return .Some(Way { file, name: w.c.b.syms[sym].name.clone(), spec: w.spec_of(a, file) }) }
+        if t.value == sym || t.ty == sym || t.space == sym { return .Some(Way { file, name: "", spec: w.spec_of(a, file), is_whole: true }) }
     }
     for name in w.c.b.names_of(file) {
         let seen: Vec<(u32, str)> = []
@@ -119,6 +137,20 @@ pub fn Writer.renamed(w: Writer, a: syntax.Ast, whole: u32, sym: u32) -> Option<
     .None
 }
 
+/// What the import `near` calls `sym`, which its file exports beside the value that it is (`export =`).
+pub fn Writer.beside(w: Writer, a: syntax.Ast, near: u32, sym: u32) -> Option<str> {
+    let file = a.file_of(w.c.b.syms[sym].decls[0]).to_u32()
+    if w.c.b.exports[file].at(check.EQUALS) is .None { return .None }
+    let value = w.meant(near, .Value)
+    let seen: Vec<(u32, str)> = []
+    let whole = w.c.b.exported(file, check.EQUALS, mut seen).value
+    if value == check.NO_SYM || whole == check.NO_SYM || (w.c.b.through(whole, .Value) ?? check.NO_SYM) != value { return .None }
+    for e in w.c.b.exports[file].list {
+        if e.name != check.EQUALS && (e.value == sym || e.ty == sym || e.space == sym) { return .Some(e.name.clone()) }
+    }
+    .None
+}
+
 /// Whether `sym` is declared at the top of another file, and no file exports it.
 pub fn Writer.is_private(w: Writer, a: syntax.Ast, sym: u32) -> bool {
     let decl = w.c.b.syms[sym].decls[0]
@@ -138,7 +170,12 @@ priv fn Writer.spec_of(w: Writer, a: syntax.Ast, file: u32) -> str {
         if a.files[w.file].links.lookup(name) == .Some(file) { return name }
     }
     let path = a.files[file].path.clone()
-    if in_package(path) { return a.files[file].module_name.clone() }
+    if in_package(path) {
+        let name = a.files[file].module_name.clone()
+        // The packages of another folder have no name here.
+        let around = path[0..path.find("/node_modules/") ?? 0].clone()
+        return if name == "" && !rojo.is_under(a.files[w.file].path, around) { place_of(a.files[w.file].path, path, false) } else { name }
+    }
     if w.naming.has_roots || !rojo.is_under(path, w.naming.dir) { return "" }
     place_of(a.files[w.file].path, path, false)
 }

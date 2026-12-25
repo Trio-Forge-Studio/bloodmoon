@@ -45,15 +45,16 @@ pub fn Checker.pattern_want(mut c: Checker, a: syntax.Ast, pattern: u32) -> u32 
             let types: Vec<u32> = []
             for i in items {
                 if a.nodes[i].data is .Spread(target) {
-                    // `[...a] = x` asks for a list rather than a tuple.
-                    if items.len() == 1 && !(a.nodes[a.skip_down(target)].data is .Array(_)) { return c.array_of(ANY) }
                     let held = c.pattern_want(a, target)
-                    if c.t.kinds[held] is .Tuple { items: more, .. } && a.nodes[a.skip_down(target)].data is .Array(_) {
-                        types.append_copy(more)
-                        return c.t.tuple(move types)
+                    let form = Form { flags: [Elem.Req for _ in types] }
+                    if c.t.kinds[held] is .Tuple { .. } {
+                        types.push(held)
+                        form.flags.push(.Variadic)
+                        return c.tuple_type(a, types, form)
                     }
                     let elem = if c.is_list(held) { c.element_type(a, held) ?? ANY } else { ANY }
-                    let form = Form { flags: [Elem.Req for _ in types] }
+                    // `[...a] = x` asks for a list rather than a tuple.
+                    if items.len() == 1 { return c.array_of(elem) }
                     types.push(elem)
                     form.flags.push(.Rest)
                     return c.tuple_type(a, types, form)
@@ -90,10 +91,25 @@ pub fn Checker.assign_pattern(mut c: Checker, a: syntax.Ast, pattern: u32, right
     given
 }
 
+/// What `id` is without what leaves a literal its own type: a cast to another type is no literal.
+priv fn literal_in(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .Paren(expr) | .NonNull(expr) | .Satisfies { expr, .. } => { at = expr }
+            .As { expr, ty } => {
+                if !is_const_word(a, ty) { return at }
+                at = expr
+            }
+            _ => { return at }
+        }
+    }
+}
+
 /// The part of the literal `source` that has the name or the position `name`.
 pub fn Checker.literal_part(mut c: Checker, a: syntax.Ast, source: Option<u32>, name: str) -> Option<u32> {
     let .Some(from) = source else { return .None }
-    let .Object(props) = a.nodes[a.skip_down(from)].data else { return .None }
+    let .Object(props) = a.nodes[literal_in(a, from)].data else { return .None }
     for p in props {
         if a.nodes[p].data is .Prop { key, value } && c.key_name(a, key) is .Some(text) && text == name { return .Some(value) }
     }
@@ -104,7 +120,7 @@ pub fn Checker.literal_part(mut c: Checker, a: syntax.Ast, source: Option<u32>, 
 /// out a property the pattern has a default for.
 pub fn Checker.named_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, name: str, source: Option<u32>, has_default: bool) -> u32 {
     if c.is_never(ty) { return NEVER }
-    let literal = (source is .Some(s) && a.nodes[a.skip_down(s)].data is .Object(_)) || (c.t.kinds[ty] is .Object(at) && c.t.shapes[at].literal != 0)
+    let literal = (source is .Some(s) && a.nodes[literal_in(a, s)].data is .Object(_)) || (c.t.kinds[ty] is .Object(at) && c.t.shapes[at].literal != 0)
     if has_default && literal && c.prop(a, ty, name) is .None && c.index_by_name(a, ty, name) is .None { return UNDEFINED }
     c.check_access(a, node, ty, name)
     let before = c.diags.len()
@@ -297,7 +313,7 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
                 let whole = c.nth_part(a, item, given, n, pair.1 is .Some(_))
                 let held = c.known_item(a, item, whole)
                 let from: Option<u32> = .None
-                if source is .Some(s) && a.nodes[a.skip_down(s)].data is .Array(values) && n < values.len() { from = .Some(values[n]) }
+                if source is .Some(s) && a.nodes[literal_in(a, s)].data is .Array(values) && n < values.len() { from = .Some(values[n]) }
                 c.assign_part(a, item, pair.0, pair.1, held, from)
             }
         }
@@ -671,7 +687,7 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
                 let whole = c.nth_part(a, items[n], ty, n, init is .Some(_))
                 let held = c.known_part(a, items[n], whole)
                 let from: Option<u32> = .None
-                if source is .Some(s) && a.nodes[a.skip_down(s)].data is .Array(values) && n < values.len() { from = .Some(values[n]) }
+                if source is .Some(s) && a.nodes[literal_in(a, s)].data is .Array(values) && n < values.len() { from = .Some(values[n]) }
                 c.bind_from(a, inner, c.item_with_default(a, items[n], inner, held, init), from)
             }
         }

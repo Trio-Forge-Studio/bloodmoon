@@ -3,7 +3,8 @@
 // refused, by place and code. Each case is a function on a line of its own, many to a file.
 //   TABLE         `places` (every kind of value in every kind of place) or `unions` (a value of
 //                 two kinds in every use of either) or `names` (members of one name that meet
-//                 in a type, without end)
+//                 in a type, without end) or `wants` (calls whose types come out of a nested
+//                 literal with callbacks, without end)
 //   --deep        for `places`: a place in a place, drawn by chance, without end
 //   --from N, --count N   which files of the table, --seconds N how long at most
 //   --keep N      how many cases to show of a difference

@@ -46,7 +46,7 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `DateTime` | stand-in | UTC is right; local time is UTC |
 | `Enum` | real | The enums of the excerpt of the database, old names of items too; another one raises |
 | `Instance` tree, `Find*`, `Clone`, `Destroy`, attributes, tags, `CollectionService` | real | Children, names, order, signals |
-| Properties | stand-in | Roblox's types and defaults. What the engine works out raises when read (`AbsoluteSize`). `CFrame`, `Position`, `Orientation`, pivots and `PrimaryPart` go together; nothing moves or touches by itself |
+| Properties | stand-in | Roblox's types and defaults. What the engine works out raises when read (`AbsoluteSize`). What the files of a project say is there from the beginning, attributes and tags too; a value of a type that is absent raises when it is read. `CFrame`, `Position`, `Orientation`, pivots and `PrimaryPart` go together; nothing moves or touches by itself |
 | `WaitForChild` | real | Without a time limit and with nothing left to run, the runner says at once which child never came |
 | `BindableEvent`, `BindableFunction` | real | Tables are copied and lose their metatable, as in Roblox |
 | `RemoteEvent`, `RemoteFunction` | stand-in | Arguments are copied. See "One side or both" |

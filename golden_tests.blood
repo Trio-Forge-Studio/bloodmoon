@@ -264,6 +264,36 @@ test "what roblox-ts turns into Luau that does not load is refused" {
     }
 }
 
+/// The source map of the declarations of `text`, which is all of the file `path`.
+fn declaration_map_of(move shared: syntax.Ast, path: str, text: str) -> Result<str, str> {
+    match declared(move shared, path, text, true) {
+        .Ok(done) => .Ok(dts.map_of(done.text, text, done.marks, dts.Named { file: "${path[0..path.len() - 3]}.d.ts", source: path.clone() }))
+        .Err(why) => .Err(why)
+    }
+}
+
+/// Each `golden/maps/NAME.d.ts.map` is the source map TypeScript writes for the declarations of
+/// `NAME.ts`. `node oracle/maps.mjs --write` writes them, and shows what one says.
+test "source maps of declarations match TypeScript byte for byte" {
+    provide { std.sys.Host } {
+        let shared = installed()?
+        let wrong: u64 = 0
+        for stem in ["declared", "given", "inferred", "words"] {
+            let source = std.sys.Fs.read_text("golden/maps/$stem.ts")?
+            let wanted = std.sys.Fs.read_text("golden/maps/$stem.d.ts.map")?
+            match declaration_map_of(shared.clone(), "$stem.ts", source) {
+                .Ok(text) => {
+                    if text == wanted { continue }
+                    std.sys.Stdio.eprintln("golden/maps/$stem.d.ts.map differs:\n$text")
+                }
+                .Err(why) => std.sys.Stdio.eprintln("golden/maps/$stem.ts is refused:\n$why")
+            }
+            wrong += 1
+        }
+        assert wrong == 0
+    }
+}
+
 /// Each `golden/declarations/NAME.d.ts` is what TypeScript writes for `NAME.ts`.
 /// `node oracle/declarations.mjs --write` writes them.
 test "declarations match TypeScript byte for byte" {

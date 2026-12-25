@@ -6,6 +6,8 @@ pub struct Finder {
     /// `paths`: each pattern, and where it leads, as whole paths.
     pub paths: Vec<Mapped> = []
     pub root_dirs: Vec<str> = []
+    /// `typeRoots`: folders whose own files and folders are packages too, by their bare names.
+    pub type_roots: Vec<str> = []
     /// Whether JSON files are modules.
     pub json: bool = false
     /// `preserveSymlinks`: a package that is a link stays at the path of the link.
@@ -71,8 +73,8 @@ pub struct Mapped {
 
 pub fn Finder.new(c: Config) -> Finder {
     let f = Finder {
-        base_url: c.text("baseUrl"), root_dirs: c.list("rootDirs"), json: c.is_on("resolveJsonModule"),
-        keeps_links: c.is_on("preserveSymlinks"), scripts: c.takes_scripts()
+        base_url: c.text("baseUrl"), root_dirs: c.list("rootDirs"), type_roots: c.list("typeRoots"),
+        json: c.is_on("resolveJsonModule"), keeps_links: c.is_on("preserveSymlinks"), scripts: c.takes_scripts()
     }
     let base = if f.base_url != "" { f.base_url.clone() } else { c.text("pathsBasePath") }
     if c.options.get_view("paths") is .Some(v) && v is .Json(given) && given is .Object { keys, values } {
@@ -101,7 +103,9 @@ priv fn Finder.look(mut f: Finder, dir: str, name: str) -> Option<Found> needs {
     if f.scripts && f.script == "" { f.script = f.own_script(dir, name) }
     if is_relative(name) || rojo.is_absolute(name) { return .None }
     // Only packages are followed to where they really are.
-    let .Some(path) = f.package(dir, name) else { return .None }
+    let place = f.package(dir, name)
+    if place is .None { place = f.from_roots(name) }
+    let .Some(path) = place else { return .None }
     if f.keeps_links { return .Some(Found { real: path.clone(), shown: path.clone() }) }
     let real = f.disk.real_path(path)
     // One whose name was only written in another case keeps it, to be reported.
@@ -235,19 +239,27 @@ priv fn Finder.folder_module(mut f: Finder, whole: str) -> Option<str> needs { s
 
 /// The module that the folder `whole` is.
 priv fn Finder.main_module(mut f: Finder, whole: str) -> Option<str> needs { std.sys.Fs } {
+    if main_entry(whole) is .Some(to) && f.entry_module(to) is .Some(found) { return .Some(found) }
+    f.file_module(rojo.join(whole, "index"))
+}
+
+/// What the entry `to` of a `package.json` means.
+priv fn Finder.entry_module(mut f: Finder, to: str) -> Option<str> needs { std.sys.Fs } {
+    if source_ext(to) != "" && f.disk.is_file(to) { return .Some(to.clone()) }
+    if f.file_module(to) is .Some(found) { return .Some(found) }
+    f.file_module(rojo.join(to, "index"))
+}
+
+/// Where the `package.json` of the folder `whole` says its module is. Only the first field that
+/// is there counts.
+priv fn main_entry(whole: str) -> Option<str> needs { std.sys.Fs } {
     let about = package_json(whole)
     for key in ["typings", "types", "main"] {
         let .Some(v) = about.get_view(key) else { continue }
         let .Some(entry) = v.as_str() else { continue }
-        if entry == "" { continue }
-        let to = rojo.join(whole, entry)
-        if source_ext(to) != "" && f.disk.is_file(to) { return .Some(to) }
-        if f.file_module(to) is .Some(found) { return .Some(found) }
-        if f.file_module(rojo.join(to, "index")) is .Some(found) { return .Some(found) }
-        // Only the first field that is there counts.
-        break
+        if entry != "" { return .Some(rojo.join(whole, entry)) }
     }
-    f.file_module(rojo.join(whole, "index"))
+    .None
 }
 
 pub fn package_json(dir: str) -> std.json.Value needs { std.sys.Fs } {
@@ -270,6 +282,36 @@ priv fn Finder.package(mut f: Finder, dir: str, name: str) -> Option<str> needs 
         if up == at || up == "." { return .None }
         at = up
     }
+}
+
+/// A package in one of `typeRoots`, where TypeScript looks when no `node_modules` has the name.
+/// It only takes declarations there, unless `package.json` names a source.
+priv fn Finder.from_roots(mut f: Finder, name: str) -> Option<str> needs { std.sys.Fs } {
+    if name.contains(":") { return .None }
+    let typed = mangled(name)
+    for root in f.type_roots {
+        let whole = if root.ends_with("/node_modules/@types") { rojo.join(root, typed) } else { rojo.join(root, name) }
+        for path in [declared_beside(whole), "$whole.d.ts"] {
+            if path != "" && f.disk.is_file(path) { return .Some(path.clone()) }
+        }
+        if !f.disk.is_dir(whole) { continue }
+        if main_entry(whole) is .Some(to) {
+            let beside = declared_beside(to)
+            if beside != "" && f.disk.is_file(beside) { return .Some(beside) }
+            if f.entry_module(to) is .Some(found) { return .Some(found) }
+        }
+        let index = rojo.join(whole, "index.d.ts")
+        if f.disk.is_file(index) { return .Some(index) }
+    }
+    .None
+}
+
+/// The declarations that a name with the extension of a script or of TypeScript means, or none.
+priv fn declared_beside(name: str) -> str {
+    for ext in [".js", ".jsx", ".d.ts", ".ts", ".tsx"] {
+        if name.ends_with(ext) { return "${name[0..name.len() - ext.len()]}.d.ts" }
+    }
+    ""
 }
 
 /// `@a/b` is `a__b` under `@types`.

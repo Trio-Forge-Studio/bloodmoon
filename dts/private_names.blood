@@ -30,6 +30,12 @@ pub fn Writer.report_unnamed(mut w: Writer, a: syntax.Ast, sym: u32) -> bool {
         }
         return true
     }
+    // What a function is given.
+    if a.nodes[w.at].data is .Member { name, .. } {
+        let own = "Property '$name' of exported interface has or is using"
+        if home == w.file { w.tell(a, w.at, 4033, "$own private name '${s.name}'.") } else { w.tell(a, w.at, 4032, "$own name '${s.name}' from private module \"${check.without_ext(a.files[home].path)}\".") }
+        return true
+    }
     let .Some(by) = w.blamed(a) else { return false }
     if home == w.file {
         w.tell(a, w.at, by.code + 2, "${by.what} has or is using private name '${s.name}'.")
@@ -46,6 +52,18 @@ pub fn Writer.report_local(mut w: Writer, a: syntax.Ast, id: u32) -> bool {
     let .Some(by) = w.blamed(a) else { return false }
     w.tell(a, id, by.code + 2, "${by.what} has or is using private name '${a.text(id)}'.")
     true
+}
+
+/// Reports that a type is only reached through the packages of another one, by the name `spec`.
+pub fn Writer.report_distant(mut w: Writer, a: syntax.Ast, spec: str) {
+    let name = match a.nodes[w.at].data {
+        .Decl { name, .. } | .PatItem { name, .. } | .Param { name, .. } | .Func { name: .Some(name), .. } => a.text(name).clone()
+        .CField { key, .. } | .CMethod { key, .. } => a.text(key).clone()
+        .ExportDefault(_) => "default"
+        .ExportEquals(_) => "export="
+        _ => { return w.refuse("its type is in a package of another package") }
+    }
+    w.tell(a, w.at, 2742, "The inferred type of '$name' cannot be named without a reference to '$spec'. This is likely not portable. A type annotation is necessary.")
 }
 
 /// What the errors about the declaration being written say.

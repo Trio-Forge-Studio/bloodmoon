@@ -147,6 +147,11 @@ files that every file sees, and the whole program is checked again instead.
 
 What a new pass takes from outside the files it is given has to join `past_of`.
 
+`project/steps.blood` is `--verbose`. The build notes its steps in `Held.steps`, each with how many
+warnings came before it, and they go among the warnings when it is over. A `Stopwatch` adds up what each
+file took on several cores. Neither reads the clock unless it is asked for, and then only with
+`std.sys.Clock.now`: `wall` would keep the build from standing.
+
 So whatever a build depends on has to be asked through `std.sys.Fs`. Something else, such as a
 variable of the environment, has to join the words in `place_of`. A build has to leave nothing to
 do for the next one, and to say the same.
@@ -207,6 +212,8 @@ programs with macros of their own, with Flamework's transformer.
 `node oracle/declarations.mjs --write` writes what TypeScript declares for the files of
 `golden/declarations`, and `--compare [FILE.ts]` shows where `bloodmoon --declarations` differs from it.
 Of a `.d.ts` file both print what a project with `declaration` puts in its output.
+`node oracle/maps.mjs --write` does the same for the source maps of `golden/maps`. With a file it shows
+which place each part of the declarations is from, by TypeScript or by a `.d.ts.map` of ours.
 
 ## Moving the pin
 

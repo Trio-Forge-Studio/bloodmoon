@@ -1,0 +1,10 @@
+import lamp, { light } from "lamp";
+import * as shade from "shade";
+import { deep } from "shade/out/deep";
+import { alone } from "lone";
+import { close } from "near";
+import type { Glow } from "glow";
+import { light as same } from "@rbxts/lamp";
+const glow: Glow = { color: light(1) };
+print(lamp.on, shade.lit.size(), deep, alone, close, glow, same(2));
+export { light } from "lamp";

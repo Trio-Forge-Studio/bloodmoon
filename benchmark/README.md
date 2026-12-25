@@ -11,13 +11,14 @@ node benchmark/run.mjs --compilers bloodmoon --scenarios full   # its reference 
 node benchmark/run.mjs --sizes large --untimed roblox-ts-dev,roblox-ts-68648b0   # stock only for the comparison
 node benchmark/run.mjs --slot QUEUE ...       # on a machine that builds other things too: lib/slot.mjs
 node benchmark/run.mjs --scenarios leaf --watch --watch-edits leaf   # only the leaf, in builds and in watch mode
+node benchmark/run.mjs --watch --watch-rounds 3   # start the watchers three times, with the leaf edits each time
 node benchmark/generator/generate.mjs medium  # look at what the generator makes
 ```
 
 The results go to `benchmark/results/NAME.json` and `NAME.md`.
 
 With `--slot`, the warm-ups, each scenario (its rounds, interleaved across compilers, and the build
-back to the original source) and each watcher wait for a turn alone from the machine's own queue
+back to the original source) and each round of watch mode wait for a turn alone from the machine's own queue
 script: the builds that run end first, and new ones wait. A turn lasts up to about 7 minutes (the
 medium game with stock timed, or the large one with stock `--untimed`); with stock timed on the
 large game a scenario takes longer, so leave that for a machine of its own.
@@ -189,7 +190,7 @@ Flamework's ignition or the plain wiring. It reports errors, not gameplay.
 ## Results
 
 Each run writes `results/NAME.md` (the tables, a summary first) and `NAME.json` (every build).
-`node benchmark/report.mjs results/NAME.json` writes the Markdown again from the JSON. Only the
+`node benchmark/report.mjs benchmark/results/NAME.json` writes the Markdown again from the JSON. Only the
 newest results of each size are kept here; older ones are in the history of git.
 
 | File | What |
@@ -207,10 +208,18 @@ ad5cd5a on (small and medium), watch mode also gives the CPU a watcher takes whi
 has one, and Bloodmoon's full build is timed with `--cores 1` too. From 8dc50a1 on, the hub is
 edited twice: "Hub, body" changes only its code, "Hub, type" changes its exported types too.
 
-The large game has not changed since stock was timed on it, so the large runs of 8dc50a1 pass
-`--untimed roblox-ts-dev,roblox-ts-68648b0`: stock builds each state of the source once, for the
-comparison, and is not timed again. Its times on the large game are those of c1c9e76
-(`git show c1c9e76:benchmark/results/large-plain.md`).
+Stock takes most of the time of a series. A compiler named in `--untimed` is not timed: it goes once
+through the same edits as the others, in the same order, for them to be compared with build by build.
+What it wrote is kept in the folder `check.mjs` uses too, under a hash of what made it: every file of
+the project at each step, the lockfile of the packages, the versions of roblox-ts, TypeScript, the
+transformers and Node, and the command line (`lib/references.mjs`). When one changes, all is made
+again. `--prepare` makes what is
+missing and stops, so that a series on a quiet machine holds only timed builds.
+
+`--earlier COMMIT` gives those compilers the times they have in the results at that commit. The
+report marks each and says the day and the commit of the game. The runner refuses them when the game,
+the packages, the versions, the seed or the edited files are not the same now. The large game has not
+changed since stock was timed on it, in the results at c1c9e76.
 
 `leaf-plain.md` was measured at a one-minute load of 4 to 10 on 5 cores, against 2 to 4 for the other series.
 Bloodmoon's times for a new process on medium hold (0.43 to 0.55 s). The others show an order of

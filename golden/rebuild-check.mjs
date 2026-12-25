@@ -2,6 +2,7 @@
 // Holds that golden/rebuild.mjs notices a Bloodmoon that keeps files it should make anew. Builds
 // one with each mistake below, and expects the random edits to find it. Run it after a change to
 // golden/rebuild.mjs. It changes a source file while it builds, and puts it back.
+// node golden/rebuild-check.mjs [TEXT]: only the mistakes with TEXT in their title.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +10,7 @@ import { spawnSync } from "node:child_process";
 
 const root = path.join(import.meta.dirname, "..");
 const seeds = [3, 4, 5, 6];
+// A time that is a round number would not be believed at all, so the last two write 1.
 const mistakes = [
 	{
 		title: "files that import a changed one are left alone",
@@ -32,13 +34,20 @@ const mistakes = [
 		title: "a file as long as before is taken for what it was",
 		file: "project/trace.blood",
 		from: "${s.len} ${s.modified.ns} ${s.changed.ns} ",
-		to: "${s.len} 0 ${s.changed.ns - s.changed.ns} ",
+		to: "${s.len} 1 1 ",
+	},
+	{
+		title: "a file as long as before and written at the same time is taken for what it was",
+		file: "project/trace.blood",
+		from: "${s.modified.ns} ${s.changed.ns} ",
+		to: "${s.modified.ns} 1 ",
 	},
 ];
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-mistakes-"));
 let missed = 0;
 for (const [n, m] of mistakes.entries()) {
+	if (!m.title.includes(process.argv[2] ?? "")) continue;
 	const file = path.join(root, m.file);
 	const text = fs.readFileSync(file, "utf8");
 	if (text.split(m.from).length !== 2) throw new Error(`${m.file} has changed: write "${m.title}" anew`);

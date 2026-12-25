@@ -100,7 +100,7 @@ the real one says of the files in `golden/lint`, and the tests compare.
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
 | `roblox-ts/lua-truthiness` | error | yes | |
-| `roblox-ts/misleading-lua-tuple-checks` | error | yes | yes |
+| `roblox-ts/misleading-lua-tuple-checks` | error | yes | [held back](#fixes-that-are-held-back) |
 | `roblox-ts/no-any` | error | | with `fixToUnknown` |
 | `roblox-ts/no-array-pairs` | error | yes | |
 | `roblox-ts/no-enum-merging` | off, refused | | |
@@ -176,7 +176,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-non-null-assertion` | off | | | |
 | `@typescript-eslint/no-require-imports` | error | | | `allowAsImport` |
 | `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
-| `@typescript-eslint/no-unnecessary-type-assertion` | off | yes | yes | |
+| `@typescript-eslint/no-unnecessary-type-assertion` | off | yes | [held back](#fixes-that-are-held-back) | |
 | `@typescript-eslint/no-unnecessary-type-constraint` | error | | | |
 | `@typescript-eslint/no-unsafe-argument` | off | yes | | |
 | `@typescript-eslint/no-unsafe-assignment` | off | yes | | |
@@ -328,6 +328,19 @@ imports whose modules do something when they load, but for `import "a"`, which k
 
 An option that is a regular expression means what it does in JavaScript, with the flag `u`. What our engine cannot do is
 refused: `(?=...)`, `(?<=...)`, `(?!...)` around more than one character, `\1` and `\p{...}`.
+
+## Fixes that are held back
+
+Two rules report as ESLint does, but `--fix` leaves the code to you, on purpose. In public projects their fixes
+left code that no longer compiles:
+
+- `roblox-ts/misleading-lua-tuple-checks`: `const x = get()` becomes `const [x] = get()`, also where the program
+  uses the whole tuple later, as in `x[1]` or `return x`. The plugin's fix does the same.
+- `@typescript-eslint/no-unnecessary-type-assertion`: it takes out assertions that count, such as the one of
+  `new Box() as Box<string>`, where nothing else tells what the box holds.
+
+They come back when `--fix` leaves all of these projects as sound as it found them. What the section below says of
+the fixes of these two holds from then on.
 
 ## Where our fix is not the plugin's
 

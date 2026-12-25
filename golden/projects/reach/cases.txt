@@ -185,3 +185,546 @@ export function kept(): Own { return {}; }
 --- src/index.ts
 export function either() { type Own = { a?: Own } | undefined; return undefined as Own; }
 export function both() { type Own = { a?: Own } & { b: 1 }; return undefined! as Own; }
+=== what functions are given, of a type a function keeps to itself
+--- src/index.ts
+import * as other from "./hides";
+function make() { enum Own { A, B } return Own.A as Own; }
+export function a() {}
+a.b = make();
+export const c = () => 1;
+c.d = make();
+export function e() {}
+e.f = other.kept();
+export default function g() {}
+g.h = [make()];
+--- src/hides.ts
+interface Hidden { a: number }
+export function kept(): Hidden { return { a: 1 }; }
+=== what functions are given, of a type of another file
+--- src/index.ts
+import * as other from "./hides";
+export function a() {}
+a.b = other.kept();
+a.c = 1;
+export const d = () => 1;
+d.e = other.kept();
+--- src/hides.ts
+export interface Seen { a: number }
+export function kept(): Seen { return { a: 1 }; }
+=== a library whose names a package hands on
+--- node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/react/src/index.d.ts
+export = React;
+export as namespace React;
+declare namespace React {
+	interface Element { type: string }
+	type Node = Element | string | undefined;
+	interface Provider<P> { (props: { value: P; children?: Node }): Element | undefined }
+	interface Consumer<P> { (props: { children: (value: P) => Node }): Element | undefined }
+	interface Context<P> { Provider: Provider<P>; Consumer: Consumer<P> }
+	type Ref<T> = ((instance: T | undefined) => void) | { current: T | undefined };
+	interface Exotic<P> { (props: P): Element | undefined; readonly $$typeof: symbol }
+	interface Named<P> extends Exotic<P> { displayName?: string }
+	interface ForwardRefExotic<P> extends Named<P> { defaultProps?: Partial<P> }
+	type Memo<T extends (props: never) => unknown> = Named<Parameters<T>[0]> & { readonly kind: T };
+	interface Lazy<T> extends Exotic<unknown> { readonly result: T }
+	interface RefAttributes<T> { ref?: Ref<T> }
+	function createContext<T>(value: T): Context<T>;
+	function forwardRef<T, P = {}>(render: (props: P, ref: Ref<T>) => Element | undefined): ForwardRefExotic<P & RefAttributes<T>>;
+	function memo<T extends (props: never) => unknown>(component: T): Memo<T>;
+	function lazy<T>(load: () => Promise<{ default: T }>): Lazy<T>;
+	namespace JSX { interface Own { own: number } }
+	function own(): JSX.Own;
+}
+--- node_modules/@rbxts/runtime/package.json
+{ "name": "@rbxts/runtime", "main": "out/init.lua", "types": "out/index.d.ts" }
+--- node_modules/@rbxts/runtime/out/init.lua
+return {}
+--- node_modules/@rbxts/runtime/out/react.lua
+return {}
+--- node_modules/@rbxts/runtime/out/react.d.ts
+import React = require("@rbxts/react");
+export default React;
+--- node_modules/@rbxts/runtime/out/index.d.ts
+import React from "@rbxts/react";
+export declare function strict<T>(name: string): readonly [React.Provider<T | undefined>, () => T];
+export { default as React } from "./react";
+--- src/part.ts
+import { React } from "@rbxts/runtime";
+export interface Props { size: number }
+export const Part = React.forwardRef<Frame, Props>(() => undefined);
+export const Kept = React.memo((props: Props) => undefined);
+export const Late = React.lazy(async () => ({ default: Part }));
+export const Shared = React.createContext<Props | undefined>(undefined);
+export const mine = React.own();
+--- src/index.ts
+import { Kept, Late, Part, Shared, mine } from "./part";
+export const All = { Root: Part, Kept, Late, Shared, mine } as const;
+export const Given = Shared.Provider;
+export const Part2 = Part;
+--- src/context.ts
+import { strict } from "@rbxts/runtime";
+import type { Props } from "./part";
+const [Provider, useIt] = strict<Props>("It");
+export { Provider, useIt };
+=== a library whose parts a package hands on too
+--- node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/react/src/index.d.ts
+export = React;
+export as namespace React;
+declare namespace React {
+	interface Element { type: string }
+	type Node = Element | string | undefined;
+	interface Provider<P> { (props: { value: P; children?: Node }): Element | undefined }
+	interface Consumer<P> { (props: { children: (value: P) => Node }): Element | undefined }
+	interface Context<P> { Provider: Provider<P>; Consumer: Consumer<P> }
+	type Ref<T> = ((instance: T | undefined) => void) | { current: T | undefined };
+	interface Exotic<P> { (props: P): Element | undefined; readonly $$typeof: symbol }
+	interface Named<P> extends Exotic<P> { displayName?: string }
+	interface ForwardRefExotic<P> extends Named<P> { defaultProps?: Partial<P> }
+	type Memo<T extends (props: never) => unknown> = Named<Parameters<T>[0]> & { readonly kind: T };
+	interface Lazy<T> extends Exotic<unknown> { readonly result: T }
+	interface RefAttributes<T> { ref?: Ref<T> }
+	function createContext<T>(value: T): Context<T>;
+	function forwardRef<T, P = {}>(render: (props: P, ref: Ref<T>) => Element | undefined): ForwardRefExotic<P & RefAttributes<T>>;
+	function memo<T extends (props: never) => unknown>(component: T): Memo<T>;
+	function lazy<T>(load: () => Promise<{ default: T }>): Lazy<T>;
+	namespace JSX { interface Own { own: number } }
+	function own(): JSX.Own;
+}
+--- node_modules/@rbxts/runtime/package.json
+{ "name": "@rbxts/runtime", "main": "init.lua", "types": "index.d.ts" }
+--- node_modules/@rbxts/runtime/init.lua
+return {}
+--- node_modules/@rbxts/runtime/index.d.ts
+import * as React from "@rbxts/react";
+export { Provider as Giver, Context } from "@rbxts/react";
+export declare function strict<T>(name: string): readonly [React.Provider<T | undefined>, React.Context<T>, React.Lazy<T>];
+--- src/context.ts
+import { strict } from "@rbxts/runtime";
+export const [Provider, Context, Late] = strict<number>("It");
+--- src/other.ts
+import { Context } from "./context";
+export const { Consumer, Provider } = Context;
+export const again = Context;
+=== a library that a file of the project hands on
+--- node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/react/src/index.d.ts
+export = React;
+export as namespace React;
+declare namespace React {
+	interface Element { type: string }
+	type Node = Element | string | undefined;
+	interface Provider<P> { (props: { value: P; children?: Node }): Element | undefined }
+	interface Consumer<P> { (props: { children: (value: P) => Node }): Element | undefined }
+	interface Context<P> { Provider: Provider<P>; Consumer: Consumer<P> }
+	type Ref<T> = ((instance: T | undefined) => void) | { current: T | undefined };
+	interface Exotic<P> { (props: P): Element | undefined; readonly $$typeof: symbol }
+	interface Named<P> extends Exotic<P> { displayName?: string }
+	interface ForwardRefExotic<P> extends Named<P> { defaultProps?: Partial<P> }
+	type Memo<T extends (props: never) => unknown> = Named<Parameters<T>[0]> & { readonly kind: T };
+	interface Lazy<T> extends Exotic<unknown> { readonly result: T }
+	interface RefAttributes<T> { ref?: Ref<T> }
+	function createContext<T>(value: T): Context<T>;
+	function forwardRef<T, P = {}>(render: (props: P, ref: Ref<T>) => Element | undefined): ForwardRefExotic<P & RefAttributes<T>>;
+	function memo<T extends (props: never) => unknown>(component: T): Memo<T>;
+	function lazy<T>(load: () => Promise<{ default: T }>): Lazy<T>;
+	namespace JSX { interface Own { own: number } }
+	function own(): JSX.Own;
+}
+--- src/react.ts
+import React = require("@rbxts/react");
+export = React;
+--- src/context.ts
+import React from "./react";
+export const It = React.createContext(1);
+--- src/other.ts
+import { It } from "./context";
+export const { Consumer, Provider } = It;
+=== names that values of a namespace have too
+--- src/kinds.ts
+import { ColorKind, HandleKind, ListKind, PlayerKind, SetKind, VectorKind } from "./roblox";
+export interface Kind<T, E = T> { readonly of: T; readonly by?: E }
+export namespace Kind {
+	export type Any = Kind<any>;
+	export const Player = PlayerKind;
+	export const Color3 = ColorKind;
+	export const Vector3 = VectorKind;
+	export const InstanceOf = HandleKind;
+	export const Array = ListKind;
+	export const Set = SetKind;
+	export const all = { Player, Color3, both: [Vector3, Color3] };
+	export namespace Inner {
+		export const Instance = HandleKind("Part");
+		export function given() { return Color3; }
+	}
+}
+--- src/roblox.ts
+import { Kind } from "./kinds";
+export const PlayerKind: Kind<Player, number> = undefined!;
+export const ColorKind: Kind<Color3> = undefined!;
+export const VectorKind: Kind<Vector3> = undefined!;
+export const HandleKind = <T extends keyof Instances>(name: T): Kind<Instances[T], InstanceHandle> => undefined!;
+export const ListKind = <T>(of: Kind<T>): Kind<Array<T>> => undefined!;
+export const SetKind = <T extends defined>(of: Kind<T>): Kind<Set<T>> => undefined!;
+=== functions whose files name their own types
+--- src/index.ts
+import draw from "./draw/line";
+import { Line as Given, fill, measure } from "./draw/area";
+export type { Line } from "./draw/line";
+export const raster = { draw, fill, measure };
+export const last = fill(draw([1, 2]));
+export class Text { size?: Given; areas = [fill]; }
+export namespace Shown {
+	export interface Area { shown: true }
+	export const all = { fill, measure };
+	export interface Line { own: true }
+	export const near = draw;
+}
+--- src/draw/line.ts
+export interface Line { readonly dots: number[] }
+export type Dots = readonly number[];
+export default function draw(dots: Dots, near?: Line): Line { return { dots: [...dots] }; }
+--- src/draw/area.ts
+import type { Line } from "./line";
+import type * as lines from "./line";
+export type { Line } from "./line";
+export interface Area<T = Line> { of: T; inner?: Array<Area<T>> }
+export function fill(line: Line, more?: Map<string, Area<Line>>): Area { return { of: line }; }
+export const measure = (area: Area, dots: lines.Dots): [size: number, area: Area] => [0, area];
+=== an enum of a file that is imported for something else
+--- src/flags.ts
+export const enum Flags { None = 0, Loud = 1 << 0, /** @internal */ Deep = 1 << 1 }
+export enum Side { Left = "L", Right = "R" }
+export namespace Model {
+	export interface Config { readonly Flags?: Flags; readonly Side: Side }
+	export const Defaults: Config = { Flags: Flags.Loud, Side: Side.Left };
+	export enum Inside { One, Two }
+	export const inside = Inside.One as Inside;
+}
+--- src/builder.ts
+import { Model } from "./flags";
+export class Builder<T> {
+	public parts = {} as T;
+	public configuration = { ...Model.Defaults };
+	public side = Model.Defaults.Side;
+	public inside = Model.inside;
+	flags() { return this.configuration.Flags; }
+}
+--- src/user.ts
+import { Builder } from "./builder";
+export const flags = new Builder<{}>().flags();
+export const configuration = new Builder<{}>().configuration;
+=== a file that exports a type beside the value it is
+--- src/path.d.ts
+export interface Path { verbs: number[] }
+declare const path: { make: () => Path; add: (target: Path, by: number) => void };
+export = path;
+--- src/path.luau
+return {}
+--- src/flatten.d.ts
+import type { Path } from "./path";
+declare const flatten: { lines: (p: Path) => number[][] };
+export = flatten;
+--- src/flatten.luau
+return {}
+--- src/index.ts
+import flatten from "./flatten";
+import path from "./path";
+export type { Path } from "./path";
+export const raster = { path, flatten };
+export const alone = flatten;
+--- src/other.ts
+import flatten from "./flatten";
+export const lines = { flatten };
+export const line = flatten.lines;
+--- src/made.ts
+import path from "./path";
+export const one = path.make();
+export const both = [path.make()];
+=== two copies of one version of a package are one, the first met
+--- node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "version": "1.0.0", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/react/src/index.d.ts
+export = React;
+declare namespace React {
+	interface Element { type: string }
+	class Held<T> { private kept: T; constructor(value: T); }
+	interface Provider<P> { (props: { value: P }): Element | undefined }
+	function make<T>(value: T): Provider<T>;
+	function hold<T>(value: T): Held<T>;
+}
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "version": "1.0.0", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/src/index.d.ts
+export = React;
+declare namespace React {
+	interface Element { type: string }
+	class Held<T> { private kept: T; constructor(value: T); }
+	interface Provider<P> { (props: { value: P }): Element | undefined }
+	function make<T>(value: T): Provider<T>;
+	function hold<T>(value: T): Held<T>;
+}
+--- node_modules/@rbxts/runtime/package.json
+{ "name": "@rbxts/runtime", "main": "out/init.lua", "types": "out/index.d.ts" }
+--- node_modules/@rbxts/runtime/out/init.lua
+return {}
+--- node_modules/@rbxts/runtime/out/index.d.ts
+import React from "@rbxts/react";
+export declare function strict<T>(name: T): readonly [React.Provider<T | undefined>, () => T];
+export declare function held(): React.Held<string>;
+--- src/index.ts
+import { Provider } from "./context";
+import { made } from "./part";
+export const all = { Provider, made };
+--- src/context.ts
+import { strict } from "@rbxts/runtime";
+const [Provider, useIt] = strict("It");
+export { Provider, useIt };
+--- src/part.ts
+import React from "@rbxts/react";
+import { held } from "@rbxts/runtime";
+export const own: React.Held<string> = held();
+export const made = React.make(1);
+=== two copies of one version of a package, met the other way round
+--- node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "version": "1.0.0", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/react/src/index.d.ts
+export = React;
+declare namespace React {
+	interface Element { type: string }
+	class Held<T> { private kept: T; constructor(value: T); }
+	interface Provider<P> { (props: { value: P }): Element | undefined }
+	function make<T>(value: T): Provider<T>;
+	function hold<T>(value: T): Held<T>;
+}
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "version": "1.0.0", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/src/index.d.ts
+export = React;
+declare namespace React {
+	interface Element { type: string }
+	class Held<T> { private kept: T; constructor(value: T); }
+	interface Provider<P> { (props: { value: P }): Element | undefined }
+	function make<T>(value: T): Provider<T>;
+	function hold<T>(value: T): Held<T>;
+}
+--- node_modules/@rbxts/runtime/package.json
+{ "name": "@rbxts/runtime", "main": "out/init.lua", "types": "out/index.d.ts" }
+--- node_modules/@rbxts/runtime/out/init.lua
+return {}
+--- node_modules/@rbxts/runtime/out/index.d.ts
+import React from "@rbxts/react";
+export declare function strict<T>(name: T): readonly [React.Provider<T | undefined>, () => T];
+export declare function held(): React.Held<string>;
+--- src/index.ts
+import { made } from "./part";
+import { Provider } from "./context";
+export const all = { Provider, made };
+--- src/context.ts
+import { strict } from "@rbxts/runtime";
+const [Provider, useIt] = strict("It");
+export { Provider, useIt };
+--- src/part.ts
+import React from "@rbxts/react";
+import { held } from "@rbxts/runtime";
+export const own: React.Held<string> = held();
+export const made = React.make(1);
+=== two copies of one version of a package, where the inner is met first
+--- tsconfig.json
+{"compilerOptions": {"allowSyntheticDefaultImports": true, "module": "commonjs", "moduleResolution": "Node", "noLib": true, "moduleDetection": "force", "strict": true, "target": "ESNext", "typeRoots": ["node_modules/@rbxts"], "types": ["types", "compiler-types"], "rootDir": "src", "outDir": "out", "declaration": true}, "include": ["src/**/*"]}
+--- node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "version": "1.0.0", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/react/src/index.d.ts
+export = React;
+declare namespace React {
+	interface Element { type: string }
+	class Held<T> { private kept: T; constructor(value: T); }
+	interface Provider<P> { (props: { value: P }): Element | undefined }
+	function make<T>(value: T): Provider<T>;
+	function hold<T>(value: T): Held<T>;
+}
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "version": "1.0.0", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/src/index.d.ts
+export = React;
+declare namespace React {
+	interface Element { type: string }
+	class Held<T> { private kept: T; constructor(value: T); }
+	interface Provider<P> { (props: { value: P }): Element | undefined }
+	function make<T>(value: T): Provider<T>;
+	function hold<T>(value: T): Held<T>;
+}
+--- node_modules/@rbxts/runtime/package.json
+{ "name": "@rbxts/runtime", "main": "out/init.lua", "types": "out/index.d.ts" }
+--- node_modules/@rbxts/runtime/out/init.lua
+return {}
+--- node_modules/@rbxts/runtime/out/index.d.ts
+import React from "@rbxts/react";
+export declare function strict<T>(name: T): readonly [React.Provider<T | undefined>, () => T];
+export declare function held(): React.Held<string>;
+--- src/index.ts
+import { Provider } from "./context";
+import { made } from "./part";
+export const all = { Provider, made };
+--- src/context.ts
+import { strict } from "@rbxts/runtime";
+const [Provider, useIt] = strict("It");
+export { Provider, useIt };
+--- src/part.ts
+import React from "@rbxts/react";
+import { held } from "@rbxts/runtime";
+export const own: React.Held<string> = held();
+export const made = React.make(1);
+=== two versions of a package are two
+--- node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "version": "1.0.0", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/react/src/index.d.ts
+export = React;
+declare namespace React {
+	interface Element { type: string }
+	class Held<T> { private kept: T; constructor(value: T); }
+	interface Provider<P> { (props: { value: P }): Element | undefined }
+	function make<T>(value: T): Provider<T>;
+	function hold<T>(value: T): Held<T>;
+}
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "version": "1.0.1", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/src/index.d.ts
+export = React;
+declare namespace React {
+	interface Element { type: string }
+	class Held<T> { private kept: T; constructor(value: T); }
+	interface Provider<P> { (props: { value: P }): Element | undefined }
+	function make<T>(value: T): Provider<T>;
+	function hold<T>(value: T): Held<T>;
+}
+--- node_modules/@rbxts/runtime/package.json
+{ "name": "@rbxts/runtime", "main": "out/init.lua", "types": "out/index.d.ts" }
+--- node_modules/@rbxts/runtime/out/init.lua
+return {}
+--- node_modules/@rbxts/runtime/out/index.d.ts
+import React from "@rbxts/react";
+export declare function strict<T>(name: T): readonly [React.Provider<T | undefined>, () => T];
+export declare function held(): React.Held<string>;
+--- src/index.ts
+import { made } from "./part";
+import { Provider } from "./context";
+export const all = { Provider, made };
+--- src/context.ts
+import { strict } from "@rbxts/runtime";
+const [Provider, useIt] = strict("It");
+export { Provider, useIt };
+--- src/part.ts
+import React from "@rbxts/react";
+export const made = React.make(1);
+=== what two versions of a package declare is not the same
+--- node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "version": "1.0.0", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/react/src/index.d.ts
+export = React;
+declare namespace React {
+	interface Element { type: string }
+	class Held<T> { private kept: T; constructor(value: T); }
+	interface Provider<P> { (props: { value: P }): Element | undefined }
+	function make<T>(value: T): Provider<T>;
+	function hold<T>(value: T): Held<T>;
+}
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "version": "1.0.1", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/src/index.d.ts
+export = React;
+declare namespace React {
+	interface Element { type: string }
+	class Held<T> { private kept: T; constructor(value: T); }
+	interface Provider<P> { (props: { value: P }): Element | undefined }
+	function make<T>(value: T): Provider<T>;
+	function hold<T>(value: T): Held<T>;
+}
+--- node_modules/@rbxts/runtime/package.json
+{ "name": "@rbxts/runtime", "main": "out/init.lua", "types": "out/index.d.ts" }
+--- node_modules/@rbxts/runtime/out/init.lua
+return {}
+--- node_modules/@rbxts/runtime/out/index.d.ts
+import React from "@rbxts/react";
+export declare function strict<T>(name: T): readonly [React.Provider<T | undefined>, () => T];
+export declare function held(): React.Held<string>;
+--- src/index.ts
+import React from "@rbxts/react";
+import { held } from "@rbxts/runtime";
+export const own: React.Held<string> = held();
+=== two copies of a package without a version are two
+--- node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/react/src/index.d.ts
+export = React;
+declare namespace React {
+	interface Element { type: string }
+	class Held<T> { private kept: T; constructor(value: T); }
+	interface Provider<P> { (props: { value: P }): Element | undefined }
+	function make<T>(value: T): Provider<T>;
+	function hold<T>(value: T): Held<T>;
+}
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/package.json
+{ "name": "@rbxts/react", "main": "init.lua", "types": "src/index.d.ts" }
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/init.lua
+return {}
+--- node_modules/@rbxts/runtime/node_modules/@rbxts/react/src/index.d.ts
+export = React;
+declare namespace React {
+	interface Element { type: string }
+	class Held<T> { private kept: T; constructor(value: T); }
+	interface Provider<P> { (props: { value: P }): Element | undefined }
+	function make<T>(value: T): Provider<T>;
+	function hold<T>(value: T): Held<T>;
+}
+--- node_modules/@rbxts/runtime/package.json
+{ "name": "@rbxts/runtime", "main": "out/init.lua", "types": "out/index.d.ts" }
+--- node_modules/@rbxts/runtime/out/init.lua
+return {}
+--- node_modules/@rbxts/runtime/out/index.d.ts
+import React from "@rbxts/react";
+export declare function strict<T>(name: T): readonly [React.Provider<T | undefined>, () => T];
+export declare function held(): React.Held<string>;
+--- src/index.ts
+import { Provider } from "./context";
+import { made } from "./part";
+export const all = { Provider, made };
+--- src/context.ts
+import { strict } from "@rbxts/runtime";
+const [Provider, useIt] = strict("It");
+export { Provider, useIt };
+--- src/part.ts
+import React from "@rbxts/react";
+export const made = React.make(1);

@@ -68,7 +68,7 @@ priv fn split(a: syntax.Ast, asked: u64) -> Vec<Vec<u64>> {
 priv fn size_of(a: syntax.Ast, i: u64) -> u64 { (a.files[i].root - a.files[i].first + 1).to_u64() }
 
 /// Checks `p` in groups, and lowers the files in `order`. `None` when it is not to be split.
-pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options) -> Option<Grouped> needs { std.tasks.Tasks } {
+pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, w: Stopwatch) -> Option<Grouped> needs { std.tasks.Tasks, std.sys.Clock } {
     // A file with syntax errors is wrong already.
     if options.hands() == 1 || std.tasks.Tasks.width() == 1 || p.ast.problems.len() > 0 { return .None }
     let groups = split(p.ast, options.cores)
@@ -78,16 +78,16 @@ pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options) 
     c.b.files = []
     let s = Signals { is_wrong: std.sync.Atomic.new(false), others: std.sync.Latch.new(groups.len() - 1) }
     let job = Job { router: router.clone(), groups: move groups, order: order.clone(), options: options.clone() }
-    let out = first_of(p, job, move c, s)
+    let out = first_of(p, job, move c, s, w)
     .Some(move out)
 }
 
 /// Works on the first group, while tasks work on the others.
-priv fn first_of(p: Program, job: Job, move c: check.Checker, s: Signals) -> Grouped needs { std.tasks.Tasks } {
+priv fn first_of(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwatch) -> Grouped needs { std.tasks.Tasks, std.sys.Clock } {
     let next = std.sync.Mutex.new(Option.Some(c.clone()))
     let out = scope {
-        let rest = fork { take_over(p, job, 1, next, s) }
-        let own = lead(p, job, move c, s)
+        let rest = fork { take_over(p, job, 1, next, s, w) }
+        let own = lead(p, job, move c, s, w)
         let more = std.tasks.Task.join_ok(move rest)
         match move own {
             .Done(files) => if s.is_wrong.load(.Acquire) { Grouped.Anew } else { in_order(job, move files, move more) }
@@ -111,18 +111,24 @@ priv fn in_order(job: Job, move files: Vec<Lowered>, move more: Vec<Lowered>) ->
 }
 
 /// Checks and lowers the first group, or checks everything once something is wrong.
-priv fn lead(p: Program, job: Job, move c: check.Checker, s: Signals) -> Grouped {
+priv fn lead(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwatch) -> Grouped needs { std.sys.Clock } {
     let own = job.groups[0].clone()
     // The file to go on from.
     let next: u64 = 0
     for i in own {
+        let from = w.now()
         c.check_file(p.ast, i)
+        w.stop(i, from)
         next = i + 1
         if s.is_wrong.load(.Acquire) { break }
     }
     if finds(p, c) { s.is_wrong.store(true, .Release) } else if !s.is_wrong.load(.Acquire) { s.others.wait() }
     if s.is_wrong.load(.Acquire) {
-        for i in next..p.ast.files.len() { c.check_file(p.ast, i) }
+        for i in next..p.ast.files.len() {
+            let from = w.now()
+            c.check_file(p.ast, i)
+            w.stop(i, from)
+        }
         c.complete(p.ast, [i for i in 0..p.ast.files.len()])
         return .Checked(move c)
     }
@@ -131,22 +137,22 @@ priv fn lead(p: Program, job: Job, move c: check.Checker, s: Signals) -> Grouped
         s.is_wrong.store(true, .Release)
         return .Anew
     }
-    .Done(lower_all(p, job, 0, move c, s))
+    .Done(lower_all(p, job, 0, move c, s, w))
 }
 
 /// Works on the groups from `at` on. A task cannot be given a checker, only find one in `held`.
-priv fn take_over(p: Program, job: Job, at: u64, held: std.sync.Mutex<Option<check.Checker>>, s: Signals) -> Vec<Lowered> needs { std.tasks.Tasks } {
+priv fn take_over(p: Program, job: Job, at: u64, held: std.sync.Mutex<Option<check.Checker>>, s: Signals, w: Stopwatch) -> Vec<Lowered> needs { std.tasks.Tasks, std.sys.Clock } {
     let .Some(c) = held.with { mut h => std.mem.replace(mut h, .None) } else { return [] }
-    follow_all(p, job, at, move c, s)
+    follow_all(p, job, at, move c, s, w)
 }
 
 /// Works on the group at `at` itself, and leaves those after it to other tasks.
-priv fn follow_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals) -> Vec<Lowered> needs { std.tasks.Tasks } {
-    if at + 1 == job.groups.len() { return follow(p, job, at, move c, s) }
+priv fn follow_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Vec<Lowered> needs { std.tasks.Tasks, std.sys.Clock } {
+    if at + 1 == job.groups.len() { return follow(p, job, at, move c, s, w) }
     let next = std.sync.Mutex.new(Option.Some(c.clone()))
     let out = scope {
-        let rest = fork { take_over(p, job, at + 1, next, s) }
-        let out = follow(p, job, at, move c, s)
+        let rest = fork { take_over(p, job, at + 1, next, s, w) }
+        let out = follow(p, job, at, move c, s, w)
         out.append_move(std.tasks.Task.join_ok(move rest))
         out
     }
@@ -155,10 +161,12 @@ priv fn follow_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Sign
 }
 
 /// Checks and lowers the group at `at`, unless something is wrong.
-priv fn follow(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals) -> Vec<Lowered> {
+priv fn follow(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Vec<Lowered> needs { std.sys.Clock } {
     let stops = for i in job.groups[at] {
         if s.is_wrong.load(.Acquire) { break true }
+        let from = w.now()
         c.check_file(p.ast, i)
+        w.stop(i, from)
     } else {
         false
     }
@@ -170,17 +178,19 @@ priv fn follow(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals)
         }
     }
     s.others.count_down()
-    if stops { [] } else { lower_all(p, job, at, move c, s) }
+    if stops { [] } else { lower_all(p, job, at, move c, s, w) }
 }
 
-priv fn lower_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals) -> Vec<Lowered> {
+priv fn lower_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Vec<Lowered> needs { std.sys.Clock } {
     let out: Vec<Lowered> = []
     let first = job.groups[at][0]
     let last = job.groups[at][job.groups[at].len() - 1]
     for i in job.order {
         if i < first || i > last { continue }
         if s.is_wrong.load(.Acquire) { return [] }
+        let from = w.now()
         let done = lower.file(move c, p.ast, i, job.router.place(p.ast, i, job.options))
+        w.stop(i, from)
         out.push(Lowered { file: i, text: done.code.clone(), diags: done.diags.clone(), warnings: done.warnings.clone() })
         c = move done.checker
     }
