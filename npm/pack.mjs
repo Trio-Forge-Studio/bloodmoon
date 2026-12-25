@@ -1,8 +1,9 @@
-// node npm/pack.mjs [--out DIR] SYSTEM=PROGRAM...
+// node npm/pack.mjs [--out DIR] [--release] SYSTEM=PROGRAM...
 //
 // Makes the npm packages of Bloodmoon in DIR (npm/out): `bloodmoon`, and one for each SYSTEM with
 // its PROGRAM. It publishes nothing, and what it makes cannot be published by accident either:
-// every package is `"private": true`. SYSTEM is one of those below.
+// every package is `"private": true`, but with `--release`, which asks for the program of every
+// SYSTEM. SYSTEM is one of those below.
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
@@ -17,20 +18,30 @@ const here = import.meta.dirname;
 const repo = path.join(here, "..");
 const given = process.argv.slice(2);
 let out = path.join(here, "out");
+let release = false;
 const programs = new Map();
 for (let i = 0; i < given.length; i++) {
 	const cut = given[i].indexOf("=");
 	if (given[i] === "--out") out = path.resolve(given[++i]);
+	else if (given[i] === "--release") release = true;
 	else if (cut > 0 && Object.hasOwn(SYSTEMS, given[i].slice(0, cut))) programs.set(given[i].slice(0, cut), path.resolve(given[i].slice(cut + 1)));
 	else {
 		console.error(`pack: ${given[i]} is not SYSTEM=PROGRAM, where SYSTEM is one of ${Object.keys(SYSTEMS).join(", ")}`);
 		process.exit(2);
 	}
 }
+const lacking = Object.keys(SYSTEMS).filter(s => !programs.has(s));
+if (release && lacking.length > 0) {
+	console.error(`pack: a release needs a program for ${lacking.join(", ")} too`);
+	process.exit(2);
+}
 
 const version = /^ {4}version: "([^"]+)"$/m.exec(fs.readFileSync(path.join(repo, "package.blood"), "utf8"))[1];
 const main = JSON.parse(fs.readFileSync(path.join(here, "bloodmoon/package.json"), "utf8"));
-const name = system => `@${main.name}/${system}`;
+if (release) delete main.private;
+// The scope `@bloodmoon` is somebody else's, and `@rofoundry` holds other things too. Any scope comes before
+// `bloodmoon` by name: see README.md.
+const name = system => `@rofoundry/bloodmoon-${system}`;
 const NOTICES = ["LICENSE", "THIRD_PARTY_NOTICES.md"];
 
 fs.mkdirSync(out, { recursive: true });
@@ -57,7 +68,7 @@ for (const [system, program] of programs) {
 	const manifest = {
 		name: name(system),
 		version,
-		private: isPrivate,
+		...(isPrivate && { private: true }),
 		description: `The program of ${main.name} for ${system}. Install ${main.name} instead.`,
 		license,
 		repository,

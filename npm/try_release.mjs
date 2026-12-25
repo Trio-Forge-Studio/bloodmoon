@@ -1,0 +1,104 @@
+// node npm/try_release.mjs
+//
+// Publishes a release to a registry on this machine, with files in the place of the programs, and
+// stops it halfway: `release.mjs publish` must go on, and never put out a second file as the same
+// version. With `--hand`, on Windows, it does the first release with `first-release.ps1` too.
+import assert from "node:assert";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { serve } from "./registry.mjs";
+
+const here = import.meta.dirname;
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-release-"));
+const SYSTEMS = ["win32-x64", "linux-x64", "linux-arm64", "darwin-arm64"];
+const ORDER = [...SYSTEMS.map(s => `@rofoundry/bloodmoon-${s}`), "bloodmoon"];
+
+/** Runs a program with `at` as npm's registry. The registry answers meanwhile. */
+function run(program, args, at, input = "") {
+	const rc = path.join(temp, "npmrc");
+	fs.writeFileSync(rc, `registry=${at.url}\n//${new URL(at.url).host}/:_authToken=nothing\n`);
+	const env = { ...process.env, npm_config_registry: at.url, npm_config_userconfig: rc, npm_config_cache: path.join(temp, "cache"), npm_config_update_notifier: "false" };
+	// Not in GitHub's words, so that npm does not ask GitHub who it is.
+	delete env.GITHUB_ACTIONS;
+	return new Promise(done => {
+		const child = spawn(program, args, { env });
+		let said = "";
+		for (const from of [child.stdout, child.stderr]) from.on("data", text => (said += text));
+		child.stdin.end(input);
+		child.on("close", status => done({ status, said }));
+	});
+}
+
+/** Packs a release whose programs are `text`. */
+async function pack(name, text) {
+	const out = path.join(temp, name);
+	const program = path.join(temp, "program");
+	fs.writeFileSync(program, text);
+	const { status, said } = await run(process.execPath, [path.join(here, "pack.mjs"), "--release", "--out", out, ...SYSTEMS.map(s => `${s}=${program}`)], { url: "http://127.0.0.1:9/" });
+	assert.equal(status, 0, said);
+	return out;
+}
+
+const publish = (dir, at) => run(process.execPath, [path.join(here, "release.mjs"), "publish", dir], at);
+const servers = [];
+const registry = async () => (servers.push(await serve()), servers.at(-1));
+
+try {
+	const one = await pack("one", "one");
+	const other = await pack("other", "other");
+
+	const at = await registry();
+	at.refuse(ORDER[2]);
+	let went = await publish(one, at);
+	assert.equal(went.status, 1, went.said);
+	assert.deepEqual([...at.packages.keys()], ORDER.slice(0, 2), "it stops at the one that is refused");
+	at.allow(ORDER[2]);
+	went = await publish(other, at);
+	assert.equal(went.status, 1, went.said);
+	assert.match(went.said, /is another file/);
+	assert.equal(at.packages.size, 2, "nothing of another build is added");
+	went = await publish(one, at);
+	assert.equal(went.status, 0, went.said);
+	assert.deepEqual([...at.packages.keys()], ORDER, "the programs first");
+	const [version] = Object.keys(at.packages.get("bloodmoon").versions);
+	assert.deepEqual(at.packages.get("bloodmoon")["dist-tags"], { latest: version });
+	went = await publish(one, at);
+	assert.equal(went.status, 0, "again, with all of it there");
+	console.log(`release: goes on after a stop, and is ${version}, latest`);
+
+	const later = await registry();
+	later.packages.set("bloodmoon", { name: "bloodmoon", "dist-tags": { latest: "0.0.1" }, versions: { "0.0.1": {} } });
+	went = await publish(one, later);
+	assert.equal(went.status, 0, went.said);
+	assert.deepEqual(later.packages.get("bloodmoon")["dist-tags"], { latest: "0.0.1", alpha: version });
+	console.log("release: leaves latest to a stable version");
+
+	if (process.argv.includes("--hand")) {
+		for (const shell of ["powershell", "pwsh"]) {
+			const hand = await registry();
+			const go = (...more) => run(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(here, "first-release.ps1"), "0", "-Registry", hand.url, "-From", one, ...more], hand, "yes\nyes\n");
+			went = await go("-DryRun");
+			assert.equal(went.status, 0, went.said);
+			assert.equal(hand.packages.size, 0, "a dry run publishes nothing");
+			hand.refuse(ORDER[3]);
+			went = await go();
+			assert.equal(went.status, 1, went.said);
+			assert.equal(hand.packages.size, 3, went.said);
+			hand.allow(ORDER[3]);
+			went = await go();
+			console.log(went.said);
+			assert.equal(went.status, 0, went.said);
+			assert.deepEqual([...hand.packages.keys()], ORDER);
+			assert.deepEqual([...hand.trusted.keys()], ORDER);
+			went = await go();
+			assert.equal(went.status, 0, went.said);
+			assert.match(went.said, /On npm already/);
+			console.log(`release: first-release.ps1 does it in ${shell}`);
+		}
+	}
+} finally {
+	for (const s of servers) s.close();
+	fs.rmSync(temp, { recursive: true, force: true });
+}
