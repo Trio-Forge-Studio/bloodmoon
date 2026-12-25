@@ -132,3 +132,12 @@ test("an error in the Worker gives the file as it is", async () => {
 	console.error = wrong;
 	assert.equal(await r.text(), "the page");
 });
+
+test("a page that moved leads on, in both forms", async () => {
+	for (const accept of [chrome, "text/markdown"]) {
+		for (const path of ["/docs/rojo/?x=1", "/docs/rojo?x=1"]) {
+			const r = await ask(path, accept);
+			assert.deepEqual([r.status, r.to], [301, "/docs/studio/?x=1"]);
+		}
+	}
+});
