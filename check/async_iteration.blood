@@ -1,0 +1,70 @@
+namespace check
+
+// `for await`, and `yield` in async generators. These take what a value gives through its
+// `[Symbol.asyncIterator]`, or else each promise that its `[Symbol.iterator]` gives, settled:
+// TypeScript's `getIterationTypesOfIterable` where async iterables are allowed.
+
+/// What TypeScript says of an awaited value whose method `then` makes no promise of it.
+pub const NOT_AWAITED: str = "Type of 'await' operand must either be a valid promise or must not contain a callable 'then' member."
+
+const ANYTHING: Iteration = Iteration { yields: ANY, returns: ANY, next: ANY }
+
+/// Whether the loop `id` is a `for await`.
+pub fn loop_waits(a: syntax.Ast, id: u32) -> bool { a.nodes[a.parent(id)].data is .Refused { why, .. } && why == rbxts.NO_AWAIT_FOR_OF }
+
+/// What each turn of the loop over `expr` takes from a value of type `ty`.
+pub fn Checker.turn_type(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32) -> Option<u32> {
+    if !loop_waits(a, a.parent(expr)) { return c.iterated(a, ty) }
+    if c.async_iteration(a, ty, true, .None) is .Some(of) { .Some(of.yields) } else { .None }
+}
+
+/// The three types of `ty` where async iterables are allowed, and others too when `all`. What
+/// is wrong with the promises in it is reported at `node`.
+pub fn Checker.async_iteration(mut c: Checker, a: syntax.Ast, ty: u32, all: bool, node: Option<u32>) -> Option<Iteration> {
+    if ty == ANY { return .Some(ANYTHING) }
+    if c.is_never(ty) { return .None }
+    let found: Vec<Option<Iteration>> = []
+    for part in c.t.parts(ty) { found.push(c.async_part(a, part, all, node)) }
+    c.joined(found)
+}
+
+priv fn Checker.async_part(mut c: Checker, a: syntax.Ast, ty: u32, all: bool, node: Option<u32>) -> Option<Iteration> {
+    if ty == ANY { return .Some(ANYTHING) }
+    if c.t.kinds[ty] is .Ref { sym, name, args } && c.b.syms[sym].lib && name == "AsyncGenerator" {
+        return .Some(Iteration { yields: c.awaited_as(a, args[0], .None, 0, ""), returns: c.awaited_as(a, args[1], .None, 0, ""), next: args[2] })
+    }
+    if c.iterator_named(a, ty, "asyncIterator") is .Some(p) && !p.opt {
+        if c.call_gives(a, c.read_type(p), true) is .Some(steps) && c.async_steps(a, steps, node) is .Some(of) { return .Some(of) }
+    }
+    if !all { return .None }
+    let .Some(of) = c.iteration(a, ty) else { return .None }
+    .Some(Iteration { yields: c.awaited_as(a, of.yields, node, 1320, NOT_AWAITED), returns: c.awaited_as(a, of.returns, node, 1320, NOT_AWAITED), next: of.next })
+}
+
+/// The three types of the async iterator `ty`.
+pub fn Checker.async_steps(mut c: Checker, a: syntax.Ast, ty: u32, node: Option<u32>) -> Option<Iteration> {
+    if ty == ANY { return .Some(ANYTHING) }
+    if c.t.kinds[ty] is .Ref { sym, name, args } && c.b.syms[sym].lib && name is "AsyncIterator" | "AsyncGenerator" {
+        return .Some(Iteration { yields: args[0], returns: args[1], next: args[2] })
+    }
+    let .Some(given) = c.returned_by(a, ty, "next") else { return .None }
+    let next = c.first_taken(a, ty)
+    let settled = c.awaited_as(a, given, node, 1320, NOT_AWAITED)
+    if settled == ANY { return .Some(Iteration { yields: ANY, returns: ANY, next }) }
+    let .Some(of) = c.results(a, settled) else {
+        if node is .Some(at) { c.report(at, 2547, "The type returned by the 'next()' method of an async iterator must be a promise for a type with a 'value' property.") }
+        return .Some(Iteration { yields: ANY, returns: ANY, next })
+    }
+    .Some(Iteration { yields: of.yields, returns: of.returns, next })
+}
+
+/// The types of `ty`, the value of `node`, for a `for await` or a `yield*` that sends it
+/// `sent`. Reports with `code` when it does not take that, and also when it cannot be iterated.
+pub fn Checker.async_turns(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, sent: u32, code: u32) -> Option<Iteration> {
+    let .Some(of) = c.async_iteration(a, ty, true, .Some(node)) else {
+        c.report(node, 2504, "Type '${c.shown(a, ty)}' must have a '[Symbol.asyncIterator]()' method that returns an async iterator.")
+        return .None
+    }
+    c.sent_fits(a, node, of.next, sent, code)
+    .Some(of)
+}

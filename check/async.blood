@@ -154,11 +154,14 @@ priv fn Checker.unwrapped(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
 }
 
 /// What `await` gives for a value of type `ty`.
-priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u32 {
+priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u32 { c.awaited_as(a, ty, .Some(node), 1320, NOT_AWAITED) }
+
+/// The same where something else awaits the value, which says so at `node` with `code` and `why`.
+pub fn Checker.awaited_as(mut c: Checker, a: syntax.Ast, ty: u32, node: Option<u32>, code: u32, why: str) -> u32 {
     let out: Vec<u32> = []
     let circled = false
     let settled = c.settle_all(a, ty, [], mut circled)
-    if circled && c.f.own_promises.insert(ty) { c.report(node, 1062, "Type is referenced directly or indirectly in the fulfillment callback of its own 'then' method.") }
+    if circled && node is .Some(at) && c.f.own_promises.insert(ty) { c.report(at, 1062, "Type is referenced directly or indirectly in the fulfillment callback of its own 'then' method.") }
     let lost = false
     for part in c.t.parts(settled) {
         if c.awaits_param(a, part) && c.awaited_node(a) is .Some(alias) {
@@ -168,9 +171,9 @@ priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u3
             continue
         }
         if c.awaited_param(a, part) is .None && c.has_then(a, part) {
-            if !lost && !c.f.half_settled.contains(ty) {
-                let text = c.then_error(a, "Type of 'await' operand must either be a valid promise or must not contain a callable 'then' member.", part)
-                c.report(node, 1320, text)
+            if node is .Some(at) && !lost && !c.f.half_settled.contains(ty) {
+                let text = c.then_error(a, why, part)
+                c.report(at, code, text)
             }
             lost = true
             continue
@@ -203,10 +206,17 @@ pub fn mods_of(a: syntax.Ast, func: u32) -> syntax.Mods { if a.nodes[func].data 
 /// What `return` must give in `func`, when its callers are to get `ty`.
 pub fn Checker.inner_return(mut c: Checker, a: syntax.Ast, func: u32, ty: Option<u32>) -> Option<u32> {
     let .Some(outer) = ty else { return .None }
-    if is_generator(a, func) { return if c.generated(a, outer) is .Some(of) { .Some(of.returns) } else { .None } }
+    if is_generator(a, func) { return c.generator_returns(a, func, outer) }
     if !mods_of(a, func).is_async { return ty }
     let settled = c.unpromised(a, outer)
     .Some(c.no_then(a, .None, settled, outer))
+}
+
+/// What the generator `func` must return for its callers to get `ty`.
+priv fn Checker.generator_returns(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> Option<u32> {
+    let waits = mods_of(a, func).is_async
+    let .Some(of) = c.generated(a, ty, waits) else { return .None }
+    .Some(if waits { c.unpromised(a, of.returns) } else { of.returns })
 }
 
 /// The members of `ty`, which the context asks `func` to return, that an async function or a
@@ -229,7 +239,7 @@ pub fn Checker.literals_wanted(mut c: Checker, a: syntax.Ast, sig: u32, wanted: 
     let whole: Option<u32> = if c.f.made.get_view(sig) is .Some(made) { made.wanted } else { .None }
     let .Some(to) = whole else { return wanted }
     if !c.t.is_union(to) { return wanted }
-    if is_generator(a, func) { return if c.generated(a, to) is .Some(of) { .Some(of.returns) } else { .None } }
+    if is_generator(a, func) { return c.generator_returns(a, func, to) }
     if mods_of(a, func).is_async { .None } else { wanted }
 }
 
@@ -302,6 +312,9 @@ pub fn Checker.check_return_type(mut c: Checker, a: syntax.Ast, func: u32, node:
     }
     // A type that is wrong itself is enough.
     if c.is_lost_name(a, node) || (ty == ANY && a.nodes[node].data is .TName { .. } && c.b.of[node] == c.promise_sym) { return }
-    let plain = c.unpromised(a, ty)
+    let whole = c.unpromised(a, ty)
+    let plain = c.no_then(a, .None, whole, ty)
+    // What has no promise in it that can be awaited settles to nothing.
+    if plain == ANY && whole != ANY { plain = VOID }
     c.report(node, 1064, "The return type of an async function or method must be the global Promise<T> type. Did you mean to write 'Promise<${c.shown(a, plain)}>'?")
 }
