@@ -1,0 +1,24 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Types before a dot, where only a namespace can stand.
+
+/// Says of `id`, the name of a type before a dot, that what follows is a property of that type.
+/// Answers whether it is.
+pub fn Checker.names_property(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let .Some(sym) = c.b.typed_spaces.lookup(id) else { return false }
+    let up = a.parent(id)
+    let .TQualified { name: wanted, .. } | .Member { name: wanted, .. } = a.nodes[up].data else { return false }
+    let decl = c.b.syms[sym].decls[0]
+    let ty = match a.nodes[decl].data {
+        .TypeParam { .. } => c.type_param(a, decl)
+        .Alias { ty: body, .. } if !(a.nodes[body].data is .TObject(_)) => c.type_node(a, body)
+        .Interface { .. } | .Class { .. } | .Alias { .. } => c.instance_of(a, sym)
+        _ => { return false }
+    }
+    let there = c.apparent(a, ty)
+    if there == ANY || c.prop(a, there, wanted) is .None { return false }
+    let name = c.b.syms[sym].name.clone()
+    c.report(up, 2713, "Cannot access '$name.$wanted' because '$name' is a type, but not a namespace. Did you mean to retrieve the type of the property '$wanted' in '$name' with '$name[\"$wanted\"]'?")
+    true
+}
