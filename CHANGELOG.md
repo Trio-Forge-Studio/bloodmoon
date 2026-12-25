@@ -15,9 +15,10 @@
 - With Flamework, a build after an edit to a file that nothing else uses takes about half the time: on Windows, in watch mode,
   0.27 instead of 0.57 s for our medium game, and 0.18 instead of 0.33 s for the small one.
 - A few small projects build in about half the processor time or less: four of the 126 public ones we compare with.
-- Full builds take 3 to 7 % longer than with alpha.3: about 15 to 30 ms for a small game, and 30 to 60 ms for a small or medium
-  one with Flamework. A build after an edit that changes a type many files use can lose as much: 6 % for our medium game with
-  Flamework. Part of it is the price of listing the fields of Flamework's packed messages in the right order.
+- Full builds of our benchmark games take 3 to 7 % longer than with alpha.3: about 15 to 30 ms for the small one, and 30 to 60 ms
+  for the small and the medium one with Flamework. A build after an edit that changes a type many files use can lose as much: 6 %
+  for our medium game with Flamework. Part of it is the price of listing the fields of Flamework's packed messages in the right
+  order.
 - With Flamework, a build after an edit makes the files that roblox-ts makes, in its order, so both write the same after the same
   edit. It also makes the files that use a global type you changed without importing it. roblox-ts leaves their old guards in place.
 - The guards that Flamework writes list what they accept in roblox-ts's order in more places. They accept the same as before.
