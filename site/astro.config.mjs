@@ -15,12 +15,6 @@ export default defineConfig({
 	site,
 	trailingSlash: "always",
 	build: { format: "directory" },
-	// Pages that moved. Each is a small page of its own in dist/, which sends the reader on.
-	redirects: {
-		"/docs/": "/docs/introduction/",
-		"/docs/first-project/": "/docs/first-game/",
-		"/docs/rojo/": "/docs/studio/",
-	},
 	image: { service: { entrypoint: "astro/assets/services/noop" } },
 	integrations: [
 		sitemap({
