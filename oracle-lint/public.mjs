@@ -21,6 +21,7 @@ const typescript = (await import("@typescript-eslint/eslint-plugin")).default;
 const plugin = (await import("eslint-plugin-roblox-ts")).default;
 const unusedImports = (await import("eslint-plugin-unused-imports")).default;
 const importSort = (await import("eslint-plugin-simple-import-sort")).default;
+const reactHooks = (await import("eslint-plugin-react-hooks")).default;
 
 const args = process.argv.slice(2).flatMap(a => (/^--\w+=/.test(a) ? [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)] : [a]));
 const option = name => {
@@ -65,7 +66,7 @@ const byESLint = config => {
 				files: ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
 				languageOptions: { parser, parserOptions: { ecmaVersion: 2018, jsx: true, programs: [program] } },
 				linterOptions: { reportUnusedDisableDirectives: "off" },
-				plugins: { "@typescript-eslint": typescript, "roblox-ts": plugin, "unused-imports": unusedImports, "simple-import-sort": importSort },
+				plugins: { "@typescript-eslint": typescript, "roblox-ts": plugin, "unused-imports": unusedImports, "simple-import-sort": importSort, "react-hooks": reactHooks },
 				rules,
 			}], { filename: source.fileName });
 			const fatal = told.find(m => m.fatal);

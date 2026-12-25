@@ -1,0 +1,61 @@
+namespace lint
+
+// Where `react-hooks/rules-of-hooks` is another here than in the plugin. The rest is held to it by `golden/lint/rules-of-hooks*`.
+
+/// The hooks that the rule says something of in a file called `path`, in the order they stand, each with the
+/// first words of what it says.
+priv fn wrong_hooks(path: str, text: str) -> str {
+    let a = read_with(syntax.Ast.new(), path, text)
+    if a.problems.len() > 0 { return a.problems[0].text.clone() }
+    let l = Look { file: a.files.len() - 1, rules: [Active { rule: .Name(.RulesOfHooks), level: .Error }] }
+    rules_of_hooks(mut l, a, a.files[l.file].root)
+    l.found.sort_by { x, y => x.start.cmp(y.start) }
+    let out = ""
+    for f in l.found {
+        if out != "" { out.push("; ") }
+        let said = f.text.replace("\"", "")
+        out.push(said[11..said.find(". ") ?? said.len()])
+    }
+    out
+}
+
+test "names of packages that are not for React are no hooks" {
+    let head = "import { useEvent, useDeltaTime as useStep } from \"@rbxts/matter\";\nimport Matter from \"@rbxts/matter\";\nimport * as Fabric from \"@rbxts/fabric\";\nimport { useChange } from \"@rbxts/matter-hooks\";\nimport { useState } from \"@rbxts/react\";\nimport { useOwn } from \"./own\";\n"
+    assert wrong_hooks("a.ts", "$head function run() { while (true) { useEvent(); useStep(); Matter.useThrottle(1); Fabric.useTags(); useChange([]); } }") == ""
+    assert wrong_hooks("a.ts", "$head if (useChange([])) useStep();") == ""
+    assert wrong_hooks("a.ts", "$head useState(1); useOwn();") == "useState cannot be called at the top level; useOwn cannot be called at the top level"
+    // Another name inside means another thing.
+    assert wrong_hooks("a.ts", "$head function run(useEvent: () => void) { useEvent(); }") == "useEvent is called in function run that is neither a React function component nor a custom React Hook function"
+    assert wrong_hooks("a.ts", "import { useEvent } from \"./matter\";\nuseEvent();") == "useEvent cannot be called at the top level"
+}
+
+test "use alone is no hook" {
+    assert wrong_hooks("a.ts", "declare function use(of: unknown): number;\nfunction total() { return use(1) + Scope.use(2); }\nif (use(3)) use(4);") == ""
+}
+
+test "the story of UI Labs is a component" {
+    let text = "export = { story: () => { useA(); if (a) useB(); list.map(() => useC()); }, controls: () => useD() };"
+    assert wrong_hooks("src/a.story.tsx", text) == "useB is called conditionally; useC cannot be called inside a callback; useD is called in function controls that is neither a React function component nor a custom React Hook function"
+    assert wrong_hooks("src/a.story.ts", "export = { story() { useA(); } };") == ""
+    let elsewhere = "useA is called in function story that is neither a React function component nor a custom React Hook function"
+    assert wrong_hooks("src/a.tsx", "export = { story: () => useA() };") == elsewhere
+    // Only the key means that.
+    assert wrong_hooks("src/a.story.tsx", "const story = () => useA();") == elsewhere
+}
+
+test "memo and forwardRef belong to the import of React, whatever its name is" {
+    let body = "const a = Roact.memo(() => { useA(); if (b) useB(); });\nconst c = Roact.forwardRef(() => { if (b) useC(); });"
+    let both = "useB is called conditionally; useC is called conditionally"
+    assert wrong_hooks("a.ts", "import Roact from \"@rbxts/roact\";\n$body") == both
+    assert wrong_hooks("a.ts", "import * as Roact from \"@rbxts/react\";\n$body") == both
+    assert wrong_hooks("a.ts", "import Roact from \"./roact\";\n$body") == ""
+}
+
+test "a hook in a loop is one that may run again, wherever it stands there" {
+    assert wrong_hooks("a.ts", "function A() { for (const x of list) { switch (x) { case 1: continue; case 2: break; default: useA(); } } }") == "useA may be executed more than once"
+}
+
+test "nothing is called conditional that never runs" {
+    assert wrong_hooks("a.ts", "function A() { if (a) return 1; else return 2; useA(); }\nfunction B() { throw 1; useA(); }\nfunction C() { while (true) {} useA(); }") == ""
+    assert wrong_hooks("a.ts", "function small() { return; useA(); }") == "useA is called in function small that is neither a React function component nor a custom React Hook function"
+}

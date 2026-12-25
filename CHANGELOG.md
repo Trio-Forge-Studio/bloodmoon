@@ -32,6 +32,9 @@
   without a type that a function inside uses, `return-await` with `always` where a promise holds a type parameter, and
   `no-unnecessary-type-assertion` in `a ?? (b as T)`, in `a in (b as object)` and where a union loses a member. Until now it
   took back all it had fixed in such a file.
+- `bloodmoon lint` has `react-hooks/rules-of-hooks`, off until you name it: it finds hooks of React in a condition, in a loop, in
+  a callback, behind an early `return` and outside of a component. It leaves `useEvent` and the like of Matter alone, and knows
+  that the `story` of a UI Labs story is a component.
 - `bloodmoon lint --fix` no longer takes its fixes back over a type error that was there before and whose text shows a symbol
   by a number, as in `[Symbol.123]`. The fixes move that number, so the error looked like a new one.
 - With `declaration`, the members of a union come in roblox-ts's order in more places.
