@@ -109,6 +109,11 @@ pub fn FlowState.new(move g: Graph, nodes: u64) -> FlowState {
     }
 }
 
+/// Makes room for what is kept by point, once the graph has more of them.
+pub fn FlowState.make_room(mut f: FlowState) {
+    while f.past_calls.len() < f.g.nodes.len() { f.past_calls.push(NO_FLOW) }
+}
+
 /// Whether what is worked out now may still change, because a loop around it is not done or
 /// the names of the pattern it stands in have no type yet.
 /// Nothing learnt meanwhile may be kept.
@@ -172,11 +177,11 @@ priv fn Checker.path_key(mut c: Checker, a: syntax.Ast, id: u32) -> Option<str> 
 }
 
 /// The variable `x[i]` is indexed by, when nothing assigns it.
-priv fn Checker.fixed_index(c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+priv fn Checker.fixed_index(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
     let .Index { index, .. } = a.nodes[id].data else { return .None }
     if !(a.nodes[index].data is .Ident(_)) || c.b.of[index] == NO_SYM { return .None }
     let sym = c.b.of[index]
-    if c.is_const(sym) || (c.is_mutable(a, sym) && !c.is_assigned(sym)) { .Some(sym) } else { .None }
+    if c.is_const(sym) || (c.is_mutable(a, sym) && !c.is_assigned(a, sym)) { .Some(sym) } else { .None }
 }
 
 /// The property an access reads, a pattern's item takes or a parameter stands for.
@@ -260,27 +265,36 @@ pub fn root_of(a: syntax.Ast, decl: u32) -> u32 {
     at
 }
 
-/// Whether `sym` is a parameter, or a `let` no other module sees.
+/// Whether `sym` is a parameter, or a `let` no other file sees.
 pub fn Checker.is_mutable(c: Checker, a: syntax.Ast, sym: u32) -> bool {
     if c.b.syms[sym].kind is .Param | .Caught { return true }
-    c.b.syms[sym].kind is .Let && !c.b.syms[sym].exported && a.nodes[root_of(a, c.b.syms[sym].decls[0])].data is .Decl { .. }
+    if !(c.b.syms[sym].kind is .Let) || c.b.syms[sym].exported { return false }
+    let decl = root_of(a, c.b.syms[sym].decls[0])
+    if !(a.nodes[decl].data is .Decl { .. }) { return false }
+    // One of a file without imports and exports is every file's.
+    !(a.nodes[a.parent(a.parent(decl))].data is .File(_)) || !(a.origin(decl) is .Global | .Roblox)
 }
 
-pub fn Checker.is_assigned(c: Checker, sym: u32) -> bool { c.fl.g.last_write.contains(sym) }
+/// Whether the file of `sym` assigns it after its declaration.
+pub fn Checker.is_assigned(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    let _ = c.point(a, c.b.syms[sym].decls[0])
+    c.fl.g.last_write.contains(sym)
+}
 
 /// Whether nothing assigns `sym` after `at`.
-pub fn Checker.is_settled(c: Checker, a: syntax.Ast, sym: u32, at: u32) -> bool {
+pub fn Checker.is_settled(mut c: Checker, a: syntax.Ast, sym: u32, at: u32) -> bool {
+    let _ = c.point(a, c.b.syms[sym].decls[0])
     let .Some(last) = c.fl.g.last_write.lookup(sym) else { return true }
     last < a.nodes[at].full
 }
 
 /// Whether `id` can only ever mean one value, so that a test kept in a constant still holds.
-pub fn Checker.is_constant_reference(c: Checker, a: syntax.Ast, id: u32) -> bool {
+pub fn Checker.is_constant_reference(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
     match a.nodes[id].data {
         .This => true
         .Ident(_) => {
             let sym = c.b.of[id]
-            sym != NO_SYM && (c.is_const(sym) || (c.is_mutable(a, sym) && !c.is_assigned(sym)))
+            sym != NO_SYM && (c.is_const(sym) || (c.is_mutable(a, sym) && !c.is_assigned(a, sym)))
         }
         .Member { object, .. } | .Index { object, .. } => c.is_constant_reference(a, object) && c.is_readonly_access(a, id)
         .ObjPat(items) | .ArrPat(items) => {
@@ -306,7 +320,7 @@ pub fn Checker.is_readonly_access(c: Checker, a: syntax.Ast, id: u32) -> bool {
     }
 }
 
-pub fn Checker.assigns_any(c: Checker, a: syntax.Ast, items: Vec<u32>) -> bool {
+pub fn Checker.assigns_any(mut c: Checker, a: syntax.Ast, items: Vec<u32>) -> bool {
     for i in items {
         let .PatItem { name, .. } = a.nodes[i].data else { continue }
         match a.nodes[name].data {
@@ -314,7 +328,7 @@ pub fn Checker.assigns_any(c: Checker, a: syntax.Ast, items: Vec<u32>) -> bool {
                 if c.assigns_any(a, inner) { return true }
             }
             _ => {
-                if c.b.of[name] != NO_SYM && c.is_assigned(c.b.of[name]) { return true }
+                if c.b.of[name] != NO_SYM && c.is_assigned(a, c.b.of[name]) { return true }
             }
         }
     }
