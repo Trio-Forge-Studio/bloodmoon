@@ -82,3 +82,8 @@ type T54 = [A] | [Same] | readonly Same[] | readonly A[];
 type T55 = Array<A> | Array<Same> | C<C<A>> | C<C<Same>>;
 let y: C<A>   | A[]   | [A]  ;
 let z: C<Both> | C<A | B> | Both[] | (A | B)[];
+type Any1 = string & {};
+type T56 = string | (string & {});
+type T57 = Any1 | string  ;
+type T58 = (string & {})  ;
+type T59 = number | ({} & number) | (number & { a: 1 });

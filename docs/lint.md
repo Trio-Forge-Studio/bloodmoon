@@ -38,7 +38,7 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 
 - `rules`: `off`, `warn` or `error` (or 0, 1, 2) for each rule, or a list of that and an object of
   options, as in ESLint. Rules have the names they have there. One that is not here changes nothing: the
-  linter says so, unless the compiler refuses what it is about anyway (`lint/needless.blood`). An option
+  linter says so, unless the compiler refuses [what it is about](#rules-that-the-compiler-stands-in-for) anyway. An option
   that a rule does not have here is refused.
 - `ignores`: files and folders to leave alone, from the folder of `bloodmoon.json`.
 - `own`: [rules of the project's own](#rules-of-your-own).
@@ -297,6 +297,7 @@ Those of [ESLint](https://github.com/eslint/eslint) 10.17.0,
 [eslint-plugin-simple-import-sort](https://github.com/lydell/eslint-plugin-simple-import-sort) 14.0.0 and
 [eslint-plugin-react-hooks](https://github.com/facebook/react/tree/main/packages/eslint-plugin-react-hooks) 7.1.1 that are here,
 held to the real ones in the same way. What these only suggest in an editor is no fix, and is not shown.
+Rules that need types say nothing of declaration files (`.d.ts`), as the compiler checks none there. ESLint does.
 
 | Rule | Usually | Types | Fix | Options |
 |---|---|---|---|---|
@@ -309,6 +310,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/explicit-function-return-type` | off | | | see below |
 | `@typescript-eslint/explicit-member-accessibility` | off | | with `no-public` | `accessibility`, `overrides` |
 | `@typescript-eslint/no-array-constructor` | error | | yes | |
+| `@typescript-eslint/no-array-delete` | off | yes | | |
 | `@typescript-eslint/no-confusing-non-null-assertion` | off | | | |
 | `@typescript-eslint/no-duplicate-enum-values` | error | | | |
 | `@typescript-eslint/no-duplicate-type-constituents` | off | yes | yes | `ignoreIntersections`, `ignoreUnions` |
@@ -323,6 +325,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-namespace` | error | | | `allowDeclarations`, `allowDefinitionFiles` |
 | `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
 | `@typescript-eslint/no-non-null-assertion` | off | | | |
+| `@typescript-eslint/no-redundant-type-constituents` | off | yes | | |
 | `@typescript-eslint/no-require-imports` | error | | | `allowAsImport` |
 | `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
 | `@typescript-eslint/no-unnecessary-type-assertion` | off | yes | yes | |
@@ -476,6 +479,21 @@ What it says is not the same as the real rule in these places. The first four ar
   at another hook than there.
 
 Like the real one it says nothing of `while (useA())` and of a hook behind `if (a) throw b`.
+
+## Rules that the compiler stands in for
+
+An ESLint configuration may switch on rules that have nothing to find here, as the compiler refuses all they are about.
+Their names are taken without a word (`lint/needless.blood`): `no-debugger`, `eqeqeq`, `no-with`, `no-labels`,
+`no-unused-labels`, `valid-typeof`, `@typescript-eslint/no-for-in-array`, `no-delete-var`, `no-octal`,
+`no-nonoctal-decimal-escape`, those on regular expressions, and `no-implied-eval` with its twin
+`@typescript-eslint/no-implied-eval`. The last two are about text that is run as code: `setTimeout("...")` and
+`new Function("...")`, which Roblox does not have. The real `@typescript-eslint/no-implied-eval` also reports
+`window.setTimeout("...")` on a variable of your own called `window` or `global`, by mistake. That is not said here.
+
+`@typescript-eslint/unbound-method` is none of them, and there is no such rule here. The compiler does refuse most of what
+it is about, a method that is named and not called, but not all: it takes `const { go: other } = object`.
+
+`prettier/prettier` does nothing here, and the linter says so: formatting is what [`bloodmoon fmt`](format.md) does.
 
 ## Where the real rule is wrong for Roblox
 
