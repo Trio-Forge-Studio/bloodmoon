@@ -104,7 +104,7 @@ local function read_text(text: string, at: number): (string, number)
 	local out = {}
 	at += 1
 	while true do
-		local stop = string.find(text, '["\\%c]', at)
+		local stop = string.find(text, '[%z\1-\31"\\]', at)
 		if not stop then
 			fail()
 		end

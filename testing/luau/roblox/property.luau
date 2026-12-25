@@ -131,19 +131,55 @@ local MAKE: { [string]: (any) -> any } = {
 		return ranges.ColorSequence.new(points)
 	end,
 }
-for _, name in { "String", "ContentId", "Float32", "Float64", "Int32", "Int64" } do
+for _, name in { "String", "ContentId", "Float64", "Int32", "Int64" } do
 	MAKE[name] = MAKE.Bool
 end
+-- The database and the tree write the fewest digits that tell the number.
+MAKE.Float32 = value.float
 
--- The default of a property from the database; nil when it is of a kind we lack.
-function property.default(of: string, given: any): any
+-- What a value in full is, as the database and the tree of a project write it: `{ Vector3 = { 0, 1, 2 } }`. nil and why,
+-- when it is of a kind we lack.
+function property.make(of: string, given: any): (any, string?)
 	local name, held = next(given)
+	local list = nil
 	if name == "Enum" then
-		local list = enum.find(string.sub(of, 6))
-		return if list then list:FromValue(held) else nil
+		name, list = string.sub(of, 6), enum.find(string.sub(of, 6))
+	elseif name == "EnumItem" then
+		name, list, held = held.type, enum.find(held.type), held.value
+	end
+	if list then
+		local item = list:FromValue(held)
+		return item, if item then nil else `the enum {name} has no item {held} here`
 	end
 	local make = MAKE[name]
-	return if make then make(held) else nil
+	if make then
+		return make(held), nil
+	end
+	return nil, `it is a {name}`
+end
+
+-- What a project or a model says of a property, as reading it gives.
+function property.told(of: string, stored: string, given: any): (any, string?)
+	local made, why = property.make(of, given)
+	if why then
+		return nil, why
+	end
+	local kept, wanted = property.convert(of, stored, made)
+	if wanted or kept == nil then
+		return nil, `{next(given)} where Roblox has {wanted or of}`
+	end
+	return kept, nil
+end
+
+-- What became of an old property that holds the address of an asset: the name of the new one.
+function property.renewed(stored: string): string?
+	return string.match(stored, "^!ContentIdToContent:(%w+)$")
+end
+
+-- The address in the value of the new one, if it is one.
+function property.address(content: any): string?
+	local held = content and content.Content
+	return if held == "None" then "" elseif type(held) == "table" then held.Uri else nil
 end
 
 return property

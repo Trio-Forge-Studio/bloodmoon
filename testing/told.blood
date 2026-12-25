@@ -1,0 +1,281 @@
+namespace testing
+
+// What the tree for the host says of an instance's properties, attributes and tags: `"properties": { NAME: VALUE }`,
+// each value in full as `place.push_json` writes it. The host makes a value when a spec reads it, and raises for one of a
+// kind it lacks. What is the default is left out, and so is what no script can see. For the rest it differs:
+//
+// - A property has the name that scripts know. One that others took the place of is told as those.
+// - A text that is long, or not plain, is `{"String":{"at":..,"size":..}}`, a part of the file `code`.
+// - A `Ref` is the `id` that the tree gives the other instance.
+// - `{"Unstored":true}` is one that a project sets and no file can hold: `rojo build` leaves it out, and
+//   `rojo serve` sets it in Studio. `{"Follows":NAME}` is one that Roblox works out from `NAME`.
+//   `{"Unknown":true}` is one that Bloodmoon's classes do not have.
+
+/// What to do with a property of a class.
+priv struct Plan {
+    name: str
+    way: Telling
+    default: Option<place.Value>
+}
+
+priv enum Telling {
+    Hidden
+    Unknown
+    Unstored
+    Shown
+    /// It became these properties, by this operation.
+    Moved { by: str, to: Vec<str> }
+}
+
+/// Keeps what is asked for each property, as a model has thousands of the same ones.
+priv struct Teller {
+    plans: Vec<Plan> = []
+    /// By class and name, where in `plans` it is.
+    at: Map<str, Map<str, u64>> = Map.new()
+    /// The ids in the tree of the instances that others name, by those of their nodes. In the order of the tree,
+    /// so that a new file elsewhere changes none.
+    ids: Map<u64, u64> = Map.new()
+}
+
+priv fn find_named(mut t: Teller, n: place.Node) {
+    for p in n.properties {
+        if p.value is .Ref(id) && id != 0 && !t.ids.contains(id) { t.ids.insert(id, t.ids.len() + 1) }
+    }
+    for child in n.children { find_named(mut t, child) }
+}
+
+/// The name for scripts of what only files know.
+priv fn shown_name(name: str) -> str {
+    match name {
+        "WorldPivotData" => "WorldPivot"
+        "Health_XML" => "Health"
+        _ => name.clone()
+    }
+}
+
+/// The stored property that Roblox changes when this one is set, which is of another kind or a part of it.
+priv fn changed_by(name: str) -> str {
+    match name {
+        "Position" | "Orientation" | "Rotation" | "Axis" | "SecondaryAxis" | "WorldCFrame" | "WorldPosition" | "WorldOrientation" | "WorldAxis" | "WorldSecondaryAxis" => "CFrame"
+        "GripPos" | "GripForward" | "GripRight" | "GripUp" => "Grip"
+        "Enabled" => "Disabled"
+        "ClockTime" => "TimeOfDay"
+        "Color" => "Color3"
+        "SurfaceColor" => "SurfaceColor3"
+        "BackgroundColor" => "BackgroundColor3"
+        "BorderColor" => "BorderColor3"
+        "TextColor" => "TextColor3"
+        "TextWrap" => "TextWrapped"
+        "FontSize" => "TextSize"
+        "Transparency" => "BackgroundTransparency"
+        "MinDistance" => "RollOffMinDistance"
+        "Pitch" => "PlaybackSpeed"
+        "maxHealth" => "MaxHealth"
+        "DiagonalFieldOfView" | "MaxAxisFieldOfView" => "FieldOfView"
+        _ => ""
+    }
+}
+
+priv fn plan_of(class: str, name: str, mut kit: place.Kit) -> Plan {
+    let .Some(known) = kit.data.known(class, name) else { return Plan { name: name.clone(), way: .Unknown, default: .None } }
+    let shown = shown_name(known.name)
+    if known.moved is .Some(how) { return Plan { name: shown, way: .Moved { by: how.by.clone(), to: how.to.clone() }, default: .None } }
+    let .Some(found) = kit.data.described(class, shown) else { return Plan { name: shown, way: .Unknown, default: .None } }
+    let is_seen = match found.access {
+        .ReadWrite | .Read => true
+        // They have methods of their own.
+        .Custom => shown == "Attributes" || shown == "Tags"
+        _ => false
+    }
+    if !is_seen { return Plan { name: shown, way: .Hidden, default: .None } }
+    if known.written == "" { return Plan { name: shown, way: .Unstored, default: .None } }
+    let default = kit.data.default_of(class, known.name, mut kit.pool)
+    Plan { name: shown, way: .Shown, default: move default }
+}
+
+priv fn Teller.plan(mut t: Teller, class: str, name: str, mut kit: place.Kit) -> u64 {
+    if t.at.get_view(class) is .Some(all) && all.lookup(name) is .Some(i) { return i }
+    let i = t.plans.len()
+    t.plans.push(plan_of(class, name, mut kit))
+    let all = t.at.remove(class) ?? Map.new()
+    all.insert(name.clone(), i)
+    t.at.insert(class.clone(), move all)
+    i
+}
+
+/// Writes `,"id":..` and `,"properties":{..}` of `n` as far as there is something to say.
+priv fn push_told(mut out: std.bytes.Bytes, mut code: std.bytes.Bytes, mut t: Teller, n: place.Node, mut kit: place.Kit) {
+    if t.ids.lookup(n.id) is .Some(id) { out.push_str(",\"id\":$id") }
+    let count: u64 = 0
+    for p in n.properties {
+        // The host has it already.
+        if p.name == "Source" { continue }
+        let i = t.plan(n.class, p.name, mut kit)
+        let name = t.plans[i].name.clone()
+        match t.plans[i].way.clone() {
+            .Hidden => {}
+            .Unknown => {
+                open_value(mut out, mut count, name)
+                out.push_str("{\"Unknown\":true}")
+            }
+            .Unstored => {
+                open_value(mut out, mut count, name)
+                out.push_str("{\"Unstored\":true}")
+                push_follows(mut out, mut count, n, name, mut kit)
+            }
+            .Shown => {
+                if t.plans[i].default is .Some(usual) && place.same(p.value, usual) { continue }
+                if p.value is .Ref(0) | .OptionalCFrame(.None) { continue }
+                open_value(mut out, mut count, name)
+                push_value(mut out, mut code, t.ids, p.value, kit.pool)
+                if name == "ClockTime" { push_follows(mut out, mut count, n, name, mut kit) }
+            }
+            .Moved { by, to } => {
+                let now = place.migrated(by, p.value) ?? p.value.clone()
+                for other in to {
+                    // The new property counts, wherever it stands.
+                    if n.property(other) is .Some(_) { continue }
+                    let j = t.plan(n.class, other, mut kit)
+                    if !(t.plans[j].way is .Shown) { continue }
+                    if t.plans[j].default is .Some(usual) && place.same(now, usual) { continue }
+                    open_value(mut out, mut count, other)
+                    push_value(mut out, mut code, t.ids, now, kit.pool)
+                }
+            }
+        }
+    }
+    if count > 0 { out.push_byte('}') }
+}
+
+priv fn open_value(mut out: std.bytes.Bytes, mut count: u64, name: str) {
+    out.push_str(if count == 0 { ",\"properties\":{" } else { "," })
+    count += 1
+    std.json.push_str(mut out, name)
+    out.push_byte(':')
+}
+
+/// Says of what Roblox works out from `name` that nobody here can know it. Else it would be the default.
+priv fn push_follows(mut out: std.bytes.Bytes, mut count: u64, n: place.Node, name: str, mut kit: place.Kit) {
+    let other = changed_by(name)
+    if other == "" || n.property(other) is .Some(_) || kit.data.described(n.class, other) is .None { return }
+    open_value(mut out, mut count, other)
+    out.push_str("{\"Follows\":\"$name\"}")
+}
+
+priv fn push_value(mut out: std.bytes.Bytes, mut code: std.bytes.Bytes, ids: Map<u64, u64>, v: place.Value, pool: place.Pool) {
+    match v {
+        .String(text) | .ContentId(text) => push_text(mut out, mut code, std.bytes.of_str(text))
+        .BinaryString(bytes) => push_text(mut out, mut code, bytes)
+        .Ref(id) => out.push_str("{\"Ref\":${ids.lookup(id) ?? 0}}")
+        .OptionalCFrame(.Some(c)) => place.push_json(mut out, .CFrame(c), pool)
+        .Attributes(all) => {
+            out.push_str("{\"Attributes\":{")
+            for i in 0..all.len() {
+                if i > 0 { out.push_byte(',') }
+                std.json.push_str(mut out, all[i].name)
+                out.push_byte(':')
+                push_value(mut out, mut code, ids, all[i].value, pool)
+            }
+            out.push_str("}}")
+        }
+        // These have texts, and no numbers that could be none.
+        .Font(_) | .Tags(_) | .Content(_) | .EnumItem(_) | .SharedString(_) | .NetAssetRef(_) | .AssetContentMap(_) => place.push_json(mut out, v, pool)
+        _ => {
+            let text = std.bytes.Bytes.new()
+            place.push_json(mut text, v, pool)
+            // JSON has no word for it. This is Roblox's, which the host reads.
+            out.push_str((text.to_str() ?? "").replace("nan", "{\"m\":null,\"t\":\"numeric\",\"v\":\"nan\"}"))
+        }
+    }
+}
+
+/// The longest text that stands in the tree itself.
+priv const SHORT: u64 = 200
+
+priv fn push_text(mut out: std.bytes.Bytes, mut code: std.bytes.Bytes, bytes: Vec<u8>) {
+    if bytes.len() <= SHORT && bytes.all({ b => b >= ' ' && b <= '~' }) {
+        out.push_str("{\"String\":")
+        std.json.push_str(mut out, std.text.from_utf8_lossy(bytes))
+        out.push_byte('}')
+    } else {
+        out.push_str("{\"String\":{\"at\":${code.len()},\"size\":${bytes.len()}}}")
+        code.push_bytes(bytes)
+    }
+}
+
+/// What the tree says of `n` below its name and class, and of its texts.
+priv fn told_of(n: place.Node, mut kit: place.Kit) -> (str, str) {
+    let t = Teller {}
+    find_named(mut t, n)
+    let (out, code) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    push_told(mut out, mut code, mut t, n, mut kit)
+    (out.to_str() ?? "", code.to_str() ?? "")
+}
+
+test "a tree tells of properties what is not the default, by the names for scripts" {
+    let kit = place.Kit.new()
+    let n = kit.pool.node("p", "Part")
+    n.set("Source", .String("no"))
+    n.set("Anchored", .Bool(false))
+    n.set("CanCollide", .Bool(false))
+    n.set("size", .Vector3(place.Vector3 { x: 1.0, y: 0.1, z: std.f32.NAN }))
+    n.set("BrickColor", .BrickColor(21))
+    n.set("Material", .Enum(512))
+    n.set("UniqueId", .UniqueId(place.UniqueId { random: 1, time: 1, index: 1 }))
+    n.set("Fresh", .Bool(true))
+    let (told, code) = told_of(n, mut kit)
+    assert told == ",\"properties\":{\"CanCollide\":{\"Bool\":false},\"Size\":{\"Vector3\":[1,0.1,{\"m\":null,\"t\":\"numeric\",\"v\":\"nan\"}]},\"Color\":{\"Color3uint8\":[196,40,28]},\"Material\":{\"Enum\":512},\"Fresh\":{\"Unknown\":true}}"
+    assert code == ""
+}
+
+test "a tree tells what no file holds, and what follows from it" {
+    let kit = place.Kit.new()
+    let n = kit.pool.node("p", "Part")
+    n.set("Position", .Vector3(place.Vector3 { x: 1.0, y: 2.0, z: 3.0 }))
+    assert told_of(n, mut kit).0 == ",\"properties\":{\"Position\":{\"Unstored\":true},\"CFrame\":{\"Follows\":\"Position\"}}"
+    let light = kit.pool.node("l", "Lighting")
+    light.set("ClockTime", .Float32(3.0))
+    assert told_of(light, mut kit).0 == ",\"properties\":{\"ClockTime\":{\"Float32\":3},\"TimeOfDay\":{\"Follows\":\"ClockTime\"}}"
+    let human = kit.pool.node("h", "Humanoid")
+    human.set("Health_XML", .Float32(40.0))
+    assert told_of(human, mut kit).0 == ",\"properties\":{\"Health\":{\"Float32\":40}}"
+}
+
+test "a tree tells attributes, tags, texts and what points at another" {
+    let kit = place.Kit.new()
+    let n = kit.pool.node("o", "ObjectValue")
+    n.set("Value", .Ref(n.id))
+    n.set("Attributes", .Attributes([place.Property { name: "a", value: .BinaryString([104, 105]) }]))
+    n.set("Tags", .Tags(["Hot"]))
+    assert told_of(n, mut kit).0 == ",\"id\":1,\"properties\":{\"Value\":{\"Ref\":1},\"Attributes\":{\"Attributes\":{\"a\":{\"String\":\"hi\"}}},\"Tags\":{\"Tags\":[\"Hot\"]}}"
+    let text = kit.pool.node("t", "StringValue")
+    text.set("Value", .String("two\nlines"))
+    let (told, code) = told_of(text, mut kit)
+    assert told == ",\"properties\":{\"Value\":{\"String\":{\"at\":0,\"size\":9}}}" && code == "two\nlines"
+}
+
+test "what project files say of an instance is in the tree" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("told")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = project.real_path(t.path())
+        let d = Derived { dir: dir.clone(), config: "", rojo: "$dir/default.project.json", home: dir.clone(), routes: .None, kind: "model" }
+        let files = [
+            ("default.project.json", "{\"name\":\"g\",\"tree\":{\"$$className\":\"Folder\",\"p\":{\"$$className\":\"Part\",\"$$properties\":{\"Size\":[4,1,2],\"Material\":\"Wood\",\"Anchored\":false}},\"src\":{\"$$path\":\"src\"}}}"),
+            ("src/a.txt", "hello"),
+            ("src/b/init.meta.json", "{\"properties\":{\"Tags\":[\"Hot\"]},\"attributes\":{\"speed\":5,\"home\":{\"Vector3\":[1,2,3]}}}")
+        ]
+        for f in files { project.put_file("$dir/${f.0}", std.bytes.of_str(f.1))? }
+        let last = Planted {}
+        assert plant(d, mut last)?.is_empty()
+        let told = std.sys.Fs.read_text(d.tree())?
+        assert told.contains("{\"name\":\"p\",\"class\":\"Part\",\"properties\":{\"Material\":{\"Enum\":512},\"Size\":{\"Vector3\":[4,1,2]}}}") || told.contains("{\"name\":\"p\",\"class\":\"Part\",\"properties\":{\"Size\":{\"Vector3\":[4,1,2]},\"Material\":{\"Enum\":512}}}")
+        assert told.contains("{\"name\":\"a\",\"class\":\"StringValue\",\"properties\":{\"Value\":{\"String\":\"hello\"}}}")
+        assert told.contains("\"Tags\":{\"Tags\":[\"Hot\"]}") && told.contains("\"Attributes\":{\"Attributes\":{\"home\":{\"Vector3\":[1,2,3]},\"speed\":{\"Float64\":5}}}")
+        // The specs that ran before did so with the old value.
+        let shape = last.shape.clone()
+        project.put_file("$dir/src/a.txt", std.bytes.of_str("other"))?
+        let _ = plant(d, mut last)?
+        assert last.shape != shape
+    }
+}

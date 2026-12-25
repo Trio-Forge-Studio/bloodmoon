@@ -6,6 +6,7 @@ For those who work on it. The design, for those who use it, is `docs/testing.md`
 |---|---|
 | `testing/*.blood` | The command: finds the specs, compiles, starts the Luau machine, says what failed, watches |
 | `testing/tree.blood` | The instances of the game, read from the Rojo project with `place/`: where the Luau of each script is |
+| `testing/told.blood` | What that tree says of properties, attributes and tags |
 | `testing/watch.blood` | `--watch`: runs again only the specs that loaded what changed |
 | `machine/` | The machine, a program of its own: `bloodmoon-luau`, which has all the Luau below in it. The command finds it beside `bloodmoon`, or where `BLOODMOON_LUAU` says |
 | `testing/luau/host.luau` | The only Luau that knows this machine: reading files, loading Luau, stopping what never ends |
