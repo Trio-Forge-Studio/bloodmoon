@@ -42,7 +42,7 @@ priv fn build_and_serve(args: Vec<str>, style: report.Style) -> u8 needs { std.s
     let why = try {
         if !project.is_watch(words) { fail place.Wrong { text: "--serve goes with -w. To serve what is built already: bloodmoon serve" } }
         let path = project_to_serve(words)?
-        let all: Vec<str> = ["serve", path]
+        let all: Vec<str> = ["serve", path.clone()]
         all.append_move(for_server)
         let asked = match place.read_words(all) {
             .Ok(asked) => asked
@@ -57,10 +57,16 @@ priv fn build_and_serve(args: Vec<str>, style: report.Style) -> u8 needs { std.s
         defer std.sys.Waker.release(move bell)
         let handed = std.sync.Shared.new_mutex<place.serve.Handed>(place.serve.Handed {})
         defer std.sync.Shared.release_mutex(move handed)
+        // The only way for it to get to another thread.
+        let slot = std.sync.Mutex.new<Option<std.sys.Poller>>(.Some(poll))
+        defer { let _ = std.sync.Mutex.into_inner(move slot) }
         scope {
-            let _server = fork { place.serve.stand_by(path, mut poll, bell, at, hosts, handed) }
+            let server = fork {
+                if slot.with({ mut s => s.take() }) is .Some(own) { place.serve.stand_by(path, move own, bell, at, hosts, handed) }
+            }
             // Only the system knows how to stop a server that waits.
             std.os.exit(provide { place.serve.Passing(handed.share(), bell.share()) } { project.keep_building(words, ".", style, project.own_stamp()) })
+            std.tasks.Task.join_ok(move server)
         }
         ""
     } catch {
