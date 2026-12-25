@@ -138,10 +138,12 @@ pub fn Checker.is_basic(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 /// The members of `ty` that `fact` can hold of.
 pub fn Checker.with_fact(mut c: Checker, a: syntax.Ast, ty: u32, fact: u32) -> u32 {
     let kept: Vec<u32> = []
-    for p in c.t.parts(ty) {
+    let parts = c.t.parts(ty)
+    for p in parts {
         if c.has_fact(a, p, fact) { kept.push(p) }
     }
-    c.t.union(kept)
+    // A union that loses nothing keeps its name.
+    if kept.len() == parts.len() { ty } else { c.t.union(kept) }
 }
 
 /// `ty` once `fact` holds of it: `unknown` splits into `{}`, `null` and `undefined`, and a
@@ -167,7 +169,13 @@ pub fn Checker.narrowed_to(mut c: Checker, a: syntax.Ast, ty: u32, fact: u32) ->
             }
         }
         NOT_NULLISH | TRUTHY => {
-            for p in c.t.parts(left) { out.push(if c.has_fact(a, p, IS_NULLISH) { c.called_there(p, c.common(a, p, DEFINED)) } else { p }) }
+            let changed = false
+            for p in c.t.parts(left) {
+                let open = c.has_fact(a, p, IS_NULLISH)
+                changed = changed || open
+                out.push(if open { c.called_there(p, c.common(a, p, DEFINED)) } else { p })
+            }
+            if !changed { return left }
         }
         _ => { return left }
     }
