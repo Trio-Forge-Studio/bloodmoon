@@ -166,6 +166,26 @@ Bloodmoon refuses those.
   Once anything in the project is new, both refuse it. Name the folder in `exclude`.
 - Not decided yet: with an `@rbxts/types` that is too old for `@next`, such as 1.0.925, roblox-ts stops at
   `MacroManager could not find method for vector.add`. Bloodmoon builds the project.
+- On purpose: with Flamework, roblox-ts makes only the edited files and those that import them, in watch
+  mode and with `incremental`. A file that uses an edited type without an import keeps a guard of the
+  old one, until it is saved itself or everything is built. Bloodmoon makes such files again:
+
+  ```ts
+  // globals.ts: the edit changes `size` from number to string
+  export {};
+  declare global { interface LateShape { size: string } }
+
+  // guard.ts: after it, roblox-ts still has t.interface({ size: t.number }) here
+  export const isLate = Flamework.createGuard<LateShape>();
+  ```
+
+  The same goes for `.d.ts` files with global declarations, and for the guards in a module that another
+  file adds to with `declare module`. When such an edit makes a file wrong that
+  nobody saved, roblox-ts finds 0 errors and goes on, and Bloodmoon says the error. With
+  `assumeChangesOnlyAffectDirectDependencies`, roblox-ts leaves also the files that import the edited
+  one through another; Bloodmoon makes them again. In everything else, a build after an edit
+  gives what roblox-ts gives after the same edit, such as the order of `t.literal("b", "a")`, where
+  its full build may have another.
 
 ## What does not yet
 

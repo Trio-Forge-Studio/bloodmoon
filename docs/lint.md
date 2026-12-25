@@ -172,7 +172,7 @@ parentheses where it needs them: with `$X / 2`, `half(a + b)` becomes `(a + b) /
 the first. Whether the new code does the same is for the author of the rule to know. The linter sees to the rest:
 there is no fix where a comment would be lost, where the code has something that the pattern does not say (`export`, a type,
 another member), or where several statements would stand where only one can, as behind `if (a)`. A fix that leaves a
-file that does not parse is not made, and `--fix` says of which rule it was. One that brings a type error is taken back,
+file that does not parse is not made, and `--fix` says of which rule it was. One that brings a new error is taken back,
 [as with every rule](#what---fix-promises).
 
 ### Examples
@@ -482,22 +482,27 @@ refused: `(?=...)`, `(?<=...)`, `(?!...)` around more than one character, `\1` a
 
 ## What `--fix` promises
 
-`--fix` brings no new type error, anywhere in the project. After its changes, and before it writes a file, it checks the
-whole project again, also when only some files were asked for. Where an error is there that was not there before, it
-takes back what it did in that file. When it did nothing there, it takes back the nearest file it changed among those
-that the file imports. When there is none, it takes back everything. It says so, with the error and the rules that had
-something to fix in the file:
+`--fix` brings no new error of a build, anywhere in the project: no type error, nothing that roblox-ts refuses, and nothing
+that Bloodmoon does not support yet. After its changes, and before it writes a file, it checks the whole project again, also
+when only some files were asked for. Where an error is there that was not there before, it takes back what it did in that
+file. When it did nothing there, it takes back the nearest file it changed among those that the file imports. When there is
+none, it takes back everything. It says so, with the error and the rules that had something to fix in the file:
 
 ```
 src/a.ts: the fixes in this file were taken back, since they would bring an error of types in src/b.ts: TS2322: Type 'string' is not assignable to type 'number'. They came from: curly, prefer-const. With the right one of these off, --fix makes the others.
 ```
 
 The problems are still reported. Errors that were there before stay, and hold nothing back. When a fix gives one of them
-another text, it counts as new.
+another text, it counts as new. So does what is refused in a file that had a type error before the fixes: nobody can tell
+whether it was there already.
 
-This is about type errors alone. `--fix` does not look for:
+What is refused is only looked for in a project without a type error, as in a build. When a type error is left after the
+fixes, `--fix` checks the types alone, and the next errors show once that one is gone.
 
-- what roblox-ts refuses in code without a type error, which the next build tells;
+`--fix` does not look for:
+
+- what Flamework or another transformer refuses, or makes of the code: it checks the code as you wrote it;
+- what depends on where Rojo puts a file, such as an import from a place that the file cannot reach. No fix moves a file;
 - code that behaves otherwise. Some fixes mean to change that, such as `wait()` to `task.wait()`.
 
 ## Where our fix is not the plugin's
@@ -572,6 +577,8 @@ same, also in its spaces.
   code would do something else. None for a type of the program's own that it declares for all files.
 - `@typescript-eslint/prefer-as-const`: `"a" as ("a")` becomes `"a" as const`, not `"a" as (const)`, and
   `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
+- `no-undef-init`: none for `let a = undefined` where `a` is exported, or where a function or a class inside uses it. As `let a;`
+  it would be an `any` there.
 - `prefer-const`: none for `let { a: { b, c } } = o, d = 1` when something writes to `d` later. The rule counts
   what it reports, and there it comes to as many as it counts parts of the declaration.
 - `simple-import-sort/imports` and `simple-import-sort/exports`: where the last one is not ended with `;` once they are
@@ -594,8 +601,12 @@ same, also in its spaces.
   a `0`. None for `(a.b as number) = 1`, which also passes where `b` is `readonly`. None where
   the next line would belong to it, as in `const a = b as F` with `(c)` below. `a === (b ?? c) as unknown as T` becomes `a === (b ?? c)`, not
   `a === b ?? c`. `return<T>a` becomes `return a`, and `a!in b` becomes `a in b`.
+  None for `a ?? (b as T)` where nothing says what the whole may be: `b` may be `undefined`, and the rule only looks at `a`. None
+  for `a in (b as object)` and the like where `b` was an `unknown` before `if (b)`, since it may still be a text.
+  None for `a as A | undefined` where `a` may also be a `B`, even if each `B` fits an `A`.
 - `@typescript-eslint/return-await`: none for `return await // why` with the value on the next line. Without the
-  `await` the `return` would be alone, and give nothing.
+  `await` the `return` would be alone, and give nothing. With `"always"`, none for a promise that holds a type parameter: `await`
+  makes an `Awaited<T>` of the `T`, which is an error in a function that returns a `Promise<T>`.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule

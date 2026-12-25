@@ -81,19 +81,19 @@ priv fn list_from(to: Vec<Vec<u32>>, at: u32, mut seen: Set<u32>, mut out: Vec<u
     out.push(at)
 }
 
-/// Adds `at`, and then what leads to it.
-priv fn spread_from(from: Vec<Vec<u32>>, at: u32, mut seen: Set<u32>, mut out: Vec<u32>) {
+/// Adds what leads to `at`, in one step if `is_direct`.
+priv fn spread_from(from: Vec<Vec<u32>>, at: u32, is_direct: bool, mut seen: Set<u32>, mut out: Vec<u32>) {
     for next in from[at] {
         if !seen.insert(next) { continue }
         out.push(next)
-        spread_from(from, next, mut seen, mut out)
+        if !is_direct { spread_from(from, next, false, mut seen, mut out) }
     }
 }
 
 /// Puts the files of `a` in the order TypeScript has them in its program: `roots`, which are those
-/// of the project, each after what it leads to, and then what the packages declare for every file.
-/// Answers what each file uses.
-pub fn in_program(mut a: syntax.Ast, roots: Vec<str>, has_jsx: bool, mut loader: library.Loader) -> Vec<Vec<u32>> needs { std.sys.Fs } {
+/// of the project, each after what it leads to, and then what the packages declare for every file. Gives
+/// those that `roots` and `order` lead to, and by file those that lead to it.
+pub fn in_program(mut a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, has_jsx: bool, mut loader: library.Loader) -> (Vec<u32>, Vec<Vec<u32>>) needs { std.sys.Fs } {
     let index: Map<str, u32> = Map.new()
     for i in 0..a.files.len() { index.insert(a.files[i].path.clone(), i.to_u32()) }
     let (to, used) = reached(a, index, has_jsx, mut loader)
@@ -102,35 +102,62 @@ pub fn in_program(mut a: syntax.Ast, roots: Vec<str>, has_jsx: bool, mut loader:
     for root in roots {
         if index.lookup(root) is .Some(at) { list_from(to, at, mut seen, mut all) }
     }
+    let whole = all.clone()
+    let known = seen.clone()
     // Files of packages refer to each other in circles, so it matters where one begins.
     for first in loader.first_files() {
-        if index.lookup(first) is .Some(at) { list_from(to, at, mut seen, mut all) }
+        if index.lookup(first) is .Some(at) { list_from(to, at, mut known, mut whole) }
     }
-    for i in 0..a.files.len() { list_from(to, i.to_u32(), mut seen, mut all) }
-    a.program = [at.to_u64() for at in all]
-    used
-}
-
-/// The files of `order` in the order roblox-ts compiles them. `used` has what each file uses.
-pub fn turns(a: syntax.Ast, order: Vec<u64>, used: Vec<Vec<u32>>) -> Vec<u64> {
-    let all = [i.to_u32() for i in a.in_program()]
+    for i in 0..a.files.len() { list_from(to, i.to_u32(), mut known, mut whole) }
+    a.program = [at.to_u64() for at in whole]
+    for i in order { list_from(to, i.to_u32(), mut seen, mut all) }
     let from: Vec<Vec<u32>> = [[] for _ in 0..a.files.len()]
+    let more = additions(a)
     for at in all {
         for next in used[at] {
             // `at` comes once, so it is the last one if it is there.
             let n = from[next].len()
             if n == 0 || from[next][n - 1] != at { from[next].push(at) }
+            // To TypeScript, who imports a module imports all that add to it.
+            for one in more.lookup(next) ?? [] {
+                let n = from[one].len()
+                if one != at && (n == 0 || from[one][n - 1] != at) { from[one].push(at) }
+            }
         }
     }
+    (move all, move from)
+}
+
+/// By file, those that add to it with `declare module`.
+priv fn additions(a: syntax.Ast) -> Map<u32, Vec<u32>> {
+    let out: Map<u32, Vec<u32>> = Map.new()
+    for i in 0..a.files.len() {
+        if a.files[i].origin != syntax.Origin.Module || a.files[i].links.len() == 0 { continue }
+        for s in a.children(a.files[i].root) {
+            let .Namespace { name, .. } = a.nodes[s].data else { continue }
+            if a.nodes[name].data is .Ident(_) { continue }
+            let .Some(to) = a.files[i].links.lookup(a.spec_text(name)) else { continue }
+            let all = out.lookup(to) ?? []
+            if !all.contains(i.to_u32()) { all.push(i.to_u32()) }
+            out.insert(to, move all)
+        }
+    }
+    out
+}
+
+/// Those of `order` that roblox-ts compiles when `changed` did, in its order. `from` has by file
+/// those that lead to it. In a full build everything changed. `is_direct` is the option
+/// `assumeChangesOnlyAffectDirectDependencies`, which gives every build another order.
+pub fn turns_from(from: Vec<Vec<u32>>, changed: Vec<u32>, order: Vec<u64>, is_direct: bool) -> Vec<u64> {
     let known: Set<u32> = Set.new()
-    let changed: Vec<u32> = []
-    for at in all {
-        if known.insert(at) { changed.push(at) }
-        spread_from(from, at, mut known, mut changed)
+    let all: Vec<u32> = []
+    for at in changed {
+        if known.insert(at) { all.push(at) }
+        spread_from(from, at, is_direct, mut known, mut all)
     }
     let wanted: Set<u64> = Set.new()
     for i in order { let _ = wanted.insert(i) }
-    [at.to_u64() for at in changed if wanted.contains(at.to_u64())]
+    [at.to_u64() for at in all if wanted.contains(at.to_u64())]
 }
 
 /// The order in which roblox-ts compiles `a.ts` to `d.ts`, when `x.d.ts` holds `declares`.
@@ -147,10 +174,18 @@ priv fn turns_with(declares: str) -> str fails { syntax.Syntax } {
     }
     provide { std.sys.MemFs } {
         let loader = library.Loader.new(library.Options.standard("/"))
-        let used = in_program(mut a, ["/a.ts", "/b.ts", "/c.ts", "/d.ts", "/x.d.ts"], false, mut loader)
-        let order = turns(a, [1, 2, 3, 4], used)
+        let (all, from) = in_program(mut a, [1, 2, 3, 4], ["/a.ts", "/b.ts", "/c.ts", "/d.ts", "/x.d.ts"], false, mut loader)
+        let order = turns_from(from, all, [1, 2, 3, 4], false)
         std.text.join([a.files[i].path[1..2].clone() for i in order], "")
     }
+}
+
+test "with assumeChangesOnlyAffectDirectDependencies only the next files count" {
+    // 1 imports 0, 2 imports 1, and 3 nothing.
+    let from: Vec<Vec<u32>> = [[1], [2], [], []]
+    assert turns_from(from, [0], [0, 1, 2, 3], false) == [0, 1, 2]
+    assert turns_from(from, [0], [0, 1, 2, 3], true) == [0, 1]
+    assert turns_from(from, [3, 0, 1], [0, 1, 2, 3], true) == [3, 0, 1, 2]
 }
 
 test "what uses a declared module comes after the file that declares it" {
@@ -176,10 +211,10 @@ test "files that refer to each other in a circle begin with the first of their p
         // Whatever comes first among those that were read.
         a = syntax.parse_as(move a, "$at/other.d.ts", "/// <reference path=\"two.d.ts\" />", .Global)?
         let loader = library.Loader.new(library.Options { dir: "/p", type_roots: ["/p/node_modules/@rbxts"], types: .None })
-        let _ = in_program(mut a, [], false, mut loader)
+        let _ = in_program(mut a, [], [], false, mut loader)
         assert a.in_program() == [0, 1, 2, 3]
         let late = library.Loader.new(library.Options { dir: "/p", type_roots: [], types: .None })
-        let _ = in_program(mut a, [], false, mut late)
+        let _ = in_program(mut a, [], [], false, mut late)
         assert a.in_program() == [1, 2, 0, 3]
     }
 }
