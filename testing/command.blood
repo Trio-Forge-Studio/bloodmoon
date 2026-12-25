@@ -1,6 +1,6 @@
 namespace testing
 
-pub const USAGE: str = "usage: bloodmoon test [TEXT...] [-t NAME] [-p DIR] [--rojo FILE] [-w]\n\n  TEXT           only the spec files whose path has one of these\n  -t, --name     only the tests whose name has this\n  -p DIR         the project, or its tsconfig.json\n  --rojo FILE    the Rojo project that says where the files are in Roblox\n  -w, --watch    go on, and after each change run the specs that it reaches\n"
+pub const USAGE: str = "usage: bloodmoon test [TEXT...] [-t NAME] [-p DIR] [--rojo FILE] [-w] [--roblox]\n\n  TEXT           only the spec files whose path has one of these\n  -t, --name     only the tests whose name has this\n  -p DIR         the project, or its tsconfig.json\n  --rojo FILE    the Rojo project that says where the files are in Roblox\n  -w, --watch    go on, and after each change run the specs that it reaches\n  --roblox       also those for `// @test-environment roblox`, in Roblox Studio, which takes about a minute\n"
 
 /// What the command line asks of the tests; `words` is for the build.
 pub struct Wish {
@@ -8,6 +8,8 @@ pub struct Wish {
     pub name: str = ""
     pub words: Vec<str> = []
     pub is_watch: bool = false
+    /// Whether Roblox Studio is started for the specs that ask for it.
+    pub is_roblox: bool = false
 }
 
 priv fn read_wish(args: Vec<str>) -> Option<Wish> {
@@ -22,6 +24,8 @@ priv fn read_wish(args: Vec<str>) -> Option<Wish> {
             i += 1
         } else if arg is "-w" | "--watch" {
             w.is_watch = true
+        } else if arg == "--roblox" {
+            w.is_roblox = true
         } else if arg.starts_with("-") {
             return .None
         } else {
@@ -99,7 +103,7 @@ priv fn run_all(wish: Wish, style: report.Style, began: u64) -> u8 needs { std.s
     }
     let last = Planted {}
     tell_gaps(plant(d, mut last)?)
-    let done = run_specs(d, specs, wish.name, style)?
+    let done = run_specs(d, specs, wish, style)?
     std.sys.Stdio.write_out("\n${summary(done, (std.sys.Clock.now() - began).to_f64() / 1e9, style == report.Style.Color)}")?
     if done.len() < specs.len() || done.any({ f => !f.is_ok() }) { 1 } else { 0 }
 }
@@ -110,16 +114,30 @@ pub fn Derived.words(d: Derived) -> Vec<str> { ["-p", d.config.clone(), "--rojo"
 pub fn none_found(texts: Vec<str>) -> str { "error bloodmoon: no spec files, whose names end in .spec.ts or .test.ts${if texts.is_empty() { "" } else { ", with that in their path" }}" }
 
 /// Runs the specs, compiled already, and says how each went.
-pub fn run_specs(d: Derived, specs: Vec<str>, name: str, style: report.Style) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.os.Libc } fails { project.Refused, std.sys.IoError } {
-    let done: Vec<FileDone> = []
+pub fn run_specs(d: Derived, specs: Vec<str>, wish: Wish, style: report.Style) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } fails { project.Refused, std.sys.IoError } {
     let here: Vec<str> = []
+    let there = ForStudio {}
     for luau in specs {
-        let path = source_of(luau)
-        if asks_for_roblox(text_at(path) ?? "") { done.push(FileDone { path, luau: luau.clone(), is_for_roblox: true }) } else { here.push(luau.clone()) }
+        match environment_of(text_at(source_of(luau)) ?? "") {
+            "" => here.push(luau.clone())
+            "roblox-player" => there.play.push(luau.clone())
+            _ => there.run.push(luau.clone())
+        }
     }
+    let studio = studio_for(there, wish)?
     let stray = ""
-    if here.len() > 0 { done.append_move(run_here(d, here, name, mut stray)?) }
+    let done: Vec<FileDone> = []
+    if studio is .None {
+        for luau in there.all() { done.push(FileDone { path: source_of(luau), luau: luau.clone(), is_for_roblox: true }) }
+    }
+    if here.len() > 0 { done.append_move(run_here(d, here, wish.name, mut stray)?) }
     for f in done { std.sys.Stdio.write_out(file_text(f, d.home, style == report.Style.Color))? }
+    if studio is .Some(program) {
+        for f in run_in_studio(d, program, there, wish.name, mut stray)? {
+            std.sys.Stdio.write_out(file_text(f, d.home, style == report.Style.Color))?
+            done.push(f.clone())
+        }
+    }
     if stray != "" { std.sys.Stdio.eprintln(stray.trim_end()) }
     if done.len() < specs.len() { std.sys.Stdio.eprintln("error bloodmoon: the run ended before ${specs.len() - done.len()} of the spec files were done") }
     done
@@ -156,6 +174,7 @@ priv fn run_here(d: Derived, specs: Vec<str>, name: str, mut stray: str) -> Vec<
 test "the command line of the tests" {
     assert read_wish(["units", "-p", "game", "-t", "adds"]) is .Some(w) && w.texts == ["units"] && w.name == "adds" && w.words == ["-p", "game"]
     assert read_wish(["-w"]) is .Some(w) && w.is_watch && w.texts.is_empty()
+    assert read_wish(["-w", "--roblox"]) is .Some(w) && w.is_watch && w.is_roblox
     assert read_wish(["--what"]) is .None && read_wish(["-t"]) is .None
     assert is_wanted("shared/units.spec", ["units.spec.ts"]) && is_wanted("a.spec", []) && !is_wanted("a.spec", ["b"])
 }

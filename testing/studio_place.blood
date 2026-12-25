@@ -1,0 +1,110 @@
+namespace testing
+
+// The place that Roblox Studio opens for the specs: the user's game, read as Rojo reads it, with what `luau/studio.luau` needs.
+// Nothing of the game starts by itself in it, as in every other run of the specs.
+
+/// Writes the place that Studio opens: the user's game, and what of ours does `job` in it. Answers the object with the file
+/// of each script by its full name. `own` has the Luau of ours by name, as `luau/for_studio.luau` tells it.
+pub fn write_place(d: Derived, own: std.json.Value, job: str, to: str) -> str needs { std.sys.Fs } fails { project.Refused, std.sys.IoError } {
+    let Grown { project: p, kit, .. } = read_tree(d)?
+    let game = p.root.class == "DataModel"
+    let roots: Vec<place.Node> = if game { std.mem.take(mut p.root.children) } else { [] }
+    if !game {
+        // A package or a plugin: what it is made of is enough for its specs.
+        let shared = kit.pool.node("ReplicatedStorage", "ReplicatedStorage")
+        shared.children.push(std.mem.replace(mut p.root, kit.pool.node("", "")))
+        roots.push(move shared)
+    }
+    let names: Vec<(str, str)> = []
+    for root in mut roots { prepare(mut root, "", mut names) }
+    let scripts = position_of(roots, "ServerScriptService")
+    if scripts == roots.len() { roots.push(kit.pool.node("ServerScriptService", "ServerScriptService")) }
+    roots[scripts].set("LoadStringEnabled", .Bool(true))
+    let ours = kit.pool.node("Bloodmoon", "Folder")
+    if own is .Object { keys, values } {
+        for i in 0..keys.len() {
+            // Studio gets that one apart, and runs it in the place.
+            if keys[i] == "studio_start" { continue }
+            let n = kit.pool.node(keys[i], if keys[i] == "studio_run" { "Script" } else { "ModuleScript" })
+            n.set("Source", .String(values[i].as_str() ?? ""))
+            if keys[i] == "studio_run" { mark(mut n, "BloodmoonJob", job) }
+            ours.children.push(move n)
+        }
+    }
+    // The first of its name is what `studio_start.luau` finds.
+    let all: Vec<place.Node> = [move ours]
+    all.append_move(std.mem.take(mut roots[scripts].children))
+    roots[scripts].children = move all
+    let bytes = place.write_model(to, roots, mut kit) catch { place.Wrong { text } => fail project.Refused { text: "error bloodmoon: cannot make the place for Roblox Studio: $text" } }
+    project.put_file(to, bytes)?
+    object([(n.0.clone(), text(n.1)) for n in names])
+}
+
+priv fn position_of(roots: Vec<place.Node>, class: str) -> u64 {
+    for i in 0..roots.len() {
+        if roots[i].class == class { return i }
+    }
+    roots.len()
+}
+
+/// Keeps scripts from starting, and says of each module which file it is. `names` gets that too.
+priv fn prepare(mut n: place.Node, above: str, mut names: Vec<(str, str)>) {
+    let name = if above == "" { n.name.clone() } else { "$above.${n.name}" }
+    if n.class == "Script" || n.class == "LocalScript" { n.set("Disabled", .Bool(true)) }
+    if n.class == "ModuleScript" && code_file(n) is .Some(file) {
+        mark(mut n, "BloodmoonFile", file)
+        names.push((name.clone(), move file))
+    }
+    for child in mut n.children { prepare(mut child, name, mut names) }
+}
+
+/// Adds an attribute to those there are.
+priv fn mark(mut n: place.Node, name: str, value: str) {
+    let all: Vec<place.Property> = if n.property("Attributes") is .Some(.Attributes(a)) { a.clone() } else { [] }
+    all.push(place.Property { name: name.clone(), value: .String(value.clone()) })
+    n.set("Attributes", .Attributes(move all))
+}
+
+test "scripts are kept from starting, and modules know their file" {
+    let kit = place.Kit.new()
+    let n = kit.pool.node("TS", "Folder")
+    let main = kit.pool.node("main", "Script")
+    let module = kit.pool.node("units", "ModuleScript")
+    module.origin.files = ["C:/g/out/units.luau"]
+    n.children = [move main, move module]
+    let names: Vec<(str, str)> = []
+    prepare(mut n, "ReplicatedStorage", mut names)
+    assert names == [("ReplicatedStorage.TS.units", "C:/g/out/units.luau")]
+    assert n.children[0].property("Disabled") is .Some(.Bool(true))
+    assert n.children[1].property("Attributes") is .Some(.Attributes(all)) && all.len() == 1 && all[0].name == "BloodmoonFile"
+}
+
+test "the place of a package has it in ReplicatedStorage, and that of a game is the game" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("place é")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = project.real_path(t.path())
+        let own = std.json.Value.parse("{\"studio_start\":\"start()\",\"studio_run\":\"run()\",\"spec\":\"return 1\"}")?
+        project.put_file("$dir/src/a.spec.luau", std.bytes.of_str("return 2"))?
+        project.put_file("$dir/scripts/Bloodmoon/init.server.luau", std.bytes.of_str("main()"))?
+        let trees = [
+            ("package", "{\"$$path\":\"src\"}", "ReplicatedStorage.package.a.spec"),
+            ("game", "{\"$$className\":\"DataModel\",\"ServerScriptService\":{\"$$path\":\"scripts\"},\"ReplicatedStorage\":{\"TS\":{\"$$path\":\"src\"}}}", "ReplicatedStorage.TS.a.spec")
+        ]
+        for tree in trees {
+            let d = Derived { dir: dir.clone(), config: "", rojo: "$dir/${tree.0}.project.json", home: dir.clone(), routes: .None, kind: "model" }
+            project.put_file(d.rojo, std.bytes.of_str("{\"name\":\"${tree.0}\",\"tree\":${tree.1}}"))?
+            let names = write_place(d, own, "{}", "$dir/${tree.0}.rbxl")?
+            assert names == object([(tree.2.clone(), text("$dir/src/a.spec.luau"))])
+            let kit = place.Kit.new()
+            let roots = place.read_model("$dir/${tree.0}.rbxl", mut kit)?
+            assert position_of(roots, "ReplicatedStorage") < roots.len()
+            let scripts = position_of(roots, "ServerScriptService")
+            assert roots[scripts].property("LoadStringEnabled") is .Some(.Bool(true))
+            // Ours is the first with its name, and is all that starts.
+            assert roots[scripts].children[0].class == "Folder" && [n.name.clone() for n in roots[scripts].children[0].children] == ["studio_run", "spec"]
+            assert roots[scripts].children[0].children[0].property("Disabled") is .None | .Some(.Bool(false))
+            if tree.0 == "game" { assert roots[scripts].children[1].property("Disabled") is .Some(.Bool(true)) }
+        }
+    }
+}

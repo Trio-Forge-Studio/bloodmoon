@@ -84,7 +84,7 @@ priv fn Watched.round(mut w: Watched) needs { std.sys.Fs, std.sys.Stdio, std.sys
     let digests: Map<str, str> = Map.new()
     let due: Vec<str> = []
     for spec in all {
-        if w.known.get_view(spec) is .Some(k) && k.held == held_by(k.done, mut digests) { continue }
+        if w.known.get_view(spec) is .Some(k) && k.stands(mut digests) { continue }
         due.push(spec.clone())
     }
     for spec in due { let _ = w.known.remove(spec) }
@@ -93,7 +93,7 @@ priv fn Watched.round(mut w: Watched) needs { std.sys.Fs, std.sys.Stdio, std.sys
         if w.known.get_view(spec) is .Some(k) && !k.done.is_ok() { std.sys.Stdio.write_out(file_text(k.done, d.home, w.style == report.Style.Color))? }
     }
     if due.len() > 0 {
-        for f in run_specs(d, due, w.wish.name, w.style)? { w.known.insert(f.luau.clone(), Known { held: held_by(f, mut digests), done: f.clone() }) }
+        for f in run_specs(d, due, w.wish, w.style)? { w.known.insert(f.luau.clone(), Known { held: held_by(f, mut digests), done: f.clone() }) }
     }
     let results: Vec<FileDone> = []
     for spec in all {
@@ -104,6 +104,9 @@ priv fn Watched.round(mut w: Watched) needs { std.sys.Fs, std.sys.Stdio, std.sys
         std.sys.Stdio.write_out(if due.is_empty() { "Nothing ran again: no spec uses what has changed.\n" } else { "Ran ${due.len()} of ${all.len()} spec files: the change does not reach the others.\n" })?
     }
 }
+
+/// Whether another run would give the same.
+priv fn Known.stands(k: Known, mut digests: Map<str, str>) -> bool needs { std.sys.Fs } { !k.done.has_no_result && k.held == held_by(k.done, mut digests) }
 
 /// What the files that a spec loaded hold now. `digests` has those that were read already.
 priv fn held_by(f: FileDone, mut digests: Map<str, str>) -> str needs { std.sys.Fs } {
@@ -132,7 +135,9 @@ test "what a spec loaded says whether it runs again" {
         let was = held_by(f, mut before)
         std.sys.write_text("/o/c.luau", "other")?
         let same: Map<str, str> = Map.new()
-        assert held_by(f, mut same) == was
+        assert held_by(f, mut same) == was && Known { done: f.clone(), held: was.clone() }.stands(mut same)
+        let lost = FileDone { path: f.path.clone(), luau: f.luau.clone(), has_no_result: true }
+        assert !Known { held: held_by(lost, mut same), done: move lost }.stands(mut same)
         std.sys.write_text("/o/b.luau", "other")?
         let after: Map<str, str> = Map.new()
         assert held_by(f, mut after) != was

@@ -1,6 +1,6 @@
 # `bloodmoon test`: the design
 
-What the command is to be. `testing/` has the first version, which does not run specs in Studio yet.
+What the command is to be. `testing/` has the first version, and the part for Studio.
 
 ## What it is for
 
@@ -120,11 +120,22 @@ computer. A spec says so in its first line, and is written with the same `descri
 
 - `bloodmoon test` counts such a file as skipped, never as passed, and says how to run it.
 - `bloodmoon test --roblox` runs those too, all in one start of Studio. `roblox-player` in the place of `roblox` gives the spec a player.
+  The ordinary specs run first. The part with a player is started only when a spec asks for it.
+- With `--watch` too, Studio is started only when `--roblox` is given.
+- When `--roblox` finds no Studio, or is not on Windows, and a spec asks for it, that is an error.
 - Needed: Studio, logged in. No plugin, no key, nothing uploaded. It works on a copy of your place, and a Studio that you have open is
-  left alone.
+  left alone. `BLOODMOON_STUDIO` names the program when it is not where Studio's installer puts it.
+- The scripts of your game do not start by themselves. A spec loads what it tests.
+- What a file adds to the game is gone for the next file, and the modules are loaded anew. **Settings of a service stay:** when a spec
+  changes `Workspace.Gravity`, put it back in `afterEach`.
+- Roblox ends a test that never waits after about 10 seconds. Should it not, the command names that test as failed after 30 seconds
+  and starts Studio again for the files that are left.
+- A file that ends Studio is tried once more, after the others, and has failed when it does so again. Studio is started four times at most,
+  one after the other. A file that has no result then has failed too, and the last line says why.
 
-It is slow: 20 to 47 s for one start, measured. Studio sometimes loses the result (6 of 20 tries). That can be seen, and the command
-tries again by itself.
+It is slow: 41 to 54 s for one start with both parts, measured ten times. Studio forgets a run that is asked for while it is still opening
+the place: 6 of 20 were lost that way. We wait until it is ready, and then lost 0 of 20. If one is lost all the same, the command starts
+Studio again by itself. These figures are of 24 December 2026, from a trial of the same method before the command had it.
 
 Open Cloud, Roblox's own servers, is not used: it has no physics, allows a few runs a minute, and wants an account's key and an upload.
 
