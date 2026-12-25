@@ -6,7 +6,14 @@
   with members such as `[name] = 1`, whose name is only known when the program runs, get declarations; until now they were
   refused. An object with such a property is written `[name]: number`, as by roblox-ts, and no longer `[x: string]: number`.
 - With `declaration`, an inferred type may come from another file whose names the file does not import, such as `typeof x` or a
-  member named by a `unique symbol`. This was refused, and is now written as roblox-ts writes it, or refused where it does.
+  member named by a `unique symbol`. This was refused, and is now written as roblox-ts writes it, or refused where it does. The
+  same goes for strings in single quotes and for `import("…")` in such a type. In an inferred type of the file itself, strings
+  and numbers were written as in the source, `'x'` or `0x10`; roblox-ts writes `"x"` and `16`, and now so does Bloodmoon.
+- With `declaration`, fields without a type are written as roblox-ts does, from what they start with: in the type of
+  `{ ...new Bag() }` a field `items = {} as Array<string>` is an `Array<string>` and no `string[]`, and a class has
+  `count?: number | undefined` for `count? = 1`. A rest parameter whose type is a tuple becomes one parameter for each
+  element where the type of a function is written nowhere, and a parameter of type `any` or `unknown` with a default,
+  before one that has to be given, gets its `| undefined`.
 - `bloodmoon lint`: the `no-unsafe-…` rules now say when a type is lost to an error, such as a name that nobody declares,
   instead of calling it an `any`. They look at tuples with items that may be left out as the real rules do, and
   `no-unnecessary-type-assertion` knows what the `...rest` in `({ a, ...rest } = x as T)` takes.
