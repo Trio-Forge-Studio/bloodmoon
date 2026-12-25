@@ -19,23 +19,30 @@ priv fn Checker.add_sources(mut c: Checker, a: syntax.Ast, ty: u32, name: str, m
             return
         }
         .Ref { sym, args, .. } if depth < 50 && c.b.syms[sym].kind is .Class => {
-            let .Some(p) = c.prop(a, whole, name) else { return }
+            let .Some(p) = c.declared_prop(a, whole, name) else { return }
             if c.home_of(a, p.decl) != sym {
                 for base in c.bases_of(a, sym, args) {
-                    if c.prop(a, base, name) is .Some(_) { return c.add_sources(a, base, name, mut out, depth + 1) }
+                    if c.declared_prop(a, base, name) is .Some(_) { return c.add_sources(a, base, name, mut out, depth + 1) }
                 }
             }
         }
         .ClassOf { sym, .. } if depth < 50 && name != "prototype" => {
-            let .Some(p) = c.prop(a, whole, name) else { return }
-            if c.home_of(a, p.decl) != sym && c.base_ctor(a, sym) is .Some(ctor) && c.prop(a, ctor, name) is .Some(from) && from.decl == p.decl {
+            let .Some(p) = c.declared_prop(a, whole, name) else { return }
+            if c.home_of(a, p.decl) != sym && c.base_ctor(a, sym) is .Some(ctor) && c.declared_prop(a, ctor, name) is .Some(from) && from.decl == p.decl {
                 return c.add_sources(a, ctor, name, mut out, depth + 1)
             }
         }
         _ => {}
     }
-    let .Some(p) = c.prop(a, whole, name) else { return }
+    let .Some(p) = c.declared_prop(a, whole, name) else { return }
     if !out.any({ q => q.decl == p.decl }) { out.push(p.clone()) }
+}
+
+/// What `prop` finds, whose type is only there where it takes no work: the type of a member may ask what
+/// the class itself is.
+priv fn Checker.declared_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
+    let .Some(known) = c.member_head(a, ty, name, ty) else { return c.prop(a, ty, name) }
+    if known is .Some(head) { .Some(head.prop.clone()) } else { .None }
 }
 
 /// Whether `ty` is an instance of the class `other`, or of one that extends it.
