@@ -18,6 +18,8 @@
   without a type that a function inside uses, `return-await` with `always` where a promise holds a type parameter, and
   `no-unnecessary-type-assertion` in `a ?? (b as T)`, in `a in (b as object)` and where a union loses a member. Until now it
   took back all it had fixed in such a file.
+- `bloodmoon lint --fix` no longer takes its fixes back over a type error that was there before and whose text shows a symbol
+  by a number, as in `[Symbol.123]`. The fixes move that number, so the error looked like a new one.
 - With `declaration`, the members of a union come in roblox-ts's order in more places.
 - Types are read when something asks for them. Some small projects build in half the processor time or less, and most of the
   others in about the same as before.

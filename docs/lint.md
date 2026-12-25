@@ -493,11 +493,15 @@ src/a.ts: the fixes in this file were taken back, since they would bring an erro
 ```
 
 The problems are still reported. Errors that were there before stay, and hold nothing back. When a fix gives one of them
-another text, it counts as new. So does what is refused in a file that had a type error before the fixes: nobody can tell
-whether it was there already.
+another text, it counts as new, unless only the number in a name such as `[Symbol.123]` or `@@123` changed. What is refused
+in a file that had a type error before the fixes counts as new too: nobody can tell whether it was there already.
 
 What is refused is only looked for in a project without a type error, as in a build. When a type error is left after the
 fixes, `--fix` checks the types alone, and the next errors show once that one is gone.
+
+One fix can make room for another, so `--fix` goes over a file again after its fixes, ten times at most, as ESLint does. A
+chain of more than ten `else if`, which `no-else-return` takes apart with `allowElseIf: false`, needs a second `--fix` for
+the rest.
 
 `--fix` does not look for:
 
