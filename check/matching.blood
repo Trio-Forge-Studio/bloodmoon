@@ -176,10 +176,10 @@ priv fn Checker.tells_some(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     }
 }
 
-/// Whether the two are the same type, or a literal and its primitive.
-priv fn Checker.same_or_base(mut c: Checker, s: u32, t: u32) -> bool {
+/// Whether `t` is the primitive of the literal `s`.
+priv fn Checker.is_base_of(c: Checker, t: u32, s: u32) -> bool {
     // A callback that returns `"none"` has just written it.
-    c.t.regular(s) == c.t.regular(t) || (t == STR && c.t.kinds[s] is .StrLit { .. }) || (t == NUM && c.t.kinds[s] is .NumLit { .. }) || (t == BIGINT && c.t.kinds[s] is .BigLit { .. })
+    (t == STR && c.t.kinds[s] is .StrLit { .. }) || (t == NUM && c.t.kinds[s] is .NumLit { .. }) || (t == BIGINT && c.t.kinds[s] is .BigLit { .. })
 }
 
 /// Whether the two are written as the same generic type.
@@ -196,11 +196,23 @@ priv fn Checker.same_origin(c: Checker, s: u32, t: u32) -> bool {
 priv fn Checker.match_pairs(mut c: Checker, a: syntax.Ast, mut sources: Vec<u32>, mut targets: Vec<u32>, close: bool, mut m: Matching) {
     let used: Vec<u32> = []
     let met: Vec<u32> = []
+    // The sources without what is fresh, worked out once: a union can have two hundred names.
+    let plain: Vec<u32> = []
     let open = targets.clone()
     if close { open = c.deepest_first([t for t in targets if sources.any { s => c.same_origin(s, t) }]) }
     for t in open {
-        for s in sources.clone() {
-            let fits = if close { c.same_origin(s, t) } else { c.same_or_base(s, t) }
+        let whole: Option<u32> = .None
+        for i in 0..sources.len() {
+            let s = sources[i]
+            let fits = false
+            if close {
+                fits = c.same_origin(s, t)
+            } else {
+                if i == plain.len() { plain.push(c.t.regular(s)) }
+                let asked = whole ?? c.t.regular(t)
+                whole = .Some(asked)
+                fits = plain[i] == asked || c.is_base_of(t, s)
+            }
             if !fits { continue }
             c.match_in(a, s, t, mut m)
             if !used.contains(s) { used.push(s) }
