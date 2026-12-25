@@ -173,6 +173,24 @@ build, then memory.
 - The bar for the real version, set before it is written: at least 8 % on the medium leaf and 3 % on the large one, 21 rounds
   each. If one misses, it is closed.
 - Those bodies hold 143,000 of the 248,000 nodes of `@rbxts/types` and `@rbxts/compiler-types`.
+- What leaving out the bodies of Roblox's enums has to mind, read in the code on 2026-12-25 (c9631b63), nothing built yet. Each of the
+  668 enums has `export type X = X.A | X.B` beside its body, which the binder resolves at once and would ask for the body. So that
+  right side is left out as well, only when it has exactly that shape and no type parameters (all 668 have; 11 with one item), and
+  only in a partial build, without transformers and without declaration files. A left-out type is a kind of node of its own, not an
+  empty union. The 25 places that read the right side of an alias from the tree, and what each does when it is missing:
+  - It stops the round. `type_node`, the one way to the type itself, through which these go: `named_now` (check.blood 338), a
+    statement of a file (check.blood 693), `names_property` (space_order), `alias_body` for variances (variance_marks 33,
+    alias_relations). Two look at the tree themselves and need a line of their own: `damage` (broken_types 52), `lost_type` (lost 118).
+  - It passes over it, on purpose: the binder's visit (bind 622), which resolves nothing until something asks.
+  - It cannot meet it, for that shape. It looks at one alias by its name, none of them an enum: order 45 (`LuaTuple`), keys_loop 27
+    (`Extract`), async 103 (`Awaited`), rests 149 (`Omit`). It returns before when there are no type arguments or parameters:
+    `is_chosen` (alias_names 266), `names_members` and `names_function` (subst 728, 741), `check_variances`, `alias_variances`. Only
+    an alias of `{ ... }` gets there: `list_members` (members 94), type_ids 16. Only a type without a namespace of its name:
+    `writes_member` (missing_names 152). Only the word `intrinsic`: bind_types 61.
+  - It says the same as with it: `meet` (order 75) and `gives_back` (alias_names 234), which ask whether it is `{ ... }` or a type
+    parameter. It is neither.
+  - Not in such a build: type_ids 16 and macros 185 (Flamework), inferred 530, write 310 and copied 192 (declaration files).
+  A build with Flamework that leaves files alone would have to look at its two first.
 - The one copy of the library's nodes in an edit that reads many trees (18.7 MiB, about 11 ms of a leaf on large, 1.4 %), read in
   the code, 2026-12-25. `Loader.parse` reserves the text of the declarations / 24: 4,892,457 bytes, 203,852 nodes, 18.7 MiB at
   96 bytes a node. The program's nodes go behind them in the same table. When it is full it doubles, which copies it: once for
