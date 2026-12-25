@@ -9,13 +9,16 @@ namespace check
 /// Notes that the type name `id` goes through `import A = B.C` when it does; `sym` is what `name`
 /// stands for. For what `import` brings, `uses` has it.
 pub fn Bound.note_through(mut b: Bound, id: u32, name: str, sym: u32) {
-    if b.aliases.len() == 0 || !(b.syms[sym].kind is .Alias) { return }
+    if b.aliases.len() == 0 { return }
     let i = b.scopes.len()
     while i > 0 {
         i -= 1
         let hit = b.scopes[i].look(name, .Type) ?? b.member_of(b.scopes[i].owner, name, .Type) ?? NO_SYM
         if hit == NO_SYM || b.through(hit, .Type) != .Some(sym) { continue }
-        if hit != sym { let _ = b.passed.insert(id) }
+        if hit != sym {
+            b.ways.insert(id, hit)
+            if b.syms[sym].kind is .Alias { let _ = b.passed.insert(id) }
+        }
         return
     }
 }
@@ -82,4 +85,15 @@ pub fn Checker.uses_generic(mut c: Checker, a: syntax.Ast, id: u32, written: u64
     if written > 0 { return true }
     let sym = c.b.of[id]
     sym != NO_SYM && c.b.syms[sym].kind is .Alias && c.params_of(a, sym).len() > 0
+}
+
+/// Whether the alias `sym` is declared in a function. Only one that is gives its name to another that is.
+pub fn is_local_alias(a: syntax.Ast, b: Bound, sym: u32) -> bool {
+    if sym == NO_SYM || !(b.syms[sym].kind is .Alias) { return false }
+    let at = b.syms[sym].decls[0]
+    while !(a.nodes[at].data is .File(_)) && a.parent(at) != at {
+        if a.nodes[at].data is .Func { .. } { return true }
+        at = a.parent(at)
+    }
+    false
 }
