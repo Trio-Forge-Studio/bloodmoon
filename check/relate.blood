@@ -186,7 +186,7 @@ pub fn Checker.relate_operator(mut c: Checker, a: syntax.Ast, x: u32, y: u32, st
     let before = std.mem.replace(mut c.r.now.partial, YES)
     let found = c.op_fits(a, x, y, state)
     let sure = std.mem.replace(mut c.r.now.partial, before)
-    if c.t.kinds[x] is .Cond { .. } | .Mapped { .. } || c.t.kinds[y] is .Cond { .. } | .Mapped { .. } { c.r.unreliable = true }
+    if c.t.kinds[x] is .Mapped { .. } || c.t.kinds[y] is .Mapped { .. } { c.r.unreliable = true }
     // `a${string}` takes `a${number}`, so what is in them does not tell.
     if !c.r.unreliable && c.t.kinds[x] is .Tpl { .. } && c.t.kinds[y] is .Tpl { .. } && c.t.mentions(x, [MARK_WIDE, MARK_NARROW, MARK_OTHER]) { c.r.unreliable = true }
     let .Some(fits) = found else { return .None }
@@ -753,11 +753,13 @@ pub fn Checker.same_inside(mut c: Checker, a: syntax.Ast, x: u32, source: Kind, 
     if source is .Mapped { .. } && target is .Mapped { .. } && c.is_generic_mapped(a, x) && c.is_generic_mapped(a, y) { return if c.same_maps(a, x, y) { YES } else { NO } }
     if !c.t.is_object(x) || !c.t.is_object(y) { return NO }
     if c.is_list(x) != c.is_list(y) { return NO }
-    let mine = c.all_props(a, x)
-    if mine.len() != c.all_props(a, y).len() { return NO }
+    // The first that differs is enough: the types of those after it are not asked for.
+    let mine = c.prop_names(a, x)
+    if mine.len() != c.prop_names(a, y).len() { return NO }
     let out = YES
-    for p in mine {
-        let .Some(q) = c.prop(a, y, p.name) else { return NO }
+    for head in mine {
+        let .Some(q) = c.prop(a, y, head.name) else { return NO }
+        let .Some(p) = c.prop(a, x, head.name) else { return NO }
         if p.opt != q.opt || p.readonly != q.readonly { return NO }
         out = std.num.min(out, c.relate(a, .Same, p.ty, q.ty, BOTH_SIDES, 0))
         if out == NO { return NO }

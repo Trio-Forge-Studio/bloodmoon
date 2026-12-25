@@ -45,10 +45,12 @@ elements is in scope.
 
 Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthroughCasesInSwitch`,
 `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`,
-`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `emitDecoratorMetadata`, `isolatedModules` and `preserveConstEnums` are followed, and so are
+`noUncheckedIndexedAccess`, `noUncheckedSideEffectImports`, `exactOptionalPropertyTypes`, `emitDecoratorMetadata`, `isolatedModules` and `preserveConstEnums` are followed, and so are
 `strictPropertyInitialization`, `useUnknownInCatchVariables`, `allowUnreachableCode`,
 `allowUnusedLabels`, `noImplicitAny` and `useDefineForClassFields` when they are off, the last also where `target` is
 before ES2022. Not yet: `verbatimModuleSyntax`. An option that is not followed is an error, never ignored.
+As with roblox-ts, `noEmit` still writes the Luau, but no `.d.ts` file of a source, `emitDeclarationOnly` changes
+nothing, and `allowJs` refuses a project that has JavaScript.
 
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
@@ -71,7 +73,8 @@ with `...rest` over lists and objects, except a value of type `any` with `[...]`
 crashes.
 A literal that is taken apart at once may hold only what its pattern names, an empty pattern asks
 as much of its value as another, and a default sees only the parameters before its own.
-A parameter that is a pattern without a type has the type its defaults say.
+A parameter that is a pattern without a type has the type its defaults say. In a callback it has the one its
+context says, which its default must fit.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
 Parameters that come from one of several lists narrow one another the same way: `(kind, value) => …`.
 What a pattern takes from a variable has the type its property is known to have there: `if (o.name) { const { name } = o; … }`.

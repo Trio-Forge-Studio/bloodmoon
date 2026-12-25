@@ -1,0 +1,61 @@
+namespace lint
+
+/// `@typescript-eslint/ban-ts-comment`: `// @ts-ignore` and its kin. The compiler refuses most of them itself.
+priv fn ban_ts_comment(mut l: Look, a: syntax.Ast, id: u32) {
+    let .File(stmts) = a.nodes[id].data else { return }
+    let text = a.files[l.file].text
+    if !text.contains("@ts-") { return }
+    let least = l.count("minimumDescriptionLength", 3)
+    for c in comments_of(a, l.file) {
+        let .Some((name, why)) = asked_in(c) else { continue }
+        // Behind the first statement TypeScript does not read it.
+        if name == "nocheck" && stmts.len() > 0 && syntax.line_col(text, a.nodes[stmts[0]].start).0 <= syntax.line_col(text, c.start).0 { continue }
+        let option = "ts-$name"
+        if l.choice(option, "") == "allow-with-description" || (name == "expect-error" && !l.has_option(option)) {
+            let size: u64 = 0
+            for _ in std.text.trim(why).chars() { size += 1 }
+            if size < least {
+                l.report_at(c.start, comment_end(c), "Include a description after the \"@$option\" directive to explain why the @$option is necessary. The description must be $least characters or longer.", .None)
+            }
+        } else if l.flag(option, name != "check") {
+            let said = if name == "ignore" { "Use \"@ts-expect-error\" instead of \"@ts-ignore\", as \"@ts-ignore\" will do nothing if the following line is error-free." } else { "Do not use \"@$option\" because it alters compilation errors." }
+            l.report_at(c.start, comment_end(c), said, .None)
+        }
+    }
+}
+
+/// Which `@ts-` word the comment `c` says to TypeScript, and what stands behind it.
+priv fn asked_in(c: syntax.Comment) -> Option<(str, str)> {
+    if !c.block {
+        // `//` or `///` before the words for a whole file, and any number of `/` before the others.
+        let one = if c.text.starts_with("/") { c.text[1..].clone() } else { c.text.clone() }
+        if word_behind(one, ["check", "nocheck"]) is .Some(found) { return .Some(found) }
+        let from: u64 = 0
+        while from < c.text.len() && c.text.byte(from) == '/' { from += 1 }
+        return word_behind(c.text[from..], ["expect-error", "ignore"])
+    }
+    // Only the last line counts, behind blanks, `*` and `/`.
+    let last = c.text.len()
+    while last > 0 && !(c.text.byte(last - 1) is '\n' | '\r') { last -= 1 }
+    let line = std.text.trim(c.text[last..])
+    let from: u64 = 0
+    while from < line.len() && line.byte(from) is '/' | '*' { from += 1 }
+    word_behind(line[from..], ["expect-error", "ignore"])
+}
+
+priv fn word_behind(text: str, words: [str]) -> Option<(str, str)> {
+    let rest = std.text.trim_start(text)
+    if !rest.starts_with("@ts-") { return .None }
+    for w in words {
+        if rest[4..].starts_with(w) { return .Some((w.clone(), rest[4 + w.len()..].clone())) }
+    }
+    .None
+}
+
+test "the words for TypeScript are found where it reads them" {
+    assert asked_in(syntax.Comment { text: "/ @ts-nocheck a", block: false, start: 0 }) == .Some(("nocheck", " a"))
+    assert asked_in(syntax.Comment { text: "// @ts-nocheck", block: false, start: 0 }) is .None
+    assert asked_in(syntax.Comment { text: "// @ts-ignore", block: false, start: 0 }) == .Some(("ignore", ""))
+    assert asked_in(syntax.Comment { text: "\n * @ts-expect-error: b", block: true, start: 0 }) == .Some(("expect-error", ": b"))
+    assert asked_in(syntax.Comment { text: " @ts-ignore\n", block: true, start: 0 }) is .None
+}

@@ -5,69 +5,63 @@ local help = require("./roblox_world")
 local own = (string.match(host.read("script"), "^(.*)/") or ".") .. "/../host.luau"
 local code = host.compile(host.read(own))
 
--- Each file of `files` by its path. Answers the events of every spec's file, by its name. `options`: `dir` is where the
--- project is, `beside` has files by their whole path, `path` changes what the job says of paths, and the rest goes into the job.
+-- What the folders of a project are in the game.
+local PLACES = { out = "TS", include = "include", node_modules = "packages" }
+
+-- Each file of `files` by its path in the project. What ends in `.text` is a script without a file of its own. Answers the
+-- events of every spec's file, by its name. `options`: `dir` is where the project is, `path` changes what the job says of
+-- paths, and the rest goes into the job.
 local function run(files: { [string]: string }, specs: { string }, options: any?): any
 	local job = if options then table.clone(options) else {}
 	local dir, given = job.dir or "/game", job.path or function(path: string): string
 		return path
 	end
-	local beside = job.beside or {}
-	job.dir, job.path, job.beside = nil, nil, nil
-	local tree = {
-		["$className"] = "DataModel",
-		ReplicatedStorage = {
-			["$className"] = "ReplicatedStorage",
-			TS = { ["$path"] = "out" },
-			include = { ["$path"] = { optional = "include" } },
-			packages = { ["$path"] = { optional = "node_modules" } },
-		},
-	}
-	job.project, job.specs = given(`{dir}/default.project.json`), {}
+	job.dir, job.path = nil, nil
+	job.tree, job.specs = given(`{dir}/tree.json`), {}
 	for i, spec in specs do
 		job.specs[i] = given(`{dir}/{spec}`)
 	end
 
-	local texts, folders = { job = json.encode(job) }, {}
-	local function put(path: string, text: string)
-		texts[path] = text
-		-- The folders that are now there, each with what is in it.
-		local name = ""
-		while path ~= dir do
-			local above, last = string.match(path, "^(.*)/([^/]+)$")
-			if not above then
-				break
-			end
-			folders[above] = folders[above] or {}
-			folders[above][last .. name] = true
-			path, name = above :: string, "/"
-		end
-	end
-	put(`{dir}/default.project.json`, json.encode({ name = "t", tree = tree }))
+	local storage: any = { name = "ReplicatedStorage", class = "ReplicatedStorage", children = {} }
+	local tree: any = { has_around = false, code = `{dir}/tree.code`, root = { name = "g", class = "DataModel", children = { storage } } }
+	local texts = { job = json.encode(job), [tree.code] = "" }
 	for path, text in files do
-		put(`{dir}/{path}`, text)
+		local parts = string.split(path, "/")
+		local file = table.remove(parts) :: string
+		parts[1] = PLACES[parts[1]]
+		local stem, ending = string.match(file, "^(.*)%.(%a+)$")
+		if stem ~= "init" then
+			table.insert(parts, stem :: string)
+		end
+		local at = storage
+		for _, name in parts do
+			local found = nil
+			for _, child in at.children do
+				found = if child.name == name then child else found
+			end
+			if not found then
+				found = { name = name, class = "Folder", children = {} }
+				table.insert(at.children, found)
+			end
+			at = found
+		end
+		at.class, at.source = "ModuleScript", `{dir}/{path}`
+		if ending == "text" then
+			at.source = { at = #texts[tree.code], size = #text }
+			texts[tree.code] ..= text
+		else
+			texts[at.source] = text
+		end
+		tree.has_around = tree.has_around or stem == "init.spec"
+		tree.runtime = tree.runtime or (if stem == "RuntimeLib" then at.source else nil)
 	end
-
-	for path, text in beside do
-		put(path, text)
-	end
+	texts[job.tree] = json.encode(tree)
 
 	local told = {}
 	local env: any = setmetatable({
 		host = setmetatable({
 			read = function(path: string): string?
 				return texts[path]
-			end,
-			list = function(path: string): { string }?
-				if not folders[path] then
-					return nil
-				end
-				local names = {}
-				for name in folders[path] do
-					table.insert(names, name)
-				end
-				table.sort(names)
-				return names
 			end,
 			tell = function(text: string)
 				table.insert(told, text)
@@ -155,7 +149,7 @@ tests["a package gets the runtime library from _G, and mocks its promises"] = fu
 	local files = table.clone(JEST)
 	files["include/RuntimeLib.lua"] = "return { name = 'the library', Promise = require(script.Parent.Promise) }"
 	files["include/Promise.lua"] = "return { resolve = function(v) return { resolved = v } end }"
-	files["out/data.json"] = '{ "a": [1, 2] }'
+	files["out/data.text"] = "return { a = { 1, 2 } }"
 	files["out/a.spec.luau"] = "local TS = _G[script]\n" .. TOP .. [[
 		jest.it("a", function()
 			jest.expect(TS.name).toBe("the library")
@@ -256,7 +250,8 @@ end
 -- `--watch` runs a spec again when one of these files has changed.
 tests["a spec names the files it has loaded, and no others"] = function()
 	local files = {
-		["out/data.json"] = "[1]",
+		["out/data.luau"] = "return require(script.Parent.inner)",
+		["out/inner.text"] = "return 1",
 		["out/broken.luau"] = "error('no')",
 		["out/unused.luau"] = "return 1",
 		["out/a.spec.luau"] = "return function() it('a', function() require(script.Parent.data) end) end",
@@ -339,21 +334,21 @@ tests["a test that never waits fails with its line, and the others go on"] = fun
 	help.same(done.c.tests[1].status, "passed")
 end
 
-tests["paths of Windows, and those that lead out of the project"] = function()
-	local files = {
-		["packages/shared/a.luau"] = "return 5",
-		["out/a.spec.luau"] = "return function() it('a', function() expect(require(game.ServerStorage.shared.a)).to.equal(5) end) end",
-		["game/default.project.json"] = json.encode({
-			name = "g",
-			tree = {
-				["$className"] = "DataModel",
-				ReplicatedStorage = { TS = { ["$path"] = "..\\out" } },
-				ServerStorage = { shared = { ["$path"] = "./.././packages/shared/" } },
-			},
-		}),
-		["default.project.json"] = json.encode({ name = "t", tree = { ["$path"] = "game" } }),
-	}
-	local done = run(files, { "out/a.spec.luau" }, {
+tests["a script without a file is named by its place in the game"] = function()
+	local done = run({
+		["node_modules/lib/part.text"] = "local t = nil\nreturn t.x",
+		["out/a.spec.luau"] = "return require(game.ReplicatedStorage.packages.lib.part)",
+	}, { "out/a.spec.luau" })
+	local place = "ReplicatedStorage.packages.lib.part:2"
+	help.same(message(done.a), `{place}: attempt to index nil with 'x'`)
+	assert(string.find(done.a.file.failures[1].trace, place, 1, true), done.a.file.failures[1].trace)
+end
+
+tests["paths of Windows"] = function()
+	local done = run({
+		["out/a.luau"] = "return 5",
+		["out/a.spec.luau"] = "return function() it('a', function() expect(require(script.Parent.a)).to.equal(5) end) end",
+	}, { "out/a.spec.luau" }, {
 		dir = "C:/Users/Zoé/a b",
 		path = function(path: string): string
 			return (string.gsub(path, "/", "\\"))
@@ -362,25 +357,6 @@ tests["paths of Windows, and those that lead out of the project"] = function()
 	help.same(message(done.a), "none")
 	help.same(done.a.tests[1].failures[1] and done.a.tests[1].failures[1].message, nil)
 	help.same(done.a.file.file, "C:\\Users\\Zoé\\a b\\out\\a.spec.luau")
-end
-
-tests["what a spec loads from outside the build has a path without .."] = function()
-	for dir, wanted in
-		{ ["/p/node_modules/.cache/t"] = "/p/node_modules/@rbxts/a.luau", ["node_modules/t"] = "@rbxts/a.luau", t = "../@rbxts/a.luau" }
-	do
-		local done = run({
-			["default.project.json"] = json.encode({
-				name = "t",
-				tree = {
-					["$className"] = "DataModel",
-					ReplicatedStorage = { TS = { ["$path"] = "out" }, packages = { ["$path"] = "../../@rbxts" } },
-				},
-			}),
-			["out/a.spec.luau"] = "return function() it('a', function() require(game.ReplicatedStorage.packages.a) end) end",
-		}, { "out/a.spec.luau" }, { dir = dir, beside = { [wanted] = "return 1" } })
-		help.same(message(done.a), "none")
-		help.same(done.a.file.names["ReplicatedStorage.packages.a"], wanted)
-	end
 end
 
 tests["what is printed can be no text"] = function()

@@ -56,6 +56,14 @@ pub fn Checker.explain_member(mut c: Checker, a: syntax.Ast, from: u32, to: u32,
     c.told(a, mut say, from, to)
 }
 
+/// The lines about the property `name` alone, which is `have` and should be `want`.
+pub fn Checker.explain_property(mut c: Checker, a: syntax.Ast, name: str, have: u32, want: u32) -> str {
+    let say = Say {}
+    c.tell(a, mut say, have, want, 2322)
+    say.step(.Field(name.clone()))
+    c.told(a, mut say, have, want).1
+}
+
 priv fn Checker.told(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) -> (u32, str) {
     c.merge_steps(a, mut say)
     let n = say.lines.len()
@@ -146,13 +154,21 @@ pub fn is_plain_name(name: str) -> bool {
 /// that is never one of those.
 priv fn Checker.only_part(c: Checker, from: u32, to: u32) -> u32 {
     if !c.t.is_union(to) || (c.t.is_union(from) && from != BOOL) { return to }
-    if c.t.kinds[from] is .Undefined | .Null | .Void | .Param { .. } | .Unknown | .Any | .Never | .Inter(_) { return to }
+    if c.t.kinds[from] is .Undefined | .Null | .Void | .Param { .. } | .Access { .. } | .Cond { .. } | .Unknown | .Any | .Never | .Inter(_) { return to }
     let left = [p for p in c.t.parts(to) if !is_undefined(p) && p != NULL]
     if left.len() == 1 { left[0] } else { to }
 }
 
 /// `ty`, which something is written to, worked out as far as it goes.
-priv fn Checker.simplest_place(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 { if c.t.kinds[ty] is .Access { object, .. } && c.t.kinds[object] is .Mapped { .. } { c.simplest(a, ty) } else { ty } }
+priv fn Checker.simplest_place(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    if kind is .Inter(items) {
+        let out: Vec<u32> = []
+        for i in items { out.push(c.simplest_place(a, i)) }
+        return if out == items { ty } else { c.intersect(a, out) }
+    }
+    if c.t.kinds[ty] is .Access { object, .. } && c.t.kinds[object] is .Mapped { .. } { c.simplest(a, ty) } else { ty }
+}
 
 /// Says what is wrong with a pair, after what is wrong inside it.
 priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wanted: u32, code: u32) {
@@ -283,9 +299,25 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
         }
         return
     }
+    if target is .Inter(items) && source is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } | .Tpl { .. } | .Casing { .. } {
+        // Against the part it does not fit, and then by its bound against all of them.
+        for i in items {
+            if !c.fits_part(a, from, i) {
+                say.part = true
+                c.tell(a, mut say, from, i, 2322)
+                break
+            }
+        }
+        let limit = if source is .Keyof(_) { ANY_KEY } else { c.limit_of(a, from) ?? UNKNOWN }
+        if limit != UNKNOWN && limit != from && !c.fits_told(a, limit, to) { c.tell(a, mut say, limit, to, 2322) }
+        return
+    }
     if source is .Tpl { .. } | .Casing { .. } {
+        if source is .Casing { how, of } && target is .Casing { how: other, of: slot } {
+            if how == other { c.tell(a, mut say, of, slot, 2322) }
+            return
+        }
         let limit = c.base_bound(a, from) ?? from
-        if limit == from && source is .Casing { .. } { limit = STR }
         if limit != from && !(target is .Casing { .. } || (target is .Tpl { .. } && source is .Tpl { .. })) { c.tell(a, mut say, limit, to, 2322) }
         return
     }
@@ -295,7 +327,18 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
         return
     }
     if target is .Access { object, index } {
-        if c.takes_at(a, object, index) is .Some(slot) { c.tell(a, mut say, from, slot, 2322) }
+        let before = say.lines.clone()
+        let told = false
+        if source is .Access { object: mine, index: by } {
+            told = true
+            if !c.fits_told(a, mine, object) { c.tell(a, mut say, mine, object, 2322) } else { c.tell(a, mut say, by, index, 2322) }
+        }
+        if c.takes_at(a, object, index) is .Some(slot) {
+            // The shorter of the two is kept.
+            let first = std.mem.replace(mut say.lines, before)
+            c.tell(a, mut say, from, slot, 2322)
+            if told && first.len() <= say.lines.len() { say.lines = first }
+        }
         return
     }
     if target is .Keyof(of) {
@@ -331,6 +374,12 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
         return
     }
     if source is .Cond { .. } && c.simple_cond(a, from) is .Some(s) { return c.tell_inside(a, mut say, s, to) }
+    if source is .Cond { .. } && target is .Cond { .. } {
+        if c.unlike_branches(a, from, to) is .Some(pair) { c.tell(a, mut say, pair.0, pair.1, 2322) }
+        let either = c.either_way(a, from)
+        if either != from && !c.fits_told(a, either, to) { c.tell(a, mut say, either, to, 2322) }
+        return
+    }
     let waits = target is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } | .Tpl { .. } | .Casing { .. } | .Union(_)
     if source is .Access { .. } && (waits || !c.t.is_structured(to)) && !(target is .Access { .. }) {
         if c.limit_of(a, from) is .Some(b) && b != UNKNOWN && b != from { c.tell(a, mut say, b, to, 2322) }
@@ -350,6 +399,11 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
         return
     }
     if source is .Mapped { .. } && c.t.is_union(c.mapped_least(a, from)) { return }
+    if source is .Inter(_) && c.is_open_part(from) {
+        // Its type parameters count as what they are bounded by.
+        let whole = c.base_bound(a, from) ?? from
+        if whole != from && c.t.is_structured(whole) { return c.tell_structure(a, mut say, whole, c.t.kinds[whole].clone(), to, target) }
+    }
     c.tell_structure(a, mut say, from, source, to, target)
 }
 
@@ -530,11 +584,30 @@ priv fn Checker.tell_calls(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
             c.add_line(a, mut say, 2658, "Type '${c.shown_near(a, from)}' provides no match for the signature '${c.shown_sig(a, want, built)}'.")
         } else {
             c.tell_sig(a, mut say, given[0], target, built, false, false)
+            if lone && built && c.is_unnamed(from) && c.is_unnamed(to) && (is_from_ctor(a, c.t.sigs[haves[0]].node) || is_from_ctor(a, c.t.sigs[want].node)) {
+                // Settles what the two show.
+                let _ = c.shown_sig(a, haves[0], true)
+                let _ = c.shown_sig(a, want, true)
+                c.add_line(a, mut say, 2322, "Type '${c.t.show_new(haves[0])}' is not assignable to type '${c.t.show_new(want)}'.")
+                c.add_line(a, mut say, 2419, "Types of construct signatures are incompatible.")
+            }
         }
         return true
     }
     false
 }
+
+/// Whether `ty` is a class itself or an object type that is written out, not an interface or an instance.
+priv fn Checker.is_unnamed(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .ClassOf { .. } | .Object(_) => true
+        .Ref { sym, .. } => c.b.syms[sym].kind is .Alias
+        _ => false
+    }
+}
+
+/// Whether a signature whose node is `node` comes from a constructor that is written.
+priv fn is_from_ctor(a: syntax.Ast, node: u32) -> bool { a.nodes[node].data is .Func { .. } && a.nodes[a.parent(node)].data is .Ctor { .. } }
 
 priv fn access_word(access: syntax.Access) -> str {
     match access {

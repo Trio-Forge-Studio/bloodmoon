@@ -507,14 +507,16 @@ priv fn Parser.mapped(mut p: Parser) -> u32 fails { Syntax } {
     let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
     p.end_statement()
     let outer = p.open_list(.TypeMembers)
-    let extra: Option<u32> = .None
+    let extra: Option<(u32, u32)> = .None
     while p.more() {
         let more = p.member(false)?
-        if extra is .None { extra = .Some(more) }
         if !p.eat(.Comma) { p.end_statement() }
+        // A property is told of by its name, anything else with the `;` or `,` after it.
+        let at = p.ast.nodes[more].start
+        if extra is .None { extra = .Some(if p.ast.nodes[more].data is .MField { key, .. } { (p.ast.nodes[key].start, p.ast.nodes[key].end) } else { (at, p.toks[p.pos - 1].end) }) }
     }
     p.close_list(outer)
-    if extra is .Some(one) { p.late(p.ast.nodes[one].start, p.ast.nodes[one].end, 7061, "A mapped type may not declare properties or methods.") }
+    if extra is .Some(one) { p.late(one.0, one.1, 7061, "A mapped type may not declare properties or methods.") }
     p.expect(.RBrace, "}")
     p.finish(from, .TMapped { param, renamed, ty, readonly, opt })
 }
@@ -614,8 +616,9 @@ pub fn Parser.member(mut p: Parser, named: bool) -> u32 fails { Syntax } {
     }
     if p.at_index() { return p.odd_index(from, marks)? }
     let key = p.prop_key()?
-    p.check_marks(marks, .Signature, (p.ast.nodes[key].start, p.ast.nodes[key].end), false)
     let opt = p.eat(.Question)
+    let on: Marked = if p.at(.LParen) || p.at(.Lt) { .MethodSignature } else { .Signature }
+    p.check_marks(marks, on, (p.ast.nodes[key].start, p.ast.nodes[key].end), false)
     if p.at(.LParen) || p.at(.Lt) {
         let func = p.signature(from, .Method)?
         return p.finish(from, .MMethod { key, opt, func })

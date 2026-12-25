@@ -9,7 +9,11 @@ priv fn curly(mut l: Look, a: syntax.Ast, id: u32) {
         .While { body, .. } => l.check_braces(a, l.braces_of(a, body, "'while' condition"))
         .Do { body, .. } => l.check_braces(a, l.braces_of(a, body, "'do'"))
         .For { body, .. } => l.check_braces(a, l.braces_of(a, body, "'for' condition"))
-        .ForOf { body, .. } => l.check_braces(a, l.braces_of(a, body, "'for-of'"))
+        .ForOf { body, .. } => {
+            // The parser makes `for (a in b)` one of these, in something that is refused.
+            let is_in = a.nodes[a.parent(id)].data is .Refused { why, .. } && why == rbxts.NO_FOR_IN_STATEMENT
+            l.check_braces(a, l.braces_of(a, body, if is_in { "'for-in'" } else { "'for-of'" }))
+        }
         _ => {}
     }
 }
@@ -66,7 +70,16 @@ priv fn Look.check_braces(mut l: Look, a: syntax.Ast, one: Braces) {
     if wants == one.has { return }
     let body = one.body
     if wants {
-        l.report(a, body, "Expected { after ${one.behind}.", .Some(Edit { start: a.nodes[body].start, end: a.nodes[body].end, text: "{${a.text(body)}}" }))
+        let start = a.nodes[body].start
+        let end = a.nodes[body].end
+        let whole = a.files[a.file_of(body)].text
+        if a.nodes[body].data is .Refused { why, kids } && why == rbxts.NO_LABELED_STATEMENT && kids.len() == 0 {
+            // Of `break name;` the tree only has the name.
+            start = a.nodes[body].full - if whole[..a.nodes[body].full].ends_with("continue") { 8 } else { 5 }
+            let next = a.next_mark(body)
+            if next.to_u64() < whole.len() && whole.byte(next.to_u64()) == ';' { end = next + 1 }
+        }
+        l.report_at(start, end, "Expected { after ${one.behind}.", .Some(Edit { start, end, text: "{${whole[start..end]}}" }))
     } else {
         l.report(a, body, "Unnecessary { after ${one.behind}.", without_braces(a, body))
     }

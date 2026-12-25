@@ -18,11 +18,11 @@ pub struct Derived {
     pub kind: str
 }
 
-/// The nearest folder around `dir` that has packages.
+/// The folder with the packages for `dir`, without links: what is read back of the test build has none.
 priv fn packages_of(dir: str) -> Option<str> needs { std.sys.Fs } {
     let at = dir.clone()
     loop {
-        if rojo.is_dir(rojo.join(at, "node_modules")) { return .Some(rojo.join(at, "node_modules")) }
+        if rojo.is_dir(rojo.join(at, "node_modules")) { return .Some(project.real_path(rojo.join(at, "node_modules"))) }
         let up = rojo.above(at)
         if up == at || up == "." { return .None }
         at = up
@@ -63,10 +63,58 @@ priv fn Moved.path(m: Moved, given: str) -> str {
         if rojo.key(at) == rojo.key(pair.0) { return pair.1.clone() }
         if rojo.is_under(at, pair.0) { return rojo.join(pair.1, rojo.relative(pair.0, at)) }
     }
-    rojo.relative(m.dir, at)
+    let way = rojo.relative(m.dir, at)
+    // Rojo takes no path that ends so.
+    if way.ends_with("..") { at } else { way }
 }
 
-/// A part of the tree of a Rojo project, with its `$path`s led anew.
+/// A pattern for paths from their Rojo project, for those from ours. One that begins with `*` fits both.
+priv fn Moved.pattern(m: Moved, given: str) -> str {
+    let is_kept = given.starts_with("!")
+    let glob = if is_kept { given[1..].clone() } else { given.clone() }
+    if glob == "" || glob.byte(0) is '*' | '?' | '[' | '{' { return given.clone() }
+    "${if is_kept { "!" } else { "" }}${m.path(glob)}"
+}
+
+/// A whole Rojo project, led anew.
+priv fn Moved.file(m: Moved, v: std.json.Value) -> str {
+    let .Object { keys, values } = v else { return v.encode() }
+    let out: Vec<(str, str)> = []
+    for i in 0..keys.len() {
+        out.push((keys[i].clone(), match keys[i] {
+            "globIgnorePaths" => m.patterns(values[i])
+            "syncRules" => m.rules(values[i])
+            _ => m.tree(values[i])
+        }))
+    }
+    object(out)
+}
+
+priv fn Moved.patterns(m: Moved, v: std.json.Value) -> str {
+    let .List { items } = v else { return v.encode() }
+    "[${std.text.join([if items[i].as_str() is .Some(glob) { text(m.pattern(glob)) } else { items[i].encode() } for i in 0..items.len()], ",")}]"
+}
+
+priv fn Moved.rules(m: Moved, v: std.json.Value) -> str {
+    let .List { items } = v else { return v.encode() }
+    let out: Vec<str> = []
+    for i in 0..items.len() {
+        let .Object { keys, values } = items[i] else {
+            out.push(items[i].encode())
+            continue
+        }
+        let fields: Vec<(str, str)> = []
+        for k in 0..keys.len() {
+            let is_glob = keys[k] == "pattern" || keys[k] == "exclude"
+            fields.push((keys[k].clone(), if is_glob && values[k].as_str() is .Some(glob) { text(m.pattern(glob)) } else { values[k].encode() }))
+        }
+        out.push(object(fields))
+    }
+    "[${std.text.join(out, ",")}]"
+}
+
+/// A part of the tree of a Rojo project, with its `$path`s led anew. No file has to be there: the
+/// specs may never ask for it.
 priv fn Moved.tree(m: Moved, v: std.json.Value) -> str {
     let .Object { keys, values } = v else { return v.encode() }
     let out: Vec<(str, str)> = []
@@ -74,7 +122,7 @@ priv fn Moved.tree(m: Moved, v: std.json.Value) -> str {
         if keys[i] != "$$path" {
             out.push((keys[i].clone(), m.tree(values[i])))
         } else if values[i].as_str() is .Some(path) {
-            out.push(("$$path", text(m.path(path))))
+            out.push(("$$path", object([("optional", text(m.path(path)))])))
         } else if values[i].get_view("optional") is .Some(path) {
             out.push(("$$path", object([("optional", text(m.path(path.as_str() ?? "")))])))
         }
@@ -86,7 +134,7 @@ priv fn Moved.tree(m: Moved, v: std.json.Value) -> str {
 /// no place for the runtime library: then, as without any, it is `plain_game`.
 priv fn Moved.project(m: Moved, given: Option<std.json.Value>, modules: str) -> (str, str) {
     if given is .Some(v) {
-        let text = m.tree(v)
+        let text = m.file(v)
         if text.contains(":\"include\"") || text.contains(":\"include/") {
             let is_game = v.get_view("tree") is .Some(tree) && tree.get_view("$$className") is .Some(class) && class.as_str() == Option<str>.Some("DataModel")
             return (text, if is_game { "game" } else { "model" })
@@ -142,7 +190,10 @@ test "a Rojo project is led to the output of the test build" {
     assert m.path("out") == "out" && m.path("./out/shared") == "out/shared" && m.path("include") == "include"
     assert m.path("node_modules/@rbxts") == "../../@rbxts" && m.path("assets/a.rbxm") == "../../../assets/a.rbxm"
     let was = std.json.Value.parse("{\"$$className\":\"DataModel\",\"A\":{\"$$path\":\"out/a\"},\"B\":{\"$$path\":{\"optional\":\"b\"}}}")?
-    assert m.tree(was) == "{\"$$className\":\"DataModel\",\"A\":{\"$$path\":\"out/a\"},\"B\":{\"$$path\":{\"optional\":\"../../../b\"}}}"
+    assert m.tree(was) == "{\"$$className\":\"DataModel\",\"A\":{\"$$path\":{\"optional\":\"out/a\"}},\"B\":{\"$$path\":{\"optional\":\"../../../b\"}}}"
+    assert m.path(".") == "/g"
+    let rules = std.json.Value.parse("{\"globIgnorePaths\":[\"**/a.json\",\"out/x/**\",\"!assets/*.txt\"],\"syncRules\":[{\"pattern\":\"src/*.foo\",\"use\":\"text\"}]}")?
+    assert m.file(rules) == "{\"globIgnorePaths\":[\"**/a.json\",\"out/x/**\",\"!../../../assets/*.txt\"],\"syncRules\":[{\"pattern\":\"../../../src/*.foo\",\"use\":\"text\"}]}"
 }
 
 test "a library is tested as a game, and a plugin as the model it is" {
@@ -150,7 +201,7 @@ test "a library is tested as a game, and a plugin as the model it is" {
     let library = m.project(.Some(std.json.Value.parse("{\"name\":\"a\",\"tree\":{\"$$path\":\"out/\"}}")?), "/g/node_modules")
     assert library.1 == "game" && library.0.contains("\"rbxts_include\":{\"$$path\":\"include\"") && library == m.project(.None, "/g/node_modules")
     let plugin = m.project(.Some(std.json.Value.parse("{\"tree\":{\"$$path\":\"out\",\"include\":{\"$$path\":\"include\"}}}")?), "/g/node_modules")
-    assert plugin.1 == "model" && plugin.0.starts_with("{\"tree\":{\"$$path\":\"out\"")
+    assert plugin.1 == "model" && plugin.0.starts_with("{\"tree\":{\"$$path\":{\"optional\":\"out\"}")
     let game = m.project(.Some(std.json.Value.parse("{\"tree\":{\"$$className\":\"DataModel\",\"A\":{\"$$path\":\"include\"}}}")?), "/g/node_modules")
     assert game.1 == "game" && !game.0.contains("rbxts_include")
 }

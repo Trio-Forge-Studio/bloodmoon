@@ -59,6 +59,7 @@ priv fn Checker.by_binary(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, op: 
         .Eq | .Ne | .LooseEq | .LooseNe => c.by_comparison(q, a, ty, op, left, right, holds)
         .In => {
             let target = candidate(a, right)
+            if a.is_private_name(left) { return if c.matches(a, q.reference, target) { c.by_private_name(a, ty, left, holds) } else { ty } }
             if c.by_left_out(a, q.reference, ty, left, target, holds) is .Some(kept) { return kept }
             if !c.matches(a, q.reference, target) { return ty }
             let name = c.value_type(a, left, .None)
@@ -227,6 +228,14 @@ priv fn Checker.with_literals_of(mut c: Checker, ty: u32, value: u32) -> u32 {
         let has_literal = false
         for g in given {
             if c.t.plain(g) is .StrLit { .. } | .NumLit { .. } | .BigLit { .. } | .Tpl { .. } | .Casing { .. } { has_literal = true }
+        }
+        // A text that is known says more than the pattern it has.
+        if c.t.is_pattern(p) && !given.any({ g => g == STR || c.t.kinds[g] is .Tpl { .. } | .Casing { .. } }) && given.any({ g => c.t.kinds[g] is .StrLit { .. } }) {
+            for g in given {
+                if c.t.kinds[g] is .StrLit { .. } { out.push(g) }
+            }
+            changed = true
+            continue
         }
         if has_literal && (p == STR || p == NUM || p == BIGINT) {
             for g in given {

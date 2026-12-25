@@ -298,7 +298,16 @@ priv fn no_unused_vars(mut l: Look, a: syntax.Ast, id: u32, but_imports: bool) {
     l.learn_names(a)
     let found = unused_in(l.names, a, unasked_of(l))
     for u in found {
-        if !but_imports || !is_imported(a, u.id) { l.report(a, u.id, u.text, .None) }
+        if but_imports && is_imported(a, u.id) { continue }
+        // ESLint shows as much as the name is long, which is not all of one that is written with escapes.
+        let start = a.nodes[u.id].start
+        let is_escaped = a.nodes[u.id].data is .Ident(_) && a.text(u.id).contains("\\")
+        let end = a.nodes[u.id].end
+        if a.nodes[u.id].data is .Ident(name) && is_escaped {
+            end = start
+            for i in 0..name.len() { end += syntax.utf16_units(name.byte(i)).to_u32() }
+        }
+        l.report_at(start, end, u.text, .None)
     }
 }
 
