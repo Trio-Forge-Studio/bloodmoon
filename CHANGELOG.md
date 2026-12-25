@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-alpha.6
+
+- The types of a package may be its source, or lead to it, as with a package linked from a folder beside the project. As with
+  roblox-ts, that source is compiled too, and its Luau put beside it. It was refused.
+
 ## 0.1.0-alpha.5
 
 - With Flamework, the guards for some records took too much. All versions before have this fault, so update if your code has such a type:
