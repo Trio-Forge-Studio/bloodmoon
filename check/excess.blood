@@ -170,23 +170,31 @@ pub fn Checker.is_discriminant(mut c: Checker, a: syntax.Ast, union: u32, name: 
     let first: Option<u32> = .None
     let differs = false
     let literal = false
-    let heads: Vec<(u32, u32)> = []
+    // The members met so far that a reference has, by their declaration.
+    let met: Set<u32> = Set.new()
+    let heads: Vec<(u32, Prop)> = []
     for part in c.t.parts(union) {
         if c.t.is_primitive(part) {
             c.meet_text(name)
             continue
         }
-        let .Some(p) = c.has_prop(a, part, name) else {
+        // TypeScript crosses what the members of an intersection have as soon as it looks for it.
+        let found = if c.t.kinds[part] is .Inter(_) { c.prop(a, part, name) } else { c.has_prop(a, part, name) }
+        let .Some(p) = found else {
             c.meet_text(name)
             continue
         }
-        // What several inherit is one member, whose type tells nothing.
-        let known = c.t.kinds[part] is .Ref { .. } && heads.any({ h => h.1 == p.decl && c.t.kinds[h.0] is .Ref { .. } }) && c.is_one_member(a, p.decl)
-        if !known { heads.push((part, p.decl)) }
+        if c.t.kinds[part] is .Ref { .. } {
+            // What several inherit is one member, whose type tells nothing.
+            if met.contains(p.decl) && c.is_one_member(a, p.decl) { continue }
+            let _ = met.insert(p.decl)
+        }
+        heads.push((part, p))
     }
     if heads.len() < 2 { return false }
     for h in heads {
-        let .Some(p) = c.prop(a, h.0, name) else { continue }
+        let whole: Option<Prop> = if c.t.kinds[h.0] is .Inter(_) { .Some(h.1.clone()) } else { c.prop(a, h.0, name) }
+        let .Some(p) = whole else { continue }
         let ty = c.read_type(p)
         if first is .Some(old) { differs = differs || old != ty } else { first = .Some(ty) }
         literal = literal || c.is_literal_type(ty) || c.t.is_pattern(ty)
