@@ -31,7 +31,7 @@ older roblox-ts, such as 3.0.0, some Luau changes as it would with `@next`, and 
 `include` end in `.luau`. If the Luau differs from that of the `@next` it names, that is a bug:
 [tell us](https://github.com/Trio-Forge-Studio/bloodmoon/issues).
 
-What it does not support yet is an error with a place in your code, never other Luau.
+What it does not support yet is an error with a place in your code.
 
 ## Systems
 
