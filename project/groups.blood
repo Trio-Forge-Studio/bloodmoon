@@ -26,13 +26,18 @@ pub struct Lowered {
     pub warnings: Vec<check.Diag>
 }
 
-/// From how many nodes of its own a program is checked in two groups. Below, the second one costs
-/// more than it saves.
-const LARGE: u64 = 300000
+/// From how many nodes of its own a program is checked in two groups, and in three. Below each, one
+/// group more costs more than it saves. A fourth saved 3 % of the time on a large program, for 7 %
+/// more CPU and 5 % more memory.
+const SIZES: [u64; 2] = [12000, 40000]
 
-/// How many groups to check a program of `size` nodes in. Two at most, unless the command line
-/// says how many: each one more needs memory of its own, and saves less than the one before.
-pub fn Options.groups(o: Options, size: u64) -> u64 { if o.cores > 0 { o.hands() } else if size < LARGE { 1 } else { 2 } }
+/// How many groups to check a program of `size` nodes in, unless the command line says how many.
+pub fn Options.groups(o: Options, size: u64) -> u64 {
+    if o.cores > 0 { return o.hands() }
+    let count: u64 = 1
+    for least in SIZES { if size >= least { count += 1 } }
+    count
+}
 
 /// Whether to check all of a program rather than `some` of `all` its code that a change reached,
 /// which only one core works on. Groups that nobody asked for may not cost much more than that.
@@ -67,18 +72,29 @@ pub fn checked_in_turn(a: syntax.Ast, order: Vec<u64>) -> Vec<u64> {
     out
 }
 
-/// Splits `files` of `a` into groups that follow each other, with about as much code.
-/// It hangs on the options and the program alone, so that a build can be repeated.
+/// Splits `files` of `a` into groups that follow each other. It hangs on the options and the program
+/// alone, so that a build can be repeated.
 priv fn split(a: syntax.Ast, files: Vec<u64>, options: Options) -> Vec<Vec<u64>> {
+    let nodes: u64 = 0
+    for i in files { nodes += size_of(a, i) }
+    [[files[k] for k in part] for part in shares([a.files[i].text.len() for i in files], options.groups(nodes))]
+}
+
+/// Which of `sizes`, in characters, go into each of `count` groups. The first gets nine tenths of a
+/// fair share: with eight tenths or a whole one, four groups took longer on a large program.
+priv fn shares(sizes: Vec<u64>, count: u64) -> Vec<Vec<u64>> {
     let all: u64 = 0
-    for i in files { all += size_of(a, i) }
-    let count = options.groups(all)
+    for n in sizes { all += n }
+    let first = if count == 1 { all } else { all * 9 / (count * 10) }
     let out: Vec<Vec<u64>> = [[]]
     let sum: u64 = 0
-    for i in files {
-        if sum * count >= all * out.len() { out.push([]) }
+    for i in 0..sizes.len() {
+        let made = out.len()
+        // Where the groups so far should end.
+        let end = if made < count { first + (all - first) * (made - 1) / (count - 1) } else { all }
+        if made < count && sum >= end && out[made - 1].len() > 0 { out.push([]) }
         out[out.len() - 1].push(i)
-        sum += size_of(a, i)
+        sum += sizes[i]
     }
     out
 }
