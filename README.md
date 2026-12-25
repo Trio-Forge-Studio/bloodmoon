@@ -19,7 +19,7 @@ Only the command changes.
 - **Nothing to change.** Your `tsconfig.json`, packages, types and Rojo project stay.
 - **Flamework built in**, as 1.3.2, and so are `rbxts-transform-debug` and
   `rbxts-transform-env`.
-- **No guessing.** What Bloodmoon cannot build yet is an error at its place, never wrong Luau.
+- **No guessing.** What Bloodmoon cannot build yet is an error at its place.
 - **One program.** It runs without Node.js.
 
 ## Speed
