@@ -18,8 +18,9 @@
   40 to 60 ms for the small and the medium one with Flamework. A build after an edit that changes a type many files use can lose
   as much: up to 6 % for our medium game with Flamework. Part of it is the price of listing the fields of Flamework's packed
   messages in the right order.
-- Some small projects build slower than with 0.1.0-alpha.3: 11 of the 126 public projects we count take 14 to 51 % longer, which
-  is 0.03 to 0.08 s each. All of them build in about a third of a second or less. We are looking for the cause.
+- Over the 126 public projects we count, a build from nothing takes 5 % less processor time together than with 0.1.0-alpha.3.
+  The middle project takes 4 % more, and 17, mostly small ones, at least a tenth more. Twelve take at least a tenth less, among
+  them four of the ten that take longest. The largest loss we have seen is 65 %, 0.13 to 0.22 s, in a small project.
 - With Flamework, a build after an edit makes the files that roblox-ts makes, in its order, so both write the same after the same
   edit. It also makes the files that use a global type you changed without importing it. roblox-ts leaves their old guards in place.
 - The guards that Flamework writes list what they accept in roblox-ts's order in more places. They accept the same as before.
@@ -41,6 +42,8 @@
   error TS2664, as with roblox-ts.
 - What an installed package declares for every file, with `declare global`, counts also where only a module that nobody imports
   leads to it.
+- A `/// <reference>` in a declaration file, also in that of a package, may lead to nothing, as with roblox-ts. A program that
+  uses a package with `/// <reference types="node" />` was refused where those types are not installed.
 - It follows `strictFunctionTypes`, `strictBindCallApply`, `noImplicitThis`, `strictBuiltinIteratorReturn` and
   `forceConsistentCasingInFileNames` in `tsconfig.json` also when they are off. Of the options of `strict`, only
   `strictNullChecks` must stay on.
