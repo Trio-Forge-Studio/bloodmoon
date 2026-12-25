@@ -129,6 +129,14 @@ read it through `c.want_for(a, wanted, as_sig)` or `c.members_wanted(a, wanted, 
 worked out once and kept in `c.i.calls`, unless a loop around it is still being worked out
 (`c.unsure()`); `forget_inside` drops it when the function around it gets other parameters.
 
+### Packages that nobody imports
+
+TypeScript has every package of `typeRoots` in the program, with all it leads to. A module that no file of the
+project leads to shows there only if it speaks to all files, with `declare global` or the like. The other such modules
+are read for that and for what they lead to, and are in `ast.files` with neither tree nor names (`project/quiet.blood`).
+One gets its tree after all once a file with a tree asks for it or adds to it. With `declaration` all have
+their trees, since an inferred type may be named by any of them.
+
 ### Building again
 
 `project.build_again` in `project/stands.blood` does nothing when nothing changed since the last
@@ -228,7 +236,8 @@ shows everything that differs in one.
 `node golden/typescript.mjs` does it for TypeScript's own tests, those of one file: it fetches them into
 `oracle/typescript/`, asks roblox-ts once what it makes of each, and counts what differs in
 `golden/typescript.txt`. With a NAME it shows what differs in the tests whose path has it. It is run by
-hand and is no part of the checks before a merge.
+hand and is no part of the checks before a merge. GitHub does it too, for the programs of two runs of the checks:
+`gh workflow run typescript.yml -f run=RUN -f against=OTHER`, where `changed.txt` has the tests that differ between them.
 
 `node bench/run.mjs` times every stage next to stock roblox-ts, and `node bench/run.mjs grow`
 finds what costs more than its share as a program grows.
