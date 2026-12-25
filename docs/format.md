@@ -33,6 +33,16 @@ Damage a file. One with a syntax error is left alone. What is not supported is a
 place (`not_yet`), never a guess. A comment nobody printed is an error. Before a file is written,
 the result is read again and must have the same tree and the same comments (`rewrite.blood`).
 
+## What it refuses
+
+Some files that Prettier formats are an error with a place here, and stay as they are:
+
+- Templates in which Prettier formats another language: CSS (`` css`...` ``, `styled.a`), GraphQL (`` gql`...` ``),
+  HTML (`` html`...` ``) and Markdown (`` markdown`...` ``). None of the 91 public projects has one, and each
+  language would need a parser and a printer. With `embeddedLanguageFormatting: "off"` they are printed as they
+  stand, as with Prettier.
+- `with (a) b` and `import defer`.
+
 ## Which files, with which options
 
 `bloodmoon fmt [--check] [FILE|DIR|GLOB...]` takes what Prettier's own command would take, those of
