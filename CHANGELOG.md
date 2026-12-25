@@ -94,6 +94,13 @@
   instead of calling it an `any`. They look at tuples with items that may be left out as the real rules do, and
   `no-unnecessary-type-assertion` knows what the `...rest` in `({ a, ...rest } = x as T)` takes.
 
+A known fault, which 0.1.0-alpha.3 has too:
+
+- It takes `string & {}` for `string`. With Flamework, a guard for `Record<"a" | "b" | (string & {}), number>` checks that every
+  value is a number, and not that `a` and `b` are there, as roblox-ts's does: data without them gets through. A macro that asks
+  for the text of such a type gets `"string"`. Without Flamework, an object that lacks `a` is taken for such a type without an
+  error. Until it is repaired, write the keys that must be there apart: `{ a: number; b: number } & Record<string, number>`.
+
 ## 0.1.0-alpha.3
 
 - Bloodmoon itself runs faster: builds of our benchmark games took 12 to 21 % less processor time on Linux. In watch mode,
