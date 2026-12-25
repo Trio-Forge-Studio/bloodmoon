@@ -278,3 +278,6 @@ the project at each step, the lockfile of the packages, the versions of roblox-t
 transformers and Node, and the command line (`lib/references.mjs`). When one changes, all is made
 again. `--prepare` makes what is
 missing and stops, so that a series on a quiet machine holds only timed builds.
+A build that is made again after the usual rounds is compared with the last kept output of the same edit after the
+same edit before it. That needs three rounds, so the runner refuses `--untimed` with fewer `--runs`, but for a full
+build alone and with `--trial`.

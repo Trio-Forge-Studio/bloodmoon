@@ -60,6 +60,9 @@ const runs = Number(option("runs", "5"));
 const ROUNDS = runs + 10;
 const scenarios = list("scenarios", "full,noop,leaf,hub,hubType");
 const seed = Number(option("seed", "1"));
+// The last of the usual rounds with the same edit as round `r`, after the same edit: an edit goes back and forth, and
+// before round 0 there was none.
+const lastLike = r => runs - 1 - ((r - runs + 1) % 2);
 const WORK = path.join(BENCH, "work");
 const STEADY_STACK = byId("bloodmoon").stack;
 
@@ -78,6 +81,10 @@ function inVariant(variant) {
 function fail(message) {
 	console.error(message);
 	process.exit(1);
+}
+
+if (runs < 3 && !flag("trial") && !flag("prepare") && scenarios.some(s => s !== "full") && chosen.some(c => untimed.has(c.id))) {
+	fail("--untimed needs --runs 3 or more: with fewer, a build that has to be made again has no kept output to be compared with. --trial makes none again.");
 }
 
 const log = (...m) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...m);
@@ -282,8 +289,12 @@ for (const size of sizes) {
 			for (const [step, files] of Object.entries(chain.steps)) {
 				refSnapshots.set(`${c.id}|${step}`, { files, texts: Object.fromEntries(Object.entries(files).map(([file, h]) => [file, chain.texts[h]])) });
 			}
-			// Every full build starts from nothing, from one source.
-			for (let r = 1; r < runs; r++) refSnapshots.set(`${c.id}|full|${r}`, refSnapshots.get(`${c.id}|full|0`));
+			// Every full build starts from nothing, from one source. A build made again in a round after the usual
+			// ones is compared with the last kept one of the same edit after the same edit before it.
+			for (let r = 1; r < ROUNDS; r++) refSnapshots.set(`${c.id}|full|${r}`, refSnapshots.get(`${c.id}|full|0`));
+			for (const scenario of scenarios.filter(s => s !== "full")) {
+				for (let r = runs; r < ROUNDS; r++) refSnapshots.set(`${c.id}|${scenario}|${r}`, refSnapshots.get(`${c.id}|${scenario}|${lastLike(r)}`));
+			}
 			kept[c.id] = { name, made: chain.made, steps: Object.keys(chain.steps).length };
 			log(`  ${variant} ${c.id}: not timed, ${kept[c.id].steps} outputs to compare with, ${made ? "made now" : `of ${chain.made}`} (${name.slice(0, 12)})`);
 		}
