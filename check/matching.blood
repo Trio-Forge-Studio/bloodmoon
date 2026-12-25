@@ -39,9 +39,9 @@ pub struct Matching {
     refs: Vec<(u32, u32)> = []
     /// The target the matching started with.
     pub whole: u32 = 0
-    /// What the conditional types around the target have checked, in whose first branch it stands:
-    /// `T` counts for `T & object` there, and nothing is found by its keys.
-    checked: Vec<u32> = []
+    /// The conditional types around the target, in whose first branch it stands. What one checks
+    /// counts for `T & object` there, and nothing is found by its keys: `is_narrowed` asks.
+    around: Vec<u32> = []
 }
 
 const NONE: i64 = 1000000
@@ -501,10 +501,9 @@ priv fn Checker.match_cond(mut c: Checker, a: syntax.Ast, source: u32, target: u
     if m.contra { m.priority += CONTRA_COND }
     // `T` in `T extends string ? T : 1` is no bare `T`: it is a string as well.
     let known = m.params.contains(ways.0) && c.taken(a, target) != ways.0
-    let around = m.checked.len()
-    if c.narrowed_check(a, target) is .Some(check) { m.checked.push(check) }
+    m.around.push(target)
     if known || !m.params.contains(ways.0) { c.match_in(a, source, ways.0, mut m) }
-    m.checked.truncate(around)
+    m.around.truncate(m.around.len() - 1)
     if !m.params.contains(ways.1) { c.match_in(a, source, ways.1, mut m) }
     if !known && m.params.contains(ways.0) { c.match_with(a, source, ways.0, NAKED, mut m) }
     if m.params.contains(ways.1) { c.match_with(a, source, ways.1, NAKED, mut m) }
@@ -724,7 +723,7 @@ priv fn Checker.match_mapped(mut c: Checker, a: syntax.Ast, source: u32, target:
         }
         .Keyof(of) => {
             let .Some(at) = m.params.find_index({ p => p == of }) else { return true }
-            if m.checked.contains(of) || !c.can_unmap(a, source) { return true }
+            if c.is_narrowed(a, of, m.around) || !c.can_unmap(a, source) { return true }
             let more = if c.is_stub(source) { PARTIAL } else { HOMOMORPHIC }
             // What was found already may be worth more: then nothing looks at this one.
             let worth = if m.priority / more % 2 == 0 { m.priority + more } else { m.priority }
@@ -759,6 +758,16 @@ priv fn Checker.map_template(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     let .Mapped { node, args } = kind else { return ANY }
     let root = c.map_root(a, node)
     c.subst(a, c.map_body(a, root), root.outer, args)
+}
+
+/// Whether one of the conditional types `around` checks `of`. Working out what they compare is
+/// dear, and hardly any of the many that are passed has such a mapped type in it.
+priv fn Checker.is_narrowed(mut c: Checker, a: syntax.Ast, of: u32, around: Vec<u32>) -> bool {
+    for ty in around {
+        c.ops.narrowed += 1
+        if c.narrowed_check(a, ty) == .Some(of) { return true }
+    }
+    false
 }
 
 /// Whether a mapped type can come from something `ty` tells.
