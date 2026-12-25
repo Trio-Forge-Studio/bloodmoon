@@ -9,6 +9,8 @@ local FILLERS = { to = true, be = true, been = true, have = true, was = true, at
 local function make(host)
 	local show = require("./show").make(host)
 	local typeof, line = host.typeof, show.line
+	-- The program's own `type`, which does not see a stand-in as the table it is.
+	local type_of = host.env.type
 
 	local matchers = {}
 
@@ -34,8 +36,15 @@ local function make(host)
 		if type(kind) ~= "string" then
 			wrong("be.a(type)", `the type must be a string, not {line(kind)}`)
 		end
-		local received = `{typeof(self.value)}, {line(self.value)}`
-		check(self, typeof(self.value) == kind, "be.a", "type", kind, received)
+		-- Roblox's TestEZ asks `type`, that of `@rbxts/testez` asks `typeof`, and nothing tells which one a
+		-- project runs on Roblox. So this fails only when both would, with `never` too.
+		local basic, full = type_of(self.value), typeof(self.value)
+		local passed = basic == kind or full == kind
+		if self.negated then
+			passed = basic == kind and full == kind
+		end
+		local received = if basic == full then full else `{full} (type: {basic})`
+		check(self, passed, "be.a", "type", kind, `{received}, {line(self.value)}`)
 	end
 	matchers.an = matchers.a
 

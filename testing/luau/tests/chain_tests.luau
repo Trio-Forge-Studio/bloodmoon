@@ -1,7 +1,15 @@
 local matching = require("./matching")
 local fails, raises = matching.fails, matching.raises
 local make = require("../chain").make
-local expect = make(matching.host).expect
+local help = require("./roblox_world")
+
+local host = table.clone(matching.host)
+host.env = {
+	type = function(value): string
+		return if host.typeof(value) == type(value) then type(value) else "userdata"
+	end,
+}
+local expect = make(host).expect
 
 local tests = {}
 
@@ -63,7 +71,6 @@ end
 function tests.a()
 	expect(1).to.be.a("number")
 	expect({}).to.be.an("table")
-	expect(matching.host.vector(1, 2)).to.be.a("Vector2")
 	expect(1).never.to.be.a("string")
 	fails(function()
 		expect(1).to.be.a("string")
@@ -74,6 +81,33 @@ function tests.a()
 	fails(function()
 		expect(1).to.be.a(nil)
 	end, "expect(received).to.be.a(type)\n\nMatcher error: the type must be a string, not nil")
+end
+
+function tests.a_takes_what_either_testez_takes()
+	local world = help.world()
+	local env = world.env
+	local of_roblox = make({ typeof = world.typeof, env = env }).expect
+	local values = {
+		{ env.Vector2.new(1, 2), "userdata", "Vector2" },
+		{ env.Vector3.new(1, 2, 3), "vector", "Vector3" },
+		{ env.Instance.new("Folder"), "userdata", "Instance" },
+	}
+	for _, value in values do
+		for at = 2, 3 do
+			-- One of the two passes each of these.
+			of_roblox(value[1]).to.be.a(value[at])
+			of_roblox(value[1]).never.to.be.a(value[at])
+		end
+		of_roblox(value[1]).never.to.be.a("table")
+		local _, problem = pcall(function()
+			of_roblox(value[1]).to.be.a("table")
+		end)
+		local received = `Received: {value[3]} (type: {value[2]}), `
+		assert(string.find(problem.message, received, 1, true), problem.message)
+	end
+	fails(function()
+		expect(matching.host.vector(1, 2)).to.be.a("Vector3")
+	end, "expect(received).to.be.a(type)\n\nExpected: Vector3\nReceived: Vector2 (type: userdata), Vector2(1, 2)")
 end
 
 function tests.near()
@@ -124,7 +158,7 @@ function tests.throw()
 end
 
 function tests.extend()
-	local own = make(matching.host)
+	local own = make(host)
 	local expect = own.expect
 	own.enter()
 	expect:extend({
