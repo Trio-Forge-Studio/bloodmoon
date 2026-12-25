@@ -130,7 +130,7 @@ pub fn Checker.can_be_base(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     let kind = c.t.kinds[ty].clone()
     match kind {
         .Any | .NonPrimitive => true
-        .Param { bound, .. } => if bound is .Some(b) { c.can_be_base(a, b) } else { false }
+        .Param { .. } => if c.bound(a, ty) is .Some(b) { c.can_be_base(a, b) } else { false }
         .Mapped { .. } => !c.is_generic_mapped(a, ty)
         .Inter(items) => {
             for i in items {
@@ -362,19 +362,15 @@ priv fn Checker.unlike(mut c: Checker, a: syntax.Ast, key: u32) { c.report(key, 
 
 /// Reports a write to `x.name` or `x[key]` that goes through an index signature which only reads.
 pub fn Checker.signature_writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
-    let (object, by) = match a.nodes[target].data {
-        .Member { object, name, .. } => (object, c.t.str_lit(name, false))
-        .Index { object, index, .. } => (object, c.node_ty[index])
-        _ => { return true }
-    }
+    let .Member { object, .. } | .Index { object, .. } = a.nodes[target].data else { return true }
     let base = c.non_null(c.node_ty[object])
-    if a.nodes[target].data is .Index { .. } && c.is_generic_index(a, by) && c.t.kinds[base] is .Mapped { node, .. } && c.map_root(a, node).readonly is .Add && c.fits_keys(a, base, by) {
+    if a.nodes[target].data is .Index { index, .. } && c.is_generic_index(a, c.node_ty[index]) && c.t.kinds[base] is .Mapped { node, .. } && c.map_root(a, node).readonly is .Add && c.fits_keys(a, base, c.node_ty[index]) {
         c.report(target, 2542, "Index signature in type '${c.shown(a, base)}' only permits reading.")
         return true
     }
     if !c.t.is_any(base) && c.is_generic_object(a, base) && !(c.t.kinds[base] is .Param { name: "this", .. }) {
         let limit = c.apparent(a, base)
-        for key in c.t.parts(by) {
+        for key in c.written_keys(a, target, limit) {
             if c.is_generic_index(a, key) || (c.key_from(key) is .Some(named) && c.prop(a, limit, named.0) is .Some(_)) { continue }
             let .Some(i) = c.index_for(a, limit, key) else { continue }
             if a.nodes[target].data is .Member { name, .. } {
@@ -394,13 +390,8 @@ pub fn Checker.signature_writable(mut c: Checker, a: syntax.Ast, target: u32) ->
 
 /// Reports `target` when it goes through an index signature of `base` that is only for reading.
 pub fn Checker.changes_signature(mut c: Checker, a: syntax.Ast, target: u32, base: u32) -> bool {
-    let by = match a.nodes[target].data {
-        .Member { name, .. } => c.t.str_lit(name, false)
-        .Index { index, .. } => c.node_ty[index]
-        _ => { return true }
-    }
     if c.t.is_any(base) || c.t.is_waiting(base) || c.t.kinds[base] is .Space { .. } { return true }
-    for key in c.t.parts(by) {
+    for key in c.written_keys(a, target, base) {
         if c.key_from(key) is .Some(named) && c.prop(a, base, named.0) is .Some(_) { continue }
         if c.index_for(a, base, key) is .Some(i) && i.readonly {
             c.report(target, 2542, "Index signature in type '${c.shown(a, base)}' only permits reading.")
@@ -408,6 +399,16 @@ pub fn Checker.changes_signature(mut c: Checker, a: syntax.Ast, target: u32, bas
         }
     }
     true
+}
+
+/// The keys of `target` that may go through an index signature of `base`. The name of a property
+/// that is there does not, and TypeScript makes no type of it.
+priv fn Checker.written_keys(mut c: Checker, a: syntax.Ast, target: u32, base: u32) -> Vec<u32> {
+    match a.nodes[target].data {
+        .Member { name, .. } => if c.prop(a, base, name) is .Some(_) { [] } else { [c.t.str_lit(name, false)] }
+        .Index { index, .. } => c.t.parts(c.node_ty[index])
+        _ => []
+    }
 }
 
 /// Reports the index signatures among `nodes` that share a kind of key.
