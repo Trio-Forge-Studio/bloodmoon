@@ -99,7 +99,16 @@ fn Fixture.build_in(f: Fixture, dir: str, extra: Vec<(str, str)>) -> Outcome nee
         put("$dir/$to", file.1)?
     }
     // What the packages of these names declare is in `shared`.
-    for p in ["types", "compiler-types"] { put("$dir/node_modules/@rbxts/$p/index.d.ts", "")? }
+    for p in [("types", "include/roblox.d.ts"), ("compiler-types", "types/core.d.ts")] {
+        put("$dir/node_modules/@rbxts/${p.0}/package.json", "{ \"name\": \"@rbxts/${p.0}\", \"version\": \"1.0.0\", \"types\": \"${p.1}\" }")?
+        put("$dir/node_modules/@rbxts/${p.0}/${p.1}", "")?
+    }
+    // References lead to where they are in the project.
+    let shared = f.shared.clone()
+    for i in 0..shared.files.len() {
+        let from = shared.files[i].path.find("/@rbxts/") catch { NotFound { .. } => { continue } }
+        shared.files[i].path = "$dir/node_modules${shared.files[i].path[from..]}"
+    }
     let args = f.args.clone()
     for file in extra {
         if file.0 == "args.txt" { args = file.1.clone() } else if file.0 != "env.txt" { put("$dir/${file.0}", file.1)? }
@@ -120,7 +129,7 @@ fn Fixture.build_in(f: Fixture, dir: str, extra: Vec<(str, str)>) -> Outcome nee
     let warned = ""
     try {
         let cmd = project.command(words, dir)?
-        let held = project.Held { given: .Some(f.shared.clone()) }
+        let held = project.Held { given: .Some(move shared) }
         warned = warnings_in(project.build_with(cmd, mut held)?.show(.Plain))
     } catch { why => { wrong = if why.text == "" && why.problems.len() == 0 { "refused" } else { why.show(.Plain) }
         warned = warnings_in(wrong)
@@ -262,6 +271,32 @@ priv fn same_part(name: str, part: u64, parts: u64) -> bool needs { std.sys.Fs, 
         if one.wrong != "" { got = one.wrong.clone() }
         if got.trim() == verdict { continue }
         std.sys.Stdio.eprintln("$name, $title: this should be ok:\n$got")
+        same = false
+    }
+    same
+}
+
+/// Whether the project of a fixture, and each of its cases, comes out the same on one core and on several.
+/// With several, a checker sees only some of the files.
+priv fn same_on_cores(name: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, NotInstalled } {
+    let from = "golden/projects/$name"
+    let fixture = Fixture { files: listing("$from/project")?, args: "", shared: installed()? }
+    let same = true
+    let cases = "\n${std.sys.Fs.read_text("$from/cases.txt")?}".split("\n=== ")
+    for i in 0..cases.len() {
+        let extra: Vec<(str, str)> = []
+        let files = cases[i].split("\n--- ")
+        for k in 1..files.len() {
+            let cut = files[k].find("\n") ?? files[k].len()
+            extra.push((files[k][0..cut].clone(), "${files[k][std.num.min(cut + 1, files[k].len())..]}\n"))
+        }
+        let once = extra.clone()
+        once.push(("args.txt", "--cores 1"))
+        extra.push(("args.txt", "--cores 4"))
+        let one = fixture.build(once)?
+        let several = fixture.build(extra)?
+        if one.wrong == several.wrong && one.made == several.made && one.removed == several.removed && one.warned == several.warned { continue }
+        std.sys.Stdio.eprintln("$name, ${files[0]}: other with four cores than with one:\n${one.wrong}\n${several.wrong}")
         same = false
     }
     same
@@ -482,6 +517,14 @@ test "what has no type is any without a word when a project asks for that" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("loose_any")? }
 }
 
+test "what a function takes goes both ways when a project turns strictFunctionTypes off" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("loose_params")? }
+}
+
+test "functions, this and iterators when a project turns their options off" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("loose_rest")? }
+}
+
 test "values whose type has a name that means nothing are not any: 1" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("lost_names", 0, 5)? }
 }
@@ -520,6 +563,14 @@ test "a chain of files compiles as roblox-ts has it" {
 
 test "what types leave behind is refused when a project asks for that" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("erasable")? }
+}
+
+test "what is declared several times is so in the order of the program" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("declaration_order")? }
+}
+
+test "what is declared several times is so on several cores too" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_on_cores("declaration_order")? }
 }
 
 test "every project of golden/projects is compared" {

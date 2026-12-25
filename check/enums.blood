@@ -47,7 +47,7 @@ pub fn Bound.declare_enum(mut b: Bound, a: syntax.Ast, id: u32) {
         b.syms[sym].decls.push(id)
     }
     b.of[name] = sym
-    let held = b.members.lookup(sym) ?? Scope.new()
+    let held = if b.contents_of(sym) is .Some(known) { known.to_owned() } else { Scope.new() }
     for m in members {
         let .EnumMember { key, .. } = a.nodes[m].data else { continue }
         let .Some(own) = member_name(a, key) else { continue }
@@ -72,12 +72,11 @@ pub fn Bound.visit_enum(mut b: Bound, a: syntax.Ast, id: u32) {
     let sym = b.of[name]
     b.push()
     let top = b.scopes.len() - 1
-    if b.members.lookup(sym) is .Some(held) {
-        // What a namespace of its name exports is not in sight.
-        for own in held.values.keys_view() {
-            let member = held.values.lookup(own) ?? NO_SYM
-            if b.syms[member].kind is .EnumMember { b.scopes[top].values.insert(own.clone(), member) }
-        }
+    let held = if b.contents_of(sym) is .Some(known) { known.to_owned() } else { Scope.new() }
+    // What a namespace of its name exports is not in sight.
+    for own in held.values.keys_view() {
+        let member = held.values.lookup(own) ?? NO_SYM
+        if b.syms[member].kind is .EnumMember { b.scopes[top].values.insert(own.clone(), member) }
     }
     for m in members {
         let .EnumMember { key, init } = a.nodes[m].data else { continue }
@@ -384,7 +383,7 @@ pub fn Checker.space_prop(mut c: Checker, a: syntax.Ast, owner: u32, name: str) 
 
 pub fn Checker.space_props(mut c: Checker, a: syntax.Ast, owner: u32) -> Vec<Prop> {
     let names: Vec<str> = []
-    if c.b.members.get_view(owner) is .Some(held) {
+    if c.b.contents_of(owner) is .Some(held) {
         for name in held.values.keys_view() { names.push(name.clone()) }
     }
     // The order the program declares them in.

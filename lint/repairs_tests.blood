@@ -296,6 +296,7 @@ test "tuples become arrays where the function is at hand" {
             left("function s(value: string): LuaTuple<[number]>;\nfunction s(value: number): LuaTuple<[number]>;\nfunction s(value: unknown): LuaTuple<[number]> { return $$tuple(1); }"),
             left("let t: LuaTuple</* why */ [number]>;"),
             left("function u(): LuaTuple<[boolean, any]> { return $$tuple(true, 1); }"),
+            left("function ab(): LuaTuple<[boolean, Gone]> { return $$tuple(true, 1); }"),
             left("function v(): LuaTuple<[boolean, ...Array<any>]> { return $$tuple(true, 1); }"),
             left("function w<T>(value: T): LuaTuple<[boolean, T | undefined]> { return $$tuple(true, value); }"),
             left("function z(): LuaTuple<Either> { return $$tuple(true, 1); }"),
@@ -581,6 +582,83 @@ test "an assertion stays where only it tells the type" {
             left("if (object[key] !== undefined) take(object[key]!);"),
             pair("use(new Plain(\"a\") as Box<number>);", "use(new Plain(\"a\"));"),
             pair("use(new Box<number>(\"a\") as Box<number>);", "use(new Box<number>(\"a\"));")
+        ])
+    }
+}
+
+test "assertions with brackets are written with as" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        let rule = "@typescript-eslint/consistent-type-assertions"
+        let head = "declare const a: unknown;\ndeclare const n: number;\ndeclare const flag: boolean;\nexport function all() {"
+        assert repairs(library, rule, head, [
+            pair("const b = <number>a;", "const b = a as number;"),
+            pair("return<number>a;", "return a as number;"),
+            pair("const c = <number>a | n;", "const c = (a as number) | n;"),
+            pair("const d = <number>a & n;", "const d = (a as number) & n;"),
+            pair("const e = n === <number>a & 1;", "const e = n === (a as number) & 1;"),
+            pair("const f = n | <number>a;", "const f = n | a as number;"),
+            pair("const g = <boolean>a ? -n : n;", "const g = (a as boolean) ? -n : n;"),
+            pair("const h = <boolean>a ? (-n) : n;", "const h = (a as boolean) ? (-n) : n;"),
+            pair("const i = <boolean>a ? -1 : n;", "const i = a as boolean ? -1 : n;"),
+            pair("const j = <boolean>a ? (n) : n;", "const j = a as boolean ? (n) : n;"),
+            pair("const k = <number>a ?? n;", "const k = a as number ?? n;"),
+            pair("const l = <boolean>a || flag;", "const l = a as boolean || flag;"),
+            pair("<unknown>{ x: 1 };", "({ x: 1 } as unknown);"),
+            pair("<unknown>{ x: 1 } && flag;", "({ x: 1 } as unknown) && flag;"),
+            pair("<unknown>function () {} || flag;", "(function () {} as unknown) || flag;"),
+            pair("const m = () => <boolean>{} && flag;", "const m = () => ({} as boolean) && flag;"),
+            pair("const o = <string><unknown>n;", "const o = (n as unknown) as string;"),
+            left("const p = </* why */ string>a;"),
+            left("const q = <string>/* why */ a;"),
+            left("const r = <string>(a /* why */);")
+        ])
+    }
+}
+
+test "a variable keeps its undefined where it would be an any without it" {
+    provide { std.sys.Host } {
+        let head = "declare const on: boolean;\ndeclare const list: Array<number>;\ndeclare function use(...args: Array<unknown>): number;\nexport let first = undefined;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "no-undef-init", head, [
+            left("let a = undefined;\nif (on) { a = 1; }\nuse(() => a);"),
+            left("let b = undefined;\nfor (const one of list) { b = one; }\nuse(() => b);"),
+            left("let c = undefined;\nif (on) { c = 1; }\nuse(class { held = c; });"),
+            pair("let d: number | undefined = undefined;\nif (on) { d = 1; }\nuse(() => d);", "let d: number | undefined;\nif (on) { d = 1; }\nuse(() => d);"),
+            pair("let e = undefined;\nif (on) { e = 1; }\nuse(e);", "let e;\nif (on) { e = 1; }\nuse(e);"),
+            pair("let f = undefined;\nuse(f, () => { let f = 1; return f; });", "let f;\nuse(f, () => { let f = 1; return f; });")
+        ])
+    }
+}
+
+test "an assertion stays where something may be more without it" {
+    provide { std.sys.Host } {
+        let head = "declare const thing: unknown;\ndeclare const key: string;\ndeclare const tint: Color3 | undefined;\ndeclare const style: { color?: Color3 };\ninterface Plain { width: number; pixels: buffer }\ninterface Late { width: number; pixels?: buffer; finish?: () => buffer }\ndeclare const plain: Plain;\ndeclare const late: Late | undefined;\ndeclare const maybe: Plain | Late | undefined;\ndeclare function paint(color?: Color3): void;\ndeclare function use(...args: Array<unknown>): number;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/no-unnecessary-type-assertion", head, [
+            left("if (thing && key in (thing as object)) use();"),
+            left("if (thing && key in (thing as {})) use();"),
+            left("if (thing) { const later = thing as object; use(key in later); }"),
+            left("if (thing) use(key in (thing as unknown as object));"),
+            left("const a = tint ?? (style.color as Color3);\nuse(a.R);"),
+            left("const b = tint || (style.color as unknown as Color3);\nuse(b.R);"),
+            left("use((tint ?? (style.color as Color3)).R);"),
+            left("const c: Color3 | undefined = tint ?? (style.color as Color3);\nuse(c.R);"),
+            left("const d = () => tint ?? (style.color as Color3);\nuse(d().R);"),
+            left("const f = maybe as Late | undefined;\nuse(f?.pixels, f?.finish);"),
+            left("let g = late as Late | Plain | undefined;\ng = plain;\nuse(g);"),
+            pair("const h = late as Late | undefined;", "const h = late;"),
+            pair("paint(tint ?? (style.color as Color3));", "paint(tint ?? (style.color));"),
+            pair("paint(style.color as Color3);", "paint(style.color);")
+        ])
+    }
+}
+
+test "a promise of a type parameter is returned without await" {
+    provide { std.sys.Host } {
+        let head = "declare const count: Promise<number>;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/return-await [\"always\"]", head, [
+            left("const a = async <T>(p: Promise<T>): Promise<T> => p;"),
+            left("const b = async <T>(p: Promise<T | undefined>): Promise<T | undefined> => { return p; };"),
+            pair("const c = async () => count;", "const c = async () => await count;")
         ])
     }
 }
