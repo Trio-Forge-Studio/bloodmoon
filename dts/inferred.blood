@@ -140,7 +140,8 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         .BigInt => w.put("bigint")
         .NonPrimitive => w.put("object")
         .Symbol => w.put("symbol")
-        .UniqueSym { decl, .. } => {
+        .UniqueSym { decl, name: called } => {
+            if w.c.t.well_known.contains(ty) { return w.put("typeof Symbol.$called") }
             let sym = if a.nodes[decl].data is .Decl { name, .. } { w.c.b.of[name] } else { check.NO_SYM }
             if sym == check.NO_SYM { return w.refuse("its type is a symbol of its own") }
             let name = w.name_of(a, sym, .Value)
@@ -291,7 +292,10 @@ pub fn Writer.look_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Look {
     if w.c.ops.queries.contains(ty) { return .Query }
     if w.shape_of(a, ty) is .Some(at) {
         let shape = w.c.t.shapes[at].clone()
-        if shape.calls.len() > 0 && is_named(a, w.c.t.sigs[shape.calls[0]].node) { return .Query }
+        if shape.calls.len() > 0 {
+            let func = w.c.t.sigs[shape.calls[0]].node
+            if is_named(a, func) && w.name_of_function(a, func, shape) is .Some(_) { return .Query }
+        }
         return if !(w.c.t.kinds[ty] is .ClassOf { .. }) && shape.props.len() == 0 && !has_index(shape) && shape.calls.len() + shape.news.len() == 1 { .Func } else { .Word }
     }
     let kind = w.c.t.kinds[ty].clone()
@@ -479,6 +483,12 @@ priv fn Writer.reference(mut w: Writer, a: syntax.Ast, sym: u32, args: Vec<u32>)
 pub fn Writer.wrap_generic(mut w: Writer, from: u64) {
     let made = w.out[from..].clone()
     if !made.starts_with("<") && !made.starts_with("new <") && !made.starts_with("abstract new <") { return }
+    w.wrap(from)
+}
+
+/// Puts parentheses around what was written from `from` on.
+pub fn Writer.wrap(mut w: Writer, from: u64) {
+    let made = w.out[from..].clone()
     w.out = "${w.out[0..from]}($made)"
     for m in mut w.marks { if m.at >= from { m.at += 1 } }
 }
@@ -512,12 +522,11 @@ priv fn Writer.object(mut w: Writer, a: syntax.Ast, ty: u32, at: u32) {
     if shape.calls.len() > 0 {
         let func = w.c.t.sigs[shape.calls[0]].node
         if is_named(a, func) {
-            if w.c.b.of.len().to_u32() <= func { return }
-            let .Func { name: .Some(n), .. } = a.nodes[func].data else { return }
             if w.c.f.written.lookup(func) != .Some(shape.calls[0]) { w.refuse("its type is a function given its type arguments") }
-            let name = w.name_of(a, w.c.b.of[n], .Value)
-            w.put("typeof $name")
-            return
+            if w.name_of_function(a, func, shape) is .Some(name) {
+                w.put("typeof $name")
+                return
+            }
         }
     }
     w.open.push(at)
@@ -568,7 +577,7 @@ priv fn is_written_as(b: check.Bound, a: syntax.Ast, sym: u32) -> bool {
 
 /// Whether `func` is declared by a statement of a file or a namespace.
 priv fn is_named(a: syntax.Ast, func: u32) -> bool {
-    if !(a.nodes[func].data is .Func { kind: .Decl, name: .Some(_), .. }) { return false }
+    if !(a.nodes[func].data is .Func { kind: .Decl, .. }) { return false }
     let up = a.parent(func)
     a.nodes[up].data is .File(_) || (a.nodes[up].data is .Block(_) && a.nodes[a.parent(up)].data is .Namespace { .. } | .Global(_))
 }
@@ -630,6 +639,11 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
             }
         }
         .Param { .. } | .PatItem { .. } => {}
+        .MAccessor { .. } => {
+            // A field, as one with a getter and a setter of two types is not.
+            if !is_made && !w.is_even(a, p.decl) { w.refuse("its type has a getter and a setter of two types") }
+            if !p.opt { written = w.c.read_node(a, p.decl) }
+        }
         // One that a mapped type made optional has the `undefined` that adds in its type.
         .MField { ty: .Some(t), opt, .. } => { written = if p.opt && !opt && !(w.c.t.has_undefined(p.ty) && w.c.type_node(a, t) == p.ty) { .None } else { .Some(t) } }
         .CField { ty: .Some(t), opt, .. } => { written = if p.opt && !opt && !(w.c.t.has_undefined(p.ty) && w.c.type_node(a, t) == p.ty) { .None } else { .Some(t) } }
@@ -712,7 +726,7 @@ priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
             if p.name == "new" && !p.mapped && !p.copied { return "\"new\"" }
             key
         }
-        .Prop { key, .. } | .MField { key, .. } | .CField { key, .. } | .Accessor { key, .. } => key
+        .Prop { key, .. } | .MField { key, .. } | .CField { key, .. } | .Accessor { key, .. } | .MAccessor { key, .. } => key
         .Index { index, .. } => { return if w.c.t.is_stringy(w.c.node_ty[index]) { string_key(p.name, a.text(index).starts_with("'")) } else { free_key(p.name) } }
         .PatItem { .. } | .Member { .. } => { return free_key(p.name) }
         _ => { return if p.decl == 0 { free_key(p.name) } else { p.name.clone() } }
@@ -724,10 +738,7 @@ priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
         .Computed(expr) => {
             let ty = w.c.expr(a, expr, .None)
             if w.c.t.kinds[ty] is .UniqueSym { .. } {
-                if a.file_of(key) != w.file && a.text(expr).starts_with("Symbol.") { return "[${a.text(expr)}]" }
-                if a.file_of(key) != w.file { w.refuse("the name of a property is a symbol of another file") }
-                w.need_entity(a, expr)
-                return "[${a.text(expr)}]"
+                return w.symbol_key(a, expr, ty)
             }
             if w.c.t.is_stringy(ty) { string_key(p.name, false) } else { free_key(p.name) }
         }
