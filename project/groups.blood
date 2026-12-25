@@ -26,10 +26,17 @@ pub struct Lowered {
     pub warnings: Vec<check.Diag>
 }
 
-/// Unless the command line says how many groups to make: how many at most, as each needs memory,
-/// and the least code for one, in nodes of the tree.
-const MOST: u64 = 3
-const LEAST: u64 = 35000
+/// From how many nodes of its own a program is checked in two groups. Below, the second one costs
+/// more than it saves.
+const LARGE: u64 = 300000
+
+/// How many groups to check a program of `size` nodes in. Two at most, unless the command line
+/// says how many: each one more needs memory of its own, and saves less than the one before.
+pub fn Options.groups(o: Options, size: u64) -> u64 { if o.cores > 0 { o.hands() } else if size < LARGE { 1 } else { 2 } }
+
+/// Whether to check all of a program rather than `some` of `all` its code that a change reached,
+/// which only one core works on. Groups that nobody asked for may not cost much more than that.
+pub fn Options.takes_all(o: Options, some: u64, all: u64) -> bool { if o.cores > 0 { some * o.hands() >= all } else { some * 10 >= all * 9 } }
 
 /// What the tasks tell each other.
 priv struct Signals {
@@ -60,12 +67,12 @@ pub fn checked_in_turn(a: syntax.Ast, order: Vec<u64>) -> Vec<u64> {
     out
 }
 
-/// Splits `files` of `a` into groups that follow each other, with about as much code:
-/// `asked` of them, or as many as suit the program when that is 0. It depends on nothing else, so that a build can be repeated.
-priv fn split(a: syntax.Ast, files: Vec<u64>, asked: u64) -> Vec<Vec<u64>> {
+/// Splits `files` of `a` into groups that follow each other, with about as much code.
+/// It hangs on the options and the program alone, so that a build can be repeated.
+priv fn split(a: syntax.Ast, files: Vec<u64>, options: Options) -> Vec<Vec<u64>> {
     let all: u64 = 0
     for i in files { all += size_of(a, i) }
-    let count = std.num.max(if asked > 0 { asked } else { std.num.min(MOST, all / LEAST) }, 1)
+    let count = options.groups(all)
     let out: Vec<Vec<u64>> = [[]]
     let sum: u64 = 0
     for i in files {
@@ -81,8 +88,8 @@ priv fn size_of(a: syntax.Ast, i: u64) -> u64 { (a.files[i].root - a.files[i].fi
 /// Checks `p` in groups, and lowers the files in `order`. `None` when it is not to be split.
 pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, w: Stopwatch) -> Option<Grouped> needs { std.tasks.Tasks, std.sys.Clock } {
     // A file with syntax errors is wrong already.
-    if options.hands() == 1 || std.tasks.Tasks.width() == 1 || p.ast.problems.len() > 0 { return .None }
-    let groups = split(p.ast, checked_in_turn(p.ast, order), options.cores)
+    if std.tasks.Tasks.width() == 1 || p.ast.problems.len() > 0 { return .None }
+    let groups = split(p.ast, checked_in_turn(p.ast, order), options)
     if groups.len() < 2 { return .None }
     let c = check.start(p.ast)
     // Only declarations are made from these, and every group would have a copy.
@@ -95,7 +102,7 @@ pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, 
 
 /// Works on the first group, while tasks work on the others.
 priv fn first_of(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwatch) -> Grouped needs { std.tasks.Tasks, std.sys.Clock } {
-    let next = std.sync.Mutex.new(Option.Some(c.clone()))
+    let next = std.sync.Mutex.new(Option.Some(c.twin()))
     let out = scope {
         let rest = fork { take_over(p, job, 1, next, s, w) }
         let own = lead(p, job, move c, s, w)
@@ -161,7 +168,7 @@ priv fn take_over(p: Program, job: Job, at: u64, held: std.sync.Mutex<Option<che
 /// Works on the group at `at` itself, and leaves those after it to other tasks.
 priv fn follow_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Vec<Lowered> needs { std.tasks.Tasks, std.sys.Clock } {
     if at + 1 == job.groups.len() { return follow(p, job, at, move c, s, w) }
-    let next = std.sync.Mutex.new(Option.Some(c.clone()))
+    let next = std.sync.Mutex.new(Option.Some(c.twin()))
     let out = scope {
         let rest = fork { take_over(p, job, at + 1, next, s, w) }
         let out = follow(p, job, at, move c, s, w)
