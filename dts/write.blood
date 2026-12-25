@@ -180,7 +180,7 @@ priv fn Writer.statements(mut w: Writer, a: syntax.Ast, stmts: Vec<u32>, first: 
         w.lead(if s == stmts[0] { std.num.max(first, a.nodes[s].full) } else { a.nodes[s].full }, a.nodes[s].start)
         let outer = w.enter(a, s)
         // What has no name is written before the statement.
-        if !(a.nodes[s].data is .ExportDefault(expr) && !(a.nodes[expr].data is .Ident(_))) { w.start(a, s) }
+        if !is_unnamed(a, s) { w.start(a, s) }
         w.statement(a, s, exports)
         // What follows a function with properties is no part of it.
         if w.given_props(a, s) is .None { w.stop_whole(a, s) }
@@ -411,6 +411,14 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
     }
 }
 
+/// Whether `s` exports a value that has no name. The line that gives it one is from nowhere.
+priv fn is_unnamed(a: syntax.Ast, s: u32) -> bool {
+    match a.nodes[s].data {
+        .ExportDefault(expr) | .ExportEquals(expr) => !(a.nodes[expr].data is .Ident(_))
+        _ => false
+    }
+}
+
 /// `export default expr`: a value that has no name gets one.
 priv fn Writer.export_value(mut w: Writer, a: syntax.Ast, s: u32, expr: u32, how: str) {
     if a.nodes[expr].data is .Ident(name) {
@@ -464,8 +472,8 @@ priv fn Writer.import(mut w: Writer, a: syntax.Ast, s: u32) {
             if !first { w.put(", ") }
             w.mark(open)
             w.specifiers(a, kept, false)
-            w.stop_names(a, items, open)
         }
+        w.stop_clause(a, s, open)
         w.put(" from ")
     }
     w.spec_in(a, s, spec)
