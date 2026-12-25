@@ -170,7 +170,7 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
                 w.of_type(a, b)
             }
         }
-        .Union(items) => w.union(a, w.c.t.shown_items(ty, items))
+        .Union(_) => w.union(a, w.c.arranged(a, ty))
         .Inter(items) => {
             if w.c.t.is_clash(ty) { return w.put("never") }
             if w.c.t.branded(ty) is .Some(list) {
@@ -329,7 +329,7 @@ pub fn Writer.look_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Look {
     match kind {
         .Union(all) => {
             if w.is_enum(ty) || (all.all { p => w.c.t.is_boolish(p) }) { return .Word }
-            let items = w.c.t.shown_items(ty, all)
+            let items = w.c.arranged(a, ty)
             if items.len() == 1 && items[0] != ty { w.look_of(a, items[0]) } else { .Union }
         }
         .Inter(_) => if w.c.t.is_clash(ty) || w.c.t.branded(ty) is .Some(_) { .Word } else { .Inter }
@@ -413,8 +413,8 @@ pub fn Writer.optional(mut w: Writer, a: syntax.Ast, ty: u32, wrap: bool) {
     }
     if given == check.NEVER { return w.put("undefined") }
     if wrap { w.put("(") }
-    if w.c.t.kinds[given] is .Union(items) && w.alias_of(a, given) is .None {
-        let all = w.c.t.shown_items(given, items)
+    if w.c.t.kinds[given] is .Union(_) && w.alias_of(a, given) is .None {
+        let all = w.c.arranged(a, given)
         all.push(check.UNDEFINED)
         w.union(a, all)
     } else {
@@ -424,45 +424,31 @@ pub fn Writer.optional(mut w: Writer, a: syntax.Ast, ty: u32, wrap: bool) {
     if wrap { w.put(")") }
 }
 
-/// Writes a union in TypeScript's order: what is built in, then what a program can declare. The
-/// order of two of those is the order it met them in.
+/// Writes a union: `boolean` and whole enums as one, what stands for nothing at its end, and the others as they come.
 pub fn Writer.union(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
-    let parts: Vec<str> = []
-    for known in [(check.STR, "string"), (check.NUM, "number"), (check.BIGINT, "bigint")] {
-        if items.contains(known.0) { parts.push(known.1.clone()) }
-    }
     let both = items.contains(check.TRUE) && items.contains(check.FALSE)
-    if both { parts.push("boolean") }
-    for known in [(check.SYMBOL, "symbol"), (check.VOID, "void")] {
-        if items.contains(known.0) { parts.push(known.1.clone()) }
-    }
-    if (items.any { i => w.c.t.kinds[i] is .NonPrimitive }) { parts.push("object") }
-    let others: Vec<u32> = []
+    let said = false
+    let some = false
     let enums: Vec<u32> = []
     for i in items {
-        match w.c.t.kinds[i] {
-            .Str | .Num | .BigInt | .Symbol | .Void | .NonPrimitive | .Undefined | .Null => {}
-            .BoolLit { .. } if both => {}
-            .Inter(_) if w.c.t.is_clash(i) => {}
-            .EnumLit { owner, .. } => {
-                if enums.contains(owner) { continue }
-                if w.holds_enum(items, owner) { enums.push(owner) }
-                others.push(i)
-            }
-            _ => others.push(i)
+        let whole: Option<u32> = if w.c.t.kinds[i] is .EnumLit { owner, .. } && w.holds_enum(items, owner) { .Some(owner) } else { .None }
+        if check.is_undefined(i) || i == check.NULL || w.c.t.is_clash(i) { continue }
+        let is_bool = both && w.c.t.kinds[i] is .BoolLit { .. }
+        if (is_bool && said) || (whole is .Some(owner) && enums.contains(owner)) { continue }
+        if some { w.put(" | ") }
+        some = true
+        if is_bool {
+            said = true
+            w.put("boolean")
+        } else if whole is .Some(owner) {
+            enums.push(owner)
+            w.put(w.name_of(a, owner, .Value))
+        } else if items.len() == 1 {
+            w.of_type(a, i)
+        } else {
+            w.constituent(a, i)
         }
     }
-    for text in parts { w.put(if text == parts[0] { text } else { " | $text" }) }
-    for i in others {
-        if parts.len() > 0 || i != others[0] { w.put(" | ") }
-        if w.c.t.kinds[i] is .EnumLit { owner, .. } && enums.contains(owner) {
-            let name = w.name_of(a, owner, .Value)
-            w.put(name)
-            continue
-        }
-        if items.len() == 1 { w.of_type(a, i) } else { w.constituent(a, i) }
-    }
-    let some = parts.len() + others.len() > 0
     if items.contains(check.NULL) { w.put(if some { " | null" } else { "null" }) }
     if (items.any { i => check.is_undefined(i) }) { w.put(if some || items.contains(check.NULL) { " | undefined" } else { "undefined" }) }
 }

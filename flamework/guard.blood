@@ -10,54 +10,6 @@ const DATA_TYPES: [str; 34] = [
     "OverlapParams", "thread"
 ]
 
-/// Where in the order of its types TypeScript has each literal, which it made with the first
-/// mention of its value.
-pub struct Order {
-    priv first: Map<str, u32>
-    priv seen: u64 = 0
-}
-
-/// Literals TypeScript makes before it reads a program.
-const EARLY: [str; 9] = ["s", "sstring", "snumber", "sbigint", "sboolean", "ssymbol", "sundefined", "sobject", "sfunction"]
-
-pub fn Order.new() -> Order {
-    let first: Map<str, u32> = Map.new()
-    first.insert("n0", 0)
-    for name in EARLY { first.insert(name.clone(), 0) }
-    Order { first: move first }
-}
-
-priv fn literal_key(kind: check.Kind) -> Option<str> {
-    match kind {
-        .StrLit { value, .. } => .Some("s$value")
-        .NumLit { text, .. } => .Some("n$text")
-        _ => .None
-    }
-}
-
-priv fn Order.rank(mut o: Order, t: check.Types, ty: u32) -> u32 {
-    while o.seen < t.kinds.len() {
-        let at = o.seen.to_u32()
-        let key = match t.kinds[o.seen] {
-            // A tuple's `length` is a literal type too.
-            .Tuple { items, .. } => Option<str>.Some("n${items.len()}")
-            _ => literal_key(t.kinds[o.seen])
-        }
-        if key is .Some(k) && !o.first.contains(k) { o.first.insert(k.clone(), at) }
-        o.seen += 1
-    }
-    if literal_key(t.kinds[ty]) is .Some(key) { o.first.lookup(key) ?? ty } else { ty }
-}
-
-/// The members of a union in TypeScript's order.
-pub fn Pass.members(mut w: Pass, ty: u32) -> Vec<u32> {
-    let parts = w.c.t.parts(ty)
-    let ranked: Vec<(u32, u32)> = []
-    for p in parts { ranked.push((w.order.rank(w.c.t, p), p)) }
-    ranked.sort_by { x, y => if x.0 == y.0 { x.1.cmp(y.1) } else { x.0.cmp(y.0) } }
-    [r.1 for r in ranked]
-}
-
 /// `t.NAME(a, b)`, or `t.NAMEList([a, b, c])` past two.
 pub fn Pass.listed(mut w: Pass, name: str, items: Vec<str>) -> str {
     let t = w.guards()
@@ -233,7 +185,7 @@ pub fn Pass.union_guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refu
     let made: Vec<str> = []
     let literals: Vec<str> = []
     let optional = false
-    let parts = w.members(ty)
+    let parts = w.c.sorted_parts(a, ty)
     let kinds = w.roblox_kinds(a, parts)
     if w.named_kind(a, parts, kinds)? is .Some(kind) { return "$t[\"enum\"](Enum[\"$kind\"])" }
     let whole = parts.contains(check.TRUE) && parts.contains(check.FALSE)
