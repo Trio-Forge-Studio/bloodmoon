@@ -1,0 +1,180 @@
+namespace check
+
+// A literal that is asked to be `(A1 | A2 | …) & B`, where `B` waits for a type parameter and is bound by
+// another big union. TypeScript tries each member with each, which came to 168416 types for one
+// call of a public project, and then goes through all of them for each property. But a literal only
+// asks them for the names it has, and for what it leaves out. Members that say the same of
+// those are the same to it, so one of each is tried.
+
+/// From how many types on it is worth looking who says the same.
+const MANY: u64 = 256
+
+/// What `members_wanted` gives, or as much of it as the literal with `props` can tell apart.
+pub fn Checker.literal_wants(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wanted: u32, as_sig: bool) -> u32 {
+    let given = c.want_for(a, wanted, as_sig)
+    if !c.has_waiting(given) || !c.crosses_many(a, given) { return c.members_wanted(a, wanted, as_sig) }
+    let .Some(written) = names_written(a, props) else { return c.members_wanted(a, wanted, as_sig) }
+    let names = written.clone()
+    // The members of each intersection, and the big unions its open ones are bound by.
+    let sides: Vec<(Vec<u32>, Vec<Vec<u32>>)> = []
+    let others: Vec<u32> = []
+    for p in c.t.parts(given) {
+        let kind = c.t.kinds[p].clone()
+        let .Inter(members) = kind else {
+            others.push(p)
+            continue
+        }
+        let closed: Vec<u32> = []
+        let open: Vec<Vec<u32>> = []
+        for m in members {
+            let known = c.apparent_member(a, m)
+            if c.t.is_union(known) { open.push(c.t.parts(known)) } else { closed.push(known) }
+        }
+        sides.push((move closed, move open))
+    }
+    for name in c.lacked_by_some(a, sides) {
+        if !names.contains(name) { names.push(name.clone()) }
+    }
+    let known: Map<u32, str> = Map.new()
+    let kept: Map<Vec<u32>, u32> = Map.new()
+    let seen: Set<str> = Set.new()
+    let out: Vec<u32> = []
+    for side in sides {
+        let key = ""
+        for m in side.0 {
+            let said = c.said_of(a, m, names, mut known)
+            key.push("$said&")
+        }
+        for union in side.1 {
+            let first = kept.lookup(union)
+            if first is .None {
+                let told: Set<str> = Set.new()
+                let few: Vec<u32> = []
+                for m in union {
+                    let said = c.said_of(a, m, names, mut known)
+                    if told.insert(move said) { few.push(m) }
+                }
+                let all = c.t.union(few)
+                first = .Some(all)
+                kept.insert(union.clone(), all)
+            }
+            let .Some(id) = first else { continue }
+            key.push("$id;")
+        }
+        if !seen.insert(move key) { continue }
+        let whole = side.0.clone()
+        for union in side.1 {
+            if kept.lookup(union) is .Some(id) { whole.push(id) }
+        }
+        out.push(c.t.intersection(whole))
+    }
+    for p in others { out.push(c.apparent_want(a, p)) }
+    c.t.union(out)
+}
+
+/// Whether the intersections in `given` come to more than `MANY` types.
+priv fn Checker.crosses_many(mut c: Checker, a: syntax.Ast, given: u32) -> bool {
+    let count: u64 = 0
+    for p in c.t.parts(given) {
+        let kind = c.t.kinds[p].clone()
+        let .Inter(members) = kind else { continue }
+        let made: u64 = 1
+        for m in members {
+            made *= std.num.max(c.t.parts(c.apparent_member(a, m)).len(), 1)
+            if count + made > MANY { return true }
+        }
+        count += made
+    }
+    false
+}
+
+/// The names of a literal, where they are all plain and nothing in it asks what `this` is.
+priv fn names_written(a: syntax.Ast, props: Vec<u32>) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    for p in props {
+        let key = match a.nodes[p].data {
+            .Prop { key, .. } => key
+            .Short(name) => name
+            _ => { return .None }
+        }
+        match a.nodes[key].data {
+            .Ident(name) => { out.push(name.clone()) }
+            .Str(raw) => { out.push(cooked(raw)) }
+            .Num(text) => { out.push(syntax.plain_number(text)) }
+            _ => { return .None }
+        }
+        if has_this(a, p) { return .None }
+    }
+    .Some(out)
+}
+
+/// Whether some function in `node` has a `this` of its own.
+priv fn has_this(a: syntax.Ast, node: u32) -> bool {
+    match a.nodes[node].data {
+        .Func { kind, .. } => {
+            if !(kind is .Arrow) { return true }
+        }
+        .Class { .. } | .Refused { .. } => { return true }
+        _ => {}
+    }
+    a.children(node).any { n => has_this(a, n) }
+}
+
+/// The names that all of the intersections have, and some of them only as optional ones: that a literal
+/// leaves one of them out tells something too.
+priv fn Checker.lacked_by_some(mut c: Checker, a: syntax.Ast, sides: Vec<(Vec<u32>, Vec<Vec<u32>>)>) -> Vec<str> {
+    let out: Vec<str> = []
+    if sides.len() == 0 { return out }
+    let tried: Set<str> = Set.new()
+    let heads = sides[0].0.clone()
+    for union in sides[0].1 { heads.push(union[0]) }
+    for head in heads {
+        for p in c.prop_names(a, head) {
+            if !tried.insert(p.name.clone()) { continue }
+            let opt = false
+            let all = for side in sides {
+                let has = false
+                for m in side.0 {
+                    if c.has_prop(a, m, p.name) is .Some(q) {
+                        has = true
+                        opt = opt || q.opt
+                    }
+                }
+                for union in side.1 {
+                    let every = true
+                    for m in union {
+                        if c.has_prop(a, m, p.name) is .Some(q) { opt = opt || q.opt } else { every = false }
+                    }
+                    has = has || every
+                }
+                if !has { break false }
+            } else {
+                true
+            }
+            if all && opt { out.push(p.name.clone()) }
+        }
+    }
+    out
+}
+
+/// What `ty` says of `names`, as a text that is the same for types that say the same. One that is no
+/// plain object says something of its own.
+priv fn Checker.said_of(mut c: Checker, a: syntax.Ast, ty: u32, names: Vec<str>, mut known: Map<u32, str>) -> str {
+    if known.lookup(ty) is .Some(said) { return said }
+    let out = "#$ty"
+    if c.t.kinds[ty] is .Ref { .. } | .Object(_) && !c.t.is_hollow(ty) && !c.is_list(ty) && ty != ANY_FUNC {
+        out = ""
+        for name in names {
+            if c.prop(a, ty, name) is .Some(p) {
+                let mark = if p.opt { "?" } else { "" }
+                out.push("${p.ty}$mark,")
+            } else if c.index_by_name(a, ty, name) is .Some(held) {
+                out.push("[$held],")
+            } else {
+                out.push("-,")
+            }
+        }
+    }
+    known.insert(ty, out.clone())
+    out
+}
