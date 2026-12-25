@@ -49,12 +49,13 @@ local function join(dir: string, name: string): string
 	if string.sub(name, 1, 1) == "/" or string.match(name, "^%a:") then
 		return name
 	end
+	-- Without `..`, as people read these paths in messages.
 	for _, part in string.split(name, "/") do
-		local above, last = string.match(dir, "^(.*)/([^/]+)$")
-		if part == ".." and last and last ~= ".." then
-			dir = above
+		local above, last = string.match(dir, "^(.-)/?([^/]+)$")
+		if part == ".." and last and last ~= ".." and last ~= "." then
+			dir = if above == "" and string.sub(dir, 1, 1) ~= "/" then "." else above
 		elseif part ~= "." and part ~= "" then
-			dir ..= "/" .. part
+			dir = if dir == "." then part else dir .. "/" .. part
 		end
 	end
 	return dir
