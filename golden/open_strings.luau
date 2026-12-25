@@ -51,7 +51,8 @@ local chosen = if count ~= 0 and count == count and count ~= "" and count then 1
 local upper = string.upper(name)
 local size1 = #alone
 local part = string.sub(name, 1, 2)
-local found = string.find(alone, "a")
+local _binding = string.split(alone, "a")
+local found = _binding[1]
 local _long = named
 if _long ~= nil then
 	_long = #_long
@@ -133,10 +134,10 @@ local has = table.find(list, "z") ~= nil
 for _, one in list do
 	print(#one)
 end
-for key, value in pairs({
-	a = 1,
-}) do
-	print(key, value)
+local function each(sizes)
+	for key, value in pairs(sizes) do
+		print(key, value)
+	end
 end
 local function pick(value, size)
 	if size == nil then
@@ -174,6 +175,7 @@ local function letter(name)
 end
 return {
 	step = step,
+	each = each,
 	pick = pick,
 	show = show,
 	letter = letter,

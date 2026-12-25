@@ -42,7 +42,7 @@ export const chosen = count ? 1 : 2;
 export const upper = name.upper();
 export const size1 = alone.size();
 export const part = name.sub(1, 2);
-export const [found] = alone.find("a");
+export const [found] = alone.split("a");
 export const long = named?.size();
 export const letters = [..."abc"];
 
@@ -85,7 +85,9 @@ export const list: Array<Name> = ["a", "c", name];
 export const joined = list.join(", ");
 export const has = list.includes("z");
 for (const one of list) print(one.size());
-for (const [key, value] of pairs({ a: 1 } as Record<Name, Size>)) print(key, value);
+export function each(sizes: Record<Name, Size>) {
+	for (const [key, value] of pairs(sizes)) print(key, value);
+}
 
 export function pick<T extends Name>(value: T, size: Size = 1): T {
 	print(value + "!", size + 1);
