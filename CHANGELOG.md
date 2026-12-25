@@ -19,6 +19,10 @@
   `Record<"a" | (string & {}), number>`, and a Flamework macro that asks for the text of such a type gets its name.
   This repairs the known fault of 0.1.0-alpha.4.
 - A `declare class` or `declare function` may stand after the namespace of its name.
+- `this.item = make()` is taken for a generic `make` where `item?: Item` is written with a question mark. Such assignments could be
+  refused, because we asked `make` for `Item | undefined`; roblox-ts asks for `Item`.
+- Half of a character, as `"\uD83D"`, is read as in JavaScript: two halves that meet are one character. In a `const enum` such a
+  text came out as Luau that does not load. `Uppercase` and `Lowercase` follow JavaScript also for letters such as `ß`.
 - Small projects with many installed packages build faster: what a package holds that the project does not lead to is only
   looked through for what it declares to all files. alpha.4 read all of it as if it were imported.
 
