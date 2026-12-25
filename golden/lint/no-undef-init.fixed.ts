@@ -17,7 +17,6 @@ let m = ( // why
 let n: Array<
 	number
 > | undefined;
-export let o;
 var p = undefined;
 var q: number | undefined = undefined, r = undefined;
 let [s] = undefined as never, [t] = undefined;
