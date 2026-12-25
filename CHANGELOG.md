@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-alpha.6
+
+- A method that does not use a type parameter of its class or interface is one type for every argument, as in TypeScript. Between
+  two such types, as `Pair<string, number>["first"]` and `Pair<string, boolean>["first"]`, a union has one member and no longer
+  two that look alike: in declarations, in messages and in the guards that Flamework makes, `t.callback` instead of
+  `t.union(t.callback, t.callback)`.
+
 ## 0.1.0-alpha.5
 
 - With Flamework, the guards for some records took too much. All versions before have this fault, so update if your code has such a type:
