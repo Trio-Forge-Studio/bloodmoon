@@ -12,6 +12,9 @@ pub struct Unread {
     priv used: Set<str> = Set.new()
     /// Whether the build has begun to write, so that nothing here can be relied on any more.
     priv is_over: bool = false
+    /// For [[Trace.ahead]]: the answers of now to what the last build asked about folders. Asked on
+    /// all cores, as the build itself asks one after the other.
+    pub ahead: Map<str, (str, Vec<str>)> = Map.new()
 }
 
 /// What the answer to `Ask.Text` was for a file, and what the file showed then and shows now.
@@ -25,12 +28,24 @@ pub fn Unread.add(mut u: Unread, q: Asked) {
     u.by.insert(q.path.clone(), Vouched { answer: q.answer.clone(), stamp: q.stamp.clone() })
 }
 
-/// The files in `asked` that still show what they did.
+/// The answer of now to a question about a folder, or about what stands at a path.
+pub fn Unread.add_ahead(mut u: Unread, ask: Ask, path: str, move answer: (str, Vec<str>)) { u.ahead.insert("${ask.letter()}$path", move answer) }
+
+/// Whether a file shows that it is as it was, or the answer of now to any other question if
+/// `goes_ahead`.
+priv fn Asked.look_again(q: Asked, goes_ahead: bool) -> (bool, Option<(str, Vec<str>)>) needs { std.sys.Fs } {
+    if q.ask == Ask.Text { return (q.is_vouched_for(), .None) }
+    (false, if goes_ahead { .Some(answer_now(q.ask, q.path)) } else { .None })
+}
+
+/// The files in `asked` that still show what they did. On several cores the other questions are
+/// asked again too; on one, the build would only do later what is done here.
 pub fn vouched(asked: Vec<Asked>, cores: u64) -> Unread needs { std.sys.Fs, std.tasks.Tasks } {
     let u = Unread {}
-    let same = std.tasks.par_map_dynamic(asked, share_of(asked.len(), cores)) { q => q.is_vouched_for() }
+    let found = std.tasks.par_map_dynamic(asked, share_of(asked.len(), cores)) { q => q.look_again(cores > 1) }
     for i in 0..asked.len() {
-        if same[i] { u.add(asked[i]) }
+        if found[i].0 { u.add(asked[i]) }
+        if found[i].1 is .Some(now) { u.add_ahead(asked[i].ask, asked[i].path, now.clone()) }
     }
     u
 }
