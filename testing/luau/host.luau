@@ -3,9 +3,10 @@
 --
 --   bloodmoon-luau host.luau JOB.json
 --
--- The job: { project = the Rojo project file, specs = { Luau files }, name = text a test's name must have?,
--- seconds = how long a test may take?, pause = how many real seconds may pass without a wait? }. For each spec it tells
--- lines of JSON: one per test, then one for the file. The Luau of the program under test is only loaded here, never changed.
+-- The job: { tree = the file with the instances of the game, as `testing/tree.blood` writes it, specs = { Luau files },
+-- name = text a test's name must have?, seconds = how long a test may take?, pause = how many real seconds may pass
+-- without a wait? }. For each spec it tells lines of JSON: one per test, then one for the file. The Luau of the program
+-- under test is only loaded here, never changed.
 local failure = require("./failure")
 local json = require("./roblox/json")
 local make_world = require("./roblox")
@@ -35,51 +36,6 @@ do
 	end
 	LANGUAGE.debug = table.freeze(library)
 end
-local MODULE_FILES = { "init.luau", "init.lua", "init.server.luau", "init.server.lua", "init.client.luau", "init.client.lua" }
-
-local IGNORED = { ".ts", ".tsx", ".js", ".md", ".map", ".rbxm", ".rbxmx", ".yml", ".yaml", ".png", ".txt" }
-
--- The only two functions that make a path. It always has `/`, which Windows takes too.
-local is_windows = string.match(job.project, "^%a:") or string.match(job.project, "^\\\\")
-local function slashed(path: string): string
-	return if is_windows then (string.gsub(path, "\\", "/")) else path
-end
-local function join(dir: string, name: string): string
-	name = slashed(name)
-	if string.sub(name, 1, 1) == "/" or string.match(name, "^%a:") then
-		return name
-	end
-	-- Without `..`, as people read these paths in messages.
-	for _, part in string.split(name, "/") do
-		local above, last = string.match(dir, "^(.-)/?([^/]+)$")
-		if part == ".." and last and last ~= ".." and last ~= "." then
-			dir = if above == "" and string.sub(dir, 1, 1) ~= "/" then "." else above
-		elseif part ~= "." and part ~= "" then
-			dir = if dir == "." then part else dir .. "/" .. part
-		end
-	end
-	return dir
-end
-
--- What Rojo makes of a file: its name without the extensions, and the class.
-local function script_of(file: string): (string?, string?)
-	for _, ext in { ".luau", ".lua" } do
-		if string.sub(file, -#ext) == ext then
-			local stem = string.sub(file, 1, -#ext - 1)
-			if string.sub(stem, -7) == ".server" then
-				return string.sub(stem, 1, -8), "Script"
-			elseif string.sub(stem, -7) == ".client" then
-				return string.sub(stem, 1, -8), "LocalScript"
-			end
-			return stem, "ModuleScript"
-		end
-	end
-	-- Data is a module that gives it. The others say something about files, or are none of the game's.
-	if string.sub(file, -5) == ".json" and not string.match(file, "%.%a+%.json$") and file ~= "package.json" and file ~= "tsconfig.json" then
-		return string.sub(file, 1, -6), "ModuleScript"
-	end
-	return nil, nil
-end
 
 -- Read when a spec first asks for it, and once. `false` is none.
 local texts: { [string]: string | false } = {}
@@ -90,109 +46,20 @@ local function text_at(path: string): string?
 	return texts[path] or nil
 end
 
--- Folders are the same for every spec file, so each is read once.
-local listed: { [string]: any } = {}
-local read_project: (path: string) -> any
-local file_node: (path: string, file: string, name: string?) -> any
--- What roblox-ts puts beside a program, and whether a folder has an `init.spec`. Looked for here, as to ask a world for
--- them makes instances of all it has.
-local runtime_source: string? = nil
-local has_around = false
+local tree = json.decode(machine.read(job.tree) or error(`cannot read {job.tree}`, 0))
 
-local function folder_node(path: string, own: string): any
-	if listed[path] then
-		return listed[path]
+-- The path of a script's Luau, or where its code is in the file `tree.code` when it has no file of its own.
+type Source = string | { at: number, size: number }
+local function code_of(source: Source): string?
+	if type(source) == "string" then
+		return text_at(source)
 	end
-	local names = machine.list(path)
-	if not names then
-		return nil
-	end
-	local node: any
-	if table.find(names, "default.project.json") then
-		node = read_project(join(path, "default.project.json"))
-	else
-		node = { name = own, class = "Folder", children = {} }
-		local itself: string? = nil
-		for _, file in MODULE_FILES do
-			if table.find(names, file) then
-				local _, class = script_of(file)
-				itself, node.class, node.source = file, class, join(path, file)
-				break
-			end
-		end
-		for _, name in names do
-			if string.sub(name, -1) == "/" then
-				local folder = string.sub(name, 1, -2)
-				table.insert(node.children, folder_node(join(path, folder), folder))
-			elseif name ~= itself then
-				table.insert(node.children, file_node(join(path, name), name))
-			end
-		end
-	end
-	listed[path] = node
-	return node
+	local all = text_at(tree.code)
+	return if all then string.sub(all, source.at + 1, source.at + source.size) else nil
 end
-
-function file_node(path: string, file: string, name: string?): any
-	if string.sub(file, -13) == ".project.json" then
-		return read_project(path)
-	end
-	local stem, class = script_of(file)
-	if not class then
-		return nil
-	end
-	if string.match(file, "^RuntimeLib%.luau?$") then
-		runtime_source = runtime_source or path
-	end
-	has_around = has_around or stem == "init.spec"
-	return { name = name or stem, class = class, source = path, children = {} }
-end
-
-local function node_of(tree: any, name: string, dir: string, in_game: boolean?): any
-	local at = tree["$path"]
-	if type(at) == "table" then
-		at = at.optional
-	end
-	local found = nil
-	if at then
-		local path = join(dir, at)
-		local own = string.match(path, "([^/]+)$") or path
-		found = folder_node(path, own)
-		if not found and text_at(path) then
-			found = file_node(path, own, name)
-		end
-	end
-	local node = {
-		name = name,
-		-- Right under the game, a name alone stands for the service.
-		class = tree["$className"] or (found and found.class) or (if in_game then name else "Folder"),
-		source = found and found.source,
-		children = if found then table.clone(found.children) else {},
-	}
-	for key, child in tree do
-		if string.sub(key, 1, 1) ~= "$" then
-			table.insert(node.children, node_of(child, key, dir, tree["$className"] == "DataModel"))
-		end
-	end
-	return node
-end
-
-function read_project(path: string): any
-	local text = text_at(path)
-	if not text then
-		error(`cannot read {path}`, 0)
-	end
-	local ok, project = pcall(json.decode, text)
-	if not ok or type(project) ~= "table" or type(project.tree) ~= "table" then
-		error(`{path} is no Rojo project`, 0)
-	end
-	return node_of(project.tree, project.name or "project", string.match(path, "^(.*)/[^/]*$") or ".")
-end
-
-local tree = read_project(slashed(job.project))
 
 -- Compiled when it is first asked for, and once, though every spec file loads its modules anew.
-local compiled: { [string]: any } = {}
+local compiled: { [Source]: any } = {}
 
 local function place_of(path: string): spec.Place
 	local output: { any } = {}
@@ -205,7 +72,7 @@ local function place_of(path: string): spec.Place
 			table.insert(output, { kind = kind, text = text })
 		end,
 	})
-	world.build(tree)
+	world.build(tree.root)
 	local env = world.env
 	for name, value in LANGUAGE do
 		if rawget(env, name) == nil then
@@ -262,26 +129,26 @@ local function place_of(path: string): spec.Place
 			world.on_error = thrown_aside
 		end,
 		module_of = function(): any
-			return world.find_source(slashed(path))
+			-- The tree has only `/`, on Windows too.
+			local is_windows = string.match(path, "^%a:") or string.match(path, "^\\\\")
+			return world.find_source(if is_windows then (string.gsub(path, "\\", "/")) else path)
 		end,
-		file_of = world.source_of,
+		file_of = function(module: any): string?
+			local source = world.source_of(module)
+			return if type(source) == "string" then source else nil
+		end,
 		text_of = function(module: any): string?
 			local source = world.source_of(module)
-			return if source then text_at(source) else nil
+			return if source then code_of(source) else nil
 		end,
 		load = function(module: any, name: string): any
 			local source = world.source_of(module)
 			if not source then
 				error(`{name} has no source to load`, 0)
 			end
-			local text = text_at(source)
+			local text = code_of(source)
 			if not text then
-				error(`cannot read {source}`, 0)
-			end
-			if string.sub(source, -5) == ".json" then
-				return function()
-					return json.decode(text)
-				end
+				error(`cannot read {if type(source) == "string" then source else tree.code}`, 0)
 			end
 			-- On the first line, so that every line keeps its number.
 			compiled[source] = compiled[source] or machine.compile("local script = ...; " .. text)
@@ -291,8 +158,8 @@ local function place_of(path: string): spec.Place
 			end
 			return run
 		end,
-		runtime = runtime_source and world.find_source(runtime_source),
-		has_around = has_around,
+		runtime = tree.runtime and world.find_source(tree.runtime),
+		has_around = tree.has_around,
 	}
 end
 
