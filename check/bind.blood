@@ -118,6 +118,8 @@ pub struct Bound {
     priv scopes: Vec<Scope>
     /// What the class being read extends.
     pub extending: Option<u32> = .None
+    /// How many names in brackets are being read, one in the other.
+    pub keys: u32 = 0
     /// The function a declared class is as well.
     pub called: Map<u32, u32> = Map.new()
     /// By function: the assignments that declare its properties, and the function of each.
@@ -161,6 +163,8 @@ pub struct Scope {
     pub ambient: bool = false
     /// Unless a list says what is.
     pub lists: bool = false
+    /// The names that another body of the namespace exports, but this one keeps for itself.
+    pub own: Set<str> = Set.new()
 }
 
 /// Type names the checker knows without a declaration.
@@ -305,13 +309,14 @@ pub fn Bound.declare(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, kind: Sy
         let merges = b.syms[sym].kind == kind && kind is .Interface | .Func
         if !merges && b.syms[sym].kind is .Class && kind is .Interface { merges = true }
         if !merges && kind is .Interface | .Alias && b.syms[sym].kind is .Interface | .Alias | .Class {
-            b.clash_type(a, name, decl, sym, exported)
+            b.clash(a, name, decl, sym)
             return b.stand_alone(name, decl, text, kind)
         }
         if kind is .TypeParam {
             b.report(name, 2300, "Duplicate identifier '$text'.")
         } else if !merges && !b.after_namespace(a, name, decl, sym) { b.clash(a, name, decl, sym) }
         b.syms[sym].decls.push(decl)
+        if merges { b.syms[sym].exported = b.syms[sym].exported || exported }
         b.of[name] = sym
         return
     }
@@ -335,6 +340,7 @@ pub fn Bound.declare_binding(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, 
 /// Declares what `stmts` declare, before any of them is read. Functions come first, as
 /// in TypeScript: the order decides the order of a module's exports.
 pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
+    b.note_own(a, stmts)
     for s in stmts {
         if a.nodes[s].data is .Func { name: .Some(name), mods, .. } { b.declare(a, name, s, .Func, mods.exported) }
     }
@@ -466,7 +472,11 @@ pub fn Bound.visit_opt(mut b: Bound, a: syntax.Ast, id: Option<u32>) {
 
 pub fn Bound.visit_key(mut b: Bound, a: syntax.Ast, key: u32) {
     b.check_key(a, key)
-    if a.nodes[key].data is .Computed(e) { b.visit(a, e) }
+    if a.nodes[key].data is .Computed(e) {
+        b.keys += 1
+        b.visit(a, e)
+        b.keys -= 1
+    }
 }
 
 pub fn Bound.visit_all(mut b: Bound, a: syntax.Ast, ids: [u32]) {
@@ -511,6 +521,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             if is_keyword_type(name) || is_const_word(a, id) { return }
             if b.find(name, .Type) is .Some(sym) {
                 if b.is_own_param(a, sym) { return b.report(id, 2562, "Base class expressions cannot reference class type parameters.") }
+                if b.keys > 0 && b.names_key_by(a, id, sym) { return b.report(id, 2467, "A computed property name cannot reference a type parameter from its containing type.") }
                 b.of[id] = b.follow(a, id, sym, .Type)
             } else if !is_intrinsic(name) {
                 b.unknown(a, id, name, true)

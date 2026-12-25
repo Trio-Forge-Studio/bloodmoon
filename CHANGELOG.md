@@ -5,6 +5,8 @@
 - `bloodmoon lint`: the `no-unsafe-…` rules now say when a type is lost to an error, such as a name that nobody declares,
   instead of calling it an `any`. They look at tuples with items that may be left out as the real rules do, and
   `no-unnecessary-type-assertion` knows what the `...rest` in `({ a, ...rest } = x as T)` takes.
+- Namespaces, enums and variables of one name of which only some declarations are exported are refused, as by roblox-ts. A
+  namespace of types that is exported beside a function that is not compiles now.
 - `bloodmoon lint --fix` also takes back what would bring something that roblox-ts refuses, or that Bloodmoon does not support
   yet, in any file of a project without type errors. What Flamework and other transformers refuse it does not see.
 - With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in the same order as
