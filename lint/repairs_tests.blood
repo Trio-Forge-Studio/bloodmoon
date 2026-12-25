@@ -525,3 +525,37 @@ test "an empty list stands where the place says what it holds" {
         ])
     }
 }
+
+test "a tuple is taken apart only where nobody needs the whole of it" {
+    provide { std.sys.Host } {
+        let head = "declare function get(): LuaTuple<[boolean, string]>;\ndeclare function whole(tuple: LuaTuple<[boolean, string]>): void;\ndeclare const words: IterableFunction<LuaTuple<[string, number]>>;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/misleading-lua-tuple-checks", head, [
+            pair("const a = get();\nif (a) print(1);", "const [a] = get();\nif (a) print(1);"),
+            pair("const b = get();\nif (!b || b === undefined) print(1);", "const [b] = get();\nif (!b || b === undefined) print(1);"),
+            pair("for (const c of words) { if (c) print(1); }", "for (const [c] of words) { if (c) print(1); }"),
+            pair("const d = get();\nif (d) print(d[1]);", "const d = get();\nif (d[0]) print(d[1]);"),
+            left("const e = get();\nwhole(e);"),
+            left("const f = get();\nprint({ f });"),
+            left("let g = get();\ng = get();"),
+            left("let h: unknown = get();\nh = get();"),
+            left("for (const i of words) { print(i[1]); }"),
+            left("const j = get();\ntype J = typeof j;"),
+            pair("const k = get();\nconst l = k && 1;", "const k = get();\nconst l = k[0] && 1;")
+        ])
+    }
+}
+
+test "an assertion stays where only it tells the type" {
+    provide { std.sys.Host } {
+        let head = "interface Box<T> { value: T }\ndeclare const Box: new <T>(name: string, value?: T) => Box<T>;\ndeclare const Plain: new (name: string) => Box<number>;\ndeclare const loose: boolean;\ndeclare const held: { readonly a: number };\ndeclare function use(...args: Array<unknown>): number;\nexport function all<T extends object, K extends keyof T>(object: T, key: K, take: (value: NonNullable<T[K]>) => T[K]) {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/no-unnecessary-type-assertion", head, [
+            left("use(new Box(\"a\") as Box<string>);"),
+            left("use((loose ? new Box(\"a\") : new Box(\"b\")) as Box<string>);"),
+            left("use(new Box(\"a\", 0 as number));"),
+            left("(held.a as number) = 1;"),
+            left("if (object[key] !== undefined) take(object[key]!);"),
+            pair("use(new Plain(\"a\") as Box<number>);", "use(new Plain(\"a\"));"),
+            pair("use(new Box<number>(\"a\") as Box<number>);", "use(new Box<number>(\"a\"));")
+        ])
+    }
+}

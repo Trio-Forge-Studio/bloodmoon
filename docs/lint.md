@@ -325,6 +325,8 @@ it. Here that is a use.
 before a module that is imported for its effects and behind one that is imported with `type`. It sorts as English does,
 but puts names with letters that English does not have behind the others, by their bytes. Like the real one it moves
 imports whose modules do something when they load, but for `import "a"`, which keep their order among themselves.
+Modules load in the order of the imports and of `export ... from`, so look at that order after `--fix` of this rule or of
+`simple-import-sort/exports` if some of yours do something when they load.
 
 An option that is a regular expression means what it does in JavaScript, with the flag `u`. What our engine cannot do is
 refused: `(?=...)`, `(?<=...)`, `(?!...)` around more than one character, `\1` and `\p{...}`.
@@ -351,6 +353,10 @@ same, also in its spaces.
 - `misleading-lua-tuple-checks`: after a line that ends without a semicolon, `x = get()` becomes
   `;[x] = get()`, and `a as T && b` becomes `;(a as T)[0] && b`. `(x) = get()` becomes `[x] = get()`, not
   `([x]) = get()`. None for a type of the program's own called `LuaTuple` that is no array.
+  `const x = get()` becomes `const [x] = get()` only where the program just asks whether there is an `x`, as in `if (x)`.
+  Where it reads more, as in `x[1]`, `use(x)` and `return x`, or gives `x` something else later, there is none, and `if (x)`
+  becomes `if (x[0])`. Then the plugin's fixes do both at once: `const [x] = get()` and `if (x[0])`. `x = get()` has one where
+  `x` takes only the first value, as `let x: boolean` does.
 - `no-any`: none without `fixToUnknown`, and none where `unknown` does not do for `any`: in the parameters of a
   function type, as in `(...args: any[]) => void`, for `any` in `T[any]`, `[K in any]`, `Record<any, T>` and
   `any extends T ? A : B`, and for a cast to `any` in a place that asks for a type.
@@ -418,7 +424,9 @@ same, also in its spaces.
   where `a` is assigned: from there on `a` is a `number`, and without the `!` it is not. None in what a generic call
   is given, as in `state({ a: 1 as number | undefined })`, whose type may follow from it. None for
   `let a = (b ? "x" : "y") as "x" | "y"`, which would be any `string`. None for `({ x } = {} as T) => x`,
-  where `T` says what `x` is, nor for `[a, b] = c as T`, which tells what `a` and `b` are from there on. None where
+  where `T` says what `x` is, nor for `[a, b] = c as T`, which tells what `a` and `b` are from there on. None for
+  `new Box() as Box<string>`, where nothing else says that it holds a `string`, nor for `new Box(0 as number)`, which would hold
+  a `0`. None for `(a.b as number) = 1`, which also passes where `b` is `readonly`. None where
   the next line would belong to it, as in `const a = b as F` with `(c)` below. `a === (b ?? c) as unknown as T` becomes `a === (b ?? c)`, not
   `a === b ?? c`. `return<T>a` becomes `return a`, and `a!in b` becomes `a in b`.
 - `@typescript-eslint/return-await`: none for `return await // why` with the value on the next line. Without the
@@ -447,3 +455,7 @@ same, also in its spaces.
 3. `blood test lint/golden_tests.blood`, then the table above.
 4. `node oracle-lint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
    `golden/public.json`: rule, place and text of every problem.
+5. For a rule with a fix, `node oracle-lint/fixes.mjs` builds the public projects, repairs them with `--fix` and builds them
+   again. A new error is a mistake of ours, and so is a second `--fix` that still changes something. It tells two things
+   apart: a project that builds before shows also what became of its Luau, and one that has errors before shows only
+   whether the types say more than they did. What changed is in `oracle/fixed`, rule by rule.
