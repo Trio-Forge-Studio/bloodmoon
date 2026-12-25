@@ -113,12 +113,12 @@ priv fn Checker.awaited_param(c: Checker, a: syntax.Ast, ty: u32) -> Option<u32>
 
 /// Whether awaiting `ty` must wait for a type parameter, as TypeScript's `isAwaitedTypeNeeded`.
 priv fn Checker.awaits_param(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
-    if ty == ANY || c.awaited_param(a, ty) is .Some(_) || !c.is_generic_object(a, ty) { return false }
+    if c.t.is_any(ty) || c.awaited_param(a, ty) is .Some(_) || !c.is_generic_object(a, ty) { return false }
     // What a mapped type comes to is no promise, whatever it maps over.
     if c.t.kinds[ty] is .Mapped { .. } { return false }
     let bound = c.base_bound(a, ty)
     let .Some(b) = bound else { return true }
-    if b == ty || b == ANY || b == UNKNOWN { return true }
+    if b == ty || c.t.is_any(b) || b == UNKNOWN { return true }
     for part in c.t.parts(b) {
         if c.says_nothing(a, part) { return true }
         if c.promised(a, part) is .Some(_) || c.has_then(a, part) { return true }
@@ -216,7 +216,7 @@ pub fn Checker.returnable(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> 
     if !c.t.is_union(ty) || !(steps || mods_of(a, func).is_async) { return .Some(ty) }
     let kept: Vec<u32> = []
     for p in c.t.parts(ty) {
-        let open = p == ANY || p == UNKNOWN || p == VOID || c.t.kinds[p] is .Param { .. } | .Access { .. } | .Cond { .. }
+        let open = c.t.is_any(p) || p == UNKNOWN || p == VOID || c.t.kinds[p] is .Param { .. } | .Access { .. } | .Cond { .. }
         if open || (if steps { c.takes_generator(a, p, mods_of(a, func).is_async) } else { c.unpromised(a, p) != p }) { kept.push(p) }
     }
     if kept.len() == 0 { .None } else { .Some(c.t.union(kept)) }
@@ -301,7 +301,7 @@ pub fn Checker.check_return_type(mut c: Checker, a: syntax.Ast, func: u32, node:
         return
     }
     // A type that is wrong itself is enough.
-    if c.is_lost_name(a, node) || (ty == ANY && a.nodes[node].data is .TName { .. } && c.b.of[node] == c.promise_sym) { return }
+    if c.is_lost_name(a, node) || (c.t.is_any(ty) && a.nodes[node].data is .TName { .. } && c.b.of[node] == c.promise_sym) { return }
     let plain = c.unpromised(a, ty)
     c.report(node, 1064, "The return type of an async function or method must be the global Promise<T> type. Did you mean to write 'Promise<${c.shown(a, plain)}>'?")
 }

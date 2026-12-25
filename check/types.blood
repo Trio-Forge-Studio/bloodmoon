@@ -251,6 +251,8 @@ pub const PATTERN_ANY: u32 = 26
 /// `any` for a type parameter while a conditional type asks whether its check can ever fit:
 /// what is worked out from it is all of it again.
 pub const WILD: u32 = 27
+/// What an error left, which acts as `any`. Names that mean nothing have types of their own like it.
+pub const ERROR: u32 = 28
 
 pub struct Types {
     /// How many members of unions were tried with what they meet, which `work_tests` reads.
@@ -314,6 +316,8 @@ pub struct Types {
     pub defaults: Map<u32, u32> = Map.new()
     /// By type parameter of a signature: the ones around it that its default names.
     pub outer: Map<u32, Outer> = Map.new()
+    /// By type of a name that means nothing: the name.
+    pub losts: Map<u32, Lost> = Map.new()
     /// By type: the alias that made it.
     pub names: Map<u32, AliasName>
     /// By the type of a function that can be named from everywhere: its name.
@@ -363,6 +367,7 @@ pub fn Types.new() -> Types {
     let _ = t.param(MARKS + 2, "T", .None)
     t.kinds.push(.Never)
     t.kinds.push(.Never)
+    t.kinds.push(.Any)
     t.kinds.push(.Any)
     t.kinds.push(.Any)
     t.kinds.push(.Any)
@@ -643,7 +648,7 @@ pub fn Types.union(mut t: Types, ids: Vec<u32>) -> u32 {
 /// A union that keeps its literals beside `string` and the like, for what a context asks.
 pub fn Types.union_kept(mut t: Types, ids: Vec<u32>) -> u32 {
     let least = t.union(ids)
-    if least == ANY || least == UNKNOWN || t.kinds[least] is .Any { return least }
+    if t.is_any(least) || least == UNKNOWN || t.kinds[least] is .Any { return least }
     let flat = t.distinct_parts(ids)
     if flat.len() == t.parts(least).len() { return least }
     let key = list_key("u:", flat)
@@ -672,7 +677,7 @@ priv fn Types.union_of(mut t: Types, ids: Vec<u32>) -> u32 {
     for p in flat {
         if t.kinds[p] is .Any { any = if any == NEVER || any == p { p } else { ANY } }
     }
-    if any != NEVER { return if flat.len() == 1 { any } else if flat.contains(WILD) { WILD } else { ANY } }
+    if any != NEVER { return if flat.len() == 1 { any } else if flat.contains(WILD) { WILD } else if flat.any({ p => t.is_lost(p) }) { ERROR } else { ANY } }
     if flat.contains(UNKNOWN) { return UNKNOWN }
     if flat.contains(MISSING) && flat.contains(UNDEFINED) { flat = [p for p in flat if p != MISSING] }
     let has_str = flat.contains(STR)

@@ -320,6 +320,7 @@ priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, tra
     held.left = 0
     let p = read_program(c, mut finder, move known.0, move known.1, Map.new(), false, move ahead, Leaving {})?
     let made = try compile_program(site, behind, translator, again, given, mut p, mut finder, mut held, mut o, mut notes, mut secrets)
+    if made is .Ok(_) && std.mem.replace(mut p.built, .None) is .Some(built) { held.built.insert(c.path.clone(), built) }
     held.keep(c.path, move p.ast, given, Map.new())
     match move made {
         .Ok(files) => files
@@ -340,6 +341,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     if c.declares() {
         for f in p.ast.files { read.insert(f.path.clone()) }
     }
+    let overwritten: Vec<str> = []
     for i in p.order {
         o.add_source(translator, p.ast.files[i].path)?
         if !c.declares() { continue }
@@ -348,8 +350,10 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         // The map of the last build is no leftover.
         if c.is_on("declarationMap") { o.from.insert(rojo.key("$to.map"), p.ast.files[i].path.clone()) }
         // What an earlier build wrote may be read as a part of the project.
-        if read.contains(to) && !c.is_on("noEmit") { wrong.say("error TS5055: Cannot write file '$to' because it would overwrite input file.") }
+        if read.contains(to) && !c.is_on("noEmit") { overwritten.push(to) }
     }
+    let is_clear = wrong.is_clear()
+    for to in overwritten { wrong.say("error TS5055: Cannot write file '$to' because it would overwrite input file.") }
     if c.missing.len() > 0 {
         for f in c.missing { wrong.say("error TS6053: File '$f' not found.") }
         wrong.settle()?
@@ -361,6 +365,16 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let apart = misplaced(router, site, p)
     if apart != "" { fail Refused { text: move apart } }
     held.steps.say(notes, "compiling as ${router.kind.word()}..")
+    let built = built_of(site, router, p)
+    p.built = built.clone()
+    if overwritten.len() > 0 && is_clear && !site.options.write_transformed && has_output(c, p, translator) {
+        if built is .Some(now) && held.built.get_view(c.path) is .Some(old) && now.stays(old, p) {
+            let found = Problems {}
+            let files = hand_written(c, o, mut finder, mut found)
+            found.settle()?
+            return Made { files: move files }
+        }
+    }
 
     for i in p.order {
         let f = p.ast.files[i].clone()
@@ -385,8 +399,8 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             not_listed(p, c, f.path, mut wrong)
         }
     }
-    let missing = check.missing_globals(p.ast)
-    for name in missing { wrong.say("error TS2318: Cannot find global type '$name'.") }
+    let missing = missing_types(p.ast)
+    for line in missing { wrong.say(line) }
     if missing.len() > 0 { wrong.settle()? }
     let made = Made {}
     let turns = [p.ast.files[i].path.clone() for i in p.turns]
@@ -434,6 +448,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         }
         router.shown = p.shown.clone()
         p.origins = std.mem.replace(mut done.origins, Map.new())
+        p.built = built.clone()
         wrong.join(p.problems)
     }
     let order = in_turn(p, turns)
@@ -501,12 +516,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             if !c.is_on("noEmit") { made.files.append_move(declaration_files(c, p, i, done)) }
             checker = move done.checker
         }
-        for f in o.declarations {
-            match written_again(c, mut finder, f.0) {
-                .Ok(text) => made.files.push((f.1.clone(), text.clone()))
-                .Err(why) => wrong.join(why)
-            }
-        }
+        made.files.append_move(hand_written(c, o, mut finder, mut wrong))
         wrong.settle()?
     }
     // Nothing else is left in it.
@@ -623,6 +633,8 @@ priv fn misplaced(r: Router, site: Site, p: Program) -> str {
         let base = rojo.parent(path)
         let roots = site.config.root_dirs()
         for part in r.resolver.partitions {
+            // Neither around the sources nor in them, so no source file can be in it.
+            if !roots.any({ root => rojo.is_under(root, part.fs) || rojo.is_under(part.fs, root) }) { continue }
             // Only one that would sync a source file is wrong.
             let has_source = for i in p.order {
                 let f = p.ast.files[i].path.clone()
@@ -639,6 +651,7 @@ priv fn misplaced(r: Router, site: Site, p: Program) -> str {
     for i in 0..p.ast.files.len() {
         if p.ast.files[i].path.contains("/node_modules/") { continue }
         let name = rojo.base_name(p.ast.files[i].path)
+        if !name.starts_with("init.") { continue }
         for middle in [".server", ".client", ""] {
             for ext in [".ts", ".tsx", ".d.ts"] {
                 if name == "init$middle$ext" { out.push("error: ${rbxts.incorrect_file_name(name, "index$middle$ext", p.ast.files[i].path)}\n") }

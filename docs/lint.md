@@ -99,10 +99,10 @@ A project can forbid what only it forbids, with a piece of code that has holes:
 {
 	"lint": {
 		"own": {
-			"game/no-player-key": {
-				"find": "$MAP.set($KEY, $VALUE)",
-				"types": { "$KEY": "Player" },
-				"message": "$KEY is a Player, and stays in memory after leaving. Use $KEY.UserId."
+			"game/is-empty": {
+				"find": "$X.size() === 0",
+				"types": { "$X": "ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>" },
+				"message": "size() counts every entry of $X. Use $X.isEmpty()."
 			},
 			"game/no-print": { "find": "print($$$)", "message": "Use the logger." }
 		},
@@ -110,6 +110,8 @@ A project can forbid what only it forbids, with a piece of code that has holes:
 	}
 }
 ```
+
+[Rules to copy](lint-examples.md) has more of them, for what Roblox projects often want.
 
 - **The name** has two parts, as in `game/no-print`. The first is none that the rules here have, nor `eslint` or
   `bloodmoon`. A rule is an `error`, also with `"recommended": false`, until `rules` or a comment says otherwise. It has
@@ -132,12 +134,12 @@ A project can forbid what only it forbids, with a piece of code that has holes:
 What else a rule can ask for. All of them have to hold:
 
 ```jsonc
-"game/keep-connections": {
-	"find": "$EVENT.Connect($$$);",
-	"types": { "$EVENT": "RBXScriptSignal" },
-	"inside": "class $_ { destroy() { $$$ } }",
+"game/no-connect-in-connect": {
+	"find": "$SERVICE.$EVENT.Connect($$$);",
+	"types": { "$SERVICE": "Services[keyof Services]" },
+	"inside": "$_.Connect($$$)",
 	"not files": "src/tests",
-	"message": "Nothing keeps this connection, so destroy() cannot end it."
+	"message": "This connects to $SERVICE.$EVENT again each time the event around it fires."
 }
 ```
 
@@ -153,10 +155,11 @@ What else a rule can ask for. All of them have to hold:
 `fix` is what `--fix` puts there instead, with the holes in it:
 
 ```jsonc
-"game/parent-last": {
-	"find": "const $NAME = new Instance($CLASS, $PARENT);",
-	"fix": "const $NAME = new Instance($CLASS);\n$NAME.Parent = $PARENT;",
-	"message": "Set Parent after the other properties."
+"game/is-not-empty": {
+	"find": "$X.size() > 0",
+	"types": { "$X": "ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>" },
+	"fix": "!$X.isEmpty()",
+	"message": "size() counts every entry of $X. Use !$X.isEmpty()."
 }
 ```
 
@@ -173,11 +176,11 @@ file that does not parse is not made, and `--fix` says of which rule it was. One
 A rule can carry examples, which `bloodmoon lint --test-rules` tries:
 
 ```jsonc
-"valid": ["const p = new Instance(\"Part\");"],
+"valid": ["declare const list: string[]; print(list.size() > 0);"],
 "invalid": [
 	{
-		"code": "const p = new Instance(\"Part\", game.Workspace);",
-		"fixed": "const p = new Instance(\"Part\");\np.Parent = game.Workspace;"
+		"code": "declare const names: Set<string>; if (names.size() > 0) print(1);",
+		"fixed": "declare const names: Set<string>; if (!names.isEmpty()) print(1);"
 	}
 ]
 ```
@@ -191,7 +194,8 @@ should be, with 1 when one is not, which it tells at its place in `bloodmoon.jso
 
 - Names, `this`, `super`, strings, numbers, `true`, `false`, `null`, templates, arrays and objects.
 - Members, `a[b]`, calls, `new`, operators, assignments, `a ? b : c`, `as` and `!`.
-- Functions, arrow functions and classes with their members, but not what a class `extends`.
+- Functions, arrow functions, and classes with their methods and fields, but not with a `constructor`, `get` or `set`, nor
+  what a class `extends`.
 - `const`, `let`, `if`, `while`, `for (… of …)`, `return`, `throw` and blocks.
 - Names of types, such as `any` in `$X as any`.
 
@@ -202,7 +206,7 @@ can those of a class, which may have more than the pattern says.
 A mistake in a rule ends the run with 2 before any file is looked at, and is told at its place:
 
 ```
-bloodmoon.json:6:25: error: game/no-player-key: "types": Cannot find name 'Plyer'. Did you mean 'Player'?
+bloodmoon.json:6:55: error: game/is-empty: "types": Cannot find name 'RedonlySet'. Did you mean 'ReadonlySet'?
 ```
 
 Patterns cannot count, follow a value, or see whether a name is Roblox's or the file's own. A rule has one `find`: a list of
@@ -218,7 +222,7 @@ the real one says of the files in `golden/lint`, and the tests compare.
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
 | `roblox-ts/lua-truthiness` | error | yes | |
-| `roblox-ts/misleading-lua-tuple-checks` | error | yes | [held back](#fixes-that-are-held-back) |
+| `roblox-ts/misleading-lua-tuple-checks` | error | yes | yes |
 | `roblox-ts/no-any` | error | | with `fixToUnknown` |
 | `roblox-ts/no-array-pairs` | error | yes | |
 | `roblox-ts/no-enum-merging` | off, refused | | |
@@ -294,7 +298,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-non-null-assertion` | off | | | |
 | `@typescript-eslint/no-require-imports` | error | | | `allowAsImport` |
 | `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
-| `@typescript-eslint/no-unnecessary-type-assertion` | off | yes | [held back](#fixes-that-are-held-back) | |
+| `@typescript-eslint/no-unnecessary-type-assertion` | off | yes | yes | |
 | `@typescript-eslint/no-unnecessary-type-constraint` | error | | | |
 | `@typescript-eslint/no-unsafe-argument` | off | yes | | |
 | `@typescript-eslint/no-unsafe-assignment` | off | yes | | |
@@ -468,19 +472,6 @@ This is about type errors alone. `--fix` does not look for:
 
 - what roblox-ts refuses in code without a type error, which the next build tells;
 - code that behaves otherwise. Some fixes mean to change that, such as `wait()` to `task.wait()`.
-
-## Fixes that are held back
-
-Two rules report as ESLint does, but `--fix` leaves the code to you, on purpose. In public projects their fixes
-left code that no longer compiles:
-
-- `roblox-ts/misleading-lua-tuple-checks`: `const x = get()` becomes `const [x] = get()`, also where the program
-  uses the whole tuple later, as in `x[1]` or `return x`. The plugin's fix does the same.
-- `@typescript-eslint/no-unnecessary-type-assertion`: it takes out assertions that count, such as the one of
-  `new Box() as Box<string>`, where nothing else tells what the box holds.
-
-They come back when `--fix` leaves all of these projects as sound as it found them. What the section below says of
-the fixes of these two holds from then on.
 
 ## Where our fix is not the plugin's
 

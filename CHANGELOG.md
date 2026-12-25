@@ -4,10 +4,15 @@
 
 - Bloodmoon itself runs faster: builds of our benchmark games took 12 to 21 % less processor time on Linux. In watch mode,
   the build after a save looks at far fewer files: 0.68 s instead of 0.82 s for a game of 2,401 files on Windows.
-- On Linux, a build started with `npm run` or `npx` leans on the last one also where `bloodmoon` is installed twice, in the
-  project and globally. Until now each of them was a full build there, without a word. macOS probably has this fault still.
+- On Linux and macOS, a build started with `npm run` or `npx` leans on the last one also where `bloodmoon` is installed twice,
+  in the project and globally. Until now each of them was a full build there, without a word. Where Bloodmoon still cannot
+  keep a build because it does not find its own file, it says so.
 - After a Bloodmoon build, roblox-ts with `incremental` or `composite` builds everything once instead of leaving old Luau
   in place. So you can go back to roblox-ts in the same folder without deleting anything.
+- With `declaration` and `incremental`, and an `exclude` that does not name the output folder, a second build ended with
+  `error TS5055: Cannot write file … because it would overwrite input file`, although no source had changed: another new file in
+  the project was enough. It ends well now, as with roblox-ts. After an edit both refuse such a project. 0.1.0-alpha.2 has this
+  fault; name the folder of `outDir` in `exclude`, and it is gone there too, also after an edit.
 - It follows `erasableSyntaxOnly` in `tsconfig.json`.
 - Optional chains over unions that have a name, and fields named by a `unique symbol`, no longer give errors that roblox-ts does
   not have. Some wrong programs that 0.1.0-alpha.2 let through are refused, as by roblox-ts: an abstract field read in a
@@ -19,10 +24,14 @@
 - `bloodmoon lint` takes rules of a project's own, in `lint.own` of `bloodmoon.json`: a piece of code with holes, the types that
   the holes need, and what to say. A rule can also ask for what stands around the code or in it, name the files it is for, and
   bring a fix. `bloodmoon lint --test-rules` tries each rule on the examples you give it.
+- `bloodmoon lint` in a project whose packages are not installed says so, with the lines of a build: "Cannot find global type
+  'Array'". Until now it crashed when an object had a property `size`, and else checked the code without the types of Roblox.
 - `bloodmoon lint --fix` checks the whole project before it writes, and takes back what would bring a new type error. The fixes
-  that broke code in public projects are repaired (`no-inferrable-types`, `no-user-defined-lua-tuple`) or still held back
-  (`misleading-lua-tuple-checks`, `no-unnecessary-type-assertion`). Build again after it all the same: it does not see yet what
+  that broke code in public projects are repaired: those of `misleading-lua-tuple-checks`, `no-inferrable-types`,
+  `no-unnecessary-type-assertion` and `no-user-defined-lua-tuple`. Build again after it all the same: it does not see yet what
   roblox-ts refuses in code without a type error.
+- A trial: `bloodmoon -w --serve` is `bloodmoon -w` and `bloodmoon serve` in one program. What a build writes is sent to Studio at once,
+  without waiting for the system to tell of the files. Nobody has used it with Studio yet.
 
 ## 0.1.0-alpha.2
 

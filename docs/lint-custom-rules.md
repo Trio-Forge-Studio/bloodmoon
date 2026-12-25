@@ -47,6 +47,10 @@ code of that shape, which is not always a mistake.
 | `game/parent-last` | `new Instance("Part", parent)` is slower than setting `Parent` last. The comment on it in `@rbxts/types` says to avoid it | a fix | 33 in 10 projects |
 | `game/keep-connections` | In a class with `destroy`, `event.Connect(…)` whose result is dropped can never be disconnected | the statement, its type, and the class around it | 31 in 5 projects, of 591 dropped connections |
 
+Later, with the rules built, we read what the three find. Each reports much that is fine, since a pattern cannot see the
+rest of the file or the next statement: [lint-examples.md](lint-examples.md#what-fell-out) says more, and has rules that
+do better.
+
 A fourth is common: `shared/` must not import from `server/` (11 imports in 6 projects). That should
 be a built-in rule with options, not a custom one. Bloodmoon knows which file an import means, so
 it can compare files, where ESLint's `no-restricted-imports` compares the text of the import.

@@ -41,9 +41,9 @@ priv struct Door {
     swept: u64 = 0
 }
 
-/// Lets in who comes to `at`, and tells the listeners of each change when `poll` hears of `NEWS`. Returns when
-/// waiting fails.
-pub fn keep_door(mut poll: std.sys.Poller, at: std.os.Fd, hosts: Hosts, shown: std.sync.Mutex<Shown>) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+/// Lets in who comes to `at`. When `poll` hears of `NEWS`, which is what `bell` rings, takes in what the compiler has handed
+/// over and tells the listeners of each change. Returns when waiting fails.
+pub fn keep_door(mut poll: std.sys.Poller, bell: std.sys.Waker, at: std.os.Fd, hosts: Hosts, handed: std.sync.Shared<std.sync.Mutex<Handed>>, shown: std.sync.Mutex<Shown>) needs { std.sys.Fs, std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Net.set_nonblocking(at, true)?
     std.sys.Poll.register(mut poll, at.borrow().raw_fd(), std.sys.Token { raw: AT_DOOR }, std.sys.Interest.of(.Readable))?
     let d = Door { hosts: hosts.clone(), callers: Map.new() }
@@ -53,7 +53,15 @@ pub fn keep_door(mut poll: std.sys.Poller, at: std.os.Fd, hosts: Hosts, shown: s
         let wait: Option<u64> = if d.callers.len() == 0 { .None } else { .Some(GOODBYE) }
         if (try std.sys.Poll.wait(mut poll, mut ready, wait)) is .Err(why) { break why }
         for e in ready {
-            if e.token.raw == AT_DOOR { d.let_in(mut poll, at) } else if e.token.raw == NEWS.raw { d.tell_all(mut poll, shown) } else { d.attend(mut poll, e, shown) }
+            if e.token.raw == AT_DOOR {
+                d.let_in(mut poll, at)
+            } else if e.token.raw == NEWS.raw {
+                // What is wrong with it is said by who hears of it from the system.
+                if handed.with_mutex({ mut h => h.is_ready() }) { let _ = changed(.Some([]), handed, shown, bell) }
+                d.tell_all(mut poll, shown)
+            } else {
+                d.attend(mut poll, e, shown)
+            }
         }
         d.sweep(mut poll, shown)
     }

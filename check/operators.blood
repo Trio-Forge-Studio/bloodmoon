@@ -104,7 +104,7 @@ pub fn Checker.keyof_now(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
 
 /// Whether every part of `ty` fits one of string, number and symbol.
 priv fn Checker.is_key_like(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
-    !is_undefined(ty) && ty != NULL && ty != ANY && c.assignable(a, ty, ANY_KEY)
+    !is_undefined(ty) && ty != NULL && !c.t.is_any(ty) && c.assignable(a, ty, ANY_KEY)
 }
 
 /// `object[index]`, or nothing when there is no such member.
@@ -119,7 +119,7 @@ pub fn Checker.access_by(mut c: Checker, a: syntax.Ast, object: u32, index: u32,
     if c.reduced(a, object) == NEVER { return .Some(NEVER) }
     let fixed = c.t.kinds[object] is .Tuple { .. } && c.is_fixed_index(object, index)
     if c.is_generic_index(a, index) || (!fixed && c.is_generic_object(a, object)) {
-        return .Some(if object == ANY || object == UNKNOWN { object } else { c.t.access_by(object, index, unsure) })
+        return .Some(if c.t.is_any(object) || object == UNKNOWN { object } else { c.t.access_by(object, index, unsure) })
     }
     let kind = c.t.kinds[index].clone()
     if kind is .Union(items) && index != BOOL {
@@ -134,7 +134,7 @@ pub fn Checker.access_by(mut c: Checker, a: syntax.Ast, object: u32, index: u32,
 }
 
 priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u32, unsure: bool) -> Option<u32> {
-    if object == ANY { return .Some(ANY) }
+    if c.t.is_any(object) { return .Some(object) }
     let named = c.key_from(index)
     if named is .Some(n) {
         let hidden = n.0.starts_with("#") && c.has_private(a, object, n.0)
@@ -162,13 +162,13 @@ priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u3
         if c.t.is_symbol(index) && c.index_for(a, object, STR) is .Some(i) { return .Some(i.ty) }
         return .None
     }
-    if index == ANY { .Some(ANY) } else { .None }
+    if c.t.is_any(index) { .Some(index) } else { .None }
 }
 
 /// Whether `object[index]` asks for a symbol where there is only a signature by string, which
 /// is an error where it is written.
 pub fn Checker.bars_symbol(mut c: Checker, a: syntax.Ast, object: u32, index: u32) -> bool {
-    if c.is_generic(a, object) || c.is_generic_index(a, index) || object == ANY { return false }
+    if c.is_generic(a, object) || c.is_generic_index(a, index) || c.t.is_any(object) { return false }
     for p in c.t.parts(index) {
         if !c.t.is_symbol(p) { continue }
         if c.key_from(p) is .Some(named) && c.prop(a, object, named.0) is .Some(_) { continue }
@@ -445,7 +445,7 @@ priv fn Checker.without_bound(mut c: Checker, a: syntax.Ast, whole: u32) -> u32 
     let other = if first { items[1] } else { items[0] }
     if !(c.t.kinds[variable] is .Param { .. } | .Access { .. }) || !c.is_plain(other) { return whole }
     let .Some(bound) = c.base_bound(a, variable) else { return whole }
-    if !c.t.parts(bound).all({ p => c.is_plain(p) }) || bound == ANY { return whole }
+    if !c.t.parts(bound).all({ p => c.is_plain(p) }) || c.t.is_any(bound) { return whole }
     if c.assignable(a, bound, other) { return variable }
     if c.t.parts(bound).any({ p => c.t.intersection([p, other]) != NEVER }) { return whole }
     NEVER
