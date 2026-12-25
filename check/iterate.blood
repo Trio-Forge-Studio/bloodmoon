@@ -60,9 +60,20 @@ priv fn Checker.own_yields(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
     if c.own_iteration(a, ty) is .Some(of) { .Some(of.yields) } else { .None }
 }
 
+/// Whether `at` is what `for await` goes through, or `yield*` in an `async` generator.
+priv fn waits_for_each(a: syntax.Ast, at: u32) -> bool {
+    let up = a.parent(at)
+    match a.nodes[up].data {
+        .ForOf { expr, .. } => expr == at && a.nodes[a.parent(up)].data is .Refused { why, .. } && why == rbxts.NO_AWAIT_FOR_OF
+        .Yield { all: true, .. } => a.nodes[func_of(a, up)].data is .Func { mods, .. } && mods.is_async
+        _ => false
+    }
+}
+
 /// Reports at `at` a value of type `ty` that cannot be iterated.
 pub fn Checker.no_iterator(mut c: Checker, a: syntax.Ast, at: u32, ty: u32) {
     if c.gives_no_value(a, ty) { return c.report(at, 2490, "The type returned by the 'next()' method of an iterator must have a 'value' property.") }
+    if waits_for_each(a, at) { return c.report(at, 2504, "Type '${c.shown(a, ty)}' must have a '[Symbol.asyncIterator]()' method that returns an async iterator.") }
     if c.t.kinds[ty] is .Union(_) { let _ = c.ops.not_gone_over.insert(at) }
     c.report(at, 2488, "Type '${c.shown(a, ty)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
 }

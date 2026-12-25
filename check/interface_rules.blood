@@ -436,10 +436,15 @@ priv fn Checker.is_own(c: Checker, a: syntax.Ast, id: u32, sym: u32, m: u32) -> 
 /// The index signature by `by` that is written in `sym` itself, or in the object type `id`.
 priv fn Checker.own_index(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, by: u32) -> Option<u32> {
     let nodes = c.ops.members[c.list_members(a, sym)].indexes.clone()
+    c.index_among(a, id, move nodes, by, false)
+}
+
+/// The one of `nodes`, or of the members of the class `id`, that is an index signature by `by`.
+priv fn Checker.index_among(mut c: Checker, a: syntax.Ast, id: u32, move nodes: Vec<u32>, by: u32, statics: bool) -> Option<u32> {
     if a.nodes[id].data is .Class { members, .. } { nodes.append_copy(members) }
     for n in nodes {
         let .MIndex { key, .. } = a.nodes[n].data else { continue }
-        if is_static(a, n) || a.is_absent_type(key) { continue }
+        if is_static(a, n) != statics || a.is_absent_type(key) { continue }
         if c.t.parts(c.type_node(a, key)).contains(by) { return .Some(n) }
     }
     .None
@@ -450,6 +455,14 @@ priv fn Checker.check_static_indexes(mut c: Checker, a: syntax.Ast, id: u32, sym
     let all = c.class_indexes(a, sym, true)
     if all.len() == 0 { return }
     let .Class { members, .. } = a.nodes[id].data else { return }
+    for x in all {
+        for i in all {
+            if x.key == i.key || !c.key_applies(a, x.key, i.key) || c.assignable(a, x.ty, i.ty) { continue }
+            let at = c.index_among(a, id, [], x.key, true)
+            if at is .None { at = c.index_among(a, id, [], i.key, true) }
+            if at is .Some(node) { c.no_index_in(a, node, x, i) }
+        }
+    }
     for m in members {
         let .Some(key) = key_of(a, m) else { continue }
         if !is_static(a, m) { continue }
@@ -474,6 +487,10 @@ priv fn Checker.check_static_indexes(mut c: Checker, a: syntax.Ast, id: u32, sym
             if at is .Some(node) { c.report(node, 2413, "'${c.shown(a, x.key)}' index type '${c.shown(a, x.ty)}' is not assignable to '${c.shown(a, i.key)}' index type '${c.shown(a, i.ty)}'.") }
         }
     }
+}
+
+priv fn Checker.no_index_in(mut c: Checker, a: syntax.Ast, node: u32, x: Index, i: Index) {
+    c.report(node, 2413, "'${c.shown(a, x.key)}' index type '${c.shown(a, x.ty)}' is not assignable to '${c.shown(a, i.key)}' index type '${c.shown(a, i.ty)}'.")
 }
 
 priv fn Checker.no_index_fit(mut c: Checker, a: syntax.Ast, node: u32, p: Prop, held: u32, i: Index) {
@@ -522,7 +539,7 @@ priv fn Checker.check_indexes(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, 
                 }
                 if !known { at = whole }
             }
-            if at is .Some(node) { c.report(node, 2413, "'${c.shown(a, x.key)}' index type '${c.shown(a, x.ty)}' is not assignable to '${c.shown(a, i.key)}' index type '${c.shown(a, i.ty)}'.") }
+            if at is .Some(node) { c.no_index_in(a, node, x, i) }
         }
     }
 }

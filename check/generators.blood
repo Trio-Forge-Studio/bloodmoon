@@ -158,12 +158,36 @@ priv fn Checker.context_return(mut c: Checker, a: syntax.Ast, func: u32) -> Opti
     if c.f.made.get_view(sig) is .Some(made) { made.wanted } else { .None }
 }
 
+/// Whether `id` is in the name `[yield]` of a method or an accessor. TypeScript takes that for
+/// a part of the method, which yields nothing.
+priv fn names_method(a: syntax.Ast, id: u32) -> bool {
+    let at = a.parent(id)
+    loop {
+        match a.nodes[at].data {
+            .Computed(_) => {
+                return match a.nodes[a.parent(at)].data {
+                    .MethodDef { func, .. } | .CMethod { func, .. } | .Accessor { func, .. } => !(a.nodes[func].data is .Func { mods, .. } && mods.is_gen)
+                    .Prop { .. } => a.is_getter(a.parent(at)) is .Some(_)
+                    _ => false
+                }
+            }
+            .Func { .. } | .Block(_) | .File(_) => { return false }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+}
+
 /// Types `yield expr` and `yield* expr`.
 pub fn Checker.yield_expression(mut c: Checker, a: syntax.Ast, id: u32, expr: Option<u32>, all: bool, wanted: Option<u32>) -> u32 {
     let func = func_of(a, id)
     let .Func { ret, mods, .. } = a.nodes[func].data else { return ANY }
     // The parser has reported it.
     if !mods.is_gen { return ANY }
+    if names_method(a, id) {
+        if expr is .Some(e) { let _ = c.expr(a, e, .None) }
+        return ANY
+    }
     let written: Option<u32> = if ret is .Some(r) { .Some(c.type_node(a, r)) } else { .None }
     let place = c.context_return(a, func)
     let asked = c.generated_part(a, if written is .Some(_) { written } else if place is .Some(to) { c.returnable(a, func, to) } else { .None })

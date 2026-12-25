@@ -32,6 +32,8 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
     let forms: Vec<Shape> = [Shape { literal: id, fresh: true }]
     let whole: Vec<Vec<u32>> = [[]]
     let any = false
+    // The properties that only have a getter.
+    let gets: Vec<u32> = []
     let run = Run {}
     // Where each name was last written.
     let named: Map<str, u32> = Map.new()
@@ -95,6 +97,13 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         } else if !(a.nodes[p].data is .MethodDef { .. }) {
             ty = c.in_place(a, value, ty, want)
         }
+        let waits = false
+        if a.is_getter(p) is .Some(_) {
+            let said = c.written_accessor(a, p)
+            waits = said is .None
+            if only_gets(a, p) { gets.push(p) }
+            ty = said ?? ANY
+        }
         if !bounded { c.add_site(a, value, ty, want) }
         if name is .None && target is .Some(w) { c.unasked(a, p, .None, w) }
         let .Some(n) = name else {
@@ -114,10 +123,15 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         if target is .Some(w) { c.unasked(a, p, .Some(n.clone()), w) }
         named.insert(n.clone(), p)
         run.held.push((ty, is_numeric(n)))
-        put_prop(mut run.shape, Prop { name: n, ty, opt: target is .Some(w) && c.may_lack(a, w, n), decl: p, key: c.written_key(a, p) })
+        put_prop(mut run.shape, Prop { name: n, ty, opt: target is .Some(w) && c.may_lack(a, w, n), decl: p, lazy: waits, key: c.written_key(a, p) })
     }
     c.join_run(a, mut forms, run)
-    for f in mut forms { seal(mut f, fixed) }
+    for f in mut forms {
+        seal(mut f, fixed)
+        for p in mut f.props {
+            if gets.contains(p.decl) { p.readonly = true }
+        }
+    }
     let ty = if any { ANY } else { c.joined_forms(forms, whole) }
     c.f.literal_ty.insert(id, ty)
     // TypeScript keeps the widest of what an index holds. A function may read `this` to tell its own.
