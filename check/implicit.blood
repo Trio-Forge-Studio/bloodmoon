@@ -51,6 +51,12 @@ pub fn untyped_param(a: syntax.Ast, p: u32) -> Vec<Diag> {
     let out: Vec<Diag> = []
     if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
         untyped_items(a, name, mut out)
+        // TypeScript points at the whole of `...[]`.
+        if rest {
+            for d in mut out {
+                if d.node == name { d.node = p }
+            }
+        }
     } else if rest {
         out.push(Diag { node: p, code: 7019, text: "Rest parameter '${shown(a, name)}' implicitly has an 'any[]' type." })
     } else {
@@ -66,7 +72,9 @@ priv fn untyped_items(a: syntax.Ast, pattern: u32, mut out: Vec<Diag>) {
         return
     }
     for i in a.children(pattern) {
-        let .PatItem { name, init: .None, rest, .. } = a.nodes[i].data else { continue }
+        let .PatItem { key, name, init: .None, rest } = a.nodes[i].data else { continue }
+        // What is under a key that has to be worked out is no part of the pattern's type.
+        if key is .Some(k) && a.nodes[k].data is .Computed(e) && !is_plain_key(a, e) { continue }
         // What is left of an object needs no type.
         if rest && a.nodes[pattern].data is .ObjPat(_) { continue }
         if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
@@ -74,6 +82,15 @@ priv fn untyped_items(a: syntax.Ast, pattern: u32, mut out: Vec<Diag>) {
         } else {
             out.push(Diag { node: name, code: 7031, text: "Binding element '${shown(a, name)}' implicitly has an 'any' type." })
         }
+    }
+}
+
+/// Whether the key `[expr]` is known without looking anything up.
+priv fn is_plain_key(a: syntax.Ast, expr: u32) -> bool {
+    match a.nodes[expr].data {
+        .Str(_) | .TplText(_) | .Num(_) => true
+        .Unary { op: .Minus, expr: of } => a.nodes[of].data is .Num(_)
+        _ => false
     }
 }
 
