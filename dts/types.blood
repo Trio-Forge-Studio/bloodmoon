@@ -99,8 +99,9 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             }
         }
         .TKeyof(ty) => {
+            if w.is_unnamed_query(a, ty) { return w.said_at(a, id, w.c.type_node(a, id)) }
             w.put("keyof ")
-            w.written(a, ty)
+            w.written(a, w.bare_operand(a, ty))
         }
         .TReadonly(ty) => {
             w.put("readonly ")
@@ -118,6 +119,7 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
                 let ty = w.c.type_node(a, id)
                 return w.of_type(a, ty)
             }
+            if w.is_foreign_query(a, id) { return w.foreign_query(a, id, expr, args) }
             w.put("typeof ")
             w.need_entity(a, expr)
             if a.file_of(id) == w.file { w.before(a.nodes[expr].full) }
@@ -127,12 +129,15 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
         }
         .TThis => w.put("this")
         .TIndex { object, index } => {
+            let of = w.bare_operand(a, object)
             // What a part of something hidden is, TypeScript works out.
-            if a.nodes[object].data is .TName { .. } && w.is_hidden(a, w.used_by(object)) {
+            if a.nodes[of].data is .TName { .. } && w.is_hidden(a, w.used_by(of)) || w.is_unnamed_query(a, of) {
                 let ty = w.c.type_node(a, id)
                 return w.of_type(a, ty)
             }
-            w.written(a, object)
+            let from = w.out.len()
+            w.written(a, of)
+            if of != object && a.nodes[of].data is .TTypeof { .. } | .TKeyof(_) && !w.out[from..].starts_with("typeof import(") { w.wrap(from) }
             w.put("[")
             w.written(a, index)
             w.put("]")

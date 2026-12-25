@@ -140,7 +140,8 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         .BigInt => w.put("bigint")
         .NonPrimitive => w.put("object")
         .Symbol => w.put("symbol")
-        .UniqueSym { decl, .. } => {
+        .UniqueSym { decl, name: called } => {
+            if w.c.t.well_known.contains(ty) { return w.put("typeof Symbol.$called") }
             let sym = if a.nodes[decl].data is .Decl { name, .. } { w.c.b.of[name] } else { check.NO_SYM }
             if sym == check.NO_SYM { return w.refuse("its type is a symbol of its own") }
             let name = w.name_of(a, sym, .Value)
@@ -479,6 +480,12 @@ priv fn Writer.reference(mut w: Writer, a: syntax.Ast, sym: u32, args: Vec<u32>)
 pub fn Writer.wrap_generic(mut w: Writer, from: u64) {
     let made = w.out[from..].clone()
     if !made.starts_with("<") && !made.starts_with("new <") && !made.starts_with("abstract new <") { return }
+    w.wrap(from)
+}
+
+/// Puts parentheses around what was written from `from` on.
+pub fn Writer.wrap(mut w: Writer, from: u64) {
+    let made = w.out[from..].clone()
     w.out = "${w.out[0..from]}($made)"
     for m in mut w.marks { if m.at >= from { m.at += 1 } }
 }
@@ -614,6 +621,8 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
             }
         }
         .Param { .. } | .PatItem { .. } => {}
+        // What a spread or a mapped type makes of it is a field.
+        .MAccessor { .. } if is_made => {}
         // One that a mapped type made optional has the `undefined` that adds in its type.
         .MField { ty: .Some(t), opt, .. } => { written = if p.opt && !opt && !(w.c.t.has_undefined(p.ty) && w.c.type_node(a, t) == p.ty) { .None } else { .Some(t) } }
         .CField { ty: .Some(t), opt, .. } => { written = if p.opt && !opt && !(w.c.t.has_undefined(p.ty) && w.c.type_node(a, t) == p.ty) { .None } else { .Some(t) } }
@@ -708,9 +717,7 @@ priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
         .Computed(expr) => {
             let ty = w.c.expr(a, expr, .None)
             if w.c.t.kinds[ty] is .UniqueSym { .. } {
-                if a.file_of(key) != w.file { w.refuse("the name of a property is a symbol of another file") }
-                w.need_entity(a, expr)
-                return "[${a.text(expr)}]"
+                return w.symbol_key(a, expr, ty)
             }
             if w.c.t.is_stringy(ty) { string_key(p.name, false) } else { free_key(p.name) }
         }

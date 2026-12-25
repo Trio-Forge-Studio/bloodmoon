@@ -1,0 +1,12 @@
+import { r1, r2, r3, r4, r5, r6, Ri, Rt, rf } from "./queries";
+export const d1 = r1;
+export const d2 = r2;
+export const d3 = r3;
+export const d4 = r4;
+export const d5 = r5;
+export const d6 = r6;
+export const d10 = {} as Ri;
+export const d11 = { ...({} as Rt) };
+export const d12 = { m: rf };
+export const d13 = rf(r1.a[0]);
+export const d14 = r1.b;
