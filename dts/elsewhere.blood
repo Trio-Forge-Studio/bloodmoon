@@ -9,9 +9,17 @@ pub fn Writer.is_foreign_query(mut w: Writer, a: syntax.Ast, id: u32) -> bool {
     let at = id
     while a.nodes[at].data is .TParen(inner) { at = inner }
     let .TTypeof { expr, .. } = a.nodes[at].data else { return false }
-    if a.file_of(at) == w.file || w.copies { return false }
+    if w.copies { return false }
     let first = first_name(a, expr)
     if !(a.nodes[first].data is .Ident(_)) { return false }
+    if a.file_of(at) == w.file {
+        // What a namespace of this file declares has no name outside it.
+        let sym = w.c.b.of[first]
+        if !w.is_made || sym == check.NO_SYM || w.c.b.syms[sym].decls.len() == 0 { return false }
+        let body = home_of(a, w.c.b.syms[sym].decls[0])
+        if !(a.nodes[a.parent(body)].data is .Namespace { .. }) { return false }
+        if w.c.b.syms[sym].home == check.NO_SYM { return !w.bodies.contains(body) }
+    }
     !w.means_same(a, first, .Value)
 }
 
@@ -39,7 +47,15 @@ pub fn Writer.foreign_query(mut w: Writer, a: syntax.Ast, id: u32, expr: u32, ar
 priv fn Writer.other_name(mut w: Writer, a: syntax.Ast, expr: u32) -> Option<str> {
     let sym = w.entity_sym(a, expr)
     if sym == check.NO_SYM { return .None }
+    let s = w.c.b.syms[sym].clone()
+    if s.kind is .EnumMember {
+        let .Member { object, name, .. } = a.nodes[expr].data else { return .None }
+        let .Some(outer) = w.other_name(a, object) else { return .None }
+        return .Some("$outer.$name")
+    }
     if w.find_name(a, sym, .Value) is .Some(name) { return .Some(name) }
+    // A variable that only a list exports is none that TypeScript looks for in its file.
+    if s.kind is .Const | .Let && !s.exported { return .None }
     w.reach(a, sym, .Value)
 }
 
@@ -117,8 +133,10 @@ priv fn plain_access(a: syntax.Ast, id: u32) -> str {
 /// name it, and it is written as what it takes and gives.
 pub fn Writer.name_of_function(mut w: Writer, a: syntax.Ast, func: u32, shape: check.Shape) -> Option<str> {
     if w.c.b.of.len().to_u32() <= func { return .None }
-    let .Func { name: .Some(n), .. } = a.nodes[func].data else { return .None }
-    let sym = w.c.b.of[n]
+    let .Func { name, .. } = a.nodes[func].data else { return .None }
+    // One that its file gives as the default may have none.
+    let sym = w.c.b.of[name ?? func]
+    if sym == check.NO_SYM { return .None }
     if w.find_name(a, sym, .Value) is .Some(name) { return .Some(name) }
     if w.reach(a, sym, .Value) is .Some(name) { return .Some(name) }
     // One with members is a namespace too, which only has its name.
