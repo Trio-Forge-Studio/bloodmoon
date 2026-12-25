@@ -80,27 +80,26 @@ priv fn Checker.lacking_names(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<str
 /// The intersections `sides` with one of each of the types that say the same of `names`.
 priv fn Checker.few_of(mut c: Checker, a: syntax.Ast, sides: Vec<Side>, names: Vec<str>) -> Vec<u32> {
     let known: Map<u32, str> = Map.new()
-    let kept: Map<Vec<Vec<u32>>, Vec<u32>> = Map.new()
-    let seen: Set<str> = Set.new()
     let out: Vec<u32> = []
+    // `A & (B1 | B2)` comes as `(A & B1) | (A & B2)`: what is met with the same unions is one union again.
+    let beside: Map<Vec<Vec<u32>>, Vec<u32>> = Map.new()
     for side in sides {
+        if side.closed.len() == 1 && side.open.len() > 0 {
+            let all = beside.lookup(side.open) ?? []
+            all.push(side.closed[0])
+            beside.insert(side.open.clone(), all)
+            continue
+        }
         let groups: Vec<Vec<u32>> = side.open.clone()
         for m in side.closed { groups.push([m]) }
-        if !kept.contains(groups) {
-            let few = c.few_members(a, groups, names, mut known)
-            kept.insert(groups.clone(), few)
-        }
-        let whole = kept.lookup(groups) ?? []
-        let key = ""
-        for i in 0..whole.len() {
-            // A member that is one type says what it says; which one it is does not count.
-            if i < side.open.len() { key.push("${whole[i]};") } else {
-                let said = c.said_of(a, whole[i], names, mut known)
-                key.push("$said&")
-            }
-        }
-        for name in c.may_clash(a, groups) { key.push("!$name${c.clash_key(a, whole, name)}") }
-        if seen.insert(move key) { out.push(c.t.intersection(whole)) }
+        let few = c.few_members(a, groups, names, mut known)
+        out.push(c.t.intersection(few))
+    }
+    for open in beside.keys_view() {
+        let groups: Vec<Vec<u32>> = open.clone()
+        groups.push(beside.lookup(open) ?? [])
+        let few = c.few_members(a, groups, names, mut known)
+        out.push(c.t.intersection(few))
     }
     out
 }
@@ -154,8 +153,13 @@ priv fn has_this(a: syntax.Ast, node: u32) -> bool {
 }
 
 /// What `ty` says of `names`, as a text that is the same for types that say the same. One that is no
-/// plain object says something of its own.
-pub fn Checker.said_of(mut c: Checker, a: syntax.Ast, ty: u32, names: Vec<str>, mut known: Map<u32, str>) -> str {
+/// plain object says something of its own, but for a text or a number that meets only objects (`alone`):
+/// which one it is tells a literal nothing.
+pub fn Checker.said_of(mut c: Checker, a: syntax.Ast, ty: u32, names: Vec<str>, alone: bool, mut known: Map<u32, str>) -> str {
+    if alone && (c.t.is_stringy(ty) || c.t.is_numeric(ty)) {
+        let held = [c.has_prop(a, c.t.primitive_of(ty), n) is .Some(_) for n in names]
+        return if held.contains(true) { "#$ty" } else { "a ${c.t.primitive_of(ty)}" }
+    }
     if known.lookup(ty) is .Some(said) { return said }
     let out = "#$ty"
     if c.t.kinds[ty] is .Ref { .. } | .Object(_) && !c.t.is_hollow(ty) && !c.is_list(ty) && ty != ANY_FUNC {

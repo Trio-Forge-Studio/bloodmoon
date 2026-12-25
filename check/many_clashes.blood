@@ -15,11 +15,12 @@ struct Alike {
 /// that they say of `names`, together with whether anything can be them.
 pub fn Checker.few_members(mut c: Checker, a: syntax.Ast, groups: Vec<Vec<u32>>, names: Vec<str>, mut known: Map<u32, str>) -> Vec<u32> {
     let clashing = c.may_clash(a, groups)
-    let out = [c.union_of_each(a, g, names, [], mut known) for g in groups]
+    let alone = [i for i in 0..groups.len() if groups[i].any({ m => c.t.is_primitive(m) })].len() < 2
+    let out = [c.union_of_each(a, g, names, [], alone, mut known) for g in groups]
     if clashing.len() == 0 { return out }
     let open = [i for i in 0..groups.len() if groups[i].len() > 1]
     // With three at once, each type they may clash by is told apart.
-    if open.len() > 2 { return [c.union_of_each(a, g, names, clashing, mut known) for g in groups] }
+    if open.len() > 2 { return [c.union_of_each(a, g, names, clashing, alone, mut known) for g in groups] }
     for i in 0..groups.len() {
         if open.len() < 2 && !open.contains(i) { open.push(i) }
     }
@@ -28,8 +29,8 @@ pub fn Checker.few_members(mut c: Checker, a: syntax.Ast, groups: Vec<Vec<u32>>,
     for i in 0..groups.len() {
         if !open.contains(i) { rest.push([c.held_by(a, groups[i][0], n) for n in clashing]) }
     }
-    let left = c.by_say(a, groups[open[0]], names, clashing, mut known)
-    let right = c.by_say(a, groups[open[1]], names, clashing, mut known)
+    let left = c.by_say(a, groups[open[0]], names, clashing, alone, mut known)
+    let right = c.by_say(a, groups[open[1]], names, clashing, alone, mut known)
     let lefts: Vec<u32> = []
     let rights: Vec<u32> = []
     for x in left {
@@ -45,18 +46,6 @@ pub fn Checker.few_members(mut c: Checker, a: syntax.Ast, groups: Vec<Vec<u32>>,
     }
     out[open[0]] = c.t.union(lefts)
     out[open[1]] = c.t.union(rights)
-    out
-}
-
-/// Something that is the same for types that clash with the same others by `name`.
-pub fn Checker.clash_key(mut c: Checker, a: syntax.Ast, types: Vec<u32>, name: str) -> str {
-    let out = ""
-    for ty in types {
-        for m in c.t.parts(ty) {
-            out.push(held_text(a, [c.held_by(a, m, name)]))
-        }
-        out.push(";")
-    }
     out
 }
 
@@ -111,11 +100,11 @@ priv fn Checker.held_by(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Op
 }
 
 /// One of each of the members of `group` that say the same of `names` and `clashing`, as a union.
-priv fn Checker.union_of_each(mut c: Checker, a: syntax.Ast, group: Vec<u32>, names: Vec<str>, clashing: Vec<str>, mut known: Map<u32, str>) -> u32 {
+priv fn Checker.union_of_each(mut c: Checker, a: syntax.Ast, group: Vec<u32>, names: Vec<str>, clashing: Vec<str>, alone: bool, mut known: Map<u32, str>) -> u32 {
     let told: Set<str> = Set.new()
     let few: Vec<u32> = []
     for m in group {
-        let said = c.said_of(a, m, names, mut known)
+        let said = c.said_of(a, m, names, alone, mut known)
         if clashing.len() > 0 { said.push(held_text(a, [c.held_by(a, m, n) for n in clashing])) }
         if told.insert(move said) { few.push(m) }
     }
@@ -123,12 +112,12 @@ priv fn Checker.union_of_each(mut c: Checker, a: syntax.Ast, group: Vec<u32>, na
 }
 
 /// The members of `group` by what they say of `names`.
-priv fn Checker.by_say(mut c: Checker, a: syntax.Ast, group: Vec<u32>, names: Vec<str>, clashing: Vec<str>, mut known: Map<u32, str>) -> Vec<Alike> {
+priv fn Checker.by_say(mut c: Checker, a: syntax.Ast, group: Vec<u32>, names: Vec<str>, clashing: Vec<str>, alone: bool, mut known: Map<u32, str>) -> Vec<Alike> {
     let at: Map<str, u64> = Map.new()
     let told: Set<str> = Set.new()
     let out: Vec<Alike> = []
     for m in group {
-        let said = c.said_of(a, m, names, mut known)
+        let said = c.said_of(a, m, names, alone, mut known)
         let held: Vec<Option<Prop>> = [c.held_by(a, m, n) for n in clashing]
         if !told.insert("$said|${held_text(a, held)}") { continue }
         if at.lookup(said) is .Some(i) {
