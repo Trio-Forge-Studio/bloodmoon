@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 
 const root = path.join(import.meta.dirname, "..");
 const seeds = [3, 4, 5, 6];
+// A time that is a round number would not be believed at all, so the last two write 1.
 const mistakes = [
 	{
 		title: "files that import a changed one are left alone",
@@ -33,13 +34,13 @@ const mistakes = [
 		title: "a file as long as before is taken for what it was",
 		file: "project/trace.blood",
 		from: "${s.len} ${s.modified.ns} ${s.changed.ns} ",
-		to: "${s.len} 0 ${s.changed.ns - s.changed.ns} ",
+		to: "${s.len} 1 1 ",
 	},
 	{
 		title: "a file as long as before and written at the same time is taken for what it was",
 		file: "project/trace.blood",
 		from: "${s.modified.ns} ${s.changed.ns} ",
-		to: "${s.modified.ns} ${s.changed.ns - s.changed.ns} ",
+		to: "${s.modified.ns} 1 ",
 	},
 ];
 

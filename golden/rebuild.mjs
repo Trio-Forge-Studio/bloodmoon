@@ -142,6 +142,11 @@ function replace(side, f, text, time) {
 }
 /** The file that was last changed without changing its length, as it was before. */
 let older;
+/** What the files held at the last step, and at which step each was last another one. */
+let held = new Map();
+let changed = new Map();
+/** Only a file that stayed the same for a few seconds is ever left unread. */
+const AGED = 8;
 /**
  * Puts `text` in a file that is as long now, in ways that make it look the same as before: the
  * times it was written then, or a new file under its name.
@@ -161,7 +166,8 @@ function disguise(f, text, was) {
 			fs.writeFileSync(path.join(side, f), text, "latin1");
 		}],
 	];
-	const [how, write] = pick(ways);
+	// In place and with the old time is what shows the least.
+	const [how, write] = below(3) === 0 ? ways[1] : pick(ways);
 	const kept = new Map();
 	older = { f, was, text, kept };
 	return [how, side => {
@@ -176,6 +182,8 @@ const isMade = f => !f.includes("node_modules/") && /(^|\/)(out|include|dist|bui
 /** A random change to the project in `dir`: what it is, and what does it to either copy. */
 function edit(dir, first, cases, n, isWrong, given) {
 	const all = files(dir);
+	for (const [f, t] of all) if (held.get(f) !== t && held.size > 0) changed.set(f, n);
+	held = all;
 	const back = older;
 	older = undefined;
 	// An older copy comes back with its old time, as `cp -p` puts it.
@@ -209,7 +217,12 @@ function edit(dir, first, cases, n, isWrong, given) {
 	const declared = texts.filter(f => /^node_modules\/.*\.d\.ts$/.test(f) && !f.includes("transformer"));
 	/** Puts something else for one match of `what` in some file, now and then in one of a package. */
 	const swap = (title, what, by, isHidden = false) => {
-		const places = (declared.length > 0 && below(5) === 0 ? declared : code).flatMap(f => [...all.get(f).matchAll(what)].map(m => [f, m]));
+		let places = (declared.length > 0 && below(5) === 0 ? declared : code).flatMap(f => [...all.get(f).matchAll(what)].map(m => [f, m]));
+		if (isHidden) {
+			const since = ([f]) => changed.get(f) ?? 0;
+			const oldest = Math.min(...places.map(since));
+			places = places.filter(p => since(p) <= Math.max(oldest, n - AGED));
+		}
 		if (places.length === 0) return ["nothing", () => {}];
 		const [f, m] = pick(places);
 		const text = all.get(f);
@@ -307,7 +320,8 @@ function edit(dir, first, cases, n, isWrong, given) {
 		() => swap("another type", /\b(number|string|boolean)\b/g, t => `${t} | undefined`),
 		// As long as before, so that only what the system notes of the file tells that it changed.
 		() => swap("another type", /\b(number|string)\b/g, t => (t === "number" ? "string" : "number"), true),
-		() => swap("another type", /\b(number|string)\b/g, t => (t === "number" ? "string" : "number"), true),
+		() => swap("another digit", /\d/g, t => String((Number(t) + 1) % 10), true),
+		() => swap("another letter", /(?<=")[a-zA-Z](?=[\w ]*")/g, t => (t === t.toLowerCase() ? t.toUpperCase() : t.toLowerCase()), true),
 		() => swap("no export", /\bexport (?=const|function|class|interface|type|enum|abstract)/g, () => ""),
 		() => swap("another export", /(?<=\bexport (const|function|class|interface|type|enum) )\w+/g, t => `${t}${n}`),
 		() => swap("no return type", /\)\s*:\s*[\w<>[\]]+(?=\s*(\{|=>))/g, () => ")"),
@@ -336,6 +350,8 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	const project = isOther ? path.resolve(name) : path.join(here, name, "project");
 	state = seed;
 	older = undefined;
+	held = new Map();
+	changed = new Map();
 	const [again, fresh] = sides;
 	const lay = side => {
 		fs.rmSync(side, { recursive: true, force: true });
