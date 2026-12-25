@@ -35,7 +35,10 @@ Module._extensions[".js"] = (module, file) => {
 	// Without `types`, 5.9.3 takes every package of the type roots and 6 none; roblox-ts refuses "*" there.
 	change("if (!usesWildcardTypes(options)) {\n    return options.types ?? [];", "if (options.types && !usesWildcardTypes(options)) {\n    return options.types ?? [];");
 	change("deduplicate(flatten(options.types.map(", "deduplicate(flatten((options.types ?? [\"*\"]).map(");
-	// Without `esModuleInterop`, it is off in 5.9.3 and on in 6.
+	// What a project does not say is what it was in 5.9.3: see DEFAULTS.md.
 	change("return compilerOptions.esModuleInterop;\n      }\n      return true;", "return compilerOptions.esModuleInterop;\n      }\n      return false;");
+	change("var noUncheckedSideEffectImports = compilerOptions.noUncheckedSideEffectImports !== false;", "var noUncheckedSideEffectImports = compilerOptions.noUncheckedSideEffectImports === true;");
+	change("return target ?? 12 /* LatestStandard */;", "return target ?? 1 /* ES5 */;");
+	change("} else if (options.configFilePath) {\n    commonSourceDirectory = getDirectoryPath", "} else if (options.composite && options.configFilePath) {\n    commonSourceDirectory = getDirectoryPath");
 	module._compile(text, file);
 };

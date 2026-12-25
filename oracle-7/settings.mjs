@@ -15,9 +15,13 @@
 // - TS2497, of `import * as f` and `import { f }` of `export =` a function or class: gone in 7, whatever the setting.
 //   WE HELP: types.mjs takes a file that has it from 6.0.3, all of it.
 // - `ignoreDeprecations`: left out.
-// Old defaults that 7 has changed, written out:
+// - `target: ES5`, which is also what 5.9.3 takes when a project does not say it: ES2015. WE HELP: types.mjs takes from 6.0.3 what
+//   ES5 changes.
+// Old defaults that 7 has changed, written out (all of them are in DEFAULTS.md):
 // - `types`: `*`, every package of the type roots.
 // - `noUncheckedSideEffectImports`: false.
+// - `rootDir`: 7 takes the folder of the settings and 5.9.3 the one that all files share, and 7 says so (TS5011) when there is an
+//   `outDir`. Nothing is written here, so without `rootDir` what says where to write is left out.
 // `noEmit` stays what the project says: with it both keep back what guards the JavaScript they write, such as a variable `exports`
 // (TS2441), and 5.9.3 says that of most projects. Nobody asks for files here. What 7 says there and 5.9.3 does not:
 // - TS2441 of the name `Object`, as in `import Object from "@rbxts/object-utils"`. WE HELP: types.mjs drops it.
@@ -80,6 +84,11 @@ export function translated(ts, config) {
 		delete now.baseUrl;
 		now.paths = paths;
 	}
+	if ((old.target ?? ts.ScriptTarget.ES5) <= ts.ScriptTarget.ES5) {
+		now.target = "es2015";
+		notes.push("target ES5: ES2015 (7 has no ES5)");
+	}
+	if (old.rootDir === undefined) for (const k of ["outDir", "declarationDir", "sourceRoot", "mapRoot"]) delete now[k];
 	if (!old.types) now.types = ["*"];
 	now.noUncheckedSideEffectImports = old.noUncheckedSideEffectImports ?? false;
 	return { json: JSON.stringify({ compilerOptions: now, files: all.fileNames.map(relative) }, undefined, "\t"), notes };

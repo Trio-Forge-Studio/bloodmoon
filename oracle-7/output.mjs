@@ -50,8 +50,12 @@ const target = {
 	field: "class K { b = this.a; constructor(readonly a: number) {} }\nprint(K);",
 	root: "class A {}\nclass K extends A { b = 1; constructor(x: boolean) { if (x) { super(); } else { super(); } } }\nprint(K);",
 	static: 'class K { static length = 1; static name = "a"; }\nprint(K);',
+	block: "function f(a: number, ...b: number[]) { { function g() {} g(); } return b; }\nprint(f(1));",
+	loops: "function* g() { yield 1; }\nfor (const a of [1, 2]) print(a, [...g()]);\nprint({ get a() { return 1; } }.a);",
 	again: "class A { x: unknown = 1; }\nclass K extends A { x!: number; }\nprint(K);",
 };
+/** What a project may leave unsaid. */
+const unsaid = { side_effect: 'import "./missing";\nprint(1);', json: { "main.ts": 'import j from "./j.json";\nprint(j);', "j.json": '{ "a": 1 }\n' } };
 /** Helpers of `tslib`, which is not there. A file asks for it once, so each has a program of its own. */
 const helpers = {
 	nothing: "export const a = 1;",
@@ -124,6 +128,10 @@ const modules = {
 /** The settings, and the programs that are asked with them. */
 const projects = {
 	names: [{}, { ...names, ...target, ...modules, ...apart }],
+	names_es5: [{ target: "ES5" }, { ...names, ...target }],
+	no_target: [{ target: undefined }, { ...names, ...target }],
+	unsaid: [{ resolveJsonModule: undefined }, unsaid],
+	unsaid_root: [{ rootDir: undefined, rootDirs: ["only"] }, { only: "print(1);" }],
 	names_es2015: [{ target: "ES2015" }, { ...names, ...target }],
 	names_es2017: [{ target: "ES2017" }, { ...names, ...target }],
 	names_es2021: [{ target: "ES2021" }, { ...names, ...target }],
@@ -161,8 +169,11 @@ try {
 		if (args.length && !args.includes(name)) continue;
 		const { code, stdout, stderr } = await run(name, project);
 		const lines = stdout.trimEnd().split("\n");
-		console.log(`${name}: ${code === 0 ? "as 5.9.3" : "NOT as 5.9.3"}; ${lines.at(-1)}`);
-		if (code === 0) continue;
+		// The settings themselves may give no error either: TS5011, TS5108 and the like.
+		const refused = /; [67] .*\bTS5\d{3}\b/.test(lines.at(-2));
+		const same = code === 0 && !refused;
+		console.log(`${name}: ${same ? "as 5.9.3" : "NOT as 5.9.3"}; ${refused ? lines.at(-2) : lines.at(-1)}`);
+		if (same) continue;
 		process.exitCode = 1;
 		console.log(lines.length > 2 ? lines.slice(0, -2).join("\n") : stderr);
 	}

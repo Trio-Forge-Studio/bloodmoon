@@ -144,39 +144,41 @@ const own = parsed(five, config);
 const before = opened(five, own, version === "5" && !asIs && !comparing);
 const all = places(before.program);
 
-const interop = own.options.esModuleInterop === true;
+/** What 6.0.3 is told and 7 cannot be: what the project says, or 5.9.3 where it says nothing. */
+const { esModuleInterop = false, target = 1, downlevelIteration } = own.options;
+const its = { esModuleInterop, target: Math.max(target, 1), downlevelIteration };
 
 /**
- * What 7 says, `now`, mended with 6.0.3, which still knows what 7 dropped: what `esModuleInterop` changes when it is off, the
- * helpers that are missing, and all of a file that has TS2497, `import * as f` of `export =` a function or class.
+ * What 7 says, `now`, mended with 6.0.3, which still knows what 7 dropped: what `esModuleInterop` changes when it is off, and a target
+ * of ES5, the helpers that are missing, and all of a file that has TS2497, `import * as f` of `export =` a function or class.
  */
 function mended(now) {
-	const its = askSix(interop);
-	const on = interop ? its : askSix(true);
+	const right = askSix(its);
+	const on = its.esModuleInterop && its.target > 1 ? right : askSix({ ...its, esModuleInterop: true, target: Math.max(its.target, 2) });
 	const key = e => `${slashes(e.file ?? "")} ${e.start} ${e.code}`;
-	const [with_, without] = [on, its].map(a => new Set(a.errors.map(key)));
-	const refused = new Set(its.errors.filter(e => e.code === 2497).map(e => slashes(e.file)));
+	const [with_, without] = [on, right].map(a => new Set(a.errors.map(key)));
+	const refused = new Set(right.errors.filter(e => e.code === 2497).map(e => slashes(e.file)));
 	const theirs = e => e.code === 2354 || e.code === 2343 || refused.has(slashes(e.file ?? ""));
 	const kept = now.errors.filter(e => !theirs(e) && (without.has(key(e)) || !with_.has(key(e))));
 	return {
-		types: now.types.map((t, i) => (on.types[i] === its.types[i] && !refused.has(all[i].file.fileName) ? t : its.types[i])),
-		errors: [...kept, ...its.errors.filter(e => theirs(e) || !with_.has(key(e)))],
+		types: now.types.map((t, i) => (on.types[i] === right.types[i] && !refused.has(all[i].file.fileName) ? t : right.types[i])),
+		errors: [...kept, ...right.errors.filter(e => theirs(e) || !with_.has(key(e)))],
 	};
 }
 
 const ask = () => {
 	if (version === "7") return mended(seven(all));
 	if (version === "5") return old(five, comparing ? opened(five, own, !asIs) : before, all);
-	return askSix(interop);
+	return askSix(its);
 };
 
-function askSix(esModuleInterop) {
+function askSix(more) {
 	const six = require("typescript-6");
 	const { json, notes } = translated(five, config);
 	if (version === "6") for (const n of notes) console.error(`settings: ${n}`);
 	const told = six.parseJsonConfigFileContent(JSON.parse(json), six.sys, dir);
 	// 6.0.3 orders the members of a union as 7 does when it is told to.
-	return old(six, opened(six, { ...told, options: { ...told.options, esModuleInterop, ignoreDeprecations: "6.0", stableTypeOrdering: true } }, !asIs), all);
+	return old(six, opened(six, { ...told, options: { ...told.options, ...more, ignoreDeprecations: "6.0", stableTypeOrdering: true } }, !asIs), all);
 }
 
 const where = (file, start) => {
