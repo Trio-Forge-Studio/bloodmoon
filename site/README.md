@@ -71,8 +71,8 @@ the tests. For Flamework, keep the file name the identifiers were made from (`se
 comes from `src/services.ts`). The `-- Compiled with roblox-ts …` line is always left out.
 
 A few pieces are typed in, since no fixture has them: configuration files, commands, and short code in
-`packages`, `flamework`, `react`, `transformers` and `build-and-watch`. Run them again when you
-change them.
+`packages`, `flamework`, `react`, `transformers`, `build-and-watch`, `test`, `lint`, `format` and `places`. Run them
+again when you change them. `<Printed>` shows such output as a terminal does.
 
 ### At each release
 
@@ -80,7 +80,10 @@ The pages describe the last release, not `main`. The foot of each page names it,
 Read these again before a release goes out:
 
 - `limits`, and "Not yet" in `flamework` and `configuration`: what is missing.
-- `command-line`: a command that is new.
+- `command-line`: a command that is new. The options of `test`, `lint`, `fmt`, `pack`, `sourcemap` and `serve` are typed in there.
+- `test`, `lint`, `format`, `places`: what each cannot do. `docs/lint.md`, `docs/format.md`, `docs/rojo.md` and
+  `testing/notes/` have it. `format` also has figures and a version of Prettier.
+- `places`, `introduction`, `limits`, `problems`: whether `serve` is still a trial.
 - `first-game`: follow it once in an empty folder, word for word.
 
 ### When a page moves

@@ -1,0 +1,163 @@
+---
+title: Find mistakes
+description: "bloodmoon lint finds code that builds but is probably wrong: read what it says, let it repair what it can, choose the rules in bloodmoon.json."
+---
+
+import { Printed } from "../../../components/docs";
+import { repo } from "../../../lib/site";
+
+At the end of this page, one command tells you of code that builds but is probably wrong, and repairs a part of it by
+itself.
+
+The build only refuses what cannot work. It says nothing of a variable that nobody uses, or of the old `wait()`. A program that
+looks for such things is called a linter. The usual one for TypeScript is ESLint. `bloodmoon lint` has the rules that
+roblox-ts projects use with it, and many of the general ones, under the same names. It needs nothing else installed.
+
+## 1. Something to find
+
+We continue with the game of [Your first game](/docs/first-game/). Add the file `src/shared/night.ts`:
+
+```ts title="src/shared/night.ts"
+const Lighting = game.GetService("Lighting");
+
+/** Waits a while, then makes it night. */
+export function nightAfter(seconds: number, reason: string) {
+	let hour = 0;
+	wait(seconds);
+	Lighting.ClockTime = hour;
+}
+```
+
+It builds without an error, and it works.
+
+## 2. Run it
+
+```sh
+npx bloodmoon lint
+```
+
+<Printed
+	lines={[
+		"src/shared/night.ts:4:45 - error @typescript-eslint/no-unused-vars: 'reason' is defined but never used.",
+		"",
+		"4 export function nightAfter(seconds: number, reason: string) {",
+		"                                              ~~~~~~",
+		"",
+		"src/shared/night.ts:5:7 - error prefer-const: 'hour' is never reassigned. Use 'const' instead.",
+		"",
+		"5   let hour = 0;",
+		"        ~~~~",
+		"",
+		"src/shared/night.ts:6:3 - error roblox-ts/prefer-task-library: Use task.wait() instead of wait() for better performance.",
+		"",
+		"6   wait(seconds);",
+		"    ~~~~",
+		"",
+		"Found 3 errors and 0 warnings.",
+	]}
+/>
+
+Each one has the file, the line, the name of the rule, and what is wrong. When there is nothing to say, nothing is printed.
+
+It changes nothing by itself, and `npm run build` goes on working. It also leaves errors of the types to the build, so run both.
+
+## 3. Let it repair
+
+```sh
+npx bloodmoon lint --fix
+```
+
+`--fix` repairs what it can and tells you of the rest. Two of the three are gone:
+
+```ts title="src/shared/night.ts"
+export function nightAfter(seconds: number, reason: string) {
+	const hour = 0;
+	task.wait(seconds);
+	Lighting.ClockTime = hour;
+}
+```
+
+The third is for you to decide: use `reason`, or take it out. `--fix` leaves out a repair that would break your code.
+
+Commit your work before you run it, so that you can see what it changed.
+
+## Mistakes it finds in Roblox code
+
+| Rule | What it is about |
+|---|---|
+| `roblox-ts/lua-truthiness` | `if (coins)` when `coins` is a number or a text. [0 and the empty text](/docs/typescript-to-luau/#numbers-and-texts-as-a-condition) are easy to forget there |
+| `roblox-ts/no-array-pairs` | `pairs(list)` with an array: the numbers it gives start at 1 and not at 0 |
+| `roblox-ts/prefer-task-library` | The old `wait`, `delay` and `spawn`, instead of those of `task` |
+| `roblox-ts/size-method` | `list.length`, where Roblox has `list.size()` |
+| `@typescript-eslint/no-unused-vars` | A name that nobody uses |
+| `no-fallthrough` | A `case` that runs on into the next one |
+
+<p>The <a href={`${repo}/blob/main/docs/lint.md`}>list of all rules</a> says which are on, which <code>{"--fix"}</code> repairs, and which options they take.</p>
+
+## Choose the rules
+
+You need no settings. To change something, make a file `bloodmoon.json` beside `tsconfig.json`:
+
+```json title="bloodmoon.json"
+{
+	"lint": {
+		"rules": {
+			"@typescript-eslint/no-unused-vars": "warn",
+			"prefer-const": "off"
+		},
+		"ignores": ["src/generated"]
+	}
+}
+```
+
+- `"error"` reports it, and the command ends with 1. `"warn"` reports it as a warning, and the command can still end with 0.
+  `"off"` does not report it.
+- `ignores` lists files and folders to leave alone.
+- `"recommended": false` switches off all rules but those you name.
+
+Some rules take options, in a list as with ESLint: `["error", { "allowAsStatement": true }]`.
+
+## Allow it in one place
+
+Write a comment on the line before:
+
+```ts
+// eslint-disable-next-line roblox-ts/prefer-task-library -- the old one is wanted here
+wait(seconds);
+```
+
+What follows `--` is the reason, for whoever reads the code later. `// eslint-disable-line` stands on the line itself, and
+`/* eslint-disable */` at the top of a file is for all of it. When a comment allows something that does not happen, you get a
+warning, and `--fix` takes the comment out.
+
+## Only some files
+
+```sh
+npx bloodmoon lint src/server
+npx bloodmoon lint src/shared/night.ts src/client
+```
+
+`--json` prints the problems as [JSON](/docs/errors/#json), for other programs.
+
+## If you use ESLint already
+
+- **The names of the rules, their texts and the comments are the same.** What you know still holds.
+- **Your ESLint configuration is not read.** Write what differs from the usual into `bloodmoon.json`.
+- **Plugins of ESLint cannot be loaded.** If you need one, or a rule that is not here, run ESLint beside `bloodmoon lint`.
+- **ESLint complains of a rule it does not know** in its own comments. Write `bloodmoon-disable-next-line` for those that are only
+  for Bloodmoon: ESLint does not look at them.
+
+## If it does not work
+
+**`there is no rule "…"`.** The name in `bloodmoon.json` is misspelled, or it is a rule that Bloodmoon does not have. The others
+run all the same.
+
+**`unknown section "…", expected lint, format, test`.** The rules are not inside `"lint"`, or it is misspelled.
+
+**`Unknown argument: lint`.** Your Bloodmoon is older than this page. Update it with `npm install --save-dev bloodmoon@latest`.
+
+| The command ends with | |
+|---|---|
+| `0` | No error. There may be warnings |
+| `1` | At least one error |
+| `2` | It could not look: a wrong option, or settings that mean nothing |

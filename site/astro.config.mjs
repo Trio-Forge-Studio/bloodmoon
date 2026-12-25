@@ -90,9 +90,13 @@ export default defineConfig({
 					items: [
 						page("Build and watch", "build-and-watch"),
 						page("See it in Studio", "studio"),
+						page("Test your code", "test"),
+						page("Find mistakes", "lint"),
+						page("Format your code", "format"),
 						page("Packages from npm", "packages"),
 						page("Flamework", "flamework"),
 						page("UI with React", "react"),
+						page("Places, models and sourcemaps", "places"),
 						page("Build on GitHub Actions", "github-actions"),
 					],
 				},
