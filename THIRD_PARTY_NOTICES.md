@@ -20,6 +20,8 @@ project's license and copyright notice follows in full.
 | [dotenv](https://github.com/motdotla/dotenv) | 8.6.0 | BSD-2-Clause | How `env/variables.blood` reads a `.env` file, translated from it |
 | [git-repo-info](https://github.com/rwjblue/git-repo-info) | 2.1.1 | MIT | `debug/git.blood`, translated from it |
 | [Hashids](https://github.com/niieani/hashids.js) | 2.3.0 | MIT | `encode` for one number, in `flamework/hashids.blood` |
+| [eslint-plugin-roblox-ts](https://github.com/roblox-ts/eslint-plugin-roblox-ts) | 1.5.0 | MIT | What the rules `roblox-ts/…` of `bloodmoon lint` look for, and their messages |
+| [ESLint](https://github.com/eslint/eslint) | 10.17.0 | MIT | How `bloodmoon lint` reads settings and comments and orders problems and fixes, and the message about a comment |
 | [Jest](https://github.com/jestjs/jest) | 28 | MIT | The wording of the messages of `bloodmoon test`, in `testing/luau` |
 | [Jest Roblox](https://github.com/rbxts-js/jest-roblox) | 3.16.0 | MIT | How matchers and mocks behave in Luau, which `testing/luau` follows |
 | [@rbxts/types](https://github.com/roblox-ts/types) | 1.0.965 | MIT | The names of methods, events and callbacks in `testing/luau/roblox/names.luau`, made from its declarations |
@@ -332,6 +334,54 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## eslint-plugin-roblox-ts
+
+```text
+Copyright (c) 2025-PRESENT roblox-ts
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## ESLint
+
+```text
+Copyright OpenJS Foundation and other contributors, <www.openjsf.org>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```
 
 ## Jest
