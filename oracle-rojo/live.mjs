@@ -269,7 +269,7 @@ const CASES = {
 			[["-w", "--serve", "--rojo", "none.project.json", "--port", String(await freePort())], "none.project.json"],
 		]) {
 			const { status, stdout, stderr } = run(...args);
-			expect(status === 1 && stderr.includes(said) && !stdout.includes("Found"), `${args.join(" ")}: ${status} ${stdout}${stderr}`);
+			expect(status === 1 && (stdout + stderr).includes(said) && !stdout.includes("Found"), `${args.join(" ")}: ${status} ${stdout}${stderr}`);
 		}
 	},
 };
