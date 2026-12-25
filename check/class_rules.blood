@@ -49,7 +49,7 @@ pub fn Checker.class_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
         if c.keyword_base(i, word) { continue }
         let ty = c.type_node(a, i)
         if ty == ANY { continue }
-        let is_class = c.t.kinds[ty] is .Ref { sym: other, .. } && c.b.syms[other].kind is .Class
+        let is_class = c.t.kinds[ty] is .ClassOf { .. } || (c.t.kinds[ty] is .Ref { sym: other, .. } && c.b.syms[other].kind is .Class)
         if c.can_be_base(a, ty) {
             let _ = c.compare(a, id, sym, ty, if is_class { 2720 } else { 2420 })
         } else {
@@ -181,9 +181,10 @@ priv fn Checker.check_override(mut c: Checker, a: syntax.Ast, node: u32, sym: u3
     }
     let .Some(base) = c.class_base(a, sym) else { return }
     let from = if fixed { base.ctor } else { base.instance }
-    if c.prop(a, from, name) is .None {
-        c.report(node, 4113, "This member cannot have an 'override' modifier because it is not declared in the base class '${c.shown(a, base.instance)}'.")
-    }
+    if c.prop(a, from, name) is .Some(_) { return }
+    let text = "This member cannot have an 'override' modifier because it is not declared in the base class '${c.shown(a, base.instance)}'."
+    let known = [p.name.clone() for p in c.prop_names(a, from)]
+    if syntax.closest(name, known) is .Some(near) { c.report(node, 4117, "$text Did you mean '$near'?") } else { c.report(node, 4113, text) }
 }
 
 /// Reports a static member that uses its class's type parameters.
@@ -318,6 +319,7 @@ priv fn Checker.kept_together(mut c: Checker, a: syntax.Ast, members: Vec<u32>, 
 priv fn Checker.has_body(mut c: Checker, a: syntax.Ast, members: Vec<u32>, i: u64, names: Vec<str>) {
     let m = members[i]
     if is_abstract(a, m) { return c.kept_together(a, members, i, names) }
+    if a.nodes[m].data is .Ctor { mods, .. } && mods.is_abstract { return }
     if !(a.nodes[m].data is .CMethod { opt: false, .. } | .Ctor { .. }) || !stands_alone(a, members, i, names) { return }
     if a.nodes[m].data is .CMethod { mods, .. } && mods.declared { return }
     let is_ctor = a.nodes[m].data is .Ctor { .. }
@@ -354,6 +356,10 @@ priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: 
     let missing: Vec<str> = []
     let why = ""
     let wants = c.gather(a, base, own, true)
+    if c.t.kinds[base] is .ClassOf { .. } && c.prop(a, own, "prototype") is .None {
+        whole = true
+        missing.push("prototype")
+    }
     for p in wants {
         let .Some(mine) = c.prop(a, own, p.name) else {
             if !p.opt {
@@ -382,7 +388,15 @@ priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: 
         c.blame_member(a, id, sym, base, mine, p, mut blamed)
         if why == "" { why = c.at_property(a, p.name, given, wanted) }
     }
-    if c.calls_of(a, base).len() > c.calls_of(a, own).len() { whole = true }
+    // What an instance is called or built with, which only an interface of the same name gives it.
+    let unmet: Option<(u32, bool)> = .None
+    for built in [false, true] {
+        let asked = if built { c.news_of(a, base) } else { c.calls_of(a, base) }
+        let held = if built { c.news_of(a, own) } else { c.calls_of(a, own) }
+        if asked.len() <= held.len() { continue }
+        whole = true
+        if unmet is .None && why == "" { unmet = .Some((asked[0], built)) }
+    }
     let wanted = c.indexes_of(a, base)
     let by_text = wanted.any({ i => i.key == STR })
     for want in wanted {
@@ -409,6 +423,7 @@ priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: 
     let told = c.compared_base(a, mine)
     let short = if told == mine { name } else { c.shown(a, told) }
     let shown = c.shown(a, base)
+    if unmet is .Some(sig) { why = "\n  Type '$short' provides no match for the signature '${c.shown_sig(a, sig.0, sig.1)}'." }
     if missing.len() == 1 {
         why = "\n  Property '${missing[0]}' is missing in type '$short' but required in type '$shown'."
     } else if missing.len() > 1 {
@@ -469,6 +484,6 @@ priv fn Checker.compare_statics(mut c: Checker, a: syntax.Ast, id: u32, sym: u32
 
 /// The lines about a property whose type does not fit.
 priv fn Checker.at_property(mut c: Checker, a: syntax.Ast, name: str, given: u32, wanted: u32) -> str {
-    let under = c.beneath(a, given, wanted, true)
-    "\n  Types of property '$name' are incompatible.${under.replace("\n", "\n  ")}"
+    let text = c.explain_property(a, name, given, wanted)
+    "\n  ${text.replace("\n", "\n  ")}"
 }
