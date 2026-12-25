@@ -4,8 +4,9 @@
 
 - Bloodmoon itself runs faster: builds of our benchmark games took 12 to 21 % less processor time on Linux. In watch mode,
   the build after a save looks at far fewer files: 0.68 s instead of 0.82 s for a game of 2,401 files on Windows.
-- On Linux, a build started with `npm run` or `npx` leans on the last one also where `bloodmoon` is installed twice, in the
-  project and globally. Until now each of them was a full build there, without a word. macOS probably has this fault still.
+- On Linux and macOS, a build started with `npm run` or `npx` leans on the last one also where `bloodmoon` is installed twice,
+  in the project and globally. Until now each of them was a full build there, without a word. Where Bloodmoon still cannot
+  keep a build because it does not find its own file, it says so.
 - After a Bloodmoon build, roblox-ts with `incremental` or `composite` builds everything once instead of leaving old Luau
   in place. So you can go back to roblox-ts in the same folder without deleting anything.
 - It follows `erasableSyntaxOnly` in `tsconfig.json`.
