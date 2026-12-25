@@ -13,12 +13,15 @@ priv struct IgnoreRule {
     regex: Regex
     /// Begins with `!`.
     is_kept: bool
+    /// What a path must have in it to match, in small letters, or "" when nothing is known. Few
+    /// paths have it, and so few need the expression.
+    needs: str
 }
 
 pub fn IgnoreRules.new(text: str) -> IgnoreRules fails { BadGlob } {
     let rules: Vec<IgnoreRule> = []
     for line in text.replace("\r\n", "\n").split("\n") {
-        if ignore_rule(line)? is .Some(rule) { rules.push(IgnoreRule { regex: rule.regex.clone(), is_kept: rule.is_kept }) }
+        if ignore_rule(line)? is .Some(rule) { rules.push(IgnoreRule { regex: rule.regex.clone(), is_kept: rule.is_kept, needs: rule.needs.clone() }) }
     }
     IgnoreRules { rules: move rules, folders: Map.new() }
 }
@@ -26,23 +29,30 @@ pub fn IgnoreRules.new(text: str) -> IgnoreRules fails { BadGlob } {
 /// Whether a path is ignored. It is relative to the folder of the file, and has `/` between its
 /// parts. What stands in an ignored folder is ignored, whatever other rules say.
 pub fn IgnoreRules.ignores(mut r: IgnoreRules, path: str) -> bool {
+    let small = ascii_small(path)
     for i in 0..path.len() {
         if path.byte(i) != '/' || i + 1 == path.len() { continue }
         let folder = path[..i + 1].clone()
         let known = r.folders.lookup(folder)
-        let is_ignored = known ?? r.last_word(folder)
+        let is_ignored = known ?? r.last_word(folder, small[..i + 1])
         if known is .None { r.folders.insert(folder, is_ignored) }
         if is_ignored { return true }
     }
-    r.last_word(path)
+    r.last_word(path, small)
 }
 
-/// What the last rule that matches says.
-priv fn IgnoreRules.last_word(r: IgnoreRules, path: str) -> bool {
+priv fn ascii_small(text: str) -> str {
+    let out = std.bytes.of_str(text)
+    for c in mut out { c = std.text.ascii_lower(c) }
+    std.text.from_utf8_lossy(out)
+}
+
+/// What the last rule that matches says. `small` is the path in small letters.
+priv fn IgnoreRules.last_word(r: IgnoreRules, path: str, small: str) -> bool {
     let i = r.rules.len()
     while i > 0 {
         i -= 1
-        if r.rules[i].regex.test(path) { return !r.rules[i].is_kept }
+        if small.contains(r.rules[i].needs) && r.rules[i].regex.test(path) { return !r.rules[i].is_kept }
     }
     false
 }
@@ -60,7 +70,18 @@ priv fn ignore_rule(line: str) -> Option<IgnoreRule> fails { BadGlob } {
     if body.starts_with(r"\!") || body.starts_with(r"\#") { body = body[1..].clone() }
     let source = ignore_source(body)?
     let regex = Regex.new(source, true) catch { BadRegex { .. } => fail BadGlob { why: "`$line` is not supported" } }
-    .Some(IgnoreRule { regex, is_kept })
+    .Some(IgnoreRule { regex, is_kept, needs: needed_text(body) })
+}
+
+/// The longest piece of a pattern that stands for itself.
+priv fn needed_text(pattern: str) -> str {
+    let best = ""
+    // A set or a backslash gives the signs in it another meaning.
+    if pattern.contains("[") || pattern.contains("\\") { return best }
+    for part in pattern.replace("*", "/").replace("?", "/").split("/") {
+        if part.len() > best.len() && part.is_ascii() { best = ascii_small(part) }
+    }
+    best
 }
 
 /// Without the spaces at the end, but for one that a backslash keeps.

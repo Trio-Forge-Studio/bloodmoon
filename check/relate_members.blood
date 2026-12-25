@@ -24,6 +24,7 @@ pub fn Checker.relate_props(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: 
     let every = (rel == Rel.Sub || rel == Rel.StrictSub) && c.literal_node(x) == 0 && !(source is .Tuple { .. })
     // The types of those `x` lacks are not needed, and there can be hundreds.
     let wanted = c.prop_names(a, y)
+    // Which are there, before the type of any is read.
     let mine: Vec<Option<Prop>> = []
     for p in wanted {
         let have = c.function_head(a, x, p.name)
@@ -49,8 +50,10 @@ pub fn Checker.relate_props(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: 
 }
 
 /// Compares the member `want` of `y` with `have` of `x`, both without their types: those are read
-/// when TypeScript does, that of `y` first.
+/// when TypeScript does, that of `y` first, and neither when a modifier tells already.
 priv fn Checker.relate_member(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, have: Prop, want: Prop, state: u8) -> u8 {
+    if !c.heads_fit(a, rel, have, want) { return NO }
+    if have.decl != want.decl && is_private_member(a, want.decl) { return YES }
     let lax = rel == Rel.Compare
     if have.decl == want.decl && c.t.kinds[x] is .Ref { .. } && c.t.kinds[y] is .Ref { .. } && c.is_one_member(a, have.decl) { return YES }
     let to = c.prop(a, y, want.name) ?? want.clone()
@@ -61,13 +64,17 @@ priv fn Checker.relate_member(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y
 }
 
 pub fn Checker.relate_prop(mut c: Checker, a: syntax.Ast, rel: Rel, have: Prop, want: Prop, lax: bool, state: u8) -> u8 {
-    if rel == Rel.StrictSub && have.readonly && !want.readonly { return NO }
-    if !c.access_fits(a, have.decl, want.decl) { return NO }
+    if !c.heads_fit(a, rel, have, want) { return NO }
     if have.decl != want.decl && is_private_member(a, want.decl) { return YES }
     let open = want.ty == ANY || (want.ty == UNKNOWN && rel != Rel.StrictSub)
     let out = if open || (have.ty == want.ty && have.opt == want.opt) { YES } else { c.relate(a, rel, c.own_type(have), c.own_type(want), BOTH_SIDES, state) }
     if out != NO && !lax && have.opt && !want.opt { return NO }
     out
+}
+
+/// What `relate_prop` tells from the declarations alone.
+pub fn Checker.heads_fit(mut c: Checker, a: syntax.Ast, rel: Rel, have: Prop, want: Prop) -> bool {
+    !(rel == Rel.StrictSub && have.readonly && !want.readonly) && c.access_fits(a, have.decl, want.decl)
 }
 
 pub fn Checker.relate_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, news: bool, state: u8) -> u8 {
@@ -466,16 +473,16 @@ priv fn least_of(marks: Vec<Elem>) -> u64 {
 
 /// The same as `function_prop`, without the type.
 priv fn Checker.function_head(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
-    if c.has_prop(a, ty, name) is .Some(p) { return .Some(p) }
-    let sym = c.b.lib_type("Function")
-    if sym == NO_SYM || (c.calls_of(a, ty).len() == 0 && c.news_of(a, ty).len() == 0) { return .None }
-    let whole = c.t.reference(sym, "Function", [])
-    if whole == ty { .None } else { c.has_prop(a, whole, name) }
+    if c.has_prop(a, ty, name) is .Some(p) { .Some(p) } else { c.member_of_function(a, ty, name) }
 }
 
 /// The property `name` of `ty`. What can be called also has those of `Function`.
 pub fn Checker.function_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
-    if c.prop(a, ty, name) is .Some(p) { return .Some(p) }
+    if c.prop(a, ty, name) is .Some(p) { .Some(p) } else { c.member_of_function(a, ty, name) }
+}
+
+/// The property `name` of `Function`, when `ty` can be called and is not `Function` itself.
+pub fn Checker.member_of_function(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
     let sym = c.b.lib_type("Function")
     if sym == NO_SYM || (!c.can_call(a, ty) && c.news_of(a, ty).len() == 0) { return .None }
     let whole = c.t.reference(sym, "Function", [])

@@ -1,7 +1,7 @@
 # Rules of a project's own: a design
 
-A design of 2026-12-24 for [the linter](lint.md). Nothing here is built yet, and
-[what is decided](#decided) stands near the end. The words "measured" and "cited" say where a
+A design of 2026-12-24 for [the linter](lint.md). [The first step](#the-first-step) is built, and
+[lint.md](lint.md#rules-of-your-own) says how to use it. [What is decided](#decided) stands near the end. The words "measured" and "cited" say where a
 figure is from; [the last part](#how-the-figures-were-made) says how it was made.
 
 ## In short
@@ -438,7 +438,7 @@ a file that disables one of our custom rules gets an error from ESLint. `bloodmo
 
 ## What to build, in order
 
-1. Patterns with types and a message.
+1. Patterns with types and a message. Built.
 2. `inside`, `has`, `text`, `files`, and `fix`. Then `valid` and `invalid` with `--test-rules`.
 3. The built-in rule for imports across folders.
 4. Wait. Look at which rules people ask for and cannot write.
@@ -456,6 +456,18 @@ a file that disables one of our custom rules gets an error from ESLint. `bloodmo
 
 It is done when `game/no-player-key` works on the benchmark game, with a wrong type name reported at its
 place in `bloodmoon.json`.
+
+**Built**, in other files, as `lint/pattern.blood` has the regular expressions of options: `lint/shape.blood` reads a
+pattern and compares it, `lint/own_rules.blood` has the rest, and `settings/places.blood` finds places in
+`bloodmoon.json`. What was open above and is settled now:
+
+- Own rules are not in the enum of rules, and `Active` is as it was. They have a list of their own in `Config`, sorted
+  by what their patterns begin with, so that a node is only compared with those that can fit it.
+- The checker says itself what is wrong with a type: `Cannot find name 'Plyer'. Did you mean 'Player'?`
+- `never` does not fit a type, as `any` does not: such code never has a value.
+- A pattern without type arguments finds code that has some.
+- `find` cannot be a hole alone, which would be every expression. `$X;` is a statement, and can.
+- The hidden file is in the program behind all others, and is checked last. Without `types` there is none.
 
 ## Decided
 

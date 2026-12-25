@@ -47,7 +47,7 @@ pub fn skip_spaces(s: [u8], at: i64) -> i64 { skip(s, at, BLANK) }
 pub fn skip_spaces_back(s: [u8], at: i64) -> i64 { skip_back(s, at, BLANK) }
 
 /// Whether U+2028 or U+2029, which JavaScript takes for line breaks, begins at `at`.
-priv fn wide_break(s: [u8], at: i64) -> bool { char_at(s, at) == 0xE2 && char_at(s, at + 1) == 0x80 && (char_at(s, at + 2) == 0xA8 || char_at(s, at + 2) == 0xA9) }
+pub fn wide_break(s: [u8], at: i64) -> bool { char_at(s, at) == 0xE2 && char_at(s, at + 1) == 0x80 && (char_at(s, at + 2) == 0xA8 || char_at(s, at + 2) == 0xA9) }
 
 /// Steps over one line break.
 pub fn skip_newline(s: [u8], at: i64) -> i64 {
@@ -148,7 +148,7 @@ pub fn trim_end(s: str) -> view str {
         if c < 128 { break }
         let from = s.floor_char_boundary(end - 1)
         let wide = std.text.decode_char(s, from).c
-        if !syntax.is_white(wide) && !syntax.is_line_break(wide) { break }
+        if !is_js_space(wide) { break }
         end = from
     }
     s[0..end]
@@ -164,10 +164,33 @@ pub fn trim_start(s: str) -> view str {
         }
         if c < 128 { break }
         let found = std.text.decode_char(s, from)
-        if !syntax.is_white(found.c) && !syntax.is_line_break(found.c) { break }
+        if !is_js_space(found.c) { break }
         from += syntax.utf8_len(found.c)
     }
     s[from..]
+}
+
+/// Where in `from..to` the first character stands that is no white space to JavaScript, or `to`.
+pub fn skip_white(s: [u8], from: u64, to: u64) -> u64 {
+    let i = from
+    while i < to {
+        let c = s[i]
+        if c == ' ' || (c >= 9 && c <= 13) {
+            i += 1
+            continue
+        }
+        if c < 128 { return i }
+        let (wide, size) = syntax.char_at(s, i)
+        if !is_js_space(wide) { return i }
+        i += size
+    }
+    to
+}
+
+test "white space is what it is to JavaScript" {
+    let s = "\u{A0}\u{2003} \n\u{2028}x"
+    assert skip_white(s, 0, s.len()) == s.len() - 1 && skip_white(s, 0, 2) == 2
+    assert trim_end("a\u{A0}") == "a" && trim_end("a\u{200B}") == "a\u{200B}"
 }
 
 test "a line break is found behind blanks only" {

@@ -1,0 +1,94 @@
+// Translated from TypeScript's program.ts and moduleNameResolver.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace project
+
+// Two copies of one version of a package, each in a `node_modules` of its own. TypeScript takes them
+// for one: the file it meets first stands for the others, whose types would not be the same.
+
+pub struct Copies {
+    /// By folder of a package: what tells it from others, or "" when its `package.json` does not.
+    packages: Map<str, str> = Map.new()
+    /// By that and the place in the package: the file met first.
+    first: Map<str, str> = Map.new()
+    /// By such a file: those it stands for.
+    pub others: Map<str, Vec<str>> = Map.new()
+}
+
+/// The file that stands for the one at `real`, which was found at `shown`: itself, but for a copy
+/// of one that was met before.
+pub fn Copies.one_of(mut k: Copies, real: str, shown: str) -> str needs { std.sys.Fs } {
+    let .Some(id) = k.id_of(shown) else { return real.clone() }
+    let .Some(first) = k.first.lookup(id) else {
+        k.first.insert(move id, real.clone())
+        return real.clone()
+    }
+    if first != real {
+        let all = k.others.lookup(first) ?? []
+        if !all.contains(real) { all.push(real.clone()) }
+        k.others.insert(first.clone(), move all)
+    }
+    first
+}
+
+/// The package a file is in, by name and version, and its place there.
+priv fn Copies.id_of(mut k: Copies, path: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(dir) = package_folder(path) else { return .None }
+    let own = k.packages.lookup(dir) ?? told_by(dir)
+    k.packages.insert(dir.clone(), own.clone())
+    if own == "" { return .None }
+    // A folder inside with a `package.json` is a package of its own.
+    let at = rojo.parent(path)
+    while at.len() > dir.len() {
+        if rojo.is_file("$at/package.json") { return .None }
+        at = rojo.parent(at)
+    }
+    .Some("$own\n${path[dir.len()..]}")
+}
+
+/// The folder of the package that `path` is a file of.
+pub fn package_folder(path: str) -> Option<str> {
+    let .Some(modules) = last_modules(path) else { return .None }
+    let end = path.find_from("/", modules + 1) catch { NotFound { .. } => { return .None } }
+    if path.byte(modules) == '@' { end = path.find_from("/", end + 1) catch { NotFound { .. } => { return .None } } }
+    .Some(path[0..end].clone())
+}
+
+/// Where the name of the package starts that `path` is a file of.
+pub fn last_modules(path: str) -> Option<u64> {
+    let out: Option<u64> = .None
+    let at: u64 = 0
+    loop {
+        at = path.find_from("/node_modules/", at) catch { NotFound { .. } => { return out } }
+        at += "/node_modules".len()
+        out = .Some(at + 1)
+    }
+}
+
+/// The name and the version of the package in `dir`, and those of the packages it wants beside it.
+priv fn told_by(dir: str) -> str needs { std.sys.Fs } {
+    let about = package_json(dir)
+    let .Some(name) = text_of(about, "name") else { return "" }
+    let .Some(version) = text_of(about, "version") else { return "" }
+    let out = "$name@$version"
+    if about.get_view("peerDependencies") is .Some(wanted) && wanted is .Object { keys, .. } {
+        let real = real_path(dir)
+        if last_modules(real) is .Some(modules) {
+            for i in 0..keys.len() {
+                let key = keys[i].clone()
+                let near = "${real[0..modules]}$key"
+                if rojo.is_file("$near/package.json") { out.push("+$key@${text_of(package_json(near), "version") ?? "undefined"}") }
+            }
+        }
+    }
+    out
+}
+
+priv fn text_of(about: std.json.Value, key: str) -> Option<str> {
+    if about.get_view(key) is .Some(v) { v.as_str() } else { .None }
+}
+
+test "a file of a package is told by the last `node_modules` in its path" {
+    assert package_folder("/p/node_modules/a/out/b.d.ts") == .Some("/p/node_modules/a")
+    assert package_folder("/p/node_modules/a/node_modules/@b/c/d.d.ts") == .Some("/p/node_modules/a/node_modules/@b/c")
+    assert package_folder("/p/node_modules/a.d.ts") is .None
+    assert package_folder("/p/src/a.ts") is .None
+}

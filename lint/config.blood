@@ -4,6 +4,7 @@ namespace lint
 ///
 ///     "lint": {
 ///         "rules": { "roblox-ts/no-null": "off", "roblox-ts/no-any": ["warn", { "fixToUnknown": true }] },
+///         "own": { "game/no-print": { "find": "print($$$)", "message": "Use the logger." } },
 ///         "ignores": ["src/generated/**"],
 ///         "recommended": true,
 ///         "reportUnusedDisableDirectives": "warn"
@@ -15,6 +16,8 @@ pub struct Config {
     /// The rules that a preset or the settings name, also those that are off: ESLint asks them in the
     /// order they were first named, whatever switches them on.
     pub active: Vec<Active>
+    /// The rules of the project's own, whether they are off or not.
+    pub own: Vec<OwnRule> = []
     /// What to tell the user, one line each: rules that ESLint may have and that are not here.
     pub notes: Vec<str> = []
     /// Patterns of files to leave alone, from the folder of the settings, as parts of paths.
@@ -67,6 +70,7 @@ pub fn config_of(s: settings.Settings) -> Config fails { settings.Bad } {
                 if !v.is_array() || project.texts(v).len() != v.len() { fail wrong(s, "\"ignores\" is not a list of patterns") }
                 config.ignores = [rojo.parts_of(p) for p in project.texts(v)]
             }
+            "own" => { config.own = own_rules(s, v)? }
             "recommended" => {
                 let .Some(on) = v.as_bool() else { fail wrong(s, "\"recommended\" is neither true nor false") }
                 recommended = on
@@ -84,6 +88,10 @@ pub fn config_of(s: settings.Settings) -> Config fails { settings.Bad } {
         config.lacks = presets_lack()
     }
     for (name, v) in rules {
+        if config.own_index(name) is .Some(i) {
+            config.own[i].level = own_level(v) catch { Unclear { text } => fail wrong(s, "\"$name\" $text") }
+            continue
+        }
         let .Some(rule) = rule_named(name) else {
             // Settings may come from an ESLint configuration, which names rules of any plugin.
             if !is_needless(name) {

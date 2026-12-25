@@ -1,0 +1,113 @@
+namespace lint
+
+/// What the settings with `own` as the rules of the project say when they mean nothing. "" when they do.
+priv fn refusal(own: str) -> str {
+    try {
+        let _ = config_of(settings.parse("b.json", "{ \"lint\": {\n\"own\": $own\n} }")?)?
+        ""
+    } catch { settings.Bad { text } => text.clone() }
+}
+
+test "settings of own rules that mean nothing are refused at their place" {
+    assert refusal("{ \"game/a\": { \"find\": \"a()\", \"message\": \"No.\" } }") == ""
+    assert refusal("[]") == "b.json:2:8: error: \"own\" is not an object"
+    assert refusal("{\n\"game/a\": 1 }") == "b.json:3:11: error: game/a: needs an object with \"find\" and \"message\""
+    assert refusal("{\n\"game/a\": [] }") == "b.json:3:11: error: game/a: a list of patterns is not supported yet"
+    assert refusal("{\n\"game/a\": { \"message\": \"No.\" } }") == "b.json:3:1: error: game/a: needs \"find\""
+    assert refusal("{\n\"game/a\": { \"find\": \"a()\" } }") == "b.json:3:1: error: game/a: needs \"message\""
+    assert refusal("{\n\"game/a\": { \"find\": 1 } }") == "b.json:3:21: error: game/a: \"find\" is not a text"
+    assert refusal("{\n\"game/a\": { \"find\": \"a()\", \"message\": \" \" } }") == "b.json:3:40: error: game/a: \"message\" is empty"
+    assert refusal("{\n\"game/a\": { \"fix\": \"a\" } }") == "b.json:3:13: error: game/a: \"fix\" is not supported yet"
+    assert refusal("{\n\"game/a\": { \"finds\": \"a\" } }") == "b.json:3:13: error: game/a: has no setting \"finds\""
+}
+
+test "own rules have names that no rule of ours can have" {
+    for name in ["game/a", "game/no-print", "3d/a", "@studio/lint/a", "a.b/c_d"] { assert wrong_name(name) is .None }
+    for name in ["", "a", "/a", "a/", "a b/c", "a/b,c", "a/\"b\"", "a/\n", "é/a", "$$a/b"] { assert wrong_name(name) is .Some(why) && why.contains("needs a name") }
+    for name in ["roblox-ts/a", "bloodmoon/a", "eslint/a", "@typescript-eslint/a", "unused-imports/a", "simple-import-sort/a"] { assert wrong_name(name) is .Some(why) && why.contains("not for rules of your own") }
+    assert refusal("{\n\"roblox-ts/a\": {} }") == "b.json:3:1: error: roblox-ts/a: names that begin with \"roblox-ts/\" are not for rules of your own"
+}
+
+test "a pattern that cannot be read is shown with a mark" {
+    assert refusal("{ \"game/a\": {\n\"find\": \"f(a + b)\", \"message\": \"No.\" } }") == "b.json:3:12: error: game/a: \"find\": this kind of code is not supported in a pattern yet\n  f(a + b)\n    ~~~~~"
+    // The place is that in the file, where a line break is two characters.
+    assert refusal("{ \"game/a\": {\n\"find\": \"f(\\n  this)\", \"message\": \"No.\" } }") == "b.json:3:16: error: game/a: \"find\": this kind of code is not supported in a pattern yet\n    this)\n    ~~~~"
+}
+
+test "holes that the pattern does not have are refused" {
+    assert refusal("{ \"game/a\": {\n\"find\": \"f($$X)\", \"message\": \"No $$Y.\" } }") == "b.json:3:33: error: game/a: \"message\" has $$Y, which \"find\" does not"
+    assert refusal("{ \"game/a\": { \"find\": \"f($$_)\", \"message\": \"$$_\" } }").ends_with("\"message\" cannot show $$_")
+    assert refusal("{ \"game/a\": { \"find\": \"f($$$$$$)\", \"message\": \"$$$$$$\" } }").ends_with("\"message\" cannot show $$$$$$")
+    let typed = "{ \"game/a\": { \"find\": \"$$A.$$NAME($$_)\", \"message\": \"No.\", \"types\":\n{ KEY: \"string\" } } }"
+    assert refusal(typed.replace("KEY", "\"$$A\"")) == ""
+    assert refusal(typed.replace("KEY", "\"$$B\"")) == "b.json:3:3: error: game/a: \"types\" has $$B, which is no hole of \"find\""
+    assert refusal(typed.replace("KEY", "\"A\"")).ends_with("\"types\" has A, which is no hole of \"find\"")
+    assert refusal(typed.replace("KEY", "\"$$_\"")).ends_with("\"types\" has $$_, which stands for anything")
+    assert refusal(typed.replace("KEY", "\"$$NAME\"")).ends_with("\"types\" has $$NAME, which only stands for a name in \"find\"")
+}
+
+test "a type is one type" {
+    let typed = "{ \"game/a\": { \"find\": \"f($$A)\", \"message\": \"No.\", \"types\": {\n\"$$A\": \"TYPE\" } } }"
+    for good in ["string", "Player | undefined", "import('@rbxts/react').Element", "{ a: 1; b: 2 }", "string // or not"] { assert refusal(typed.replace("TYPE", good)) == "" }
+    assert refusal(typed.replace("TYPE", "string; type B = 1")) == "b.json:3:16: error: game/a: \"types\": this is more than a type"
+    assert refusal(typed.replace("TYPE", "")).starts_with("b.json:3:8: error: game/a: \"types\": ")
+    assert refusal(typed.replace("TYPE", "Array<")).starts_with("b.json:3:14: error: game/a: \"types\": ")
+}
+
+test "control characters are taken out of a message" {
+    assert plain("a\x1b[31mb\x07\x7f\u{9b}c") == "a[31mbc"
+    assert plain("a(\r\n\t\tb,\n)\tc é") == "a( b, ) c é"
+}
+
+/// What the rules of `lint` find in `text`, which stands in a file called `name`, a line each.
+priv fn own_says(lint: str, name: str, text: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { bloodmoon.NotInstalled } {
+    let library = bloodmoon.installed()?
+    try {
+        let told = settings.parse("b.json", "{ \"lint\": $lint }")?
+        let config = config_of(told)?
+        // Declarations stand in a project as those of a package do.
+        let a = syntax.parse_as(move library, name, text, if name.ends_with(".d.ts") { .Package } else { .Module })?
+        let at = a.files.len() - 1
+        if config.types_file("") is .Some(one) { a = syntax.parse_file(move a, one.0, one.1)? }
+        let c = check.check(a)
+        if a.files.len() > at + 1 { config.settle_types(told, a, mut c, at + 1)? }
+        std.text.join(["${syntax.line_col(text, f.start).0} ${if f.level == Level.Warn { "warning" } else { "error" }} ${f.name}: ${f.text}" for f in file(a, mut c, at, config)], "\n")
+    } catch {
+        settings.Bad { text: why } => why.clone()
+        syntax.Syntax { text: why, .. } => why.clone()
+    }
+}
+
+test "players that stay in memory as keys are found by their type" {
+    provide { std.sys.Host } {
+        let rule = "{ \"recommended\": false, \"own\": { \"game/no-player-key\": { \"find\": \"$$MAP.set($$KEY, $$VALUE)\", \"types\": { \"$$KEY\": \"TYPE\" }, \"message\": \"$$KEY is a Player, and stays in memory after leaving. Use $$KEY.UserId.\" } } }"
+        let text = "declare const player: Player;\ndeclare const map: Map<unknown, number>;\nmap.set(player, 1);\nmap.set((player as Player), 1);\nmap.set(player.UserId, 1);\nmap.set(player as any, 1);\nfunction f<T extends Player>(them: T, maybe?: Player) {\n\tmap.set(them, 1);\n\tmap.set(maybe, 1);\n\tif (maybe) map.set(maybe, 1);\n}\n"
+        let said = "is a Player, and stays in memory after leaving. Use"
+        assert own_says(rule.replace("TYPE", "Player"), "a.ts", text)? == "3 error game/no-player-key: player $said player.UserId.\n4 error game/no-player-key: player as Player $said player as Player.UserId.\n8 error game/no-player-key: them $said them.UserId.\n10 error game/no-player-key: maybe $said maybe.UserId."
+        assert own_says(rule.replace("TYPE", "Player | undefined"), "a.ts", text)?.contains("\n9 error ")
+        // A name that nobody declares, at its place.
+        assert own_says(rule.replace("TYPE", "Array<Plyer>"), "a.ts", text)? == "b.json:1:128: error: game/no-player-key: \"types\": Cannot find name 'Plyer'. Did you mean 'Player'?"
+    }
+}
+
+test "settings and comments say how much an own rule matters" {
+    provide { std.sys.Host } {
+        let rule = "{ \"recommended\": false, RULES \"own\": { \"game/no-print\": { \"find\": \"print($$$$$$)\", \"message\": \"Use the logger.\" }, \"game/no-wait\": { \"find\": \"wait\", \"message\": \"Use task.\" } } }"
+        let plain_rule = rule.replace("RULES", "")
+        assert own_says(plain_rule, "a.ts", "print(1);\nwait();\nconst w = { wait: 1 };\n")? == "1 error game/no-print: Use the logger.\n2 error game/no-wait: Use task."
+        assert own_says(rule.replace("RULES", "\"rules\": { \"game/no-print\": \"warn\", \"game/no-wait\": [0] },"), "a.ts", "print(1);\nwait();\n")? == "1 warning game/no-print: Use the logger."
+        assert own_says(rule.replace("RULES", "\"rules\": { \"game/no-print\": [1, {}] },"), "a.ts", "")? == "b.json: error: \"game/no-print\" takes no options"
+        assert own_says(plain_rule, "a.ts", "/* eslint game/no-print: 1, game/no-wait: \"off\" */\nprint(1);\nwait();\n")? == "2 warning game/no-print: Use the logger."
+        assert own_says(plain_rule, "a.ts", "print(1); // eslint-disable-line game/no-print\nprint(2); // bloodmoon-disable-line\n")? == ""
+        // Comments that silence nothing are known by the name of the rule, on or off.
+        assert own_says(plain_rule, "a.ts", "// eslint-disable-next-line game/no-print\nwarn(1);\n")? == "1 warning eslint: Unused eslint-disable directive (no problems were reported from 'game/no-print')."
+        assert own_says(plain_rule, "a.ts", "// eslint-disable-next-line game/other\nwarn(1);\n")? == ""
+    }
+}
+
+test "a rule that needs types leaves files alone that have none" {
+    provide { std.sys.Host } {
+        let rule = "{ \"recommended\": false, \"own\": { \"game/a\": { \"find\": \"1\", \"message\": \"One.\" }, \"game/b\": { \"find\": \"f($$X)\", \"types\": { \"$$X\": \"number\" }, \"message\": \"Two.\" } } }"
+        assert own_says(rule, "a.d.ts", "// bloodmoon-disable-next-line game/b\ndeclare enum E { A = 1 }\n")? == "2 error game/a: One."
+    }
+}
