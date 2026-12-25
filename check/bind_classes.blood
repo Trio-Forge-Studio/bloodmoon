@@ -10,19 +10,27 @@ pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, ex
         if !is_ambient(a, decl) { b.clash(a, name, decl, old) }
         called = .Some(old)
     } else if b.held(text, .Value) is .Some(old) {
-        if b.after_namespace(a, name, decl, old) {
-            // It is reported.
-        } else {
-            b.clash(a, name, decl, old)
+        let merges = b.after_namespace(a, name, decl, old)
+        if merges && b.held(text, .Type) is .None {
+            // Together they are what a namespace after the class makes of them.
+            b.syms[old].kind = .Class
+            b.syms[old].decls = [decl]
+            b.put(text, .Type, old)
         }
-        b.of[name] = old
-        b.of[decl] = old
+        if merges {
+            b.of[name] = old
+            b.of[decl] = old
+            return
+        }
+        b.clash(a, name, decl, old)
+        b.stand_alone(name, decl, text, .Class)
         return
     }
     let sym = NO_SYM
     if b.held(text, .Type) is .Some(old) {
         if !(b.syms[old].kind is .Interface) {
-            b.clash(a, name, decl, old)
+            b.clash_type(a, name, decl, old, exported)
+            b.stand_alone(name, decl, text, .Class)
             return
         }
         // The class comes first among the declarations.
@@ -49,6 +57,13 @@ pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, ex
     }
     b.of[name] = sym
     b.of[decl] = sym
+}
+
+/// Gives a declaration whose name stands for something else a symbol of its own, which nothing else finds.
+pub fn Bound.stand_alone(mut b: Bound, name: u32, decl: u32, text: str, kind: SymKind) {
+    let sym = b.symbol(text, kind, decl, false)
+    b.of[name] = sym
+    if kind is .Class { b.of[decl] = sym }
 }
 
 /// Reports the interface that `expr` names through namespaces, where a class extends it.
