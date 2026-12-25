@@ -11,6 +11,7 @@
 const fs = require("node:fs");
 const Module = require("node:module");
 const path = require("node:path");
+const { isIterable, iterable } = require("./library.mjs");
 const { asSeven, keepsReceivers } = require("./six.cjs");
 
 const how = process.env.ON_SIX || "";
@@ -57,4 +58,9 @@ Module._extensions[".js"] = (module, file) => {
 function beforePast(program, sourceFile, cancellationToken) {`);
 	}
 	module._compile(text, file);
+	const ts = module.exports;
+	// The library lines of library.mjs, as types.mjs gives them to 6.0.3 and 7.1.2. Without them 6.0.3 says TS2802 of loops over `pairs` and
+	// maps, in projects that build with 5.9.3. Nothing on the disk changes.
+	const readFile = ts.sys.readFile;
+	ts.sys.readFile = (name, encoding) => (isIterable(name) && fs.existsSync(name) ? iterable(name) : readFile.call(ts.sys, name, encoding));
 };
