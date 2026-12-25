@@ -478,12 +478,14 @@ pattern and compares it, `lint/own_rules.blood` has the rest, and `settings/plac
 **The second step** is in `lint/shape_parts.blood`, which says what each kind of node is made of, `lint/own_fixes.blood`
 and `lint/own_examples.blood`. What was settled there:
 
-- 42 kinds of nodes can stand in a pattern. One more needs a number and a line in `lint/shape_parts.blood`.
+- 44 kinds of nodes can stand in a pattern. One more needs a number and a line in `lint/shape_parts.blood`.
 - Where the code has more than the pattern says, such as `export`, a type or another member of a class, the pattern fits,
   but there is no fix, as it would drop that.
 - A fix is read as code when the settings are, so that a mistake in it is told before anything is looked at, and so
   that it is known where a hole needs parentheses.
-- `$$$` stands once in each list, not only at its end, so comparing never goes back.
+- `$$$` stands once in each list, not only at its end, so comparing never goes back there.
+- Where the order does not matter, as with the members of a class, a hole could take what another item needs. Each takes
+  the first that leaves one for all others (`lint/shape_some.blood`). Only items that share a hole are tried in turn.
 - Examples are files of the program that are nowhere on the disk, as the types are, read and checked all at once.
 
 ### Elsewhere

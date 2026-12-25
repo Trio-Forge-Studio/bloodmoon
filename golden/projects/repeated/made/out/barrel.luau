@@ -1,0 +1,5 @@
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = _G[script]
+local exports = {}
+exports.N = TS.import(script, script.Parent, "lib").N
+return exports
