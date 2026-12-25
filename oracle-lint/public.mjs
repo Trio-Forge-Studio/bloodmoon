@@ -102,6 +102,9 @@ const byBloodmoon = config => {
 
 /** Whether only ESLint is meant to have the problem `l` of a file with this text: `docs/lint.md` says so of hooks. */
 const isMeant = (file, text, l) => {
+	if (!l.includes(" react-hooks/rules-of-hooks ")) return false;
+	// The React of Roblox has no such hook, so ours does not look at how it is used.
+	if (/React Hook "useEffectEvent"(?:, and| can only be called at the top level of your component\.)/.test(l)) return true;
 	const name = l.match(/ react-hooks\/rules-of-hooks React Hook "(\w+)/)?.[1];
 	if (!name) return false;
 	if (/\.story\.tsx?$/.test(file) && l.includes('is called in function "story"')) return true;
