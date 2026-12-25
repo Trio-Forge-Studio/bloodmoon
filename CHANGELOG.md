@@ -6,6 +6,7 @@
   looked through for what it declares to all files. alpha.4 read all of it as if it were imported.
 - The types of a package may be its source, or lead to it, as with a package linked from a folder beside the project. As with
   roblox-ts, that source is compiled too, and its Luau put beside it. It was refused.
+- A `declare class` or `declare function` may stand after the namespace of its name.
 
 ## 0.1.0-alpha.4
 
