@@ -38,3 +38,5 @@ type Is<S> = S extends J ? undefined : boolean;⏎class J<T = any> { u!: { [K in
 class J<T = any> { m(): this extends J<{ a: 1 }> ? undefined : boolean { throw 1; } u!: { [K in keyof T]-?: T[K] }; }⏎declare const x: J<{ a: 2 }>;⏎const y: 0 = x.m();
 class A<T> { u!: { [K in keyof T]-?: T[K] }; }⏎class B<T> extends A<T> { m(): string | (this extends C ? undefined : boolean) { return ""; } }⏎class C<T = any> extends B<T> { c!: string; }⏎const y: 0 = new C<{}>().m();
 declare const f: (hdr: string) => `${string}:\t${number}\r\n`;⏎f("x").foo;
+function f<T extends 1 | "a">(v: T | 5 | "b") { const x: 0 = v as Exclude<typeof v, T>; const y: 0 = v as Extract<typeof v, T>; const z: 0 = v as Extract<5, T>; const w = v as Exclude<typeof v, T>; w.size(); w > 1; }
+function f<T extends 1 | "a", U extends T>(v: Exclude<U, T>, w: Exclude<T, U>, x: Extract<U, T>, y: Extract<T, U>) { v.a; w.a; x.a; y.a; }
