@@ -1,0 +1,194 @@
+namespace place.files
+
+// The patterns of project files, which have the rules of the `globset` package: `*` and `?` fit a `/` too,
+// `**` between two of them any folders, and there are `[a-z]`, `[!a]` and `{a,b}`.
+
+/// A pattern, ready to be compared with paths.
+pub struct Glob { priv steps: Vec<Step> }
+
+priv enum Step {
+    Byte(u8)
+    Any
+    /// `*`
+    Many
+    /// `**/` at the start.
+    Before
+    /// `/**` at the end.
+    After
+    /// `/**/`
+    Between
+    /// One byte of these ranges, or of none of them.
+    Of { ranges: Vec<(u8, u8)>, is_not: bool }
+    Either(Vec<Vec<Step>>)
+}
+
+/// How deep `{` may be within `{`.
+const NESTED: u64 = 50
+
+/// The pattern `text`.
+pub fn glob(text: str) -> Glob fails { place.Wrong } {
+    let at: u64 = 0
+    let steps = read_steps(text, mut at, 0)?
+    if at < text.len() { fail bad_glob(text, "a } without its {") }
+    // Alone, `**` and `**/` are everything.
+    if steps.len() == 1 && steps[0] is .Before { steps[0] = .Many }
+    Glob { steps: move steps }
+}
+
+priv fn bad_glob(text: str, why: str) -> place.Wrong { place.Wrong { text: "the pattern $text has $why" } }
+
+/// Steps up to the end of `text`, or to the `,` or `}` that ends one of the choices that it is in.
+priv fn read_steps(text: str, mut at: u64, depth: u64) -> Vec<Step> fails { place.Wrong } {
+    let out: Vec<Step> = []
+    let start = at
+    while at < text.len() {
+        let c = text.byte(at)
+        if c == '}' || (c == ',' && depth > 0) { return out }
+        at += 1
+        match c {
+            '?' => out.push(.Any)
+            '*' => read_star(text, mut at, start, depth, mut out)
+            '[' => out.push(read_class(text, mut at)?)
+            '{' => {
+                if depth == NESTED { fail bad_glob(text, "too many { within each other") }
+                let ways: Vec<Vec<Step>> = []
+                loop {
+                    let way = read_steps(text, mut at, depth + 1)?
+                    if at == text.len() { fail bad_glob(text, "a { without its }") }
+                    // Rojo takes no notice of an empty one.
+                    if way.len() > 0 { ways.push(move way) }
+                    at += 1
+                    if text.byte(at - 1) == '}' { break }
+                }
+                if ways.len() > 0 { out.push(.Either(move ways)) }
+            }
+            '\\' => {
+                if at == text.len() { fail bad_glob(text, "nothing after its last \\") }
+                out.push(.Byte(text.byte(at)))
+                at += 1
+            }
+            _ => out.push(.Byte(c))
+        }
+    }
+    out
+}
+
+/// What a `*` means, which stands before `at` in steps that begin at `start`.
+priv fn read_star(text: str, mut at: u64, start: u64, depth: u64, mut out: Vec<Step>) {
+    if at == text.len() || text.byte(at) != '*' {
+        out.push(.Many)
+        return
+    }
+    at += 1
+    let ends = at == text.len() || (depth > 0 && (text.byte(at) == ',' || text.byte(at) == '}'))
+    let is_whole = ends || text.byte(at) == '/'
+    if out.len() == 0 && at == start + 2 {
+        let is_choice = at < text.len() && text.byte(at) != '/'
+        out.push(if is_choice { .Many } else { .Before })
+        if !ends && !is_choice { at += 1 }
+        return
+    }
+    let last = out.len() - 1
+    let between: Step = if ends { .After } else { .Between }
+    match out[last] {
+        // A second `**` right after one adds nothing.
+        .Before | .Between if is_whole => {}
+        .Byte(b) if is_whole && b == '/' => { out[last] = move between }
+        _ => {
+            out.push(.Many)
+            return
+        }
+    }
+    if !ends { at += 1 }
+}
+
+/// The class after a `[`.
+priv fn read_class(text: str, mut at: u64) -> Step fails { place.Wrong } {
+    let ranges: Vec<(u8, u8)> = []
+    let is_not = at < text.len() && (text.byte(at) == '!' || text.byte(at) == '^')
+    if is_not { at += 1 }
+    let from = at
+    while at < text.len() && (at == from || text.byte(at) != ']') {
+        let low = text.byte(at)
+        at += 1
+        if at + 1 < text.len() && text.byte(at) == '-' && text.byte(at + 1) != ']' {
+            let high = text.byte(at + 1)
+            if high < low { fail bad_glob(text, "a range that goes backwards") }
+            ranges.push((low, high))
+            at += 2
+        } else {
+            ranges.push((low, low))
+        }
+    }
+    if at == text.len() { fail bad_glob(text, "a [ without its ]") }
+    at += 1
+    .Of { ranges: move ranges, is_not }
+}
+
+/// Whether the whole of `path` fits.
+pub fn Glob.fits(g: Glob, path: str) -> bool {
+    // Where in `path` the steps so far can have ended.
+    let ends: Vec<bool> = [i == 0 for i in 0..path.len() + 1]
+    advance(g.steps, path, mut ends)
+    ends[path.len()]
+}
+
+priv fn advance(steps: Vec<Step>, path: str, mut ends: Vec<bool>) {
+    let n = path.len()
+    for step in steps {
+        match step {
+            .Many => {
+                for i in 1..=n {
+                    if ends[i - 1] { ends[i] = true }
+                }
+            }
+            // At once, or after any `/` from here on.
+            .Before => after_slashes(path, mut ends)
+            .Between => {
+                one_byte(path, mut ends) { c => c == '/' }
+                after_slashes(path, mut ends)
+            }
+            .After => {
+                one_byte(path, mut ends) { c => c == '/' }
+                for i in 1..=n {
+                    if ends[i - 1] { ends[i] = true }
+                }
+            }
+            .Byte(b) => one_byte(path, mut ends) { c => c == b }
+            .Any => one_byte(path, mut ends) { _ => true }
+            .Of { ranges, is_not } => one_byte(path, mut ends) { c => is_in(ranges, c) != is_not }
+            .Either(ways) => {
+                let all: Vec<bool> = [false for _ in 0..=n]
+                for way in ways {
+                    let some = ends.clone()
+                    advance(way, path, mut some)
+                    for i in 0..=n {
+                        if some[i] { all[i] = true }
+                    }
+                }
+                ends = move all
+            }
+        }
+    }
+}
+
+priv fn is_in(ranges: Vec<(u8, u8)>, c: u8) -> bool { ranges.any({ r => r.0 <= c && c <= r.1 }) }
+
+/// Moves every end on over a byte that is `right`, and drops the others.
+priv fn one_byte(path: str, mut ends: Vec<bool>, right: |u8| -> bool) {
+    let i = path.len()
+    while i > 0 {
+        ends[i] = ends[i - 1] && right(path.byte(i - 1))
+        i -= 1
+    }
+    ends[0] = false
+}
+
+/// Adds the places right after a `/` that comes at or after an end.
+priv fn after_slashes(path: str, mut ends: Vec<bool>) {
+    let is_on = false
+    for i in 0..path.len() {
+        if ends[i] { is_on = true }
+        if is_on && path.byte(i) == '/' { ends[i + 1] = true }
+    }
+}

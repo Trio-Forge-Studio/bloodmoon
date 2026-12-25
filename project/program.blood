@@ -23,6 +23,7 @@ pub struct Program {
 
 priv struct Reader {
     ast: syntax.Ast
+    options: Config
     finder: Finder
     loader: library.Loader
     order: Vec<u64> = []
@@ -58,8 +59,9 @@ priv struct Link {
 /// `ahead` has the trees of files that were parsed already, `leaving` what is known of those
 /// that are to be there without one.
 pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move loader: library.Loader, move changed: Map<str, str>, lenient: bool, move ahead: Trees, move leaving: Leaving) -> Program needs { std.sys.Fs } fails { Refused } {
-    let r = Reader { ast: move shared, finder: std.mem.replace(mut finder, Finder {}), loader: move loader, changed: move changed, lenient, ahead: move ahead, leaving: move leaving }
+    let r = Reader { ast: move shared, options: c.clone(), finder: std.mem.replace(mut finder, Finder {}), loader: move loader, changed: move changed, lenient, ahead: move ahead, leaving: move leaving }
     let given = r.loader.files.len()
+    let shared_files = r.ast.files.len()
     for f in c.files {
         let path = r.names.admit(f, .None)
         r.visit(path)?
@@ -71,16 +73,21 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
         known += 1
     }
     for path in r.loader.unread { let _ = r.names.admit(path, .None) }
+    for at in 0..shared_files { r.follow_declared(at)? }
     // Declarations can import others.
     let i: u64 = 0
-    while i < r.later.len() {
-        let path = r.later[i].clone()
-        r.declarations(path)?
-        i += 1
-    }
-    for n in given..r.loader.files.len() {
+    let n = given
+    loop {
+        while i < r.later.len() {
+            let path = r.later[i].clone()
+            r.declarations(path)?
+            i += 1
+        }
+        if n >= r.loader.files.len() { break }
         let f = r.loader.files[n].clone()
-        r.parse(f.path, f.text, f.origin)?
+        n += 1
+        let at = r.parse(f.path, f.text, f.origin)?
+        r.follow_declared(at)?
     }
     for i in r.order {
         let path = r.ast.files[i].path.clone()
@@ -113,11 +120,12 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
             break
         }
     }
+    // Where elements are left as they are, or are none, a name of two parts is any name.
+    if !(c.text("jsx") is "react" | "react-jsx" | "react-jsxdev") { r.ast.problems = r.ast.problems.filter { p => p.code != 2639 } }
     for i in r.order {
         r.ast.files[i].json_modules = c.is_on("resolveJsonModule")
         r.ast.files[i].interop = c.is_on("esModuleInterop")
         r.ast.files[i].rules = rules_of(c)
-        jsx_makers(c, mut r.ast.files[i])
     }
     let turns = if r.changed.len() == 0 { turns(r.ast, r.order, c.files, mut r.loader) } else { [] }
     finder = move r.finder
@@ -211,6 +219,8 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
         let _ = alone.files.len()
     }
     let at = r.parse(path, text, .Module)?
+    // What makes its elements may be a module it does not name.
+    jsx_makers(r.options, mut r.ast.files[at])
     r.follow(path, imports(r.ast, at))?
     r.order.push(at)
 }
@@ -219,7 +229,10 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
 priv fn imports(a: syntax.Ast, at: u64) -> Vec<(str, u32, u32)> {
     // Nobody has to be told a place in a file that is as it was in a build that was right.
     if a.is_left(at) { return [(name.clone(), 0, 0) for name in a.spec_names(at)] }
-    [(a.spec_text(s), a.nodes[s].start, a.nodes[s].end) for s in a.specs(at)]
+    let out: Vec<(str, u32, u32)> = []
+    if a.files[at].jsx_module != "" { out.push((a.files[at].jsx_module.clone(), 0, 0)) }
+    for s in a.specs(at) { out.push((a.spec_text(s), a.nodes[s].start, a.nodes[s].end)) }
+    out
 }
 
 /// Finds and reads the modules the file at `path` names.
@@ -230,6 +243,14 @@ priv fn Reader.follow(mut r: Reader, path: str, names: Vec<(str, u32, u32)>) nee
         r.links.push(Link { from: path.clone(), name: one.0.clone(), to: to.clone() })
         r.visit(to.real)?
     }
+}
+
+/// Reads what the modules import that file `at`, which every file sees, declares.
+priv fn Reader.follow_declared(mut r: Reader, at: u64) needs { std.sys.Fs } fails { Refused } {
+    if !r.ast.declares_modules(at) { return }
+    let path = r.ast.files[at].path.clone()
+    r.index.insert(path.clone(), at.to_u32())
+    r.follow(path, imports(r.ast, at))?
 }
 
 priv fn Reader.declarations(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refused } {
@@ -247,5 +268,5 @@ priv fn Reader.declarations(mut r: Reader, path: str) needs { std.sys.Fs } fails
 }
 
 /// Whether a declaration file can lead to others. One without imports of its own may still name
-/// the type `import("./a").T`.
-priv fn may_import(text: str) -> bool { text.contains("import") || library.is_module(text) }
+/// the type `import("./a").T`, or declare a module that exports from elsewhere.
+priv fn may_import(text: str) -> bool { text.contains("import") || text.contains("module") || library.is_module(text) }

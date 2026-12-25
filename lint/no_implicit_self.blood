@@ -1,0 +1,43 @@
+namespace lint
+
+/// `roblox-ts/no-implicit-self`: `a:b()`, which is a call of a method in Luau and a label here.
+priv fn no_implicit_self(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Refused { why, kids } = a.nodes[id].data else { return }
+    if why != rbxts.NO_LABELED_STATEMENT || kids.len() != 1 { return }
+    let body = kids[0]
+    let .Eval(expr) = a.nodes[body].data else { return }
+    let at = bare(a, expr)
+    if !(a.nodes[at].data is .Call { .. } | .Member { .. } | .Index { .. }) || a.in_chain(at) { return }
+    let text = a.files[l.file].text
+    let start = a.nodes[id].start.to_u64()
+    let end = syntax.name_end(text, start)
+    // With white space behind its colon it is meant as a label.
+    if syntax.byte_at(text, end) == ':' && is_space(syntax.char_at(text, end + 1).0) { return }
+    l.report(a, id, "Enforce the use of `.` instead of `:` for method calls", with_dot(a, id, start.to_u32(), end.to_u32(), body))
+}
+
+/// `a.b()` for the label `start..end` before the statement `body`. None where no name follows: nothing
+/// tells what `a:(b)()` or `a:new B()` was to be.
+priv fn with_dot(a: syntax.Ast, id: u32, start: u32, end: u32, body: u32) -> Option<Edit> {
+    let .Eval(expr) = a.nodes[body].data else { return .None }
+    if !(a.nodes[begins_with(a, expr)].data is .Ident(_)) { return .None }
+    if !has_comment(a, id, end, a.nodes[body].start) {
+        return instead(a, id, "${a.files[a.file_of(id)].text[start..end]}.${a.text(body)}")
+    }
+    let colon = a.next_from(id, end)
+    .Some(Edit { start: colon, end: colon + 1, text: "." })
+}
+
+/// What the calls and members of `id` begin with.
+priv fn begins_with(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .Call { callee: next, .. } | .Member { object: next, .. } | .Index { object: next, .. } | .NonNull(next) | .Applied { expr: next, .. } | .Tagged { tag: next, .. } => { at = next }
+            _ => { return at }
+        }
+    }
+}
+
+/// What `\s` takes in a regular expression.
+priv fn is_space(c: u32) -> bool { (syntax.is_white(c) || syntax.is_line_break(c)) && c != 0x85 && c != 0x200B }

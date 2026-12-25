@@ -1,0 +1,30 @@
+namespace lint
+
+/// `roblox-ts/no-namespace-merging`: a namespace that shares its name with any other declaration,
+/// unless all are namespaces that only hold types.
+priv fn no_namespace_merging(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Namespace { name, body, .. } = a.nodes[id].data else { return }
+    let .Ident(text) = a.nodes[name].data else { return }
+    // The plugin leaves `namespace A.B` alone.
+    if a.nodes[body].data is .Namespace { .. } || a.nodes[a.parent(id)].data is .Namespace { .. } { return }
+    l.learn_names(a)
+    let found = l.names.beside(a, id, text)
+    if found.len() < 2 || !found.any({ f => !holds_types(a, f.node) }) { return }
+    l.report(a, name, "Namespace merging is not supported in roblox-ts. Declare all members in a single namespace.", .None)
+}
+
+/// Whether `id` is a namespace of types alone, to the plugin: one inside only counts while it is not
+/// exported.
+priv fn holds_types(a: syntax.Ast, id: u32) -> bool {
+    let .Namespace { body, .. } = a.nodes[id].data else { return false }
+    let .Block(stmts) = a.nodes[body].data else { return false }
+    for s in stmts {
+        let fits = match a.nodes[s].data {
+            .Alias { .. } | .Interface { .. } => true
+            .Namespace { mods, .. } => !mods.exported
+            _ => false
+        }
+        if !fits { return false }
+    }
+    true
+}

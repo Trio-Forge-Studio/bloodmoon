@@ -1,0 +1,258 @@
+namespace place.serve
+
+// The door of Rojo's plugin: one thread that waits for all sockets at once and never for one of them.
+
+/// So many may be connected. A plugin has two or three connections.
+const MOST_CALLERS: u64 = 512
+/// How long a connection may take for a request, and stay without one, in nanoseconds.
+const PATIENCE: u64 = 60000000000
+/// How long one that has its last answer may take to go.
+const GOODBYE: u64 = 2000000000
+/// A listener that has so much not read yet has gone away without a word.
+const MOST_UNREAD: u64 = 268435456
+
+const AT_DOOR: u64 = 0
+pub const NEWS: std.sys.Token = std.sys.Token { raw: 1 }
+
+/// Someone connected. A `std.os.Fd` can only be held by one place, so here is its number.
+priv struct Caller {
+    fd: i32
+    reader: Reader
+    out: std.bytes.Bytes
+    /// How much of `out` is sent.
+    sent: u64 = 0
+    /// Its number in the session, once it is a WebSocket.
+    listener: Option<u64> = .None
+    frames: Listener = Listener {}
+    has_word: bool = false
+    /// Whether nothing comes after what is in `out`, and whether that is sent.
+    is_ending: bool = false
+    is_over: bool = false
+    /// When it last did something that it was let in for.
+    at: u64
+}
+
+/// What the door knows.
+priv struct Door {
+    hosts: Hosts
+    /// By the number that the system names them with.
+    callers: Map<u64, Caller>
+    next: u64 = 2
+    swept: u64 = 0
+}
+
+/// Lets in who comes to `at`, and tells the listeners of each change when `poll` hears of `NEWS`. Returns when
+/// waiting fails.
+pub fn keep_door(mut poll: std.sys.Poller, at: std.os.Fd, hosts: Hosts, shown: std.sync.Mutex<Shown>) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(at, true)?
+    std.sys.Poll.register(mut poll, at.borrow().raw_fd(), std.sys.Token { raw: AT_DOOR }, std.sys.Interest.of(.Readable))?
+    let d = Door { hosts: hosts.clone(), callers: Map.new() }
+    let ready: Vec<std.sys.PollEvent> = []
+    let why = loop {
+        ready.clear()
+        let wait: Option<u64> = if d.callers.len() == 0 { .None } else { .Some(GOODBYE) }
+        if (try std.sys.Poll.wait(mut poll, mut ready, wait)) is .Err(why) { break why }
+        for e in ready {
+            if e.token.raw == AT_DOOR { d.let_in(mut poll, at) } else if e.token.raw == NEWS.raw { d.tell_all(mut poll, shown) } else { d.attend(mut poll, e, shown) }
+        }
+        d.sweep(mut poll, shown)
+    }
+    fail why
+}
+
+priv fn Door.let_in(mut d: Door, mut poll: std.sys.Poller, at: std.os.Fd) needs { std.sys.Poll, std.sys.Net, std.sys.Clock } {
+    loop {
+        let got = try std.sys.Net.accept_nonblocking(at)
+        let .Ok(fd) = move got else { return }
+        let raw = std.os.into_raw(move fd)
+        let is_in = d.callers.len() < MOST_CALLERS && (try std.sys.Poll.register(mut poll, raw, std.sys.Token { raw: d.next }, std.sys.Interest.of(.Readable))).is_ok()
+        if is_in {
+            d.callers.insert(d.next, Caller { fd: raw, reader: Reader.new(), out: std.bytes.Bytes.new(), at: std.sys.Clock.now() })
+            d.next += 1
+        } else {
+            std.sys.Net.close_quiet(std.os.from_raw(raw))
+        }
+    }
+}
+
+/// Gives every listener the changes it has not had.
+priv fn Door.tell_all(mut d: Door, mut poll: std.sys.Poller, shown: std.sync.Mutex<Shown>) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio } {
+    let all = [n for n in d.callers.keys_view()]
+    for n in all {
+        let .Some(c) = d.callers.remove(n) else { continue }
+        c.tell(shown)
+        d.go_on(mut poll, n, move c, shown)
+    }
+}
+
+/// Puts the changes that a listener has not had into its `out`.
+priv fn Caller.tell(mut c: Caller, shown: std.sync.Mutex<Shown>) {
+    let .Some(listener) = c.listener else { return }
+    if c.is_ending { return }
+    let message: Option<Vec<u8>> = shown.with { mut s =>
+        let bytes: Option<Vec<u8>> = match s.session.since(s.session.had(listener)) {
+            .Some(changes) => .Some(if changes.len > 0 { s.message(changes) } else { [] })
+            .None => .None
+        }
+        s.session.give(listener)
+        bytes
+    }
+    match message {
+        .Some(bytes) => if bytes.len() > 0 { push_frame(mut c.out, BINARY, bytes) }
+        // What came next is forgotten: a new connection starts from the whole tree.
+        .None => {
+            push_frame(mut c.out, BYE, [3, 233])
+            c.is_ending = true
+        }
+    }
+}
+
+/// Reads from a caller that something happened with, and answers.
+priv fn Door.attend(mut d: Door, mut poll: std.sys.Poller, e: std.sys.PollEvent, shown: std.sync.Mutex<Shown>) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio } {
+    let .Some(c) = d.callers.remove(e.token.raw) else { return }
+    if !e.readable && !e.writable {
+        close(mut poll, move c, shown)
+        return
+    }
+    if e.readable && !c.receive() {
+        close(mut poll, move c, shown)
+        return
+    }
+    d.go_on(mut poll, e.token.raw, move c, shown)
+}
+
+/// Answers what can be answered now, and waits for what is missing.
+priv fn Door.go_on(mut d: Door, mut poll: std.sys.Poller, n: u64, move c: Caller, shown: std.sync.Mutex<Shown>) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio } {
+    let is_well = loop {
+        if !c.send() || c.out.len() - c.sent > MOST_UNREAD { break false }
+        if c.out.len() > 0 { break true }
+        if c.is_ending {
+            if !c.is_over {
+                c.is_over = true
+                c.at = std.sys.Clock.now()
+                let fd = std.os.from_raw(c.fd)
+                std.sys.Net.shutdown_write(fd) ?? ()
+                let _ = std.os.into_raw(move fd)
+            }
+            break true
+        }
+        if !c.answer_next(d.hosts, shown) { break true }
+    }
+    // Who does not read is not read either.
+    let interest = std.sys.Interest.of(if c.out.len() > 0 { .Writable } else { .Readable })
+    if is_well && (try std.sys.Poll.modify(mut poll, c.fd, std.sys.Token { raw: n }, interest)).is_ok() { d.callers.insert(n, move c) } else { close(mut poll, move c, shown) }
+}
+
+/// Closes the connections that nothing came of for too long.
+priv fn Door.sweep(mut d: Door, mut poll: std.sys.Poller, shown: std.sync.Mutex<Shown>) needs { std.sys.Poll, std.sys.Net, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now - d.swept < GOODBYE { return }
+    d.swept = now
+    let late: Vec<u64> = []
+    d.callers.for_each { n, c => if (c.listener is .None || c.is_over) && now - c.at > (if c.is_over { GOODBYE } else { PATIENCE }) { late.push(n) } }
+    for n in late {
+        if d.callers.remove(n) is .Some(c) { close(mut poll, move c, shown) }
+    }
+}
+
+priv fn close(mut poll: std.sys.Poller, move c: Caller, shown: std.sync.Mutex<Shown>) needs { std.sys.Poll, std.sys.Net } {
+    if c.listener is .Some(listener) { shown.with { mut s => s.session.leave(listener) } }
+    std.sys.Poll.deregister(mut poll, c.fd) ?? ()
+    std.sys.Net.close_quiet(std.os.from_raw(c.fd))
+}
+
+/// Reads what is there. Answers whether the connection still stands.
+priv fn Caller.receive(mut c: Caller) -> bool needs { std.sys.Net } {
+    let fd = std.os.from_raw(c.fd)
+    let got = try std.sys.Net.recv_upto(fd, mut c.reader.inbox, 65536)
+    let _ = std.os.into_raw(move fd)
+    if c.is_over { c.reader.inbox.clear() }
+    match got {
+        .Ok(n) => n > 0
+        .Err(e) => is_later(e)
+    }
+}
+
+/// Sends what the socket takes. Answers whether the connection still stands.
+priv fn Caller.send(mut c: Caller) -> bool needs { std.sys.Net, std.sys.Clock } {
+    if c.out.len() == 0 { return true }
+    let fd = std.os.from_raw(c.fd)
+    let is_well = true
+    while c.sent < c.out.len() {
+        match (try std.sys.Net.send_from(fd, c.out, c.sent)) {
+            .Ok(n) => c.sent += n
+            .Err(e) => {
+                is_well = is_later(e)
+                break
+            }
+        }
+        c.at = std.sys.Clock.now()
+    }
+    let _ = std.os.into_raw(move fd)
+    if c.sent == c.out.len() {
+        c.out = std.bytes.Bytes.new()
+        c.sent = 0
+    }
+    is_well
+}
+
+/// Whether nothing is wrong and it is only not possible now.
+priv fn is_later(e: std.sys.IoError) -> bool { e.kind is .WouldBlock || e.kind.is_interrupted() }
+
+/// Answers the next thing that a caller has said. Answers whether there was one.
+priv fn Caller.answer_next(mut c: Caller, hosts: Hosts, shown: std.sync.Mutex<Shown>) -> bool needs { std.sys.Stdio } {
+    if c.listener is .Some(_) { return c.answer_frame() }
+    match (try c.reader.next()) {
+        .Ok(.Some(q)) => {
+            c.has_word = false
+            c.answer(q, hosts, shown)
+            true
+        }
+        .Ok(.None) => {
+            if c.has_word || !c.reader.is_waited_for() { return false }
+            c.has_word = true
+            c.out.push_str("HTTP/1.1 100 Continue\r\n\r\n")
+            true
+        }
+        .Err(why) => {
+            push_answer(mut c.out, Answer { status: why.status, kind: "" }, true, false)
+            c.is_ending = true
+            true
+        }
+    }
+}
+
+priv fn Caller.answer_frame(mut c: Caller) -> bool {
+    let .Some(said) = c.frames.next(mut c.reader.inbox) else { return false }
+    match said {
+        .Ping(content) => push_frame(mut c.out, PONG, content)
+        .Bye(content) => {
+            push_frame(mut c.out, BYE, content[..std.num.min(content.len(), 2)])
+            c.is_ending = true
+        }
+        .Broken => {
+            // 1002, an error of the protocol.
+            push_frame(mut c.out, BYE, [3, 234])
+            c.is_ending = true
+        }
+    }
+    true
+}
+
+priv fn Caller.answer(mut c: Caller, q: Request, hosts: Hosts, shown: std.sync.Mutex<Shown>) needs { std.sys.Stdio } {
+    let is_head = q.method == "HEAD"
+    // Who is not let in learns nothing, not even what this is.
+    let reply = if hosts.lets_in(q) { shown.with { mut s => s.reply(q) } } else { Reply.Say(Answer { status: 404, kind: "text/plain", body: std.bytes.of_str("Not Found") }) }
+    match reply {
+        .Say(answer) => {
+            push_answer(mut c.out, answer, q.is_last, is_head)
+            c.is_ending = q.is_last
+        }
+        .Listen { cursor, key } => {
+            push_status(mut c.out, 101)
+            c.out.push_str("connection: upgrade\r\nupgrade: websocket\r\nsec-websocket-accept: ${accept_key(key)}\r\n\r\n")
+            c.listener = .Some(shown.with { mut s => s.session.join(cursor) })
+            c.tell(shown)
+        }
+    }
+}

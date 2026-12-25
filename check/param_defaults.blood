@@ -19,6 +19,7 @@ pub fn Checker.open_default(mut c: Checker, a: syntax.Ast, func: u32, param: u32
     let at = c.f.defaults.len()
     c.f.defaults.push(OpenDefault { func, param })
     let quick = c.quick_call(a, init)
+    let told = c.diags.len()
     if quick is .Some(_) { c.f.defaults[at].quiet = true }
     let whole = c.param_default(a, name, init)
     let ty = c.widened(a, quick ?? whole)
@@ -26,7 +27,7 @@ pub fn Checker.open_default(mut c: Checker, a: syntax.Ast, func: u32, param: u32
     if ty != whole && !(a.nodes[name].data is .Ident(_)) && !has_context(a, func) { c.f.raw_defaults.insert(param, (ty, whole)) }
     let circular = c.f.defaults[at].circular
     c.f.defaults.truncate(at)
-    if !takes_context(a, func) { c.tell_circled(param) }
+    if takes_context(a, func) { c.hold_back(a, param, told) } else { c.tell_circled(param) }
     if !circular { return ty }
     c.param_circles(a, param)
     ANY
@@ -41,9 +42,39 @@ pub fn Checker.asked_first(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) {
     if at < params.len() { let _ = c.f.raw_defaults.remove(params[at]) }
 }
 
+/// Puts aside what was reported under `param` since there were `told` and only holds when no
+/// context says what it is: what its pattern makes of the default.
+priv fn Checker.hold_back(mut c: Checker, a: syntax.Ast, param: u32, told: u64) {
+    let held = [d.clone() for d in c.diags[told..c.diags.len()] if d.code is 7031 | 2353 && a.within(d.node, param)]
+    if held.len() == 0 { return }
+    let kept: Vec<Diag> = []
+    for i in 0..c.diags.len() {
+        let d = c.diags[i].clone()
+        if i < told || !(d.code is 7031 | 2353) || !a.within(d.node, param) { kept.push(move d) }
+    }
+    c.diags = move kept
+    c.f.held_back.insert(param, move held)
+}
+
+/// The type of the default `init` of `param`, whose context says that it is `ty`.
+pub fn Checker.context_default(mut c: Checker, a: syntax.Ast, param: u32, name: u32, init: u32, ty: u32) -> u32 {
+    let given = c.expr(a, init, .Some(ty))
+    if !(a.nodes[name].data is .ObjPat(_) | .ArrPat(_)) { return given }
+    let told = c.diags.len()
+    let whole = c.padded(a, name, given)
+    c.hold_back(a, param, told)
+    // Its names have their types from the context, so nothing goes in a circle.
+    let _ = c.f.circled.remove(param)
+    if c.i.mode & INFERRING == 0 { c.tell_circled(param) }
+    whole
+}
+
 /// Reports the names in the pattern of `param` whose types go in a circle, once it is known that
-/// no context says what the parameter is.
+/// no context says what the parameter is, and what was held back until then.
 pub fn Checker.tell_circled(mut c: Checker, param: u32) {
+    if c.f.held_back.remove(param) is .Some(held) {
+        for d in held { c.report(d.node, d.code, d.text.clone()) }
+    }
     let .Some(syms) = c.f.circled.remove(param) else { return }
     for sym in syms { c.self_typed(sym) }
 }

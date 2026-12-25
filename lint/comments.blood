@@ -1,0 +1,75 @@
+namespace lint
+
+/// The comments of file `file`, in order. Strings, templates, regular expressions and the text
+/// between tags hold none.
+pub fn comments_of(a: syntax.Ast, file: u64) -> Vec<syntax.Comment> {
+    // What only the tree can tell from code: where the text between tags is, and what the
+    // parser read as a regular expression.
+    let skips: Vec<(u32, u32)> = []
+    for id in a.files[file].first..a.files[file].root + 1 {
+        let is_text = match a.nodes[id].data {
+            .JsxText { .. } => true
+            .Refused { kids, .. } => kids.len() == 0
+            _ => false
+        }
+        if is_text { skips.push((a.nodes[id].start, a.nodes[id].end)) }
+    }
+    skips.sort_by { x, y => x.0.cmp(y.0) }
+    comments_in(a.files[file].text, skips)
+}
+
+priv fn comments_in(text: str, skips: Vec<(u32, u32)>) -> Vec<syntax.Comment> {
+    let out: Vec<syntax.Comment> = []
+    let s: [u8] = text
+    // Open braces, true when the brace is a template's `${`.
+    let braces: Vec<bool> = []
+    let next: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        while next < skips.len() && skips[next].1.to_u64() <= i { next += 1 }
+        if next < skips.len() && skips[next].0.to_u64() <= i {
+            i = skips[next].1.to_u64()
+            continue
+        }
+        let c = s[i]
+        if c == '/' && syntax.byte_at(s, i + 1) == '/' {
+            let end = i + 2
+            while end < s.len() && s[end] != '\n' && s[end] != '\r' { end += 1 }
+            out.push(syntax.Comment { text: text[i + 2..end].clone(), block: false, start: i.to_u32() })
+            i = end
+        } else if c == '/' && syntax.byte_at(s, i + 1) == '*' {
+            let end = i + 2
+            while end + 1 < s.len() && !(s[end] == '*' && s[end + 1] == '/') { end += 1 }
+            out.push(syntax.Comment { text: text[i + 2..std.num.min(end, s.len())].clone(), block: true, start: i.to_u32() })
+            i = end + 2
+        } else if c == '"' || c == '\'' {
+            i += 1
+            while i < s.len() && s[i] != c && s[i] != '\n' { i += if s[i] == '\\' { 2 } else { 1 } }
+            i += 1
+        } else if c == '`' || (c == '}' && braces.len() > 0 && braces[braces.len() - 1]) {
+            if c == '}' { braces.truncate(braces.len() - 1) }
+            i += 1
+            while i < s.len() && s[i] != '`' && !(s[i] == '$' && syntax.byte_at(s, i + 1) == '{') { i += if s[i] == '\\' { 2 } else { 1 } }
+            if syntax.byte_at(s, i) == '$' {
+                braces.push(true)
+                i += 1
+            }
+            i += 1
+        } else {
+            if c == '{' { braces.push(false) }
+            if c == '}' && braces.len() > 0 { braces.truncate(braces.len() - 1) }
+            i += 1
+        }
+    }
+    out
+}
+
+/// Where a comment ends, its marker too.
+pub fn comment_end(c: syntax.Comment) -> u32 { c.start + c.text.len().to_u32() + if c.block { 4 } else { 2 } }
+
+test "comments are told from text that looks like them" {
+    let found = comments_in("a // one\n'// no' + \"/* no */\" /* two */ + `// no $${b /* three */ + `//` + {}} // no` // four", [])
+    assert std.text.join([c.text.clone() for c in found], "|") == " one| two | three | four"
+    assert comment_end(found[0]) == 8 && comment_end(found[1]) == 39
+    assert comments_in("<a>// no</a> // yes", [(3, 8)]).len() == 1
+}

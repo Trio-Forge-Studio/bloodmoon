@@ -4,6 +4,8 @@ namespace bloodmoon
 priv struct Disk {
     /// How often something was written, and when each file was, each time ten seconds after the last.
     writes: i64 = 0
+    /// Whether everything happens within one tick, so that no write gets a later time.
+    is_still: bool = false
     at: Map<str, i64> = Map.new()
     read: Set<str> = Set.new()
     /// Once a file whose name ends like this is read, someone writes that to another.
@@ -14,7 +16,7 @@ priv struct Disk {
 
 priv fn write_note(disk: view std.sync.Shared<std.sync.Mutex<Disk>>, path: str) {
     std.sync.Shared.with_mutex(disk) { mut d => {
-        d.writes += 1
+        if !d.is_still { d.writes += 1 }
         d.at.insert(path.clone(), d.writes * 10000000000 + 1)
     } }
 }
@@ -179,6 +181,27 @@ test "a build that is refused tells what it did not read" {
             assert !read_since(disk).contains("$HOME/src/uses.ts")
             write_at("$HOME/src/uses.ts", "print(1);\n")?
             assert once(shared).text == ""
+        }
+    }
+}
+
+test "changes within one tick of the clock are all seen" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let disk = std.sync.Shared.new_mutex<Disk>(Disk {})
+    defer std.sync.Shared.release_mutex(move disk)
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        provide { Ticking(disk.share()) } {
+            lay()?
+            write_at("$HOME/src/c.ts", "export const c = 1;\n")?
+            assert once(shared).text == ""
+            write_at("$HOME/src/c.ts", "export const c = 2;\n")?
+            std.sync.Shared.with_mutex(disk) { mut d => { d.is_still = true } }
+            assert once(shared).text == ""
+            for n in 3..6 {
+                write_at("$HOME/src/c.ts", "export const c = $n;\n")?
+                assert once(shared).text == ""
+                assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("c = $n")
+            }
         }
     }
 }

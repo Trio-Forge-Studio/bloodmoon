@@ -1,0 +1,201 @@
+namespace testing
+
+// What a run of specs finds in its game: the instances that the Rojo project of the test build
+// makes, read as `bloodmoon serve` reads them. The host gets them as JSON, `tree.json` beside the
+// job: `{ root, code, runtime?, has_around }`, where `runtime` is the path of roblox-ts's runtime library, and
+// `has_around` says whether any folder has an `init.spec`. An instance has a `name` and a `class`, and
+// `children` when it has any. The `source` of a script is the path of its Luau. When no file has just
+// that, as it comes from a model or Rojo made it of data, it is `{ at, size }`: that many bytes after
+// the first `at` of the file `code`. All of React is megabytes, which most specs never load, and which
+// take long to read as JSON. `testing/told.blood` says what is told of properties.
+
+/// A Rojo project, read for a test run.
+pub struct Grown {
+    pub project: place.files.Project
+    pub kit: place.Kit
+    /// What was left out, and why: nothing could be made of it.
+    pub left_out: Vec<place.Problem> = []
+    /// What was asked of files on the way, but for the code of scripts with a file.
+    pub asked: Vec<project.Asked>
+}
+
+/// Hides these files and folders.
+priv layer Without(paths: Vec<str>): std.sys.Fs needs { std.sys.Fs } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        let all = std.sys.Fs.list(dir)?
+        if paths.is_empty() { all } else { [e.clone() for e in all if !paths.contains("$dir/${e.name}")] }
+    }
+    fn stat_follow_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } {
+        if (try path.to_str()) is .Ok(name) && paths.contains(name) { fail std.sys.IoError { kind: .NotFound, path: name.clone() } }
+        std.sys.Fs.stat_follow_os(path)?
+    }
+    ..
+}
+
+/// Reads the instances of a test build. Rojo stops at the first file it can make nothing of. Here it
+/// is left out, as the specs may never ask for it.
+pub fn read_tree(d: Derived) -> Grown needs { std.sys.Fs } fails { project.Refused } {
+    let left_out: Vec<place.Problem> = []
+    let hidden: Vec<str> = []
+    loop {
+        let kit = place.Kit.new()
+        let state = project.blank_trace()
+        let read = provide { project.Traced(state.share()) } { read_without(d.rojo, hidden, mut kit) }
+        let t = project.trace_in(move state)
+        match move read {
+            .Ok(p) => { return Grown { project: move p, kit: move kit, left_out: move left_out, asked: [q.clone() for q in t.asked if q.ask != project.Ask.Text || !is_luau(q.path)] } }
+            .Err(why) => {
+                // The folder of a project file is what that file says it is, or nothing.
+                let name = rojo.base_name(why.path)
+                let path = if name == "default.project.json" || name == "default.project.jsonc" { rojo.parent(why.path) } else { why.path.clone() }
+                if why.path == d.rojo || hidden.contains(path) { fail project.Refused { text: "error bloodmoon: ${rojo.clean(why.path)}: ${why.text}" } }
+                hidden.push(move path)
+                left_out.push(move why)
+            }
+        }
+    }
+}
+
+priv fn read_without(path: str, hidden: Vec<str>, mut kit: place.Kit) -> Result<place.files.Project, place.Problem> needs { std.sys.Fs } {
+    provide { Without(hidden.clone()) } { try place.files.read(path, mut kit) }
+}
+
+priv fn is_luau(path: str) -> bool { path.ends_with(".luau") || path.ends_with(".lua") }
+
+/// The file with the code of a script, if one has just that.
+pub fn code_file(n: place.Node) -> Option<str> {
+    let files = n.origin.files.clone()
+    if files.len() == 0 || !is_luau(files[0]) { return .None }
+    // Of an `init.lua` and an `init.luau`, the second counts.
+    if files.len() > 1 && files[1] == "${files[0]}u" { .Some(files[1].clone()) } else { .Some(files[0].clone()) }
+}
+
+/// Writes `n` as JSON, for the host, and to `code` what scripts without a file hold.
+priv fn push_instance(mut out: std.bytes.Bytes, mut code: std.bytes.Bytes, mut t: Teller, n: place.Node, mut kit: place.Kit, has_specs: bool) {
+    out.push_str("{\"name\":")
+    std.json.push_str(mut out, n.name)
+    out.push_str(",\"class\":")
+    std.json.push_str(mut out, n.class)
+    if n.class is "ModuleScript" | "Script" | "LocalScript" {
+        if code_file(n) is .Some(path) {
+            out.push_str(",\"source\":")
+            std.json.push_str(mut out, path)
+        } else {
+            let at = code.len()
+            match n.property("Source") {
+                .Some(.String(text)) => code.push_str(text)
+                .Some(.BinaryString(bytes)) => code.push_bytes(bytes)
+                _ => {}
+            }
+            out.push_str(",\"source\":{\"at\":$at,\"size\":${code.len() - at}}")
+        }
+    }
+    push_told(mut out, mut code, mut t, n, mut kit)
+    let count: u64 = 0
+    for child in n.children {
+        if !has_specs && code_file(child) is .Some(path) && is_spec(path) { continue }
+        out.push_str(if count == 0 { ",\"children\":[" } else { "," })
+        push_instance(mut out, mut code, mut t, child, mut kit, has_specs)
+        count += 1
+    }
+    if count > 0 { out.push_byte(']') }
+    out.push_byte('}')
+}
+
+/// What the host would have to look for in all of the tree.
+priv struct Seen {
+    runtime: Option<str> = .None
+    has_around: bool = false
+}
+
+priv fn Seen.look(mut s: Seen, n: place.Node) {
+    if n.name == "init.spec" { s.has_around = true }
+    if s.runtime is .None && code_file(n) is .Some(path) && rojo.base_name(path) is "RuntimeLib.luau" | "RuntimeLib.lua" { s.runtime = .Some(path.clone()) }
+    for child in n.children { s.look(child) }
+}
+
+/// The tree that was last written for the host.
+pub struct Planted {
+    /// While the answers stay the same, so does the tree.
+    asked: Vec<project.Asked> = []
+    /// Tells it from any other, but for the specs in it.
+    pub shape: str = ""
+}
+
+pub fn Derived.tree(d: Derived) -> str { rojo.join(d.dir, "tree.json") }
+
+/// Says what the specs go without.
+pub fn tell_gaps(gaps: Vec<place.Problem>) needs { std.sys.Stdio } {
+    for g in gaps { std.sys.Stdio.eprintln("warning bloodmoon: the tests go without ${rojo.clean(g.path)}: ${g.text}") }
+}
+
+/// Writes the tree for the host, unless it is still `last`. Answers what was left out of it.
+pub fn plant(d: Derived, mut last: Planted) -> Vec<place.Problem> needs { std.sys.Fs } fails { project.Refused, std.sys.IoError } {
+    if last.asked.len() > 0 && last.asked.all({ q => q.stands() }) { return [] }
+    let g = read_tree(d)?
+    let out = std.bytes.Bytes.new()
+    let code = std.bytes.Bytes.new()
+    let t = Teller {}
+    find_named(mut t, g.project.root)
+    push_instance(mut out, mut code, mut t, g.project.root, mut g.kit, false)
+    last.shape = "${std.hash.xxh64(out, 0)} ${std.hash.xxh64(code, 0)}"
+    last.asked = g.asked.clone()
+    let seen = Seen {}
+    seen.look(g.project.root)
+    out.truncate(0)
+    code.truncate(0)
+    let code_path = rojo.join(d.dir, "tree.code")
+    out.push_str("{\"has_around\":${seen.has_around},\"code\":")
+    std.json.push_str(mut out, code_path)
+    if seen.runtime is .Some(path) {
+        out.push_str(",\"runtime\":")
+        std.json.push_str(mut out, path)
+    }
+    out.push_str(",\"root\":")
+    push_instance(mut out, mut code, mut t, g.project.root, mut g.kit, true)
+    out.push_byte('}')
+    project.put_file(code_path, std.bytes.Bytes.into_vec(move code))?
+    project.put_file(d.tree(), std.bytes.Bytes.into_vec(move out))?
+    g.left_out.clone()
+}
+
+/// What to look at for a change to the tree that no build sees, such as another model.
+pub fn Planted.eyes(p: Planted) -> Vec<project.Asked> { [q.clone() for q in p.asked if q.ask != project.Ask.Real && !"${rojo.clean(q.path)}/".contains("/node_modules/")] }
+
+test "a tree says where the code of a script is, or what it is" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tree")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = project.real_path(t.path())
+        let d = Derived { dir: dir.clone(), config: "", rojo: "$dir/default.project.json", home: dir.clone(), routes: .None, kind: "model" }
+        let model = "<roblox version=\"4\"><Item class=\"Folder\" referent=\"0\"><Item class=\"ModuleScript\" referent=\"1\"><Properties><string name=\"Name\">inner</string><ProtectedString name=\"Source\">return 1</ProtectedString></Properties></Item></Item></roblox>"
+        let files = [
+            ("default.project.json", "{\"name\":\"g\",\"tree\":{\"$$path\":\"src\",\"gone\":{\"$$path\":{\"optional\":\"assets\"}}}}"), ("src/a.server.luau", "a()"), ("src/b/init.lua", ""), ("src/b/init.luau", ""),
+            ("src/c.json", "{\"n\":1}"), ("src/m.rbxmx", move model), ("src/s.spec.luau", ""), ("src/bad.json", "{"), ("src/p/default.project.json", "{}")
+        ]
+        for f in files { project.put_file("$dir/${f.0}", std.bytes.of_str(f.1))? }
+        let last = Planted {}
+        let gaps = plant(d, mut last)?
+        assert [rojo.relative(dir, g.path) for g in gaps] == ["src/bad.json", "src/p/default.project.json"]
+        let code = std.sys.Fs.read_text("$dir/tree.code")?
+        assert code.starts_with("return {") && code.ends_with("return 1")
+        let told = std.sys.Fs.read_text(d.tree())?.replace(dir, "")
+        assert told.starts_with("{\"has_around\":false,\"code\":\"/tree.code\",\"root\":{\"name\":\"g\",\"class\":\"Folder\",\"children\":[{\"name\":\"a\",\"class\":\"Script\",\"source\":\"/src/a.server.luau\"},{\"name\":\"b\",\"class\":\"ModuleScript\",\"source\":\"/src/b/init.luau\"},{\"name\":\"c\",\"class\":\"ModuleScript\",\"source\":{\"at\":0,\"size\":")
+        assert told.ends_with("{\"name\":\"m\",\"class\":\"Folder\",\"children\":[{\"name\":\"inner\",\"class\":\"ModuleScript\",\"source\":{\"at\":${code.len() - 8},\"size\":8}}]},{\"name\":\"s.spec\",\"class\":\"ModuleScript\",\"source\":\"/src/s.spec.luau\"}]}}")
+        // Other code is no other tree, and is not written again.
+        let shape = last.shape.clone()
+        project.put_file("$dir/src/b/init.luau", std.bytes.of_str("other"))?
+        project.put_file(d.tree(), std.bytes.of_str("stays"))?
+        assert plant(d, mut last)?.is_empty() && std.sys.Fs.read_text(d.tree())? == "stays"
+        // Another spec is, but the ones there are need not run again.
+        project.put_file("$dir/src/t.spec.luau", std.bytes.of_str(""))?
+        let _ = plant(d, mut last)?
+        assert std.sys.Fs.read_text(d.tree())?.contains("t.spec") && last.shape == shape
+        project.put_file("$dir/src/c.json", std.bytes.of_str("2"))?
+        project.put_file("$dir/src/include/RuntimeLib.lua", std.bytes.of_str(""))?
+        project.put_file("$dir/src/init.spec.luau", std.bytes.of_str(""))?
+        let _ = plant(d, mut last)?
+        assert last.shape != shape
+        assert std.sys.Fs.read_text(d.tree())?.starts_with("{\"has_around\":true,\"code\":\"$dir/tree.code\",\"runtime\":\"$dir/src/include/RuntimeLib.lua\",")
+    }
+}

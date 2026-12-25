@@ -1,0 +1,63 @@
+namespace check
+
+// `id(() => 1)` is `() => 1`: once the call is worked out, the context of the function is the
+// function itself, and so what it returns is wanted as it is written.
+
+/// Whether `sig` is `of`, or `of` with types put in it that it may not even name.
+pub fn Checker.is_copy_of(c: Checker, sig: u32, of: u32) -> bool {
+    let at = sig
+    loop {
+        if at == of { return true }
+        let .Some(put) = c.t.sigs[at].put.clone() else { return false }
+        at = put.sig
+    }
+}
+
+/// Whether the signature `sig` of `func` is its own context, or is in what such a function
+/// returns: `id(() => () => 1)`.
+pub fn Checker.asks_itself(c: Checker, a: syntax.Ast, func: u32, sig: u32) -> bool {
+    if is_generator(a, func) || mods_of(a, func).is_async { return false }
+    let .Some(made) = c.f.made.lookup(sig) else { return false }
+    if made.own { return !c.is_passed_now(a, func) }
+    if made.wanted is .Some(_) || made.around == 0 { return false }
+    let whole = made.around
+    if c.t.sigs[whole].pending || c.t.sigs[whole].node != returning(a, func) { return false }
+    c.asks_itself(a, c.t.sigs[whole].node, whole)
+}
+
+/// Whether the call that `func` is passed to, on its own or in a literal, is not settled yet: its
+/// parameter asks for nothing then.
+priv fn Checker.is_passed_now(c: Checker, a: syntax.Ast, func: u32) -> bool {
+    if c.i.choosing.len() == 0 { return false }
+    let at = a.parent(func)
+    while a.parent(at) != at {
+        if a.nodes[at].data is .Call { .. } | .New { .. } | .Tagged { .. } { return c.i.choosing.contains(at) }
+        if a.nodes[at].data is .Func { .. } { return false }
+        at = a.parent(at)
+    }
+    false
+}
+
+/// The function that returns `func`, or a literal with it, and nothing else. 0 if none does.
+priv fn returning(a: syntax.Ast, func: u32) -> u32 {
+    let at = func
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Paren(_) | .Object(_) | .Prop { .. } | .MethodDef { .. } => { at = up }
+            .Array(items) => {
+                if items.len() != 1 { return 0 }
+                at = up
+            }
+            .Return(_) => {
+                let whole = whole_func(a, up)
+                let .Func { body: .Some(body), .. } = a.nodes[whole].data else { return 0 }
+                let found: Vec<Option<u32>> = []
+                returned_by(a, body, mut found)
+                return if found.len() == 1 { whole } else { 0 }
+            }
+            .Func { body: .Some(body), .. } => { return if body == at { up } else { 0 } }
+            _ => { return 0 }
+        }
+    }
+}

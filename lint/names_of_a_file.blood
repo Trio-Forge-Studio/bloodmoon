@@ -1,0 +1,738 @@
+namespace lint
+
+// Who declares, reads and writes each name of a file, as the scope manager of typescript-eslint has it.
+// It asks the tree alone. The binder answers other questions: it keeps a type and a value of one name
+// apart, follows imports to other files, and does not say which uses write, nor in which order.
+
+/// The types that are words of the language.
+const KEYWORD_TYPES: [str; 11] = ["any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "undefined", "unknown", "void"]
+
+/// What makes a scope.
+@derive(Copy, Eq)
+pub enum ScopeKind {
+    File
+    Func
+    /// The one around a function expression, which holds only its name.
+    FuncName
+    /// A signature without a body, in a type.
+    FuncType
+    Class
+    /// What a field of a class starts with.
+    Field
+    StaticBlock
+    /// A block, and the heads of `for`, `switch` and `catch`.
+    Block
+    Namespace
+    Enum
+    /// What has type parameters, or a type that names some.
+    Type
+}
+
+pub struct NameScope {
+    pub kind: ScopeKind
+    /// The node that makes it.
+    pub node: u32
+    /// The scope around it, or itself.
+    pub up: u64
+    /// The scope that a `var` in it belongs to.
+    pub home: u64
+    /// Where the body of a function starts.
+    priv body: u32 = 0
+    /// By name: where it is among [[Names.names]].
+    priv names: Map<str, u64> = Map.new()
+}
+
+@derive(Copy, Eq)
+pub enum DefKind { Variable, Param, Caught, Func, Class, Import, Enum, EnumMember, Namespace, Type }
+
+/// A place that declares a name.
+@derive(Copy)
+pub struct NameDef {
+    pub kind: DefKind
+    /// The name itself, an `Ident`, or the `Str` of an enum's member.
+    pub name: u32
+    /// What declares it: a `Decl`, the function of a parameter, a `Catch`, the `Specifier` of an import,
+    /// or for `import name` and `import * as name` the name again. Else the declaration.
+    pub node: u32
+}
+
+/// Everything called alike in one scope: types and values are not told apart.
+pub struct Name {
+    pub text: str
+    pub scope: u64
+    pub defs: Vec<NameDef>
+    /// The uses that mean it, in the order ESLint reads them, among [[Names.uses]].
+    pub uses: Vec<u64> = []
+    /// It counts as used whatever the uses are, such as a parameter of an overload.
+    pub kept: bool = false
+}
+
+/// How a name is used.
+@derive(Copy, Eq)
+pub enum How {
+    Read
+    /// `first` when a declaration writes it.
+    Write { first: bool }
+    /// `a += 1` and `a++`.
+    Update
+    /// As a type.
+    Type
+    /// As what holds a type: the `N` of `N.T`.
+    Space
+    /// `export { a }`, which may be a type or a value.
+    Either
+    /// In a type that names a value: `typeof a`, `a is T`.
+    InType
+}
+
+@derive(Copy)
+pub struct Use {
+    /// An `Ident`, a `TName`, a `TPred` or a `TAsserts`.
+    pub id: u32
+    pub how: How
+    /// The scope it stands in.
+    pub from: u64
+    /// What it means, among [[Names.names]], when the file declares that.
+    pub name: Option<u64> = .None
+}
+
+pub struct Names {
+    /// The scopes, each behind the one around it.
+    pub scopes: Vec<NameScope> = []
+    pub names: Vec<Name> = []
+    pub uses: Vec<Use> = []
+    // What the reading of the tree keeps in mind.
+    priv now: u64 = 0
+    /// Where `infer` declares a type.
+    priv infers: Option<u64> = .None
+    /// The first name of what makes elements and of what stands for a fragment, until that was found.
+    priv factory: str = ""
+    priv fragment: str = ""
+    /// Whether all is a declaration here, by the file or by a `declare` around it.
+    priv ambient: bool = false
+    /// Uses whose name counts as used.
+    priv keeps: Vec<u64> = []
+}
+
+/// What a pattern declares its names as.
+@derive(Copy)
+priv struct Declaring {
+    kind: DefKind
+    node: u32
+    scope: u64
+    /// Whether it has a value.
+    given: bool = false
+    kept: bool = false
+}
+
+pub fn How.reads(h: How) -> bool { !(h is .Write { .. }) }
+
+pub fn How.writes(h: How) -> bool { h is .Write { .. } | .Update }
+
+pub fn NameDef.is_type(d: NameDef) -> bool { !(d.kind is .Variable | .Param | .Caught | .Func) }
+
+pub fn Name.is_type(n: Name) -> bool { n.defs.any { d => d.is_type() } }
+
+pub fn Name.is_value(n: Name) -> bool { n.defs.any { d => d.kind != DefKind.Type } }
+
+/// Reads file `file`.
+pub fn names_of(a: syntax.Ast, file: u64) -> Names {
+    let f = a.files[file]
+    let n = Names {}
+    n.factory = f.jsx_factory.split(".")[0].clone()
+    n.fragment = f.jsx_fragment.split(".")[0].clone()
+    n.ambient = f.path.ends_with(".d.ts")
+    let _ = n.open(.File, f.root)
+    if a.nodes[f.root].data is .File(stmts) { n.statements(a, stmts) }
+    n.resolve(a)
+    n
+}
+
+/// The name that the scope `scope` itself declares as `text`.
+pub fn Names.own(n: Names, scope: u64, text: str) -> Option<u64> { n.scopes[scope].names.lookup(text) }
+
+/// The name that `text` is at the scope `scope`, from the inside out.
+pub fn Names.seen_from(n: Names, scope: u64, text: str) -> Option<u64> {
+    let at = scope
+    loop {
+        if n.own(at, text) is .Some(found) { return .Some(found) }
+        if n.scopes[at].up == at { return .None }
+        at = n.scopes[at].up
+    }
+}
+
+/// The innermost scope around the node `id`.
+pub fn Names.scope_at(n: Names, a: syntax.Ast, id: u32) -> u64 {
+    let at = n.scopes.len()
+    // An inner scope stands behind the ones around it.
+    while at > 1 {
+        at -= 1
+        if a.within(id, n.scopes[at].node) { return at }
+    }
+    0
+}
+
+/// The places that declare `text` in the very scope that the declaration or statement `id` stands in.
+pub fn Names.beside(n: Names, a: syntax.Ast, id: u32, text: str) -> Vec<NameDef> {
+    let .Some(at) = n.own(n.scope_at(a, a.parent(id)), text) else { return [] }
+    n.names[at].defs.clone()
+}
+
+/// Whether the scope `scope` is `outer` or inside of it.
+pub fn Names.is_inside(n: Names, scope: u64, outer: u64) -> bool {
+    let at = scope
+    while at > outer { at = n.scopes[at].up }
+    at == outer
+}
+
+// ---- Declaring and using ----
+
+/// Begins a scope, and gives the one before it, to go back to.
+priv fn Names.open(mut n: Names, kind: ScopeKind, node: u32) -> u64 {
+    let outer = n.now
+    let at = n.scopes.len()
+    let is_home = kind is .File | .Func | .Field | .StaticBlock | .Namespace
+    n.scopes.push(NameScope { kind, node, up: outer, home: if is_home { at } else { n.scopes[outer].home } })
+    n.now = at
+    outer
+}
+
+priv fn Names.define(mut n: Names, a: syntax.Ast, name: u32, as_: Declaring) {
+    let text = match a.nodes[name].data {
+        .Ident(text) => text.clone()
+        .Str(raw) => raw.clone()
+        _ => ""
+    }
+    if text == "" { return }
+    let at = n.names.len()
+    if n.own(as_.scope, text) is .Some(known) {
+        at = known
+    } else {
+        n.scopes[as_.scope].names.insert(text.clone(), at)
+        n.names.push(Name { text, scope: as_.scope, defs: [] })
+    }
+    n.names[at].defs.push(NameDef { kind: as_.kind, name, node: as_.node })
+    if as_.kept { n.names[at].kept = true }
+}
+
+/// Declares `name` here.
+priv fn Names.define_here(mut n: Names, a: syntax.Ast, name: u32, kind: DefKind, node: u32, kept: bool) { n.define(a, name, Declaring { kind, node, scope: n.now, kept }) }
+
+priv fn Names.note(mut n: Names, id: u32, how: How) { n.uses.push(Use { id, how, from: n.now }) }
+
+/// Declares what the name or pattern `id` names. ESLint has a write for each default value around a
+/// name and one for the value of all. `later` gets the expressions in it.
+priv fn Names.declare(mut n: Names, a: syntax.Ast, id: u32, as_: Declaring, defaults: u64, mut later: Vec<u32>) {
+    match a.nodes[id].data {
+        .Ident(_) => {
+            n.define(a, id, as_)
+            for _ in 0..defaults + (if as_.given { 1 } else { 0 }) { n.note(id, .Write { first: true }) }
+        }
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items {
+                let .PatItem { key, name, init, .. } = a.nodes[i].data else { continue }
+                if key is .Some(k) && a.nodes[k].data is .Computed(expr) { later.push(expr) }
+                n.declare(a, name, as_, defaults + (if init is .Some(_) { 1 } else { 0 }), mut later)
+                if init is .Some(value) { later.push(value) }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Writes to what the expression `id` stands for, which may be a pattern.
+priv fn Names.write(mut n: Names, a: syntax.Ast, id: u32, defaults: u64, mut later: Vec<u32>) {
+    match a.nodes[id].data {
+        .Ident(_) => {
+            for _ in 0..defaults + 1 { n.note(id, .Write { first: false }) }
+        }
+        .Paren(inner) | .NonNull(inner) | .Spread(inner) | .Short(inner) => n.write(a, inner, defaults, mut later)
+        .As { expr, ty } | .Satisfies { expr, ty } => {
+            n.write(a, expr, defaults, mut later)
+            later.push(ty)
+        }
+        .Array(items) | .Object(items) => {
+            for i in items { n.write(a, i, defaults, mut later) }
+        }
+        .Prop { key, value } => {
+            if a.nodes[key].data is .Computed(expr) { later.push(expr) }
+            n.write(a, value, defaults, mut later)
+        }
+        .ShortInit { name, init } => {
+            n.write(a, name, defaults + 1, mut later)
+            later.push(init)
+        }
+        .Assign { op: .Set, left, right } => {
+            n.write(a, left, defaults + 1, mut later)
+            later.push(right)
+        }
+        _ => later.push(id)
+    }
+}
+
+/// Finds out what each use means.
+priv fn Names.resolve(mut n: Names, a: syntax.Ast) {
+    for i in 0..n.uses.len() {
+        let u = n.uses[i]
+        let text = used_name(a, u.id)
+        let at = u.from
+        loop {
+            if n.own(at, text) is .Some(found) && n.fits(a, at, found, u) {
+                n.uses[i].name = .Some(found)
+                n.names[found].uses.push(i)
+                break
+            }
+            if n.scopes[at].up == at { break }
+            at = n.scopes[at].up
+        }
+    }
+    for i in std.mem.take(mut n.keeps) {
+        if n.uses[i].name is .Some(name) { n.names[name].kept = true }
+    }
+}
+
+pub fn used_name(a: syntax.Ast, id: u32) -> str {
+    match a.nodes[id].data {
+        .Ident(name) => name.clone()
+        .TName { name, .. } | .TPred { name, .. } | .TAsserts { name, .. } => name.clone()
+        _ => ""
+    }
+}
+
+/// Whether the use `u` can mean `name`, which the scope `scope` declares.
+priv fn Names.fits(n: Names, a: syntax.Ast, scope: u64, name: u64, u: Use) -> bool {
+    let body = n.scopes[scope].body
+    // The parameters of a function do not see what its body declares.
+    if a.nodes[u.id].start < body && !n.names[name].defs.any({ d => a.nodes[d.name].start < body }) { return false }
+    match u.how {
+        .Type => n.names[name].is_type()
+        .Space => n.names[name].defs.any { d => d.kind is .Import | .Enum | .Namespace }
+        .Either => true
+        _ => n.names[name].is_value()
+    }
+}
+
+// ---- Reading the tree ----
+
+priv fn Names.read_all(mut n: Names, a: syntax.Ast, ids: [u32]) {
+    for id in ids { n.read(a, id) }
+}
+
+priv fn Names.read_some(mut n: Names, a: syntax.Ast, id: Option<u32>) {
+    if id is .Some(one) { n.read(a, one) }
+}
+
+/// The key of a member uses names only between brackets.
+priv fn Names.read_key(mut n: Names, a: syntax.Ast, key: u32) {
+    if a.nodes[key].data is .Computed(expr) { n.read(a, expr) }
+}
+
+/// The first name of `A.B.C`, or what stands in its place.
+priv fn first_of(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    while a.nodes[at].data is .Member { object, .. } { at = object }
+    at
+}
+
+/// Notes the first name of `A.B.C`.
+priv fn Names.note_first(mut n: Names, a: syntax.Ast, id: u32, how: How) {
+    let first = first_of(a, id)
+    if a.nodes[first].data is .Ident(_) { n.note(first, how) }
+}
+
+/// What an assignment writes to: `(a as T) = 1` writes to `a`. ESLint looks behind one of these.
+priv fn Names.target(mut n: Names, a: syntax.Ast, id: u32) -> u32 {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .As { expr, ty } => {
+            n.read(a, ty)
+            bare(a, expr)
+        }
+        .NonNull(expr) => bare(a, expr)
+        _ => at
+    }
+}
+
+priv fn Names.read(mut n: Names, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Ident(_) => n.note(id, .Read)
+        .Prop { key, value } => {
+            n.read_key(a, key)
+            if a.nodes[value].data is .Refused { kids, .. } && a.is_getter(id) is .Some(is_get) && kids.len() == 1 { n.function(a, kids[0], !is_get) } else { n.read(a, value) }
+        }
+        .MethodDef { key, func } | .MMethod { key, func, .. } => {
+            n.read_key(a, key)
+            n.function(a, func, false)
+        }
+        .MAccessor { key, func, .. } => {
+            n.read_key(a, key)
+            n.function(a, func, false)
+        }
+        .MField { key, ty, .. } => {
+            n.read_key(a, key)
+            n.read_some(a, ty)
+        }
+        .Assign { op, left, right } => {
+            let to = n.target(a, left)
+            let later: Vec<u32> = []
+            match a.nodes[to].data {
+                .Ident(_) if op != syntax.Op.Set => n.note(to, .Update)
+                .Ident(_) | .Array(_) | .Object(_) => n.write(a, to, 0, mut later)
+                _ => later.push(to)
+            }
+            n.read_all(a, later)
+            n.read(a, right)
+        }
+        .Step { expr, .. } => {
+            let to = n.target(a, expr)
+            if a.nodes[to].data is .Ident(_) { n.note(to, .Update) } else { n.read(a, to) }
+        }
+        .Func { .. } => n.function(a, id, false)
+        .Class { .. } => n.class(a, id)
+        .CField { key, ty, init, decorators, .. } => {
+            n.read_key(a, key)
+            if init is .Some(value) {
+                let outer = n.open(.Field, value)
+                n.read(a, value)
+                n.now = outer
+            }
+            n.read_all(a, decorators)
+            n.read_some(a, ty)
+        }
+        .CMethod { key, func, decorators, .. } => {
+            n.read_key(a, key)
+            n.function(a, func, false)
+            n.read_all(a, decorators)
+        }
+        .Accessor { key, func, is_get, decorators, .. } => {
+            n.read_key(a, key)
+            n.function(a, func, !is_get)
+            n.read_all(a, decorators)
+        }
+        .StaticBlock(body) => {
+            let outer = n.open(.StaticBlock, id)
+            n.read_body(a, body)
+            n.now = outer
+        }
+        .Block(stmts) => {
+            let outer = n.open(.Block, id)
+            n.read_all(a, stmts)
+            n.now = outer
+        }
+        .Switch { expr, cases } => {
+            n.read(a, expr)
+            let outer = n.open(.Block, id)
+            n.read_all(a, cases)
+            n.now = outer
+        }
+        .Catch { decl, body } => {
+            let outer = n.open(.Block, id)
+            if decl is .Some(d) && a.nodes[d].data is .Decl { name, ty, .. } {
+                let later: Vec<u32> = []
+                n.declare(a, name, Declaring { kind: .Caught, node: id, scope: n.now }, 0, mut later)
+                n.read_all(a, later)
+                n.read_some(a, ty)
+            }
+            n.read(a, body)
+            n.now = outer
+        }
+        .For { init, .. } => {
+            let outer = n.now
+            if init is .Some(first) && a.nodes[first].data is .Var { kind, .. } && kind != syntax.VarKind.Var { let _ = n.open(.Block, id) }
+            n.read_all(a, a.children(id))
+            n.now = outer
+        }
+        .ForOf { init, expr, body } => n.loop_over(a, id, init, expr, body)
+        .Refused { why, kids } => {
+            // `for (init in kids[0]) body`
+            if why == rbxts.NO_FOR_IN_STATEMENT && kids.len() == 2 && a.nodes[kids[1]].data is .ForOf { init, body, .. } { n.loop_over(a, kids[1], init, kids[0], body) } else { n.read_all(a, kids) }
+        }
+        .Var { kind, decls, .. } => {
+            let scope = if kind == syntax.VarKind.Var { n.scopes[n.now].home } else { n.now }
+            for d in decls {
+                let .Decl { name, ty, init, .. } = a.nodes[d].data else { continue }
+                let later: Vec<u32> = []
+                n.declare(a, name, Declaring { kind: .Variable, node: d, scope, given: init is .Some(_) }, 0, mut later)
+                n.read_all(a, later)
+                n.read_some(a, init)
+                n.read_some(a, ty)
+            }
+        }
+        .Import { name, space, items, .. } => {
+            if name is .Some(own) { n.define_here(a, own, .Import, own, false) }
+            if space is .Some(own) { n.define_here(a, own, .Import, own, false) }
+            for i in items {
+                if a.nodes[i].data is .Specifier { name: own, .. } { n.define_here(a, own, .Import, i, false) }
+            }
+        }
+        .ImportAlias { name, target, .. } => {
+            n.define_here(a, name, .Import, id, false)
+            n.note_first(a, target, .Read)
+        }
+        .ImportRequire { name, .. } => n.define_here(a, name, .Import, id, false)
+        .ExportList { items, spec: .None, type_only } => {
+            for i in items {
+                let .Specifier { name, from, type_only: is_type } = a.nodes[i].data else { continue }
+                n.note_first(a, from ?? name, if type_only || is_type { .Type } else { .Either })
+            }
+        }
+        .ExportDefault(expr) | .ExportEquals(expr) => {
+            let given = bare(a, expr)
+            if a.nodes[given].data is .Ident(_) { n.note(given, .Either) } else { n.read(a, given) }
+        }
+        .ExportList { .. } | .ExportAll { .. } | .ExportAs(_) => {}
+        .Interface { name, type_params, bases, members, .. } => {
+            n.define_here(a, name, .Type, id, false)
+            let outer = n.now
+            if type_params.len() > 0 { let _ = n.open(.Type, id) }
+            n.read_all(a, a.list(type_params))
+            n.read_all(a, a.list(bases))
+            n.read_all(a, members)
+            n.now = outer
+        }
+        .Alias { name, type_params, ty, .. } => {
+            n.define_here(a, name, .Type, id, false)
+            let outer = n.now
+            if type_params.len() > 0 { let _ = n.open(.Type, id) }
+            n.read_all(a, a.list(type_params))
+            n.read(a, ty)
+            n.now = outer
+        }
+        .Enum { name, members, .. } => {
+            n.define_here(a, name, .Enum, id, false)
+            let outer = n.open(.Enum, id)
+            for m in members {
+                let .EnumMember { key, init } = a.nodes[m].data else { continue }
+                let own = if a.nodes[key].data is .Computed(expr) { expr } else { key }
+                n.define_here(a, own, .EnumMember, m, true)
+                n.read_some(a, init)
+            }
+            n.now = outer
+        }
+        .Namespace { name, body, mods } => {
+            // `namespace A.B` declares neither of them, for typescript-eslint.
+            let inner = body
+            while a.nodes[inner].data is .Namespace { body: next, .. } { inner = next }
+            if inner == body && a.nodes[name].data is .Ident(_) { n.define_here(a, name, .Namespace, id, false) }
+            n.namespace(a, id, inner, mods.declared)
+        }
+        .Global(body) => n.namespace(a, id, body, true)
+        .Jsx { tag, type_args, attrs, children } => {
+            n.note_factory(a)
+            n.note_first(a, tag, .Read)
+            n.read_all(a, a.list(type_args))
+            n.read_all(a, attrs)
+            n.read_all(a, children)
+        }
+        .JsxFragment(children) => {
+            n.note_factory(a)
+            if n.note_above(n.fragment.clone()) { n.fragment = "" }
+            n.read_all(a, children)
+        }
+        .TName { name, args } => {
+            // `number` is a word of the language, also where something else is called so.
+            if !syntax.one_of(KEYWORD_TYPES, name) { n.note(id, .Type) }
+            n.read_all(a, args)
+        }
+        .TQualified { space, args, .. } => {
+            n.note_first(a, space, .Space)
+            n.read_all(a, args)
+        }
+        .TTypeof { expr, args } => {
+            n.note_first(a, expr, .InType)
+            n.read_all(a, args)
+        }
+        .TPred { name, ty } => {
+            if name != "this" { n.note(id, .InType) }
+            n.read(a, ty)
+        }
+        .TAsserts { name, ty } => {
+            if name != "this" { n.note(id, .InType) }
+            n.read_some(a, ty)
+        }
+        .TImport { args, .. } => n.read_all(a, args)
+        .TLit(_) => {}
+        .TypeParam { name, bound, fallback, .. } => {
+            n.define_here(a, name, .Type, id, false)
+            n.read_some(a, bound)
+            n.read_some(a, fallback)
+        }
+        .TInfer(param) => {
+            if a.nodes[param].data is .TypeParam { name, bound, .. } {
+                n.define(a, name, Declaring { kind: .Type, node: param, scope: n.infers ?? n.now })
+                n.read_some(a, bound)
+            }
+        }
+        .TCond { check, bound, yes, no } => {
+            let outer = n.open(.Type, id)
+            n.read(a, check)
+            let around = n.infers
+            n.infers = .Some(n.now)
+            n.read(a, bound)
+            n.infers = around
+            n.read(a, yes)
+            n.now = outer
+            n.read(a, no)
+        }
+        .TMapped { param, renamed, ty, .. } => {
+            let outer = n.open(.Type, id)
+            if a.nodes[param].data is .TypeParam { name, bound, .. } {
+                n.define_here(a, name, .Type, param, true)
+                n.read_some(a, bound)
+            }
+            n.read_some(a, renamed)
+            n.read_some(a, ty)
+            n.now = outer
+        }
+        _ => n.read_all(a, a.children(id))
+    }
+}
+
+/// The statements of a block that makes no scope of its own.
+priv fn Names.read_body(mut n: Names, a: syntax.Ast, body: u32) {
+    if a.nodes[body].data is .Block(stmts) { n.read_all(a, stmts) } else { n.read(a, body) }
+}
+
+priv fn Names.function(mut n: Names, a: syntax.Ast, id: u32, is_setter: bool) {
+    let .Func { kind, name, type_params, params, ret, body, .. } = a.nodes[id].data else { return }
+    let outer = n.now
+    if name is .Some(own) {
+        if kind == syntax.FuncKind.Expr { let _ = n.open(.FuncName, id) }
+        n.define_here(a, own, .Func, id, false)
+    }
+    for p in params {
+        if a.nodes[p].data is .Param { decorators, .. } { n.read_all(a, decorators) }
+    }
+    let is_type = kind == syntax.FuncKind.Type || a.nodes[a.parent(id)].data is .MMethod { .. } | .MAccessor { .. }
+    let _ = n.open(if is_type { .FuncType } else { .Func }, id)
+    if body is .Some(b) { n.scopes[n.now].body = a.nodes[bare(a, b)].start }
+    for p in params {
+        let .Param { name: own, ty, init, is_prop, .. } = a.nodes[p].data else { continue }
+        let later: Vec<u32> = []
+        // What has to be there needs no use: in a signature, in a setter, or as a property.
+        let kept = body is .None || is_setter || (is_prop && a.nodes[own].data is .Ident(_))
+        n.declare(a, own, Declaring { kind: .Param, node: id, scope: n.now, kept }, if init is .Some(_) { 1 } else { 0 }, mut later)
+        n.read_all(a, later)
+        n.read_some(a, init)
+        n.read_some(a, ty)
+    }
+    n.read_some(a, ret)
+    n.read_all(a, a.list(type_params))
+    if body is .Some(b) { n.read_body(a, b) }
+    n.now = outer
+}
+
+priv fn Names.class(mut n: Names, a: syntax.Ast, id: u32) {
+    let .Class { name, type_params, base, implements, members, decorators, is_expr, .. } = a.nodes[id].data else { return }
+    if name is .Some(own) && !is_expr { n.define_here(a, own, .Class, id, false) }
+    n.read_all(a, a.list(decorators))
+    let outer = n.open(.Class, id)
+    // Inside, the class has its name once more: what it does with itself is no use of it.
+    if name is .Some(own) { n.define_here(a, own, .Class, id, true) }
+    n.read_some(a, base)
+    n.read_all(a, a.list(type_params))
+    n.read_all(a, a.list(implements))
+    n.read_all(a, members)
+    n.now = outer
+}
+
+/// `for (init of expr) body`, or with `in`.
+priv fn Names.loop_over(mut n: Names, a: syntax.Ast, id: u32, init: u32, expr: u32, body: u32) {
+    let outer = n.now
+    let first = n.uses.len()
+    if a.nodes[init].data is .Var { kind, decls, .. } {
+        if kind != syntax.VarKind.Var { let _ = n.open(.Block, id) }
+        n.read(a, init)
+        first = n.uses.len()
+        if decls.len() > 0 && a.nodes[decls[0]].data is .Decl { name, .. } {
+            let own: Vec<u32> = []
+            names_in_pattern(a, name, mut own)
+            for o in own { n.note(o, .Write { first: true }) }
+        }
+    } else {
+        let later: Vec<u32> = []
+        n.write(a, init, 0, mut later)
+        n.read_all(a, later)
+    }
+    // ESLint lets a loop go that only asks whether there is something to go over.
+    let only = if a.nodes[body].data is .Block(stmts) { if stmts.len() == 1 { stmts[0] } else { body } } else { body }
+    let is_named = a.nodes[init].data is .Var { .. } || a.nodes[bare(a, init)].data is .Ident(_)
+    if a.nodes[only].data is .Return(_) && is_named && first < n.uses.len() { n.keeps.push(first) }
+    n.read(a, expr)
+    n.read(a, body)
+    n.now = outer
+}
+
+/// Adds the names that the pattern or name `id` declares, in order.
+pub fn names_in_pattern(a: syntax.Ast, id: u32, mut out: Vec<u32>) {
+    match a.nodes[id].data {
+        .Ident(_) => out.push(id)
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items {
+                if a.nodes[i].data is .PatItem { name, .. } { names_in_pattern(a, name, mut out) }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What makes elements is used by the first of them that sees it.
+priv fn Names.note_factory(mut n: Names, a: syntax.Ast) {
+    if n.note_above(n.factory.clone()) { n.factory = "" }
+}
+
+/// Notes that something reads `text`, when that is declared by now.
+priv fn Names.note_above(mut n: Names, text: str) -> bool {
+    if text == "" { return false }
+    let .Some(found) = n.seen_from(n.now, text) else { return false }
+    n.uses.push(Use { id: n.names[found].defs[0].name, how: .Read, from: n.names[found].scope })
+    true
+}
+
+// ---- Declarations of what is elsewhere ----
+
+priv fn Names.namespace(mut n: Names, a: syntax.Ast, id: u32, body: u32, declared: bool) {
+    let was = n.ambient
+    n.ambient = was || declared
+    let outer = n.open(.Namespace, id)
+    if a.nodes[body].data is .Block(stmts) { n.statements(a, stmts) }
+    n.now = outer
+    n.ambient = was
+}
+
+/// The statements of a file or a namespace. All that only declares is there for others, also without
+/// `export`, unless an `export` without a declaration says what is.
+priv fn Names.statements(mut n: Names, a: syntax.Ast, stmts: [u32]) {
+    let is_open = n.ambient && !stmts.any({ s =>
+        match a.nodes[s].data {
+            .ExportList { .. } | .ExportAll { .. } | .ExportEquals(_) => true
+            .ExportDefault(expr) => a.nodes[bare(a, expr)].data is .Ident(_)
+            _ => false
+        }
+    })
+    for s in stmts {
+        n.read(a, s)
+        if !is_open { continue }
+        let own: Vec<u32> = []
+        match a.nodes[s].data {
+            .Interface { name, mods, .. } | .Alias { name, mods, .. } | .Enum { name, mods, .. } | .Namespace { name, mods, .. } => {
+                if !mods.exported { own.push(name) }
+            }
+            .Func { name: .Some(name), body: .None, mods, .. } => {
+                if !mods.exported { own.push(name) }
+            }
+            .Class { name: .Some(name), mods, .. } => {
+                if !mods.exported { own.push(name) }
+            }
+            .Var { decls, mods, .. } => {
+                for d in decls {
+                    if !mods.exported && a.nodes[d].data is .Decl { name, .. } { names_in_pattern(a, name, mut own) }
+                }
+            }
+            _ => {}
+        }
+        for o in own {
+            if n.own(n.now, a.text(o)) is .Some(found) { n.names[found].kept = true }
+        }
+    }
+}

@@ -1,0 +1,365 @@
+-- Roblox's task scheduler with a time of its own. Time stands still while code runs and moves from frame to
+-- frame, so `task.wait(5)` takes no real time and every run is the same.
+
+local FRAME = 1 / 60
+-- A reading of the clock moves it, so that `while os.clock() < limit do end` ends.
+local READING = 1e-6
+-- What `os.clock` says at first. Roblox counts from a moment long before the program: one that begins with "never happened yet"
+-- as 0 and asks how long ago that was, as `debounce` does, must not take it for a moment ago.
+local LONG_AGO = 10000
+-- The least a `wait()` takes, from Roblox's documentation.
+local LEGACY_LEAST = 0.029
+-- Roblox stops signals that fire each other at this depth when they are deferred.
+local SIGNAL_DEPTH = 10
+-- A thread that defers itself for ever would never let the frame end.
+local DEFER_DEPTH = 1000
+
+type Timer = { due: number, order: number, thread: thread, args: any, quiet: boolean, dead: boolean }
+
+-- report(thrown, trace): an error in a thread that nobody waits for.
+-- epoch(): seconds since 1970 when the world begins.
+return function(report: (any, string) -> (), epoch: () -> number)
+	local clock = {}
+	local frame = 0
+	local readings = 0
+	local order = 0
+	local depth = 0
+	local started = epoch()
+	-- Sorted by the time they are due, then by the order they were asked for.
+	local modern: { Timer } = {}
+	local legacy: { Timer } = {}
+	local deferred: { any } = {}
+	-- Why a thread sleeps, for the message when nothing can wake it.
+	local reasons: { [thread]: string } = setmetatable({}, { __mode = "k" }) :: any
+	local points: { [string]: () -> () } = {}
+	-- What waits for the next frame: connections, and threads in `Heartbeat:Wait()`.
+	local watchers: () -> (number, number) = function()
+		return 0, 0
+	end
+
+	local function now(): number
+		return frame * FRAME
+	end
+
+	local function read(): number
+		readings += 1
+		return LONG_AGO + now() + readings * READING
+	end
+
+	local function resume(thread: thread, ...: any)
+		reasons[thread] = nil
+		local ok, thrown = coroutine.resume(thread, ...)
+		if not ok then
+			report(thrown, debug.traceback(thread))
+		end
+	end
+
+	-- The error is caught inside the thread, where its trace still is.
+	local function create(work: (...any) -> ...any): thread
+		return coroutine.create(function(...)
+			xpcall(work, function(thrown)
+				report(thrown, debug.traceback(nil, 2))
+			end, ...)
+		end)
+	end
+
+	local function to_thread(work: any, called: string): thread
+		if type(work) == "thread" then
+			return work
+		elseif type(work) == "function" then
+			return create(work)
+		end
+		error(`invalid argument #1 to '{called}' (function or thread expected)`, 3)
+	end
+
+	local function to_seconds(value: any, called: string): number
+		if value == nil then
+			return 0
+		end
+		local seconds = tonumber(value)
+		if seconds == nil then
+			error(`invalid argument #1 to '{called}' (number expected, got {typeof(value)})`, 3)
+		end
+		-- Neither a negative time nor NaN waits.
+		return if seconds > 0 then seconds else 0
+	end
+
+	-- `quiet`: a timer that wakes nobody, and is no reason to go on waiting.
+	local function schedule(timers: { Timer }, seconds: number, thread: thread, args: any, quiet: boolean?): Timer
+		order += 1
+		local timer: Timer =
+			{ due = now() + seconds, order = order, thread = thread, args = args, quiet = quiet == true, dead = false }
+		local low, high = 1, #timers + 1
+		while low < high do
+			local middle = (low + high) // 2
+			if timers[middle].due <= timer.due then
+				low = middle + 1
+			else
+				high = middle
+			end
+		end
+		table.insert(timers, low, timer)
+		return timer
+	end
+
+	-- The first frame at or after `due`, and never this one: a thread that waits gives way for a frame.
+	local function frame_of(due: number): number
+		return math.max(frame + 1, math.ceil(due / FRAME - 1e-6))
+	end
+
+	-- Takes out those that are due before it runs any, so one that waits again does not run twice in a frame.
+	local function run_timers(timers: { Timer })
+		local count = 0
+		while count < #timers and timers[count + 1].due <= now() + FRAME * 1e-6 do
+			count += 1
+		end
+		if count == 0 then
+			return
+		end
+		local due = table.move(timers, 1, count, 1, {})
+		table.move(timers, count + 1, #timers, 1)
+		for _ = 1, count do
+			table.remove(timers)
+		end
+		for _, timer in due do
+			-- `task.cancel` leaves its thread dead.
+			if not timer.dead and coroutine.status(timer.thread) == "suspended" then
+				resume(timer.thread, timer.args())
+			end
+		end
+	end
+
+	-- What was deferred during a point of the frame runs at its end, until nothing is left.
+	local function flush()
+		local at = 1
+		while at <= #deferred do
+			local entry = deferred[at]
+			at += 1
+			depth = entry.depth
+			entry.run()
+		end
+		table.clear(deferred)
+		depth = 0
+	end
+
+	local function point(name: string)
+		local run = points[name]
+		if run then
+			run()
+			flush()
+		end
+	end
+
+	-- The order is from Roblox's documentation of deferred events ("resumption points").
+	local function step(target: number)
+		frame = target
+		point("PreRender")
+		run_timers(legacy)
+		flush()
+		point("PreAnimation")
+		point("PreSimulation")
+		point("PostSimulation")
+		run_timers(modern)
+		flush()
+		point("Heartbeat")
+	end
+
+	local function first_due(timers: { Timer }): number?
+		for _, timer in timers do
+			if not timer.quiet and not timer.dead and coroutine.status(timer.thread) == "suspended" then
+				return timer.due
+			end
+		end
+		return nil
+	end
+
+	local task = {}
+	clock.task = task
+
+	function task.spawn(work: any, ...: any): thread
+		local thread = to_thread(work, "spawn")
+		if coroutine.status(thread) ~= "suspended" then
+			-- Without arguments Roblox says nothing.
+			if select("#", ...) > 0 then
+				error("cannot spawn non-suspended coroutine with arguments", 2)
+			end
+			return thread
+		end
+		resume(thread, ...)
+		return thread
+	end
+
+	function task.defer(work: any, ...: any): thread
+		local thread = to_thread(work, "defer")
+		local args = table.pack(...)
+		clock.defer(function()
+			if coroutine.status(thread) == "suspended" then
+				resume(thread, table.unpack(args, 1, args.n))
+			end
+		end, DEFER_DEPTH, "task.defer")
+		return thread
+	end
+
+	function task.delay(seconds: any, work: any, ...: any): thread
+		local length = to_seconds(seconds, "delay")
+		local thread = to_thread(work, "delay")
+		local args = table.pack(...)
+		if length < math.huge then
+			schedule(modern, length, thread, function()
+				return table.unpack(args, 1, args.n)
+			end)
+		end
+		return thread
+	end
+
+	function task.wait(seconds: any): number
+		local length = to_seconds(seconds, "wait")
+		local thread = coroutine.running()
+		local start = now()
+		reasons[thread] = `task.wait({if seconds == nil then "" else length})`
+		if length < math.huge then
+			schedule(modern, length, thread, function()
+				-- Subtracting two frames can give a hair less than was asked for, which Roblox never does.
+				return math.max(now() - start, length)
+			end)
+		end
+		return coroutine.yield()
+	end
+
+	function task.cancel(thread: any)
+		if type(thread) ~= "thread" then
+			error(`invalid argument #1 to 'cancel' (thread expected, got {typeof(thread)})`, 2)
+		end
+		if not pcall(coroutine.close, thread) then
+			error("cannot cancel thread", 2)
+		end
+	end
+
+	-- The three old functions. They hand on how long it took and the time of the game.
+	local function legacy_args(length: number)
+		local start = now()
+		return function()
+			return math.max(now() - start, length), now()
+		end
+	end
+
+	function clock.legacy_wait(seconds: any): (number, number)
+		local length = math.max(to_seconds(seconds, "wait"), LEGACY_LEAST)
+		local thread = coroutine.running()
+		reasons[thread] = "wait()"
+		if length < math.huge then
+			schedule(legacy, length, thread, legacy_args(length))
+		end
+		return coroutine.yield()
+	end
+
+	function clock.legacy_delay(seconds: any, work: any)
+		local length = math.max(to_seconds(seconds, "delay"), LEGACY_LEAST)
+		if type(work) ~= "function" then
+			error(`invalid argument #2 to 'delay' (function expected, got {typeof(work)})`, 2)
+		end
+		if length < math.huge then
+			schedule(legacy, length, create(work), legacy_args(length))
+		end
+	end
+
+	function clock.legacy_spawn(work: any)
+		if type(work) ~= "function" then
+			error(`invalid argument #1 to 'spawn' (function expected, got {typeof(work)})`, 2)
+		end
+		schedule(legacy, 0, create(work), legacy_args(0))
+	end
+
+	-- For the other parts, not for programs.
+
+	-- For what Roblox writes to the output and does not throw.
+	function clock.say(_: string) end
+
+	clock.now = now
+	clock.read = read
+	clock.resume = resume
+	clock.create = create
+
+	-- Seconds since 1970 in the world's time.
+	function clock.date(): number
+		return started + now()
+	end
+
+	function clock.tick(): number
+		return started + read() - LONG_AGO
+	end
+
+	-- `run` at the end of this point of the frame. `what` names it when it goes too deep.
+	function clock.defer(run: () -> (), limit: number?, what: string?)
+		local level = depth + 1
+		if level > (limit or SIGNAL_DEPTH) then
+			report(`Maximum event re-entrancy depth exceeded for {what or "a signal"}`, debug.traceback())
+			return
+		end
+		table.insert(deferred, { run = run, depth = level })
+	end
+
+	-- `run` after `seconds`. A quiet one does not count as something that can still happen.
+	function clock.after(seconds: number, quiet: boolean, run: () -> ()): () -> ()
+		local timer = schedule(modern, seconds, create(run), function() end, quiet)
+		return function()
+			timer.dead = true
+		end
+	end
+
+	-- Says what the running thread is about to wait for.
+	function clock.sleeps(reason: string)
+		reasons[coroutine.running()] = reason
+	end
+
+	-- RunService runs its signals at the points it names, and counts who listens.
+	function clock.set_points(given: { [string]: () -> () }, count: () -> (number, number))
+		points = given
+		watchers = count
+	end
+
+	-- What the sleeping threads wait for, for the message of a test that is stuck.
+	function clock.waiting(): { string }
+		local list = {}
+		for thread, reason in reasons do
+			if coroutine.status(thread) == "suspended" then
+				table.insert(list, reason)
+			end
+		end
+		table.sort(list)
+		return list
+	end
+
+	-- Lets the world run until `done`, or `seconds` of its time have passed ("late"), or nothing is left that could
+	-- change anything ("stuck"). Where only connections to the frame are left, any of them may still be counting
+	-- frames, so it goes on to the end and says "stuck" there if that was all.
+	function clock.wait_for(done: () -> boolean, seconds: number): string
+		local limit = frame + math.floor(seconds / FRAME + 1e-6)
+		flush()
+		while not done() do
+			local connections, sleepers = watchers()
+			local due, old = first_due(modern), first_due(legacy)
+			local target: number? = nil
+			if connections > 0 or sleepers > 0 then
+				target = frame + 1
+			else
+				if due then
+					target = frame_of(due)
+				end
+				if old then
+					target = math.min(target or math.huge, frame_of(old))
+				end
+			end
+			if target == nil then
+				return "stuck"
+			elseif target > limit then
+				frame = math.max(frame, limit)
+				return if due == nil and old == nil and sleepers == 0 then "stuck" else "late"
+			end
+			step(target)
+		end
+		return "done"
+	end
+
+	return clock
+end

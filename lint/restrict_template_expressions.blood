@@ -1,0 +1,39 @@
+namespace lint
+
+/// `@typescript-eslint/restrict-template-expressions`: a template with something in it that is no text and
+/// does not become a good one.
+priv fn restrict_template_expressions(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Tpl { exprs, .. } = a.nodes[id].data else { return }
+    if a.nodes[a.parent(id)].data is .Tagged { .. } { return }
+    for expr in exprs {
+        let .Some(ty) = type_of(mut c, a, expr) else { continue }
+        if !l.is_shown_well(a, mut c, ty) { l.report(a, bare(a, expr), "Invalid type \"${c.shown(a, c.t.regular(ty))}\" of template literal expression.", .None) }
+    }
+}
+
+priv fn Look.is_shown_well(l: Look, a: syntax.Ast, mut c: check.Checker, ty: u32) -> bool {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) => {
+            for i in items { if !l.is_shown_well(a, mut c, i) { return false } }
+            true
+        }
+        .Inter(items) => {
+            for i in items { if l.is_shown_well(a, mut c, i) { return true } }
+            false
+        }
+        .Str | .StrLit { .. } | .Tpl { .. } | .Casing { .. } | .EnumLit { value: .Text(_), .. } => true
+        .Num | .NumLit { .. } | .BigInt | .BigLit { .. } | .EnumLit { .. } => l.flag("allowNumber", true)
+        .BoolLit { .. } => l.flag("allowBoolean", true)
+        .Undefined | .Null => l.flag("allowNullish", true)
+        .Any => l.flag("allowAny", true)
+        .Never => l.flag("allowNever", false)
+        .Tuple { items, .. } => {
+            if !l.flag("allowArray", false) { return false }
+            for i in items { if !l.is_shown_well(a, mut c, i) { return false } }
+            true
+        }
+        .Ref { sym, args, .. } => (sym == c.array_sym || sym == c.readonly_sym) && l.flag("allowArray", false) && l.is_shown_well(a, mut c, args[0])
+        _ => false
+    }
+}

@@ -1,0 +1,28 @@
+namespace lint
+
+/// Rules of ESLint and typescript-eslint (`ts/`) that are left out because the compiler refuses all they are
+/// about. Settings may name them. Two things pass it all the same, which [[hides_from_compiler]] knows.
+const NEEDLESS: [str; 16] = [
+    "no-debugger", "eqeqeq", "no-with", "no-labels", "no-unused-labels", "valid-typeof", "ts/no-for-in-array", "no-delete-var", "no-octal",
+    "no-nonoctal-decimal-escape", "no-control-regex", "no-empty-character-class", "no-invalid-regexp", "no-misleading-character-class",
+    "no-regex-spaces", "no-useless-backreference"
+]
+
+priv fn is_needless(name: str) -> bool { project.one_of(NEEDLESS, name.replace("@typescript-eslint/", "ts/")) }
+
+/// Whether file `file` has something that the rules of `NEEDLESS` may speak of and that compiles: code behind a
+/// `return`, `break` or `continue`, which roblox-ts does not look at, or a `RegExp` that the project declares.
+priv fn hides_from_compiler(a: syntax.Ast, file: u64) -> bool {
+    let f = a.files[file]
+    if f.text.contains("RegExp") { return true }
+    for id in f.first..f.root + 1 {
+        let stmts = match a.nodes[id].data {
+            .File(stmts) | .Block(stmts) | .Case { stmts, .. } => stmts.clone()
+            _ => { continue }
+        }
+        for i in 1..std.num.max(stmts.len(), 1) {
+            if a.nodes[stmts[i - 1]].data is .Return(_) | .Break | .Continue { return true }
+        }
+    }
+    false
+}

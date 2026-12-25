@@ -1,0 +1,95 @@
+namespace syntax
+
+// `using x = f()` and `await using x = f()`. The types of roblox-ts have no `Disposable`, so that
+// TypeScript refuses each that has a value; what is left is a `const`, as in a `for...of`.
+
+/// Whether `using` or `await using` begins a declaration `n` tokens ahead.
+pub fn Parser.at_using(p: Parser, n: u64) -> bool {
+    let skip: u64 = if p.peek_word(n, "await") { 1 } else { 0 }
+    let i = p.pos + n + skip
+    if !p.peek_word(i - p.pos, "using") || i + 1 >= p.toks.len() || p.toks[i + 1].newline { return false }
+    p.is_name(i + 1 - p.pos) || p.toks[i + 1].tok == Tok.LBrace
+}
+
+/// The same in the head of a `for`, where `using of` names nothing.
+pub fn Parser.at_loop_using(p: Parser) -> bool {
+    if p.at_word("using") && p.peek_word(1, "of") { return p.peek(2) is .Eq | .Semi | .Colon }
+    p.at_using(0)
+}
+
+/// Reads the words that begin the declaration here, which says where `await` may not be.
+pub fn Parser.using_words(mut p: Parser) {
+    if !p.at_word("await") { return }
+    let start = p.toks[p.pos].start
+    let end = p.toks[p.pos].end
+    p.pos += 1
+    if p.words.ambient || p.words.in_static { return }
+    // `for (await using of x)` declares nothing.
+    if p.pos > 1 && p.toks[p.pos - 2].tok == Tok.LParen && p.peek_word(1, "of") && !(p.peek(2) is .Eq | .Semi | .Colon) && !p.peek_word(2, "of") { return }
+    if !p.words.nested {
+        p.late(start, end, 2854, "Top-level 'await using' statements are only allowed when the 'module' option is set to 'es2022', 'esnext', 'system', 'node16', 'node18', 'node20', 'nodenext', or 'preserve', and the 'target' option is set to 'es2017' or higher.")
+    } else if !p.words.awaits {
+        p.late(start, end, 2852, "'await using' statements are only allowed within async functions and at the top levels of modules.")
+    }
+}
+
+/// The word that declares what `decls` name, when that is no `const`: `using` or `await using`.
+pub fn Ast.using_word(a: Ast, text: str, decls: Vec<u32>) -> str {
+    if decls.len() == 0 { return "" }
+    let s: [u8] = text
+    let end = before_space(s, a.nodes[decls[0]].start.to_u64())
+    if end < 5 || !text[end - 5..end].ends_with("using") { return "" }
+    let first = before_space(s, end - 5)
+    if first >= 5 && text[0..first].ends_with("await") { "await using" } else { "using" }
+}
+
+priv fn before_space(s: [u8], end: u64) -> u64 {
+    let i = end
+    while i > 0 && s[i - 1] is ' ' | '\t' | '\n' | '\r' { i -= 1 }
+    i
+}
+
+/// Reports what a `using` cannot be. `word` is what begins it, and `up` holds it.
+pub fn Ast.check_using(a: Ast, text: str, id: u32, up: u32, word: str, mut f: Findings) {
+    let .Var { decls, mods, .. } = a.nodes[id].data else { return }
+    let awaits = word != "using"
+    let first = a.first_token(text, id)
+    let end = a.nodes[decls[decls.len() - 1]].end
+    let start = if awaits { first.0 } else { before_space(text, a.nodes[decls[0]].start.to_u64()).to_u32() - 5 }
+    let in_loop = a.nodes[up].data is .ForOf { init, .. } && init == id
+    let over_keys = in_loop && a.nodes[a.nodes[up].parent].data is .Refused { why, .. } && why == rbxts.NO_FOR_IN_STATEMENT
+    let declared = a.is_declared(text, id)
+    if mods.exported || mods.declared {
+        let mark = if mods.exported { "export" } else { "declare" }
+        if awaits { f.late(first, 1495, "'$mark' modifier cannot appear on an 'await using' declaration.") } else { f.late(first, 1491, "'$mark' modifier cannot appear on a 'using' declaration.") }
+    } else if over_keys {
+        if awaits { f.late((start, end), 1494, "The left-hand side of a 'for...in' statement cannot be an 'await using' declaration.") } else { f.late((start, end), 1493, "The left-hand side of a 'for...in' statement cannot be a 'using' declaration.") }
+    } else if declared {
+        if awaits { f.late((start, end), 1546, "'await using' declarations are not allowed in ambient contexts.") } else { f.late((start, end), 1545, "'using' declarations are not allowed in ambient contexts.") }
+    } else if awaits && a.in_static_block(id) {
+        f.late((start, end), 18054, "'await using' statements cannot be used inside a class static block.")
+    }
+    for d in decls {
+        let .Decl { name, init, .. } = a.nodes[d].data else { continue }
+        if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
+            f.late(a.range(name), 1492, "'$word' declarations may not have binding patterns.")
+        } else if init is .None && !in_loop && !declared {
+            f.late(a.range(name), 1155, "'$word' declarations must be initialized.")
+        }
+        if init is .Some(_) && !declared && a.nodes[name].data is .Ident(_) {
+            if awaits { f.lacks_type("AsyncDisposable") }
+            f.lacks_type("Disposable")
+        }
+    }
+}
+
+/// Whether what runs at `id` is a `static { ... }`.
+priv fn Ast.in_static_block(a: Ast, id: u32) -> bool {
+    let at = id
+    while !(a.nodes[at].data is .File(_)) {
+        if a.nodes[at].data is .StaticBlock(_) { return true }
+        if a.nodes[at].data is .Func { .. } | .CField { .. } { return false }
+        at = a.nodes[at].parent
+    }
+    false
+}

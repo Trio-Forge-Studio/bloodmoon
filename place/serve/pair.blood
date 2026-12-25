@@ -1,0 +1,165 @@
+namespace place.serve
+
+// Which nodes of a new tree are those of the old one: as Rojo does, a child is the one of the same name
+// and class in the same place.
+
+/// More pairs of nodes that are called alike are not weighed one by one.
+const MOST_WEIGHED: u64 = 4096
+
+/// For the nodes of `new` that were in `old` already, the numbers they had there by those they have.
+pub fn pair(old: place.Node, new: place.Node) -> Map<u64, u64> {
+    let known: Map<u64, u64> = Map.new()
+    pair_nodes(old, new, mut known)
+    known
+}
+
+priv fn pair_nodes(old: place.Node, new: place.Node, mut known: Map<u64, u64>) {
+    known.insert(new.id, old.id)
+    if old.children.len() == 0 || new.children.len() == 0 { return }
+    let x = in_order(old.children)
+    let y = in_order(new.children)
+    let gone: Vec<u64> = []
+    let come: Vec<u64> = []
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < x.len() || j < y.len() {
+        let order = if i == x.len() { Ordering.Greater } else if j == y.len() { Ordering.Less } else { compare_names(old.children[x[i]], new.children[y[j]]) }
+        if order == Ordering.Less {
+            gone.push(x[i])
+            i += 1
+        } else if order == Ordering.Greater {
+            come.push(y[j])
+            j += 1
+        } else {
+            let to_i = end_of(old.children, x, i)
+            let to_j = end_of(new.children, y, j)
+            if to_i == i + 1 && to_j == j + 1 {
+                pair_nodes(old.children[x[i]], new.children[y[j]], mut known)
+            } else {
+                pair_alike(old.children, x[i..to_i], new.children, y[j..to_j], mut known)
+            }
+            i = to_i
+            j = to_j
+        }
+    }
+    // What is left has another class, or is not there on one side.
+    for n in come {
+        let node = new.children[n]
+        for k in 0..gone.len() {
+            let was = old.children[gone[k]]
+            if was.name != node.name || !is_in_place(was, node) { continue }
+            pair_nodes(was, node, mut known)
+            let _ = gone.try_remove(k)
+            break
+        }
+    }
+}
+
+/// Whether a node that got another class is still the same one: a folder that got an `init` file, say. Without
+/// anything below it, one goes and another comes.
+priv fn is_in_place(old: place.Node, new: place.Node) -> bool {
+    (old.children.len() > 0 && new.children.len() > 0) || old.origin.files.any({ f => new.origin.files.contains(f) })
+}
+
+/// The places of `nodes`, by name and class, and those alike as they come.
+priv fn in_order(nodes: [place.Node]) -> Vec<u64> {
+    let out = Vec.from_fn(nodes.len) { i => i }
+    out.sort_by { a, b => match compare_names(nodes[a], nodes[b]) { .Equal => a.cmp(b), other => other } }
+    out
+}
+
+priv fn compare_names(a: place.Node, b: place.Node) -> Ordering {
+    match a.name.cmp(b.name) { .Equal => a.class.cmp(b.class), other => other }
+}
+
+/// Where those that are called like the one at `from` end.
+priv fn end_of(nodes: [place.Node], order: [u64], from: u64) -> u64 {
+    let to = from + 1
+    while to < order.len && compare_names(nodes[order[from]], nodes[order[to]]) == Ordering.Equal { to += 1 }
+    to
+}
+
+/// Pairs nodes of one name and class: the same ones first, then those with the most in common.
+priv fn pair_alike(old: [place.Node], x: [u64], new: [place.Node], y: [u64], mut known: Map<u64, u64>) {
+    let from: Map<u64, Vec<u64>> = Map.new()
+    for i in x {
+        let hash = hash_of(old[i])
+        let all = from.remove(hash) ?? []
+        all.push(i)
+        from.insert(hash, move all)
+    }
+    let taken: Set<u64> = Set.new()
+    let left: Vec<u64> = []
+    let used: Map<u64, u64> = Map.new()
+    for j in y {
+        let hash = hash_of(new[j])
+        let n = used.lookup(hash) ?? 0
+        let i = if from.get_view(hash) is .Some(all) && n < all.len() { all[n] } else {
+            left.push(j)
+            continue
+        }
+        used.insert(hash, n + 1)
+        taken.insert(i)
+        pair_nodes(old[i], new[j], mut known)
+    }
+    let rest = [i for i in x if !taken.contains(i)]
+    let is_weighed = rest.len() * left.len() <= MOST_WEIGHED
+    for j in left {
+        if rest.len() == 0 { return }
+        let best: u64 = 0
+        if is_weighed {
+            let most = in_common(old[rest[0]], new[j])
+            for k in 1..rest.len() {
+                let n = in_common(old[rest[k]], new[j])
+                if n > most {
+                    most = n
+                    best = k
+                }
+            }
+        }
+        pair_nodes(old[rest[best]], new[j], mut known)
+        let _ = rest.try_remove(best)
+    }
+}
+
+/// How many properties and children are the same.
+priv fn in_common(a: place.Node, b: place.Node) -> u64 {
+    let n: u64 = 0
+    for p in a.properties {
+        if b.property(p.name) is .Some(v) && place.same(p.value, v) { n += 1 }
+    }
+    for i in 0..std.num.min(a.children.len(), b.children.len()) {
+        if compare_names(a.children[i], b.children[i]) == Ordering.Equal { n += 1 }
+    }
+    n
+}
+
+/// The same for nodes that are the same with all below them, but for their numbers and where their `Ref`s lead.
+priv fn hash_of(n: place.Node) -> u64 {
+    let text = std.bytes.Bytes.new()
+    hash_node(n, mut text)
+}
+
+@overflow(wrap)
+priv fn hash_node(n: place.Node, mut text: std.bytes.Bytes) -> u64 {
+    // Properties come in any order.
+    let sum: u64 = 0
+    for p in n.properties { sum += std.hash.mix64(hash_value(p.value, mut text) ^ std.hash.xxh64(p.name, 1)) }
+    let hash = std.hash.mix64(sum) ^ std.hash.xxh64(n.name, 2) ^ std.hash.xxh64(n.class, 3)
+    for c in n.children { hash = std.hash.mix64(hash) + hash_node(c, mut text) }
+    hash
+}
+
+priv fn hash_value(v: place.Value, mut text: std.bytes.Bytes) -> u64 {
+    match v {
+        .String(s) => std.hash.xxh64(s, 4)
+        .BinaryString(b) => std.hash.xxh64(b, 5)
+        .SharedString(i) | .NetAssetRef(i) => i.to_u64()
+        .Ref(_) | .Content(.Object(_)) => 6
+        _ => {
+            text.clear()
+            place.push_json(mut text, v, place.Pool.new())
+            std.hash.xxh64(text.view_of(), 7)
+        }
+    }
+}

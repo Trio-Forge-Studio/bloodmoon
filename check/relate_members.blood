@@ -16,12 +16,14 @@ pub fn Checker.relate_props(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: 
     let mine: Vec<Option<Prop>> = []
     for p in wanted {
         let have = c.function_prop(a, x, p.name)
-        if have is .None && !optional && (every || !p.opt) { return NO }
+        // Static members `#x` are not asked for.
+        if have is .None && !optional && (every || !p.opt) && !(is_static(a, p.decl) && is_private_member(a, p.decl)) { return NO }
         mine.push(move have)
     }
     if c.literal_node(y) != 0 {
-        for p in c.all_props(a, x) {
-            if !skip.contains(p.name) && c.prop(a, y, p.name) is .None && !is_undefined(p.ty) { return NO }
+        for head in c.prop_names(a, x) {
+            if skip.contains(head.name) || c.prop(a, y, head.name) is .Some(_) { continue }
+            if c.prop(a, x, head.name) is .Some(p) && !is_undefined(p.ty) { return NO }
         }
     }
     let out = YES
@@ -229,6 +231,20 @@ pub fn Checker.lone_any(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     c.lone_new(a, ty)
 }
 
+/// The signature `x` with the type parameters of `y` for its own, if it has as many with the
+/// same bounds.
+pub fn Checker.in_params_of(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> Option<u32> {
+    let mine = c.t.sigs[x].type_params.clone()
+    let others = c.t.sigs[y].type_params.clone()
+    if mine.len() != others.len() { return .None }
+    if mine.len() == 0 { return .Some(x) }
+    for i in 0..mine.len() {
+        let bound = c.subst(a, c.limit_of(a, mine[i]) ?? UNKNOWN, mine, others)
+        if !c.identical(a, bound, c.limit_of(a, others[i]) ?? UNKNOWN) { return .None }
+    }
+    .Some(c.applied(a, x, mine, others))
+}
+
 /// Whether two signatures are the same, or alike when `partial`.
 pub fn Checker.same_sig(mut c: Checker, a: syntax.Ast, x: u32, y: u32, partial: bool, no_this: bool, no_ret: bool) -> u8 {
     if x == y { return YES }
@@ -237,17 +253,7 @@ pub fn Checker.same_sig(mut c: Checker, a: syntax.Ast, x: u32, y: u32, partial: 
     let m = c.param_count(y)
     let alike = n == m && c.min_args(a, x) == c.min_args(a, y) && c.has_rest(x) == c.has_rest(y)
     if !alike && !(partial && c.min_args(a, x) <= c.min_args(a, y)) { return NO }
-    let mine = c.t.sigs[x].type_params.clone()
-    let others = c.t.sigs[y].type_params.clone()
-    if mine.len() != others.len() { return NO }
-    let left = x
-    if mine.len() > 0 {
-        left = c.applied(a, x, mine, others)
-        for i in 0..mine.len() {
-            let bound = c.subst(a, c.limit_of(a, mine[i]) ?? UNKNOWN, mine, others)
-            if !c.identical(a, bound, c.limit_of(a, others[i]) ?? UNKNOWN) { return NO }
-        }
-    }
+    let .Some(left) = c.in_params_of(a, x, y) else { return NO }
     let out = YES
     if !no_this && c.t.sigs[left].this_ty is .Some(s) && c.t.sigs[y].this_ty is .Some(t) {
         out = c.relate(a, rel, s, t, BOTH_SIDES, 0)
@@ -287,11 +293,12 @@ pub fn Checker.relate_indexes(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y
             one = c.relate(a, rel, ty, want.ty, BOTH_SIDES, state)
         } else if c.index_for(a, x, want.key) is .Some(have) {
             one = c.relate(a, rel, have.ty, want.ty, BOTH_SIDES, state)
-        } else if state & FROM_INTER == 0 && (rel != Rel.StrictSub || c.is_fresh(x)) && c.has_open_index(x) {
+        } else if state & FROM_INTER == 0 && (rel != Rel.StrictSub || c.is_fresh(x)) && c.opens_compared(a, x) {
             one = YES
-            for p in c.all_props(a, x) {
-                let key = c.key_type(p)
+            for head in c.prop_names(a, x) {
+                let key = c.key_type(head)
                 if !c.key_applies(a, key, want.key) { continue }
+                let .Some(p) = c.prop(a, x, head.name) else { continue }
                 // An optional property may be left out, which an index by name allows for.
                 let held = if want.key == NUM || c.t.is_exact() { c.own_type(p) } else { p.ty }
                 one = std.num.min(one, c.relate(a, rel, held, want.ty, BOTH_SIDES, state))
@@ -320,8 +327,10 @@ pub fn Checker.relate_discriminated(mut c: Checker, a: syntax.Ast, rel: Rel, x: 
     let telling: Vec<Prop> = []
     let choices: Vec<Vec<u32>> = []
     let count: u64 = 1
-    for p in c.all_props(a, x) {
-        if !c.is_discriminant(a, whole, p.name) { continue }
+    // By their names: the types of the others are not asked for here, as one may need what is compared.
+    for head in c.prop_names(a, x) {
+        if !c.is_discriminant(a, whole, head.name) { continue }
+        let .Some(p) = c.prop(a, x, head.name) else { continue }
         let types = c.t.parts(c.read_type(p))
         count *= types.len()
         if count > 25 || count == 0 { return NO }
@@ -433,6 +442,17 @@ pub fn Checker.function_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) 
     if sym == NO_SYM || (!c.can_call(a, ty) && c.news_of(a, ty).len() == 0) { return .None }
     let whole = c.t.reference(sym, "Function", [])
     if whole == ty { .None } else { c.prop(a, whole, name) }
+}
+
+/// Whether `ty` is the library's `Function`.
+pub fn Checker.is_function_type(c: Checker, ty: u32) -> bool {
+    c.t.kinds[ty] is .Ref { sym, .. } && sym != NO_SYM && sym == c.b.lib_type("Function")
+}
+
+/// How `Function` is called in a union: it asks nothing, and gives `any`.
+pub fn Checker.any_call(mut c: Checker) -> u32 {
+    let node = c.b.syms[c.b.lib_type("Function")].decls[0]
+    c.t.sig(Sig { type_params: [], params: [], ret: ANY, pending: false, guard: .None, node, is_method: false })
 }
 
 /// Whether `ty` is `Function` or like it, which can be called with anything.

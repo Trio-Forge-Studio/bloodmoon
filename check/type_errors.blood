@@ -20,14 +20,23 @@ priv fn Checker.check_type(mut c: Checker, a: syntax.Ast, id: u32) {
         .TName { args, .. } | .TQualified { args, .. } | .TImport { args, .. } => {
             let ty = c.type_node(a, id)
             let sym = c.b.of[id]
-            if args.len() == 0 || sym == NO_SYM || ty == ANY || c.b.syms[sym].kind is .TypeParam { return }
+            c.check_map_keys(a, id, ty)
+            if args.len() == 0 || sym == NO_SYM || c.b.syms[sym].kind is .TypeParam { return }
             // The type parameters around `sym` are not written.
             let formal = c.formal(a, sym)
+            if ty == ANY && (c.ops.circles.contains(sym) || !(a.nodes[c.b.syms[sym].decls[0]].data is .Alias { .. }) || !c.count_fits(a, sym, args.len())) { return }
             c.check_args(a, formal[c.outer(a, sym).len()..].to_vec(), args)
         }
         .TIndex { object, index } => c.check_index(a, id, object, index)
         .TMapped { param, renamed, ty, .. } => {
-            if a.nodes[param].data is .TypeParam { bound: .Some(keys), .. } && renamed is .None { c.check_fits(a, keys, ANY_KEY) }
+            if a.nodes[param].data is .TypeParam { bound: .Some(keys), .. } {
+                let key = c.type_param(a, param)
+                if c.ops.circular.contains(key) {
+                    c.report(keys, 2313, "Type parameter '${c.t.show(key)}' has a circular constraint.")
+                } else if renamed is .None {
+                    c.check_fits(a, keys, ANY_KEY)
+                }
+            }
             if renamed is .Some(name) { c.check_fits(a, name, ANY_KEY) }
             if ty is .None { c.report(id, 7039, "Mapped object type implicitly has an 'any' template type.") }
         }
@@ -76,6 +85,8 @@ priv fn Checker.check_type(mut c: Checker, a: syntax.Ast, id: u32) {
         .TAsserts { name, ty } => c.guard_rules(a, id, name, ty)
         .Call { .. } => c.assertion_rules(a, id)
         .MIndex { key, .. } => c.index_key_rules(a, id, key)
+        // It should have no body, but TypeScript reads one.
+        .MAccessor { func, .. } => if a.nodes[func].data is .Func { body: .Some(_), .. } { c.member_body(a, func) }
         _ => {}
     }
 }
@@ -102,6 +113,23 @@ priv fn Checker.inferred_alike(mut c: Checker, a: syntax.Ast, param: u32) {
 priv fn Checker.check_fits(mut c: Checker, a: syntax.Ast, node: u32, wanted: u32) {
     let given = c.known_type(a, node)
     if !c.assignable(a, given, wanted) { c.misfit(a, node, .None, given, wanted, 2322) }
+}
+
+/// The keys of a mapped type are worked out where it is written, unless they are those of a type.
+priv fn Checker.check_map_keys(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) {
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, .. } = kind else { return }
+    if c.t.kinds[c.map_root(a, node).keys] is .Keyof(_) || c.is_generic_mapped(a, ty) { return }
+    let before = c.ops.selves
+    let _ = c.map_keys(a, ty)
+    let holder = a.parent(id)
+    if c.ops.selves > before && a.nodes[holder].data is .MField { key, .. } { c.annotated_by_itself(holder, a.text(key)) }
+}
+
+/// Whether the alias `sym` takes `count` type arguments.
+priv fn Checker.count_fits(mut c: Checker, a: syntax.Ast, sym: u32, count: u64) -> bool {
+    let formal = c.type_param_types(a, c.params_of(a, sym))
+    count >= c.fewest_type_args(a, formal) && count <= formal.len()
 }
 
 /// Reports `node`, of type `given`, which does not fit the bound `limit`.
@@ -265,6 +293,32 @@ pub fn Checker.known_type(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
         if from[i] == ty { return to[i] }
     }
     c.subst(a, ty, from, to)
+}
+
+/// The type `ty`, which `node` writes and which is no type parameter, with what the conditional
+/// types say that it is the first branch of: in `A extends Named ? A["name"] : string`, `A` is
+/// named, also where it is an interface.
+pub fn Checker.found_too(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u32 {
+    let from: Vec<u32> = []
+    let to: Vec<u32> = []
+    let at = node
+    // What a function type takes is not what was compared.
+    let taken = false
+    loop {
+        let up = a.parent(at)
+        if up == at { break }
+        match a.nodes[up].data {
+            .Alias { .. } | .Interface { .. } | .Class { .. } | .Block(_) => { break }
+            .Param { .. } => { taken = !taken }
+            .TCond { check, bound, yes, .. } if yes == at && !taken => c.found_by(a, check, bound, mut from, mut to)
+            _ => {}
+        }
+        at = up
+    }
+    for i in 0..from.len() {
+        if from[i] == ty { return to[i] }
+    }
+    ty
 }
 
 /// Adds that the keys of a mapped type are what is known of the type they come from.

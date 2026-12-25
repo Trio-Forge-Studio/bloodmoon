@@ -1,0 +1,65 @@
+namespace place.xml
+
+/// The properties that were asked for, so that the database is asked once for each.
+pub struct Seen {
+    priv found: Vec<place.Known> = []
+    /// By class and name, where in `found` it is, or `NOWHERE`.
+    priv at: Map<str, Map<str, u64>>
+}
+
+priv const NOWHERE: u64 = 0xffff_ffff
+
+pub fn Seen.new() -> Seen { Seen { at: Map.new() } }
+
+/// The property that `class` calls `name`, if Roblox has it and stores it.
+pub fn Seen.known(mut s: Seen, mut data: place.Database, class: str, name: str) -> Option<view place.Known> {
+    if !s.at.contains(class) { s.at.insert(class.clone(), Map.new()) }
+    let .Some(c) = s.at.index_of_opt(class) else { return .None }
+    let i = s.at.values_view()[c].lookup(name) ?? s.look_up(mut data, c, class, name)
+    s.found.get_view(i)
+}
+
+priv fn Seen.look_up(mut s: Seen, mut data: place.Database, c: u64, class: str, name: str) -> u64 {
+    let i = NOWHERE
+    if data.known(class, name) is .Some(p) && p.written != "" {
+        i = s.found.len()
+        s.found.push(p.clone())
+    }
+    let all = s.at.values_view_mut()
+    all[c].insert(name.clone(), i)
+    i
+}
+
+/// `v` as a value of the kind `kind`, when it is another and there is a way: files that are old or that other
+/// programs wrote have some. Nothing when it stays as it is.
+pub fn converted(v: place.Value, kind: str, pool: place.Pool) -> Option<place.Value> fails { place.Wrong } {
+    match v {
+        .Int32(n) if kind == "Int64" => .Some(.Int64(n.to_i64()))
+        .Int32(n) if kind == "BrickColor" => {
+            if n < 0 || n > 65535 || place.brick_color(n.to_u16()) is .None { fail place.Wrong { text: "$n is no BrickColor" } }
+            .Some(.BrickColor(n.to_u16()))
+        }
+        .Float32(x) if kind == "Float64" => .Some(.Float64(x.to_f64()))
+        .Color3(c) if kind == "Color3uint8" => .Some(.Color3uint8(place.Rgb { r: byte_of(c.x), g: byte_of(c.y), b: byte_of(c.z) }))
+        .BinaryString(bytes) if kind == "Tags" => .Some(.Tags(place.read_tags(bytes)?))
+        .SharedString(i) if kind == "Tags" => .Some(.Tags(place.read_tags(pool.blobs[i.to_u64()])?))
+        // What cannot be read stays as it is.
+        .BinaryString(bytes) if kind == "Attributes" => try { .Some(.Attributes(place.read_attributes(bytes)?)) } catch { place.Wrong { .. } => .None }
+        .BinaryString(bytes) if kind == "MaterialColors" => try { .Some(.MaterialColors(place.read_material_colors(bytes)?)) } catch { place.Wrong { .. } => .None }
+        .EnumItem(e) if kind == "Enum" => .Some(.Enum(e.value))
+        .Content(.None) if kind == "ContentId" => .Some(.ContentId(""))
+        .Content(.Uri(uri)) if kind == "ContentId" => .Some(.ContentId(uri.clone()))
+        .Content(.Object(_)) if kind == "ContentId" => fail place.Wrong { text: "an instance cannot be a ContentId" }
+        _ => .None
+    }
+}
+
+/// A part of a color, 0 to 1, as a byte.
+pub fn byte_of(x: f32) -> u8 {
+    if !(x > 0.0) { return 0 }
+    if x >= 1.0 { return 255 }
+    // Half goes up, and the product is exact enough in 64 bits only when it is made in 32.
+    let y = x * 255.0
+    let whole = y.to_u64()
+    if y - whole.to_f32() >= 0.5 { (whole + 1).to_u8() } else { whole.to_u8() }
+}

@@ -1,0 +1,117 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What TypeScript asks of `import A = N.B`, once it is known where that leads.
+
+/// The alias that `name` means as a namespace, when the nearest of that name is one not followed yet.
+pub fn Bound.open_alias(b: Bound, name: str) -> Option<u32> {
+    let i = b.scopes.len()
+    while i > 0 {
+        i -= 1
+        let hit = b.scopes[i].look(name, .Space) ?? b.member_of(b.scopes[i].owner, name, .Space) ?? NO_SYM
+        if hit == NO_SYM || b.passes(hit, .Space) || b.is_listed_only(hit) { continue }
+        if b.is_open_alias(hit) { return .Some(hit) }
+        if b.through(hit, .Space) is .Some(_) { return .None }
+    }
+    .None
+}
+
+/// What `name` alone on the right of an alias stands for: all that the nearest namespace of that
+/// name is, whatever else has the name nearer by.
+pub fn Bound.whole_space(b: Bound, name: str) -> Target {
+    let to = Target {}
+    let i = b.scopes.len()
+    while i > 0 && to.space is .None {
+        i -= 1
+        to.space = b.meant_at(i, name, .Space)
+    }
+    if to.space is .Some(_) {
+        to.value = b.meant_at(i, name, .Value)
+        to.ty = b.meant_at(i, name, .Type)
+    }
+    to
+}
+
+/// What `name` means in scope `i` alone, once its aliases are followed.
+priv fn Bound.meant_at(b: Bound, i: u64, name: str, what: Meaning) -> Option<u32> {
+    let hit = b.scopes[i].look(name, what) ?? b.member_of(b.scopes[i].owner, name, what) ?? NO_SYM
+    if hit == NO_SYM || b.passes(hit, what) || b.is_listed_only(hit) { return .None }
+    b.through(hit, what)
+}
+
+priv fn Bound.is_open_alias(b: Bound, sym: u32) -> bool { b.aliases.get_view(sym) is .Some(to) && !to.done }
+
+/// The alias that has to be followed before `id`, on the right of another, is known.
+priv fn Bound.blocked_by(b: Bound, a: syntax.Ast, id: u32) -> Option<u32> {
+    match a.nodes[id].data {
+        .Ident(name) => b.open_alias(name)
+        .Member { object, name, .. } => {
+            if b.blocked_by(a, object) is .Some(sym) { return .Some(sym) }
+            let .Some(to) = b.alias_target(a, object) else { return .None }
+            let .Some(space) = to.space else { return .None }
+            let meanings: Vec<Meaning> = [.Space, .Value, .Type]
+            for what in meanings {
+                let held = b.member_of(space, name, what) ?? NO_SYM
+                if held != NO_SYM && b.is_open_alias(held) { return .Some(held) }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// Notes which alias `sym`, given `target`, waits for.
+pub fn Bound.note_wait(mut b: Bound, a: syntax.Ast, sym: u32, target: u32) {
+    if b.blocked_by(a, target) is .Some(next) { b.alias_waits.insert(sym, next) } else { let _ = b.alias_waits.remove(sym) }
+}
+
+/// Reports the circle that the alias `sym` leads into, once, at the first of its names met again.
+pub fn Bound.check_alias_circle(mut b: Bound, sym: u32) {
+    let way: Vec<u32> = [sym]
+    if b.circled.contains("$sym") { return }
+    loop {
+        let .Some(next) = b.alias_waits.lookup(way[way.len() - 1]) else { return }
+        if b.circled.contains("$next") { return }
+        if way.contains(next) {
+            for s in way { let _ = b.circled.insert("$s") }
+            let name = b.syms[next].name.clone()
+            return b.report(b.syms[next].decls[0], 2303, "Circular definition of import alias '$name'.")
+        }
+        way.push(next)
+    }
+}
+
+/// Whether `sym`, found by its name, means something of this kind.
+priv fn Bound.means_here(b: Bound, sym: u32, what: Meaning) -> bool {
+    if sym == NO_SYM || b.passes(sym, what) || b.is_listed_only(sym) { return false }
+    b.is_adrift(sym) || b.through(sym, what) is .Some(_)
+}
+
+/// Whether the nearest `name` that is a value or a namespace is only a value.
+priv fn Bound.hides_space(b: Bound, name: str) -> bool {
+    let i = b.scopes.len()
+    while i > 0 {
+        i -= 1
+        let owner = b.scopes[i].owner
+        if b.means_here(b.scopes[i].look(name, .Space) ?? b.member_of(owner, name, .Space) ?? NO_SYM, .Space) { return false }
+        if b.means_here(b.scopes[i].look(name, .Value) ?? b.member_of(owner, name, .Value) ?? NO_SYM, .Value) { return true }
+    }
+    false
+}
+
+/// Checks an alias `name` that leads to `to`, by a name that starts with `first`.
+pub fn Bound.check_alias(mut b: Bound, a: syntax.Ast, name: u32, first: u32, to: Target) {
+    let root = a.text(first)
+    if to.value is .Some(_) && b.hides_space(root) { b.report(first, 2437, "Module '$root' is hidden by a local declaration with the same name.") }
+    let text = a.text(name)
+    if to.ty is .Some(_) && syntax.names_type(text) { b.report(name, 2438, "Import name cannot be '$text'.") }
+}
+
+/// Notes that the alias `sym`, declared at `id`, leads nowhere from `first`. Exported, it counts as
+/// read. Where `first` is a namespace that is no value, TypeScript says so once the alias is read.
+pub fn Bound.note_barred(mut b: Bound, a: syntax.Ast, id: u32, sym: u32, first: u32) {
+    if b.syms[sym].exported && !is_ambient(a, id) { let _ = b.used.insert(sym) }
+    if b.find(a.text(first), .Value) is .Some(_) { return }
+    b.adrift.insert(sym, first)
+    let _ = b.barred.insert(sym)
+}

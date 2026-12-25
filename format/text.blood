@@ -1,0 +1,200 @@
+namespace format
+
+// Looking around in the source text, as Prettier's `src/utilities/skip*.js`, `has-newline.js` and
+// the like do. A place is an `i64`: -1 is before the text, and `NOWHERE` is their `false`.
+
+pub const NOWHERE: i64 = -9
+
+@inline
+priv fn char_at(s: [u8], at: i64) -> u8 { if at >= 0 && at < s.len().to_i64() { s[at.to_u64()] } else { 0 } }
+
+@inline
+priv fn has_byte(list: [u8], c: u8) -> bool {
+    for one in list {
+        if one == c { return true }
+    }
+    false
+}
+
+/// Steps over the bytes of `skipped` from `at` on.
+priv fn skip(s: [u8], at: i64, skipped: [u8]) -> i64 {
+    if at == NOWHERE { return NOWHERE }
+    let size = s.len().to_i64()
+    let i = at
+    while i >= 0 && i < size {
+        if !has_byte(skipped, s[i.to_u64()]) { return i }
+        i += 1
+    }
+    if i == -1 || i == size { i } else { NOWHERE }
+}
+
+priv fn skip_back(s: [u8], at: i64, skipped: [u8]) -> i64 {
+    if at == NOWHERE { return NOWHERE }
+    let size = s.len().to_i64()
+    let i = at
+    while i >= 0 && i < size {
+        if !has_byte(skipped, s[i.to_u64()]) { return i }
+        i -= 1
+    }
+    if i == -1 || i == size { i } else { NOWHERE }
+}
+
+const BLANK: [u8; 2] = [' ', '\t']
+const TO_LINE_END: [u8; 4] = [',', ';', ' ', '\t']
+
+pub fn skip_spaces(s: [u8], at: i64) -> i64 { skip(s, at, BLANK) }
+
+pub fn skip_spaces_back(s: [u8], at: i64) -> i64 { skip_back(s, at, BLANK) }
+
+/// Whether U+2028 or U+2029, which JavaScript takes for line breaks, begins at `at`.
+pub fn wide_break(s: [u8], at: i64) -> bool { char_at(s, at) == 0xE2 && char_at(s, at + 1) == 0x80 && (char_at(s, at + 2) == 0xA8 || char_at(s, at + 2) == 0xA9) }
+
+/// Steps over one line break.
+pub fn skip_newline(s: [u8], at: i64) -> i64 {
+    if at == NOWHERE { return NOWHERE }
+    let c = char_at(s, at)
+    if c == '\r' && char_at(s, at + 1) == '\n' { return at + 2 }
+    if c == '\n' || c == '\r' { return at + 1 }
+    if wide_break(s, at) { at + 3 } else { at }
+}
+
+pub fn skip_newline_back(s: [u8], at: i64) -> i64 {
+    if at == NOWHERE { return NOWHERE }
+    let c = char_at(s, at)
+    if c == '\n' && char_at(s, at - 1) == '\r' { return at - 2 }
+    if c == '\n' || c == '\r' { return at - 1 }
+    if at >= 2 && wide_break(s, at - 2) { at - 3 } else { at }
+}
+
+pub fn skip_block_comment(s: [u8], at: i64) -> i64 {
+    if char_at(s, at) != '/' || char_at(s, at + 1) != '*' { return at }
+    let close = std.bytes.find(s, (at + 2).to_u64(), s.len(), "*/")
+    if close >= s.len() { at } else { close.to_i64() + 2 }
+}
+
+pub fn skip_line_comment(s: [u8], at: i64) -> i64 {
+    if char_at(s, at) != '/' || char_at(s, at + 1) != '/' { return at }
+    std.bytes.find_byte2(s, at.to_u64(), s.len(), '\n', '\r').to_i64()
+}
+
+/// Whether only blanks stand between `at` and the end of its line.
+pub fn has_newline(s: [u8], at: u32) -> bool {
+    let i = skip_spaces(s, at.to_i64())
+    i != skip_newline(s, i)
+}
+
+/// Whether only blanks stand between the start of its line and `at`.
+pub fn has_newline_before(s: [u8], at: u32) -> bool {
+    let i = skip_spaces_back(s, at.to_i64() - 1)
+    i != skip_newline_back(s, i)
+}
+
+pub fn has_newline_in(s: [u8], from: u32, to: u32) -> bool {
+    if from >= to { return false }
+    std.bytes.find_byte2(s, from.to_u64(), to.to_u64(), '\n', '\n') < to.to_u64()
+}
+
+/// Whether the line after the one that ends behind `at` is empty.
+pub fn is_line_after_empty(s: [u8], at: u32) -> bool {
+    let old: i64 = -5
+    let i = at.to_i64()
+    while i != old {
+        old = i
+        i = skip(s, i, TO_LINE_END)
+        i = skip_block_comment(s, i)
+        i = skip_spaces(s, i)
+    }
+    i = skip_line_comment(s, i)
+    i = skip_newline(s, i)
+    if i == NOWHERE { return false }
+    let next = skip_spaces(s, i)
+    next != skip_newline(s, next)
+}
+
+/// Whether the line before the one of `at` is empty.
+pub fn is_line_before_empty(s: [u8], at: u32) -> bool {
+    let i = skip_spaces_back(s, at.to_i64() - 1)
+    i = skip_newline_back(s, i)
+    i = skip_spaces_back(s, i)
+    i != skip_newline_back(s, i)
+}
+
+/// Where the next character is that is neither blank nor in a comment.
+pub fn next_character(s: [u8], at: u32) -> i64 {
+    let old: i64 = -5
+    let i = at.to_i64()
+    while i != old {
+        old = i
+        i = skip_spaces(s, i)
+        i = skip_block_comment(s, i)
+        i = skip_line_comment(s, i)
+        i = skip_newline(s, i)
+    }
+    i
+}
+
+/// That character itself, or 0 at the end.
+pub fn next_byte(s: [u8], at: u32) -> u8 { char_at(s, next_character(s, at)) }
+
+/// What JavaScript's `trim` takes away, from the end.
+pub fn trim_end(s: str) -> view str {
+    let end = s.len()
+    while end > 0 {
+        let c = s.byte(end - 1)
+        if c == ' ' || (c >= 9 && c <= 13) {
+            end -= 1
+            continue
+        }
+        if c < 128 { break }
+        let from = s.floor_char_boundary(end - 1)
+        let wide = std.text.decode_char(s, from).c
+        if !is_js_space(wide) { break }
+        end = from
+    }
+    s[0..end]
+}
+
+pub fn trim_start(s: str) -> view str {
+    let from: u64 = 0
+    while from < s.len() {
+        let c = s.byte(from)
+        if c == ' ' || (c >= 9 && c <= 13) {
+            from += 1
+            continue
+        }
+        if c < 128 { break }
+        let found = std.text.decode_char(s, from)
+        if !is_js_space(found.c) { break }
+        from += syntax.utf8_len(found.c)
+    }
+    s[from..]
+}
+
+/// Where in `from..to` the first character stands that is no white space to JavaScript, or `to`.
+pub fn skip_white(s: [u8], from: u64, to: u64) -> u64 {
+    let i = from
+    while i < to {
+        let c = s[i]
+        if c == ' ' || (c >= 9 && c <= 13) {
+            i += 1
+            continue
+        }
+        if c < 128 { return i }
+        let (wide, size) = syntax.char_at(s, i)
+        if !is_js_space(wide) { return i }
+        i += size
+    }
+    to
+}
+
+test "white space is what it is to JavaScript" {
+    let s = "\u{A0}\u{2003} \n\u{2028}x"
+    assert skip_white(s, 0, s.len()) == s.len() - 1 && skip_white(s, 0, 2) == 2
+    assert trim_end("a\u{A0}") == "a" && trim_end("a\u{200B}") == "a\u{200B}"
+}
+
+test "a line break is found behind blanks only" {
+    let s = "a  \n\n  b, /* c */ // d\n\ne"
+    assert has_newline(s, 1) && !has_newline(s, 0) && has_newline_before(s, 7) && is_line_before_empty(s, 7)
+    assert is_line_after_empty(s, 8) && next_byte(s, 8) == ',' && next_byte(s, 9) == 'e' && !is_line_after_empty("a", 1)
+}

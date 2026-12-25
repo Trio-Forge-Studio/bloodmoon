@@ -9,6 +9,12 @@ pub fn Checker.shown(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
     c.t.show(ty)
 }
 
+/// Works out what showing `ty` needs.
+pub fn Checker.settle(mut c: Checker, a: syntax.Ast, ty: u32) {
+    let seen: Set<u32> = Set.new()
+    c.settle_shown(a, ty, mut seen)
+}
+
 /// The same where TypeScript tells of a pair of types: what an expression without parameters to
 /// guess made shows as it is written.
 pub fn Checker.shown_near(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
@@ -26,7 +32,7 @@ pub fn Checker.shown_near(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
     if !is_expr || is_sensitive(a, from) { return c.shown(a, ty) }
     let seen: Set<u32> = Set.new()
     c.settle_shown(a, ty, mut seen)
-    c.t.show_near(ty)
+    c.t.show_near(ty, c.around(a, from))
 }
 
 /// The same, by what an alias of it stands for. The types in it keep their aliases.
@@ -73,19 +79,28 @@ priv fn Checker.settle_shown(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: S
     // Nothing past the length of an error shows.
     if seen.len() > 200 || !seen.insert(ty) { return }
     if c.reduced(a, ty) == NEVER && !c.t.whole { return }
-    if c.t.alias_of(ty) is .Some(own) {
+    if c.t.names.lookup(ty) is .Some(own) {
+        c.note_home(a, own.sym)
         for i in own.args.clone() { c.settle_shown(a, i, mut seen) }
         return
     }
     let kind = c.t.kinds[ty].clone()
     match kind {
         .Union(items) | .Inter(items) | .Tuple { items, .. } => {
+            // The unions with names that it was made of show in place of their members.
+            if c.t.origins.lookup(ty) is .Some(whole) {
+                for i in whole { c.settle_shown(a, i, mut seen) }
+            }
             // However long the list is, its last one shows.
             if items.len() > 0 { c.settle_shown(a, items[items.len() - 1], mut seen) }
             for i in items { c.settle_shown(a, i, mut seen) }
             return
         }
-        .Ref { name, args, .. } => {
+        .EnumLit { owner, .. } => { return c.note_home(a, owner) }
+        .Space { sym, .. } => { return c.note_home(a, sym) }
+        .ClassOf { sym, .. } => { return c.note_home(a, sym) }
+        .Ref { sym, name, args } => {
+            if name != "" { c.note_home(a, sym) }
             for i in args { c.settle_shown(a, i, mut seen) }
             if name != "" { return }
             let _ = c.draw(a, ty)

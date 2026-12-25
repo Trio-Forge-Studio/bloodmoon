@@ -9,6 +9,25 @@ pub fn Checker.refused(mut c: Checker, a: syntax.Ast, kids: Vec<u32>) -> u32 {
     last
 }
 
+/// Whether these are what the parser makes of `this += 1` and the like, which write to no place.
+pub fn is_misplaced(a: syntax.Ast, kids: Vec<u32>) -> bool {
+    if kids.len() != 1 || !(a.nodes[kids[0]].data is .Binary { .. }) { return false }
+    let op = a.operator_text(kids[0])
+    op.ends_with("=") && !syntax.one_of(["==", "===", "!=", "!==", "<=", ">="], op)
+}
+
+/// The type of `this += 1`, which `id` has as `this + 1`. That it writes to no place is said where
+/// its operands are right.
+pub fn Checker.misplaced_write(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    let before = c.diags.len()
+    let ty = c.expr(a, id, .None)
+    for i in before..c.diags.len() {
+        if c.diags[i].code is 2362 | 2363 | 2365 { return ty }
+    }
+    c.report(a.children(id)[0], 2364, "The left-hand side of an assignment expression must be a variable or a property access.")
+    ty
+}
+
 /// The type of a form that only documentation comments have. TypeScript says what to write.
 pub fn Checker.jsdoc_type(mut c: Checker, a: syntax.Ast, id: u32, inner: Option<u32>, mark: str, behind: bool) -> u32 {
     let .Some(node) = inner else {
@@ -16,9 +35,16 @@ pub fn Checker.jsdoc_type(mut c: Checker, a: syntax.Ast, id: u32, inner: Option<
         return ANY
     }
     let ty = c.type_node(a, node)
+    if mark == syntax.JSDOC_FUNCTION {
+        c.report(id, 8020, "JSDoc types can only be used inside documentation comments.")
+        if a.nodes[node].data is .TFunc(func) && a.nodes[func].data is .Func { ret: .Some(ret), .. } && a.is_absent(ret) {
+            c.report(id, 7014, "Function type, which lacks return-type annotation, implicitly has an 'any' return type.")
+        }
+        return ty
+    }
     let meant = ty
     if mark == "?" && ty != NEVER && ty != VOID { meant = if behind { c.t.union([ty, UNDEFINED]) } else { c.t.union([ty, NULL, UNDEFINED]) } }
     let place = if behind { "end" } else { "start" }
     c.report(id, if behind { 17019 } else { 17020 }, "'$mark' at the $place of a type is not valid TypeScript syntax. Did you mean to write '${c.t.show(meant)}'?")
-    ty
+    if mark == "?" { c.t.union([ty, NULL]) } else { ty }
 }

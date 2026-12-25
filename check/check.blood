@@ -34,6 +34,8 @@ pub struct Checker {
     pub loose_any: bool = false
     /// The private members something reads.
     pub touched: Set<u32> = Set.new()
+    /// The files that were told of the module their elements ask for.
+    pub jsx_asked: Set<u32> = Set.new()
     /// By property of an object literal: the type its context wants there.
     pub node_want: Map<u32, u32>
     /// By enum member: its value. `valued` holds the enums whose members are all there.
@@ -163,6 +165,7 @@ pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
     }
     for d in c.b.diags.clone() {
         if c.is_lib(d.node) || c.is_unread(a, d) || c.is_unasked(a, d.node) { continue }
+        if d.code == 2702 && c.names_property(a, d.node) { continue }
         let meant: Option<(u32, str)> = if d.code is 2304 | 18004 | 2552 { c.member_meant(a, d.node) } else { .None }
         if meant is .Some(m) { c.report(d.node, m.0, m.1.clone()) } else { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     }
@@ -208,9 +211,15 @@ pub fn Checker.non_null(mut c: Checker, ty: u32) -> u32 {
     if ty == UNKNOWN { return ty }
     let kept: Vec<u32> = []
     for part in c.t.parts(ty) {
-        if !is_undefined(part) && part != NULL && part != VOID { kept.push(part) }
+        if !is_undefined(part) && part != NULL && part != VOID && !c.meets_null(part) { kept.push(part) }
     }
     c.t.union(kept)
+}
+
+/// Whether `ty` is something met with `null` or `undefined`, as in `T & null`.
+priv fn Checker.meets_null(c: Checker, ty: u32) -> bool {
+    let .Inter(items) = c.t.kinds[ty] else { return false }
+    items.any({ i => is_undefined(i) || i == NULL })
 }
 
 pub fn Checker.is_nullish(c: Checker, ty: u32) -> bool {
@@ -268,7 +277,7 @@ priv fn Checker.type_of(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 }
 
 pub fn Checker.named_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, args: Vec<u32>) -> u32 {
-    if c.names_members(a, id) && c.must_delay(a, id) { return c.delay_here(a, id) }
+    if c.names_members(a, id) && c.must_delay(a, id) || names_function(a, c.b, id) && c.is_aliased(a, id) { return c.delay_here(a, id) }
     c.named_now(a, id, name, args)
 }
 
@@ -307,7 +316,10 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         return ANY
     }
     if c.b.syms[sym].kind is .Enum | .ConstEnum | .EnumMember {
-        if given.len() > 0 { c.report(id, 2315, "Type '$name' is not generic.") }
+        if given.len() > 0 {
+            c.report(id, 2315, "Type '$name' is not generic.")
+            return ANY
+        }
         return if c.b.syms[sym].kind is .EnumMember { c.t.regular(c.enum_member_type(a, sym)) } else { c.enum_type(a, sym) }
     }
     let params = c.params_of(a, sym)
@@ -327,6 +339,10 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         if name == "NoInfer" && c.b.syms[sym].lib { return c.no_infer(given[0]) }
         if c.casing_of(sym) is .Some(how) { return c.casing_type(a, how, given[0]) }
         let body = c.alias_body(a, id, sym, ty)
+        if given.len() > 0 && c.ops.circles.contains(sym) {
+            c.report(id, 2315, "Type '$name' is not generic.")
+            return ANY
+        }
         return c.subst(a, body, formal, given)
     }
     c.meet(a, sym)
@@ -339,7 +355,12 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
     let own = c.b.syms[sym].name.clone()
     if own == "" || own == "default" || name.contains(".") { own = name.clone() }
     let made = c.t.reference(sym, own, move all)
-    if plain && a.nodes[decl].data is .Alias { .. } && c.is_empty(sym) { let _ = c.t.hollow.insert(made) }
+    if plain && a.nodes[decl].data is .Alias { .. } && c.is_empty(sym) {
+        if c.t.hollow.insert(made) {
+            c.ops.apparents = Map.new()
+            c.t.crossings = Map.new()
+        }
+    }
     made
 }
 
@@ -382,6 +403,8 @@ pub fn Checker.type_param(mut c: Checker, a: syntax.Ast, decl: u32) -> u32 {
     if limit is .Some(_) && c.t.kinds[ty] is .Param { .. } {
         c.t.kinds[ty] = .Param { sym, name, bound: limit }
         c.ops.bounds = Map.new()
+        c.ops.apparents = Map.new()
+        c.t.crossings = Map.new()
     }
     ty
 }
@@ -399,6 +422,8 @@ pub fn Checker.key_name(mut c: Checker, a: syntax.Ast, key: u32) -> Option<str> 
         .Str(raw) => .Some(cooked(raw))
         .Num(text) => .Some(syntax.plain_number(text))
         .Computed(expr) => {
+            // The names in the keys of a mapped type that has other members too are not looked for.
+            if is_mapping(a, key) { return .None }
             let ty = c.expr(a, expr, .None)
             c.fits_name(a, key, ty)
             if c.key_from(ty) is .Some(named) { .Some(named.0.clone()) } else { .None }
@@ -479,6 +504,7 @@ pub fn Checker.declare_names(mut c: Checker, a: syntax.Ast, root: u32) {
 /// Checks a declaration: its names get their types, and its value must fit the one written.
 pub fn Checker.declaration(mut c: Checker, a: syntax.Ast, id: u32) {
     if !c.declared.contains(id) { c.declare_names(a, id) }
+    c.read_skimmed(a, id)
     let .Decl { name, ty: .Some(_), init: .Some(e), .. } = a.nodes[id].data else { return }
     let declared = c.node_ty[name]
     let given = c.expr(a, e, .Some(declared))
@@ -501,7 +527,7 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
         return .None
     }
     let plain = a.nodes[name].data is .Ident(_)
-    let outside = a.nodes[a.parent(a.parent(name))].data is .Var { mods, .. } && (mods.exported || mods.declared)
+    let outside = a.nodes[a.parent(a.parent(name))].data is .Var { mods, .. } && (mods.exported || is_ambient(a, name))
     let unset = init is .None || (init is .Some(e) && c.is_undefined(a, e))
     if plain && !outside && !c.loose_any && ((!is_const && unset) || (init is .Some(e) && is_empty_array(a, e))) {
         // Its type follows what is assigned to it.
@@ -648,6 +674,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             }
             c.check_sent(a, expr, there, 2763)
             if a.nodes[init].data is .Var { .. } {
+                c.no_key_pattern(a, id)
                 c.statement(a, init)
             } else {
                 c.assign_part(a, init, init, .None, elem, .None)
@@ -666,17 +693,21 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             let _ = c.own_shape(a, sym)
             c.check_merged(a, a.children(id)[0])
             for m in members { c.meet_written(a, m) } }
-        .Refused { kids, .. } => { let _ = c.refused(a, kids) }
+        .Refused { why, kids } => {
+            let _ = c.refused(a, kids)
+            if why == rbxts.NO_FOR_IN_STATEMENT { c.check_keyed(a, kids[1]) }
+        }
         .Alias { name, ty, .. } => { c.meet(a, c.b.of[name])
             c.meet_written(a, ty)
-            let _ = c.type_node(a, ty) }
+            // The keys of a type are only listed when something asks for them.
+            if !(a.nodes[ty].data is .TKeyof(_)) { let _ = c.type_node(a, ty) } }
         .Enum { .. } => c.check_enum(a, id)
         .Class { name, .. } => {
             let _ = c.class(a, id)
             if name is .Some(n) { c.check_merged(a, n) }
         }
         .Namespace { .. } => c.check_namespace(a, id)
-        .ImportAlias { .. } => c.check_alias(a, id)
+        .ImportAlias { .. } => {}
         .Global(body) => c.check_global(a, id, body)
         .ExportAs(_) => {}
         _ => {}
@@ -695,8 +726,8 @@ pub fn Checker.switch_statement(mut c: Checker, a: syntax.Ast, expr: u32, cases:
         if cond is .Some(e) {
             let ty = c.expr(a, e, .None)
             if !is_undefined(ty) && ty != NULL && !c.related(a, .Compare, subject, ty) && !c.related(a, .Compare, ty, subject) {
-                let why = c.explain_compared(a, ty, subject, 2678)
-                c.report(e, 2678, why.1.clone())
+                let why = c.explain_compared(a, ty, subject, 2322)
+                c.report(e, why.0, why.1.clone())
             }
         }
         c.statements(a, stmts)
@@ -822,6 +853,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let link = c.link(a, object, from, opt)
             let base = c.accessed(a, id, c.receiver(a, object, link.ty))
             let by = c.expr(a, index, .None)
+            if by == STR && c.is_number_key(a, index) { by = NUM }
             if c.auto_slot(a, id) is .Some(field) { return c.auto_read(a, id, field) }
             let ty = c.index_type(a, id, base, index, by)
             c.linked(a, id, c.property(a, id, ty, wanted), link.stops)
@@ -867,7 +899,11 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Hole => c.t.missing
         .ImportCall(args) => c.import_call(a, id, args)
         .Refused { why: "new.target", .. } => c.new_target(a, id)
-        .Refused { why, .. } if why == rbxts.NO_REGEX => c.t.reference(c.b.lib_type("RegExp"), "RegExp", [])
+        .Refused { why, .. } if why == rbxts.NO_REGEX => {
+            let sym = c.b.lib_type("RegExp")
+            if sym == NO_SYM { ANY } else { c.t.reference(sym, "RegExp", []) }
+        }
+        .Refused { kids, .. } if is_misplaced(a, kids) => c.misplaced_write(a, kids[0])
         .Refused { kids, .. } => c.refused(a, kids)
         .Class { .. } => {
             if wanted is .Some(w) { c.class_want.insert(id, w) }
@@ -956,7 +992,8 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         if syntax.number_value(value) is .Some(n) && syntax.number_text(n) == value && c.prop(a, base, value) is .None && c.element_type(a, base) is .Some(_) {
             return c.index_type(a, id, base, index, c.t.num_lit(value, false))
         }
-        if c.function_prop(a, base, value) is .None && c.index_by_name(a, base, value) is .None { return c.no_index(a, id, base, index, by) }
+        let hidden = value.starts_with("#") && c.has_private(a, base, value)
+        if (hidden || c.function_prop(a, base, value) is .None) && c.index_by_name(a, base, value) is .None { return c.no_index(a, id, base, index, by) }
         return c.member_type(a, id, base, value, .Some(id))
     }
     if kind is .NumLit { text, .. } {
@@ -975,6 +1012,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
             }
             return UNDEFINED
         }
+        if c.shared_item(a, base, text) is .Some(ty) { return c.maybe_at(a, id, ty) }
         if c.t.is_union(base) && c.all_tuples(base) {
             return c.item_of_any(a, base, index, text)
         }
@@ -1167,13 +1205,17 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             if c.sure_of(a, x, NUM) && c.sure_of(a, y, NUM) { return NUM }
             if c.sure_of(a, x, STR) || c.sure_of(a, y, STR) { return STR }
             if x == ANY || y == ANY { return ANY }
-            c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.shown(a, c.t.widen(x))}' and '${c.shown(a, c.t.widen(y))}'.")
+            let shown = c.shown_pair(a, c.base_of(x), c.base_of(y))
+            c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${shown.0}' and '${shown.1}'.")
             ANY
         }
         .Sub | .Mul | .Div | .Mod | .Pow | .BitAnd | .BitOr | .BitXor | .Shl | .Shr | .UShr => {
             if c.joins_booleans(a, id, op, x, y) { return NUM }
-            if !c.assignable(a, x, NUM) { c.report(left, 2362, "The left-hand side of an arithmetic operation must be of type 'any', 'number', 'bigint' or an enum type.") }
-            if !c.assignable(a, y, NUM) { c.report(right, 2363, "The right-hand side of an arithmetic operation must be of type 'any', 'number', 'bigint' or an enum type.") }
+            let is_left = c.assignable(a, x, NUM)
+            let is_right = c.assignable(a, y, NUM)
+            if !is_left { c.report(left, 2362, "The left-hand side of an arithmetic operation must be of type 'any', 'number', 'bigint' or an enum type.") }
+            if !is_right { c.report(right, 2363, "The right-hand side of an arithmetic operation must be of type 'any', 'number', 'bigint' or an enum type.") }
+            if is_left && is_right && op is .Shl | .Shr | .UShr { c.check_shift(a, id, left, right) }
             NUM
         }
         .Eq | .Ne | .LooseEq | .LooseNe => {
@@ -1181,14 +1223,15 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
                 c.report(id, 2839, "This condition will always return '${op is .Ne | .LooseNe}' since JavaScript compares objects by reference, not value.")
             }
             if !c.comparable(a, x, y) {
-                let l = c.t.widen(x)
-                let r = c.t.widen(y)
+                let l = c.base_of(x)
+                let r = c.base_of(y)
                 if c.comparable(a, l, r) {
                     l = c.t.regular(x)
                     r = c.t.regular(y)
                 }
                 c.t.tags = true
-                c.report(id, 2367, "This comparison appears to be unintentional because the types '${c.shown(a, l)}' and '${c.shown(a, r)}' have no overlap.")
+                let shown = c.shown_pair(a, l, r)
+                c.report(id, 2367, "This comparison appears to be unintentional because the types '${shown.0}' and '${shown.1}' have no overlap.")
                 c.t.tags = false
             }
             BOOL
@@ -1201,7 +1244,8 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             let left_num = c.assignable(a, from, NUM)
             let right_num = c.assignable(a, to, NUM)
             if !(left_num && right_num) && (left_num || right_num || !c.comparable(a, from, to)) {
-                c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.shown(a, from)}' and '${c.shown(a, to)}'.")
+                let shown = c.shown_pair(a, from, to)
+                c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${shown.0}' and '${shown.1}'.")
             }
             BOOL
         }
@@ -1305,6 +1349,13 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
                 c.report_name(a, target, 2540, "Cannot assign to '$name' because it is a read-only property.")
                 return false
             }
+            if a.nodes[target].data is .Member { object, .. } {
+                let base = c.non_null(c.node_ty[object])
+                if c.t.is_union(base) && c.mixed_member(a, base, name) is .Some(p) && p.readonly {
+                    c.report_name(a, target, 2540, "Cannot assign to '$name' because it is a read-only property.")
+                    return false
+                }
+            }
             return c.signature_writable(a, target)
         }
         .Index { object, .. } => {
@@ -1318,9 +1369,7 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
                 return false
             }
             if !c.signature_writable(a, target) { return false }
-            let quiet = c.diags.len()
-            c.index_writable(a, target)
-            return c.diags.len() == quiet
+            return c.index_writable(a, target)
         }
         _ => {}
     }

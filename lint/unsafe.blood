@@ -1,0 +1,46 @@
+namespace lint
+
+// Where an `any` goes to, which the four rules `no-unsafe-…` ask.
+
+/// Whether an `any` in `from` lands on something else in `to`, as far as typescript-eslint looks: at the types
+/// themselves, and at the arguments of one generic type. `sender` is the expression, when there is one.
+pub fn is_unsafe_for(mut c: check.Checker, a: syntax.Ast, from: u32, to: u32, sender: Option<u32>) -> bool {
+    let seen: Vec<(u32, u32)> = []
+    is_unsafe_within(c, a, from, to, sender is .Some(id) && is_bare_map(a, id), mut seen)
+}
+
+priv fn is_unsafe_within(c: check.Checker, a: syntax.Ast, from: u32, to: u32, is_map: bool, mut seen: Vec<(u32, u32)>) -> bool {
+    if from == check.ANY { return to != check.UNKNOWN && to != check.ANY }
+    if seen.any({ s => s.0 == from && s.1 == to }) { return false }
+    seen.push((from, to))
+    let given = generic_parts(c, from)
+    let wanted = generic_parts(c, to)
+    if is_map || given.0 == "" || given.0 != wanted.0 { return false }
+    for i in 0..std.num.min(given.1.len(), wanted.1.len()) {
+        if is_unsafe_within(c, a, given.1[i], wanted.1[i], is_map, mut seen) { return true }
+    }
+    false
+}
+
+/// Which generic class, interface, list or tuple `ty` is, and what it is given. "" for any other type.
+priv fn generic_parts(c: check.Checker, ty: u32) -> (str, Vec<u32>) {
+    match c.t.kinds[ty] {
+        .Ref { sym, args, .. } => if c.b.syms[sym].kind is .Interface | .Class { ("$sym", args.clone()) } else { ("", []) }
+        .Tuple { items, form } => ("tuple $form ${items.len()}", items.clone())
+        _ => ("", [])
+    }
+}
+
+/// `new Map()`, which the library may say to hold `any`.
+priv fn is_bare_map(a: syntax.Ast, id: u32) -> bool {
+    let .New { callee, type_args, args } = a.nodes[bare(a, id)].data else { return false }
+    args.len() == 0 && type_args.len() == 0 && a.nodes[bare(a, callee)].data is .Ident(name) && name == "Map"
+}
+
+/// Whether `ty` is a list whose elements are all of type `held`. Not a tuple.
+pub fn is_list_of(c: check.Checker, ty: u32, held: u32) -> bool {
+    match c.t.kinds[ty] {
+        .Ref { sym, args, .. } => (sym == c.array_sym || sym == c.readonly_sym) && args[0] == held
+        _ => false
+    }
+}

@@ -104,14 +104,20 @@ pub fn Parser.return_type(mut p: Parser) -> u32 fails { Syntax } {
     out
 }
 
-priv fn Parser.names_param(p: Parser) -> bool { p.is_name(1) || p.peek_word(1, "this") }
+/// Whether a name follows the `(` here, and maybe modifiers: how many tokens are up to it.
+priv fn Parser.names_param(p: Parser) -> u64 {
+    let at: u64 = 1
+    while p.word_in(at, ALL_MODIFIERS) && p.peek(at + 1) is .Word | .LBrace | .LBracket && !p.toks[p.pos + at + 1].newline { at += 1 }
+    if p.is_name(at) || p.peek_word(at, "this") || (at > 1 && p.peek(at) is .LBrace | .LBracket) { at } else { 0 }
+}
 
 /// Whether a function or constructor type starts here.
 priv fn Parser.at_func_type(p: Parser) -> bool {
+    let named = if p.at(.LParen) { p.names_param() } else { 0 }
     match p.tok() {
         .Lt => true
-        .LParen => p.peek(1) is .RParen | .Ellipsis || (p.names_param() && p.peek(2) is .Colon | .Comma | .Question | .Eq) ||
-            ((p.peek(1) is .LBrace | .LBracket || (p.names_param() && p.peek(2) == Tok.RParen)) &&
+        .LParen => p.peek(1) is .RParen | .Ellipsis || (named > 0 && p.peek(named + 1) is .Colon | .Comma | .Question | .Eq) ||
+            ((p.peek(1) is .LBrace | .LBracket || (named > 0 && (p.peek(named) != Tok.Word || p.peek(named + 1) == Tok.RParen))) &&
                 p.toks[std.num.min(p.closes[p.pos].to_u64() + 1, p.toks.len() - 1)].tok == Tok.Arrow)
         .Word => p.at_word("new") || (p.at_word("abstract") && p.peek_word(1, "new"))
         _ => false
@@ -274,16 +280,19 @@ priv fn Parser.tuple_item(mut p: Parser) -> u32 fails { Syntax } {
         let at = p.pos
         let spread = p.eat(.Ellipsis)
         let ty = p.type_expr()?
-        if p.ast.nodes[ty].data is .TJsdoc { ty: .Some(inner), mark: "?", behind: true } {
-            if !spread { p.late(p.ast.nodes[ty].start, p.ast.nodes[ty].end, 5086, "A labeled tuple element is declared as optional with a question mark after the name and before the colon, rather than after the type.") }
+        let marked = !spread && p.ast.nodes[ty].data is .TJsdoc { mark: "?", behind: true, .. }
+        if marked && p.ast.nodes[ty].data is .TJsdoc { ty: .Some(inner), .. } {
+            p.late(p.ast.nodes[ty].start, p.ast.nodes[ty].end, 5086, "A labeled tuple element is declared as optional with a question mark after the name and before the colon, rather than after the type.")
             ty = inner
         }
         if spread { p.late(p.toks[at].start, p.behind(), 5087, "A labeled tuple element is declared as rest with a '...' before the name, rather than before the type.") }
-        return p.finish(from, .TElem { name: move name, ty, opt, rest })
+        let id = p.finish(from, .TElem { name: move name, ty, opt, rest })
+        if rest && marked { p.note(id, 2574, "A rest element type must be an array type.") }
+        return id
     }
     let ty = p.type_expr()?
     let opt = false
-    if p.ast.nodes[ty].data is .TJsdoc { ty: .Some(inner), mark: "?", behind: true } {
+    if !rest && p.ast.nodes[ty].data is .TJsdoc { ty: .Some(inner), mark: "?", behind: true } {
         opt = true
         ty = inner
     }
@@ -357,6 +366,7 @@ pub fn Parser.type_primary(mut p: Parser) -> u32 fails { Syntax } {
         return p.finish(from, .TLit(expr))
     }
     if word == "asserts" && p.names_next() { return p.return_type()? }
+    if word == "function" && p.peek(1) == Tok.LParen { return p.jsdoc_function()? }
     if word == "typeof" {
         if p.peek_word(1, "import") {
             p.pos += 1
@@ -374,10 +384,24 @@ pub fn Parser.type_primary(mut p: Parser) -> u32 fails { Syntax } {
     if word == "this" && p.peek_word(1, "is") && !p.toks[p.pos + 1].newline { return p.return_type()? }
     if word == "this" || word == "void" {
         p.pos += 1
+        if word == "this" && p.at_word("is") && !p.newline() {
+            p.pos += 1
+            let ty = p.type_expr()?
+            let id = p.finish(from, .TPred { name: "this", ty })
+            p.note(id, 1228, "A type predicate is only allowed in return type position for functions and methods.")
+            return id
+        }
         return if word == "this" { p.finish(from, .TThis) } else { p.finish(from, .TName { name: move word, args: [] }) }
     }
     // Types are read outside of any `async`.
     if word != "await" || !p.words.nested { p.check_word(word, p.toks[p.pos].start) }
+    if p.peek(1) == Tok.Dot && p.peek(2) == Tok.Lt {
+        // `Array.<T>`, as comments have it.
+        p.pos += 2
+        p.late(p.toks[from + 1].start, p.toks[from + 1].end, 8020, "JSDoc types can only be used inside documentation comments.")
+        let args = p.name_args()?
+        return p.finish(from, .TName { name: move word, args: move args })
+    }
     if p.peek(1) == Tok.Dot { return p.qualified_type()? }
     p.pos += 1
     // `x as number < 2` compares: these take no type arguments.
@@ -403,10 +427,12 @@ priv fn Parser.import_type(mut p: Parser, from: u64, is_typeof: bool) -> u32 fai
     p.expect_word("import")
     p.expect(.LParen, "(")
     let path = p.module_path()?
+    p.type_attributes()
     p.expect(.RParen, ")")
     let names: Vec<u32> = []
     while p.eat(.Dot) {
         let at = p.pos
+        if !p.at(.Word) { p.error(1110, "Type expected.") }
         let name = p.member_name()
         names.push(if name == "" { p.finish_at(p.behind(), p.behind(), .Ident(move name)) } else { p.finish(at, .Ident(move name)) })
     }
@@ -481,14 +507,16 @@ priv fn Parser.mapped(mut p: Parser) -> u32 fails { Syntax } {
     let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
     p.end_statement()
     let outer = p.open_list(.TypeMembers)
-    let extra: Option<u32> = .None
+    let extra: Option<(u32, u32)> = .None
     while p.more() {
         let more = p.member(false)?
-        if extra is .None { extra = .Some(more) }
         if !p.eat(.Comma) { p.end_statement() }
+        // A property is told of by its name, anything else with the `;` or `,` after it.
+        let at = p.ast.nodes[more].start
+        if extra is .None { extra = .Some(if p.ast.nodes[more].data is .MField { key, .. } { (p.ast.nodes[key].start, p.ast.nodes[key].end) } else { (at, p.toks[p.pos - 1].end) }) }
     }
     p.close_list(outer)
-    if extra is .Some(one) { p.late(p.ast.nodes[one].start, p.ast.nodes[one].end, 7061, "A mapped type may not declare properties or methods.") }
+    if extra is .Some(one) { p.late(one.0, one.1, 7061, "A mapped type may not declare properties or methods.") }
     p.expect(.RBrace, "}")
     p.finish(from, .TMapped { param, renamed, ty, readonly, opt })
 }
@@ -503,10 +531,14 @@ pub fn Parser.members(mut p: Parser, named: bool) -> Vec<u32> fails { Syntax } {
     p.pos += 1
     let outer = p.open_list(.TypeMembers)
     while p.more() {
-        out.push(p.member(named)?)
-        if !p.eat(.Comma) { p.end_statement() }
+        let id = p.member(named)?
+        out.push(id)
+        // Nothing has to follow the body of an accessor, which is an error of its own.
+        let has_body = p.ast.nodes[id].data is .MAccessor { .. } && p.later.len() > 0 && p.later[p.later.len() - 1].code == 1183 && p.later[p.later.len() - 1].end == p.behind()
+        if !has_body && !p.eat(.Comma) { p.end_statement() }
         // What ends a member is part of it.
-        p.ast.nodes[out[out.len() - 1]].end = p.toks[p.pos - 1].end
+        p.ast.nodes[id].end = p.toks[p.pos - 1].end
+        if p.ast.nodes[id].data is .MMethod { key, .. } && p.ast.is_private_name(key) { p.note(id, 18016, "Private identifiers are not allowed outside class bodies.") }
     }
     p.close_list(outer)
     p.expect(.RBrace, "}")
@@ -526,6 +558,18 @@ priv fn Parser.modifies(p: Parser) -> bool {
     (p.peek(1) is .Word | .Str | .Num | .LBracket) && !p.toks[p.pos + 1].newline
 }
 
+/// Reads the body of the accessor `func` in a type, which should have none.
+priv fn Parser.no_body(mut p: Parser, func: u32) fails { Syntax } {
+    if !p.at(.LBrace) { return }
+    let body = p.block()?
+    let read = p.ast.nodes[func].data.clone()
+    if read is .Func { kind, name, type_params, params, ret, mods, .. } {
+        p.ast.nodes[func].data = .Func { kind, name, type_params, params: params.clone(), ret, body: .Some(body), mods }
+        p.ast.nodes[func].end = p.behind()
+    }
+    p.late(p.ast.nodes[body].start, p.ast.nodes[body].end, 1183, "An implementation cannot be declared in ambient contexts.")
+}
+
 pub fn Parser.member(mut p: Parser, named: bool) -> u32 fails { Syntax } {
     let from = p.pos
     if p.at(.LParen) || p.at(.Lt) {
@@ -543,6 +587,7 @@ pub fn Parser.member(mut p: Parser, named: bool) -> u32 fails { Syntax } {
         let key = p.prop_key()?
         let func = p.signature(from, .Method)?
         if p.ast.nodes[func].data is .Func { type_params, params, ret, .. } { p.check_accessor_parts(p.ast.nodes[key].start, p.ast.nodes[key].end, type_params.count, params, ret is .Some(_), is_get) }
+        p.no_body(func)?
         return p.finish(from, .MAccessor { key, func, is_get })
     }
     let marks = p.modifiers(false)
@@ -563,7 +608,6 @@ pub fn Parser.member(mut p: Parser, named: bool) -> u32 fails { Syntax } {
         p.check_marks(marks, .IndexSignature, (0, 0), false)
         if !p.eat(.Colon) {
             let at = p.behind()
-            p.late(p.toks[from].start, p.with_separator(), 1021, "An index signature must have a type annotation.")
             let none = p.finish_at(at, at, .TName { name: "", args: [] })
             return p.finish(from, .MIndex { key, value: none, readonly })
         }
@@ -572,13 +616,12 @@ pub fn Parser.member(mut p: Parser, named: bool) -> u32 fails { Syntax } {
     }
     if p.at_index() { return p.odd_index(from, marks)? }
     let key = p.prop_key()?
-    p.check_marks(marks, .Signature, (p.ast.nodes[key].start, p.ast.nodes[key].end), false)
     let opt = p.eat(.Question)
+    let on: Marked = if p.at(.LParen) || p.at(.Lt) { .MethodSignature } else { .Signature }
+    p.check_marks(marks, on, (p.ast.nodes[key].start, p.ast.nodes[key].end), false)
     if p.at(.LParen) || p.at(.Lt) {
         let func = p.signature(from, .Method)?
-        let id = p.finish(from, .MMethod { key, opt, func })
-        if p.ast.is_private_name(key) && !p.words.in_class { p.note(id, 18016, "Private identifiers are not allowed outside class bodies.") }
-        return id
+        return p.finish(from, .MMethod { key, opt, func })
     }
     if p.ast.is_private_name(key) { p.note(key, 18016, "Private identifiers are not allowed outside class bodies.") }
     let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }

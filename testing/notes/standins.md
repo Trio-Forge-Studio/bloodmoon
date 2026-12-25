@@ -1,0 +1,148 @@
+# Which parts of Roblox exist in `bloodmoon test`
+
+## What was counted
+
+On 24 December 2026, over the 80 public projects.
+Every `*.spec.ts(x)` and `*.test.ts(x)` outside `node_modules`: 330 files, 176 `.ts` and 154 `.tsx`. For each one,
+TypeScript's checker named every Roblox global, service, class and member in the spec and in all project modules it
+imports. The Luau of the packages it needs was searched by text for services, classes and globals.
+- 156 files are from one project and **say themselves that they need Studio**: all their 932 tests are skipped when
+  not in Roblox, because they measure the layout of a mounted interface. They are not in the counts below.
+- That leaves **174 files**: 119 with TestEZ, Jest or lunit, 25 more of that same project, and 30 with vitest,
+  which run on Node today with their own small mocks.
+
+"Sure" counts a spec only when *everything* its modules and packages name is there, called or not. "Hoped" counts
+what the spec itself names and what runs when a module loads. The truth is between the two. Each row adds to those above.
+
+| Parts present | Sure | Hoped |
+|---|---|---|
+| The tree the code is in: `script`, `game`, `GetService`, `Find*`, `RunService:Is*()` | 34 | 71 |
+| + `task`, signals, the clock, Promise | 44 | 101 |
+| + data types | 58 | 126 |
+| + `Instance.new`, attributes, tags, events and remotes | 60 | 140 |
+| + `Enum` | 82 | 144 |
+| + the usual services | 146 | 171 |
+| + interface classes, without layout | 158 | 173 |
+| Never here: layout, text sizes, physics, paths, network, badges | 174 | 174 |
+
+So for **about 158 of 174 (91 %) every name they reach can be there without Roblox**. It is a count of names, not of tests that passed.
+
+## Each part
+
+**Real**: the same results. **Stand-in**: simplified, and how. **Absent**: raises, names it, says "mock it or run this spec in Roblox".
+
+| Part | | How |
+|---|---|---|
+| `task.*` | stand-in | A clock of its own: `task.wait(5)` takes no real time. See below |
+| `wait`, `delay`, `spawn` | stand-in | Resume at their own point of the frame, 29 ms at least; no throttling under load |
+| `os.clock`, `time`, `tick`, `os.time`, `DateTime.now` | stand-in | Follow that clock. Each reading of `os.clock` moves it 1 µs, so a loop that waits for it ends. It begins at 10000, so that a last time of 0 is long ago |
+| `RBXScriptSignal`, `RBXScriptConnection` | real | `ConnectParallel` absent |
+| `RunService` | stand-in | The events fire each frame, `IsServer`, `IsClient` as the command says; `BindToRenderStep` on the client |
+| `Vector2`, `UDim`, `UDim2`, `Color3`, `Rect`, `NumberRange`, sequences, `TweenInfo` | real | Components are float32, as Roblox has them |
+| `Vector3`, `vector` | nearly real | Same numbers; see "Vector3" |
+| `CFrame` | real | Roblox's digits in all that was compared: 22 results of `Lerp`, `lookAt`, products, angles and quaternions |
+| `BrickColor` | absent, later | 2 specs use it |
+| `Random` | real | The numbers of Roblox, compared with five seeds. |
+| `DateTime` | stand-in | UTC is right; local time is UTC |
+| `Enum` | real | The enums of the excerpt of the database, old names of items too; another one raises |
+| `Instance` tree, `Find*`, `Clone`, `Destroy`, attributes, tags, `CollectionService` | real | Children, names, order, signals |
+| Properties | stand-in | Roblox's types and defaults. What the engine works out raises when read (`AbsoluteSize`). What the files of a project say is there from the beginning, attributes and tags too; a value of a type that is absent raises when it is read. `CFrame`, `Position`, `Orientation`, pivots and `PrimaryPart` go together; nothing moves or touches by itself |
+| `WaitForChild` | real | Without a time limit and with nothing left to run, the runner says at once which child never came |
+| `BindableEvent`, `BindableFunction` | real | Tables are copied and lose their metatable, as in Roblox |
+| `RemoteEvent`, `RemoteFunction` | stand-in | Arguments are copied. See "One side or both" |
+| `game:GetService` | real | An object for each service; an unknown name raises as Roblox does |
+| `HttpService` JSON, GUID, `UrlEncode` | real | GUIDs come from a fixed row. Requests absent |
+| `ReflectionService:GetClasses` | stand-in | The names of the 575 classes known here by name, also where the class is absent. Another field, a filter and the other methods raise |
+| `Players`, `Humanoid` | stand-in | No player until the test adds one; a client has `Player1`. A humanoid loses health and dies, see below, also in a world that is both server and client, though `IsRunning()` is false there. It never walks or heals |
+| `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called |
+| `TweenService` | stand-in | By the clock, before `PreAnimation`. Easing has Roblox's digits. Raise: `Bezier`, `Spring`, booleans and enums |
+| `DataStoreService`, `MemoryStoreService`, `MessagingService` | absent | A store in memory later, if asked: nobody's spec uses one |
+| Interface classes | stand-in | Properties only. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
+| Physics, `Raycast`, `GetPartsInPart`, `PathfindingService`, `Humanoid:MoveTo` | absent | |
+| `print`, `warn` | real | Go to the host; `typeof` and `type` know the stand-ins |
+
+## The clock
+
+A frame is 1/60 s and time moves only between frames. Roblox's documentation gives the points of a frame where
+threads resume, in this order: input, `PreRender` (`RenderStepped`), `wait`/`spawn`/`delay`, `PreAnimation`, `PreSimulation`
+(`Stepped`), `PostSimulation`, **`task.wait`/`task.delay`**, `Heartbeat`. We do the same. After each point the
+deferred threads run, first come first served, until none is left.
+
+- Threads due in the same frame resume in order of the time they asked for, then of asking. (Not documented.)
+- Several functions on one signal: the last connected runs first. Not promised by Roblox, but what people see.
+- `SignalBehavior.Default` means `Immediate` today, though Studio's templates say `Deferred`. The stand-in starts
+  with `Immediate`, as a place without the setting, and can be told `Deferred`. Limit of depth when deferred: 10.
+- An error in a spawned thread does not reach the one that spawned it. It is given to the runner, which must
+  fail the test: never lost.
+- When a test waits and nothing can wake it any more (no timer, nothing deferred, no thread in `Heartbeat:Wait()`), the
+  runner knows at once: "stuck". A *connection* to a frame signal may be counting frames, as `set-timeout` and React's
+  scheduler do, so with one left the world runs on to the time limit, and is "stuck" there if that was all.
+
+## Vector3
+
+In Roblox it is Luau's own `vector` value, so two equal ones are the same key of a table. A table is not, so the stand-in
+keeps one object per value. One difference stays: `0` and `-0` are one key in Roblox; here the sign of a zero is dropped, so
+`tostring(-Vector3.xAxis)` has no `-0`. **If the machine is one day our own build of Luau, give its `vector` type a
+metatable instead**: then `Vector3` is exact and fast. Luau code cannot do that by itself. Our build can now: `host.vector(metatable)` in `machine/`.
+
+## Tried with real libraries
+
+In this world, unchanged: roblox-ts's `RuntimeLib` and `Promise` (`Promise.delay(3)` at once), and React 17: hooks inside `act`, and
+instances it makes, names and nests. Two things came of it:
+
+- React asks `game:DefineFastFlag` and looks at the text of the error. So what Roblox *refuses* to scripts must be refused in its words.
+- With Lune, `coroutine.resume` did not give what was thrown but a text of its own. So our threads catch inside the thread, which
+  Roblox's own Luau does not need, but which also keeps the trace.
+
+## One side or both
+
+A world is a server, a client, or both (`is_server`, `is_client`). Both is what a place open in Studio without playing is, where
+the specs of the public projects run: `IsServer()` and `IsClient()` are both true, `IsRunning()` false, and a remote reaches its own
+computer. **It should be the default for specs.** On one side alone the other half of a remote raises in Roblox's words, `FireServer`
+goes nowhere, and `InvokeServer` waits for ever, which the runner names. What a remote brings before anybody listens is kept for the first.
+
+## The class database
+
+`database.luau` is an excerpt of `place/classes.blood` in the same form: the texts `USUAL_DEFAULTS`, `CLASSES` and `ENUMS`. A function
+in Blood that writes these three, unchanged, as `return { usual = "...", classes = { "..." }, enums = { "..." } }` replaces
+it (about 505 KB for all); `classes.luau` reads a class when it is asked for. The database has no methods, events or callbacks:
+`names.luau` has them from `@rbxts/types` and Roblox's published list of its API, with the old names of enum items.
+
+## What a spec file costs
+
+Each file gets a new world. What is read of the database is shared, the tree of the project is made one level at a time when somebody
+looks, and a world that is done with is collected. CPU time and memory, a tree of 1800 instances, the least of 12 runs:
+
+| | Before | Now |
+|---|---|---|
+| Loading the stand-ins, once a run: by Lune's `require`, by `luau.load` without native code | 206, 47 ms | 215, 37 ms |
+| A further file: a world, its tree, its spec found, 20 modules looked up | 55 ms | 2.5 ms |
+| The most memory in a run of 200 files | 469 MB | 7 MB |
+
+With all of the database (505 KB) the last two do not change, and loading takes about 15 ms more. The spec has to be found by
+`world.find_source`: going through the whole tree makes all of it, 9 ms a file.
+
+## What Studio said
+
+`studio/questions.luau`, `more.luau`, `player.rbxlx` and `more.rbxlx` asked, `studio/results/` has the answers, and
+`tests/roblox_studio_tests.luau` asks the stand-ins the same and compares line by line. All is the same but what the test lists. Not expected:
+
+- **What the engine throws has no place in front**, `x is not a valid member of Part "Part"`; what Luau throws has, `Script:3: invalid argument`.
+- **A boolean property takes anything, as an `if` does: 0 and "false" are true.** A number from a wrong type is 0, a callback may be anything,
+  `Connect(nil)` and `FindFirstChild({})` go on: all of these only print.
+- Bindables and JSON make texts of keys: 1.5 becomes "1", an instance `<Instance> (Name)`; `true` is refused. JSON writes infinity as
+  `{"m":null,"t":"numeric","v":"inf"}` and reads it back, and `null` for functions, instances and all types of Roblox.
+- An `IntValue` rounds half away from zero, as `UDim2:Lerp`; properties of 32 bits (`ZIndex`) and `UDim2.fromOffset` cut off.
+- A tween waits before each of its turns, and is `Delayed` then. `Elastic` is `sin(13π/2 · t) · 2^(10(t − 1))`.
+- A humanoid dies in the physics after its health is 0, once, if its model is in Workspace and has a `HumanoidRootPart`. That was
+  asked in Play mode. In an open place that does not play there are no physics, so there it most likely lives on (not asked); here it dies.
+- One who leaves loses the character first; then `PlayerRemoving` fires, and `Character` is nil already.
+
+**Cannot be done:** `-0` in a Vector3, see "Vector3"; `Vector2.zero < 1` says "table < number", as Luau looks at the types first.
+
+## Still guessed
+Seldom met, so not asked a third time. Without a word: that a bad text gives the number 0; 1e-7 in JSON; the order of `Lerp`'s steps where
+no digit told; NaN as an offset; other methods given no argument.
+
+Raises: a tween of a boolean or an enum (Roblox takes them, but when they change on the way is not known), a call of a callback that is no
+function, a `CFrame` or `Color3` as a key in a bindable, a buffer in JSON.

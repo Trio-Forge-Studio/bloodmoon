@@ -14,9 +14,9 @@ const IGNORED = [/\.tsbuildinfo$/, /\.buildinfo$/, /(^|\/)flamework\.build$/];
  */
 const HEADER = /^-- Compiled with roblox-ts v\S+\r?\n/;
 
-/** `{ relative path: sha256 }` of everything under `out/` and `include/`, without the version line. */
-export function snapshot(dir) {
-	return Object.fromEntries(Object.entries(outputs(dir)).map(([file, text]) => [file, crypto.createHash("sha256").update(text.replace(HEADER, ""), "latin1").digest("hex")]));
+/** `{ relative path: sha256 }` of what `outputs` read, without the version line. */
+export function hashes(texts) {
+	return Object.fromEntries(Object.entries(texts).map(([file, text]) => [file, crypto.createHash("sha256").update(text.replace(HEADER, ""), "latin1").digest("hex")]));
 }
 
 /** `{ relative path: text }` of everything under `out/` and `include/`, read as bytes (latin1). */

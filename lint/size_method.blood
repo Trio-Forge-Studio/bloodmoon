@@ -1,0 +1,59 @@
+namespace lint
+
+/// `roblox-ts/size-method`: `length` of strings and arrays, and `size` of maps and sets when nothing
+/// calls it.
+priv fn size_method(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Member { object, name, opt } = a.nodes[id].data else { return }
+    if name != "length" && name != "size" { return }
+    if !is_member(a, id) || is_callee(a, id) { return }
+    let .Some(ty) = loose_type_of(mut c, a, object) else { return }
+    let wrong = if name == "length" {
+        c.t.parts(ty).any({ p => c.t.is_stringy(p) }) || is_array_like(mut c, a, ty)
+    } else {
+        is_builtin(mut c, a, ty, ["Map", "ReadonlyMap", "WeakMap"]) || is_builtin(mut c, a, ty, ["Set", "ReadonlySet", "WeakSet"])
+    }
+    if !wrong { return }
+    let at = name_place(a, id)
+    let fix = if takes_no_call(a, id) { Option<Edit>.None } else { instead(a, id, "${subject(a, object)}${if opt { "?." } else { "." }}size()") }
+    l.report_at(at.0, at.1, "Use .size() instead of .length or .size property for Roblox compatibility.", fix)
+}
+
+/// Whether no call can stand where the member `id` does: where something is assigned to it, or it is
+/// itself what is called or made.
+priv fn takes_no_call(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        if check.assignment_of(a, at) is .Some(_) { return true }
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Paren(_) | .NonNull(_) | .As { .. } | .Satisfies { .. } | .Applied { .. } => { at = up }
+            .Unary { op: .Delete, .. } => { return true }
+            .Call { callee, .. } | .New { callee, .. } => { return callee == at }
+            .Tagged { tag, .. } => { return tag == at }
+            _ => { return begins_made(a, id) }
+        }
+    }
+}
+
+/// Whether `id` is in what `new` makes, as in `new a.length.B()`: it would make what a call there gives.
+priv fn begins_made(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .New { callee, .. } => { return callee == at }
+            .Member { .. } | .NonNull(_) => {}
+            .Index { object, .. } if object == at => {}
+            _ => { return false }
+        }
+        at = up
+    }
+}
+
+/// Whether a call calls just `id`.
+priv fn is_callee(a: syntax.Ast, id: u32) -> bool {
+    let up = around(a, id)
+    let .Call { callee, .. } = a.nodes[up].data else { return false }
+    // Parentheses end a chain, and then ESLint has a node between the two.
+    bare(a, callee) == id && (callee == id || !a.in_chain(id))
+}

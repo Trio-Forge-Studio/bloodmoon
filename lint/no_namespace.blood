@@ -1,0 +1,23 @@
+namespace lint
+
+/// `@typescript-eslint/no-namespace`: a `namespace`, where a module would do.
+priv fn no_namespace(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Namespace { name, .. } = a.nodes[id].data else { return }
+    // `declare module "x"`, and the `B` of `namespace A.B`.
+    if a.nodes[name].data is .Str(_) || a.nodes[a.parent(id)].data is .Namespace { .. } { return }
+    if l.flag("allowDefinitionFiles", true) && a.files[l.file].path.ends_with(".d.ts") { return }
+    if l.flag("allowDeclarations", false) && is_only_declared(a, id) { return }
+    l.report_at(own_start(a, id), a.nodes[id].end, "ES2015 module syntax is preferred over namespaces.", .None)
+}
+
+/// Whether the namespace `id`, or one around it, says `declare`.
+priv fn is_only_declared(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        if a.nodes[at].data is .Global(_) { return true }
+        if a.nodes[at].data is .Namespace { mods, .. } && mods.declared { return true }
+        let up = a.parent(at)
+        if up == at { return false }
+        at = up
+    }
+}

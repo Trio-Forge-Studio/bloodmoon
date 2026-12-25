@@ -1,0 +1,194 @@
+namespace lint
+
+/// `@typescript-eslint/explicit-function-return-type`: functions that do not say what they give, unless
+/// what stands around them does.
+priv fn explicit_function_return_type(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Func { kind, name, type_params, params, ret, body: .Some(body), .. } = a.nodes[id].data else { return }
+    let up = around(a, id)
+    if ret is .Some(_) || a.nodes[up].data is .Ctor { .. } || is_setter(a, up) { return }
+    if l.flag("allowFunctionsWithoutTypeParameters", false) && type_params.len() == 0 { return }
+    if kind != syntax.FuncKind.Decl {
+        if l.flag("allowIIFEs", false) && a.nodes[up].data is .Call { .. } { return }
+        let gives = bare(a, body)
+        if l.flag("allowConciseArrowFunctionExpressionsStartingWithVoid", false) && kind is .Arrow && a.nodes[gives].data is .Unary { op: .Void, .. } { return }
+        if l.flag("allowTypedFunctionExpressions", true) {
+            if gets_type(a, id, up) || (l.flag("allowExpressions", false) && !is_kept(a, up)) { return }
+            if l.flag("allowDirectConstAssertionInArrowFunctions", true) && kind is .Arrow && is_const_cast(a, gives) { return }
+            if is_returned_with_type(a, id, up) { return }
+        }
+    }
+    if l.flag("allowHigherOrderFunctions", true) && only_returns_functions(a, id, body) { return }
+    let (start, end) = head_of(a, id, up, name, params)
+    l.report_at(start, end, "Missing return type on function.", .None)
+}
+
+/// Whether the parent `up` of a function is a setter.
+priv fn is_setter(a: syntax.Ast, up: u32) -> bool {
+    match a.nodes[up].data {
+        .Accessor { is_get, .. } => !is_get
+        // In an object literal, which roblox-ts refuses.
+        .Refused { .. } => a.is_getter(a.parent(up)) == .Some(false)
+        _ => false
+    }
+}
+
+/// Whether `up` gives the function `id` in it a type.
+priv fn gets_type(a: syntax.Ast, id: u32, up: u32) -> bool {
+    match a.nodes[up].data {
+        .Call { callee, .. } => bare(a, callee) != id
+        .New { .. } => true
+        .Prop { .. } | .MethodDef { .. } => is_in_typed_object(a, up)
+        // A getter of an object literal, which roblox-ts refuses.
+        .Refused { .. } => a.is_getter(a.parent(up)) is .Some(_) && is_in_typed_object(a, a.parent(up))
+        _ => is_typed(a, up)
+    }
+}
+
+priv fn is_typed(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .As { .. } | .Call { .. } => true
+        .Decl { ty, .. } | .Param { ty, .. } => ty is .Some(_)
+        .CField { ty, mods, .. } => ty is .Some(_) && !mods.accessor
+        .JsxExpr { spread, .. } => !spread
+        // `<A {...b} />`
+        .Spread(_) => a.nodes[a.parent(id)].data is .Jsx { .. }
+        _ => false
+    }
+}
+
+/// Whether the entry `prop` is of an object that gets a type, or of one in it.
+priv fn is_in_typed_object(a: syntax.Ast, prop: u32) -> bool {
+    let at = prop
+    loop {
+        at = around(a, at)
+        if !(a.nodes[at].data is .Object(_)) { return false }
+        at = around(a, at)
+        if !(a.nodes[at].data is .Prop { .. }) { return is_typed(a, at) }
+    }
+}
+
+/// Whether the function in `up` is kept under a name, which `allowExpressions` is not about.
+priv fn is_kept(a: syntax.Ast, up: u32) -> bool {
+    match a.nodes[up].data {
+        .Decl { .. } | .CMethod { .. } | .Accessor { .. } | .ExportDefault(_) => true
+        .CField { mods, .. } => !mods.accessor
+        _ => false
+    }
+}
+
+/// `x as const`, with `satisfies` behind it or without.
+priv fn is_const_cast(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[at].data is .Satisfies { expr, .. } { at = bare(a, expr) }
+    let .As { ty, .. } = a.nodes[at].data else { return false }
+    a.nodes[bare(a, ty)].data is .TName { name, .. } && name == "const"
+}
+
+/// Whether the function `id` is what another gives, and something around that has a type.
+priv fn is_returned_with_type(a: syntax.Ast, id: u32, up: u32) -> bool {
+    let from = match a.nodes[up].data {
+        .Return(_) => up
+        .Func { kind: .Arrow, body: .Some(body), .. } => if bare(a, body) == id { up } else { return false }
+        // The rule starts at the value of an entry, so at the function itself.
+        .Prop { .. } => match a.nodes[id].data {
+            .Func { kind: .Arrow, body: .Some(body), .. } => if a.nodes[body].data is .Block(_) { return false } else { id }
+            _ => { return false }
+        }
+        _ => { return false }
+    }
+    let at = from
+    loop {
+        match a.nodes[at].data {
+            .Func { ret: .Some(_), .. } => { return true }
+            .Decl { ty, .. } => { return ty is .Some(_) }
+            .CField { ty, mods, .. } => if !mods.accessor { return ty is .Some(_) }
+            .Eval(_) => { return false }
+            _ => {}
+        }
+        let next = a.parent(at)
+        if next == at { return false }
+        at = next
+    }
+}
+
+priv fn is_function(a: syntax.Ast, id: u32) -> bool { a.nodes[bare(a, id)].data is .Func { .. } }
+
+/// Whether all that the function `id` gives is functions.
+priv fn only_returns_functions(a: syntax.Ast, id: u32, body: u32) -> bool {
+    if a.nodes[id].data is .Func { kind: .Arrow, .. } && is_function(a, body) { return true }
+    let some = false
+    let left: Vec<u32> = [body]
+    while (try left.pop()).ok() is .Some(at) {
+        match a.nodes[at].data {
+            .Func { .. } => {}
+            .Return(expr) => {
+                let .Some(given) = expr else { return false }
+                if !is_function(a, given) { return false }
+                some = true
+            }
+            _ => a.add_children(at, mut left)
+        }
+    }
+    some
+}
+
+/// Where ESLint shows a function: what stands before its parameters, or the arrow.
+priv fn head_of(a: syntax.Ast, id: u32, up: u32, name: Option<u32>, params: Vec<u32>) -> (u32, u32) {
+    let start = a.nodes[id].start
+    let is_arrow = a.nodes[id].data is .Func { kind: .Arrow, .. }
+    let before = params_at(a, id, up, name, params)
+    match a.nodes[up].data {
+        .CMethod { decorators, .. } | .Accessor { decorators, .. } => { return (behind(a, decorators, a.nodes[up].start), before) }
+        .CField { decorators, mods, .. } => if !mods.accessor { return (behind(a, decorators, a.nodes[up].start), before) }
+        .Prop { .. } | .MethodDef { .. } => { return (a.nodes[up].start, before) }
+        // A getter of an object literal.
+        .Refused { .. } => { return (a.nodes[a.parent(up)].start, before) }
+        _ => {}
+    }
+    if is_arrow {
+        let at = if params.len() == 0 { before + 1 } else { a.nodes[params[params.len() - 1]].end }
+        at = a.next_from(id, at)
+        while word_of_node(a, id, at) == "" && !starts_at(a, id, at, "=>") { at = after_word(a, id, at) }
+        return (at, at + 2)
+    }
+    while word_of_node(a, id, start) is "export" | "default" { start = after_word(a, id, start) }
+    (start, before)
+}
+
+priv fn starts_at(a: syntax.Ast, id: u32, at: u32, mark: str) -> bool { a.files[a.file_of(id)].text[at.to_u64()..].starts_with(mark) }
+
+/// Where the `(` before the parameters of the function `id` is, or the only parameter without one.
+priv fn params_at(a: syntax.Ast, id: u32, up: u32, name: Option<u32>, params: Vec<u32>) -> u32 {
+    let is_arrow = a.nodes[id].data is .Func { kind: .Arrow, .. }
+    let from = match a.nodes[up].data {
+        .CMethod { key, .. } | .Accessor { key, .. } | .MethodDef { key, .. } => a.nodes[key].end
+        .Refused { .. } => if a.nodes[a.parent(up)].data is .Prop { key, .. } { a.nodes[key].end } else { a.nodes[id].start }
+        _ => if name is .Some(own) { a.nodes[own].end } else { a.nodes[id].start }
+    }
+    let at = next_paren(a, id, from)
+    if !is_arrow || params.len() != 1 { return at }
+    let first = a.nodes[params[0]].start
+    while at < first {
+        if a.next_from(id, at + 1) == first { return at }
+        at = next_paren(a, id, at + 1)
+    }
+    first
+}
+
+/// The first `(` from `at` on that stands in no text and no comment.
+priv fn next_paren(a: syntax.Ast, id: u32, from: u32) -> u32 {
+    let text = a.files[a.file_of(id)].text
+    let at = a.next_from(id, from)
+    while at < a.nodes[id].end {
+        let c = text.byte(at.to_u64())
+        if c == '(' { return at }
+        if c is '"' | '\'' | '`' {
+            let i = at.to_u64() + 1
+            while i < text.len() && text.byte(i) != c { i += if text.byte(i) == '\\' { 2 } else { 1 } }
+            at = a.next_from(id, i.to_u32() + 1)
+        } else {
+            at = after_word(a, id, at)
+        }
+    }
+    at
+}

@@ -2,7 +2,8 @@ namespace report
 
 /// What is wrong with file `i` before roblox-ts looks at it: its syntax errors, the type errors
 /// among `diags` that stand in it, and the comments roblox-ts refuses unless `silencing` lets
-/// them be.
+/// them be. Of a `.d.ts` file roblox-ts says nothing, whatever is wrong with it, or with its
+/// comments: it only asks TypeScript about the files it compiles.
 pub fn before_lowering(a: syntax.Ast, i: u64, diags: Vec<check.Diag>, silencing: bool) -> Vec<syntax.Problem> {
     let own = [p.clone() for p in a.problems if p.file == i]
     // No directive silences a syntax error.
@@ -18,9 +19,11 @@ pub fn before_lowering(a: syntax.Ast, i: u64, diags: Vec<check.Diag>, silencing:
     a.obey_directives(i, mut out)
     wrong.append_move(out)
     out = move wrong
+    let is_told = !a.files[i].path.ends_with(".d.ts")
+    if !is_told { out = [p.clone() for p in out if p.code == syntax.OWN || a.files[i].partial] }
     // What Bloodmoon lacks waits for a program that TypeScript accepts, as roblox-ts's own checks do.
     if out.any({ p => p.code != syntax.OWN }) { out = [p.clone() for p in out if p.code != syntax.OWN] }
-    if silencing { return out }
+    if silencing || !is_told { return out }
     for d in a.files[i].directives { out.push(syntax.Problem { file: i, start: d.start, end: d.end, code: syntax.RBXTS, text: rbxts.NO_COMMENT_DIRECTIVES.clone() }) }
     out
 }
@@ -54,12 +57,14 @@ fn is_implicit(code: u32) -> bool {
 fn is_grammar(code: u32) -> bool {
     match code {
         // These it reports as any other error, not with `grammarErrorOnNode`.
-        1102 | 1156 => false
+        1063 | 1102 | 1147 | 1156 | 1210 | 1215 | 1319 => false
         1061 | 1064 | 1066 | 1136 | 1164 | 1192 | 1194 | 1205 | 1224 | 1225 | 1226 | 1227 | 1228 | 1229 | 1230 => false
+        // This comes from its binder.
+        1344 => false
         1238 | 1239 | 1240 | 1241 | 1245 | 1267 | 1270 | 1271 | 1313 | 1320 | 1329 | 1341 | 1343 | 1345 | 1355 => false
         1360 | 1361 | 1362 | 1539 | 17004 | 17005 | 17009 | 17011 | 17013 | 17016 | 17017 => false
-        18004 | 18033 | 18037 | 18046 | 18047 | 18048 | 18049 | 18050 => false
-        _ => (code >= 1000 && code < 2000) || (code >= 17000 && code < 19000) || code == 8020
+        18004 | 18011 | 18033 | 18037 | 18046 | 18047 | 18048 | 18049 | 18050 => false
+        _ => (code >= 1000 && code < 2000) || (code >= 17000 && code < 19000) || code is 7061 | 8020
     }
 }
 

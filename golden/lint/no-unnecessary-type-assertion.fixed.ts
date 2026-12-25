@@ -1,0 +1,64 @@
+// rules: @typescript-eslint/no-unnecessary-type-assertion
+declare const n: number;
+declare const maybe: number | undefined;
+declare const loose: any;
+declare const dark: unknown;
+declare const obj: { a?: number; b: number };
+declare const lit: "a";
+declare const inst: Instance;
+declare const pair: LuaTuple<[number, string]>;
+declare function find(): Part | undefined;
+declare function use(...args: Array<unknown>): void;
+declare function wants(a: number | undefined): void;
+let late: number;
+declare const list: Array<number>;
+use(n, n, maybe!, maybe, maybe);
+use(loose, loose as number, dark, dark);
+use(obj.a!, obj.b, obj.b, obj.a);
+use(lit, lit, "a", "a" as const, 1);
+use(inst, inst, find()!, find(), find()!.Name);
+use(pair, pair);
+use(n, (n), (n) + 1, n, (n));
+use(late!);
+const a = n;
+const b = 1 as number;
+const c = "a";
+let d = "a" as "a";
+let e: number | undefined = maybe;
+e = maybe!;
+wants(maybe);
+late = n!;
+obj.a = 1;
+maybe!;
+if (maybe) use(maybe, maybe);
+const f = [n, n];
+const g = { a: n };
+const h = () => n;
+const i = [1, 2] as Array<number>;
+const j = {} as { a?: number };
+function generic<T, U extends number>(t: T, u: U, w: T | undefined) {
+	use(t, t, u, u, w!);
+}
+type Shape = { a: number };
+interface Same { a: number }
+declare const shape: Shape;
+declare function same<V>(v: V): V;
+declare function over(a: number): void;
+declare function over(a: string | number | undefined): void;
+declare function takes(a: { a: number | undefined }): void;
+declare let either: "a" | "b";
+enum Kind { One, Two }
+declare const kind: Kind;
+use(shape, shape, kind, n, either, either);
+use(same(n) as number, same<number>(n), same(n as number | undefined), same({ a: n }));
+use(loose as unknown, n, (n + 1), n);
+over(maybe as number);
+over(n);
+takes({ a: n });
+takes({ a: maybe! });
+const k = () => ({ a: 1 });
+const o = [n, (() => {})() as undefined, undefined as number | undefined];
+use(`${n}`, [] as Array<number>, find);
+use(list.size(), list[0], obj?.a, ({ a: 1 }).a);
+export { k, o };
+export { a, b, c, d, e, f, g, h, i, j, generic };

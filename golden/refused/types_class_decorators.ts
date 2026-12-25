@@ -17,7 +17,7 @@ class A { @md m() {} @md b = 1; }
 class A { @fd a = 1; @fd b = 1; }
 class A { a = 1; @fd b = 1; }
 @kn class A { static x = "a"; a = 1; }
-@kn class A { static x = 1; a = 1; constructor(q: number) {} } // wording: the message
+@kn class A { static x = 1; a = 1; constructor(q: number) {} }
 @kn abstract class A { static x = 1; a = 1; }
 @flag @kn class A { static x = 1; a = 1; }
 class A { @flag m() {} @flag n = 1; o(@flag p: number) {} }
@@ -37,7 +37,7 @@ abstract @ddd class A {}
 export default @ddd function f() {}
 export @ddd function f() {}
 export @ddd const x = 1;
-class A { public @ddd m() {} private static @ddd x = 1; static @ddd readonly y = 1; } // differs: the message or its place
+class A { public @ddd m() {} private static @ddd x = 1; static @ddd readonly y = 1; }
 class A { @ddd public @ddd static m() {} }
 class A { constructor(private @ddd x: number) {} m(@ddd x: number) {} }
 class A { static @ddd {} }

@@ -47,13 +47,13 @@ export function busiest(count = 5) {
 export function machine() {
 	const cpus = os.cpus();
 	return {
-		host: "VPS (shared)",
+		host: "a shared virtual server",
 		os: `${os.type()} ${os.release()}`,
 		distro: read("/etc/os-release")?.match(/PRETTY_NAME="([^"]+)"/)?.[1],
 		cpu: cpus[0]?.model,
 		logicalCpus: cpus.length,
 		cgroupCpuLimit: cpuLimit(),
-		note: "5 shared cores: other tenants and agents run on the same machine, so times move with their load.",
+		note: "5 shared cores: other work runs on the same machine, so times move with its load.",
 		memory: os.totalmem(),
 		node: process.version,
 		load: load(),

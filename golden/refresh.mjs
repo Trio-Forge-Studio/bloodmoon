@@ -79,9 +79,11 @@ for (const name in cases) {
 	fs.writeFileSync(`${here}/refused/${name}.txt`, `${lines.join("\n")}\n`);
 }
 
-// The declarations TypeScript writes.
-const written = only.length === 0 && spawnSync("node", [`${here}/../oracle/declarations.mjs`, "--write"], { stdio: "inherit" });
-if (written && written.status !== 0) throw new Error("oracle/declarations.mjs failed");
+// The declarations TypeScript writes, and their source maps.
+for (const script of only.length === 0 ? ["declarations", "maps"] : []) {
+	const written = spawnSync("node", [`${here}/../oracle/${script}.mjs`, "--write"], { stdio: "inherit" });
+	if (written.status !== 0) throw new Error(`oracle/${script}.mjs failed`);
+}
 
 // The whole projects, which are built in a folder of their own.
 const projects = only.length === 0 && spawnSync("node", [`${here}/projects.mjs`], { stdio: "inherit" });

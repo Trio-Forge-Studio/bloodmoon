@@ -31,6 +31,8 @@ if (given === undefined) throw new Error("name the compiler to run");
 const exe = path.resolve(given);
 
 let isOther = false;
+/** The environment variables that the project asks for. */
+let variables = {};
 let state = 0;
 /** The next random number below `n`. */
 const below = n => {
@@ -61,7 +63,7 @@ function files(dir) {
 const untimed = (name, text) => (name.startsWith("debug") ? text?.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z|\b1\d{9}(\d{3})?\b/g, "TIME") : text);
 const plain = (dir, said) => slashes(said.replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
 const run = (dir, words) => {
-	const done = spawnSync(exe, words, { cwd: dir, encoding: "utf8" });
+	const done = spawnSync(exe, words, { cwd: dir, encoding: "utf8", env: { ...process.env, ...variables } });
 	return `${done.status}\n${plain(dir, `${done.stdout}${done.stderr}`)}`;
 };
 const pause = ms => new Promise(done => setTimeout(done, ms));
@@ -75,7 +77,7 @@ class Watcher {
 		this.path = log;
 		// One file for both streams keeps their order.
 		this.log = fs.openSync(log, "w+");
-		this.process = spawn(exe, [...words, "-w", ...(polls ? ["--usePolling"] : [])], { cwd: dir, stdio: ["ignore", this.log, this.log] });
+		this.process = spawn(exe, [...words, "-w", ...(polls ? ["--usePolling"] : [])], { cwd: dir, stdio: ["ignore", this.log, this.log], env: { ...process.env, ...variables } });
 	}
 	#read() {
 		const [, ...parts] = fs.readFileSync(this.path, "utf8").split(/^\[[\d:]+ [AP]M\] /m);
@@ -104,12 +106,95 @@ class Watcher {
 	}
 }
 
+/** What a line `NAME=VALUE` for each says. */
+const inLines = text => Object.fromEntries([...text.matchAll(/^(\w+)=(.*)$/gm)].map(m => [m[1], m[2]]));
+/** Where a file of a golden project goes: git would leave some of them out by their own names. */
+const placed = f => f.replace(/^dot-(?=env$|git\/)/, ".");
+
+let marks = 0;
+/** Gives `to` the times of `from`. Node cannot do it to the last digit, which alone would tell them apart. */
+function sameTimes(from, to) {
+	if (spawnSync("touch", ["-r", from, to]).status === 0) return;
+	const { atime, mtime } = fs.statSync(from);
+	fs.utimesSync(to, atime, mtime);
+}
+/** An empty file with the times of one of a project. */
+function times(side, f) {
+	const mark = path.join(temp, `mark${marks++}`);
+	fs.writeFileSync(mark, "");
+	sameTimes(path.join(side, f), mark);
+	return mark;
+}
+/** Has `text` take the place of a file at once, as editors save. */
+function replace(side, f, text, time) {
+	const by = path.join(side, `${f}.tmp`);
+	fs.writeFileSync(by, text, "latin1");
+	if (time !== undefined) sameTimes(time, by);
+	// Windows refuses it while someone reads the file.
+	for (let n = 0; ; n++) {
+		try {
+			return fs.renameSync(by, path.join(side, f));
+		} catch (e) {
+			if (n === 50) throw e;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+		}
+	}
+}
+/** The file that was last changed without changing its length, as it was before. */
+let older;
+/** What the files held at the last step, and at which step each was last another one. */
+let held = new Map();
+let changed = new Map();
+/** Only a file that stayed the same for a few seconds is ever left unread. */
+const AGED = 8;
+/**
+ * Puts `text` in a file that is as long now, in ways that make it look the same as before: the
+ * times it was written then, or a new file under its name.
+ */
+function disguise(f, text, was) {
+	const ways = [
+		["", side => fs.writeFileSync(path.join(side, f), text, "latin1")],
+		[", with the time of before", side => {
+			const time = times(side, f);
+			fs.writeFileSync(path.join(side, f), text, "latin1");
+			sameTimes(time, path.join(side, f));
+		}],
+		[", by a rename", side => replace(side, f, text)],
+		[", by a rename, with the time of before", side => replace(side, f, text, times(side, f))],
+		[", twice", side => {
+			fs.writeFileSync(path.join(side, f), was.replace(/[a-z]/g, "x"), "latin1");
+			fs.writeFileSync(path.join(side, f), text, "latin1");
+		}],
+	];
+	// In place and with the old time is what shows the least.
+	const [how, write] = below(3) === 0 ? ways[1] : pick(ways);
+	const kept = new Map();
+	older = { f, was, text, kept };
+	return [how, side => {
+		kept.set(side, times(side, f));
+		write(side);
+	}];
+}
+
 /** Whether a build wrote it. */
 const isMade = f => !f.includes("node_modules/") && /(^|\/)(out|include|dist|build|runtime)\//.test(f);
 
 /** A random change to the project in `dir`: what it is, and what does it to either copy. */
-function edit(dir, first, cases, n, isWrong) {
+function edit(dir, first, cases, n, isWrong, given) {
 	const all = files(dir);
+	for (const [f, t] of all) if (held.get(f) !== t && held.size > 0) changed.set(f, n);
+	held = all;
+	const back = older;
+	older = undefined;
+	// An older copy comes back with its old time, as `cp -p` puts it.
+	if (!goesByCase && back !== undefined && all.get(back.f) === back.text && below(2) === 0) {
+		const { f, was, kept } = back;
+		if (below(2) === 0) return [`the older ${f}, with its time`, side => replace(side, f, was, kept.get(side))];
+		return [`the older text of ${f}, with its time`, side => {
+			fs.writeFileSync(path.join(side, f), was, "latin1");
+			sameTimes(kept.get(side), path.join(side, f));
+		}];
+	}
 	const texts = [...all].filter(([, t]) => t !== "a folder").map(([f]) => f);
 	const out = isMade;
 	const own = texts.filter(f => !out(f) && f !== "flamework.build" && !f.startsWith("node_modules/"));
@@ -124,27 +209,41 @@ function edit(dir, first, cases, n, isWrong) {
 		const text = all.get(f);
 		const digits = [...text.matchAll(/\d/g)];
 		if (digits.length === 0) return [`add to ${f}`, put(f, `${text}\n`)];
-		// As long as before, and maybe within the same tick of the clock.
+		// As long as before.
 		const at = pick(digits).index;
-		const write = put(f, `${text.slice(0, at)}${(Number(text[at]) + 1) % 10}${text.slice(at + 1)}`);
-		if (below(3) > 0) return [`a digit of ${f}`, write];
-		return [`a digit of ${f}, whose time stays`, side => {
-			const was = fs.statSync(path.join(side, f));
-			write(side);
-			fs.utimesSync(path.join(side, f), was.atime, was.mtime);
-		}];
+		const [how, write] = disguise(f, `${text.slice(0, at)}${(Number(text[at]) + 1) % 10}${text.slice(at + 1)}`, text);
+		return [`a digit of ${f}${how}`, write];
 	};
 	const declared = texts.filter(f => /^node_modules\/.*\.d\.ts$/.test(f) && !f.includes("transformer"));
 	/** Puts something else for one match of `what` in some file, now and then in one of a package. */
-	const swap = (title, what, by) => {
-		const places = (declared.length > 0 && below(5) === 0 ? declared : code).flatMap(f => [...all.get(f).matchAll(what)].map(m => [f, m]));
+	const swap = (title, what, by, isHidden = false) => {
+		let places = (declared.length > 0 && below(5) === 0 ? declared : code).flatMap(f => [...all.get(f).matchAll(what)].map(m => [f, m]));
+		if (isHidden) {
+			const since = ([f]) => changed.get(f) ?? 0;
+			const oldest = Math.min(...places.map(since));
+			places = places.filter(p => since(p) <= Math.max(oldest, n - AGED));
+		}
 		if (places.length === 0) return ["nothing", () => {}];
 		const [f, m] = pick(places);
 		const text = all.get(f);
 		const to = by(m[0]);
+		if (isHidden) {
+			const [how, write] = disguise(f, `${text.slice(0, m.index)}${to}${text.slice(m.index + to.length)}`, text);
+			return [`${title} in ${f}: ${m[0]} at ${m.index} is ${to}${how}`, write];
+		}
 		return [`${title} in ${f}: ${m[0]} at ${m.index} is ${to}`, put(f, `${text.slice(0, m.index)}${to}${text.slice(m.index + m[0].length)}`)];
 	};
+	const the = one => [`the case ${one.title}`, side => one.files.forEach(([f, t]) => (f === "env.txt" ? (variables = watches ? variables : inLines(t)) : put(f, t)(side)))];
+	/** Another variable of the environment, which one that watches never sees. */
+	const variable = () => {
+		const names = Object.keys(variables);
+		if (names.length === 0 || watches) return ["nothing", () => {}];
+		const at = pick(names);
+		const to = pick(["", "true", `${n}`, `now ${n}`]);
+		return [`the variable ${at} is "${to}"`, () => (variables[at] = to)];
+	};
 	const kinds = [
+		variable,
 		() => ["nothing", () => {}],
 		() => ["nothing", () => {}],
 		() => {
@@ -208,17 +307,21 @@ function edit(dir, first, cases, n, isWrong) {
 		},
 		() => {
 			const one = pick(cases);
-			return [`the case ${one.title}`, side => one.files.forEach(([f, t]) => put(f, t)(side))];
+			return the(one);
 		},
 		() => {
 			const one = pick(cases);
-			return [`the case ${one.title}`, side => one.files.forEach(([f, t]) => put(f, t)(side))];
+			return the(one);
 		},
 	];
 	// What other files see of one: a type, a name, or what a function gives.
 	const seen = [
 		() => swap("another type", /\b(number|string|boolean)\b/g, () => pick(["number", "string", "boolean", "unknown"])),
 		() => swap("another type", /\b(number|string|boolean)\b/g, t => `${t} | undefined`),
+		// As long as before, so that only what the system notes of the file tells that it changed.
+		() => swap("another type", /\b(number|string)\b/g, t => (t === "number" ? "string" : "number"), true),
+		() => swap("another digit", /\d/g, t => String((Number(t) + 1) % 10), true),
+		() => swap("another letter", /(?<=")[a-zA-Z](?=[\w ]*")/g, t => (t === t.toLowerCase() ? t.toUpperCase() : t.toLowerCase()), true),
 		() => swap("no export", /\bexport (?=const|function|class|interface|type|enum|abstract)/g, () => ""),
 		() => swap("another export", /(?<=\bexport (const|function|class|interface|type|enum) )\w+/g, t => `${t}${n}`),
 		() => swap("no return type", /\)\s*:\s*[\w<>[\]]+(?=\s*(\{|=>))/g, () => ")"),
@@ -226,10 +329,11 @@ function edit(dir, first, cases, n, isWrong) {
 		() => swap("another value", /(?<== )(\d+|"[^"]*"|true|false)(?=;|,)/g, () => pick(["1", '"one"', "true", "undefined", "[1]", "{ a: 1 }"])),
 	];
 	const one = goesByCase && n % 2 === 1 ? cases[(n - 1) / 2] : undefined;
-	if (one !== undefined) return [`the case ${one.title}`, side => one.files.forEach(([f, t]) => put(f, t)(side))];
+	if (one !== undefined) return the(one);
 	// Back to the project as it was, before all of it is too broken to compile.
 	if (goesByCase || n % 7 === 0 || code.length === 0 || (isWrong && below(3) > 0)) {
 		return ["everything back", side => {
+			variables = { ...given };
 			for (const f of own) if (!first.has(f)) gone(f)(side);
 			// What is as it was keeps its time, as only a file of some age can be left unread.
 			for (const [f, t] of first) if (t !== "a folder" && !isMade(f) && f !== "flamework.build" && all.get(f) !== t) put(f, t)(side);
@@ -245,13 +349,16 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	isOther = /[\\/]/.test(name);
 	const project = isOther ? path.resolve(name) : path.join(here, name, "project");
 	state = seed;
+	older = undefined;
+	held = new Map();
+	changed = new Map();
 	const [again, fresh] = sides;
 	const lay = side => {
 		fs.rmSync(side, { recursive: true, force: true });
 		fs.cpSync(project, side, { recursive: true });
 		if (isOther) return;
 		if (fs.existsSync(path.join(side, "packages"))) fs.renameSync(path.join(side, "packages"), path.join(side, "node_modules"));
-		if (fs.existsSync(path.join(side, "dot-git"))) fs.renameSync(path.join(side, "dot-git"), path.join(side, ".git"));
+		for (const f of ["git", "env"]) if (fs.existsSync(path.join(side, `dot-${f}`))) fs.renameSync(path.join(side, `dot-${f}`), path.join(side, `.${f}`));
 		for (const p of ["types", "compiler-types"]) fs.cpSync(path.join(oracle, "@rbxts", p), path.join(side, "node_modules/@rbxts", p), { recursive: true });
 		// Bloodmoon does the transformer's work itself, but asks for its version.
 		if (fs.existsSync(flamework)) fs.cpSync(path.join(flamework, "package.json"), path.join(side, "node_modules/rbxts-transformer-flamework/package.json"));
@@ -259,6 +366,9 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	lay(again);
 	const given = path.join(here, name, "args.txt");
 	const usual = fs.existsSync(given) ? fs.readFileSync(given, "utf8").split(/\s+/).filter(a => a !== "") : [];
+	const env = path.join(here, name, "env.txt");
+	const told = fs.existsSync(env) ? inLines(fs.readFileSync(env, "utf8")) : {};
+	variables = { ...told };
 	run(again, usual);
 	fs.rmSync(fresh, { recursive: true, force: true });
 	fs.cpSync(again, fresh, { recursive: true });
@@ -266,7 +376,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	const list = path.join(here, name, "cases.txt");
 	const cases = !fs.existsSync(list) ? [] : fs.readFileSync(list, "utf8").split(/^=== /m).slice(1).map(one => {
 		const [title, ...rest] = one.split(/^--- /m);
-		return { title: title.trim(), files: rest.map(f => [f.slice(0, f.indexOf("\n")), f.slice(f.indexOf("\n") + 1)]).filter(([f]) => f !== "args.txt") };
+		return { title: title.trim(), files: rest.map(f => [placed(f.slice(0, f.indexOf("\n"))), f.slice(f.indexOf("\n") + 1)]).filter(([f]) => f !== "args.txt") };
 	});
 	if (cases.length === 0) cases.push({ title: "none", files: [] });
 	const watcher = watches ? new Watcher(again, usual, path.join(temp, "log")) : undefined;
@@ -276,24 +386,25 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	let good = 0;
 	let isWrong = false;
 	for (let n = 1; n <= (goesByCase ? 2 * cases.length : steps); n++) {
-		const [what, apply] = edit(again, first, cases, n, isWrong);
+		const [what, apply] = edit(again, first, cases, n, isWrong, told);
 		const words = !watches && below(8) === 0 ? [...usual, pick(["--json", "--noInclude", "--luau=false"])] : usual;
 		past.push(`${what}${words === usual ? "" : ` with ${words.at(-1)}`}`);
 		const changed = watches && files(again);
 		sides.forEach(apply);
 		if (watches) {
-			// Nobody watches packages and output: the next build sees to them.
+			// Nobody watches packages, output and `.git`: the next build sees to them.
 			const now = files(again);
 			const other = [...new Set([...changed.keys(), ...now.keys()])].filter(f => changed.get(f) !== now.get(f));
 			const code = [...now.keys()].filter(f => /^src\/.*\.ts$/.test(f) && !f.endsWith(".d.ts") && now.get(f) !== "a folder" && !f.includes("node_modules"));
-			if (other.some(f => isMade(`${f}/`) || /node_modules|^flamework.build$/.test(f)) && code.length > 0) {
+			if (other.some(f => isMade(`${f}/`) || /node_modules|^flamework.build$|^\.git\//.test(f)) && code.length > 0) {
 				past[past.length - 1] += ` and ${code[0]}`;
 				for (const side of sides) fs.appendFileSync(path.join(side, code[0]), `// ${n}\n`);
 			}
 		}
 		fs.rmSync(path.join(fresh, "node_modules/.cache"), { recursive: true, force: true });
 		const kept = path.join(again, "node_modules/.cache/bloodmoon");
-		const stamps = () => (fs.existsSync(kept) ? fs.readdirSync(kept).map(f => fs.statSync(path.join(kept, f)).mtimeMs).join() : "");
+		// A build that ends without notes for the next leaves this file as it began.
+		const stamps = () => (fs.existsSync(kept) ? fs.readdirSync(kept).map(f => (fs.readFileSync(path.join(kept, f), "utf8") === "building\n" ? "" : fs.statSync(path.join(kept, f)).mtimeMs)).join() : "");
 		const before = stamps();
 		const builds = watcher?.builds;
 		const said = watches ? [await watcher.rest(), run(fresh, words)] : sides.map(side => run(side, words));
@@ -307,7 +418,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 			said[0] = await watcher.rest();
 			differs = compare();
 		}
-		if (watches ? builds === watcher.builds : before === stamps()) stood++;
+		if (watches ? builds === watcher.builds : before === stamps() && !/(^|,)(,|$)/.test(before)) stood++;
 		isWrong = !said[1].startsWith("0\n");
 		if (!isWrong) good++;
 		if (said[0] === said[1] && differs.length === 0) continue;
@@ -318,6 +429,11 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	}
 	await watcher?.end();
 	console.log(`${name}: ${past.length} steps, ${good} of them right, ${stood} without a build`);
+	// Then only errors were compared, and no Luau.
+	if (good === 0) {
+		wrong++;
+		console.log(`${name}: no step was right, so this says nothing`);
+	}
 }
 fs.rmSync(temp, { recursive: true, force: true });
 process.exitCode = wrong === 0 ? 0 : 1;

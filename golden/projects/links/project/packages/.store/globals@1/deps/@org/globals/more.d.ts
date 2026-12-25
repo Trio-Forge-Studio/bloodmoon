@@ -1,0 +1,3 @@
+interface More {
+	more: number;
+}

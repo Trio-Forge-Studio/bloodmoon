@@ -89,7 +89,6 @@ priv fn Checker.must_wait(mut c: Checker, a: syntax.Ast, ty: u32, tuples: bool) 
     let kind = c.t.kinds[ty].clone()
     let .Tuple { items, .. } = kind else { return false }
     for i in items {
-        c.fill_early(a, i)
         if c.is_generic(a, i) { return true }
     }
     false
@@ -107,9 +106,12 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
         let check = c.subst(a, root.check, root.outer, args)
         let bound = c.subst(a, root.bound, root.outer, args)
         if check == WILD || bound == WILD { return WILD }
-        // A tuple written in an alias may still wait, and what is in it decides.
-        c.fill_early(a, check)
-        c.fill_early(a, bound)
+        // A tuple written in an alias may still wait, and what is in it decides. An array may wait
+        // on, as may what a tuple holds: neither is a type parameter.
+        if root.tuples {
+            c.fill_early(a, check)
+            c.fill_early(a, bound)
+        }
         if c.t.kinds[check] is .Later(_) { return check }
         if c.t.kinds[bound] is .Later(_) { return bound }
         let waits = c.must_wait(a, check, root.tuples)
@@ -246,8 +248,22 @@ priv fn Checker.inferred(mut c: Checker, a: syntax.Ast, check: u32, bound: u32, 
     out
 }
 
-/// The bound of an `infer` parameter that does not write one: what its place asks for.
+/// The bound of an `infer` parameter that does not write one: what its places ask for.
 pub fn Checker.implied_bound(mut c: Checker, a: syntax.Ast, decl: u32) -> Option<u32> {
+    if !(a.nodes[a.parent(decl)].data is .TInfer(_)) { return .None }
+    let sym = c.name_sym(a, decl)
+    if sym == NO_SYM || c.b.syms[sym].decls.len() < 2 { return c.bound_at(a, decl) }
+    let own = c.sym_ty.lookup(sym) ?? NEVER
+    let out: Vec<u32> = []
+    for d in c.b.syms[sym].decls.clone() {
+        // `T76<infer X, infer X>`, whose second one has to fit the first, asks for nothing there.
+        if c.bound_at(a, d) is .Some(b) && b != own { out.push(b) }
+    }
+    if out.len() == 0 { .None } else { .Some(c.t.intersection(out)) }
+}
+
+/// What the place of one `infer` asks for.
+priv fn Checker.bound_at(mut c: Checker, a: syntax.Ast, decl: u32) -> Option<u32> {
     let infer = a.parent(decl)
     if !(a.nodes[infer].data is .TInfer(_)) { return .None }
     let at = infer
@@ -351,7 +367,9 @@ priv fn Checker.known_yes(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
         bound = y
     }
     if c.t.kinds[check] is .Param { .. } | .Access { .. } && bound != UNKNOWN && bound != ANY {
-        known = c.subst(a, known, [check], [c.intersect(a, [bound, check])])
+        // The keys of a type parameter are asked of it alone.
+        let keys = c.t.keyof(check)
+        known = c.subst(a, known, [keys, check], [keys, c.intersect(a, [bound, check])])
     } else if known == root.check && root.bound != UNKNOWN && root.bound != ANY {
         // The same said of any other type.
         known = c.intersect(a, [root.bound, known])

@@ -7,20 +7,25 @@ namespace check
 priv struct Named {
     by_str: bool = false
     by_num: bool = false
+    by_symbol: bool = false
     readonly_str: bool = true
     readonly_num: bool = true
+    readonly_symbol: bool = true
     /// The type of each member, and whether its name is a number.
     held: Vec<(u32, bool)> = []
+    /// The types of those named by a symbol.
     symbols: Vec<u32> = []
 }
 
 /// Notes a member named by a value of type `by`.
 priv fn Checker.name_member(mut c: Checker, a: syntax.Ast, mut n: Named, by: u32, ty: u32, readonly: bool) {
     if c.t.is_symbol(by) {
+        n.by_symbol = true
+        n.readonly_symbol = n.readonly_symbol && readonly
         n.symbols.push(ty)
         return
     }
-    let numeric = by != ANY && c.assignable(a, by, NUM)
+    let numeric = c.assignable(a, by, NUM)
     if numeric {
         n.by_num = true
         n.readonly_num = n.readonly_num && readonly
@@ -39,6 +44,9 @@ priv fn Checker.add_named(mut c: Checker, a: syntax.Ast, n: Named, any: bool, mu
     }
     if n.by_num && !out.any({ i => i.key == NUM }) {
         out.push(Index { key: NUM, ty: c.narrow_union(a, [h.0 for h in n.held if h.1]), readonly: n.readonly_num })
+    }
+    if n.by_symbol && !out.any({ i => i.key == SYMBOL }) {
+        out.push(Index { key: SYMBOL, ty: c.narrow_union(a, n.symbols), readonly: n.readonly_symbol })
     }
 }
 
@@ -79,7 +87,7 @@ pub fn Checker.class_indexes(mut c: Checker, a: syntax.Ast, sym: u32, statics: b
         for i in 0..c.t.shapes[at].props.len() { others.push(c.settled(a, at, i)) }
     }
     for p in others {
-        if !p.name.starts_with("@@") { named.held.push((c.read_type(p), is_numeric(p.name))) }
+        if p.name.starts_with("@@") { named.symbols.push(c.read_type(p)) } else { named.held.push((c.read_type(p), is_numeric(p.name))) }
     }
     c.add_named(a, named, any, mut out)
     // What still waits for a function is worked out again later.
@@ -155,7 +163,8 @@ pub fn Checker.listed_named(mut c: Checker, a: syntax.Ast, sym: u32, nodes: Vec<
         let s: view Slot = c.ops.members[m].slots[i]
         let name = s.name.clone()
         let opt = s.opt
-        if !name.starts_with("@@") { named.held.push((if opt { c.t.union([ty, c.t.missing]) } else { ty }, is_numeric(name))) }
+        let held = if opt { c.t.union([ty, c.t.missing]) } else { ty }
+        if name.starts_with("@@") { named.symbols.push(held) } else { named.held.push((held, is_numeric(name))) }
     }
     let any = for d in c.b.syms[sym].decls {
         if a.nodes[d].data is .Interface { type_params, .. } && type_params.len() > 0 { break true }
@@ -188,7 +197,7 @@ pub fn Checker.this_in_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u3
             .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => {
                 if key != at { return .None }
                 c.report(id, 2465, "'this' cannot be referenced in a computed property name.")
-                return .Some(ANY)
+                return .Some(c.member_this(a, up))
             }
             _ => {}
         }
@@ -199,7 +208,7 @@ pub fn Checker.this_in_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u3
 /// Reports a name in brackets that TypeScript does not take where `key` stands.
 pub fn Checker.closed_name(mut c: Checker, a: syntax.Ast, key: u32, code: u32) {
     let .Computed(expr) = a.nodes[key].data else { return }
-    if is_entity(a, expr) || is_fixed_name(a, expr) { return }
+    if is_entity(a, expr) || is_fixed_name(a, expr) || is_mapping(a, key) { return }
     let what = match code {
         1165 => "in an ambient context"
         1166 => "in a class property declaration"
@@ -211,9 +220,22 @@ pub fn Checker.closed_name(mut c: Checker, a: syntax.Ast, key: u32, code: u32) {
     c.report(key, code, "A computed property name $what must $kind or a 'unique symbol' type.")
 }
 
+/// Reports the name in brackets of the class member `m` that TypeScript does not take there. It
+/// says nothing of one whose decorators are wrong.
+pub fn Checker.closed_member(mut c: Checker, a: syntax.Ast, m: u32, ambient: bool) {
+    let code: u32 = 0
+    match a.nodes[m].data {
+        .CField { .. } => { code = 1166 }
+        .CMethod { func, .. } if a.nodes[func].data is .Func { body: .None, .. } => { code = if ambient { 1165 } else { 1168 } }
+        _ => {}
+    }
+    if code == 0 || misses_decorators(a, m) { return }
+    if key_of(a, m) is .Some(key) { c.closed_name(a, key, code) }
+}
+
 /// Reports a name in brackets that is no key.
 pub fn Checker.key_kind(mut c: Checker, a: syntax.Ast, key: u32) {
     let by = c.node_ty[a.children(key)[0]]
-    if by == ANY || c.t.is_symbol(by) || c.assignable(a, by, c.t.union([STR, NUM])) { return }
+    if is_mapping(a, key) || by == ANY || c.t.is_symbol(by) || c.assignable(a, by, c.t.union([STR, NUM])) { return }
     c.report(key, 2464, "A computed property name must be of type 'string', 'number', 'symbol', or 'any'.")
 }

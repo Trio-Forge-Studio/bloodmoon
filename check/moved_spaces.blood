@@ -1,0 +1,31 @@
+// Translated from TypeScript's binder.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Where a namespace is declared, for who asks TypeScript for the declaration of its value. The
+// binder lets `space.f.count = 1`, at the top of a file, declare `space` once more, and takes that
+// name for the declaration from then on.
+
+/// Notes the namespaces that the assignment `id` declares again.
+pub fn Bound.note_moved_spaces(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .Assign { op: .Set, left, .. } = a.nodes[id].data else { return }
+    let .Member { object, opt: false, .. } | .Index { object, opt: false, .. } = a.nodes[left].data else { return }
+    let whole = id
+    while (a.nodes[a.parent(whole)].data is .Assign { .. } | .Binary { .. }) { whole = a.parent(whole) }
+    // The statement that it is.
+    whole = a.parent(whole)
+    if !(a.nodes[a.parent(whole)].data is .File(_)) { return }
+    let first = object
+    while a.nodes[first].data is .Member { object: inner, opt: false, .. } { first = inner }
+    if first == object || !(a.nodes[first].data is .Ident(_)) || b.uses.contains(first) || b.of[first] == NO_SYM { return }
+    // Only one that is declared before is known by then.
+    if a.nodes[b.syms[b.of[first]].decls[0]].start > a.nodes[id].start { return }
+    let held = b.entity(a, object)
+    if held == NO_SYM || !(b.syms[held].kind is .Func | .Const) || !holds_function(a, b.syms[held].decls[0]) { return }
+    let at = object
+    while a.nodes[at].data is .Member { object: inner, .. } {
+        at = inner
+        let sym = b.entity(a, at)
+        if sym == NO_SYM || !(b.syms[sym].kind is .Namespace) || b.moved_spaces.contains(sym) { continue }
+        if b.syms[sym].decls.all({ d => a.nodes[d].data is .Namespace { .. } }) { b.moved_spaces.insert(sym, whole) }
+    }
+}

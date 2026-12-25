@@ -7,7 +7,7 @@ namespace check
 /// What the file `spec` names is as a whole.
 priv fn Bound.whole(b: Bound, a: syntax.Ast, spec: u32) -> Meant {
     let seen: Vec<(u32, str)> = []
-    b.remote(Remote { file: linked(a, spec), name: EQUALS.clone(), type_only: false }, mut seen)
+    b.remote(Remote { file: b.asked(a, spec), name: EQUALS.clone(), type_only: false }, mut seen)
 }
 
 /// Resolves the type `import("x").N.T`.
@@ -38,11 +38,11 @@ pub fn Bound.visit_import_type(mut b: Bound, a: syntax.Ast, id: u32) {
         if b.member_of(owner, name, what) is .Some(held) { found = b.through(held, what) }
         let .Some(sym) = found else {
             // One the file takes from where there is no such thing is an error there.
-            if i > 0 || !b.is_lost(linked(a, path), name) { b.report(names[i], 2694, "Namespace '$shown' has no exported member '$name'.") }
+            if i > 0 || !b.is_lost(b.asked(a, path), name) { b.report(names[i], 2694, "Namespace '$shown' has no exported member '$name'.") }
             return
         }
         b.of[names[i]] = sym
-        shown = if i == 0 { b.name_in(a, linked(a, path), name, sym) } else { b.full_name(a, sym) }
+        shown = if i == 0 { b.name_in(a, b.asked(a, path), name, sym) } else { b.full_name(a, sym) }
         owner = sym
     }
     b.of[id] = owner
@@ -57,11 +57,11 @@ priv fn Bound.is_lost(b: Bound, file: u32, name: str) -> bool {
 /// `sym` with the namespaces and the file it is exported from, as TypeScript's messages have it.
 priv fn Bound.full_name(b: Bound, a: syntax.Ast, sym: u32) -> str {
     let s = b.syms[sym].clone()
-    let file = a.file_of(s.decls[0]).to_u32()
-    if s.kind is .Module { return "\"${without_ext(a.files[file].path)}\"" }
+    let file = b.module_of(a, s.decls[0])
+    if s.kind is .Module { return "\"${b.module_name(a, file)}\"" }
     if s.home != NO_SYM { return "${b.full_name(a, s.home)}.${s.name}" }
     if b.exports[file].at(s.name) is .Some(i) && b.exports[file].list[i].from is .None && !b.is_listed(b.exports[file].list[i]) {
-        return "\"${without_ext(a.files[file].path)}\".${s.name}"
+        return "\"${b.module_name(a, file)}\".${s.name}"
     }
     s.name
 }
@@ -71,7 +71,7 @@ priv fn Bound.full_name(b: Bound, a: syntax.Ast, sym: u32) -> str {
 priv fn Bound.name_in(b: Bound, a: syntax.Ast, file: u32, name: str, sym: u32) -> str {
     let .Some(i) = b.exports[file].at(name) else { return b.full_name(a, sym) }
     let e = b.exports[file].list[i].clone()
-    if name == EQUALS { b.full_name(a, sym) } else if e.from is .Some(_) || b.is_listed(e) { "\"${without_ext(a.files[file].path)}\".$name" } else { b.full_name(a, sym) }
+    if name == EQUALS { b.full_name(a, sym) } else if e.from is .Some(_) || b.is_listed(e) { "\"${b.module_name(a, file)}\".$name" } else { b.full_name(a, sym) }
 }
 
 /// The type `import("x")...` stands for. TypeScript never lets it wait, as it does names.
@@ -86,8 +86,8 @@ pub fn Checker.import_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 
 priv fn Checker.import_query(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let .TImport { path, names, args, .. } = a.nodes[id].data else { return ANY }
-    let file = linked(a, path)
-    if file == NO_SYM || !has_own_names(a, file.to_u64()) { return ANY }
+    let file = c.b.asked(a, path)
+    if file == NO_SYM || !c.b.is_module(a, file) { return ANY }
     let t = c.b.whole(a, path)
     if t.lost { return ANY }
     if t.value == NO_SYM {

@@ -44,3 +44,10 @@ export function rbxtsMessages(): { name: string; text: string }[] {
 	if (out.length < 30) throw new Error(`rbxts/messages.blood: read only ${out.length} messages`);
 	return out;
 }
+
+/** The version of Bloodmoon, as `package.blood` has it. */
+export const version = (() => {
+	const m = /^ {4}version: "([^"]+)"$/m.exec(readRepo("package.blood"));
+	if (!m) throw new Error("package.blood has no version");
+	return m[1];
+})();

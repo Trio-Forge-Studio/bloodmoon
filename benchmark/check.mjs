@@ -17,11 +17,11 @@
 //
 // After the first run, a check is the time of two Bloodmoon builds and a few hundred small files.
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { BENCH, GAME, STACKS, assemble } from "./lib/assemble.mjs";
+import { cacheRoot } from "./lib/references.mjs";
 
 const STACK = "ts5-dev";
 const REPO = path.resolve(BENCH, "..");
@@ -56,13 +56,6 @@ function findBloodmoon() {
 	}
 	return "bloodmoon";
 }
-
-const cacheRoot = path.resolve(
-	process.env.BLOODMOON_BENCH_CACHE ??
-		(WINDOWS
-			? path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "bloodmoon-benchmark")
-			: path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache"), "bloodmoon-benchmark")),
-);
 
 const hash = () => crypto.createHash("sha256");
 

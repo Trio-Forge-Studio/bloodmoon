@@ -1,0 +1,336 @@
+namespace lint
+
+/// `simple-import-sort/imports`: imports that do not stand in order, in one run of them.
+priv fn sorted_imports(mut l: Look, a: syntax.Ast, id: u32) {
+    let stmts = match a.nodes[id].data {
+        .File(stmts) | .Block(stmts) => stmts.clone()
+        _ => { return }
+    }
+    let run: Vec<u32> = []
+    for s in stmts {
+        if a.nodes[s].data is .Import { .. } {
+            run.push(s)
+        } else if run.len() > 0 {
+            l.check_imports(a, run)
+            run = []
+        }
+    }
+    if run.len() > 0 { l.check_imports(a, run) }
+}
+
+priv fn Look.check_imports(mut l: Look, a: syntax.Ast, run: Vec<u32>) {
+    let text = a.files[a.file_of(run[0])].text
+    let items = sources_in(a, text, run)
+    let given = l.groups_of("groups")
+    // By outer group, by inner group. The last one is for what fits nowhere.
+    let sizes: Vec<u64> = if given is .Some(outer) { [g.len() for g in outer] } else { [1, 1, 1, 1, 1] }
+    sizes.push(1)
+    let groups: Vec<Vec<Vec<u64>>> = [[[] for _ in 0..size] for size in sizes]
+    for i in 0..items.len() {
+        let at: (u64, u64) = if given is .Some(outer) { group_among(outer, items[i]) } else { (usual_group(items[i]), 0) }
+        groups[at.0][at.1].push(i)
+    }
+    l.report_order(text, items, groups, "Run autofix to sort these imports!")
+}
+
+/// The place among the usual groups: what is imported for its effects, `node:`, packages, others such as
+/// `@/a`, and what is near the file.
+priv fn usual_group(item: Source) -> u64 {
+    if item.style == 0 { return 0 }
+    let name = item.name
+    if name.starts_with("node:") { return 1 }
+    let first = syntax.byte_at(name, if name.starts_with("@") { 1 } else { 0 })
+    if first < 128 && first != '$' && syntax.is_word_part(first) { return 2 }
+    if name.starts_with(".") { 4 } else { 3 }
+}
+
+/// The group whose pattern fits the longest part of the name, the first of several.
+priv fn group_among(outer: Vec<Vec<Pattern>>, item: Source) -> (u64, u64) {
+    // As the real rule marks them, for patterns to ask for.
+    let name = if item.style == 0 { "\0${item.name}" } else if item.type_only { "${item.name}\0" } else { item.name.clone() }
+    let best: (u64, u64) = (outer.len(), 0)
+    let longest: Option<u64> = .None
+    for i in 0..outer.len() {
+        for j in 0..outer[i].len() {
+            let .Some(size) = outer[i][j].size_in(name) else { continue }
+            if longest is .Some(known) && size <= known { continue }
+            longest = .Some(size)
+            best = (i, j)
+        }
+    }
+    best
+}
+
+/// `simple-import-sort/exports`: the same of `export ... from`, where a comment on a line of its own begins
+/// another run, and of the names in `export { }`.
+priv fn sorted_exports(mut l: Look, a: syntax.Ast, id: u32) {
+    let stmts = match a.nodes[id].data {
+        .File(stmts) | .Block(stmts) => stmts.clone()
+        .ExportList { spec: .None, .. } => {
+            let text = a.files[a.file_of(id)].text
+            let sorted = with_sorted_names(a, text, id, a.nodes[id].end)
+            if sorted != a.text(id) { l.report(a, id, "Run autofix to sort these exports!", .Some(Edit { start: a.nodes[id].start, end: a.nodes[id].end, text: sorted })) }
+            return
+        }
+        _ => { return }
+    }
+    let run: Vec<u32> = []
+    for i in 0..stmts.len() {
+        let is_from = a.nodes[stmts[i]].data is .ExportList { spec: .Some(_), .. } | .ExportAll { .. }
+        if run.len() > 0 && (!is_from || is_headed(a, stmts, i)) {
+            l.check_exports(a, run)
+            run = []
+        }
+        if is_from { run.push(stmts[i]) }
+    }
+    if run.len() > 0 { l.check_exports(a, run) }
+}
+
+priv fn Look.check_exports(mut l: Look, a: syntax.Ast, run: Vec<u32>) {
+    let text = a.files[a.file_of(run[0])].text
+    let items = sources_in(a, text, run)
+    let groups: Vec<Vec<Vec<u64>>> = [[[i for i in 0..items.len()]]]
+    l.report_order(text, items, groups, "Run autofix to sort these exports!")
+}
+
+/// Whether a comment stands on lines of its own before the statement `at`.
+priv fn is_headed(a: syntax.Ast, stmts: Vec<u32>, at: u64) -> bool {
+    let id = stmts[at]
+    let text = a.files[a.file_of(id)].text
+    for c in comments_from(text, a.nodes[id].full) {
+        if (at == 0 || breaks(text, a.nodes[stmts[at - 1]].end, c.start)) && breaks(text, c.end, a.nodes[id].start) { return true }
+    }
+    false
+}
+
+/// Reports `items` when they do not stand as `groups` says, whose members are sorted here.
+priv fn Look.report_order(mut l: Look, text: str, items: Vec<Source>, groups: Vec<Vec<Vec<u64>>>, says: str) {
+    let line = line_break(text)
+    let sorted = ""
+    let last = 0
+    for outer in groups {
+        let is_first = true
+        for inner in outer {
+            if inner.len() == 0 { continue }
+            let order = inner.clone()
+            order.sort_by { x, y => order_of(items[x], items[y]) }
+            for i in order {
+                // An empty line between groups, and none inside of them.
+                if sorted != "" {
+                    if is_first { sorted.push(line) }
+                    sorted.push(line)
+                }
+                sorted.push(items[i].code)
+                is_first = false
+                last = i
+            }
+        }
+    }
+    let end = items[items.len() - 1].end
+    // What follows on the line must not become a part of a comment, nor of a statement without `;`.
+    if follows_on_line(text, items[items.len() - 1].node_end) && (items[last].in_comment || !items[last].is_ended) { sorted.push(line) }
+    let start = items[0].start
+    if text[start..end] != sorted { l.report_at(start, end, says, .Some(Edit { start, end, text: sorted })) }
+}
+
+/// An import or export of a module, with the comments that go where it goes.
+priv struct Source {
+    /// The name of the module.
+    name: str
+    /// That name as it is compared.
+    key: str
+    type_only: bool
+    /// 0 for what is imported for its effects, 1 for all of a module, 2 for its default, 3 for names.
+    style: u64
+    /// All of it, as it is written when it moves.
+    code: str
+    start: u32
+    end: u32
+    /// Where it ends itself, without comments.
+    node_end: u32
+    /// It ends with a comment `//`.
+    in_comment: bool
+    is_ended: bool
+}
+
+priv fn order_of(x: Source, y: Source) -> std.Ordering {
+    if x.style == 0 || y.style == 0 { return if x.style == y.style { .Equal } else { x.style.cmp(y.style) } }
+    let by_name = compare_names(x.key, y.key).then(compare_names(x.name, y.name))
+    if by_name != std.Ordering.Equal { return by_name }
+    types_first(x.type_only, y.type_only).then(x.style.cmp(y.style))
+}
+
+/// The statements `run`, which follow each other.
+priv fn sources_in(a: syntax.Ast, text: str, run: Vec<u32>) -> Vec<Source> {
+    let out: Vec<Source> = []
+    let last_end: u32 = 0
+    for i in 0..run.len() {
+        let id = run[i]
+        let start = a.nodes[id].start
+        let spec = start
+        let style: u64 = 1
+        let type_only = false
+        match a.nodes[id].data {
+            .Import { spec: from, name, space, type_only: is_type, bare, .. } => {
+                spec = from
+                type_only = is_type
+                style = if bare { 0 } else if name is .Some(_) { 2 } else if space is .Some(_) { 1 } else { 3 }
+            }
+            .ExportList { spec: .Some(from), type_only: is_type, .. } | .ExportAll { spec: from, type_only: is_type, .. } => {
+                spec = from
+                type_only = is_type
+            }
+            _ => { continue }
+        }
+        let end = a.nodes[id].end
+        // `;` on a line of its own belongs to the statement behind it, when there is one.
+        if i + 1 == run.len() && a.text(id).ends_with(";") && breaks(text, a.nodes[spec].end, end) && a.next_from(id, end).to_u64() < text.len() { end = a.nodes[spec].end }
+        let before = comments_from(text, a.nodes[id].full)
+        before.retain { c => if i == 0 { !breaks(text, c.start, start) } else { breaks(text, last_end, c.end) } }
+        let after = comments_from(text, end)
+        after.retain { c => !breaks(text, end, c.end) }
+
+        let first = if before.len() > 0 { before[0].start } else { start }
+        let from = indented_from(text, a.nodes[id].full, first)
+        let code = text[from..first].clone()
+        for k in 0..before.len() {
+            let next = if k + 1 < before.len() { before[k + 1].start } else { start }
+            code.push(text[before[k].start..before[k].end])
+            code.push(without_empty_lines(text[before[k].end..next]))
+        }
+        code.push(with_sorted_names(a, text, id, end))
+        let at = end
+        for c in after {
+            code.push(without_empty_lines(text[at..c.start]))
+            code.push(text[c.start..c.end])
+            at = c.end
+        }
+        let to = at.to_u64()
+        while to < text.len() && text.byte(to) != '\r' && is_inline_blank(text.byte(to)) { to += 1 }
+        code.push(text[at..to])
+        let .Str(raw) = a.nodes[spec].data else { continue }
+        let name = syntax.cooked(raw)
+        out.push(Source {
+            key: key_of_module(name)
+            name
+            type_only
+            style
+            code
+            start: from
+            end: to.to_u32()
+            node_end: end
+            in_comment: after.len() > 0 && !after[after.len() - 1].block
+            is_ended: text.byte(end.to_u64() - 1) == ';'
+        })
+        last_end = end
+    }
+    out
+}
+
+/// Where the blanks before `at` on its line begin, or `at` when something else from `from` on stands
+/// before it there.
+priv fn indented_from(text: str, from: u32, at: u32) -> u32 {
+    let i = at.to_u64()
+    while i > from.to_u64() && is_inline_blank(text.byte(i - 1)) { i -= 1 }
+    if i == 0 || text.byte(i - 1) == '\n' { i.to_u32() } else { at }
+}
+
+/// Whether anything stands behind `from` on its line, but for comments that end there.
+priv fn follows_on_line(text: str, from: u32) -> bool {
+    let at = from
+    for c in comments_from(text, from) {
+        if c.block && breaks(text, from, c.end) { return !breaks(text, from, c.start) }
+        if breaks(text, from, c.start) { return false }
+        at = c.end
+    }
+    let i = at.to_u64()
+    while i < text.len() && is_inline_blank(text.byte(i)) { i += 1 }
+    i < text.len() && text.byte(i) != '\n'
+}
+
+/// The module `name` so that folders come before what is in them, and those further up first.
+priv fn key_of_module(name: str) -> str {
+    let far = name.clone()
+    let is_way = far != ""
+    for i in 0..far.len() { is_way = is_way && (far.byte(i) == '.' || far.byte(i) == '/') }
+    if is_way && far.ends_with(".") { far.push("/") }
+    if is_way && far.ends_with("/") { far.push(",") }
+    let out = ""
+    let from: u64 = 0
+    for i in 0..far.len() {
+        let other = match far.byte(i) {
+            '.' => "_"
+            '/' => "-"
+            '_' => "."
+            '-' => "/"
+            _ => continue
+        }
+        out.push(far[from..i])
+        out.push(other)
+        from = i + 1
+    }
+    out.push(far[from..])
+    out
+}
+
+/// In the order in which JavaScript's `Intl.Collator` has them for English.
+const MARKS: str = "\t\n\u{B}\u{C}\r _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$"
+
+/// How `x` and `y` are sorted: marks, numbers by their value, letters large or small. Then, when that
+/// makes no difference, by their characters.
+pub fn compare_names(x: str, y: str) -> std.Ordering {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < x.len() && j < y.len() {
+        if syntax.is_digit(x.byte(i)) && syntax.is_digit(y.byte(j)) {
+            let left = number_at(x, i)
+            let right = number_at(y, j)
+            let by_value = (left.1 - left.0).cmp(right.1 - right.0).then(x[left.0..left.1].cmp(y[right.0..right.1]))
+            if by_value != std.Ordering.Equal { return by_value }
+            i = left.1
+            j = right.1
+            continue
+        }
+        let order = rank_of(x.byte(i)).cmp(rank_of(y.byte(j)))
+        if order != std.Ordering.Equal { return order }
+        i += 1
+        j += 1
+    }
+    if i < x.len() { return .Greater }
+    if j < y.len() { return .Less }
+    x.cmp(y)
+}
+
+/// The digits from `at` on without zeros before them.
+priv fn number_at(text: str, at: u64) -> (u64, u64) {
+    let from = at
+    while syntax.byte_at(text, from) == '0' { from += 1 }
+    let to = from
+    while to < text.len() && syntax.is_digit(text.byte(to)) { to += 1 }
+    (from, to)
+}
+
+priv fn rank_of(c: u8) -> u64 {
+    if syntax.is_digit(c) { return 100 }
+    if c >= 'A' && c <= 'Z' { return 200 + (c | 32).to_u64() }
+    if (c >= 'a' && c <= 'z') || c >= 128 { return 200 + c.to_u64() }
+    for i in 0..MARKS.len() {
+        if MARKS.byte(i) == c { return i + 1 }
+    }
+    0
+}
+
+test "names are sorted as people read them" {
+    let sorted = ["_a", "-a", ",", "@a", "/a", "$$a", "1", "02", "2", "10", "a", "A1", "a2", "a10", "ab", "B", "b_", "ba"]
+    for i in 1..sorted.len() {
+        assert compare_names(sorted[i - 1], sorted[i]) == std.Ordering.Less
+        assert compare_names(sorted[i], sorted[i - 1]) == std.Ordering.Greater
+    }
+    assert compare_names("a", "a") == std.Ordering.Equal && compare_names("A", "a") == std.Ordering.Less
+}
+
+test "folders come before what is in them" {
+    assert key_of_module("..") == "__-," && key_of_module("../") == "__-," && key_of_module("./a_b-c") == "_-a.b/c" && key_of_module("a.") == "a_"
+    assert compare_names(key_of_module("../.."), key_of_module("..")) == std.Ordering.Less
+    assert compare_names(key_of_module(".."), key_of_module("../a")) == std.Ordering.Less
+}

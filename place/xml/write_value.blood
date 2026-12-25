@@ -1,0 +1,290 @@
+namespace place.xml
+
+/// What writing a file takes along.
+pub struct Writer {
+    pub out: Out
+    /// The numbers of instances in the file, in the order that they are first named in.
+    priv referents: Map<u64, u32>
+    /// The blobs named so far, which go at the end of the file.
+    priv shared: Vec<Shared> = []
+    priv is_shared: Map<u32, u64>
+}
+
+/// A blob of the `Pool`, and what it is called in a file.
+pub struct Shared { pub blob: u32, pub hash: [u8; 32], pub key: str }
+
+pub fn Writer.new(size: u64) -> Writer { Writer { out: Out.new(size), referents: Map.new(), is_shared: Map.new() } }
+
+pub fn Writer.referent(mut w: Writer, id: u64) -> u32 {
+    if w.referents.lookup(id) is .Some(n) { return n }
+    let n = w.referents.len().to_u32()
+    w.referents.insert(id, n)
+    n
+}
+
+/// Which of `w.shared` a blob is.
+priv fn Writer.share(mut w: Writer, blob: u32, pool: place.Pool) -> u64 {
+    if w.is_shared.lookup(blob) is .Some(i) { return i }
+    let hash = std.hash.blake3(pool.blobs[blob.to_u64()])
+    w.is_shared.insert(blob, w.shared.len())
+    w.shared.push(Shared { blob, hash, key: std.enc.base64_str(hash[..16], .Standard) })
+    w.shared.len() - 1
+}
+
+/// The blobs of the properties written so far, in the order they go in a file.
+pub fn Writer.take_shared(mut w: Writer) -> Vec<Shared> {
+    let all = std.mem.take(mut w.shared)
+    all.sort_by { x, y => std.bytes.cmp(x.hash, y.hash) }
+    all
+}
+
+/// Writes a property that is called `name` in the file.
+pub fn Writer.property(mut w: Writer, name: str, v: place.Value, pool: place.Pool) fails { place.Wrong } {
+    let tag = tag_of(v)?
+    w.out.open_with(tag, "name", name)
+    match v {
+        .String(text) => w.out.text(text)
+        .Bool(b) => w.out.plain(if b { "true" } else { "false" })
+        .Int32(n) => w.out.whole(n.to_i64())
+        .Int64(n) => w.out.whole(n)
+        .Enum(n) => w.out.whole(n.to_i64())
+        .BrickColor(n) => w.out.whole(n.to_i64())
+        .SecurityCapabilities(bits) => w.out.plain("$bits")
+        .Color3uint8(c) => w.out.whole(c.r.to_i64() * 65536 + c.g.to_i64() * 256 + c.b.to_i64())
+        .Float32(x) => push_number(mut w.out, x)
+        .Float64(x) => if std.f64.is_finite(x) { w.out.double(x) } else { push_number(mut w.out, x.to_f32()) }
+        .UniqueId(id) => w.out.plain(place.unique_text(id))
+        .Ref(0) => w.out.plain("null")
+        .Ref(id) => {
+            let n = w.referent(id)
+            w.out.whole(n.to_i64())
+        }
+        .SharedString(i) | .NetAssetRef(i) => {
+            let at = w.share(i, pool)
+            w.out.plain(w.shared[at].key)
+        }
+        .Tags(names) => {
+            let bytes: Vec<u8> = []
+            place.put_tags(mut bytes, names)
+            w.out.base64(bytes)
+        }
+        .MaterialColors(colors) => {
+            let bytes: Vec<u8> = []
+            place.put_material_colors(mut bytes, colors)
+            w.out.base64(bytes)
+        }
+        .NumberRange(r) => push_row(mut w.out, [r.x, r.y])
+        .NumberSequence(points) => {
+            for p in points { push_row(mut w.out, [p.time, p.value, p.envelope]) }
+            if points.is_empty() { return w.out.close(tag) }
+        }
+        .ColorSequence(points) => {
+            // The last number is an envelope, which nobody can set.
+            for p in points { push_row(mut w.out, [p.time, p.color.x, p.color.y, p.color.z, 0.0]) }
+            if points.is_empty() { return w.out.close(tag) }
+        }
+        .Attributes(all) => {
+            let bytes: Vec<u8> = []
+            place.put_attributes(mut bytes, all)?
+            // Roblox wants the number of these even when there are none.
+            if bytes.is_empty() && name == "PropertiesSerialize" { bytes = [0, 0, 0, 0] }
+            w.out.base64(bytes)
+        }
+        .AssetContentMap(m) => w.out.text(content_map(m)?)
+        .BinaryString(bytes) if !bytes.is_empty() => {
+            w.out.cdata(std.enc.base64_str(bytes, .Standard))
+        }
+        _ => {
+            push_parts(mut w.out, v)?
+            return w.out.close(tag)
+        }
+    }
+    w.out.close_text(tag)
+}
+
+/// The element that a value stands in.
+priv fn tag_of(v: place.Value) -> str fails { place.Wrong } {
+    match v {
+        .BinaryString(_) | .Tags(_) | .MaterialColors(_) | .Attributes(_) => "BinaryString"
+        .Bool(_) => "bool"
+        .BrickColor(_) | .Int32(_) => "int"
+        .CFrame(_) => "CoordinateFrame"
+        .Enum(_) => "token"
+        .Float32(_) => "float"
+        .Float64(_) => "double"
+        .Int64(_) => "int64"
+        .OptionalCFrame(_) => "OptionalCoordinateFrame"
+        .Rect(_) => "Rect2D"
+        .String(_) => "string"
+        .EnumItem(_) | .Region3(_) | .Region3int16(_) => {
+            let kind = place.kind_of(v)
+            fail place.Wrong { text: "there is no way to write a $kind in this format" }
+        }
+        _ => place.kind_of(v)
+    }
+}
+
+/// The values that are made of elements.
+priv fn push_parts(mut out: Out, v: place.Value) fails { place.Wrong } {
+    match v {
+        .Axes(bits) => push_whole(mut out, "axes", bits.to_i64())
+        .Faces(bits) => push_whole(mut out, "faces", bits.to_i64())
+        .Vector2(p) => push_vector2(mut out, p)
+        .Vector2int16(p) => {
+            push_whole(mut out, "X", p.x.to_i64())
+            push_whole(mut out, "Y", p.y.to_i64())
+        }
+        .Vector3(p) => push_vector3(mut out, p)
+        .Vector3int16(p) => {
+            push_whole(mut out, "X", p.x.to_i64())
+            push_whole(mut out, "Y", p.y.to_i64())
+            push_whole(mut out, "Z", p.z.to_i64())
+        }
+        .Color3(c) => {
+            push_part(mut out, "R", c.x)
+            push_part(mut out, "G", c.y)
+            push_part(mut out, "B", c.z)
+        }
+        .UDim(d) => {
+            push_part(mut out, "S", d.scale)
+            push_whole(mut out, "O", d.offset.to_i64())
+        }
+        .UDim2(d) => {
+            push_part(mut out, "XS", d.x.scale)
+            push_whole(mut out, "XO", d.x.offset.to_i64())
+            push_part(mut out, "YS", d.y.scale)
+            push_whole(mut out, "YO", d.y.offset.to_i64())
+        }
+        .Ray(r) => {
+            out.open("origin")
+            push_vector3(mut out, r.min)
+            out.close("origin")
+            out.open("direction")
+            push_vector3(mut out, r.max)
+            out.close("direction")
+        }
+        .Rect(r) => {
+            out.open("min")
+            push_vector2(mut out, r.min)
+            out.close("min")
+            out.open("max")
+            push_vector2(mut out, r.max)
+            out.close("max")
+        }
+        .CFrame(c) => push_cframe(mut out, c)
+        .OptionalCFrame(.Some(c)) => {
+            out.open("CFrame")
+            push_cframe(mut out, c)
+            out.close("CFrame")
+        }
+        .PhysicalProperties(p) => push_physics(mut out, p)
+        .Font(f) => push_font(mut out, f)
+        .ContentId(uri) => push_address(mut out, "url", uri)
+        .Content(.None) => push_address(mut out, "uri", "")
+        .Content(.Uri(uri)) => push_text(mut out, "uri", uri)
+        .Content(.Object(_)) => fail place.Wrong { text: "there is no way to write a Content that is an instance in this format" }
+        // An empty `BinaryString`, or a `CFrame` that is not there.
+        _ => {}
+    }
+}
+
+priv fn push_text(mut out: Out, tag: str, text: str) {
+    out.open(tag)
+    out.text(text)
+    out.close_text(tag)
+}
+
+priv fn push_whole(mut out: Out, tag: str, n: i64) {
+    out.open(tag)
+    out.whole(n)
+    out.close_text(tag)
+}
+
+priv fn push_part(mut out: Out, tag: str, x: f32) {
+    out.open(tag)
+    push_number(mut out, x)
+    out.close_text(tag)
+}
+
+/// A number that stands alone. Those that are endless have other names here than among others.
+priv fn push_number(mut out: Out, x: f32) {
+    if std.f32.is_finite(x) { return out.float(x) }
+    out.plain(if std.f32.is_nan(x) { "NAN" } else if x > 0.0 { "INF" } else { "-INF" })
+}
+
+/// Numbers with a space after each.
+priv fn push_row(mut out: Out, numbers: [f32]) {
+    for x in numbers {
+        out.float(x)
+        out.plain(" ")
+    }
+}
+
+priv fn push_vector2(mut out: Out, p: place.Vector2) {
+    push_part(mut out, "X", p.x)
+    push_part(mut out, "Y", p.y)
+}
+
+priv fn push_vector3(mut out: Out, p: place.Vector3) {
+    push_part(mut out, "X", p.x)
+    push_part(mut out, "Y", p.y)
+    push_part(mut out, "Z", p.z)
+}
+
+/// The elements of a `CFrame`: the position, and the rotation row by row.
+pub const CFRAME_PARTS: [str; 12] = ["X", "Y", "Z", "R00", "R01", "R02", "R10", "R11", "R12", "R20", "R21", "R22"]
+
+priv fn push_cframe(mut out: Out, c: place.CFrame) {
+    let numbers: [f32; 12] = [c.at.x, c.at.y, c.at.z, c.x.x, c.x.y, c.x.z, c.y.x, c.y.y, c.y.z, c.z.x, c.z.y, c.z.z]
+    for i in 0..12 {
+        out.open(CFRAME_PARTS[i])
+        out.float(numbers[i])
+        out.close_text(CFRAME_PARTS[i])
+    }
+}
+
+priv fn push_physics(mut out: Out, p: Option<place.Physics>) {
+    push_text(mut out, "CustomPhysics", if p is .None { "false" } else { "true" })
+    let .Some(custom) = p else { return }
+    push_part(mut out, "Density", custom.density)
+    push_part(mut out, "Friction", custom.friction)
+    push_part(mut out, "Elasticity", custom.elasticity)
+    push_part(mut out, "FrictionWeight", custom.friction_weight)
+    push_part(mut out, "ElasticityWeight", custom.elasticity_weight)
+    push_part(mut out, "AcousticAbsorption", custom.acoustic_absorption)
+}
+
+priv fn push_font(mut out: Out, f: place.Font) {
+    out.open("Family")
+    push_address(mut out, "url", f.family)
+    out.close("Family")
+    push_whole(mut out, "Weight", f.weight.to_i64())
+    push_text(mut out, "Style", if f.is_italic { "Italic" } else { "Normal" })
+    if f.cached_face is .Some(face) {
+        out.open("CachedFaceId")
+        push_address(mut out, "url", face)
+        out.close("CachedFaceId")
+    }
+}
+
+/// The address of an asset, where an empty one is `null`.
+priv fn push_address(mut out: Out, tag: str, uri: str) {
+    if uri != "" { return push_text(mut out, tag, uri) }
+    out.open("null")
+    out.close("null")
+}
+
+priv fn content_map(m: place.AssetContentMap) -> str fails { place.Wrong } {
+    if m.bundle != 0 { fail place.Wrong { text: "there is no way to write an AssetContentMap with a bundle in this format" } }
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    for i in 0..m.entries.len() {
+        out.push_str(if i == 0 { "{\"key\":" } else { ",{\"key\":" })
+        std.json.push_str(mut out, m.entries[i].key)
+        out.push_str(",\"data\":\"")
+        out.push_str(std.enc.base64_str(m.entries[i].bytes, .Standard))
+        out.push_str("\"}")
+    }
+    out.push_byte(']')
+    out.to_str() ?? "[]"
+}

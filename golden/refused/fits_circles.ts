@@ -12,7 +12,7 @@ type TupleOf<T, N extends number> = N extends N ? number extends N ? T[] : _Tupl
 // ---
 type __Awaited<T> = T extends null | undefined ? T : T extends PromiseLike<infer U> ? __Awaited<U> : T;⏎type InfinitePromise<T> = Promise<InfinitePromise<T>>;⏎type P2 = __Awaited<InfinitePromise<number>>;⏎type P3 = Awaited<InfinitePromise<number>>; export {};
 // ---
-type Grow1<T extends unknown[], N extends number> = T['length'] extends N ? T : Grow1<[number, ...T], N>;⏎type Grow2<T extends unknown[], N extends number> = T['length'] extends N ? T : Grow2<[string, ...T], N>;⏎function f21<T extends number>(x: Grow1<[], T>, y: Grow2<[], T>) { f21(y, x); } export {}; // wording: TypeScript explains it further
+type Grow1<T extends unknown[], N extends number> = T['length'] extends N ? T : Grow1<[number, ...T], N>;⏎type Grow2<T extends unknown[], N extends number> = T['length'] extends N ? T : Grow2<[string, ...T], N>;⏎function f21<T extends number>(x: Grow1<[], T>, y: Grow2<[], T>) { f21(y, x); } export {};
 // ---
 type NTuple<N extends number, Tup extends unknown[] = []> = Tup['length'] extends N ? Tup : NTuple<N, [...Tup, unknown]>;⏎type Add<A extends number, B extends number> = [...NTuple<A>, ...NTuple<B>]['length'];⏎let five: Add<2, 3>; export {};
 // ---

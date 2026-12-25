@@ -45,15 +45,16 @@ pub fn Checker.pattern_want(mut c: Checker, a: syntax.Ast, pattern: u32) -> u32 
             let types: Vec<u32> = []
             for i in items {
                 if a.nodes[i].data is .Spread(target) {
-                    // `[...a] = x` asks for a list rather than a tuple.
-                    if items.len() == 1 && !(a.nodes[a.skip_down(target)].data is .Array(_)) { return c.array_of(ANY) }
                     let held = c.pattern_want(a, target)
-                    if c.t.kinds[held] is .Tuple { items: more, .. } && a.nodes[a.skip_down(target)].data is .Array(_) {
-                        types.append_copy(more)
-                        return c.t.tuple(move types)
+                    let form = Form { flags: [Elem.Req for _ in types] }
+                    if c.t.kinds[held] is .Tuple { .. } {
+                        types.push(held)
+                        form.flags.push(.Variadic)
+                        return c.tuple_type(a, types, form)
                     }
                     let elem = if c.is_list(held) { c.element_type(a, held) ?? ANY } else { ANY }
-                    let form = Form { flags: [Elem.Req for _ in types] }
+                    // `[...a] = x` asks for a list rather than a tuple.
+                    if items.len() == 1 { return c.array_of(elem) }
                     types.push(elem)
                     form.flags.push(.Rest)
                     return c.tuple_type(a, types, form)
@@ -90,10 +91,25 @@ pub fn Checker.assign_pattern(mut c: Checker, a: syntax.Ast, pattern: u32, right
     given
 }
 
+/// What `id` is without what leaves a literal its own type: a cast to another type is no literal.
+priv fn literal_in(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .Paren(expr) | .NonNull(expr) | .Satisfies { expr, .. } => { at = expr }
+            .As { expr, ty } => {
+                if !is_const_word(a, ty) { return at }
+                at = expr
+            }
+            _ => { return at }
+        }
+    }
+}
+
 /// The part of the literal `source` that has the name or the position `name`.
 pub fn Checker.literal_part(mut c: Checker, a: syntax.Ast, source: Option<u32>, name: str) -> Option<u32> {
     let .Some(from) = source else { return .None }
-    let .Object(props) = a.nodes[a.skip_down(from)].data else { return .None }
+    let .Object(props) = a.nodes[literal_in(a, from)].data else { return .None }
     for p in props {
         if a.nodes[p].data is .Prop { key, value } && c.key_name(a, key) is .Some(text) && text == name { return .Some(value) }
     }
@@ -104,17 +120,22 @@ pub fn Checker.literal_part(mut c: Checker, a: syntax.Ast, source: Option<u32>, 
 /// out a property the pattern has a default for.
 pub fn Checker.named_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, name: str, source: Option<u32>, has_default: bool) -> u32 {
     if c.is_never(ty) { return NEVER }
-    let literal = (source is .Some(s) && a.nodes[a.skip_down(s)].data is .Object(_)) || (c.t.kinds[ty] is .Object(at) && c.t.shapes[at].literal != 0)
+    let literal = (source is .Some(s) && a.nodes[literal_in(a, s)].data is .Object(_)) || (c.t.kinds[ty] is .Object(at) && c.t.shapes[at].literal != 0)
     if has_default && literal && c.prop(a, ty, name) is .None && c.index_by_name(a, ty, name) is .None { return UNDEFINED }
     c.check_access(a, node, ty, name)
     let before = c.diags.len()
     // TypeScript points at the key where the name is another.
     let at = if a.nodes[node].data is .PatItem { key: .Some(key), .. } { key } else { node }
+    if name.starts_with("#") && !a.is_private_name(at) && c.has_private(a, ty, name) {
+        c.report(at, 2339, "Property '$name' does not exist on type '${c.shown(a, ty)}'.")
+        return ANY
+    }
     let held = c.member_type(a, at, ty, name, .None)
-    if c.diags.len() > before && (ty == BOOL || !c.t.is_union(ty)) && !(c.t.kinds[ty] is .Param { .. }) {
+    let own = if c.t.kinds[ty] is .Param { .. } { c.base_bound(a, ty) ?? UNKNOWN } else { ty }
+    if c.diags.len() > before && (own == BOOL || !c.t.is_union(own)) {
         // A pattern looks into the `Number` that a number is.
-        let from = "on type '${c.shown(a, ty)}'"
-        let to = "on type '${c.shown_apparent(a, ty)}'"
+        let from = "on type '${c.shown(a, own)}'"
+        let to = "on type '${c.shown_apparent(a, own)}'"
         for i in before..c.diags.len() {
             if c.diags[i].code == 2339 { c.diags[i].text = c.diags[i].text.replace(from, to) }
         }
@@ -154,6 +175,10 @@ pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, given: u32, n:
     let out: Vec<u32> = []
     // A member of a union may be too short for the item, though not all of them.
     let reached = !c.all_end_before(ty, n)
+    if c.none_holds(ty, n) && c.iterated(a, ty) is .Some(item) {
+        // It is read by the number index they share.
+        return c.maybe(item)
+    }
     for part in c.t.parts(ty) {
         let kind = c.t.kinds[c.list_of(part)].clone()
         if kind is .Tuple { items, form } {
@@ -205,6 +230,25 @@ pub fn Checker.all_tuples(c: Checker, ty: u32) -> bool {
         if !(c.t.kinds[c.list_of(part)] is .Tuple { .. }) { return false }
     }
     true
+}
+
+/// The same for tuples that are in no intersection.
+priv fn Checker.all_plain(c: Checker, ty: u32) -> bool { c.t.parts(ty).all { part => c.t.kinds[part] is .Tuple { .. } } }
+
+/// Whether `ty` is a union of lists of which none has an item of its own at `n`. Where all of
+/// them are tuples there is no such item at all.
+priv fn Checker.none_holds(c: Checker, ty: u32, n: u64) -> bool {
+    if !c.t.is_union(ty) || c.all_plain(ty) { return false }
+    for part in c.t.parts(ty) {
+        if c.t.kinds[c.list_of(part)] is .Tuple { items, form } && n < c.tuple_fixed(items, form) { return false }
+    }
+    true
+}
+
+/// What such a union holds under any number.
+pub fn Checker.shared_item(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<u32> {
+    let n = std.num.parse_u64(name) catch { std.Malformed { .. } => { return .None }, std.Overflow { .. } => { return .None } }
+    if c.none_holds(ty, n) { c.element_type(a, ty) } else { .None }
 }
 
 /// The item `text` of a union of tuples: `undefined` from those too short to have it.
@@ -266,9 +310,10 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
                 }
                 let pair = split_default(a, item)
                 c.meet_place(a, given, n)
-                let held = c.nth_part(a, item, given, n, pair.1 is .Some(_))
+                let whole = c.nth_part(a, item, given, n, pair.1 is .Some(_))
+                let held = c.known_item(a, item, whole)
                 let from: Option<u32> = .None
-                if source is .Some(s) && a.nodes[a.skip_down(s)].data is .Array(values) && n < values.len() { from = .Some(values[n]) }
+                if source is .Some(s) && a.nodes[literal_in(a, s)].data is .Array(values) && n < values.len() { from = .Some(values[n]) }
                 c.assign_part(a, item, pair.0, pair.1, held, from)
             }
         }
@@ -302,18 +347,47 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
                     .Spread(target) => {
                         let last = p == props[props.len() - 1]
                         c.rest_stands_last(a, p, last, .None)
-                        if a.nodes[target].data is .Array(_) | .Object(_) {
-                            c.report(target, 2501, "A rest element cannot contain a binding pattern.")
-                        } else if last {
+                        let nested = a.nodes[a.skip_down(target)].data is .Array(_) | .Object(_)
+                        // TypeScript only says so where what is assigned asks for the type of the pattern.
+                        let asked = nested && is_asked(a, target)
+                        if asked { c.report(target, 2501, "A rest element cannot contain a binding pattern.") }
+                        if last {
                             let held = c.rest_props(a, p, given, taken_keys(a, props), false)
                             c.assign_part(a, target, target, .None, held, .None)
                         }
+                        // roblox-ts stops at what TypeScript lets through.
+                        if nested && !asked && !c.diags.any({ d => a.within(d.node, p) }) { c.report(target, 2501, "A rest element cannot contain a binding pattern.") }
                     }
                     _ => c.report(p, 1136, "Property assignment expected.")
                 }
             }
         }
         _ => {}
+    }
+}
+
+/// Whether a literal on the right of the assignment around `id`, or a default in it, takes its
+/// types from the pattern that `id` is in.
+priv fn is_asked(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Assign { left, right, .. } => {
+                if left == at && takes_types(a, right) { return true }
+                at = up
+            }
+            .Array(_) | .Object(_) | .Prop { .. } | .Spread(_) | .Paren(_) => { at = up }
+            _ => { return false }
+        }
+    }
+}
+
+priv fn takes_types(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[a.skip_down(id)].data {
+        .Object(_) | .Array(_) | .Func { .. } => true
+        .Cond { yes, no, .. } => takes_types(a, yes) || takes_types(a, no)
+        _ => false
     }
 }
 
@@ -348,7 +422,7 @@ priv fn Checker.part_under(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, ke
         .Computed(expr) => {
             let by = c.expr(a, expr, .None)
             c.fits_name(a, key, by)
-            if c.key_from(by) is .Some(named) { c.check_access(a, node, ty, named.0) }
+            if c.key_from(by) is .Some(named) { c.check_access(a, key, ty, named.0) }
             c.index_type(a, node, ty, expr, by)
         }
         .Num(text) => c.index_type(a, node, ty, key, c.t.num_lit(text, false))
@@ -364,7 +438,7 @@ priv fn Checker.part_under(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, ke
 /// Assigns `held` to one target, which may be a pattern itself.
 pub fn Checker.assign_part(mut c: Checker, a: syntax.Ast, item: u32, target: u32, init: Option<u32>, held: u32, source: Option<u32>) {
     if c.takes_keys(a, target) { return }
-    let value = if init is .Some(_) { c.non_null(held) } else { held }
+    let value = if init is .Some(_) { c.with_fact(a, held, NOT_UNDEFINED) } else { held }
     if a.nodes[target].data is .Array(_) | .Object(_) {
         let own: Option<u32> = .None
         if init is .Some(e) { own = .Some(c.assign_pattern(a, target, e)) }
@@ -382,6 +456,8 @@ pub fn Checker.assign_part(mut c: Checker, a: syntax.Ast, item: u32, target: u32
     c.node_ty[target] = slot
     if init is .Some(e) {
         let given = c.expr(a, e, .Some(slot))
+        // Only of `{ a = x }` TypeScript asks whether the default may be missing itself.
+        if a.nodes[item].data is .ShortInit { .. } && c.t.parts(given).any({ p => p == UNDEFINED || p == VOID }) { value = held }
         c.expect_assignable(a, target, e, given, slot, 2322)
     }
     if !c.assignable(a, value, slot) { c.misfit(a, target, .None, value, slot, 2322) }
@@ -503,11 +579,31 @@ pub fn Checker.in_own_pattern(c: Checker, a: syntax.Ast, id: u32, sym: u32) -> b
 pub fn Checker.item_with_default(mut c: Checker, a: syntax.Ast, item: u32, name: u32, ty: u32, init: Option<u32>) -> u32 {
     let .Some(e) = init else { return ty }
     if !is_typed_pattern(a, item) { return c.with_default(a, item, ty, e) }
-    let given = c.expr(a, e, .Some(c.non_null(ty)))
+    let given: u32 = ANY
+    if !takes_nothing(a, name) && c.lacks_type(a, item, name) {
+        // The pattern in this place says what its default is asked for.
+        let want = c.binding_want(a, name)
+        let before = std.mem.replace(mut c.i.by_pattern, a.skip_down(e))
+        given = c.expr(a, e, .Some(want))
+        c.i.by_pattern = before
+    } else {
+        given = c.expr(a, e, .Some(c.non_null(ty)))
+    }
     if a.nodes[root_of(a, item)].data is .Param { .. } { given = c.padded(a, name, given) }
     let held = if c.t.has_undefined(given) { ty } else { c.t.union([p for p in c.t.parts(ty) if !is_undefined(p)]) }
     c.expect_given(a, name, name, e, given, held)
     held
+}
+
+/// Whether `name`, the pattern of the item `item`, finds no type in the one written for the whole:
+/// TypeScript only looks for properties there, and not for the places of a list.
+priv fn Checker.lacks_type(mut c: Checker, a: syntax.Ast, item: u32, name: u32) -> bool {
+    if !(a.nodes[name].data is .ObjPat(_) | .ArrPat(_)) { return false }
+    let up = a.parent(item)
+    if a.nodes[up].data is .ArrPat(_) || c.node_ty[up] == ANY { return true }
+    let .PatItem { key: .Some(key), .. } = a.nodes[item].data else { return true }
+    let .Some(text) = c.key_name(a, key) else { return true }
+    c.prop(a, c.node_ty[up], text) is .None
 }
 
 /// What the item `item` holds when `ty` may be missing, and the default `init` stands in for it.
@@ -547,6 +643,10 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
     c.node_ty[name] = ty
     if !(a.nodes[name].data is .Ident(_)) && c.is_bound_lost(a, ty) { return c.bind_from(a, name, ANY, source) }
     c.empty_pattern(a, name, ty, source)
+    if ty == ANY && !(a.nodes[name].data is .Ident(_)) {
+        // Its names are `any` too, whatever their defaults are.
+        for sym in c.names_of(a, name) { c.sym_ty.insert(sym, ANY) }
+    }
     match a.nodes[name].data {
         .Ident(_) => {
             let sym = c.b.of[name]
@@ -558,7 +658,8 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
                 let .PatItem { key, name: inner, init, rest } = a.nodes[i].data else { continue }
                 c.meet_name(a, key ?? inner)
                 if rest {
-                    c.rest_stands_last(a, inner, i == items[items.len() - 1], init)
+                    c.rest_stands_last(a, inner, i == items[items.len() - 1], if key is .Some(_) { .None } else { init })
+                    if init is .Some(e) { let _ = c.expr(a, e, .None) }
                     let left = c.rest_props(a, inner, ty, taken_keys(a, items), true)
                     c.bind_from(a, inner, left, .None)
                     continue
@@ -577,6 +678,7 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
                 if c.fl.aside == 0 { c.meet_name(a, inner) }
                 if rest {
                     c.rest_stands_last(a, inner, n + 1 == items.len(), init)
+                    if init is .Some(e) { let _ = c.expr(a, e, .None) }
                     let left = if ty == ANY { ANY } else { c.rest_items(a, items[n], ty, n) }
                     c.bind_from(a, inner, left, .None)
                     continue
@@ -585,7 +687,7 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
                 let whole = c.nth_part(a, items[n], ty, n, init is .Some(_))
                 let held = c.known_part(a, items[n], whole)
                 let from: Option<u32> = .None
-                if source is .Some(s) && a.nodes[a.skip_down(s)].data is .Array(values) && n < values.len() { from = .Some(values[n]) }
+                if source is .Some(s) && a.nodes[literal_in(a, s)].data is .Array(values) && n < values.len() { from = .Some(values[n]) }
                 c.bind_from(a, inner, c.item_with_default(a, items[n], inner, held, init), from)
             }
         }
