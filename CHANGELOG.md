@@ -28,6 +28,8 @@
   This is the known fault of 0.1.0-alpha.3.
 - A `declare module "./x"` that adds to a module no longer brings that module into the program: where nothing else does, it is the
   error TS2664, as with roblox-ts.
+- What an installed package declares for every file, with `declare global`, counts also where only a module that nobody imports
+  leads to it.
 - `declare var` may name a variable that is declared already, with the same type.
 - Rules of a project's own can ask what stands elsewhere in the same file, with `elsewhere` and `not elsewhere`, and take a list
   of patterns for each condition. Two more [rules to copy](docs/lint-examples.md) use it: `parent-last` and
