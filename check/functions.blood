@@ -63,10 +63,12 @@ pub struct Functions {
     pub asks_from: u64 = 0
     /// Declarations whose values were not read yet, only what they give.
     pub skimmed: Set<u32> = Set.new()
-    /// Functions being read now though nothing asks what they return.
-    pub unasked: Vec<u32> = []
-    /// How many functions are being read now because their context is known, asked for or not.
-    pub ahead: u64 = 0
+    /// Functions being read now because their context is known, though nothing asks what they return.
+    pub ahead: Vec<u32> = []
+    /// Calls being worked out now.
+    pub calling: Vec<u32> = []
+    /// By variable whose value was read again while it was being read: its type.
+    pub ended: Map<u32, u32> = Map.new()
     /// Signatures whose bodies are being read now.
     pub running: Vec<u32> = []
     /// By generator, while what its body gives is worked out.
@@ -121,12 +123,30 @@ pub fn Checker.answered(mut c: Checker) -> bool {
     !circular
 }
 
+/// Begins to work out which signature the call `id` is of. What was asked for before that is asked for
+/// anew by its arguments, so that a callback in it may use what the call gives: the call is read again
+/// then, which hides nothing. Gives what `end_call` needs.
+pub fn Checker.begin_call(mut c: Checker, id: u32) -> u64 {
+    let was = c.f.asks_from
+    if !c.f.calling.contains(id) { c.f.asks_from = c.f.asks.len() }
+    c.f.calling.push(id)
+    was
+}
+
+pub fn Checker.end_call(mut c: Checker, was: u64) {
+    c.f.calling.truncate(c.f.calling.len() - 1)
+    c.f.asks_from = was
+}
+
 pub fn Checker.is_asked(c: Checker, node: u32) -> bool {
     for ask in c.f.asks[c.f.asks_from..] {
         if ask.node == node { return true }
     }
     false
 }
+
+/// Whether the type of `node` is being worked out, also where a call hides that.
+pub fn Checker.is_begun(c: Checker, node: u32) -> bool { c.f.asks.any { ask => ask.node == node } }
 
 /// Reports something that depends on itself, which holds however the code around it is read.
 pub fn Checker.circle(mut c: Checker, node: u32, code: u32, move text: str) { c.f.circles.push(Diag { node, code, text }) }
@@ -175,7 +195,6 @@ pub fn Checker.told_early(mut c: Checker, a: syntax.Ast, decl: u32, root: u32) -
     // A default may read the names before it in its pattern.
     if from == NO_NODE || !c.ask(if decl == root { from } else { decl }) { return .None }
     let whole = c.quick_type(a, from)
-    if whole is .None { whole = c.told_by_callee(a, root, from) }
     let ty = if whole is .Some(own) { if plain { own } else { c.given_type(a, decl, .None) } } else { ANY }
     if !c.answered() || whole is .None { return .None }
     let kept = if fixed { ty } else { c.t.widen(ty) }
@@ -454,6 +473,8 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
         called = .Some(c.arguments(a, args))
     }
     if sensitive && c.i.mode & NO_FUNCTIONS != 0 { return c.without_context(a, id, own, wanted) }
+    // Its body asks for the call it is passed to: its context is known already.
+    if c.f.ahead.contains(id) && c.f.sigs.lookup(id) is .Some(sig) { return c.function_type(a, id, sig) }
     c.meet_patterns(a, params)
     let wanted = if c.i.alone.contains(id) { Option<u32>.None } else { wanted }
     let asked = wanted
@@ -572,21 +593,35 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     c.f.made.insert(sig, Making { wanted: want, around, at: k, mode: c.i.mode & INFERRING })
     c.wait(id)
     // TypeScript reads what it returns as soon as its context is known, also where no call learns from it.
-    // It asks nothing by that, so what is being worked out around it makes no circle. Here it would: where no
-    // call learns from it the body waits then, as in `const ref = useRef<() => void>(() => ref.current())`.
-    if ret is .None && model is .Some(m) && (k is .Some(_) || c.f.asks.len() <= c.f.asks_from + c.f.ahead) {
-        let unasked = c.may_return_any(a, m)
-        if unasked { c.f.unasked.push(id) }
-        c.f.ahead += 1
-        let _ = c.ret_of(a, sig)
-        c.f.ahead -= 1
-        if unasked { c.f.unasked.truncate(c.f.unasked.len() - 1) }
-    }
+    if ret is .None && model is .Some(_) { c.read_ahead(a, sig) }
     if c.f.made.get_view(sig) is .Some(made) && made.at is .Some(_) { c.f.made.insert(sig, Making { wanted: made.wanted, around: made.around }) }
-    let ty = c.expando_function(a, id, sig) ?? c.t.callable([sig])
-    if c.t.kinds[c.node_ty[id]] is .Object(shape) && c.t.shapes[shape].calls == [sig] { ty = c.node_ty[id] }
+    let ty = c.function_type(a, id, sig)
     if !c.unsure() { c.i.settled.insert(id, ty) }
     ty
+}
+
+/// The type of the function `id` with the signature `sig`.
+priv fn Checker.function_type(mut c: Checker, a: syntax.Ast, id: u32, sig: u32) -> u32 {
+    let ty = c.expando_function(a, id, sig) ?? c.t.callable([sig])
+    if c.t.kinds[c.node_ty[id]] is .Object(shape) && c.t.shapes[shape].calls == [sig] { c.node_ty[id] } else { ty }
+}
+
+/// Reads what a function returns, whose context is known now. Nobody asks for that, so that it may ask
+/// for it itself: `const loop = () => loop()` as an argument is a circle only when somebody does.
+priv fn Checker.read_ahead(mut c: Checker, a: syntax.Ast, sig: u32) {
+    let func = c.t.sigs[sig].node
+    if c.f.defaults.len() > 0 { c.returns_default(a, func) }
+    if !c.t.sigs[sig].pending { return }
+    c.f.ahead.push(func)
+    let before = c.step_aside(a, sig)
+    let inner = c.returns(a, sig)
+    c.step_in(a, func, move before)
+    let ret = c.outer_return(a, func, inner)
+    c.f.ahead.truncate(c.f.ahead.len() - 1)
+    // It may have been asked for meanwhile.
+    if !c.t.sigs[sig].pending { return }
+    c.t.sigs[sig].ret = ret
+    c.t.sigs[sig].pending = false
 }
 
 /// `model`, whose own type parameters are bounded by what the call `k` makes of the bounds:
@@ -820,7 +855,6 @@ pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     if c.t.sigs[sig].parts.len() > 0 { return c.any_ret(a, sig) }
     if c.written_ret(a, sig) is .Some(ret) { return ret }
     let func = c.t.sigs[sig].node
-    if c.is_asked(func) && c.told_return(a, func) is .Some(ty) { return ty }
     if !c.ask(func) { return ANY }
     // The body is checked for good later.
     let before = c.step_aside(a, sig)
@@ -831,6 +865,8 @@ pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
         ret = ANY
         c.self_returned(a, func)
     }
+    // It may have been asked for again meanwhile, behind a call.
+    if !c.t.sigs[sig].pending { return c.t.sigs[sig].ret }
     c.t.sigs[sig].ret = ret
     c.t.sigs[sig].pending = false
     ret
