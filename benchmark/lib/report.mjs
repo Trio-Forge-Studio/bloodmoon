@@ -54,7 +54,7 @@ function summary(results) {
 					return w?.wall ? s(w.wall.median) : was ? s(was.wall.median) + mark : "—";
 				};
 				const idle = vr.watch?.find(x => x.compiler === id && x.edit === "idle");
-				const verdicts = entry.untimed ? ["reference, not timed in this series"] : [...new Set(Object.keys(entry.scenarios).map(k => verdict(entry, k)))];
+				const verdicts = entry.untimed ? [`reference, ${vr.watch?.some(x => x.compiler === id && x.wall) ? "only its leaf edit in watch mode" : "not"} timed in this series`] : [...new Set(Object.keys(entry.scenarios).map(k => verdict(entry, k)))];
 				lines.push(`| ${size} | ${variant} | ${results.versions[id].label} | ${cells.join(" | ")} | ${full?.complete && full.right && !entry.untimed ? mib(full.rss.median) : old?.scenarios.full ? mib(old.scenarios.full.rss.median) + mark : "—"} | ${watch("leaf")} | ${watch("hub")} | ${watch("hubType")} | ${idle ? percent(idle.share) : "—"} | ${verdicts.join("; ")} |`);
 			}
 		}
