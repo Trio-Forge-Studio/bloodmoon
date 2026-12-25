@@ -1,0 +1,108 @@
+// Translated from TypeScript's util.go (Apache 2.0, (c) Microsoft), and changed.
+namespace syntax
+
+// Half characters. A string of JavaScript can hold one half of a character beyond U+FFFF, as in
+// `"\uD83D"`, and becomes the whole character when the other half is put behind it. No text of
+// Blood can hold a half, so the last 2,048 characters there are stand for them in the texts that
+// `cooked` reads. Where a file has one of those characters itself, it stands after a mark, so
+// that no two texts are read as the same one.
+
+/// The character that stands for the half U+D800. Those for the others follow.
+const HALVES: u32 = 0x10F800
+
+/// The mark, and the first of the characters that stand after it: for the mark itself, and then
+/// for those from `HALVES` on.
+const MARK: u32 = 0x10F7FF
+const MARKED: u32 = 0xE000
+
+/// Adds the code `c`, which can be a half, as `cooked` has it.
+priv fn push_code(mut out: str, c: u32) {
+    if c >= 0xD800 && c < 0xE000 {
+        put(mut out, c - 0xD800 + HALVES)
+    } else if c >= MARK && c < 0x110000 {
+        put(mut out, MARK)
+        put(mut out, c - MARK + MARKED)
+    } else {
+        put(mut out, c)
+    }
+}
+
+priv fn put(mut out: str, c: u32) { std.text.push_char(mut out, std.text.Char.check(c) ?? std.text.Char(0xFFFD)) }
+
+/// The half that `c` stands for in a text of `cooked`, if it does for one.
+priv fn half_of(c: u32) -> Option<u32> { if c >= HALVES { .Some(c - HALVES + 0xD800) } else { .None } }
+
+/// Whether `s` can have halves, or characters after a mark: all of them start with this byte.
+priv fn may_have(s: str) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) == 0xF4 { return true }
+    }
+    false
+}
+
+/// `s`, put together from texts of `cooked`, with the halves that met made one character.
+pub fn with_pairs(s: str) -> str {
+    if !may_have(s) { return s.clone() }
+    let out = ""
+    let first: Option<u32> = .None
+    for c in s.chars() {
+        let half = half_of(c)
+        if first is .Some(high) {
+            first = .None
+            if half is .Some(low) && low >= 0xDC00 {
+                push_code(mut out, 0x10000 + (high - 0xD800) * 1024 + low - 0xDC00)
+                continue
+            }
+            push_code(mut out, high)
+        }
+        if half is .Some(high) && high < 0xDC00 { first = half } else { put(mut out, c) }
+    }
+    if first is .Some(high) { push_code(mut out, high) }
+    out
+}
+
+/// The codes of a text of `cooked`, those of halves among them.
+pub fn codes_of(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let marked = false
+    for c in s.chars() {
+        let code: u32 = c
+        if marked { out.push(code - MARKED + MARK) } else if code != MARK { out.push(half_of(code) ?? code) }
+        marked = c == MARK
+    }
+    out
+}
+
+/// A text of `cooked` as a file has it, where a half alone becomes U+FFFD.
+pub fn without_halves(s: str) -> str {
+    if !may_have(s) { return s.clone() }
+    let out = ""
+    for c in codes_of(s) { put(mut out, c) }
+    out
+}
+
+/// The same for messages, where a half is written `\uD83D`.
+pub fn escaped_halves(s: str) -> str {
+    if !may_have(s) { return s.clone() }
+    let out = ""
+    for c in codes_of(s) {
+        if c >= 0xD800 && c < 0xE000 { out.push("\\u${std.text.fmt_hex_u64_upper(c.to_u64(), 4)}") } else { put(mut out, c) }
+    }
+    out
+}
+
+test "halves are characters of their own until they meet" {
+    let high = cooked("\\uD83D")
+    let low = cooked("\\u{DE00}")
+    assert high != low && high != cooked("\\uD83E") && high != cooked("\\\\uD83D")
+    assert with_pairs("$high$low") == "\u{1F600}" && with_pairs("$low$high") == "$low$high"
+    assert with_pairs("a$high$high$low-$high") == "a$high\u{1F600}-$high"
+    assert without_halves("a${high}b") == "a\u{FFFD}b" && escaped_halves("a${high}b") == "a\\uD83Db"
+}
+
+test "the characters that stand for halves can be in a file" {
+    for text in ["\u{10F7FF}", "\u{10F800}", "a\u{10FFFF}b", "\u{10F83D}\u{10FE00}", "\u{100000}"] {
+        assert without_halves(cooked(text)) == text && escaped_halves(cooked(text)) == text && with_pairs(cooked(text)) == cooked(text)
+    }
+    assert cooked("\u{10F83D}") != cooked("\\uD83D") && cooked("\u{10F83D}") == cooked("\\u{10F83D}")
+}

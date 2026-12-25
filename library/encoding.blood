@@ -1,0 +1,61 @@
+// Translated from TypeScript's sys.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace library
+
+/// The text of the declaration file at `path`, whatever its encoding. None when it is not there.
+pub fn read_declarations(path: str) -> Option<str> needs { std.sys.Fs } {
+    if read(path) is .Some(text) { return .Some(text) }
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => { return .None } }
+    .Some(decoded(bytes))
+}
+
+/// `bytes` as the text TypeScript takes them for: UTF-16 when they begin with its mark, and UTF-8 otherwise. What
+/// is none becomes U+FFFD.
+priv fn decoded(bytes: Vec<u8>) -> str {
+    let out = ""
+    let n = bytes.len()
+    let i: u64 = 0
+    let is_big = n > 1 && bytes[0] == 0xFE && bytes[1] == 0xFF
+    if is_big || (n > 1 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
+        i = 2
+        while i + 1 < n {
+            let unit = unit_at(bytes, i, is_big)
+            i += 2
+            if unit >= 0xD800 && unit < 0xDC00 && i + 1 < n {
+                let low = unit_at(bytes, i, is_big)
+                if low >= 0xDC00 && low < 0xE000 {
+                    unit = 0x10000 + (unit - 0xD800) * 0x400 + (low - 0xDC00)
+                    i += 2
+                }
+            }
+            std.text.push_char(mut out, std.text.Char.check(unit) ?? std.text.Char(0xFFFD))
+        }
+        return out
+    }
+    while i < n {
+        let first = bytes[i]
+        let size: u64 = if first < 0x80 { 1 } else if first < 0xE0 { 2 } else if first < 0xF0 { 3 } else { 4 }
+        let end = std.num.min(i + size, n)
+        let part = try { Option<str>.Some(std.text.from_utf8_slice(bytes[i..end])?) } catch { std.Malformed { .. } => Option<str>.None }
+        if part is .Some(text) {
+            out.push(text)
+            i = end
+        } else {
+            std.text.push_char(mut out, std.text.Char(0xFFFD))
+            i += 1
+        }
+    }
+    out
+}
+
+priv fn unit_at(bytes: Vec<u8>, i: u64, is_big: bool) -> u32 {
+    let (a, b) = (bytes[i].to_u32(), bytes[i + 1].to_u32())
+    if is_big { a * 256 + b } else { b * 256 + a }
+}
+
+test "a file is read in the encoding TypeScript takes it to have" {
+    assert decoded(std.bytes.of_str("aé€")) == "aé€"
+    assert decoded([0x61, 0xE9, 0x62]) == "a\u{fffd}b"
+    assert decoded([0x61, 0xE2, 0x82]) == "a\u{fffd}\u{fffd}"
+    assert decoded([0xFF, 0xFE, 0x61, 0, 0xAC, 0x20]) == "a€"
+    assert decoded([0xFE, 0xFF, 0, 0x61, 0xD8, 0x3D, 0xDE, 0]) == "a😀"
+}

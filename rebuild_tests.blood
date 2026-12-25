@@ -209,6 +209,88 @@ test "a file that changes the order of the declarations reaches every file" {
     }
 }
 
+test "a file that a declaration refers to counts once it is there" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let lamp = "$HOME/node_modules/@rbxts/lamp"
+        let late = "interface Lamp { late: 1 }\n"
+        lay()?
+        write_at("$lamp/package.json", "{ \"types\": \"index.d.ts\" }")?
+        write_at("$lamp/index.d.ts", "export * from \"./deep\";\n")?
+        write_at("$lamp/deep.d.ts", "/// <reference path=\"./late.d.ts\" />\nexport declare const deep: 1;\ndeclare global {\n\tinterface Lamp { on: true }\n}\n")?
+        write_at("$HOME/src/c.ts", "export const twice = (k: Lamp extends { late: 1 } ? string : number) => k + k;\n")?
+        let cmd = project.command(["-p", HOME.clone()], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("k + k")
+        write_at("$lamp/late.d.ts", late)?
+        let _ = project.build_with(cmd, mut held)?
+        assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("k .. k")
+        // The same for another process, which only knows what the last one asked.
+        std.sys.Fs.remove("$lamp/late.d.ts")?
+        assert again(shared).text == ""
+        assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("k + k")
+        assert stands(shared)?
+        write_at("$lamp/late.d.ts", late)?
+        assert !stands(shared)?
+        assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("k .. k")
+    }
+}
+
+test "declaration files may have any encoding" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let lamp = "$HOME/node_modules/@rbxts/lamp"
+        lay()?
+        write_at("$lamp/package.json", "{ \"types\": \"index.d.ts\" }")?
+        write_at("$lamp/index.d.ts", "export * from \"./latin\";\nexport * from \"./wide\";\nexport * from \"./noise\";\n")?
+        // `/*é*/` in Latin-1, and then UTF-16. The last one is none at all.
+        let latin: Vec<u8> = [0x2F, 0x2A, 0xE9, 0x2A, 0x2F]
+        latin.append_copy(std.bytes.of_str("export declare const latin: 1;\ndeclare global {\n\tconst LATIN: string;\n}\n"))
+        std.sys.Fs.write("$lamp/latin.d.ts", latin)?
+        let wide: Vec<u8> = [0xFF, 0xFE]
+        for b in std.bytes.of_str("export declare const wide: 1;\ndeclare global {\n\tconst WIDE: string;\n}\n") {
+            wide.push(b)
+            wide.push(0)
+        }
+        std.sys.Fs.write("$lamp/wide.d.ts", wide)?
+        std.sys.Fs.write("$lamp/noise.d.ts", [0x93, 0, 0xC3, 0x28, 0x07, 0xFF, 0x7B, 0xE2])?
+        write_at("$HOME/src/c.ts", "export const both = LATIN + WIDE;\n")?
+        assert again(shared).text == ""
+        assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("LATIN .. WIDE")
+        assert stands(shared)?
+    }
+}
+
+test "a package that nobody imported counts once somebody does, or once it speaks to all" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let lamp = "$HOME/node_modules/@rbxts/lamp"
+        lay()?
+        write_at("$lamp/package.json", "{ \"types\": \"index.d.ts\" }")?
+        write_at("$lamp/index.d.ts", "export * from \"./deep\";\n")?
+        write_at("$lamp/deep.d.ts", "export type Deep = string;\n")?
+        write_at("$HOME/src/c.ts", "export const twice = (d: number) => d + d;\n")?
+        let cmd = project.command(["-p", HOME.clone()], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true, is_kept: true }
+        // By change: what the file has then.
+        let steps: [(str, str, str); 5] = [
+            ("$HOME/src/a.ts", "export const a = 2;\n", "d + d"),
+            ("$HOME/src/c.ts", "import type { Deep } from \"@rbxts/lamp\";\nexport const twice = (d: Deep) => d + d;\n", "d .. d"),
+            ("$lamp/deep.d.ts", "export type Deep = number;\ndeclare global {\n\ttype Heard = string;\n}\n", "d + d"),
+            ("$HOME/src/c.ts", "export const twice = (d: Heard) => d + d;\n", "d .. d"),
+            ("$lamp/deep.d.ts", "export type Deep = number;\ndeclare global {\n\ttype Heard = number;\n}\n", "d + d")
+        ]
+        let _ = project.build_with(cmd, mut held)?
+        for s in steps {
+            write_at(s.0, s.1)?
+            std.sys.Clock.Test.advance(std.time.millis(5000))
+            let _ = project.build_with(cmd, mut held)?
+            assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains(s.2)
+        }
+    }
+}
+
 test "a file that every file sees stays when others change" {
     let shared = provide { std.sys.Host } { installed()? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
