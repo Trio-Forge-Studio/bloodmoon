@@ -60,6 +60,7 @@ None of them needs another program.
 
 ## Known limits
 
-With Flamework, build the server and the client with the same compiler. Bloodmoon may list the fields of a type in another
-order than roblox-ts, and a library that packs values in that order then packs them differently. The
+With Flamework, lists that are generated from a type (the fields of a serializer, the members of a union) can have another
+order than with roblox-ts. Compile client and server with the same compiler, and don't read packed data that the other
+compiler wrote: one value can arrive as another, without an error. The
 [changelog](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/CHANGELOG.md) has the other known limits.
