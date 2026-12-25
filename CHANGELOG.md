@@ -33,6 +33,8 @@
 - `bloodmoon lint` has two more rules of typescript-eslint, both off until you name them: `consistent-type-assertions` wants
   every `<T>x` as `x as T`, or the other way round, and `no-duplicate-type-constituents` finds a type that is there twice, as in
   `string | number | string`. Both have a fix, the first one only towards `x as T`.
+- `bloodmoon lint` has `no-confusing-non-null-assertion` of typescript-eslint, off until you name it: it finds `a! = b` and
+  `a! === b`, which look like `a != b` and `a !== b`, and also `a! in b` and `a! instanceof b`.
 - A type found through a mapped type such as `{ [K in keyof T]?: Box<T[K]> }` gets no `undefined` added to its members that
   may be left out, as with roblox-ts. Some correct uses were refused, and setting such a member to `undefined` was taken.
 - `bloodmoon lint --fix` leaves the code alone in five more places where its fix brought a type error: `no-undef-init` on a variable
