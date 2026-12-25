@@ -147,13 +147,7 @@ priv fn Checker.declared_once(mut c: Checker, a: syntax.Ast, items: Vec<u32>, pr
     // By name: how many declare it, and one that does.
     let by: Map<str, (u64, u32)> = Map.new()
     for p in props { by.insert(p.name.clone(), (0, NO_SYM)) }
-    for sym in above.keys_view().to_vec() {
-        let m = c.list_members(a, sym)
-        for i in 0..c.ops.members[m].slots.len() {
-            let name = c.ops.members[m].slots[i].name.clone()
-            if by.lookup(name) is .Some(known) { by.insert(name, (known.0 + 1, sym)) }
-        }
-    }
+    for sym in above.keys_view().to_vec() { c.count_names(a, sym, mut by) }
     for p in props {
         let (count, sym) = by.lookup(p.name) ?? (0, NO_SYM)
         if count != 1 { continue }
@@ -161,6 +155,35 @@ priv fn Checker.declared_once(mut c: Checker, a: syntax.Ast, items: Vec<u32>, pr
         if reached.0 == items.len() { out.insert(p.name.clone(), sym) }
     }
     out
+}
+
+/// Counts the interface `sym` for each of the names in `by` that it declares. Its members are only listed
+/// when a name has to be worked out: nothing else asks those of most classes.
+priv fn Checker.count_names(mut c: Checker, a: syntax.Ast, sym: u32, mut by: Map<str, (u64, u32)>) {
+    for d in c.b.syms[sym].decls.clone() {
+        let .Interface { members, .. } = a.nodes[d].data else { continue }
+        for m in members {
+            let key: u32 = match a.nodes[m].data {
+                .MField { key: k, .. } => k
+                .MMethod { key: k, .. } => k
+                .MAccessor { key: k, .. } => k
+                _ => { continue }
+            }
+            if a.nodes[key].data is .Ident(name) {
+                count_name(name, sym, mut by)
+                continue
+            }
+            let at = c.list_members(a, sym)
+            for i in 0..c.ops.members[at].slots.len() { count_name(c.ops.members[at].slots[i].name, sym, mut by) }
+            return
+        }
+    }
+}
+
+/// Counts the interface `sym` for `name`, once however often it is written there.
+priv fn count_name(name: str, sym: u32, mut by: Map<str, (u64, u32)>) {
+    let .Some(known) = by.lookup(name) else { return }
+    if known.1 != sym { by.insert(name.clone(), (known.0 + 1, sym)) }
 }
 
 /// Counts `turn` for the interface `ty` and all it extends. Answers no when something else is among them.
