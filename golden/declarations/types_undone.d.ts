@@ -43,3 +43,16 @@ export declare const parts: {
     readonly third: number;
     run: () => void;
 };
+export declare const kept: {
+    a: {
+        b: {
+            c: {
+                idiv: /*elided*/ any;
+                readonly _nominal_Number: /*elided*/ any;
+            };
+        };
+    };
+    named: {
+        in: /*elided*/ any;
+    };
+};

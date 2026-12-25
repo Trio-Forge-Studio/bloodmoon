@@ -22,3 +22,10 @@ interface Written {
 declare const written: Written;
 export const whole = plain(written);
 export const parts = part(written);
+type Deep<T> = { [K in keyof T]: Deep<T[K]> };
+declare function same<T>(v: Deep<T>): T;
+interface Named {
+	in: { a: { b: { c: 1 } } };
+}
+declare const nested: { a: { b: { c: 1 } }; named: Named };
+export const kept = same(nested);
