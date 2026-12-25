@@ -3,7 +3,8 @@
 ## 0.1.0-alpha.3
 
 - Bloodmoon itself runs faster: builds of our benchmark games took 12 to 21 % less processor time on Linux. In watch mode,
-  the build after a save looks at far fewer files: 0.68 s instead of 0.82 s for a game of 2,401 files on Windows.
+  the build after a save looks at far fewer files and begins sooner: about 0.6 s instead of 0.8 s for a game of 2,401 files
+  on Windows. Code that asks one object to fit two large unions at once is checked about three times as fast.
 - On Linux and macOS, a build started with `npm run` or `npx` leans on the last one also where `bloodmoon` is installed twice,
   in the project and globally. Until now each of them was a full build there, without a word. Where Bloodmoon still cannot
   keep a build because it does not find its own file, it says so.
@@ -17,8 +18,12 @@
 - Optional chains over unions that have a name, and fields named by a `unique symbol`, no longer give errors that roblox-ts does
   not have. Some wrong programs that 0.1.0-alpha.2 let through are refused, as by roblox-ts: an abstract field read in a
   constructor, or `new` on a union with an abstract class.
+- With `skipLibCheck`, a declaration file may name types that are not installed. Values of such a type compile now, as with
+  roblox-ts. 0.1.0-alpha.2 refused them as `any`.
 - With `declarationMap`, imports are marked in the maps as roblox-ts marks them. With Flamework, "go to definition" now leads to
   the right line of your source; roblox-ts's own maps lead a few lines off there.
+- With `declaration`, what is wrong with the declarations of a file is said beside its type errors, as by roblox-ts, and no longer only
+  once everything else is right.
 - A file that somebody put into a folder the last build made is removed by the next build, as by roblox-ts.
 - `bloodmoon fmt` formats import attributes, `with { … }`, as Prettier does.
 - `bloodmoon lint` takes rules of a project's own, in `lint.own` of `bloodmoon.json`: a piece of code with holes, the types that
