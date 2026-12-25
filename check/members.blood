@@ -490,35 +490,7 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
             let .Some(limit) = c.base_bound(a, ty) else { return .None }
             if limit == ty || (c.t.kinds[limit] is .Inter(held) && held.any({ i => c.is_open(i) })) { .None } else { c.prop_for(a, limit, name, self_ty) }
         }
-        .Union(items) => {
-            let types: Vec<u32> = []
-            let out = Prop { name: name.clone(), ty: NEVER, opt: false, decl: 0 }
-            let some = false
-            // What one class hides is no property of a union, unless all have it from that class.
-            let hidden = false
-            let apart = false
-            for i in items {
-                let .Some(p) = c.prop_for(a, i, name, i) else {
-                    c.meet_text(name)
-                    let .Some(ty) = c.missing_prop(a, i, name) else { return .None }
-                    types.push(ty)
-                    out.readonly = out.readonly || c.reads_only(a, i, name)
-                    apart = true
-                    continue
-                }
-                hidden = hidden || !(access_of(a, p.decl) is .Public)
-                apart = apart || (some && p.decl != out.decl)
-                some = true
-                types.push(p.ty)
-                out.opt = out.opt || p.opt
-                out.readonly = out.readonly || p.readonly
-                if out.decl == 0 { out.decl = p.decl }
-                out.key = p.key
-            }
-            if !some || (hidden && apart) { return .None }
-            out.ty = c.t.union(types)
-            .Some(out)
-        }
+        .Union(items) => c.prop_of_union(a, ty, items, name)
         _ => {
             let up = c.stands_for(a, ty)
             if up == ty { .None } else { c.prop_for(a, up, name, self_ty) }
@@ -596,25 +568,10 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
             out
         }
         .Union(items) => {
+            if !typed { return c.heads_of_union(a, ty, items) }
             let out: Vec<Prop> = []
             for p in c.gather(a, items[0], items[0], false) {
-                if typed {
-                    if c.prop_for(a, ty, p.name, self_ty) is .Some(whole) { out.push(whole) }
-                    continue
-                }
-                let whole = p.clone()
-                let shared = for other in items {
-                    let .Some(q) = c.has_prop(a, other, p.name) else {
-                        c.meet_text(p.name)
-                        break false
-                    }
-                    if q.decl != p.decl && !(access_of(a, p.decl) is .Public && access_of(a, q.decl) is .Public) { break false }
-                    whole.opt = whole.opt || q.opt
-                    whole.readonly = whole.readonly || q.readonly
-                } else {
-                    true
-                }
-                if shared { out.push(whole) }
+                if c.prop_of_union(a, ty, items, p.name) is .Some(whole) { out.push(whole) }
             }
             out
         }
@@ -665,20 +622,7 @@ pub fn Checker.has_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Op
             let least = c.mapped_least(a, ty)
             if least == ty { c.mapped_head(a, ty, name) } else { c.has_prop(a, least, name) }
         }
-        .Union(items) => {
-            let whole: Option<Prop> = .None
-            for i in items {
-                let .Some(p) = c.has_prop(a, i, name) else {
-                    c.meet_text(name)
-                    return .None
-                }
-                let out = whole ?? p.clone()
-                out.opt = out.opt || p.opt
-                out.readonly = out.readonly || p.readonly
-                whole = .Some(move out)
-            }
-            whole
-        }
+        .Union(items) => c.head_of_union(a, ty, items, name)
         .Inter(items) => {
             let whole: Option<Prop> = .None
             for i in items {
