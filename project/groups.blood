@@ -48,10 +48,21 @@ priv struct Job {
     options: Options
 }
 
-/// Splits the modules of `a` into groups of files that follow each other, with about as much code:
+/// The modules of `a` in the order roblox-ts has them checked, where types are made on the way:
+/// those it compiles as they are in `order`, and then the others.
+pub fn checked_in_turn(a: syntax.Ast, order: Vec<u64>) -> Vec<u64> {
+    let out = order.clone()
+    let seen: Set<u64> = Set.new()
+    for i in order { let _ = seen.insert(i) }
+    for i in 0..a.files.len() {
+        if a.files[i].origin == syntax.Origin.Module && !seen.contains(i) { out.push(i) }
+    }
+    out
+}
+
+/// Splits `files` of `a` into groups that follow each other, with about as much code:
 /// `asked` of them, or as many as suit the program when that is 0. It depends on nothing else, so that a build can be repeated.
-priv fn split(a: syntax.Ast, asked: u64) -> Vec<Vec<u64>> {
-    let files = [i for i in 0..a.files.len() if a.files[i].origin == syntax.Origin.Module]
+priv fn split(a: syntax.Ast, files: Vec<u64>, asked: u64) -> Vec<Vec<u64>> {
     let all: u64 = 0
     for i in files { all += size_of(a, i) }
     let count = std.num.max(if asked > 0 { asked } else { std.num.min(MOST, all / LEAST) }, 1)
@@ -71,7 +82,7 @@ priv fn size_of(a: syntax.Ast, i: u64) -> u64 { (a.files[i].root - a.files[i].fi
 pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, w: Stopwatch) -> Option<Grouped> needs { std.tasks.Tasks, std.sys.Clock } {
     // A file with syntax errors is wrong already.
     if options.hands() == 1 || std.tasks.Tasks.width() == 1 || p.ast.problems.len() > 0 { return .None }
-    let groups = split(p.ast, options.cores)
+    let groups = split(p.ast, checked_in_turn(p.ast, order), options.cores)
     if groups.len() < 2 { return .None }
     let c = check.start(p.ast)
     // Only declarations are made from these, and every group would have a copy.
@@ -113,23 +124,24 @@ priv fn in_order(job: Job, move files: Vec<Lowered>, move more: Vec<Lowered>) ->
 /// Checks and lowers the first group, or checks everything once something is wrong.
 priv fn lead(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwatch) -> Grouped needs { std.sys.Clock } {
     let own = job.groups[0].clone()
-    // The file to go on from.
+    let all = checked_in_turn(p.ast, job.order)
+    // How many files of `all` are done.
     let next: u64 = 0
     for i in own {
         let from = w.now()
         c.check_file(p.ast, i)
         w.stop(i, from)
-        next = i + 1
+        next += 1
         if s.is_wrong.load(.Acquire) { break }
     }
     if finds(p, c) { s.is_wrong.store(true, .Release) } else if !s.is_wrong.load(.Acquire) { s.others.wait() }
     if s.is_wrong.load(.Acquire) {
-        for i in next..p.ast.files.len() {
+        for i in all[next..] {
             let from = w.now()
             c.check_file(p.ast, i)
             w.stop(i, from)
         }
-        c.complete(p.ast, [i for i in 0..p.ast.files.len()])
+        c.complete(p.ast, all)
         return .Checked(move c)
     }
     c.complete(p.ast, own)
@@ -183,10 +195,10 @@ priv fn follow(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals,
 
 priv fn lower_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Vec<Lowered> needs { std.sys.Clock } {
     let out: Vec<Lowered> = []
-    let first = job.groups[at][0]
-    let last = job.groups[at][job.groups[at].len() - 1]
+    let own: Set<u64> = Set.new()
+    for i in job.groups[at] { let _ = own.insert(i) }
     for i in job.order {
-        if i < first || i > last { continue }
+        if !own.contains(i) { continue }
         if s.is_wrong.load(.Acquire) { return [] }
         let from = w.now()
         let done = lower.file(move c, p.ast, i, job.router.place(p.ast, i, job.options))
