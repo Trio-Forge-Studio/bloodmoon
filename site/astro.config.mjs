@@ -4,6 +4,7 @@ import sitemap from "@astrojs/sitemap";
 import starlight from "@astrojs/starlight";
 import { darkTheme, lightTheme } from "./src/lib/code-themes.mjs";
 import checkPages from "./src/lib/check-pages.mjs";
+import checkPolicy from "./src/lib/check-policy.mjs";
 import { changed } from "./src/lib/dates.mjs";
 import markdownPages from "./src/lib/markdown-pages.mjs";
 import noPlumbing from "./src/lib/no-plumbing.mjs";
@@ -16,12 +17,6 @@ export default defineConfig({
 	site,
 	trailingSlash: "always",
 	build: { format: "directory" },
-	// Pages that moved. Each is a small page of its own in dist/, which sends the reader on.
-	redirects: {
-		"/docs/": "/docs/introduction/",
-		"/docs/first-project/": "/docs/first-game/",
-		"/docs/rojo/": "/docs/studio/",
-	},
 	image: { service: { entrypoint: "astro/assets/services/noop" } },
 	integrations: [
 		sitemap({
@@ -83,5 +78,6 @@ export default defineConfig({
 		markdownPages(),
 		noPlumbing(),
 		checkPages(),
+		checkPolicy(),
 	],
 });

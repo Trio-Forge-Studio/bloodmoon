@@ -68,6 +68,12 @@ runs it as Cloudflare would, after `npm run build`.
 - `src/lib/check-pages.mjs` looks at every page that was built. The build fails on a title or description that is
   missing, too long or used twice, a picture that is not there, or a link that leaves without a new tab.
 
+## What a page may run
+
+`public/_headers` has a Content-Security-Policy: a browser runs the site's own scripts and nothing else. Scripts inside
+the pages are named by the hash of their text. `src/lib/check-policy.mjs` fails the build when a page has one that is
+not named, also after an update of Starlight, and says what to add. `astro dev` does not send the header.
+
 ## The moon
 
 The landing page's moon is the painting of `brand/source/logo.png`, never retouched.
@@ -129,8 +135,8 @@ Read these again before a release goes out:
 
 ### When a page moves
 
-Add its old address to `redirects` in `astro.config.mjs`. The build writes a small page there that sends
-the reader on, so it needs nothing from Cloudflare.
+Add its old address to `public/_redirects`, with the slash at the end and without it. The build fails when the
+new address is not a page. `npm run serve` follows them, `npm run dev` does not.
 
 ### What a page may not show
 
