@@ -307,6 +307,7 @@ Rules that need types say nothing of declaration files (`.d.ts`), as the compile
 | `@typescript-eslint/ban-ts-comment` | error | | | see below |
 | `@typescript-eslint/consistent-type-assertions` | off | | with `as` | `arrayLiteralTypeAssertions`, `assertionStyle`, `objectLiteralTypeAssertions` |
 | `@typescript-eslint/consistent-type-imports` | off | | yes | `disallowTypeAnnotations`, `fixStyle`, `prefer` |
+| `@typescript-eslint/dot-notation` | off | yes | yes | see below |
 | `@typescript-eslint/explicit-function-return-type` | off | | | see below |
 | `@typescript-eslint/explicit-member-accessibility` | off | | with `no-public` | `accessibility`, `overrides` |
 | `@typescript-eslint/no-array-constructor` | error | | yes | |
@@ -343,6 +344,7 @@ Rules that need types say nothing of declaration files (`.d.ts`), as the compile
 | `@typescript-eslint/no-unused-vars` | error | | | see below |
 | `@typescript-eslint/no-var-requires` | off | | | |
 | `@typescript-eslint/no-wrapper-object-types` | error | | yes | |
+| `@typescript-eslint/non-nullable-type-assertion-style` | off | yes | yes | |
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
 | `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
 | `@typescript-eslint/prefer-nullish-coalescing` | off | yes | | `allowRuleToRunWithoutStrictNullChecksIKnowWhatIAmDoing`, `ignoreBooleanCoercion`, `ignoreConditionalTests`, `ignoreIfStatements`, `ignoreMixedLogicalExpressions`, `ignorePrimitives`, `ignoreTernaryTests` |
@@ -354,6 +356,7 @@ Rules that need types say nothing of declaration files (`.d.ts`), as the compile
 | `@typescript-eslint/switch-exhaustiveness-check` | off | yes | | `allowDefaultCaseForExhaustiveSwitch`, `considerDefaultExhaustiveForUnions`, `defaultCaseCommentPattern`, `requireDefaultForNonUnion` |
 | `@typescript-eslint/triple-slash-reference` | error | | | `lib`, `path`, `types` |
 | `curly` | off | | yes | `"all"`, `"multi"`, `"multi-line"` or `"multi-or-nest"`, and `"consistent"` |
+| `dot-notation` | off | | yes | `allowKeywords`, `allowPattern` |
 | `for-direction` | error | | | |
 | `no-async-promise-executor` | error | | | |
 | `no-case-declarations` | error | | | |
@@ -403,6 +406,9 @@ Rules that need types say nothing of declaration files (`.d.ts`), as the compile
 | `unused-imports/no-unused-vars` | off | | | see below |
 | `use-isnan` | error | | | `enforceForIndexOf`, `enforceForSwitchCase` |
 
+`@typescript-eslint/dot-notation` has the options of `dot-notation`, and `allowPrivateClassPropertyAccess`,
+`allowProtectedClassPropertyAccess` and `allowIndexSignaturePropertyAccess`.
+
 The option `allowWithName` of `no-empty-object-type` is a regular expression, and is not here. Nor are
 `commentPattern` and `reportUnusedFallthroughComment` of `no-fallthrough`, and `ignoreDirectives` of
 `no-unused-expressions`. ESLint says nothing of a `case` that falls through in a `switch` that is never
@@ -451,6 +457,10 @@ Of `super()` in a class that extends an `any`, `no-unsafe-call` says nothing her
 `no-unsafe-enum-comparison` and `switch-exhaustiveness-check` look at enums that a program declares with `enum`. Those of
 Roblox, such as `Enum.PartType`, are no enums to TypeScript, so neither rule tells you which of their items is missing or
 compared with something else. Only `requireDefaultForNonUnion` asks for a `default` in a `switch` over one.
+
+`@typescript-eslint/non-nullable-type-assertion-style` also finds `box() as Box` where `type Box<T = unknown>` and the function
+`box` come from another file. The real rule finds that only in the file that declares `Box`: elsewhere TypeScript has two
+objects for that one type.
 
 Where a text names a union, such as `1 | "a"`, its members may stand in another order here. TypeScript puts them in the
 order in which it first met them. The compiler reads a whole file, and ESLint asks for one type after another.
@@ -625,6 +635,8 @@ same, also in its spaces.
   comment stands in `<A>` or around what follows it.
 - `@typescript-eslint/consistent-type-imports`: `import a, { B }from "c"` becomes an `import a from "c"`, not
   `import afrom "c"`. None when a comment `//` stands between `a` and its comma.
+- `@typescript-eslint/dot-notation` and `dot-notation`: none for `a["b"]` where `b` is private or protected and `a.b` may not
+  be read there. TypeScript allows only the brackets.
 - `@typescript-eslint/explicit-member-accessibility`: none where the member would go on with the field before it, as
   in `a = b`, then `public [c] = 1` on the next line.
 - `@typescript-eslint/no-array-constructor`: none for `new Array(5, 0)`, which in Roblox is a list of five 0 and not
@@ -638,6 +650,11 @@ same, also in its spaces.
   `a` is 2 and no `number`, and `a === 1` is an error. None for `let a: undefined = undefined`, which would be
   `any`. None for the parameter of a function that something takes, as in `use((n: number = 1) => n)`: without its type `n`
   has the one that `use` asks for, which may be `any`.
+- `@typescript-eslint/non-nullable-type-assertion-style`: none for `make() as A` where the call takes its type from the `as A`,
+  nor for `(b ? "x" : undefined) as "x"`, which would be any `string`, nor for a method that is not called, as
+  `(a?.b as F)`: the compiler refuses `a?.b!`. None where a value has the type of a type parameter and `string` is what that
+  one extends, nor for something that is assigned to. None where the next line begins with `(`, `[` or a backtick and would
+  become a part of it, nor when a comment would be lost.
 - `@typescript-eslint/no-wrapper-object-types`: none for `String` and `Number`. A condition on a `string` also asks
   whether it is empty, one on a `number` whether it is 0, and one on a `String` or a `Number` neither, so that the
   code would do something else. None for a type of the program's own that it declares for all files.

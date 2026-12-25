@@ -739,3 +739,54 @@ test "prefer-optional-chain makes the second file out of the first" {
         assert is_same
     }
 }
+
+test "brackets stay where only they may read a member" {
+    provide { std.sys.Host } {
+        let head = "class K {\n\tprivate secret = 1;\n\tprotected near = 2;\n\topen = 3;\n\tin(o: K) { return o.secret; }\n}\nexport function all(k: K, maybe: K | undefined, words: Record<string, number>) {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/dot-notation", head, [
+            left("k[\"secret\"];"),
+            left("k[\"near\"];"),
+            left("maybe?.[\"secret\"];"),
+            pair("k[\"open\"];", "k.open;"),
+            pair("maybe?.[\"open\"];", "maybe?.open;"),
+            pair("words[\"open\"];", "words.open;"),
+            left("k[/* one */ \"open\"];")
+        ])
+        let inside = "class K {\n\tprivate secret = 1;\n\tprotected near = 2;\n\tm(o: K) {\n\t\to[\"secret\"];\n\t}\n}\nclass L extends K {\n\tn(k: K, l: L) {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/dot-notation", inside.replace("o[\"secret\"]", "o.secret"), [
+            left("k[\"near\"];"),
+            pair("l[\"near\"];", "l.near;"),
+            pair("this[\"near\"];", "this.near;"),
+            left("this[\"secret\"];"),
+            pair("super[\"m\"](k); }", "super.m(k); }")
+        ])
+    }
+}
+
+test "a mark for an assertion leaves the type and the lines as they are" {
+    provide { std.sys.Host } {
+        let head = "interface A { a: number; m(): void; f: () => void }\ndeclare let x: string | undefined;\ndeclare const sure: string;\ndeclare const a: A | undefined;\ndeclare function get(): A | undefined;\ndeclare function make<T>(): T | undefined;\ndeclare function named<T extends keyof Instances>(name: T): Instances[T] | undefined;\ndeclare function other<T extends keyof Instances, U extends Instance = Instances[T]>(name: T): U | undefined;\nexport function all<T extends string, U extends A>(t: T | undefined, u: U | undefined) {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/non-nullable-type-assertion-style", head, [
+            pair("get() as A;", "get()!;"),
+            left("make() as A;"),
+            left("(make() ?? get()) as A;"),
+            pair("make<A>() as A;", "make<A>()!;"),
+            pair("named(\"Part\") as Part;", "named(\"Part\")!;"),
+            left("other(\"Part\") as Part;"),
+            left("(sure === \"a\" ? \"a\" : undefined) as \"a\";"),
+            left("a?.m as A[\"m\"];"),
+            left("a?.[\"m\"] as A[\"m\"];"),
+            pair("a?.f as A[\"f\"];", "a?.f!;"),
+            left("(x as string) = \"a\";"),
+            left("t as string;"),
+            pair("t as T;", "t!;"),
+            pair("u as U;", "u!;"),
+            left("x as /* one */ string;"),
+            pair("(a ?? get()) as A;", "(a ?? get())!;"),
+            pair("x as string", "x!"),
+            left("x as string\n(sure);"),
+            pair("x as string;\n(sure);", "x!;\n(sure);"),
+            pair("typeof <string>x;", "typeof x!;")
+        ])
+    }
+}

@@ -1,0 +1,112 @@
+namespace lint
+
+/// Words that were reserved in ES3, which `allowKeywords: false` keeps in brackets.
+const OLD_KEYWORDS: [str; 59] = [
+    "abstract", "boolean", "break", "byte", "case", "catch", "char", "class", "const", "continue", "debugger", "default", "delete", "do",
+    "double", "else", "enum", "export", "extends", "false", "final", "finally", "float", "for", "function", "goto", "if", "implements",
+    "import", "in", "instanceof", "int", "interface", "long", "native", "new", "null", "package", "private", "protected", "public", "return",
+    "short", "static", "super", "switch", "synchronized", "this", "throw", "throws", "transient", "true", "try", "typeof", "var", "void",
+    "volatile", "while", "with"
+]
+
+/// `dot-notation`: `a["b"]`, which is `a.b`. With `is_typed` the one of typescript-eslint, which can leave alone what is
+/// private, protected or only known from an index signature.
+priv fn dot_notation(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, is_typed: bool) {
+    match a.nodes[id].data {
+        .Index { object, index, opt } => {
+            let key = bare(a, index)
+            let (name, shown) = match a.nodes[key].data {
+                .Str(raw) => {
+                    let text = syntax.cooked(raw)
+                    let quoted = std.json.encode(text)
+                    (text, quoted)
+                }
+                .TplText(raw) => {
+                    let text = syntax.cooked(raw)
+                    let quoted = "`$text`"
+                    (text, quoted)
+                }
+                .True | .False | .Null => (a.text(key).clone(), a.text(key).clone())
+                _ => { return }
+            }
+            if !is_plain_name(name) || (project.one_of(OLD_KEYWORDS, name) && !l.flag("allowKeywords", true)) { return }
+            if pattern_in(l, "allowPattern") is .Some(p) && p.fits(name) { return }
+            if is_typed && l.may_stay(a, mut c, object, key, name) { return }
+            l.report(a, key, "[$shown] is better written in dot notation.", without_brackets(a, mut c, id, object, index, name, opt))
+        }
+        .Member { object, name, opt } => {
+            if !is_member(a, id) || !project.one_of(OLD_KEYWORDS, name) || l.flag("allowKeywords", true) { return }
+            let end = a.nodes[id].end
+            let start = end - name.len().to_u32()
+            l.report_at(start, end, ".$name is a syntax error.", with_brackets(a, id, object, name, opt, start))
+        }
+        _ => {}
+    }
+}
+
+/// Whether `name` can stand behind a dot, by the letters the rule knows.
+priv fn is_plain_name(name: str) -> bool {
+    if name == "" || syntax.is_digit(name.byte(0)) { return false }
+    for i in 0..name.len() { if name.byte(i) >= 128 || !syntax.is_word_part(name.byte(i)) { return false } }
+    true
+}
+
+/// Whether the options leave alone that `key`, whose text is `name`, is read from `object` in brackets.
+priv fn Look.may_stay(l: Look, a: syntax.Ast, mut c: check.Checker, object: u32, key: u32, name: str) -> bool {
+    let private_may = l.flag("allowPrivateClassPropertyAccess", false)
+    let protected_may = l.flag("allowProtectedClassPropertyAccess", false)
+    let signature_may = l.flag("allowIndexSignaturePropertyAccess", false) || a.files[a.file_of(key)].rules.signatures
+    if !private_may && !protected_may && !signature_may { return false }
+    let .Some(ty) = type_at(c, a, bare(a, object)) else { return false }
+    let known = c.non_null(ty)
+    // `a[null]` names nothing.
+    let is_text = a.nodes[key].data is .Str(_) | .TplText(_)
+    if is_text && c.prop(a, known, name) is .Some(p) {
+        let access = check.access_of(a, p.decl)
+        return private_may && access is .Private || protected_may && access is .Protected
+    }
+    signature_may && c.indexes_of(a, known).any { i => c.t.is_stringy(i.key) }
+}
+
+/// `a["b"]`, which is the node `id`, as `a.b`. None where a comment would be lost, nor where only brackets may read it.
+priv fn without_brackets(a: syntax.Ast, mut c: check.Checker, id: u32, object: u32, index: u32, name: str, opt: bool) -> Option<Edit> {
+    let text = a.files[a.file_of(id)].text
+    let open = a.nodes[index].start.to_u64()
+    while open > a.nodes[object].end.to_u64() && is_blank(text.byte(open - 1)) { open -= 1 }
+    if open == 0 || text.byte(open - 1) != '[' { return .None }
+    let end = a.nodes[id].end
+    if has_comment(a, id, a.nodes[index].end, end) || is_hidden(a, mut c, id, object, name) { return .None }
+    let dot = if opt { "" } else if a.nodes[bare(a, object)].data is .Num(digits) && is_whole_number(digits) { " ." } else { "." }
+    let space = if syntax.is_word_part(syntax.byte_at(text, end.to_u64())) { " " } else { "" }
+    .Some(Edit { start: open.to_u32() - 1, end, text: "$dot$name$space" })
+}
+
+/// Whether a dot behind `digits` would belong to them.
+priv fn is_whole_number(digits: str) -> bool {
+    for i in 0..digits.len() { if !syntax.is_digit(digits.byte(i)) && digits.byte(i) != '_' { return false } }
+    true
+}
+
+/// Whether TypeScript refuses `object.name` at `id`, where `object["name"]` is fine: it lets brackets read what is private.
+priv fn is_hidden(a: syntax.Ast, mut c: check.Checker, id: u32, object: u32, name: str) -> bool {
+    if a.nodes[bare(a, object)].data is .Super { return false }
+    let .Some(ty) = type_at(c, a, bare(a, object)) else { return true }
+    let base = c.non_null(ty)
+    if a.files[a.file_of(id)].rules.signatures && c.prop(a, base, name) is .None { return true }
+    let known = c.diags.len()
+    c.check_access(a, id, base, name)
+    let out = c.diags.len() > known
+    c.diags.truncate(known)
+    out
+}
+
+/// `a.class`, which is the node `id`, as `a["class"]`; `start` is where the name begins. None where a comment would be lost.
+priv fn with_brackets(a: syntax.Ast, id: u32, object: u32, name: str, opt: bool, start: u32) -> Option<Edit> {
+    let end = a.nodes[id].end
+    if opt { return if has_comment(a, id, a.nodes[object].end, start) { .None } else { .Some(Edit { start, end, text: "[\"$name\"]" }) } }
+    // `let[` would begin a declaration.
+    if is_named(a, object, "let") { return .None }
+    let dot = a.next_mark(object)
+    if has_comment(a, id, dot, start) { return .None }
+    .Some(Edit { start: dot, end, text: "[\"$name\"]" })
+}

@@ -1,0 +1,113 @@
+namespace lint
+
+/// `@typescript-eslint/non-nullable-type-assertion-style`: `a as string` where `a` is a `string | undefined`, which is `a!`.
+priv fn non_nullable_type_assertion_style(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .As { expr, ty } = a.nodes[id].data else { return }
+    let to = bare(a, ty)
+    if is_const_word(a, to) { return }
+    let value = bare(a, expr)
+    let .Some(given) = type_at(c, a, value) else { return }
+    let from = c.t.regular(given)
+    let written_type = written(mut c, a, to)
+    let wanted = c.t.regular(written_type)
+    if is_loose_type(c, from) || is_loose_type(c, wanted) { return }
+    let had = c.t.parts(from)
+    let left = [p for p in had if !(c.t.kinds[p] is .Null | .Undefined)]
+    if left.len() == had.len() { return }
+    let asserted = c.t.parts(wanted)
+    for p in asserted { if !left.contains(p) || may_be_unset_type(mut c, a, p) { return } }
+    if !left.all({ p => asserted.contains(p) }) || asserted.len() == 0 { return }
+    let is_kept = given == from && !is_guessed(mut c, a, value) && !is_narrowed_param(mut c, a, value, asserted) && !is_method_read(mut c, a, value)
+    let fix: Option<Edit> = if is_kept { as_mark(a, id, value) } else { .None }
+    l.report(a, id, "Use a ! assertion to more succinctly remove null and undefined from the type.", fix)
+}
+
+priv fn is_loose_type(c: check.Checker, ty: u32) -> bool { c.t.is_any(ty) || ty == check.UNKNOWN }
+
+/// Whether `ty` is a type parameter that may stand for `undefined` or `null`.
+priv fn may_be_unset_type(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
+    if !(c.t.kinds[ty] is .Param { .. }) { return false }
+    let .Some(limit) = c.bound(a, ty) else { return true }
+    for p in c.t.parts(limit) { if c.t.kinds[p] is .Null | .Undefined || may_be_unset_type(mut c, a, p) { return true } }
+    false
+}
+
+/// `x as T`, which is the node `id`, as `x!`. None where a comment would be lost, nor where the next line would become a part
+/// of it, nor where something is written to `x`.
+priv fn as_mark(a: syntax.Ast, id: u32, value: u32) -> Option<Edit> {
+    if is_given_something(a, id) || is_called_next(a, id) { return .None }
+    let at = a.nodes[id].start
+    if has_comment(a, id, at, a.nodes[value].start) || has_comment(a, id, a.nodes[value].end, a.nodes[id].end) { return .None }
+    instead(a, id, if is_loose(a, value) { "(${a.text(value)})!" } else { "${a.text(value)}!" })
+}
+
+/// Whether the type of `value` comes from the assertion around it. A call that names a type by an argument does not need
+/// it: `part.FindFirstChildOfClass("Humanoid")`.
+priv fn is_guessed(mut c: check.Checker, a: syntax.Ast, value: u32) -> bool {
+    if !is_told_by(mut c, a, value) { return false }
+    let .Call { callee, args, .. } = a.nodes[value].data else { return true }
+    let .Some(ty) = type_at(c, a, bare(a, callee)) else { return true }
+    let sigs = c.calls_of(a, c.non_null(ty))
+    if sigs.len() != 1 { return true }
+    let own = c.t.sigs[sigs[0]].type_params.clone()
+    for one in own {
+        if c.bound(a, one) is .None { return true }
+        let is_given = false
+        for i in 0..std.num.min(args.len(), c.t.sigs[sigs[0]].params.len()) { if c.param_ty(a, sigs[0], i) == one { is_given = true } }
+        if !is_given { return true }
+    }
+    false
+}
+
+/// Whether `value` has a type parameter for its type, and is `asserted` to be what that one extends. TypeScript takes an
+/// `x: T` for that behind which `as string` stands, but `x!` alone is a `T` again.
+priv fn is_narrowed_param(mut c: check.Checker, a: syntax.Ast, value: u32, asserted: Vec<u32>) -> bool {
+    for p in asserted { if is_waiting(mut c, p) { return false } }
+    was_open(mut c, a, value)
+}
+
+/// Whether what `value` reads is declared with a type that waits for a type parameter.
+priv fn was_open(mut c: check.Checker, a: syntax.Ast, value: u32) -> bool {
+    let at = bare(a, value)
+    let parts: Vec<u32> = []
+    let declared: Option<u32> = .None
+    match a.nodes[at].data {
+        .Ident(_) => { if c.b.of[at] != check.NO_SYM { declared = .Some(c.symbol_type(a, c.b.of[at])) } }
+        .Member { object, name, .. } => {
+            let .Some(ty) = type_at(c, a, bare(a, object)) else { return true }
+            let holder = c.non_null(ty)
+            if c.prop(a, holder, name) is .Some(p) { declared = .Some(p.ty) }
+        }
+        // What an element is may wait for the type of the key, too.
+        .Index { object, index, .. } => {
+            for one in [object, index] {
+                let .Some(ty) = type_at(c, a, bare(a, one)) else { return true }
+                if !c.t.is_closed(ty) { return true }
+            }
+        }
+        .NonNull(expr) => parts.push(expr)
+        .Binary { left, right, .. } => {
+            parts.push(left)
+            parts.push(right)
+        }
+        .Cond { yes, no, .. } => {
+            parts.push(yes)
+            parts.push(no)
+        }
+        _ => {}
+    }
+    for one in parts { if was_open(mut c, a, one) { return true } }
+    let .Some(ty) = declared else { return false }
+    for p in c.t.parts(ty) { if is_waiting(mut c, p) { return true } }
+    false
+}
+
+/// Whether `value` reads a method without calling it. The compiler takes that with an `as` behind it, but not with a `!`.
+priv fn is_method_read(mut c: check.Checker, a: syntax.Ast, value: u32) -> bool {
+    if !(a.nodes[value].data is .Member { .. } | .Index { .. }) { return false }
+    let .Some(ty) = type_at(c, a, value) else { return false }
+    for p in c.t.parts(ty) {
+        for sig in c.calls_of(a, p) { if c.t.sigs[sig].is_method { return true } }
+    }
+    false
+}
