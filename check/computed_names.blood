@@ -7,16 +7,21 @@ namespace check
 priv struct Named {
     by_str: bool = false
     by_num: bool = false
+    by_symbol: bool = false
     readonly_str: bool = true
     readonly_num: bool = true
+    readonly_symbol: bool = true
     /// The type of each member, and whether its name is a number.
     held: Vec<(u32, bool)> = []
+    /// The types of those named by a symbol.
     symbols: Vec<u32> = []
 }
 
 /// Notes a member named by a value of type `by`.
 priv fn Checker.name_member(mut c: Checker, a: syntax.Ast, mut n: Named, by: u32, ty: u32, readonly: bool) {
     if c.t.is_symbol(by) {
+        n.by_symbol = true
+        n.readonly_symbol = n.readonly_symbol && readonly
         n.symbols.push(ty)
         return
     }
@@ -39,6 +44,9 @@ priv fn Checker.add_named(mut c: Checker, a: syntax.Ast, n: Named, any: bool, mu
     }
     if n.by_num && !out.any({ i => i.key == NUM }) {
         out.push(Index { key: NUM, ty: c.narrow_union(a, [h.0 for h in n.held if h.1]), readonly: n.readonly_num })
+    }
+    if n.by_symbol && !out.any({ i => i.key == SYMBOL }) {
+        out.push(Index { key: SYMBOL, ty: c.narrow_union(a, n.symbols), readonly: n.readonly_symbol })
     }
 }
 
@@ -79,7 +87,7 @@ pub fn Checker.class_indexes(mut c: Checker, a: syntax.Ast, sym: u32, statics: b
         for i in 0..c.t.shapes[at].props.len() { others.push(c.settled(a, at, i)) }
     }
     for p in others {
-        if !p.name.starts_with("@@") { named.held.push((c.read_type(p), is_numeric(p.name))) }
+        if p.name.starts_with("@@") { named.symbols.push(c.read_type(p)) } else { named.held.push((c.read_type(p), is_numeric(p.name))) }
     }
     c.add_named(a, named, any, mut out)
     // What still waits for a function is worked out again later.
@@ -155,7 +163,8 @@ pub fn Checker.listed_named(mut c: Checker, a: syntax.Ast, sym: u32, nodes: Vec<
         let s: view Slot = c.ops.members[m].slots[i]
         let name = s.name.clone()
         let opt = s.opt
-        if !name.starts_with("@@") { named.held.push((if opt { c.t.union([ty, c.t.missing]) } else { ty }, is_numeric(name))) }
+        let held = if opt { c.t.union([ty, c.t.missing]) } else { ty }
+        if name.starts_with("@@") { named.symbols.push(held) } else { named.held.push((held, is_numeric(name))) }
     }
     let any = for d in c.b.syms[sym].decls {
         if a.nodes[d].data is .Interface { type_params, .. } && type_params.len() > 0 { break true }
@@ -188,7 +197,7 @@ pub fn Checker.this_in_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u3
             .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => {
                 if key != at { return .None }
                 c.report(id, 2465, "'this' cannot be referenced in a computed property name.")
-                return .Some(ANY)
+                return .Some(c.member_this(a, up))
             }
             _ => {}
         }

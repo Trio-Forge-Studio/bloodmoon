@@ -319,6 +319,9 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let c = site.config.clone()
     let wrong = p.problems.clone()
     if c.is_on("composite") && c.is_off("declaration") { wrong.say("${c.path}: error TS6304: Composite projects may not disable declaration emit.") }
+    // roblox-ts copies such a file to where it would write what it compiles of it.
+    let script = if c.scripts.len() > 0 { c.scripts[0].clone() } else { finder.script.clone() }
+    if script != "" { fail stop("error: Files \"$script\" and \"$script\" both emit to \"${rojo.join(translator.out, rojo.relative(translator.root, script))}\".") }
     let read: Set<str> = Set.new()
     if c.declares() {
         for f in p.ast.files { read.insert(f.path.clone()) }
@@ -329,7 +332,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         let to = declarations_path(c, p, i)
         o.add(to, p.ast.files[i].path)?
         // What an earlier build wrote may be read as a part of the project.
-        if read.contains(to) { wrong.say("error TS5055: Cannot write file '$to' because it would overwrite input file.") }
+        if read.contains(to) && !c.is_on("noEmit") { wrong.say("error TS5055: Cannot write file '$to' because it would overwrite input file.") }
     }
     if c.missing.len() > 0 {
         for f in c.missing { wrong.say("error TS6053: File '$f' not found.") }
@@ -357,7 +360,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             not_listed(p, c, f.path, mut wrong)
         }
         if c.text("jsx") == "" { needs_jsx_for(p.ast, i, mut wrong) }
-        if c.text("jsx") != "react" { needs_jsx(p.ast, i, c.text("jsx"), mut wrong) }
+        if c.text("jsx") == "" { needs_jsx(p.ast, i, mut wrong) }
     }
     if c.is_on("composite") {
         for f in p.ast.files {
@@ -457,9 +460,9 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     if c.declares() {
         name_packages(mut p.ast, site.modules)
         for i in p.order {
-            let done = dts.file(move checker, p.ast, i, naming(c, p, i), c.is_on("stripInternal"))
+            let done = dts.file(move checker, p.ast, i, naming(c, p, i), c.is_on("stripInternal"), c.is_on("removeComments"))
             wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
-            made.files.push((declarations_path(c, p, i), done.text.clone()))
+            if !c.is_on("noEmit") { made.files.push((declarations_path(c, p, i), done.text.clone())) }
             checker = move done.checker
         }
         for f in o.declarations {
@@ -537,17 +540,13 @@ priv fn needs_jsx_for(a: syntax.Ast, at: u64, mut wrong: Problems) {
     }
 }
 
-/// JSX needs to be asked for, and only one way of making it is supported.
-priv fn needs_jsx(a: syntax.Ast, at: u64, given: str, mut wrong: Problems) {
+/// JSX needs to be asked for.
+priv fn needs_jsx(a: syntax.Ast, at: u64, mut wrong: Problems) {
     let f = a.files[at].clone()
     if !f.path.ends_with(".tsx") { return }
     for id in f.first..f.root {
         if !(a.nodes[id].data is .Jsx { .. } | .JsxFragment(_)) { continue }
-        if given == "" {
-            wrong.at(f.path, f.text, a.nodes[id].start, a.nodes[id].end, 17004, "Cannot use JSX unless the '--jsx' flag is provided.")
-        } else {
-            return wrong.at(f.path, f.text, a.nodes[id].start, a.nodes[id].end, 0, "Bloodmoon does not support \"jsx\": \"$given\", only \"react\"")
-        }
+        wrong.at(f.path, f.text, a.nodes[id].start, a.nodes[id].end, 17004, "Cannot use JSX unless the '--jsx' flag is provided.")
     }
 }
 
@@ -558,7 +557,8 @@ priv fn routes_of(site: Site, translator: rojo.Translator, shown: Map<str, str>,
     let kind = site.options.kind ?? (if site.is_package { Kind.Package } else if resolver.is_game { Kind.Game } else { Kind.Model })
     let r = Router {
         kind, translator: translator.clone(), resolver: move resolver, shown: shown.clone(), dir: site.config.dir.clone(),
-        modules: site.modules.clone(), type_roots: site.config.list("typeRoots"), is_printed: site.config.transformers.len() > 0, cuts_end: site.config.entry(FLAMEWORK) is .Some(_)
+        modules: site.modules.clone(), type_roots: site.config.list("typeRoots"), is_printed: site.config.transformers.len() > 0, cuts_end: site.config.entry(FLAMEWORK) is .Some(_),
+        no_comments: site.config.is_on("removeComments")
     }
     try { r.read_packages()? } catch {
         std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read $path" }

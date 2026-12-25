@@ -2,9 +2,12 @@
 //
 // Installs what `npm/pack.mjs` made in DIR (npm/out) into a project of `golden/projects`, as somebody
 // would, builds it with `npm run build`, and compares what comes out with what roblox-ts made of it.
+// Then it tries every other command that CHANGELOG.md tells of, so that a list of what is new is true
+// for whoever installs the packages, on each system.
 // npm asks only a registry on this machine: nothing is looked up or published anywhere else.
 import assert from "node:assert";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -39,6 +42,88 @@ try {
 	const files = fs.readdirSync(made, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => path.relative(made, path.join(e.parentPath, e.name)));
 	for (const f of files) assert.equal(fs.readFileSync(path.join(dir, f), "utf8"), fs.readFileSync(path.join(made, f), "utf8"), f);
 	console.log(`try: ${files.length} files are those of roblox-ts`);
+
+	// `bloodmoon test` finds the program that lies beside its own, also through npm's link.
+	const jest = path.join(dir, "node_modules/@rbxts/jest-globals");
+	fs.mkdirSync(jest, { recursive: true });
+	fs.writeFileSync(path.join(jest, "package.json"), JSON.stringify({ name: "@rbxts/jest-globals", version: "1.0.0", main: "init.luau", types: "index.d.ts" }));
+	fs.writeFileSync(path.join(jest, "init.luau"), "return {}\n");
+	fs.writeFileSync(path.join(jest, "index.d.ts"), "export declare function it(name: string, run: () => void): void;\nexport declare function expect(value: unknown): { toBe(this: unknown, other: unknown): void };\n");
+	const spec = sum => fs.writeFileSync(path.join(dir, "src/a.spec.ts"), `import { expect, it } from "@rbxts/jest-globals";\nit("adds", () => expect(1 + 1).toBe(${sum}));\n`);
+	spec(2);
+	console.log((await npm("exec --no -- bloodmoon test")).trim());
+	spec(3);
+	await assert.rejects(npm("exec --no -- bloodmoon test"), /src\/a\.spec\.ts:2/, "a spec that is wrong fails, and says where");
+
+	const write = (file, text) => fs.writeFileSync(path.join(dir, file), text);
+	const read = file => fs.readFileSync(path.join(dir, file), "utf8");
+	const run = args => npm(`exec --no -- bloodmoon ${args}`);
+	fs.rmSync(path.join(dir, "src/a.spec.ts"));
+
+	write("src/ugly.ts", "export const list = [ 1,2 ]\nexport function first( ) { return list [0] }\n");
+	await assert.rejects(run("fmt --check src/ugly.ts"), /src\/ugly\.ts/, "a file that is not formatted is named");
+	await run("fmt src/ugly.ts");
+	assert.equal(read("src/ugly.ts"), "export const list = [1, 2];\nexport function first() {\n  return list[0];\n}\n");
+	await run("fmt --check src/ugly.ts");
+	console.log("try: fmt");
+
+	write("src/old.ts", "wait(1);\n");
+	await assert.rejects(run("lint src/old.ts"), /src\/old\.ts:1:1.*roblox-ts\/prefer-task-library/, "the linter says where and which rule");
+	await run("lint --fix src/old.ts");
+	assert.equal(read("src/old.ts"), "task.wait(1);\n");
+	console.log("try: lint");
+
+	await run("");
+	await run("sourcemap -o sourcemap.json");
+	assert.match(read("sourcemap.json"), /"filePaths":\["out[^"]*small\.luau"\]/);
+	for (const file of ["game.rbxl", "game.rbxlx"]) await run(`pack -o ${file}`);
+	assert.equal(fs.readFileSync(path.join(dir, "game.rbxl")).subarray(0, 8).toString("latin1"), "<roblox!");
+	assert.match(read("game.rbxlx"), /<string name="Name">small<\/string>/);
+	console.log("try: sourcemap and pack");
+
+	// These two run until they are stopped, so they are started without npm between, which would be stopped alone.
+	const windows = process.platform === "win32";
+	const program = path.join(dir, `node_modules/@rofoundry/bloodmoon-${process.platform}-${process.arch}`, windows ? "bloodmoon.exe" : "bloodmoon");
+	/** Starts the program, and stops it when `use` is through, which gets a way to wait until something is so. */
+	const during = async (args, use) => {
+		const child = spawn(program, args, { cwd: dir });
+		const closed = new Promise(done => child.on("close", done));
+		let said = "";
+		for (const from of [child.stdout, child.stderr]) from.on("data", text => (said += text));
+		const until = async (what, is) => {
+			for (let i = 0; i < 300; i++) {
+				if (await is(said)) return;
+				assert.equal(child.exitCode, null, `${args.join(" ")} stopped: ${said}`);
+				await new Promise(done => setTimeout(done, 100));
+			}
+			assert.fail(`${args.join(" ")}: ${what} did not come in 30 s: ${said}`);
+		};
+		try {
+			await use(until);
+		} finally {
+			child.kill();
+			await closed;
+		}
+	};
+	await during(["-w"], async until => {
+		await until("the first build", said => /Found 0 errors/.test(said));
+		write("src/small.ts", "print(42);\n");
+		await until("the build after a change", () => read("out/small.luau").includes("print(42)"));
+	});
+	console.log("try: -w");
+	const port = await new Promise(done => {
+		const free = net.createServer().listen(0, "127.0.0.1", () => {
+			const { port } = free.address();
+			free.close(() => done(port));
+		});
+	});
+	await during(["serve", "--port", String(port)], async until => {
+		await until("an answer", async () => {
+			const answer = await fetch(`http://127.0.0.1:${port}/api/rojo`).catch(() => undefined);
+			return answer?.ok && Buffer.from(await answer.arrayBuffer()).includes("long_loops");
+		});
+	});
+	console.log("try: serve answers as Rojo does");
 } finally {
 	at.close();
 	fs.rmSync(temp, { recursive: true, force: true });

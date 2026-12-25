@@ -1,0 +1,95 @@
+namespace lint
+
+/// `no-var`: a `var`, also one that only declares. Those of `declare global` have to be one.
+priv fn no_var(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Var { kind: .Var, .. } = a.nodes[id].data else { return }
+    let up = a.parent(id)
+    if a.nodes[up].data is .Block(_) && a.nodes[a.parent(up)].data is .Global(_) { return }
+    l.learn_names(a)
+    let start = own_start(a, id)
+    let end = a.nodes[id].end
+    let fix: Option<Edit> = .None
+    if can_be_let(l.names, a, id) {
+        let text = a.files[l.file].text
+        let at = if text[start..].starts_with("declare") { a.next_from(id, start + 7) } else { start }
+        // The whole declaration, so that no other fix changes it at the same time.
+        fix = .Some(Edit { start, end, text: "${text[start..at]}let${text[at + 3..end]}" })
+    }
+    l.report_at(start, end, "Unexpected var, use let or const instead.", fix)
+}
+
+/// Whether `let` would mean the same as the `var` of the declaration `id`.
+priv fn can_be_let(n: Names, a: syntax.Ast, id: u32) -> bool {
+    let .Var { decls, mods, .. } = a.nodes[id].data else { return false }
+    let up = a.parent(id)
+    let file = a.files[a.file_of(id)]
+    // Who knows what else declares a name that all files see?
+    if a.nodes[up].data is .File(_) && file.origin != syntax.Origin.Module { return false }
+    let is_looped = a.nodes[up].data is .ForOf { init, .. } && init == id
+    let is_first = a.nodes[up].data is .For { init: .Some(init), .. } && init == id
+    if mods.exported || !(is_looped || is_first || a.nodes[up].data is .File(_) | .Block(_)) { return false }
+    let around_it = block_around(a, id)
+    let here = n.scope_at(a, id)
+    let is_repeated = is_in_loop(a, id)
+    if is_repeated && !is_looped && !decls.all({ d => a.nodes[d].data is .Decl { init: .Some(_), .. } }) { return false }
+    for i in 0..n.names.len() {
+        let name = n.names[i]
+        if !name.defs.any({ d => d.kind == DefKind.Variable && decls.contains(d.node) }) { continue }
+        if name.defs.len() > 1 || name.text == "let" || n.seen_from(here, name.text) != Option<u64>.Some(i) { return false }
+        for u in name.uses {
+            let at = a.nodes[n.uses[u].id].start
+            if at < a.nodes[around_it].start || at >= a.nodes[around_it].end { return false }
+            if is_repeated && function_of(n, a, n.uses[u].from) != function_of(n, a, name.scope) { return false }
+            if n.uses[u].how is .Write { first: true } { continue }
+            if is_too_early(a, name.defs[0], at) || is_called_before(n, a, n.uses[u].from, name) { return false }
+        }
+    }
+    true
+}
+
+/// The innermost block, `switch` or loop around `id`, or the file.
+priv fn block_around(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    while a.parent(at) != at {
+        at = a.parent(at)
+        match a.nodes[at].data {
+            .Block(_) => if !(a.nodes[a.parent(at)].data is .Namespace { .. } | .Global(_) | .StaticBlock(_)) { return at }
+            .Switch { .. } | .For { .. } | .ForOf { .. } => { return at }
+            _ => {}
+        }
+    }
+    at
+}
+
+/// The scope of the function that the scope `scope` runs in, or 0 for the file.
+priv fn function_of(n: Names, a: syntax.Ast, scope: u64) -> u64 {
+    let at = scope
+    while at != 0 && !(n.scopes[at].kind is .Func) { at = n.scopes[at].up }
+    at
+}
+
+/// Whether what stands at `at` runs before the variable of `d` has its value: in front of it, or in the
+/// value itself or in the default of its place in a pattern, unless a function waits there.
+priv fn is_too_early(a: syntax.Ast, d: NameDef, at: u32) -> bool {
+    if at < a.nodes[d.node].start || at < a.nodes[d.name].start { return a.nodes[d.node].data is .Decl { init: .Some(_), .. } || at < a.nodes[d.node].start }
+    let .Decl { init: .Some(init), .. } = a.nodes[d.node].data else { return false }
+    if a.nodes[a.parent(d.name)].data is .PatItem { init: .Some(usual), .. } && at >= a.nodes[usual].start && at < a.nodes[usual].end { return true }
+    !(a.nodes[bare(a, init)].data is .Func { .. }) && at >= a.nodes[init].start && at < a.nodes[init].end
+}
+
+/// Whether the scope `scope` is in a function that something calls before the variable `name` is there.
+priv fn is_called_before(n: Names, a: syntax.Ast, scope: u64, name: Name) -> bool {
+    let start = a.nodes[name.defs[0].node].start
+    let at = n.scopes[scope].home
+    while at != name.scope && at != 0 {
+        let up = n.scopes[at].up
+        if a.nodes[n.scopes[at].node].data is .Func { kind: .Decl, name: .Some(own), .. } && n.own(up, used_name(a, own)) is .Some(func) {
+            for u in n.names[func].uses {
+                let id = n.uses[u].id
+                if a.nodes[id].start < start && a.nodes[around(a, id)].data is .Call { callee, .. } && bare(a, callee) == id { return true }
+            }
+        }
+        at = n.scopes[up].home
+    }
+    false
+}

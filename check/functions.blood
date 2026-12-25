@@ -81,6 +81,10 @@ pub struct Functions {
     pub half_settled: Set<u32> = Set.new()
     /// By parameter: the names of its pattern that its default asks for.
     pub circled: Map<u32, Vec<u32>> = Map.new()
+    /// By parameter: what is wrong with its default when no context says what the parameter is.
+    pub held_back: Map<u32, Vec<Diag>> = Map.new()
+    /// By parameter that is a pattern: what its context says it is, before anything was inferred.
+    pub slots: Map<u32, u32> = Map.new()
     /// By object literal: the type its context wants, and its own.
     pub literal_want: Map<u32, u32> = Map.new()
     pub literal_ty: Map<u32, u32> = Map.new()
@@ -533,21 +537,24 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
             continue
         }
         let _ = c.f.circled.remove(p)
+        let _ = c.f.held_back.remove(p)
+        let is_pattern = a.nodes[name].data is .ObjPat(_) | .ArrPat(_)
+        if is_pattern { c.f.slots.insert(p, g) }
         if called is .Some(_) {
             next.params[at - 1].ty = g
             continue
         }
         if k is .Some(n) { g = if loose { c.peek_in(a, n, g) } else { c.fix_in(a, n, g) } }
-        // Where nothing is known, the pattern says what there is.
-        if g == UNKNOWN && a.nodes[name].data is .ObjPat(_) | .ArrPat(_) { g = c.pattern_type(a, name) }
         if init is .Some(e) {
             // The default decides when it is the wider of the two.
-            let first = c.expr(a, e, .Some(g))
+            let first = c.context_default(a, p, name, e, g)
             let wide = c.t.widen(first)
             if !c.assignable(a, first, g) && c.assignable(a, g, wide) { g = wide }
         } else if opt {
             g = c.t.union([g, UNDEFINED])
         }
+        // Where nothing is known, the pattern says what there is.
+        if g == UNKNOWN && is_pattern { g = c.pattern_type(a, name) }
         next.params[at - 1].ty = g
     }
     if model is .Some(m) && sensitive {
@@ -1050,7 +1057,7 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32) {
     let _ = c.done.insert(func)
     c.f.running.push(sig)
     c.bind_params(a, sig)
-    let whole: Option<u32> = if ret is .Some(_) { .Some(c.t.sigs[sig].ret) } else { .None }
+    let whole: Option<u32> = if ret is .Some(_) { .Some(c.t.sigs[sig].ret) } else { c.setter_takes(a, func) }
     if ret is .Some(r) { c.check_return_type(a, func, r, c.t.sigs[sig].ret) } else { let _ = c.outer_return(a, func, VOID) }
     let declared = c.inner_return(a, func, whole)
     let wanted = c.wanted_return(a, sig)
@@ -1097,10 +1104,12 @@ priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32) {
         // The default may use the parameter's own type.
         if a.nodes[name].data is .Ident(_) { c.bind_types(a, name, held) } else if opt { c.report(p, 2463, "A binding pattern parameter cannot be optional in an implementation signature.") }
         if init is .Some(e) {
-            let given = c.expr(a, e, .Some(held))
+            // A pattern is compared with what its context says, also where that names what is inferred.
+            let slot = if ty is .Some(_) { Option<u32>.Some(held) } else { c.f.slots.lookup(p) }
+            let given = c.expr(a, e, .Some(slot ?? held))
             // A signature may not have one at all.
             let is_real = a.nodes[c.t.sigs[sig].node].data is .Func { body: .Some(_), .. }
-            if ty is .Some(_) && is_real { c.expect_given(a, p, name, e, given, held) }
+            if slot is .Some(to) && is_real { c.expect_given(a, p, name, e, given, to) }
             if c.t.is_union(held) && !c.is_nullish(given) { held = c.non_null(held) }
         }
         // One without a type is a list of `any`, `?` or not.
@@ -1200,12 +1209,6 @@ pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
     }
     let declared = c.funcs[top - 1].declared
     if c.f.sigs.lookup(c.funcs[top - 1].func) is .Some(sig) { let _ = c.ret_of(a, sig) }
-    // A getter that does not say what it gives gives what its setter takes.
-    let running = c.funcs[top - 1].func
-    if declared is .None && c.is_getter(a, running) && a.nodes[running].data is .Func { ret: .None, .. } {
-        let member = if a.nodes[a.parent(running)].data is .Accessor { .. } { a.parent(running) } else { a.parent(a.parent(running)) }
-        if c.setter_type(a, member) is .Some(ty) { declared = .Some(c.type_node(a, ty)) }
-    }
     if expr is .Some(e) {
         let func = c.funcs[top - 1].func
         if is_setter(a, func) {
@@ -1298,6 +1301,8 @@ pub fn Checker.this_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 /// property of, or the object it is assigned to a property of.
 priv fn Checker.written_this(mut c: Checker, a: syntax.Ast, func: u32) -> Option<u32> {
     let up = a.parent(func)
+    // roblox-ts refuses a getter or setter of an object, whatever it does.
+    if a.nodes[up].data is .Refused { .. } && a.is_getter(a.parent(up)) is .Some(_) { return .Some(c.f.literal_ty.lookup(a.parent(a.parent(up))) ?? ANY) }
     if a.nodes[up].data is .Prop { .. } | .MethodDef { .. } {
         let literal = a.parent(up)
         // `ThisType<T>`, here or around.

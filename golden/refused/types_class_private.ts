@@ -28,7 +28,7 @@ function f(a: any) { return a.#x; } const o = { m(a: any) { return a.#y; } };
 const C = class { #p = 1; }; new C().#p; const D = class Nm { #p = 1; }; new D().#p;
 class A<T> { #x!: T; } declare const g: A<string>; g.#x;
 class A { #x = 1; m(a?: A) { return a.#x + a?.#x! + (a!.#x = 2); } }
-class A { #x?: number; readonly #r = 1; m() { this.#r = 2; delete this.#x; this["#x"]; } } // differs: "#x" is taken for the private name
+class A { #x?: number; readonly #r = 1; m() { this.#r = 2; delete this.#x; this["#x"]; } }
 class A { #m() { return 1; } n() { this.#m = () => 2; this.#m++; } static #s() {} static t() { A.#s = undefined!; } }
 class A { protected #x = 1; declare #y: number; private static #z() {} public get #w() { return 1; } }
 abstract class A { abstract #v: number; abstract #m(): void; }

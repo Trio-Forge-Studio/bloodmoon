@@ -1,0 +1,45 @@
+namespace lint
+
+/// `no-useless-escape`: a `\` that changes nothing. ESLint suggests others in an editor, and has no fix. It
+/// also looks at regular expressions, which the compiler refuses.
+priv fn no_useless_escape(mut l: Look, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Str(_) => {
+            // The text of an attribute has no escapes.
+            if a.nodes[a.parent(id)].data is .JsxAttr { .. } { return }
+            let start = a.nodes[id].start
+            let quote = a.files[l.file].text.byte(start.to_u64())
+            l.useless_escapes(a, start + 1, a.nodes[id].end - 1, quote)
+        }
+        .TplText(_) | .Tpl { .. } | .TTpl { .. } => {
+            // A function in front of it can ask how it is written.
+            if a.nodes[a.parent(id)].data is .Tagged { .. } { return }
+            for (from, to) in template_texts(a, id) { l.useless_escapes(a, from, to, '`') }
+        }
+        _ => {}
+    }
+}
+
+/// Reports each such `\` in the bytes `from..to`, which stand between two `quote`.
+priv fn Look.useless_escapes(mut l: Look, a: syntax.Ast, from: u32, to: u32, quote: u8) {
+    let text = a.files[l.file].text
+    let at = from.to_u64()
+    let end = to.to_u64()
+    while at + 1 < end {
+        let c = text.byte(at + 1)
+        if text.byte(at) != '\\' || syntax.is_digit(c) {
+            at += 1
+            continue
+        }
+        let (code, size) = syntax.char_at(text, at + 1)
+        let is_needed = if quote == '`' && c == '$' {
+            text.byte(at + 2) == '{'
+        } else if quote == '`' && c == '{' {
+            text.byte(at - 1) == '$'
+        } else {
+            c == quote || syntax.is_line_break(code) || (c is '\\' | 'n' | 'r' | 'v' | 't' | 'b' | 'f' | 'u' | 'x')
+        }
+        if !is_needed { l.report_at(at.to_u32(), at.to_u32() + 1, "Unnecessary escape character: \\${text[at + 1..at + 1 + size]}.", .None) }
+        at += 1 + size
+    }
+}

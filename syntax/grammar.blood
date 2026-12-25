@@ -72,6 +72,24 @@ pub fn Ast.is_top(a: Ast, up: u32) -> bool {
     }
 }
 
+/// Whether statements under `up` are those of a namespace, which is no module.
+priv fn Ast.in_space(a: Ast, up: u32) -> bool {
+    a.nodes[up].data is .Block(_) && a.nodes[a.nodes[up].parent].data is .Namespace { name, .. } && !(a.nodes[name].data is .Str(_))
+}
+
+/// Reports the statement `id` of a namespace when it exports as only a module can.
+priv fn Ast.check_default(a: Ast, text: str, id: u32, mut f: Findings) {
+    let only = "A default export can only be used in an ECMAScript-style module."
+    match a.nodes[id].data {
+        .ExportDefault(_) => f.note(a.range(id), 1319, only)
+        .ExportEquals(_) => f.note(a.range(id), 1063, "An export assignment cannot be used in a namespace.")
+        .Class { mods, .. } | .Func { mods, .. } | .Interface { mods, .. } => {
+            if mods.is_default { f.late(seek(text, a.nodes[id].start, "default"), 1319, only) }
+        }
+        _ => {}
+    }
+}
+
 /// Whether nothing at `id` runs: it or something around it is declared.
 pub fn Ast.is_declared(a: Ast, text: str, id: u32) -> bool {
     let at = id
@@ -106,6 +124,7 @@ priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
     a.check_placement(text, id, mut f)
     if a.nodes[id].data is .Namespace { mods: Mods { declared: true, .. }, .. } | .Func { mods: Mods { declared: true, .. }, .. } | .Class { mods: Mods { declared: true, .. }, .. } | .Global(_) { a.check_ambient(text, id, mut f) }
     let up = a.nodes[id].parent
+    if a.in_space(up) { a.check_default(text, id, mut f) }
     match a.nodes[id].data {
         .TUnique(of) => a.check_unique(text, id, of, mut f)
         .Var { kind, decls, mods } => {

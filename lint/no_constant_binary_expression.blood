@@ -1,0 +1,211 @@
+namespace lint
+
+/// `no-constant-binary-expression`: a comparison that always gives the same, or a `&&`, `||` or `??` that
+/// always goes the same way.
+priv fn no_constant_binary_expression(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let .Binary { op, left, right } = a.nodes[id].data else { return }
+    let first = bare(a, left)
+    let second = bare(a, right)
+    match op {
+        .And | .Or => { if is_constant(a, c, first, true) { l.constant_left(a, first, "truthiness", sign_of(op)) } }
+        .Nullish => { if is_never_or_always_nothing(a, c, first, false) { l.constant_left(a, first, "nullishness", "??") } }
+        .Eq | .Ne | .LooseEq | .LooseNe => l.constant_comparison(a, c, op, first, second)
+        .Lt | .Le | .Gt | .Ge => {
+            if l.flag("checkRelationalComparisons", false) && is_plain_value(a, c, first) && is_plain_value(a, c, second) {
+                l.report(a, id, "Unexpected constant relational comparison. Both sides of the `${sign_of(op)}` are literal values.", .None)
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn Look.constant_left(mut l: Look, a: syntax.Ast, left: u32, what: str, sign: str) {
+    l.report(a, left, "Unexpected constant $what on the left-hand side of a `$sign` expression.", .None)
+}
+
+priv fn Look.constant_comparison(mut l: Look, a: syntax.Ast, c: check.Checker, op: syntax.Op, left: u32, right: u32) {
+    let is_strict = op == syntax.Op.Eq || op == syntax.Op.Ne
+    if settles_comparison(a, c, left, right, is_strict) {
+        l.report(a, right, "Unexpected constant binary expression. Compares constantly with the left-hand side of the `${sign_of(op)}`.", .None)
+    } else if settles_comparison(a, c, right, left, is_strict) {
+        l.report(a, left, "Unexpected constant binary expression. Compares constantly with the right-hand side of the `${sign_of(op)}`.", .None)
+    } else if is_strict {
+        let new_one = if is_always_new(a, c, left) { left } else if is_always_new(a, c, right) { right } else { return }
+        l.report(a, new_one, "Unexpected comparison to newly constructed object. These two values can never be equal.", .None)
+    } else if is_always_new(a, c, left) && is_always_new(a, c, right) {
+        l.report(a, left, "Unexpected comparison of two newly constructed objects. These two values can never be equal.", .None)
+    }
+}
+
+priv fn sign_of(op: syntax.Op) -> str {
+    match op {
+        .And => "&&"
+        .Or => "||"
+        .Nullish => "??"
+        .Eq => "==="
+        .Ne => "!=="
+        .LooseEq => "=="
+        .LooseNe => "!="
+        .Lt => "<"
+        .Le => "<="
+        .Gt => ">"
+        .Ge => ">="
+        _ => ""
+    }
+}
+
+/// Whether `known` is nothing or a fixed boolean, and `other` always compares alike with that.
+priv fn settles_comparison(a: syntax.Ast, c: check.Checker, known: u32, other: u32, is_strict: bool) -> bool {
+    if is_null_like(a, c, known) && is_never_or_always_nothing(a, c, other, false) { return true }
+    if !is_fixed_boolean(a, c, known) { return false }
+    if is_strict { is_never_or_one_boolean(a, c, other) } else { is_like_one_boolean(a, c, other) }
+}
+
+/// Whether the name `id` is the `undefined` of JavaScript.
+priv fn is_undefined_name(a: syntax.Ast, c: check.Checker, id: u32) -> bool { is_named(a, id, "undefined") && is_global(a, c, id) }
+
+/// Whether the expression `id` is `null`, `undefined` or a `void`.
+priv fn is_null_like(a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Null | .Unary { op: .Void, .. } => true
+        _ => is_undefined_name(a, c, id)
+    }
+}
+
+/// The function of JavaScript's own that `id` calls by its name alone, such as `String`, or "".
+priv fn caster_of(a: syntax.Ast, c: check.Checker, id: u32) -> str {
+    let .Call { callee, .. } = a.nodes[id].data else { return "" }
+    let at = bare(a, callee)
+    let .Ident(name) = a.nodes[at].data else { return "" }
+    if a.in_chain(id) || !is_global(a, c, at) { "" } else { name.clone() }
+}
+
+/// Whether the expression `id` calls JavaScript's `Boolean` with something that is always true or always false.
+priv fn is_fixed_cast(a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    let .Call { args, .. } = a.nodes[id].data else { return false }
+    caster_of(a, c, id) == "Boolean" && (args.len() == 0 || is_constant(a, c, args[0], true))
+}
+
+/// Whether the expression `id` is always nothing, or never. With `never`, only the second counts.
+priv fn is_never_or_always_nothing(a: syntax.Ast, c: check.Checker, id: u32, never: bool) -> bool {
+    let at = bare(a, id)
+    if never && is_null_like(a, c, at) { return false }
+    match a.nodes[at].data {
+        .Object(_) | .Array(_) | .Class { .. } | .Func { .. } | .New { .. } => true
+        .Num(_) | .Str(_) | .True | .False | .Null | .TplText(_) | .Tpl { .. } | .Step { .. } => true
+        .Refused { .. } => is_regex(a, at)
+        .Unary { op, .. } => op != syntax.UnaryOp.Await
+        .Binary { op, right, .. } => match op {
+            .And | .Or => false
+            .Nullish => is_never_or_always_nothing(a, c, right, true)
+            .Comma => is_never_or_always_nothing(a, c, right, never)
+            _ => true
+        }
+        .Assign { op, right, .. } => match op {
+            .Set => is_never_or_always_nothing(a, c, right, never)
+            .And | .Or | .Nullish => false
+            _ => true
+        }
+        .Call { .. } => project.one_of(["Boolean", "String", "Number", "Symbol", "BigInt"], caster_of(a, c, at))
+        .Ident(_) => is_undefined_name(a, c, at)
+        _ => false
+    }
+}
+
+/// Whether the expression `id` is always the same boolean.
+priv fn is_fixed_boolean(a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    match a.nodes[id].data {
+        .True | .False => true
+        .Call { .. } => is_fixed_cast(a, c, id)
+        .Unary { op: .Not, expr } => is_constant(a, c, expr, true)
+        _ => false
+    }
+}
+
+/// Whether the expression `id` always gives the same when `==` compares it with a boolean.
+priv fn is_like_one_boolean(a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .Object(_) | .Class { .. } | .Func { .. } | .Num(_) | .Str(_) | .True | .False | .Null | .TplText(_) => true
+        .Refused { .. } => is_regex(a, at)
+        .Array(items) => {
+            let count: u64 = 0
+            for i in items { if !(a.nodes[i].data is .Hole | .Spread(_)) { count += 1 } }
+            items.len() == 0 || count > 1
+        }
+        .Unary { op, expr } => match op {
+            .Void | .Typeof => true
+            .Not => is_constant(a, c, expr, true)
+            _ => false
+        }
+        .Binary { op: .Comma, right, .. } | .Assign { op: .Set, right, .. } => is_like_one_boolean(a, c, right)
+        .Call { .. } => is_fixed_cast(a, c, at)
+        .Ident(_) => is_undefined_name(a, c, at)
+        _ => false
+    }
+}
+
+/// Whether the expression `id` always gives the same when `===` compares it with a boolean: it is none, or
+/// always the same one.
+priv fn is_never_or_one_boolean(a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .Object(_) | .Array(_) | .Class { .. } | .Func { .. } | .New { .. } => true
+        .Num(_) | .Str(_) | .True | .False | .Null | .TplText(_) | .Tpl { .. } | .Step { .. } => true
+        .Refused { .. } => is_regex(a, at)
+        .Unary { op, expr } => match op {
+            .Delete | .Await => false
+            .Not => is_constant(a, c, expr, true)
+            _ => true
+        }
+        .Binary { op, right, .. } => match op {
+            .Comma => is_never_or_one_boolean(a, c, right)
+            .Add | .Sub | .Mul | .Div | .Mod | .Pow | .BitOr | .BitXor | .BitAnd | .Shl | .Shr | .UShr => true
+            _ => false
+        }
+        .Assign { op, right, .. } => match op {
+            .Set => is_never_or_one_boolean(a, c, right)
+            .And | .Or | .Nullish => false
+            _ => true
+        }
+        .Call { .. } => is_fixed_cast(a, c, at) || project.one_of(["String", "Number", "BigInt", "Symbol"], caster_of(a, c, at))
+        .Ident(_) => is_undefined_name(a, c, at)
+        _ => false
+    }
+}
+
+/// What JavaScript has of its own, up to its version of 2026. `new` gives another object each time for these.
+const GLOBALS: str = " Array Boolean constructor Date decodeURI decodeURIComponent encodeURI encodeURIComponent Error escape eval EvalError Function hasOwnProperty Infinity isFinite isNaN isPrototypeOf Math NaN Number Object parseFloat parseInt propertyIsEnumerable RangeError ReferenceError RegExp String SyntaxError toLocaleString toString TypeError undefined unescape URIError valueOf JSON ArrayBuffer DataView Float32Array Float64Array Int16Array Int32Array Int8Array Intl Map Promise Proxy Reflect Set Symbol Uint16Array Uint32Array Uint8Array Uint8ClampedArray WeakMap WeakSet Atomics SharedArrayBuffer BigInt BigInt64Array BigUint64Array globalThis AggregateError FinalizationRegistry WeakRef Float16Array Iterator AsyncDisposableStack DisposableStack SuppressedError Temporal "
+
+/// Whether the expression `id` is an object that nothing else can be.
+priv fn is_always_new(a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .Object(_) | .Array(_) | .Func { .. } | .Class { .. } => true
+        .Refused { .. } => is_regex(a, at)
+        .New { callee, .. } => {
+            let made = bare(a, callee)
+            a.nodes[made].data is .Ident(name) && GLOBALS.contains(" $name ") && is_global(a, c, made)
+        }
+        .Binary { op: .Comma, right, .. } | .Assign { op: .Set, right, .. } => is_always_new(a, c, right)
+        .Cond { yes, no, .. } => is_always_new(a, c, yes) && is_always_new(a, c, no)
+        _ => false
+    }
+}
+
+/// Whether the expression `id` is a value that is written out.
+priv fn is_plain_value(a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    match a.nodes[id].data {
+        .TplText(_) => true
+        .Unary { op, expr } => (op is .Minus | .Plus | .BitNot) && is_value_written(a, bare(a, expr))
+        .Ident(_) => is_undefined_name(a, c, id)
+        _ => is_value_written(a, id)
+    }
+}
+
+priv fn is_value_written(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Num(_) | .Str(_) | .True | .False | .Null => true
+        _ => is_regex(a, id)
+    }
+}

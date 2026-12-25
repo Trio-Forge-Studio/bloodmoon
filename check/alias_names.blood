@@ -109,7 +109,9 @@ pub fn Types.with_names(mut t: Types, base: u32, from: Vec<u32>) -> u32 {
 /// `ty` under the name of an alias. Two aliases of one name are not the same.
 pub fn Types.named_as(mut t: Types, ty: u32, name: str, args: Vec<u32>, sym: u32) -> u32 {
     let id = ty
-    if t.is_common(ty) { id = t.intern(list_key("A$ty:$sym:$name:", args), t.kinds[ty].clone()) }
+    // What another alias gives keeps the name of that one.
+    let is_taken = t.names.lookup(ty) is .Some(old) && old.sym != sym
+    if is_taken || t.is_common(ty) { id = t.intern(list_key("A$ty:$sym:$name:", args), t.kinds[ty].clone()) }
     t.names.insert(id, AliasName { name: name.clone(), args: args.clone(), sym })
     id
 }
@@ -134,6 +136,18 @@ pub fn Types.note_crossed(mut t: Types, id: u32, from: Vec<u32>) {
     if !crossed || count <= least { return }
     let whole = t.intern(list_key("x:", from), .Inter(from.clone()))
     t.origins.insert(id, [whole])
+}
+
+/// Whether the union `id` is what an intersection with the alias `part` gives.
+pub fn Types.is_crossed_from(t: Types, id: u32, part: u32) -> bool {
+    let .Some(from) = t.origins.get_view(id) else { return false }
+    from.len() == 1 && t.alias_of(part) is .Some(_) && t.kinds[from[0]] is .Inter(items) && items.contains(part)
+}
+
+/// Whether the union `id` was made of the alias `part` and more.
+pub fn Types.is_joined_from(t: Types, id: u32, part: u32) -> bool {
+    let .Some(from) = t.origins.get_view(id) else { return false }
+    t.alias_of(part) is .Some(_) && from.contains(part)
 }
 
 /// Whether a tuple with the elements `items` spreads something else than `T[]`.
@@ -213,6 +227,16 @@ pub fn Checker.called_there(mut c: Checker, ty: u32, there: u32) -> u32 {
     c.t.named_as(there, "NonNullable", [ty], c.b.lib_type("NonNullable"))
 }
 
+/// Whether `node` names an alias that stands for its type parameter: `type Same<T> = T`.
+priv fn gives_back(a: syntax.Ast, b: Bound, node: u32) -> bool {
+    let sym = b.of[node]
+    if sym == NO_SYM { return false }
+    let .Alias { ty, .. } = a.nodes[b.syms[sym].decls[0]].data else { return false }
+    let at = ty
+    while a.nodes[at].data is .TParen(inner) { at = inner }
+    a.nodes[at].data is .TName { .. } && b.of[at] != NO_SYM && b.syms[b.of[at]].kind is .TypeParam
+}
+
 /// Whether `node` names an alias that picks one of the types it is given, which keeps the name
 /// that one has. Only with a union does it make a type of its own.
 priv fn Checker.is_chosen(mut c: Checker, a: syntax.Ast, node: u32, body: u32) -> bool {
@@ -230,18 +254,39 @@ priv fn Checker.is_chosen(mut c: Checker, a: syntax.Ast, node: u32, body: u32) -
             .TCond { .. } | .TIndex { .. } => { return at != node }
             _ => { return false }
         }
-        if at == node && c.t.is_union(body) {
+        if at == node && c.t.is_union(body) && !gives_back(a, c.b, at) {
             for i in args {
                 if c.t.is_union(c.type_node(a, i)) { return false }
             }
         }
         let sym = c.b.of[at]
+        // The alias gives back what it is given.
+        if sym != NO_SYM && c.b.syms[sym].kind is .TypeParam { return at != node }
         if sym == NO_SYM || args.len() == 0 { return false }
         let .Alias { ty, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return false }
         at = ty
         last = sym
     }
     false
+}
+
+/// The alias declared as the conditional or the mapped type that `ty` is made of, with what `ty`
+/// has for its type parameters, and whether every type made of it goes by that name.
+priv fn Checker.first_alias(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<(AliasName, bool)> {
+    if !(c.t.kinds[ty] is .Cond { .. } | .Mapped { .. }) { return .None }
+    let kind = c.t.kinds[ty].clone()
+    let made = match kind {
+        .Cond { node, args } => (node, args.clone(), true)
+        .Mapped { node, args } => (node, args.clone(), c.map_root(a, node).over is .Some(_))
+        _ => { return .None }
+    }
+    let at = a.parent(made.0)
+    while a.nodes[at].data is .TParen(_) { at = a.parent(at) }
+    let .Alias { name, .. } = a.nodes[at].data else { return .None }
+    let sym = c.b.of[name]
+    let around = c.outer_params(a, made.0)
+    let given = c.subst_all(a, c.formal(a, sym), around, made.1)
+    .Some((AliasName { name: c.b.syms[sym].name.clone(), args: given, sym }, made.2))
 }
 
 /// `out`, which is `from` with `args` in the place of `params`, under the alias of `from`.
@@ -256,7 +301,14 @@ pub fn Checker.keep_alias(mut c: Checker, a: syntax.Ast, from: u32, out: u32, pa
         }
         return out
     }
-    if !c.t.can_be_named(out) || c.t.names.contains(out) { return out }
+    if !c.t.can_be_named(out) { return out }
+    if c.first_alias(a, out) is .Some(first) && first.0.sym != old.sym {
+        // It has the name of the alias that is written as it, and the other gives a type of its own.
+        if !c.t.names.contains(out) { c.t.names.insert(out, first.0) }
+        if first.1 { return out }
+    } else if c.t.names.contains(out) {
+        return out
+    }
     let given = c.subst_all(a, old.args, params, args)
     match c.t.kinds[from] {
         // What a conditional type comes to is the type of its branch.

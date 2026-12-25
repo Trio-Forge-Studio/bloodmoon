@@ -1,0 +1,39 @@
+namespace lint
+
+/// `@typescript-eslint/no-array-constructor`: `new Array()` and `new Array(a, b)`, where `[]` would do.
+priv fn no_array_constructor(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let (callee, types, count) = match a.nodes[id].data {
+        .Call { callee, type_args, args, .. } | .New { callee, type_args, args } => (bare(a, callee), type_args.len(), args.len())
+        _ => { return }
+    }
+    if count == 1 || types > 0 || !is_named(a, callee, "Array") { return }
+    let fix: Option<Edit> = .None
+    // In Roblox `new Array(5, 0)` is a list of five 0. An empty list needs its place to say what it is a list of.
+    // A declaration file has no types.
+    let has_types = a.files[l.file].origin == syntax.Origin.Module
+    if count == 0 && has_types && l.is_from_outside(a, callee) && is_list_asked(mut c, a, id) { fix = instead(a, id, "[${text_of_arguments(a, id, callee)}]") }
+    l.report(a, id, "The array literal notation [] is preferable.", fix)
+}
+
+/// Whether the place of `id` asks for a list, and says what it holds.
+priv fn is_list_asked(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    let .Some(ty) = asked_of(mut c, a, id) else { return false }
+    for part in c.t.parts(ty) {
+        let held = match c.t.kinds[part] {
+            .Ref { sym, args, .. } if sym == c.array_sym || sym == c.readonly_sym => args[0]
+            _ => { continue }
+        }
+        return !(c.t.kinds[held] is .Any | .Unknown | .Never)
+    }
+    false
+}
+
+/// What stands between the parentheses of the call `id`, or "" when it has none.
+priv fn text_of_arguments(a: syntax.Ast, id: u32, callee: u32) -> str {
+    let text = a.files[a.file_of(id)].text
+    let end = a.nodes[id].end - 1
+    if text.byte(end.to_u64()) != ')' { return "" }
+    let at = a.next_mark(callee)
+    while at < end && text.byte(at.to_u64()) != '(' { at = a.next_from(id, at + 1) }
+    if at >= end { "" } else { text[at + 1..end].clone() }
+}

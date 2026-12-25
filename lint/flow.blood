@@ -1,0 +1,699 @@
+namespace lint
+
+// Which code of a function can run after which, as finely as ESLint cuts it. `lint/ways_out.blood` only says
+// whether a statement has an end.
+//
+// Code that runs in one go is a stretch. Where a way forks or two ways meet, others begin. The code of a
+// `finally` is on two stretches at once: one goes on behind it, and one leaves with what threw or returned.
+
+/// What a name is given, and where.
+pub struct Given {
+    /// The `Ident`, with the bytes ESLint has for it: its type too.
+    pub id: u32
+    pub start: u32
+    pub end: u32
+    /// The bytes of the expression that gives it, but for `x++`.
+    pub from: Option<(u32, u32)>
+    /// The stretches it has it on first: those of `x = f()` once `f()` ran.
+    pub on: Vec<u64>
+}
+
+/// The stretches of one function, of the code of a file, or of what a field starts with.
+pub struct Flow {
+    /// What can follow each stretch. The first one stands for code that never runs.
+    pub after: Vec<Vec<u64>> = []
+    /// The stretches that run now, one for each lane. More than one lane only in a `finally`.
+    priv now: Vec<u64> = []
+    /// The stretches that each name is read or written on.
+    pub places: Map<u32, Vec<u64>> = Map.new()
+    pub given: Vec<Given> = []
+    /// The bytes of what stands in a `try`.
+    pub tried: Vec<(u32, u32)> = []
+    priv tries: Vec<Trying> = []
+    priv breaks: Vec<Meeting> = []
+    priv loops: Vec<Turning> = []
+}
+
+/// Ways that meet further on, with so many lanes.
+priv struct Meeting {
+    lanes: u64
+    ways: Vec<Vec<u64>> = []
+}
+
+/// Where `continue` leads.
+priv struct Turning {
+    /// Known already, or none in the body of a `do`.
+    to: Vec<u64>
+    /// Those that wait for it.
+    waiting: Meeting
+    /// `for (... of ...)`, which can end at each turn.
+    is_of: bool = false
+}
+
+@derive(Copy, Eq)
+priv enum TryPart { Body, Handler, Last }
+
+priv struct Trying {
+    part: TryPart = .Body
+    has_last: bool
+    lanes: u64
+    returned: Vec<Vec<u64>> = []
+    thrown: Vec<Vec<u64>> = []
+}
+
+/// Where a condition leads: when it is true, when it is false, and when it is nothing, for `??`.
+priv struct Fork {
+    yes: Vec<Vec<u64>> = []
+    no: Vec<Vec<u64>> = []
+    none: Vec<Vec<u64>> = []
+}
+
+/// The flow of what the node `root` runs: a `File`, a `Func`, a `StaticBlock` or an expression.
+pub fn flow_of(a: syntax.Ast, root: u32) -> Flow {
+    let f = Flow { after: [[], []], now: [1] }
+    match a.nodes[root].data {
+        .Func { params, body, .. } => {
+            for p in params { f.walk(a, p) }
+            if body is .Some(own) { f.walk(a, own) }
+        }
+        .StaticBlock(body) => f.walk(a, body)
+        _ => f.walk(a, root)
+    }
+    f
+}
+
+// ---- Stretches ----
+
+/// Where `ways` meet, lane by lane. A lane that none of them reaches never runs.
+priv fn Flow.meet(mut f: Flow, ways: Vec<Vec<u64>>, lanes: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for lane in 0..lanes {
+        let before = [way[lane] for way in ways if way[lane] != 0]
+        out.push(if before.len() == 0 { 0 } else { f.begin(before) })
+    }
+    out
+}
+
+/// A new stretch behind those of `before`.
+priv fn Flow.begin(mut f: Flow, before: Vec<u64>) -> u64 {
+    let at = f.after.len()
+    f.after.push([])
+    for b in before { f.after[b].push(at) }
+    at
+}
+
+/// Goes on where `ways` meet.
+priv fn Flow.go_on(mut f: Flow, ways: Vec<Vec<u64>>) {
+    let lanes = f.now.len()
+    f.now = f.meet(ways, lanes)
+}
+
+/// Goes on with a new stretch.
+priv fn Flow.cut(mut f: Flow) {
+    let now = f.now.clone()
+    f.go_on([now])
+}
+
+/// Goes on with one that is not behind the others yet.
+priv fn Flow.jump(mut f: Flow) {
+    for i in 0..f.now.len() {
+        if f.now[i] == 0 { continue }
+        let at = f.begin([])
+        f.now[i] = at
+    }
+}
+
+/// Leads from the stretches `from` back to `to`.
+priv fn Flow.lead(mut f: Flow, from: Vec<u64>, to: Vec<u64>) {
+    for i in 0..std.num.min(from.len(), to.len()) {
+        if from[i] != 0 && to[i] != 0 { f.after[from[i]].push(to[i]) }
+    }
+}
+
+priv fn Flow.is_running(f: Flow) -> bool { f.now.any { at => at != 0 } }
+
+/// Nothing runs behind this.
+priv fn Flow.stop(mut f: Flow) {
+    for i in 0..f.now.len() { f.now[i] = 0 }
+}
+
+/// What runs now, for a place with so many lanes: what leaves a `finally` has one again.
+priv fn Flow.narrowed(mut f: Flow, lanes: u64) -> Vec<u64> {
+    let out = f.now.clone()
+    while out.len() > lanes {
+        let half = out.len() / 2
+        let first = [out[i] for i in 0..half]
+        let second = [out[half + i] for i in 0..half]
+        out = f.meet([first, second], half)
+    }
+    out
+}
+
+/// Leads to what stands behind the loop or the `switch` around.
+priv fn Flow.break_out(mut f: Flow) {
+    if f.breaks.len() == 0 || !f.is_running() { return }
+    let at = f.breaks.len() - 1
+    let lanes = f.breaks[at].lanes
+    let way = f.narrowed(lanes)
+    f.breaks[at].ways.push(way)
+}
+
+/// The `try` that a `return` goes through first, or a `throw`.
+priv fn Flow.catcher(f: Flow, is_throw: bool) -> Option<u64> {
+    let at = f.tries.len()
+    while at > 0 {
+        at -= 1
+        let part = f.tries[at].part
+        let has_last = f.tries[at].has_last
+        let holds = if is_throw { part == TryPart.Body || (has_last && part == TryPart.Handler) } else { has_last && part != TryPart.Last }
+        if holds { return .Some(at) }
+    }
+    .None
+}
+
+priv fn Flow.leave(mut f: Flow, is_throw: bool) {
+    let .Some(at) = f.catcher(is_throw) else { return }
+    let lanes = f.tries[at].lanes
+    let way = f.narrowed(lanes)
+    if is_throw { f.tries[at].thrown.push(way) } else { f.tries[at].returned.push(way) }
+}
+
+/// Something here may throw. ESLint only counts the first such thing in a `try`, and its end.
+priv fn Flow.may_throw(mut f: Flow) {
+    let .Some(at) = f.catcher(true) else { return }
+    if !f.is_running() || f.tries[at].thrown.len() > 0 { return }
+    f.leave(true)
+    f.cut()
+}
+
+// ---- Expressions ----
+
+priv fn Flow.walk_all(mut f: Flow, a: syntax.Ast, ids: Vec<u32>) {
+    for id in ids { f.walk(a, id) }
+}
+
+priv fn Flow.walk_some(mut f: Flow, a: syntax.Ast, id: Option<u32>) {
+    if id is .Some(one) { f.walk(a, one) }
+}
+
+priv fn Flow.walk(mut f: Flow, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        // A function has a flow of its own, and so has what a field starts with.
+        .Func { .. } | .StaticBlock(_) => {}
+        .CField { key, ty, decorators, .. } => {
+            f.walk_all(a, decorators)
+            f.walk(a, key)
+            f.walk_some(a, ty)
+        }
+        .Ident(_) | .TName { .. } | .TPred { .. } | .TAsserts { .. } => {
+            f.places.insert(id, f.now.clone())
+            if is_reference(a, id) && !is_basic_type(a, id) { f.may_throw() }
+            f.walk_all(a, a.children(id))
+        }
+        .Member { .. } | .Index { .. } | .Call { .. } | .NonNull(_) => f.chain(a, id)
+        .New { .. } | .ImportCall(_) => {
+            f.walk_all(a, a.children(id))
+            f.may_throw()
+        }
+        .Yield { expr, .. } => {
+            f.walk_some(a, expr)
+            if !f.is_running() { return }
+            f.leave(false)
+            f.leave(true)
+            f.cut()
+        }
+        .Binary { op, .. } => {
+            if op is .And | .Or | .Nullish { f.settle(a, id) } else { f.walk_all(a, a.children(id)) }
+        }
+        .Assign { op, left, right } => {
+            if op is .And | .Or | .Nullish {
+                f.settle(a, id)
+                return
+            }
+            f.walk_target(a, left)
+            f.walk(a, right)
+            f.give(a, left, .Some(right))
+        }
+        .Step { expr, .. } => {
+            f.walk(a, expr)
+            f.give(a, expr, .None)
+        }
+        .Cond { cond, yes, no } => f.branch(a, cond, yes, .Some(no))
+        .Param { name, ty, init, decorators, .. } => {
+            f.walk_all(a, decorators)
+            f.walk(a, name)
+            f.walk_some(a, ty)
+            f.walk_default(a, init)
+        }
+        .PatItem { key, name, init, .. } => {
+            f.walk_some(a, key)
+            f.walk(a, name)
+            f.walk_default(a, init)
+        }
+        .Decl { name, ty, init, .. } => {
+            f.walk(a, name)
+            f.walk_some(a, ty)
+            f.walk_some(a, init)
+            if init is .Some(_) { f.give(a, name, init) }
+        }
+        .If { cond, yes, no } => f.branch(a, cond, yes, no)
+        .While { cond, body } => f.while_loop(a, cond, body)
+        .Do { body, cond } => f.do_loop(a, body, cond)
+        .For { init, cond, update, body } => f.for_loop(a, init, cond, update, body)
+        .ForOf { init, expr, body } => f.for_of_loop(a, init, expr, body)
+        .Switch { expr, cases } => f.walk_switch(a, expr, cases)
+        .Try { body, handler, last } => f.walk_try(a, body, handler, last)
+        .Return { expr } => {
+            f.walk_some(a, expr)
+            if f.is_running() { f.leave(false) }
+            f.stop()
+        }
+        .Throw(expr) => {
+            f.walk(a, expr)
+            if f.is_running() { f.leave(true) }
+            f.stop()
+        }
+        .Break => {
+            f.break_out()
+            f.stop()
+        }
+        .Continue => {
+            f.turn()
+            f.stop()
+        }
+        _ => f.walk_all(a, a.children(id))
+    }
+}
+
+/// Whether `id` is a type like `number`, which is no name to ESLint.
+priv fn is_basic_type(a: syntax.Ast, id: u32) -> bool {
+    let .TName { name, .. } = a.nodes[id].data else { return false }
+    project.one_of(["any", "bigint", "boolean", "never", "null", "number", "object", "string", "symbol", "undefined", "unknown", "void"], name)
+}
+
+/// What stands in for a value that is missing. It may not run.
+priv fn Flow.walk_default(mut f: Flow, a: syntax.Ast, init: Option<u32>) {
+    let .Some(value) = init else { return }
+    let before = f.now.clone()
+    f.cut()
+    f.walk(a, value)
+    let end = f.now.clone()
+    f.go_on([before, end])
+}
+
+/// The left side of an assignment, where `a = b` in a pattern is a default.
+priv fn Flow.walk_target(mut f: Flow, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Paren(inner) | .Spread(inner) => f.walk_target(a, inner)
+        .Array(items) | .Object(items) => {
+            for i in items { f.walk_target(a, i) }
+        }
+        .Prop { key, value } => {
+            f.walk(a, key)
+            f.walk_target(a, value)
+        }
+        .ShortInit { name, init } => {
+            f.walk(a, name)
+            f.walk_default(a, .Some(init))
+        }
+        .Assign { op: .Set, left, right } => {
+            f.walk_target(a, left)
+            f.walk_default(a, .Some(right))
+        }
+        _ => f.walk(a, id)
+    }
+}
+
+/// Notes that the names in the pattern `to` are given what `by` makes.
+priv fn Flow.give(mut f: Flow, a: syntax.Ast, to: u32, by: Option<u32>) {
+    if !f.is_running() { return }
+    let names: Vec<u32> = []
+    names_given(a, to, mut names)
+    let from: Option<(u32, u32)> = if by is .Some(value) {
+        let made = bare(a, value)
+        .Some((a.nodes[made].start, a.nodes[made].end))
+    } else {
+        .None
+    }
+    for id in names {
+        let end = a.nodes[id].end
+        if a.nodes[a.parent(id)].data is .Decl { ty: .Some(ty), .. } { end = a.nodes[ty].end }
+        f.given.push(Given { id, start: a.nodes[id].start, end, from, on: [at for at in f.now if at != 0] })
+    }
+}
+
+/// The names in a pattern, of a declaration or of an assignment.
+priv fn names_given(a: syntax.Ast, id: u32, mut out: Vec<u32>) {
+    match a.nodes[id].data {
+        .Ident(_) => out.push(id)
+        .ObjPat(_) | .ArrPat(_) => names_in_pattern(a, id, mut out)
+        .Paren(inner) | .Spread(inner) | .Short(inner) => names_given(a, inner, mut out)
+        .Array(items) | .Object(items) => {
+            for i in items { names_given(a, i, mut out) }
+        }
+        .Prop { value, .. } => names_given(a, value, mut out)
+        .ShortInit { name, .. } => names_given(a, name, mut out)
+        .Assign { op: .Set, left, .. } => names_given(a, left, mut out)
+        _ => {}
+    }
+}
+
+/// `a.b?.c(d)`: all behind a `?.` may not run.
+priv fn Flow.chain(mut f: Flow, a: syntax.Ast, id: u32) {
+    let ways: Vec<Vec<u64>> = []
+    f.link(a, id, mut ways)
+    if ways.len() == 0 { return }
+    ways.push(f.now.clone())
+    f.go_on(ways)
+}
+
+/// One part of a chain, behind those before it. `ways` gets those that end the chain early.
+priv fn Flow.link(mut f: Flow, a: syntax.Ast, id: u32, mut ways: Vec<Vec<u64>>) {
+    match a.nodes[id].data {
+        .Member { object, opt, .. } => {
+            f.link(a, object, mut ways)
+            if opt { f.link_end(mut ways) }
+            f.may_throw()
+        }
+        .Index { object, index, opt } => {
+            f.link(a, object, mut ways)
+            if opt { f.link_end(mut ways) }
+            f.walk(a, index)
+            f.may_throw()
+        }
+        .Call { callee, type_args, args, opt } => {
+            f.link(a, callee, mut ways)
+            f.walk_all(a, type_args)
+            if opt { f.link_end(mut ways) }
+            f.walk_all(a, args)
+            f.may_throw()
+        }
+        .NonNull(inner) => f.link(a, inner, mut ways)
+        _ => f.walk(a, id)
+    }
+}
+
+priv fn Flow.link_end(mut f: Flow, mut ways: Vec<Vec<u64>>) {
+    ways.push(f.now.clone())
+    f.cut()
+}
+
+/// The sides of a `&&`, `||` or `??`, or of an assignment with one of them.
+priv fn sides_of(a: syntax.Ast, id: u32) -> Option<(syntax.Op, u32, u32)> {
+    match a.nodes[bare(a, id)].data {
+        .Binary { op, left, right } | .Assign { op, left, right } => if op is .And | .Or | .Nullish { .Some((op, left, right)) } else { .None }
+        _ => .None
+    }
+}
+
+/// The condition `id`, and where it leads.
+priv fn Flow.fork(mut f: Flow, a: syntax.Ast, id: u32) -> Fork {
+    let out = f.fork_sides(a, id)
+    f.give_choice(a, id)
+    out
+}
+
+/// What `a ||= b` and its kin give.
+priv fn Flow.give_choice(mut f: Flow, a: syntax.Ast, id: u32) {
+    if a.nodes[bare(a, id)].data is .Assign { op: .And | .Or | .Nullish, left, right } { f.give(a, left, .Some(right)) }
+}
+
+priv fn Flow.fork_sides(mut f: Flow, a: syntax.Ast, id: u32) -> Fork {
+    let .Some(sides) = sides_of(a, id) else {
+        f.walk(a, id)
+        return Fork { yes: [f.now.clone()], no: [f.now.clone()], none: [f.now.clone()] }
+    }
+    let (op, left, right) = sides
+    let out = f.fork(a, left)
+    // The way to the right side. The others go past it.
+    let on: Vec<Vec<u64>> = []
+    if op == syntax.Op.And {
+        on = std.mem.take(mut out.yes)
+    } else if op == syntax.Op.Or {
+        on = std.mem.take(mut out.no)
+        if sides_of(a, left) is .None { out.none.clear() }
+    } else {
+        on = std.mem.take(mut out.none)
+    }
+    f.go_on(on)
+    let second = f.fork(a, right)
+    out.yes.append_move(std.mem.take(mut second.yes))
+    out.no.append_move(std.mem.take(mut second.no))
+    out.none.append_move(std.mem.take(mut second.none))
+    out
+}
+
+/// [[Flow.fork]] where only the value counts.
+priv fn Flow.settle(mut f: Flow, a: syntax.Ast, id: u32) {
+    let ends = f.fork_sides(a, id)
+    let ways = std.mem.take(mut ends.yes)
+    ways.append_move(std.mem.take(mut ends.no))
+    f.go_on(ways)
+    f.give_choice(a, id)
+}
+
+// ---- Statements ----
+
+priv fn Flow.branch(mut f: Flow, a: syntax.Ast, cond: u32, yes: u32, no: Option<u32>) {
+    let ends = f.fork(a, cond)
+    f.go_on(std.mem.take(mut ends.yes))
+    f.walk(a, yes)
+    let ways: Vec<Vec<u64>> = [f.now.clone()]
+    if no is .Some(other) {
+        f.go_on(std.mem.take(mut ends.no))
+        f.walk(a, other)
+        ways.push(f.now.clone())
+    } else {
+        ways.append_move(std.mem.take(mut ends.no))
+    }
+    f.go_on(ways)
+}
+
+/// Begins a loop, whose `continue` leads to `to`.
+priv fn Flow.enter_loop(mut f: Flow, to: Vec<u64>, is_of: bool) {
+    f.loops.push(Turning { to: to.clone(), waiting: Meeting { lanes: f.now.len() }, is_of })
+}
+
+/// A place for what leaves a loop or a `switch` by `break`.
+priv fn Flow.expect_breaks(mut f: Flow) { f.breaks.push(Meeting { lanes: f.now.len() }) }
+
+/// Goes on behind the loop or the `switch`.
+priv fn Flow.meet_breaks(mut f: Flow) {
+    let ways = take_breaks(mut f.breaks)
+    f.go_on(ways)
+}
+
+priv fn take_breaks(mut breaks: Vec<Meeting>) -> Vec<Vec<u64>> {
+    let at = breaks.len() - 1
+    let ways = std.mem.take(mut breaks[at].ways)
+    breaks.truncate(at)
+    ways
+}
+
+/// Where the condition of a loop ends the loop, unless it is always true.
+priv fn Flow.end_loop(mut f: Flow, a: syntax.Ast, cond: u32, move ways: Vec<Vec<u64>>) {
+    let at = f.breaks.len() - 1
+    if !is_endless(a, cond) { f.breaks[at].ways.append_move(move ways) }
+}
+
+/// `continue`.
+priv fn Flow.turn(mut f: Flow) {
+    if f.loops.len() == 0 || !f.is_running() { return }
+    let at = f.loops.len() - 1
+    if f.loops[at].to.len() == 0 {
+        let lanes = f.loops[at].waiting.lanes
+        let way = f.narrowed(lanes)
+        f.loops[at].waiting.ways.push(way)
+        return
+    }
+    let from = f.now.clone()
+    let to = f.loops[at].to.clone()
+    f.lead(from, to)
+    if f.loops[at].is_of { f.break_out() }
+}
+
+/// The body of a loop, whose end and whose `continue` lead to `to`.
+priv fn Flow.walk_body(mut f: Flow, a: syntax.Ast, body: u32, to: Vec<u64>, is_of: bool) {
+    f.enter_loop(to, is_of)
+    f.walk(a, body)
+    f.loops.truncate(f.loops.len() - 1)
+    let end = f.now.clone()
+    f.lead(end, to)
+}
+
+priv fn Flow.while_loop(mut f: Flow, a: syntax.Ast, cond: u32, body: u32) {
+    f.expect_breaks()
+    f.cut()
+    let top = f.now.clone()
+    let ends = f.fork(a, cond)
+    f.end_loop(a, cond, std.mem.take(mut ends.no))
+    f.go_on(std.mem.take(mut ends.yes))
+    f.walk_body(a, body, top, false)
+    f.meet_breaks()
+}
+
+priv fn Flow.do_loop(mut f: Flow, a: syntax.Ast, body: u32, cond: u32) {
+    f.expect_breaks()
+    f.cut()
+    let start = f.now.clone()
+    f.enter_loop([], false)
+    f.walk(a, body)
+    let at = f.loops.len() - 1
+    let ways = std.mem.take(mut f.loops[at].waiting.ways)
+    f.loops.truncate(at)
+    if ways.len() > 0 {
+        ways.push(f.now.clone())
+        f.go_on(ways)
+    }
+    let ends = f.fork(a, cond)
+    f.end_loop(a, cond, std.mem.take(mut ends.no))
+    for way in ends.yes { f.lead(way, start) }
+    f.meet_breaks()
+}
+
+priv fn Flow.for_loop(mut f: Flow, a: syntax.Ast, init: Option<u32>, cond: Option<u32>, update: Option<u32>, body: u32) {
+    f.expect_breaks()
+    f.walk_some(a, init)
+    // The ways into the body, and where it goes when it is done, if that is not itself.
+    let ways: Vec<Vec<u64>> = [f.now.clone()]
+    let back: Vec<u64> = []
+    if cond is .Some(tested) {
+        f.cut()
+        back = f.now.clone()
+        let ends = f.fork(a, tested)
+        f.end_loop(a, tested, std.mem.take(mut ends.no))
+        ways = std.mem.take(mut ends.yes)
+    }
+    if update is .Some(step) {
+        f.jump()
+        let start = f.now.clone()
+        f.walk(a, step)
+        let end = f.now.clone()
+        if cond is .Some(_) { f.lead(end, back) } else { ways.push(end.clone()) }
+        back = move start
+    }
+    f.go_on(ways)
+    if back.len() == 0 { back = f.now.clone() }
+    f.walk_body(a, body, back, false)
+    f.meet_breaks()
+}
+
+priv fn Flow.for_of_loop(mut f: Flow, a: syntax.Ast, init: u32, expr: u32, body: u32) {
+    f.expect_breaks()
+    let before = f.now.clone()
+    f.jump()
+    let start = f.now.clone()
+    if a.nodes[init].data is .Var { .. } { f.walk(a, init) } else { f.walk_target(a, init) }
+    let named = f.now.clone()
+    f.go_on([before])
+    f.walk(a, expr)
+    let end = f.now.clone()
+    f.lead(end, start)
+    f.break_out()
+    f.go_on([named])
+    f.walk_body(a, body, start, true)
+    f.break_out()
+    f.meet_breaks()
+}
+
+priv fn Flow.walk_switch(mut f: Flow, a: syntax.Ast, expr: u32, cases: Vec<u32>) {
+    f.expect_breaks()
+    f.walk(a, expr)
+    if !cases.any({ one => a.nodes[one].data is .Case { cond: .Some(_), .. } }) {
+        // Nothing is asked: a `default` alone just runs.
+        f.walk_all(a, cases)
+        if f.breaks[f.breaks.len() - 1].ways.len() == 0 {
+            f.breaks.truncate(f.breaks.len() - 1)
+            return
+        }
+        f.break_out()
+        f.meet_breaks()
+        return
+    }
+    // Where the last question ends, and the last body.
+    let tested = f.now.clone()
+    let ran: Vec<Vec<u64>> = []
+    // What a `default` before other cases runs: it waits until all of them were asked.
+    let waits = false
+    let fallback: Vec<u64> = []
+    for i in 0..cases.len() {
+        let .Case { cond, stmts } = a.nodes[cases[i]].data else { continue }
+        f.now = tested.clone()
+        if i > 0 { f.cut() }
+        f.walk_some(a, cond)
+        tested = f.now.clone()
+        let is_early = cond is .None && i + 1 < cases.len()
+        if is_early {
+            waits = true
+            f.jump()
+            let own = f.now.clone()
+            for way in ran { f.lead(way, own) }
+        } else {
+            let ways = std.mem.take(mut ran)
+            ways.push(tested.clone())
+            f.go_on(ways)
+        }
+        if waits && stmts.len() > 0 {
+            waits = false
+            fallback = f.now.clone()
+        }
+        f.walk_all(a, stmts)
+        ran = [f.now.clone()]
+    }
+    f.break_out()
+    let ends_open = a.nodes[cases[cases.len() - 1]].data is .Case { cond: .Some(_), .. }
+    if ends_open {
+        f.now = tested.clone()
+        if fallback.len() > 0 { f.lead(tested, fallback) } else { f.break_out() }
+    }
+    f.meet_breaks()
+}
+
+priv fn Flow.walk_try(mut f: Flow, a: syntax.Ast, body: u32, handler: Option<u32>, last: Option<u32>) {
+    let lanes = f.now.len()
+    let own = f.tries.len()
+    f.tries.push(Trying { has_last: last is .Some(_), lanes })
+    f.tried.push((a.nodes[body].start, a.nodes[body].end))
+    f.walk(a, body)
+    let end = f.now.clone()
+    if handler is .Some(caught) {
+        let ways = std.mem.take(mut f.tries[own].thrown)
+        ways.push(end.clone())
+        f.tries[own].part = .Handler
+        f.go_on(ways)
+        f.walk(a, caught)
+        let before = end.clone()
+        end = f.now.clone()
+        let after = f.now.clone()
+        f.go_on([before, after])
+    }
+    if last is .Some(always) { f.walk_last(a, own, end, always) }
+    f.tries.truncate(own)
+}
+
+/// The block `always` of the `finally` of `own`. `end` is where the block before it ends.
+priv fn Flow.walk_last(mut f: Flow, a: syntax.Ast, own: u64, end: Vec<u64>, always: u32) {
+    let lanes = f.now.len()
+    f.tries[own].part = .Last
+    let returned = std.mem.take(mut f.tries[own].returned)
+    let thrown = std.mem.take(mut f.tries[own].thrown)
+    let can_return = returned.len() > 0
+    let can_throw_on = thrown.len() > 0
+    if !can_return && !can_throw_on {
+        f.walk(a, always)
+        return
+    }
+    let ways: Vec<Vec<u64>> = [end.clone()]
+    ways.append_move(move returned)
+    ways.append_move(move thrown)
+    f.cut()
+    let leaving = f.meet(ways, lanes)
+    f.now.append_copy(leaving)
+    f.walk(a, always)
+    let stays = [f.now[i] for i in 0..lanes]
+    let leaves = [f.now[lanes + i] for i in 0..lanes]
+    f.now = move leaves
+    if can_return { f.leave(false) }
+    if can_throw_on { f.leave(true) }
+    f.now = move stays
+}

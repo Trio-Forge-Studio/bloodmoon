@@ -21,7 +21,7 @@ priv fn written_name(a: syntax.Ast, p: Prop) -> str { if declared_key(a, p.decl)
 pub fn Checker.interface_rules(mut c: Checker, a: syntax.Ast, id: u32, name: u32, members: Vec<u32>) {
     let sym = c.b.of[name]
     if sym == NO_SYM { return }
-    let first = c.b.syms[sym].decls[0] == id
+    let first = first_interface(c.b, a, sym) == id
     let round = c.goes_round(a, sym, name)
     if first && !round && c.extends_right(a, sym, name) { c.check_indexes(a, id, sym, c.instance_of(a, sym)) }
     c.check_bases(a, sym)
@@ -31,6 +31,14 @@ pub fn Checker.interface_rules(mut c: Checker, a: syntax.Ast, id: u32, name: u32
     for m in members { c.untyped_setter(a, members, m) }
     c.same_everywhere(a, sym, members)
     if first { c.twice_indexed(a, c.ops.members[c.list_members(a, sym)].indexes.clone()) }
+}
+
+/// The first interface among what declares `sym`, which may be a class too.
+priv fn first_interface(b: Bound, a: syntax.Ast, sym: u32) -> u32 {
+    for d in b.syms[sym].decls {
+        if a.nodes[d].data is .Interface { .. } { return d }
+    }
+    b.syms[sym].decls[0]
 }
 
 /// Checks an object type written in place.
@@ -221,10 +229,16 @@ priv fn Checker.bases_agree(mut c: Checker, a: syntax.Ast, sym: u32, name: u32, 
     let this = c.self_type(a, sym)
     let m = c.list_members(a, sym)
     let found: Map<str, (Prop, u32)> = Map.new()
+    // The members of a class of the same name.
+    let written: Set<str> = Set.new()
+    if c.b.syms[sym].kind is .Class {
+        let own = c.own_shape(a, sym)
+        for p in c.t.shapes[own].props { let _ = written.insert(p.name.clone()) }
+    }
     let agree = true
     for base in bases {
         for p in c.gather(a, base, this, true) {
-            if c.ops.members[m].at.contains(p.name) { continue }
+            if c.ops.members[m].at.contains(p.name) || written.contains(p.name) { continue }
             let .Some(old) = found.lookup(p.name) else {
                 found.insert(p.name.clone(), (p.clone(), base))
                 continue
@@ -352,6 +366,10 @@ pub fn Checker.signature_writable(mut c: Checker, a: syntax.Ast, target: u32) ->
         _ => { return true }
     }
     let base = c.non_null(c.node_ty[object])
+    if a.nodes[target].data is .Index { .. } && c.is_generic_index(a, by) && c.t.kinds[base] is .Mapped { node, .. } && c.map_root(a, node).readonly is .Add && c.fits_keys(a, base, by) {
+        c.report(target, 2542, "Index signature in type '${c.shown(a, base)}' only permits reading.")
+        return true
+    }
     if base != ANY && c.is_generic_object(a, base) && !(c.t.kinds[base] is .Param { name: "this", .. }) {
         let limit = c.apparent(a, base)
         for key in c.t.parts(by) {
@@ -442,6 +460,18 @@ priv fn Checker.check_static_indexes(mut c: Checker, a: syntax.Ast, id: u32, sym
         let held = c.own_type(p)
         for i in all {
             if c.key_applies(a, by, i.key) && !c.assignable(a, held, i.ty) { c.no_index_fit(a, m, p, held, i) }
+        }
+    }
+    for x in all {
+        for i in all {
+            if x.key == i.key || !c.key_applies(a, x.key, i.key) || c.assignable(a, x.ty, i.ty) { continue }
+            let at: Option<u32> = .None
+            for by in [i.key, x.key] {
+                for m in members {
+                    if a.nodes[m].data is .MIndex { key, is_static: true, .. } && c.t.parts(c.type_node(a, key)).contains(by) { at = .Some(m) }
+                }
+            }
+            if at is .Some(node) { c.report(node, 2413, "'${c.shown(a, x.key)}' index type '${c.shown(a, x.ty)}' is not assignable to '${c.shown(a, i.key)}' index type '${c.shown(a, i.ty)}'.") }
         }
     }
 }
