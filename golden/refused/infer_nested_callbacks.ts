@@ -13,10 +13,10 @@ declare function props<K, V>(x: PromiseLike<Map<K, PromiseLike<V> | V>>): Promis
 declare function f<V>(x: PromiseLike<PromiseLike<V> | V>): V; const x: typeof n = f(null! as Promise<Promise<string>>);
 declare function f<V>(x: PromiseLike<V[]>): V; const x: typeof n = f(null! as Promise<Promise<string>[]>);
 declare function f<V>(x: PromiseLike<(PromiseLike<V> | V)[]>): V; const x: typeof n = f(null! as Promise<Promise<string>[]>);
-declare function f<V>(x: PromiseLike<PromiseLike<V>>): V; const x: typeof n = f(null! as Promise<Promise<string>>);
+declare function f<V>(x: PromiseLike<PromiseLike<V>>): V; const x: typeof n = f(null! as Promise<Promise<string>>); // wording: the `this` of `then` is written out
 declare function f<V>(x: PromiseLike<V> | V): V; const x: typeof n = f(null! as Promise<string>);
 declare function f<V>(x: { a: PromiseLike<V> | V }): V; const x: typeof n = f(null! as { a: Promise<string> });
-declare function f<K, V>(x: PromiseLike<Map<K, PromiseLike<V>>>): V; const x: typeof n = f(null! as Promise<Map<number, Promise<string>>>);
+declare function f<K, V>(x: PromiseLike<Map<K, PromiseLike<V>>>): V; const x: typeof n = f(null! as Promise<Map<number, Promise<string>>>); // wording: the `this` of `then` is written out
 declare function f<V>(x: PromiseLike<[PromiseLike<PromiseLike<V>>]>): V; const x: typeof n = f(null! as Promise<[Promise<Promise<string>>]>);
 declare function f<V>(x: Like<Like<V> | V>): V; const x: typeof n = f(null! as Prom<Prom<string>>);
 declare function f<V>(x: Like<Like<V>>): V; const x: typeof n = f(null! as Prom<Prom<string>>);
