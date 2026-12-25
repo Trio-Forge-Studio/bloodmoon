@@ -114,11 +114,18 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     }
     let shown: Map<str, str> = Map.new()
     let asked: Map<str, u32> = Map.new()
+    // Those of one file come together.
+    let from = ""
+    let at: u32 = 0
     for l in r.links {
-        let at = r.index.lookup(l.from) ?? 0
+        if l.from != from {
+            from = l.from.clone()
+            at = r.index.lookup(from) ?? 0
+        }
         if r.index.lookup(l.to.real) is .Some(to) { r.ast.files[at].links.insert(l.name.clone(), to) }
         shown.insert("${l.from}\n${l.name}", l.to.shown.clone())
-        if asked.contains(l.to.real) { continue }
+        // A file without a tree has no string to point at.
+        if r.ast.is_left(at.to_u64()) || asked.contains(l.to.real) { continue }
         for s in r.ast.specs(at.to_u64()) {
             if r.ast.spec_text(s) != l.name { continue }
             asked.insert(l.to.real.clone(), s)
@@ -127,10 +134,13 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     }
     // Where elements are left as they are, or are none, a name of two parts is any name.
     if !(c.text("jsx") is "react" | "react-jsx" | "react-jsxdev") { r.ast.problems = r.ast.problems.filter { p => p.code != 2639 } }
+    let json_modules = c.is_on("resolveJsonModule")
+    let interop = c.is_on("esModuleInterop")
+    let rules = rules_of(c)
     for i in r.order {
-        r.ast.files[i].json_modules = c.is_on("resolveJsonModule")
-        r.ast.files[i].interop = c.is_on("esModuleInterop")
-        r.ast.files[i].rules = rules_of(c)
+        r.ast.files[i].json_modules = json_modules
+        r.ast.files[i].interop = interop
+        r.ast.files[i].rules = rules
     }
     let turns = if r.changed.len() == 0 { turns(r.ast, r.order, c.files, mut r.loader) } else { [] }
     finder = move r.finder
