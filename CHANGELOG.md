@@ -2,6 +2,18 @@
 
 ## 0.1.0-alpha.3
 
+- Bloodmoon itself runs faster: builds of our benchmark games took 12 to 21 % less processor time on Linux. In watch mode,
+  the build after a save looks at far fewer files: 0.68 s instead of 0.82 s for a game of 2,401 files on Windows.
+- After a Bloodmoon build, roblox-ts with `incremental` or `composite` builds everything once instead of leaving old Luau
+  in place. So you can go back to roblox-ts in the same folder without deleting anything.
+- It follows `erasableSyntaxOnly` in `tsconfig.json`.
+- Optional chains over unions that have a name, and fields named by a `unique symbol`, no longer give errors that roblox-ts does
+  not have. Some wrong programs that 0.1.0-alpha.2 let through are refused, as by roblox-ts: an abstract field read in a
+  constructor, or `new` on a union with an abstract class.
+- With `declarationMap`, imports are marked in the maps as roblox-ts marks them. With Flamework, "go to definition" now leads to
+  the right line of your source; roblox-ts's own maps lead a few lines off there.
+- A file that somebody put into a folder the last build made is removed by the next build, as by roblox-ts.
+- `bloodmoon fmt` formats import attributes, `with { … }`, as Prettier does.
 - `bloodmoon lint` takes rules of a project's own, in `lint.own` of `bloodmoon.json`: a piece of code with holes, the types that
   the holes need, and what to say.
 - `bloodmoon lint --fix` checks the whole project before it writes, and takes back what would bring a new type error. The fixes
