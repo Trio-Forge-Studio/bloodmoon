@@ -18,6 +18,8 @@
 - Rules of a project's own can ask what stands elsewhere in the same file, with `elsewhere` and `not elsewhere`, and take a list
   of patterns for each condition. Two more [rules to copy](docs/lint-examples.md) use it: `parent-last` and
   `players-already-there`.
+- Their patterns can say what a class `extends` and `implements`. One more rule to copy uses it, `component-outlived`: a
+  component of Flamework that listens to a service and may go on doing so when it is destroyed.
 
 ## 0.1.0-alpha.3
 
