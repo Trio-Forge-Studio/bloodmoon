@@ -91,3 +91,11 @@ abstract class A { abstract accessor p: string; constructor() { print(this.p); }
 class A { m(@d x: number) {} } class B { @e m(): void; m(x?: 1) {} }
 const v = class { @d m() {} @e x = 1; };
 class A<T> { static f = (x: T) => { const y: T[] = [1]; return y; }; }
+declare const b: unique symbol; declare const o: { [b]?: number }; if (o[b] !== undefined) { const n: number = o[b]; }
+namespace N { export declare const b: unique symbol; } declare const o: { [N.b]?: number }; if (o[N.b] !== undefined) { const n: number = o[N.b]; }
+namespace N { export const k = "a"; } declare const o: { a?: number }; if (o[N.k] !== undefined) { const n: number = o.a; }
+type S = { d: number } | { d: string }; declare const s: S; if (s) { const t = s; let n: number = t?.d; }
+class C { x; accessor x = 1; }
+class C { accessor x; accessor x; }
+type T4 = [string, number]; class C implements T4 { a = 1; }
+type F = { a: number }; class C implements F { a = "b"; }
