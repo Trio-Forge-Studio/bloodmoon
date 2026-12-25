@@ -72,6 +72,7 @@ says of a branch, type parameters that narrow as the union they are bounded by, 
 also over enums, classes and namespaces, indexed access, `keyof`, template literal types, `Uppercase` and its like as
 JavaScript changes the case of text, strings with half of a character (`"\uD83D"`), `unique symbol`, every form of tuple, `this`
 types and guards, `in` and `out` marks, recursive aliases up to TypeScript's limit (TS2589), types that grow each time, and merged interfaces.
+`string & {}`, `number & {}` and the like stay types of their own, so `"a" | (string & {})` keeps its `"a"`, also as the keys of a `Record`.
 Every alias of `@rbxts/compiler-types/types/typeUtils.d.ts` gives TypeScript's answer. The types a
 program writes are checked whether it uses them or not: the bounds of their arguments, the keys
 they ask for, and the order of a tuple's elements. Interfaces must fit what they extend, their
@@ -200,8 +201,8 @@ Bloodmoon refuses those.
   `verbatimModuleSyntax` and the other options `project/options.blood` lists. Of those of `strict`,
   only `strictNullChecks` cannot be turned off.
 - Properties of functions whose names a constant or a symbol holds (`f[key] = 1`).
-- Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class or
-  function after a namespace of its name.
+- Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class
+  after a namespace and an interface of its name.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
   `golden/refused` ends with a comment that says so.
 
