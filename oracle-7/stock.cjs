@@ -5,6 +5,9 @@
 //   six-this  the order of 7.1.2 alone: against the first, the files that need the receivers of 5.9.3
 //   shipped   6.0.3 with `stableTypeOrdering`, and nothing else
 //   five      5.9.3, of oracle/
+// PAST names a JSON file with the errors of 7.1.2, `{ "src/a.ts": ["TS2322:120", ...] }`: the end of a path, as much of it as tells the file
+// from others, then code and place in the text. An error 6.0.3 has besides them is left out for the files it names, so that their Luau
+// is written where 7.1.2 takes what 6.0.3 refuses.
 const fs = require("node:fs");
 const Module = require("node:module");
 const path = require("node:path");
@@ -40,5 +43,18 @@ Module._extensions[".js"] = (module, file) => {
 	change("var noUncheckedSideEffectImports = compilerOptions.noUncheckedSideEffectImports !== false;", "var noUncheckedSideEffectImports = compilerOptions.noUncheckedSideEffectImports === true;");
 	change("return target ?? 12 /* LatestStandard */;", "return target ?? 1 /* ES5 */;");
 	change("} else if (options.configFilePath) {\n    commonSourceDirectory = getDirectoryPath", "} else if (options.composite && options.configFilePath) {\n    commonSourceDirectory = getDirectoryPath");
+	// Errors that only 6.0.3 has don't keep a file from being written.
+	if (process.env.PAST) {
+		const at = "function getPreEmitDiagnostics(program, sourceFile, cancellationToken) {";
+		change(at, `${at}
+  const known = JSON.parse(require("node:fs").readFileSync(process.env.PAST, "utf8"));
+  return beforePast(program, sourceFile, cancellationToken).filter(d => {
+    const file = d.file && "/" + d.file.fileName.replaceAll("\\\\", "/");
+    const told = file && known[Object.keys(known).filter(k => file.endsWith("/" + k)).sort((a, b) => b.length - a.length)[0]];
+    return !told || d.category !== 1 || told.includes("TS" + d.code + ":" + d.start);
+  });
+}
+function beforePast(program, sourceFile, cancellationToken) {`);
+	}
 	module._compile(text, file);
 };
