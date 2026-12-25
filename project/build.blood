@@ -238,6 +238,15 @@ priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> (
     }
     // What is refused from here on may hang on any of these as well.
     for path in leaving.same.items_view() { held.unread.use(path) }
+    // A tree whose text is known to be that of its file is one of the file as it is now.
+    for path in site.config.files {
+        if unwritten.contains(path) || read.contains(path) || leaving.has(path) { continue }
+        let stands = if kept.get_view(path) is .Some(tree) { held.unread.holds(path, known_digest(tree.files[0].text)) } else { false }
+        if !stands { continue }
+        held.unread.use(path)
+        let tree = kept.remove(path)
+        if move tree is .Some(one) { read.insert(path.clone(), move one) }
+    }
     if site.options.hands() == 1 { return (library_of(site.config, .Some(roblox), mut held)?, Trees { read: move read, kept: move kept }, move leaving) }
     let own = Ahead.new([f.clone() for f in site.config.files if !unwritten.contains(f) && !read.contains(f) && !leaving.has(f)], move kept)
     let (known, found) = scope {
@@ -607,8 +616,9 @@ priv fn set_of(files: Vec<u64>) -> Set<u64> {
 /// The files to compile, by the paths `turns` has for them.
 priv fn in_turn(p: Program, turns: Vec<str>) -> Vec<u64> {
     let out = places_of(p, turns)
+    let seen = set_of(out)
     for i in p.order {
-        if !out.contains(i) { out.push(i) }
+        if !seen.contains(i) { out.push(i) }
     }
     out
 }

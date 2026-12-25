@@ -198,14 +198,16 @@ should be, with 1 when one is not, which it tells at its place in `bloodmoon.jso
 
 - Names, `this`, `super`, strings, numbers, `true`, `false`, `null`, templates, arrays and objects.
 - Members, `a[b]`, calls, `new`, operators, assignments, `a ? b : c`, `as` and `!`.
-- Functions, arrow functions, and classes with their methods and fields, but not with a `constructor`, `get` or `set`, nor
-  what a class `extends`.
+- Functions, arrow functions, and classes with what they extend and implement, their methods and fields, but not with a
+  `constructor`, `get` or `set`.
 - `const`, `let`, `if`, `while`, `for (… of …)`, `return`, `throw` and blocks.
 - Names of types, such as `any` in `$X as any`.
 
 Anything else is not supported yet, and the linter says so. `$$$` can also stand for statements, for the items of an array or the
 members of an object, once in each list, and others can follow it. The members of an object can be in any order, and so
-can those of a class, which may have more than the pattern says.
+can those of a class, which may have more than the pattern says: `class $_ { }` fits each class, and
+`class $_ extends BaseComponent { }` also one that extends `BaseComponent<Attributes, Part>`. Only the class that is named
+there counts: one that extends a class of yours, which extends `BaseComponent`, is not found.
 
 A mistake in a rule ends the run with 2 before any file is looked at, and is told at its place:
 
@@ -493,11 +495,15 @@ src/a.ts: the fixes in this file were taken back, since they would bring an erro
 ```
 
 The problems are still reported. Errors that were there before stay, and hold nothing back. When a fix gives one of them
-another text, it counts as new. So does what is refused in a file that had a type error before the fixes: nobody can tell
-whether it was there already.
+another text, it counts as new, unless only the number in a name such as `[Symbol.123]` or `@@123` changed. What is refused
+in a file that had a type error before the fixes counts as new too: nobody can tell whether it was there already.
 
 What is refused is only looked for in a project without a type error, as in a build. When a type error is left after the
 fixes, `--fix` checks the types alone, and the next errors show once that one is gone.
+
+One fix can make room for another, so `--fix` goes over a file again after its fixes, ten times at most, as ESLint does. A
+chain of more than ten `else if`, which `no-else-return` takes apart with `allowElseIf: false`, needs a second `--fix` for
+the rest.
 
 `--fix` does not look for:
 

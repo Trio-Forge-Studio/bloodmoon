@@ -169,6 +169,25 @@ test "errors that were there before do not hold a fix back" {
     }
 }
 
+test "an error whose type is shown with the number of a symbol does not hold a fix back" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up("\"recommended\": false, \"rules\": { \"prefer-const\": \"error\" }")?
+        let options = std.sys.Fs.read_text("/work/game/tsconfig.json")?
+        put("tsconfig.json", options.replace("\"strict\": true", "\"strict\": true, \"jsx\": \"react\", \"jsxFactory\": \"Kit.make\""))?
+        // The children are a field named by a symbol, which is declared behind what the fixes make shorter.
+        put("src/kit.d.ts", "declare namespace Kit {\n\tconst Kids: unique symbol;\n\tfunction make(this: void, ...all: unknown[]): JSX.Element;\n}\ndeclare namespace JSX {\n\tinterface Element { tag: string }\n\tinterface ElementChildrenAttribute { [Kit.Kids]: {} }\n\tinterface IntrinsicElements { box: { [Kit.Kids]?: string } }\n}\n")?
+        let view = "export const view = <box><box /><box /></box>;\n"
+        let member = "abstract class A { abstract [Kit.Kids]: string }\nexport class B extends A { }\n"
+        let given = [("src/a.ts", "export const a = 2 + 0;\n"), ("src/view.tsx", "${view}export const b = 2 + 0;\n"), ("src/z.ts", "${member}export const c = 2 + 0;\n")]
+        let done = spoil(given, [])?
+        // Nothing is lowered in a program with an error of types, so that error is there.
+        assert done.notes.len() == 0 && done.lowered == 0
+        assert std.sys.Fs.read_text("/work/game/src/a.ts")? == "export const a = 2;\n"
+        assert std.sys.Fs.read_text("/work/game/src/view.tsx")? == "${view}export const b = 2;\n"
+        assert std.sys.Fs.read_text("/work/game/src/z.ts")? == "${member}export const c = 2;\n"
+    }
+}
+
 test "a fix is taken back in a project whose own rules have types" {
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
         set_up("\"recommended\": false, \"own\": { \"game/no-coin\": { \"find\": \"drop($$X)\", \"types\": { \"$$X\": \"import('./src/b').Coin\" }, \"message\": \"$$X is a coin.\" } }")?
