@@ -361,3 +361,25 @@ build, then memory.
   The others say the same.
 - Noise: the very same work on the first group's thread took 0.22 to 1.26 s of CPU from run to run, and its minimum is
   what one core takes. With several threads a median cannot judge 5 %: compare minimums too, and do 15 runs or more.
+- 2026-12-25, Linux, plain games, 3871d9f7 with `--cores N`, medians in turns, as ratios to one core (time / CPU / peak). Large, 11 full
+  builds: two 0.77 / 1.11 / 1.16, three 0.68 / 1.25 / 1.33, four 0.71 / 1.49 / 1.42 (one: 225 MiB). Hub edit on large, new process,
+  9 runs: two 0.81 / 1.21 / 1.27 (219 → 279 MiB); watch mode, 8 runs: 0.80 / 1.13 / 1.29 (261 → 336 MiB). Medium, 11 full builds: two
+  0.85 / 1.49 / 1.22. So two groups for large programs only: #463, a draft. The size where they begin to pay is not measured.
+- **Never compare seconds of two series on a rented machine.** The same program (3871d9f7) took 6.16 s for a full build of large in the
+  night and 2.64 s the next morning, with the same load beside it. In one series, in turns, the ratios hold: two groups
+  0.77 / 1.11 then, 0.74 / 1.07 on af283052 (4 builds each). Keep a fixed program in every series as a check.
+- How glibc hands out memory, set by environment from the start of the program, full builds of large on af283052, 6 of each in turns with the
+  usual setting, **a busy machine (load 3 to 12): a first direction, the CPU is only a hint**:
+
+  | groups | setting | peak | median CPU |
+  |---|---|---|---|
+  | 2 | trim threshold 64 MiB | 260 → 240 MiB | 2.79 → 2.87 s |
+  | 2 | 2 arenas, trim threshold 64 MiB | 256 → 226 MiB | 2.97 → 3.02 s |
+  | 2 | 1 arena, trim threshold 64 MiB | 260 → 228 MiB | 3.15 → 3.16 s |
+  | 1 | trim threshold 64 MiB | 216 → 203 MiB | 2.62 → 2.69 s |
+
+  With one group that is no clear win, so it was left out.
+- Setting any of these thresholds also stops glibc from raising the other: with the trim threshold set at the start, blocks from 128 KiB on
+  always go back to the system. Set where a build splits, that limit may have grown while files were read, so the saving may be smaller
+  there, and both have to be set. Not measured. It is not built either: Blood lets a C function (`mallopt`) be provided only in `main`, and
+  to hand it down to the split some 13 functions and over a hundred `provide` lines of tests would have to name it.
