@@ -159,11 +159,24 @@ function tree(all, id) {
 	return { Name, ClassName, Properties, Metadata, Children: below.sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : 1)) };
 }
 
+const linkOf = at => {
+	try {
+		return fs.readlinkSync(at);
+	} catch {
+		return "";
+	}
+};
 const expect = (is, why) => {
 	if (!is) throw new Error(why);
 };
 
 const CASES = {
+	async "the compiler is told of changes"(s) {
+		// Where it is not, it asks for the time of every file again and again, and does not say so.
+		if (process.platform !== "linux") return;
+		const told = () => fs.readdirSync(`/proc/${s.process.pid}/fd`).filter(fd => linkOf(`/proc/${s.process.pid}/fd/${fd}`) === "anon_inode:inotify").length;
+		expect(told() === 2, `${told()} of the two that wait for files, the compiler and the server, are told by the system`);
+	},
 	async "one file"(s) {
 		for (let i = 2; i < 12; i++) {
 			s.put({ "src/shared/deep/c.ts": `export const c = ${i};\n` });

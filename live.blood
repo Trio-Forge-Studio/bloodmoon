@@ -36,6 +36,12 @@ priv fn project_to_serve(words: Vec<str>) -> str needs { std.sys.Fs } fails { pr
     found ?? config.dir
 }
 
+/// One build that hands over what it writes. The layer is not around the waiting as well: the system tells of changes only to
+/// who asks it directly, and Blood says there is no such thing when a layer is between.
+priv fn next_handed(mut r: project.Rounds, handed: std.sync.Shared<std.sync.Mutex<place.serve.Handed>>, bell: std.sys.Waker) -> Option<Vec<project.Asked>> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    provide { place.serve.Passing(handed.share(), bell.share()) } { r.next() }
+}
+
 /// Builds the project after each change, and serves it to Studio. Answers the exit status.
 priv fn build_and_serve(args: Vec<str>, style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
     let (words, for_server) = split_words(args)
@@ -48,6 +54,7 @@ priv fn build_and_serve(args: Vec<str>, style: report.Style) -> u8 needs { std.s
             .Ok(asked) => asked
             .Err(text) => fail place.Wrong { text }
         }
+        let r = project.Rounds.new(words, ".", style, project.own_stamp())?
         // What is wrong with the port should not wait for the first build.
         let hosts = place.serve.hosts_of(asked, place.files.settings_at(path)?)?
         let at = place.serve.listen(hosts)?
@@ -64,8 +71,9 @@ priv fn build_and_serve(args: Vec<str>, style: report.Style) -> u8 needs { std.s
             let server = fork {
                 if slot.with({ mut s => s.take() }) is .Some(own) { place.serve.stand_by(path, move own, bell, at, hosts, handed) }
             }
+            project.in_rounds(r.home.clone(), r.polls, { => next_handed(mut r, handed, bell) })
             // Only the system knows how to stop a server that waits.
-            std.os.exit(provide { place.serve.Passing(handed.share(), bell.share()) } { project.keep_building(words, ".", style, project.own_stamp()) })
+            std.os.exit(1)
             std.tasks.Task.join_ok(move server)
         }
         ""

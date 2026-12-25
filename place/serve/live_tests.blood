@@ -48,15 +48,13 @@ test "all that a build writes without a pause is one change" {
             // Nothing new, nothing said.
             let _ = std.sys.Fs.exists(dir)?
             assert !is_rung(mut poll)?
-            put("$dir/notes", "for the next build")?
         }
-        assert is_rung(mut poll)?
         // Who heard of one of them from the system takes the others along.
         assert changed(.Some(["$dir/out/a.luau"]), handed, shown, bell).is_new
         assert !changed(.Some([]), handed, shown, bell).is_new
         shown.with { mut s =>
             let .Some(all) = s.session.since(0) else { assert false; return }
-            assert all.len == 1 && all[0].build == 2
+            assert all.len == 1 && all[0].build == 1
             assert all[0].updated.len() == 3 && all[0].added.len() == 1 && all[0].removed.len() == 1
         }
         // A file of no node is of no matter, unless a project file names its place.
@@ -66,5 +64,30 @@ test "all that a build writes without a pause is one change" {
         }
         std.sys.Fs.make_dir_all("$dir/later")?
         assert changed(.Some(["$dir/later"]), handed, shown, bell).is_new
+    }
+}
+
+test "what a build writes last is handed over, though nothing is read after it and no build follows" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("place")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path()
+        let poll = std.sys.Poll.open()?
+        let bell = poll.waker(NEWS)?
+        defer std.sys.Waker.release(move bell)
+        let handed = std.sync.Shared.new_mutex<Handed>(Handed {})
+        defer std.sync.Shared.release_mutex(move handed)
+        provide { Passing(handed.share(), bell.share()) } {
+            put("$dir/a.luau", "return 1")?
+            let _ = std.sys.Fs.exists(dir)?
+            assert is_rung(mut poll)?
+            // As the notes for the next build. What was ready before stays so.
+            put("$dir/notes", "")?
+            assert handed.with_mutex({ mut h => h.is_ready() })
+            assert !is_rung(mut poll)?
+        }
+        assert is_rung(mut poll)?
+        let (paths, build) = handed.with_mutex { mut h => h.take() }
+        assert paths.len() == 2 && build == 2
     }
 }
