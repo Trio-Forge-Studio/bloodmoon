@@ -76,6 +76,32 @@ It keeps what it needs in one folder per machine, shared by every checkout:
 After the first run, a check takes a few seconds: four Bloodmoon builds. It needs Node and npm, and
 runs the same in Git Bash on Windows and on Linux.
 
+## The comparison before a release
+
+```sh
+node benchmark/since.mjs --run RUN                  # the program of that run of packages.yml against the latest on npm
+node benchmark/since.mjs --program PATH --old PATH  # any two programs, built the same way
+```
+
+It says whether Bloodmoon got slower since the last release: small and medium, plain, and small with Flamework, 24 full builds of each
+program in turns (A B C, C B A), with `--cores 1` and held to one core. It compares their CPU time. For a person to run, on Linux; the steps of a
+release (`npm/README.md`) say when, and what to do then.
+
+- **What is compared** is the mean of the faster half of the builds. Other work only ever adds to a build, so the slower half says more of the machine.
+- **The range beside each figure** says how sure it is: 97 of 100 draws from the same builds lie in it.
+- **The old program takes part twice**, under two names, so each run shows what the machine makes up.
+- **Exit 1, slower:** over 3 %, and the whole range is over 1 % and over what the two old rows differ by.
+- **Exit 0, not slower:** at most 3 %, and the range ends at 4 % at most.
+- **Exit 3, cannot tell:** neither, after up to four times as many builds. **Exit 2:** nothing was measured.
+- Peak memory is said, and stands out when it grew by more than 5 %. It fails nothing.
+- **How often it is right:** the program of alpha.3 against itself came out "not slower" in all 6 games that were measured to the end, after 24 to 72
+  turns. Drawn again and again from kept builds, a program against itself was "not slower" in 90 to 100 of 100 games and "slower" in 2 at most; one
+  that is 5 % slower was found in 87 to 100, one that is 3 % slower, just at the limit, in 41 to 68.
+- It takes about 4 minutes when every game is told after 24 or 48 turns, and up to about 12.
+
+The two programs are to be built the same way: that of npm has profile data, which a plain `blood build --release` has not. With
+`--run` they are.
+
 ## The game
 
 | Where | What |
