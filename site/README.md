@@ -3,14 +3,16 @@
 The landing page and the documentation, built with [Astro](https://astro.build) and
 [Starlight](https://starlight.astro.build) on the [DocKit](https://github.com/themefisher/dockit-astro)
 theme by Themefisher. `LICENSE` keeps DocKit's MIT notice, and
-`THIRD_PARTY_NOTICES.md` those of Starlight, the fonts and the icon. The site is fully static: no server
-code, no analytics, no tracking, and the fonts are served from the site itself.
+`THIRD_PARTY_NOTICES.md` those of Starlight, the fonts and the icon. The site is made of
+files: no analytics, no tracking, and the fonts are served from the site itself. One small script stands in front
+of the pages, see "The Worker".
 
 ```sh
 npm ci
 npm run dev       # http://localhost:4321, reloads as you edit
 npm run build     # the site, in dist/
 npm run serve     # build, then serve dist/ as Cloudflare would, with wrangler dev
+npm test          # ask the built site and its Worker, as Cloudflare runs them
 npx astro check   # type-check the site
 ```
 
@@ -30,7 +32,8 @@ clone the pages have no dates.
 | `src/assets/brand/`, `public/` | Copies of the files of `brand/`: the mark, the lockups and the icons |
 | `src/lib/golden.ts` | Reads the compiler's fixtures in `../golden` |
 | `src/components/docs/` | DocKit's layout for Starlight, and the components the pages use |
-| `wrangler.jsonc`, `public/_headers` | Cloudflare: static assets, the 404 page, cache headers |
+| `wrangler.jsonc`, `public/_headers` | Cloudflare: the domains, static assets, the 404 page, cache headers |
+| `worker/index.mjs` | What runs in front of the pages |
 
 ## Links that leave the site
 
@@ -46,6 +49,16 @@ and one graph of schema.org whose parts name each other. The build also writes t
 
 Each page of the documentation is also there as Markdown, for programs that read text: `/docs/lint/` is also
 `/docs/lint.md`. `src/lib/markdown-pages.mjs` makes it from the built page, and `llms.txt` lists them.
+
+## The Worker
+
+`worker/index.mjs` does what files cannot. `www.bloodmoon-rbx.dev` leads to the same address without `www`, and a page
+asked for with `Accept: text/markdown` is given as Markdown, the landing page as `llms.txt`. Browsers and search engines
+never ask for that, and get HTML. When the script fails, the file is given as it is.
+
+`run_worker_first` in `wrangler.jsonc` keeps all that a page loads away from it. Each request that does run it counts:
+Cloudflare's paid plan has 10 million a month, then $0.30 for each further million. Files are free. `npm test`
+runs it as Cloudflare would, after `npm run build`.
 
 - Each page of the documentation has a `description` and a `searchTitle` in its head: the title in a search,
   where nobody sees the sidebar.
@@ -147,7 +160,11 @@ In each group of the charts the best stands first, and in the tables the shortes
 
 ## Deploying
 
-The site is a Worker with static assets and no script, `bloodmoon`, at https://bloodmoon-rbx.dev:
+The site is a Worker with static assets, `bloodmoon`, at https://bloodmoon-rbx.dev:
 `wrangler.jsonc` says so. Whoever has the account builds it and runs `npx wrangler deploy` in `site/`.
+
+Between two releases `main` already describes the next one, so what is online comes from the branch `site-live`. It
+starts at the commit of a release, and gets from `main`, by `git cherry-pick`, only what holds for that release.
+
 A build for another address sets `SITE_URL`, which makes the absolute links, such as that of the
 social preview.
