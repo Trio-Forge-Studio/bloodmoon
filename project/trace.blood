@@ -61,6 +61,10 @@ pub struct Trace {
     pub is_torn: bool = false
     /// Whether to look at what a file shows of itself before each is read.
     pub is_stamping: bool = false
+    /// Whether the build has begun to change files, so that answers may be other ones by now.
+    has_changed: bool = false
+    /// By question: answers got just before the build, for those it may ask.
+    pub ahead: Map<str, (str, Vec<str>)> = Map.new()
 }
 
 
@@ -77,6 +81,15 @@ priv fn kind_letter(k: std.sys.FileKind) -> str {
 
 /// The answer when there is none.
 priv fn failed(why: std.sys.IoKind) -> str { if why is .NotFound { "-" } else { "!" } }
+
+priv fn letter_kind(letter: str) -> std.sys.FileKind {
+    match letter {
+        "f" => .File
+        "d" => .Dir
+        "l" => .Symlink
+        _ => .Other
+    }
+}
 
 priv fn names_of(entries: Vec<std.sys.DirEntry>) -> Vec<str> { ["${kind_letter(e.kind)}${e.name}" for e in entries] }
 
@@ -196,6 +209,18 @@ pub fn Trace.note_seen(mut t: Trace, path: str, answer: str, seen: Seen) {
     t.asked[i].dev = seen.dev
 }
 
+/// The answer to a question that was asked before, while it cannot have changed by this build. One
+/// that someone else changes meanwhile is found by the next build, which asks again.
+priv fn Trace.said(mut t: Trace, ask: Ask, path: str) -> Option<(str, Vec<str>)> {
+    if t.has_changed { return .None }
+    let key = "${ask.letter()}$path"
+    if !t.at.contains(key) && t.ahead.get_view(key) is .Some(a) && a.0 != "!" { t.note(ask, path, a.0.clone(), a.1.clone()) }
+    let i = t.at.lookup(key)?
+    // Why else it failed is not in the notes.
+    if t.asked[i].answer == "!" { return .None }
+    .Some((t.asked[i].answer.clone(), t.asked[i].names.clone()))
+}
+
 /// Leaves only the stamps that can be believed: of files on the device `dev`, whose clock is the
 /// one `limit` is from, that last changed before `limit`, a time before the build began. A
 /// time of whole seconds may come from a file system that knows no better.
@@ -281,29 +306,35 @@ pub layer Traced(move state: std.sync.Shared<std.sync.Mutex<Trace>>): std.sys.Fs
         std.text.from_utf8(held)?
     }
     fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if said(state, Ask.Names, dir)? is .Some(was) { return entries_of(was.1) }
         let held = std.sys.Fs.list(dir) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.Names, dir, kind, at) }
         let names = names_of(held)
         let answer = digest_names(names)
+        let entries = entries_of(names)
         note(state, Ask.Names, dir, answer, move names)
-        held
+        entries
     }
     fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        if said(state, Ask.Kind, path)? is .Some(was) { return only_kind(letter_kind(was.0)) }
         let held = std.sys.Fs.stat(path) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.Kind, path, kind, at) }
         note(state, Ask.Kind, path, kind_letter(held.kind), [])
-        only_kind(held)
+        only_kind(held.kind)
     }
     fn stat_follow_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } {
         let name = path.to_str() catch { std.Malformed { .. } => "\n" }
+        if said(state, Ask.Behind, name)? is .Some(was) { return only_kind(letter_kind(was.0)) }
         let held = std.sys.Fs.stat_follow_os(path) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.Behind, name, kind, at) }
         note(state, Ask.Behind, name, kind_letter(held.kind), [])
-        only_kind(held)
+        only_kind(held.kind)
     }
     fn exists(path: str) -> bool fails { std.sys.IoError } {
+        if said(state, Ask.There, path)? is .Some(was) { return was.0 == "y" }
         let held = std.sys.Fs.exists(path) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.There, path, kind, at) }
         note(state, Ask.There, path, if held { "y" } else { "n" }, [])
         held
     }
     fn resolve(path: str) -> str fails { std.sys.IoError } {
+        if said(state, Ask.Real, path)? is .Some(was) { return was.0[1..].clone() }
         let held = std.sys.Fs.resolve(path) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.Real, path, kind, at) }
         note(state, Ask.Real, path, "=$held", [])
         held
@@ -314,6 +345,7 @@ pub layer Traced(move state: std.sync.Shared<std.sync.Mutex<Trace>>): std.sys.Fs
     }
     fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
         if how != std.sys.OpenHow.Truncate { tear(state) }
+        changing(state)
         let file = std.sys.Fs.open(path, how)?
         std.sync.Shared.with_mutex(state) { mut t => t.note_open(path) }
         file
@@ -333,6 +365,7 @@ pub layer Traced(move state: std.sync.Shared<std.sync.Mutex<Trace>>): std.sys.Fs
     }
     fn make_dir_all(path: str) fails { std.sys.IoError } {
         // What is put in it is noted, and nothing makes one to leave it empty.
+        changing(state)
         std.sys.Fs.make_dir_all(path)?
     }
     // Nothing here uses the rest.
@@ -435,10 +468,27 @@ pub layer TracedClock(move state: std.sync.Shared<std.sync.Mutex<Trace>>): std.s
     ..
 }
 
-priv fn only_kind(s: std.sys.Stat) -> std.sys.Stat { std.sys.Stat { kind: s.kind, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 } }
+priv fn only_kind(kind: std.sys.FileKind) -> std.sys.Stat { std.sys.Stat { kind, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 } }
 
 priv fn note(state: view std.sync.Shared<std.sync.Mutex<Trace>>, ask: Ask, path: str, answer: str, move names: Vec<str>) {
     std.sync.Shared.with_mutex(state) { mut t => t.note(ask, path, answer, names.clone()) }
+}
+
+/// What [[Trace.said]] knows, or the failure that was the answer.
+priv fn said(state: view std.sync.Shared<std.sync.Mutex<Trace>>, ask: Ask, path: str) -> Option<(str, Vec<str>)> fails { std.sys.IoError } {
+    let was = std.sync.Shared.with_mutex(state) { mut t => t.said(ask, path) }
+    if was is .Some(w) {
+        if w.0 == "-" { fail std.sys.IoError { kind: .NotFound, path: path.clone() } }
+    }
+    was
+}
+
+/// The entries of a folder, as far as they are noted.
+priv fn entries_of(names: Vec<str>) -> Vec<std.sys.DirEntry> { [std.sys.DirEntry { name: n[1..].clone(), kind: letter_kind(n[0..1].clone()) } for n in names] }
+
+/// Says that the build begins to change files.
+priv fn changing(state: view std.sync.Shared<std.sync.Mutex<Trace>>) {
+    std.sync.Shared.with_mutex(state) { mut t => { t.has_changed = true } }
 }
 
 /// Whether nothing read the file at `path` yet, and stamps are asked for.
@@ -459,9 +509,15 @@ priv fn missed(state: view std.sync.Shared<std.sync.Mutex<Trace>>, ask: Ask, pat
 }
 
 priv fn wrote(state: view std.sync.Shared<std.sync.Mutex<Trace>>, path: str, holds: str) {
-    std.sync.Shared.with_mutex(state) { mut t => t.note_write(path, holds) }
+    std.sync.Shared.with_mutex(state) { mut t => {
+        t.has_changed = true
+        t.note_write(path, holds)
+    } }
 }
 
 priv fn tear(state: view std.sync.Shared<std.sync.Mutex<Trace>>) {
-    std.sync.Shared.with_mutex(state) { mut t => { t.is_torn = true } }
+    std.sync.Shared.with_mutex(state) { mut t => {
+        t.is_torn = true
+        t.has_changed = true
+    } }
 }

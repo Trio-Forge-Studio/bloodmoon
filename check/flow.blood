@@ -188,7 +188,11 @@ pub fn Checker.accessed_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<s
             .Str(raw) | .TplText(raw) => .Some(cooked(raw))
             .Num(text) => .Some(syntax.plain_number(text))
             .Member { .. } => c.member_key_name(a, index)
-            _ => c.constant_name(a, index)
+            .Ident(_) => {
+                let sym = c.b.value_of(c.b.of[index])
+                if sym != NO_SYM && c.is_const(sym) { c.constant_name(a, index, sym) } else { .None }
+            }
+            _ => .None
         }
         .PatItem { key, name, .. } => {
             if a.nodes[a.parent(id)].data is .ArrPat(items) {
@@ -209,6 +213,7 @@ pub fn Checker.accessed_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<s
 /// The key `E.A` is: TypeScript takes the member's name when no value is written.
 priv fn Checker.member_key_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<str> {
     let sym = c.b.entity(a, id)
+    if sym != NO_SYM && c.is_const(sym) { return c.constant_name(a, id, sym) }
     if sym == NO_SYM || !(c.b.syms[sym].kind is .EnumMember) { return .None }
     let .EnumMember { key, init } = a.nodes[c.b.syms[sym].decls[0]].data else { return .None }
     let .Some(e) = init else { return member_name(a, key) }
@@ -220,20 +225,19 @@ priv fn Checker.literal_name(c: Checker, ty: u32) -> Option<str> {
     match c.t.plain(ty) {
         .StrLit { value, .. } => .Some(value.clone())
         .NumLit { text, .. } => .Some(text.clone())
+        .UniqueSym { decl, .. } => .Some(symbol_key(decl))
         _ => .None
     }
 }
 
-/// The text a constant always has: `k` of `const k = "a"`.
-priv fn Checker.constant_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<str> {
-    if !(a.nodes[id].data is .Ident(_)) || c.b.of[id] == NO_SYM || !c.is_const(c.b.of[id]) { return .None }
-    let sym = c.b.of[id]
+/// The name of the property that the constant `sym` always stands for at `id`: `a` of `const k = "a"`.
+priv fn Checker.constant_name(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) -> Option<str> {
     let .Decl { name, ty, init, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return .None }
     if !(a.nodes[name].data is .Ident(_)) { return .None }
     let held: u32 = ANY
     if ty is .Some(t) {
         held = c.type_node(a, t)
-    } else if init is .Some(e) && a.nodes[id].full >= a.nodes[e].end {
+    } else if init is .Some(e) && (a.file_of(id) != a.file_of(e) || a.nodes[id].full >= a.nodes[e].end) {
         held = c.value_type(a, e, .None)
     }
     c.literal_name(held)
@@ -346,7 +350,15 @@ pub fn Checker.matches(mut c: Checker, a: syntax.Ast, source: u32, target: u32) 
         .CField { key, .. } => {
             if !(a.nodes[target].data is .Member { .. } | .Index { .. }) || !(a.nodes[chain_object(a, target)].data is .This) { return false }
             let mine = c.key_name(a, key)
-            mine is .Some(_) && mine == c.accessed_name(a, target)
+            if mine is .Some(name) {
+                if c.accessed_name(a, target) is .Some(other) { return name == other }
+            }
+            // `[b]` for a constant `b` whose value is not known.
+            let .Computed(by) = a.nodes[key].data else { return false }
+            let .Index { index, .. } = a.nodes[target].data else { return false }
+            if !(a.nodes[by].data is .Ident(_)) || !(a.nodes[index].data is .Ident(_)) { return false }
+            let sym = c.b.of[by]
+            sym != NO_SYM && c.is_const(sym) && c.b.of[index] == sym
         }
         .Paren(e) | .NonNull(e) => c.matches(a, e, target)
         .Satisfies { expr, .. } => c.matches(a, expr, target)
@@ -492,7 +504,7 @@ priv fn Checker.at_assignment(mut c: Checker, q: Query, a: syntax.Ast, at: u32, 
         if q.declared == AUTO || q.declared == c.auto_array {
             if c.gives_empty_array(a, node) { return .Some(Answer { ty: c.t.evolving(NEVER), partial: sure }) }
             let given = c.t.widen(c.given_type(a, node, .None))
-            let fits = q.declared == AUTO || c.is_array(given) || given == ANY || c.is_never(given)
+            let fits = q.declared == AUTO || c.is_array(given) || c.t.is_any(given) || c.is_never(given)
             return .Some(Answer { ty: if fits { given } else { c.array_of(ANY) }, partial: sure })
         }
         let ty = if is_like_update(a, node) { c.base_literal(q.declared) } else { q.declared }
@@ -534,9 +546,9 @@ priv fn Checker.assigned_part(mut c: Checker, a: syntax.Ast, declared: u32, give
                 break
             }
         }
-        if given == ANY || given == UNKNOWN { break }
+        if c.t.is_any(given) || given == UNKNOWN { break }
     }
-    if given == ANY || given == UNKNOWN { return declared }
+    if c.t.is_any(given) || given == UNKNOWN { return declared }
     let left = c.t.union(kept)
     if c.assignable(a, given, left) { left } else { declared }
 }

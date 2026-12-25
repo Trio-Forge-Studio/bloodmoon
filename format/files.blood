@@ -46,6 +46,8 @@ pub struct FoundFiles {
     pub files: Vec<str> = []
     /// What was asked for and cannot be had.
     pub errors: Vec<str> = []
+    /// The folders gone through that hold nothing the options of a file could come from.
+    pub plain: Set<str> = Set.new()
 }
 
 /// Whether Bloodmoon formats a file with this name.
@@ -68,6 +70,8 @@ priv struct Walk {
     /// Something was found, even if it is not ours.
     has_any: bool = false
     errors: Vec<str> = []
+    /// See `FoundFiles`.
+    plain: Set<str> = Set.new()
 }
 
 /// The files that the words of the command line name. Paths are relative to `folder`.
@@ -133,6 +137,7 @@ pub fn find_files(folder: str, words: Vec<str>, mut ignored: Ignored) -> FoundFi
         w.files.sort_by { x, y => compare_names(x, y) }
         for file in w.files { if seen.insert(file.clone()) { out.files.push(file.clone()) } }
     }
+    out.plain = std.mem.take(mut w.plain)
     if (!has_word || globs.len() == 0) && out.errors.len() == 0 { out.errors.push("error: No matching files. Patterns: ${std.text.join(words, " ")}") }
     out
 }
@@ -193,6 +198,9 @@ priv fn Walk.enter(mut w: Walk, folder: str, mut ignored: Ignored) needs { std.s
         w.errors.push("error: Unable to expand directory: \"${rojo.relative(w.folder, folder)}\". ${kind.message()}")
         return
     } }
+    let is_plain = true
+    for entry in entries { if tells_options(entry.name) { is_plain = false } }
+    if is_plain { w.plain.insert(folder.clone()) }
     for entry in entries {
         let path = rojo.join(folder, entry.name)
         let name = rojo.relative(w.folder, path)
@@ -244,8 +252,10 @@ priv fn is_dynamic(text: str) -> bool {
 /// The order of `localeCompare`: signs, digits, then letters, and small ones first when nothing
 /// else tells two names apart.
 pub fn compare_names(a: str, b: str) -> Ordering {
-    let i: u64 = 0
-    let j: u64 = 0
+    // Most names stand in the same folder.
+    let i = std.bytes.common_prefix_len(a, b)
+    while i > 0 && !(a.is_char_boundary(i) && b.is_char_boundary(i)) { i -= 1 }
+    let j = i
     let tie: Ordering = .Equal
     while i < a.len() && j < b.len() {
         let x = std.text.decode_char(a, i)
@@ -267,11 +277,11 @@ pub fn compare_names(a: str, b: str) -> Ordering {
 const SIGN_ORDER: str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$$"
 
 priv fn place_of(c: u32) -> u32 {
-    if c < 128 {
-        let b = c.to_u8()
-        if std.text.is_ascii_digit(b) { return 100 + c }
-        if std.text.is_ascii_alpha(b) { return 200 + std.text.ascii_lower(b).to_u32() }
-        return (SIGN_ORDER.find(std.text.from_scalar(c)) ?? 0).to_u32()
-    }
-    1000 + c
+    if c >= 128 { return 1000 + c }
+    let b = c.to_u8()
+    if std.text.is_ascii_digit(b) { return 100 + c }
+    if std.text.is_ascii_alpha(b) { return 200 + std.text.ascii_lower(b).to_u32() }
+    let signs: [u8] = SIGN_ORDER
+    for i in 0..signs.len() { if signs[i] == b { return i.to_u32() } }
+    0
 }

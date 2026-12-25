@@ -274,7 +274,7 @@ pub fn Checker.solved(mut c: Checker, a: syntax.Ast, k: u64, i: u64) -> u32 {
     let values: Option<u32> = if f.types.len() > 0 { .Some(c.from_values(a, f, sig)) } else { .None }
     let places: Option<u32> = if f.contra.len() > 0 { .Some(c.from_places(a, f)) } else { .None }
     if values is .Some(v) && places is .Some(p) {
-        let first = v != NEVER && v != ANY && f.contra.any({ t => c.assignable(a, v, t) }) && c.others_agree(a, k, i, v)
+        let first = v != NEVER && !c.t.is_any(v) && f.contra.any({ t => c.assignable(a, v, t) }) && c.others_agree(a, k, i, v)
         out = .Some(if first { v } else { p })
         other = .Some(if first { p } else { v })
     } else if values is .Some(_) {
@@ -459,20 +459,16 @@ pub fn Checker.want_in_funcs(mut c: Checker, a: syntax.Ast, id: u32, wanted: Opt
 pub fn Checker.members_wanted(mut c: Checker, a: syntax.Ast, wanted: u32, as_sig: bool) -> u32 {
     let given = c.want_for(a, wanted, as_sig)
     if !c.has_waiting(given) { return given }
-    let out: Vec<u32> = []
-    for p in c.t.parts(given) {
-        let kind = c.t.kinds[p].clone()
-        if kind is .Inter(members) && c.has_waiting(p) {
-            let known: Vec<u32> = []
-            for m in members { known.push(if c.t.is_waiting(m) && !c.is_generic_mapped(a, m) { c.apparent(a, m) } else { m }) }
-            out.push(c.t.intersection(known))
-            continue
-        }
-        let bound = if c.t.is_waiting(p) { c.base_bound(a, p) ?? p } else { p }
-        // What is known of a tuple is more than the array it can be used as.
-        out.push(if c.t.is_waiting(p) && !(c.t.kinds[bound] is .Tuple { .. }) { c.apparent(a, p) } else { bound })
-    }
-    c.t.union(out)
+    c.t.union([c.apparent_want(a, p) for p in c.t.parts(given)])
+}
+
+/// `ty`, which is no union, with what waits for something in it replaced by what it is bound to.
+pub fn Checker.apparent_want(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    if c.t.kinds[ty] is .Inter(_) && c.has_waiting(ty) { return c.apparent_inter(a, ty) }
+    if !c.t.is_waiting(ty) { return ty }
+    let bound = c.base_bound(a, ty) ?? ty
+    // What is known of a tuple is more than the array it can be used as.
+    if c.t.kinds[bound] is .Tuple { .. } { bound } else { c.apparent(a, ty) }
 }
 
 // ---- Generic functions as arguments ----
@@ -538,8 +534,9 @@ priv fn Checker.renamed(mut c: Checker, a: syntax.Ast, k: u64, own: Vec<u32>) ->
     let out: Vec<u32> = []
     let changed = false
     for p in own {
+        let bound = c.bound(a, p)
         let kind = c.t.kinds[p].clone()
-        let .Param { sym, name, bound } = kind else { continue }
+        let .Param { sym, name, .. } = kind else { continue }
         let word = name.clone()
         if taken.contains(word) {
             let stem = name.len()
@@ -560,9 +557,9 @@ priv fn Checker.renamed(mut c: Checker, a: syntax.Ast, k: u64, own: Vec<u32>) ->
     if !changed { return out }
     for i in 0..out.len() {
         let kind = c.t.kinds[out[i]].clone()
-        if kind is .Param { sym, name, bound: .Some(b) } && c.t.mentions(b, own) {
+        if kind is .Param { sym, name, bound: .By(b) } && c.t.mentions(b, own) {
             let limit = c.subst(a, b, own, out)
-            c.t.kinds[out[i]] = .Param { sym, name, bound: .Some(limit) }
+            c.t.kinds[out[i]] = .Param { sym, name, bound: .By(limit) }
         }
     }
     out
@@ -608,7 +605,7 @@ pub fn Checker.sig_for(mut c: Checker, a: syntax.Ast, sig: u32, want: u32, outer
 /// is left as it is: nothing asks for it here.
 priv fn Checker.sig_in(mut c: Checker, a: syntax.Ast, k: u64, sig: u32, fixing: bool) -> u32 {
     let out = c.t.sigs[sig].clone()
-    for i in 0..out.params.len() { out.params[i].ty = c.swap_in(a, k, out.params[i].ty, fixing) }
+    for i in 0..out.params.len() { out.params[i].held = c.swap_in(a, k, c.param_ty(a, sig, i), fixing) }
     if out.this_ty is .Some(this) { out.this_ty = .Some(c.swap_in(a, k, this, fixing)) }
     c.t.sig(move out)
 }

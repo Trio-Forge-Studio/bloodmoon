@@ -1,0 +1,155 @@
+namespace lint
+
+// What the nodes are made of, as patterns compare them. To support one more kind of node in patterns: a number
+// in `kind_of`, and a line in `shape_parts`.
+
+/// A part of a node.
+priv enum ShapePart {
+    /// An expression, a statement or a type that is always there.
+    One { id: u32 }
+    /// A name that something is given, or that a member is known by.
+    Name { id: u32 }
+    /// What must be there in both, or in neither.
+    Maybe { id: Option<u32> }
+    /// What the code may have when the pattern does not.
+    Extra { id: Option<u32> }
+    /// The same for the name of a class or a function. `$_` also fits none.
+    Title { id: Option<u32> }
+    /// In order, as arguments are.
+    List { ids: Vec<u32> }
+    /// A list that the code may have when that of the pattern is empty, as type arguments.
+    Extras { ids: Vec<u32> }
+    /// The members of a class, in any order. The code may have more.
+    Members { ids: Vec<u32> }
+    /// The members of an object, in any order.
+    Props { ids: Vec<u32> }
+    /// What must be the same.
+    Said { text: str }
+    /// A modifier, which the code may have when the pattern does not.
+    Flag { on: bool }
+    /// What no pattern can have yet.
+    Lacks { id: u32 }
+}
+
+/// How many kinds [[kind_of]] tells apart.
+const KINDS: u64 = 41
+
+/// The kind of the node `id`, or nothing when no pattern can have it.
+priv fn kind_of(a: syntax.Ast, id: u32) -> Option<u64> {
+    let kind: u64 = match a.nodes[id].data {
+        .Ident(_) => 0
+        .This => 1
+        .Super => 2
+        .Num(_) => 3
+        .Str(_) | .TplText(_) => 4
+        .Tpl { .. } => 5
+        .True => 6
+        .False => 7
+        .Null => 8
+        .Array(_) => 9
+        .Object(_) => 10
+        .Prop { .. } => 11
+        .Short(_) => 12
+        .Spread(_) => 13
+        .Hole => 14
+        .Member { .. } => 15
+        .Index { .. } => 16
+        .Call { .. } => 17
+        .New { .. } => 18
+        .Func { .. } => 19
+        .Param { .. } => 20
+        .Unary { .. } => 21
+        .Step { .. } => 22
+        .Binary { .. } => 23
+        .Assign { .. } => 24
+        .Cond { .. } => 25
+        .As { .. } => 26
+        .NonNull(_) => 27
+        .Var { .. } => 28
+        .Decl { .. } => 29
+        .Eval(_) => 30
+        .If { .. } => 31
+        .While { .. } => 32
+        .ForOf { .. } => 33
+        .Return(_) => 34
+        .Throw(_) => 35
+        .Block(_) => 36
+        .Class { .. } => 37
+        .CField { .. } => 38
+        .CMethod { .. } => 39
+        .TName { .. } => 40
+        _ => { return .None }
+    }
+    .Some(kind)
+}
+
+priv fn flags_of(m: syntax.MemberMods) -> [ShapePart; 7] {
+    [.Flag(m.access == syntax.Access.Private), .Flag(m.access == syntax.Access.Protected), .Flag(m.is_static), .Flag(m.is_abstract), .Flag(m.is_override), .Flag(m.readonly), .Flag(m.declared)]
+}
+
+/// The parts of the node `id`, as many for each node of one kind. Names, members, strings and numbers are
+/// compared by themselves.
+priv fn shape_parts(a: syntax.Ast, id: u32) -> Vec<ShapePart> {
+    match a.nodes[id].data {
+        .Tpl { texts, exprs } => [.Said(std.text.join([syntax.cooked(t) for t in texts], "$${}")), .List(exprs.clone())]
+        .Array(items) => [.List(items.clone())]
+        .Object(props) => [.Props(props.clone())]
+        .Prop { key, value } => [.Name(key), .One(value)]
+        .Short(name) => [.One(name)]
+        .Spread(expr) | .NonNull(expr) | .Eval(expr) | .Throw(expr) => [.One(expr)]
+        .Index { object, index, opt } => [.One(object), .One(index), .Said("$opt")]
+        .Call { callee, type_args, args, opt } => [.One(callee), .Extras(type_args.clone()), .List(args.clone()), .Said("$opt")]
+        .New { callee, type_args, args } => [.One(callee), .Extras(type_args.clone()), .List(args.clone())]
+        .Func { kind, name, type_params, params, ret, body, mods } => {
+            let how = match kind {
+                .Decl | .Expr => "function"
+                .Arrow => "=>"
+                _ => "method"
+            }
+            [.Said(how), .Title(name), .Extras(a.list(type_params).to_vec()), .List(params.clone()), .Extra(ret), .Maybe(body), .Flag(mods.exported), .Flag(mods.is_default), .Flag(mods.declared), .Flag(mods.is_async), .Said("${mods.is_gen}")]
+        }
+        .Param { name, ty, init, opt, rest, decorators, is_prop, .. } => [.Name(name), .Extra(ty), .Extra(init), .Flag(opt), .Said("$rest"), .Extras(decorators.clone()), .Flag(is_prop)]
+        .Unary { op, expr } => [.Said(unary_sign(op)), .One(expr)]
+        .Step { expr, prefix, up } => [.Said("$prefix $up"), .One(expr)]
+        .Binary { op, left, right } => [.Said(mark_of(op)), .One(left), .One(right)]
+        .Assign { op, left, right } => [.Said(mark_of(op)), .One(left), .One(right)]
+        .Cond { cond, yes, no } => [.One(cond), .One(yes), .One(no)]
+        .As { expr, ty } => [.One(expr), .One(ty)]
+        .Var { kind, decls, mods } => [.Said(if kind is .Const { "const" } else if kind is .Let { "let" } else { "var" }), .List(decls.clone()), .Flag(mods.exported), .Flag(mods.declared)]
+        .Decl { name, ty, init, definite } => [.Name(name), .Extra(ty), .Maybe(init), .Flag(definite)]
+        .If { cond, yes, no } => [.One(cond), .One(yes), .Maybe(no)]
+        .While { cond, body } => [.One(cond), .One(body)]
+        .ForOf { init, expr, body } => [.One(init), .One(expr), .One(body)]
+        .Return(expr) => [.Maybe(expr)]
+        .Block(stmts) => [.List(stmts.clone())]
+        .Class { name, type_params, base, implements, members, decorators, mods, .. } => {
+            // A base in a pattern would need `Extends`.
+            [.Title(name), .Extras(a.list(type_params).to_vec()), .Extra(base), .Extras(a.list(implements).to_vec()), .Members(members.clone()), .Extras(a.list(decorators).to_vec()), .Flag(mods.exported), .Flag(mods.is_default), .Flag(mods.declared), .Flag(mods.is_abstract)]
+        }
+        .CField { key, opt, ty, init, decorators, mods, definite } => {
+            let out: Vec<ShapePart> = [.Name(key), .Flag(opt), .Extra(ty), .Extra(init), .Extras(decorators.clone()), .Flag(definite)]
+            for f in flags_of(mods) { out.push(f.clone()) }
+            out
+        }
+        .CMethod { key, opt, func, decorators, mods } => {
+            let out: Vec<ShapePart> = [.Name(key), .Flag(opt), .One(func), .Extras(decorators.clone())]
+            for f in flags_of(mods) { out.push(f.clone()) }
+            out
+        }
+        .TName { name, args } => [.Said(name.clone()), .Extras(args.clone())]
+        _ => []
+    }
+}
+
+priv fn unary_sign(op: syntax.UnaryOp) -> str {
+    match op {
+        .Not => "!"
+        .Minus => "-"
+        .Plus => "+"
+        .BitNot => "~"
+        .Typeof => "typeof"
+        .Void => "void"
+        .Delete => "delete"
+        .Await => "await"
+    }
+}

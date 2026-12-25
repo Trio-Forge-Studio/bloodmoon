@@ -1,63 +1,190 @@
 ---
 title: Flamework
-description: "Flamework works in Bloodmoon as in roblox-ts. How to turn it on, its options, and what is not there yet."
+searchTitle: "Flamework: setup and a first service"
+description: "Use Flamework with Bloodmoon: turn it on, write a first service, know its options and what is not there yet."
 ---
 
 import { Compiled, RepoFile } from "../../../components/docs";
 
-[Flamework](https://flamework.fireboltofdeath.dev) works as with roblox-ts, version 1.3.2. Nothing to
-change.
+At the end of this page, a game with Flamework builds with Bloodmoon, and you know its settings.
 
-## Turn it on
+[Flamework](https://flamework.fireboltofdeath.dev) is a framework for games in TypeScript. You mark a class with
+`@Service()`, and Flamework finds it, makes it and starts it. It also checks what players send over the network. To
+do so it needs to know your types, which are gone in Luau. So it has a **transformer**: a program that adds to your
+code while it is built. Bloodmoon has that program built in, as it is in Flamework 1.3.2.
 
-List it in `plugins`, as today:
+## If your game uses Flamework already
 
-<RepoFile path="golden/projects/flamework/project/tsconfig.json" title="tsconfig.json" lang="jsonc" />
+Change nothing. Bloodmoon sees `rbxts-transformer-flamework` in `tsconfig.json` and does its work.
 
-Install `@flamework/core` with npm, as usual.
+Read [Flamework and the order of lists](/docs/limits/#flamework-and-the-order-of-lists) before you publish: never build
+the server with one compiler and the players' code with the other.
 
-One difference: when `rbxts-transformer-flamework` is not installed, roblox-ts warns and builds
-without it. Bloodmoon uses its own, built in.
+## Add it to a game
 
-Run `bloodmoon` in the folder of your game. As with roblox-ts, `Flamework.addPaths` reads its paths
-from the folder you start in.
+We continue with the game of [Your first game](/docs/first-game/).
 
-## An example
+### 1. Install it
+
+```sh
+npm install @flamework/core
+```
+
+### 2. Turn it on
+
+In `tsconfig.json`, change `typeRoots` and add two lines. This is the whole file after it, with these lines marked:
+
+```json title="tsconfig.json" ins={6-7, 11}
+{
+	"compilerOptions": {
+		"rootDir": "src",
+		"outDir": "out",
+
+		"experimentalDecorators": true,
+		"plugins": [{ "transform": "rbxts-transformer-flamework" }],
+
+		"strict": true,
+		"noLib": true,
+		"typeRoots": ["node_modules/@rbxts", "node_modules/@flamework"],
+		"target": "ESNext",
+		"module": "commonjs",
+		"moduleDetection": "force",
+		"moduleResolution": "Node",
+		"allowSyntheticDefaultImports": true
+	},
+	"include": ["src"]
+}
+```
+
+- `typeRoots` says that packages of `@flamework` may be used.
+- `experimentalDecorators` allows marks such as `@Service()`, which are called decorators.
+- `plugins` turns the transformer on. You do not have to install `rbxts-transformer-flamework`: Bloodmoon uses its own.
+
+### 3. Tell Rojo
+
+In `default.project.json`, add the line with `@flamework`, so that the package is in the game. The whole file after it:
+
+```json title="default.project.json" ins={15}
+{
+	"name": "moon-game",
+	"tree": {
+		"$className": "DataModel",
+		"ServerScriptService": {
+			"TS": { "$path": "out/server" }
+		},
+		"ReplicatedStorage": {
+			"TS": { "$path": "out/shared" },
+			"rbxts_include": {
+				"$path": "include",
+				"node_modules": {
+					"$className": "Folder",
+					"@rbxts": { "$path": "node_modules/@rbxts" },
+					"@flamework": { "$path": "node_modules/@flamework" }
+				}
+			}
+		}
+	}
+}
+```
+
+If your game has other lines there, such as those of React, keep them. In these files a comma stands between two
+entries, and none after the last one before a closing bracket.
+
+### 4. Write a service
+
+A service is a class that exists once, on the server. Make the folder `src/server/services` with this file:
+
+<RepoFile path="golden/flamework/guide_service.ts" title="src/server/services/moon.ts" lang="ts" />
+
+`implements OnStart` says that the class has a function `onStart`, which Flamework calls when the game starts.
+
+### 5. Start Flamework
+
+Replace what is in `src/server/main.server.ts`. The moon and the score of the first page are gone with it, so keep a
+copy of the old file if you want them back:
+
+```ts title="src/server/main.server.ts"
+import { Flamework } from "@flamework/core";
+
+Flamework.addPaths("src/server/services");
+Flamework.ignite();
+```
+
+`addPaths` loads every file of the folder, and `ignite` starts what is in them.
+
+### 6. Build and play
+
+```sh
+npm run build
+```
+
+Nothing is printed, and there is a new file, `flamework.build`. If `rojo serve` is running, stop it with
+`Ctrl+C` and start it again, since its project changed. Studio may show an error of the lost connection: click **Okay**. Connect again and press
+Play. The window **Output** says `The moon is up`.
+
+## What it adds to your code
+
+For types that describe the messages between players and the server, Flamework writes the checks. That part is a package
+of its own:
+
+```sh
+npm install @flamework/networking
+```
+
+The file goes into `src/shared`, since both sides use it. Here `buy` takes a text and a number, and nobody can send
+anything else:
 
 <Compiled
 	name="flamework/networking"
-	as={["src/networking.ts", "out/networking.luau"]}
-	source={{ from: "interface ClientToServer", to: "export const Functions" }}
+	as={["src/shared/networking.ts", "out/shared/networking.luau"]}
+	source={{ from: "import { Networking }", to: "export const Functions" }}
 	luau={{ from: "local Events = GlobalEvents:createServer", to: /^}\)$/ }}
 />
 
+## If it does not work
+
+**`Cannot find global type 'ClassDecoratorContext'.`** The line `"experimentalDecorators": true` is missing in
+`tsconfig.json`.
+
+**`You can only use npm scopes that are listed in your typeRoots.`** `node_modules/@flamework` is missing in `typeRoots`.
+
+**`Could not find Rojo data. There is no $path in your Rojo config that covers node_modules/@flamework/…`** Step 3 is
+missing.
+
+**It builds, and in Studio the Output says `attempt to call a nil value` at the line with `addPaths`.** The line
+`plugins` is missing, so nobody filled in what Flamework needs.
+
+**`addPaths` finds nothing.** Its path starts at the folder in which you start Bloodmoon. Use `npm run`, which always starts in
+the folder of `package.json`.
+
 ## Options
 
-The keys of the `plugins` entry:
+They go into the entry of `plugins`, beside `transform`:
 
 | Key | Value |
 |---|---|
-| `salt` | The salt of hashed ids |
-| `hashPrefix` | What goes before hashed ids. It cannot start with `$` |
-| `idGenerationMode` | `"full"` (the default), `"short"`, `"tiny"` or `"obfuscated"` |
-| `obfuscation` | `true` to hide names |
+| `idGenerationMode` | How Flamework names your classes: `"full"` (the usual), `"short"`, `"tiny"` or `"obfuscated"` |
+| `obfuscation` | `true` hides the names of events and classes from people who look into the game |
+| `hashPrefix` | What goes before those names. It cannot start with `$` |
+| `salt` | A text of your own that goes into hidden names |
 
-`flamework.json` is read as Flamework reads it.
+`flamework.json`, if you have one, is read too.
 
 ## Files it writes
 
 | File | What |
 |---|---|
-| `flamework.build` | Kept for the next build. Keep it with your project |
-| `include/flamework/config.json` | From `flamework.json` |
+| `flamework.build` | The names given so far. Keep it with your project, in Git |
+| `include/flamework/config.json` | What `flamework.json` says |
 | `include/flamework/globs.json` | What `addPathsGlob` found |
 
 ## Not yet
 
 Where a game needs one of these, Bloodmoon stops with an error at that place:
 
-- the labels of a tuple that names none of its elements;
-- the option `optimizations.guardGenerationDedupLimit`;
-- constraints that name something generic, or that are not at the top of their file;
-- globs with braces, brackets or letters other than ASCII, that start with `**`, or that leave the project;
-- projects that refer to each other.
+- Flamework 2, which is in beta. Bloodmoon does what 1.3.2 does;
+- projects that refer to each other with `references`;
+- in `addPathsGlob`: braces, brackets, letters with accents, and patterns that start with `**` or leave the project;
+- `optimizations.guardGenerationDedupLimit`;
+- the names of a tuple of which none has a name;
+- `{@link}` constraints that name something generic, or something that is not at the top of its file.

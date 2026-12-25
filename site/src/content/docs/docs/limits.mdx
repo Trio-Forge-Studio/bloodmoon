@@ -1,53 +1,142 @@
 ---
-title: Differences and limits
-description: "How much of roblox-ts Bloodmoon covers, what it does not do yet, and the few places where it differs."
+title: What is different, what is missing
+searchTitle: "What differs from roblox-ts, what is missing"
+description: "What Bloodmoon cannot build yet and what to write instead, where it is not the same as roblox-ts, and how much is compared."
 ---
 
 import { Fact, SetAside } from "../../../components/docs";
 
-What Bloodmoon cannot build yet is an error at its place. There is one known case where the Luau is
-not that of roblox-ts, with Flamework: [the order of fields](#where-it-differs).
+Bloodmoon aims to write exactly the Luau of `roblox-ts@next`, and to refuse the same programs. This page says how far that is
+true today: what it cannot do yet, and where the two differ.
 
-## How far it is
+The rule for what is missing: Bloodmoon stops with an error that says so, at the place in your code. It does
+not guess, and it writes no Luau then. The rule for what is different: we list it here. Two differences can matter
+in a game, so they come first.
 
-roblox-ts's own tests, and how many come out the same:
+## Flamework and the order of lists
+
+**Does it concern you?** Only if your game uses [Flamework](/docs/flamework/).
+
+Flamework can turn a type into a list of its fields. Say a player has `health`, `name` and `coins`. A list saves space in a
+message over the network: instead of "health 80, name Ada, coins 5", the server sends "80, Ada, 5", and the
+player's side knows the order.
+
+The choices of a type can become a list too. For `"sword" | "bow" | "shield"` the server sends only a number, "the second", and the
+player's side looks up which one that is.
+
+With Bloodmoon, such a list can have another order than with roblox-ts, for example `name, health, coins`, or the bow
+first.
+
+- **The whole game built with Bloodmoon: fine.** The server and the players use the same order.
+- **One part built with roblox-ts, the other with Bloodmoon: not fine.** One side takes the health for the
+  name, or the sword for the bow. There is **no error**: values end up in the wrong place.
+- **Saved data that was packed this way: not fine either.** What a game built with one compiler saved, a game
+  built with the other can read in the wrong order, also without an error.
+
+So build the server and the players' code with the same compiler. And do not read packed data that a game saved when it was built
+with the other one. Before you switch a live game that saves packed data, compare
+the two `out/` folders, as [Move an existing game](/docs/from-roblox-ts/#4-compare-with-roblox-ts) shows. If the order of a list
+differs there, stay with roblox-ts for now.
+
+The checks that Flamework writes for a type can list what they accept in another order too. That changes nothing: they accept
+the same values.
+
+## Your own version of a package's method
+
+**Does it concern you?** Only if your project declares a method again that a package already declares. For example, its own
+`WaitForChild` for every `Instance`:
+
+```ts
+interface Instance {
+	WaitForChild(name: string): Part;
+}
+```
+
+Bloodmoon may take your version of the method where roblox-ts takes the package's. This is a fault. An error that roblox-ts
+gives may be missing, and in rare cases the Luau differs, **without an error**.
+
+Until 0.1.0-alpha.4, leave such a version out, and say the type where you call the method:
+
+```ts
+const door = game.Workspace.WaitForChild("Door") as Part;
+```
+
+Adding names that the package does not have is fine.
+
+## What is missing
+
+Bloodmoon refuses these today, and says where. roblox-ts takes them.
+
+### In your code
+
+| What | What to do |
+|---|---|
+| Properties of a function whose name is in a constant: `f[key] = 1` | Use an object or a `Map` |
+| `declare module "x";` with nothing in it, and an import from it | Describe it in a `.d.ts` file, as in [Luau files among your code](/docs/build-and-watch/#luau-files-among-your-code) |
+| `export let` in a namespace written `module A` | Write `namespace A` |
+| A declared class or function after a namespace of the same name | Give one of them another name |
+
+### In `tsconfig.json`
+
+- `verbatimModuleSyntax` and some others. [Configuration](/docs/configuration/#not-followed-yet)
+  has them all.
+- With `esModuleInterop`: `import *` or `import()` of a package that gives a single function.
+
+### Packages that change your code
+
+- Transformers other than [the three built in](/docs/transformers/).
+- [Some things of Flamework](/docs/flamework/#not-yet), and Flamework in projects that refer to each other.
+
+### If you publish a package
+
+With `declaration`, Bloodmoon writes `.d.ts` files, which describe your code to others. Some types that you did not write
+down yourself it cannot describe yet. It says where, and writing the type there helps.
+
+### In the other commands
+
+- [`bloodmoon test`](/docs/test/#what-is-not-there) imitates Roblox. There is no physics, and a test that asks for a ray cast, a path, the size of a
+  text, a data store or the network fails and says which.
+- [`bloodmoon lint`](/docs/lint/#if-you-use-eslint-already) does not load plugins of ESLint.
+- [`bloodmoon fmt`](/docs/format/#if-you-use-prettier-already) does not take plugins of Prettier, nor settings that are a program.
+- [`bloodmoon serve`](/docs/places/#serve-a-trial) and `bloodmoon -w --serve` are a trial. Nobody has used them with Studio yet.
+
+## What is different
+
+On purpose, Bloodmoon refuses three things that roblox-ts gets wrong:
+
+- `for (const [end] of map)`: `end` is a word of Luau, and roblox-ts crashes on it here. Take another name.
+- `...rest` as a parameter of a generator function: roblox-ts writes Luau that does not load.
+- `const [a] = value` when `value` has the type `any`: roblox-ts crashes on it.
+
+And some things it does that roblox-ts does not:
+
+- When `tsconfig.json` lists one of the three transformers that Bloodmoon has built in, and its package is not installed, Bloodmoon does
+  the work anyway. roblox-ts warns and leaves it out.
+- With `incremental` or `composite`, it tells you of an error in any file at once. roblox-ts can stay silent about a file that did not
+  change since its last build, until you edit it.
+- With `declarationMap` and Flamework, "go to definition" in an editor leads to the right line of your source. With roblox-ts it can
+  be a few lines off.
+
+One more difference is a fault that we are going to repair. In a `.d.ts` file, a type with several choices can list them
+in another order: `1 | First | "text"` for `First | 1 | "text"`. It means the same.
+
+Otherwise it does what roblox-ts does, its mistakes included. Two that you may meet:
+
+- A method called on a member of a `const enum` fails when the game runs, since that enum is gone by then.
+- `import T = N.T` for a type fails when the game runs, if `N` holds nothing but types.
+
+## How we know
+
+roblox-ts has tests of its own, and we compile all of them with both. This many come out the same:
 
 | What | The same as roblox-ts |
 |---|---|
-| Test files | <Fact of="files" /> |
+| Files with tests | <Fact of="files" /> |
 | Single tests | <Fact of="cases" /> |
-| Programs in those tests | <Fact of="snippets" /> |
+| Small programs in those tests | <Fact of="snippets" /> |
 
 <SetAside />
 
-## Not supported yet
-
-| Area | What |
-|---|---|
-| Projects | Transformers other than [the three built in](/docs/transformers/), and Flamework in projects that refer to each other |
-| Projects | `declarationMap`, and `import *` or `import()` of an `export =` that can be called, with `esModuleInterop` |
-| Options | `verbatimModuleSyntax` and the others [Configuration](/docs/configuration/#not-followed-yet) lists |
-| Language | `declare module` for a module that has no file, an exported `let` in a namespace written `module A`, and a declared class or function after a namespace of its name |
-| Language | Properties of a function whose name is a constant or a symbol: `f[key] = 1` |
-| `.d.ts` files | With `declaration`: some inferred types, which you can write out, and properties given to an exported function |
-| JSX | `"jsx"` other than `"react"`, and `jsxImportSource` |
-| Flamework | [A few things](/docs/flamework/#not-yet) |
-
-## Where it differs
-
-With Flamework, the fields of a type can come in another order than with roblox-ts. It matters when
-the two are mixed: read [Before you switch a live game](/docs/from-roblox-ts/#before-you-switch-a-live-game).
-
-Bloodmoon keeps roblox-ts's mistakes, so the Luau stays the same:
-
-- A method called on a member of a `const enum` reads a table that does not exist at run time.
-- `import T = N.T` for a type reads `N.T` when the game runs, which fails if `N` only holds types.
-
-It refuses a few programs that roblox-ts gets wrong:
-
-- `for (const [end] of map)`, on which roblox-ts crashes.
-- A `...rest` parameter of a generator, which roblox-ts turns into Luau that does not load.
-- `[...]` destructuring of a value of type `any`, on which roblox-ts crashes.
-
-One difference is to be fixed. In a `.d.ts` file Bloodmoon writes, a union can list its members in
-another order: `1 | First | "text"` for `First | 1 | "text"`. It means the same.
+We also build public games with both compilers, and compare each file. Still, a game can do something that no test
+does. That is why this site asks you to compare your own before you publish it, and to [tell us](/docs/report/) when
+something differs.

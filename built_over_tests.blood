@@ -1,0 +1,158 @@
+namespace bloodmoon
+
+// A build into a folder that was built to before leaves there what one into a clean folder
+// writes: it takes nothing of its own for a leftover, and leaves none.
+
+const OVER: str = "/work/over"
+/// What TypeScript and roblox-ts keep in the output of a project with `incremental`.
+const INFOS: [str; 2] = ["out/kept.tsbuildinfo", "out/kept.rbxtsc.tsbuildinfo"]
+
+/// How the builds come after each other.
+priv enum Way { Apart, Watching, Forgetting }
+
+/// What a project has besides the options of every one here, and what it has to leave in the output.
+priv struct Kind {
+    options: str = ""
+    args: str = ""
+    makes: Vec<str>
+    is_incremental: bool = false
+}
+
+/// A project with a file of every kind that gets to the output.
+priv fn lay_over(kind: Kind) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: [(str, str); 13] = [
+        ("package.json", "{ \"name\": \"over\" }"),
+        ("tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"declaration\": true, \"declarationMap\": true${kind.options} } }"),
+        ("default.project.json", "{ \"name\": \"over\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" } } } }"),
+        ("node_modules/@rbxts/types/index.d.ts", ""),
+        ("node_modules/@rbxts/compiler-types/index.d.ts", ""),
+        ("src/a.ts", "export const a = 1;\n"),
+        ("src/deep/b.ts", "import { a } from \"../a\";\nexport const b = a;\n"),
+        ("src/deep/index.ts", "export * from \"./b\";\n"),
+        ("src/deep/data.json", "{ \"one\": 1 }"),
+        ("src/deep/model/default.project.json", "{ \"name\": \"model\", \"tree\": { \"$$path\": \"x\" } }"),
+        ("src/deep/hand.luau", "return 1\n"),
+        ("src/deep/hand.d.ts", "declare const hand: number;\nexport = hand;\n"),
+        ("src/note.txt", "a note\n")
+    ]
+    for f in files { put("$OVER/${f.0}", f.1)? }
+    if kind.is_incremental {
+        for name in INFOS { put("$OVER/$name", "kept")? }
+    }
+}
+
+/// The changes, one before each build. The last one takes files away.
+priv fn change_over(n: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    match n {
+        0 => {}
+        1 => std.sys.write_text("$OVER/src/a.ts", "export const a = 2;\n")?
+        2 => std.sys.write_text("$OVER/src/a.ts", "export const a = \"two\";\n")?
+        3 => std.sys.write_text("$OVER/src/deep/b.ts", "import { a } from \"../a\";\n/** More. */\nexport const b = [a];\n")?
+        _ => {
+            for name in ["a.ts", "deep/data.json", "deep/hand.luau", "deep/hand.d.ts", "note.txt"] { std.sys.Fs.remove("$OVER/src/$name")? }
+            std.sys.write_text("$OVER/src/deep/b.ts", "export const b = 1;\n")?
+        }
+    }
+}
+
+/// The files after the first `n` changes and one build into a clean folder.
+priv fn clean_over(kind: Kind, n: u64, shared: syntax.Ast) -> Vec<(str, str)> needs { std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test } {
+        lay_over(kind)?
+        for i in 0..=n { change_over(i)? }
+        let held = project.Held { given: .Some(shared.clone()) }
+        let said = try { project.build_with(project.command(words_over(kind), OVER)?, mut held)?.show(.Plain) } catch { why => why.show(.Plain) }
+        let made = listing(OVER)?
+        made.push(("what it says", said))
+        made
+    }
+}
+
+priv fn words_over(kind: Kind) -> Vec<str> { [w.clone() for w in "-p $OVER ${kind.args}".split(" ") if w != ""] }
+
+/// The names in `a` that are not in `b`, or hold something else there.
+priv fn beyond(a: Vec<(str, str)>, b: Vec<(str, str)>) -> str { std.text.join([f.0.clone() for f in a if !b.contains(f)], " ") }
+
+/// Whether each build of `kind`, over the last one, leaves what one into a clean folder does.
+priv fn stays(kind: Kind, way: Way, shared: syntax.Ast) -> bool needs { std.sys.Random, std.tasks.Tasks, std.sys.Stdio } fails { std.sys.IoError } {
+    let same = true
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test } {
+        lay_over(kind)?
+        let held = project.Held { given: .Some(shared.clone()), is_kept: true, is_partial: true }
+        for n in 0..5 {
+            change_over(n)?
+            std.sys.Clock.Test.advance(std.time.millis(5000))
+            let args = words_over(kind)
+            match way {
+                .Apart => { let _ = project.build_again(args, OVER, .Plain, .Some("me"), .Some(shared.clone())) }
+                .Watching => { let _ = provide { std.sys.Stdio.Null } { project.watched_build(args, OVER, .Plain, mut held) } }
+                .Forgetting => { let _ = project.build_again(args, OVER, .Plain, .None, .Some(shared.clone())) }
+            }
+            let got = listing(OVER)?
+            let wanted = clean_over(kind, n, shared)?
+            let said = (wanted.pop() ?? ("", "")).1
+            if said != "" {
+                std.sys.Stdio.eprintln("a clean build says: $said")
+                same = false
+            }
+            if n == 0 {
+                for name in kind.makes {
+                    if wanted.any({ f => f.0 == name }) { continue }
+                    std.sys.Stdio.eprintln("nothing makes $name, but: ${std.text.join([f.0.clone() for f in wanted], " ")}")
+                    same = false
+                }
+            }
+            if got == wanted { continue }
+            std.sys.Stdio.eprintln("build ${n + 1} lacks or has otherwise: ${beyond(wanted, got)}\nbuild ${n + 1} leaves: ${beyond(got, wanted)}")
+            same = false
+        }
+    }
+    same
+}
+
+priv fn stays_each_way(kind: Kind) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, NotInstalled } {
+    let shared = installed()?
+    let same = true
+    for way in [Way.Apart, Way.Watching, Way.Forgetting] {
+        if !stays(kind, way, shared)? {
+            std.sys.Stdio.eprintln("${match way { .Apart => "in a new process", .Watching => "in a watch", .Forgetting => "with nothing kept" }}")
+            same = false
+        }
+    }
+    same
+}
+
+const USUAL: [str; 13] = [
+    "out/a.luau", "out/a.d.ts", "out/a.d.ts.map", "out/deep/b.luau", "out/deep/b.d.ts.map", "out/deep/init.luau", "out/deep/index.d.ts.map",
+    "out/deep/data.json", "out/deep/model/default.project.json", "out/deep/hand.luau", "out/deep/hand.d.ts", "out/note.txt", "include/RuntimeLib.luau"
+]
+
+test "builds over the last one leave what a clean one writes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert stays_each_way(Kind { makes: [n.clone() for n in USUAL] })? }
+}
+
+test "builds over the last one leave what a clean one writes, with declarations elsewhere" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert stays_each_way(Kind { options: ", \"declarationDir\": \"types\"", makes: ["types/a.d.ts", "types/a.d.ts.map", "types/deep/index.d.ts.map", "out/a.luau"] })? }
+}
+
+test "builds over the last one leave what a clean one writes, with what incremental builds keep" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert stays_each_way(Kind { options: ", \"incremental\": true, \"tsBuildInfoFile\": \"out/kept.tsbuildinfo\"", makes: ["out/a.d.ts.map", INFOS[0].clone(), INFOS[1].clone()], is_incremental: true })? }
+}
+
+test "builds over the last one leave what a clean one writes, with what transformers made" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert stays_each_way(Kind { options: ", \"plugins\": [{ \"transform\": \"rbxts-transform-debug\" }]", args: "--writeTransformedFiles", makes: ["out/a.transformed.ts", "out/a.d.ts.map"] })? }
+}
+
+test "a build that is to write nothing takes nothing away" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let kind = Kind { makes: [] }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_over(kind)?
+        assert project.build_again(words_over(kind), OVER, .Plain, .None, .Some(shared.clone())).is_ok
+        let before = [f.0.clone() for f in listing(OVER)?]
+        std.sys.write_text("$OVER/tsconfig.json", std.sys.Fs.read_text("$OVER/tsconfig.json")?.replace("\"declaration\": true", "\"declaration\": true, \"noEmit\": true"))?
+        change_over(1)?
+        assert project.build_again(words_over(kind), OVER, .Plain, .None, .Some(shared.clone())).is_ok
+        assert [f.0.clone() for f in listing(OVER)?] == before
+    }
+}

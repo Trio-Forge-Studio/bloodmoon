@@ -14,6 +14,14 @@ node npm/pack.mjs win32-x64=bloodmoon.exe   # makes npm/out/*.tgz, with as many 
 node npm/try.mjs                            # installs them in a project, builds it, compares with roblox-ts
 ```
 
+`build.mjs` builds the program with profile data: it builds it once with counters in it, runs that
+over the fixtures, the refused programs and the small benchmark game, and builds it again with what
+was counted, so that Clang makes fast what runs most (`release/build.mjs`). This needs
+`npm ci --prefix oracle` and the `llvm-profdata` that belongs to the Clang in `BLOOD_CC`. Without
+them it makes a plain release build and says why, or stops when given `--profile-required`, as the
+workflow does. `--plain` asks for a plain build. Before and after, the benchmark game has to come out
+as roblox-ts has it, or there is no program.
+
 `try.mjs` serves the packages from a registry on this machine (`registry.mjs`), so nothing is
 published to try them. Everything is `"private": true`, which npm refuses to publish, but with
 `--release`. The workflow `packages.yml` does the same for all four systems, and publishes nothing
@@ -25,11 +33,14 @@ either.
    `## VERSION` in `CHANGELOG.md`.
 2. When it is on `main` and the checks of `main` are green:
    `gh workflow run release.yml --ref main -f version=VERSION`.
+3. When npm has it, deploy the site from a commit of `main` with that version: `npm ci`, `npm run build` and `npx wrangler deploy` in `site/`. Its pages
+   describe the version on npm, so it goes online after a release and not after each merge.
 
 `release.yml` looks whether that commit may go out (`release.mjs check`), builds and tries the four
-systems, and publishes the five packages, `bloodmoon` last (`release.mjs publish`). When it stops
-halfway, run its failed job again, not a new release: it goes on with the same files. A version on
-npm can never be used again, so after something worse, take the next one.
+systems, and publishes the five packages, `bloodmoon` last (`release.mjs publish`). npm takes some
+minutes before it serves a new version, so the run waits for that and ends when all five can be
+installed. When it stops halfway, run its failed job again, not a new release: it goes on with the
+same files. A version on npm can never be used again, so after something worse, take the next one.
 
 There is no token anywhere: npm trusts `release.yml` of this repository, with the environment `npm`.
 If one of these three names changes, so must the setting of each package on npm.

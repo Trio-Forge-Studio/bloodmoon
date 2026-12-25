@@ -25,7 +25,7 @@ priv fn use_of(a: syntax.Ast, m: u32) -> u8 {
 }
 
 /// Whether `m` is written `accessor x`, which goes with an accessor but not with a field before it.
-priv fn is_auto_accessor(a: syntax.Ast, m: u32) -> bool { a.nodes[m].data is .CField { mods, .. } && mods.accessor }
+pub fn is_auto_accessor(a: syntax.Ast, m: u32) -> bool { a.nodes[m].data is .CField { mods, .. } && mods.accessor }
 
 /// Whether the member `m` cannot be one with `before`, as the binder's `AccessorExcludes` and those beside it.
 priv fn excludes(a: syntax.Ast, m: u32, before: u32) -> bool {
@@ -33,6 +33,17 @@ priv fn excludes(a: syntax.Ast, m: u32, before: u32) -> bool {
     if is_field(a, m) { return false }
     let mine = use_of(a, m)
     if mine == CALL { use_of(a, before) != CALL } else { use_of(a, before) & (mine | CALL) != 0 }
+}
+
+/// Whether the getter or setter `m` stands alone, as its name is first that of a field or a method.
+pub fn is_cut_off(a: syntax.Ast, m: u32) -> bool {
+    if !(a.nodes[m].data is .Accessor { .. }) { return false }
+    let .Some(key) = key_of(a, m) else { return false }
+    for other in a.children(a.parent(m)) {
+        if other == m { return false }
+        if key_of(a, other) is .Some(named) && is_static(a, other) == is_static(a, m) && a.text(named) == a.text(key) { return !(a.nodes[other].data is .Accessor { .. }) && excludes(a, m, other) }
+    }
+    false
 }
 
 priv fn is_field(a: syntax.Ast, m: u32) -> bool { a.nodes[m].data is .CField { .. } | .Param { .. } }

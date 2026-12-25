@@ -36,7 +36,7 @@ pub fn build_again(args: Vec<str>, here: str, style: report.Style, own: Option<s
     let (last, unread) = recall(place, cores)
     if last is .Some(said) { return said }
     let clock = std.time.wall_ns()
-    let began = begin(place)
+    let began = begin(place.path)
     let held = Held { given: shared.clone(), is_partial: true, unread: move unread }
     let files = pasts_path(args, here)
     if files is .Some(path) && own is .Some(me) { held.load(path, me) }
@@ -46,8 +46,7 @@ pub fn build_again(args: Vec<str>, here: str, style: report.Style, own: Option<s
     held.unread.tell(mut t)
     if said.is_ok && files is .Some(path) && own is .Some(me) { let _ = held.save(path, me) }
     if began is .Some(from) && t.settle(cores) {
-        // Without stamps the next build reads the files.
-        if std.time.wall_ns() < clock || from.is_far { t.drop_stamps() } else { t.keep_stamps(from.at - STEP, from.dev) }
+        t.sift_stamps(from, clock)
         let _ = keep(place, t, said)
     }
     said
@@ -86,35 +85,8 @@ priv fn place_of(args: Vec<str>, here: str, style: report.Style, own: Option<str
     .Some(Place { path: rojo.join(modules, ".cache/bloodmoon/${std.hash.xxh64(std.bytes.of_str(of), 0)}"), key: "$FORM\n$me\n${words.len()}\n$of\n" })
 }
 
-/// What tells this Bloodmoon from any other, when its file can be found.
-pub fn own_stamp() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
-    let .Some(raw) = std.os.argv0_bytes() else { return .None }
-    let name = raw.to_str() catch { std.Malformed { .. } => { return .None } }
-    if name == "" { return .None }
-    let places: Vec<str> = []
-    if name.contains("/") || name.contains("\\") {
-        places.push(name.clone())
-    } else {
-        // Which of several was started cannot be told.
-        let path = std.sys.Env.var("PATH") ?? ""
-        places.push("./$name")
-        for dir in path.split(if path.contains(";") { ";" } else { ":" }) {
-            if dir != "" { places.push("$dir/$name") }
-        }
-    }
-    let found: Set<str> = Set.new()
-    for p in places {
-        for at in [p.clone(), "$p.exe"] {
-            if rojo.is_file(at) { found.insert(real_path(at)) }
-        }
-    }
-    if found.len() != 1 { return .None }
-    let stamp = stamp_of(found.items_view()[0], std.i64.MAX)?
-    .Some("${found.items_view()[0]}\t$stamp")
-}
-
 /// What the file system says of the beginning of a build.
-priv struct Start {
+pub struct Start {
     /// The time, by the clock that says when files change.
     at: i64
     dev: u64
@@ -122,13 +94,20 @@ priv struct Start {
     is_far: bool
 }
 
-/// Takes away what was kept, and looks at the file that is there instead.
-priv fn begin(place: Place) -> Option<Start> needs { std.sys.Fs } {
+/// Leaves the stamps that the next build can believe, after a build that began at `from`, when the
+/// wall clock said `clock`. It reads the other files.
+pub fn Trace.sift_stamps(mut t: Trace, from: Start, clock: i64) needs { std.sys.Clock } {
+    if std.time.wall_ns() < clock || from.is_far { t.drop_stamps() } else { t.keep_stamps(from.at - STEP, from.dev) }
+}
+
+/// Takes away what was kept at `path`, and looks at the file that is there instead.
+priv fn begin(path: str) -> Option<Start> needs { std.sys.Fs } {
     try {
-        put_file(place.path, std.bytes.of_str("building\n"))?
-        let s = std.sys.Fs.stat(place.path)?
+        // Written, whatever it holds, for the time that gives it.
+        write_file(path, std.bytes.of_str("building\n"))?
+        let s = std.sys.Fs.stat(path)?
         // A drive with a letter can stand for a folder of a server.
-        .Some(Start { at: s.changed.ns, dev: s.dev, is_far: real_path(place.path).starts_with("//") })
+        .Some(Start { at: s.changed.ns, dev: s.dev, is_far: real_path(path).starts_with("//") })
     } catch { std.sys.IoError { .. } => .None }
 }
 

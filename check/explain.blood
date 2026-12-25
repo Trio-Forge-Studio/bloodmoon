@@ -243,7 +243,7 @@ priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
             let own = if c.assignable(a, source, b) { given.clone() } else { shown.0.clone() }
             // The name of a type that does not exist is said as it is written.
             let limit = c.shown_near(a, b)
-            if b == ANY && c.t.kinds[to] is .Param { sym, .. } && a.nodes[c.b.syms[sym].decls[0]].data is .TypeParam { bound: .Some(written), .. } { limit = a.text(written) }
+            if c.t.is_any(b) && c.t.kinds[to] is .Param { sym, .. } && a.nodes[c.b.syms[sym].decls[0]].data is .TypeParam { bound: .Some(written), .. } { limit = a.text(written) }
             c.add_line(a, mut say, 5075, "'$own' is assignable to the constraint of type '$wanted', but '$wanted' could be instantiated with a different subtype of constraint '$limit'.")
         } else {
             say.lines = []
@@ -323,10 +323,11 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
         return
     }
     if source is .Keyof(_) && !(target is .Union(_) | .Inter(_)) { return c.tell(a, mut say, ANY_KEY, to, 2322) }
-    if source is .Param { bound: .Some(b), .. } {
+    if c.bound(a, from) is .Some(b) {
         if !(target is .Param { .. }) && b != UNKNOWN { c.tell(a, mut say, b, to, 2322) }
         return
     }
+    if source is .Param { .. } && c.t.is_object(to) { return }
     if target is .Access { object, index } {
         let before = say.lines.clone()
         let told = false
@@ -664,7 +665,7 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
             if c.fits_told(a, t, s) || (!callback && !strict && c.fits_told(a, s, t)) { continue }
             c.tell(a, mut say, t, s, 2322)
         }
-        return c.add_line(a, mut say, 2328, "Types of parameters '${c.param_name(mine, i)}' and '${c.param_name(want, i)}' are incompatible.")
+        return c.add_line(a, mut say, 2328, "Types of parameters '${c.param_name(a, mine, i)}' and '${c.param_name(a, want, i)}' are incompatible.")
     }
     if c.guard_of(a, want) is .Some(_) {
         if c.guard_of(a, mine) is .None {
@@ -687,7 +688,7 @@ priv fn Checker.tell_guard(mut c: Checker, a: syntax.Ast, mut say: Say, mine: u3
     if (given.param == THIS_PARAM) != (asked.param == THIS_PARAM) {
         c.add_line(a, mut say, 2518, "A 'this'-based type guard is not compatible with a parameter-based type guard.")
     } else if given.param != asked.param {
-        c.add_line(a, mut say, 1227, "Parameter '${c.param_name(mine, given.param)}' is not in the same position as parameter '${c.param_name(want, asked.param)}'.")
+        c.add_line(a, mut say, 1227, "Parameter '${c.param_name(a, mine, given.param)}' is not in the same position as parameter '${c.param_name(a, want, asked.param)}'.")
     } else {
         c.tell(a, mut say, given.ty, asked.ty, 2322)
     }
@@ -697,16 +698,16 @@ priv fn Checker.tell_guard(mut c: Checker, a: syntax.Ast, mut say: Say, mine: u3
 }
 
 priv fn Checker.shown_guard(mut c: Checker, a: syntax.Ast, sig: u32, guard: Guard) -> str {
-    let name = if guard.param == THIS_PARAM { "this" } else { c.param_name(sig, guard.param) }
-    "${if c.t.sigs[sig].ret == VOID { "asserts " } else { "" }}$name is ${c.shown_near(a, guard.ty)}"
+    let name = if guard.param == THIS_PARAM { "this" } else { c.param_name(a, sig, guard.param) }
+    "${if c.ret_of(a, sig) == VOID { "asserts " } else { "" }}$name is ${c.shown_near(a, guard.ty)}"
 }
 
-priv fn Checker.param_name(c: Checker, sig: u32, i: u64) -> str {
+priv fn Checker.param_name(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> str {
     let n = c.t.sigs[sig].params.len()
     let at = std.num.min(i, n - 1)
-    let name = c.t.sigs[sig].params[at].name
+    let name = c.t.sigs[sig].params[at].name.clone()
     // A rest parameter that is a tuple is one for each of its elements.
-    if c.t.sigs[sig].params[at].rest && c.t.kinds[c.t.sigs[sig].params[at].ty] is .Tuple { items, form } && items.len() > 0 {
+    if c.t.sigs[sig].params[at].rest && c.t.kinds[c.param_ty(a, sig, at)] is .Tuple { items, form } && items.len() > 0 {
         let k = std.num.min(i - at, items.len() - 1)
         let label = c.t.forms[form].names.get_cloned(k) ?? ""
         return if label != "" { label } else if c.t.elem(form, k) is .Rest | .Variadic { name.clone() } else { "${name}_$k" }
@@ -718,7 +719,7 @@ priv fn Checker.tell_index(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
     let wanted = c.indexes_of(a, to)
     let by_text = wanted.any { i => i.key == STR }
     for want in wanted {
-        if by_text && want.ty == ANY { continue }
+        if by_text && c.t.is_any(want.ty) { continue }
         let key = c.shown_near(a, want.key)
         if c.index_for(a, from, want.key) is .Some(mine) {
             if c.fits_told(a, mine.ty, want.ty) { continue }

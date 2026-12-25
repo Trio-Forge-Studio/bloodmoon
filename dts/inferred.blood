@@ -101,7 +101,17 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
     }
     let kind = w.c.t.kinds[ty].clone()
     match kind {
-        .Any => w.put("any")
+        .Any => {
+            let .Some(lost) = w.c.t.losts.lookup(ty) else { return w.put("any") }
+            w.put(lost.name)
+            if lost.args.len() == 0 { return }
+            w.put("<")
+            for i in 0..lost.args.len() {
+                if i > 0 { w.put(", ") }
+                w.of_type(a, lost.args[i])
+            }
+            w.put(">")
+        }
         .Unknown => w.put("unknown")
         .Never => w.put("never")
         .Undefined => w.put("undefined")
@@ -122,11 +132,11 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         .NumLit { text, .. } => w.put(text)
         .BigLit { text, .. } => w.put("${text}n")
         .BoolLit { value, .. } => w.put("$value")
-        .Param { sym, name, bound } => {
+        .Param { sym, name, .. } => {
             if !w.infers.contains(ty) { return w.named_param(a, sym, name) }
             if w.shown_param(sym) == "" { w.enter_param(name, sym) }
             w.put("infer ${w.shown_param(sym)}")
-            if bound is .Some(b) && !w.is_implied(a, sym, b) {
+            if w.c.bound(a, ty) is .Some(b) && !w.is_implied(a, sym, b) {
                 w.put(" extends ")
                 w.of_type(a, b)
             }
@@ -348,7 +358,7 @@ priv fn Writer.made_tuple(mut w: Writer, a: syntax.Ast, items: Vec<u32>, form: u
 /// parentheses when a `?` follows it.
 priv fn Writer.optional(mut w: Writer, a: syntax.Ast, ty: u32, wrap: bool) {
     let given = if w.c.t.is_exact() { w.c.t.without_missing(ty) } else { ty }
-    if w.c.t.is_exact() || given == check.ANY || given == check.UNKNOWN || w.c.t.has_undefined(given) {
+    if w.c.t.is_exact() || w.c.t.is_any(given) || given == check.UNKNOWN || w.c.t.has_undefined(given) {
         if wrap { w.operand(a, given, true) } else { w.of_type(a, given) }
         return
     }
@@ -598,6 +608,8 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
         .MField { .. } | .CField { .. } => {}
         .CMethod { .. } => { is_method = !is_made }
         _ if p.decl == 0 && is_made => {}
+        // A function was given it.
+        .Member { .. } | .Index { .. } if w.c.b.expando_of.contains(p.decl) => { is_method = p.method && !is_made }
         _ => w.refuse("its type has a property Bloodmoon does not know how to write")
     }
     if !is_made && a.file_of(p.decl) == w.file && !(a.nodes[p.decl].data is .PatItem { .. }) {
@@ -621,7 +633,7 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     if written is .Some(t) && mapped && p.opt && is_optional(a, p.decl) {
         let same = w.is_same(a, t, p.ty) && !names_union(mut w.c, a, t) || w.is_same(a, t, w.c.t.without(p.ty, check.UNDEFINED))
         let adds = !w.c.t.is_exact() || w.c.t.has_undefined(w.c.t.without_missing(p.ty))
-        if same && adds && !(p.ty == check.ANY || p.ty == check.UNKNOWN) { return w.and_undefined(a, t) }
+        if same && adds && !(w.c.t.is_any(p.ty) || p.ty == check.UNKNOWN) { return w.and_undefined(a, t) }
         if same { w.written(a, t) } else { w.optional(a, p.ty, false) }
     } else if written is .Some(t) && (w.is_same(a, t, p.ty) || p.opt && w.is_same(a, t, w.c.t.without(p.ty, check.UNDEFINED))) {
         w.written(a, t)
@@ -646,6 +658,11 @@ priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
         .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key
         .PatItem { .. } => { return if is_word(p.name) || check.is_numeric(p.name) { p.name.clone() } else { quoted(p.name, false) } }
         _ if p.decl == 0 => { return free_key(p.name) }
+        .Index { index, .. } if !is_word(p.name) && a.text(index).starts_with("'") => {
+            if p.name.contains("'") || a.text(index) != "'${p.name}'" { w.refuse("the name of a property has escapes") }
+            return "'${p.name}'"
+        }
+        .Member { .. } | .Index { .. } => { return free_key(p.name) }
         _ => { return p.name.clone() }
     }
     match a.nodes[key].data {
@@ -683,7 +700,7 @@ priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
     }
 }
 
-priv fn is_word(text: str) -> bool {
+pub fn is_word(text: str) -> bool {
     if text == "" || (text.byte(0) >= '0' && text.byte(0) <= '9') { return false }
     for i in 0..text.len() {
         if !syntax.is_word_part(text.byte(i)) { return false }
@@ -746,6 +763,12 @@ priv fn Writer.is_own(w: Writer, sig: u32) -> bool {
     w.c.f.written.lookup(func) == .Some(sig) || w.c.f.sigs.lookup(func) == .Some(sig)
 }
 
+/// Whether the text of a function has a `this`. One without has that of the type its place asks for.
+priv fn says_this(a: syntax.Ast, func: u32) -> bool {
+    let .Func { params, .. } = a.nodes[func].data else { return false }
+    params.len() > 0 && a.nodes[params[0]].data is .Param { name, .. } && a.nodes[name].data is .This
+}
+
 /// Writes a signature, with `mark` before what it returns.
 priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
     let func = w.c.t.sigs[sig].node
@@ -756,10 +779,11 @@ priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
         let plain = w.is_plain
         w.is_plain = true
         let kept = std.mem.replace(mut w.kept, .Types)
-        w.head(a, func)
+        w.head_for(a, func, if says_this(a, func) { .None } else { w.c.t.sigs[sig].this_ty })
         w.kept = kept
         w.is_plain = plain
     } else {
+        w.c.read_params(a, sig)
         w.made_head(a, w.c.t.sigs[sig].clone())
     }
     w.put(mark)
@@ -792,11 +816,11 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
         if w.c.t.kinds[made.type_params[i]] is .Param { sym, name, .. } { w.enter_param(name, sym) }
     }
     for i in 0..made.type_params.len() {
-        let .Param { sym, name, bound } = w.c.t.kinds[made.type_params[i]].clone() else { continue }
+        let .Param { sym, name, .. } = w.c.t.kinds[made.type_params[i]].clone() else { continue }
         w.put(if i == 0 { "<" } else { ", " })
         if a.nodes[w.c.b.syms[sym].decls[0]].data is .TypeParam { is_const: true, .. } { w.put("const ") }
         w.named_param(a, sym, name)
-        if bound is .Some(b) {
+        if w.c.bound(a, made.type_params[i]) is .Some(b) {
             w.put(" extends ")
             w.of_type(a, b)
         }
@@ -821,7 +845,7 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
     }
     for i in 0..made.params.len() {
         let p = made.params[i].clone()
-        if p.rest && w.c.t.kinds[p.ty].clone() is .Tuple { items, form } && w.c.t.ends_open(form, items.len()) {
+        if p.rest && w.c.t.kinds[p.held].clone() is .Tuple { items, form } && w.c.t.ends_open(form, items.len()) {
             for k in 0..items.len() {
                 if !first { w.put(", ") }
                 first = false
@@ -848,13 +872,14 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
         }
         let must = p.filled && i < asked
         w.put(if p.opt && !must { "?: " } else { ": " })
-        if p.opt || must { w.optional(a, p.ty, false) } else { w.of_type(a, p.ty) }
+        if p.opt || must { w.optional(a, p.held, false) } else { w.of_type(a, p.held) }
     }
     w.put(")")
 }
 
 /// Writes what a signature with something filled in returns.
 pub fn Writer.made_answer(mut w: Writer, a: syntax.Ast, sig: u32) {
+    w.c.read_sig(a, sig)
     let made = w.c.t.sigs[sig].clone()
     if made.guard is .Some(g) {
         if g.param == check.THIS_PARAM || g.param < made.params.len() {

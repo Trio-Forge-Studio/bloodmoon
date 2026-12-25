@@ -47,15 +47,15 @@ priv fn disjoint(x: Domain, y: Domain) -> bool {
 pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
     if ids.len() == 1 { return ids[0] }
     let kept: Vec<u32> = []
-    let has_any = false
+    let any: Option<u32> = .None
     for id in ids {
         let items: Vec<u32> = if t.kinds[id] is .Inter(held) { held.clone() } else { [id] }
         for item in items {
             let i = if t.is_hollow(item) { DEFINED } else { item }
             if i == NEVER { return NEVER }
             if i == WILD { return WILD }
-            if i == ANY { has_any = true }
-            if i != UNKNOWN && i != ANY && !kept.contains(i) { kept.push(i) }
+            if t.is_any(i) { any = .Some(if any == Option<u32>.Some(ERROR) { ERROR } else { t.any_like(i) }) }
+            if i != UNKNOWN && !t.is_any(i) && !kept.contains(i) { kept.push(i) }
         }
     }
     if t.fold_primitives(mut kept) { return NEVER }
@@ -66,7 +66,7 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
             if t.is_unit(kept[i]) && t.is_unit(kept[j]) && t.regular_part(kept[i]) != t.regular_part(kept[j]) { return NEVER }
         }
     }
-    if has_any { return ANY }
+    if any is .Some(left) { return left }
     if t.settle_texts(mut kept) { return NEVER }
     t.drop_wider(mut kept)
     if kept.len() == 0 { return UNKNOWN }
@@ -96,6 +96,9 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
             t.crowded = true
             return ANY
         }
+        // TypeScript remembers these too, and a big one is asked for again and again.
+        let asked = (t.cuts_stay, kept.clone())
+        if t.crossings.lookup(asked) is .Some(known) { return known }
         let out: Vec<u32> = []
         // TypeScript made `false` before `true`.
         let parts = t.parts(kept[at])
@@ -103,6 +106,7 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
             parts = [p for p in parts if p != TRUE]
             parts.push(TRUE)
         }
+        t.tried += parts.len()
         for part in parts {
             let whole = kept.clone()
             whole[at] = part
@@ -110,10 +114,24 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
         }
         let id = t.union(out)
         t.note_crossed(id, kept)
+        if !t.crowded && t.filling == 0 && t.reading == 0 && t.is_settled(asked.1) { t.crossings.insert(move asked, id) }
         return id
     }
     let key = list_key("i:", kept)
     t.intern(move key, .Inter(move kept))
+}
+
+/// Whether nothing in `ids`, or in a union there, will be another type later: one that is not worked out
+/// yet, an object that is still to get its members and looks empty, or a type parameter whose bound
+/// nothing asked for yet.
+priv fn Types.is_settled(t: Types, ids: Vec<u32>) -> bool {
+    for id in ids {
+        for p in t.parts(id) {
+            if t.kinds[p] is .Later(_) || (t.kinds[p] is .Object(_) && p != DEFINED && t.is_hollow(p)) { return false }
+            if t.inter_parts(p).any({ i => t.is_unread(i, 0) }) { return false }
+        }
+    }
+    true
 }
 
 /// Drops the unions that have the members of one before them under another name, such as the

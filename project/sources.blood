@@ -14,8 +14,9 @@ pub struct Sources {
 }
 
 /// Reads the project in `dir`, a folder or a project file, and all it imports. No transformer
-/// changes it. `changed` has what stands for the text of some files, by path. Nothing is written.
-pub fn read_sources(dir: str, move changed: Map<str, str>) -> Sources needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
+/// changes it. `changed` has what stands for the text of some files, by path. `aside` are files that are
+/// nowhere on the disk, their paths and texts, which the program has behind its own. Nothing is written.
+pub fn read_sources(dir: str, move changed: Map<str, str>, aside: Vec<(str, str)>) -> Sources needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let cmd = Command { dir: dir.clone(), is_survey: true }
     let notes = Problems {}
     try {
@@ -37,11 +38,25 @@ pub fn read_sources(dir: str, move changed: Map<str, str>) -> Sources needs { st
         finder.others = behind.others.clone()
         finder.made = move made
         let aliases = [p.pattern.clone() for p in finder.paths]
+        let files = site.config.files.clone()
+        for one in aside {
+            site.config.files.push(one.0.clone())
+            changed.insert(one.0.clone(), one.1.clone())
+        }
         let program = read_program(site.config, mut finder, move known.0, move known.1, move changed, false, Trees {}, Leaving {})?
-        Sources { program: move program, dir: site.config.dir.clone(), files: site.config.files.clone(), type_roots: site.config.list("typeRoots"), aliases: move aliases }
+        let missing = missing_types(program.ast)
+        if missing.len() > 0 { fail Refused { text: std.text.join(missing, "\n") } }
+        Sources { program: move program, dir: site.config.dir.clone(), files: move files, type_roots: site.config.list("typeRoots"), aliases: move aliases }
     } catch {
         std.Malformed { .. } => fail Refused { text: "error: a file of the project is not UTF-8" }
         std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read $path" }
         _ => ?
     }
 }
+
+/// What to say of the global types that nothing in `a` declares, a line each, as when the packages are not installed.
+/// Nothing can be checked without them, so whoever asks the checker looks here first.
+pub fn missing_types(a: syntax.Ast) -> Vec<str> { ["error TS2318: Cannot find global type '$name'." for name in check.missing_globals(a)] }
+
+/// The project file that `dir`, a folder or such a file, stands for.
+pub fn project_file(dir: str) -> str needs { std.sys.Fs } fails { Refused } { find_config(Command { dir: dir.clone(), is_survey: true })? }

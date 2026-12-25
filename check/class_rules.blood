@@ -35,6 +35,9 @@ pub fn Checker.class_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
         if c.compare(a, id, sym, b.instance, 2415) { c.compare_statics(a, id, sym, b) }
         c.kinds_match(a, id, sym, b)
         if !mods.is_abstract { c.missing_members(a, id, sym, b) }
+    } else if from is .Some(f) && a.nodes[f].data is .Extends { expr, .. } && c.node_ty[expr] == NULL && c.listed_bases(a, sym).len() > 0 {
+        // What an interface of its name extends counts as its base.
+        c.report(class_label(a, id), 2417, "Class static side 'typeof ${c.b.syms[sym].name}' incorrectly extends base class static side 'null'.")
     }
     for i in a.list(implements) {
         if !(a.nodes[i].data is .TName { .. } | .TQualified { .. }) {
@@ -48,7 +51,7 @@ pub fn Checker.class_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
         }
         if c.keyword_base(i, word) { continue }
         let ty = c.type_node(a, i)
-        if ty == ANY { continue }
+        if c.t.is_any(ty) { continue }
         let is_class = c.t.kinds[ty] is .ClassOf { .. } || (c.t.kinds[ty] is .Ref { sym: other, .. } && c.b.syms[other].kind is .Class)
         if c.can_be_base(a, ty) {
             let _ = c.compare(a, id, sym, ty, if is_class { 2720 } else { 2420 })
@@ -191,6 +194,20 @@ priv fn Checker.check_override(mut c: Checker, a: syntax.Ast, node: u32, sym: u3
 priv fn Checker.static_params(mut c: Checker, a: syntax.Ast, id: u32, members: Vec<u32>) {
     for m in members {
         if is_static(a, m) { c.no_class_params(a, id, m) }
+    }
+}
+
+/// Whether `id` is in a static member of the class that has the type parameter `param`, where that
+/// is an error, and no type.
+pub fn in_static(a: syntax.Ast, id: u32, param: u32) -> bool {
+    let whole = a.parent(param)
+    if !(a.nodes[whole].data is .Class { .. }) { return false }
+    let at = id
+    loop {
+        let up = a.parent(at)
+        if up == whole { return is_static(a, at) }
+        if up == at { return false }
+        at = up
     }
 }
 
@@ -349,10 +366,21 @@ priv fn Checker.has_body(mut c: Checker, a: syntax.Ast, members: Vec<u32>, i: u6
 /// Compares the instances of a class with `base`, which they must fit. `code` is the error
 /// when no member of the class itself is to blame. Answers whether they fit.
 priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: u32, code: u32) -> bool {
+    let held = c.lose_alias(base)
+    let fits = c.compare_as(a, id, sym, base, code)
+    if held is .Some(alias) { c.t.names.insert(base, alias) }
+    fits
+}
+
+priv fn Checker.compare_as(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: u32, code: u32) -> bool {
     let own = c.self_type(a, sym)
     let whole = false
     let blamed = false
     let mine_name = c.class_name(a, sym)
+    // One that adds nothing goes by what it extends.
+    let whole_ty = c.instance_of(a, sym)
+    let told = c.compared_base(a, whole_ty)
+    let short = if told == whole_ty { mine_name.clone() } else { c.shown(a, told) }
     let missing: Vec<str> = []
     let why = ""
     let wants = c.gather(a, base, own, true)
@@ -377,7 +405,7 @@ priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: 
                 continue
             }
             c.blame_member(a, id, sym, base, mine, p, mut blamed)
-            if why == "" { why = access_reason(a, p.name, mine.decl, p.decl, mine_name, c.shown(a, base), c.class_name(a, c.home_of(a, p.decl))) }
+            if why == "" { why = access_reason(a, p.name, mine.decl, p.decl, short, c.shown(a, base), c.class_name(a, c.home_of(a, p.decl))) }
             continue
         }
         if hidden { continue }
@@ -400,7 +428,7 @@ priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: 
     let wanted = c.indexes_of(a, base)
     let by_text = wanted.any({ i => i.key == STR })
     for want in wanted {
-        if by_text && want.ty == ANY { continue }
+        if by_text && c.t.is_any(want.ty) { continue }
         let key = c.shown(a, want.key)
         if c.index_for(a, own, want.key) is .Some(have) {
             if c.assignable(a, have.ty, want.ty) { continue }
@@ -418,14 +446,13 @@ priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: 
     }
     if !whole || blamed { return !whole }
     let name = mine_name.clone()
-    let mine = c.instance_of(a, sym)
-    // One that adds nothing goes by what it extends.
-    let told = c.compared_base(a, mine)
-    let short = if told == mine { name } else { c.shown(a, told) }
     let shown = c.shown(a, base)
     if unmet is .Some(sig) { why = "\n  Type '$short' provides no match for the signature '${c.shown_sig(a, sig.0, sig.1)}'." }
     if missing.len() == 1 {
         why = "\n  Property '${missing[0]}' is missing in type '$short' but required in type '$shown'."
+    } else if missing.len() > 1 && c.t.kinds[base] is .Tuple { .. } {
+        // Of a list of fixed length TypeScript does not say what is missing.
+        why = ""
     } else if missing.len() > 1 {
         let more = if missing.len() > 5 { ", and ${missing.len() - 4} more." } else { "" }
         if missing.len() > 5 { missing.truncate(4) }

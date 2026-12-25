@@ -1,0 +1,118 @@
+// Translated from TypeScript's declarations.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// Functions that are given properties: `f.count = 0`. The declaration of such a function is
+// followed by a namespace of its name that holds them.
+
+/// What a namespace cannot declare by its name.
+const RESERVED: [str; 45] = [
+    "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum",
+    "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "new", "null",
+    "return", "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with",
+    "implements", "interface", "let", "package", "private", "protected", "public", "static", "yield"
+]
+
+/// The function that the statement `s` declares, when it is given properties and they are
+/// written behind `s`: after the last of its overloads.
+pub fn Writer.given_props(w: Writer, a: syntax.Ast, s: u32) -> Option<u32> {
+    let .Func { name: .Some(n), body, .. } = a.nodes[s].data else { return .None }
+    let sym = w.c.b.of[n]
+    if sym == check.NO_SYM || !w.c.b.expandos.contains(sym) { return .None }
+    if body is .Some(_) { return .Some(sym) }
+    let last = s
+    for d in w.c.b.syms[sym].decls {
+        if a.nodes[d].data is .Func { body: .None, .. } { last = d }
+    }
+    if last == s { .Some(sym) } else { .None }
+}
+
+/// Whether `s` is a default export that is written as a function, its properties, and the export.
+pub fn Writer.is_split(w: Writer, a: syntax.Ast, s: u32) -> bool {
+    a.nodes[s].data is .Func { mods, .. } && mods.is_default && w.given_props(a, s) is .Some(_)
+}
+
+/// Writes what follows the function `s`, which is written, when it is given properties.
+pub fn Writer.props_behind(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
+    let .Some(sym) = w.given_props(a, s) else { return }
+    let .Func { name: .Some(n), mods, .. } = a.nodes[s].data else { return }
+    let whole = w.at
+    let around = w.around
+    w.around = NOWHERE
+    w.stop_whole(a, s)
+    w.end_line()
+    if mods.is_default { w.put("declare ") } else { let _ = w.modifiers(a, mods, a.nodes[n].start, exports, false) }
+    w.put("namespace ")
+    w.echo(a, n)
+    w.put(" ")
+    w.given_vars(a, w.c.symbol_type(a, sym))
+    if mods.is_default {
+        w.end_line()
+        w.put("export default ")
+        w.echo(a, n)
+        w.put(";")
+    }
+    w.around = around
+    w.at = whole
+}
+
+/// Writes the body of the namespace for the properties that assignments give the function type `ty`.
+priv fn Writer.given_vars(mut w: Writer, a: syntax.Ast, ty: u32) {
+    let .Object(at) = w.c.t.kinds[ty] else { return w.refuse("a function is given properties, and is more than that") }
+    let _ = w.c.settle_expandos(a, at)
+    let props = w.c.t.shapes[at].props.filter { p => w.c.b.expando_of.contains(p.decl) && is_word(p.name) }
+    if props.len() == 0 { return w.put("{ }") }
+    let hides = props.any { p => is_reserved(p.name) }
+    let renamed: Vec<str> = []
+    let count: u64 = 0
+    w.open_block()
+    for p in props {
+        w.at = p.decl
+        let own = p.name.clone()
+        if is_reserved(own) {
+            own = w.free_name(mut count)
+            renamed.push("$own as ${p.name}")
+        } else if hides {
+            w.put("export ")
+        }
+        w.put("var $own: ")
+        let from = w.out.len()
+        w.of_type(a, p.ty)
+        // Such a variable hides what has its name outside.
+        for other in props {
+            if names_value(w.out[from..], other.name) { w.refuse("a function is given the property `${other.name}`, whose name the type of another one needs") }
+        }
+        w.put(";")
+        w.end_line()
+    }
+    if renamed.len() > 0 {
+        w.put("export { ${std.text.join(renamed, ", ")} };")
+        w.end_line()
+    }
+    w.close_block()
+}
+
+/// Whether `text` names the value or the namespace `name`: behind a `typeof` or before a dot.
+priv fn names_value(text: str, name: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let at = text.find_from(name, from) catch { NotFound { .. } => { return false } }
+        let end = at + name.len()
+        let starts = at == 0 || !(syntax.is_word_part(text.byte(at - 1)) || text.byte(at - 1) == '.')
+        let is_whole = end == text.len() || !syntax.is_word_part(text.byte(end))
+        if starts && is_whole && (text[0..at].ends_with("typeof ") || (end < text.len() && text.byte(end) == '.')) { return true }
+        from = end
+    }
+}
+
+priv fn is_reserved(name: str) -> bool { RESERVED.any { r => r == name } }
+
+/// The next name TypeScript makes up in a namespace. `count` is how many it tried.
+priv fn Writer.free_name(mut w: Writer, mut count: u64) -> str {
+    // It leaves out `_i` and `_n`.
+    while count == 8 || count == 13 { count += 1 }
+    let letters = "abcdefghijklmnopqrstuvwxyz"
+    let name = if count < 26 { "_${letters[count..count + 1]}" } else { "_${count - 26}" }
+    count += 1
+    if w.src.contains(name) { w.refuse("it needs the name `$name`, which the file has already") }
+    name
+}

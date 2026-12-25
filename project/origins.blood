@@ -1,0 +1,48 @@
+namespace project
+
+// Where the text a transformer made comes from. A declaration map leads to what the user wrote.
+// roblox-ts's leads to the place in what TypeScript printed after the transformers, which is a file
+// nobody has: with one, the lines of its maps are wrong.
+
+/// A file that a transformer changed: its source, and the changes in the order they are made.
+pub struct Origin {
+    text: str
+    edits: Vec<flamework.Edit>
+}
+
+pub fn origin_of(text: str, move edits: Vec<flamework.Edit>) -> Origin {
+    edits.sort_by(flamework.in_place)
+    Origin { text: text.clone(), edits: move edits }
+}
+
+/// The place in the source that `at` in the changed text comes from. What was put in stands for the
+/// place it was put at.
+pub fn Origin.before(o: Origin, at: u32) -> u32 {
+    // Where the source goes on after the last change, and where that is in the changed text.
+    let from: u32 = 0
+    let made: u32 = 0
+    for e in o.edits {
+        let start = made + e.start - from
+        // What ends where something was put in comes before it, and what starts where something went after.
+        if at < start || (at == start && e.text != "") { break }
+        let end = start + e.text.len().to_u32()
+        if at < end { return if e.is_ahead { next_code(o.text, e.end) } else { e.start } }
+        from = e.end
+        made = end
+    }
+    from + at - made
+}
+
+test "a place in a changed file is where it was in the source" {
+    let text = "a\n@b\nc;\n// d\ne(\n1)\n"
+    let edits: Vec<flamework.Edit> = [
+        flamework.Edit { start: 13, end: 16, text: "z\nz(" },
+        flamework.Edit { start: 2, end: 5, text: "" },
+        flamework.before_statement(7, ["x", "y"]),
+    ]
+    let made = flamework.apply(text, 0, text.len().to_u32(), edits.clone())
+    assert made == "a\nc;\nx\ny\n// d\nz\nz(1)\n"
+    let o = origin_of(text, move edits)
+    // `a`, `c`, `;` and its end, `x`, `y`, both `z` and `1`.
+    assert [o.before(at) for at in [0u32, 2, 3, 4, 5, 7, 14, 16, 18]] == [0, 5, 6, 7, 13, 13, 13, 13, 16]
+}

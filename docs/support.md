@@ -38,7 +38,8 @@ declaration that may come out differently is an error at its place. The `.d.ts` 
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
 `stripInternal` leaves out what is marked `@internal`. With `removeComments` the Luau has only
 the comments roblox-ts adds itself, and a `.d.ts` file only a `/*! */` at its top. With `declarationMap`
-each `.d.ts` file of a source gets its source map, also with a `sourceRoot` or a `mapRoot`.
+each `.d.ts` file of a source gets its source map, also with a `sourceRoot` or a `mapRoot`. What is
+wrong with the declarations of a file is said beside its type errors, and before what roblox-ts refuses in it.
 
 JSX is made in every way the option `jsx` names, by the variable of `jsxFactory`, `reactNamespace` or a `@jsx`
 comment, and typed by a module where `react-jsx`, `jsxImportSource` or a comment asks for one. As in roblox-ts, a
@@ -47,7 +48,7 @@ elements is in scope.
 
 Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthroughCasesInSwitch`,
 `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`,
-`noUncheckedIndexedAccess`, `noUncheckedSideEffectImports`, `exactOptionalPropertyTypes`, `emitDecoratorMetadata`, `isolatedModules` and `preserveConstEnums` are followed, and so are
+`noUncheckedIndexedAccess`, `noUncheckedSideEffectImports`, `exactOptionalPropertyTypes`, `emitDecoratorMetadata`, `isolatedModules`, `erasableSyntaxOnly` and `preserveConstEnums` are followed, and so are
 `strictPropertyInitialization`, `useUnknownInCatchVariables`, `allowUnreachableCode`,
 `allowUnusedLabels`, `noImplicitAny` and `useDefineForClassFields` when they are off, the last also where `target` is
 before ES2022. Not yet: `verbatimModuleSyntax`. An option that is not followed is an error, never ignored.
@@ -59,6 +60,7 @@ and the properties of what it gives, `import x = require()`, `import()`, JSON fi
 that change. `import("x").T` and `typeof import("x")` work as types. `declare global` in a module, or in one the program imports or refers to, adds to the names and
 interfaces every file sees. `declare module "x"` in a module adds to what the module `x` of the project or of a package exports.
 In a declaration file that is no module it says all that `x` exports, whatever file the name leads to, as `@rbxts/services/plugin` does.
+Two copies of one version of a package, in the `node_modules` of two packages, are one, as for TypeScript.
 
 Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, and what their check
 says of a branch, type parameters that narrow as the union they are bounded by, mapped types,
@@ -69,6 +71,8 @@ program writes are checked whether it uses them or not: the bounds of their argu
 they ask for, and the order of a tuple's elements. Interfaces must fit what they extend, their
 declarations must agree, and properties must fit the index signatures beside them. Generic functions
 and classes can be passed on (`compose(identity, list)` is generic itself), and `A extends [unknown, ...unknown[]]` gives a tuple.
+With `skipLibCheck` a declaration file may name types that are not there. Values of such a type can be used for anything, as
+in roblox-ts, which only refuses those of type `any` itself, and declarations keep the name.
 
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 with `...rest` over lists and objects, except a value of type `any` with `[...]`, on which roblox-ts
@@ -130,6 +134,10 @@ surprising, Bloodmoon does the same, since its output is defined as roblox-ts's.
 exceptions are a few programs on which roblox-ts crashes or writes Luau that does not load;
 Bloodmoon refuses those.
 
+- To be fixed in 0.1.0-alpha.4: a project that declares another version of a method which a package already declares (its own
+  `WaitForChild` in `interface Instance`, for example) may get that version where roblox-ts takes the package's. An
+  error may be missing, and in rare cases the Luau differs. Until then, leave such a version out and cast at the call.
+  Names that the package does not have are not touched by it.
 - To be fixed: in a `.d.ts` file, a union nobody wrote can have its members in another order.
   TypeScript puts them in the order it first met each type anywhere in the program, and Bloodmoon
   still meets a few at another moment, mostly those of the `@rbxts/types` library. The members are
@@ -142,6 +150,23 @@ Bloodmoon refuses those.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
+- On purpose: with `incremental` or `composite`, Bloodmoon does not write the `.rbxtsc.tsbuildinfo` file in
+  which roblox-ts keeps what it knows of its last build. When there is one and Bloodmoon changes the
+  output, it puts something in it that makes roblox-ts build everything once and write it again:
+  otherwise roblox-ts could leave Luau of a text that is no longer there. You can go back and forth.
+- On purpose: with `declarationMap` and a transformer such as Flamework, the `.d.ts.map` files lead to the
+  lines of your source. Those of roblox-ts lead to lines of the text it has after the transformer, which
+  is in no file. Without a transformer the maps are the same.
+- On purpose: with `incremental` or `composite`, roblox-ts does not look for errors in files that did not change
+  since its last build, nor in those that import nothing that changed. Bloodmoon tells you of an error in any file
+  at once, as both do when they build from nothing:
+  - when you turn on an option that finds more, such as `noUnusedLocals`, you see what it finds in all your files.
+    roblox-ts ends well, and says it of each file once you edit that file;
+  - when you change a declaration that files see without an import, you see the files that no longer fit it.
+    roblox-ts ends well until you edit one of them.
+- On purpose: when the output folder is part of the program (`declaration`, and an `exclude` that does not name the
+  folder) and there is no `incremental`, a second build with nothing changed ends well. roblox-ts refuses it with TS5055.
+  Once anything in the project is new, both refuse it. Name the folder in `exclude`.
 - Not decided yet: with an `@rbxts/types` that is too old for `@next`, such as 1.0.925, roblox-ts stops at
   `MacroManager could not find method for vector.add`. Bloodmoon builds the project.
 
@@ -156,8 +181,7 @@ Bloodmoon refuses those.
   `verbatimModuleSyntax` and the other options `project/options.blood` lists. Those of `strict` that
   cannot be turned off are `strictNullChecks`, `strictFunctionTypes`, `strictBindCallApply`, `noImplicitThis` and
   `strictBuiltinIteratorReturn`.
-- Properties of functions whose names a constant or a symbol holds (`f[key] = 1`), and those of an exported function
-  declaration where `declaration` writes a `.d.ts` file.
+- Properties of functions whose names a constant or a symbol holds (`f[key] = 1`).
 - Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
@@ -189,6 +213,7 @@ and the `@rbxts/compiler-types` that goes with it. Run it where you would run `r
 bloodmoon                      # build the project in this folder
 bloodmoon -p path/to/project   # build another one
 bloodmoon -w                   # go on, and build again after each change
+bloodmoon -w --serve           # and serve it to Studio as well, for Rojo's plugin (docs/rojo.md)
 bloodmoon --json               # print problems as JSON
 bloodmoon --cores 1            # use one core: less memory, but longer for a large project
 bloodmoon --version            # its own version, and that of the roblox-ts it matches
@@ -197,8 +222,8 @@ bloodmoon --version            # its own version, and that of the roblox-ts it m
 It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
 `--type`, `--rojo`, `-i`/`--includePath`, `--noInclude`, `--luau`, `--verbose`,
 `--writeOnlyChanged`, `--writeTransformedFiles`, `--logTruthyChanges`, `--optimizedLoops` and
-`--allowCommentDirectives`. A file that would not change is never written again, with or without
-`--writeOnlyChanged`.
+`--allowCommentDirectives`. As in roblox-ts, `--verbose` is taken on the command line only. A file that
+would not change is never written again, with or without `--writeOnlyChanged`.
 
 With `-w` (or `--watch`) it says what `rbxtsc -w` says and sees a save within 0.3 s. As there, a
 change to `node_modules` or to the output does not start a build, but the next one takes it in.

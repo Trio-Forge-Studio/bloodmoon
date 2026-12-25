@@ -1,0 +1,84 @@
+namespace check
+
+// Whether what TypeScript works out once is worked out once here too. The work is counted and not timed, so
+// a busy machine changes nothing. With the unions of a real project, one intersection of them done
+// again for each property of a literal is the difference between a second and a minute.
+
+/// How many members each of the two unions has. Trying each with each takes `SIDE * SIDE` intersections.
+const SIDE: u64 = 20
+
+/// How many members of unions are tried with others for a literal of `count` properties, each of
+/// which a conditional type checks and holds an `x`, written as `name`.
+fn tried(count: u64, name: str) -> u64 fails { syntax.Syntax } {
+    let text = ""
+    for side in ["Left", "Right"] {
+        let each = ["{ $side$i?: number; [other: string]: unknown }" for i in 0..SIDE]
+        text.push("type $side = ${std.text.join(each, " | ")};\n")
+    }
+    let props = ["p$i: { $name: $i }" for i in 0..count]
+    text.push("type Checked<B> = { [K in keyof B]: B[K] extends string ? B[K] : Right };\ndeclare function take<B extends { [name: string]: Left }>(b: B & Checked<B>): B;\nexport const made = take({ ${std.text.join(props, ", ")} });\n")
+    check(syntax.parse_file(syntax.Ast.new(), "t.ts", text)?).t.tried
+}
+
+test "two unions are crossed once, not again for each property of a literal" {
+    // Each property still costs `2 * SIDE`, as in TypeScript: its own type is tried with each member of `Right`,
+    // and its own condition with each of `Left`.
+    // A name that is worked out has all of them tried.
+    let few = tried(4, "[\"x\"]")?
+    let many = tried(8, "[\"x\"]")?
+    assert few >= SIDE * SIDE
+    assert many - few < SIDE * SIDE
+}
+
+test "members that say the same of the names of a literal are not all tried" {
+    assert tried(8, "x")? < SIDE * SIDE
+}
+
+/// How often a member of a union is asked for a property when `calls` calls infer from the union of
+/// `count` classes, each of which is compared with all of them.
+fn asked(count: u64, calls: u64) -> u64 fails { syntax.Syntax } {
+    let text = "interface Base { a: number; b: string; c: boolean; me: this }\n"
+    let held = ""
+    for i in 0..count {
+        text.push("interface Class$i extends Base { a: number; own$i: number }\n")
+        held.push("C$i: Class$i; ")
+    }
+    text.push("interface Classes { $held}\ndeclare function get<T extends keyof Classes>(name: T): Classes[T];\nexport function find(name: keyof Classes, found: Classes[keyof Classes]) {\n")
+    for _ in 0..calls { text.push("\tfound = get(name);\n") }
+    text.push("\treturn found;\n}\n")
+    check(syntax.parse_file(syntax.Ast.new(), "t.ts", text)?).ops.asked
+}
+
+test "what a union has is found once, not again for each member that is compared with it" {
+    let few = asked(20, 1)?
+    assert few >= 20
+    assert asked(40, 1)? < 3 * few
+    assert asked(20, 5)? == few
+}
+
+/// How often types are matched when a call says which of `count` keys has the text it is given.
+fn matched(count: u64) -> u64 fails { syntax.Syntax } {
+    let held = ""
+    for i in 0..count { held.push("k$i: \"text $i\"; ") }
+    let text = "interface Texts { $held}\ndeclare function key<T>(text: T): { name: Texts[{ [K in keyof Texts]: T extends Texts[K] ? K : never }[keyof Texts]] };\nexport const made: { name?: Texts[keyof Texts] } = key(\"text 1\");\n"
+    check(syntax.parse_file(syntax.Ast.new(), "t.ts", text)?).ops.matched
+}
+
+test "each of many texts is not matched with each of many conditions" {
+    assert matched(40)? < 3 * matched(20)?
+}
+
+/// How many conditional types are worked out for `T extends "text 1" ? 1 : never` and `count` such, with
+/// `T` one of `count` texts.
+fn settled(count: u64) -> u64 fails { syntax.Syntax } {
+    let held = ""
+    for i in 0..count { held.push("k$i: \"text $i\"; ") }
+    let text = "interface Texts { $held}\ntype Key<T> = { [K in keyof Texts]: T extends Texts[K] ? K : never }[keyof Texts];\nexport type All = Key<Texts[keyof Texts]>;\n"
+    check(syntax.parse_file(syntax.Ast.new(), "t.ts", text)?).ops.settled.len()
+}
+
+test "one text answers for all that a conditional type tells from another" {
+    let few = settled(20)?
+    assert few >= 20
+    assert settled(40)? < 3 * few
+}

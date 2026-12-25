@@ -9,10 +9,10 @@ pub fn real_library(dir: str) -> Result<syntax.Ast, str> needs { std.sys.Fs } {
 }
 
 // What the scripts of `oracle/` ask for is not in it: `--types`, `--order`, `--tree`, `--declarations`, `--batch`, `--each`.
-const USAGE: str = "usage: bloodmoon [OPTIONS]                  build the project in this folder\n       bloodmoon -w                        go on, and build again after each change\n       bloodmoon FILE.ts [-o FILE.luau]    print the Luau of one file, or write it\n\n       bloodmoon test       run the specs of the project, without Studio\n       bloodmoon lint       find code that compiles but is probably wrong\n       bloodmoon fmt        format the files as Prettier does\n       bloodmoon pack       make a place or a model of a Rojo project\n       bloodmoon sourcemap  write which file each instance comes from\n       bloodmoon serve      keep Studio up to date through Rojo's plugin (a trial)\n\nEach of these says more with --help.\n\n  -p, --project PATH  the project: its folder or its tsconfig.json. With one file, the folder\n                      whose node_modules it uses\n  -w, --watch         go on, and build again after each change\n  --type KIND         game, model or package, instead of what the project looks like\n  --rojo FILE         the Rojo project file\n  -i, --includePath DIR  where the runtime library goes, instead of include\n  --noInclude         do not write the runtime library\n  --cores N           use N cores, instead of what suits the project\n  --json              print the problems as a JSON array\n  -v, --version       print the version, and that of the roblox-ts it matches\n\nThe other options of rbxtsc work too: https://bloodmoon-rbx.dev/docs/command-line\n"
+const USAGE: str = "usage: bloodmoon [OPTIONS]                  build the project in this folder\n       bloodmoon -w                        go on, and build again after each change\n       bloodmoon -w --serve                and keep Studio up to date with it, as bloodmoon serve does (a trial)\n       bloodmoon FILE.ts [-o FILE.luau]    print the Luau of one file, or write it\n\n       bloodmoon test       run the specs of the project, without Studio\n       bloodmoon lint       find code that compiles but is probably wrong\n       bloodmoon fmt        format the files as Prettier does\n       bloodmoon pack       make a place or a model of a Rojo project\n       bloodmoon sourcemap  write which file each instance comes from\n       bloodmoon serve      keep Studio up to date through Rojo's plugin (a trial)\n\nEach of these says more with --help.\n\n  -p, --project PATH  the project: its folder or its tsconfig.json. With one file, the folder\n                      whose node_modules it uses\n  -w, --watch         go on, and build again after each change\n  --serve             with -w: serve to Studio too, with the --port, --address and --allowed-hosts of\n                      bloodmoon serve\n  --type KIND         game, model or package, instead of what the project looks like\n  --rojo FILE         the Rojo project file\n  -i, --includePath DIR  where the runtime library goes, instead of include\n  --noInclude         do not write the runtime library\n  --cores N           use N cores, instead of what suits the project\n  --json              print the problems as a JSON array\n  -v, --version       print the version, and that of the roblox-ts it matches\n\nThe other options of rbxtsc work too: https://bloodmoon-rbx.dev/docs/command-line\n"
 
 /// Bloodmoon's own version, that of `package.blood`, and the roblox-ts it matches.
-const VERSION: str = "0.1.0-alpha.2 (roblox-ts 3.0.0-dev-d850993)"
+const VERSION: str = "0.1.0-alpha.3 (roblox-ts 3.0.0-dev-d850993)"
 
 /// What a command line asks to be told instead of a build. As with `rbxtsc`, whatever else it says
 /// does not matter then, and help goes first.
@@ -38,9 +38,10 @@ priv fn wants_project(args: Vec<str>) -> bool {
 }
 
 /// Compiles a project into its `outDir`.
-priv fn compile_project(args: Vec<str>, move style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.os.Libc } {
+priv fn compile_project(args: Vec<str>, move style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
     let words = [arg.clone() for arg in args if arg != "--json"]
     if args.contains("--json") { style = .Json }
+    if words.contains("--serve") { return build_and_serve(words, style) }
     if project.is_watch(words) { return project.keep_building(words, ".", style, project.own_stamp()) }
     let said = project.build_again(words, ".", style, project.own_stamp(), .None)
     if said.text != "" || !said.is_ok { let _ = project.tell(said.text) }
@@ -63,6 +64,7 @@ priv fn run_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std
     if args.len() > 0 && args[0] == "lint" { return lint.command(args.slice(1, args.len()), style_for(1)) }
     if asked(args) is .Some(said) { return show(.Ok(said)) }
     if args.len() > 0 && args[0] == "test" { return testing.run(args.slice(1, args.len()), style_for(1)) }
+    if args.len() == 2 && args[0] == "--order" && rojo.is_dir(args[1]) { return orders_of(args[1]) }
     let is_whole = wants_project(args)
     // What is wrong with a project goes to stdout, as with `rbxtsc`. The Luau of one file goes there.
     let style = style_for(if is_whole { 1 } else { 2 })

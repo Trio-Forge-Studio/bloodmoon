@@ -10,6 +10,11 @@ const SOON: i64 = 100
 const PAUSE: i64 = 240
 /// How long files have to stay as they are before a build: an editor may write several.
 const QUIET: i64 = 50
+/// The same after a change to one file, which is what most saves are.
+const SHORT: i64 = 10
+/// How long to wait for more once the system tells of something, in milliseconds: a save is told
+/// of more than once.
+const JOINED: u64 = 5
 /// Every how many looks folders are listed: not all file systems tell when names in one change.
 const LISTED: u64 = 20
 
@@ -29,19 +34,13 @@ pub fn is_watch(args: Vec<str>) -> bool { try { command(args, ".")?.is_watch } c
 /// only when the project cannot be read to begin with.
 /// `own` tells this Bloodmoon from any other.
 pub fn keep_building(args: Vec<str>, here: str, style: report.Style, own: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.os.Libc } {
-    try { try_project(args, here)? } catch {
+    let r = Rounds.new(args, here, style, own) catch {
         why => {
             let _ = tell(why.show(style))
             return 1
         }
     }
-    let r = Rounds { args: args.clone(), here: here.clone(), style, held: Held { is_kept: true, is_partial: true } }
-    if pasts_path(args, here) is .Some(path) && own is .Some(me) {
-        r.held.load(path, me)
-        r.keeps = .Some((path.clone(), me.clone()))
-    }
-    let polls = try { command(args, here)?.polls } catch { Refused { .. } => true }
-    in_rounds(home_of(args, here), polls, { => r.next() })
+    in_rounds(r.home.clone(), r.polls, { => r.next() })
     1
 }
 
@@ -50,7 +49,7 @@ pub fn keep_building(args: Vec<str>, here: str, style: report.Style, own: Option
 pub fn in_rounds(home: str, polls: bool, next: () -> Option<Vec<Asked>>) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
     if !polls {
         let is_over = try {
-            let w = watch.Watch.open(watch.Config { ignore: ["node_modules", ".git"], coalesce_ms: 20, gitignore: false })?
+            let w = watch.Watch.open(watch.Config { ignore: ["node_modules", ".git"], coalesce_ms: JOINED, gitignore: false })?
             defer watch.Watch.close(move w)
             let ears = Ears { home: real_path(home) }
             while next() is .Some(eyes) { wait_told(mut w, mut ears, eyes) }
@@ -71,8 +70,12 @@ pub fn asked_text(path: str) -> Asked needs { std.sys.Fs } { Asked { ask: Ask.Te
 /// The folder of the project.
 priv fn home_of(args: Vec<str>, here: str) -> str needs { std.sys.Fs } { try { rojo.parent(find_config(command(args, here)?)?) } catch { Refused { .. } => here.clone() } }
 
-/// The builds of a watch, one after the other.
-priv struct Rounds {
+/// The builds of a watch, one after the other: [[in_rounds]] says when it is time for the [[Rounds.next]].
+pub struct Rounds {
+    /// The folder of the project.
+    pub home: str
+    /// Whether to ask for changes, rather than be told of them.
+    pub polls: bool
     args: Vec<str>
     here: str
     style: report.Style
@@ -82,8 +85,20 @@ priv struct Rounds {
     is_first: bool = true
 }
 
+/// Reads the project to see that it can be read, but builds nothing. `own` tells this Bloodmoon from any other.
+pub fn Rounds.new(args: Vec<str>, here: str, style: report.Style, own: Option<str>) -> Rounds needs { std.sys.Fs } fails { Refused } {
+    try_project(args, here)?
+    let r = Rounds { home: home_of(args, here), polls: command(args, here)?.polls, args: args.clone(), here: here.clone(), style, held: Held { is_kept: true, is_partial: true } }
+    if pasts_path(args, here) is .Some(path) && own is .Some(me) {
+        r.held.load(path, me)
+        r.held.clock = "$path.clock"
+        r.keeps = .Some((path.clone(), me.clone()))
+    }
+    r
+}
+
 /// Builds, and answers what to look at. Nothing once nobody can hear what it says.
-priv fn Rounds.next(mut r: Rounds) -> Option<Vec<Asked>> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+pub fn Rounds.next(mut r: Rounds) -> Option<Vec<Asked>> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     if !say(if r.is_first { "Starting compilation in watch mode..." } else { "File change detected. Starting incremental compilation..." }, r.style) { return .None }
     r.is_first = false
     let done = watched_build(r.args, r.here, r.style, mut r.held)
@@ -105,7 +120,11 @@ priv fn try_project(args: Vec<str>, here: str) needs { std.sys.Fs } fails { Refu
 
 /// One build: what to look at after it, and how many errors it has.
 pub fn watched_build(args: Vec<str>, here: str, style: report.Style, mut held: Held) -> (Vec<Asked>, u64) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
-    let state = blank_trace()
+    let cores = cores_for(args)
+    held.unread = vouched(std.mem.take(mut held.last), cores)
+    let clock = std.time.wall_ns()
+    let began = if held.clock == "" { Option<Start>.None } else { begin(held.clock) }
+    let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: began is .Some(_), ahead: std.mem.take(mut held.unread.ahead) })
     let wrong: u64 = 0
     let text = provide { Traced(state.share()) } {
         try { build_with(command(args, here)?, mut held)?.show(style) } catch {
@@ -119,7 +138,9 @@ pub fn watched_build(args: Vec<str>, here: str, style: report.Style, mut held: H
     if style != report.Style.Json { text = steps.among(text) }
     let t = trace_in(move state)
     if text != "" { let _ = tell(text.trim()) }
-    let _ = t.settle(1)
+    held.unread.tell(mut t)
+    if t.settle(cores) && began is .Some(from) { t.sift_stamps(from, clock) } else { t.drop_stamps() }
+    held.last = t.asked.clone()
     (eyes_of(t, held), wrong)
 }
 
@@ -182,23 +203,42 @@ priv fn is_unwatched(path: str, made: Vec<str>) -> bool {
 /// Waits until something changes, then until it stays as it is.
 priv fn wait(mut eyes: Vec<Asked>) needs { std.sys.Fs, std.sys.Clock } {
     let looks: u64 = 0
-    while !look(mut eyes, looks % LISTED == 0) {
+    let news = News {}
+    while !look(mut eyes, looks % LISTED == 0, mut news) {
         std.sys.Clock.sleep(std.time.millis(if looks < LISTED { SOON } else { PAUSE }))
         looks += 1
     }
-    std.sys.Clock.sleep(std.time.millis(QUIET))
-    while look(mut eyes, false) { std.sys.Clock.sleep(std.time.millis(QUIET)) }
+    news.settle()
+    while look(mut eyes, false, mut news) { news.settle() }
 }
 
+/// What has changed since the last build.
+pub struct News {
+    /// By question and path: whether it is a file that has another text now, and some.
+    priv of: Map<str, bool> = Map.new()
+}
+
+/// Notes that the answer to `q` was `before`, and is another one now.
+priv fn News.note(mut n: News, q: Asked, before: str) {
+    n.of.insert("${q.ask.letter()}${q.path}", q.ask == Ask.Text && before.starts_with("=") && q.answer.starts_with("=") && q.answer != digest([]))
+}
+
+/// How long files have to stay as they are now. A build that begins too early costs only its own
+/// time, as what it read is looked at again after it. So one file that is written whole need not
+/// wait for others, but one that is empty, gone or new, or several, may be the middle of something.
+pub fn News.quiet(n: News) -> i64 { if n.of.len() == 1 && n.of.lookup(n.of.keys_view()[0]) == .Some(true) { SHORT } else { QUIET } }
+
+pub fn News.settle(n: News) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(n.quiet())) }
+
 /// Whether any answer is another one than at the last look. `is_whole` when folders are to be
-/// listed whatever they show of themselves.
-pub fn look(mut eyes: Vec<Asked>, is_whole: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+/// listed whatever they show of themselves. Notes in `news` which.
+pub fn look(mut eyes: Vec<Asked>, is_whole: bool, mut news: News) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let all = [i for i in 0..eyes.len()]
-    look_at(mut eyes, all, is_whole)
+    look_at(mut eyes, all, is_whole, mut news)
 }
 
 /// [[look]] at only some of `eyes`.
-pub fn look_at(mut eyes: Vec<Asked>, some: Vec<u64>, is_whole: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+pub fn look_at(mut eyes: Vec<Asked>, some: Vec<u64>, is_whole: bool, mut news: News) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let limit = std.time.wall_ns() - STEP
     let is_other = false
     for i in some {
@@ -206,7 +246,8 @@ pub fn look_at(mut eyes: Vec<Asked>, some: Vec<u64>, is_whole: bool) -> bool nee
         if stamp != "" && stamp == eyes[i].stamp && !(is_whole && eyes[i].ask == Ask.Names) { continue }
         let now = answer_now(eyes[i].ask, eyes[i].path).0
         if now != eyes[i].answer {
-            eyes[i].answer = now
+            let before = std.mem.replace(mut eyes[i].answer, now)
+            news.note(eyes[i], before)
             is_other = true
         }
         // The same as before it was read, and old enough that a change will show.

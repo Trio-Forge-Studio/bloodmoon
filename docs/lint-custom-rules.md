@@ -1,7 +1,7 @@
 # Rules of a project's own: a design
 
-A design of 2026-12-24 for [the linter](lint.md). Nothing here is built yet, and
-[what is decided](#decided) stands near the end. The words "measured" and "cited" say where a
+A design of 2026-12-24 for [the linter](lint.md). Its first two steps are [built](#what-to-build-in-order), and
+[lint.md](lint.md#rules-of-your-own) says how to use it. [What is decided](#decided) stands near the end. The words "measured" and "cited" say where a
 figure is from; [the last part](#how-the-figures-were-made) says how it was made.
 
 ## In short
@@ -46,6 +46,10 @@ code of that shape, which is not always a mistake.
 | `game/no-player-key` | `map.set(player, …)` keeps a player who left in memory. Use `UserId` | the type of the key: nothing in the text says "player" | 33 `Map<Player, …>` or `Set<Player>` in 15 projects |
 | `game/parent-last` | `new Instance("Part", parent)` is slower than setting `Parent` last. The comment on it in `@rbxts/types` says to avoid it | a fix | 33 in 10 projects |
 | `game/keep-connections` | In a class with `destroy`, `event.Connect(…)` whose result is dropped can never be disconnected | the statement, its type, and the class around it | 31 in 5 projects, of 591 dropped connections |
+
+Later, with the rules built, we read what the three find. Each reports much that is fine, since a pattern cannot see the
+rest of the file or the next statement: [lint-examples.md](lint-examples.md#what-fell-out) says more, and has rules that
+do better.
 
 A fourth is common: `shared/` must not import from `server/` (11 imports in 6 projects). That should
 be a built-in rule with options, not a custom one. Bloodmoon knows which file an import means, so
@@ -438,8 +442,9 @@ a file that disables one of our custom rules gets an error from ESLint. `bloodmo
 
 ## What to build, in order
 
-1. Patterns with types and a message.
-2. `inside`, `has`, `text`, `files`, and `fix`. Then `valid` and `invalid` with `--test-rules`.
+1. Patterns with types and a message. Built.
+2. `inside`, `has`, `text`, `files`, and `fix`. Then `valid` and `invalid` with `--test-rules`. Built,
+   but for a list of several patterns in one rule, and for `--find`.
 3. The built-in rule for imports across folders.
 4. Wait. Look at which rules people ask for and cannot write.
 5. When step 4 gives real cases: programs, in the Luau that `bloodmoon test` has by then.
@@ -456,6 +461,29 @@ a file that disables one of our custom rules gets an error from ESLint. `bloodmo
 
 It is done when `game/no-player-key` works on the benchmark game, with a wrong type name reported at its
 place in `bloodmoon.json`.
+
+**Built**, in other files, as `lint/pattern.blood` has the regular expressions of options: `lint/shape.blood` reads a
+pattern and compares it, `lint/own_rules.blood` has the rest, and `settings/places.blood` finds places in
+`bloodmoon.json`. What was open above and is settled now:
+
+- Own rules are not in the enum of rules, and `Active` is as it was. They have a list of their own in `Config`, sorted
+  by what their patterns begin with, so that a node is only compared with those that can fit it.
+- The checker says itself what is wrong with a type: `Cannot find name 'Plyer'. Did you mean 'Player'?`
+- `never` does not fit a type, as `any` does not: such code never has a value.
+- A pattern without type arguments finds code that has some.
+- `find` cannot be a hole alone, which would be every expression. `$X;` is a statement, and can.
+- The hidden file is in the program behind all others, and is checked last. Without `types` there is none.
+
+**The second step** is in `lint/shape_parts.blood`, which says what each kind of node is made of, `lint/own_fixes.blood`
+and `lint/own_examples.blood`. What was settled there:
+
+- 41 kinds of nodes can stand in a pattern. One more needs a number and a line in `lint/shape_parts.blood`.
+- Where the code has more than the pattern says, such as `export`, a type or another member of a class, the pattern fits,
+  but there is no fix, as it would drop that.
+- A fix is read as code when the settings are, so that a mistake in it is told before anything is looked at, and so
+  that it is known where a hole needs parentheses.
+- `$$$` stands once in each list, not only at its end, so comparing never goes back.
+- Examples are files of the program that are nowhere on the disk, as the types are, read and checked all at once.
 
 ## Decided
 

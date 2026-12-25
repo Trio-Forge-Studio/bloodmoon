@@ -1,0 +1,93 @@
+namespace format
+
+// `import a from "a.json" with { type: "json" }`. The compiler's tree does not have what stands
+// behind the path of a module, so it is made from the tokens.
+
+/// The attributes behind the path `path` of an import or export, added to `kids`.
+pub fn Conv.attributes(mut c: Conv, a: syntax.Ast, path: u32, mut kids: Vec<u32>) fails { Unsupported } {
+    let at = tok_from(a, a.nodes[path].end)
+    if a.tokens[at].newline || !is_attributes_word(a, at) { return }
+    let i = at + 1
+    for one in c.attribute_list(a, .ImportAttribute, mut i)? { kids.push(c.put(.Attributes, one)) }
+}
+
+/// The second argument of the type `import("a", { with: { ... } })`, or 0.
+pub fn Conv.type_attributes(mut c: Conv, a: syntax.Ast, path: u32) -> u32 fails { Unsupported } {
+    let at = tok_from(a, a.nodes[path].end)
+    if a.tokens[at].tok != syntax.Tok.Comma || a.tokens[at + 1].tok == syntax.Tok.RParen { return 0 }
+    let open = at + 1
+    if a.tokens[open].tok != syntax.Tok.LBrace || !is_attributes_word(a, open + 1) || a.tokens[open + 2].tok != syntax.Tok.Colon { fail lost(a.tokens[open].start) }
+    let key = c.named(a, .Identifier, span(a, open + 1))
+    let _ = c.put(.Key, key)
+    let i = open + 3
+    let first = i
+    let list = c.attribute_list(a, .Property, mut i)?
+    for one in list { let _ = c.put(.Properties, one) }
+    let value = c.make(a, .ObjectExpression, (a.tokens[first].start, a.tokens[i].end), list)
+    let _ = c.put(.Value, value)
+    let whole = c.make(a, .Property, (a.tokens[open + 1].start, a.tokens[i].end), [key, value])
+    let _ = c.put(.Properties, whole)
+    i += 1
+    if a.tokens[i].tok == syntax.Tok.Comma { i += 1 }
+    if a.tokens[i].tok != syntax.Tok.RBrace { fail lost(a.tokens[i].start) }
+    let made = c.make(a, .ObjectExpression, (a.tokens[open].start, a.tokens[i].end), [whole])
+    c.put(.Options, made)
+}
+
+priv fn is_attributes_word(a: syntax.Ast, i: u64) -> bool { tok_is(a, i, "with") || tok_is(a, i, "assert") }
+
+/// The attributes from the `{` at token `i` on, as nodes of `kind`. Leaves `i` at the `}`.
+priv fn Conv.attribute_list(mut c: Conv, a: syntax.Ast, kind: Kind, mut i: u64) -> Vec<u32> fails { Unsupported } {
+    let out: Vec<u32> = []
+    if a.tokens[i].tok != syntax.Tok.LBrace { fail lost(a.tokens[i].start) }
+    i += 1
+    while a.tokens[i].tok != syntax.Tok.RBrace {
+        let is_text = a.tokens[i].tok == syntax.Tok.Str
+        // Values that are no strings are an error to TypeScript.
+        if (!is_text && a.tokens[i].tok != syntax.Tok.Word) || a.tokens[i + 1].tok != syntax.Tok.Colon || a.tokens[i + 2].tok != syntax.Tok.Str { fail lost(a.tokens[i].start) }
+        let key = if is_text { c.make(a, .StringLiteral, span(a, i), []) } else { c.named(a, .Identifier, span(a, i)) }
+        let _ = c.put(.Key, key)
+        let value = c.make(a, .StringLiteral, span(a, i + 2), [])
+        let _ = c.put(.Value, value)
+        out.push(c.make(a, kind, (a.tokens[i].start, a.tokens[i + 2].end), [key, value]))
+        i += 3
+        if a.tokens[i].tok == syntax.Tok.Comma { i += 1 } else if a.tokens[i].tok != syntax.Tok.RBrace { fail lost(a.tokens[i].start) }
+    }
+    out
+}
+
+/// `getImportAttributesKeyword`: `with` or `assert`, or "" when neither is there.
+priv fn Tree.attributes_word(t: Tree, id: u32) -> str {
+    let list = t.all(id, .Attributes)
+    let between = trim_start(t.bare()[t.end(t.kid(id, .Source))..if list.len() > 0 { t.start(list[0]) } else { t.end(id) }])
+    if between.starts_with("assert") { "assert" } else if between.starts_with("with") { "with" } else { "" }
+}
+
+/// `isSingleTypeImportAttributes`
+priv fn Tree.is_single_type(t: Tree, list: [u32]) -> bool {
+    if list.len() != 1 || t.has_comment(list[0], 0) { return false }
+    let key = t.kid(list[0], .Key)
+    let raw = t.raw(key)
+    let is_type = if t.kind(key) == Kind.Identifier { t.name(key) == "type" } else { raw[1..raw.len() - 1] == "type" }
+    is_type && !t.has_comment(key, 0) && !t.has_comment(t.kid(list[0], .Value), 0)
+}
+
+/// `printImportAttributes`: what follows the path, with a space before it.
+pub fn Printer.attributes(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let word = t.attributes_word(id)
+    if word == "" { return EMPTY }
+    let list = t.all(id, .Attributes)
+    let doc = EMPTY
+    if list.len() == 0 {
+        doc = p.group(p.cat([p.s("{"), p.dangling_in_list(t, id), p.s("}")]))
+    } else {
+        let first = t.start(list[0])
+        let open = t.bare()[0..first].rfind("{") ?? 0
+        let breaks = !p.o.collapse_objects && has_newline_in(t.text, open.to_u32(), first)
+        let spacing = if p.o.bracket_spacing { LINE } else { SOFTLINE }
+        let body = p.indent(p.cat([spacing, p.listed(t, list)?]))
+        doc = p.d.group_with(p.cat([p.s("{"), body, p.trailing_comma(false), spacing, p.s("}")]), breaks, 0)
+        if t.is_single_type(list) { doc = p.d.remove_lines(doc) }
+    }
+    p.cat([p.s(" $word "), doc])
+}

@@ -34,10 +34,10 @@ pub fn Checker.type_form(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
         .TElem { ty, .. } => c.type_node(a, ty)
         .TThis => c.this_node(a, id)
         .TJsdoc { ty, mark, behind } => c.jsdoc_type(a, id, ty, mark, behind)
-        .TQualified { name, args, .. } => if c.b.of[id] == NO_SYM { ANY } else { c.named_type(a, id, name, args) }
+        .TQualified { name, args, .. } => c.qualified_type(a, id, name, args)
         .TUnique(of) => c.unique_type(a, id, of)
         .TIndex { object, index } => c.indexed_type(a, id, object, index)
-        .TCond { .. } => if c.is_broken(a, id) { ANY } else { c.cond_type(a, id, c.outer_params(a, id)) }
+        .TCond { .. } => if c.is_broken(a, id) { ERROR } else { c.cond_type(a, id, c.outer_params(a, id)) }
         .TInfer(param) => c.type_param(a, param)
         .TMapped { .. } => c.mapped_type(a, id, c.outer_params(a, id))
         .TTpl { texts, items } => {
@@ -89,11 +89,11 @@ priv fn Checker.indexed_type(mut c: Checker, a: syntax.Ast, id: u32, object: u32
     let from = c.type_node(a, object)
     if !c.is_lib(id) && !c.is_open_part(from) { from = c.found_too(a, object, from) }
     let by = c.type_node(a, index)
-    if by == ANY && !c.is_lib(id) && from != ANY && !c.is_never(from) && !c.is_generic_object(a, from) && c.indexes_of(a, from).len() == 0 && !c.is_list(from) {
+    if c.t.is_any(by) && !c.is_lib(id) && !c.t.is_any(from) && !c.is_never(from) && !c.is_generic_object(a, from) && c.indexes_of(a, from).len() == 0 && !c.is_list(from) {
         c.report(index, 2538, "Type 'any' cannot be used as an index type.")
         return ANY
     }
-    if from == ANY && !c.is_lib(id) && c.t.parts(by).any({ p => c.t.kinds[p] is .BoolLit { .. } }) {
+    if c.t.is_any(from) && !c.is_lib(id) && c.t.parts(by).any({ p => c.t.kinds[p] is .BoolLit { .. } }) {
         let all: Vec<u32> = if by == BOOL { [by] } else { c.t.parts(by) }
         for p in all {
             if p == BOOL || c.t.kinds[p] is .BoolLit { .. } { c.report(index, 2538, "Type '${c.shown(a, p)}' cannot be used as an index type.") }
@@ -117,11 +117,11 @@ priv fn Checker.indexed_type(mut c: Checker, a: syntax.Ast, id: u32, object: u32
         }
         return if c.t.parts(ty).contains(MISSING) { c.t.union([ty, UNDEFINED]) } else { ty }
     }
-    if c.is_lib(id) { return ANY }
+    if c.is_lib(id) { return ERROR }
     c.missing_index(a, index, from, by)
     // A symbol is said to be wrong, and still reads the signature by string.
     if c.t.is_symbol(by) && c.index_for(a, from, STR) is .Some(i) { return i.ty }
-    ANY
+    ERROR
 }
 
 /// Reports an indexed access that names no member.
@@ -164,7 +164,7 @@ pub fn Checker.is_readonly(mut c: Checker, a: syntax.Ast, target: u32, decl: u32
         // Where a member of a class may be written depends on the place, unless a mapped type says.
         let by_place = a.nodes[decl].data is .CField { .. } | .CMethod { .. } | .Accessor { .. } | .Param { .. } && !(c.t.kinds[from] is .Mapped { .. })
         if !by_place && c.t.is_union(from) && c.prop(a, from, name) is .Some(p) { return p.readonly }
-        if !by_place && from != ANY && !(c.t.kinds[from] is .Space { .. }) && c.has_prop(a, from, name) is .Some(p) { return p.readonly }
+        if !by_place && !c.t.is_any(from) && !(c.t.kinds[from] is .Space { .. }) && c.has_prop(a, from, name) is .Some(p) { return p.readonly }
     }
     a.nodes[decl].data is .MField { readonly: true, .. } | .EnumMember { .. } || only_reads(a, decl) || is_fixed(a, decl) || c.is_locked(a, target, decl)
 }

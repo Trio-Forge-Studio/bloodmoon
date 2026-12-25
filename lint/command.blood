@@ -1,6 +1,6 @@
 namespace lint
 
-const USAGE: str = "usage: bloodmoon lint [-p DIR] [FILE...] [--fix] [--json]\n\n  -p, --project DIR  the project, instead of the one of the current folder\n  FILE               look only at these files or folders of the project\n  --fix              repair what can be repaired, and tell of the rest\n  --json             print the problems as a JSON array\n\nThe rules are set in the section \"lint\" of bloodmoon.json: https://bloodmoon-rbx.dev/docs/lint/\n"
+const USAGE: str = "usage: bloodmoon lint [-p DIR] [FILE...] [--fix] [--json]\n       bloodmoon lint [-p DIR] --test-rules\n\n  -p, --project DIR  the project, instead of the one of the current folder\n  FILE               look only at these files or folders of the project\n  --fix              repair what can be repaired, and tell of the rest\n  --json             print the problems as a JSON array\n  --test-rules       try the examples of the project's own rules instead\n\nThe rules are set in the section \"lint\" of bloodmoon.json: https://bloodmoon-rbx.dev/docs/lint/\n"
 
 /// What the command line asks for.
 priv struct Asked {
@@ -8,6 +8,7 @@ priv struct Asked {
     paths: Vec<str> = []
     fix: bool = false
     json: bool = false
+    tests: bool = false
 }
 
 priv fn asked(args: Vec<str>) -> Asked fails { Unclear } {
@@ -20,6 +21,8 @@ priv fn asked(args: Vec<str>) -> Asked fails { Unclear } {
             out.fix = true
         } else if arg == "--json" {
             out.json = true
+        } else if arg == "--test-rules" {
+            out.tests = true
         } else if arg == "-p" || arg == "--project" {
             if i == args.len() { fail Unclear { text: "$arg needs a folder" } }
             out.dir = args[i].clone()
@@ -30,6 +33,7 @@ priv fn asked(args: Vec<str>) -> Asked fails { Unclear } {
             out.paths.push(arg)
         }
     }
+    if out.tests && (out.fix || out.json || out.paths.len() > 0) { fail Unclear { text: "--test-rules goes with no file and no other option but -p" } }
     out
 }
 
@@ -42,6 +46,7 @@ pub fn command(args: Vec<str>, move style: report.Style) -> u8 needs { std.sys.F
     } }
     if want.json { style = .Json }
     try {
+        if want.tests { return try_rules(want.dir)? }
         let done = run(want)?
         // Without a problem there is nothing to say, but JSON is always a whole value.
         let text = if done.found.len() == 0 && style != report.Style.Json { "" } else { report.write_named(done.files, done.found, style) }
@@ -51,6 +56,15 @@ pub fn command(args: Vec<str>, move style: report.Style) -> u8 needs { std.sys.F
         settings.Bad { text } => broken(text)
         project.Refused { text, files, problems, .. } => broken(if problems.len() == 0 { text.clone() } else { report.write(files, problems, .Plain) })
     }
+}
+
+/// `bloodmoon lint --test-rules`: 1 when an example of a rule is not as the settings have it.
+priv fn try_rules(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { settings.Bad, project.Refused } {
+    let place = project.project_file(dir)?
+    let told = settings.find(rojo.parent(place))?
+    let (wrong, all_well) = tried(config_of(told)?, told, place)?
+    if wrong.len() == 0 { return tell("$all_well\n", 0) }
+    tell("${std.text.join(wrong, "\n")}\n", 1)
 }
 
 priv fn broken(text: str) -> u8 needs { std.sys.Stdio } {
@@ -73,27 +87,40 @@ priv struct Done {
 }
 
 priv fn run(want: Asked) -> Done needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { settings.Bad, project.Refused } {
+    run_with(want, { path, text, found => repaired(path, text, found) })?
+}
+
+/// [[run]], where `mend` makes the fixes of what was found in the file at a path with a text.
+priv fn run_with(want: Asked, mend: |str, str, Vec<Finding>| -> Option<str>) -> Done needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { settings.Bad, project.Refused } {
     let here = project.real_path(".")
     if !rojo.is_dir(want.dir) && !rojo.is_file(want.dir) { fail project.Refused { text: "error: there is no ${want.dir}" } }
     let only = [project.real_path(rojo.join(here, p)) for p in want.paths]
     for i in 0..only.len() {
         if !rojo.is_file(only[i]) && !rojo.is_dir(only[i]) { fail project.Refused { text: "error: there is no ${want.paths[i]}" } }
     }
-    // By path: what the fixes have made of it so far.
-    let changed: Map<str, str> = Map.new()
-    let config: Option<Config> = .None
+    let place = project.project_file(want.dir)?
+    let dir = rojo.parent(place)
+    let told = settings.find(dir)?
+    let config = config_of(told)?
+    let aside: Vec<(str, str)> = if config.types_file(dir) is .Some(one) { [one.clone()] } else { [] }
+    let fixing = Fixing {}
+    let notes: Vec<str> = []
     let round: u64 = 0
     loop {
-        let read = project.read_sources(want.dir, changed.clone())?
-        if config is .None {
-            let first = config_of(settings.find(read.dir)?)?
-            first.scopes = scopes_of(read.type_roots, read.aliases)
-            config = .Some(move first)
-        }
-        let rules = config ?? usual()
+        let read = project.read_sources(place, fixing.texts.clone(), aside)?
+        if round == 0 { config.scopes = scopes_of(read.type_roots, read.aliases) }
         let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
-        let places = [i for i in 0..a.files.len() if is_meant(a.files[i].path, read.dir, read.files, only) && !rules.leaves(a.files[i].path)]
-        let c = check.check_some(a, places)
+        // The types that the project's own rules ask for stand in a file that nobody sees.
+        let hidden: Option<u64> = if aside.len() > 0 { a.files.find_index({ f => f.path == aside[0].0 }) } else { .None }
+        let own = [i for i in 0..a.files.len() if hidden != .Some(i) && is_own(a.files[i].path, read.dir, read.files)]
+        let places = [i for i in own if is_meant(a.files[i].path, only) && !config.leaves(a.files[i].path)]
+        let checked = places.clone()
+        if hidden is .Some(at) { checked.push(at) }
+        let c = check.check_some(a, checked)
+        // Rules ask the checker more, so what it said of the project itself is kept.
+        let said: Vec<check.Diag> = if want.fix && places.len() == own.len() { c.diags.clone() } else { [] }
+        if fixing.is_over && fixing.texts.len() > 0 && fixing.take_back(a, faults_in(a, own, places, said), here, mut notes) { continue }
+        if hidden is .Some(at) { config.settle_types(told, a, mut c, at)? }
         // Shown in the order of their paths, whatever imports what.
         places.sort_by { x, y => a.files[x].path.cmp(a.files[y].path) }
         let found: Vec<report.Named> = []
@@ -105,31 +132,50 @@ priv fn run(want: Asked) -> Done needs { std.sys.Fs, std.sys.Env, std.sys.Clock,
                 for p in broken { found.push(report.Named { file: i, start: p.start, end: p.end, name: report.code_name(p.code), is_warning: false, text: p.text.clone() }) }
                 continue
             }
-            let own = file(a, mut c, i, rules)
-            if want.fix && round < ROUNDS && repaired(a.files[i].path, a.files[i].text, own) is .Some(text) {
-                changed.insert(a.files[i].path.clone(), text.clone())
+            let seen = file(a, mut c, i, config)
+            if want.fix && !fixing.is_over && round < ROUNDS && mend(a.files[i].path, a.files[i].text, seen) is .Some(text) {
+                fixing.note(a.files[i].path, text.clone(), seen)
                 is_fixed = true
             }
-            for f in own { found.push(report.Named { file: i, start: f.start, end: f.end, name: f.name.clone(), is_warning: f.level == Level.Warn, text: f.text.clone() }) }
+            if want.fix && !fixing.is_over && round < ROUNDS && config.own.any({ r => r.fix is .Some(_) }) {
+                for name in breaking(a.files[i].path, a.files[i].text, seen) {
+                    let note = "${shown_from(here, a.files[i].path)}: the fix of $name leaves code that does not parse, so it was not made"
+                    if config.own_index(name) is .Some(_) && !notes.contains(note) { notes.push(note) }
+                }
+            }
+            for f in seen { found.push(report.Named { file: i, start: f.start, end: f.end, name: f.name.clone(), is_warning: f.level == Level.Warn, text: f.text.clone() }) }
         }
+        if is_fixed && round == 0 { fixing.before = faults_in(a, own, places, said) }
         round += 1
         if is_fixed { continue }
-        for path in changed.keys_view() {
-            std.sys.write_text(path, changed.lookup(path) ?? "") catch { std.sys.IoError { .. } => fail project.Refused { text: "error: cannot write $path" } }
+        if fixing.texts.len() > 0 && !fixing.is_over {
+            fixing.is_over = true
+            if fixing.take_back(a, faults_in(a, own, places, said), here, mut notes) { continue }
+        }
+        for path in fixing.texts.keys_view() {
+            std.sys.write_text(path, fixing.texts.lookup(path) ?? "") catch { std.sys.IoError { .. } => fail project.Refused { text: "error: cannot write $path" } }
         }
         let files = std.mem.take(mut a.files)
-        for f in mut files {
-            if rojo.is_under(f.path, here) { f.path = rojo.relative(here, f.path) }
-        }
-        return Done { files: move files, found: move found, notes: rules.notes.clone() }
+        for f in mut files { f.path = shown_from(here, f.path) }
+        let all = config.notes.clone()
+        all.append_move(move notes)
+        return Done { files: move files, found: move found, notes: move all }
     }
 }
 
-/// Whether the file at `path` is one of the project's own that the command line asks for.
-priv fn is_meant(path: str, dir: str, named: Vec<str>, only: Vec<str>) -> bool {
-    if path.contains("/node_modules/") || project.source_ext(path) == "" || !(named.contains(path) || rojo.is_under(path, dir)) { return false }
-    only.len() == 0 || only.any { p => p == path || rojo.is_under(path, p) }
+/// The errors of the files `own` of the project. `said` has those that came of checking `places`: when these are not
+/// all files, another checker looks at all, so that the rules see what they see without `--fix`.
+priv fn faults_in(a: syntax.Ast, own: Vec<u64>, places: Vec<u64>, said: Vec<check.Diag>) -> Vec<Fault> {
+    if places.len() == own.len() { faults_of(a, own, said) } else { faults_of(a, own, check.check_some(a, own).diags) }
 }
+
+/// Whether the file at `path` is one of the project's own.
+priv fn is_own(path: str, dir: str, named: Vec<str>) -> bool {
+    !path.contains("/node_modules/") && project.source_ext(path) != "" && (named.contains(path) || rojo.is_under(path, dir))
+}
+
+/// Whether the command line asks for the file at `path`.
+priv fn is_meant(path: str, only: Vec<str>) -> bool { only.len() == 0 || only.any { p => p == path || rojo.is_under(path, p) } }
 
 test "the command line of the linter" {
     let want = asked(["-p", "game", "src/a.ts", "--fix"])?

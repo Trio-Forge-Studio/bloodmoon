@@ -8,6 +8,7 @@ namespace format
 pub fn difference(a: Tree, b: Tree) -> Option<u32> {
     let places: Vec<u32> = []
     if !same(a, a.root, b, b.root, mut places) { return .Some(places[0]) }
+    if same_comments(a, b) { return word_difference(a, b) }
     let mine = comment_texts(a)
     let theirs = comment_texts(b)
     if mine.len() != theirs.len() { return .Some(if a.notes.len() > 0 { a.notes[0].start } else { 0 }) }
@@ -15,6 +16,15 @@ pub fn difference(a: Tree, b: Tree) -> Option<u32> {
         if mine[i] != theirs[i] { return .Some(a.notes[0].start) }
     }
     word_difference(a, b)
+}
+
+/// Whether the comments are the same to the letter, as most are.
+priv fn same_comments(a: Tree, b: Tree) -> bool {
+    if a.notes.len() != b.notes.len() { return false }
+    for i in 0..a.notes.len() {
+        if a.text[a.notes[i].start..a.notes[i].end] != b.text[b.notes[i].start..b.notes[i].end] { return false }
+    }
+    true
 }
 
 /// Where the first token stands that `b` has not in its place. This also finds what the parser reads
@@ -29,12 +39,17 @@ priv fn word_difference(a: Tree, b: Tree) -> Option<u32> {
         if i == a.tokens.len() || j == b.tokens.len() { return .Some(if i < a.tokens.len() { a.tokens[i].start } else { a.text.len().to_u32() }) }
         let x = a.tokens[i]
         let y = b.tokens[j]
+        if a.text[x.start..x.end] == b.text[y.start..y.end] {
+            i += 1
+            j += 1
+            continue
+        }
         if a.is_modifier(x) && b.is_modifier(y) {
             // Prettier puts them in an order of its own.
             if a.modifiers_from(mut i) != b.modifiers_from(mut j) { return .Some(x.start) }
             continue
         }
-        if a.text[x.start..x.end] != b.text[y.start..y.end] && token_text(x.tok, a.text[x.start..x.end].clone()) != token_text(y.tok, b.text[y.start..y.end].clone()) { return .Some(x.start) }
+        if token_text(x.tok, a.text[x.start..x.end].clone()) != token_text(y.tok, b.text[y.start..y.end].clone()) { return .Some(x.start) }
         i += 1
         j += 1
     }
@@ -105,19 +120,23 @@ priv fn comment_texts(t: Tree) -> Vec<str> {
     out
 }
 
-/// The children that count. A chain in the middle of a chain is one with it: `(a?.b)?.c`.
-priv fn Tree.kept(t: Tree, id: u32) -> Vec<u32> {
-    let out: Vec<u32> = []
-    for kid in t.children(id) {
+/// The next child from `i` on that counts, or 0. A chain in the middle of a chain is one with it:
+/// `(a?.b)?.c`.
+priv fn Tree.next_kept(t: Tree, id: u32, mut i: u64) -> u32 {
+    let kids = t.children(id)
+    while i < kids.len() {
+        let kid = kids[i]
+        i += 1
         match t.kind(kid) {
-            .EmptyStatement => if t.is_meaningful_empty(kid) { out.push(kid) }
-            .JSXText => {}
-            .JSXExpressionContainer => if !t.is_jsx_space(kid) || t.key(kid) != Key.Children { out.push(kid) }
-            .ChainExpression => out.push(if t.is_in_chain(kid) { t.kid(kid, .Expression) } else { kid })
-            _ => out.push(kid)
+            .EmptyStatement => if !t.is_meaningful_empty(kid) { continue }
+            .JSXText => { continue }
+            .JSXExpressionContainer => if t.is_jsx_space(kid) && t.key(kid) == Key.Children { continue }
+            .ChainExpression => if t.is_in_chain(kid) { return t.kid(kid, .Expression) }
+            _ => {}
         }
+        return kid
     }
-    out
+    0
 }
 
 /// The property of `up` that holds `kid`, one of its `kept`.
@@ -143,22 +162,30 @@ priv fn Tree.is_in_chain(t: Tree, id: u32) -> bool {
 priv fn same(a: Tree, x: u32, b: Tree, y: u32, mut at: Vec<u32>) -> bool {
     let p = a.nodes[x]
     let q = b.nodes[y]
-    let left = a.kept(x)
-    let right = b.kept(y)
     if a.is_plain_key(x) && b.is_plain_key(y) {
-        if a.key_text(x) == b.key_text(y) { return true }
-    } else if p.kind == q.kind && (p.flags | IGNORED) == (q.flags | IGNORED) && left.len() == right.len() && a.own_name(x) == b.own_name(y) && a.said(x) == b.said(y) {
-        for i in 0..left.len() {
-            if a.key_in(left[i], x) != b.key_in(right[i], y) {
-                at.push(p.start)
-                return false
-            }
-            if !same(a, left[i], b, right[i], mut at) { return false }
+        if a.raw(x) == b.raw(y) || a.key_text(x) == b.key_text(y) { return true }
+    } else if p.kind == q.kind && (p.flags | IGNORED) == (q.flags | IGNORED) && (a.name(x) == b.name(y) || a.own_name(x) == b.own_name(y)) && says_same(a, x, b, y) {
+        let i: u64 = 0
+        let j: u64 = 0
+        loop {
+            let left = a.next_kept(x, mut i)
+            let right = b.next_kept(y, mut j)
+            if left == 0 && right == 0 { return true }
+            if left == 0 || right == 0 || a.key_in(left, x) != b.key_in(right, y) { break }
+            if !same(a, left, b, right, mut at) { return false }
         }
-        return true
     }
     at.push(p.start)
     false
+}
+
+/// Whether two nodes of one kind say the same themselves, beside their names.
+priv fn says_same(a: Tree, x: u32, b: Tree, y: u32) -> bool {
+    match a.kind(x) {
+        .StringLiteral | .NumericLiteral | .BigIntLiteral | .RegExpLiteral | .TemplateElement | .PrivateIdentifier | .JSXIdentifier | .BooleanLiteral => a.raw(x) == b.raw(y) || a.said(x) == b.said(y)
+        .JSXElement | .JSXFragment => a.said(x) == b.said(y)
+        _ => true
+    }
 }
 
 /// `"constructor"() {}` is a constructor too.
