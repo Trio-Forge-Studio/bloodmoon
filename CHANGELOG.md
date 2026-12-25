@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-alpha.4
+
+- The type checks are closer to TypeScript's for conditional types, mapped types and types that lead back to themselves. Some
+  correct programs that were refused compile now, such as a class whose base asks for the names of its own members. Some wrong
+  ones are refused, as by roblox-ts: two uses of a generic alias whose arguments do not fit, or a type that cannot be a key.
+- It follows `strictFunctionTypes` in `tsconfig.json` also when it is off.
+
 ## 0.1.0-alpha.3
 
 - Bloodmoon itself runs faster: builds of our benchmark games took 12 to 21 % less processor time on Linux. In watch mode,
