@@ -6,7 +6,12 @@ pub fn file(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> V
     let said = directives_of(a, file)
     let rules = config.rules_for(said)
     let checked = a.files[file].origin == syntax.Origin.Module
-    if !checked { rules.retain { r => !r.rule.about().typed } }
+    let reach = Reach { lacks: config.lacks || said.sets.any({ s => is_elsewhere(s.0) }) }
+    if !checked {
+        reach.skipped = [r.rule.about().name.clone() for r in rules if r.rule.about().typed]
+        rules.retain { r => !r.rule.about().typed }
+    }
+    reach.on = [r.rule.about().name.clone() for r in rules]
     rules.sort_by { x, y => x.rule.about().weight.cmp(y.rule.about().weight) }
     let late = [r.rule.about().late for r in rules]
     let twice = [r.rule.about().twice for r in rules]
@@ -33,12 +38,15 @@ pub fn file(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> V
         for kid in kids { left.push((kid, false)) }
     }
     let text = a.files[file].text
-    let found = std.mem.take(mut l.found)
+    // A comment can silence what is wrong with another.
+    let found = [Finding { start: w.0, end: w.1, name: "eslint", level: .Error, text: w.2.clone() } for w in said.wrong]
+    found.append_move(std.mem.take(mut l.found))
+    let unused: Vec<Finding> = if config.unused == Level.Off { [] } else { said.unused(text, found, config.unused, reach) }
     found.retain { f =>
         let at = syntax.line_col(text, f.start)
         !said.silences(f.name, at.0, at.1)
     }
-    for w in said.wrong { found.push(Finding { start: w.0, end: w.1, name: "eslint", level: .Error, text: w.2.clone() }) }
+    found.append_move(unused)
     found.sort_by { x, y => x.start.cmp(y.start) }
     found
 }

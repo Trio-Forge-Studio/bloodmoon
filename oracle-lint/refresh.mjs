@@ -9,7 +9,8 @@
 // error there, and ESLint asks them in the order they are listed. Options stand in brackets behind the
 // name: `// rules: prefer-const, roblox-ts/prefer-get-players [{ "validateType": true }]`.
 // After that line, `// fixes differ: WHY` says that ours are not the rule's fixes there: only the
-// problems are compared. Two files are written beside it:
+// problems are compared. `// unused comments: warn` has it report comments that silence nothing, too.
+// Two files are written beside it:
 //   NAME.txt       one line for each problem: `LINE:COL-LINE:COL SEVERITY RULE MESSAGE`, and when it
 //                  has a fix ` => LINE:COL-LINE:COL "TEXT"`, its place and its text, in the source.
 //   NAME.fixed.ts  what `eslint --fix` leaves of the file, only when that is another text.
@@ -85,7 +86,7 @@ const rulesOf = (name, text) => {
 	}));
 };
 
-const linter = (rules, fix) => new ESLint({
+const linter = (rules, fix, unused) => new ESLint({
 	cwd: here,
 	overrideConfigFile: true,
 	fix,
@@ -95,7 +96,7 @@ const linter = (rules, fix) => new ESLint({
 			parser,
 			parserOptions: { ecmaVersion: 2018, jsx: true, projectService: { allowDefaultProject: ["*.ts"], defaultProject: "./tsconfig.json" }, tsconfigRootDir: here },
 		},
-		linterOptions: { reportUnusedDisableDirectives: "off" },
+		linterOptions: { reportUnusedDisableDirectives: unused },
 		plugins: { "@typescript-eslint": typescript, "roblox-ts": plugin, "unused-imports": unusedImports, "simple-import-sort": importSort },
 		rules,
 	}],
@@ -114,8 +115,9 @@ for (const f of fixtures) {
 	const file = path.join(src, f);
 	fs.writeFileSync(file, text);
 	const rules = rulesOf(name, text);
-	const [plain] = await linter(rules, false).lintFiles([file]);
-	const [fixed] = await linter(rules, true).lintFiles([file]);
+	const unused = /^(\/\/.*\r?\n)*\/\/ unused comments: /.test(text) ? "warn" : "off";
+	const [plain] = await linter(rules, false, unused).lintFiles([file]);
+	const [fixed] = await linter(rules, true, unused).lintFiles([file]);
 	// Comments may name rules of other plugins, which only this ESLint does not have.
 	const lines = plain.messages.filter(m => !m.message.startsWith("Definition for rule ")).map(m => {
 		const rule = m.ruleId ?? "eslint";

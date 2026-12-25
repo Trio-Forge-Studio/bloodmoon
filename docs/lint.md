@@ -30,7 +30,8 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 			"roblox-ts/no-null": ["error"]
 		},
 		"ignores": ["src/generated", "**/*.gen.ts"],
-		"recommended": true
+		"recommended": true,
+		"reportUnusedDisableDirectives": "warn"
 	}
 }
 ```
@@ -43,6 +44,8 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 - `recommended`: with `false`, only the rules that `rules` names run. Else the others are as in the
   configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
   the plugin's `recommended`, one over the other (`lint/presets.blood`).
+- `reportUnusedDisableDirectives`: `off`, `warn` or `error` for [comments that silence nothing](#comments-that-silence-nothing),
+  or `true` for `warn` and `false` for `off`. Without it they are warnings, as in ESLint.
 
 Several problems at one place come in ESLint's order: about the node outside first, and about one node in
 the order in which these presets, then `rules`, then a comment first name the rules.
@@ -63,8 +66,26 @@ wait(); // eslint-disable-line roblox-ts/prefer-task-library
 They are for projects that run ESLint too: it complains of names it does not know in its own comments,
 and does not look at these.
 
-What comments say of rules that are not here is no mistake. ESLint can also report comments that silence
-nothing; that is not here yet.
+What comments say of rules that are not here is no mistake.
+
+### Comments that silence nothing
+
+A comment that switches off a rule which finds nothing there is reported, and so is one that switches on what
+was not off. Place, text and fix are ESLint's: `--fix` takes the comment out, or only the names in it that are of
+no use. In a comment that begins with `bloodmoon-`, the text says `bloodmoon-disable`.
+
+ESLint may find what this linter does not look for. So nothing is said of
+
+- a rule that is not here;
+- a rule that the compiler stands in for, "refused" in the table below, unless the settings switch it on;
+- a rule that needs types, in a file that has none, such as a declaration file;
+- a comment that names no rule, while a rule is on that is not here. That is so with `recommended` until all rules of
+  the presets are here.
+
+The last does not hold for `bloodmoon-disable` and its kin, nor does the second: ESLint does not look at these.
+
+A comment over several lines that stands between code leaves a line break, not a space. Without one,
+`return /* ... */ a` would return something else.
 
 ## Rules of eslint-plugin-roblox-ts
 
@@ -306,6 +327,7 @@ same, also in its spaces.
    options: `// rules: prefer-const, roblox-ts/prefer-get-players [{ "validateType": true }]`.
    Where the rule's fix is wrong, put the case in a fixture that says `// fixes differ: WHY` below its first
    line, what ours writes in `lint/repairs_tests.blood`, and a line in the section above.
+   `// unused comments: warn` there has comments that silence nothing reported too.
 2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
    of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/names.blood`, `lint/style.blood`,
    `lint/conditions.blood`, `lint/statements.blood`, `lint/promises.blood`, `lint/values.blood`.

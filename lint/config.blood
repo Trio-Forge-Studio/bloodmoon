@@ -5,7 +5,8 @@ namespace lint
 ///     "lint": {
 ///         "rules": { "roblox-ts/no-null": "off", "roblox-ts/no-any": ["warn", { "fixToUnknown": true }] },
 ///         "ignores": ["src/generated/**"],
-///         "recommended": true
+///         "recommended": true,
+///         "reportUnusedDisableDirectives": "warn"
 ///     }
 ///
 /// A rule that `rules` does not name is as `lint/presets.blood` has it, or off when `recommended` is
@@ -21,10 +22,25 @@ pub struct Config {
     priv dir: str = ""
     /// What the project says of npm scopes, which is no setting of the linter's own.
     pub scopes: Scopes = Scopes {}
+    /// How much a comment matters that silences nothing.
+    pub unused: Level = .Warn
+    /// Whether rules are asked for that ESLint may have and that are not here.
+    pub lacks: bool = false
 }
 
 /// The rules as they are without any settings.
-pub fn usual() -> Config { Config { active: usual_rules() } }
+pub fn usual() -> Config { Config { active: usual_rules(), lacks: presets_lack() } }
+
+/// Whether a preset has a rule on that is not here yet.
+priv fn presets_lack() -> bool {
+    for (name, level) in PRESETS {
+        if level != Level.Off && is_elsewhere(name) { return true }
+    }
+    false
+}
+
+/// Whether the rule `name` is not here, and may find something in code that compiles.
+priv fn is_elsewhere(name: str) -> bool { rule_named(name) is .None && !is_needless(name) }
 
 priv fn usual_rules() -> Vec<Active> {
     let out: Vec<Active> = []
@@ -53,14 +69,25 @@ pub fn config_of(s: settings.Settings) -> Config fails { settings.Bad } {
                 let .Some(on) = v.as_bool() else { fail wrong(s, "\"recommended\" is neither true nor false") }
                 recommended = on
             }
+            "reportUnusedDisableDirectives" => {
+                let given: Option<Level> = if v.as_bool() is .Some(on) { .Some(if on { Level.Warn } else { Level.Off }) } else { level_of(v) }
+                let .Some(level) = given else { fail wrong(s, "\"reportUnusedDisableDirectives\" needs \"off\", \"warn\" or \"error\"") }
+                config.unused = level
+            }
             _ => fail wrong(s, "\"lint\" has no setting \"$name\"")
         }
     }
-    if recommended { config.active = usual_rules() }
+    if recommended {
+        config.active = usual_rules()
+        config.lacks = presets_lack()
+    }
     for (name, v) in rules {
         let .Some(rule) = rule_named(name) else {
             // Settings may come from an ESLint configuration, which names rules of any plugin.
-            if !is_needless(name) { config.notes.push("${s.path}: there is no rule \"$name\"") }
+            if !is_needless(name) {
+                config.notes.push("${s.path}: there is no rule \"$name\"")
+                if level_of(v) != .Some(.Off) { config.lacks = true }
+            }
             continue
         }
         config.active = set(move config.active, rule, v) catch { Unclear { text } => fail wrong(s, "\"$name\" $text") }
@@ -251,6 +278,20 @@ test "a rule keeps the place where it was first named" {
     let c = config_of(settings.parse("/p/bloodmoon.json", given)?)?
     let on = c.rules_for(reading("/* eslint roblox-ts/lua-truthiness: 2 */"))
     assert [r.rule.about().name.clone() for r in on] == [r.rule.about().name.clone() for r in usual().rules_for(Directives {})]
+}
+
+test "whether a comment that silences nothing matters" {
+    for (given, level) in [("{}", Level.Warn), ("{ \"reportUnusedDisableDirectives\": \"off\" }", Level.Off), ("{ \"reportUnusedDisableDirectives\": 2 }", Level.Error), ("{ \"reportUnusedDisableDirectives\": true }", Level.Warn)] {
+        assert config_of(settings.parse("/p/bloodmoon.json", "{ \"lint\": $given }")?)?.unused == level
+    }
+    assert shown("{ \"lint\": { \"reportUnusedDisableDirectives\": \"yes\" } }") == "/p/bloodmoon.json: error: \"reportUnusedDisableDirectives\" needs \"off\", \"warn\" or \"error\""
+}
+
+test "rules that are asked for and not here are known" {
+    for (rules, wanted) in [("\"no-void\": 2", false), ("\"no-var\": 2", false), ("\"other/rule\": 2", true), ("\"other/rule\": \"off\"", false)] {
+        let c = config_of(settings.parse("/p/bloodmoon.json", "{ \"lint\": { \"recommended\": false, \"rules\": { $rules } } }")?)?
+        assert c.lacks == wanted
+    }
 }
 
 test "settings that mean nothing are refused" {

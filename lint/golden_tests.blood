@@ -16,7 +16,9 @@ priv fn span(text: str, start: u32, end: u32) -> str {
 /// The rules of the fixture `stem`, each an error.
 priv fn rules_in(stem: str, text: str) -> Config needs { std.sys.Stdio } {
     let first = text.lines()[0].trim().clone()
-    just(if first.starts_with("// rules: ") { split_list(first[10..]) } else { ["roblox-ts/$stem"] })
+    let config = just(if first.starts_with("// rules: ") { split_list(first[10..]) } else { ["roblox-ts/$stem"] })
+    if says(text, "// unused comments: ") { config.unused = .Warn }
+    config
 }
 
 /// The rules `listed`, each an error, with the options behind its name when it has some.
@@ -39,7 +41,7 @@ priv fn just(listed: Vec<str>) -> Config needs { std.sys.Stdio } {
     }
     // What `oracle-lint/tsconfig.json` says.
     let scopes = Scopes { listed: [("@rbxts", "node_modules/@rbxts", true), ("@missing", "node_modules/@missing", false)], aliases: ["@shared"] }
-    Config { active: move active, scopes }
+    Config { active: move active, scopes, unused: .Off }
 }
 
 priv fn read_with(library: syntax.Ast, path: str, text: str) -> syntax.Ast {
@@ -58,14 +60,17 @@ priv fn apart(made: str, wanted: str) -> str {
     if out == "" { "the order of the lines" } else { out }
 }
 
-/// Whether the comments at the top of a fixture say that the plugin's fixes are wrong there.
-priv fn fixes_differ(text: str) -> bool {
+/// Whether one of the comments at the top of a fixture begins with `what`.
+priv fn says(text: str, what: str) -> bool {
     for line in text.lines() {
         if !line.starts_with("//") { return false }
-        if line.starts_with("// fixes differ: ") { return true }
+        if line.starts_with(what) { return true }
     }
     false
 }
+
+/// Whether a fixture says that the plugin's fixes are wrong there.
+priv fn fixes_differ(text: str) -> bool { says(text, "// fixes differ: ") }
 
 /// The lines of a `.txt` file without the fixes.
 priv fn without_fixes(text: str) -> str {
