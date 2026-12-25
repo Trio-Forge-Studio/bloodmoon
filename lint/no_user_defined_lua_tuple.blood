@@ -73,7 +73,7 @@ priv fn Look.without_tuple(l: Look, a: syntax.Ast, mut c: check.Checker, id: u32
     let .TName { args, .. } = a.nodes[id].data else { return .None }
     if args.len() != 1 || !l.flag("shouldFix", true) || !is_librarys(c, id) || !is_changeable(l.names, a, c, id) { return .None }
     let inner = bare(a, args[0])
-    if may_hold_any(mut c, a, inner) { return .None }
+    if is_one_of_lists(mut c, a, inner) || may_hold_any(mut c, a, inner) { return .None }
     if has_comment(a, id, a.nodes[id].start, a.nodes[inner].start) || has_comment(a, id, a.nodes[inner].end, a.nodes[id].end) { return .None }
     let up = around(a, id)
     if a.nodes[up].data is .As { expr, ty } {
@@ -88,6 +88,14 @@ priv fn Look.without_tuple(l: Look, a: syntax.Ast, mut c: check.Checker, id: u32
     // `A | B[]` is not `(A | B)[]`.
     if a.nodes[a.parent(id)].data is .TArray(_) && !(a.nodes[inner].data is .TTuple(_) | .TArray(_) | .TName { .. } | .TQualified { .. }) { return .None }
     instead(a, id, a.text(inner))
+}
+
+/// Whether the type `list` is a union of lists, also behind a name. After `if (x[0] === false)`
+/// TypeScript may know more of `x` without its `LuaTuple`, as where the lists end in `...Array<T>`, and refuse what
+/// was right before.
+priv fn is_one_of_lists(mut c: check.Checker, a: syntax.Ast, list: u32) -> bool {
+    let ty = written(mut c, a, list)
+    c.t.is_union(ty)
 }
 
 /// Whether what stands in the list of type `list` is `any` when taken together, here or once a type parameter is
