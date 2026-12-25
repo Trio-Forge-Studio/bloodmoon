@@ -12,6 +12,9 @@
 - With `declaration`, the members of a union come in roblox-ts's order in more places.
 - Types are read when something asks for them. Some small projects build in half the processor time or less, and most of the
   others in about the same as before.
+- Rules of a project's own can ask what stands elsewhere in the same file, with `elsewhere` and `not elsewhere`, and take a list
+  of patterns for each condition. Two more [rules to copy](docs/lint-examples.md) use it: `parent-last` and
+  `players-already-there`.
 
 ## 0.1.0-alpha.3
 

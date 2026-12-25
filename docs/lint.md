@@ -146,6 +146,10 @@ What else a rule can ask for. All of them have to hold:
 - **`inside`** and **`has`** are patterns too: for something around what was found, however far, and for something in it.
   `not inside` and `not has` want that there is none. A hole that `find` has as well must be the same code. One that
   only `inside` or `has` has can stand in `types`, `text`, `message` and `fix`. The nearest that fits counts.
+- **`elsewhere`** is a pattern for something anywhere else in the same file, and `not elsewhere` wants that there is none.
+  What was found does not count, nor what is in it. It can only have holes that `find`, `inside` or `has` have.
+- Each of these six can be a list of patterns: any of them will do, and with `not` none may be there. Holes that only
+  the list has must be in each of its patterns.
 - **`text`** has a regular expression for the text of a hole, which fits when it is anywhere in it:
   `"text": { "$NAME": "^_" }`.
 - **`files`** and **`not files`** say where to look: a pattern or a list of them, written as in `ignores`.
@@ -209,8 +213,23 @@ A mistake in a rule ends the run with 2 before any file is looked at, and is tol
 bloodmoon.json:6:55: error: game/is-empty: "types": Cannot find name 'RedonlySet'. Did you mean 'ReadonlySet'?
 ```
 
+**Names are compared as text.** The linter does not ask whether two are the same variable, so a rule can stay quiet where
+it should speak. With `"find": "$MAP.set($$$)"` and `"not elsewhere": "$MAP.delete($$$)"`, nothing is said of this file,
+though nobody deletes from the first `map`:
+
+```ts
+function join(map: Map<Player, number>, player: Player) {
+	map.set(player, 1);
+}
+function forget(map: Map<string, number>, name: string) {
+	map.delete(name);
+}
+```
+
+The other way round, a rule speaks where the entry is deleted under another name, or in another file.
+
 Patterns cannot count, follow a value, or see whether a name is Roblox's or the file's own. A rule has one `find`: a list of
-several is not supported yet. [The design](lint-custom-rules.md) says why it is all like this.
+several is not supported. [The design](lint-custom-rules.md) says why it is all like this.
 
 ## Rules of eslint-plugin-roblox-ts
 
