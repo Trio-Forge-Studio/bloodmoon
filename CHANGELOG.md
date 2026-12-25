@@ -59,7 +59,8 @@
   `tsconfig.json` also when they are off. Of the options of `strict`, only `strictNullChecks` must stay on.
 - Patterns of a project's own lint rules can say what a class `extends` and `implements`. One more rule to copy uses it,
   `component-outlived`: a component of Flamework that listens to a service and may go on doing so when it is destroyed.
-- They can also say which decorators a class, a method or a field has, as in `@Component($$$) class $_ { }`.
+- They can also say which decorators a class, a method or a field has, as in `@Component($$$) class $_ { }`, and have a
+  `constructor`, `get` and `set` in a class.
 - A pattern such as `class $_ { $M() { } destroy() { } }` also fits a class that has `destroy` first. Until now `$M` took its
   place, and the rule said nothing. The same goes for the members of an object.
 
