@@ -12,14 +12,20 @@ pub struct Far {
 /// The nodes of a file that a pattern fits, whatever its holes stand for.
 pub struct FarPlaces {
     priv all: Vec<u32> = []
-    /// The same nodes by their [[Shape.key]]: its place in `lists`. One without a key is only in `all`.
+    /// Those of them without a [[Shape.key]], which every finding looks at. Only a pattern with an object or a class has
+    /// some today: in any other that fits, each hole stands for something.
+    priv keyless: Vec<u32> = []
+    /// The others by their key: its place in `lists`.
     priv keys: Map<str, u64> = Map.new()
     priv lists: Vec<Vec<u32>> = []
 }
 
 priv fn FarPlaces.add(mut p: FarPlaces, id: u32, key: Option<str>) {
     p.all.push(id)
-    let .Some(k) = key else { return }
+    let .Some(k) = key else {
+        p.keyless.push(id)
+        return
+    }
     let at = p.keys.lookup(k) ?? p.lists.len()
     if at == p.lists.len() {
         p.keys.insert(k.clone(), at)
@@ -90,7 +96,8 @@ pub fn far_places(far: Vec<Far>, holes: u64, a: syntax.Ast, file: u64) -> Vec<Fa
 /// Whether the file has elsewhere what `far` wants, and nothing that it does not want. The node `id` was found, whose
 /// holes stand for `held`: neither it nor what is in it counts. `places` is what [[far_places]] found.
 ///
-/// Only places with the same key can fit. Each is compared as a whole, as the key is not all that the holes stand for.
+/// Only places with the same key can fit, or with none. Each is compared as a whole, as the key is not all that the holes
+/// stand for.
 pub fn far_fits(far: Vec<Far>, places: Vec<FarPlaces>, a: syntax.Ast, id: u32, held: Vec<Option<Held>>) -> bool {
     let at: u64 = 0
     for one in far {
@@ -107,8 +114,8 @@ pub fn far_fits(far: Vec<Far>, places: Vec<FarPlaces>, a: syntax.Ast, id: u32, h
 /// Whether the pattern fits one of `places` outside the node `id`.
 priv fn Shape.is_among(s: Shape, places: FarPlaces, a: syntax.Ast, id: u32, held: Vec<Option<Held>>) -> bool {
     let .Some(key) = s.key(a, held) else { return s.fits_any(places.all, a, id, held) }
-    let .Some(at) = places.keys.lookup(key) else { return false }
-    s.fits_any(places.lists[at], a, id, held)
+    if places.keys.lookup(key) is .Some(at) && s.fits_any(places.lists[at], a, id, held) { return true }
+    s.fits_any(places.keyless, a, id, held)
 }
 
 /// Whether the pattern fits one of the nodes `some` that are not in the node `id`.
