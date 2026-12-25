@@ -25,7 +25,7 @@ The choices of a type can become a list too. For `"sword" | "bow" | "shield"` th
 player's side looks up which one that is.
 
 With Bloodmoon, such a list can have another order than with roblox-ts, for example `name, health, coins`, or the bow
-first.
+first. Since 0.1.0-alpha.4 that is much rarer, but not gone.
 
 - **The whole game built with Bloodmoon: fine.** The server and the players use the same order.
 - **One part built with roblox-ts, the other with Bloodmoon: not fine.** One side takes the health for the
@@ -38,30 +38,36 @@ with the other one. Before you switch a live game that saves packed data, compar
 the two `out/` folders, as [Move an existing game](/docs/from-roblox-ts/#4-compare-with-roblox-ts) shows. If the order of a list
 differs there, stay with roblox-ts for now.
 
+If you come from an earlier Bloodmoon, build both sides again. Packed data that a game saved with 0.1.0-alpha.3 or before may
+need that version to be read.
+
 The checks that Flamework writes for a type can list what they accept in another order too. That changes nothing: they accept
 the same values.
 
-## Your own version of a package's method
+## Keys that must be there
 
-**Does it concern you?** Only if your project declares a method again that a package already declares. For example, its own
-`WaitForChild` for every `Instance`:
-
-```ts
-interface Instance {
-	WaitForChild(name: string): Part;
-}
-```
-
-Bloodmoon may take your version of the method where roblox-ts takes the package's. This is a fault. An error that roblox-ts
-gives may be missing, and in rare cases the Luau differs, **without an error**.
-
-Until 0.1.0-alpha.4, leave such a version out, and say the type where you call the method:
+**Does it concern you?** Only if a type of yours names some keys and allows any other with `string & {}`. For example, scores
+that always have `a` and `b`:
 
 ```ts
-const door = game.Workspace.WaitForChild("Door") as Part;
+type Scores = Record<"a" | "b" | (string & {}), number>;
 ```
 
-Adding names that the package does not have is fine.
+Bloodmoon takes `string & {}` for `string`, and then forgets `a` and `b`. This is a fault:
+
+- **With Flamework, a check takes too much.** The guard for `Scores` checks that every value is a number. The one of roblox-ts
+  also asks that `a` and `b` are there. Data without them gets through, **without an error**.
+- **An error is missing.** An object without `a` is taken as `Scores`, where roblox-ts gives error TS2741.
+- **With Flamework, a macro that asks for the text of such a type** gets `"string"` in place of its name.
+
+Until it is repaired, write the keys that must be there apart:
+
+```ts
+type Scores = { a: number; b: number } & Record<string, number>;
+```
+
+The guard is then the same as roblox-ts's, and an object without `a` is an error. For the text in a macro we know no way
+round.
 
 ## What is missing
 
@@ -86,6 +92,15 @@ Bloodmoon refuses these today, and says where. roblox-ts takes them.
 
 - Transformers other than [the three built in](/docs/transformers/).
 - [Some things of Flamework](/docs/flamework/#not-yet), and Flamework in projects that refer to each other.
+
+### A package that is linked
+
+A package beside your project, as `npm install ../package` links it, whose declarations lead to its source:
+`export * from "../src/index"`. The build stops with error TS6059, also when nothing imports the package.
+
+Build the package with `"declaration": true`. Its `.d.ts` files then describe the code themselves, and lead nowhere else.
+If nothing imports the package, you can also name the packages that declare something for every file, in `compilerOptions`:
+`"types": ["types", "compiler-types"]`.
 
 ### If you publish a package
 
@@ -114,6 +129,8 @@ And some things it does that roblox-ts does not:
   the work anyway. roblox-ts warns and leaves it out.
 - With `incremental` or `composite`, it tells you of an error in any file at once. roblox-ts can stay silent about a file that did not
   change since its last build, until you edit it.
+- With Flamework, a build after an edit also makes the files that use a global type you changed, without importing it. roblox-ts leaves
+  their old checks in place until you save them or build everything.
 - With `declarationMap` and Flamework, "go to definition" in an editor leads to the right line of your source. With roblox-ts it can
   be a few lines off.
 
