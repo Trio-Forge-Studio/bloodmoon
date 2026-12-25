@@ -308,6 +308,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/explicit-function-return-type` | off | | | see below |
 | `@typescript-eslint/explicit-member-accessibility` | off | | with `no-public` | `accessibility`, `overrides` |
 | `@typescript-eslint/no-array-constructor` | error | | yes | |
+| `@typescript-eslint/no-confusing-non-null-assertion` | off | | | |
 | `@typescript-eslint/no-duplicate-enum-values` | error | | | |
 | `@typescript-eslint/no-duplicate-type-constituents` | off | yes | yes | `ignoreIntersections`, `ignoreUnions` |
 | `@typescript-eslint/no-empty-function` | off | | | `allow` |
