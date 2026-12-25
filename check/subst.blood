@@ -135,7 +135,16 @@ pub struct Ops {
     /// How many return types are being worked out inside one another, and the conditional types
     /// being settled, each with how many there were around it.
     pub returning: u64 = 0
+    /// The functions those are of.
+    pub returners: Vec<u32> = []
     pub settling: Vec<(str, u64)> = []
+    /// Of the return type being worked out: how many there were around the one it asked for again,
+    /// if it did.
+    pub cut: u64 = 0
+    /// Those return types, by how many there are around them, that turned out to be `any`; and what
+    /// they were made of.
+    pub self_asked: Vec<u64> = []
+    pub lost_returns: Set<str> = Set.new()
     pub depth: u64 = 0
     pub count: u64 = 0
 }
@@ -367,7 +376,11 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
         sig.this_ty = .Some(this)
         sig.is_method = this != VOID
     }
-    if !waits { sig.ret = c.subst_ret(a, sig.ret, from, to) }
+    if !waits {
+        let made = c.subst_ret(a, sig.node, sig.ret, from, to)
+        sig.ret = made.0
+        if made.1 is .Some(_) { sig.cut = made.1 }
+    }
     if sig.guard is .Some(g) { sig.guard = .Some(Guard { param: g.param, ty: c.subst(a, g.ty, from, to) }) }
     if !waits { return c.t.sig(move sig) }
     sig.pending = true
@@ -377,12 +390,49 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
     made
 }
 
-/// `subst` for what a signature returns.
-pub fn Checker.subst_ret(mut c: Checker, a: syntax.Ast, ret: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
+/// `subst` for what the function at `func` returns, and whether that asked for itself.
+pub fn Checker.subst_ret(mut c: Checker, a: syntax.Ast, func: u32, ret: u32, params: Vec<u32>, args: Vec<u32>) -> (u32, Option<Cut>) {
+    if c.ops.lost_returns.len() > 0 && c.ops.lost_returns.contains(return_key(ret, params, args)) { return (ANY, .None) }
+    let around = std.mem.replace(mut c.ops.cut, 0)
     c.ops.returning += 1
+    c.ops.returners.push(func)
+    let level = c.ops.returning
     let out = c.subst(a, ret, params, args)
     c.ops.returning -= 1
-    out
+    c.ops.returners.truncate(c.ops.returners.len() - 1)
+    let cut = std.mem.replace(mut c.ops.cut, around)
+    if c.ops.self_asked.contains(level) {
+        c.ops.self_asked = [l for l in c.ops.self_asked if l != level]
+        c.ops.lost_returns.insert(return_key(ret, params, args))
+        return (ANY, .None)
+    }
+    if cut == 0 { return (out, .None) }
+    (out, .Some(Cut { level: cut, key: return_key(ret, params, args) }))
+}
+
+priv fn return_key(ret: u32, params: Vec<u32>, args: Vec<u32>) -> str {
+    let key = "$ret"
+    for i in 0..params.len() { key.push(",${params[i]}:${args[i]}") }
+    key
+}
+
+/// Finding what `infer` stands for asks what `sig` returns. While that is being worked out it is an
+/// error, where comparing types takes it for `any`.
+pub fn Checker.ask_return(mut c: Checker, a: syntax.Ast, sig: u32) {
+    let .Some(cut) = c.t.sigs[sig].cut.clone() else { return }
+    if c.ops.returning < cut.level || c.ops.self_asked.contains(cut.level) { return }
+    // So it is for all that were asked on the way back to it.
+    for level in cut.level..=c.ops.returning {
+        if !c.ops.self_asked.contains(level) { c.ops.self_asked.push(level) }
+        if level > cut.level { c.returns_itself(a, c.ops.returners[level - 1]) }
+    }
+    c.ops.lost_returns.insert(cut.key.clone())
+    c.ops.looped += 1
+    c.returns_itself(a, c.t.sigs[sig].node)
+}
+
+priv fn Checker.returns_itself(mut c: Checker, a: syntax.Ast, func: u32) {
+    if a.nodes[func].data is .Func { ret: .Some(ret), .. } { c.circle(ret, 2577, "Return type annotation circularly references itself.") } else { c.self_returned(a, func) }
 }
 
 // ---- Type nodes that keep the type parameters around them ----
