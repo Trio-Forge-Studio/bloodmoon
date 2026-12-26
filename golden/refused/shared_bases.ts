@@ -127,3 +127,13 @@ interface Self extends Shared, Self {}
 interface DefaultBase<T = DefaultDerived> extends Shared { next?: T }⏎interface DefaultDerived extends DefaultBase {}⏎declare const x: DefaultDerived; const y: 1 = x.next;
 // ---
 declare const x: I8; x.go(""); x.cb(""); x.near = "";
+// ---
+interface Up<T> { up: T } interface Last extends Up<I8 extends { i0: string } ? 1 : 2>, I8 {}⏎declare const x: Last; const a: 9 = x.up; const b: 9 = x.i0; const c: 9 = x.b1; x.nope;
+// ---
+interface Up<T> { up: T } interface Last extends Up<I8 extends { nope: string } ? 1 : 2> {}⏎declare const x: Last & I8; const a: 9 = x.up; const b: 9 = x.i0; x.nope;
+// ---
+interface Up<T> { up: T } interface Last extends Up<G8<1>["held"]>, G8<2> {}⏎declare const x: Last; const a: 9 = x.up; const b: 9 = x.held; const c: 9 = x[0];
+// ---
+interface Up<T> { up: T } interface Last extends Up<keyof J8> {}⏎declare const x: Last; const a: 9 = x.up;
+// ---
+interface Up<T> { up: T }⏎interface Z0 extends Up<Z7 extends { up: unknown } ? 1 : 2> { z: 1 }⏎interface P1 extends Z0 { p1: 1 } interface Q1 extends Z0 { q1: 1 } interface Z1 extends P1, Q1 {}⏎interface P2 extends Z1 { p2: 1 } interface Q2 extends Z1 { q2: 1 } interface Z2 extends P2, Q2 {}⏎interface P3 extends Z2 { p3: 1 } interface Q3 extends Z2 { q3: 1 } interface Z3 extends P3, Q3 {}⏎interface P4 extends Z3 { p4: 1 } interface Q4 extends Z3 { q4: 1 } interface Z4 extends P4, Q4 {}⏎interface P5 extends Z4 { p5: 1 } interface Q5 extends Z4 { q5: 1 } interface Z5 extends P5, Q5 {}⏎interface P6 extends Z5 { p6: 1 } interface Q6 extends Z5 { q6: 1 } interface Z6 extends P6, Q6 {}⏎interface P7 extends Z6 { p7: 1 } interface Q7 extends Z6 { q7: 1 } interface Z7 extends P7, Q7 {}⏎declare const x: Z0; const a: 9 = x.up; const b: 9 = x.z;
