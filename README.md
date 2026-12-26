@@ -209,6 +209,8 @@ build, then memory.
     426.6 ms (-4.7 %, faster in 5 of 7). Seven rounds in turns with c9631b63 on a busy machine: rough. Same output.
   - Correct as far as it was run: 60 steps of a project made for it and 50 random edits on medium (every fifth compared) gave what a
     full build gives. Not measured: what starting again costs, the large game's and public projects' count, the saved list.
+  - **Closed, 2026-12-25.** It gained 9.7 % of a medium leaf and 4.7 % of a large one when nothing was missed. What was missing is a way
+    to know beforehand which enums an edit reaches: 48 of 60 edits started again, where one in fifty was the limit.
 - The one copy of the library's nodes in an edit that reads many trees (18.7 MiB, about 11 ms of a leaf on large, 1.4 %), read in
   the code, 2026-12-25. `Loader.parse` reserves the text of the declarations / 24: 4,892,457 bytes, 203,852 nodes, 18.7 MiB at
   96 bytes a node. The program's nodes go behind them in the same table. When it is full it doubles, which copies it: once for
