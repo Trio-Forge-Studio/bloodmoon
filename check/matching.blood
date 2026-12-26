@@ -830,6 +830,12 @@ pub fn Checker.unmapped(mut c: Checker, a: syntax.Ast, source: u32, given_target
         let elem = c.element_type(a, source) ?? ANY
         return .Some(c.array_of(c.solve(a, elem, held, slot)))
     }
+    // `Deep<A>` of an `interface A { a: A }` comes back to the same two: what it is made of holds itself. Only
+    // where no type parameter is in it, which somebody might put a type for, all the way round.
+    let key = "$source,$target,$of"
+    if c.ops.undoing.lookup(key) is .Some(begun) { return .Some(begun) }
+    let place: Option<u32> = if c.t.is_closed(source) { .Some(c.t.object(Shape {})) } else { .None }
+    if place is .Some(made) { c.ops.undoing.insert(key.clone(), made) }
     let props = c.all_props(a, source)
     let indexes = c.indexes_of(a, source)
     let out = Shape {}
@@ -841,6 +847,11 @@ pub fn Checker.unmapped(mut c: Checker, a: syntax.Ast, source: u32, given_target
     }
     for i in indexes {
         if i.key == STR { add_index(mut out, Index { key: STR, ty: c.solve(a, i.ty, held, slot), readonly: i.readonly }) }
+    }
+    if place is .Some(made) && c.t.kinds[made] is .Object(shape) {
+        let _ = c.ops.undoing.remove(key)
+        c.t.shapes[shape] = move out
+        return place
     }
     .Some(c.t.object(move out))
 }
