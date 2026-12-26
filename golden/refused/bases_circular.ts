@@ -65,3 +65,23 @@ interface Own<T> extends Base<R<Own<T>>> { k: T }⏎declare const own: Own<1>; c
 interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Base<R<Own>> { }⏎declare const two: Two; const z: 99 = two.tag; // differs: the bases of Two are asked for first here, so it is the one without `tag`
 // ---
 interface One extends Base<R<Two>> { k: 1 }⏎interface Two extends Base<R<Three>> { k: 1 }⏎interface Three extends Base<R<Two>> { }⏎declare const all: [One, Two, Three]; const x: 97 = all[0].tag; const y: 98 = all[1].tag; const z: 99 = all[2].tag;
+// ---
+interface Row<T> { [at: number]: string; tag: T }⏎own.tag();⏎declare const own: Own;⏎const early = () => own[1];⏎interface Own extends Row<typeof early> { }
+// ---
+declare const own: Own; const z: 99 = own.tag;⏎interface Own extends Base<Own["k"]> { k: 1 }
+// ---
+declare const own: Own; const z: 99 = own.tag;⏎interface Own extends Base<R<Own>> { k: 1 }
+// ---
+declare const own: Own; own.k; const z: 99 = own.tag;⏎interface Own extends Base<R<Own>> { k: 1 }
+// ---
+type T = Own; let q: T; const z: keyof T = 99;⏎interface Own extends Base<R<Own>> { k: 1 }
+// ---
+declare const own: Own; const z: 99 = own.tag;⏎interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Base<R<Own>> { } declare const two: Two; const y: 99 = two.tag;
+// ---
+declare const own: Own; const z: { tag: 99 } = own;⏎interface Own extends Base<R<Own>> { k: 1 } const y: 99 = own.tag;
+// ---
+declare const own: Sub; const z: 99 = own.tag;⏎interface Own extends Base<R<Own>> { k: 1 }⏎interface Sub extends Own { } declare const two: Own; const y: 99 = two.tag;
+// ---
+declare const own: Sub; const z: 99 = own.tag;⏎interface Own extends Base<R<Sub>> { k: 1 }⏎interface Sub extends Own { } declare const two: Own; const y: 99 = two.tag;
+// ---
+const q: Own = { k: 1 }; declare const own: Own; const y: 99 = own.tag;⏎interface Own extends Base<R<Own>> { k: 1 }
