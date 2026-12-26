@@ -1,12 +1,5 @@
 # Changelog
 
-## 0.1.0-alpha.7
-
-- Some types made Bloodmoon run for minutes or for good, and now end where they end in TypeScript, or in its error TS2589: a template
-  literal type that doubles its text each time, an indexed access whose bound leads back to itself, and keys of a mapped type that
-  ask for the keys of the same one. One long union under each of a thousand keys takes 2 seconds instead of two minutes.
-- `a?: string` and `a?: string | undefined` are the same member where two generic conditions are compared, as in TypeScript.
-
 ## 0.1.0-alpha.6
 
 - Larger projects build faster: Bloodmoon now checks a program on one to three cores, by its size, on every system. Until now
