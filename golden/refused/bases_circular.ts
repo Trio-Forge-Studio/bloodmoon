@@ -74,14 +74,14 @@ declare const own: Own; const z: 99 = own.tag;⏎interface Own extends Base<R<Ow
 // ---
 declare const own: Own; own.k; const z: 99 = own.tag;⏎interface Own extends Base<R<Own>> { k: 1 }
 // ---
-type T = Own; let q: T; const z: keyof T = 99;⏎interface Own extends Base<R<Own>> { k: 1 }
+type T = Own; let q: T; const z: keyof T = 99;⏎interface Own extends Base<R<Own>> { k: 1 } // wording: the keys are written out
 // ---
 declare const own: Own; const z: 99 = own.tag;⏎interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Base<R<Own>> { } declare const two: Two; const y: 99 = two.tag;
 // ---
 declare const own: Own; const z: { tag: 99 } = own;⏎interface Own extends Base<R<Own>> { k: 1 } const y: 99 = own.tag;
 // ---
-declare const own: Sub; const z: 99 = own.tag;⏎interface Own extends Base<R<Own>> { k: 1 }⏎interface Sub extends Own { } declare const two: Own; const y: 99 = two.tag;
+declare const own: Sub; const z: 99 = own.tag;⏎interface Own extends Base<R<Own>> { k: 1 }⏎interface Sub extends Own { } declare const two: Own; const y: 99 = two.tag; // differs: Sub has what Own lost in roblox-ts, and here it has not
 // ---
-declare const own: Sub; const z: 99 = own.tag;⏎interface Own extends Base<R<Sub>> { k: 1 }⏎interface Sub extends Own { } declare const two: Own; const y: 99 = two.tag;
+declare const own: Sub; const z: 99 = own.tag;⏎interface Own extends Base<R<Sub>> { k: 1 }⏎interface Sub extends Own { } declare const two: Own; const y: 99 = two.tag; // differs: Sub, which only leads there by name, is not told, and Own is the one without `tag`
 // ---
-const q: Own = { k: 1 }; declare const own: Own; const y: 99 = own.tag;⏎interface Own extends Base<R<Own>> { k: 1 }
+const q: Own = { k: 1 }; declare const own: Own; const y: 99 = own.tag;⏎interface Own extends Base<R<Own>> { k: 1 } // differs: a comparison with Own does not keep its bases here

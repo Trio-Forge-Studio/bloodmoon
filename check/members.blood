@@ -348,12 +348,15 @@ pub fn Checker.bases_for(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>
     out
 }
 
-/// Reads the bases of the interface `sym` for its members. When they lead back to it, it has them all the
-/// same: TypeScript puts the members together once it has the bases, over those made on the way.
-priv fn Checker.gather_bases(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) {
+/// Reads the bases of `ty`, of which an expression reads a member, if it is an interface. When they lead back
+/// to it, it has them all the same: TypeScript puts the members together once it has the bases, over those
+/// made on the way.
+pub fn Checker.gather_bases(mut c: Checker, a: syntax.Ast, ty: u32) {
+    let .Ref { sym, .. } = c.t.kinds[ty] else { return }
+    if !(c.b.syms[sym].kind is .Interface) || c.bases.contains(sym) { return }
     let before = c.ops.gathering
     c.ops.gathering = sym
-    let _ = c.bases_of(a, sym, args)
+    let _ = c.bases_of(a, sym, c.formal(a, sym))
     c.ops.gathering = before
 }
 
@@ -408,8 +411,8 @@ pub fn Checker.listed_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32>
     }
     let read = c.ops.listing.pop() ?? Listing { sym }
     if read.circular {
-        // The members were made without them, and so they stay, unless the members are what asked for the
-        // bases. Those of `Own<1>` are made anew.
+        // The members were made without them, and so they stay, unless an expression that reads one
+        // is what asked for the bases. Those of `Own<1>` are made anew.
         if read.asked && !gathered && c.formal(a, sym).len() == 0 { types = [] }
         c.tell_circular(a, sym)
     }
@@ -585,7 +588,7 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
         .ClassOf { sym, args, .. } => if c.prototype_of(a, sym, name) is .Some(p) { .Some(p) } else { c.static_of(a, sym, args, name) }
         .Ref { sym, args, .. } => {
             let m = c.list_members(a, sym)
-            if !c.bases.contains(sym) { c.gather_bases(a, sym, args) }
+            if !c.bases.contains(sym) { let _ = c.bases_of(a, sym, args) }
             if c.ops.members[m].at.lookup(name) is .Some(i) {
                 let raw = c.member_slot(a, sym, i)
                 return .Some(c.slot_prop(m, i, c.placed_member(a, c.ops.members[m].slots[i].decls[0], raw, sym, args, self_ty)))
@@ -746,7 +749,7 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
         .Ref { sym, args, .. } if !(c.b.syms[sym].kind is .Class) => {
             let m = c.list_members(a, sym)
             // TypeScript makes all members at once, and so asks for the bases also for one written here.
-            if c.meets_listing(sym) || !c.bases.contains(sym) { c.gather_bases(a, sym, args) }
+            if c.meets_listing(sym) || !c.bases.contains(sym) { let _ = c.bases_of(a, sym, args) }
             if c.ops.members[m].at.lookup(name) is .Some(i) { return .Some(c.slot_prop(m, i, UNKNOWN)) }
             for base in c.bases_for(a, sym, args, self_ty) {
                 if c.has_prop_for(a, base, name, self_ty) is .Some(p) { return .Some(p) }
