@@ -9,6 +9,10 @@
 - `void & {}`, also written `NonNullable<void>`, and `void & { mark: 1 }` are types of their own and no longer `never`, and
   `Required` takes `void` away with `undefined`, as in TypeScript. With Flamework, a guard for such a type was an error or refused
   `nil`, and one for `Required<{ a?: void }>` asked that `a` is `nil`.
+- A method that does not use a type parameter of its class or interface is one type for every argument, as in TypeScript. Between
+  two such types, as `Pair<string, number>["first"]` and `Pair<string, boolean>["first"]`, a union has one member and no longer
+  two that look alike: in declarations, in messages and in the guards that Flamework makes, `t.callback` instead of
+  `t.union(t.callback, t.callback)`.
 - The guard for `NonNullable<Enum.Axis>` lists the items of the enum, as with roblox-ts. It took any item of it, also one that a later
   Roblox adds.
 - `bloodmoon lint` has two more of typescript-eslint's rules that ask for types, off until you name them:
@@ -21,10 +25,17 @@
 - `bloodmoon lint` has `react-hooks/rules-of-hooks`, off until you name it: it finds hooks of React in a condition, in a loop, in
   a callback, behind an early `return` and outside of a component. It leaves `useEvent` and the like of Matter alone, and knows
   that the `story` of a UI Labs story is a component.
-- A method that does not use a type parameter of its class or interface is one type for every argument, as in TypeScript. Between
-  two such types, as `Pair<string, number>["first"]` and `Pair<string, boolean>["first"]`, a union has one member and no longer
-  two that look alike: in declarations, in messages and in the guards that Flamework makes, `t.callback` instead of
-  `t.union(t.callback, t.callback)`.
+- `bloodmoon lint` has two more rules of typescript-eslint that need types, both off until you name them: `no-array-delete`
+  finds `delete list[0]`, which leaves a hole in the array, and `no-redundant-type-constituents` finds a part of a type that
+  says nothing beside the others, as `"a"` in `string | "a"`. Neither has a fix, as in ESLint.
+- `bloodmoon lint` has `dot-notation`, that of ESLint and that of typescript-eslint, which wants `a.b` for `a["b"]`, and
+  `non-nullable-type-assertion-style`, which wants `a!` where `a as T` only takes `undefined` or `null` away. Both are off until
+  you name them, and both have a fix.
+- `bloodmoon lint` takes `no-implied-eval` without a word, as the compiler refuses all it is about. Of `prettier/prettier` it
+  says that formatting is what `bloodmoon fmt` does.
+- `bloodmoon lint --fix` leaves an assertion in one more place where taking it away brought a type error (TS7022):
+  `no-unnecessary-type-assertion` in `const next = at.own as Link; at = next` in a loop, and the same in a function that calls
+  itself and has no written return type. Until now it took back all it had fixed in such a file.
 
 ## 0.1.0-alpha.5
 
