@@ -52,7 +52,8 @@ Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthro
 `strictPropertyInitialization`, `useUnknownInCatchVariables`, `allowUnreachableCode`,
 `allowUnusedLabels`, `noImplicitAny`, `strictFunctionTypes`, `strictBindCallApply`, `noImplicitThis`, `strictBuiltinIteratorReturn`,
 `forceConsistentCasingInFileNames` and `useDefineForClassFields` when they are off, the last also where `target` is
-before ES2022. With `rewriteRelativeImportExtensions`, or with `allowImportingTsExtensions` beside `noEmit` or
+before ES2022. An older `target` also has the names `Promise` and `Reflect` kept free where TypeScript needs them, and before ES2016 no `**`
+of bigints; one before ES2015 is not followed further than that. With `rewriteRelativeImportExtensions`, or with `allowImportingTsExtensions` beside `noEmit` or
 `emitDeclarationOnly`, a module can be named as its file, `./a.ts`. Not yet: `verbatimModuleSyntax`, with which roblox-ts
 refuses every `import … from` and every `export` of a value. An option that is not followed is an error, never ignored.
 As with roblox-ts, `noEmit` still writes the Luau, but no `.d.ts` file of a source, `emitDeclarationOnly` changes
@@ -192,6 +193,35 @@ Bloodmoon refuses those.
   gives what roblox-ts gives after the same edit, such as the order of `t.literal("b", "a")`, where
   its full build may have another.
 
+## From 0.1.0-alpha.7 on: TypeScript 7.1
+
+Bloodmoon will then judge as TypeScript 7.1.2 does, and write the Luau that roblox-ts writes on TypeScript 6.0.3, the last
+one it can run on. Until then nothing of this holds, and TypeScript 5.9.3 decides. These are the places where Bloodmoon will
+not follow 7.1.2, on purpose:
+
+- **Settings**: those that roblox-ts needs or its projects use keep their meaning, also where 7.1.2 dropped them, such as
+  `baseUrl`, `downlevelIteration` and `"moduleResolution": "Node"`. What a project does not say is what it was in 5.9.3.
+- **Iterable**: a library whose `Iterable` has one type parameter is taken, as `@rbxts/compiler-types` has it.
+- **JavaScript's guards**: no error that only guards the JavaScript TypeScript would write and that 5.9.3 does not give: TS2441 for
+  a file's own `Object`, and TS2354 without `esModuleInterop`. `esModuleInterop` keeps its meaning when it is off, by 6.0.3.
+- **Receivers**: a function expression takes the `this` it is expected to have, in its type too.
+- **Silent faults**: any other rule of 7 that would give wrong Luau without a word stays as in 5.9.3.
+- **Flamework's guards**: a guard takes every value it took before. Where that can't be, the build says so.
+
+TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon will do as it does, with its errors. What to write instead:
+
+- A class as the whole body of an `if` or a loop (TS1156): put it in braces, `if (x) { class C {} }`.
+- A property given to a function of a namespace, `N.f.count = 1` (TS2339): use a variable of its own. Luau can't keep a property
+  on a function anyway.
+- A character put together from its two halves in a template, and compared with the whole one as a type (TS2322): write
+  the character whole, `"😀"` or `"\uD83D\uDE00"`.
+- A parameter of a callback without a type, where the literal around it fits several types that exclude each other (TS7006):
+  write its type, `(v: number) => …`.
+- A class that takes its own keys as a type argument of its base, `class Person extends Keyed<Person>` (TS5114, TS5115), or a field
+  that is worked out from its own class (TS7022): name the keys, `extends Model<"age" | "name">`, or write the field's type.
+- A name declared twice in an interface, once as a method or a getter and once as a property (TS2300), and `??` behind something that is never
+  `undefined`, `(m ??= 1) ?? 1` (TS2869): leave one out.
+
 ## What does not yet
 
 - In projects: `import *` and `import()` of an `export =` that can be called with
@@ -301,6 +331,8 @@ After a syntax error the parser goes on where TypeScript's would, and reports ea
 Names may be written with escapes (`\u0061`), and what a merge left behind (`<<<<<<<`) is an error of its own.
 What is inside a regular expression is not looked at. `import(…)` with a second argument and `import … with`
 are refused, as roblox-ts has no types for them.
+`import defer` is refused too, as TypeScript has it only for the modules of ECMAScript. `import defer "x"`, which names nothing, is a
+syntax error here: roblox-ts takes it as `import "x"`, and TypeScript 7.1 refuses it.
 A `using` declaration is refused, as the types of roblox-ts have no `Disposable`; `for (using x of list)` is not.
 A type error says why, in TypeScript's words: which property is missing, where two types part, and
 what each overload of a call has against its arguments.

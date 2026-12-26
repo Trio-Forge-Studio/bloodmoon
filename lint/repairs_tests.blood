@@ -662,3 +662,160 @@ test "a promise of a type parameter is returned without await" {
         ])
     }
 }
+
+const CHAINS: str = "interface Inner { c?: { d: number }; g(): Inner | undefined; nothing(): void; list: Array<Inner | undefined> }\ninterface Outer { b?: Inner; sure: Inner; call?: () => Inner | undefined }\ndeclare const a: Outer | undefined;\ndeclare const sure: Outer;\ndeclare const nil: Outer | null;\ndeclare const text: string | undefined;\ndeclare const count: { c?: string } | number | undefined;\ndeclare const loose: any;\ndeclare let i: number;\ndeclare function next(): number;\ndeclare function make(): Outer | undefined;\ndeclare function use(...args: Array<unknown>): number;"
+
+test "a chain stays apart where Luau would see another value, or fewer calls" {
+    provide { std.sys.Host } {
+        let head = "$CHAINS\nexport function* all<T extends Outer | undefined, U>(t: T, u: U, s: U extends string ? U : string | undefined) {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/prefer-optional-chain", head, [
+            // False, but not `undefined`.
+            left("use(text && text.size());"),
+            left("if (text && text.size()) use();"),
+            left("if (!text || !text.size()) use();"),
+            left("use(count && count.toString());"),
+            left("if (loose && loose.b) use();"),
+            left("if (loose != undefined && loose.b != undefined) use();"),
+            left("if (s && s.size()) use();"),
+            // The real rule does not look at the truthiness of a type parameter.
+            left("if (t && t.b) use();"),
+            pair("if (t !== undefined && t.b !== undefined) use();", "if (t?.b !== undefined) use();"),
+            pair("use(a && a.b);", "use(a?.b);"),
+            // A call that is made once less.
+            left("use(sure.b && sure.b.g() && sure.b.g()!.c);"),
+            left("if (make() && make()!.b) use();"),
+            left("use(sure.b && sure.b.list[next()] && sure.b.list[next()]!.c);"),
+            pair("if (sure.b && sure.b.list[i++] && sure.b.list[i++]!.c) use();", "if (sure.b?.list[i++] && sure.b.list[i++]!.c) use();"),
+            pair("if (sure.b && sure.b.list[(i = 1)] && sure.b.list[(i = 1)]!.c) use();", "if (sure.b?.list[i = 1] && sure.b.list[(i = 1)]!.c) use();"),
+            pair("use(sure.b && sure.b.list[yield 1] && sure.b.list[yield 1]!.c);", "use(sure.b?.list[yield 1] && sure.b.list[yield 1]!.c);"),
+            pair("use(sure.b && sure.b.list[next()]);", "use(sure.b?.list[next()]);"),
+            pair("use(sure.b && sure.b.g() && sure.b.c);", "use(sure.b?.g() && sure.b.c);"),
+            pair("use(sure.b && sure.b.list[i] && sure.b.list[i]!.g());", "use(sure.b?.list[i]?.g());"),
+            // `false` for `undefined`, and the other way round.
+            left("use(a !== undefined && a.b);"),
+            left("use(a && a.b !== undefined);"),
+            left("use((a !== undefined && a.b) || sure);"),
+            left("const f = () => { return a !== undefined && a.b; };"),
+            pair("use(a !== undefined && a.b !== undefined);", "use(a?.b !== undefined);"),
+            pair("if (a !== undefined && a.b) use();", "if (a?.b) use();"),
+            pair("if (i > 0 && (a !== undefined && a.b)) use();", "if (i > 0 && a?.b) use();"),
+            pair("while (i > 0 || (a && a.b !== undefined)) use();", "while (i > 0 || (a?.b !== undefined)) use();"),
+            pair("for (; a !== undefined && a.b; ) use();", "for (; a?.b; ) use();"),
+            pair("do use(); while (a && a.b !== undefined);", "do use(); while (a?.b !== undefined);"),
+            pair("use(a !== undefined && a.b ? 1 : 2);", "use(a?.b ? 1 : 2);"),
+            pair("use(!(a !== undefined && a.b));", "use(!(a?.b));"),
+            // Another place, a lost `!`, comments and parentheses.
+            left("use(sure.b && sure.b.list[i - 1] && sure.b.list[i + 1]!.c);"),
+            left("use(a && a.b!);"),
+            left("use(a && /* why */ a.b);"),
+            left("use((i && a) && a.b);"),
+            left("use((a && a.b && i) && i);"),
+            // What the real rule only suggests.
+            left("use(nil !== null && nil.sure);"),
+            left("a !== undefined && a.sure.nothing();"),
+            left("if (a && a.sure === sure.sure) use();"),
+            pair("use(a && a.sure);", "use(a?.sure);"),
+            pair("a && a.sure.nothing();", "a?.sure.nothing();")
+        ])
+    }
+}
+
+test "prefer-optional-chain makes the second file out of the first" {
+    provide { std.sys.Host } {
+        // `golden/run.mjs` runs the Luau of both.
+        let config = just(["@typescript-eslint/prefer-optional-chain"])
+        let now = std.sys.Fs.read_text("golden/optional_chain_checks.ts")?
+        for _ in 0..ROUNDS {
+            let a = read_with(bloodmoon.installed()?, "a.ts", now)
+            assert a.problems.len() == 0
+            let c = check.check(a)
+            let .Some(next) = fixed(now, file(a, mut c, a.files.len() - 1, config)) else { break }
+            now = next.clone()
+        }
+        let wanted = std.sys.Fs.read_text("golden/optional_chain_links.ts")?
+        // The first line says what each file is.
+        let is_same = now[now.find("\n") ?? 0..] == wanted[wanted.find("\n") ?? 0..]
+        if !is_same { std.sys.Stdio.eprintln(apart(now, wanted)) }
+        assert is_same
+    }
+}
+
+test "brackets stay where only they may read a member" {
+    provide { std.sys.Host } {
+        let head = "class K {\n\tprivate secret = 1;\n\tprotected near = 2;\n\topen = 3;\n\tin(o: K) { return o.secret; }\n}\nexport function all(k: K, maybe: K | undefined, words: Record<string, number>) {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/dot-notation", head, [
+            left("k[\"secret\"];"),
+            left("k[\"near\"];"),
+            left("maybe?.[\"secret\"];"),
+            pair("k[\"open\"];", "k.open;"),
+            pair("maybe?.[\"open\"];", "maybe?.open;"),
+            pair("words[\"open\"];", "words.open;"),
+            left("k[/* one */ \"open\"];")
+        ])
+        let inside = "class K {\n\tprivate secret = 1;\n\tprotected near = 2;\n\tm(o: K) {\n\t\to[\"secret\"];\n\t}\n}\nclass L extends K {\n\tn(k: K, l: L) {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/dot-notation", inside.replace("o[\"secret\"]", "o.secret"), [
+            left("k[\"near\"];"),
+            pair("l[\"near\"];", "l.near;"),
+            pair("this[\"near\"];", "this.near;"),
+            left("this[\"secret\"];"),
+            pair("super[\"m\"](k); }", "super.m(k); }")
+        ])
+    }
+}
+
+test "a mark for an assertion leaves the type and the lines as they are" {
+    provide { std.sys.Host } {
+        let head = "interface A { a: number; m(): void; f: () => void }\ndeclare let x: string | undefined;\ndeclare const sure: string;\ndeclare const a: A | undefined;\ndeclare function get(): A | undefined;\ndeclare function make<T>(): T | undefined;\ndeclare function named<T extends keyof Instances>(name: T): Instances[T] | undefined;\ndeclare function other<T extends keyof Instances, U extends Instance = Instances[T]>(name: T): U | undefined;\nexport function all<T extends string, U extends A>(t: T | undefined, u: U | undefined) {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/non-nullable-type-assertion-style", head, [
+            pair("get() as A;", "get()!;"),
+            left("make() as A;"),
+            left("(make() ?? get()) as A;"),
+            pair("make<A>() as A;", "make<A>()!;"),
+            pair("named(\"Part\") as Part;", "named(\"Part\")!;"),
+            left("other(\"Part\") as Part;"),
+            left("(sure === \"a\" ? \"a\" : undefined) as \"a\";"),
+            left("a?.m as A[\"m\"];"),
+            left("a?.[\"m\"] as A[\"m\"];"),
+            pair("a?.f as A[\"f\"];", "a?.f!;"),
+            left("(x as string) = \"a\";"),
+            left("t as string;"),
+            pair("t as T;", "t!;"),
+            pair("u as U;", "u!;"),
+            left("x as /* one */ string;"),
+            pair("(a ?? get()) as A;", "(a ?? get())!;"),
+            pair("x as string", "x!"),
+            left("x as string\n(sure);"),
+            pair("x as string;\n(sure);", "x!;\n(sure);"),
+            pair("typeof <string>x;", "typeof x!;")
+        ])
+    }
+}
+
+test "an assertion stays where it stops a circle of types" {
+    provide { std.sys.Host } {
+        let head = "interface Link { next?: Link; own: Link; some: Link[]; find(): Link | undefined; same(): Link }\ndeclare const start: Link;\ndeclare function use(...args: Array<unknown>): number;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/non-nullable-type-assertion-style", head, [
+            left("for (let at: Link | undefined = start; at; ) { const a = at.find() as Link; at = a; }"),
+            left("for (let at: Link | undefined = start; at; ) { const a = at.next as Link; at = a; }"),
+            left("for (let at: Link | undefined = start; at; ) { const b = at; const a = b.find() as Link; at = a; }"),
+            left("for (let at: Link | undefined = start; at; ) { const a = at.find() as Link; const b = a.own; at = b; }"),
+            left("for (let at: Link | undefined = start; at; ) { const { own } = at.find() as Link; at = own; }"),
+            left("function put(o: { cur?: Link }) {\n	o.cur = start;\n	while (true) { if (o.cur) { const a = o.cur.find() as Link; o.cur = a; } }\n}"),
+            left("function walk(n: number) { if (n === 0) return undefined; const a = walk(n - 1) as Link; return a; }"),
+            left("function one(n: number) { if (n === 0) return undefined; const a = two(n - 1) as Link; return a; }\nfunction two(n: number) { return n > 5 ? undefined : one(n); }"),
+            pair("const early = () => start.next as Link;\nconst c = late() as Link;\nfunction late() { return c === start ? undefined : c; }", "const early = () => start.next!;\nconst c = late() as Link;\nfunction late() { return c === start ? undefined : c; }"),
+            pair("for (let at: Link | undefined = start; at; ) { const a = at.find() as Link; use(a); at = undefined; }", "for (let at: Link | undefined = start; at; ) { const a = at.find()!; use(a); at = undefined; }"),
+            pair("for (let at: Link | undefined = start; at; ) { const a: Link = at.find() as Link; at = a; }", "for (let at: Link | undefined = start; at; ) { const a: Link = at.find()!; at = a; }"),
+            pair("for (let at: Link | undefined = start; at; ) { at = at.find() as Link; }", "for (let at: Link | undefined = start; at; ) { at = at.find()!; }"),
+            pair("let d: Link | undefined = start;\nconst e = d.find() as Link;\nd = e;", "let d: Link | undefined = start;\nconst e = d.find()!;\nd = e;"),
+            pair("function told(n: number): Link | undefined { const a = told(n - 1) as Link; return a; }", "function told(n: number): Link | undefined { const a = told(n - 1)!; return a; }")
+        ])
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/no-unnecessary-type-assertion", head, [
+            left("for (let at: Link | undefined = start; at; ) { const a = at.own as Link; at = a; }"),
+            left("for (let at: Link | undefined = start; at; ) { const b = at; const a = b.same() as Link; at = a; }"),
+            left("function walk(n: number) { if (n === 0) return start; const a = walk(n - 1) as Link; return a; }"),
+            pair("for (let at: Link | undefined = start; at; ) { const a = at.own as Link; use(a); at = undefined; }", "for (let at: Link | undefined = start; at; ) { const a = at.own; use(a); at = undefined; }"),
+            pair("for (let at: Link | undefined = start; at; ) { at = at.own as Link; }", "for (let at: Link | undefined = start; at; ) { at = at.own; }")
+        ])
+    }
+}
