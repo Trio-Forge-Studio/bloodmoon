@@ -104,6 +104,22 @@ release (`npm/README.md`) say when, and what to do then.
   that is 5 % slower was found in 87 to 100, one that is 3 % slower, just at the limit, in 41 to 68.
 - It takes about 4 minutes when every game is told after 24 or 48 turns, and up to about 12.
 
+**Level** is more than "not slower": a program that takes 2.5 % more time and 4 % more memory still passes above. `--level` asks for less than 1.5 %
+more CPU time and less than 1 % more memory in four games, small and medium, plain and with Flamework v1:
+
+```sh
+node benchmark/since.mjs --level DIR --run RUN --against VERSION --games small-plain   # adds 96 turns of a game to DIR, and says what DIR tells
+node benchmark/since.mjs --level DIR                                                   # measures nothing, says what DIR tells
+```
+
+- It takes 96 turns of each game, and 192 of small plain: two calls, best at different hours. That is about 25 minutes in all.
+- The answer is that of every build in DIR. Each series is compared within itself, and counts by its turns. Builds of other programs or of another
+  machine are refused.
+- Exit 0: level in all four games. Exit 1: not level, and it names the game and by how much. Exit 3: not known yet, and it names what is still to be
+  measured. The time that passes is said beside it and decides nothing.
+- Drawn from kept builds, with these turns a level program is called slower in 2 to 4 of 100 games, and one that is 3 % slower is called level in
+  as many at most.
+
 The two programs are to be built the same way: that of npm has profile data, which a plain `blood build --release` has not. With
 `--run` they are.
 
