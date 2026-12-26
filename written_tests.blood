@@ -33,3 +33,39 @@ test "a build that cannot write says where, makes nothing after it, and the next
         }
     }
 }
+
+/// Another program holds a file, and lets nobody write to it.
+layer Held: std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if path.ends_with("/out/a/one.luau") { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+test "a file that another program held is written once it lets go" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let shared = installed()?
+        // The first time there is no such file, then there is an older one.
+        for is_there in [false, true] {
+            provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test } {
+                put("$PART/package.json", "{ \"name\": \"@rbxts/part\" }")?
+                put("$PART/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS } }")?
+                put("$PART/node_modules/@rbxts/types/index.d.ts", "")?
+                put("$PART/node_modules/@rbxts/compiler-types/index.d.ts", "")?
+                let args: Vec<str> = ["-p", PART.clone()]
+                if is_there {
+                    put("$PART/src/a/one.ts", "export const a = 1;\n")?
+                    assert project.build_again(args, PART, .Plain, .Some("me"), .Some(shared.clone())).is_ok
+                    std.sys.Clock.Test.advance(std.time.millis(5000))
+                }
+                put("$PART/src/a/one.ts", "export const a = 2;\n")?
+                let held = provide { Held } { project.build_again(args, PART, .Plain, .Some("me"), .Some(shared.clone())) }
+                assert !held.is_ok && held.text.contains("error: cannot read or write $PART/out/a/one.luau")
+                std.sys.Clock.Test.advance(std.time.millis(5000))
+                let after = project.build_again(args, PART, .Plain, .Some("me"), .Some(shared.clone()))
+                assert after.is_ok && std.sys.Fs.read_text("$PART/out/a/one.luau")?.contains("local a = 2")
+            }
+        }
+    }
+}
