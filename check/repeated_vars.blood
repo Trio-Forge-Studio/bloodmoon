@@ -4,8 +4,23 @@ namespace check
 // A `var` that is declared again, which is the same variable. A `.d.ts` file of a project may say
 // again what a package declares.
 
-/// Whether `decl` declares a variable once more that `first` declares, both with `var`.
-pub fn is_repeated_var(a: syntax.Ast, decl: u32, first: u32) -> bool { decl != first && is_var(a, decl) && is_var(a, first) }
+/// Whether `decl` declares a variable once more that `first` declares, both with `var`, or `first` as a parameter.
+pub fn is_repeated_var(a: syntax.Ast, decl: u32, first: u32) -> bool {
+    decl != first && is_var(a, decl) && (is_var(a, first) || a.nodes[root_of(a, first)].data is .Param { .. })
+}
+
+/// Takes the `var` with the name `name`, straight in the body of a function, for the parameter that has this
+/// name. Answers whether there is one. The innermost scope is the body's.
+pub fn Bound.joins_param(mut b: Bound, a: syntax.Ast, name: u32, decl: u32) -> bool {
+    let .Ident(text) = a.nodes[name].data else { return false }
+    let top = b.scopes.len() - 1
+    if top == 0 || !is_var(a, decl) || !is_outermost(a, decl) { return false }
+    let .Some(param) = b.scopes[top - 1].values.lookup(text) else { return false }
+    if !(b.syms[param].kind is .Param) { return false }
+    b.syms[param].decls.push(decl)
+    b.of[name] = param
+    true
+}
 
 /// Types the name of the declaration `id` when it is not the first of its variable, which keeps
 /// the type of the first. Answers whether that is what it is.
