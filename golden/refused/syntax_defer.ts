@@ -13,16 +13,16 @@ import defer x = require("./b"); print(x);
 import defer * as ns from "./c"; print(ns);
 import defer { Nothing } from "./b"; print(Nothing);
 import defer * as ns from "./b"; print(ns.Nothing);
-import defer * as ns from "./b"; const ns = 1;
+import defer * as ns from "./b"; const ns = 1; // differs: Bloodmoon says that the module is missing, though nothing reads the name
 { import defer * as ns from "./b"; }
 export import defer * as ns from "./b"; print(ns);
 import /* a */ defer /* b */ * as ns from "./b"; print(ns);
 import defer⏎* as ns⏎from "./b"; print(ns);
-import defer {} from "./b";
+import defer {} from "./b"; // differs: Bloodmoon says that the module is missing, though nothing reads the name
 import defer type { Players } from "./b"; print(Players);
 import type defer from "./b"; let a: defer;
 import type defer * as ns from "./b";
-import defer * as ns from "./b"; let a: string = 1;
+import defer * as ns from "./b"; let a: string = 1; // differs: Bloodmoon says that the module is missing, though nothing reads the name
 import defer * from "./b";
 import defer
 import defer 1 from "./b";
