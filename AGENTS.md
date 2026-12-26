@@ -6,6 +6,11 @@ transformer. The version to match is `roblox-ts@next`, pinned to 3.0.0-dev-d8509
 same programs refused. Read `docs/architecture.md` for the layout, and `blood guide` or
 the `blood` skill, if you have it, before writing Blood.
 
+From 0.1.0-alpha.7 on the target is TypeScript 7.1.2, with roblox-ts on TypeScript 6.0.3 beside it. Until
+the pin moves, 5.9.3 decides and its bytes count: write no code for 7.1 that changes what comes out
+today. "TypeScript 7.1" in `docs/architecture.md` says who will be asked what, and `golden/pending-7.txt`
+which expected files will change.
+
 ## Rules
 
 - roblox-ts decides. Read its code in `oracle/roblox-ts/src/TSTransformer` and TypeScript's
@@ -30,7 +35,7 @@ node oracle/setup.mjs         # once per checkout and when the pin moves: stock 
 node golden/refresh.mjs       # rewrite the expected files; with NAMEs, only theirs
 node golden/conformance.mjs   # roblox-ts's own tests, 10 s after the build; fails when a file got worse
 node golden/public.mjs NAME   # a public project, by both compilers; without NAME all of them, half an hour and more
-node golden/typescript.mjs NAME   # TypeScript's own tests whose path has NAME, by both compilers
+node golden/typescript.mjs NAME   # TypeScript's own tests whose path has NAME, by both compilers; the queue runs all, with --check
 node golden/run.mjs           # run the fixtures: their Luau must print what JavaScript prints
 node golden/dealt.mjs EXE     # several cores, with the files dealt to them at random, give what one gives
 node benchmark/check.mjs      # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte
@@ -89,8 +94,9 @@ you start, and use `blood test -k TEXT` while working.
   - "blood check, lint, test", on Linux, with `golden/run.mjs`; the only one that runs for a pull
     request before the queue, at each push.
   - "same as roblox-ts": `golden/conformance.mjs`, `benchmark/check.mjs`, `oracle/files.mjs`, red when the files of
-    a project are in another order than TypeScript has them, and `oracle/order.mjs`, red when
-    the types of a fixture are made in a worse order than on `main`.
+    a project are in another order than TypeScript has them, `oracle/order.mjs`, red when
+    the types of a fixture are made in a worse order than on `main`, and `golden/typescript.mjs --check`, red
+    when one of TypeScript's own tests comes out worse than there.
   - "Windows": a build and `blood test`.
 - GitHub runs 20 jobs at once for all of us, and the queue waits with the rest: push when a step is
   done, not after each commit. To see all three before the queue, for a change that may touch what they
