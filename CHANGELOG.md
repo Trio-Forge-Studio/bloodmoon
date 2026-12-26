@@ -4,7 +4,8 @@
 
 - An interface or a class may ask for its own members inside a mapped type in what it extends, as
   `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`. That member was `never`, and for a class there was a false
-  error, "Type 'Own' recursively references itself as a base type." 0.1.0-alpha.4 and 0.1.0-alpha.5 have this fault.
+  error, "Type 'Own' recursively references itself as a base type." `Own[number]` in there is no false error TS2537 any more either.
+  This repairs the known fault of 0.1.0-alpha.4 and 0.1.0-alpha.5.
 
 ## 0.1.0-alpha.5
 
