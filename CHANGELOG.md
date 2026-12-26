@@ -2,6 +2,11 @@
 
 ## 0.1.0-alpha.7
 
+- On Windows, a build that writes 32 files or more writes them on up to four threads, and makes each folder once. Against
+  0.1.0-alpha.6, a full build takes 15 % less time for a game of 594 files, 560 to 479 ms, and 7 % less for one of 195 files, 298
+  to 276 ms, with the same peak memory. Smaller rebuilds, `--cores 1` and other systems write one file after the other, as before.
+  A build that fails while it writes tells of the same file as before, but some files after that one can be written already. The
+  next build writes what is missing.
 - More of `tsconfig.json` is followed as by roblox-ts: `importHelpers` asks for `tslib` where TypeScript does, `isolatedModules`
   refuses a `const enum` that is used before it is declared, and with `noEmit` names that JavaScript keeps for itself are no errors.
 - `import("./x")` of a module with `export =` has the members of what it exports beside a `default`, and can no longer be called or
