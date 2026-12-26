@@ -1,0 +1,107 @@
+namespace check
+
+// Unions and references are found again by the numbers of what they are made of. There are many, and
+// writing those numbers into the text of a key took longer than looking the text up.
+
+/// A union or a reference that was made. What it is made of stands in `Types.kinds`, and nowhere else.
+@derive(Copy)
+pub struct Numbered {
+    pub hash: u32
+    pub id: u32
+}
+
+impl std.Hash for Numbered { fn hash(v: Numbered) -> u64 { v.hash.to_u64() } }
+
+/// Only asked when one is put in, and no type is put in twice.
+impl std.Eq for Numbered { fn eq(a: Numbered, b: Numbered) -> bool { a.id == b.id } }
+
+/// The union of `items`, which are in order, and each there once.
+pub fn Types.union_by(mut t: Types, move items: Vec<u32>) -> u32 { t.union_hashed(hash_by(0, items), move items) }
+
+priv fn Types.union_hashed(mut t: Types, hash: u32, move items: Vec<u32>) -> u32 {
+    let at = t.numbered.find(hash.to_u64(), { n => n.hash == hash && t.is_union_by(n.id, items) }) ?? NOT_FOUND
+    if at != NOT_FOUND { return t.numbered.keys_view()[at].id }
+    let id = t.add(.Union(move items))
+    t.numbered.insert(Numbered { hash, id }, ())
+    id
+}
+
+priv fn Types.is_union_by(t: Types, id: u32, items: Vec<u32>) -> bool {
+    let .Union(held) = t.kinds[id] else { return false }
+    held == items
+}
+
+/// The reference to `sym`, called `name`, with `args`. `hash` is that of the symbol and the arguments.
+pub fn Types.reference_hashed(mut t: Types, hash: u32, sym: u32, name: str, move args: Vec<u32>) -> u32 {
+    if t.reference_by(hash, sym, args) is .Some(id) { return id }
+    let id = t.add(.Ref { sym, name: name.clone(), args: move args })
+    t.numbered.insert(Numbered { hash, id }, ())
+    id
+}
+
+/// That reference, if there is one.
+pub fn Types.reference_by(t: Types, hash: u32, sym: u32, args: Vec<u32>) -> Option<u32> {
+    let at = t.numbered.find(hash.to_u64(), { n => n.hash == hash && t.is_reference_by(n.id, sym, args) }) ?? NOT_FOUND
+    if at == NOT_FOUND { .None } else { .Some(t.numbered.keys_view()[at].id) }
+}
+
+priv fn Types.is_reference_by(t: Types, id: u32, sym: u32, args: Vec<u32>) -> bool {
+    let .Ref { sym: of, args: held, .. } = t.kinds[id] else { return false }
+    of == sym && held == args
+}
+
+const NOT_FOUND: u64 = 18446744073709551615
+
+/// Several lists may have the same: who looks one up compares the lists too. `first` goes through what the
+/// items do, or all references without arguments would have one hash.
+pub fn hash_by(first: u32, items: Vec<u32>) -> u32 {
+    let hash = mixed(0x9E3779B97F4A7C15, first)
+    for i in items { hash = mixed(hash, i) }
+    (hash >> 32).to_u32()
+}
+
+@overflow(wrap)
+priv fn mixed(hash: u64, by: u32) -> u64 { ((hash ^ (hash >> 29)) ^ by.to_u64()) * 0xC4CEB9FE1A85EC53 }
+
+test "unions and references of the same parts are one type" {
+    let t = Types.new()
+    let both = t.union_by([STR, NUM])
+    assert t.union_by([STR, NUM]) == both && t.union([NUM, STR]) == both
+    assert t.union_by([STR, NUM, BIGINT]) != both
+    let made = t.reference(7, "Box", [STR])
+    assert t.reference(7, "Box", [STR]) == made
+    assert t.reference(8, "Box", [STR]) != made && t.reference(7, "Box", [NUM]) != made && t.reference(7, "Box", []) != made
+    let later = t.reserve(9, "Box")
+    t.settle_reference(later, 9, "Box", [STR])
+    assert t.reference(9, "Box", [STR]) == later
+}
+
+test "types whose hashes are all the same stay apart" {
+    let t = Types.new()
+    let lists: Vec<Vec<u32>> = [[STR, NUM], [STR, BIGINT], [NUM, BIGINT], [STR, NUM, BIGINT], [STR]]
+    let made: Vec<u32> = []
+    for l in lists { made.push(t.union_hashed(1, l.clone())) }
+    for l in lists { made.push(t.reference_hashed(1, 7, "Box", l.clone())) }
+    for l in lists { made.push(t.reference_hashed(1, 8, "Box", l.clone())) }
+    let once = made.clone()
+    once.sort()
+    once.dedup()
+    assert once.len() == 15
+    // Asked for again, each is the one that was made for it, and none is made.
+    let count = t.kinds.len()
+    for i in 0..5 {
+        assert t.union_hashed(1, lists[i].clone()) == made[i]
+        assert t.reference_hashed(1, 7, "Box", lists[i].clone()) == made[5 + i]
+        assert t.reference_hashed(1, 8, "Box", lists[i].clone()) == made[10 + i]
+    }
+    assert t.kinds.len() == count
+}
+
+test "hashes tell most lists apart" {
+    let seen: Set<u32> = Set.new()
+    let lists: Vec<Vec<u32>> = [[], [5], [6], [5, 6], [6, 5]]
+    for first in 0u32..200 {
+        for list in lists { let _ = seen.insert(hash_by(first, list)) }
+    }
+    assert seen.len() > 990
+}
