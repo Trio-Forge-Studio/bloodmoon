@@ -343,6 +343,13 @@ build, then memory.
   tell (-1.6 %, -9.2 to +4.1). It is #593. So count first that a trial does what it is to test.
   The branch (aef93335) against 588830fb, GitHub's programs: small -2.48 %, small with Flamework -1.30, medium -1.94, medium with Flamework
   -1.0, large -1.5; peak without large pages, 6 builds each: +0.37, +0.06, +0.98, +0.02, +0.38 %.
+  Counted again by itself on a merge with the memory changes, #463 and #594, 24 turns, the program without it twice. Medium, one core,
+  with large pages: instructions -1.70 %, peak +0.96 ± 0.57 MiB of 104 against the mean of the two (one of them against the other +0.11 ±
+  0.71). Three cores: instructions -0.48 % on medium and -0.60 on small, peak no higher as far as this tells (medium -2.0 ± 1.9 MiB, small
+  +0.1 ± 1.1), and the clock tells nothing (the same program again differs by up to 10 %). On three cores it saves 23 M on medium where
+  one core saves 69 M: the difference, at most about 0.9 % of the instructions and spread over three cores, is most likely the checkers
+  of the groups, which are still freed. Not taken up. Full disk, full stdout, no room for the notes, and 971 KB of errors through a
+  slow pipe: the same with and without it, on Linux.
 - `std.os.exit` ends without what C calls at the end, so a program with counters (`--pgo generate`) writes no counts, without a
   word, and `release/build.mjs` would learn nothing from whole projects. The C library's `exit` writes them.
 - A save in watch mode with #276 still read what the edited file leads to: 1,808 read calls for the leaf on large, 972 on medium,
