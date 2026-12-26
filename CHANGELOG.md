@@ -11,8 +11,8 @@
   `nil`, and one for `Required<{ a?: void }>` asked that `a` is `nil`.
 - The guard for `NonNullable<Enum.Axis>` lists the items of the enum, as with roblox-ts. It took any item of it, also one that a later
   Roblox adds.
-- `keyof P extends never ? A : B` waits while `P` is not known, as in TypeScript. We took the second branch at once, so some wrong
-  uses of such a type were not told, among them ones roblox-ts refuses.
+- `keyof P extends never ? A : B` waits while `P` is not known, as in TypeScript. We took the second branch at once, and so
+  did not tell some errors that roblox-ts tells.
 - `globalThis["nope"]` is an error (TS7053), as with roblox-ts. The linter's `no-unsafe-…` rules call what is left of a member, an
   element or a call that is not there "a type that cannot be resolved", as typescript-eslint does, and no longer `any`.
 - `bloodmoon lint` has two more of typescript-eslint's rules that ask for types, off until you name them:
