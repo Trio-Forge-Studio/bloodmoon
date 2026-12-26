@@ -62,7 +62,7 @@ pub fn Checker.context_default(mut c: Checker, a: syntax.Ast, param: u32, name: 
     let given = c.expr(a, init, .Some(ty))
     if !(a.nodes[name].data is .ObjPat(_) | .ArrPat(_)) { return given }
     let told = c.diags.len()
-    let whole = c.padded(a, name, given)
+    let whole = c.padded(a, name, given, false)
     c.hold_back(a, param, told)
     // Its names have their types from the context, so nothing goes in a circle.
     let _ = c.f.circled.remove(param)
@@ -176,11 +176,12 @@ pub fn Checker.param_default(mut c: Checker, a: syntax.Ast, name: u32, init: u32
     let given = c.expr(a, init, .Some(want))
     c.i.by_pattern = before
     // Only what callers leave out is made up for.
-    c.t.widen(if a.nodes[root_of(a, a.parent(name))].data is .Param { .. } { c.padded(a, name, given) } else { given })
+    c.t.widen(if a.nodes[root_of(a, a.parent(name))].data is .Param { .. } { c.padded(a, name, given, true) } else { given })
 }
 
-/// `ty` with an optional member for each default of the pattern that it has none for.
-pub fn Checker.padded(mut c: Checker, a: syntax.Ast, pattern: u32, ty: u32) -> u32 {
+/// `ty` with an optional member for each default of the pattern that it has none for. `again`: the
+/// defaults were read before, for what the pattern asks.
+pub fn Checker.padded(mut c: Checker, a: syntax.Ast, pattern: u32, ty: u32, again: bool) -> u32 {
     let kind = c.t.kinds[ty].clone()
     if a.nodes[pattern].data is .ArrPat(items) {
         let .Tuple { items: held, form } = kind else { return ty }
@@ -192,8 +193,7 @@ pub fn Checker.padded(mut c: Checker, a: syntax.Ast, pattern: u32, ty: u32) -> u
             if a.nodes[items[i]].data is .PatItem { name: inner, init, rest, .. } {
                 if rest { continue }
                 if init is .Some(e) {
-                    c.asked_parts(a, e, pattern)
-                    part = c.item_default(a, inner, e)
+                    part = c.padding(a, pattern, inner, e, again)
                 } else {
                     c.report(items[i], 7031, "Binding element '${a.text(inner)}' implicitly has an 'any' type.")
                 }
@@ -212,10 +212,15 @@ pub fn Checker.padded(mut c: Checker, a: syntax.Ast, pattern: u32, ty: u32) -> u
         let .PatItem { key, name: inner, init: .Some(e), .. } = a.nodes[i].data else { continue }
         let .Some(text) = c.key_name(a, key ?? inner) else { continue }
         if c.prop(a, ty, text) is .Some(_) { continue }
-        c.asked_parts(a, e, pattern)
-        out.props.push(Prop { name: text, ty: c.item_default(a, inner, e), opt: true, decl: i })
+        out.props.push(Prop { name: text, ty: c.padding(a, pattern, inner, e, again), opt: true, decl: i })
     }
     if out.props.len() == count { ty } else { c.t.object(move out) }
+}
+
+priv fn Checker.padding(mut c: Checker, a: syntax.Ast, pattern: u32, name: u32, init: u32, again: bool) -> u32 {
+    if again { return c.made_up(a, pattern, name, init) }
+    c.asked_parts(a, init, pattern)
+    c.item_default(a, name, init)
 }
 
 /// Collects the names of a parameter's pattern that `id` needs the types of: what they are

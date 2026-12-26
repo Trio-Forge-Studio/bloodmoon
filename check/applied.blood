@@ -30,7 +30,13 @@ pub fn Checker.type_applied(mut c: Checker, a: syntax.Ast, id: u32, expr: u32, t
     let before = c.diags.len()
     let ty = c.expr(a, expr, .None)
     let reported = c.diags.len() > before || c.is_lost(a, expr)
+    // In a type it is worked out once, though its arguments may not have been compared for good then:
+    // `interface A<T> { child: typeof b<A<T>> }` asks for it to know how `A` changes with `T`.
+    let written = a.nodes[id].data is .TTypeof { .. }
+    if written && c.ops.applied.lookup((id, ty)) is .Some(known) { return known }
+    let stirred = c.stir()
     let out = c.apply_type_args(a, id, ty, type_args, reported)
+    if written && c.stir() == stirred { c.ops.applied.insert((id, ty), out) }
     if a.nodes[id].data is .TTypeof { .. } && out != ty && c.t.kinds[out] is .Object(_) { c.ops.queries.insert(out, id) }
     out
 }

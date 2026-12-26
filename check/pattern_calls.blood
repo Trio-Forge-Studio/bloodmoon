@@ -1,0 +1,99 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Calls in the defaults of a pattern: `function f({ a = 1, b = g(a) } = {})`. Which signature
+// a call takes is worked out once, and the first to ask is the pattern when it says what it takes
+// from the whole. Its own names are an `any` by then that tells a type parameter nothing.
+
+/// Whether `ty` is what a name in its own pattern is, or a literal that holds one.
+pub fn Checker.from_own_pattern(c: Checker, ty: u32) -> bool {
+    if ty == PATTERN_ANY { return true }
+    match c.t.kinds[ty] {
+        .Ref { args: items, .. } => c.is_array(ty) && items.any({ i => c.from_own_pattern(i) })
+        .Tuple { items, .. } => items.any({ i => c.from_own_pattern(i) })
+        .Object(at) if c.t.shapes[at].literal != 0 => c.t.shapes[at].props.any({ p => c.from_own_pattern(p.ty) })
+        _ => false
+    }
+}
+
+/// Whether the identifier `id`, a name of the pattern it stands in, is given to a call there.
+pub fn is_passed_on(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Array(_) | .Object(_) | .Prop { .. } | .Short { .. } | .Paren(_) => { at = up }
+            .Call { callee, .. } | .New { callee, .. } => { return callee != at }
+            _ => { return false }
+        }
+    }
+}
+
+/// The type of the default `init` of `name`, which `pattern` makes up for: what a call in it is
+/// given of the pattern stays as the call first saw it.
+pub fn Checker.made_up(mut c: Checker, a: syntax.Ast, pattern: u32, name: u32, init: u32) -> u32 {
+    let calls = c.ask_again(a, bare(a, init), pattern, true)
+    if !calls { return c.item_default(a, name, init) }
+    let count = c.i.patterns.len()
+    for p in read_patterns(a, pattern) { c.i.patterns.push(p) }
+    let ty = c.item_default(a, name, init)
+    c.i.patterns.truncate(count)
+    if c.t.is_any(ty) || ty == PATTERN_ANY { ANY } else { ty }
+}
+
+/// As `asked_parts`, for a default that was read before for what its pattern asks: a call keeps the
+/// signature it got then. Whether there is such a call.
+priv fn Checker.ask_again(mut c: Checker, a: syntax.Ast, id: u32, pattern: u32, whole: bool) -> bool {
+    match a.nodes[id].data {
+        .Func { .. } | .Class { .. } => { return false }
+        .Call { callee, .. } => {
+            // What is called says at times what the call gives, without looking at the rest.
+            if whole { c.asked_parts(a, callee, pattern) }
+            return true
+        }
+        .New { .. } | .Tagged { .. } => { return true }
+        .Ident(_) => {
+            c.asked_parts(a, id, pattern)
+            return false
+        }
+        .As { .. } => {
+            c.asked_parts(a, id, pattern)
+            return false
+        }
+        _ => {}
+    }
+    let found = false
+    for child in a.children(id) {
+        if c.ask_again(a, child, pattern, false) { found = true }
+    }
+    found
+}
+
+/// `pattern` with those around it that were being read when it said what it asks.
+priv fn read_patterns(a: syntax.Ast, pattern: u32) -> Vec<u32> {
+    let out = [pattern]
+    let around: Vec<u32> = []
+    let at = a.parent(pattern)
+    while a.nodes[at].data is .PatItem { .. } {
+        let up = a.parent(at)
+        around.push(up)
+        at = a.parent(up)
+        let read = match a.nodes[at].data {
+            .PatItem { init, .. } => init is .Some(_)
+            .Param { ty, init, .. } => ty is .None && init is .Some(_)
+            _ => false
+        }
+        if read {
+            for p in around { out.push(p) }
+            around.clear()
+        }
+    }
+    out
+}
+
+/// Whether it was told of `sym` that its type depends on itself.
+pub fn Checker.is_circled(c: Checker, sym: u32) -> bool {
+    if c.f.circles.len() == 0 { return false }
+    let decl = c.b.syms[sym].decls[0]
+    c.f.circles.any({ d => d.code == 7022 && d.node == decl })
+}
