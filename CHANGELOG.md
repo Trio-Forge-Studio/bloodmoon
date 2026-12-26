@@ -4,9 +4,9 @@
 
 - Larger projects build faster: Bloodmoon now checks a program on one to three cores, by its size, on every system. Until now
   Linux used one, and Windows several only for larger projects. **It takes more memory for that.**
-  - On Linux, a full build of our three benchmark games without Flamework, of 195, 594 and 2,401 files, takes 30 to 45 % less time than
-    with alpha.5, and 17 to 33 % more memory. Against `--cores 1` it is 22 to 37 % less time for 33 to 45 % more memory. This was
-    measured on a server with several free cores.
+  - On Linux, a full build of our three benchmark games without Flamework, of 195, 594 and 2,401 files, takes 30 to 44 % less time
+    than with alpha.5, and 17 to 33 % more memory. Against `--cores 1` it is 22 to 36 % less time for 33 to 45 % more memory. This
+    was measured on a server with several free cores.
   <!-- Open: the next point is of a plain build. Performance's final figures for Windows replace it. -->
   - On Windows, the game of 195 files took 337 instead of 454 ms, and 120 instead of 85 MB at its peak.
 
