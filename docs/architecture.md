@@ -51,6 +51,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `oracle-transformers/` | The transformers besides Flamework's, for writing `golden/projects/`; see `docs/transformers.md` |
 | `oracle-react/` | Stock roblox-ts with the real `@rbxts/react`; `node oracle-react/compare.mjs` holds Bloodmoon to it over `golden/react/` |
 | `oracle-rojo/` | Fetches the released Rojo and rbx-dom, to compare with and to write `golden/place/` and `place/classes.blood` |
+| `oracle-7/` | TypeScript 7.1.2, and stock roblox-ts on TypeScript 6.0.3 with the order of 7.1.2: what Bloodmoon will be held to. `types.mjs`, `order.mjs` and `output.mjs` compare them with 5.9.3; `DEFAULTS.md` has what a project does not say |
 | `oracle-format/` | The Prettier `bloodmoon fmt` is held to, with its source and its parser's tree; `node golden/format.mjs` compares |
 | `npm/` | The npm packages, which nothing publishes yet; see `npm/README.md` |
 
@@ -229,8 +230,13 @@ shows everything that differs in one.
 
 `node golden/typescript.mjs` does it for TypeScript's own tests, those of one file: it fetches them into
 `oracle/typescript/`, asks roblox-ts once what it makes of each, and counts what differs in
-`golden/typescript.txt`. With a NAME it shows what differs in the tests whose path has it. It is run by
-hand and is no part of the checks before a merge. GitHub does it too, for the programs of two runs of the checks:
+`golden/typescript.txt`. With a NAME it shows what differs in the tests whose path has it. The merge
+queue runs it with `--check`, which takes a digest of each answer of roblox-ts from
+`golden/typescript-theirs.txt`, and stops a pull request that makes a test come out worse than on `main`.
+Worse is, from good to bad: the same, refused in other words, refused elsewhere, refused by us alone, taken
+by us alone, different Luau, a crash. Where a change that is right costs a test, a line in
+`golden/typescript-known.txt` says why; different Luau and a crash can't be excused.
+All that differs GitHub tells by hand, for the programs of two runs of the checks:
 `gh workflow run typescript.yml -f run=RUN -f against=OTHER`, where `changed.txt` has the tests that differ between them.
 
 `node bench/run.mjs` times every stage next to stock roblox-ts, and `node bench/run.mjs grow`
@@ -253,6 +259,26 @@ Of a `.d.ts` file both print what a project with `declaration` puts in its outpu
 `node oracle/maps.mjs --write` does the same for the source maps of `golden/maps`. With a file it shows
 which place each part of the declarations is from, by TypeScript or by a `.d.ts.map` of ours.
 
+## TypeScript 7.1
+
+This is the target from 0.1.0-alpha.7 on. Until the pin moves, stock roblox-ts on TypeScript 5.9.3 decides, and its
+bytes count. roblox-ts can't run on TypeScript 7, so two are asked from then on:
+
+| Question | Asked of |
+|---|---|
+| Is it refused, with what code, place and text? | `tsc` 7.1.2, with one checker |
+| What type has this variable? In what order do members and properties stand? | 7.1.2, by its API |
+| What Luau and what `.d.ts` files does roblox-ts write? | stock roblox-ts and Flamework on TypeScript 6.0.3 with `stableTypeOrdering`, byte for byte |
+| What does the move change for users? | stock on 5.9.3 against stock on 6.0.3 |
+
+No difference is waved through by hand. Bloodmoon equals stock on 6.0.3, or it has a fault, or it follows one of the
+rules in `docs/support.md`, each with a name and a fixture. The copy of 6.0.3 is held to the order of 7.1.2 itself, by
+`oracle-7/order.mjs`, whenever the pin moves. Where 7.1.2 takes a program that 6.0.3 refuses, stock writes its Luau with
+the errors left out that 7.1.2 doesn't have (`PAST` in `oracle-7/stock.cjs`).
+
+`node golden/seven.mjs` asks both about every fixture and every refused case, and says which come out otherwise than the
+expected files. `golden/pending-7.txt` keeps the list. With a NAME it shows both answers.
+
 ## Moving the pin
 
 roblox-ts publishes `@next` after a merge there. `node oracle/move.mjs next`, or with a version, takes
@@ -266,8 +292,8 @@ the pin to it: the names of the version, the lock files, the oracles, `oracle/ro
 2. Take lines out of `golden/pending.txt` until it is empty, or say in the pull request what stays.
    Other expected files have no such list: `blood test` fails until they are right.
 3. Run what the move does not: `node golden/conformance.mjs --refresh` (its tests change as well),
-   `node golden/run.mjs`, `node benchmark/check.mjs`, `node golden/public.mjs` and, when TypeScript
-   moved too, `node golden/typescript.mjs`.
+   `node golden/run.mjs`, `node benchmark/check.mjs`, `node golden/public.mjs` and
+   `node golden/typescript.mjs --save`, an hour, without which the merge queue stops.
 
 `benchmark/results` keeps the version it was measured with. When TypeScript moves, the checker has to
 follow: read its release notes, and run `node oracle/types.mjs --compare`, `oracle/tree.mjs`,

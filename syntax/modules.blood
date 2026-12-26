@@ -14,18 +14,22 @@ priv fn Parser.check_unmodified(mut p: Parser, from: u64, mods: Mods) {
 /// Any statement that starts with `import`, but `import A = N.B`.
 pub fn Parser.import_statement(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
     p.pos += 1
-    if p.at(.Str) {
+    let clause = p.toks[p.pos].start
+    let defers = p.at_defer()
+    if defers { p.pos += 1 }
+    // Behind `defer`, TypeScript looks for a path where nothing is named.
+    if p.at(.Str) || (defers && !(p.tok() is .Word | .Star | .LBrace)) {
         p.check_unmodified(from, mods)
-        let spec = p.literal()
+        let spec = p.module_path()?
         p.import_attributes(false)
         p.end_statement()
-        return p.finish(from, .Import { spec, name: .None, space: .None, items: [], type_only: false, bare: true })
+        return p.finish(from, .Import { spec, name: .None, space: .None, items: [], type_only: false, bare: true, deferred: .None })
     }
     // `import type from "x"` and `import type, { a } from "x"` import something called `type`.
-    let type_only = p.at_word("type") && (p.peek(1) is .LBrace | .Star || (p.peek(1) is .Word && (!p.peek_word(1, "from") || p.peek_word(2, "from"))))
+    let type_only = !defers && p.at_word("type") && (p.peek(1) is .LBrace | .Star || (p.peek(1) is .Word && (!p.peek_word(1, "from") || p.peek_word(2, "from"))))
     if type_only { p.pos += 1 }
     let name: Option<u32> = if p.at(.Word) { .Some(p.ident()) } else { .None }
-    if name is .Some(n) && !p.at(.Comma) && !p.at_word("from") {
+    if name is .Some(n) && !defers && !p.at(.Comma) && !p.at_word("from") {
         p.expect(.Eq, "=")
         if !(p.at_word("require") && p.peek(1) == Tok.LParen) {
             let alias = p.alias_target(from, n, mods)?
@@ -50,8 +54,9 @@ pub fn Parser.import_statement(mut p: Parser, from: u64, mods: Mods) -> u32 fail
             items = p.specifiers(true)?
         }
     }
+    let deferred: Option<(u32, u32)> = if defers { .Some((clause, p.behind())) } else { .None }
     let spec = p.from_clause(type_only)?
-    p.finish(from, .Import { spec, name, space, items: move items, type_only, bare: false })
+    p.finish(from, .Import { spec, name, space, items: move items, type_only, bare: false, deferred })
 }
 
 /// The path of a module. Anything else is an error, and stands for no path.

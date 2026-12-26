@@ -1,0 +1,28 @@
+// Translated from TypeScript's parser.ts and checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace syntax
+
+// `import defer * as a from "b"`, which only modules of ECMAScript have. roblox-ts makes others,
+// so TypeScript refuses each one that names something.
+
+/// Whether the `defer` behind `import` is a word of its own, and not the name of what is imported.
+/// TypeScript 5.9 also takes `import defer "b"`, as if the word were not there. 7.1 refuses it, and
+/// here it stays a syntax error.
+pub fn Parser.at_defer(p: Parser) -> bool {
+    if !p.at_word("defer") { return false }
+    if p.peek_word(1, "from") { return p.peek(2) != Tok.Str }
+    !(p.peek(1) is .Comma | .Eq | .Str)
+}
+
+/// Reports an import that is deferred. `clause` is `defer` and what it names.
+pub fn check_deferred(clause: (u32, u32), name: Option<u32>, space: Option<u32>, mut f: Findings) {
+    if name is .Some(_) { return f.late(clause, 18058, "Default imports are not allowed in a deferred import.") }
+    if space is .None { return f.late(clause, 18059, "Named imports are not allowed in a deferred import.") }
+    f.late(clause, 18060, "Deferred imports are only supported when the '--module' flag is set to 'esnext' or 'preserve'.")
+}
+
+/// Whether `name` is one that a deferred import gives. TypeScript checks nothing more of those.
+pub fn Ast.is_deferred(a: Ast, name: u32) -> bool {
+    let up = a.parent(name)
+    if a.nodes[up].data is .Specifier { .. } { up = a.parent(up) }
+    a.nodes[up].data is .Import { deferred: .Some(_), .. }
+}
