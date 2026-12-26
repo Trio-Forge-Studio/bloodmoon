@@ -39,6 +39,10 @@ pub struct Ops {
     /// How many classes and interfaces are reading what they extend. The members of a mapped type
     /// in there wait: they may ask for the very bases.
     pub basing: u64 = 0
+    /// The interfaces whose listed bases are being read.
+    pub extending: Vec<Extending> = []
+    /// The interface whose bases are asked for because an expression reads a member of it.
+    pub gathering: u32 = NO_SYM
     pub slots: Vec<Slots> = []
     /// By mapped type: its place in `slots`.
     pub mapped: Map<u32, u64> = Map.new()
@@ -60,7 +64,8 @@ pub struct Ops {
     pub canonical: Set<u32> = Set.new()
     /// Type parameters whose own bound leads back to them, and that bound.
     pub circular: Map<u32, u32> = Map.new()
-    /// By node of a written type: whether it was checked, with nothing to say.
+    /// By node of the program's own files, from `Bound.user` on: whether the type written there was checked, with
+    /// nothing to say. Empty until one was.
     pub sound: Vec<bool> = []
     /// How often something was reported, said before or not.
     pub told: u64 = 0
@@ -126,6 +131,13 @@ pub struct Ops {
     /// union only without.
     pub props: Map<u32, Vec<Prop>> = Map.new()
     pub names: Map<u32, Vec<Prop>> = Map.new()
+    /// The same: what can be called on it, and what `new` can use.
+    pub calls: Map<u32, Vec<u32>> = Map.new()
+    pub news: Map<u32, Vec<u32>> = Map.new()
+    pub indexes: Map<u32, Vec<Index>> = Map.new()
+    /// How many things others can already see are known only halfway, beside those that `Checker.is_whole` asks
+    /// about itself: a twin without its own bound, a class without the names it works out.
+    pub halfway: u64 = 0
     /// By union and name: the property, with its type and without. `.None` when it has none.
     pub union_props: Map<(u32, str), Option<Prop>> = Map.new()
     pub union_heads: Map<(u32, str), Option<Prop>> = Map.new()
@@ -328,6 +340,7 @@ priv fn Checker.look_ahead(mut c: Checker, a: syntax.Ast, own: Vec<u32>, mut fro
     }
     let full = from.clone()
     let twins = to.clone()
+    c.ops.halfway += 1
     for i in 0..news.len() {
         let .Param { sym, name, .. } = c.t.kinds[news[i]].clone() else { continue }
         full.push(news[i])
@@ -341,6 +354,7 @@ priv fn Checker.look_ahead(mut c: Checker, a: syntax.Ast, own: Vec<u32>, mut fro
         c.t.kinds[twin] = .Param { sym, name, bound: .By(limit) }
         c.t.crossings = Map.new()
     }
+    c.ops.halfway -= 1
     for t in twins.slice(to.len(), twins.len()) { let _ = c.ops.bounds.remove(t) }
     from = full
     to = twins
@@ -421,7 +435,7 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
         if from.find_index({ x => x == sig.ret }) is .Some(i) { sig.ret = to[i] } else if c.t.mentions(sig.ret, from) { sig.pending = true }
     }
     if sig.guard is .Some(g) && g.ty != LATE && c.t.mentions(g.ty, from) { sig.guard = .Some(Guard { param: g.param, ty: LATE }) }
-    sig.put = .Some(Put { sig: id, params: move from, args: move to })
+    sig.put = .Some(Put { sig: id, with: c.t.filling(move from, move to) })
     let made = c.t.sig(move sig)
     if grows { c.ops.puts.insert(move key, made) }
     made
@@ -456,7 +470,8 @@ priv fn return_key(ret: u32, params: Vec<u32>, args: Vec<u32>) -> str {
 /// Finding what `infer` stands for asks what `sig` returns. While that is being worked out it is an
 /// error, where comparing types takes it for `any`.
 pub fn Checker.ask_return(mut c: Checker, a: syntax.Ast, sig: u32) {
-    let .Some(cut) = c.t.sigs[sig].cut.clone() else { return }
+    if c.t.sigs[sig].cut == 0 { return }
+    let cut = c.t.cuts[c.t.sigs[sig].cut].clone()
     if c.ops.returning < cut.level || c.ops.self_asked.contains(cut.level) { return }
     // So it is for all that were asked on the way back to it.
     for level in cut.level..=c.ops.returning {
@@ -747,6 +762,15 @@ pub fn Checker.fill_early(mut c: Checker, a: syntax.Ast, id: u32) {
         let _ = c.ops.waiting.swap_remove(at) ?? id
     }
     c.fill_one(a, id)
+}
+
+/// An interface whose listed bases are being read.
+pub struct Extending {
+    pub sym: u32
+    /// They lead back to an interface that is being read.
+    pub circular: bool = false
+    /// They ask for its own members.
+    pub asked: bool = false
 }
 
 /// What a comparison inside an open alias set aside.
