@@ -21,3 +21,7 @@ declare function mix<T, U>(a: T, b: U): T & U; class A { static s = 1; x = ""; }
 declare function mix<T, U>(a: T, b: U): T & U; class A { x = ""; } class B { x = ""; } class C extends mix(A, B) { }
 declare function mix<T, U>(a: T, b: U): T & U; class A { private x = ""; } class B { private x = ""; } class C extends mix(A, B) { }
 declare function mix<T, U>(a: T, b: U): T & U; class A<T> { x!: T; } class B { y = 0; } class C<T> extends mix(A, B)<T> { z!: T; }
+declare function mix<T, U>(a: T, b: U): T & U; class A { protected x = ""; } class B { protected x = ""; } class C extends mix(A, B) { }
+declare function mix<T, U>(a: T, b: U): T & U; class A { #x = ""; y = 1; } class B { #x = ""; y = 1; } class C extends mix(A, B) { }
+class A { private x = 1; } class B { private x = 1; } declare let a: A; declare let b: B; const f = <T>(g: (v: T) => T) => g; type Same<X, Y> = (<T>() => T extends X ? 1 : 2) extends (<T>() => T extends Y ? 1 : 2) ? true : false; const s: Same<A, B> = true; const t: Same<A, A> = true;
+class A { x = 1; } class B { x = 1; } type Same<X, Y> = (<T>() => T extends X ? 1 : 2) extends (<T>() => T extends Y ? 1 : 2) ? true : false; const s: Same<A, B> = true; const t: Same<A, A> = false;
