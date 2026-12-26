@@ -364,6 +364,22 @@ build, then memory.
 - Writing the 2,401 files of large, with a small C program of its own, ext4, 11 runs, medians: 95 ms on one thread, 108 on two, 109 on
   four, with 95, 170 and 231 ms of CPU. So several threads gain nothing. Written to names beside them first and renamed at the end,
   the renames take 36: at best 59 ms less, if a core is free to write while files are still lowered, and 36 more on one core.
+- The checker's tables from a node to what is known of it (`node_prop`, `node_want`, `node_sig`) as rows in pages of 256 nodes instead
+  of maps: too little, dropped. Main 2bce80db with and without, full builds, one core, by the processor's counters, 48 turns, medians
+  of the differences with their 95 % interval, cycles in user mode and kernel together: medium -1.5 % [-3.3 to -0.4] (the same program
+  again +0.2 % [-2.4 to +2.8]), small -0.4 % [-2.6 to +0.6]. Instructions -0.15 and -0.17 %, page faults the same within the noise. By the
+  clock it was -27 ± 15 ms of 921 on medium (30 rounds) and nothing on large and small. The bar was 2 % on medium. With several cores
+  only a first form of it was timed: nothing shown, and 19 MiB more on large. The branch is `speed-node-rows`.
+- The comments of the packages' global declarations left out once a file is read, with all line breaks kept (branch `speed-bare-library`,
+  on top of #572, against #572 alone). Full builds, one core, 24 turns, peak: small 88.3 to 83.3 MiB (mean of the pairs -5.2 ± 0.2),
+  medium 119.6 to 114.5 (-5.0 ± 0.4), on a system that gives huge pages by itself; a first form of it without those: 84.2 to 80.6 and
+  113.2 to 109.8. Instructions +0.18 % on small and +0.10 % on medium, cycles -1.9 % [-4.5 to +2.7] and -1.1 % [-3.0 to +4.1], where
+  the same program again gave -0.6 and +0.3 %: nothing slower is shown, and nothing faster either.
+- What made the first form of it dear (+1.87 % instructions on small): five searches for a text in each of 12,000 gaps, as
+  `std.bytes.find` prepares itself anew at each call. One `find_byte3` and one `count_byte` do the same. After that it was the growing of
+  the new text, slices of a `str` (they check for whole characters, those of its bytes do not) and overflow checks for each token.
+- `perf stat -e instructions:u` gives the same number to 0.01 % for the same program and work, also beside other jobs. Callgrind gives
+  others, as it runs other forms of the C library's functions: +1.87, +0.48, +0.22 % there were +1.78, +0.34, +0.18 % here. Not in one table.
 
 ## Flamework
 
