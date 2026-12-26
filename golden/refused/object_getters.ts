@@ -1,0 +1,22 @@
+export {};
+const read = { get key(): "key" { return "key"; }, get found() { return "found" as const; }, get many() { return 1; } };
+const both = { get key(): "key" { return "key"; }, set key(value) {}, set only(value: number) {}, get late() { return both.only; }, set late(value: number) {} };
+declare function wants(value: string): void; declare function takes(value: { key: number }): void;
+// ---
+const o = { [read.key]: 1, [read.found]: 2 }; wants(o.key); wants(o.found);
+class A { [read.key] = 1; } wants(new A().key);
+wants(read.many);
+wants(read.key); wants(read.found); wants(both.key); wants(both.only);
+wants(both.late);
+takes(read);
+takes(both);
+read.key();
+const { many, found } = read; wants(many); wants(found);
+const o = { get a() { return 1; } }; const n: string = o.a;
+const o = { set a(v: number) {} }; const n: string = o.a;
+const o = { set a(v) {} }; const n: string = o.a;
+const o = { get a() { return this.b; }, b: 1 }; const n: string = o.a;
+const o = { get a() { return o.a; } };
+const o = { get a(): number { return "a"; } };
+const o = { ...read, many: "x" }; wants(o.many); const n: number = o.key;
+const o = { get [read.key]() { return 1; } }; wants(o.key);
