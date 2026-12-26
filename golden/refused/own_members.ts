@@ -26,3 +26,9 @@ class C { c?: string } class P extends C { b?: number; [key: string]: P[keyof P]
 interface P { a: string; [key: string]: { v: keyof P } | string; } declare const p: P; const n: number = p.b;
 interface P { [key: number]: P[keyof P]; b: 1 } declare const p: P; const n: string = p[1];
 class C { c?: string } interface P extends C { [key: string]: P[keyof P]; } const k: keyof P = 0; declare const q: P; const n: boolean = q.other; // differs: roblox-ts loses the index when it asks for itself
+class C { c?: string } class P extends C { b?: number; [key: string]: P[keyof P]; } const p = new P(); const n: number = p.b;
+class C { c = "" } class P extends C { b = 1; [key: string]: P[keyof P]; } const p = new P(); const s: string = p.c;
+class C { c = "" } class P extends C { b = 1; [key: string]: P["c"]; } const p = new P();
+class C { c = "" } class P extends C { [key: string]: P["c"]; } const p = new P(); const n: number = p.z; // differs: roblox-ts loses the index when it asks for itself
+class C<T> { c!: T } class P extends C<string> { [key: string]: P[keyof P]; } const p = new P(); const n: number = p.c;
+class C { c = "" } interface I { i: number } class P extends C { [key: string]: P[keyof P]; } interface P extends I { j: boolean } const p = new P(); const n: number = p.c;
