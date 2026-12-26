@@ -259,6 +259,26 @@ Of a `.d.ts` file both print what a project with `declaration` puts in its outpu
 `node oracle/maps.mjs --write` does the same for the source maps of `golden/maps`. With a file it shows
 which place each part of the declarations is from, by TypeScript or by a `.d.ts.map` of ours.
 
+## TypeScript 7.1
+
+This is the target from 0.1.0-alpha.7 on. Until the pin moves, stock roblox-ts on TypeScript 5.9.3 decides, and its
+bytes count. roblox-ts can't run on TypeScript 7, so two are asked from then on:
+
+| Question | Asked of |
+|---|---|
+| Is it refused, with what code, place and text? | `tsc` 7.1.2, with one checker |
+| What type has this variable? In what order do members and properties stand? | 7.1.2, by its API |
+| What Luau and what `.d.ts` files does roblox-ts write? | stock roblox-ts and Flamework on TypeScript 6.0.3 with `stableTypeOrdering`, byte for byte |
+| What does the move change for users? | stock on 5.9.3 against stock on 6.0.3 |
+
+No difference is waved through by hand. Bloodmoon equals stock on 6.0.3, or it has a fault, or it follows one of the
+rules in `docs/support.md`, each with a name and a fixture. The copy of 6.0.3 is held to the order of 7.1.2 itself, by
+`oracle-7/order.mjs`, whenever the pin moves. Where 7.1.2 takes a program that 6.0.3 refuses, stock writes its Luau with
+the errors left out that 7.1.2 doesn't have (`PAST` in `oracle-7/stock.cjs`).
+
+`node golden/seven.mjs` asks both about every fixture and every refused case, and says which come out otherwise than the
+expected files. `golden/pending-7.txt` keeps the list. With a NAME it shows both answers.
+
 ## Moving the pin
 
 roblox-ts publishes `@next` after a merge there. `node oracle/move.mjs next`, or with a version, takes
