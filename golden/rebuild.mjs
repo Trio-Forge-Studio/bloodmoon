@@ -143,21 +143,31 @@ const placed = f => f.replace(/^dot-(?=env$|git\/)/, ".");
 const isWritten = f => isMade(f) && /\.(luau|lua|d\.ts|d\.ts\.map)$/.test(f);
 /**
  * A full build in `dir` without what earlier ones wrote, so that a file they all lose is missed. What
- * is not written again comes back when something is wrong, or when this one is not to write.
+ * was in a folder that this one writes nothing to comes back.
  */
 function runClean(dir, words) {
 	const all = files(dir);
 	// `noEmit` is for TypeScript alone, whose files stay as they were.
 	const keeps = [...all].some(([f, text]) => /^tsconfig[^/]*\.json$/.test(f) && /"noEmit"\s*:\s*true/.test(text));
-	const before = [...all].filter(([f]) => isWritten(f) && !(keeps && /\.d\.ts(\.map)?$/.test(f)) && !(words.includes("--noInclude") && /\/(Promise|RuntimeLib)\.luau?$/.test(f)));
+	const settings = all.get("tsconfig.json") ?? "";
+	// A package gets no runtime library. One from when an edit had made it something else stays.
+	const kind = words.join(" ").match(/--type[ =](\w+)/)?.[1] ?? settings.match(/"rbxts"\s*:\s*\{[^}]*"type"\s*:\s*"(\w+)"/)?.[1];
+	const isPackage = kind ? kind === "package" : /"name"\s*:\s*"@[^"/]+\//.test(all.get("package.json") ?? "");
+	const isRuntime = f => /\/(Promise|RuntimeLib)\.luau?$/.test(f);
+	// Nor does a build write what an edit put beside that library, or to `out` when its output is elsewhere. What is in `src` it reads.
+	const outDir = path.posix.normalize(settings.match(/"outDir"\s*:\s*"([^"]+)"/)?.[1] ?? "out");
+	const stays = f => {
+		if (isRuntime(f)) return isPackage || words.includes("--noInclude");
+		return f.startsWith("include/") || (outDir !== "out" && f.startsWith("out/")) || (!outDir.startsWith("src/") && f.startsWith("src/")) || (keeps && /\.d\.ts(\.map)?$/.test(f));
+	};
+	const before = [...all].filter(([f]) => isWritten(f) && !stays(f));
 	for (const [f] of before) fs.rmSync(path.join(dir, f));
 	const said = run(dir, words);
 	const after = files(dir);
-	if (said.startsWith("0\n") && [...after.keys()].some(isWritten)) return said;
-	// Where it wrote after all, as the runtime library or a project that others refer to, it also
-	// took away what was left there.
+	// Where it wrote something, a file that is missing was lost, or taken away. Where it wrote nothing, it had an error,
+	// or its settings lead elsewhere: another output, no files of its own, no reference to that project any more.
 	const place = f => f.match(/^.*?(^|\/)(out|include|dist|build|runtime)\//)[0];
-	const wrote = new Set([...after.keys()].filter(isWritten).map(place));
+	const wrote = new Set([...after.keys()].filter(f => isWritten(f) && !stays(f)).map(place));
 	for (const [f, text] of before) {
 		if (after.has(f) || wrote.has(place(f))) continue;
 		fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });

@@ -2,8 +2,9 @@
 namespace check
 
 // The order of types as TypeScript 7.1.2 has it, which does not tell when a type was made: by its kind, its name,
-// where it is declared, and what it is made of (`CompareTypes`). Nothing of the checker asks for it yet: its own unions are in
-// the order their members are made in. `node oracle/order.mjs --seven --compare` holds it to TypeScript.
+// where it is declared, and what it is made of (`CompareTypes`). The checker keeps a union as its members were made, by which
+// it knows it again, and asks `sorted_parts` or `arranged` for this order wherever the order shows.
+// `node oracle/order.mjs --seven --compare` holds it to TypeScript.
 
 /// `TypeFlags`, as numbers: the first thing types are sorted by.
 priv fn Types.rank(t: Types, id: u32) -> u64 {
@@ -252,7 +253,7 @@ priv fn Checker.compare_parts(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: 
     if one is .EnumLit { owner, member, .. } && other is .EnumLit { owner: from, member: name, .. } {
         if owner != from { return compare_places(c.symbol_place(a, owner, o), c.symbol_place(a, from, o)) }
         let all = c.t.enum_parts.lookup(owner) ?? []
-        return at_name(all, member).cmp(at_name(all, name))
+        return at_name(all, c.t.member_names[member]).cmp(at_name(all, c.t.member_names[name]))
     }
     if one is .Keyof(of) && other is .Keyof(from) { return c.sort_two(a, of, from, mut o) }
     if one is .Casing { of, .. } && other is .Casing { of: from, .. } { return c.sort_two(a, of, from, mut o) }
@@ -332,7 +333,7 @@ priv fn Checker.sort_sigs(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orde
     o.deep += 1
     let by: Ordering = .Equal
     for p in c.params_around(a, node, left, right, mut o) {
-        by = c.sort_two(a, stands_for(left, p), stands_for(right, p), mut o)
+        by = c.sort_two(a, c.put_in_for(left, p), c.put_in_for(right, p), mut o)
         if by != .Equal { break }
     }
     o.deep -= 1
@@ -344,17 +345,18 @@ priv fn Checker.puts_of(c: Checker, sig: u32) -> Vec<Put> {
     let out: Vec<Put> = []
     let at = sig
     while c.t.sigs[at].put is .Some(put) {
-        out.push(put.clone())
+        out.push(put)
         at = put.sig
     }
     out.reverse()
     out
 }
 
-priv fn stands_for(puts: Vec<Put>, param: u32) -> u32 {
+priv fn Checker.put_in_for(c: Checker, puts: Vec<Put>, param: u32) -> u32 {
     let ty = param
     for put in puts {
-        if put.params.find_index({ p => p == ty }) is .Some(i) { ty = put.args[i] }
+        let with: view Filling = c.t.fillings[put.with]
+        if with.params.find_index({ p => p == ty }) is .Some(i) { ty = with.args[i] }
     }
     ty
 }
@@ -370,7 +372,7 @@ priv fn Checker.params_around(c: Checker, a: syntax.Ast, node: u32, left: Vec<Pu
     let keys: Vec<(u64, u64)> = []
     for puts in [left.clone(), right.clone()] {
         for put in puts {
-            for p in put.params {
+            for p in c.t.fillings[put.with].params {
                 if out.contains(p) { continue }
                 let .Some(key) = c.param_place(a, node, p) else { continue }
                 let .Param { sym, .. } = c.t.kinds[p] else { continue }

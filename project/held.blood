@@ -6,6 +6,11 @@ pub struct Held {
     pub given: Option<syntax.Ast> = .None
     /// Whether to keep what is read, for another build.
     pub is_kept: bool = false
+    /// Whether the process ends with this build. The system takes back all memory at once then, which is faster than to
+    /// free the last checker and the trees piece by piece, so they stay here.
+    pub is_last: bool = false
+    pub checkers: Vec<check.Checker> = []
+    programs: Vec<syntax.Ast> = []
     /// The folders the last build writes to, once it knows them.
     pub made: Vec<str> = []
     libraries: Vec<HeldLibrary> = []
@@ -49,7 +54,7 @@ priv fn beside(move given: syntax.Ast, mut loader: library.Loader) -> syntax.Ast
     if (try loader.packages()) is .Err(_) { return given }
     for f in loader.files {
         if given.files.any({ known => known.path == f.path }) { continue }
-        let one = syntax.parse_as(syntax.Ast.new(), f.path, f.text, f.origin) catch { syntax.Syntax { .. } => { continue } }
+        let one = syntax.parse_as(syntax.Ast.new(), f.path, library.unparsed(f), f.origin) catch { syntax.Syntax { .. } => { continue } }
         given.take_file(mut one, 0)
     }
     given
@@ -97,6 +102,10 @@ pub fn Held.still(mut h: Held, at: u64) -> bool needs { std.sys.Fs } {
 /// Takes back the program of the project file at `config`, for the next build. Its first `count`
 /// files are what [[Held.library]] gave. `kept` has trees of files that it left without one.
 pub fn Held.keep(mut h: Held, config: str, move program: syntax.Ast, count: u64, move kept: Map<str, syntax.Ast>) {
+    if h.is_last {
+        h.programs.push(move program)
+        return
+    }
     if !h.is_kept || program.files.len() < count { return }
     let left = [f.path.clone() for f in program.files if f.left is .Some(_)]
     let trees = trees_after(mut program, count, Map.new())
@@ -111,6 +120,15 @@ pub fn Held.keep(mut h: Held, config: str, move program: syntax.Ast, count: u64,
         h.libraries[i].is_out = false
         return
     }
+}
+
+/// Takes the checker that lowered the last file of a project.
+pub fn Held.leave(mut h: Held, move checker: check.Checker) { if h.is_last { h.checkers.push(move checker) } }
+
+/// Frees what the build of another project left, before the next one needs memory.
+pub fn Held.make_room(mut h: Held) {
+    h.checkers = []
+    h.programs = []
 }
 
 /// The trees that [[Held.keep]] has of a project.

@@ -5,9 +5,13 @@
 //   six-this  the order of 7.1.2 alone: against the first, the files that need the receivers of 5.9.3
 //   shipped   6.0.3 with `stableTypeOrdering`, and nothing else
 //   five      5.9.3, of oracle/
+// PAST names a JSON file with the errors of 7.1.2, `{ "src/a.ts": ["TS2322:120", ...] }`: the end of a path, as much of it as tells the file
+// from others, then code and place in the text. An error 6.0.3 has besides them is left out for the files it names, so that their Luau
+// is written where 7.1.2 takes what 6.0.3 refuses.
 const fs = require("node:fs");
 const Module = require("node:module");
 const path = require("node:path");
+const { isIterable, iterable } = require("./library.mjs");
 const { asSeven, keepsReceivers } = require("./six.cjs");
 
 const how = process.env.ON_SIX || "";
@@ -35,5 +39,29 @@ Module.prototype._compile = function (text, file, ...rest) {
 	// Without `types`, 5.9.3 takes every package of the type roots and 6 none; roblox-ts refuses "*" there.
 	change("if (!usesWildcardTypes(options)) {\n    return options.types ?? [];", "if (options.types && !usesWildcardTypes(options)) {\n    return options.types ?? [];");
 	change("deduplicate(flatten(options.types.map(", "deduplicate(flatten((options.types ?? [\"*\"]).map(");
-	return compile.call(this, text, file, ...rest);
+	// What a project does not say is what it was in 5.9.3: see DEFAULTS.md.
+	change("return compilerOptions.esModuleInterop;\n      }\n      return true;", "return compilerOptions.esModuleInterop;\n      }\n      return false;");
+	change("var noUncheckedSideEffectImports = compilerOptions.noUncheckedSideEffectImports !== false;", "var noUncheckedSideEffectImports = compilerOptions.noUncheckedSideEffectImports === true;");
+	change("return target ?? 12 /* LatestStandard */;", "return target ?? 1 /* ES5 */;");
+	change("} else if (options.configFilePath) {\n    commonSourceDirectory = getDirectoryPath", "} else if (options.composite && options.configFilePath) {\n    commonSourceDirectory = getDirectoryPath");
+	// Errors that only 6.0.3 has don't keep a file from being written.
+	if (process.env.PAST) {
+		const at = "function getPreEmitDiagnostics(program, sourceFile, cancellationToken) {";
+		change(at, `${at}
+  const known = JSON.parse(require("node:fs").readFileSync(process.env.PAST, "utf8"));
+  return beforePast(program, sourceFile, cancellationToken).filter(d => {
+    const file = d.file && "/" + d.file.fileName.replaceAll("\\\\", "/");
+    const told = file && known[Object.keys(known).filter(k => file.endsWith("/" + k)).sort((a, b) => b.length - a.length)[0]];
+    return !told || d.category !== 1 || told.includes("TS" + d.code + ":" + d.start);
+  });
+}
+function beforePast(program, sourceFile, cancellationToken) {`);
+	}
+	const done = compile.call(this, text, file, ...rest);
+	const ts = this.exports;
+	// The library lines of library.mjs, as types.mjs gives them to 6.0.3 and 7.1.2. Without them 6.0.3 says TS2802 of loops over `pairs` and
+	// maps, in projects that build with 5.9.3. Nothing on the disk changes.
+	const readFile = ts.sys.readFile;
+	ts.sys.readFile = (name, encoding) => (isIterable(name) && fs.existsSync(name) ? iterable(name) : readFile.call(ts.sys, name, encoding));
+	return done;
 };

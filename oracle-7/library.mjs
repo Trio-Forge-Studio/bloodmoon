@@ -1,4 +1,4 @@
-// The one place where we help TypeScript 7 on purpose. It never goes into what users install:
+// One of the places where we help TypeScript 7 on purpose; the others are in the list of settings.mjs. It never goes into what users install:
 // the compilers of this folder are told another text of one file, and nothing on the disk changes.
 //
 // `Iterable`, `IterableIterator` and their two asynchronous relatives have one parameter in

@@ -10,16 +10,22 @@
 // - `baseUrl`: `paths`, `*` for all of it, and the folder again at the end of each pattern there was.
 //   NOT EXACT: a pattern of `paths` that finds nothing tries `baseUrl` with the whole name, which is what
 //   the added path says, but `traceResolution` and the text of an import that 7 writes may differ.
-// - `esModuleInterop: false` and `allowSyntheticDefaultImports: false`: always on in 7.
-//   NOT EXACT, nothing says it otherwise: an `import x = require` or `import * as x` of a function, and a
-//   default import of a file with `export =`, are judged another way.
+// - `esModuleInterop: false` and `allowSyntheticDefaultImports: false`: always on in 7, and `esModuleInterop` is off in 5.9.3
+//   when a project does not say it. WE HELP: types.mjs takes from 6.0.3 what it changes.
+// - TS2497, of `import * as f` and `import { f }` of `export =` a function or class: gone in 7, whatever the setting.
+//   WE HELP: types.mjs takes a file that has it from 6.0.3, all of it.
 // - `ignoreDeprecations`: left out.
-// Old defaults that 7 has changed, written out:
+// - `target: ES5`, which is also what 5.9.3 takes when a project does not say it: ES2015. WE HELP: types.mjs takes from 6.0.3 what
+//   ES5 changes.
+// Old defaults that 7 has changed, written out (all of them are in DEFAULTS.md):
 // - `types`: `*`, every package of the type roots.
 // - `noUncheckedSideEffectImports`: false.
-// What 7 says only when it is to write files:
-// - TS2441 of `import Object from "@rbxts/object-utils"`, which many projects have: "Compiler reserves name 'Object'".
-//   5.9.3 does not say it, with `noEmit` or without. So `noEmit` is set, and what else it keeps back is not known.
+// - `rootDir`: 7 takes the folder of the settings and 5.9.3 the one that all files share, and 7 says so (TS5011) when there is an
+//   `outDir`. Nothing is written here, so without `rootDir` what says where to write is left out.
+// `noEmit` stays what the project says: with it both keep back what guards the JavaScript they write, such as a variable `exports`
+// (TS2441), and 5.9.3 says that of most projects. Nobody asks for files here. What 7 says there and 5.9.3 does not:
+// - TS2441 of the name `Object`, as in `import Object from "@rbxts/object-utils"`. WE HELP: types.mjs drops it.
+// - TS2354 and TS2343 of a missing `tslib`, with `importHelpers`, of more imports. WE HELP: types.mjs takes them from 6.0.3.
 // The files are listed as 5.9.3 finds them, so what `include` means is not in question.
 // `plugins`, `composite`, `incremental` and what they write are left out: nothing is written here.
 import path from "node:path";
@@ -44,7 +50,8 @@ export function translated(ts, config) {
 	const now = ts.convertToTSConfig(all, config, ts.sys).compilerOptions;
 	const notes = [];
 	for (const k of ["incremental", "tsBuildInfoFile", "composite", "plugins", "sourceMap"]) delete now[k];
-	now.noEmit = true;
+	// `convertToTSConfig` writes what `verbatimModuleSyntax` brings with it, and said, it means more (TS2865, TS2866).
+	if (old.isolatedModules === undefined) delete now.isolatedModules;
 	for (const k of ["ignoreDeprecations", "downlevelIteration"]) {
 		if (k in now) notes.push(`${k}: left out`);
 		delete now[k];
@@ -77,6 +84,11 @@ export function translated(ts, config) {
 		delete now.baseUrl;
 		now.paths = paths;
 	}
+	if ((old.target ?? ts.ScriptTarget.ES5) <= ts.ScriptTarget.ES5) {
+		now.target = "es2015";
+		notes.push("target ES5: ES2015 (7 has no ES5)");
+	}
+	if (old.rootDir === undefined) for (const k of ["outDir", "declarationDir", "sourceRoot", "mapRoot"]) delete now[k];
 	if (!old.types) now.types = ["*"];
 	now.noUncheckedSideEffectImports = old.noUncheckedSideEffectImports ?? false;
 	return { json: JSON.stringify({ compilerOptions: now, files: all.fileNames.map(relative) }, undefined, "\t"), notes };

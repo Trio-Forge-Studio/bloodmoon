@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.1.0-alpha.6
+
+- Larger projects build faster: Bloodmoon now checks a program on one to three cores, by its size, on every system. Until now
+  Linux used one, and Windows several only for larger projects. **It takes more memory for that.**
+  - On Linux, a full build of our three benchmark games without Flamework, of 195, 594 and 2,401 files, takes 30 to 44 % less time
+    than with alpha.5, and 17 to 33 % more memory. Against `--cores 1` it is 22 to 36 % less time for 33 to 45 % more memory. This
+    was measured on a server with several free cores.
+  - On Windows, the game of 195 files peaks at 108 MB, instead of 83 MB with alpha.5. We have no time of the final program for that.
+    In a trial build before the last changes, this game took 337 ms when it was checked on several cores, and 454 ms on one.
+
+  Smaller projects still take one core, below a hundred files or so. With Flamework most projects gain little or nothing, because
+  Flamework's own step has to look at the whole program first, on one core, and that leaves little to share out. The Luau and
+  the errors stay the same. If memory is short, `--cores 1` works on one core as before.
+- On Linux, a full build on one core takes 8 to 12 % less processor time and 5 to 14 % less memory than with alpha.5, in our four
+  benchmark games. Over the 126 public projects that we compare with roblox-ts it is about 9 % and 11 % less in all. None of them
+  takes more memory, and none got slower that we could confirm. The times of the point above have this in them already.
+  The memory now grows in larger steps there, which helps where Linux gives large pages to every program, as Debian does. If you
+  set `malloc` yourself, with `MALLOC_TOP_PAD_` or `GLIBC_TUNABLES` for example, your settings are kept.
+- On Windows, a full build on one core takes 1 to 4 % less time and 2 to 9 % less memory than with alpha.3, in the same four games.
+- An interface or a class may ask for its own members inside a mapped type in what it extends, as
+  `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`. That member was `never`, and for a class there was a false
+  error, "Type 'Own' recursively references itself as a base type." `Own[number]` in there is no false error TS2537 any more either.
+  This repairs the known fault of 0.1.0-alpha.4 and 0.1.0-alpha.5.
+- An interface that needs its own members to know what it extends, as `interface Own extends Base<Own["k"]> { k: 1 }`, is an error, as
+  with roblox-ts: "Type 'Own' recursively references itself as a base type." It made Bloodmoon crash, or was not told.
+- `void & {}`, also written `NonNullable<void>`, and `void & { mark: 1 }` are types of their own and no longer `never`, and
+  `Required` takes `void` away with `undefined`, as in TypeScript. With Flamework, a guard for such a type was an error or refused
+  `nil`, and one for `Required<{ a?: void }>` asked that `a` is `nil`.
+- The guard for `NonNullable<Enum.Axis>` lists the items of the enum, as with roblox-ts. It took any item of it, also one that a later
+  Roblox adds.
+- The types of a package may be its source, or lead to it, as with a package linked from a folder beside the project. As with
+  roblox-ts, that source is compiled too, and its Luau put beside it. It was refused.
+- A parameter property, a getter or setter of a declared class and a member that an interface of the same name adds may be read with
+  `super.x`. This was the error TS2855.
+- A call to a function that asserts something, as `this.sure(x)` where `this` comes from what a function is given to, or `check.text(x)`
+  where `text` was assigned to the function `check`, is taken and says what `x` is. It was the error TS2775.
+- With a `target` before ES2016, `"use strict"` beside parameters that are more than names is taken, and `**` of two bigints
+  is refused. Before ES2017 nothing of a file with `async` functions may be called `Promise`. All as with roblox-ts.
+- The errors for some code that roblox-ts refuses as well are now the same as there: getters in an object literal whose type is
+  written, a `var` beside a parameter of its name, `import defer`, `using` behind a decorator, and what follows `x.constructor === C`.
+- Bloodmoon no longer crashes on a loop that nothing reaches, on `for (const a of a)`, and when it says why a tuple is much too
+  long for one with a spread.
+- `bloodmoon lint` has ten more rules, all off until you name them:
+  - `no-unsafe-enum-comparison` finds an enum compared with a plain number or text.
+  - `switch-exhaustiveness-check` finds a `switch` that leaves out a value of its type.
+  - `prefer-nullish-coalescing` finds `a || b` and `a ? a : b` where `a ?? b` says what is meant. Like the real rule it leaves the
+    change to you.
+  - `prefer-optional-chain` finds `a && a.b` where `a?.b` says the same. It has a fix where the program does the same afterwards, which
+    `docs/lint.md` tells more of.
+  - `no-array-delete` finds `delete list[0]`, which leaves a hole in the array.
+  - `no-redundant-type-constituents` finds a part of a type that says nothing beside the others, as `"a"` in `string | "a"`.
+  - `dot-notation`, that of ESLint and that of typescript-eslint, wants `a.b` for `a["b"]`. Both have a fix.
+  - `non-nullable-type-assertion-style` wants `a!` where `a as T` only takes `undefined` or `null` away. It has a fix.
+  - `react-hooks/rules-of-hooks` finds hooks of React in a condition, in a loop, in a callback, behind an early `return` and outside of
+    a component. It leaves `useEvent` and the like of Matter alone, and knows that the `story` of a UI Labs story is a component.
+- `bloodmoon lint` takes `no-implied-eval` without a word, as the compiler refuses all it is about. Of `prettier/prettier` it
+  says that formatting is what `bloodmoon fmt` does.
+- `bloodmoon lint --fix` leaves an assertion in one more place where taking it away brought a type error (TS7022):
+  `no-unnecessary-type-assertion` in `const next = at.own as Link; at = next` in a loop, and the same in a function that calls
+  itself and has no written return type. Until now it took back all it had fixed in such a file.
+
 ## 0.1.0-alpha.5
 
 - With Flamework, the guards for some records took too much. All versions before have this fault, so update if your code has such a type:
@@ -18,8 +79,6 @@
   These two repair the known faults of 0.1.0-alpha.4.
 - A guard for a type with two index signatures of which one has branded keys, as `Record<UserId | ItemId, number>` with two brands,
   is an error now, as with roblox-ts: Flamework cannot make one. Until now the guard did not check them.
-- Small projects with many installed packages build faster: what a package holds that the project does not lead to is only
-  looked through for what it declares to all files. alpha.4 read all of it as if it were imported.
 - More of Flamework's guards are as with roblox-ts now:
   - The guard for a branded enum, as `Rank & { readonly brand: 1 }`, refused every value. It checks the enum.
   - The guard for a type that is made with `new`, as `new () => Shape`, took anything. It is roblox-ts's `t.interface({})`, and so is the
@@ -27,6 +86,28 @@
   - A type with a field whose key is a unique symbol, also `Symbol.iterator` of an interface that extends an array, is an error.
     Its guard asked for a field with a number for a name.
   - `createGuard<DataModel>()`, and the same for `ServiceProvider`, `GenericSettings` and `UserSettings`, no longer crashes.
+- A `declare class` or `declare function` may stand after the namespace of its name.
+- `this.item = make()` is taken for a generic `make` where `item?: Item` is written with a question mark. Such assignments could be
+  refused, because we asked `make` for `Item | undefined`; roblox-ts asks for `Item`.
+- Half of a character, as `"\uD83D"`, is read as in JavaScript: two halves that meet are one character. In a `const enum` such a
+  text came out as Luau that does not load. `Uppercase` and `Lowercase` follow JavaScript also for letters such as `ß`.
+- Small projects with many installed packages build faster, for example in 0.20 instead of 0.23 s for a small one (Linux, one
+  core): what a package holds that the project does not lead to is only looked through for what it declares to all files. alpha.4
+  read all of it as if it were imported.
+- Projects with very large unions, or that often look up single properties of strings or numbers, take less processor time for a
+  full build: 11 to 26 % less in the four public projects where we measured it.
+- Some small projects need less memory to build on Linux: 62 instead of 77 MB for one with Flamework.
+- Full builds of our benchmark games take about as long as with 0.1.0-alpha.4, and most still take longer than with
+  0.1.0-alpha.3: 4 to 11 % on Linux, and up to 7 % on Windows, where the medium game without Flamework is level again. Most of
+  them also need 5 to 7 % more memory than with 0.1.0-alpha.3. We have found where most of the lost time comes from.
+- Over the 126 public projects we count, full builds take about 4 % less processor time in all than with 0.1.0-alpha.4, and about
+  7 % less memory. No project turned out to be a tenth slower when we measured the slow ones again.
+
+A known fault, new in 0.1.0-alpha.4:
+
+- An interface that asks inside a mapped type for what it gets from the interface it extends is read wrongly: in
+  `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`, where `Base` can be called, that member becomes `never`, and with
+  `Own[number]` there it is a false error TS2537. Without the mapped type, as in `Base<{ x: ReturnType<Own> }>`, it is right.
 
 ## 0.1.0-alpha.4
 

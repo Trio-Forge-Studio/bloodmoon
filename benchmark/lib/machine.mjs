@@ -1,6 +1,7 @@
 // What the measurements ran on.
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 
 const read = file => {
 	try {
@@ -23,6 +24,18 @@ export function cpuLimit() {
 		at = at.slice(0, at.lastIndexOf("/"));
 	}
 	return limits.length ? Math.min(...limits) : undefined;
+}
+
+/** What the kernel does against each weakness of the processor, as it says: `{ spectre_v2: "Mitigation: …" }`. It makes page faults dearer. */
+export function protections() {
+	const dir = "/sys/devices/system/cpu/vulnerabilities";
+	return Object.fromEntries((fs.existsSync(dir) ? fs.readdirSync(dir) : []).sort().map(name => [name, read(path.join(dir, name)) ?? "unknown"]));
+}
+
+/** How the kernel gives out large pages, as it says: `{ enabled: "always", defrag: "madvise" }`. With them a program has fewer page faults. */
+export function largePages() {
+	const chosen = file => /\[(.+)\]/.exec(read(`/sys/kernel/mm/transparent_hugepage/${file}`) ?? "")?.[1] ?? "unknown";
+	return { enabled: chosen("enabled"), defrag: chosen("defrag") };
 }
 
 export function load() {

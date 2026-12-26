@@ -1,12 +1,18 @@
 // node golden/typescript.mjs [--save] [--exe=PATH] [--store=DIR] [NAME...]
+// node golden/typescript.mjs --check [--keep=FILE] [--against=FILE] [--exe=PATH] [--store=DIR]
 // Compiles TypeScript's own tests with stock roblox-ts and with Bloodmoon, each file a program of
 // its own, and counts where the two differ. With NAMEs, only the tests whose path has one of them,
 // such as `conformance/types/keyof`, with everything that differs. Without one it takes about an
 // hour the first time, and some minutes once what roblox-ts makes of them is known: that is kept,
 // and so are the tests, in `oracle/typescript/`, which git ignores. Nothing of them goes in the
 // repository but the fixtures made from them. All that differs is written to
-// `oracle/typescript-differs.txt`, and with `--save` the counts to `golden/typescript.txt`. Run it
-// by hand; no pull request needs it.
+// `oracle/typescript-differs.txt`, and with `--save` the counts to `golden/typescript.txt`.
+//
+// `--check` is for the merge queue, and takes about a minute. It does not ask roblox-ts: it goes by
+// `golden/typescript-theirs.txt`, which has a digest of each of its answers and which `--save` writes.
+// `--keep` writes how each test comes out, and `--against` compares with such a file from before,
+// says which tests got worse or better, and exits with 1 when one got worse. To see why one did, give
+// its name to this script without `--check`. A test may get worse when `golden/typescript-known.txt` says why.
 //
 // Several checkouts of one machine can share DIR, by `--store` or by `TYPESCRIPT_TESTS` in the
 // environment: only what none of them has asked roblox-ts yet takes long.
@@ -29,6 +35,9 @@ const store = path.resolve(option("store") ?? process.env.TYPESCRIPT_TESTS ?? pa
 const exe = option("exe") ?? path.join(root, process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon");
 const wanted = args.filter(a => !a.startsWith("--"));
 const only = wanted.length > 0;
+const checking = args.includes("--check");
+if (checking && (only || args.includes("--save"))) throw new Error("--check takes all tests, and saves nothing");
+if (!checking && (option("keep") || option("against"))) throw new Error("--keep and --against need --check");
 const pin = JSON.parse(fs.readFileSync(path.join(root, "oracle/package.json"), "utf8")).dependencies["roblox-ts"];
 /// How many files one process reads.
 const PART = 250;
@@ -70,11 +79,28 @@ for (const name of names) {
 	cases.push({ name, text: `export {}; ${text.replace(/\bvar\b/g, "let").replace(/\bmodule(?= [A-Za-z_$])/g, "namespace")}\n` });
 }
 
+const flat = text => text.replace(/\s+/g, " ").trim();
+const place = d => `${d.line}:${d.column} ${d.code}`;
+const whole = d => `${place(d)} ${d.text}`;
+const digest = text => createHash("sha1").update(text).digest("hex").slice(0, 12);
+/// An answer in one line: what was written, or where it was refused and how. Two are the same when their lines are.
+const taken = luau => `ok ${digest(luau.replaceAll("\r\n", "\n").trimEnd())}`;
+const refused = said => `refused ${digest(said.map(place).sort().join("\n"))} ${digest(said.map(whole).sort().join("\n"))}`;
+
 // What roblox-ts makes of them, by their text.
 const kept = path.join(store, "theirs");
 fs.mkdirSync(kept, { recursive: true });
 for (const c of cases) c.at = path.join(kept, createHash("sha1").update(`${pin}\n${c.text}`).digest("hex"));
-const fresh = cases.filter(c => !fs.existsSync(c.at));
+const digests = path.join(here, "typescript-theirs.txt");
+const TITLE = `What roblox-ts ${pin} makes of TypeScript's own tests (${TAG}): a digest of each test and of the answer. Written by golden/typescript.mjs --save.`;
+if (checking) {
+	const [title, , ...lines] = fs.readFileSync(digests, "utf8").trimEnd().split(/\r?\n/);
+	const known = new Map(lines.map(l => [l.slice(0, 12), l.slice(13)]));
+	for (const c of cases) c.theirs = known.get(digest(c.text));
+	const unknown = cases.filter(c => !c.theirs);
+	if (title !== TITLE || unknown.length > 0) throw new Error(`${path.relative(root, digests)} is of another version, or does not have ${unknown.length} of the ${cases.length} tests: write it again with --save`);
+}
+const fresh = checking ? [] : cases.filter(c => !fs.existsSync(c.at));
 for (let i = 0; i < fresh.length; i += PART) {
 	const part = fresh.slice(i, i + PART);
 	const list = path.join(root, "oracle/typescript-list.json");
@@ -114,7 +140,7 @@ for (const c of global) compile([c]);
 const others = cases.filter(c => !global.includes(c));
 for (let i = 0; i < others.length; i += PART) {
 	compile(others.slice(i, i + PART));
-	if (!only) console.error(`Bloodmoon: ${Math.min(i + PART, others.length)} of ${others.length}`);
+	if (!only && !checking) console.error(`Bloodmoon: ${Math.min(i + PART, others.length)} of ${others.length}`);
 }
 fs.rmSync(batch, { recursive: true, force: true });
 
@@ -127,7 +153,6 @@ const KINDS = {
 	place: "both refuse, for another reason or at another place",
 	text: "both refuse, in other words",
 };
-const flat = text => text.replace(/\s+/g, " ").trim();
 /// What is in `a` and not in `b`, one for one.
 const minus = (a, b, like) => {
 	const rest = [...b];
@@ -137,23 +162,19 @@ const minus = (a, b, like) => {
 		return at < 0;
 	});
 };
-const place = d => `${d.line}:${d.column} ${d.code}`;
-const whole = d => `${place(d)} ${d.text}`;
-const judge = c => {
-	const theirs = JSON.parse(fs.readFileSync(c.at, "utf8"));
-	const said = theirs.said.map(d => {
+/// What roblox-ts said, or wrote.
+const theirsOf = c => {
+	const { said, luau } = JSON.parse(fs.readFileSync(c.at, "utf8"));
+	const list = said.map(d => {
 		const before = c.text.slice(0, d.start).split("\n");
 		return { line: before.length, column: before.at(-1).length + 1, code: d.code, text: flat(d.text) };
 	});
-	if (c.stopped) return ["stopped", [`    ${c.stopped}`]];
+	return { said: list, luau: luau ?? "" };
+};
+/// What Bloodmoon said, or wrote.
+const oursOf = c => {
 	const [, how, rest] = /^(ok|refused)\n([^]*)$/.exec(c.ours);
-	if (how === "ok") {
-		if (said.length > 0) return ["accepted", said.map(d => `    they ${whole(d)}`)];
-		if (rest.trimEnd() === (theirs.luau ?? "").replaceAll("\r\n", "\n").trimEnd()) return ["same", []];
-		const [a, b] = [(theirs.luau ?? "").split("\n"), rest.split("\n")];
-		const at = a.findIndex((l, i) => l !== b[i]);
-		return ["luau", [...a.slice(at, at + 6).map(l => `    they ${l}`), ...b.slice(at, at + 6).map(l => `    we   ${l}`)]];
-	}
+	if (how === "ok") return { luau: rest };
 	const mine = [];
 	for (const line of rest.split("\n")) {
 		const m = /^\d+\.ts:(\d+):(\d+): error (\S+): (.*)$/.exec(line);
@@ -161,9 +182,31 @@ const judge = c => {
 		else if (mine.length > 0) mine.at(-1).text += ` ${line}`;
 	}
 	for (const d of mine) d.text = flat(d.text);
-	const kind = said.length === 0 ? "over" : minus(mine, said, place).length + minus(said, mine, place).length > 0 ? "place" : "text";
+	return { said: mine };
+};
+const kindOf = (ours, theirs) => {
+	if (ours === theirs) return "same";
+	const [[how, where], [theirHow, theirWhere]] = [ours.split(" "), theirs.split(" ")];
+	if (how !== theirHow) return how === "ok" ? "accepted" : "over";
+	return how === "ok" ? "luau" : where === theirWhere ? "text" : "place";
+};
+const judge = c => {
+	if (c.stopped) return ["stopped", [`    ${c.stopped}`]];
+	const ours = oursOf(c);
+	const line = ours.said ? refused(ours.said) : taken(ours.luau);
+	// Only what we say is at hand then, and only what got worse is shown.
+	if (checking) return [kindOf(line, c.theirs), (ours.said ?? []).map(d => `    we   ${whole(d)}`)];
+	const { said, luau } = theirsOf(c);
+	const kind = kindOf(line, c.theirs);
+	if (kind === "same") return ["same", []];
+	if (kind === "accepted") return ["accepted", said.map(d => `    they ${whole(d)}`)];
+	if (kind === "luau") {
+		const [a, b] = [luau.split("\n"), ours.luau.split("\n")];
+		const at = a.findIndex((l, i) => l !== b[i]);
+		return ["luau", [...a.slice(at, at + 6).map(l => `    they ${l}`), ...b.slice(at, at + 6).map(l => `    we   ${l}`)]];
+	}
+	const mine = ours.said;
 	const lines = [...minus(said, mine, whole).map(d => [d, "they"]), ...minus(mine, said, whole).map(d => [d, "we  "])].sort((x, y) => x[0].line - y[0].line);
-	if (lines.length === 0) return ["same", []];
 	const out = [];
 	let shown = 0;
 	for (const [d, who] of lines) {
@@ -173,10 +216,20 @@ const judge = c => {
 	}
 	return [kind, out];
 };
+if (!checking)
+	for (const c of cases) {
+		const { said, luau } = theirsOf(c);
+		c.theirs = said.length > 0 ? refused(said) : taken(luau);
+	}
+/// From good to bad. Luau that may be wrong is worse than a program that is refused, and nothing is worse than a crash.
+const ORDER = ["same", "text", "place", "over", "accepted", "luau", "stopped"];
+const now = {};
 const groups = {};
 const differs = Object.fromEntries(Object.keys(KINDS).map(k => [k, []]));
 for (const c of cases) {
 	const [kind, lines] = judge(c);
+	now[c.name] = kind;
+	if (checking) c.lines = lines;
 	const group = c.name.split("/").slice(0, c.name.startsWith("conformance") ? 2 : 1).join("/");
 	groups[group] ??= {};
 	for (const g of [groups[group], (groups.all ??= {})]) g[kind] = (g[kind] ?? 0) + 1;
@@ -186,11 +239,43 @@ const listed = Object.keys(KINDS).filter(k => differs[k].length > 0).map(k => `=
 const { all = {}, ...parts } = groups;
 const counts = Object.entries(KINDS).map(([k, name]) => `${String(all[k] ?? 0).padStart(6)}  ${name}`).join("\n");
 if (only) console.log(listed);
-else fs.writeFileSync(path.join(root, "oracle/typescript-differs.txt"), listed);
+else if (!checking) fs.writeFileSync(path.join(root, "oracle/typescript-differs.txt"), listed);
 console.log(`${cases.length} tests, ${left} left out\n\n${counts}`);
 if (args.includes("--save") && !only) {
 	const row = cells => cells.map((x, i) => (i === 0 ? String(x).padEnd(36) : String(x || "").padStart(9))).join("").trimEnd();
 	const table = [row(["", ...Object.keys(KINDS)]), ...Object.entries(parts).map(([g, n]) => row([g, ...Object.keys(KINDS).map(k => n[k])]))].join("\n");
 	const worst = ["luau", "stopped"].filter(k => differs[k].length > 0).map(k => `\n${KINDS[k]}\n${differs[k].map(x => `  ${x.split("\n")[0]}`).join("\n")}\n`).join("");
+	fs.writeFileSync(digests, `${TITLE}\n\n${[...new Set(cases.map(c => `${digest(c.text)} ${c.theirs}`))].join("\n")}\n`);
 	fs.writeFileSync(path.join(here, "typescript.txt"), `TypeScript's own tests (${TAG}), compiled by roblox-ts and by Bloodmoon. Written by golden/typescript.mjs --save.\n\n${cases.length} tests, ${left} left out\n\n${counts}\n\n${table}\n${worst}`);
+}
+if (option("keep")) fs.writeFileSync(option("keep"), JSON.stringify(now));
+if (checking) {
+	const rank = kind => ORDER.indexOf(kind);
+	const wrong = [];
+	// The tests that may be worse than they were, by name.
+	const known = new Map();
+	for (const line of fs.readFileSync(path.join(here, "typescript-known.txt"), "utf8").split(/\r?\n/)) {
+		if (line.trim() === "" || line.startsWith("#")) continue;
+		const [, name, was, is] = /^(\S+) +(\w+) -> (\w+) +\S/.exec(line) ?? [];
+		if (!name || rank(was) < 0 || rank(is) <= rank(was)) wrong.push(`${line}\n    is not NAME  WAS -> IS  WHY, with IS worse than WAS`);
+		else if (rank(is) >= rank("luau")) wrong.push(`${line}\n    different Luau and a crash have no excuse`);
+		else if (!now[name]) wrong.push(`${line}\n    there is no such test`);
+		else if (known.has(name)) wrong.push(`${line}\n    has a line already`);
+		else if (rank(now[name]) <= rank(was)) wrong.push(`${line}\n    is ${now[name]} again: take the line out`);
+		else known.set(name, rank(is));
+	}
+	const before = option("against") ? JSON.parse(fs.readFileSync(option("against"), "utf8")) : {};
+	const moved = cases.filter(c => before[c.name] && before[c.name] !== now[c.name]);
+	const better = moved.filter(c => rank(now[c.name]) < rank(before[c.name]));
+	const [excused, worse] = [true, false].map(so => moved.filter(c => !better.includes(c) && rank(now[c.name]) <= (known.get(c.name) ?? -1) === so));
+	console.log("");
+	for (const [list, word] of [[better, "BETTER"], [excused, "KNOWN"], [worse, "WORSE"]])
+		for (const c of list) {
+			console.log(`${word} ${c.name}  ${before[c.name]} -> ${now[c.name]}`);
+			if (list === worse) for (const l of c.lines.slice(0, 5)) console.log(l);
+		}
+	if (option("against")) console.log(`${worse.length} worse, ${excused.length} worse and known, ${better.length} better`);
+	if (wrong.length > 0) console.log(`\ngolden/typescript-known.txt:\n${wrong.join("\n")}`);
+	if (worse.length > 0) console.log("What roblox-ts says of one: node golden/typescript.mjs NAME");
+	if (worse.length + wrong.length > 0) process.exitCode = 1;
 }
