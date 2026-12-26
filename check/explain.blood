@@ -30,6 +30,10 @@ struct Say {
 /// the first line: 2322, 2345 for an argument or 1360 for `satisfies`.
 pub fn Checker.explain(mut c: Checker, a: syntax.Ast, from: u32, to: u32, code: u32) -> (u32, str) {
     if c.is_endless(c.r.told, from, to) { return c.endless_text(a, from, to) }
+    if c.again_too_long(a, from, to) {
+        c.give_up(from, to)
+        return c.endless_text(a, from, to)
+    }
     let say = Say {}
     c.tell(a, mut say, from, to, code)
     c.told(a, mut say, from, to)
@@ -41,11 +45,6 @@ pub fn Checker.explain_compared(mut c: Checker, a: syntax.Ast, from: u32, to: u3
     let out = c.explain(a, from, to, code)
     c.r.told = .Assign
     out
-}
-
-/// Whether `from` fits `to` in the sense that is being explained.
-priv fn Checker.fits_told(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
-    if c.r.told == Rel.Compare { c.related(a, .Compare, from, to) } else { c.assignable(a, from, to) }
 }
 
 /// The same where the property `name` is what does not fit: it is `have`, and should be `want`.
@@ -66,6 +65,11 @@ pub fn Checker.explain_property(mut c: Checker, a: syntax.Ast, name: str, have: 
 }
 
 priv fn Checker.told(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) -> (u32, str) {
+    if c.r.given_up {
+        c.r.given_up = false
+        c.give_up(from, to)
+        return c.endless_text(a, from, to)
+    }
     c.merge_steps(a, mut say)
     let n = say.lines.len()
     if n == 0 { return (2322, "Type '${c.shown_near(a, from)}' is not assignable to type '${c.shown_near(a, to)}'.") }
@@ -168,11 +172,20 @@ priv fn Checker.simplest_place(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
 }
 
 /// Says what is wrong with a pair, after what is wrong inside it.
-priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wanted: u32, code: u32) {
+fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wanted: u32, code: u32) {
     let from = c.no_infer_of(given) ?? given
     let given_to = c.no_infer_of(wanted) ?? wanted
     if !c.t.is_called(from) { from = c.simplest(a, from) }
     if !c.t.is_called(given_to) { given_to = c.simplest_place(a, given_to) }
+    if c.is_endless(c.r.told, from, given_to) {
+        let said = c.endless_text(a, from, given_to)
+        return c.add_line(a, mut say, said.0, said.1.clone())
+    }
+    if c.r.given_up { return }
+    if c.again_too_long(a, from, given_to) {
+        c.r.given_up = true
+        return
+    }
     let to = c.only_part(from, given_to)
     let told = if c.t.is_called(given_to) { given_to } else { to }
     let part = std.mem.replace(mut say.part, false)
@@ -292,10 +305,7 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
             return c.tell(a, mut say, all[all.len() - 1], to, 2322)
         }
         // The first that does not fit is the one to look at.
-        for i in c.in_order_shown(items) {
-            if !c.fits_told(a, i, to) { return c.tell(a, mut say, i, to, 2322) }
-        }
-        return
+        return c.tell_member(a, mut say, from, c.in_order_shown(items), to)
     }
     if target is .Inter(items) && source is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } | .Tpl { .. } | .Casing { .. } {
         // Against the part it does not fit, and then by its bound against all of them.
@@ -352,7 +362,13 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
         return
     }
     if target is .Union(_) {
-        if c.closest(a, from, to) is .Some(part) { return c.tell(a, mut say, from, part, 2322) }
+        if c.closest(a, from, to) is .Some(part) {
+            // What is told of already is not told again.
+            if c.r.telling.contains((from, part)) { return }
+            c.r.telling.push((from, to))
+            c.tell(a, mut say, from, part, 2322)
+            return c.told_pair()
+        }
         if source is .Keyof(_) { return c.tell(a, mut say, ANY_KEY, to, 2322) }
         if !(source is .Access { .. } | .Cond { .. }) { return }
     }
@@ -433,7 +449,7 @@ priv fn Checker.in_order_shown(c: Checker, items: Vec<u32>) -> Vec<u32> {
     out
 }
 
-priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, source: Kind, to: u32, target: Kind) {
+pub fn Checker.tell_parts(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, source: Kind, to: u32, target: Kind) {
     if source is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && args.len() > 0 {
         let how = c.variances_of(a, sym)
         // TypeScript goes by the members when a parameter goes both ways, or none can tell.
@@ -477,7 +493,8 @@ priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from
 priv fn Checker.tell_args(mut c: Checker, a: syntax.Ast, mut say: Say, args: Vec<u32>, wanted: Vec<u32>, how: Vec<u8>) {
     for i in 0..args.len() {
         let there = c.fits_told(a, args[i], wanted[i])
-        let back = c.fits_told(a, wanted[i], args[i])
+        // Of two tries the first tells nothing.
+        let back = if how[i] & 7 == BIVARIANT { c.fits_quietly(a, wanted[i], args[i]) } else { c.fits_told(a, wanted[i], args[i]) }
         match how[i] & 7 {
             COVARIANT => {
                 if !there { return c.tell(a, mut say, args[i], wanted[i], 2322) }
@@ -642,7 +659,7 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
     if c.is_fitted(mine, want) { mine = c.sig_for(a, mine, want, .None) }
     let strict = !callback && !c.loose_params && !c.is_method_sig(a, want)
     if c.t.sigs[mine].this_ty is .Some(this) && this != VOID && c.t.sigs[want].this_ty is .Some(other) {
-        if !c.fits_told(a, other, this) && (strict || !c.fits_told(a, this, other)) {
+        if !c.fits_told(a, other, this) && (strict || !c.fits_quietly(a, this, other)) {
             c.tell(a, mut say, other, this, 2322)
             return c.add_line(a, mut say, 2685, "The 'this' types of each signature are incompatible.")
         }
@@ -664,7 +681,7 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
             if c.sig_fits(a, q, p, true, !strict) { continue }
             c.tell_sig(a, mut say, q, p, false, true, !strict)
         } else {
-            if c.fits_told(a, t, s) || (!callback && !strict && c.fits_told(a, s, t)) { continue }
+            if c.fits_told(a, t, s) || (!callback && !strict && c.fits_quietly(a, s, t)) { continue }
             c.tell(a, mut say, t, s, 2322)
         }
         return c.add_line(a, mut say, 2328, "Types of parameters '${c.param_name(a, mine, i)}' and '${c.param_name(a, want, i)}' are incompatible.")
