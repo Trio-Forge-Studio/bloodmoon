@@ -317,6 +317,7 @@ priv fn Checker.read_bases(mut c: Checker, a: syntax.Ast, sym: u32) {
     if !c.bases.contains(sym) {
         // A base may be read while the bases themselves are worked out.
         c.bases.insert(sym, [])
+        c.ops.basing += 1
         let types = c.straight_bases(a, sym)
         c.bases.insert(sym, types.clone())
         // `is_lib_type` follows them all the way up.
@@ -324,6 +325,7 @@ priv fn Checker.read_bases(mut c: Checker, a: syntax.Ast, sym: u32) {
             if c.t.kinds[t] is .Ref { sym: up, args: given, .. } { let _ = c.bases_of(a, up, given.clone()) }
             if c.t.row_of(t) is .Some(row) { c.t.rows.insert(sym, row) }
         }
+        c.end_basing(a)
     }
 }
 
@@ -336,8 +338,11 @@ pub fn Checker.bases_for(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>
         return []
     }
     c.ops.climbs.push(self_ty)
+    // What waits for the bases may ask for the members of `self_ty` too.
+    c.ops.basing += 1
     let out = c.bases_of(a, sym, args)
     c.ops.climbs.truncate(c.ops.climbs.len() - 1)
+    c.end_basing(a)
     out
 }
 
@@ -346,6 +351,7 @@ pub fn Checker.listed_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32>
     if c.ops.listed.lookup(sym) is .Some(known) { return known.clone() }
     // Not by `list_members`: what five hundred classes extend is often asked without their members.
     let types: Vec<u32> = []
+    c.ops.basing += 1
     for d in c.b.syms[sym].decls.clone() {
         let .Interface { bases, .. } = a.nodes[d].data else { continue }
         for n in a.list(bases) {
@@ -353,6 +359,7 @@ pub fn Checker.listed_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32>
         }
     }
     c.ops.listed.insert(sym, types.clone())
+    c.end_basing(a)
     types
 }
 
