@@ -37,8 +37,8 @@
   where `text` was assigned to the function `check`, is taken and says what `x` is. It was the error TS2775.
 - With a `target` before ES2016, `"use strict"` beside parameters that are more than names is taken, and `**` of two bigints
   is refused. Before ES2017 nothing of a file with `async` functions may be called `Promise`. All as with roblox-ts.
-- The errors for some code that roblox-ts refuses as well are now the same as there: getters in an object literal, a `var` beside a
-  parameter of its name, `import defer`, `using` behind a decorator, and what follows `x.constructor === C`.
+- The errors for some code that roblox-ts refuses as well are now the same as there: getters in an object literal whose type is
+  written, a `var` beside a parameter of its name, `import defer`, `using` behind a decorator, and what follows `x.constructor === C`.
 - Bloodmoon no longer crashes on a loop that nothing reaches, on `for (const a of a)`, and when it says why a tuple is much too
   long for one with a spread.
 - `bloodmoon lint` has ten more rules, all off until you name them:
