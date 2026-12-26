@@ -109,7 +109,13 @@ pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, 
     let files = checked_in_turn(p.ast, order)
     let groups = if options.deal > 0 { dealt(files, options.hands(), options.deal) } else { split(p.ast, files, options) }
     if groups.len() < 2 { return .None }
-    let c = check.start(p.ast)
+    w.mark(0)
+    let b = check.bind(p.ast)
+    w.mark(1)
+    let graph = check.draw(p.ast, b)
+    w.mark(2)
+    let c = check.start_with(p.ast, move b, move graph)
+    w.mark(3)
     // Only declarations are made from these, and every group would have a copy.
     c.b.files = []
     let s = Signals { is_wrong: std.sync.Atomic.new(false), others: std.sync.Latch.new(groups.len() - 1) }
@@ -148,6 +154,7 @@ priv fn in_order(job: Job, move files: Vec<Lowered>, move more: Vec<Lowered>) ->
 
 /// Checks and lowers the first group, or checks everything once something is wrong.
 priv fn lead(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwatch) -> Grouped needs { std.sys.Clock } {
+    w.mark(10)
     let own = job.groups[0].clone()
     let all = checked_in_turn(p.ast, job.order)
     // How many files of `all` are done.
@@ -159,7 +166,9 @@ priv fn lead(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwat
         next += 1
         if s.is_wrong.load(.Acquire) { break }
     }
+    w.mark(11)
     if finds(p, c) { s.is_wrong.store(true, .Release) } else if !s.is_wrong.load(.Acquire) { s.others.wait() }
+    w.mark(12)
     if s.is_wrong.load(.Acquire) {
         for i in all[next..] {
             let from = w.now()
@@ -174,7 +183,10 @@ priv fn lead(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwat
         s.is_wrong.store(true, .Release)
         return .Anew
     }
-    .Done(lower_all(p, job, 0, move c, s, w))
+    w.mark(13)
+    let made = lower_all(p, job, 0, move c, s, w)
+    w.mark(14)
+    .Done(move made)
 }
 
 /// Works on the groups from `at` on. A task cannot be given a checker, only find one in `held`.
@@ -199,6 +211,7 @@ priv fn follow_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Sign
 
 /// Checks and lowers the group at `at`, unless something is wrong.
 priv fn follow(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Vec<Lowered> needs { std.sys.Clock } {
+    w.mark(10 + 10 * at)
     let stops = for i in job.groups[at] {
         if s.is_wrong.load(.Acquire) { break true }
         let from = w.now()
@@ -207,6 +220,7 @@ priv fn follow(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals,
     } else {
         false
     }
+    w.mark(11 + 10 * at)
     if !stops {
         if !finds(p, c) { c.complete(p.ast, job.groups[at]) }
         if is_faulty(p, job, c, at) {
@@ -215,7 +229,10 @@ priv fn follow(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals,
         }
     }
     s.others.count_down()
-    if stops { [] } else { lower_all(p, job, at, move c, s, w) }
+    w.mark(13 + 10 * at)
+    let made = if stops { [] } else { lower_all(p, job, at, move c, s, w) }
+    w.mark(14 + 10 * at)
+    made
 }
 
 priv fn lower_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Vec<Lowered> needs { std.sys.Clock } {

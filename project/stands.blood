@@ -33,6 +33,7 @@ pub fn build_again(args: Vec<str>, here: str, style: report.Style, own: Option<s
         return build_said(args, here, style, mut held)
     }
     let cores = cores_for(args)
+    let z0 = std.perf.now_ns()
     let (last, unread) = recall(place, cores)
     if last is .Some(said) { return said }
     let clock = std.time.wall_ns()
@@ -41,16 +42,25 @@ pub fn build_again(args: Vec<str>, here: str, style: report.Style, own: Option<s
     let files = pasts_path(args, here)
     if files is .Some(path) && own is .Some(me) { held.load(path, me) }
     let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: true })
+    let z1 = std.perf.now_ns()
     let said = provide { Traced(state.share()), TracedEnv(state.share()), TracedClock(state.share()) } { build_said(args, here, style, mut held) }
+    let z2 = std.perf.now_ns()
     let t = trace_in(move state)
     held.unread.tell(mut t)
     if said.is_ok && files is .Some(path) && own is .Some(me) { let _ = held.save(path, me) }
+    let z3 = std.perf.now_ns()
+    let z4 = z3
+    let z5 = z3
     if began is .Some(from) && t.settle(cores) {
+        z4 = std.perf.now_ns()
         t.sift_stamps(from, clock)
         t.doubt_own_code()
+        z5 = std.perf.now_ns()
         let _ = keep(place, t, said)
     }
-    said
+    let z6 = std.perf.now_ns()
+    if !args.contains("--verbose") { return said }
+    Said { is_ok: said.is_ok, later: said.later.clone(), text: "${said.text}\nclock before the build ( ${(z1 - z0) / 1000000} ms )\nclock the build itself ( ${(z2 - z1) / 1000000} ms )\nclock save the pasts ( ${(z3 - z2) / 1000000} ms )\nclock settle ( ${(z4 - z3) / 1000000} ms )\nclock sift stamps ( ${(z5 - z4) / 1000000} ms )\nclock keep the answers ( ${(z6 - z5) / 1000000} ms )\nclock all until the end ( ${(z6 - z0) / 1000000} ms )" }
 }
 
 /// Builds it, whatever was built before.

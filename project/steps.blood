@@ -17,7 +17,21 @@ priv struct Step {
 
 /// How long each file of a program took to check and to lower, in nanoseconds. Several cores
 /// add to it. Empty when nobody asks, and then the clock is not read.
-pub struct Stopwatch { took: Vec<std.sync.Atomic<u64>> = [] }
+pub struct Stopwatch { took: Vec<std.sync.Atomic<u64>> = [], marks: Vec<std.sync.Atomic<u64>> = [] }
+
+pub fn Stopwatch.mark(w: Stopwatch, at: u64) needs { std.sys.Clock } {
+    let all = w.marks.view_of()
+    if at < all.len() { all[at].store(std.sys.Clock.now(), .Relaxed) }
+}
+
+pub fn Steps.marks(mut s: Steps, notes: Problems, w: Stopwatch, from: u64) {
+    if !s.is_on { return }
+    let all = w.marks.view_of()
+    for i in 0..all.len() {
+        let at = all[i].load(.Relaxed)
+        if at > 0 { s.say(notes, timed("clock mark $i", at - from)) }
+    }
+}
 
 /// Says a step that takes no time.
 pub fn Steps.say(mut s: Steps, notes: Problems, text: str) {
@@ -66,7 +80,7 @@ pub fn Steps.among(s: Steps, text: str) -> str {
 /// A path as the system writes it.
 pub fn native(path: str) -> str { if std.os.windows() { path.replace("/", "\\") } else { path.clone() } }
 
-pub fn Steps.stopwatch(s: Steps, p: Program) -> Stopwatch { if s.is_on { Stopwatch { took: [std.sync.Atomic.new(0u64) for _ in p.ast.files] } } else { Stopwatch {} } }
+pub fn Steps.stopwatch(s: Steps, p: Program) -> Stopwatch { if s.is_on { Stopwatch { took: [std.sync.Atomic.new(0u64) for _ in p.ast.files], marks: [std.sync.Atomic.new(0u64) for _ in 0..60] } } else { Stopwatch {} } }
 
 /// The time to give to [[Stopwatch.stop]], or 0 when nobody asks.
 pub fn Stopwatch.now(w: Stopwatch) -> u64 needs { std.sys.Clock } { if w.took.len() > 0 { std.sys.Clock.now() } else { 0 } }
@@ -97,13 +111,21 @@ pub fn Stopwatch.take_up(w: Stopwatch, p: Program, known: Map<str, u64>) {
 
 /// Checks the files at `some` of `a`, as `check.check_some` does.
 pub fn check_timed(a: syntax.Ast, some: Vec<u64>, w: Stopwatch) -> check.Checker needs { std.sys.Clock } {
-    let c = check.start(a)
+    w.mark(0)
+    let b = check.bind(a)
+    w.mark(1)
+    let graph = check.draw(a, b)
+    w.mark(2)
+    let c = check.start_with(a, move b, move graph)
+    w.mark(3)
     for i in some {
         let from = w.now()
         c.check_file(a, i)
         w.stop(i, from)
     }
+    w.mark(4)
     c.complete(a, some)
+    w.mark(5)
     c
 }
 

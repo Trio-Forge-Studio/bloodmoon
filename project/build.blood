@@ -109,9 +109,11 @@ priv fn read_rojo(site: Site) -> rojo.Resolver needs { std.sys.Fs } fails { Refu
 }
 
 priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let t0 = std.sys.Clock.now()
     let nodes = read_graph(find_config(cmd)?, cmd, real_path(cmd.here), mut notes)?
     held.steps = Steps { is_on: nodes[nodes.len() - 1].site.options.verbose }
     held.made = []
+    held.steps.done(notes, "clock read the settings", t0)
     for n in nodes {
         held.made.append_move(n.site.outputs())
         held.made.push(n.site.include.clone())
@@ -180,23 +182,29 @@ priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) 
     let site = nodes[at].site.clone()
     // roblox-ts has the paths of the others from TypeScript, which writes them with slashes.
     held.steps.say(notes, "Building project: ${if at + 1 == nodes.len() { native(site.config.path) } else { site.config.path.clone() }}")
+    let t1 = held.steps.now()
     let o = outputs_of(nodes, at, false)?
     o.set_configs(true)?
+    held.steps.done(notes, "clock outputs and rojo", t1)
     let made = try { compile(site, behind_of(nodes, at), Map.new(), site.translator(), mut held, mut o, mut notes)? } catch {
         Refused { text, files, problems } => {
             o.set_configs(false)?
             fail Refused { text, files, problems }
         }
     }
+    let t2 = held.steps.now()
     held.unread.end()
     let infos = build_infos(site.config, site.out)
     if infos.len() > 1 { forget(infos[1], made.files, o.loses())? }
     remove_stale(made.stale)?
+    held.steps.done(notes, "clock before writing", t2)
     let from = held.steps.now()
     put_files(made.files, site.options.hands())?
     if made.files.len() > 0 { held.steps.done(notes, "writing compiled files", from) }
+    let t3 = held.steps.now()
     o.sync()?
     o.list_new(made.files)
+    held.steps.done(notes, "clock after writing", t3)
 }
 
 /// Where each source goes.
@@ -301,7 +309,9 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
 
 priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems, mut secrets: Vec<str>) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let c = site.config.clone()
+    let t1 = held.steps.now()
     let (known, ahead, leaving) = begin_reading(site, unwritten, mut held)?
+    held.steps.done(notes, "clock begin reading (packages)", t1)
     let given = known.0.files.len()
     let finder = Finder.new(c)
     finder.others = behind.others.clone()
@@ -336,10 +346,15 @@ priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, tra
     // A transformer has the program read again.
     let again: Option<library.Loader> = if c.transformers.len() > 0 { .Some(known.1.clone()) } else { .None }
     held.left = 0
+    let t2 = held.steps.now()
     let p = read_program(c, mut finder, move known.0, move known.1, Map.new(), false, move ahead, Leaving {})?
+    held.steps.done(notes, "clock read program", t2)
+    for i in 0..p.clocks.len() { held.steps.say(notes, "clock reading ${["files", "parse", "join", "find", "packages after", "links", "turns", "-"][i]} ( ${p.clocks[i] / 1000000} ms )") }
     let made = try compile_program(site, behind, translator, again, given, mut p, mut finder, mut held, mut o, mut notes, mut secrets)
+    let t3 = held.steps.now()
     if made is .Ok(_) && std.mem.replace(mut p.built, .None) is .Some(built) { held.built.insert(c.path.clone(), built) }
     held.keep(c.path, move p.ast, given, Map.new())
+    held.steps.done(notes, "clock keep", t3)
     match move made {
         .Ok(files) => files
         .Err(why) => fail why
@@ -349,6 +364,7 @@ priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, tra
 /// Makes the Luau of the files of `p`, whose first `given` files are not the project's. With
 /// `again`, a transformer changes the program first, and that reads more.
 priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator, again: Option<library.Loader>, given: u64, mut p: Program, mut finder: Finder, mut held: Held, mut o: Outputs, mut notes: Problems, mut secrets: Vec<str>) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
+    let c0 = held.steps.now()
     let c = site.config.clone()
     let wrong = p.problems.clone()
     if c.is_on("composite") && c.is_off("declaration") { wrong.say("${c.path}: error TS6304: Composite projects may not disable declaration emit.") }
@@ -480,8 +496,12 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         p.built = built.clone()
         wrong.join(p.problems)
     }
+    held.steps.done(notes, "clock compile program, before the order", c0)
+    let c1 = held.steps.now()
     let is_part = onward.some is .Some(_)
     let order = if onward.some is .Some(paths) { places_of(p, paths) } else { in_turn(p, turns) }
+    held.steps.done(notes, "clock in turn", c1)
+    let c2 = held.steps.now()
     let w = held.steps.stopwatch(p)
     w.take_up(p, first_took)
     // Not yet for declarations. What a transformer made is compared as it left it.
@@ -489,7 +509,9 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     // With nothing to compare it with, that is not needed before the check, which begins on one core.
     let is_beside = is_noted && site.options.hands() > 1 && early.len() == 0 && !(held.pasts.get_view(c.path) is .Some(_)) && !p.ast.leaves_some()
     let now: Option<Past> = if onward.is_on { .Some(std.mem.replace(mut onward.now, Past { world: "" })) } else if is_noted && !is_beside { .Some(past_of(site, router, p)) } else { .None }
+    held.steps.done(notes, "clock past of", c2)
     held.anew = order.len()
+    let c3 = held.steps.now()
     let kept: Option<Vec<Lowered>> = if !onward.is_on && now is .Some(known) { held.remake(c.path, known, p, router, site.options, w) } else { .None }
     if kept is .None && early.len() > 0 && wrong.is_clear() { kept = lower_rest(p, order, early, seen, router, site.options, w) }
     if kept is .None && p.ast.leaves_some() { fail stop("a file without its tree is needed") }
@@ -507,6 +529,9 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let unsure: Set<u64> = Set.new()
     let checker = match move grouped {
         .Some(.Done(files)) => {
+            held.steps.done(notes, "clock groups", c3)
+            held.steps.marks(notes, w, c3)
+            let c4 = held.steps.now()
             held.steps.files(notes, p, [f.file for f in files if f.stays is .None], site.here, w)
             for n in 0..files.len() {
                 let i = files[n].file
@@ -532,12 +557,16 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             }
             if now is .Some(known) { held.note_onward(c.path, known, p, onward, digests, unsure) }
             notes.join(wrong)
+            held.steps.done(notes, "clock after the groups", c4)
             return made
         }
         .Some(.Checked(all)) => move all
         // Those of a part are in the order roblox-ts compiles them in after this edit, as all are in a full build.
         _ => check_timed(p.ast, if is_part { order.clone() } else { checked_in_turn(p.ast, order) }, w)
     }
+    held.steps.done(notes, "clock one checker", c3)
+    held.steps.marks(notes, w, c3)
+    let c5 = held.steps.now()
     let found = placed(checker.diags, mut wrong)
     // Only the files being compiled may not silence TypeScript.
     for i in 0..p.ast.files.len() {
@@ -570,6 +599,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         }
         checker = move done.checker
     }
+    held.steps.done(notes, "clock lowering", c5)
     held.steps.files(notes, p, order, site.here, w)
     wrong.settle()?
     for i in p.order {
