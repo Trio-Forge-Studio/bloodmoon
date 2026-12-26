@@ -34,12 +34,31 @@ test "what moved stays in the file until it is accepted" {
 }
 
 test "a macro is known again in a file of another name" {
+    // Its list changed at the same time.
     let old = [one("pack<A>", "a.ts", "{ 1, 2 }"), one("pack<A>", "b.ts", "{ 3, 4 }")]
-    let moved = weigh(old, [true, true], [met("pack<A>", "b.ts", "{ 3, 4 }", 0), met("pack<A>", "c.ts", "{ 2, 1 }", 0)], false)
-    assert moved.moved.len() == 1 && moved.moved[0].0 == 1
+    let now = [met("pack<A>", "b.ts", "{ 3, 4 }", 0), met("pack<A>", "c.ts", "{ 2, 1 }", 0)]
+    let told = weigh(old, [true, true], now, false)
+    assert told.moved == [(1, "{ 1, 2 }", "{ 2, 1 }")] && told.unsure.len() == 0
     // `a.ts` may still have it, where this build did not look.
-    assert weigh(old, [false, true], [met("pack<A>", "b.ts", "{ 3, 4 }", 0), met("pack<A>", "c.ts", "{ 2, 1 }", 0)], false).kept.len() == 3
+    assert weigh(old, [false, true], now, false).kept.len() == 3
     // Several of the same words in one file go by what they hold.
     let twice = [one("pack", "a.ts", "{ 1, 2 }"), one("pack", "a.ts", "{ 2, 1 }")]
     assert weigh(twice, [true, true], [met("pack", "a.ts", "{ 2, 1 }", 0), met("pack", "a.ts", "{ 1, 2 }", 5)], false).moved.len() == 0
+}
+
+test "where several files can be meant, that is said" {
+    let old = [one("pack<A>", "a.ts", "{ 1, 2 }"), one("pack<A>", "b.ts", "{ 3, 4 }")]
+    let now = [met("pack<A>", "c.ts", "{ 2, 1 }", 0), met("pack<A>", "d.ts", "{ 4, 3 }", 0)]
+    let told = weigh(old, [true, true], now, false)
+    assert told.moved.len() == 0 && told.unsure == [(0, ["a.ts", "b.ts"]), (1, ["a.ts", "b.ts"])]
+    // So it is again at the next build.
+    assert told.kept == old
+    let taken = weigh(old, [true, true], now, true)
+    assert taken.unsure.len() == 0 && taken.kept == [now[0].at.clone(), now[1].at.clone()]
+    // A folder of another name, with nothing changed in it.
+    let same = weigh(old, [true, true], [met("pack<A>", "x/a.ts", "{ 1, 2 }", 0), met("pack<A>", "x/b.ts", "{ 3, 4 }", 0)], false)
+    assert same.unsure.len() == 0 && same.moved.len() == 0 && same.kept[0].file == "x/a.ts"
+    // Nothing moved, whichever it was.
+    let more = weigh([old[0].clone()], [true], [met("pack<A>", "c.ts", "{ 1, 2, 3 }", 0), met("pack<A>", "d.ts", "{ 1, 2, 4 }", 0)], false)
+    assert more.unsure.len() == 0 && more.kept.len() == 2
 }

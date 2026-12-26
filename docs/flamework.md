@@ -79,8 +79,9 @@ build in a terminal says once that there is nothing to compare with.
 **`bloodmoon.lists.json`** (`project/lists.blood`) is for a project that saves such data. `bloodmoon lists` begins it beside
 `tsconfig.json`, with a line for each such macro: its name with its type arguments, its file, and the lists. Each build then compares with
 it. New macros, macros that are gone and members added after the others are taken over in silence. A list that moved is told of, and stays
-in the file as it was, until `bloodmoon lists --accept`. A macro is known by its name, its type arguments and its file, or without the file when
-that is gone, so a file can get another name. Where `CI` is set, nothing is written, and `bloodmoon lists` ends with 1 when a list moved.
+in the file as it was, until `bloodmoon lists --accept`. A macro is known by its name, its type arguments and its file. When
+that file no longer has it, it is known without the file, so one can get another name; where several could be meant, the build says so and
+waits for `--accept`. Where `CI` is set, nothing is written, and `bloodmoon lists` ends with 1 when a list moved.
 
 **Guards.** `t` is imported from `@rbxts/t`, or used as the file already imports it, under
 another name if `t` is taken.

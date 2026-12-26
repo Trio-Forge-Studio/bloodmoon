@@ -34,23 +34,25 @@ pub struct Weighed {
     pub moved: Vec<(u64, str, str)> = []
     /// Those the file knew before.
     pub known: Vec<u64> = []
+    /// Which macro met may have been in one of several files that no longer have it, and in which.
+    pub unsure: Vec<(u64, Vec<str>)> = []
 }
 
 /// Compares the macros in the file with those that a build came by. `gone` says of each in `old` whether it would have come by it
-/// if it were still in its file. What moved stays as it was, unless `accepts`.
+/// if it were still in its file. What moved stays as it was, unless `accepts`. So does what may have.
 pub fn weigh(old: Vec<Numbered>, gone: Vec<bool>, now: Vec<Met>, accepts: bool) -> Weighed {
     let out = Weighed {}
     let taken = [false for _ in old]
     let pairs: Vec<Option<u64>> = [Option<u64>.None for _ in now]
-    // The nearest first: a file can have several macros of the same words, and get another name.
-    for round in 0..4 {
+    // The nearest first: a file can have several macros of the same words.
+    for round in 0..3 {
         for i in 0..now.len() {
             if pairs[i] is .Some(_) { continue }
             for j in 0..old.len() {
                 if taken[j] || old[j].name != now[i].at.name { continue }
                 let is_there = old[j].file == now[i].at.file
                 let is_same = old[j].lists == now[i].at.lists
-                let fits = if round == 0 { is_there && is_same } else if round == 1 { is_there } else if round == 2 { is_same && gone[j] } else { gone[j] }
+                let fits = if round == 0 { is_there && is_same } else if round == 1 { is_there } else { is_same && gone[j] }
                 if !fits { continue }
                 taken[j] = true
                 pairs[i] = .Some(j)
@@ -58,23 +60,45 @@ pub fn weigh(old: Vec<Numbered>, gone: Vec<bool>, now: Vec<Met>, accepts: bool) 
             }
         }
     }
+    // Then by the name alone, where only one can be meant.
     for i in 0..now.len() {
+        if pairs[i] is .Some(_) { continue }
+        let name = now[i].at.name.clone()
+        let from = [j for j in 0..old.len() if !taken[j] && gone[j] && old[j].name == name]
+        if from.len() == 0 { continue }
+        let to = [k for k in 0..now.len() if pairs[k] is .None && now[k].at.name == name]
+        if from.len() == 1 && to.len() == 1 {
+            taken[from[0]] = true
+            pairs[i] = .Some(from[0])
+        } else if !accepts && (from.any { j => to.any { k => old[j].moves(now[k].at) is .Some(_) } }) {
+            out.unsure.push((i, [old[j].file.clone() for j in from]))
+        }
+    }
+    for i in 0..now.len() {
+        if out.unsure.any({ u => u.0 == i }) { continue }
         let next = now[i].at.clone()
         if pairs[i] is .Some(j) {
             out.known.push(i)
-            for k in 0..std.num.min(old[j].lists.len(), next.lists.len()) {
-                let .Some(found) = moved(old[j].lists[k], next.lists[k]) else { continue }
+            if old[j].moves(next) is .Some(found) {
                 out.moved.push((i, found.0.clone(), found.1.clone()))
                 if !accepts { next = old[j].clone() }
-                break
             }
         }
         if !out.kept.contains(next) { out.kept.push(move next) }
     }
     for j in 0..old.len() {
-        if !taken[j] && !gone[j] && !out.kept.contains(old[j]) { out.kept.push(old[j].clone()) }
+        let is_awaited = out.unsure.any { u => now[u.0].at.name == old[j].name }
+        if !taken[j] && (!gone[j] || is_awaited) && !out.kept.contains(old[j]) { out.kept.push(old[j].clone()) }
     }
     out
+}
+
+/// The first list of `n` with members in other places in `next`, as both have it.
+priv fn Numbered.moves(n: Numbered, next: Numbered) -> Option<(str, str)> {
+    for k in 0..std.num.min(n.lists.len(), next.lists.len()) {
+        if moved(n.lists[k], next.lists[k]) is .Some(found) { return .Some(found) }
+    }
+    .None
 }
 
 /// Whether two members of a union, or more, stand one after the other somewhere in the table `text`.
@@ -215,7 +239,10 @@ pub fn tell_lists(site: Site, made: Made, old: Option<Vec<Numbered>>, accepts: b
         for m in next.moved {
             notes.say("warning bloodmoon: ${now[m.0].shown}: `${now[m.0].at.name}` is given a list whose members have moved. In $LISTS_FILE it is ${shortened(m.1)}, and now it is ${shortened(m.2)}. Data that was saved by their places is read wrongly now. Once that is seen to: bloodmoon lists --accept")
         }
-        held.moved += next.moved.len()
+        for u in next.unsure {
+            notes.say("warning bloodmoon: ${now[u.0].shown}: `${now[u.0].at.name}` may be given a list whose members have moved. $LISTS_FILE has it in ${std.text.join(u.1, " and ")}, which no longer have it, and Bloodmoon cannot tell which of these this was. After bloodmoon lists --accept, git shows what changed in $LISTS_FILE.")
+        }
+        held.moved += next.moved.len() + next.unsure.len()
     }
     let known: Set<str> = Set.new()
     for i in next.known { known.insert("${now[i].path}:${now[i].start}") }
