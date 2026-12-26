@@ -1,0 +1,76 @@
+# TypeScript's own tests, compiled by roblox-ts and by a program that a run of the checks built:
+#   gh workflow run typescript.yml -f run=RUN            how many come out the same
+#   gh workflow run typescript.yml -f run=RUN -f against=OTHER   also which tests differ between the two programs
+# It takes about five minutes; what roblox-ts made of them is kept for the next run. All that differs is an
+# artifact for a week. No pull request needs it: start it for one that changes what the checker does with types.
+#
+# Only somebody who may write here can start it, so RUN is for them to choose. Never that of a stranger's
+# pull request: it would run their program.
+name: TypeScript's own tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The run of the checks that built the program
+        required: true
+      against:
+        description: Another, to compare with
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  tests:
+    name: TypeScript's own tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node oracle/setup.mjs
+      - name: Get the programs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+          AGAINST: ${{ inputs.against }}
+        run: |
+          gh run download "$RUN" -n bloodmoon-linux -D programs/run
+          if [ -n "$AGAINST" ]; then gh run download "$AGAINST" -n bloodmoon-linux -D programs/against; fi
+          chmod +x programs/*/bloodmoon
+      # What roblox-ts makes of a test stays the same until the pin moves.
+      - id: store
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: oracle/typescript
+          key: typescript-${{ hashFiles('oracle/package.json', 'golden/typescript.mjs') }}
+          restore-keys: typescript-
+      - name: node golden/typescript.mjs
+        run: |
+          for one in programs/*; do
+            node golden/typescript.mjs --exe="$PWD/$one/bloodmoon" | tee "$one/counts.txt"
+            mv oracle/typescript-differs.txt "$one/differs.txt"
+            { echo "**$(basename "$one")**"; echo; echo '```'; cat "$one/counts.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+      - if: ${{ steps.store.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: oracle/typescript
+          key: typescript-${{ hashFiles('oracle/package.json', 'golden/typescript.mjs') }}
+      - name: What is not the same in both
+        if: ${{ inputs.against }}
+        # `diff` answers 1 when they differ.
+        run: |
+          diff programs/against/differs.txt programs/run/differs.txt > programs/changed.txt || [ $? -eq 1 ]
+          head -400 programs/changed.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: typescript-tests
+          path: |
+            programs/*.txt
+            programs/*/*.txt
+          retention-days: 7
+          if-no-files-found: error

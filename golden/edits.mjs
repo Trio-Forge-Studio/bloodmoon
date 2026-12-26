@@ -324,8 +324,8 @@ try {
 		addedTo.add(addition.to);
 		const last = now;
 		now = source();
-		// An edit can leave every file as it was, and then nobody who watches builds.
-		if (watches && n > 0 && now.size === last.size && [...now].every(([f, t]) => last.get(f) === t)) continue;
+		// An edit can say what was there already. Nobody who watches builds then.
+		if (watches && n > 0 && now.size === last.size && [...now].every(([f, text]) => last.get(f) === text)) continue;
 		const [one, other] = await Promise.all(sides.map(s => s.build(now)));
 		if (JSON.stringify(globals) !== was) isLate = isNew = true;
 		if (JSON.stringify(addition) !== wasAdded) isNew = true;

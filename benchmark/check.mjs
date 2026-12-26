@@ -21,12 +21,12 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { BENCH, GAME, STACKS, assemble } from "./lib/assemble.mjs";
+import { BENCH, GAME, assemble } from "./lib/assemble.mjs";
+import { keepLatest, once, packages } from "./lib/kept.mjs";
 import { cacheRoot } from "./lib/references.mjs";
 
 const STACK = "ts5-dev";
 const REPO = path.resolve(BENCH, "..");
-const WINDOWS = process.platform === "win32";
 const started = Date.now();
 
 const [args, extras] = (all => {
@@ -72,37 +72,12 @@ function hashTree(dir, h = hash(), rel = "") {
 	return h;
 }
 
-/** Builds `final` with `make(tmp)` in a folder of its own, then moves it in place, so that two checks at once cannot see half of it. */
-function once(final, make) {
-	if (fs.existsSync(final)) return final;
-	const tmp = `${final}.tmp-${process.pid}`;
-	fs.rmSync(tmp, { recursive: true, force: true });
-	fs.mkdirSync(tmp, { recursive: true });
-	make(tmp);
-	try {
-		fs.renameSync(tmp, final);
-	} catch (error) {
-		// Another check made it first.
-		fs.rmSync(tmp, { recursive: true, force: true });
-		if (!fs.existsSync(final)) throw error;
-	}
-	return final;
-}
-
 function run(file, argv, options = {}) {
 	return spawnSync(file, argv, { encoding: "utf8", maxBuffer: 1 << 28, ...options });
 }
 
 // 1. The packages, once for each lockfile.
-const stackFiles = ["package.json", "package-lock.json", ".npmrc"];
-const stackKey = stackFiles.reduce((h, f) => h.update(fs.readFileSync(path.join(STACKS, STACK, f))), hash()).digest("hex").slice(0, 16);
-const stackDir = once(path.join(cacheRoot, "stacks", `${STACK}-${stackKey}`), tmp => {
-	console.log(`check: installing the packages of ${STACK} in ${cacheRoot} (once)`);
-	for (const f of stackFiles) fs.copyFileSync(path.join(STACKS, STACK, f), path.join(tmp, f));
-	const npm = run("npm", ["ci", "--no-audit", "--no-fund", "--ignore-scripts"], { cwd: tmp, stdio: "inherit", shell: WINDOWS });
-	if (npm.status !== 0) fail("npm ci failed");
-});
-const modules = path.join(stackDir, "node_modules");
+const { key: stackKey, modules } = packages(STACK, text => console.log(`check: ${text}`), fail);
 
 const workRoot = path.join(cacheRoot, "work");
 // What an interrupted check left, a day or more ago.
@@ -163,14 +138,7 @@ function reference(variant) {
 			}
 		});
 		fs.rmSync(dir, { recursive: true, force: true });
-		// Keep the five latest of each variant, for the other checkouts.
-		const old = fs
-			.readdirSync(root)
-			.filter(name => name.startsWith(`${variant}-`) && !name.includes(".tmp-"))
-			.map(name => ({ name, time: fs.statSync(path.join(root, name)).mtimeMs }))
-			.sort((a, b) => b.time - a.time)
-			.slice(5);
-		for (const { name } of old) fs.rmSync(path.join(root, name), { recursive: true, force: true });
+		keepLatest(root, `${variant}-`);
 	}
 	return outputs(final);
 }

@@ -3,7 +3,7 @@ namespace check
 
 /// The kinds of value that never overlap with one another, for intersections.
 @derive(Copy, Eq)
-priv enum Domain { Text, Number, BigInt, Boolean, Symbol, Void, Null, NonPrimitive, Object, Empty, Other }
+priv enum Domain { Text, Number, BigInt, Boolean, Symbol, Void, Undefined, Null, NonPrimitive, Object, Empty, Other }
 
 /// Whether `id` is `{}`: written so, under the name of an alias, or as an empty literal.
 pub fn Types.is_hollow(t: Types, id: u32) -> bool {
@@ -24,7 +24,8 @@ priv fn Types.domain(t: Types, id: u32) -> Domain {
         .BigInt | .BigLit { .. } => .BigInt
         .BoolLit { .. } => .Boolean
         .Symbol | .UniqueSym { .. } => .Symbol
-        .Void | .Undefined => .Void
+        .Void => .Void
+        .Undefined => .Undefined
         .Null => .Null
         .NonPrimitive => .NonPrimitive
         .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .Space { .. } => .Object
@@ -35,12 +36,14 @@ priv fn Types.domain(t: Types, id: u32) -> Domain {
 /// Whether values of the two domains can never be the same.
 priv fn disjoint(x: Domain, y: Domain) -> bool {
     if x == y || x is .Other || y is .Other { return false }
-    let x_null = x is .Void | .Null
-    let y_null = y is .Void | .Null
+    if (x is .Void && y is .Undefined) || (x is .Undefined && y is .Void) { return false }
+    let x_null = x is .Undefined | .Null
+    let y_null = y is .Undefined | .Null
     let x_object = x is .Object | .Empty
     let y_object = y is .Object | .Empty
     if x_null || y_null { return true }
-    // A primitive may be branded with an object type; only `object` excludes it.
+    // A primitive may be branded with an object type; only `object` excludes it. So may `void`: `void & {}` is
+    // a type of its own.
     !x_object && !y_object
 }
 
@@ -234,7 +237,7 @@ priv fn Types.drop_wider(t: Types, mut kept: Vec<u32>) {
     for i in kept {
         let wider = for other in kept {
             if other == i { continue }
-            if i == DEFINED && !(t.domain(other) is .Other | .Empty) { break true }
+            if i == DEFINED && !(t.domain(other) is .Other | .Empty | .Void) { break true }
             if i is STR | NUM | BIGINT | SYMBOL && t.primitive_of(other) == i { break true }
             if i == VOID && is_undefined(other) { break true }
         } else {
@@ -260,4 +263,12 @@ test "intersections distribute, absorb and exclude" {
     assert t.intersection([t.union([STR, UNDEFINED]), DEFINED]) == STR
     assert t.intersection([UNKNOWN, DEFINED]) == DEFINED
     assert t.intersection([NON_PRIMITIVE, STR]) == NEVER
+    // What a function without a result gives is no value, but not `never` either.
+    assert t.show(t.intersection([VOID, DEFINED])) == "void & {}"
+    assert t.show(t.intersection([t.union([VOID, x, NULL]), DEFINED])) == "\"x\" | (void & {})"
+    assert t.intersection([VOID, UNDEFINED]) == UNDEFINED
+    assert t.intersection([VOID, UNDEFINED, DEFINED]) == NEVER
+    assert t.intersection([VOID, NULL]) == NEVER
+    assert t.intersection([VOID, STR]) == NEVER
+    assert t.intersection([VOID, NON_PRIMITIVE]) == NEVER
 }

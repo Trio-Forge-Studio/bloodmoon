@@ -76,6 +76,67 @@ It keeps what it needs in one folder per machine, shared by every checkout:
 After the first run, a check takes a few seconds: four Bloodmoon builds. It needs Node and npm, and
 runs the same in Git Bash on Windows and on Linux.
 
+## The comparison before a release
+
+```sh
+node benchmark/since.mjs --run RUN                  # the program of that run of packages.yml against the latest on npm
+node benchmark/since.mjs --program PATH --old PATH  # any two programs, built the same way
+```
+
+It says whether Bloodmoon got slower since the last release: small and medium, plain, and small with Flamework, 24 full builds of each
+program in turns (A B C, C B A), with `--cores 1` and held to one core. It compares their CPU time. For a person to run, on Linux; the steps of a
+release (`npm/README.md`) say when, and what to do then.
+
+- **What is compared** is the mean of the faster half of the builds. Other work only ever adds to a build, so the slower half says more of the machine.
+- **The range beside each figure** says how sure it is: 97 of 100 draws from the same builds lie in it.
+- **The old program takes part twice**, under two names, so each run shows what the machine makes up.
+- **Exit 1, slower:** over 3 %, and the whole range is over 1 % and over what the two old rows differ by.
+- **Exit 0, not slower:** at most 3 %, and the range ends at 4 % at most.
+- **Exit 3, cannot tell:** neither, after up to four times as many builds. **Exit 2:** nothing was measured.
+- Peak memory is said, and stands out when it grew by more than 5 %. It fails nothing.
+- **Instructions** are said where `perf` may count them. They come the same to 0.01 % on the busiest machine, so a small change of the code shows at
+  once. But fewer instructions are not less time, so they decide nothing. They grow with the length of the project's path: compare them within
+  one call only.
+- **How often it is right:** the program of alpha.3 against itself came out "not slower" in all 6 games that were measured to the end, after 24 to 72
+  turns. Drawn again and again from kept builds, a program against itself was "not slower" in 90 to 100 of 100 games and "slower" in 2 at most; one
+  that is 5 % slower was found in 87 to 100, one that is 3 % slower, just at the limit, in 41 to 68.
+- It takes about 4 minutes when every game is told after 24 or 48 turns, and up to about 12.
+
+**Level** is more than "not slower": a program that takes 2.5 % more time and 4 % more memory still passes above. `--level` asks for less than 1.5 %
+more CPU time and less than 1 % more memory in four games, small and medium, plain and with Flamework v1:
+
+```sh
+node benchmark/since.mjs --level DIR --run RUN --against VERSION --games small-plain   # adds 96 turns of a game to DIR, and says what DIR tells
+node benchmark/since.mjs --level DIR                                                   # measures nothing, says what DIR tells
+```
+
+- It takes 96 turns of each game, and 192 of small plain: two calls, best at different hours. That is about 25 minutes in all.
+- The answer is that of every build in DIR. Each series is compared within itself, and counts by its turns. Builds of other programs or of another
+  machine are refused.
+- Exit 0: level in all four games. Exit 1: not level, and it names the game and by how much. Exit 3: not known yet, and it names what is still to be
+  measured. The time that passes is said beside it and decides nothing.
+- The answer holds for one machine in one state. How much more memory a program takes than another moves with the settings of the system, such as how
+  it gives out large pages: when they were changed, begin again in another folder.
+- Drawn from kept builds, with these turns a level program is called slower in 2 to 4 of 100 games, and one that is 3 % slower is called level in
+  as many at most.
+
+GitHub's machines can tell it too, and so without the settings of ours. `.github/workflows/level.yml` does the same there, in several jobs, and
+fails when the program is not level or that is not known:
+
+```sh
+gh workflow run level.yml -f new="--run RUN" -f against=VERSION   # or new="--npm VERSION"; -f jobs=2 for a first look
+```
+
+- Each job gets another machine and is compared within itself: 48 turns of the four games, in 4 to 7 minutes. It says processor, protections of the
+  kernel, large pages and page faults, as what a page fault costs differs between them.
+- A program against itself came out within 0.4 % in every one of four jobs, and within 0.2 % in all together. But of a program that is slower, two
+  machines with the same processor said 6.0 and 7.1 %. So four jobs are the rule. Two are enough for a first
+  look, but not when that comes out between 0.5 and 2.5 %.
+- Each job takes one of the 20 places that all our checks share.
+
+The two programs are to be built the same way: that of npm has profile data, which a plain `blood build --release` has not. With
+`--run` they are.
+
 ## The game
 
 | Where | What |
