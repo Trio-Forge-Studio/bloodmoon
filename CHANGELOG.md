@@ -9,6 +9,10 @@
 - `void & {}`, also written `NonNullable<void>`, and `void & { mark: 1 }` are types of their own and no longer `never`, and
   `Required` takes `void` away with `undefined`, as in TypeScript. With Flamework, a guard for such a type was an error or refused
   `nil`, and one for `Required<{ a?: void }>` asked that `a` is `nil`.
+- A method that does not use a type parameter of its class or interface is one type for every argument, as in TypeScript. Between
+  two such types, as `Pair<string, number>["first"]` and `Pair<string, boolean>["first"]`, a union has one member and no longer
+  two that look alike: in declarations, in messages and in the guards that Flamework makes, `t.callback` instead of
+  `t.union(t.callback, t.callback)`.
 - The guard for `NonNullable<Enum.Axis>` lists the items of the enum, as with roblox-ts. It took any item of it, also one that a later
   Roblox adds.
 - `bloodmoon lint` has two more of typescript-eslint's rules that ask for types, off until you name them:

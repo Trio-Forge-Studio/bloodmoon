@@ -1,0 +1,57 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// TypeScript makes a method once for all that it does not use: `first(x: A): void` of `Pair<A, B>` is one type for every `B`.
+// `getObjectTypeInstantiation` leaves out what `isTypeParameterPossiblyReferenced` finds nowhere in it.
+
+/// The places in `params` of those that the method `id` depends on. `.None` when it depends on all, or is no method.
+pub fn Checker.method_uses(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>) -> Option<Vec<u64>> {
+    let .Object(at) = c.t.kinds[id] else { return .None }
+    if c.t.shapes[at].calls.len() == 0 || c.t.shapes[at].props.len() > 0 { return .None }
+    let node = c.t.sigs[c.t.shapes[at].calls[0]].node
+    if !(a.nodes[a.parent(node)].data is .MMethod { .. } | .CMethod { .. } | .MethodDef { .. }) { return .None }
+    let out: Vec<u64> = []
+    for i in 0..params.len() {
+        let key = (id, params[i])
+        let depends = if c.ops.depends.lookup(key) is .Some(known) { known } else {
+            let found = c.t.mentions(id, [params[i]]) || c.always_depends(a, node, params[i])
+            c.ops.depends.insert(key, found)
+            found
+        }
+        if depends { out.push(i) }
+    }
+    if out.len() == params.len() { .None } else { .Some(out) }
+}
+
+/// Whether TypeScript takes the method `node` to use `param` without looking: the parameter has several declarations, there is a
+/// block between the two, or the return type comes from a body.
+priv fn Checker.always_depends(c: Checker, a: syntax.Ast, node: u32, param: u32) -> bool {
+    let .Param { sym, .. } = c.t.kinds[param] else { return false }
+    if sym.to_u64() >= c.b.syms.len() || c.b.syms[sym].decls.len() == 0 { return false }
+    let decls: view Vec<u32> = c.b.syms[sym].decls
+    let around = decls.any { d => a.nodes[a.parent(d)].start <= a.nodes[node].start && a.nodes[a.parent(d)].end >= a.nodes[node].end && a.file_of(d) == a.file_of(node) }
+    if decls.len() > 1 { return around }
+    if !around { return false }
+    if returns_body(a, node) { return true }
+    let home = a.parent(decls[0])
+    let at = a.parent(node)
+    while at != home && a.parent(at) != at {
+        if a.nodes[at].data is .Block { .. } { return true }
+        at = a.parent(at)
+    }
+    false
+}
+
+/// Whether the method `node`, or one it is an overload of, has a body and no return type written down.
+priv fn returns_body(a: syntax.Ast, node: u32) -> bool {
+    if a.nodes[node].data is .Func { ret: .None, body: .Some(_), .. } { return true }
+    let method = a.parent(node)
+    let .CMethod { key, .. } = a.nodes[method].data else { return false }
+    let .Class { members, .. } = a.nodes[a.parent(method)].data else { return false }
+    for m in members {
+        let .CMethod { key: other, func, .. } = a.nodes[m].data else { continue }
+        if a.text(other) != a.text(key) { continue }
+        if a.nodes[func].data is .Func { ret: .None, body: .Some(_), .. } { return true }
+    }
+    false
+}
