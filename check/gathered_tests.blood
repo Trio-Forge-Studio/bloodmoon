@@ -1,0 +1,28 @@
+namespace check
+
+// What is kept of a type must not be what was seen of it halfway.
+
+test "what can be called is kept, but not while bases or a bound are still being worked out" {
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", "interface Base { (n: number): string; new (n: number): string }\ninterface Own extends Base {}\n")?
+    let c = start(a)
+    let sym = c.b.files[0].types.lookup("Own") ?? NO_SYM
+    assert sym != NO_SYM
+    let own = c.t.reference(sym, "Own", [])
+    // As `bases_of` leaves it while it reads what `Own` extends.
+    c.bases.insert(sym, [])
+    c.ops.halfway += 1
+    assert c.calls_of(a, own).len() == 0
+    assert c.news_of(a, own).len() == 0
+    c.ops.halfway -= 1
+    let _ = c.bases.remove(sym)
+    // And as `bound` leaves a type parameter while it reads what that extends.
+    c.t.reading += 1
+    assert c.calls_of(a, own).len() == 1
+    c.t.reading -= 1
+    assert !c.ops.calls.contains(own)
+    assert c.calls_of(a, own).len() == 1
+    assert c.news_of(a, own).len() == 1
+    assert c.ops.halfway == 0
+    assert c.ops.calls.contains(own)
+    assert c.ops.news.contains(own)
+}

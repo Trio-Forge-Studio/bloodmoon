@@ -317,8 +317,10 @@ priv fn Checker.read_bases(mut c: Checker, a: syntax.Ast, sym: u32) {
     if !c.bases.contains(sym) {
         // A base may be read while the bases themselves are worked out.
         c.bases.insert(sym, [])
+        c.ops.halfway += 1
         c.ops.basing += 1
         let types = c.straight_bases(a, sym)
+        c.ops.halfway -= 1
         c.bases.insert(sym, types.clone())
         // `is_lib_type` follows them all the way up.
         for t in types {
@@ -738,15 +740,15 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
     }
 }
 
-pub fn Checker.calls_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> { c.sigs_of(a, ty, false, ty) }
+pub fn Checker.calls_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> { c.kept_sigs(a, ty, false) }
 
 /// Whether `ty` can be called, without working out how.
 pub fn Checker.can_call(mut c: Checker, a: syntax.Ast, ty: u32) -> bool { c.puts_off(a, ty) || c.calls_of(a, ty).len() > 0 }
 
 /// The signatures `new` can use.
-pub fn Checker.news_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> { c.sigs_of(a, ty, true, ty) }
+pub fn Checker.news_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> { c.kept_sigs(a, ty, true) }
 
-priv fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self_ty: u32) -> Vec<u32> {
+pub fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self_ty: u32) -> Vec<u32> {
     let kind = c.t.kinds[ty].clone()
     match kind {
         .Object(shape) => if news { c.t.shapes[shape].news.clone() } else { c.t.shapes[shape].calls.clone() }
@@ -767,7 +769,7 @@ priv fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self
             if held is .Some(known) { return known }
             let lists: Vec<Vec<u32>> = []
             for i in items {
-                lists.push(if !news && c.is_function_type(i) { [c.any_call()] } else { c.sigs_of(a, i, news, i) })
+                lists.push(if !news && c.is_function_type(i) { [c.any_call()] } else { c.kept_sigs(a, i, news) })
                 if lists[lists.len() - 1].len() == 0 { return [] }
             }
             if lists.len() == 0 { return [] }
@@ -788,10 +790,8 @@ priv fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self
     }
 }
 
-/// The index signatures of `ty`.
-pub fn Checker.indexes_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Index> { c.indexes_for(a, ty, ty) }
-
-priv fn Checker.indexes_for(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32) -> Vec<Index> {
+/// The index signatures of `ty`, or of what `self_ty` extends.
+pub fn Checker.indexes_for(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32) -> Vec<Index> {
     let kind = c.t.kinds[ty].clone()
     match kind {
         .Object(shape) => shape_indexes(c.t.shapes[shape])
