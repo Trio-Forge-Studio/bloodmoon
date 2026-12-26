@@ -9,6 +9,8 @@ export const profiles = {
 	bloodmoon: [repo, npm],
 	publisher: ["https://github.com/Trio-Forge-Studio", "https://www.roblox.com/communities/34848761/Trio-Forge"],
 };
+/** Our site in Cloudflare's Web Analytics. Not a secret: it stands in every page. */
+export const analyticsToken = "e9f276c0135a4cb6b55945a29fe2eba0";
 export const docs = {
 	introduction: "/docs/introduction/",
 	installation: "/docs/installation/",
