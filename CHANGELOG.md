@@ -4,17 +4,19 @@
 
 - Larger projects build faster: Bloodmoon now checks a program on one to three cores, by its size, on every system. Until now
   Linux used one, and Windows several only for larger projects. **It takes more memory for that.**
-  <!-- Open: the figures of these two points are of plain builds. Performance's final ones, time and memory together, replace them. -->
-  - On Linux, against one core, a full build took 23 % less time with 37 % more memory for a game of 195 files, 33 % less with 32 %
-    more for 594 files, and 37 % less with 25 % more for 2,401 files.
+  - On Linux, a full build of our three benchmark games without Flamework, of 195, 594 and 2,401 files, takes 30 to 45 % less time than
+    with alpha.5, and 17 to 33 % more memory. Against `--cores 1` it is 22 to 37 % less time for 33 to 45 % more memory. This was
+    measured on a server with several free cores.
+  <!-- Open: the next point is of a plain build. Performance's final figures for Windows replace it. -->
   - On Windows, the game of 195 files took 337 instead of 454 ms, and 120 instead of 85 MB at its peak.
 
   Smaller projects still take one core, below a hundred files or so. With Flamework most projects gain little or nothing, because
   Flamework's own step has to look at the whole program first, on one core, and that leaves little to share out. The Luau and
   the errors stay the same. If memory is short, `--cores 1` works on one core as before.
 - On Linux, a full build on one core takes 8 to 12 % less processor time and 5 to 14 % less memory than with alpha.5, in our four
-  benchmark games. The memory now grows in larger steps there, which helps where Linux gives large pages to every program, as
-  Debian does. If you set `malloc` yourself, with `MALLOC_TOP_PAD_` or `GLIBC_TUNABLES` for example, your settings are kept.
+  benchmark games. The times above have this in them already. The memory now grows in larger steps there, which helps where Linux
+  gives large pages to every program, as Debian does. If you set `malloc` yourself, with `MALLOC_TOP_PAD_` or `GLIBC_TUNABLES` for
+  example, your settings are kept.
 - An interface or a class may ask for its own members inside a mapped type in what it extends, as
   `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`. That member was `never`, and for a class there was a false
   error, "Type 'Own' recursively references itself as a base type." `Own[number]` in there is no false error TS2537 any more either.
