@@ -17,6 +17,8 @@ pub struct Program {
     pub shown: Map<str, str> = Map.new()
     /// By file: the string that asks for it first.
     pub asked: Map<str, u32> = Map.new()
+    /// The sources that only packages lead to; see `outside.blood`.
+    pub outside: Set<str> = Set.new()
     /// By file that was left out: why it cannot be read.
     pub unread: Map<str, str> = Map.new()
     /// What was known of files that are there without a tree, and of others.
@@ -33,10 +35,10 @@ pub struct Program {
 
 pub struct Reader {
     pub ast: syntax.Ast
-    options: Config
+    pub options: Config
     finder: Finder
-    loader: library.Loader
-    order: Vec<u64> = []
+    pub loader: library.Loader
+    pub order: Vec<u64> = []
     seen: Set<str> = Set.new()
     /// Declaration files, which are parsed once the program's own are.
     later: Vec<str> = []
@@ -48,7 +50,7 @@ pub struct Reader {
     /// The same of the files that were there before.
     given: Map<str, u32> = Map.new()
     /// Every import: the file it is in, its module name, and the file that means.
-    links: Vec<Link> = []
+    pub links: Vec<Link> = []
     /// The same of every `declare module` that adds to a module. It brings no file in.
     pub additions: Vec<Link> = []
     /// Whether what is being read is only there because its package is installed, and the files of which that
@@ -123,6 +125,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
         r.is_spare = false
     }
     r.add_quiet()?
+    let outside = r.outside()
     for one in r.additions {
         let to = one.to.clone()
         to.real = r.names.known(r.copies.one_of(to.real, to.shown))
@@ -185,7 +188,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     }
     let turns = turns_from(above, listed, r.order, c.is_direct())
     finder = move r.finder
-    Program { ast: move r.ast, order: move r.order, turns: move turns, listed: move listed, leads: move above, problems: move r.problems, shown: move shown, asked: move asked, unread: move r.unread, leaving: move r.leaving, copies: move r.copies.others, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
+    Program { ast: move r.ast, order: move r.order, turns: move turns, listed: move listed, leads: move above, problems: move r.problems, shown: move shown, asked: move asked, outside: move outside, unread: move r.unread, leaving: move r.leaving, copies: move r.copies.others, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
 }
 
 priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {
@@ -274,8 +277,6 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
         r.follow(path, imports(apart, 0))?
         return
     }
-    if path.contains("/node_modules/") && r.is_spare { return }
-    if path.contains("/node_modules/") { fail Refused { text: "$path: error: Bloodmoon does not support a package whose types are its source" } }
     if r.lenient {
         let alone = syntax.parse_file(syntax.Ast.new(), path, text) catch {
             syntax.Syntax { at, text: why } => {
