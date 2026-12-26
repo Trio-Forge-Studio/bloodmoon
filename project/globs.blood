@@ -28,6 +28,9 @@ priv fn fits(part: str, name: str) -> bool {
     first_size(part) == size && part[0..size] == name[0..size] && fits(part[size..], name[size..])
 }
 
+/// The same, and faster for the folders above a project, which patterns name as they are.
+priv fn is_taken(part: str, name: str) -> bool { part == name || fits(part, name) }
+
 /// How many bytes the first character of `text` takes.
 priv fn first_size(text: str) -> u64 {
     let size: u64 = 1
@@ -46,14 +49,14 @@ pub fn includes(pattern: [str], path: [str]) -> bool {
     if path.len() == 0 { return false }
     let wild = has_wildcard(pattern[0])
     if wild && (is_package_folder(path[0]) || (path[0].starts_with(".") && !pattern[0].starts_with("."))) { return false }
-    fits(pattern[0], path[0]) && includes(pattern[1..], path[1..])
+    is_taken(pattern[0], path[0]) && includes(pattern[1..], path[1..])
 }
 
 /// Whether an `exclude` pattern takes `path` or a folder above it.
 pub fn excludes(pattern: [str], path: [str]) -> bool {
     if pattern.len() == 0 { return true }
     if pattern[0] == "**" { return excludes(pattern[1..], path) || (path.len() > 0 && excludes(pattern, path[1..])) }
-    path.len() > 0 && fits(pattern[0], path[0]) && excludes(pattern[1..], path[1..])
+    path.len() > 0 && is_taken(pattern[0], path[0]) && excludes(pattern[1..], path[1..])
 }
 
 test "patterns take what TypeScript's do" {
@@ -63,5 +66,8 @@ test "patterns take what TypeScript's do" {
     assert includes(["p", "node_modules", "*"], ["p", "node_modules", "c.ts"])
     assert includes(["a*.spec.?s"], ["abc.spec.ts"]) && !includes(["a*.spec.?s"], ["abc.spec.tsx"])
     assert includes(["é*.t?"], ["é à.tś"]) && includes(["?.ts"], ["é.ts"]) && !includes(["è.ts"], ["é.ts"])
+    // A name may be the pattern itself, and capitals count.
+    assert includes(["*.ts"], ["*.ts"]) && includes(["*.ts"], ["a.ts"]) && includes(["a?.ts"], ["a?.ts"]) && includes(["a?.ts"], ["ab.ts"]) && !includes(["a?.ts"], ["a.ts"])
+    assert !includes(["Src", "a.ts"], ["src", "a.ts"]) && includes(["Src", "a.ts"], ["Src", "a.ts"]) && !excludes(["Out"], ["out"]) && excludes(["Out"], ["Out", "a"])
     assert excludes(["p", "**", "x"], ["p", "a", "x", "b.ts"]) && !excludes(["p", "x"], ["p", "xy"])
 }

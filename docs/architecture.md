@@ -64,12 +64,15 @@ error can: unions list their parts in the order a checker made them. So when any
 the first group's checker goes on alone through every file, in the order one core has. Projects
 with `declaration` are not split, for the same reason.
 
-The groups follow from the files alone, never from how busy the machine is. Only a program of some
-size is split, and only on Windows: on Linux several groups took more than twice the processor time
-of one, for reasons still to be found (`Options.hands`). `--cores N` makes N groups anywhere, and
+The groups follow from the files alone, never from how busy the machine is. `Options.groups` has the
+rule, the same on every system: one to three, by the size of the program in nodes of the tree, but
+no more than the cores the process may use (`Tasks.width`, which knows of affinity and quotas).
+`--cores N` makes N groups of any program. A change that reaches less than nine tenths of a
+program is checked by one checker, which only reads those files (`Options.takes_all`).
 `node golden/cores.mjs EXE PROJECT...` holds that a project comes out the same with 1 to 4, also
-with random mistakes in it. Run it when you make the lowering or the checker remember something new
-from one file to the next.
+with random mistakes in it. `node golden/cores-refused.mjs EXE` holds that the refused cases are
+told the same way. Run both when you make the lowering or the checker remember something new from
+one file to the next.
 
 `node golden/dealt.mjs EXE` looks for the same in more ways: it deals the files of the fixtures, of
 roblox-ts's tests and of the refused cases to two, three or four groups at random, with `--deal SEED`, an
@@ -209,8 +212,10 @@ What it says only picks the questions to ask again. Every ten seconds everything
 system says nothing of some places, and once that shows, `wait_told` goes on asking. `wait` only
 asks, four times a second, for `--usePolling` and where the system cannot be asked to tell.
 
-`package.blood` has `ffi: Ffi {}` for this alone, as `watch` needs `std.os.Libc` to wait. It names
-no C function, and nothing else may lean on it.
+`package.blood` has `ffi` for this, as `watch` needs `std.os.Libc` to wait, and for two C functions. With `exit`, a
+build that ends the process leaves (`compile_project` in `main.blood`), before Blood would free the checker and
+the trees that `Held` still has. With `mallopt`, called first in `main`, `heap.blood` has the heap grow in steps of
+8 MB on Linux. Nothing else may lean on it.
 
 `node golden/rebuild.mjs ./bloodmoon.exe --watch` does the random edits with a compiler that goes on
 watching, and with `--polling` one that was given `--usePolling`.

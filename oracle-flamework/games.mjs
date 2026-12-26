@@ -3,6 +3,8 @@
 // `bloodmoon.exe`, and compares every file with `expected/`. With --refresh, stock roblox-ts and
 // Flamework's transformer write that folder. Unlike the fixtures beside them, a game has many
 // files (and packages of its own, in `packages`): its identifiers and the order of its types depend on all of them.
+// `expected/` is written on Windows, where a folder lists `_` after the letters. Elsewhere it comes before
+// the small ones, and globs find files in that order: there, stock says what the files with globs should be.
 // Needs `node oracle-flamework/setup.mjs` once. Exits with 1 when something is different.
 import fs from "node:fs";
 import path from "node:path";
@@ -48,12 +50,21 @@ const build = (game, command, args) => {
 	return new Map(made.map(f => [f, fs.readFileSync(`${dir}/${f}`, "utf8")]));
 };
 
+const windows = process.platform === "win32";
+/** The files that list what globs found. */
+const listing = ["flamework.build", "include/flamework/globs.json"];
+
 let wrong = 0;
 for (const game of fs.readdirSync(golden).filter(g => asked.length === 0 || asked.includes(g))) {
 	const expected = `${golden}/${game}/expected`;
 	const made = refresh ? build(game, "node", [cli]) : build(game, exe, ["-p", dir]);
 	if (typeof made === "string") {
 		console.log(`${game}: refused: ${made.split("\n").slice(0, 5).join("\n")}`);
+		wrong++;
+		continue;
+	}
+	if (refresh && !windows && made.has(listing[1])) {
+		console.log(`${game}: has globs, so only Windows can refresh it`);
 		wrong++;
 		continue;
 	}
@@ -67,6 +78,12 @@ for (const game of fs.readdirSync(golden).filter(g => asked.length === 0 || aske
 		continue;
 	}
 	const want = new Map(files(expected).map(f => [f, fs.readFileSync(`${expected}/${f}`, "utf8")]));
+	if (!windows && listing.some(f => want.has(f) && want.get(f) !== made.get(f)) && want.has(listing[1])) {
+		const stock = build(game, "node", [cli]);
+		if (typeof stock === "string") throw new Error(`stock refuses ${game}: ${stock}`);
+		for (const f of listing) want.set(f, stock.get(f));
+		console.log(`${game}: stock was asked for the order of its globs on this system`);
+	}
 	const off = [...new Set([...want.keys(), ...made.keys()])].filter(f => want.get(f) !== made.get(f));
 	for (const f of off) {
 		const [x, y] = [made, want].map(m => (m.get(f) ?? "").split("\n"));

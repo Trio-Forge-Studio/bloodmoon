@@ -101,6 +101,18 @@ pub fn Checker.is_empty(c: Checker, sym: u32) -> bool {
 /// Lists what the declarations of `sym` hold. Answers its place in `ops.members`.
 pub fn Checker.list_members(mut c: Checker, a: syntax.Ast, sym: u32) -> u64 {
     if c.ops.members_of.lookup(sym) is .Some(m) { return m }
+    // `[r.x]: T` in the type of `r` itself: while its names are worked out, it has those that are written.
+    let is_early = !c.ops.listing.insert(sym)
+    let found = c.listed_members(a, sym, is_early)
+    if !is_early { let _ = c.ops.listing.remove(sym) }
+    c.ops.members.push(move found)
+    let m = c.ops.members.len() - 1
+    c.ops.members_of.insert(sym, m)
+    m
+}
+
+/// The same, all of them, or without those whose names are only known once an expression is typed.
+priv fn Checker.listed_members(mut c: Checker, a: syntax.Ast, sym: u32, is_early: bool) -> Members {
     let out = Members {}
     for d in c.b.syms[sym].decls.clone() {
         let own: Vec<u32> = []
@@ -151,7 +163,10 @@ pub fn Checker.list_members(mut c: Checker, a: syntax.Ast, sym: u32) -> u64 {
                 }
                 _ => { continue }
             }
+            if is_early && a.nodes[key].data is .Computed(e) && !(a.nodes[e].data is .Str(_) | .Num(_) | .TplText(_)) { continue }
             let known = c.key_of(a, key)
+            // One that TypeScript refuses there gives no member.
+            if !is_name_taken(a, key) { known = .None }
             // TypeScript asks nothing of the name of an accessor here.
             if !(a.nodes[m].data is .MAccessor { .. }) { c.closed_name(a, key, if a.nodes[d].data is .Interface { .. } { 1169 } else { 1170 }) }
             let .Some(named) = known else {
@@ -173,10 +188,7 @@ pub fn Checker.list_members(mut c: Checker, a: syntax.Ast, sym: u32) -> u64 {
             }
         }
     }
-    c.ops.members.push(move out)
-    let m = c.ops.members.len() - 1
-    c.ops.members_of.insert(sym, m)
-    m
+    out
 }
 
 /// The type of a slot, before the arguments of its type are known.
@@ -297,6 +309,7 @@ priv fn Checker.with_this(c: Checker, sym: u32, self_ty: u32, mut formal: Vec<u3
 
 /// What a reference's bases become with its arguments.
 pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) -> Vec<u32> {
+    if c.meets_extending(sym) { return [] }
     // What a class extends is known once its shape is.
     if !c.bases.contains(sym) { c.read_bases(a, sym) }
     let .Some(raw) = c.bases.get_view(sym) else { return [] }
@@ -333,6 +346,7 @@ priv fn Checker.read_bases(mut c: Checker, a: syntax.Ast, sym: u32) {
 /// others: `class A extends Model<keyof A>` asks for its own members to know what `Model` holds.
 /// As in TypeScript, it has only those written in it then.
 pub fn Checker.bases_for(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>, self_ty: u32) -> Vec<u32> {
+    if c.meets_extending(sym) { return [] }
     if c.ops.climbs.contains(self_ty) {
         c.ops.looped += 1
         return []
@@ -346,17 +360,73 @@ pub fn Checker.bases_for(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>
     out
 }
 
+/// Reads the bases of `ty`, of which an expression reads a member, if it is an interface. When they lead back
+/// to it, it has them all the same: TypeScript puts the members together once it has the bases, over those
+/// made on the way.
+pub fn Checker.gather_bases(mut c: Checker, a: syntax.Ast, ty: u32) {
+    let .Ref { sym, .. } = c.t.kinds[ty] else { return }
+    if !(c.b.syms[sym].kind is .Interface) || c.bases.contains(sym) { return }
+    let before = c.ops.gathering
+    c.ops.gathering = sym
+    let _ = c.bases_of(a, sym, c.formal(a, sym))
+    c.ops.gathering = before
+}
+
+/// Whether what the interface `sym` extends is being read, so that asking for its members or bases now
+/// leads back to it. Every interface on the way has the error then: TypeScript's `pushTypeResolution`.
+priv fn Checker.meets_extending(mut c: Checker, sym: u32) -> bool {
+    let .Some(start) = c.ops.extending.find_index({ l => l.sym == sym }) else { return false }
+    for i in start..c.ops.extending.len() { c.ops.extending[i].circular = true }
+    c.ops.extending[start].asked = true
+    c.ops.looped += 1
+    true
+}
+
+/// Looks whether the base `ty` leads to an interface whose bases are being read, as TypeScript does
+/// before it takes one: `hasBaseType`.
+priv fn Checker.meets_above(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: Set<u32>) {
+    let .Ref { sym, .. } = c.t.kinds[ty] else { return }
+    if !(c.b.syms[sym].kind is .Interface) || !seen.insert(sym) || c.meets_extending(sym) { return }
+    for up in c.listed_bases(a, sym) { c.meets_above(a, up, mut seen) }
+}
+
+/// Reports the interface `sym`, whose bases ask for its own members.
+priv fn Checker.tell_circular(mut c: Checker, a: syntax.Ast, sym: u32) {
+    for d in c.b.syms[sym].decls.clone() {
+        let .Interface { name, .. } = a.nodes[d].data else { continue }
+        if !c.is_lib(d) { c.circle(name, 2310, "Type '${c.shown(a, c.instance_of(a, sym))}' recursively references itself as a base type.") }
+    }
+}
+
 /// What the interfaces declared as `sym` extend, before their arguments are known.
 pub fn Checker.listed_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     if c.ops.listed.lookup(sym) is .Some(known) { return known.clone() }
     // Not by `list_members`: what five hundred classes extend is often asked without their members.
+    if c.meets_extending(sym) { return [] }
     let types: Vec<u32> = []
+    let gathered = c.ops.gathering == sym
     c.ops.basing += 1
+    c.ops.extending.push(Extending { sym })
     for d in c.b.syms[sym].decls.clone() {
         let .Interface { bases, .. } = a.nodes[d].data else { continue }
         for n in a.list(bases) {
-            if !is_no_name(a, n) { types.push(c.type_node(a, n)) }
+            if is_no_name(a, n) { continue }
+            let ty = c.type_node(a, n)
+            // TypeScript looks at each whether it can be one, which asks for the keys of a mapped type.
+            let _ = c.can_be_base(a, ty)
+            if c.ops.extending.len() > 1 {
+                let seen: Set<u32> = Set.new()
+                c.meets_above(a, ty, mut seen)
+            }
+            types.push(ty)
         }
+    }
+    let read = c.ops.extending.pop() ?? Extending { sym }
+    if read.circular {
+        // The members were made without them, and so they stay, unless an expression that reads one
+        // is what asked for the bases. Those of `Own<1>` are made anew.
+        if read.asked && !gathered && c.formal(a, sym).len() == 0 { types = [] }
+        c.tell_circular(a, sym)
     }
     c.ops.listed.insert(sym, types.clone())
     c.end_basing(a)
@@ -458,6 +528,14 @@ priv fn Checker.own_sigs(mut c: Checker, a: syntax.Ast, sym: u32, news: bool) ->
 
 /// The index signatures the declarations of `sym` write. The types of its members are not asked for.
 pub fn Checker.own_indexes(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Index> {
+    // `[key: string]: P[keyof P]` in `P` itself: while it is worked out, there is none yet.
+    if !c.ops.indexing.insert(sym) { return [] }
+    let out = c.read_indexes(a, sym)
+    let _ = c.ops.indexing.remove(sym)
+    out
+}
+
+priv fn Checker.read_indexes(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Index> {
     let nodes = c.ops.members[c.list_members(a, sym)].indexes.clone()
     let out: Vec<Index> = []
     for n in nodes {
@@ -690,6 +768,8 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
     match kind {
         .Ref { sym, args, .. } if !(c.b.syms[sym].kind is .Class) => {
             let m = c.list_members(a, sym)
+            // TypeScript makes all members at once, and so asks for the bases also for one written here.
+            if c.meets_extending(sym) || !c.bases.contains(sym) { let _ = c.bases_of(a, sym, args) }
             if c.ops.members[m].at.lookup(name) is .Some(i) { return .Some(c.slot_prop(m, i, UNKNOWN)) }
             for base in c.bases_for(a, sym, args, self_ty) {
                 if c.has_prop_for(a, base, name, self_ty) is .Some(p) { return .Some(p) }
@@ -738,15 +818,15 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
     }
 }
 
-pub fn Checker.calls_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> { c.sigs_of(a, ty, false, ty) }
+pub fn Checker.calls_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> { c.kept_sigs(a, ty, false) }
 
 /// Whether `ty` can be called, without working out how.
 pub fn Checker.can_call(mut c: Checker, a: syntax.Ast, ty: u32) -> bool { c.puts_off(a, ty) || c.calls_of(a, ty).len() > 0 }
 
 /// The signatures `new` can use.
-pub fn Checker.news_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> { c.sigs_of(a, ty, true, ty) }
+pub fn Checker.news_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> { c.kept_sigs(a, ty, true) }
 
-priv fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self_ty: u32) -> Vec<u32> {
+pub fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self_ty: u32) -> Vec<u32> {
     let kind = c.t.kinds[ty].clone()
     match kind {
         .Object(shape) => if news { c.t.shapes[shape].news.clone() } else { c.t.shapes[shape].calls.clone() }
@@ -767,7 +847,7 @@ priv fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self
             if held is .Some(known) { return known }
             let lists: Vec<Vec<u32>> = []
             for i in items {
-                lists.push(if !news && c.is_function_type(i) { [c.any_call()] } else { c.sigs_of(a, i, news, i) })
+                lists.push(if !news && c.is_function_type(i) { [c.any_call()] } else { c.kept_sigs(a, i, news) })
                 if lists[lists.len() - 1].len() == 0 { return [] }
             }
             if lists.len() == 0 { return [] }
@@ -788,10 +868,8 @@ priv fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self
     }
 }
 
-/// The index signatures of `ty`.
-pub fn Checker.indexes_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Index> { c.indexes_for(a, ty, ty) }
-
-priv fn Checker.indexes_for(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32) -> Vec<Index> {
+/// The index signatures of `ty`, or of what `self_ty` extends.
+pub fn Checker.indexes_for(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32) -> Vec<Index> {
     let kind = c.t.kinds[ty].clone()
     match kind {
         .Object(shape) => shape_indexes(c.t.shapes[shape])
