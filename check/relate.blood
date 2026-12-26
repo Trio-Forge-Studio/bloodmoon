@@ -91,6 +91,8 @@ pub struct Relating {
     pub widened: Map<u32, u32> = Map.new()
     /// The pairs that took too many comparisons, which was reported.
     priv endless: Set<(u8, u32, u32)> = Set.new()
+    /// Those of `done` that came to nothing only because the comparison around them was given up.
+    priv cut: Set<u64> = Set.new()
     /// By interface of the library.
     pub heirs: Map<u32, Heirs> = Map.new()
     /// By member: whether it is the same one in every type that has it.
@@ -172,6 +174,32 @@ priv fn Checker.related_in(mut c: Checker, a: syntax.Ast, move walk: Walk, from:
 
 /// Whether comparing the two was given up.
 pub fn Checker.is_endless(c: Checker, rel: Rel, from: u32, to: u32) -> bool { c.r.endless.len() > 0 && c.r.endless.contains((rel_number(rel), from, to)) }
+
+/// Compares once more what came to nothing only because the comparison around it was given up, now that
+/// it is told of. Whether that takes too long again.
+pub fn Checker.again_too_long(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    if c.r.cut.len() == 0 { return false }
+    let rel = c.r.told
+    let x = c.normal(a, from)
+    let y = c.normal(a, to)
+    let key = pair_key(rel, x, y, 0)
+    if !c.r.cut.remove(key) { return false }
+    let _ = c.r.done.remove(key)
+    let walk = c.r.begin(rel)
+    let outer = std.mem.replace(mut c.r.now, move walk)
+    let _ = c.relate(a, rel, x, y, BOTH_SIDES, 0)
+    let over = c.r.now.over
+    c.r.now = move outer
+    over
+}
+
+/// Remembers that comparing the two was given up.
+pub fn Checker.give_up(mut c: Checker, from: u32, to: u32) {
+    let rel = rel_number(c.r.told)
+    let _ = c.r.endless.insert((rel, from, to))
+}
+
+priv fn pair_key(rel: Rel, x: u32, y: u32, state: u8) -> u64 { ((rel_number(rel).to_u64() * 4 + state.to_u64()) << 58) | (x.to_u64() << 29) | y.to_u64() }
 
 pub fn Checker.endless_text(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> (u32, str) {
     (2859, "Excessive complexity comparing types '${c.shown_near(a, from)}' and '${c.shown_near(a, to)}'.")
@@ -496,7 +524,7 @@ pub fn Checker.some_to(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, 
 
 /// Compares two structures once, assuming the pair while it is being compared.
 pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, sides: u8, state: u8) -> u8 {
-    let key = ((rel_number(rel).to_u64() * 4 + state.to_u64()) << 58) | (x.to_u64() << 29) | y.to_u64()
+    let key = pair_key(rel, x, y, state)
     let aloud = c.r.now.aloud && rel == c.r.told
     if aloud && (c.r.telling.contains((x, y)) || c.r.told_fits.contains(key)) { return MAYBE }
     // What did not fit may do so where the pairs around it are assumed.
@@ -530,6 +558,7 @@ pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
     if out == NO {
         if !c.r.now.vague {
             c.r.done.insert(key, false)
+            if c.r.now.over { let _ = c.r.cut.insert(key) }
             if c.r.doubt != 0 { c.r.doubts.insert(key, c.r.doubt) }
         }
         c.r.now.left -= 1
