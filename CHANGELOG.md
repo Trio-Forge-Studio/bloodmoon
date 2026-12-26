@@ -1,12 +1,5 @@
 # Changelog
 
-## 0.1.0-alpha.7
-
-- `keyof P extends never ? A : B` waits while `P` is not known, as in TypeScript. We took the second branch at once, and so
-  did not tell some errors that roblox-ts tells.
-- `globalThis["nope"]` is an error (TS7053), as with roblox-ts. The linter's `no-unsafe-…` rules call what is left of a member, an
-  element or a call that is not there "a type that cannot be resolved", as typescript-eslint does, and no longer `any`.
-
 ## 0.1.0-alpha.6
 
 - Larger projects build faster: Bloodmoon now checks a program on one to three cores, by its size, on every system. Until now
