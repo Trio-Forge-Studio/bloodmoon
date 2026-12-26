@@ -88,6 +88,8 @@ another name if `t` is taken.
 Symbols are left out of a union. Classes, `object`, `null`, `never`, other symbols, template
 literals and several index signatures are refused. `optimizations.guardGenerationDedupLimit`
 moves repeated guards to variables.
+`NonNullable<Enum.Axis>` lists the items of the enum, as in the original. Written `Enum.Axis & {}` without an alias we still check
+for the whole enum, which also takes an item that a later Roblox adds.
 
 A union's members come in the order TypeScript created their types, not the order written. An
 enum's are made when something first uses it, which Bloodmoon does not track, so it refuses one
