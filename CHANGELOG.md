@@ -14,6 +14,12 @@
 - A build that could not write a file, because another program held it for example, is tried again by the next one. When there was
   an older file in its place, every build after that repeated "error: cannot read or write" without another try, also once
   the file was free, until something in the project changed. 0.1.0-alpha.5 and 0.1.0-alpha.6 do this; earlier ones were not tried.
+- `bloodmoon lint` has `array-callback-return`, which finds a function given to `map`, `filter`, `sort` and the like that may end
+  without a value. With `checkForEach` it also finds one given to `forEach` that returns a value. It is off until you name it, and
+  has no fix, as in ESLint.
+- `bloodmoon lint` has `@typescript-eslint/strict-boolean-expressions`, which finds conditions that are not booleans, with all its
+  options. It is off until you name it, and has no fix, as in ESLint. The real rule says of a value of the type `{}` that the
+  condition is always true, though it may be `0` or `""`. Where `roblox-ts/lua-truthiness` is on too, only that one speaks there.
 
 ## 0.1.0-alpha.6
 
