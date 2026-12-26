@@ -341,6 +341,8 @@ build, then memory.
   instructions. With `held` used once more after the `exit`: small 2,309.1 -> 2,248.3 M (-2.63 %), medium 4,135.8 -> 4,051.6 (-2.04 %), small with
   Flamework 3,314.7 -> 3,299.2 (-0.47 %), `instructions:u`, one core, same Luau; cycles of the kernel no higher as far as 24 turns
   tell (-1.6 %, -9.2 to +4.1). It is #593. So count first that a trial does what it is to test.
+  The branch (aef93335) against 588830fb, GitHub's programs: small -2.48 %, small with Flamework -1.30, medium -1.94, medium with Flamework
+  -1.0, large -1.5; peak without large pages, 6 builds each: +0.37, +0.06, +0.98, +0.02, +0.38 %.
 - `std.os.exit` ends without what C calls at the end, so a program with counters (`--pgo generate`) writes no counts, without a
   word, and `release/build.mjs` would learn nothing from whole projects. The C library's `exit` writes them.
 - A save in watch mode with #276 still read what the edited file leads to: 1,808 read calls for the leaf on large, 972 on medium,
@@ -370,7 +372,9 @@ build, then memory.
   1.5 M instructions of a medium build (4,133 M at 54 characters, 4,297 M at 163), most of it in `rojo.is_clean` (90,000 calls, 84 M)
   and `project.fits`. The place worked out once, one look at a path instead of two to six, and equal names asked first: small -1.27 %,
   medium -2.41 %, small with Flamework -0.84 %, same Luau. Telling a clean path by three searches instead of byte by byte
-  was not faster: 805 to 1,600 instructions a path against 430 to 1,250.
+  was not faster: 790 to 1,630 instructions a path against 430 to 1,250. The branch (eb020dc9) against 588830fb, GitHub's programs:
+  small -1.55 %, small with Flamework -1.04, medium -2.80. With #593 as well: -3.99, -2.32, -4.68; 24 turns of cycles on small: program
+  -4.5 % (-6.5 to -2.3), kernel -3.8 % (-8.1 to -1.4).
 - Writing the 2,401 files of large, with a small C program of its own, ext4, 11 runs, medians: 95 ms on one thread, 108 on two, 109 on
   four, with 95, 170 and 231 ms of CPU. So several threads gain nothing. Written to names beside them first and renamed at the end,
   the renames take 36: at best 59 ms less, if a core is free to write while files are still lowered, and 36 more on one core.
