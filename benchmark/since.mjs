@@ -24,6 +24,10 @@
 //                        each game named, kept in DIR; the answer is that of all builds in DIR. Exit 0: level in all four. 1: not
 //                        level. 3: not known yet. Without --run and --program it measures nothing and says what is in DIR
 //
+// Where `perf` may count them, the instructions of a build are said too, from builds of their own. They come the same to 0.01 % on the
+// busiest machine, so they show a small change of the code at once. But fewer instructions are not less time, and they decide nothing.
+// Compare them within one call only: they grow with the length of the project's path.
+//
 // The old program takes part twice, under two names. What the two differ by is what the machine makes up.
 import fs from "node:fs";
 import os from "node:os";
@@ -125,15 +129,28 @@ process.on("exit", () => fs.rmSync(work, { recursive: true, force: true }));
 // Also when it is stopped, by hand or by a time limit.
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(2));
 const core = String(os.cpus().length - 1);
+/** The instructions of one build, those of the kernel left out, or undefined where they cannot be counted. */
+function instructions(game, dir, id) {
+	clean(game, dir);
+	const file = path.join(work, "instructions");
+	spawnSync("perf", ["stat", "-x", ",", "-e", "instructions:u", "-o", file, PROGRAMS[id], ...(usual ? [] : ["--cores", "1"]), "-p", dir], { cwd: dir });
+	const count = fs.existsSync(file) ? Number(/^(\d+),/m.exec(fs.readFileSync(file, "utf8"))?.[1]) : 0;
+	fs.rmSync(file, { force: true });
+	return count > 0 ? count : undefined;
+}
 const PROGRAMS = { old: old.exe, again: old.exe, new: fresh.exe, one: fresh.exe };
 
-async function build(game, dir, id) {
+function clean(game, dir) {
 	for (const p of ["out", "include", "node_modules/.cache"]) fs.rmSync(path.join(dir, p), { recursive: true, force: true });
 	writeFlameworkBuild(dir, STACK, game.variant, modules);
+}
+async function build(game, dir, id) {
+	clean(game, dir);
 	const m = usual
 		? await measure(PROGRAMS[id], [...(id === "one" ? ["--cores", "1"] : []), "-p", dir], { cwd: dir })
 		: await measure("taskset", ["-c", core, PROGRAMS[id], "--cores", "1", "-p", dir], { cwd: dir });
 	if (m.code !== 0 || !(m.cpu > 0)) fail(`the ${PROGRAMS[id] === fresh.exe ? "new" : "old"} program did not build ${game.name}: exit ${m.code}\n${(m.stdout + m.stderr).slice(0, 2000)}`);
+	if (m.cpu > (m.wall + 1) * os.cpus().length) fail(`a build of ${m.wall.toFixed(2)} s cannot take ${m.cpu.toFixed(2)} s of CPU time: it is not measured right here`);
 	return m;
 }
 
@@ -186,11 +203,12 @@ for (const game of games) {
 		else if (slower.value <= LIMIT && slower.high <= LIMIT + MARGIN && apart <= LIMIT) verdict = "not slower";
 		else verdict = "cannot tell";
 	} while (!level && verdict === "cannot tell" && made.new.length < 4 * turns);
+	const counted = { new: instructions(game, dir, "new"), old: instructions(game, dir, "old") };
 	fs.rmSync(dir, { recursive: true, force: true });
 
 	const builds = Object.fromEntries(Object.entries({ ...made, one }).map(([id, builds]) => [id, builds.map(({ cpu, user, system, wall, rss, others, window }) => ({ cpu, user, system, wall, rss, others, window }))]));
 	if (level) {
-		say(`${game.name}: ${turns} turns, in ${addPart(level, { game: game.name, at: new Date().toISOString(), ...programs, machine, core, builds })}`);
+		say(`${game.name}: ${turns} turns, in ${addPart(level, { game: game.name, at: new Date().toISOString(), ...programs, machine, core, instructions: counted, builds })}`);
 		continue;
 	}
 	saved.games[game.name] = builds;
@@ -203,6 +221,7 @@ for (const game of games) {
 	console.log(`    new against old       ${range(slower)}   ${NAMES[judged]} ${ms(made.new, judged)} against ${ms(olds, judged)}`);
 	console.log(`    old against itself    ${range(noise)}`);
 	if (usual) console.log(`    CPU time              ${percent(usually(made.new, "cpu") / usually(olds, "cpu") - 1)}   ${ms(made.new, "cpu")} against ${ms(olds, "cpu")}`);
+	if (counted.new && counted.old) console.log(`    instructions          ${percent(counted.new / counted.old - 1)}   ${(counted.new / 1e6).toFixed(1)} M against ${(counted.old / 1e6).toFixed(1)}; decides nothing`);
 	console.log(`    ${made.new.length} turns, load ${started.toFixed(2)} at the start, ${during(all).toFixed(2)} cores used by other programs meanwhile`);
 	const peak = builds => median(builds.map(b => b.rss)) / 2 ** 20;
 	const [was, is] = [peak(olds), peak(made.new)];

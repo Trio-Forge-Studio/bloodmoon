@@ -1,5 +1,8 @@
 // `since.mjs --level DIR`: is a program level with an older one? Each call adds its builds to the folder DIR, a file for each game,
 // and the answer is that of all files in it: series of different hours count together, and none can be left out unseen.
+//
+// An answer holds for one machine in one state. The memory a program takes, and how much more than another, moves with the settings of
+// the system, such as how it gives out large pages. When they were changed, begin again in another folder.
 import fs from "node:fs";
 import path from "node:path";
 import { during } from "./quiet.mjs";
@@ -85,6 +88,8 @@ export function judge(dir, say) {
 		console.log(`    CPU time              ${range(cpu)}   ${values("cpu", 0, 1000, 0)} ms against ${values("cpu", 1, 1000, 0)}`);
 		console.log(`    memory                ${percent(memory)}   ${values("rss", 0, 2 ** -20, 1)} MiB against ${values("rss", 1, 2 ** -20, 1)}`);
 		console.log(`    time that passes      ${range(wall)}   ${values("wall", 0, 1000, 0)} ms against ${values("wall", 1, 1000, 0)}; decides nothing`);
+		const counted = here.map(p => p.instructions).find(c => c?.new && c.old);
+		if (counted) console.log(`    instructions          ${percent(counted.new / counted.old - 1)}   ${(counted.new / 1e6).toFixed(1)} M against ${(counted.old / 1e6).toFixed(1)}; decides nothing`);
 		console.log(`    old against itself    ${range(noise)}   CPU time`);
 		console.log(`    ${turns} turns in ${here.length} series: ${here.map(p => `${p.at.slice(0, 16)}Z, ${p.builds.new.length}`).join("; ")}. ${during(all).toFixed(2)} cores used by other programs meanwhile`);
 	}

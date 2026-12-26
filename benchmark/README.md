@@ -99,6 +99,9 @@ release (`npm/README.md`) say when, and what to do then.
 - **Exit 0, not slower:** at most 3 %, and the range ends at 4 % at most.
 - **Exit 3, cannot tell:** neither, after up to four times as many builds. **Exit 2:** nothing was measured.
 - Peak memory is said, and stands out when it grew by more than 5 %. It fails nothing.
+- **Instructions** are said where `perf` may count them. They come the same to 0.01 % on the busiest machine, so a small change of the code shows at
+  once. But fewer instructions are not less time, so they decide nothing. They grow with the length of the project's path: compare them within
+  one call only.
 - **How often it is right:** the program of alpha.3 against itself came out "not slower" in all 6 games that were measured to the end, after 24 to 72
   turns. Drawn again and again from kept builds, a program against itself was "not slower" in 90 to 100 of 100 games and "slower" in 2 at most; one
   that is 5 % slower was found in 87 to 100, one that is 3 % slower, just at the limit, in 41 to 68.
@@ -117,6 +120,8 @@ node benchmark/since.mjs --level DIR                                            
   machine are refused.
 - Exit 0: level in all four games. Exit 1: not level, and it names the game and by how much. Exit 3: not known yet, and it names what is still to be
   measured. The time that passes is said beside it and decides nothing.
+- The answer holds for one machine in one state. How much more memory a program takes than another moves with the settings of the system, such as how
+  it gives out large pages: when they were changed, begin again in another folder.
 - Drawn from kept builds, with these turns a level program is called slower in 2 to 4 of 100 games, and one that is 3 % slower is called level in
   as many at most.
 
