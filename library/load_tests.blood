@@ -72,3 +72,22 @@ test "Roblox's declarations are known by where the project has them" {
         }
     }
 }
+
+test "once a file is parsed, only the tree holds what it says" {
+    provide { std.sys.MemFs } {
+        let at = "/p/node_modules/@rbxts"
+        put("$at/compiler-types/package.json", "{\"types\": \"core.d.ts\"}")?
+        put("$at/compiler-types/core.d.ts", "type defined = {};")?
+        put("$at/types/package.json", "{\"types\": \"roblox.d.ts\"}")?
+        put("$at/types/roblox.d.ts", "declare const game: number;")?
+        put("/p/late.d.ts", "declare const late: number;")?
+        let l = Loader.new(Options.standard("/p"))
+        l.packages()?
+        let a = l.parse()?
+        assert l.files.len() == 2 && l.files.all({ f => f.text is .None })
+        assert a.files.any({ f => f.text == "declare const game: number;" })
+        // One that something refers to later is there to be parsed.
+        l.follow("/p/a.ts", Ref { kind: .Path, name: "late.d.ts" })?
+        assert l.files.len() == 3 && unparsed(l.files[2]) == "declare const late: number;"
+    }
+}
