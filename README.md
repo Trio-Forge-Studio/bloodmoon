@@ -107,6 +107,32 @@ build, then memory.
   that the build itself had made (#433). Both came out once some builds began without their output.
 - Timing two programs in watch mode: the one that ran in that folder before starts from what it knew, so its peak memory is lower. Empty the cache of both first.
 
+## Writing on Windows
+
+- Writing is a large part of a full build there: with bb77f9cd (the `checks.yml` program), 162 of 632 ms on medium, files not there before.
+- What a folder costs: `std.os.mkdir_all` begins at the root of the drive and fails at every folder that is there already, about 0.46 ms
+  for a folder 9 deep. Bloodmoon called it whenever a file could not be opened, so once for each new folder.
+- 2026-12-26, a small program of its own (`blood build --dev`) that writes the output of a full build into an empty folder, in the ways
+  below in turn, 21 rounds, nobody at the machine at the start, every output compared. `out` is 6 folders deep. Medians of wall time in ms,
+  and processor time as a mean:
+
+  | | medium, 594 files | small, 195 files |
+  |---|---|---|
+  | as in 3ca8aa55 | 145 (142) | 42 (42) |
+  | each folder made once, before its first file | 133 (138) | 37 (39) |
+  | all folders made first | 130 (130) | 37 (39) |
+  | the same, 4 threads, 1 file at a time | 72 (162) | 23 (48) |
+  | 4 threads, 8 at a time | 44 (138) | 16 (45) |
+  | 4 threads, 16 at a time | 42 (125) | 14 (42) |
+  | 4 threads, 32 at a time | 40 (122) | 16 (45) |
+  | 4 threads, 16 at a time, neighbours in different folders | 41 (127) | 14 (42) |
+
+- All folders first leaves empty folders behind when a file cannot be written. So `folders-first` makes each before its first file.
+- That threads wait for each other in the same folder is not why one file at a time is slower: with the neighbours apart it is
+  the same. Why it is slower is not known.
+- On Linux making each folder once costs and gives nothing: user instructions the same to 0.03 %.
+- Against several threads on Linux, see "From the parser to the printer, and memory": there they gained nothing.
+
 ## Roblox's declarations
 
 - 2026-12-24, Linux, d8ebf9c, release with symbols, SIGPROF sampler (`perf` is not allowed on that machine). A
