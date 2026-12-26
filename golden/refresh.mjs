@@ -1,41 +1,52 @@
 // node golden/refresh.mjs [NAME...]
-// Rewrites the expected files with what stock roblox-ts 3.0.0-dev-d850993 says, using oracle/.
-// Run `node oracle/setup.mjs` once before. NAMEs leave the rest, and the whole projects, as they are.
+// Rewrites the expected files with what the judge says (`oracle-7/judge.mjs`): the errors of TypeScript 7.1.2, and the Luau, the
+// `.d.ts` files and the refusals of stock roblox-ts 3.0.0-dev-d850993 on TypeScript 6.0.3 with the order of 7.1.2.
+// Run `node oracle/setup.mjs` and `node oracle-7/setup.mjs` once before. NAMEs leave the rest, and the whole projects, as they are.
+// A fixture that is refused keeps the Luau it had, and is told at the end, which then is 1.
 import fs from "node:fs";
 import path from "node:path";
-import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import "../oracle/guesses.mjs";
-import { diagnose } from "../oracle/diagnose.mjs";
+import { errors, onSix, verdicts } from "../oracle-7/judge.mjs";
 
 const project = path.join(import.meta.dirname, "../oracle");
 const here = import.meta.dirname;
+const src = path.join(project, "src");
 const cli = path.join(project, "node_modules/roblox-ts/out/CLI/cli.js");
 if (!fs.existsSync(cli)) throw new Error("run `node oracle/setup.mjs` first");
-const compile = () => {
-	const done = spawnSync("node", [cli], { cwd: project, encoding: "utf8" });
-	return (done.stdout + done.stderr).replace(/\x1b\[[0-9;]*m/g, "");
-};
+const only = process.argv.slice(2);
+const isSource = f => /(?<!\.d)\.tsx?$/.test(f) && (only.length === 0 || only.includes(path.parse(f).name));
 
-fs.mkdirSync(`${project}/src`, { recursive: true });
-for (const f of fs.readdirSync(`${project}/src`)) if (/\.tsx?$/.test(f)) fs.unlinkSync(`${project}/src/${f}`);
-
-// The declaration files of the packages alone, in TypeScript's order.
-const ts = createRequire(path.join(project, "node_modules/roblox-ts/package.json"))("typescript");
-fs.writeFileSync(`${project}/src/empty.ts`, "");
+// The declaration files of the packages alone, in TypeScript's order. This process has 6.0.3 for `typescript` too.
+const require = createRequire(path.join(project, "node_modules/roblox-ts/package.json"));
+require(path.join(here, "../oracle-7/stock.cjs"));
+const ts = require("typescript");
+fs.rmSync(src, { recursive: true, force: true });
+fs.mkdirSync(src, { recursive: true });
+fs.writeFileSync(`${src}/empty.ts`, "");
 const config = ts.getParsedCommandLineOfConfigFile(`${project}/tsconfig.json`, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: d => { throw new Error(d.messageText); } });
 const library = ts.createProgram(config.fileNames, config.options).getSourceFiles().map(f => f.fileName).filter(f => f.includes("/@rbxts/"));
 fs.writeFileSync(`${here}/library.txt`, `${library.map(f => f.split("/@rbxts/")[1]).join("\n")}\n`);
-fs.unlinkSync(`${project}/src/empty.ts`);
+fs.unlinkSync(`${src}/empty.ts`);
 
-const only = process.argv.slice(2);
-const isSource = f => /\.tsx?$/.test(f) && (only.length === 0 || only.includes(path.parse(f).name));
-const files = fs.readdirSync(here).filter(isSource);
-for (const f of files) fs.copyFileSync(`${here}/${f}`, `${project}/src/${f}`);
-const said = files.length > 0 ? compile() : "";
-if (said.includes("error")) throw new Error(said);
-for (const name of files.map(f => path.parse(f).name)) fs.copyFileSync(`${project}/out/${name}.luau`, `${here}/${name}.luau`);
+// The fixtures, which are one project.
+const fixtures = fs.readdirSync(here).filter(isSource);
+const refused = [];
+if (fixtures.length > 0) {
+	const said = await errors(Object.fromEntries(fixtures.map(f => [f, fs.readFileSync(`${here}/${f}`, "utf8")])));
+	const taken = fixtures.filter(f => said[f].length === 0);
+	for (const f of fixtures) for (const e of said[f]) refused.push(`${f}: at ${e.start} ${e.code} ${e.text}`);
+	for (const f of taken) {
+		fs.copyFileSync(`${here}/${f}`, `${src}/${f}`);
+		fs.rmSync(`${project}/out/${path.parse(f).name}.luau`, { force: true });
+	}
+	const run = onSix([cli], { past: Object.fromEntries(taken.map(f => [`src/${f}`, []])) });
+	for (const { name } of taken.map(f => path.parse(f))) {
+		const made = `${project}/out/${name}.luau`;
+		if (!fs.existsSync(made)) throw new Error(`stock roblox-ts wrote no ${name}.luau: ${run.stdout}${run.stderr}`);
+		fs.copyFileSync(made, `${here}/${name}.luau`);
+	}
+	fs.rmSync(src, { recursive: true, force: true });
+}
 
 // The format is described in golden_tests.blood.
 const texts = {};
@@ -51,25 +62,10 @@ for (const f of fs.readdirSync(`${here}/refused`).filter(isSource)) {
 		return { id, from: shared.length };
 	});
 }
-// roblox-ts takes minutes for all of them, so what it said is kept for as long as it holds.
-const kept = `${project}/node_modules/.cache/refused.json`;
-const reader = fs.readFileSync(`${project}/diagnose.mjs`, "utf8") + fs.readFileSync(`${project}/package.json`, "utf8");
-const key = id => createHash("sha1").update(`${reader}\0${path.extname(id)}\0${texts[id]}`).digest("hex");
-const known = fs.existsSync(kept) ? JSON.parse(fs.readFileSync(kept, "utf8")) : {};
-// Names that were not found when a guess at them was still counted for all files together.
-if (!known.guesses) {
-	for (const k in known) if (known[k].some(d => ["TS2304", "TS2311", "TS2503", "TS2580", "TS2581", "TS2582", "TS2583", "TS2584", "TS2867", "TS2868", "TS18004"].includes(d.code))) delete known[k];
-	known.guesses = [true];
-}
-const fresh = Object.keys(texts).filter(id => !known[key(id)]);
-const asked = fresh.length > 0 ? diagnose(Object.fromEntries(fresh.map(id => [id, texts[id]]))) : {};
-for (const id of fresh) known[key(id)] = asked[id];
-fs.mkdirSync(path.dirname(kept), { recursive: true });
-fs.writeFileSync(kept, JSON.stringify(known));
-const verdicts = Object.fromEntries(Object.keys(texts).map(id => [id, known[key(id)]]));
+const answers = await verdicts(texts);
 for (const name in cases) {
 	const lines = cases[name].map(({ id, from }) => {
-		const found = verdicts[id].map(({ start, length, code, text }) => {
+		const found = answers[id].map(({ start, length, code, text }) => {
 			if (code === "crash") return `${code} ${text}`;
 			if (start < from) throw new Error(`the declarations of ${name}.ts are refused: ${text}`);
 			return `${start - from + 1}+${length} ${code} ${text.replaceAll("\n", "\\n")}`;
@@ -79,12 +75,13 @@ for (const name in cases) {
 	fs.writeFileSync(`${here}/refused/${name}.txt`, `${lines.join("\n")}\n`);
 }
 
-// The declarations TypeScript writes, and their source maps.
-for (const script of only.length === 0 ? ["declarations", "maps"] : []) {
-	const written = spawnSync("node", [`${here}/../oracle/${script}.mjs`, "--write"], { stdio: "inherit" });
-	if (written.status !== 0) throw new Error(`oracle/${script}.mjs failed`);
+// The declarations TypeScript writes, and their source maps. Then the whole projects, which are built in a folder of their own.
+for (const [script, ...args] of only.length === 0 ? [["oracle/declarations.mjs", "--write"], ["oracle/maps.mjs", "--write"], ["golden/projects.mjs"]] : []) {
+	const written = onSix([path.join(here, "..", script), ...args], { stdio: "inherit" });
+	if (written.status !== 0) throw new Error(`${script} failed`);
 }
 
-// The whole projects, which are built in a folder of their own.
-const projects = only.length === 0 && spawnSync("node", [`${here}/projects.mjs`], { stdio: "inherit" });
-if (projects && projects.status !== 0) throw new Error("golden/projects.mjs failed");
+if (refused.length > 0) {
+	console.error(`TypeScript 7.1.2 refuses these fixtures:\n${refused.join("\n")}`);
+	process.exitCode = 1;
+}
