@@ -12,23 +12,25 @@ pub fn without_comments(move text: str, move toks: Vec<syntax.Token>) -> (str, V
         // One that cannot be read is left to the parser as it is.
         toks = syntax.scan(text) catch { syntax.Syntax { .. } => { return (move text, []) } }
     }
-    let out = ""
+    if toks.len() == 0 { return (move text, move toks) }
+    let s: [u8] = text
+    let out = str.with_capacity(text.len() / 2)
     // What of `text` is not in `out` yet begins here.
     let from: u64 = 0
-    let behind: u64 = text.len()
+    let behind = toks[0].start
     let gone: u32 = 0
+    // There are 20 tokens to a comment: what is done for each of them counts, so that nothing is checked that cannot be.
     for t in mut toks {
-        let start = t.start.to_u64()
         // Shorter gaps are nearly all white space only.
-        if start > behind + 15 && line_after(text, behind, start) is .Some(line) {
+        if t.start.wrapping_sub(behind) > 15 && line_after(s, behind.to_u64(), t.start.to_u64()) is .Some(line) {
             out.push(text[from..behind])
-            push_breaks(mut out, std.bytes.count_byte(text[behind..line], '\n'))
+            push_breaks(mut out, std.bytes.count_byte(s[behind..line], '\n'))
             from = line
             gone = (line - out.len()).to_u32()
         }
-        behind = t.end.to_u64()
-        t.start -= gone
-        t.end -= gone
+        behind = t.end
+        t.start = t.start.wrapping_sub(gone)
+        t.end = t.end.wrapping_sub(gone)
     }
     if from == 0 { return (move text, move toks) }
     out.push(text[from..])
@@ -36,18 +38,16 @@ pub fn without_comments(move text: str, move toks: Vec<syntax.Token>) -> (str, V
 }
 
 /// Between two tokens, at `from` and `to`: where the line of the second one begins, when all before it can go.
-priv fn line_after(text: str, from: u64, to: u64) -> Option<u64> {
-    let s: [u8] = text
+priv fn line_after(s: [u8], from: u64, to: u64) -> Option<u64> {
     let line = to
     while line > from && s[line - 1] is ' ' | '\t' { line -= 1 }
-    if line == from || s[line - 1] != '\n' { return .None }
+    if line <= from || s[line - 1] != '\n' { return .None }
     let i = std.bytes.find_byte3(s, from, line, '@', '\r', 0xE2)
     while i < line {
         // Two characters that begin with 0xE2 end a line for TypeScript, as `\r` does. Comments with these stay.
         if s[i] != '@' { return .None }
         // Flamework reads the last comment before a declaration, so that all of them stay with such a one.
-        let said = text[i + 1..line]
-        if said.starts_with("metadata") || said.starts_with("ts-") { return .None }
+        if s[i + 1] is 'm' | 't' && (s[i + 1..line].starts_with("metadata") || s[i + 1..line].starts_with("ts-")) { return .None }
         i = std.bytes.find_byte3(s, i + 1, line, '@', '\r', 0xE2)
     }
     .Some(line)
