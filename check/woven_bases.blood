@@ -19,11 +19,17 @@ pub struct Halfway {
     pub bases: u64 = 0
 }
 
+/// Whether an interface is woven, as far as that is known.
+@derive(Copy, Eq)
+pub enum Weave { Open, Plain, Woven }
+
 /// What woven interfaces answered to the question at hand, by their type and the `this` it was asked for.
 pub struct Woven {
     /// By symbol: how many ways lead up from an interface; and the `bases_moment` they were counted at, or 0 when no
     /// bases were missing.
     pub ways: Map<u32, (u64, u64)> = Map.new()
+    /// By symbol: whether it is woven, once that is settled. Each step up asks, so this is no map.
+    pub settled: Vec<Weave> = []
     /// Whether the count that is made misses the bases of some interface.
     pub misses: bool = false
     /// What nothing above an interface is, by the name of that, the type, and a type or a symbol it is about.
@@ -41,9 +47,21 @@ pub struct Woven {
 
 /// Whether very many ways lead up from the interface `sym`, whose bases are known.
 pub fn Checker.is_woven(mut c: Checker, sym: u32) -> bool {
+    if c.ops.woven.settled.get_cloned(sym.to_u64()) is .Some(known) && known != Weave.Open { return known == Weave.Woven }
+    c.weave_of(sym)
+}
+
+/// The same, worked out, and kept once nothing about it can change.
+priv fn Checker.weave_of(mut c: Checker, sym: u32) -> bool {
     let .Some(raw) = c.bases.get_view(sym) else { return false }
-    if !c.forks(raw.view_of()) { return false }
-    c.ways_up(sym) > FEW
+    let woven = c.forks(raw.view_of()) && c.ways_up(sym) > FEW
+    let sure = c.ops.basing == 0 && (c.ops.woven.ways.lookup(sym) ?? (1, 0)).1 == 0
+    if sure {
+        // A class that is made on the way gets a symbol of its own.
+        while c.ops.woven.settled.len() < c.b.syms.len() { c.ops.woven.settled.push(Weave.Open) }
+        c.ops.woven.settled[sym] = if woven { Weave.Woven } else { Weave.Plain }
+    }
+    woven
 }
 
 /// Whether more than one way leads up from an interface that extends `raw`.
@@ -121,7 +139,7 @@ priv fn Checker.renew_woven(mut c: Checker) {
 priv fn Checker.forget_woven(mut c: Checker) {
     let depth = c.ops.woven.depth
     let misses = c.ops.woven.misses
-    c.ops.woven = Woven { ways: std.mem.replace(mut c.ops.woven.ways, Map.new()), none: std.mem.replace(mut c.ops.woven.none, Set.new()), depth, misses }
+    c.ops.woven = Woven { ways: std.mem.replace(mut c.ops.woven.ways, Map.new()), none: std.mem.replace(mut c.ops.woven.none, Set.new()), settled: std.mem.take(mut c.ops.woven.settled), depth, misses }
 }
 
 /// Ends an answer. Says whether it can be kept: not when something in it asked for itself, and not once
