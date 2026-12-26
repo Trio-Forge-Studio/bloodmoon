@@ -336,6 +336,11 @@ build, then memory.
   rounds on large, 14 and 65 on medium, new process: -0.1 ± 9.8 and +8.3 ± 5.1 ms of 505 and 359 on large, -6.3 ± 3.8 and
   +1.3 ± 2.8 ms of 258 and 172 on medium, where the same program again gave -19 to +7. A full build of large: 2.682 and 2.700 s on
   one core, 3.040 and 3.001 on two. Why the samples promised more is not known. Peak within 1 MiB. The branch is `speed-end-unfreed`.
+  **Taken up again, 2026-12-26:** Blood frees a value after its last use, so `held` went just before the call to `exit`. That branch has
+  `held` for the last time in the same place, so it very likely freed all the same and tested nothing. A trial written like it saved 0.9 of 2,312 M
+  instructions. With `held` used once more after the `exit`: small 2,309.1 -> 2,248.3 M (-2.63 %), medium 4,135.8 -> 4,051.6 (-2.04 %), small with
+  Flamework 3,314.7 -> 3,299.2 (-0.47 %), `instructions:u`, one core, same Luau; cycles of the kernel no higher as far as 24 turns
+  tell (-1.6 %, -9.2 to +4.1). It is #593. So count first that a trial does what it is to test.
 - `std.os.exit` ends without what C calls at the end, so a program with counters (`--pgo generate`) writes no counts, without a
   word, and `release/build.mjs` would learn nothing from whole projects. The C library's `exit` writes them.
 - A save in watch mode with #276 still read what the edited file leads to: 1,808 read calls for the leaf on large, 972 on medium,
@@ -361,6 +366,11 @@ build, then memory.
   do not take it up again from the samples alone. Programs in turn, the first one twice, both on 2bce80db, one core, wall: large
   +55 ± 59 ms of 2,828 (16 rounds; the same program again +8 ± 50), medium +12 ± 12 of 921 (30; again +2 ± 18), small -5 ± 14 of
   565 (40; again -5 ± 11). Peak and page faults the same. The branch is `speed-place-once`.
+  **Taken up again, 2026-12-26, #594:** `instructions:u` shows what wall time could not. Each character of the project's folder cost
+  1.5 M instructions of a medium build (4,133 M at 54 characters, 4,297 M at 163), most of it in `rojo.is_clean` (90,000 calls, 84 M)
+  and `project.fits`. The place worked out once, one look at a path instead of two to six, and equal names asked first: small -1.27 %,
+  medium -2.41 %, small with Flamework -0.84 %, same Luau. Telling a clean path by three searches instead of byte by byte
+  was not faster: 805 to 1,600 instructions a path against 430 to 1,250.
 - Writing the 2,401 files of large, with a small C program of its own, ext4, 11 runs, medians: 95 ms on one thread, 108 on two, 109 on
   four, with 95, 170 and 231 ms of CPU. So several threads gain nothing. Written to names beside them first and renamed at the end,
   the renames take 36: at best 59 ms less, if a core is free to write while files are still lowered, and 36 more on one core.
