@@ -161,8 +161,10 @@ build, then memory.
   **With #403, 2026-12-25,** the programs GitHub built, one core, CPU medians in turns, the same 16 errors told by all: 1777f435 with
   #257 taken back 28,439 ms, 1777f435 itself 7,908 ms (−72.2 %, 9 pairs, faster in 9), peak memory 176 → 208 MiB. Right before
   #403, one run: 21.1 s. So #257 is worth more there after #403 than when it was first measured.
-  Left: such an intersection is multiplied out again each time it is asked for, where
-  TypeScript keeps the result. Not taken: the result depends on the names known at that moment.
+  **Closed: keeping what comes of such an intersection.** #403 does that already, for each one in which nothing can change any more. Counted
+  2026-12-26 on input-actions, d7731ac8 with #556, one core: multiplying them out is 7.8 % of the build (1,666 samples in two builds),
+  but 1,628 are made for the first time (382,018 members tried), 1,750 are found again, and only 3 are made again (12 members), two of
+  them with another result than before. So nothing is left to gain there.
 - Classes that extend and override: 10 to 40 copies of the 77 biome brains cost about 0.9 ms a class, tsc about 1.1 ms. The cost
   grows with their number, not faster, and nothing in it is over 1 % of a medium build. Left as it is.
 - Lazy bodies for the namespaces of `enums.d.ts`, the most they could give, 2026-12-25, a834c28, Blood 0.0.22: copies of the games
