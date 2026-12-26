@@ -11,6 +11,27 @@
   `nil`, and one for `Required<{ a?: void }>` asked that `a` is `nil`.
 - The guard for `NonNullable<Enum.Axis>` lists the items of the enum, as with roblox-ts. It took any item of it, also one that a later
   Roblox adds.
+- `bloodmoon lint` has two more of typescript-eslint's rules that ask for types, off until you name them:
+  `no-unsafe-enum-comparison` finds an enum compared with a plain number or text, and `switch-exhaustiveness-check` a `switch`
+  that leaves out a value of its type.
+- `prefer-nullish-coalescing` of typescript-eslint, off until you name it: it finds `a || b` and `a ? a : b` where `a ?? b` says
+  what is meant. Like the real rule it leaves the change to you.
+- `prefer-optional-chain` of typescript-eslint, off until you name it: it finds `a && a.b` where `a?.b` says the same. It has a fix
+  where the program does the same afterwards, which `docs/lint.md` tells more of.
+- `bloodmoon lint` has `react-hooks/rules-of-hooks`, off until you name it: it finds hooks of React in a condition, in a loop, in
+  a callback, behind an early `return` and outside of a component. It leaves `useEvent` and the like of Matter alone, and knows
+  that the `story` of a UI Labs story is a component.
+- `bloodmoon lint` has two more rules of typescript-eslint that need types, both off until you name them: `no-array-delete`
+  finds `delete list[0]`, which leaves a hole in the array, and `no-redundant-type-constituents` finds a part of a type that
+  says nothing beside the others, as `"a"` in `string | "a"`. Neither has a fix, as in ESLint.
+- `bloodmoon lint` has `dot-notation`, that of ESLint and that of typescript-eslint, which wants `a.b` for `a["b"]`, and
+  `non-nullable-type-assertion-style`, which wants `a!` where `a as T` only takes `undefined` or `null` away. Both are off until
+  you name them, and both have a fix.
+- `bloodmoon lint` takes `no-implied-eval` without a word, as the compiler refuses all it is about. Of `prettier/prettier` it
+  says that formatting is what `bloodmoon fmt` does.
+- `bloodmoon lint --fix` leaves an assertion in one more place where taking it away brought a type error (TS7022):
+  `no-unnecessary-type-assertion` in `const next = at.own as Link; at = next` in a loop, and the same in a function that calls
+  itself and has no written return type. Until now it took back all it had fixed in such a file.
 
 ## 0.1.0-alpha.5
 

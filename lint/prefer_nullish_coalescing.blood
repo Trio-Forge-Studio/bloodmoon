@@ -1,0 +1,225 @@
+namespace lint
+
+/// `@typescript-eslint/prefer-nullish-coalescing`: `a || b`, `a ? a : b` and `if (!a) a = b` where `a` may be
+/// `undefined`. The real rule suggests `a ?? b` in an editor, and has no fix. Its option for programs without
+/// `strictNullChecks` changes nothing here: there are none.
+priv fn prefer_nullish_coalescing(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    match a.nodes[id].data {
+        .Binary { op: .Or, left, .. } => l.check_or(a, c, id, left, "or", "")
+        .Assign { op: .Or, left, .. } => l.check_or(a, c, id, left, "assignment", "=")
+        .Cond { cond, yes, no } => {
+            if l.flag("ignoreTernaryTests", false) { return }
+            let .Some(says) = nullish_test(a, cond) else { return }
+            let kept = if says.wants_value { yes } else { no }
+            if l.stands_for_nullish(a, mut c, id, says, kept) { l.report(a, id, "Prefer using nullish coalescing operator (`??`) instead of a ternary expression, as it is simpler to read.", .None) }
+        }
+        .If { cond, yes, no: .None } => {
+            if l.flag("ignoreIfStatements", false) { return }
+            let only = match a.nodes[yes].data {
+                .Block(stmts) => if stmts.len() == 1 { stmts[0] } else { return }
+                _ => yes
+            }
+            let .Eval(expr) = a.nodes[only].data else { return }
+            let .Assign { left, .. } = a.nodes[bare(a, expr)].data else { return }
+            if !is_access_like(a, left) { return }
+            let .Some(says) = nullish_test(a, cond) else { return }
+            if !says.wants_value && l.stands_for_nullish(a, mut c, id, says, left) {
+                l.report(a, id, "Prefer using nullish coalescing operator (`??=`) instead of an assignment expression, as it is simpler to read.", .None)
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `left || …` and `left ||= …`, reported at the operator.
+priv fn Look.check_or(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32, left: u32, what: str, equals: str) {
+    if !l.asks_for_nullish(a, c, id, left) || (l.flag("ignoreMixedLogicalExpressions", false) && has_and_beside(a, id)) { return }
+    let start = a.next_mark(left)
+    l.report_at(start, start + 2 + equals.len().to_u32(), "Prefer using nullish coalescing operator (`??$equals`) instead of a logical $what (`||$equals`), as it is a safer operator.", .None)
+}
+
+/// Whether the truthiness of `tested`, which decides about `id`, may be there to find out whether it is `undefined`.
+priv fn Look.asks_for_nullish(l: Look, a: syntax.Ast, c: check.Checker, id: u32, tested: u32) -> bool {
+    if l.flag("ignoreConditionalTests", true) && only_decides(a, c, id, false) { return false }
+    if l.flag("ignoreBooleanCoercion", false) && only_decides(a, c, id, true) && !(a.nodes[id].data is .Cond { .. } && a.nodes[around(a, id)].data is .Call { .. }) { return false }
+    let .Some(ty) = type_at(c, a, bare(a, tested)) else { return false }
+    let parts = members_of(c, ty)
+    if !parts.any({ p => c.t.kinds[p] is .Any | .Unknown | .Null | .Undefined | .Void }) { return false }
+    let texts = l.part_flag("ignorePrimitives", "string", false)
+    let numbers = l.part_flag("ignorePrimitives", "number", false)
+    let flags = l.part_flag("ignorePrimitives", "boolean", false)
+    let bigs = l.part_flag("ignorePrimitives", "bigint", false)
+    if !(texts || numbers || flags || bigs) { return true }
+    // It may be any primitive.
+    if c.t.kinds[ty] is .Any | .Unknown { return false }
+    !parts.any { p =>
+        c.t.inter_parts(p).any { t => (texts && c.t.is_stringy(t)) || (numbers && c.t.is_numeric(t)) || (flags && c.t.kinds[t] is .BoolLit { .. }) || (bigs && c.t.kinds[t] is .BigInt | .BigLit { .. }) }
+    }
+}
+
+/// Whether only the truthiness of `id` counts where it stands: as a condition, or with `for_cast` as what is given to
+/// `Boolean`.
+priv fn only_decides(a: syntax.Ast, c: check.Checker, id: u32, for_cast: bool) -> bool {
+    let at = id
+    loop {
+        let up = around(a, at)
+        if up == at { return false }
+        let goes_up = match a.nodes[up].data {
+            .Binary { op, right, .. } => is_logical(op) || (op == syntax.Op.Comma && bare(a, right) == at)
+            .Cond { yes, no, .. } => bare(a, yes) == at || bare(a, no) == at
+            .Unary { op: .Not, .. } => !for_cast
+            _ => false
+        }
+        if goes_up {
+            at = up
+            continue
+        }
+        if for_cast { return a.nodes[up].data is .Call { callee, args, .. } && args.len() > 0 && is_boolean(a, c, callee) }
+        return if condition_of(a, up) is .Some(cond) { bare(a, cond) == at } else { false }
+    }
+}
+
+/// Whether an `&&` stands beside the `||` `id`, or beside another one that belongs to it.
+priv fn has_and_beside(a: syntax.Ast, id: u32) -> bool {
+    let seen: Vec<u32> = [id]
+    let left: Vec<u32> = [id]
+    while (try left.pop()).ok() is .Some(at) {
+        let (one, other) = match a.nodes[at].data {
+            .Binary { left: x, right: y, .. } | .Assign { left: x, right: y, .. } => (bare(a, x), bare(a, y))
+            _ => continue
+        }
+        for next in [around(a, at), one, other] {
+            if seen.contains(next) { continue }
+            seen.push(next)
+            let .Binary { op, .. } = a.nodes[next].data else { continue }
+            if op == syntax.Op.And { return true }
+            if op == syntax.Op.Or { left.push(next) }
+        }
+    }
+    false
+}
+
+/// What a condition says of a value that may be `undefined`.
+priv struct NullishTest {
+    /// Whether it holds for a value, and not for `undefined`.
+    wants_value: bool
+    /// Whether it is `==` or `!=`, which take `null` and `undefined` for the same.
+    is_loose: bool = false
+    /// What is compared, or nothing when only the truthiness counts.
+    sides: Vec<u32> = []
+    /// What is looked at when only the truthiness counts.
+    tested: u32 = 0
+}
+
+/// `a`, `!a`, `a == null` and `a === null || a === undefined`, and the like with `!=`.
+priv fn nullish_test(a: syntax.Ast, cond: u32) -> Option<NullishTest> {
+    let whole = bare(a, cond)
+    if is_access_like(a, whole) { return .Some(NullishTest { wants_value: true, tested: whole }) }
+    match a.nodes[whole].data {
+        .Unary { op: .Not, expr } => if is_access_like(a, expr) { .Some(NullishTest { wants_value: false, tested: bare(a, expr) }) } else { .None }
+        .Binary { op, left, right } => {
+            if comparison_of(op) is .Some(how) { return .Some(NullishTest { wants_value: how.0, is_loose: how.1, sides: [bare(a, left), bare(a, right)] }) }
+            if op != syntax.Op.And && op != syntax.Op.Or { return .None }
+            let .Binary { op: first, left: x, right: y } = a.nodes[bare(a, left)].data else { return .None }
+            let .Binary { op: second, left: z, right: w } = a.nodes[bare(a, right)].data else { return .None }
+            let sides: Vec<u32> = [bare(a, x), bare(a, y), bare(a, z), bare(a, w)]
+            if (is_nullish_word(a, x) && is_nullish_word(a, y)) || (is_nullish_word(a, z) && is_nullish_word(a, w)) { return .None }
+            let .Some(one) = comparison_of(first) else { return .None }
+            let .Some(other) = comparison_of(second) else { return .None }
+            // `||` joins two `==`, and `&&` two `!=`.
+            let wants_value = op == syntax.Op.And
+            if one.0 != wants_value || other.0 != wants_value { return .None }
+            .Some(NullishTest { wants_value, is_loose: one.1 || other.1, sides: move sides })
+        }
+        _ => .None
+    }
+}
+
+/// Of `==` and the like: whether it is one that says no, and whether it is a loose one.
+priv fn comparison_of(op: syntax.Op) -> Option<(bool, bool)> {
+    match op {
+        .LooseEq => .Some((false, true))
+        .LooseNe => .Some((true, true))
+        .Eq => .Some((false, false))
+        .Ne => .Some((true, false))
+        _ => .None
+    }
+}
+
+priv fn is_nullish_word(a: syntax.Ast, id: u32) -> bool { a.nodes[bare(a, id)].data is .Null || is_named(a, bare(a, id), "undefined") }
+
+/// Whether ESLint has a name, a member access or a chain with `?.` for `id`.
+priv fn is_access_like(a: syntax.Ast, id: u32) -> bool {
+    let at = bare(a, id)
+    a.nodes[at].data is .Ident(_) | .Member { .. } | .Index { .. } || a.in_chain(at)
+}
+
+/// Whether `says`, the condition of `id`, tells whether `kept` is `undefined` or `null`, and nothing else.
+priv fn Look.stands_for_nullish(l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, says: NullishTest, kept: u32) -> bool {
+    if says.sides.len() == 0 { return is_same_access(a, says.tested, kept) && l.asks_for_nullish(a, c, id, says.tested) }
+    let has_null = false
+    let has_undefined = false
+    let looked: Option<u32> = .None
+    for side in says.sides {
+        if a.nodes[side].data is .Null {
+            has_null = true
+        } else if is_named(a, side, "undefined") {
+            has_undefined = true
+        } else if is_same_access(a, side, kept) {
+            if looked is .None { looked = .Some(side) }
+        } else {
+            return false
+        }
+    }
+    let .Some(at) = looked else { return false }
+    if has_null == has_undefined { return has_null }
+    if says.is_loose { return true }
+    let .Some(ty) = type_at(c, a, at) else { return false }
+    let all = members_of(c, ty)
+    for part in members_of(c, ty) {
+        if !(c.is_open(part) || c.t.kinds[part] is .Tpl { .. } | .Casing { .. }) || c.t.is_closed(part) { continue }
+        let .Some(bound) = c.base_bound(a, part) else { return false }
+        all.append_move(members_of(c, bound))
+    }
+    if all.any({ p => c.t.kinds[p] is .Any | .Unknown }) { return false }
+    // The other of the two would be let through, or not be there.
+    if has_undefined { !all.any({ p => c.t.kinds[p] is .Null }) } else { !all.any({ p => c.t.kinds[p] is .Undefined }) }
+}
+
+/// Whether `x` and `y` read the same members of the same thing, with `?.` or without.
+priv fn is_same_access(a: syntax.Ast, x: u32, y: u32) -> bool {
+    let left = bare(a, x)
+    let right = bare(a, y)
+    match a.nodes[left].data {
+        .Member { object, name, .. } => match a.nodes[right].data {
+            .Member { object: other, name: given, .. } => name == given && !name.starts_with("#") && is_same_access(a, object, other)
+            .Index { object: other, index, .. } => a.nodes[bare(a, index)].data is .Str(raw) && syntax.cooked(raw) == name && is_same_access(a, object, other)
+            _ => false
+        }
+        .Index { object, index, .. } => match a.nodes[right].data {
+            .Member { object: other, name, .. } => a.nodes[bare(a, index)].data is .Str(raw) && syntax.cooked(raw) == name && is_same_access(a, object, other)
+            .Index { object: other, index: given, .. } => is_same_node(a, index, given) && is_same_access(a, object, other)
+            _ => false
+        }
+        _ => is_same_node(a, left, right)
+    }
+}
+
+/// Whether `x` and `y` are the same name, literal, `this`, or member of one. The plugin's `isNodeEqual`.
+priv fn is_same_node(a: syntax.Ast, x: u32, y: u32) -> bool {
+    let left = bare(a, x)
+    let right = bare(a, y)
+    if a.in_chain(left) || a.in_chain(right) { return false }
+    match a.nodes[left].data {
+        .This => a.nodes[right].data is .This
+        .Ident(name) => a.nodes[right].data is .Ident(other) && name == other
+        .Str(raw) => a.nodes[right].data is .Str(other) && syntax.cooked(raw) == syntax.cooked(other)
+        .Num(text) => a.nodes[right].data is .Num(other) && a.is_bigint(left) == a.is_bigint(right) && syntax.number_value(text) == syntax.number_value(other)
+        .True => a.nodes[right].data is .True
+        .False => a.nodes[right].data is .False
+        .Null => a.nodes[right].data is .Null
+        .Member { object, name, .. } => a.nodes[right].data is .Member { object: other, name: given, .. } && name == given && !name.starts_with("#") && is_same_node(a, object, other)
+        .Index { object, index, .. } => a.nodes[right].data is .Index { object: other, index: given, .. } && is_same_node(a, index, given) && is_same_node(a, object, other)
+        _ => false
+    }
+}
