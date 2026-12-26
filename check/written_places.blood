@@ -1,0 +1,30 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What a place takes whose type waits for a type parameter: `T["a" | "b"]` gives what either of the
+// two holds, and takes what both of them do. TypeScript's `getSimplifiedType` for writing.
+
+/// As `normal`, for the type something has to fit.
+pub fn Checker.normal_place(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    if !(c.t.kinds[id] is .Access { .. }) || c.t.written.contains(id) { return c.normal(a, id) }
+    if c.ops.held.len() > 0 { c.fill_early(a, id) }
+    c.place_of(a, id, 50)
+}
+
+priv fn Checker.place_of(mut c: Checker, a: syntax.Ast, ty: u32, left: u64) -> u32 {
+    let .Access { object, index } = c.t.kinds[ty] else { return ty }
+    if left == 0 { return ty }
+    let unsure = c.t.unsure.contains(ty)
+    if c.t.is_union(index) {
+        let out: Vec<u32> = []
+        for i in c.t.parts(index) { out.push(c.place_of(a, c.access_by(a, object, i, unsure) ?? UNKNOWN, left - 1)) }
+        return c.intersect(a, out)
+    }
+    if c.t.kinds[object].clone() is .Union(items) && !c.is_generic_index(a, index) {
+        let out: Vec<u32> = []
+        for i in items { out.push(c.place_of(a, c.access_by(a, i, index, unsure) ?? UNKNOWN, left - 1)) }
+        return c.intersect(a, out)
+    }
+    let .Some(next) = c.simpler(a, ty) else { return ty }
+    if next == ty { ty } else { c.place_of(a, next, left - 1) }
+}
