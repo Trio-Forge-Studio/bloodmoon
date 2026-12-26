@@ -396,7 +396,7 @@ build, then memory.
   again +0.2 % [-2.4 to +2.8]), small -0.4 % [-2.6 to +0.6]. Instructions -0.15 and -0.17 %, page faults the same within the noise. By the
   clock it was -27 ± 15 ms of 921 on medium (30 rounds) and nothing on large and small. The bar was 2 % on medium. With several cores
   only a first form of it was timed: nothing shown, and 19 MiB more on large. The branch is `speed-node-rows`.
-- The comments of the packages' global declarations left out once a file is read, with all line breaks kept (branch `speed-bare-library`,
+- The comments of the packages' global declarations left out once a file is read, with all line breaks kept (on `main` by #599; then
   on top of #572, against #572 alone). Full builds, one core, 24 turns, peak: small 88.3 to 83.3 MiB (mean of the pairs -5.2 ± 0.2),
   medium 119.6 to 114.5 (-5.0 ± 0.4), on a system that gives huge pages by itself; a first form of it without those: 84.2 to 80.6 and
   113.2 to 109.8. Instructions +0.18 % on small and +0.10 % on medium, cycles -1.9 % [-4.5 to +2.7] and -1.1 % [-3.0 to +4.1], where
@@ -413,6 +413,19 @@ build, then memory.
 - The binder's wait for the memory of a node at its first look: 0.22 % of a build, 0.6 % with all that its walk waits for. Not worth a change.
 - `perf record` with a sample every million events is of no use here: the kernel stops at 2,000 samples a second and drops the rest where the program
   is busiest. Every 3 million cycles or 7 million instructions stays below that; `perf report --stats` tells of `THROTTLE` when not.
+- Lists and sets made on every call and hardly used, on `main` by #599 (#597, against 588830fb, one core, `instructions:u`; small, small with
+  Flamework, medium): `Types.finds` compared with a list of one item, made for each type a search comes to, -0.97, -1.01, -1.02 %;
+  `Types.with_names` copied and sorted the members of every new union, and in about 80 % of the calls none had a name, -1.23, -1.15, -1.14;
+  the two sets of a search, mostly never filled, -0.64, -0.68, -0.56. Together **-2.83, -2.84, -2.73 %**. Cycles in 24 turns -2.2, -1.2, -1.4 %,
+  none beyond the noise; the peak the same.
+- Unions and references looked up by a hash of their numbers and compared with the members the type holds, in place of a text with these
+  numbers (#601, draft): -1.99, -2.05, -1.82 % of the instructions against 588830fb. Cycles and peak not measured yet. A first form gave the
+  right types and did 8.2 % more: all references without arguments had one hash. So count the instructions of such a change first, and test
+  how far a hash spreads.
+- Who asks the maps, alpha.5, one core, small, small with Flamework, medium: all lookups 7.5, 8.0, 8.5 % of the cycles. Of `Types.intern`'s 79,838
+  lookups on small 77 % find a type that is there. Not taken up yet, % of the cycles now: strings and numbers by a text key 1.24, 1.40, 1.70; a
+  name hashed again for each scope and each of its three meanings about 1.05, 1.50, 0.77; `bases_of` asking for the same key twice about 0.8,
+  0.7, 1.0, less since #556. The names perf and callgrind give to functions that were folded into one differ: match them by address.
 
 ## Flamework
 
