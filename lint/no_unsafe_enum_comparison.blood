@@ -1,0 +1,52 @@
+namespace lint
+
+/// `@typescript-eslint/no-unsafe-enum-comparison`: a member of an enum compared with a plain value of its kind, or
+/// with a member of another enum. The real rule suggests a member in an editor, and has no fix.
+priv fn no_unsafe_enum_comparison(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    match a.nodes[id].data {
+        .Binary { op: .Lt | .Le | .Gt | .Ge | .LooseEq | .LooseNe | .Eq | .Ne, left, right } => {
+            if are_apart(mut c, a, left, right) { l.report(a, id, "The two values in this comparison do not have a shared enum type.", .None) }
+        }
+        .Case { cond: .Some(cond), .. } => {
+            let .Switch { expr, .. } = a.nodes[a.parent(id)].data else { return }
+            if are_apart(mut c, a, expr, cond) { l.report(a, id, "The case statement does not have a shared enum type with the switch predicate.", .None) }
+        }
+        _ => {}
+    }
+}
+
+/// Whether one of the expressions `x` and `y` may be of an enum, and the other a value of the same kind that no type
+/// of the first has.
+priv fn are_apart(mut c: check.Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
+    let .Some(left) = type_at(c, a, bare(a, x)) else { return false }
+    let .Some(right) = type_at(c, a, bare(a, y)) else { return false }
+    let one = c.t.regular(left)
+    let other = c.t.regular(right)
+    let xs = members_of(c, one)
+    let ys = members_of(c, other)
+    let enums = enums_among(c, xs)
+    let others = enums_among(c, ys)
+    if enums.len() == 0 && others.len() == 0 { return false }
+    if enums.any({ e => others.contains(e) }) || xs.any({ p => ys.contains(p) }) { return false }
+    is_like_a_member(c, xs, ys) || is_like_a_member(c, ys, xs)
+}
+
+/// The members of a union, or the type itself, also when it is `never`.
+pub fn members_of(c: check.Checker, ty: u32) -> Vec<u32> { if c.t.kinds[ty] is .Never { [ty] } else { c.t.parts(ty) } }
+
+/// The enums that `types` are members of. One whose value the program works out is none to TypeScript.
+priv fn enums_among(c: check.Checker, types: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for ty in types {
+        if c.t.kinds[ty] is .EnumLit { owner, value: .Text(_) | .Number(_), .. } && !out.contains(owner) { out.push(owner) }
+    }
+    out
+}
+
+/// Whether all of `others` are texts and some of `types` is a member of an enum that is one, or the same for numbers.
+/// The real rule takes a member whose value the program works out for a text.
+priv fn is_like_a_member(c: check.Checker, types: Vec<u32>, others: Vec<u32>) -> bool {
+    let has_number = types.any { ty => c.t.kinds[ty] is .EnumLit { value: .Number(_), .. } }
+    let has_text = types.any { ty => c.t.kinds[ty] is .EnumLit { value: .Text(_) | .Computed(_), .. } }
+    (has_number && others.all({ ty => c.t.inter_parts(ty).any({ p => c.t.is_numeric(p) }) })) || (has_text && others.all({ ty => c.t.inter_parts(ty).any({ p => c.t.is_stringy(p) }) }))
+}

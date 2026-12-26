@@ -1,0 +1,108 @@
+namespace lint
+
+/// Whether the assertion `id` alone tells the type of a variable or a field that `value` may come from in turn. Without
+/// it TypeScript goes round in a circle and asks for a written type:
+///
+///     while (at) { const after = at.find() as Link; at = after; }
+///     function walk(n: number) { const deeper = walk(n - 1) as Link; return deeper; }
+///
+/// It says yes a bit too often. Elsewhere, as behind a `return`, the assertion does not keep TypeScript from the circle.
+priv fn stops_circle(c: check.Checker, a: syntax.Ast, id: u32, value: u32) -> bool {
+    let end = around(a, id)
+    if !(a.nodes[end].data is .Decl { ty: .None, .. } | .CField { ty: .None, .. } | .Param { ty: .None, .. }) { return false }
+    let circle = Circle { end, sets: [], seen: Set.new() }
+    if outer_loop(a, end) is .Some(all) { circle.add_sets(a, all) }
+    circle.meets(c, a, value)
+}
+
+/// The declaration that a walk looks for, what is set in the loops around it, and the nodes that were looked at.
+struct Circle {
+    end: u32
+    sets: Vec<(u32, u32)>
+    seen: Set<u32>
+}
+
+/// More declarations than this are not followed: the answer is yes then.
+const LONG_WAY: u64 = 500
+
+/// The outermost loop around `id` in its function.
+priv fn outer_loop(a: syntax.Ast, id: u32) -> Option<u32> {
+    let out: Option<u32> = .None
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } => { out = .Some(at) }
+            .Func { .. } | .File(_) => { return out }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+}
+
+priv fn Circle.add_sets(mut k: Circle, a: syntax.Ast, id: u32) {
+    if a.nodes[id].data is .Assign { left, right, .. } { k.sets.push((left, right)) }
+    for x in a.children(id) { k.add_sets(a, x) }
+}
+
+/// Whether the type of something in `id` may come from that of the declaration.
+priv fn Circle.meets(mut k: Circle, c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { ret: .Some(_), .. } => { return false }
+        .Ident(_) => {
+            let sym = c.b.of[id]
+            if sym == check.NO_SYM || c.b.syms[sym].lib { return false }
+            for d in c.b.syms[sym].decls { if k.comes_from(c, a, check.root_of(a, d)) { return true } }
+            return k.is_set(c, a, id)
+        }
+        .This => { return k.is_set(c, a, id) }
+        .Member { .. } | .Index { .. } => {
+            if c.node_prop.lookup(id) is .Some(d) { if k.comes_from(c, a, d) { return true } }
+        }
+        _ => {}
+    }
+    for x in a.children(id) { if k.meets(c, a, x) { return true } }
+    false
+}
+
+/// The same for what the loops around set in `id`, a name or `this`.
+priv fn Circle.is_set(mut k: Circle, c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    for i in 0..k.sets.len() {
+        let (left, right) = k.sets[i]
+        if k.seen.contains(right) || !has_name(c, a, left, id) { continue }
+        k.seen.insert(right)
+        if k.meets(c, a, right) { return true }
+    }
+    false
+}
+
+/// Whether the name or the `this` that is `id` stands in `root`, too.
+priv fn has_name(c: check.Checker, a: syntax.Ast, root: u32, id: u32) -> bool {
+    match a.nodes[root].data {
+        .Ident(_) => { return a.nodes[id].data is .Ident(_) && c.b.of[root] == c.b.of[id] }
+        .This => { return a.nodes[id].data is .This }
+        _ => {}
+    }
+    a.children(root).any { x => has_name(c, a, x, id) }
+}
+
+/// The same for the type that the declaration `decl` gives.
+priv fn Circle.comes_from(mut k: Circle, c: check.Checker, a: syntax.Ast, decl: u32) -> bool {
+    if decl == k.end { return true }
+    if k.seen.contains(decl) { return false }
+    if k.seen.len() > LONG_WAY { return true }
+    k.seen.insert(decl)
+    match a.nodes[decl].data {
+        // What it was given may say more than a written type: `const a: Link | undefined = b`.
+        .Decl { init: .Some(init), .. } => k.meets(c, a, init)
+        .Decl { .. } => {
+            let up = a.parent(a.parent(decl))
+            let .ForOf { expr, .. } = a.nodes[up].data else { return false }
+            k.meets(c, a, expr)
+        }
+        .CField { ty: .None, init: .Some(init), .. } | .Param { ty: .None, init: .Some(init), .. } => k.meets(c, a, init)
+        .Prop { value, .. } => k.meets(c, a, value)
+        .MethodDef { func, .. } | .CMethod { func, .. } | .Accessor { func, .. } => k.meets(c, a, func)
+        .Func { ret: .None, body: .Some(body), .. } => k.meets(c, a, body)
+        _ => false
+    }
+}
