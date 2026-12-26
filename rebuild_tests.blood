@@ -262,6 +262,35 @@ test "declaration files may have any encoding" {
     }
 }
 
+test "a package that nobody imported counts once somebody does, or once it speaks to all" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let lamp = "$HOME/node_modules/@rbxts/lamp"
+        lay()?
+        write_at("$lamp/package.json", "{ \"types\": \"index.d.ts\" }")?
+        write_at("$lamp/index.d.ts", "export * from \"./deep\";\n")?
+        write_at("$lamp/deep.d.ts", "export type Deep = string;\n")?
+        write_at("$HOME/src/c.ts", "export const twice = (d: number) => d + d;\n")?
+        let cmd = project.command(["-p", HOME.clone()], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true, is_kept: true }
+        // By change: what the file has then.
+        let steps: [(str, str, str); 5] = [
+            ("$HOME/src/a.ts", "export const a = 2;\n", "d + d"),
+            ("$HOME/src/c.ts", "import type { Deep } from \"@rbxts/lamp\";\nexport const twice = (d: Deep) => d + d;\n", "d .. d"),
+            ("$lamp/deep.d.ts", "export type Deep = number;\ndeclare global {\n\ttype Heard = string;\n}\n", "d + d"),
+            ("$HOME/src/c.ts", "export const twice = (d: Heard) => d + d;\n", "d .. d"),
+            ("$lamp/deep.d.ts", "export type Deep = number;\ndeclare global {\n\ttype Heard = number;\n}\n", "d + d")
+        ]
+        let _ = project.build_with(cmd, mut held)?
+        for s in steps {
+            write_at(s.0, s.1)?
+            std.sys.Clock.Test.advance(std.time.millis(5000))
+            let _ = project.build_with(cmd, mut held)?
+            assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains(s.2)
+        }
+    }
+}
+
 test "a file that every file sees stays when others change" {
     let shared = provide { std.sys.Host } { installed()? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
