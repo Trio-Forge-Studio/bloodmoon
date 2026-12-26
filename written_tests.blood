@@ -1,0 +1,35 @@
+namespace bloodmoon
+
+// Whole builds that cannot write everything, and the one after them.
+
+const PART: str = "/work/part"
+
+test "a build that cannot write says where, makes nothing after it, and the next one mends it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let shared = installed()?
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test } {
+            put("$PART/package.json", "{ \"name\": \"@rbxts/part\" }")?
+            put("$PART/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS } }")?
+            put("$PART/node_modules/@rbxts/types/index.d.ts", "")?
+            put("$PART/node_modules/@rbxts/compiler-types/index.d.ts", "")?
+            for name in ["a/one", "b/deep/two", "c/three"] { put("$PART/src/$name.ts", "export const a = 1;\n")? }
+            put("$PART/out/b", "in the way")?
+            let args: Vec<str> = ["-p", PART.clone(), "--verbose"]
+            let first = project.build_again(args, PART, .Plain, .Some("me"), .Some(shared.clone()))
+            assert !first.is_ok && first.text.contains("error: cannot read or write $PART/out/b")
+            assert std.sys.Fs.exists("$PART/out/a/one.luau")? && !std.sys.Fs.exists("$PART/out/c")?
+            assert std.sys.Fs.read_text("$PART/out/b")? == "in the way"
+
+            std.sys.Fs.remove("$PART/out/b")?
+            std.sys.Clock.Test.advance(std.time.millis(5000))
+            let second = project.build_again(args, PART, .Plain, .Some("me"), .Some(shared.clone()))
+            assert second.is_ok
+            for name in ["a/one", "b/deep/two", "c/three"] { assert std.sys.Fs.read_text("$PART/out/$name.luau")?.contains("local a = 1") }
+
+            // The folders it made are no reason to doubt what it noted.
+            std.sys.Clock.Test.advance(std.time.millis(5000))
+            let third = project.build_again(args, PART, .Plain, .Some("me"), .Some(shared.clone()))
+            assert third.is_ok && third.text.contains("nothing has changed since the last build")
+        }
+    }
+}
