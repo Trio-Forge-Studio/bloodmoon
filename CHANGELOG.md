@@ -3,11 +3,14 @@
 ## 0.1.0-alpha.6
 
 - Larger projects build faster: Bloodmoon now checks a program on one to three cores, by its size, on every system. Until now
-  Linux used one, and Windows several only for larger projects. **It takes more memory for that.** Against one core, a full build on
-  Linux took 23 % less time with 37 % more memory for a game of 195 files, 33 % less with 32 % more for 594 files, and 37 %
-  less with 25 % more for 2,401 files. Smaller projects still take one core, below a hundred files or so.
-  With Flamework most projects gain little or nothing, because Flamework's own step has to look at the whole program first, on
-  one core, and that leaves little to share out. The Luau and the errors stay the same, and `--cores 1` works on one core as before.
+  Linux used one, and Windows several only for larger projects. **It takes more memory for that.**
+  - On Linux, against one core, a full build took 23 % less time with 37 % more memory for a game of 195 files, 33 % less with 32 %
+    more for 594 files, and 37 % less with 25 % more for 2,401 files.
+  - On Windows, the game of 195 files took 337 instead of 454 ms, and 120 instead of 85 MB at its peak.
+
+  Smaller projects still take one core, below a hundred files or so. With Flamework most projects gain little or nothing, because
+  Flamework's own step has to look at the whole program first, on one core, and that leaves little to share out. The Luau and
+  the errors stay the same. If memory is short, `--cores 1` works on one core as before.
 - An interface or a class may ask for its own members inside a mapped type in what it extends, as
   `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`. That member was `never`, and for a class there was a false
   error, "Type 'Own' recursively references itself as a base type." `Own[number]` in there is no false error TS2537 any more either.
@@ -19,22 +22,29 @@
   Roblox adds.
 - The types of a package may be its source, or lead to it, as with a package linked from a folder beside the project. As with
   roblox-ts, that source is compiled too, and its Luau put beside it. It was refused.
-- `bloodmoon lint` has two more of typescript-eslint's rules that ask for types, off until you name them:
-  `no-unsafe-enum-comparison` finds an enum compared with a plain number or text, and `switch-exhaustiveness-check` a `switch`
-  that leaves out a value of its type.
-- `prefer-nullish-coalescing` of typescript-eslint, off until you name it: it finds `a || b` and `a ? a : b` where `a ?? b` says
-  what is meant. Like the real rule it leaves the change to you.
-- `prefer-optional-chain` of typescript-eslint, off until you name it: it finds `a && a.b` where `a?.b` says the same. It has a fix
-  where the program does the same afterwards, which `docs/lint.md` tells more of.
-- `bloodmoon lint` has `react-hooks/rules-of-hooks`, off until you name it: it finds hooks of React in a condition, in a loop, in
-  a callback, behind an early `return` and outside of a component. It leaves `useEvent` and the like of Matter alone, and knows
-  that the `story` of a UI Labs story is a component.
-- `bloodmoon lint` has two more rules of typescript-eslint that need types, both off until you name them: `no-array-delete`
-  finds `delete list[0]`, which leaves a hole in the array, and `no-redundant-type-constituents` finds a part of a type that
-  says nothing beside the others, as `"a"` in `string | "a"`. Neither has a fix, as in ESLint.
-- `bloodmoon lint` has `dot-notation`, that of ESLint and that of typescript-eslint, which wants `a.b` for `a["b"]`, and
-  `non-nullable-type-assertion-style`, which wants `a!` where `a as T` only takes `undefined` or `null` away. Both are off until
-  you name them, and both have a fix.
+- A parameter property, a getter or setter of a declared class and a member that an interface of the same name adds may be read with
+  `super.x`. This was the error TS2855.
+- A call to a function that asserts something, as `this.sure(x)` where `this` comes from what a function is given to, or `check.text(x)`
+  where `text` was assigned to the function `check`, is taken and says what `x` is. It was the error TS2775.
+- With a `target` before ES2016, `"use strict"` beside parameters that are more than names is taken, and `**` of two bigints
+  is refused. Before ES2017 nothing of a file with `async` functions may be called `Promise`. All as with roblox-ts.
+- The errors for some code that roblox-ts refuses as well are now the same as there: getters in an object literal, a `var` beside a
+  parameter of its name, `import defer`, `using` behind a decorator, and what follows `x.constructor === C`.
+- Bloodmoon no longer crashes on a loop that nothing reaches, on `for (const a of a)`, and when it says why a tuple is much too
+  long for one with a spread.
+- `bloodmoon lint` has ten more rules, all off until you name them:
+  - `no-unsafe-enum-comparison` finds an enum compared with a plain number or text.
+  - `switch-exhaustiveness-check` finds a `switch` that leaves out a value of its type.
+  - `prefer-nullish-coalescing` finds `a || b` and `a ? a : b` where `a ?? b` says what is meant. Like the real rule it leaves the
+    change to you.
+  - `prefer-optional-chain` finds `a && a.b` where `a?.b` says the same. It has a fix where the program does the same afterwards, which
+    `docs/lint.md` tells more of.
+  - `no-array-delete` finds `delete list[0]`, which leaves a hole in the array.
+  - `no-redundant-type-constituents` finds a part of a type that says nothing beside the others, as `"a"` in `string | "a"`.
+  - `dot-notation`, that of ESLint and that of typescript-eslint, wants `a.b` for `a["b"]`. Both have a fix.
+  - `non-nullable-type-assertion-style` wants `a!` where `a as T` only takes `undefined` or `null` away. It has a fix.
+  - `react-hooks/rules-of-hooks` finds hooks of React in a condition, in a loop, in a callback, behind an early `return` and outside of
+    a component. It leaves `useEvent` and the like of Matter alone, and knows that the `story` of a UI Labs story is a component.
 - `bloodmoon lint` takes `no-implied-eval` without a word, as the compiler refuses all it is about. Of `prettier/prettier` it
   says that formatting is what `bloodmoon fmt` does.
 - `bloodmoon lint --fix` leaves an assertion in one more place where taking it away brought a type error (TS7022):
