@@ -302,6 +302,7 @@ priv fn Checker.written_type(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u
                 .Func { .. } | .Class { .. } | .Namespace { .. } => .Some(c.symbol_type(a, sym))
                 .Decl { ty: .Some(_), .. } | .Param { ty: .Some(_), .. } => .Some(c.symbol_type(a, sym))
                 .Decl { .. } => {
+                    if c.is_added_space(a, sym) { return .Some(c.symbol_type(a, sym)) }
                     let .ForOf { expr, .. } = a.nodes[a.parent(a.parent(decl))].data else { return .None }
                     let .Some(list) = c.written_type(a, expr) else { return .None }
                     c.element_type(a, list)
@@ -313,7 +314,8 @@ priv fn Checker.written_type(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u
             if c.class_this(a, id) is .Some(ty) { return .Some(ty) }
             let home = this_home(a, id)
             if !(a.nodes[home].data is .Func { .. }) { return .None }
-            let sig = c.signature(a, home)
+            // One that is not written may come from what the function is given to.
+            let sig = c.entered.lookup(home) ?? c.f.sigs.lookup(home) ?? c.signature(a, home)
             c.t.sigs[sig].this_ty
         }
         .Super => .Some(c.value_type(a, id, .None))
@@ -324,6 +326,7 @@ priv fn Checker.written_type(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u
             match a.nodes[p.decl].data {
                 .MField { ty: .Some(_), .. } | .CField { ty: .Some(_), .. } | .Decl { ty: .Some(_), .. } | .Param { ty: .Some(_), .. } => .Some(p.ty)
                 .MMethod { .. } | .MethodDef { .. } | .CMethod { .. } | .Func { .. } | .Class { .. } | .Namespace { .. } => .Some(p.ty)
+                .Member { .. } | .Index { .. } if c.is_added_method(a, p.decl) => .Some(p.ty)
                 _ => .None
             }
         }
