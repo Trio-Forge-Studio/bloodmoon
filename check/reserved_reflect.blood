@@ -1,0 +1,87 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// For a target from ES2015 to ES2021, `super.x` in the value of a static field becomes a call of
+// `Reflect.get`. Nothing around it may be called `Reflect` then.
+
+const REFLECT: str = "Duplicate identifier 'Reflect'. Compiler reserves name 'Reflect' when emitting 'super' references in static initializers."
+
+pub fn Checker.check_reflect(mut c: Checker, a: syntax.Ast, file: u64) {
+    if a.files[file].rules.target < 2015 || a.files[file].rules.target > 2021 || !a.files[file].text.contains("Reflect") { return }
+    let around = scopes_of_super(a, file)
+    if around.len() == 0 { return }
+    for id in a.files[file].first..a.files[file].root {
+        if !(a.nodes[id].data is .Ident(text) && text == "Reflect") { continue }
+        let .Some((decl, span)) = declared_by(a, id) else { continue }
+        if is_ambient(a, decl) { continue }
+        let meets = match a.nodes[decl].data {
+            .Class { is_expr: true, members, .. } => members.any({ m => around.contains(m) || a.children(m).any({ k => around.contains(k) }) })
+            .Func { kind: .Expr, .. } => around.contains(decl)
+            _ => around.contains(scope_around(a, decl))
+        }
+        if meets { c.report_over(decl, span, 2818, REFLECT.clone()) }
+    }
+}
+
+/// The scopes around each `super.x` that a static field or block runs.
+priv fn scopes_of_super(a: syntax.Ast, file: u64) -> Set<u32> {
+    let out: Set<u32> = Set.new()
+    for id in a.files[file].first..a.files[file].root {
+        if !(a.nodes[id].data is .Super) { continue }
+        let up = a.parent(id)
+        if a.nodes[up].data is .Call { callee, .. } && callee == id { continue }
+        let home = this_home(a, id)
+        if !(a.nodes[home].data is .StaticBlock(_)) && !(a.nodes[home].data is .CField { mods, .. } && mods.is_static) { continue }
+        let at = up
+        while !(a.nodes[at].data is .File(_)) {
+            at = scope_around(a, at)
+            if !out.insert(at) { break }
+        }
+    }
+    out
+}
+
+/// The nearest node around `id` in which a `const` would be on its own.
+priv fn scope_around(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .File(_) | .Catch { .. } | .Namespace { .. } | .Global(_) | .For { .. } | .ForOf { .. } | .Func { .. } | .CField { .. } | .StaticBlock(_) => return up
+            .Switch { .. } => { if a.nodes[at].data is .Case { .. } { return up } }
+            .Block(_) => { if !(a.nodes[a.parent(up)].data is .Func { .. } | .StaticBlock(_)) { return up } }
+            _ => {}
+        }
+        at = up
+    }
+}
+
+/// What the name `id` declares, unless that is a type, and where TypeScript points when that is not
+/// at the usual place.
+priv fn declared_by(a: syntax.Ast, id: u32) -> Option<(u32, Option<(u32, u32)>)> {
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .Decl { name, .. } | .Enum { name, .. } | .Namespace { name, .. } | .ImportAlias { name, .. } | .ImportRequire { name, type_only: false, .. } | .Class { name: .Some(name), .. } | .Func { name: .Some(name), .. } => {
+            if name == id { .Some((up, .None)) } else { .None }
+        }
+        .Param { name, .. } => if name == id && a.nodes[a.parent(up)].data is .Func { body: .Some(_), .. } { .Some((up, .None)) } else { .None }
+        .PatItem { name, .. } => {
+            if name != id { return .None }
+            let outer = up
+            while (a.nodes[outer].data is .PatItem { .. } | .ObjPat(_) | .ArrPat(_)) { outer = a.parent(outer) }
+            if a.nodes[outer].data is .Param { .. } && !(a.nodes[a.parent(outer)].data is .Func { body: .Some(_), .. }) { .None } else { .Some((up, .None)) }
+        }
+        .Specifier { name, type_only: false, .. } => {
+            if name == id && a.nodes[a.parent(up)].data is .Import { type_only: false, deferred: .None, .. } { .Some((up, .None)) } else { .None }
+        }
+        .Import { name, space, items, type_only: false, deferred: .None, .. } => {
+            if space == .Some(id) { return .Some((up, .Some(a.range(id)))) }
+            if name != .Some(id) { return .None }
+            let end = a.nodes[id].end
+            if space is .Some(s) { end = a.nodes[s].end }
+            if items.len() > 0 { end = syntax.seek(a.files[a.file_of(id)].text, a.nodes[items[items.len() - 1]].end, "}").1 }
+            .Some((up, .Some((a.nodes[id].start, end))))
+        }
+        _ => .None
+    }
+}
