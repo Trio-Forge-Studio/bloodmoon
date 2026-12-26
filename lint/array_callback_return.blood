@@ -1,0 +1,106 @@
+namespace lint
+
+/// The methods of an array whose first argument is a function that they call.
+const CALLING: [str; 14] = [
+    "every", "filter", "find", "findIndex", "findLast", "findLastIndex", "flatMap", "forEach", "map", "reduce", "reduceRight",
+    "some", "sort", "toSorted"
+]
+
+/// `array-callback-return`: a function given to `map`, `filter` and the like that may end without a value. With
+/// `checkForEach` also one given to `forEach` that gives a value. As in ESLint it goes by the name of the method alone.
+priv fn array_callback_return(mut l: Look, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Func { .. } => l.check_callback(a, id)
+        .Return { expr } => l.check_callback_return(a, id, expr)
+        _ => {}
+    }
+}
+
+/// Looks at the end of the function `id`.
+priv fn Look.check_callback(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Func { kind, body: .Some(body), .. } = a.nodes[id].data else { return }
+    let .Some(method) = method_calling(a, id) else { return }
+    let is_block = a.nodes[body].data is .Block(_)
+    let said = if method == "forEach" {
+        if kind != syntax.FuncKind.Arrow || is_block || !l.is_value_unwanted(a, body) { return }
+        "expects no useless return value from"
+    } else {
+        if !is_block || !ways_of(a, body).past { return }
+        if returns_somewhere(a, body) { "expects a value to be returned at the end of" } else { "expects a return value from" }
+    }
+    let place = function_head(a, id)
+    l.report_at(place.0, place.1, "${shown_method(method)}() $said ${known_name(a, id)}.", .None)
+}
+
+/// Looks at `return expr`, which is the node `id`.
+priv fn Look.check_callback_return(mut l: Look, a: syntax.Ast, id: u32, expr: Option<u32>) {
+    let .Some(owner) = function_around(a, id) else { return }
+    let .Some(method) = method_calling(a, owner) else { return }
+    let said = if method == "forEach" {
+        let .Some(value) = expr else { return }
+        if !l.is_value_unwanted(a, value) { return }
+        "expects no useless return value from"
+    } else {
+        if expr is .Some(_) || l.flag("allowImplicit", false) { return }
+        "expects a return value from"
+    }
+    l.report(a, id, "${shown_method(method)}() $said ${known_name(a, owner)}.", .None)
+}
+
+/// Whether the settings mind that `forEach` is given the value of `id`.
+priv fn Look.is_value_unwanted(l: Look, a: syntax.Ast, id: u32) -> bool {
+    l.flag("checkForEach", false) && !(l.flag("allowVoid", false) && a.nodes[bare(a, id)].data is .Unary { op: .Void, .. })
+}
+
+priv fn shown_method(name: str) -> str { if name == "from" || name == "fromAsync" { "Array.$name" } else { "Array.prototype.$name" } }
+
+/// The method of an array that the function `id` is given to, also as a side of `a || b` or `a ? b : c`, or by a
+/// function that is called where it stands and returns it.
+priv fn method_calling(a: syntax.Ast, id: u32) -> Option<str> {
+    let .Func { kind: .Arrow | .Expr, mods, .. } = a.nodes[id].data else { return .None }
+    if mods.is_gen { return .None }
+    let at = id
+    loop {
+        let up = around(a, at)
+        match a.nodes[up].data {
+            .Binary { op: .And | .Or | .Nullish, .. } | .Cond { .. } => { at = up }
+            .Return { .. } => {
+                let .Some(owner) = function_around(a, up) else { return .None }
+                at = around(a, owner)
+                let .Call { callee, .. } = a.nodes[at].data else { return .None }
+                if bare(a, callee) != owner { return .None }
+            }
+            .Call { callee, args, .. } => {
+                let .Some(place) = args.find_index({ x => bare(a, x) == at }) else { return .None }
+                return called_with(a, bare(a, callee), place, mods.is_async)
+            }
+            _ => { return .None }
+        }
+    }
+}
+
+/// The name of the method `callee` when it calls its argument number `place`.
+priv fn called_with(a: syntax.Ast, callee: u32, place: u64, is_async: bool) -> Option<str> {
+    let .Some(name) = member_name(a, callee) else { return .None }
+    let .Some(object) = object_of(a, callee) else { return .None }
+    let holder = if a.nodes[bare(a, object)].data is .Ident(own) { own.clone() } else { "" }
+    let is_called = if name == "fromAsync" {
+        place == 1 && holder == "Array"
+    } else if is_async {
+        false
+    } else if name == "from" {
+        place == 1 && holder.ends_with("Array")
+    } else {
+        place == 0 && project.one_of(CALLING, name)
+    }
+    if is_called { .Some(name) } else { .None }
+}
+
+/// Whether a `return` stands in `id`, but for those of functions inside.
+priv fn returns_somewhere(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Return { .. } => true
+        .Func { .. } => false
+        _ => a.children(id).any { x => returns_somewhere(a, x) }
+    }
+}

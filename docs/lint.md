@@ -355,6 +355,7 @@ Rules that need types say nothing of declaration files (`.d.ts`), as the compile
 | `@typescript-eslint/return-await` | off | yes | yes | `"in-try-catch"`, `"always"`, `"never"` or `"error-handling-correctness-only"` |
 | `@typescript-eslint/switch-exhaustiveness-check` | off | yes | | `allowDefaultCaseForExhaustiveSwitch`, `considerDefaultExhaustiveForUnions`, `defaultCaseCommentPattern`, `requireDefaultForNonUnion` |
 | `@typescript-eslint/triple-slash-reference` | error | | | `lib`, `path`, `types` |
+| `array-callback-return` | off | | | `allowImplicit`, `allowVoid`, `checkForEach` |
 | `curly` | off | | yes | `"all"`, `"multi"`, `"multi-line"` or `"multi-or-nest"`, and `"consistent"` |
 | `dot-notation` | off | | yes | `allowKeywords`, `allowPattern` |
 | `for-direction` | error | | | |
@@ -444,7 +445,7 @@ options, and `prefer-import` for `types`.
 
 `allow` of `@typescript-eslint/no-require-imports` and `@typescript-eslint/no-var-requires` is refused, as it is a list
 of regular expressions. In `errorClassNames` of `preserve-caught-error` only names are taken, not objects. What
-`no-prototype-builtins`, `no-unsafe-enum-comparison`, `prefer-nullish-coalescing`, `prefer-optional-chain`,
+`array-callback-return`, `no-prototype-builtins`, `no-unsafe-enum-comparison`, `prefer-nullish-coalescing`, `prefer-optional-chain`,
 `preserve-caught-error`, `switch-exhaustiveness-check` and `use-isnan` suggest in an editor is not shown.
 
 `ignorePrimitives` of `prefer-nullish-coalescing` is `true`, or an object with `bigint`, `boolean`, `number` and `string`.
