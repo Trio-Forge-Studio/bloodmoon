@@ -52,7 +52,8 @@ Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthro
 `strictPropertyInitialization`, `useUnknownInCatchVariables`, `allowUnreachableCode`,
 `allowUnusedLabels`, `noImplicitAny`, `strictFunctionTypes`, `strictBindCallApply`, `noImplicitThis`, `strictBuiltinIteratorReturn`,
 `forceConsistentCasingInFileNames` and `useDefineForClassFields` when they are off, the last also where `target` is
-before ES2022. With `rewriteRelativeImportExtensions`, or with `allowImportingTsExtensions` beside `noEmit` or
+before ES2022. An older `target` also has the names `Promise` and `Reflect` kept free where TypeScript needs them, and before ES2016 no `**`
+of bigints; one before ES2015 is not followed further than that. With `rewriteRelativeImportExtensions`, or with `allowImportingTsExtensions` beside `noEmit` or
 `emitDeclarationOnly`, a module can be named as its file, `./a.ts`. Not yet: `verbatimModuleSyntax`, with which roblox-ts
 refuses every `import … from` and every `export` of a value. An option that is not followed is an error, never ignored.
 As with roblox-ts, `noEmit` still writes the Luau, but no `.d.ts` file of a source, `emitDeclarationOnly` changes
