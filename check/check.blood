@@ -577,11 +577,22 @@ pub fn Checker.read_type(mut c: Checker, p: Prop) -> u32 {
 /// Whether `ty` is an array or a tuple, or an interface built on one. `ArrayLike` is
 /// neither for roblox-ts.
 pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
+    let seen: Set<u32> = Set.new()
+    c.is_array_by(ty, mut seen)
+}
+
+priv fn Checker.is_array_by(c: Checker, ty: u32, mut seen: Set<u32>) -> bool {
     if c.t.kinds[ty] is .Tuple { .. } { return true }
     let .Ref { name, sym, .. } = c.t.kinds[ty] else { return false }
     if c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "TemplateStringsArray" || name == "ReadVoxelsArray") { return true }
-    for base in c.bases.lookup(sym) ?? [] {
-        if c.is_array(base) || (c.t.kinds[base] is .Inter(items) && items.any({ i => c.is_array(i) })) { return true }
+    let bases = c.bases.lookup(sym) ?? []
+    if c.forks(bases) && !seen.insert(ty) { return false }
+    for base in bases {
+        if c.is_array_by(base, mut seen) { return true }
+        let .Inter(items) = c.t.kinds[base] else { continue }
+        for i in items {
+            if c.is_array_by(i, mut seen) { return true }
+        }
     }
     false
 }

@@ -13,6 +13,8 @@ const FEW: u64 = 64
 pub struct Woven {
     /// By symbol: how many ways lead up from an interface.
     pub ways: Map<u32, u64> = Map.new()
+    /// What nothing above an interface is, by the name of that, the type, and a type or a symbol it is about.
+    pub none: Set<(str, u32, u32)> = Set.new()
     /// How many answers are being worked out.
     pub depth: u64 = 0
     pub props: Map<(u32, u32, str), Option<Prop>> = Map.new()
@@ -25,8 +27,20 @@ pub struct Woven {
 /// Whether very many ways lead up from the interface `sym`, whose bases are known.
 pub fn Checker.is_woven(mut c: Checker, sym: u32) -> bool {
     let .Some(raw) = c.bases.get_view(sym) else { return false }
-    if raw.len() == 0 || (raw.len() == 1 && !(c.t.kinds[raw[0]] is .Inter(_))) { return false }
+    if !c.forks(raw) { return false }
     c.ways_up(sym) > FEW
+}
+
+/// Whether more than one way leads up from an interface that extends `raw`.
+pub fn Checker.forks(c: Checker, raw: [u32]) -> bool { raw.len() > 1 || (raw.len() == 1 && c.t.kinds[raw[0]] is .Inter(_)) }
+
+/// Whether `found_none` said this before.
+pub fn Checker.knows_none(c: Checker, what: str, ty: u32, about: u32) -> bool { c.ops.woven.none.len() > 0 && c.ops.woven.none.contains((what.clone(), ty, about)) }
+
+/// Keeps in mind that neither the interface `ty` nor anything above it is `what`, if very many ways lead up from it.
+pub fn Checker.found_none(mut c: Checker, what: str, ty: u32, about: u32) {
+    let .Ref { sym, .. } = c.t.kinds[ty] else { return }
+    if c.is_woven(sym) { let _ = c.ops.woven.none.insert((what.clone(), ty, about)) }
 }
 
 priv fn Checker.ways_up(mut c: Checker, sym: u32) -> u64 {
@@ -60,7 +74,7 @@ priv fn Checker.ways_from(mut c: Checker, ty: u32) -> u64 {
 priv fn Checker.keeps_answer(mut c: Checker, looped: u64) -> bool {
     c.ops.woven.depth -= 1
     if c.ops.woven.depth > 0 { return c.ops.looped == looped }
-    c.ops.woven = Woven { ways: std.mem.replace(mut c.ops.woven.ways, Map.new()) }
+    c.ops.woven = Woven { ways: std.mem.replace(mut c.ops.woven.ways, Map.new()), none: std.mem.replace(mut c.ops.woven.none, Set.new()) }
     false
 }
 
