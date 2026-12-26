@@ -33,7 +33,7 @@ class A5 { [key] = 1; b = "x"; static c = true; } const a5: { q: 1 } = new A5().
 class A6 { [key] = 1; f() { return this.g(); } g() { return this.b; } b = 2; } const a6: { q: 1 } = new A6().foo;
 class A7 { [key] = 1; b = this.c; c = 2; } const a7: { q: 1 } = new A7().foo;
 class A8 { [key] = 1; b = this.foo; } const a8: { q: 1 } = new A8().foo; // differs: the message or its place
-class A9 { [key] = 1; f() { return this.foo; } } const a9: { q: 1 } = new A9().foo; // wording: the message
+class A9 { [key] = 1; f() { return this.foo; } } const a9: { q: 1 } = new A9().foo;
 class B1 { [nk] = 1; b = "x"; ["4"] = true; } const b1: { q: 1 } = new B1()[3];
 class B2 { [nk] = 1; b = "x"; [key] = true; } const b2: { q: 1 } = new B2()[3]; const b22: { q: 1 } = new B2().foo;
 class B3 { [key]() { return 1; } } const b3: { q: 1 } = new B3().foo;
