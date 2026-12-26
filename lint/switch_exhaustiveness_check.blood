@@ -1,0 +1,104 @@
+namespace lint
+
+/// `@typescript-eslint/switch-exhaustiveness-check`: a `switch` that leaves out some of the values its type has, or
+/// has a `default` for none. The real rule suggests the missing cases in an editor, and has no fix.
+priv fn switch_exhaustiveness_check(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Switch { expr, cases } = a.nodes[id].data else { return }
+    let .Some(given) = type_of(mut c, a, expr) else { return }
+    let ty = c.t.regular(given)
+    let tested: Vec<u32> = []
+    for one in cases {
+        let .Case { cond: .Some(cond), .. } = a.nodes[one].data else { continue }
+        if type_of(mut c, a, cond) is .Some(t) { tested.push(c.t.regular(t)) }
+    }
+    let missing: Vec<u32> = []
+    // Whether it may have a value that no list of cases has.
+    let is_open = false
+    for part in members_of(c, ty) {
+        let pieces = [p for p in c.t.inter_parts(part) if is_listable(c, p)]
+        if pieces.len() == 0 { is_open = true }
+        for p in pieces {
+            if !tested.contains(p) { missing.push(p) }
+        }
+    }
+    let otherwise = l.default_of(a, id, cases)
+    let place = bare(a, expr)
+    if missing.len() > 0 && !(otherwise is .Some(_) && l.flag("considerDefaultExhaustiveForUnions", false)) {
+        // Symbols all sort as `unique symbol`, in the order of the union.
+        let names: Vec<(str, str, u64)> = []
+        for i in 0..missing.len() { names.push((placed_name(mut c, a, missing[i]), name_of_value(mut c, a, missing[i]), i)) }
+        names.sort_by { x, y => compare_words(x.0, y.0).then(x.2.cmp(y.2)) }
+        l.report(a, place, "Switch is not exhaustive. Cases not matched: ${std.text.join([n.1.clone() for n in names], " | ")}", .None)
+    }
+    if missing.len() == 0 && !is_open && otherwise is .Some(at) && !l.flag("allowDefaultCaseForExhaustiveSwitch", true) {
+        l.report_at(at.0, at.1, "The switch statement is exhaustive, so the default case is unnecessary.", .None)
+    }
+    if is_open && otherwise is .None && l.flag("requireDefaultForNonUnion", false) {
+        l.report(a, place, "Switch is not exhaustive. Cases not matched: default", .None)
+    }
+}
+
+/// Where the `default` of the `switch` `id` stands, or the comment after its last case that says there is none on
+/// purpose.
+priv fn Look.default_of(l: Look, a: syntax.Ast, id: u32, cases: Vec<u32>) -> Option<(u32, u32)> {
+    for one in cases {
+        if a.nodes[one].data is .Case { cond: .None, .. } { return .Some((a.nodes[one].start, a.nodes[one].end)) }
+    }
+    if cases.len() == 0 { return .None }
+    let from = a.nodes[cases[cases.len() - 1]].end
+    let last: Option<(u32, u32, str)> = .None
+    for one in comments_of(a, l.file) {
+        if one.start < from || one.start >= a.nodes[id].end { continue }
+        last = .Some((one.start, one.start + one.text.len().to_u32() + if one.block { 4 } else { 2 }, one.text.trim()))
+    }
+    let .Some(comment) = last else { return .None }
+    let says_so = if pattern_in(l, "defaultCaseCommentPattern") is .Some(p) {
+        p.fits(comment.2)
+    } else {
+        l.has_option("defaultCaseCommentPattern") || std.text.ascii_lower_str(comment.2) == "no default"
+    }
+    if says_so { .Some((comment.0, comment.1)) } else { .None }
+}
+
+/// Whether TypeScript takes `ty` for a single value: not a member of an enum whose value the program works out.
+priv fn is_listable(c: check.Checker, ty: u32) -> bool { c.t.is_unit(ty) && !(c.t.kinds[ty] is .EnumLit { value: .Computed(_), .. }) }
+
+/// The type of one value as the rule names it.
+priv fn name_of_value(mut c: check.Checker, a: syntax.Ast, ty: u32) -> str { if c.t.kinds[ty] is .UniqueSym { name, .. } { "typeof $name" } else { placed_name(mut c, a, ty) } }
+
+/// How TypeScript shows a type of one value: a member of an enum with the namespaces before it, all by the names they are
+/// declared with, whatever they are exported as.
+priv fn placed_name(mut c: check.Checker, a: syntax.Ast, ty: u32) -> str {
+    if c.t.kinds[ty] is .UniqueSym { .. } { return "unique symbol" }
+    let shown = c.shown(a, ty)
+    let .EnumLit { owner, .. } = c.t.kinds[ty] else { return shown }
+    let spaces = ""
+    let home = c.b.syms[owner].home
+    while home != check.NO_SYM && !(c.b.syms[home].kind is .Module) {
+        spaces = "${c.b.syms[home].name}.$spaces"
+        home = c.b.syms[home].home
+    }
+    // `(typeof Fruit)["red plum"]`
+    let from = if shown.starts_with("(typeof ") { "(typeof ".len() } else { 0 }
+    "${shown[..from]}$spaces${shown[from..]}"
+}
+
+/// How JavaScript's `localeCompare` sorts `x` and `y` for English: as [[compare_names]], but digit by digit, and small
+/// letters before large ones where that is all the difference.
+priv fn compare_words(x: str, y: str) -> std.Ordering {
+    for i in 0..std.num.min(x.len(), y.len()) {
+        let order = word_rank(x.byte(i)).cmp(word_rank(y.byte(i)))
+        if order != std.Ordering.Equal { return order }
+    }
+    x.len().cmp(y.len()).then(y.cmp(x))
+}
+
+priv fn word_rank(c: u8) -> u64 { if syntax.is_digit(c) { 100 + c.to_u64() - 48 } else { rank_of(c) } }
+
+test "words are sorted as localeCompare sorts them" {
+    let sorted = ["_a", "-1", "'a'", "\"10\"", "\"9\"", "\"a b\"", "\"a\"", "\"A\"", "\"ab\"", "\"B\"", "(a", "0.5", "1", "false", "Fruit.Pear", "true"]
+    for i in 1..sorted.len() {
+        assert compare_words(sorted[i - 1], sorted[i]) == std.Ordering.Less
+        assert compare_words(sorted[i], sorted[i - 1]) == std.Ordering.Greater
+    }
+}

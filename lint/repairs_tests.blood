@@ -662,3 +662,80 @@ test "a promise of a type parameter is returned without await" {
         ])
     }
 }
+
+const CHAINS: str = "interface Inner { c?: { d: number }; g(): Inner | undefined; nothing(): void; list: Array<Inner | undefined> }\ninterface Outer { b?: Inner; sure: Inner; call?: () => Inner | undefined }\ndeclare const a: Outer | undefined;\ndeclare const sure: Outer;\ndeclare const nil: Outer | null;\ndeclare const text: string | undefined;\ndeclare const count: { c?: string } | number | undefined;\ndeclare const loose: any;\ndeclare let i: number;\ndeclare function next(): number;\ndeclare function make(): Outer | undefined;\ndeclare function use(...args: Array<unknown>): number;"
+
+test "a chain stays apart where Luau would see another value, or fewer calls" {
+    provide { std.sys.Host } {
+        let head = "$CHAINS\nexport function* all<T extends Outer | undefined, U>(t: T, u: U, s: U extends string ? U : string | undefined) {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/prefer-optional-chain", head, [
+            // False, but not `undefined`.
+            left("use(text && text.size());"),
+            left("if (text && text.size()) use();"),
+            left("if (!text || !text.size()) use();"),
+            left("use(count && count.toString());"),
+            left("if (loose && loose.b) use();"),
+            left("if (loose != undefined && loose.b != undefined) use();"),
+            left("if (s && s.size()) use();"),
+            // The real rule does not look at the truthiness of a type parameter.
+            left("if (t && t.b) use();"),
+            pair("if (t !== undefined && t.b !== undefined) use();", "if (t?.b !== undefined) use();"),
+            pair("use(a && a.b);", "use(a?.b);"),
+            // A call that is made once less.
+            left("use(sure.b && sure.b.g() && sure.b.g()!.c);"),
+            left("if (make() && make()!.b) use();"),
+            left("use(sure.b && sure.b.list[next()] && sure.b.list[next()]!.c);"),
+            pair("if (sure.b && sure.b.list[i++] && sure.b.list[i++]!.c) use();", "if (sure.b?.list[i++] && sure.b.list[i++]!.c) use();"),
+            pair("if (sure.b && sure.b.list[(i = 1)] && sure.b.list[(i = 1)]!.c) use();", "if (sure.b?.list[i = 1] && sure.b.list[(i = 1)]!.c) use();"),
+            pair("use(sure.b && sure.b.list[yield 1] && sure.b.list[yield 1]!.c);", "use(sure.b?.list[yield 1] && sure.b.list[yield 1]!.c);"),
+            pair("use(sure.b && sure.b.list[next()]);", "use(sure.b?.list[next()]);"),
+            pair("use(sure.b && sure.b.g() && sure.b.c);", "use(sure.b?.g() && sure.b.c);"),
+            pair("use(sure.b && sure.b.list[i] && sure.b.list[i]!.g());", "use(sure.b?.list[i]?.g());"),
+            // `false` for `undefined`, and the other way round.
+            left("use(a !== undefined && a.b);"),
+            left("use(a && a.b !== undefined);"),
+            left("use((a !== undefined && a.b) || sure);"),
+            left("const f = () => { return a !== undefined && a.b; };"),
+            pair("use(a !== undefined && a.b !== undefined);", "use(a?.b !== undefined);"),
+            pair("if (a !== undefined && a.b) use();", "if (a?.b) use();"),
+            pair("if (i > 0 && (a !== undefined && a.b)) use();", "if (i > 0 && a?.b) use();"),
+            pair("while (i > 0 || (a && a.b !== undefined)) use();", "while (i > 0 || (a?.b !== undefined)) use();"),
+            pair("for (; a !== undefined && a.b; ) use();", "for (; a?.b; ) use();"),
+            pair("do use(); while (a && a.b !== undefined);", "do use(); while (a?.b !== undefined);"),
+            pair("use(a !== undefined && a.b ? 1 : 2);", "use(a?.b ? 1 : 2);"),
+            pair("use(!(a !== undefined && a.b));", "use(!(a?.b));"),
+            // Another place, a lost `!`, comments and parentheses.
+            left("use(sure.b && sure.b.list[i - 1] && sure.b.list[i + 1]!.c);"),
+            left("use(a && a.b!);"),
+            left("use(a && /* why */ a.b);"),
+            left("use((i && a) && a.b);"),
+            left("use((a && a.b && i) && i);"),
+            // What the real rule only suggests.
+            left("use(nil !== null && nil.sure);"),
+            left("a !== undefined && a.sure.nothing();"),
+            left("if (a && a.sure === sure.sure) use();"),
+            pair("use(a && a.sure);", "use(a?.sure);"),
+            pair("a && a.sure.nothing();", "a?.sure.nothing();")
+        ])
+    }
+}
+
+test "prefer-optional-chain makes the second file out of the first" {
+    provide { std.sys.Host } {
+        // `golden/run.mjs` runs the Luau of both.
+        let config = just(["@typescript-eslint/prefer-optional-chain"])
+        let now = std.sys.Fs.read_text("golden/optional_chain_checks.ts")?
+        for _ in 0..ROUNDS {
+            let a = read_with(bloodmoon.installed()?, "a.ts", now)
+            assert a.problems.len() == 0
+            let c = check.check(a)
+            let .Some(next) = fixed(now, file(a, mut c, a.files.len() - 1, config)) else { break }
+            now = next.clone()
+        }
+        let wanted = std.sys.Fs.read_text("golden/optional_chain_links.ts")?
+        // The first line says what each file is.
+        let is_same = now[now.find("\n") ?? 0..] == wanted[wanted.find("\n") ?? 0..]
+        if !is_same { std.sys.Stdio.eprintln(apart(now, wanted)) }
+        assert is_same
+    }
+}

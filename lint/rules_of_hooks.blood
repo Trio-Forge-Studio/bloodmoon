@@ -1,0 +1,272 @@
+namespace lint
+
+/// Packages whose functions called `use…` are no hooks of React. Those of Matter run in systems, in loops too.
+const NOT_REACT: [str; 3] = ["@rbxts/fabric", "@rbxts/matter", "@rbxts/matter-hooks"]
+
+/// A call of a hook.
+@derive(Copy)
+priv struct Hook {
+    /// What is called: `useState` or `React.useState`.
+    callee: u32
+    /// The first name in it.
+    name: u32
+}
+
+/// `react-hooks/rules-of-hooks`: a hook that not every rendering calls, or one that is called outside of a
+/// component. What a component and a hook is, the names say.
+priv fn rules_of_hooks(mut l: Look, a: syntax.Ast, id: u32) {
+    if !(a.nodes[id].data is .File(_)) || !a.files[l.file].text.contains("use") { return }
+    l.learn_names(a)
+    // By what runs them, in the order they stand.
+    let owners: Vec<u32> = []
+    let hooks: Map<u32, Vec<Hook>> = Map.new()
+    for u in l.names.uses {
+        if u.how != How.Read { continue }
+        let .Some(callee) = hook_called(a, u.id) else { continue }
+        if u.name is .Some(name) && l.names.is_from(a, name, NOT_REACT) { continue }
+        let owner = runner_of(a, callee)
+        let known = hooks.remove(owner) ?? []
+        if known.len() == 0 { owners.push(owner) }
+        known.push(Hook { callee, name: u.id })
+        hooks.insert(owner, known)
+    }
+    let hits: Vec<Hit> = []
+    for owner in owners { hooks_in(l.names, a, owner, hooks.lookup(owner) ?? [], mut hits) }
+    l.report_all(hits)
+}
+
+/// The hook that is called where the name `id` stands: `useA()`, or `A.useB()`.
+priv fn hook_called(a: syntax.Ast, id: u32) -> Option<u32> {
+    let .Ident(text) = a.nodes[id].data else { return .None }
+    let at = id
+    if !is_hook_name(text) {
+        let up = a.parent(id)
+        let .Member { object, name, .. } = a.nodes[up].data else { return .None }
+        if object != id || !is_capital(text) || !is_hook_name(name) { return .None }
+        at = up
+    }
+    let up = around(a, at)
+    let .Call { callee, .. } = a.nodes[up].data else { return .None }
+    // Parentheses end a chain, and ESLint has a node for a whole one.
+    if bare(a, callee) != at || (callee != at && a.in_chain(at)) { .None } else { .Some(at) }
+}
+
+/// `use` alone is none: the React of Roblox has no such hook.
+priv fn is_hook_name(name: str) -> bool {
+    if name.len() < 4 || !name.starts_with("use") { return false }
+    let next = name.byte(3)
+    (next >= 'A' && next <= 'Z') || (next >= '0' && next <= '9')
+}
+
+priv fn is_capital(name: str) -> bool { name.len() > 0 && name.byte(0) >= 'A' && name.byte(0) <= 'Z' }
+
+/// Whether `name` is imported from one of `packages`.
+priv fn Names.is_from(n: Names, a: syntax.Ast, name: u64, packages: [str]) -> bool {
+    n.names[name].defs.any { d =>
+        if d.kind != DefKind.Import { return false }
+        let .Import { spec, .. } = a.nodes[a.parent(d.node)].data else { return false }
+        let .Str(raw) = a.nodes[spec].data else { return false }
+        let path = syntax.cooked(raw)
+        packages.any { p => p == path }
+    }
+}
+
+/// What runs the code at `id`: a function, a static block, what a field starts with, or the file.
+priv fn runner_of(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Func { .. } | .StaticBlock(_) | .File(_) => { return up }
+            .CField { init, .. } => { if init == .Some(at) { return at } }
+            _ => {}
+        }
+        at = up
+    }
+}
+
+/// The name that the function `id` has or is given, for ESLint: a pattern or `a.b` as well.
+priv fn name_given(a: syntax.Ast, id: u32) -> Option<u32> {
+    let .Func { name, .. } = a.nodes[id].data else { return .None }
+    if name is .Some(own) { return .Some(own) }
+    let up = around(a, id)
+    // Bloodmoon has a node of its own around what `get` does in an object.
+    if a.nodes[up].data is .Refused { .. } { up = a.parent(up) }
+    match a.nodes[up].data {
+        .Decl { name: own, .. } | .Param { name: own, .. } | .PatItem { name: own, .. } | .ShortInit { name: own, .. } => .Some(own)
+        .Assign { op: .Set, left, right } => if bare(a, right) == id { .Some(bare(a, left)) } else { .None }
+        .Prop { key, .. } | .MethodDef { key, .. } => if a.nodes[key].data is .Computed(_) { .None } else { .Some(key) }
+        _ => .None
+    }
+}
+
+/// Whether something called `id` is a component or a hook.
+priv fn is_for_hooks(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Ident(text) => is_capital(text) || is_hook_name(text) || (text == "story" && is_story(a, id))
+        .Member { object, name, .. } => is_hook_name(name) && a.nodes[object].data is .Ident(space) && is_capital(space)
+        _ => false
+    }
+}
+
+/// Whether `id` is the `story` of a file for UI Labs, which makes an element of that function.
+priv fn is_story(a: syntax.Ast, id: u32) -> bool {
+    let path = a.files[a.file_of(id)].path
+    a.nodes[a.parent(id)].data is .Prop { .. } | .MethodDef { .. } && (path.ends_with(".story.ts") || path.ends_with(".story.tsx"))
+}
+
+/// Whether `id` is given to `memo` or `forwardRef`, which make a component of it.
+priv fn is_wrapped(n: Names, a: syntax.Ast, id: u32) -> bool {
+    let callee = match a.nodes[around(a, id)].data {
+        .Call { callee, .. } | .New { callee, .. } => bare(a, callee)
+        _ => { return false }
+    }
+    match a.nodes[callee].data {
+        .Ident(name) => name == "memo" || name == "forwardRef"
+        .Member { object, name, .. } => {
+            let .Ident(space) = a.nodes[object].data else { return false }
+            if name != "memo" && name != "forwardRef" { return false }
+            space == "React" || (n.seen_from(n.scope_at(a, object), space) is .Some(known) && n.is_from(a, known, ["@rbxts/react", "@rbxts/roact"]))
+        }
+        _ => false
+    }
+}
+
+/// Whether `id` stands in a component or a hook, however deep.
+priv fn is_in_component(n: Names, a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        if (name_given(a, at) is .Some(name) && is_for_hooks(a, name)) || is_wrapped(n, a, at) { return true }
+        let up = a.parent(at)
+        if up == at { return false }
+        at = up
+    }
+}
+
+priv fn is_in_do(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        if a.nodes[at].data is .Do { .. } { return true }
+        let up = a.parent(at)
+        if up == at { return false }
+        at = up
+    }
+}
+
+/// Whether `id` is what a member of a class does or starts with.
+priv fn is_of_class(a: syntax.Ast, id: u32) -> bool {
+    a.nodes[around(a, id)].data is .CMethod { .. } | .Ctor { .. } | .Accessor { .. } | .CField { .. }
+}
+
+/// Reports what is wrong with `hooks`, which `owner` runs itself.
+priv fn hooks_in(n: Names, a: syntax.Ast, owner: u32, hooks: Vec<Hook>, mut hits: Vec<Hit>) {
+    let f = flow_of(a, owner, false)
+    let far = f.distances()
+    let end = f.nearest_end(far)
+    let given = name_given(a, owner)
+    let is_component = if given is .Some(name) { is_for_hooks(a, name) } else { a.nodes[owner].data is .Func { .. } && is_wrapped(n, a, owner) }
+    let is_async = a.nodes[owner].data is .Func { mods, .. } && mods.is_async
+    let only = "React Hooks must be called in a React function component or a custom React Hook function."
+    for h in hooks {
+        let hook = "React Hook \"${a.text(h.callee)}\""
+        let texts: Vec<str> = []
+        // In a `finally` ESLint takes the way that leaves the function.
+        let on = f.places.lookup(h.name) ?? [0]
+        let at = on[on.len() - 1]
+        let is_again = is_in_do(a, h.callee) || f.is_again(at)
+        if is_again { texts.push("$hook may be executed more than once. Possibly because it is called in a loop. React Hooks must be called in the exact same order in every component render.") }
+        if is_component {
+            if is_async { texts.push("$hook cannot be called in an async function.") }
+            // The last part of a `for` that never turns has a stretch, but no way leads there.
+            if !is_again && far[at] > 0 && f.can_miss(at) {
+                let is_late = if f.after[at].len() == 0 { end <= far[at] } else { end < far[at] }
+                let hint = if is_late { " Did you accidentally call a React Hook after an early return?" } else { "" }
+                texts.push("$hook is called conditionally. React Hooks must be called in the exact same order in every component render.$hint")
+            }
+        } else if is_of_class(a, owner) {
+            texts.push("$hook cannot be called in a class component. $only")
+        } else if given is .Some(name) {
+            texts.push("$hook is called in function \"${typed_text(a, name)}\" that is neither a React function component nor a custom React Hook function. React component names must start with an uppercase letter. React Hook names must start with the word \"use\".")
+        } else if a.nodes[owner].data is .File(_) {
+            texts.push("$hook cannot be called at the top level. $only")
+        } else if is_in_component(n, a, owner) {
+            texts.push("$hook cannot be called inside a callback. $only")
+        }
+        for text in texts { hits.push(Hit { start: a.nodes[h.callee].start, end: a.nodes[h.callee].end, text: text.clone() }) }
+    }
+}
+
+/// The name `id` with the type behind it, which ESLint has in it.
+priv fn typed_text(a: syntax.Ast, id: u32) -> str {
+    let ty: Option<u32> = match a.nodes[a.parent(id)].data {
+        .Decl { ty, .. } | .Param { ty, .. } => ty
+        _ => .None
+    }
+    let end = typed_end(a, id, ty)
+    a.files[a.file_of(id)].text[a.nodes[id].start..end].clone()
+}
+
+// ---- Ways ----
+
+/// The stretches that can run after `at`, and `at` only when it can run again. `but` is not gone through.
+priv fn Flow.reached(f: Flow, at: u64, but: Option<u64>) -> Vec<bool> {
+    let out = [false for _ in f.after]
+    let left: Vec<u64> = [at]
+    while (try left.pop()).ok() is .Some(one) {
+        for next in f.after[one] {
+            if out[next] || but == .Some(next) { continue }
+            out[next] = true
+            left.push(next)
+        }
+    }
+    out
+}
+
+/// Whether the function can end by itself or by a `return` without going through `at`.
+priv fn Flow.can_miss(f: Flow, at: u64) -> bool {
+    // What never runs, and where all begins.
+    if at <= 1 { return false }
+    let seen = f.reached(1, .Some(at))
+    seen[1] = true
+    for i in 1..f.after.len() {
+        if seen[i] && f.after[i].len() == 0 && !f.threw.contains(i) { return true }
+    }
+    false
+}
+
+/// Whether `at` is in a loop, and not where one begins: ESLint's rule says nothing of `while (useA())`.
+priv fn Flow.is_again(f: Flow, at: u64) -> bool {
+    if at == 0 { return false }
+    let behind = f.reached(at, .None)
+    if !behind[at] { return false }
+    for i in 1..f.after.len() {
+        if !behind[i] && f.after[i].contains(at) { return false }
+    }
+    true
+}
+
+/// How many stretches the shortest way to each one has. Those that never run have none.
+priv fn Flow.distances(f: Flow) -> Vec<u64> {
+    let out: Vec<u64> = [0 for _ in f.after]
+    out[1] = 1
+    let line: Vec<u64> = [1]
+    let i: u64 = 0
+    while i < line.len() {
+        for next in f.after[line[i]] {
+            if out[next] > 0 { continue }
+            out[next] = out[line[i]] + 1
+            line.push(next)
+        }
+        i += 1
+    }
+    out
+}
+
+/// The shortest way to an end of the function, or 0 when it has none.
+priv fn Flow.nearest_end(f: Flow, far: Vec<u64>) -> u64 {
+    let out: u64 = 0
+    for i in 1..f.after.len() {
+        if far[i] > 0 && f.after[i].len() == 0 && (out == 0 || far[i] < out) { out = far[i] }
+    }
+    out
+}
