@@ -221,16 +221,17 @@ pub struct Sig {
     pub is_method: bool
     /// Constructs an abstract class, which only `super` may do.
     pub is_abstract: bool = false
-    /// The type parameters in what is still `LATE` or pending, when that is written down.
-    pub uses: Vec<u32> = []
+    /// The type parameters in what is still `LATE` or pending, when that is written down: their place in
+    /// `Types.used`. There are many signatures, and those made from one another share such lists.
+    pub uses: u32 = 0
     /// Where what waits comes from, when that is another signature.
     pub put: Option<Put> = .None
     /// Only what it returns is known.
     pub stub: bool = false
     /// The signatures of a union's members it stands for: it returns what any of them may.
     pub parts: Vec<u32> = []
-    /// Its return type asked for itself, and was taken for `any`.
-    pub cut: Option<Cut> = .None
+    /// Its return type asked for itself, and was taken for `any`: the place in `Types.cuts`, or 0.
+    pub cut: u32 = 0
 }
 
 /// Where a return type that asks for itself was being worked out: how many others were around it, and
@@ -240,9 +241,15 @@ pub struct Cut {
     pub key: str
 }
 
-/// What `sig` has, with `args` in the place of `params`.
+/// What `sig` has, with other types in the place of type parameters, as `Types.fillings` has them at `with`.
+@derive(Copy)
 pub struct Put {
     pub sig: u32
+    pub with: u32
+}
+
+/// `args` in the place of `params`.
+pub struct Filling {
     pub params: Vec<u32>
     pub args: Vec<u32>
 }
@@ -312,6 +319,10 @@ pub struct Types {
     pub kinds: Vec<Kind>
     pub shapes: Vec<Shape>
     pub sigs: Vec<Sig>
+    /// What signatures refer to by its place. The first of `used` is empty, and the first of `cuts` stands for none.
+    pub used: Vec<Vec<u32>> = [[]]
+    pub fillings: Vec<Filling> = []
+    pub cuts: Vec<Cut> = [Cut { level: 0, key: "" }]
     pub forms: Vec<Form>
     /// The symbols of the library, which are written `Symbol.iterator`.
     pub well_known: Set<u32> = Set.new()
@@ -458,6 +469,22 @@ pub fn Types.callable(mut t: Types, move calls: Vec<u32>) -> u32 { t.object(Shap
 pub fn Types.sig(mut t: Types, move sig: Sig) -> u32 {
     t.sigs.push(move sig)
     (t.sigs.len() - 1).to_u32()
+}
+
+/// The place of `uses` in `Types.used`.
+pub fn Types.used_place(mut t: Types, move uses: Vec<u32>) -> u32 {
+    if uses.len() == 0 { return 0 }
+    t.used.push(move uses)
+    (t.used.len() - 1).to_u32()
+}
+
+/// The place of `args` for `params` in `Types.fillings`. The signatures of a type are asked for one after the
+/// other, with the same arguments.
+pub fn Types.filling(mut t: Types, move params: Vec<u32>, move args: Vec<u32>) -> u32 {
+    let n = t.fillings.len()
+    if n > 0 && t.fillings[n - 1].params == params && t.fillings[n - 1].args == args { return (n - 1).to_u32() }
+    t.fillings.push(Filling { params: move params, args: move args })
+    n.to_u32()
 }
 
 pub fn Types.param(mut t: Types, sym: u32, name: str, bound: Option<u32>) -> u32 {
@@ -958,17 +985,18 @@ priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Searched)
     if !t.sigs[id].pending && t.finds(t.sigs[id].ret, params, mut seen) { return true }
     if !t.sigs[id].waits() { return false }
     if t.sigs[id].put is .Some(put) {
-        if t.any_finds(put.args, params, mut seen) { return true }
+        let with: view Filling = t.fillings[put.with]
+        if t.any_finds(with.args, params, mut seen) { return true }
         // Fewer are looked for in there, so what it finds nothing in is not remembered.
         let types = std.mem.take(mut seen.types)
-        let found = t.sig_finds(put.sig, params.filter { p => !put.params.contains(p) }, mut seen)
+        let found = t.sig_finds(put.sig, params.filter { p => !with.params.contains(p) }, mut seen)
         seen.types = move types
         return found
     }
     // What its body returns is not known yet, so it may.
     let open = t.sigs[id].pending && (t.sigs[id].inferred || t.sigs[id].parts.len() > 0)
     if open { seen.open.push(t.sigs[id].node) }
-    (open && !params.contains(SURELY)) || t.any_finds(t.sigs[id].uses, params, mut seen)
+    (open && !params.contains(SURELY)) || t.any_finds(t.used[t.sigs[id].uses], params, mut seen)
 }
 
 pub fn Types.any_finds(t: Types, ids: Vec<u32>, params: Vec<u32>, mut seen: Searched) -> bool {
