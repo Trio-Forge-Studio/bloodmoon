@@ -301,6 +301,8 @@ After a syntax error the parser goes on where TypeScript's would, and reports ea
 Names may be written with escapes (`\u0061`), and what a merge left behind (`<<<<<<<`) is an error of its own.
 What is inside a regular expression is not looked at. `import(…)` with a second argument and `import … with`
 are refused, as roblox-ts has no types for them.
+`import defer` is refused too, as TypeScript has it only for the modules of ECMAScript. `import defer "x"`, which names nothing, is a
+syntax error here: roblox-ts takes it as `import "x"`, and TypeScript 7.1 refuses it.
 A `using` declaration is refused, as the types of roblox-ts have no `Disposable`; `for (using x of list)` is not.
 A type error says why, in TypeScript's words: which property is missing, where two types part, and
 what each overload of a call has against its arguments.
