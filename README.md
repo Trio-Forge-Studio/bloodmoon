@@ -380,6 +380,13 @@ build, then memory.
   the new text, slices of a `str` (they check for whole characters, those of its bytes do not) and overflow checks for each token.
 - `perf stat -e instructions:u` gives the same number to 0.01 % for the same program and work, also beside other jobs. Callgrind gives
   others, as it runs other forms of the C library's functions: +1.87, +0.48, +0.22 % there were +1.78, +0.34, +0.18 % here. Not in one table.
+- Where cycles go in a full build, alpha.5, one core, samples of 24 builds, medium (small much the same), % of the cycles and instructions a
+  cycle: check 53.8 at 1.31, lowering 13.5 at 1.00, parsing 7.2 at 2.39, binding 6.2 at 0.99, scanning 1.4 at 2.73, control flow 1.1 at 1.01,
+  printing 0.8 at 1.64. Lookups in maps with their hashing, over all steps, are 12.8 % of the cycles and 9.9 % of the instructions;
+  `Types.intern`, whose keys are texts, is 2.05 % at 0.56. `lower.usage` is 0.49 % at 0.33.
+- The binder's wait for the memory of a node at its first look: 0.22 % of a build, 0.6 % with all that its walk waits for. Not worth a change.
+- `perf record` with a sample every million events is of no use here: the kernel stops at 2,000 samples a second and drops the rest where the program
+  is busiest. Every 3 million cycles or 7 million instructions stays below that; `perf report --stats` tells of `THROTTLE` when not.
 
 ## Flamework
 
