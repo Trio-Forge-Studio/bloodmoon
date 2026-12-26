@@ -933,9 +933,10 @@ pub fn Types.sig_mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
 
 /// What a search has gone through: functions, as one may return or take itself, and once it gets
 /// long also types, as the parts of one may be shared: `[T, T]` in `[T, T]` doubles with each step.
+/// Most searches end after a step or two and need neither, so there is no set before something is in it.
 pub struct Searched {
-    pub sigs: Set<u32> = Set.new()
-    pub types: Set<u32> = Set.new()
+    pub sigs: Option<Set<u32>> = .None
+    pub types: Option<Set<u32>> = .None
     pub steps: u64 = 0
     /// The functions met whose return type is not known yet.
     pub open: Vec<u32> = []
@@ -946,11 +947,23 @@ const LONG_SEARCH: u64 = 500
 /// Whether the search went through the type `id` before, which it comes to now.
 pub fn Searched.has(mut s: Searched, id: u32) -> bool {
     s.steps += 1
-    s.steps > LONG_SEARCH && !s.types.insert(id)
+    s.steps > LONG_SEARCH && !is_first(mut s.types, id)
+}
+
+/// Whether the search comes to the function `id` for the first time.
+pub fn Searched.meets(mut s: Searched, id: u32) -> bool { is_first(mut s.sigs, id) }
+
+/// Puts `id` in `held`. Whether it was not in it.
+priv fn is_first(mut held: Option<Set<u32>>, id: u32) -> bool {
+    let set = std.mem.replace(mut held, .None) ?? Set.new()
+    let added = set.insert(id)
+    held = .Some(move set)
+    added
 }
 
 pub fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Searched) -> bool {
-    if params.contains(id) || (params == [ANY_PARAM] && t.kinds[id] is .Param { .. }) { return true }
+    // Not `params == [ANY_PARAM]`, which makes a list each time.
+    if params.contains(id) || (params.len() == 1 && params[0] == ANY_PARAM && t.kinds[id] is .Param { .. }) { return true }
     if seen.has(id) { return false }
     // The items of a delayed reference may lead back to it.
     if t.delayed.get_view(id) is .Some(held) { return t.any_finds(held.1, params, mut seen) }
@@ -980,7 +993,7 @@ pub fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Searched) -> b
 }
 
 priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Searched) -> bool {
-    if !seen.sigs.insert(id) { return false }
+    if !seen.meets(id) { return false }
     for p in t.sigs[id].params {
         if p.held != LATE && t.finds(p.held, params, mut seen) { return true }
     }
@@ -996,7 +1009,7 @@ priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Searched)
         let with: view Filling = t.fillings[put.with]
         if t.any_finds(with.args, params, mut seen) { return true }
         // Fewer are looked for in there, so what it finds nothing in is not remembered.
-        let types = std.mem.take(mut seen.types)
+        let types = std.mem.replace(mut seen.types, .None)
         let found = t.sig_finds(put.sig, params.filter { p => !with.params.contains(p) }, mut seen)
         seen.types = move types
         return found
@@ -1045,7 +1058,7 @@ pub fn Types.returns_itself(t: Types, sig: u32) -> bool {
     if !t.sigs[sig].inferred { return false }
     let seen = Searched {}
     let _ = t.finds(t.sigs[sig].ret, [], mut seen)
-    seen.sigs.contains(sig)
+    seen.sigs is .Some(met) && met.contains(sig)
 }
 
 test "unions flatten, absorb literals and keep one id" {
