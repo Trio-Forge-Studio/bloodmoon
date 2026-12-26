@@ -1,0 +1,288 @@
+namespace project
+
+// `bloodmoon.lists.json`, for a project that saves data by the places in lists that Flamework makes. It stands in git beside
+// `tsconfig.json` and holds those lists as they were when somebody last looked at them. So a list that moved is told of also
+// without an earlier output, or after its file got another name, and at every build until `bloodmoon lists --accept`.
+
+pub const LISTS_FILE: str = "bloodmoon.lists.json"
+
+/// What the file keeps of a macro.
+@derive(Eq)
+pub struct Numbered {
+    /// What is called, with its type arguments.
+    pub name: str
+    /// The source it is in, from the folder of `tsconfig.json`.
+    pub file: str
+    /// The arguments that hold lists, as [[flamework.Listed]] has them.
+    pub lists: Vec<str>
+}
+
+/// A macro that a build came by.
+pub struct Met {
+    pub at: Numbered
+    /// The place to show.
+    pub shown: str
+    /// Its source, and where it is in there.
+    pub path: str
+    pub start: u32
+}
+
+/// What the file is to hold after a build, and what moved.
+pub struct Weighed {
+    pub kept: Vec<Numbered> = []
+    /// Which macro met, with its list as it was and as it is.
+    pub moved: Vec<(u64, str, str)> = []
+    /// Those the file knew before.
+    pub known: Vec<u64> = []
+}
+
+/// Compares the macros in the file with those that a build came by. `gone` says of each in `old` whether it would have come by it
+/// if it were still in its file. What moved stays as it was, unless `accepts`.
+pub fn weigh(old: Vec<Numbered>, gone: Vec<bool>, now: Vec<Met>, accepts: bool) -> Weighed {
+    let out = Weighed {}
+    let taken = [false for _ in old]
+    let pairs: Vec<Option<u64>> = [Option<u64>.None for _ in now]
+    // The nearest first: a file can have several macros of the same words, and get another name.
+    for round in 0..4 {
+        for i in 0..now.len() {
+            if pairs[i] is .Some(_) { continue }
+            for j in 0..old.len() {
+                if taken[j] || old[j].name != now[i].at.name { continue }
+                let is_there = old[j].file == now[i].at.file
+                let is_same = old[j].lists == now[i].at.lists
+                let fits = if round == 0 { is_there && is_same } else if round == 1 { is_there } else if round == 2 { is_same && gone[j] } else { gone[j] }
+                if !fits { continue }
+                taken[j] = true
+                pairs[i] = .Some(j)
+                break
+            }
+        }
+    }
+    for i in 0..now.len() {
+        let next = now[i].at.clone()
+        if pairs[i] is .Some(j) {
+            out.known.push(i)
+            for k in 0..std.num.min(old[j].lists.len(), next.lists.len()) {
+                let .Some(found) = moved(old[j].lists[k], next.lists[k]) else { continue }
+                out.moved.push((i, found.0.clone(), found.1.clone()))
+                if !accepts { next = old[j].clone() }
+                break
+            }
+        }
+        if !out.kept.contains(next) { out.kept.push(move next) }
+    }
+    for j in 0..old.len() {
+        if !taken[j] && !gone[j] && !out.kept.contains(old[j]) { out.kept.push(old[j].clone()) }
+    }
+    out
+}
+
+/// Whether two members of a union, or more, stand one after the other somewhere in the table `text`.
+priv fn has_places(text: str) -> bool {
+    let .Some(held) = members_of(text) else { return false }
+    (held.len() > 1 && held[0].key == "") || (held.any { m => has_places(m.value) })
+}
+
+/// The text of the file: a macro on each line, so that two branches seldom change the same one.
+pub fn lists_text(all: Vec<Numbered>) -> str {
+    let sorted = all.clone()
+    sorted.sort_by { x, y => if x.name == y.name { x.file.cmp(y.file) } else { x.name.cmp(y.name) } }
+    let lines = ["    { \"macro\": ${json_text(n.name)}, \"file\": ${json_text(n.file)}, \"lists\": [${std.text.join([json_of(l) for l in n.lists], ", ")}] }" for n in sorted]
+    let body = if lines.len() == 0 { "[]" } else { "[\n${std.text.join(lines, ",\n")}\n  ]" }
+    "{\n  \"version\": 1,\n  \"macros\": $body\n}\n"
+}
+
+/// Reads it back. Nothing when it is not such a file.
+pub fn read_lists(text: str) -> Option<Vec<Numbered>> {
+    let root = std.json.Value.parse(text) catch { std.json.Bad { .. } => { return .None } }
+    if root.get_view("version")?.as_u64()? != 1 { return .None }
+    let macros = root.get_view("macros")?
+    if !macros.is_array() { return .None }
+    let out: Vec<Numbered> = []
+    for i in 0..macros.len() {
+        let one = macros.at_view(i)?
+        let lists = one.get_view("lists")?
+        if !lists.is_array() { return .None }
+        let held: Vec<str> = []
+        for k in 0..lists.len() { held.push(luau_of(lists.at_view(k)?)) }
+        out.push(Numbered { name: one.get_view("macro")?.as_str()?, file: one.get_view("file")?.as_str()?, lists: move held })
+    }
+    .Some(out)
+}
+
+priv fn json_text(text: str) -> str { std.json.encode(text) }
+
+/// The key in JSON of what JSON has no word for, which holds its source.
+const SOURCE: str = "="
+
+/// The table or value `text` as JSON.
+priv fn json_of(text: str) -> str {
+    let source = "{ \"$SOURCE\": ${json_text(settled_guards(text))} }"
+    let .Some(held) = members_of(text) else {
+        if string_in(text) is .Some(value) { return json_text(value) }
+        return if text == "true" || text == "false" || is_whole(text) { text.clone() } else { source }
+    }
+    if held.len() == 0 { return "[]" }
+    if !(held.any { m => m.key != "" }) { return "[${std.text.join([json_of(m.value) for m in held], ", ")}]" }
+    let out: Vec<str> = []
+    for m in held {
+        let .Some(name) = if m.key.len() > 2 { string_in(m.key[1..m.key.len() - 1].clone()) } else { Option<str>.None } else { return source }
+        if name == SOURCE { return source }
+        out.push("${json_text(name)}: ${json_of(m.value)}")
+    }
+    "{ ${std.text.join(out, ", ")} }"
+}
+
+/// What [[json_of]] made `v` of.
+priv fn luau_of(v: std.json.Value) -> str {
+    if v.as_str() is .Some(text) { return flamework.literal(text) }
+    if v.as_bool() is .Some(on) { return "$on" }
+    if v.as_i64() is .Some(n) { return "$n" }
+    let out: Vec<str> = []
+    if v.is_array() {
+        for i in 0..v.len() {
+            if v.at_view(i) is .Some(item) { out.push(luau_of(item)) }
+        }
+    } else if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == SOURCE && values[i].as_str() is .Some(text) { return move text }
+            out.push("[${flamework.literal(keys[i])}] = ${luau_of(values[i])}")
+        }
+    }
+    if out.len() == 0 { "{}" } else { "{ ${std.text.join(out, ", ")} }" }
+}
+
+/// `text` as it comes back from the file, so that both compare.
+priv fn canonical(text: str) -> str { luau_of(std.json.Value.parse(json_of(text)) catch { std.json.Bad { .. } => { return text.clone() } }) }
+
+/// The text that the literal `text` stands for, when JSON writes it back the same.
+priv fn string_in(text: str) -> Option<str> {
+    if !text.starts_with("\"") { return .None }
+    let read = std.json.Value.parse(text) catch { std.json.Bad { .. } => { return .None } }
+    let value = read.as_str()?
+    if flamework.literal(value) == text { .Some(value) } else { .None }
+}
+
+/// Whether `text` is a whole number that JSON writes back the same.
+priv fn is_whole(text: str) -> bool {
+    if text.len() > 15 { return false }
+    let n = std.num.parse_i64(text) catch { std.Malformed { .. } | std.Overflow { .. } => { return false } }
+    "$n" == text
+}
+
+/// The macros with lists in what a build made, in the order of their places.
+priv fn met_in(site: Site, made: Made) -> Vec<Met> {
+    let out: Vec<Met> = []
+    for to in made.listed.keys_view() {
+        let .Some(from) = made.listed.lookup(to) else { continue }
+        let path = from.0.clone()
+        for l in from.2 {
+            if l.args.len() == 0 { continue }
+            let place = syntax.line_col(from.1, l.start)
+            // Types may be written over several lines.
+            let name = std.text.join([w.clone() for w in "${l.name}${l.types}".replace("\r", " ").replace("\n", " ").replace("\t", " ").split(" ") if w != ""], " ")
+            out.push(Met { at: Numbered { name: move name, file: rojo.relative(site.config.dir, path), lists: [canonical(g) for g in l.given] }, shown: "${rojo.relative(site.here, path)}:${place.0}:${place.1}", path: path.clone(), start: l.start })
+        }
+    }
+    out.sort_by { x, y => if x.path == y.path { x.start.cmp(y.start) } else { x.path.cmp(y.path) } }
+    out
+}
+
+priv fn lists_path(site: Site) -> str { rojo.join(site.config.dir, LISTS_FILE) }
+
+/// What the project's file holds, if it has one.
+pub fn lists_of(site: Site) -> Option<Vec<Numbered>> needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    let path = lists_path(site)
+    if site.config.entry(FLAMEWORK) is .None || !rojo.is_file(path) { return .None }
+    let text = std.sys.Fs.read_text(path)?
+    if read_lists(text) is .Some(all) { return .Some(all) }
+    let why = if text.contains("<<<<<<<") { "it has the marks of a merge" } else { "Bloodmoon did not write it like that" }
+    fail stop("error bloodmoon: $path cannot be read: $why. Repair it, or begin it again with the lists as they are now: bloodmoon lists --accept")
+}
+
+/// Says which lists moved since the file in the project was written, whose macros are `old`, and brings it up to date. For macros
+/// that it does not know, and without it, the output that `made` takes the place of tells.
+pub fn tell_lists(site: Site, made: Made, old: Option<Vec<Numbered>>, accepts: bool, mut held: Held, mut notes: Problems) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(before) = old else { return tell_moved(site, made, Set.new(), mut notes) }
+    if made.looked.len() == 0 { return }
+    let now = met_in(site, made)
+    let looked: Set<str> = Set.new()
+    for path in made.looked { looked.insert(rojo.relative(site.config.dir, path)) }
+    // Another project beside this one can have the file too.
+    let gone = [looked.contains(n.file) || !rojo.is_file(rojo.join(site.config.dir, n.file)) for n in before]
+    let next = weigh(before, gone, now, accepts)
+    if !accepts {
+        for m in next.moved {
+            notes.say("warning bloodmoon: ${now[m.0].shown}: `${now[m.0].at.name}` is given a list whose members have moved. In $LISTS_FILE it is ${shortened(m.1)}, and now it is ${shortened(m.2)}. Data that was saved by their places is read wrongly now. Once that is seen to: bloodmoon lists --accept")
+        }
+        held.moved += next.moved.len()
+    }
+    let known: Set<str> = Set.new()
+    for i in next.known { known.insert("${now[i].path}:${now[i].start}") }
+    tell_moved(site, made, known, mut notes)
+    let text = lists_text(next.kept)
+    // Git may have given it other line breaks.
+    let is_new = accepts || !rojo.is_file(lists_path(site))
+    if !held.is_server && (is_new || text != lists_text(before)) { put_file(lists_path(site), std.bytes.of_str(text))? }
+    held.numbered = next.kept.len()
+}
+
+/// What to say once, after the first build of a project that has no output to compare with.
+pub fn first_word(site: Site, made: Made) -> str {
+    let names: Vec<str> = []
+    let files: Vec<str> = []
+    for m in met_in(site, made) {
+        if !(m.at.lists.any { l => has_places(l) }) { continue }
+        if !names.contains(m.at.name) { names.push(m.at.name.clone()) }
+        if !files.contains(m.at.file) { files.push(m.at.file.clone()) }
+    }
+    if names.len() == 0 { return "" }
+    let shown = std.text.join(files.slice(0, std.num.min(files.len(), 3)), ", ")
+    if files.len() > 3 { shown.push(" and ${files.len() - 3} more") }
+    "This project numbers the members of types in ${names.len()} macro${if names.len() == 1 { "" } else { "s" }} ($shown). If you save such data, build once with roblox-ts first: Bloodmoon then says what moved."
+}
+
+/// Says that, where a person reads it.
+pub fn Held.say_once(mut h: Held, style: report.Style) needs { std.sys.Stdio } {
+    let text = std.mem.take(mut h.once)
+    if text != "" && !h.is_server && (style is .Pretty | .Color) { let _ = tell(text) }
+}
+
+/// Whether this is a machine that builds for others, where nobody would commit what is written.
+pub fn is_build_server() -> bool needs { std.sys.Env } {
+    let said = std.sys.Env.var("CI") ?? ""
+    said != "" && said != "false" && said != "0"
+}
+
+pub const LISTS_USAGE: str = "usage: bloodmoon lists [-p PATH] [--accept]\n\n  Some serializers of Flamework save a field by its place in a list. For a project that saves such data,\n  this begins bloodmoon.lists.json beside tsconfig.json: put it in git. From then on each build says when a list\n  moved, and adds the lists that are new.\n\n  -p, --project PATH  the project: its folder or its tsconfig.json\n  --accept            take the lists as they are now\n\nIt ends with 1 when a list moved. On a build server, where CI is set, it writes nothing.\n"
+
+/// `bloodmoon lists`: begins the file, or brings it up to date, without writing any Luau.
+pub fn keep_lists(args: Vec<str>, here: str, style: report.Style, mut held: Held) -> Said needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let words = [a.clone() for a in args if a != "--accept"]
+    try {
+        let cmd = command(words, here)?
+        if cmd.is_watch { fail Refused { text: "Unknown argument: --watch" } }
+        cmd.lists = if words.len() < args.len() { .Accept } else { .Compare }
+        let text = build_with(cmd, mut held)?.show(style)
+        let count = "${held.numbered} macro${if held.numbered == 1 { "" } else { "s" }}"
+        let said = if held.is_server { "$LISTS_FILE was not written, as this is a build server" } else { "$LISTS_FILE has the lists of $count" }
+        Said { is_ok: held.moved == 0, text: if style == report.Style.Json { text } else if text == "" { said } else { "$text\n$said" } }
+    } catch { why => Said { is_ok: false, text: why.show(style) } }
+}
+
+/// The same for the last of `nodes`, which has the others behind it.
+priv fn look_at_lists(nodes: Vec<Node>, cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let at = nodes.len() - 1
+    let site = nodes[at].site.clone()
+    if site.config.entry(FLAMEWORK) is .None { fail stop("error bloodmoon: only macros of Flamework are given such lists, and this project does not use it") }
+    let accepts = cmd.lists is .Accept
+    // Accepting is a way out of a file that cannot be read.
+    let read = try lists_of(site)
+    let old = match move read {
+        .Ok(all) => all ?? []
+        .Err(why) => if accepts { [] } else { fail why }
+    }
+    let o = outputs_of(nodes, at, true)?
+    let made = compile(site, behind_of(nodes, at), Map.new(), site.translator(), mut held, mut o, mut notes)?
+    tell_lists(site, made, .Some(old), accepts, mut held, mut notes)?
+}

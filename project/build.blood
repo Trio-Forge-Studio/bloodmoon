@@ -110,6 +110,7 @@ priv fn read_rojo(site: Site) -> rojo.Resolver needs { std.sys.Fs } fails { Refu
 
 priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
     let nodes = read_graph(find_config(cmd)?, cmd, real_path(cmd.here), mut notes)?
+    if !(cmd.lists is .Leave) { return look_at_lists(nodes, cmd, mut held, mut notes)? }
     held.steps = Steps { is_on: nodes[nodes.len() - 1].site.options.verbose }
     held.made = []
     for n in nodes {
@@ -182,6 +183,8 @@ priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) 
     // roblox-ts has the paths of the others from TypeScript, which writes them with slashes.
     held.steps.say(notes, "Building project: ${if at + 1 == nodes.len() { native(site.config.path) } else { site.config.path.clone() }}")
     let o = outputs_of(nodes, at, false)?
+    let lists = lists_of(site)?
+    let is_first = lists is .None && o.old.len() == 0
     o.set_configs(true)?
     let made = try { compile(site, behind_of(nodes, at), Map.new(), site.translator(), mut held, mut o, mut notes)? } catch {
         Refused { text, files, problems } => {
@@ -193,7 +196,8 @@ priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) 
     let infos = build_infos(site.config, site.out)
     if infos.len() > 1 { forget(infos[1], made.files, o.loses())? }
     remove_stale(made.stale)?
-    tell_moved(site, made, mut notes)
+    tell_lists(site, made, lists, false, mut held, mut notes)?
+    if is_first { held.once = first_word(site, made) }
     let from = held.steps.now()
     put_files(made.files, site.options.hands())?
     if made.files.len() > 0 { held.steps.done(notes, "writing compiled files", from) }
@@ -201,13 +205,14 @@ priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) 
     o.list_new(made.files)
 }
 
-/// Says which lists of macros have members in other places than in the output that `made` takes the place of.
-priv fn tell_moved(site: Site, made: Made, mut notes: Problems) needs { std.sys.Fs } {
+/// Says which lists of macros have members in other places than in the output that `made` takes the place of. Not of those in
+/// `known`, by path and place, with a colon between.
+priv fn tell_moved(site: Site, made: Made, known: Set<str>, mut notes: Problems) needs { std.sys.Fs } {
     if made.listed.len() == 0 { return }
     for f in made.files {
         let .Some(from) = made.listed.lookup(f.0) else { continue }
         let .Some(before) = text_at(f.0) else { continue }
-        for line in moved_lists(rojo.relative(site.here, from.0), from.1, from.2, before, f.1) { notes.say(line) }
+        for line in moved_lists(rojo.relative(site.here, from.0), from.1, from.2, before, f.1, [l.start for l in from.2 if known.contains("${from.0}:${l.start}")]) { notes.say(line) }
     }
 }
 
@@ -288,6 +293,8 @@ priv struct Made {
     stale: Vec<str> = []
     /// As [[Transformed.listed]], by the output of the file, with the path of the file itself.
     listed: Map<str, (str, str, Vec<flamework.Listed>)> = Map.new()
+    /// The sources that Flamework went over.
+    looked: Vec<str> = []
 }
 
 /// [[past_of]], beside [[in_groups]].
@@ -462,6 +469,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         for path in done.listed.keys_view().to_vec() {
             if done.listed.lookup(path) is .Some(held) { made.listed.insert(translator.output(path), (path.clone(), held.0.clone(), held.1.clone())) }
         }
+        if c.entry(FLAMEWORK) is .Some(_) { made.looked = onward.some.clone() ?? [p.ast.files[i].path.clone() for i in p.order] }
         router.marks = std.mem.replace(mut done.marks, Map.new())
         seen = seen_by_all(p.ast)
         if std.mem.replace(mut done.first, .None) is .Some(first) && wrong.is_clear() && !c.declares() && (if onward.is_on { onward.some is .None } else { !held.may_keep(c, o, p, translator) }) {
