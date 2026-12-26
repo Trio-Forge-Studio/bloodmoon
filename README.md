@@ -375,6 +375,11 @@ build, then memory.
   was not faster: 790 to 1,630 instructions a path against 430 to 1,250. The branch (eb020dc9) against 588830fb, GitHub's programs:
   small -1.55 %, small with Flamework -1.04, medium -2.80. With #593 as well: -3.99, -2.32, -4.68; 24 turns of cycles on small: program
   -4.5 % (-6.5 to -2.3), kernel -3.8 % (-8.1 to -1.4).
+  What #550 (the sources that packages lead to) costs a project without such packages, counted on top of #594, one core, 3 turns that
+  differ by less than 0.01 %: small +0.09 % (2,376.8 to 2,378.9 M instructions), medium +0.12 % (4,304.3 to 4,309.3 M). Without #594 it was
+  +0.22 and +0.40 %. Of what is left, 1.0 M on small and 3.2 M on medium is one question `Router.route` asks for each import, whether the file
+  lies under the sources; the rest is 0.04 % on both. Left as it is. Three other ways to write the loop of `is_clean` (100,000 calls,
+  31 characters) took 86.7 to 126.4 M instructions against 68.2 M for today's, so that loop stays too.
 - Writing the 2,401 files of large, with a small C program of its own, ext4, 11 runs, medians: 95 ms on one thread, 108 on two, 109 on
   four, with 95, 170 and 231 ms of CPU. So several threads gain nothing. Written to names beside them first and renamed at the end,
   the renames take 36: at best 59 ms less, if a core is free to write while files are still lowered, and 36 more on one core.
