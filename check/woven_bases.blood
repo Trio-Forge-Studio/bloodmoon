@@ -11,8 +11,11 @@ const FEW: u64 = 64
 
 /// What woven interfaces answered to the question at hand, by their type and the `this` it was asked for.
 pub struct Woven {
-    /// By symbol: how many ways lead up from an interface.
-    pub ways: Map<u32, u64> = Map.new()
+    /// By symbol: how many ways lead up from an interface; and how many bases were known when they were counted, or 0
+    /// when none was missing.
+    pub ways: Map<u32, (u64, u64)> = Map.new()
+    /// Whether the count that is made misses the bases of some interface.
+    pub misses: bool = false
     /// What nothing above an interface is, by the name of that, the type, and a type or a symbol it is about.
     pub none: Set<(str, u32, u32)> = Set.new()
     /// How many answers are being worked out.
@@ -44,15 +47,28 @@ pub fn Checker.found_none(mut c: Checker, what: str, ty: u32, about: u32) {
 }
 
 priv fn Checker.ways_up(mut c: Checker, sym: u32) -> u64 {
-    if c.ops.woven.ways.lookup(sym) is .Some(known) { return known }
-    let .Some(raw) = c.bases.lookup(sym) else { return 1 }
+    if c.ops.woven.ways.lookup(sym) is .Some(known) {
+        if known.1 == 0 { return known.0 }
+        // What an intersection holds may not have been read yet: it is counted again once more is known.
+        if known.1 == c.bases.len() {
+            c.ops.woven.misses = true
+            return known.0
+        }
+    }
+    let .Some(raw) = c.bases.lookup(sym) else {
+        c.ops.woven.misses = true
+        return 1
+    }
     // What comes back here is a circle, and no way up.
-    c.ops.woven.ways.insert(sym, 1)
+    c.ops.woven.ways.insert(sym, (1, 0))
+    let around = c.ops.woven.misses
+    c.ops.woven.misses = false
     let sum: u64 = 0
     for base in raw { sum += c.ways_from(base) }
     // More than this is not told apart, and forty levels do not overflow.
     let ways = std.num.max(1, std.num.min(sum, 1000000))
-    c.ops.woven.ways.insert(sym, ways)
+    c.ops.woven.ways.insert(sym, (ways, if c.ops.woven.misses { c.bases.len() } else { 0 }))
+    c.ops.woven.misses = c.ops.woven.misses || around
     ways
 }
 
