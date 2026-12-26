@@ -1,0 +1,52 @@
+# How the fixtures and the refused cases would come out if TypeScript 7.1.2 judged, all of them, once a day and by hand:
+#   gh workflow run typescript-7.yml
+# It decides nothing until the pin moves. What the compilers said is kept for the next run and for the merge queue, which only asks
+# about new cases. `pending-7.txt` is an artifact: to renew `golden/pending-7.txt`, put it there in a pull request of its own.
+name: As TypeScript 7.1.2
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seven:
+    name: As TypeScript 7.1.2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: node oracle/setup.mjs
+      - run: node oracle-7/setup.mjs
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: oracle/seven/kept.json
+          key: seven-${{ github.run_id }}
+          restore-keys: seven-
+      - name: node golden/seven.mjs --save
+        run: |
+          node golden/seven.mjs --save | tee counts.txt
+          { echo '```'; cat counts.txt; git diff -U0 -- golden/pending-7.txt | grep '^[-+][^-+]' | head -200 || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: oracle/seven/kept.json
+          key: seven-${{ github.run_id }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pending-7
+          path: golden/pending-7.txt
+          retention-days: 7
+          if-no-files-found: error
+      # Is our 6.0.3 still in the order of 7.1.2, and do the settings that 7 dropped still mean what they did?
+      - run: node oracle-7/order.mjs
+        if: ${{ !cancelled() }}
+      - run: node oracle-7/output.mjs
+        if: ${{ !cancelled() }}

@@ -2,6 +2,11 @@
 
 ## 0.1.0-alpha.6
 
+- `void & {}`, also written `NonNullable<void>`, and `void & { mark: 1 }` are types of their own and no longer `never`, and
+  `Required` takes `void` away with `undefined`, as in TypeScript. With Flamework, a guard for such a type was an error or refused
+  `nil`, and one for `Required<{ a?: void }>` asked that `a` is `nil`.
+- The guard for `NonNullable<Enum.Axis>` lists the items of the enum, as with roblox-ts. It took any item of it, also one that a later
+  Roblox adds.
 - The types of a package may be its source, or lead to it, as with a package linked from a folder beside the project. As with
   roblox-ts, that source is compiled too, and its Luau put beside it. It was refused.
 
@@ -23,8 +28,6 @@
   These two repair the known faults of 0.1.0-alpha.4.
 - A guard for a type with two index signatures of which one has branded keys, as `Record<UserId | ItemId, number>` with two brands,
   is an error now, as with roblox-ts: Flamework cannot make one. Until now the guard did not check them.
-- Small projects with many installed packages build faster: what a package holds that the project does not lead to is only
-  looked through for what it declares to all files. alpha.4 read all of it as if it were imported.
 - More of Flamework's guards are as with roblox-ts now:
   - The guard for a branded enum, as `Rank & { readonly brand: 1 }`, refused every value. It checks the enum.
   - The guard for a type that is made with `new`, as `new () => Shape`, took anything. It is roblox-ts's `t.interface({})`, and so is the
@@ -32,6 +35,28 @@
   - A type with a field whose key is a unique symbol, also `Symbol.iterator` of an interface that extends an array, is an error.
     Its guard asked for a field with a number for a name.
   - `createGuard<DataModel>()`, and the same for `ServiceProvider`, `GenericSettings` and `UserSettings`, no longer crashes.
+- A `declare class` or `declare function` may stand after the namespace of its name.
+- `this.item = make()` is taken for a generic `make` where `item?: Item` is written with a question mark. Such assignments could be
+  refused, because we asked `make` for `Item | undefined`; roblox-ts asks for `Item`.
+- Half of a character, as `"\uD83D"`, is read as in JavaScript: two halves that meet are one character. In a `const enum` such a
+  text came out as Luau that does not load. `Uppercase` and `Lowercase` follow JavaScript also for letters such as `ß`.
+- Small projects with many installed packages build faster, for example in 0.20 instead of 0.23 s for a small one (Linux, one
+  core): what a package holds that the project does not lead to is only looked through for what it declares to all files. alpha.4
+  read all of it as if it were imported.
+- Projects with very large unions, or that often look up single properties of strings or numbers, take less processor time for a
+  full build: 11 to 26 % less in the four public projects where we measured it.
+- Some small projects need less memory to build on Linux: 62 instead of 77 MB for one with Flamework.
+- Full builds of our benchmark games take about as long as with 0.1.0-alpha.4, and most still take longer than with
+  0.1.0-alpha.3: 4 to 11 % on Linux, and up to 7 % on Windows, where the medium game without Flamework is level again. Most of
+  them also need 5 to 7 % more memory than with 0.1.0-alpha.3. We have found where most of the lost time comes from.
+- Over the 126 public projects we count, full builds take about 4 % less processor time in all than with 0.1.0-alpha.4, and about
+  7 % less memory. No project turned out to be a tenth slower when we measured the slow ones again.
+
+A known fault, new in 0.1.0-alpha.4:
+
+- An interface that asks inside a mapped type for what it gets from the interface it extends is read wrongly: in
+  `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`, where `Base` can be called, that member becomes `never`, and with
+  `Own[number]` there it is a false error TS2537. Without the mapped type, as in `Base<{ x: ReturnType<Own> }>`, it is right.
 
 ## 0.1.0-alpha.4
 
