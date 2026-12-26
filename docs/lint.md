@@ -38,7 +38,7 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 
 - `rules`: `off`, `warn` or `error` (or 0, 1, 2) for each rule, or a list of that and an object of
   options, as in ESLint. Rules have the names they have there. One that is not here changes nothing: the
-  linter says so, unless the compiler refuses what it is about anyway (`lint/needless.blood`). An option
+  linter says so, unless the compiler refuses [what it is about](#rules-that-the-compiler-stands-in-for) anyway. An option
   that a rule does not have here is refused.
 - `ignores`: files and folders to leave alone, from the folder of `bloodmoon.json`.
 - `own`: [rules of the project's own](#rules-of-your-own).
@@ -297,6 +297,7 @@ Those of [ESLint](https://github.com/eslint/eslint) 10.17.0,
 [eslint-plugin-simple-import-sort](https://github.com/lydell/eslint-plugin-simple-import-sort) 14.0.0 and
 [eslint-plugin-react-hooks](https://github.com/facebook/react/tree/main/packages/eslint-plugin-react-hooks) 7.1.1 that are here,
 held to the real ones in the same way. What these only suggest in an editor is no fix, and is not shown.
+Rules that need types say nothing of declaration files (`.d.ts`), as the compiler checks none there. ESLint does.
 
 | Rule | Usually | Types | Fix | Options |
 |---|---|---|---|---|
@@ -306,9 +307,11 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/ban-ts-comment` | error | | | see below |
 | `@typescript-eslint/consistent-type-assertions` | off | | with `as` | `arrayLiteralTypeAssertions`, `assertionStyle`, `objectLiteralTypeAssertions` |
 | `@typescript-eslint/consistent-type-imports` | off | | yes | `disallowTypeAnnotations`, `fixStyle`, `prefer` |
+| `@typescript-eslint/dot-notation` | off | yes | yes | see below |
 | `@typescript-eslint/explicit-function-return-type` | off | | | see below |
 | `@typescript-eslint/explicit-member-accessibility` | off | | with `no-public` | `accessibility`, `overrides` |
 | `@typescript-eslint/no-array-constructor` | error | | yes | |
+| `@typescript-eslint/no-array-delete` | off | yes | | |
 | `@typescript-eslint/no-confusing-non-null-assertion` | off | | | |
 | `@typescript-eslint/no-duplicate-enum-values` | error | | | |
 | `@typescript-eslint/no-duplicate-type-constituents` | off | yes | yes | `ignoreIntersections`, `ignoreUnions` |
@@ -323,6 +326,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-namespace` | error | | | `allowDeclarations`, `allowDefinitionFiles` |
 | `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
 | `@typescript-eslint/no-non-null-assertion` | off | | | |
+| `@typescript-eslint/no-redundant-type-constituents` | off | yes | | |
 | `@typescript-eslint/no-require-imports` | error | | | `allowAsImport` |
 | `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
 | `@typescript-eslint/no-unnecessary-type-assertion` | off | yes | yes | |
@@ -340,6 +344,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-unused-vars` | error | | | see below |
 | `@typescript-eslint/no-var-requires` | off | | | |
 | `@typescript-eslint/no-wrapper-object-types` | error | | yes | |
+| `@typescript-eslint/non-nullable-type-assertion-style` | off | yes | yes | |
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
 | `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
 | `@typescript-eslint/prefer-nullish-coalescing` | off | yes | | `allowRuleToRunWithoutStrictNullChecksIKnowWhatIAmDoing`, `ignoreBooleanCoercion`, `ignoreConditionalTests`, `ignoreIfStatements`, `ignoreMixedLogicalExpressions`, `ignorePrimitives`, `ignoreTernaryTests` |
@@ -351,6 +356,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/switch-exhaustiveness-check` | off | yes | | `allowDefaultCaseForExhaustiveSwitch`, `considerDefaultExhaustiveForUnions`, `defaultCaseCommentPattern`, `requireDefaultForNonUnion` |
 | `@typescript-eslint/triple-slash-reference` | error | | | `lib`, `path`, `types` |
 | `curly` | off | | yes | `"all"`, `"multi"`, `"multi-line"` or `"multi-or-nest"`, and `"consistent"` |
+| `dot-notation` | off | | yes | `allowKeywords`, `allowPattern` |
 | `for-direction` | error | | | |
 | `no-async-promise-executor` | error | | | |
 | `no-case-declarations` | error | | | |
@@ -399,6 +405,9 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `unused-imports/no-unused-imports` | off | | yes | see below |
 | `unused-imports/no-unused-vars` | off | | | see below |
 | `use-isnan` | error | | | `enforceForIndexOf`, `enforceForSwitchCase` |
+
+`@typescript-eslint/dot-notation` has the options of `dot-notation`, and `allowPrivateClassPropertyAccess`,
+`allowProtectedClassPropertyAccess` and `allowIndexSignaturePropertyAccess`.
 
 The option `allowWithName` of `no-empty-object-type` is a regular expression, and is not here. Nor are
 `commentPattern` and `reportUnusedFallthroughComment` of `no-fallthrough`, and `ignoreDirectives` of
@@ -449,6 +458,10 @@ Of `super()` in a class that extends an `any`, `no-unsafe-call` says nothing her
 Roblox, such as `Enum.PartType`, are no enums to TypeScript, so neither rule tells you which of their items is missing or
 compared with something else. Only `requireDefaultForNonUnion` asks for a `default` in a `switch` over one.
 
+`@typescript-eslint/non-nullable-type-assertion-style` also finds `box() as Box` where `type Box<T = unknown>` and the function
+`box` come from another file. The real rule finds that only in the file that declares `Box`: elsewhere TypeScript has two
+objects for that one type.
+
 Where a text names a union, such as `1 | "a"`, its members may stand in another order here. TypeScript puts them in the
 order in which it first met them. The compiler reads a whole file, and ESLint asks for one type after another.
 
@@ -476,6 +489,21 @@ What it says is not the same as the real rule in these places. The first four ar
   at another hook than there.
 
 Like the real one it says nothing of `while (useA())` and of a hook behind `if (a) throw b`.
+
+## Rules that the compiler stands in for
+
+An ESLint configuration may switch on rules that have nothing to find here, as the compiler refuses all they are about.
+Their names are taken without a word (`lint/needless.blood`): `no-debugger`, `eqeqeq`, `no-with`, `no-labels`,
+`no-unused-labels`, `valid-typeof`, `@typescript-eslint/no-for-in-array`, `no-delete-var`, `no-octal`,
+`no-nonoctal-decimal-escape`, those on regular expressions, and `no-implied-eval` with its twin
+`@typescript-eslint/no-implied-eval`. The last two are about text that is run as code: `setTimeout("...")` and
+`new Function("...")`, which Roblox does not have. The real `@typescript-eslint/no-implied-eval` also reports
+`window.setTimeout("...")` on a variable of your own called `window` or `global`, by mistake. That is not said here.
+
+`@typescript-eslint/unbound-method` is none of them, and there is no such rule here. The compiler does refuse most of what
+it is about, a method that is named and not called, but not all: it takes `const { go: other } = object`.
+
+`prettier/prettier` does nothing here, and the linter says so: formatting is what [`bloodmoon fmt`](format.md) does.
 
 ## Where the real rule is wrong for Roblox
 
@@ -607,6 +635,8 @@ same, also in its spaces.
   comment stands in `<A>` or around what follows it.
 - `@typescript-eslint/consistent-type-imports`: `import a, { B }from "c"` becomes an `import a from "c"`, not
   `import afrom "c"`. None when a comment `//` stands between `a` and its comma.
+- `@typescript-eslint/dot-notation` and `dot-notation`: none for `a["b"]` where `b` is private or protected and `a.b` may not
+  be read there. TypeScript allows only the brackets.
 - `@typescript-eslint/explicit-member-accessibility`: none where the member would go on with the field before it, as
   in `a = b`, then `public [c] = 1` on the next line.
 - `@typescript-eslint/no-array-constructor`: none for `new Array(5, 0)`, which in Roblox is a list of five 0 and not
@@ -620,6 +650,13 @@ same, also in its spaces.
   `a` is 2 and no `number`, and `a === 1` is an error. None for `let a: undefined = undefined`, which would be
   `any`. None for the parameter of a function that something takes, as in `use((n: number = 1) => n)`: without its type `n`
   has the one that `use` asks for, which may be `any`.
+- `@typescript-eslint/non-nullable-type-assertion-style`: none for `make() as A` where the call takes its type from the `as A`,
+  nor for `(b ? "x" : undefined) as "x"`, which would be any `string`, nor for a method that is not called, as
+  `(a?.b as F)`: the compiler refuses `a?.b!`. None where a value has the type of a type parameter and `string` is what that
+  one extends, nor for something that is assigned to. None where the next line begins with `(`, `[` or a backtick and would
+  become a part of it, nor when a comment would be lost. None for `const next = at.find() as A; at = next` in a loop, nor for
+  `const deeper = walk(n - 1) as A; return deeper` in a `walk` without a written return type: only the `as A` keeps
+  TypeScript from going round in a circle there. It is left in some places where it could go.
 - `@typescript-eslint/no-wrapper-object-types`: none for `String` and `Number`. A condition on a `string` also asks
   whether it is empty, one on a `number` whether it is 0, and one on a `String` or a `Number` neither, so that the
   code would do something else. None for a type of the program's own that it declares for all files.
@@ -660,6 +697,7 @@ same, also in its spaces.
   None for `a ?? (b as T)` where nothing says what the whole may be: `b` may be `undefined`, and the rule only looks at `a`. None
   for `a in (b as object)` and the like where `b` was an `unknown` before `if (b)`, since it may still be a text.
   None for `a as A | undefined` where `a` may also be a `B`, even if each `B` fits an `A`.
+  None in the loop and the `walk` that `non-nullable-type-assertion-style` leaves alone, for the same reason.
 - `@typescript-eslint/return-await`: none for `return await // why` with the value on the next line. Without the
   `await` the `return` would be alone, and give nothing. With `"always"`, none for a promise that holds a type parameter: `await`
   makes an `Awaited<T>` of the `T`, which is an error in a function that returns a `Promise<T>`.
