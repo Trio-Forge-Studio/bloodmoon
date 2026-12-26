@@ -101,6 +101,18 @@ pub fn Checker.is_empty(c: Checker, sym: u32) -> bool {
 /// Lists what the declarations of `sym` hold. Answers its place in `ops.members`.
 pub fn Checker.list_members(mut c: Checker, a: syntax.Ast, sym: u32) -> u64 {
     if c.ops.members_of.lookup(sym) is .Some(m) { return m }
+    // `[r.x]: T` in the type of `r` itself: while its names are worked out, it has those that are written.
+    let is_early = !c.ops.listing.insert(sym)
+    let found = c.listed_members(a, sym, is_early)
+    if !is_early { let _ = c.ops.listing.remove(sym) }
+    c.ops.members.push(move found)
+    let m = c.ops.members.len() - 1
+    c.ops.members_of.insert(sym, m)
+    m
+}
+
+/// The same, all of them, or without those whose names are only known once an expression is typed.
+priv fn Checker.listed_members(mut c: Checker, a: syntax.Ast, sym: u32, is_early: bool) -> Members {
     let out = Members {}
     for d in c.b.syms[sym].decls.clone() {
         let own: Vec<u32> = []
@@ -151,6 +163,7 @@ pub fn Checker.list_members(mut c: Checker, a: syntax.Ast, sym: u32) -> u64 {
                 }
                 _ => { continue }
             }
+            if is_early && a.nodes[key].data is .Computed(e) && !(a.nodes[e].data is .Str(_) | .Num(_) | .TplText(_)) { continue }
             let known = c.key_of(a, key)
             // TypeScript asks nothing of the name of an accessor here.
             if !(a.nodes[m].data is .MAccessor { .. }) { c.closed_name(a, key, if a.nodes[d].data is .Interface { .. } { 1169 } else { 1170 }) }
@@ -173,10 +186,7 @@ pub fn Checker.list_members(mut c: Checker, a: syntax.Ast, sym: u32) -> u64 {
             }
         }
     }
-    c.ops.members.push(move out)
-    let m = c.ops.members.len() - 1
-    c.ops.members_of.insert(sym, m)
-    m
+    out
 }
 
 /// The type of a slot, before the arguments of its type are known.
@@ -458,6 +468,14 @@ priv fn Checker.own_sigs(mut c: Checker, a: syntax.Ast, sym: u32, news: bool) ->
 
 /// The index signatures the declarations of `sym` write. The types of its members are not asked for.
 pub fn Checker.own_indexes(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Index> {
+    // `[key: string]: P[keyof P]` in `P` itself: while it is worked out, there is none yet.
+    if !c.ops.indexing.insert(sym) { return [] }
+    let out = c.read_indexes(a, sym)
+    let _ = c.ops.indexing.remove(sym)
+    out
+}
+
+priv fn Checker.read_indexes(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Index> {
     let nodes = c.ops.members[c.list_members(a, sym)].indexes.clone()
     let out: Vec<Index> = []
     for n in nodes {
