@@ -297,6 +297,7 @@ priv fn Checker.with_this(c: Checker, sym: u32, self_ty: u32, mut formal: Vec<u3
 
 /// What a reference's bases become with its arguments.
 pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) -> Vec<u32> {
+    if c.meets_listing(sym) { return [] }
     // What a class extends is known once its shape is.
     if !c.bases.contains(sym) { c.read_bases(a, sym) }
     let .Some(raw) = c.bases.get_view(sym) else { return [] }
@@ -333,6 +334,7 @@ priv fn Checker.read_bases(mut c: Checker, a: syntax.Ast, sym: u32) {
 /// others: `class A extends Model<keyof A>` asks for its own members to know what `Model` holds.
 /// As in TypeScript, it has only those written in it then.
 pub fn Checker.bases_for(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>, self_ty: u32) -> Vec<u32> {
+    if c.meets_listing(sym) { return [] }
     if c.ops.climbs.contains(self_ty) {
         c.ops.looped += 1
         return []
@@ -346,17 +348,73 @@ pub fn Checker.bases_for(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>
     out
 }
 
+/// Reads the bases of `ty`, of which an expression reads a member, if it is an interface. When they lead back
+/// to it, it has them all the same: TypeScript puts the members together once it has the bases, over those
+/// made on the way.
+pub fn Checker.gather_bases(mut c: Checker, a: syntax.Ast, ty: u32) {
+    let .Ref { sym, .. } = c.t.kinds[ty] else { return }
+    if !(c.b.syms[sym].kind is .Interface) || c.bases.contains(sym) { return }
+    let before = c.ops.gathering
+    c.ops.gathering = sym
+    let _ = c.bases_of(a, sym, c.formal(a, sym))
+    c.ops.gathering = before
+}
+
+/// Whether what the interface `sym` extends is being read, so that asking for its members or bases now
+/// leads back to it. Every interface on the way has the error then: TypeScript's `pushTypeResolution`.
+priv fn Checker.meets_listing(mut c: Checker, sym: u32) -> bool {
+    let .Some(start) = c.ops.listing.find_index({ l => l.sym == sym }) else { return false }
+    for i in start..c.ops.listing.len() { c.ops.listing[i].circular = true }
+    c.ops.listing[start].asked = true
+    c.ops.looped += 1
+    true
+}
+
+/// Looks whether the base `ty` leads to an interface whose bases are being read, as TypeScript does
+/// before it takes one: `hasBaseType`.
+priv fn Checker.meets_above(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: Set<u32>) {
+    let .Ref { sym, .. } = c.t.kinds[ty] else { return }
+    if !(c.b.syms[sym].kind is .Interface) || !seen.insert(sym) || c.meets_listing(sym) { return }
+    for up in c.listed_bases(a, sym) { c.meets_above(a, up, mut seen) }
+}
+
+/// Reports the interface `sym`, whose bases ask for its own members.
+priv fn Checker.tell_circular(mut c: Checker, a: syntax.Ast, sym: u32) {
+    for d in c.b.syms[sym].decls.clone() {
+        let .Interface { name, .. } = a.nodes[d].data else { continue }
+        if !c.is_lib(d) { c.circle(name, 2310, "Type '${c.shown(a, c.instance_of(a, sym))}' recursively references itself as a base type.") }
+    }
+}
+
 /// What the interfaces declared as `sym` extend, before their arguments are known.
 pub fn Checker.listed_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     if c.ops.listed.lookup(sym) is .Some(known) { return known.clone() }
     // Not by `list_members`: what five hundred classes extend is often asked without their members.
+    if c.meets_listing(sym) { return [] }
     let types: Vec<u32> = []
+    let gathered = c.ops.gathering == sym
     c.ops.basing += 1
+    c.ops.listing.push(Listing { sym })
     for d in c.b.syms[sym].decls.clone() {
         let .Interface { bases, .. } = a.nodes[d].data else { continue }
         for n in a.list(bases) {
-            if !is_no_name(a, n) { types.push(c.type_node(a, n)) }
+            if is_no_name(a, n) { continue }
+            let ty = c.type_node(a, n)
+            // TypeScript looks at each whether it can be one, which asks for the keys of a mapped type.
+            let _ = c.can_be_base(a, ty)
+            if c.ops.listing.len() > 1 {
+                let seen: Set<u32> = Set.new()
+                c.meets_above(a, ty, mut seen)
+            }
+            types.push(ty)
         }
+    }
+    let read = c.ops.listing.pop() ?? Listing { sym }
+    if read.circular {
+        // The members were made without them, and so they stay, unless an expression that reads one
+        // is what asked for the bases. Those of `Own<1>` are made anew.
+        if read.asked && !gathered && c.formal(a, sym).len() == 0 { types = [] }
+        c.tell_circular(a, sym)
     }
     c.ops.listed.insert(sym, types.clone())
     c.end_basing(a)
@@ -690,6 +748,8 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
     match kind {
         .Ref { sym, args, .. } if !(c.b.syms[sym].kind is .Class) => {
             let m = c.list_members(a, sym)
+            // TypeScript makes all members at once, and so asks for the bases also for one written here.
+            if c.meets_listing(sym) || !c.bases.contains(sym) { let _ = c.bases_of(a, sym, args) }
             if c.ops.members[m].at.lookup(name) is .Some(i) { return .Some(c.slot_prop(m, i, UNKNOWN)) }
             for base in c.bases_for(a, sym, args, self_ty) {
                 if c.has_prop_for(a, base, name, self_ty) is .Some(p) { return .Some(p) }
