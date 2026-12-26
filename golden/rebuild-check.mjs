@@ -59,14 +59,14 @@ const mistakes = [
 	{
 		title: "with Flamework, a type that changed behind an import is not looked at",
 		file: "project/onward.blood",
-		from: "shape: shape(p.ast, i), links",
+		from: "shape: move shown, links",
 		to: "shape: \"\", links",
 		script: "edits.mjs",
 	},
 	{
 		title: "with Flamework, a file is left alone when only its source is what it was",
 		file: "project/onward.blood",
-		from: "Known { text: told_text(p, router, i),",
+		from: "Known { text: move text,",
 		to: "Known { text: if o.now.files.get_view(p.ast.files[i].path) is .Some(k) { k.text.clone() } else { \"\" },",
 		script: "edits.mjs",
 	},

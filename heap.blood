@@ -1,0 +1,43 @@
+namespace bloodmoon
+
+// How the heap grows on Linux.
+
+/// The C library's `malloc`. Only glibc knows these settings.
+priv extern service Malloc {
+    @target(os = "linux")
+    fn mallopt(what: i32, value: i32) -> i32 = "mallopt"
+}
+
+const MB: i32 = 1048576
+
+/// Has the heap ask the system for 8 MB at once instead of 132 KB.
+///
+/// Linux can give memory in pages of 2 MB instead of 4 KB, and a compiler that reads all over its trees and types is then
+/// faster by 3 to 7 %. But it only does so where all 2 MB belong to the program when it first touches them. A heap that
+/// grows in small steps is always touched before that, and stays in small pages for good. Each step still loses the
+/// 2 MB at its end, so 8 is not much worse than any more would be. What is not touched costs no memory.
+///
+/// `malloc` stops finding its other two limits by itself once one is set, so these are what it goes up to: larger blocks than
+/// 32 MB are the system's own, and it gives back what is free at the end from 64 MB on.
+priv fn grow_in_large_steps() needs { std.sys.Env, Malloc } {
+    if std.os.target() is .Linux {
+        for name in ["MALLOC_TOP_PAD_", "MALLOC_TRIM_THRESHOLD_", "MALLOC_MMAP_THRESHOLD_"] {
+            if std.sys.Env.var(name) is .Some(_) { return }
+        }
+        if sets_malloc(std.sys.Env.var("GLIBC_TUNABLES") ?? "") { return }
+        // M_TOP_PAD, M_MMAP_THRESHOLD and M_TRIM_THRESHOLD of `malloc.h`. Where one is refused, the heap grows as before.
+        let _ = Malloc.mallopt(-2, 8 * MB)
+        let _ = Malloc.mallopt(-3, 32 * MB)
+        let _ = Malloc.mallopt(-1, 64 * MB)
+    }
+}
+
+/// Whether who runs the program has settings of their own for `malloc`, in glibc's `GLIBC_TUNABLES`.
+priv fn sets_malloc(tunables: str) -> bool { tunables.split(":").any({ one => one.starts_with("glibc.malloc.") }) }
+
+test "settings of one's own for malloc are left alone" {
+    assert(sets_malloc("glibc.malloc.top_pad=4096"))
+    assert(sets_malloc("glibc.rtld.nns=2:glibc.malloc.hugetlb=1"))
+    assert(!sets_malloc(""))
+    assert(!sets_malloc("glibc.rtld.nns=2"))
+}

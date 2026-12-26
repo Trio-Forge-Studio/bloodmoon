@@ -20,10 +20,11 @@ pub fn is_clean(p: str) -> bool {
     true
 }
 
+/// Whether `path` lies in `dir`, both being clean. A clean path is so up to each of its `/` too.
+priv fn holds(dir: str, path: str) -> bool { dir != "" && path.len() > dir.len() + 1 && path.byte(dir.len()) == '/' && path.starts_with(dir) && is_clean(path) }
+
 /// What follows `dir` in `path`, when both are clean and `path` is inside.
-priv fn inside(dir: str, path: str) -> Option<str> {
-    if path.len() > dir.len() + 1 && path.byte(dir.len()) == '/' && path.starts_with(dir) && is_clean(dir) && is_clean(path) { .Some(path[dir.len() + 1..].clone()) } else { .None }
-}
+priv fn inside(dir: str, path: str) -> Option<str> { if holds(dir, path) { .Some(path[dir.len() + 1..].clone()) } else { .None } }
 
 /// A network path, `//server/share`, is a root on Windows only. This is it at the start of `text`,
 /// which has `/` between its parts, and where the rest begins.
@@ -134,7 +135,8 @@ pub fn parts_of(p: str) -> Vec<str> { p.split("/").filter { part => part != "" &
 /// Whether `file` is `dir` or lies under it.
 pub fn is_under(file: str, dir: str) -> bool {
     if file == dir { return true }
-    if dir.len() > 1 && is_absolute(dir) && is_absolute(file) && is_clean(dir) && is_clean(file) && inside(dir, file) is .None { return false }
+    if holds(dir, file) { return !is_absolute(file[dir.len() + 1..]) }
+    if dir.len() > 1 && is_absolute(dir) && is_absolute(file) && is_clean(dir) && is_clean(file) { return false }
     let way = relative(dir, file)
     !(way == ".." || way.starts_with("../") || is_absolute(way))
 }
@@ -159,6 +161,21 @@ test "paths are cleaned and related" {
     assert ext("a/b.d.ts") == ".ts" && ext("/x/.git") == "" && ext("a.b/c") == ""
     assert relative("/a/b", "/a/c/d") == "../c/d" && relative("/a", "/a") == ""
     assert is_under("/a/b", "/a") && !is_under("/ab", "/a") && !is_under("/", "/a") && is_under("/a/..b", "/a") && !is_under("D:/a", "C:/")
+}
+
+test "a clean path is told from one to tidy" {
+    for p in ["/", "a", "/a", "a/b.c/d..e", "/a/.b", "/a/.pesde/.c/d", "C:/a", "C:", "/a/é", "@rbxts/t"] { assert is_clean(p) && clean_on(p, false) == p }
+    for p in ["", ".", "..", "./a", "../a", "a/../b", "/a/..", "/a/.", "/a/./b", "a//b", "//", "//a", "/a/", "a/", "C:/", "/a//", "a\\b", "\\", "/a/b\\"] { assert !is_clean(p) }
+    // These two stay as they are, but it takes a closer look to tell.
+    assert !is_clean(".a") && clean(".a") == ".a" && !is_clean("/a/..b") && clean("/a/..b") == "/a/..b"
+}
+
+test "a file is under a folder by its names" {
+    assert is_under("/a/b", "/a") && is_under("/a/.b/c", "/a/.b") && is_under("C:/a/b", "C:/a") && is_under("a/b", "a") && is_under("/a", "/a")
+    assert !is_under("/a/b", "/a/b/c") && !is_under("/a/bc", "/a/b") && !is_under("/b/a", "/a") && !is_under("/a", "")
+    // What has to be tidied first.
+    assert is_under("/a/./b", "/a") && is_under("/a//b", "/a") && is_under("/a/b", "/a/")
+    assert relative("/a", "/a//b") == "b" && relative("/a/.b", "/a/.b/c") == "c" && relative("/a/b", "/a/bc") == "../bc"
 }
 
 test "a network path of Windows keeps its server and share" {

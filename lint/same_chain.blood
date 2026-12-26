@@ -1,0 +1,164 @@
+namespace lint
+
+/// How one expression stands to another, for `prefer-optional-chain`.
+@derive(Copy, Eq)
+priv enum Sameness {
+    No
+    Same
+    /// The other goes on from it: `a.b` and `a.b.c()`.
+    Front
+}
+
+/// Compares `x` with `y` as the plugin does, which looks past `?.` and `!`, and past what an operator is.
+priv fn compare(a: syntax.Ast, x: u32, y: u32) -> Sameness { compare_nodes(a, x, is_whole_chain(a, x), y, is_whole_chain(a, y)) }
+
+/// ESLint has a node around a whole chain with a `?.` in it. `x_whole` and `y_whole` say whether that one is meant.
+priv fn compare_nodes(a: syntax.Ast, x: u32, x_whole: bool, y: u32, y_whole: bool) -> Sameness {
+    // What has more links than another is no part of it, and one of as many can only be the same.
+    let more = links_of(a, y)
+    let fewer = links_of(a, x)
+    if fewer > more { return .No }
+    let mine = kind_in_eslint(a, x, x_whole)
+    let other = kind_in_eslint(a, y, y_whole)
+    if mine != other {
+        if x_whole && !is_gone_on_from(a, x) { return compare_nodes(a, x, false, y, y_whole) }
+        if y_whole && !is_gone_on_from(a, y) { return compare_nodes(a, x, x_whole, y, false) }
+        if !x_whole && a.nodes[x].data is .NonNull(inner) { return compare_nodes(a, bare(a, inner), is_whole_chain(a, bare(a, inner)), y, y_whole) }
+        if !y_whole && a.nodes[y].data is .NonNull(inner) { return compare_nodes(a, x, x_whole, bare(a, inner), is_whole_chain(a, bare(a, inner))) }
+        return if mine == "member" || mine == "call" || mine == "name" { front_of(a, x, x_whole, y, y_whole) } else { .No }
+    }
+    if x_whole { return compare_nodes(a, x, true, y, false) }
+    match mine {
+        "" => .No
+        "name" | "literal" => if a.text(x) == a.text(y) { .Same } else { .No }
+        "this" | "super" => .Same
+        "template" => if texts_of(a, x) == texts_of(a, y) { .Same } else { .No }
+        "member" | "call" => if more > fewer { front_of(a, x, false, y, false) } else { compare_last_links(a, x, y) }
+        _ => if have_same_parts(a, x, y) { .Same } else { .No }
+    }
+}
+
+/// Whether the chain `y` goes on from `x`, looking at `y` without its last link.
+priv fn front_of(a: syntax.Ast, x: u32, x_whole: bool, y: u32, y_whole: bool) -> Sameness {
+    if y_whole { return .No }
+    let before = match a.nodes[y].data {
+        // There is no `?.#name`.
+        .Member { object, name, .. } => if name.starts_with("#") { return .No } else { bare(a, object) }
+        .Index { object, .. } => bare(a, object)
+        .Call { callee, .. } => bare(a, callee)
+        _ => return .No
+    }
+    if compare_nodes(a, x, x_whole, before, is_whole_chain(a, before)) == Sameness.No { .No } else { .Front }
+}
+
+/// Compares two chains with as many links.
+priv fn compare_last_links(a: syntax.Ast, x: u32, y: u32) -> Sameness {
+    match a.nodes[x].data {
+        .Member { object, name, .. } => {
+            let .Member { object: other, name: given, .. } = a.nodes[y].data else { return .No }
+            if name == given && !name.starts_with("#") && compare(a, bare(a, object), bare(a, other)) == Sameness.Same { .Same } else { .No }
+        }
+        .Index { object, index, .. } => {
+            let .Index { object: other, index: given, .. } = a.nodes[y].data else { return .No }
+            // For the plugin `a[b.c]` goes on from `a[b]`. The fix does not follow it there.
+            if compare(a, bare(a, object), bare(a, other)) == Sameness.Same { compare(a, bare(a, index), bare(a, given)) } else { .No }
+        }
+        .Call { callee, .. } => {
+            let .Call { callee: other, .. } = a.nodes[y].data else { return .No }
+            if compare(a, bare(a, callee), bare(a, other)) == Sameness.Same && are_same_calls(a, x, y) { .Same } else { .No }
+        }
+        _ => .No
+    }
+}
+
+priv fn are_same_calls(a: syntax.Ast, x: u32, y: u32) -> bool {
+    let .Call { type_args, args, .. } = a.nodes[x].data else { return false }
+    let .Call { type_args: other_types, args: other, .. } = a.nodes[y].data else { return false }
+    are_same_nodes(a, type_args, other_types) && are_same_nodes(a, args, other)
+}
+
+priv fn have_same_parts(a: syntax.Ast, x: u32, y: u32) -> bool { are_same_nodes(a, a.children(x), a.children(y)) }
+
+priv fn are_same_nodes(a: syntax.Ast, xs: Vec<u32>, ys: Vec<u32>) -> bool {
+    if xs.len() != ys.len() { return false }
+    for i in 0..xs.len() {
+        let is_same = if a.is_type(xs[i]) || a.is_type(ys[i]) { same_tree(a, xs[i], ys[i]) } else { compare(a, bare(a, xs[i]), bare(a, ys[i])) == Sameness.Same }
+        if !is_same { return false }
+    }
+    true
+}
+
+/// The kind of node ESLint has for `id`, or nothing for what is never the same as another: it makes something new, or
+/// changes something.
+priv fn kind_in_eslint(a: syntax.Ast, id: u32, is_whole: bool) -> str {
+    if is_whole { return "chain" }
+    match a.nodes[id].data {
+        .Member { .. } | .Index { .. } => "member"
+        .Call { .. } => "call"
+        .Ident(_) => "name"
+        .Num(_) | .Str(_) | .True | .False | .Null => "literal"
+        .TplText(_) | .Tpl { .. } => "template"
+        .This => "this"
+        .Super => "super"
+        .NonNull(_) => "!"
+        .Binary { op, .. } => if is_logical(op) { "logical" } else if op == syntax.Op.Comma { "sequence" } else { "binary" }
+        .Unary { op, .. } => if op == syntax.UnaryOp.Await { "await" } else { "unary" }
+        .Cond { .. } => "choice"
+        .As { .. } => "as"
+        .Satisfies { .. } => "satisfies"
+        .Tagged { .. } => "tagged"
+        .Applied { .. } => "applied"
+        .ImportCall { .. } => "import"
+        .Spread(_) => "spread"
+        _ => ""
+    }
+}
+
+/// Whether `id` has a `?.` in it and no more links behind it, but for one behind parentheses.
+priv fn is_whole_chain(a: syntax.Ast, id: u32) -> bool {
+    if !a.in_chain(id) { return false }
+    match a.nodes[a.parent(id)].data {
+        .Member { object, .. } | .Index { object, .. } => object != id
+        .Call { callee, .. } => callee != id
+        .NonNull(_) => false
+        _ => true
+    }
+}
+
+/// Whether a link stands behind `id`, past parentheses.
+priv fn is_gone_on_from(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[around(a, id)].data {
+        .Member { object, .. } | .Index { object, .. } => bare(a, object) == id
+        .Call { callee, .. } => bare(a, callee) == id
+        _ => false
+    }
+}
+
+/// How many members and calls stand behind each other in `id`.
+priv fn links_of(a: syntax.Ast, id: u32) -> u64 {
+    let count: u64 = 0
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .Member { object, .. } | .Index { object, .. } => {
+                at = bare(a, object)
+                count += 1
+            }
+            .Call { callee, .. } => {
+                at = bare(a, callee)
+                count += 1
+            }
+            .NonNull(inner) => { at = bare(a, inner) }
+            _ => return count
+        }
+    }
+}
+
+/// The texts of a template between what it puts in.
+priv fn texts_of(a: syntax.Ast, id: u32) -> Vec<str> {
+    match a.nodes[id].data {
+        .TplText(raw) => [syntax.cooked(raw)]
+        .Tpl { texts, .. } => [syntax.cooked(t) for t in texts]
+        _ => []
+    }
+}
