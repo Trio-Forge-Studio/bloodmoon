@@ -1,0 +1,44 @@
+namespace bloodmoon
+
+/// By byte of `text`: its line and column.
+priv fn spots(text: str) -> Vec<u64> {
+    let out = Vec.with_capacity<u64>(text.len() + 1)
+    let line: u64 = 1
+    let col: u64 = 1
+    for i in 0..text.len() {
+        out.push(line * 4294967296 + col)
+        if text.byte(i) == '\n' {
+            line += 1
+            col = 1
+        } else {
+            col += syntax.utf16_units(text.byte(i))
+        }
+    }
+    out.push(line * 4294967296 + col)
+    out
+}
+
+test "without their comments, the real declarations have the same tree at the same lines and columns" {
+    provide { std.sys.Host } {
+        let a = installed()?
+        let less: u64 = 0
+        for f in a.files {
+            assert f.path.contains("/node_modules/")
+            let raw = std.sys.Fs.read_text(f.path)?
+            let b = syntax.parse_as(syntax.Ast.new(), f.path, raw, f.origin)?
+            let (old, new) = (syntax.scan(raw)?, syntax.scan(f.text)?)
+            assert old.len() == new.len()
+            for i in 0..old.len() { assert old[i].tok == new[i].tok && old[i].newline == new[i].newline && raw[old[i].start..old[i].end] == f.text[new[i].start..new[i].end] }
+            let (was, now) = (spots(raw), spots(f.text))
+            assert b.nodes.len() == (f.root - f.first + 1).to_u64()
+            for id in 0..=f.root - f.first {
+                let (x, y) = (b.nodes[id].start, a.nodes[f.first + id].start)
+                assert was[x] == now[y] && was[b.nodes[id].end] == now[a.nodes[f.first + id].end]
+                assert id == b.files[0].root || b.nodes[id].parent + f.first == a.nodes[f.first + id].parent
+            }
+            less += raw.len() - f.text.len()
+        }
+        // More than half of `@rbxts/types`.
+        assert less > 2000000
+    }
+}
