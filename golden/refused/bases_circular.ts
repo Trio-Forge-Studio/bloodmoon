@@ -85,3 +85,15 @@ declare const own: Sub; const z: 99 = own.tag;⏎interface Own extends Base<R<Ow
 declare const own: Sub; const z: 99 = own.tag;⏎interface Own extends Base<R<Sub>> { k: 1 }⏎interface Sub extends Own { } declare const two: Own; const y: 99 = two.tag; // differs: Sub, which only leads there by name, is not told, and Own is the one without `tag`
 // ---
 const q: Own = { k: 1 }; declare const own: Own; const y: 99 = own.tag;⏎interface Own extends Base<R<Own>> { k: 1 } // differs: a comparison with Own does not keep its bases here
+// ---
+interface Up<T> { c?: T }⏎interface Ind extends Up<keyof Ind> { b?: number }⏎declare const i: Ind; const x: 99 = i.c; const y: 99 = i.b;
+// ---
+type Has<T> = T extends { tag: 1 } ? 1 : 2;⏎interface Up<T> { tag: 1; held: T }⏎interface Ind extends Up<Has<Ind>> { b: 1 }⏎declare const i: Ind; const x: 99 = i.held; const y: 99 = i.b;
+// ---
+interface Up<T> { c?: T }⏎interface Ind extends Up<Ind["b"]> { b?: number }⏎declare const i: Ind; const x: 99 = i.c; const y: 99 = i.b;
+// ---
+class Up<T> { c?: T }⏎class Ind extends Up<keyof Ind> { b?: number }⏎declare const i: Ind; const x: 99 = i.c; const y: 99 = i.b;
+// ---
+interface Up<T> { c?: T }⏎interface Ind extends Up<{ [K in keyof Ind]: 1 }> { b?: number }⏎declare const i: Ind; const x: 99 = i.c; const y: 99 = i.b; // differs: the key K is not told
+// ---
+interface Up<T> { c?: T }⏎interface Ind extends Up<{ [K in keyof Ind]: Ind[K] }> { b?: number }⏎declare const i: Ind; const x: 99 = i.c; const y: 99 = i.b; // differs: only the key K is told, and Ind keeps its bases
