@@ -31,12 +31,13 @@ pub struct Lowered {
 /// more CPU and 5 % more memory.
 const SIZES: [u64; 2] = [12000, 40000]
 
-/// How many groups to check a program of `size` nodes in, unless the command line says how many.
-pub fn Options.groups(o: Options, size: u64) -> u64 {
+/// How many groups to check a program of `size` nodes in, unless the command line says how many. No
+/// more than the `width` cores this process may use: another group would only wait for one of them.
+pub fn Options.groups(o: Options, size: u64, width: u64) -> u64 {
     if o.cores > 0 { return o.hands() }
     let count: u64 = 1
     for least in SIZES { if size >= least { count += 1 } }
-    count
+    std.num.min(count, width)
 }
 
 /// Whether to check all of a program rather than `some` of `all` its code that a change reached,
@@ -72,12 +73,12 @@ pub fn checked_in_turn(a: syntax.Ast, order: Vec<u64>) -> Vec<u64> {
     out
 }
 
-/// Splits `files` of `a` into groups that follow each other. It hangs on the options and the program
-/// alone, so that a build can be repeated.
-priv fn split(a: syntax.Ast, files: Vec<u64>, options: Options) -> Vec<Vec<u64>> {
+/// Splits `files` of `a` into groups that follow each other. It hangs on the options, the program and
+/// how many cores there are alone, so that a build can be repeated.
+priv fn split(a: syntax.Ast, files: Vec<u64>, options: Options, width: u64) -> Vec<Vec<u64>> {
     let nodes: u64 = 0
     for i in files { nodes += size_of(a, i) }
-    [[files[k] for k in part] for part in shares([a.files[i].text.len() for i in files], options.groups(nodes))]
+    [[files[k] for k in part] for part in shares([a.files[i].text.len() for i in files], options.groups(nodes, width))]
 }
 
 /// Which of `sizes`, in characters, go into each of `count` groups. By nodes of the tree, three groups
@@ -105,9 +106,10 @@ priv fn size_of(a: syntax.Ast, i: u64) -> u64 { (a.files[i].root - a.files[i].fi
 /// Checks `p` in groups, and lowers the files in `order`. `None` when it is not to be split.
 pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, w: Stopwatch) -> Option<Grouped> needs { std.tasks.Tasks, std.sys.Clock } {
     // A file with syntax errors is wrong already.
-    if std.tasks.Tasks.width() == 1 || p.ast.problems.len() > 0 { return .None }
+    let width = std.tasks.Tasks.width()
+    if width == 1 || p.ast.problems.len() > 0 { return .None }
     let files = checked_in_turn(p.ast, order)
-    let groups = if options.deal > 0 { dealt(files, options.hands(), options.deal) } else { split(p.ast, files, options) }
+    let groups = if options.deal > 0 { dealt(files, options.hands(), options.deal) } else { split(p.ast, files, options, width) }
     if groups.len() < 2 { return .None }
     let c = check.start(p.ast)
     // Only declarations are made from these, and every group would have a copy.

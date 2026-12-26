@@ -65,7 +65,8 @@ the first group's checker goes on alone through every file, in the order one cor
 with `declaration` are not split, for the same reason.
 
 The groups follow from the files alone, never from how busy the machine is. `Options.groups` has the
-rule, the same on every system: one to three, by the size of the program in nodes of the tree.
+rule, the same on every system: one to three, by the size of the program in nodes of the tree, but
+no more than the cores the process may use (`Tasks.width`, which knows of affinity and quotas).
 `--cores N` makes N groups of any program. A change that reaches less than nine tenths of a
 program is checked by one checker, which only reads those files (`Options.takes_all`).
 `node golden/cores.mjs EXE PROJECT...` holds that a project comes out the same with 1 to 4, also
