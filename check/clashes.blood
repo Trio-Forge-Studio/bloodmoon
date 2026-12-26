@@ -76,7 +76,7 @@ pub fn Bound.clash_outside(mut b: Bound, a: syntax.Ast, name: u32, decl: u32) {
 }
 
 /// Whether `decl` stands in the body of a function, a file or a namespace, and in no block of it.
-priv fn is_outermost(a: syntax.Ast, decl: u32) -> bool {
+pub fn is_outermost(a: syntax.Ast, decl: u32) -> bool {
     let at = decl
     while (a.nodes[at].data is .Decl { .. } | .PatItem { .. } | .ObjPat(_) | .ArrPat(_)) { at = a.parent(at) }
     let around = a.parent(at)
@@ -94,13 +94,22 @@ pub fn is_var(a: syntax.Ast, decl: u32) -> bool {
 /// scope is the body's.
 pub fn Bound.clash_params(mut b: Bound, a: syntax.Ast) {
     let top = b.scopes.len() - 2
-    for name in b.scopes[top].values.keys_view().clone() {
+    let held: Vec<str> = [name.clone() for name in b.scopes[top].values.keys_view()]
+    for name in held {
         let .Some(own) = b.scopes[top + 1].values.lookup(name) else { continue }
         let .Some(old) = b.scopes[top].values.lookup(name) else { continue }
         if !(b.syms[old].kind is .Param) { continue }
         for sym in [old, own] {
-            for d in b.syms[sym].decls.clone() { b.report_once(declared_as(a, d, name), 2300, "Duplicate identifier '$name'.") }
+            for d in b.syms[sym].decls.clone() {
+                if b.syms[own].kind is .Enum | .ConstEnum {
+                    b.report_once(declared_as(a, d, name), 2567, "Enum declarations can only merge with namespace or other enum declarations.")
+                } else {
+                    b.report_once(declared_as(a, d, name), 2300, "Duplicate identifier '$name'.")
+                }
+            }
         }
+        // The parameter was there first, and keeps the name.
+        let _ = b.scopes[top + 1].values.remove(name)
     }
     let names: Vec<str> = [name.clone() for name in b.scopes[top].types.keys_view()]
     for name in names {

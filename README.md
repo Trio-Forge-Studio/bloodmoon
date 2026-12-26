@@ -95,6 +95,9 @@ blood pkg fetch
 blood build -o bloodmoon.exe   # on Windows; elsewhere -o bloodmoon
 ```
 
+Blood can also build for a Linux with musl instead of glibc, which has not been tried with Bloodmoon. musl has no `mallopt`:
+take `heap.blood` out, with its call in `main.blood` and its name in `package.blood`.
+
 ## Use
 
 Run it where you would run `rbxtsc`, with the same options, in a script or behind `npx`:
