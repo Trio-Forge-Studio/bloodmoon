@@ -54,8 +54,6 @@ priv fn said_parts(mut c: check.Checker, a: syntax.Ast, id: u32) -> Vec<SaidPart
         for i in items { out.append_move(said_parts(mut c, a, bare(a, i))) }
         return out
     }
-    if is_open_text(mut c, a, id) { return [SaidPart { said: .Other, name: "" }] }
-    if aliased(mut c, a, id) is .Some(body) && holds_open_text(mut c, a, body, 0) { return without_repeats(said_parts(mut c, a, body)) }
     let ty = written(mut c, a, id)
     if ty == check.BOOL {
         let is_word = a.nodes[id].data is .TName { name, .. } && name == "boolean"
@@ -86,48 +84,6 @@ priv fn said_part(c: check.Checker, ty: u32) -> SaidPart {
 priv fn last_name(path: str) -> str {
     let at = path.rfind(".") ?? { return path.clone() }
     path[at + 1..].clone()
-}
-
-/// What is written for the type that `id` names without arguments: `A`, or the field of `A["field"]`.
-priv fn aliased(mut c: check.Checker, a: syntax.Ast, id: u32) -> Option<u32> {
-    if a.nodes[id].data is .TIndex { object, index } {
-        let .TLit(key) = a.nodes[bare(a, index)].data else { return .None }
-        let .Str(raw) = a.nodes[key].data else { return .None }
-        let holder = written(mut c, a, bare(a, object))
-        let .Some(p) = c.prop(a, holder, syntax.cooked(raw)) else { return .None }
-        let .MField { ty: .Some(ty), opt: false, .. } = a.nodes[p.decl].data else { return .None }
-        return .Some(bare(a, ty))
-    }
-    let has_none = match a.nodes[id].data {
-        .TName { args, .. } | .TQualified { args, .. } => args.len() == 0
-        _ => false
-    }
-    if !has_none || c.b.of[id] == check.NO_SYM { return .None }
-    let .Alias { ty, .. } = a.nodes[c.b.syms[c.b.of[id]].decls[0]].data else { return .None }
-    .Some(bare(a, ty))
-}
-
-/// Whether [[is_open_text]] is so for a part of the union `id`, also behind names. `depth` is how many of them led here.
-priv fn holds_open_text(mut c: check.Checker, a: syntax.Ast, id: u32, depth: u64) -> bool {
-    if is_open_text(mut c, a, id) { return true }
-    if a.nodes[id].data is .TUnion(items) {
-        for i in items { if holds_open_text(mut c, a, bare(a, i), depth) { return true } }
-        return false
-    }
-    // A name that leads back to itself is an error.
-    if depth > 10 { return false }
-    let .Some(body) = aliased(mut c, a, id) else { return false }
-    holds_open_text(mut c, a, body, depth + 1)
-}
-
-/// `parts` as a type has them: each once, and no literal beside what it is one of.
-priv fn without_repeats(parts: Vec<SaidPart>) -> Vec<SaidPart> {
-    let out: Vec<SaidPart> = []
-    for p in parts {
-        if whole_of(p.said) is .Some(whole) && parts.any({ q => q.said == whole }) { continue }
-        if !out.any({ q => q.said == p.said && q.name == p.name }) { out.push(SaidPart { said: p.said, name: p.name.clone() }) }
-    }
-    out
 }
 
 /// Says what a part that is `any`, `unknown` or `never` does to the others. Whether it was one.
