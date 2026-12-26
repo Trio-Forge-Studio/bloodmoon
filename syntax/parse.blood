@@ -458,12 +458,18 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
     }
     if !p.no_marks_in_block(marks, on) { p.check_marks(marks, on, (0, 0), false) }
     if on == Marked.Class { return p.class_like(from, move decorators, mods, false)? }
-    if !p.at_word("let") && !p.starts_declaration() {
+    // Behind a decorator `using` begins a declaration, whatever comes next.
+    let is_using = decorators.len() > 0 && p.at_word("using")
+    if !p.at_word("let") && !is_using && !p.starts_declaration() {
         p.error_behind(1146, "Declaration expected.")
         return p.finish(from, .Empty)
     }
     if decorators.len() > 0 { p.late(p.toks[from].start, p.toks[from].end, 1206, "Decorators are not valid here.") }
-    p.declaration(from, mods)?
+    let known = p.later.len()
+    let id = p.declaration(from, mods)?
+    // That there is no variable in `@dec using;` is not said as well.
+    if decorators.len() > 0 && p.later.len() == known + 1 && p.later[known].code == 1123 { p.later.truncate(known) }
+    id
 }
 
 pub fn Parser.starts_declaration(p: Parser) -> bool {
@@ -485,7 +491,7 @@ pub fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { S
 
 priv fn Parser.bare_declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
     let word = p.text_at(p.pos)
-    if word == "const" || word == "let" || word == "var" || p.at_using(0) {
+    if word == "const" || word == "let" || word == "var" || word == "using" || p.at_using(0) {
         if p.peek_word(1, "enum") { return p.enum_declaration(from, mods)? }
         let list = p.var_list(from, mods, false)?
         p.end_statement()
