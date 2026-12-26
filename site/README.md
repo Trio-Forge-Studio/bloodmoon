@@ -4,7 +4,8 @@ The landing page and the documentation, built with [Astro](https://astro.build) 
 [Starlight](https://starlight.astro.build) on the [DocKit](https://github.com/themefisher/dockit-astro)
 theme by Themefisher. `LICENSE` keeps DocKit's MIT notice, and
 `THIRD_PARTY_NOTICES.md` those of Starlight, the fonts and the icon. The site is made of
-files: no analytics, no tracking, and the fonts are served from the site itself. One small script stands in front
+files, and the fonts are served from the site itself. Cloudflare's Web Analytics counts the visits, without cookies; the
+footer says so. Cloudflare adds its script to the pages, so it is not in the files. One small script stands in front
 of the pages, see "The Worker".
 
 ```sh
@@ -70,7 +71,8 @@ runs it as Cloudflare would, after `npm run build`.
 
 ## What a page may run
 
-`public/_headers` has a Content-Security-Policy: a browser runs the site's own scripts and nothing else. Scripts inside
+`public/_headers` has a Content-Security-Policy: a browser runs the site's own scripts and that of Web Analytics, and
+nothing else. Scripts inside
 the pages are named by the hash of their text. `src/lib/check-policy.mjs` fails the build when a page has one that is
 not named, also after an update of Starlight, and says what to add. `astro dev` does not send the header.
 
