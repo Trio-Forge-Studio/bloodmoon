@@ -423,9 +423,12 @@ build, then memory.
   right types and did 8.2 % more: all references without arguments had one hash. So count the instructions of such a change first, and test
   how far a hash spreads.
 - Who asks the maps, alpha.5, one core, small, small with Flamework, medium: all lookups 7.5, 8.0, 8.5 % of the cycles. Of `Types.intern`'s 79,838
-  lookups on small 77 % find a type that is there. Not taken up yet, % of the cycles now: strings and numbers by a text key 1.24, 1.40, 1.70; a
-  name hashed again for each scope and each of its three meanings about 1.05, 1.50, 0.77; `bases_of` asking for the same key twice about 0.8,
+  lookups on small 77 % find a type that is there. Not taken up yet, % of the cycles now: strings and numbers by a text key 1.24, 1.40, 1.70; looking a
+  name up in its scopes, with the hashing, about 1.05, 1.50, 0.77 (see below); `bases_of` asking for the same key twice about 0.8,
   0.7, 1.0, less since #556. The names perf and callgrind give to functions that were folded into one differ: match them by address.
+- Tried and left out: a name hashed once for all scopes it is looked up in, not once for each, and its alias asked for once, not up to three
+  times (`Bound.find_way`, on d2a85095). Instructions, one core, small, small with Flamework, medium, medium with Flamework: -0.14, -0.19, -0.09,
+  -0.13 %. Names are short and an empty map answers before it looks, so hashing again costs little; the look-ups in full maps are what is left.
 
 ## Flamework
 
