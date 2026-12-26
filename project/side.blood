@@ -12,12 +12,11 @@ pub struct Ahead {
     /// Trees of an earlier build, by path. They stand for files that still have the same text.
     kept: Map<str, syntax.Ast>
     next: std.sync.Atomic<u64>
-    pub clocks: std.sync.Mutex<Vec<str>>
 }
 
 /// Declarations and JSON files are read in ways of their own.
 pub fn Ahead.new(paths: Vec<str>, move kept: Map<str, syntax.Ast>) -> Ahead {
-    Ahead { paths: [p.clone() for p in paths if source_ext(p) == ".ts" || source_ext(p) == ".tsx"], kept: move kept, next: std.sync.Atomic.new(0), clocks: std.sync.Mutex.new([]) }
+    Ahead { paths: [p.clone() for p in paths if source_ext(p) == ".ts" || source_ext(p) == ".tsx"], kept: move kept, next: std.sync.Atomic.new(0) }
 }
 
 /// What came of a file.
@@ -28,21 +27,21 @@ pub enum Read {
 }
 
 /// Parses files until none is left, on all but one of the cores.
-pub fn Ahead.work_beside(w: Ahead, cores: u64) -> Vec<Vec<Read>> needs { std.sys.Fs, std.tasks.Tasks } {
+pub fn Ahead.work_beside(w: Ahead, cores: u64, clocks: std.sync.Mutex<Vec<str>>) -> Vec<Vec<Read>> needs { std.sys.Fs, std.tasks.Tasks } {
     let hands = [i for i in 1..cores]
-    std.tasks.par_map_dynamic(hands, 1) { _ => w.work() }
+    std.tasks.par_map_dynamic(hands, 1) { _ => w.work(clocks) }
 }
 
 /// Parses files until none is left. One that cannot be read, or not to its end, is left out:
 /// whoever needs it reads it again, and says why.
-pub fn Ahead.work(w: Ahead) -> Vec<Read> needs { std.sys.Fs } {
+pub fn Ahead.work(w: Ahead, clocks: std.sync.Mutex<Vec<str>>) -> Vec<Read> needs { std.sys.Fs } {
     let out: Vec<Read> = []
     let k0 = std.perf.now_ns()
     loop {
         let i = w.next.fetch_add(1, .Relaxed)
         if i >= w.paths.len() {
             let said = span("read and parse own files", k0)
-            w.clocks.with { mut c => c.push(said.clone()) }
+            clocks.with { mut c => c.push(said.clone()) }
             return move out
         }
         let read = w.read(i)

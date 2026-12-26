@@ -265,18 +265,19 @@ priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> (
     }
     let own = Ahead.new([f.clone() for f in site.config.files if !unwritten.contains(f) && !read.contains(f) && !leaving.has(f)], move kept)
     let k0 = std.perf.now_ns()
+    let clocks = std.sync.Mutex.new<Vec<str>>([])
     let (known, found) = scope {
-        let rest = fork { own.work_beside(site.options.hands()) }
+        let rest = fork { own.work_beside(site.options.hands(), clocks) }
         let known = try library_of(site.config, .Some(roblox), mut held)
         held.clocks.push(span("packages", k0))
-        let mine = if known is .Ok(_) { own.work() } else { [] }
+        let mine = if known is .Ok(_) { own.work(clocks) } else { [] }
         let k1 = std.perf.now_ns()
         let found = std.tasks.Task.join_ok(move rest)
         held.clocks.push(span("wait for own files", k1))
-        held.clocks.append_move(own.clocks.with { mut c => std.mem.take(mut c) })
         found.push(move mine)
         (move known, move found)
     }
+    held.clocks.append_move(std.sync.Mutex.into_inner(move clocks))
     let k2 = std.perf.now_ns()
     let trees = own.trees(move found)
     held.clocks.push(span("gather the trees", k2))
