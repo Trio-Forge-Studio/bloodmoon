@@ -310,6 +310,11 @@ priv fn Checker.with_this(c: Checker, sym: u32, self_ty: u32, mut formal: Vec<u3
 /// What a reference's bases become with its arguments.
 pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) -> Vec<u32> {
     if c.meets_extending(sym) { return [] }
+    c.bases_with(a, sym, args)
+}
+
+/// The same for one whose bases are not being listed.
+priv fn Checker.bases_with(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) -> Vec<u32> {
     // What a class extends is known once its shape is.
     if !c.bases.contains(sym) { c.read_bases(a, sym) }
     let .Some(raw) = c.bases.get_view(sym) else { return [] }
@@ -354,7 +359,8 @@ pub fn Checker.bases_for(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>
     c.ops.climbs.push(self_ty)
     // What waits for the bases may ask for the members of `self_ty` too.
     c.ops.basing += 1
-    let out = c.bases_of(a, sym, args)
+    // Nothing above lists any bases, so the answer to the first question holds.
+    let out = c.bases_with(a, sym, args)
     c.ops.climbs.truncate(c.ops.climbs.len() - 1)
     c.end_basing(a)
     out
@@ -375,6 +381,8 @@ pub fn Checker.gather_bases(mut c: Checker, a: syntax.Ast, ty: u32) {
 /// Whether what the interface `sym` extends is being read, so that asking for its members or bases now
 /// leads back to it. Every interface on the way has the error then: TypeScript's `pushTypeResolution`.
 priv fn Checker.meets_extending(mut c: Checker, sym: u32) -> bool {
+    // Asked at each step up, and nearly never while there are any.
+    if c.ops.extending.len() == 0 { return false }
     let .Some(start) = c.ops.extending.find_index({ l => l.sym == sym }) else { return false }
     for i in start..c.ops.extending.len() { c.ops.extending[i].circular = true }
     c.ops.extending[start].asked = true
