@@ -212,8 +212,10 @@ What it says only picks the questions to ask again. Every ten seconds everything
 system says nothing of some places, and once that shows, `wait_told` goes on asking. `wait` only
 asks, four times a second, for `--usePolling` and where the system cannot be asked to tell.
 
-`package.blood` has `ffi: Ffi {}` for this alone, as `watch` needs `std.os.Libc` to wait. It names
-no C function, and nothing else may lean on it.
+`package.blood` has `ffi` for this, as `watch` needs `std.os.Libc` to wait, and for two C functions. With `exit`, a
+build that ends the process leaves (`compile_project` in `main.blood`), before Blood would free the checker and
+the trees that `Held` still has. With `mallopt`, called first in `main`, `heap.blood` has the heap grow in steps of
+8 MB on Linux. Nothing else may lean on it.
 
 `node golden/rebuild.mjs ./bloodmoon.exe --watch` does the random edits with a compiler that goes on
 watching, and with `--polling` one that was given `--usePolling`.

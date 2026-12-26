@@ -1,0 +1,38 @@
+namespace bloodmoon
+
+/// All that a build of `HOME` wrote, and what it said, with how many checkers it left.
+priv fn build_once(shared: syntax.Ast, is_last: bool) -> (str, u64) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    let held = project.Held { given: .Some(shared.clone()), is_last }
+    let said = project.build_into(["-p", HOME.clone(), "--cores", "1"], "/work", .Plain, .Some("me"), mut held)
+    let out: Vec<str> = ["${said.is_ok} ${said.text}"]
+    for f in ["out/a.luau", "out/b.luau", "low/out/c.luau"] { out.push(if std.sys.Fs.exists("$HOME/$f")? { std.sys.Fs.read_text("$HOME/$f")? } else { "none" }) }
+    (std.text.join(out, "\n"), held.checkers.len())
+}
+
+test "a build that ends the process writes what another does, and leaves one checker" {
+    let shared = provide { std.sys.Host } { installed()? }
+    for refers in [false, true] {
+        let all: Vec<Vec<str>> = []
+        for is_last in [false, true] {
+            provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+                lay()?
+                if refers {
+                    write_at("$HOME/low/tsconfig.json", "{ \"compilerOptions\": { ${OPTIONS.replace("node_modules/@rbxts", "../node_modules/@rbxts")}, \"composite\": true, \"declaration\": true } }")?
+                    write_at("$HOME/low/src/c.ts", "export const c = 1;\n")?
+                    write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS }, \"references\": [{ \"path\": \"low\" }], \"include\": [\"src\"] }")?
+                }
+                let made: Vec<str> = []
+                // The second build makes only `a` and what reads it anew, and the last is refused.
+                for text in ["export const a = 1;\n", "export const a = 2;\n", "export const a: string = 2;\n"] {
+                    write_at("$HOME/src/a.ts", text)?
+                    let (whole, left) = build_once(shared, is_last)?
+                    assert left == if is_last && whole.starts_with("true") { 1 } else { 0 }
+                    made.push(move whole)
+                }
+                all.push(move made)
+            }
+        }
+        assert all[0] == all[1]
+        assert all[0][0].starts_with("true") && all[0][1].starts_with("true") && all[0][2].starts_with("false")
+    }
+}
