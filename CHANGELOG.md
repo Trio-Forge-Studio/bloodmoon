@@ -6,6 +6,8 @@
   `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`. That member was `never`, and for a class there was a false
   error, "Type 'Own' recursively references itself as a base type." `Own[number]` in there is no false error TS2537 any more either.
   This repairs the known fault of 0.1.0-alpha.4 and 0.1.0-alpha.5.
+- Interfaces that share what they extend, as when each of many levels has two that extend the level below, are checked at once. Each level
+  doubled the time: 18 levels took 5 seconds, and with 40 Bloodmoon never ended.
 - `void & {}`, also written `NonNullable<void>`, and `void & { mark: 1 }` are types of their own and no longer `never`, and
   `Required` takes `void` away with `undefined`, as in TypeScript. With Flamework, a guard for such a type was an error or refused
   `nil`, and one for `Required<{ a?: void }>` asked that `a` is `nil`.

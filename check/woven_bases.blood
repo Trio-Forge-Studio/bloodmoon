@@ -1,0 +1,135 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Interfaces that reach what they extend in very many ways, as when each of forty levels has two interfaces
+// that both extend the level below: 2^40 ways to the first. TypeScript makes one table of members for
+// each type. Here one walks up what a type extends, so what such an interface answered is kept until the
+// question that led there is settled.
+
+/// With more ways up than this, answers are kept.
+const FEW: u64 = 64
+
+/// What woven interfaces answered to the question at hand, by their type and the `this` it was asked for.
+pub struct Woven {
+    /// By symbol: how many ways lead up from an interface.
+    pub ways: Map<u32, u64> = Map.new()
+    /// How many answers are being worked out.
+    pub depth: u64 = 0
+    pub props: Map<(u32, u32, str), Option<Prop>> = Map.new()
+    pub heads: Map<(u32, u32, str), Option<Prop>> = Map.new()
+    pub gathered: Map<(u32, u32, bool), Vec<Prop>> = Map.new()
+    pub sigs: Map<(u32, u32, bool), Vec<u32>> = Map.new()
+    pub indexes: Map<(u32, u32), Vec<Index>> = Map.new()
+}
+
+/// Whether very many ways lead up from the interface `sym`, whose bases are known.
+pub fn Checker.is_woven(mut c: Checker, sym: u32) -> bool {
+    let .Some(raw) = c.bases.get_view(sym) else { return false }
+    if raw.len() == 0 || (raw.len() == 1 && !(c.t.kinds[raw[0]] is .Inter(_))) { return false }
+    c.ways_up(sym) > FEW
+}
+
+priv fn Checker.ways_up(mut c: Checker, sym: u32) -> u64 {
+    if c.ops.woven.ways.lookup(sym) is .Some(known) { return known }
+    let .Some(raw) = c.bases.lookup(sym) else { return 1 }
+    // What comes back here is a circle, and no way up.
+    c.ops.woven.ways.insert(sym, 1)
+    let sum: u64 = 0
+    for base in raw { sum += c.ways_from(base) }
+    // More than this is not told apart, and forty levels do not overflow.
+    let ways = std.num.max(1, std.num.min(sum, 1000000))
+    c.ops.woven.ways.insert(sym, ways)
+    ways
+}
+
+priv fn Checker.ways_from(mut c: Checker, ty: u32) -> u64 {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Ref { sym, .. } => c.ways_up(sym)
+        .Inter(items) => {
+            let sum: u64 = 0
+            for i in items { sum += c.ways_from(i) }
+            sum
+        }
+        _ => 1
+    }
+}
+
+/// Ends an answer. Says whether it can be kept: not when something in it asked for itself, and not once
+/// the question is settled, when all are forgotten.
+priv fn Checker.keeps_answer(mut c: Checker, looped: u64) -> bool {
+    c.ops.woven.depth -= 1
+    if c.ops.woven.depth > 0 { return c.ops.looped == looped }
+    c.ops.woven = Woven { ways: std.mem.replace(mut c.ops.woven.ways, Map.new()) }
+    false
+}
+
+/// What the bases of the woven interface `ty` have under `name`: `prop_for`.
+pub fn Checker.woven_prop(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32, args: Vec<u32>, name: str, self_ty: u32) -> Option<Prop> {
+    if c.ops.woven.props.lookup((ty, self_ty, name)) is .Some(known) { return known }
+    let looped = c.ops.looped
+    c.ops.woven.depth += 1
+    let out: Option<Prop> = .None
+    for base in c.bases_for(a, sym, args, self_ty) {
+        out = c.prop_for(a, base, name, self_ty)
+        if out is .Some(_) { break }
+    }
+    if c.keeps_answer(looped) { c.ops.woven.props.insert((ty, self_ty, name), out.clone()) }
+    out
+}
+
+/// The same without its type: `has_prop_for`.
+pub fn Checker.woven_head(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32, args: Vec<u32>, name: str, self_ty: u32) -> Option<Prop> {
+    if c.ops.woven.heads.lookup((ty, self_ty, name)) is .Some(known) { return known }
+    let looped = c.ops.looped
+    c.ops.woven.depth += 1
+    let out: Option<Prop> = .None
+    for base in c.bases_for(a, sym, args, self_ty) {
+        out = c.has_prop_for(a, base, name, self_ty)
+        if out is .Some(_) { break }
+    }
+    if c.keeps_answer(looped) { c.ops.woven.heads.insert((ty, self_ty, name), out.clone()) }
+    out
+}
+
+/// All properties of the bases of the woven interface `ty`, each name once: `gather`.
+pub fn Checker.woven_props(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32, args: Vec<u32>, self_ty: u32, typed: bool) -> Vec<Prop> {
+    if c.ops.woven.gathered.lookup((ty, self_ty, typed)) is .Some(known) { return known }
+    let looped = c.ops.looped
+    c.ops.woven.depth += 1
+    let out: Vec<Prop> = []
+    let seen: Set<str> = Set.new()
+    for base in c.bases_for(a, sym, args, self_ty) {
+        for p in c.gather(a, base, self_ty, typed) {
+            if seen.insert(p.name.clone()) { out.push(p.clone()) }
+        }
+    }
+    if c.keeps_answer(looped) { c.ops.woven.gathered.insert((ty, self_ty, typed), out.clone()) }
+    out
+}
+
+/// The signatures of the bases of the woven interface `ty`: `sigs_of`.
+pub fn Checker.woven_sigs(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32, args: Vec<u32>, news: bool, self_ty: u32) -> Vec<u32> {
+    if c.ops.woven.sigs.lookup((ty, self_ty, news)) is .Some(known) { return known }
+    let looped = c.ops.looped
+    c.ops.woven.depth += 1
+    let out: Vec<u32> = []
+    for base in c.bases_for(a, sym, args, self_ty) { out.append_copy(c.sigs_of(a, base, news, self_ty)) }
+    if c.keeps_answer(looped) { c.ops.woven.sigs.insert((ty, self_ty, news), out.clone()) }
+    out
+}
+
+/// The index signatures of the bases of the woven interface `ty`, each key once: `indexes_for`.
+pub fn Checker.woven_indexes(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32, args: Vec<u32>, self_ty: u32) -> Vec<Index> {
+    if c.ops.woven.indexes.lookup((ty, self_ty)) is .Some(known) { return known }
+    let looped = c.ops.looped
+    c.ops.woven.depth += 1
+    let out: Vec<Index> = []
+    for base in c.bases_for(a, sym, args, self_ty) {
+        for i in c.indexes_for(a, base, self_ty) {
+            if !out.any({ o => o.key == i.key }) { out.push(i) }
+        }
+    }
+    if c.keeps_answer(looped) { c.ops.woven.indexes.insert((ty, self_ty), out.clone()) }
+    out
+}
