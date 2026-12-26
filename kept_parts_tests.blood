@@ -1,0 +1,38 @@
+namespace bloodmoon
+
+/// The end of the line of `u.luau` that says what `Meter` gives when it is called and when it is read by a number.
+priv fn meters() -> (bool, bool) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text("$HOME/out/u.luau")?
+    (text.contains("m(1) .. m(1)"), text.contains("] .. m["))
+}
+
+test "what can be called on an interface and read from it by a number follows each of its files" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let numbers = "interface Meter {\n\t(x: number): number;\n\t[at: number]: number;\n}\n"
+        let texts = "interface Meter {\n\t(x: number): string;\n\t[at: number]: string;\n}\n"
+        lay()?
+        write_at("$HOME/types/a.d.ts", "interface Meter {\n\t(x: string): string;\n}\n")?
+        write_at("$HOME/types/b.d.ts", numbers)?
+        write_at("$HOME/src/u.ts", "export const called = (m: Meter) => m(1) + m(1);\nexport const read = (m: Meter) => m[0] + m[0];\n")?
+        let cmd = project.command(["-p", HOME.clone()], "/work")?
+        // As a watch does, with what the build before left.
+        let held = project.Held { given: .Some(shared.clone()), is_kept: true, is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        assert meters()? == (false, false)
+        write_at("$HOME/types/b.d.ts", texts)?
+        let _ = project.build_with(cmd, mut held)?
+        assert meters()? == (true, true)
+        // What a later file adds is tried first.
+        write_at("$HOME/types/c.d.ts", "interface Meter {\n\t(x: number): number;\n}\n")?
+        let _ = project.build_with(cmd, mut held)?
+        assert meters()? == (false, true)
+        std.sys.Fs.remove("$HOME/types/c.d.ts")?
+        let _ = project.build_with(cmd, mut held)?
+        assert meters()? == (true, true)
+        // The same for another process.
+        write_at("$HOME/types/b.d.ts", numbers)?
+        assert again(shared).text == ""
+        assert meters()? == (false, false)
+    }
+}
