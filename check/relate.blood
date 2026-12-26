@@ -66,6 +66,8 @@ priv struct Walk {
     aloud: bool = false
     /// How many pairs of those begin `from` and `to`.
     base: u64 = 0
+    /// Whether what was cut short before is compared anew.
+    again: bool = false
 }
 
 pub struct Relating {
@@ -91,6 +93,10 @@ pub struct Relating {
     pub widened: Map<u32, u32> = Map.new()
     /// The pairs that took too many comparisons, which was reported.
     priv endless: Set<(u8, u32, u32)> = Set.new()
+    /// Those of `done` that came to nothing only because the comparison around them was given up.
+    priv cut: Set<u64> = Set.new()
+    /// Whether something `explain` looked at took too many comparisons, so that all of it was given up.
+    pub given_up: bool = false
     /// By interface of the library.
     pub heirs: Map<u32, Heirs> = Map.new()
     /// By member: whether it is the same one in every type that has it.
@@ -144,8 +150,14 @@ pub fn Checker.related(mut c: Checker, a: syntax.Ast, rel: Rel, from: u32, to: u
 /// Whether `from` fits `to` in the sense that is being explained, where the pairs around it do.
 pub fn Checker.fits_told(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
     if from == to { return true }
+    if c.is_endless(c.r.told, from, to) { return false }
+    let rel = c.r.told
     let walk = c.r.begin_aloud()
-    c.related_in(a, move walk, from, to)
+    let outer = std.mem.replace(mut c.r.now, move walk)
+    let out = c.relate(a, rel, from, to, BOTH_SIDES, 0)
+    if c.r.now.over { c.r.given_up = true }
+    c.r.now = move outer
+    out != NO
 }
 
 /// The same whatever is around it, for a first try of several, of which nothing is told.
@@ -172,6 +184,33 @@ priv fn Checker.related_in(mut c: Checker, a: syntax.Ast, move walk: Walk, from:
 
 /// Whether comparing the two was given up.
 pub fn Checker.is_endless(c: Checker, rel: Rel, from: u32, to: u32) -> bool { c.r.endless.len() > 0 && c.r.endless.contains((rel_number(rel), from, to)) }
+
+/// Compares once more what came to nothing only because the comparison around it was given up, now that
+/// it is told of. Whether that takes too long again.
+pub fn Checker.again_too_long(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    if c.r.cut.len() == 0 { return false }
+    let rel = c.r.told
+    let x = c.normal(a, from)
+    let y = c.normal(a, to)
+    let key = pair_key(rel, x, y, 0)
+    if !c.r.cut.remove(key) { return false }
+    let _ = c.r.done.remove(key)
+    let walk = c.r.begin(rel)
+    walk.again = true
+    let outer = std.mem.replace(mut c.r.now, move walk)
+    let _ = c.relate(a, rel, x, y, BOTH_SIDES, 0)
+    let over = c.r.now.over
+    c.r.now = move outer
+    over
+}
+
+/// Remembers that comparing the two was given up.
+pub fn Checker.give_up(mut c: Checker, from: u32, to: u32) {
+    let rel = rel_number(c.r.told)
+    let _ = c.r.endless.insert((rel, from, to))
+}
+
+priv fn pair_key(rel: Rel, x: u32, y: u32, state: u8) -> u64 { ((rel_number(rel).to_u64() * 4 + state.to_u64()) << 58) | (x.to_u64() << 29) | y.to_u64() }
 
 pub fn Checker.endless_text(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> (u32, str) {
     (2859, "Excessive complexity comparing types '${c.shown_near(a, from)}' and '${c.shown_near(a, to)}'.")
@@ -509,11 +548,12 @@ pub fn Checker.some_to(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, 
 
 /// Compares two structures once, assuming the pair while it is being compared.
 pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, sides: u8, state: u8) -> u8 {
-    let key = ((rel_number(rel).to_u64() * 4 + state.to_u64()) << 58) | (x.to_u64() << 29) | y.to_u64()
+    let key = pair_key(rel, x, y, state)
     let aloud = c.r.now.aloud && rel == c.r.told
     if aloud && (c.r.telling.contains((x, y)) || c.r.told_fits.contains(key)) { return MAYBE }
     // What did not fit may do so where the pairs around it are assumed.
-    if c.r.done.lookup(key) is .Some(known) && (known || !aloud) {
+    let anew = c.r.now.again && c.r.cut.contains(key)
+    if c.r.done.lookup(key) is .Some(known) && (known || !(aloud || anew)) {
         if c.r.doubts.lookup(key) is .Some(doubt) { c.r.doubt |= doubt }
         return if known { YES } else { NO }
     }
@@ -543,6 +583,11 @@ pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
     if out == NO {
         if !c.r.now.vague {
             c.r.done.insert(key, false)
+            if c.r.now.over {
+                let _ = c.r.cut.insert(key)
+            } else if c.r.cut.len() > 0 {
+                let _ = c.r.cut.remove(key)
+            }
             if c.r.doubt != 0 { c.r.doubts.insert(key, c.r.doubt) }
         }
         c.r.now.left -= 1

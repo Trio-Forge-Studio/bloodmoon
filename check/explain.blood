@@ -30,6 +30,10 @@ struct Say {
 /// the first line: 2322, 2345 for an argument or 1360 for `satisfies`.
 pub fn Checker.explain(mut c: Checker, a: syntax.Ast, from: u32, to: u32, code: u32) -> (u32, str) {
     if c.is_endless(c.r.told, from, to) { return c.endless_text(a, from, to) }
+    if c.again_too_long(a, from, to) {
+        c.give_up(from, to)
+        return c.endless_text(a, from, to)
+    }
     let say = Say {}
     c.tell(a, mut say, from, to, code)
     c.told(a, mut say, from, to)
@@ -61,6 +65,11 @@ pub fn Checker.explain_property(mut c: Checker, a: syntax.Ast, name: str, have: 
 }
 
 priv fn Checker.told(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) -> (u32, str) {
+    if c.r.given_up {
+        c.r.given_up = false
+        c.give_up(from, to)
+        return c.endless_text(a, from, to)
+    }
     c.merge_steps(a, mut say)
     let n = say.lines.len()
     if n == 0 { return (2322, "Type '${c.shown_near(a, from)}' is not assignable to type '${c.shown_near(a, to)}'.") }
@@ -168,6 +177,15 @@ fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wanted:
     let given_to = c.no_infer_of(wanted) ?? c.t.as_wanted(wanted)
     if !c.t.is_called(from) { from = c.simplest(a, from) }
     if !c.t.is_called(given_to) { given_to = c.simplest_place(a, given_to) }
+    if c.is_endless(c.r.told, from, given_to) {
+        let said = c.endless_text(a, from, given_to)
+        return c.add_line(a, mut say, said.0, said.1.clone())
+    }
+    if c.r.given_up { return }
+    if c.again_too_long(a, from, given_to) {
+        c.r.given_up = true
+        return
+    }
     let to = c.only_part(from, given_to)
     let told = if c.t.is_called(given_to) { given_to } else { to }
     let part = std.mem.replace(mut say.part, false)
