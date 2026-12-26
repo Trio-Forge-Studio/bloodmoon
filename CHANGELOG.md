@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.6
+
+- `void & {}`, also written `NonNullable<void>`, and `void & { mark: 1 }` are types of their own and no longer `never`, and
+  `Required` takes `void` away with `undefined`, as in TypeScript. With Flamework, a guard for such a type was an error or refused
+  `nil`, and one for `Required<{ a?: void }>` asked that `a` is `nil`.
+- The guard for `NonNullable<Enum.Axis>` lists the items of the enum, as with roblox-ts. It took any item of it, also one that a later
+  Roblox adds.
+
 ## 0.1.0-alpha.5
 
 - With Flamework, the guards for some records took too much. All versions before have this fault, so update if your code has such a type:
