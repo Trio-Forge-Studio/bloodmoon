@@ -1,8 +1,10 @@
-// node benchmark/since.mjs (--run RUN | --program PATH) [--against VERSION | --old PATH] [--games small-plain,...] [--turns 24]
+// node benchmark/since.mjs (--run RUN | --program PATH) [--against VERSION | --old PATH] [--games small-plain,...] [--turns 24] [--usual-cores]
+// node benchmark/since.mjs --level DIR [the same, but --usual-cores]
 //
 // Has Bloodmoon got slower since the last release? Builds games of the benchmark with the new program and with the one
-// on npm, in turns, both with `--cores 1` and held to one core, and compares the CPU time they take. For a person to run
-// before a release, on Linux. GitHub's machines are too noisy for a few percent. Whether the Luau is right, check.mjs says.
+// on npm, in turns, both with `--cores 1` and held to one core, and compares the CPU time they take. With `--usual-cores` both
+// run as people run them, and it compares how long they take. For a person to run before a release, on Linux. GitHub's machines
+// are too noisy for a few percent. Whether the Luau is right, check.mjs says.
 //
 // Exit 0: not slower. 1: slower, by more than 3 % in one game. 3: the machine was too noisy to tell. 2: it could not be
 // measured at all. A higher peak memory is said, and fails nothing.
@@ -14,21 +16,34 @@
 //   --games a,b          SIZE-VARIANT (default: small-plain,medium-plain,small-flamework-v1)
 //   --turns N            builds of each program for each game (default: 24). A game that cannot be told goes on, up to
 //                        four times as many
+//   --usual-cores        start both without `--cores` and on every core, so that each takes as many as it does by itself. What
+//                        is compared is then the time that passes; the CPU time is said beside it, and fails nothing. Said is also
+//                        when the new program goes over a bound of what several cores may cost, beside itself with `--cores 1`
 //   --save FILE          every build, as JSON
+//   --level DIR          ask for more than "not slower": level, in CPU time and memory, in four games (lib/level.mjs). 96 turns of
+//                        each game named, kept in DIR; the answer is that of all builds in DIR. Exit 0: level in all four. 1: not
+//                        level. 3: not known yet. Without --run and --program it measures nothing and says what is in DIR
+//
+// Where `perf` may count them, the instructions of a build are said too, from builds of their own. They come the same to 0.01 % on the
+// busiest machine, so they show a small change of the code at once. But fewer instructions are not less time, and they decide nothing.
+// Compare them within one call only: they grow with the length of the project's path.
 //
 // The old program takes part twice, under two names. What the two differ by is what the machine makes up.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { VARIANTS, assemble, writeFlameworkBuild } from "./lib/assemble.mjs";
 import { hashes, outputs } from "./lib/compare.mjs";
 import { SIZES, generate } from "./generator/generate.mjs";
 import { keepLatest, once, packages } from "./lib/kept.mjs";
+import { NEEDED, TURNS, addPart, foreign, judge } from "./lib/level.mjs";
 import { load } from "./lib/machine.mjs";
 import { measure } from "./lib/measure.mjs";
 import { during } from "./lib/quiet.mjs";
 import { cacheRoot } from "./lib/references.mjs";
+import { median, more, percent, range, typical } from "./lib/turns.mjs";
 
 /** How much more CPU time is slower. */
 const LIMIT = 0.03;
@@ -36,6 +51,8 @@ const LIMIT = 0.03;
 const MARGIN = 0.01;
 /** How much more memory is said. */
 const MEMORY = 0.05;
+/** How many times the CPU time and the memory of one core several may take before it is said. */
+const BOUNDS = { cpu: 2, rss: 1.5 };
 const STACK = "ts5-dev";
 
 const args = process.argv.slice(2);
@@ -49,13 +66,22 @@ function fail(message) {
 	process.exit(2);
 }
 
+const level = args.includes("--level") ? path.resolve(option("level") ?? fail("--level: which folder?")) : undefined;
+if (level && !option("run") && !option("program")) process.exit(judge(level, say));
+if (level && args.includes("--usual-cores")) fail("--level is about one core: without --usual-cores");
 if (process.platform !== "linux") fail("only on Linux: it reads the CPU time of a build from the cgroup of its processes. Nothing was measured.");
 const system = `linux-${process.arch}`;
-const turns = Number(option("turns") ?? 24);
+// On one core the CPU time says what the code costs. With more it says nothing of how long people wait.
+const usual = args.includes("--usual-cores");
+const judged = usual ? "wall" : "cpu";
+const NAMES = { wall: "time", cpu: "CPU time" };
+const how = usual ? "without --cores" : "--cores 1";
+const turns = Number(option("turns") ?? (level ? TURNS : 24));
 if (!(turns >= 6)) fail("--turns: 6 or more");
-const games = (option("games") ?? "small-plain,medium-plain,small-flamework-v1").split(",").map(name => {
+const games = (option("games") ?? (level ? Object.keys(NEEDED).join(",") : "small-plain,medium-plain,small-flamework-v1")).split(",").map(name => {
 	const [, size, variant] = /^([a-z]+)-(.+)$/.exec(name) ?? [];
 	if (!(size in SIZES) || !(variant in VARIANTS) || variant === "flamework-v2") fail(`--games: no game ${name}`);
+	if (level && !(name in NEEDED)) fail(`--level is about ${Object.keys(NEEDED).join(", ")}, not ${name}`);
 	return { name, size, variant };
 });
 
@@ -100,47 +126,44 @@ say(`old: ${old.from}`);
 const { modules } = packages(STACK, say, fail);
 const work = path.join(cacheRoot, "work", `since-${process.pid}`);
 process.on("exit", () => fs.rmSync(work, { recursive: true, force: true }));
+// Also when it is stopped, by hand or by a time limit.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(2));
 const core = String(os.cpus().length - 1);
-const PROGRAMS = { old: old.exe, again: old.exe, new: fresh.exe };
+/** The instructions of one build, those of the kernel left out, or undefined where they cannot be counted. */
+function instructions(game, dir, id) {
+	clean(game, dir);
+	const file = path.join(work, "instructions");
+	spawnSync("perf", ["stat", "-x", ",", "-e", "instructions:u", "-o", file, PROGRAMS[id], ...(usual ? [] : ["--cores", "1"]), "-p", dir], { cwd: dir });
+	const count = fs.existsSync(file) ? Number(/^(\d+),/m.exec(fs.readFileSync(file, "utf8"))?.[1]) : 0;
+	fs.rmSync(file, { force: true });
+	return count > 0 ? count : undefined;
+}
+const PROGRAMS = { old: old.exe, again: old.exe, new: fresh.exe, one: fresh.exe };
 
-async function build(game, dir, id) {
+function clean(game, dir) {
 	for (const p of ["out", "include", "node_modules/.cache"]) fs.rmSync(path.join(dir, p), { recursive: true, force: true });
 	writeFlameworkBuild(dir, STACK, game.variant, modules);
-	const m = await measure("taskset", ["-c", core, PROGRAMS[id], "--cores", "1", "-p", dir], { cwd: dir });
-	if (m.code !== 0 || !(m.cpu > 0)) fail(`the ${id === "new" ? "new" : "old"} program did not build ${game.name}: exit ${m.code}\n${(m.stdout + m.stderr).slice(0, 2000)}`);
+}
+async function build(game, dir, id) {
+	clean(game, dir);
+	const m = usual
+		? await measure(PROGRAMS[id], [...(id === "one" ? ["--cores", "1"] : []), "-p", dir], { cwd: dir })
+		: await measure("taskset", ["-c", core, PROGRAMS[id], "--cores", "1", "-p", dir], { cwd: dir });
+	if (m.code !== 0 || !(m.cpu > 0)) fail(`the ${PROGRAMS[id] === fresh.exe ? "new" : "old"} program did not build ${game.name}: exit ${m.code}\n${(m.stdout + m.stderr).slice(0, 2000)}`);
+	if (m.cpu > (m.wall + 1) * os.cpus().length) fail(`a build of ${m.wall.toFixed(2)} s cannot take ${m.cpu.toFixed(2)} s of CPU time: it is not measured right here`);
 	return m;
 }
 
-const median = values => {
-	const s = [...values].sort((a, b) => a - b);
-	return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
-};
-/**
- * The mean of the faster half of `values`. Whatever else runs only ever adds to a build, so the slower half says more of
- * the machine than of the program. Of the ways tried on builds of one program this moved least, before the median and the least.
- */
-function typical(values) {
-	const half = [...values].sort((a, b) => a - b).slice(0, Math.ceil(values.length / 2));
-	return half.reduce((a, b) => a + b) / half.length;
+// What each part of --level holds beside its builds.
+const programs = Object.fromEntries(Object.entries({ new: fresh, old }).map(([id, { exe, from }]) => [id, { from, sha256: crypto.createHash("sha256").update(fs.readFileSync(exe)).digest("hex") }]));
+const machine = `${os.cpus()[0].model}, ${os.cpus().length} cores, ${os.hostname()}`;
+if (level) {
+	const strange = foreign(level, { ...programs, machine });
+	if (strange) fail(`${level} holds builds that these cannot be put to: ${strange}. Take another folder`);
 }
-/** Numbers from 0 to 1 that come the same in each run, so that the same builds always give the same answer. */
-let seed = 1;
-function random() {
-	seed = (seed * 48271) % 2147483647;
-	return seed / 2147483647;
-}
-/** How much more the builds of `a` take than those of `b`, and the range that says how sure this is: 97 of 100 draws from the same builds lie in it. */
-function more(a, b) {
-	const ratio = (x, y) => typical(x) / typical(y) - 1;
-	const draw = values => values.map(() => values[Math.floor(random() * values.length)]);
-	const drawn = Array.from({ length: 2000 }, () => ratio(draw(a), draw(b))).sort((x, y) => x - y);
-	return { value: ratio(a, b), low: drawn[30], high: drawn[1969] };
-}
-const percent = x => `${x >= 0 ? "+" : "−"}${Math.abs(100 * x).toFixed(1)} %`;
-const range = m => `${percent(m.value)} (${percent(m.low)} to ${percent(m.high)})`;
 
 const verdicts = [];
-const saved = { new: fresh.from, old: old.from, core, games: {} };
+const saved = { new: fresh.from, old: old.from, how, judged, games: {} };
 for (const game of games) {
 	const dir = path.join(work, game.name);
 	const generated = path.join(work, "generated", game.size);
@@ -157,6 +180,8 @@ for (const game of games) {
 	const other = [...files].filter(f => wrote.old[f] !== wrote.new[f]).length;
 
 	const made = { old: [], again: [], new: [] };
+	// The new program with `--cores 1`, for the bounds: they are far enough from what is usual that few builds tell.
+	const one = [];
 	let slower;
 	let noise;
 	let verdict;
@@ -168,40 +193,58 @@ for (const game of games) {
 			const first = Math.floor(t / 2) % 3;
 			const order = [...ids.slice(first), ...ids.slice(0, first)];
 			for (const id of t % 2 ? order.reverse() : order) made[id].push(await build(game, dir, id));
+			if (usual && t % 4 === 0) one.push(await build(game, dir, "one"));
 		}
-		const cpu = Object.fromEntries(Object.entries(made).map(([id, builds]) => [id, builds.map(b => b.cpu)]));
-		slower = more(cpu.new, [...cpu.old, ...cpu.again]);
-		noise = more(cpu.again, cpu.old);
+		const took = Object.fromEntries(Object.entries(made).map(([id, builds]) => [id, builds.map(b => b[judged])]));
+		slower = more([took.new, [...took.old, ...took.again]]);
+		noise = more([took.again, took.old]);
 		const apart = Math.abs(noise.value);
 		if (slower.value > LIMIT && slower.low > Math.max(MARGIN, apart)) verdict = "slower";
 		else if (slower.value <= LIMIT && slower.high <= LIMIT + MARGIN && apart <= LIMIT) verdict = "not slower";
 		else verdict = "cannot tell";
-	} while (verdict === "cannot tell" && made.new.length < 4 * turns);
+	} while (!level && verdict === "cannot tell" && made.new.length < 4 * turns);
+	const counted = { new: instructions(game, dir, "new"), old: instructions(game, dir, "old") };
+	fs.rmSync(dir, { recursive: true, force: true });
 
-	saved.games[game.name] = Object.fromEntries(Object.entries(made).map(([id, builds]) => [id, builds.map(({ cpu, user, system, wall, rss, others, window }) => ({ cpu, user, system, wall, rss, others, window }))]));
+	const builds = Object.fromEntries(Object.entries({ ...made, one }).map(([id, builds]) => [id, builds.map(({ cpu, user, system, wall, rss, others, window }) => ({ cpu, user, system, wall, rss, others, window }))]));
+	if (level) {
+		say(`${game.name}: ${turns} turns, in ${addPart(level, { game: game.name, at: new Date().toISOString(), ...programs, machine, core, instructions: counted, builds })}`);
+		continue;
+	}
+	saved.games[game.name] = builds;
 	if (option("save")) fs.writeFileSync(option("save"), JSON.stringify(saved));
-	const ms = builds => `${(1000 * typical(builds.map(b => b.cpu))).toFixed(0)} ms`;
+	const usually = (builds, what) => typical(builds.map(b => b[what]));
+	const ms = (builds, what) => `${(1000 * usually(builds, what)).toFixed(0)} ms`;
+	const olds = [...made.old, ...made.again];
 	const all = [...made.old, ...made.again, ...made.new];
-	console.log(`\n${game.name}: ${verdict.toUpperCase()}`);
-	console.log(`    new against old       ${range(slower)}   CPU ${ms(made.new)} against ${ms([...made.old, ...made.again])}`);
+	console.log(`\n${game.name}, ${how}: ${verdict.toUpperCase()}`);
+	console.log(`    new against old       ${range(slower)}   ${NAMES[judged]} ${ms(made.new, judged)} against ${ms(olds, judged)}`);
 	console.log(`    old against itself    ${range(noise)}`);
+	if (usual) console.log(`    CPU time              ${percent(usually(made.new, "cpu") / usually(olds, "cpu") - 1)}   ${ms(made.new, "cpu")} against ${ms(olds, "cpu")}`);
+	if (counted.new && counted.old) console.log(`    instructions          ${percent(counted.new / counted.old - 1)}   ${(counted.new / 1e6).toFixed(1)} M against ${(counted.old / 1e6).toFixed(1)}; decides nothing`);
 	console.log(`    ${made.new.length} turns, load ${started.toFixed(2)} at the start, ${during(all).toFixed(2)} cores used by other programs meanwhile`);
 	const peak = builds => median(builds.map(b => b.rss)) / 2 ** 20;
-	const [was, is] = [peak([...made.old, ...made.again]), peak(made.new)];
+	const [was, is] = [peak(olds), peak(made.new)];
 	if (is / was - 1 > MEMORY) console.log(`    MORE MEMORY: ${is.toFixed(0)} MiB against ${was.toFixed(0)}, ${percent(is / was - 1)}`);
 	else console.log(`    memory ${is.toFixed(0)} MiB against ${was.toFixed(0)}`);
+	if (usual) {
+		const cpu = usually(made.new, "cpu") / usually(one, "cpu");
+		const rss = is / peak(one);
+		const over = [cpu > BOUNDS.cpu && `${BOUNDS.cpu} times the CPU time`, rss > BOUNDS.rss && `${BOUNDS.rss} times the memory`].filter(Boolean);
+		console.log(`    ${over.length > 0 ? `OVER THE BOUND of ${over.join(" and ")}: ` : ""}the new program takes ${cpu.toFixed(2)} times the CPU time and ${rss.toFixed(2)} times the memory it takes with --cores 1`);
+	}
 	if (other > 0) console.log(`    ${other} of ${files.size} files come out different`);
 	verdicts.push(verdict);
-	fs.rmSync(dir, { recursive: true, force: true });
 }
 
 console.log("");
+if (level) process.exit(judge(level, say));
 if (verdicts.includes("slower")) {
-	say(`SLOWER by more than ${100 * LIMIT} %. What to do is in npm/README.md, "A release".`);
+	say(`SLOWER by more than ${100 * LIMIT} %, ${how}. What to do is in npm/README.md, "A release".`);
 	process.exit(1);
 }
 if (verdicts.includes("cannot tell")) {
 	say("CANNOT TELL: the machine was too noisy, or the difference too near to the limit. Run it again when less runs beside it.");
 	process.exit(3);
 }
-say(`not slower: at most ${100 * LIMIT} % more CPU time in each game`);
+say(`not slower, ${how}: at most ${100 * LIMIT} % more ${NAMES[judged]} in each game`);
