@@ -199,7 +199,8 @@ priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) 
     remove_stale(made.stale)?
     held.steps.done(notes, "clock before writing", t2)
     let from = held.steps.now()
-    put_files(made.files, site.options.hands())?
+    let compared = put_files(made.files, site.options.hands())?
+    held.steps.say(notes, compared)
     if made.files.len() > 0 { held.steps.done(notes, "writing compiled files", from) }
     let t3 = held.steps.now()
     o.sync()?
@@ -257,11 +258,15 @@ priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> (
     }
     if site.options.hands() == 1 { return (library_of(site.config, .Some(roblox), mut held)?, Trees { read: move read, kept: move kept }, move leaving) }
     let own = Ahead.new([f.clone() for f in site.config.files if !unwritten.contains(f) && !read.contains(f) && !leaving.has(f)], move kept)
+    let k0 = std.perf.now_ns()
     let (known, found) = scope {
         let rest = fork { own.work_beside(site.options.hands()) }
         let known = try library_of(site.config, .Some(roblox), mut held)
+        held.clocks.push(clock("beside: packages read", k0))
         let mine = if known is .Ok(_) { own.work() } else { [] }
+        held.clocks.push(clock("beside: own files parsed here", k0))
         let found = std.tasks.Task.join_ok(move rest)
+        held.clocks.push(clock("beside: own files parsed by all", k0))
         found.push(move mine)
         (move known, move found)
     }
@@ -287,8 +292,14 @@ priv struct Made {
 /// [[past_of]], beside [[in_groups]].
 priv fn past_beside(site: Site, p: Program, router: Router, order: Vec<u64>, w: Stopwatch) -> (Past, Option<Grouped>) needs { std.tasks.Tasks, std.sys.Clock } {
     scope {
-        let rest = fork { past_of(site, router, p) }
+        let rest = fork {
+            w.mark(195)
+            let past = past_of(site, router, p)
+            w.mark(196)
+            past
+        }
         let out = in_groups(p, router, order, site.options, w)
+        w.mark(197)
         (std.tasks.Task.join_ok(move rest), move out)
     }
 }
@@ -311,6 +322,7 @@ priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, tra
     let c = site.config.clone()
     let t1 = held.steps.now()
     let (known, ahead, leaving) = begin_reading(site, unwritten, mut held)?
+    for line in std.mem.take(mut held.clocks) { held.steps.say(notes, line) }
     held.steps.done(notes, "clock begin reading (packages)", t1)
     let given = known.0.files.len()
     let finder = Finder.new(c)
