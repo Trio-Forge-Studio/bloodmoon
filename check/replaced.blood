@@ -1,0 +1,109 @@
+namespace check
+
+// When a checker goes on with files that stand for others (`more.blood`), none of them may lead to one of
+// those: it would be checked with what that file was. An import cannot, as `project/onto.blood` sees to, and what
+// the checker keeps by a text has the numbers of nodes, symbols and types in it, or a plain value. This looks.
+
+/// The first node of `a` from `from` on whose name is declared in a file of `old`.
+pub fn Checker.names_replaced(c: Checker, a: syntax.Ast, from: u32, old: Set<u64>) -> Option<u32> {
+    let is_old = [s.decls.any({ d => c.is_in(a, d, old) }) for s in c.b.syms]
+    for id in from..a.nodes.len().to_u32() {
+        let sym = c.b.of[id]
+        if sym != NO_SYM && is_old[sym] { return .Some(id) }
+    }
+    .None
+}
+
+/// Whether node `id` is in a file of `old`, all of which are the project's own.
+priv fn Checker.is_in(c: Checker, a: syntax.Ast, id: u32, old: Set<u64>) -> bool { id >= c.b.user && id < c.b.past && old.contains(a.file_of(id)) }
+
+/// The first node from `from` on whose type has something in it that a file of `old` declares. It goes through
+/// all that those types are made of, so only tests ask.
+pub fn Checker.types_replaced(c: Checker, a: syntax.Ast, from: u32, old: Set<u64>) -> Option<u32> {
+    let look = Look { types: Vec.filled(c.t.kinds.len(), false), shapes: Vec.filled(c.t.shapes.len(), false), sigs: Vec.filled(c.t.sigs.len(), false) }
+    for id in from..a.nodes.len().to_u32() {
+        look.next.push(c.node_ty[id])
+        while look.next.len() > 0 {
+            let ty = look.next.pop() ?? ANY
+            // Some numbers past all types say that one is still to be read.
+            if ty.to_u64() >= look.types.len() || look.types[ty] { continue }
+            look.types[ty] = true
+            c.look_into(ty, mut look)
+        }
+        for node in look.nodes { if c.is_in(a, node, old) { return .Some(id) } }
+        look.nodes.clear()
+    }
+    .None
+}
+
+priv struct Look {
+    /// What was seen, by number.
+    types: Vec<bool>
+    shapes: Vec<bool>
+    sigs: Vec<bool>
+    /// The types to look into, and the declarations that were met.
+    next: Vec<u32> = []
+    nodes: Vec<u32> = []
+}
+
+priv fn Checker.look_into(c: Checker, ty: u32, mut look: Look) {
+    match c.t.kinds[ty] {
+        .UniqueSym { decl, .. } => look.nodes.push(decl)
+        .Union(items) | .Inter(items) => look.next.append_copy(items)
+        .Tuple { items, .. } => look.next.append_copy(items)
+        .Param { sym, .. } | .Space { sym, .. } => c.look_at_symbol(sym, mut look)
+        .Ref { sym, args, .. } | .ClassOf { sym, args, .. } => {
+            c.look_at_symbol(sym, mut look)
+            look.next.append_copy(args)
+        }
+        .EnumLit { owner, .. } => c.look_at_symbol(owner, mut look)
+        .Keyof(of) | .Evolving(of) => look.next.push(of)
+        .Casing { of, .. } => look.next.push(of)
+        .Access { object, index } => {
+            look.next.push(object)
+            look.next.push(index)
+        }
+        .Cond { node, args } | .Mapped { node, args } => {
+            look.nodes.push(node)
+            look.next.append_copy(args)
+        }
+        .Tpl { types, .. } => look.next.append_copy(types)
+        .Object(shape) => c.look_at_shape(shape, mut look)
+        _ => {}
+    }
+}
+
+/// Some types have no symbol, as when the library lacks one.
+priv fn Checker.look_at_symbol(c: Checker, sym: u32, mut look: Look) { if sym.to_u64() < c.b.syms.len() { look.nodes.append_copy(c.b.syms[sym].decls) } }
+
+priv fn Checker.look_at_shape(c: Checker, at: u32, mut look: Look) {
+    if look.shapes[at] { return }
+    look.shapes[at] = true
+    let shape: view Shape = c.t.shapes[at]
+    for p in shape.props {
+        look.nodes.push(p.decl)
+        look.next.push(p.ty)
+    }
+    for i in shape.more_index { look.next.push(i.ty) }
+    if shape.num_index is .Some(ty) { look.next.push(ty) }
+    if shape.str_index is .Some(ty) { look.next.push(ty) }
+    let sigs = shape.calls.clone()
+    sigs.append_copy(shape.news)
+    while sigs.len() > 0 {
+        let id = sigs.pop() ?? 0
+        if look.sigs[id] { continue }
+        look.sigs[id] = true
+        let sig: view Sig = c.t.sigs[id]
+        look.nodes.push(sig.node)
+        look.next.append_copy(sig.type_params)
+        for p in sig.params { look.next.push(p.held) }
+        look.next.push(sig.ret)
+        if sig.this_ty is .Some(ty) { look.next.push(ty) }
+        if sig.guard is .Some(g) { look.next.push(g.ty) }
+        if sig.put is .Some(put) {
+            sigs.push(put.sig)
+            look.next.append_copy(put.args)
+        }
+        sigs.append_copy(sig.parts)
+    }
+}

@@ -15,99 +15,111 @@ pub struct Untouched {
 }
 
 /// Makes the Luau of `order`, the files `turns` names, when `left` has what `changed` leaves of `p`.
-/// `p` then has the new files in place of the old ones in `p.order`. When it answers nothing, `p` is
-/// what it was.
-pub fn go_on(mut p: Program, move left: Untouched, c: Config, mut finder: Finder, turns: Vec<str>, changed: Map<str, str>, router: Router, options: Options, w: Steps, mut took: Map<str, u64>) -> Option<Vec<Lowered>> needs { std.sys.Fs, std.sys.Clock } {
+/// `p` then has the new files in place of the old ones in `p.order`. When it answers nothing, `p` and
+/// `router` are what they were. With `looks_deep`, which tests ask for, that also is so when a type of the new files has
+/// something of an old one in it.
+pub fn go_on(mut p: Program, move left: Untouched, c: Config, mut finder: Finder, turns: Vec<str>, changed: Map<str, str>, early: Map<str, str>, mut router: Router, options: Options, w: Steps, looks_deep: bool, mut took: Map<str, u64>) -> Option<Vec<Lowered>> needs { std.sys.Fs, std.sys.Clock } {
     if !left.checker.takes_more() { return .None }
     let from = p.ast.files.len()
     let order = p.order.clone()
-    let shown = p.shown.clone()
-    if !p.add(c, mut finder, left.reached, changed) { return .None }
-    let to = router.clone()
-    to.shown = p.shown.clone()
-    let out = lower_added(p, move left, from, in_turn(p, turns), to, options, w, mut took)
+    let .Some(shown) = p.add(c, mut finder, left.reached, changed) else { return .None }
+    for s in shown { router.shown.insert(s.0.clone(), s.1.clone()) }
+    let out = lower_added(p, move left, early, from, in_turn(p, turns), router, options, w, looks_deep, mut took)
     if out is .None {
         p.ast.keep_files(from)
         p.order = move order
-        p.shown = move shown
+        for s in shown {
+            let _ = p.shown.shift_remove(s.0)
+            let _ = router.shown.shift_remove(s.0)
+        }
         p.before = 0
     }
     out
 }
 
-priv fn lower_added(p: Program, move left: Untouched, from: u64, order: Vec<u64>, router: Router, options: Options, s: Steps, mut took: Map<str, u64>) -> Option<Vec<Lowered>> needs { std.sys.Clock } {
+priv fn lower_added(p: Program, move left: Untouched, early: Map<str, str>, from: u64, order: Vec<u64>, router: Router, options: Options, s: Steps, looks_deep: bool, mut took: Map<str, u64>) -> Option<Vec<Lowered>> needs { std.sys.Clock } {
     let w = s.stopwatch(p)
     w.take_up(p, took)
     let checker = move left.checker
     if from < p.ast.files.len() {
         checker.take_more(p.ast, from)
+        let first = p.ast.files[from].first
+        // It would be checked with what a file was before Flamework. No way to that is known.
+        if checker.names_replaced(p.ast, first, left.reached) is .Some(_) { return .None }
         let rest = order.filter { i => i >= from }
         for i in rest {
             let begun = w.now()
             checker.check_file(p.ast, i)
             w.stop(i, begun)
         }
-        checker.complete_from(p.ast, rest, p.ast.files[from].first)
-        if checker.diags.len() > 0 { return .None }
+        checker.complete_from(p.ast, rest, first)
+        if checker.diags.len() > 0 || (looks_deep && checker.types_replaced(p.ast, first, left.reached) is .Some(_)) { return .None }
     }
-    let out = lower_others(p, move checker, order, left.early, router, options, w)
+    let out = lower_others(p, move checker, order, early, router, options, w)
     for i in order { w.keep(p, i, mut took) }
     out
 }
 
 /// Puts the files at `reached` behind all others, with their new text, and has `p.order` name those.
-/// Answers whether that can be: they are modules that show nothing to files that do not import them,
+/// Answers what is new in `p.shown`, when that can be: they are modules that show nothing to files that do not import them,
 /// and what they import is there or can be added too. Otherwise `p` stays as it is.
-priv fn Program.add(mut p: Program, c: Config, mut finder: Finder, reached: Set<u64>, changed: Map<str, str>) -> bool needs { std.sys.Fs } {
+priv fn Program.add(mut p: Program, c: Config, mut finder: Finder, reached: Set<u64>, changed: Map<str, str>) -> Option<Vec<(str, str)>> needs { std.sys.Fs } {
     let from = p.ast.files.len()
     let own = p.order.filter { i => reached.contains(i) }
-    if own.len() != reached.len() { return false }
+    if own.len() != reached.len() { return .None }
     // Who imports an old file has to be replaced with it, or it would be checked, and kept for the next build,
     // with what that file was.
     for i in 0..from {
         if reached.contains(i) { continue }
         for name in p.ast.files[i].links.keys_view() {
-            if p.ast.files[i].links.lookup(name) is .Some(to) && reached.contains(to.to_u64()) { return false }
+            if p.ast.files[i].links.lookup(name) is .Some(to) && reached.contains(to.to_u64()) { return .None }
         }
     }
     let index: Map<str, u32> = Map.new()
     // A quiet file has no tree. Whoever asks for one after all has the program read again.
     for i in 0..from { if !p.ast.files[i].is_quiet { index.insert(p.ast.files[i].path.clone(), i.to_u32()) } }
     let stands = standing(p)
-    let more = Brought {}
-    let trees: Vec<syntax.Ast> = []
-    // By tree: what its imports mean. Those that were there still mean the old files.
+    let more = Brought { from }
+    let program = p.ast.program.clone()
+    // By file of `own`: what its imports mean. Those that were there still mean the old files.
     let links: Vec<Map<str, u32>> = []
-    for i in own {
-        let path = p.ast.files[i].path.clone()
-        let text = changed.lookup(path) ?? p.ast.files[i].text.clone()
-        let tree = syntax.parse_as(syntax.Ast.new(), path, text, .Module) catch { syntax.Syntax { .. } => { return false } }
-        if tree.problems.len() > 0 || adds_to_others(tree, 0) { return false }
-        jsx_makers(c, mut tree.files[0])
-        let to = p.ast.files[i].links.clone()
-        for one in imports(tree, 0) {
+    if !p.add_texts(c, own, changed) { return .None }
+    for n in 0..own.len() {
+        let path = p.ast.files[from + n].path.clone()
+        let to = p.ast.files[own[n]].links.clone()
+        for one in imports(p.ast, from + n) {
             if to.contains(one.0) { continue }
             let .Some(found) = finder.find_in(path, one.0) else { continue }
-            let .Some(at) = more.place(p, index, stands, mut finder, found) else { return false }
-            to.insert(one.0.clone(), at)
+            let .Some(there) = more.place(p, index, stands, mut finder, found) else {
+                p.ast.keep_files(from)
+                p.ast.program = move program
+                return .None
+            }
+            to.insert(one.0.clone(), there)
             more.shown.push(("$path\n${one.0}", found.shown.clone()))
         }
-        trees.push(move tree)
         links.push(move to)
     }
-    // The packages come first: everything from the first of the others on is the project's own.
-    for n in 0..more.trees.len() {
-        p.ast.take_file(mut more.trees[n], 0)
-        p.ast.files[from + n].links = std.mem.replace(mut more.links[n], Map.new())
+    // Packages come first: everything from the first of the others on is the project's own. They are seldom, so the
+    // others are read once more then, rather than kept twice each time.
+    if more.trees.len() > 0 {
+        p.ast.keep_files(from)
+        for n in 0..more.trees.len() {
+            p.ast.take_file(mut more.trees[n], 0)
+            p.ast.files[from + n].links = std.mem.replace(mut more.links[n], Map.new())
+        }
+        if !p.add_texts(c, own, changed) {
+            p.ast.keep_files(from)
+            p.ast.program = move program
+            return .None
+        }
     }
-    let first = p.ast.files.len()
+    p.ast.program = move program
+    let first = from + more.trees.len()
     // By old file: the new one.
     let now: Map<u64, u32> = Map.new()
     for n in 0..own.len() { now.insert(own[n], (first + n).to_u32()) }
     for n in 0..own.len() {
-        p.ast.take_file(mut trees[n], 0)
-        jsx_makers(c, mut p.ast.files[first + n])
-        set_rules(c, mut p.ast.files[first + n])
         for name in links[n].keys_view() {
             if links[n].lookup(name) is .Some(at) { p.ast.files[first + n].links.insert(name.clone(), now.lookup(at.to_u64()) ?? at) }
         }
@@ -116,6 +128,29 @@ priv fn Program.add(mut p: Program, c: Config, mut finder: Finder, reached: Set<
     if p.ast.program.len() == from { p.ast.program.append_move([n for n in from..p.ast.files.len()]) }
     p.before = from
     p.order = [(now.lookup(i) ?? i.to_u32()).to_u64() for i in p.order]
+    .Some(move more.shown)
+}
+
+/// Puts the files at `own` behind all others, each with the text that `changed` has for it, or its own. Says whether that
+/// can be, and takes them away again when not. One tree at a time is there twice.
+priv fn Program.add_texts(mut p: Program, c: Config, own: Vec<u64>, changed: Map<str, str>) -> bool {
+    let from = p.ast.files.len()
+    let program = p.ast.program.clone()
+    for i in own {
+        let path = p.ast.files[i].path.clone()
+        let text = changed.lookup(path) ?? p.ast.files[i].text.clone()
+        let read = try syntax.parse_as(syntax.Ast.new(), path, text, .Module)
+        let fits = if read is .Ok(tree) { tree.problems.len() == 0 && !adds_to_others(tree, 0) } else { false }
+        if !fits {
+            p.ast.keep_files(from)
+            p.ast.program = move program
+            return false
+        }
+        if move read is .Ok(one) { p.ast.take_file(mut one, 0) }
+        let at = p.ast.files.len() - 1
+        jsx_makers(c, mut p.ast.files[at])
+        set_rules(c, mut p.ast.files[at])
+    }
     true
 }
 

@@ -19,6 +19,7 @@ pub fn Checker.take_more(mut c: Checker, a: syntax.Ast, from: u64) {
     for i in from..a.files.len() {
         if a.files[i].origin is .Package { let _ = c.b.declares_only.insert(i.to_u32()) } else if c.b.more == NO_NODE { c.b.more = a.files[i].first }
     }
+    c.forget_nodes()
     // What these said of the first files stays said.
     c.b.clashes = []
     c.b.alias_clashes = []
@@ -27,6 +28,7 @@ pub fn Checker.take_more(mut c: Checker, a: syntax.Ast, from: u64) {
     c.b.lib = true
     c.b.bind_files(a, from)
     let g = std.mem.replace(mut c.fl.g, Graph.new())
+    g.at.reserve(a.nodes.len() - g.at.len())
     c.fl.g = draw_more(a, c.b, move g, from)
     c.make_room(a)
 }
@@ -36,6 +38,10 @@ pub fn Checker.take_more(mut c: Checker, a: syntax.Ast, from: u64) {
 /// has none for the added files.
 pub fn Checker.make_room(mut c: Checker, a: syntax.Ast) {
     let nodes = a.nodes.len()
+    let more = nodes - c.node_ty.len()
+    c.node_ty.reserve(more)
+    c.fl.seen.reserve(more)
+    c.ops.sound.reserve(more)
     c.node_ty.append_move(Vec.filled(nodes - c.node_ty.len(), ANY))
     c.fl.seen.append_move(Vec.filled(nodes - c.fl.seen.len(), false))
     c.ops.sound.append_move(Vec.filled(nodes - c.ops.sound.len(), false))
@@ -43,7 +49,22 @@ pub fn Checker.make_room(mut c: Checker, a: syntax.Ast) {
 }
 
 /// The same for what binding keeps, which comes before there is a checker.
-pub fn Bound.make_room(mut b: Bound, a: syntax.Ast) { b.of.append_move(Vec.filled(a.nodes.len() - b.of.len(), NO_SYM)) }
+pub fn Bound.make_room(mut b: Bound, a: syntax.Ast) {
+    b.of.reserve(a.nodes.len() - b.of.len())
+    b.of.append_move(Vec.filled(a.nodes.len() - b.of.len(), NO_SYM))
+}
+
+/// Lets go of what was found out node by node in files that are checked and lowered. Nobody comes back
+/// to those, and whoever does finds it out again.
+priv fn Checker.forget_nodes(mut c: Checker) {
+    c.node_want = Map.new()
+    c.node_prop = Map.new()
+    c.node_sig = Map.new()
+    c.node_generic = Map.new()
+    c.node_applied = Map.new()
+    c.i.calls = Map.new()
+    c.fl.forget_points()
+}
 
 test "a checker goes on with the new text of a file" {
     let a = syntax.Ast.new()
@@ -68,4 +89,27 @@ test "a checker goes on with the new text of a file" {
     // nothing of the old is taken for the new.
     let said = [(d.code, a.file_of(d.node)) for d in c.diags[before..]]
     assert said == [(2322u32, 3u64), (2322, 4)]
+    // The new files keep to themselves.
+    let old: Set<u64> = Set.new()
+    for i in [0u64, 1] { let _ = old.insert(i) }
+    let from = a.files[3].first
+    assert c.names_replaced(a, from, old) is .None && c.types_replaced(a, from, old) is .None
+}
+
+test "a new file that leads to an old one is noticed" {
+    let a = syntax.Ast.new()
+    let types = "export class A { private x = 1 }\nexport const a = new A();\n"
+    a = syntax.parse_file(move a, "a.ts", types)?
+    let c = check(a)
+    a = syntax.parse_file(move a, "b.ts", "import { a } from \"./a\";\nexport const b = { deep: [a] };\n")?
+    a.files[1].links.insert("./a", 0)
+    c.take_more(a, 1)
+    c.check_file(a, 1)
+    let old: Set<u64> = Set.new()
+    let _ = old.insert(0)
+    let from = a.files[1].first
+    assert c.names_replaced(a, from, old) is .Some(_) && c.types_replaced(a, from, old) is .Some(_)
+    // Nothing is wrong with one that stays.
+    let none: Set<u64> = Set.new()
+    assert c.names_replaced(a, from, none) is .None && c.types_replaced(a, from, none) is .None
 }
