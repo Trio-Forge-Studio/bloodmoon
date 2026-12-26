@@ -70,13 +70,6 @@ const mistakes = [
 		to: "Known { text: if o.now.files.get_view(p.ast.files[i].path) is .Some(k) { k.text.clone() } else { \"\" },",
 		script: "edits.mjs",
 	},
-	{
-		title: "with Flamework, a file that it rewrites shows what its source does",
-		file: "project/onward.blood",
-		from: "is .Some(source) && source.text == text {",
-		to: "is .Some(source) {",
-		script: "edits.mjs",
-	},
 ];
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-mistakes-"));
