@@ -5,7 +5,8 @@ namespace library
 
 /// `text` without its comments, and its tokens `toks`, which may be none when nobody has read them yet. A
 /// comment goes when a line ends in it or behind it. All line breaks stay, and so does what stands
-/// before a token on its line, so everything keeps its line and column.
+/// before a token on its line, so everything keeps its line and column. What stands before the first token
+/// stays too: the files that this one refers to are named there.
 pub fn without_comments(move text: str, move toks: Vec<syntax.Token>) -> (str, Vec<syntax.Token>) {
     if toks.len() == 0 {
         // One that cannot be read is left to the parser as it is.
@@ -14,13 +15,14 @@ pub fn without_comments(move text: str, move toks: Vec<syntax.Token>) -> (str, V
     let out = ""
     // What of `text` is not in `out` yet begins here.
     let from: u64 = 0
-    let behind: u64 = 0
+    let behind: u64 = text.len()
     let gone: u32 = 0
     for t in mut toks {
         let start = t.start.to_u64()
-        if start > behind + 2 && line_after(text, behind, start) is .Some(line) {
+        // Shorter gaps are nearly all white space only.
+        if start > behind + 15 && line_after(text, behind, start) is .Some(line) {
             out.push(text[from..behind])
-            keep_breaks(text, behind, line, mut out)
+            push_breaks(mut out, std.bytes.count_byte(text[behind..line], '\n'))
             from = line
             gone = (line - out.len()).to_u32()
         }
@@ -33,41 +35,46 @@ pub fn without_comments(move text: str, move toks: Vec<syntax.Token>) -> (str, V
     (move out, move toks)
 }
 
-/// Between two tokens, at `from` and `to`: where the line of the second one begins, when there are comments
-/// before it and all of them can go.
+/// Between two tokens, at `from` and `to`: where the line of the second one begins, when all before it can go.
 priv fn line_after(text: str, from: u64, to: u64) -> Option<u64> {
     let s: [u8] = text
-    if std.bytes.find_byte(s, from, to, '/') == to { return .None }
     let line = to
-    while line > from && !(s[line - 1] is '\n' | '\r') { line -= 1 }
-    if line == from || std.bytes.find_byte(s, line, to, '/') < to { return .None }
-    // Flamework reads the last comment before a declaration, so that all of them stay with such a one.
-    for said in ["@metadata", "@ts-", "<reference"] {
-        if std.bytes.find(s, from, line, said) < line { return .None }
+    while line > from && s[line - 1] is ' ' | '\t' { line -= 1 }
+    if line == from || s[line - 1] != '\n' { return .None }
+    let i = std.bytes.find_byte3(s, from, line, '@', '\r', 0xE2)
+    while i < line {
+        // Two characters that begin with 0xE2 end a line for TypeScript, as `\r` does. Comments with these stay.
+        if s[i] != '@' { return .None }
+        // Flamework reads the last comment before a declaration, so that all of them stay with such a one.
+        let said = text[i + 1..line]
+        if said.starts_with("metadata") || said.starts_with("ts-") { return .None }
+        i = std.bytes.find_byte3(s, i + 1, line, '@', '\r', 0xE2)
     }
-    // Two more characters end a line for TypeScript.
-    if std.bytes.find(s, from, line, "\u{2028}") < line || std.bytes.find(s, from, line, "\u{2029}") < line { return .None }
     .Some(line)
 }
 
-priv fn keep_breaks(s: [u8], from: u64, to: u64, mut out: str) {
-    let i = std.bytes.find_byte2(s, from, to, '\n', '\r')
-    while i < to {
-        out.push(if s[i] == '\n' { "\n" } else { "\r" })
-        i = std.bytes.find_byte2(s, i + 1, to, '\n', '\r')
+const BREAKS: str = "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"
+
+priv fn push_breaks(mut out: str, count: u64) {
+    let left = count
+    while left > BREAKS.len() {
+        out.push(BREAKS)
+        left -= BREAKS.len()
     }
+    out.push(BREAKS[..left])
 }
 
 test "comments go up to the last line break, and all else keeps its line and column" {
-    let said = "/// <reference types=\"x\" />\n// one\ndeclare const a: \"/* no */\"; // two\n\n  type B = /* three */ `//$${ /* four\n */ a}`;\n/** Five\r\n * more */\r\n// six\n  /** @metadata macro */\n/** seven */\ntype C = 1; /* eight\n*/ type D = 2;\n// nine\u{2028}type E = 3;\n// ten\n\ttype F = 4;\n// eleven\n"
+    let long = "\n".repeat(70)
+    let said = "/// <reference types=\"x\" />\n// one\ndeclare const a: \"/* no */\"; // two, a longer one\n\n  type B = /* three */ `//$${ /* four, a longer one\n */ a}`;\n/** Five\r\n * more */\r\n  class E {}\n  /** @metadata macro */\n/** seven */\ntype C = 1; /* eight, a longer one\n*/ type D = 2;\n// nine\u{2028}\n// more\ntype F = 3;\n// ten, by a@b\n\n// @param c\n\ttype G = 4;\n/* $long */\ntype H = 5;\n// eleven, the last one\n"
     let (bare, toks) = without_comments(said.clone(), syntax.scan(said)?)
-    assert bare == "/// <reference types=\"x\" />\n// one\ndeclare const a: \"/* no */\";\n\n  type B = /* three */ `//$${ /* four\n */ a}`;\n/** Five\r\n * more */\r\n// six\n  /** @metadata macro */\n/** seven */\ntype C = 1; /* eight\n*/ type D = 2;\n// nine\u{2028}type E = 3;\n\n\ttype F = 4;\n\n"
+    assert bare == "/// <reference types=\"x\" />\n// one\ndeclare const a: \"/* no */\";\n\n  type B = /* three */ `//$${ /* four, a longer one\n */ a}`;\n/** Five\r\n * more */\r\n  class E {}\n  /** @metadata macro */\n/** seven */\ntype C = 1; /* eight, a longer one\n*/ type D = 2;\n// nine\u{2028}\n// more\ntype F = 3;\n\n\n\n\ttype G = 4;\n$long\ntype H = 5;\n\n"
     let again = syntax.scan(bare)?
     assert toks.len() == again.len()
     for i in 0..toks.len() { assert toks[i].tok == again[i].tok && toks[i].start == again[i].start && toks[i].end == again[i].end && toks[i].newline == again[i].newline }
     // Nobody has to have read the tokens.
-    assert without_comments("\n/* a\n\r\n b */\n  let x;", []).0 == "\n\n\r\n\n  let x;"
+    assert without_comments("let y;\n/* a\n\n longer one */\n  let x;", []).0 == "let y;\n\n\n\n  let x;"
     // What cannot be read stays for the parser to tell of.
-    assert without_comments("// a\nlet x = \"b", []).0 == "// a\nlet x = \"b"
+    assert without_comments("a;\n// a longer one\nlet x = \"b", []).0 == "a;\n// a longer one\nlet x = \"b"
     assert without_comments("let x;", []).0 == "let x;"
 }
