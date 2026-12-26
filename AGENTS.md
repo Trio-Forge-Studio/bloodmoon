@@ -6,6 +6,11 @@ transformer. The version to match is `roblox-ts@next`, pinned to 3.0.0-dev-d8509
 same programs refused. Read `docs/architecture.md` for the layout, and `blood guide` or
 the `blood` skill, if you have it, before writing Blood.
 
+From 0.1.0-alpha.7 on the target is TypeScript 7.1.2, with roblox-ts on TypeScript 6.0.3 beside it. Until
+the pin moves, 5.9.3 decides and its bytes count: write no code for 7.1 that changes what comes out
+today. "TypeScript 7.1" in `docs/architecture.md` says who will be asked what, and `golden/pending-7.txt`
+which expected files will change.
+
 ## Rules
 
 - roblox-ts decides. Read its code in `oracle/roblox-ts/src/TSTransformer` and TypeScript's
