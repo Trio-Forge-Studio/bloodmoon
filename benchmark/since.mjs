@@ -122,6 +122,8 @@ say(`old: ${old.from}`);
 const { modules } = packages(STACK, say, fail);
 const work = path.join(cacheRoot, "work", `since-${process.pid}`);
 process.on("exit", () => fs.rmSync(work, { recursive: true, force: true }));
+// Also when it is stopped, by hand or by a time limit.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(2));
 const core = String(os.cpus().length - 1);
 const PROGRAMS = { old: old.exe, again: old.exe, new: fresh.exe, one: fresh.exe };
 
