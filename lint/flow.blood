@@ -27,9 +27,12 @@ pub struct Flow {
     /// The stretches that each name is read or written on.
     pub places: Map<u32, Vec<u64>> = Map.new()
     pub given: Vec<Given> = []
+    /// Those that end the function by a `throw`.
+    pub threw: Vec<u64> = []
     /// The bytes of what stands in a `try`.
     pub tried: Vec<(u32, u32)> = []
     priv tries: Vec<Trying> = []
+    priv caught_throws: bool = true
     priv breaks: Vec<Meeting> = []
     priv loops: Vec<Turning> = []
 }
@@ -68,9 +71,11 @@ priv struct Fork {
     none: Vec<Vec<u64>> = []
 }
 
-/// The flow of what the node `root` runs: a `File`, a `Func`, a `StaticBlock` or an expression.
-pub fn flow_of(a: syntax.Ast, root: u32) -> Flow {
-    let f = Flow { after: [[], []], now: [1] }
+/// The flow of what the node `root` runs: a `File`, a `Func`, a `StaticBlock` or an expression. `caught_throws`
+/// says whether what stands in a `catch` before a `finally` may throw. ESLint says so; the older one that
+/// eslint-plugin-react-hooks has in it does not.
+pub fn flow_of(a: syntax.Ast, root: u32, caught_throws: bool) -> Flow {
+    let f = Flow { after: [[], []], now: [1], caught_throws }
     match a.nodes[root].data {
         .Func { params, body, .. } => {
             for p in params { f.walk(a, p) }
@@ -172,7 +177,10 @@ priv fn Flow.catcher(f: Flow, is_throw: bool) -> Option<u64> {
 }
 
 priv fn Flow.leave(mut f: Flow, is_throw: bool) {
-    let .Some(at) = f.catcher(is_throw) else { return }
+    let .Some(at) = f.catcher(is_throw) else {
+        if is_throw { f.threw.append_move([one for one in f.now if one != 0]) }
+        return
+    }
     let lanes = f.tries[at].lanes
     let way = f.narrowed(lanes)
     if is_throw { f.tries[at].thrown.push(way) } else { f.tries[at].returned.push(way) }
@@ -181,7 +189,7 @@ priv fn Flow.leave(mut f: Flow, is_throw: bool) {
 /// Something here may throw. ESLint only counts the first such thing in a `try`, and its end.
 priv fn Flow.may_throw(mut f: Flow) {
     let .Some(at) = f.catcher(true) else { return }
-    if !f.is_running() || f.tries[at].thrown.len() > 0 { return }
+    if !f.is_running() || f.tries[at].thrown.len() > 0 || (f.tries[at].part == TryPart.Handler && !f.caught_throws) { return }
     f.leave(true)
     f.cut()
 }
@@ -219,7 +227,7 @@ priv fn Flow.walk(mut f: Flow, a: syntax.Ast, id: u32) {
             f.walk_some(a, expr)
             if !f.is_running() { return }
             f.leave(false)
-            f.leave(true)
+            if f.catcher(true) is .Some(_) { f.leave(true) }
             f.cut()
         }
         .Binary { op, .. } => {

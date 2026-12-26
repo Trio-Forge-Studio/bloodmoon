@@ -2,6 +2,10 @@
 
 ## 0.1.0-alpha.6
 
+- An interface or a class may ask for its own members inside a mapped type in what it extends, as
+  `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`. That member was `never`, and for a class there was a false
+  error, "Type 'Own' recursively references itself as a base type." `Own[number]` in there is no false error TS2537 any more either.
+  This repairs the known fault of 0.1.0-alpha.4 and 0.1.0-alpha.5.
 - `void & {}`, also written `NonNullable<void>`, and `void & { mark: 1 }` are types of their own and no longer `never`, and
   `Required` takes `void` away with `undefined`, as in TypeScript. With Flamework, a guard for such a type was an error or refused
   `nil`, and one for `Required<{ a?: void }>` asked that `a` is `nil`.
@@ -9,6 +13,27 @@
   Roblox adds.
 - The types of a package may be its source, or lead to it, as with a package linked from a folder beside the project. As with
   roblox-ts, that source is compiled too, and its Luau put beside it. It was refused.
+- `bloodmoon lint` has two more of typescript-eslint's rules that ask for types, off until you name them:
+  `no-unsafe-enum-comparison` finds an enum compared with a plain number or text, and `switch-exhaustiveness-check` a `switch`
+  that leaves out a value of its type.
+- `prefer-nullish-coalescing` of typescript-eslint, off until you name it: it finds `a || b` and `a ? a : b` where `a ?? b` says
+  what is meant. Like the real rule it leaves the change to you.
+- `prefer-optional-chain` of typescript-eslint, off until you name it: it finds `a && a.b` where `a?.b` says the same. It has a fix
+  where the program does the same afterwards, which `docs/lint.md` tells more of.
+- `bloodmoon lint` has `react-hooks/rules-of-hooks`, off until you name it: it finds hooks of React in a condition, in a loop, in
+  a callback, behind an early `return` and outside of a component. It leaves `useEvent` and the like of Matter alone, and knows
+  that the `story` of a UI Labs story is a component.
+- `bloodmoon lint` has two more rules of typescript-eslint that need types, both off until you name them: `no-array-delete`
+  finds `delete list[0]`, which leaves a hole in the array, and `no-redundant-type-constituents` finds a part of a type that
+  says nothing beside the others, as `"a"` in `string | "a"`. Neither has a fix, as in ESLint.
+- `bloodmoon lint` has `dot-notation`, that of ESLint and that of typescript-eslint, which wants `a.b` for `a["b"]`, and
+  `non-nullable-type-assertion-style`, which wants `a!` where `a as T` only takes `undefined` or `null` away. Both are off until
+  you name them, and both have a fix.
+- `bloodmoon lint` takes `no-implied-eval` without a word, as the compiler refuses all it is about. Of `prettier/prettier` it
+  says that formatting is what `bloodmoon fmt` does.
+- `bloodmoon lint --fix` leaves an assertion in one more place where taking it away brought a type error (TS7022):
+  `no-unnecessary-type-assertion` in `const next = at.own as Link; at = next` in a loop, and the same in a function that calls
+  itself and has no written return type. Until now it took back all it had fixed in such a file.
 
 ## 0.1.0-alpha.5
 

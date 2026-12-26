@@ -1,7 +1,8 @@
 // Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
-// Names that a module's own scope cannot have, because CommonJS gives it `require` and `exports`.
+// Names that a module's own scope cannot have, because CommonJS gives it `require` and `exports`. Before
+// ES2017 an async function needs the global `Promise` as well.
 
 /// Reports the names that the statements of a module declare and CommonJS takes.
 pub fn Bound.check_reserved(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
@@ -33,7 +34,18 @@ pub fn Bound.check_reserved(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
             let name = a.text(n)
             if name == "require" || name == "exports" {
                 b.report(n, 2441, "Duplicate identifier '$name'. Compiler reserves name '$name' in top level scope of a module.")
+            } else if name == "Promise" && makes_promises(a, a.file_of(n)) {
+                b.report(n, 2529, "Duplicate identifier 'Promise'. Compiler reserves name 'Promise' in top level scope of a module containing async functions.")
             }
         }
     }
+}
+
+/// Whether async functions of the file `file` are made of what its target has.
+priv fn makes_promises(a: syntax.Ast, file: u64) -> bool {
+    if a.files[file].rules.target >= 2017 { return false }
+    for id in a.files[file].first..a.files[file].root {
+        if a.nodes[id].data is .Func { mods, body: .Some(_), .. } && mods.is_async && !is_ambient(a, id) { return true }
+    }
+    false
 }

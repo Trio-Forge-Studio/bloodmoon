@@ -6,6 +6,7 @@
 // The projects are those that `node golden/public.mjs` has fetched into `oracle/.public`. One that is not
 // there is told of. The rules are all that Bloodmoon has, or those of `--rules`, each an error and
 // without options; `lua-truthiness` stands for `roblox-ts/lua-truthiness` when no rule has that name.
+// Problems of `react-hooks/rules-of-hooks` that ours leaves out on purpose are only counted, as "meant".
 // It ends with 1 when something differs. While it runs, `oracle/.public/bloodmoon.json` has the settings
 // for Bloodmoon, so run one at a time.
 import fs from "node:fs";
@@ -21,6 +22,7 @@ const typescript = (await import("@typescript-eslint/eslint-plugin")).default;
 const plugin = (await import("eslint-plugin-roblox-ts")).default;
 const unusedImports = (await import("eslint-plugin-unused-imports")).default;
 const importSort = (await import("eslint-plugin-simple-import-sort")).default;
+const reactHooks = (await import("eslint-plugin-react-hooks")).default;
 
 const args = process.argv.slice(2).flatMap(a => (/^--\w+=/.test(a) ? [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)] : [a]));
 const option = name => {
@@ -65,7 +67,7 @@ const byESLint = config => {
 				files: ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
 				languageOptions: { parser, parserOptions: { ecmaVersion: 2018, jsx: true, programs: [program] } },
 				linterOptions: { reportUnusedDisableDirectives: "off" },
-				plugins: { "@typescript-eslint": typescript, "roblox-ts": plugin, "unused-imports": unusedImports, "simple-import-sort": importSort },
+				plugins: { "@typescript-eslint": typescript, "roblox-ts": plugin, "unused-imports": unusedImports, "simple-import-sort": importSort, "react-hooks": reactHooks },
 				rules,
 			}], { filename: source.fileName });
 			const fatal = told.find(m => m.fatal);
@@ -98,8 +100,19 @@ const byBloodmoon = config => {
 	return found;
 };
 
+/** Whether only ESLint is meant to have the problem `l` of a file with this text: `docs/lint.md` says so of hooks. */
+const isMeant = (file, text, l) => {
+	if (!l.includes(" react-hooks/rules-of-hooks ")) return false;
+	// The React of Roblox has no such hook, so ours does not look at how it is used.
+	if (/React Hook "useEffectEvent"(?:, and| can only be called at the top level of your component\.)/.test(l)) return true;
+	const name = l.match(/ react-hooks\/rules-of-hooks React Hook "(\w+)/)?.[1];
+	if (!name) return false;
+	if (/\.story\.tsx?$/.test(file) && l.includes('is called in function "story"')) return true;
+	return [...text.matchAll(/^import\s+([^;]*?)\s+from\s+["']@rbxts\/(?:fabric|matter|matter-hooks)["']/gm)].some(m => m[1].split(/\W+/).includes(name));
+};
+
 /** What differs in one file. */
-const apart = (file, theirs, ours) => {
+const apart = (file, theirs, ours, textOf) => {
 	const [failed, broken] = [typeof theirs === "string", typeof ours === "string"];
 	if (failed && broken) return [];
 	if (failed) return [`${file}: ESLint could not look: ${theirs}`];
@@ -110,12 +123,14 @@ const apart = (file, theirs, ours) => {
 		if (at >= 0) left.splice(at, 1);
 		return at < 0;
 	});
+	const meant = missed.filter(l => isMeant(file, textOf(), l));
+	total.meant += meant.length;
 	if (!missed.length && !left.length && theirs.some((l, i) => l !== ours[i])) return [`${file}: the same problems in another order`];
-	return [...missed.map(l => `only ESLint:    ${l}`), ...left.map(l => `only Bloodmoon: ${l}`)];
+	return [...missed.filter(l => !meant.includes(l)).map(l => `only ESLint:    ${l}`), ...left.map(l => `only Bloodmoon: ${l}`)];
 };
 
 const counts = new Map(chosen.map(rule => [rule, 0]));
-const total = { projects: 0, same: 0, files: 0, problems: 0, unread: 0, differences: 0 };
+const total = { projects: 0, same: 0, files: 0, problems: 0, unread: 0, differences: 0, meant: 0 };
 for (const p of JSON.parse(fs.readFileSync(path.join(root, "golden/public.json"), "utf8"))) {
 	if (names.length && !names.some(n => p.repo.toLowerCase().includes(n))) continue;
 	const top = path.join(store, p.repo.replace("/", "."));
@@ -132,7 +147,7 @@ for (const p of JSON.parse(fs.readFileSync(path.join(root, "golden/public.json")
 		const slow = took();
 		const ours = byBloodmoon(config);
 		const quick = took();
-		const differences = [...new Set([...theirs.keys(), ...ours.keys()])].sort().flatMap(f => apart(f, theirs.get(f) ?? [], ours.get(f) ?? []));
+		const differences = [...new Set([...theirs.keys(), ...ours.keys()])].sort().flatMap(f => apart(f, theirs.get(f) ?? [], ours.get(f) ?? [], () => fs.readFileSync(path.join(path.dirname(config), f), "utf8")));
 		const told = [...theirs.values()].filter(v => typeof v !== "string").flat();
 		for (const l of told) for (const rule of chosen) if (l.includes(` ${rule} `)) counts.set(rule, counts.get(rule) + 1);
 		total.files += theirs.size;
@@ -146,6 +161,6 @@ for (const p of JSON.parse(fs.readFileSync(path.join(root, "golden/public.json")
 		console.log(`not run      ${p.repo}: ${String(e.message ?? e).split("\n")[0]}`);
 	}
 }
-console.log(`\n${total.same} of ${total.projects} projects are the same: ${total.files} files, ${total.problems} problems by ESLint, ${total.differences} differences, ${total.unread} files that ESLint could not read`);
+console.log(`\n${total.same} of ${total.projects} projects are the same: ${total.files} files, ${total.problems} problems by ESLint, ${total.differences} differences, ${total.meant} more that are meant, ${total.unread} files that ESLint could not read`);
 for (const [rule, times] of counts) console.log(`${String(times).padStart(7)}  ${rule}`);
 process.exitCode = total.differences ? 1 : 0;
