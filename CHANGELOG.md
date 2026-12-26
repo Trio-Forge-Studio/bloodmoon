@@ -32,6 +32,10 @@
 - `bloodmoon lint --fix` leaves an assertion in one more place where taking it away brought a type error (TS7022):
   `no-unnecessary-type-assertion` in `const next = at.own as Link; at = next` in a loop, and the same in a function that calls
   itself and has no written return type. Until now it took back all it had fixed in such a file.
+- Some types made Bloodmoon run for minutes or for good, and now end where they end in TypeScript, or in its error TS2589: a template
+  literal type that doubles its text each time, an indexed access whose bound leads back to itself, and keys of a mapped type that
+  ask for the keys of the same one. One long union under each of a thousand keys takes 2 seconds instead of two minutes.
+- `a?: string` and `a?: string | undefined` are the same member where two generic conditions are compared, as in TypeScript.
 
 ## 0.1.0-alpha.5
 
