@@ -218,6 +218,15 @@ build, then memory.
   resident. By itself it is under the 2 % that a change must bring. If the bodies of enums are left out and the room stays as it
   is, the leaf should fit by a small margin, by reckoning and not measured. So: look again after that, and add the room then
   if the copy is still there.
+- **Tried and dropped: reading the packages earlier and on two cores** (#511 and the branch `packages-apart`, a07f7372), 2026-12-25. The
+  packages were read from the moment `tsconfig.json` is known, and their files parsed in two parts at once. Against 28018e93, programs GitHub
+  built, full builds with four cores, 61 rounds in turns beside a second copy of `main`. Two marks inside the program: the packages are ready
+  11 to 12 ms earlier on small (80 → 67) and 21 ms on medium (75 → 55), but the last file is checked no earlier: on small 2 and 16 ms later
+  than with the two copies, on medium 1 later and 4 earlier. The bar was 10 ms earlier on small. The plain programs show no gain either, and small
+  takes 64 to 87 ms more CPU. From the packages to the last file checked takes 15 to 28 ms longer; likely, not measured, because the
+  other cores parse the project's own files in that time and the build waits for both.
+- **What is ready earlier is no gain until the last file is checked earlier.** Mark both. And run a second copy of the old program in every
+  round: over 61 rounds two copies of one program differed by up to 17 ms on small, so 4 ms cannot be seen in whole builds.
 
 ## The checker
 
