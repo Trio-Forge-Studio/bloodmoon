@@ -1,6 +1,6 @@
 # Security
 
-Bloodmoon is a prototype with no releases. Fixes go to `main` only.
+Bloodmoon is a prototype. Fixes go into the next release, not into those that are out.
 
 Bloodmoon runs no code of the project it builds, nor of its packages. What a project names, it
 reads and writes, as roblox-ts does:

@@ -46,8 +46,6 @@ export default function checkPages() {
 				for (const file of pages(root)) {
 					const page = path.relative(root, file).split(path.sep).join("/");
 					const html = fs.readFileSync(file, "utf8");
-					// A page that only sends the reader on.
-					if (html.includes('http-equiv="refresh"')) continue;
 					const no = (/** @type {string} */ why) => wrong.push(`${page}: ${why}`);
 					/** @type {Record<string, string[]>} */
 					const has = {};
@@ -85,6 +83,10 @@ export default function checkPages() {
 						ids(JSON.parse(d), names, wants);
 						for (const id of wants) if (!names.has(id)) no(`its structured data speaks of ${id}, which is not in it`);
 					}
+				}
+				for (const line of fs.readFileSync(path.join(root, "_redirects"), "utf8").split("\n")) {
+					const [from, to] = line.split(" ");
+					if (from.startsWith("/") && !fs.existsSync(path.join(root, to, "index.html"))) wrong.push(`_redirects: ${from} leads to ${to}, which is not there`);
 				}
 				if (wrong.length) {
 					for (const w of wrong) logger.error(w);

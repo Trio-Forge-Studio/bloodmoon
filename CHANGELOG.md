@@ -1,5 +1,86 @@
 # Changelog
 
+## 0.1.0-alpha.6
+
+- An interface or a class may ask for its own members inside a mapped type in what it extends, as
+  `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`. That member was `never`, and for a class there was a false
+  error, "Type 'Own' recursively references itself as a base type." `Own[number]` in there is no false error TS2537 any more either.
+  This repairs the known fault of 0.1.0-alpha.4 and 0.1.0-alpha.5.
+- `void & {}`, also written `NonNullable<void>`, and `void & { mark: 1 }` are types of their own and no longer `never`, and
+  `Required` takes `void` away with `undefined`, as in TypeScript. With Flamework, a guard for such a type was an error or refused
+  `nil`, and one for `Required<{ a?: void }>` asked that `a` is `nil`.
+- The guard for `NonNullable<Enum.Axis>` lists the items of the enum, as with roblox-ts. It took any item of it, also one that a later
+  Roblox adds.
+- `bloodmoon lint` has two more of typescript-eslint's rules that ask for types, off until you name them:
+  `no-unsafe-enum-comparison` finds an enum compared with a plain number or text, and `switch-exhaustiveness-check` a `switch`
+  that leaves out a value of its type.
+- `prefer-nullish-coalescing` of typescript-eslint, off until you name it: it finds `a || b` and `a ? a : b` where `a ?? b` says
+  what is meant. Like the real rule it leaves the change to you.
+- `prefer-optional-chain` of typescript-eslint, off until you name it: it finds `a && a.b` where `a?.b` says the same. It has a fix
+  where the program does the same afterwards, which `docs/lint.md` tells more of.
+- `bloodmoon lint` has `react-hooks/rules-of-hooks`, off until you name it: it finds hooks of React in a condition, in a loop, in
+  a callback, behind an early `return` and outside of a component. It leaves `useEvent` and the like of Matter alone, and knows
+  that the `story` of a UI Labs story is a component.
+- `bloodmoon lint` has two more rules of typescript-eslint that need types, both off until you name them: `no-array-delete`
+  finds `delete list[0]`, which leaves a hole in the array, and `no-redundant-type-constituents` finds a part of a type that
+  says nothing beside the others, as `"a"` in `string | "a"`. Neither has a fix, as in ESLint.
+- `bloodmoon lint` has `dot-notation`, that of ESLint and that of typescript-eslint, which wants `a.b` for `a["b"]`, and
+  `non-nullable-type-assertion-style`, which wants `a!` where `a as T` only takes `undefined` or `null` away. Both are off until
+  you name them, and both have a fix.
+- `bloodmoon lint` takes `no-implied-eval` without a word, as the compiler refuses all it is about. Of `prettier/prettier` it
+  says that formatting is what `bloodmoon fmt` does.
+- `bloodmoon lint --fix` leaves an assertion in one more place where taking it away brought a type error (TS7022):
+  `no-unnecessary-type-assertion` in `const next = at.own as Link; at = next` in a loop, and the same in a function that calls
+  itself and has no written return type. Until now it took back all it had fixed in such a file.
+
+## 0.1.0-alpha.5
+
+- With Flamework, the guards for some records took too much. All versions before have this fault, so update if your code has such a type:
+  - A record or an index signature whose keys are branded, as `Record<UserId, number>` or `[id: UserId]: number` with
+    `type UserId = string & { readonly brand: 1 }`, or a branded number. Its guard asked only that there is a value. In an interface
+    with other fields, those were checked and the signature was not.
+  - `Record<"a" | "b" | (string & {}), number>`. Its guard did not ask for `a` and `b`.
+
+  Look for them in the types you give to `createGuard`, and in the arguments and results of Flamework's events and functions.
+  **There a server took any value but `nil` from a client for a record with branded keys**, so code behind it could meet data it
+  does not expect. The guards are now the same as roblox-ts's. If you cannot update, write the key as plain text or a plain number,
+  `Record<string, number>` or `Record<number, number>`: that gives the guard roblox-ts writes for the brand. For the second
+  case, write `{ a: number; b: number } & Record<string, number>`.
+- `string & {}` and `number & {}` are types of their own, as in TypeScript. An object that lacks `a` is no longer taken for
+  `Record<"a" | (string & {}), number>`, and a Flamework macro that asks for the text of such a type gets its name.
+  These two repair the known faults of 0.1.0-alpha.4.
+- A guard for a type with two index signatures of which one has branded keys, as `Record<UserId | ItemId, number>` with two brands,
+  is an error now, as with roblox-ts: Flamework cannot make one. Until now the guard did not check them.
+- More of Flamework's guards are as with roblox-ts now:
+  - The guard for a branded enum, as `Rank & { readonly brand: 1 }`, refused every value. It checks the enum.
+  - The guard for a type that is made with `new`, as `new () => Shape`, took anything. It is roblox-ts's `t.interface({})`, and so is the
+    one for `thread`, which asks for a table.
+  - A type with a field whose key is a unique symbol, also `Symbol.iterator` of an interface that extends an array, is an error.
+    Its guard asked for a field with a number for a name.
+  - `createGuard<DataModel>()`, and the same for `ServiceProvider`, `GenericSettings` and `UserSettings`, no longer crashes.
+- A `declare class` or `declare function` may stand after the namespace of its name.
+- `this.item = make()` is taken for a generic `make` where `item?: Item` is written with a question mark. Such assignments could be
+  refused, because we asked `make` for `Item | undefined`; roblox-ts asks for `Item`.
+- Half of a character, as `"\uD83D"`, is read as in JavaScript: two halves that meet are one character. In a `const enum` such a
+  text came out as Luau that does not load. `Uppercase` and `Lowercase` follow JavaScript also for letters such as `ß`.
+- Small projects with many installed packages build faster, for example in 0.20 instead of 0.23 s for a small one (Linux, one
+  core): what a package holds that the project does not lead to is only looked through for what it declares to all files. alpha.4
+  read all of it as if it were imported.
+- Projects with very large unions, or that often look up single properties of strings or numbers, take less processor time for a
+  full build: 11 to 26 % less in the four public projects where we measured it.
+- Some small projects need less memory to build on Linux: 62 instead of 77 MB for one with Flamework.
+- Full builds of our benchmark games take about as long as with 0.1.0-alpha.4, and most still take longer than with
+  0.1.0-alpha.3: 4 to 11 % on Linux, and up to 7 % on Windows, where the medium game without Flamework is level again. Most of
+  them also need 5 to 7 % more memory than with 0.1.0-alpha.3. We have found where most of the lost time comes from.
+- Over the 126 public projects we count, full builds take about 4 % less processor time in all than with 0.1.0-alpha.4, and about
+  7 % less memory. No project turned out to be a tenth slower when we measured the slow ones again.
+
+A known fault, new in 0.1.0-alpha.4:
+
+- An interface that asks inside a mapped type for what it gets from the interface it extends is read wrongly: in
+  `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`, where `Base` can be called, that member becomes `never`, and with
+  `Own[number]` there it is a false error TS2537. Without the mapped type, as in `Base<{ x: ReturnType<Own> }>`, it is right.
+
 ## 0.1.0-alpha.4
 
 - With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in roblox-ts's
@@ -89,6 +170,19 @@
   instead of calling it an `any`. They look at tuples with items that may be left out as the real rules do, and
   `no-unnecessary-type-assertion` knows what the `...rest` in `({ a, ...rest } = x as T)` takes.
 
+Known faults, which all versions before have too:
+
+- With Flamework, a guard for a record whose keys are branded, such as `Record<UserId, number>` with
+  `type UserId = string & { readonly brand: 1 }`, checks nothing but that there is a value. The same holds for the arguments of
+  Flamework's networking events and functions: **a server takes any value but `nil` there from a client.** roblox-ts checks
+  every key and value. Write `Record<string, number>` in its place, or `Record<number, number>` for a branded number. Where
+  other fields stand beside such keys, as in `{ title: string; [id: UserId]: string }`, only those are checked: write
+  `{ title: string } & Record<string, string>`. `Map<UserId, number>`, `Set<UserId>` and a `UserId` by itself are checked.
+- It takes `string & {}` for `string`. With Flamework, a guard for `Record<"a" | "b" | (string & {}), number>` checks that every
+  value is a number, and not that `a` and `b` are there, as roblox-ts's does: data without them gets through. A macro that asks
+  for the text of such a type gets `"string"`. Without Flamework, an object that lacks `a` is taken for such a type without an
+  error. Until it is repaired, write the keys that must be there apart: `{ a: number; b: number } & Record<string, number>`.
+
 ## 0.1.0-alpha.3
 
 - Bloodmoon itself runs faster: builds of our benchmark games took 12 to 21 % less processor time on Linux. In watch mode,
@@ -127,8 +221,9 @@
 - A trial: `bloodmoon -w --serve` is `bloodmoon -w` and `bloodmoon serve` in one program. What a build writes is sent to Studio at once,
   without waiting for the system to tell of the files. Nobody has used it with Studio yet.
 
-A known fault, which 0.1.0-alpha.2 has too:
+Known faults, which 0.1.0-alpha.2 has too:
 
+- Flamework's guards forget some keys, such as those of `Record<UserId, number>`: see the known faults of 0.1.0-alpha.4, above.
 - A project that declares another version of a method which a package already declares (its own `WaitForChild` in
   `interface Instance`, for example) may get that version where roblox-ts takes the package's: an error may be missing, and
   in rare cases the Luau differs. Until 0.1.0-alpha.4, leave such a version out and cast at the call. Adding new names to a

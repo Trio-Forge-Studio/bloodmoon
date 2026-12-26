@@ -129,7 +129,8 @@ const worst = checks => checks.reduce((a, b) => (b.unexplained + b.missing + b.e
 
 const summary = times => {
 	const sorted = [...times].sort((a, b) => a - b);
-	return { median: sorted[Math.floor((sorted.length - 1) / 2)], min: sorted[0], max: sorted.at(-1), runs: times.length };
+	const half = sorted.length / 2;
+	return { median: half % 1 || half === 0 ? sorted[Math.floor(half)] : (sorted[half - 1] + sorted[half]) / 2, min: sorted[0], max: sorted.at(-1), runs: times.length };
 };
 
 const live = new Set();

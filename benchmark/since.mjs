@@ -1,15 +1,16 @@
-// node benchmark/since.mjs (--run RUN | --program PATH) [--against VERSION | --old PATH] [--games small-plain,...] [--turns 24] [--usual-cores]
+// node benchmark/since.mjs (--run RUN | --npm VERSION | --program PATH) [--against VERSION | --old PATH] [--games small-plain,...] [--turns 24] [--usual-cores]
 // node benchmark/since.mjs --level DIR [the same, but --usual-cores]
 //
 // Has Bloodmoon got slower since the last release? Builds games of the benchmark with the new program and with the one
 // on npm, in turns, both with `--cores 1` and held to one core, and compares the CPU time they take. With `--usual-cores` both
-// run as people run them, and it compares how long they take. For a person to run before a release, on Linux. GitHub's machines
-// are too noisy for a few percent. Whether the Luau is right, check.mjs says.
+// run as people run them, and it compares how long they take. For a person to run before a release, on Linux. Whether the
+// Luau is right, check.mjs says.
 //
 // Exit 0: not slower. 1: slower, by more than 3 % in one game. 3: the machine was too noisy to tell. 2: it could not be
 // measured at all. A higher peak memory is said, and fails nothing.
 //
 //   --run RUN            the new program, from that run of packages.yml: made as those on npm are, with profile data
+//   --npm VERSION        or that version on npm
 //   --program PATH       or any program. How it was built makes more than 3 % of difference: compare like with like
 //   --against VERSION    the version on npm to compare with (default: the latest)
 //   --old PATH           or any program
@@ -22,7 +23,9 @@
 //   --save FILE          every build, as JSON
 //   --level DIR          ask for more than "not slower": level, in CPU time and memory, in four games (lib/level.mjs). 96 turns of
 //                        each game named, kept in DIR; the answer is that of all builds in DIR. Exit 0: level in all four. 1: not
-//                        level. 3: not known yet. Without --run and --program it measures nothing and says what is in DIR
+//                        level. 3: not known yet. Without a new program it measures nothing and says what is in DIR
+//   --any-machine        with --level: series of several machines count together, and each game needs 96 turns on two or more. So does
+//                        .github/workflows/level.yml, where each job gets another machine
 //
 // Where `perf` may count them, the instructions of a build are said too, from builds of their own. They come the same to 0.01 % on the
 // busiest machine, so they show a small change of the code at once. But fewer instructions are not less time, and they decide nothing.
@@ -39,8 +42,8 @@ import { hashes, outputs } from "./lib/compare.mjs";
 import { SIZES, generate } from "./generator/generate.mjs";
 import { keepLatest, once, packages } from "./lib/kept.mjs";
 import { NEEDED, TURNS, addPart, foreign, judge } from "./lib/level.mjs";
-import { load } from "./lib/machine.mjs";
-import { measure } from "./lib/measure.mjs";
+import { largePages, load, protections } from "./lib/machine.mjs";
+import { measureOne } from "./lib/measure.mjs";
 import { during } from "./lib/quiet.mjs";
 import { cacheRoot } from "./lib/references.mjs";
 import { median, more, percent, range, typical } from "./lib/turns.mjs";
@@ -67,9 +70,11 @@ function fail(message) {
 }
 
 const level = args.includes("--level") ? path.resolve(option("level") ?? fail("--level: which folder?")) : undefined;
-if (level && !option("run") && !option("program")) process.exit(judge(level, say));
+const anyMachine = args.includes("--any-machine");
+const asked = ["run", "npm", "program"].filter(name => args.includes(`--${name}`));
+if (level && asked.length === 0) process.exit(judge(level, say, anyMachine));
 if (level && args.includes("--usual-cores")) fail("--level is about one core: without --usual-cores");
-if (process.platform !== "linux") fail("only on Linux: it reads the CPU time of a build from the cgroup of its processes. Nothing was measured.");
+if (process.platform !== "linux") fail("only on Linux: the kernel says what a build took. Nothing was measured.");
 const system = `linux-${process.arch}`;
 // On one core the CPU time says what the code costs. With more it says nothing of how long people wait.
 const usual = args.includes("--usual-cores");
@@ -116,8 +121,8 @@ function fromNpm(asked) {
 	keepLatest(kept, "npm-");
 	return { exe: path.join(dir, "package/bloodmoon"), from: `${version} from npm` };
 }
-if (Boolean(option("run")) === Boolean(option("program"))) fail("say which program is new: --run RUN or --program PATH");
-const fresh = option("run") ? fromRun(option("run")) : { exe: given("program"), from: `${given("program")}; this script cannot tell how it was built` };
+if (asked.length !== 1 || !option(asked[0])) fail("say which program is new: --run RUN, --npm VERSION or --program PATH");
+const fresh = option("run") ? fromRun(option("run")) : option("npm") ? fromNpm(option("npm")) : { exe: given("program"), from: `${given("program")}; this script cannot tell how it was built` };
 const old = option("old") ? { exe: given("old"), from: `${given("old")}; this script cannot tell how it was built` } : fromNpm(option("against"));
 say(`new: ${fresh.from}`);
 say(`old: ${old.from}`);
@@ -147,18 +152,21 @@ function clean(game, dir) {
 async function build(game, dir, id) {
 	clean(game, dir);
 	const m = usual
-		? await measure(PROGRAMS[id], [...(id === "one" ? ["--cores", "1"] : []), "-p", dir], { cwd: dir })
-		: await measure("taskset", ["-c", core, PROGRAMS[id], "--cores", "1", "-p", dir], { cwd: dir });
+		? await measureOne(PROGRAMS[id], [...(id === "one" ? ["--cores", "1"] : []), "-p", dir], { cwd: dir })
+		: await measureOne("taskset", ["-c", core, PROGRAMS[id], "--cores", "1", "-p", dir], { cwd: dir });
 	if (m.code !== 0 || !(m.cpu > 0)) fail(`the ${PROGRAMS[id] === fresh.exe ? "new" : "old"} program did not build ${game.name}: exit ${m.code}\n${(m.stdout + m.stderr).slice(0, 2000)}`);
+	// A peak of nothing is a peak that was not seen, and would come out as no more memory.
+	if (!(m.rss > 2 ** 20)) fail(`the memory of a build of ${game.name} was not measured: ${m.rss} bytes`);
 	if (m.cpu > (m.wall + 1) * os.cpus().length) fail(`a build of ${m.wall.toFixed(2)} s cannot take ${m.cpu.toFixed(2)} s of CPU time: it is not measured right here`);
 	return m;
 }
 
 // What each part of --level holds beside its builds.
 const programs = Object.fromEntries(Object.entries({ new: fresh, old }).map(([id, { exe, from }]) => [id, { from, sha256: crypto.createHash("sha256").update(fs.readFileSync(exe)).digest("hex") }]));
-const machine = `${os.cpus()[0].model}, ${os.cpus().length} cores, ${os.hostname()}`;
+// Since its last start: what was changed with a restart makes it another one.
+const machine = `${os.cpus()[0].model}, ${os.cpus().length} cores, ${os.hostname()}, ${fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}`;
 if (level) {
-	const strange = foreign(level, { ...programs, machine });
+	const strange = foreign(level, { ...programs, machine }, anyMachine);
 	if (strange) fail(`${level} holds builds that these cannot be put to: ${strange}. Take another folder`);
 }
 
@@ -206,9 +214,9 @@ for (const game of games) {
 	const counted = { new: instructions(game, dir, "new"), old: instructions(game, dir, "old") };
 	fs.rmSync(dir, { recursive: true, force: true });
 
-	const builds = Object.fromEntries(Object.entries({ ...made, one }).map(([id, builds]) => [id, builds.map(({ cpu, user, system, wall, rss, others, window }) => ({ cpu, user, system, wall, rss, others, window }))]));
+	const builds = Object.fromEntries(Object.entries({ ...made, one }).map(([id, builds]) => [id, builds.map(({ cpu, user, system, wall, rss, faults, others, window }) => ({ cpu, user, system, wall, rss, faults, others, window }))]));
 	if (level) {
-		say(`${game.name}: ${turns} turns, in ${addPart(level, { game: game.name, at: new Date().toISOString(), ...programs, machine, core, instructions: counted, builds })}`);
+		say(`${game.name}: ${turns} turns, in ${addPart(level, { game: game.name, at: new Date().toISOString(), ...programs, machine, processor: os.cpus()[0].model, protections: protections(), largePages: largePages(), core, instructions: counted, builds })}`);
 		continue;
 	}
 	saved.games[game.name] = builds;
@@ -238,7 +246,7 @@ for (const game of games) {
 }
 
 console.log("");
-if (level) process.exit(judge(level, say));
+if (level) process.exit(judge(level, say, anyMachine));
 if (verdicts.includes("slower")) {
 	say(`SLOWER by more than ${100 * LIMIT} %, ${how}. What to do is in npm/README.md, "A release".`);
 	process.exit(1);

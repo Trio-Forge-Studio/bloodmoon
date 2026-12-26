@@ -34,7 +34,7 @@ either.
 2. Has it got slower since the last release? When it is on `main`: `gh workflow run packages.yml --ref main`, which publishes
    nothing, and when that run is done, on a Linux machine with little else to do:
    `node benchmark/since.mjs --run RUN`. It builds three games with that program and with the one on npm, in turns, on one core, and takes
-   a few minutes. GitHub's machines are too noisy for it.
+   a few minutes.
    - Exit 0, not slower: go on.
    - Exit 1, slower by more than 3 %: find the cause and repair it. Or the coordinator accepts it, and the figure goes under
      `## VERSION` in `CHANGELOG.md`.

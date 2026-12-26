@@ -125,6 +125,20 @@ node benchmark/since.mjs --level DIR                                            
 - Drawn from kept builds, with these turns a level program is called slower in 2 to 4 of 100 games, and one that is 3 % slower is called level in
   as many at most.
 
+GitHub's machines can tell it too, and so without the settings of ours. `.github/workflows/level.yml` does the same there, in several jobs, and
+fails when the program is not level or that is not known:
+
+```sh
+gh workflow run level.yml -f new="--run RUN" -f against=VERSION   # or new="--npm VERSION"; -f jobs=2 for a first look
+```
+
+- Each job gets another machine and is compared within itself: 48 turns of the four games, in 4 to 7 minutes. It says processor, protections of the
+  kernel, large pages and page faults, as what a page fault costs differs between them.
+- A program against itself came out within 0.4 % in every one of four jobs, and within 0.2 % in all together. But of a program that is slower, two
+  machines with the same processor said 6.0 and 7.1 %. So four jobs are the rule. Two are enough for a first
+  look, but not when that comes out between 0.5 and 2.5 %.
+- Each job takes one of the 20 places that all our checks share.
+
 The two programs are to be built the same way: that of npm has profile data, which a plain `blood build --release` has not. With
 `--run` they are.
 
