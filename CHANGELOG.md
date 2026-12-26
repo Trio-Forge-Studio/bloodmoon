@@ -1,10 +1,5 @@
 # Changelog
 
-## 0.1.0-alpha.7
-
-- Interfaces that share what they extend, as when each of many levels has two that extend the level below, are checked at once. Each level
-  doubled the time: 18 levels took 5 seconds, and with 40 Bloodmoon never ended.
-
 ## 0.1.0-alpha.6
 
 - Larger projects build faster: Bloodmoon now checks a program on one to three cores, by its size, on every system. Until now
