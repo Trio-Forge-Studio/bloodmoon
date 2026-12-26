@@ -12,11 +12,12 @@ pub struct Ahead {
     /// Trees of an earlier build, by path. They stand for files that still have the same text.
     kept: Map<str, syntax.Ast>
     next: std.sync.Atomic<u64>
+    pub clocks: std.sync.Mutex<Vec<str>>
 }
 
 /// Declarations and JSON files are read in ways of their own.
 pub fn Ahead.new(paths: Vec<str>, move kept: Map<str, syntax.Ast>) -> Ahead {
-    Ahead { paths: [p.clone() for p in paths if source_ext(p) == ".ts" || source_ext(p) == ".tsx"], kept: move kept, next: std.sync.Atomic.new(0) }
+    Ahead { paths: [p.clone() for p in paths if source_ext(p) == ".ts" || source_ext(p) == ".tsx"], kept: move kept, next: std.sync.Atomic.new(0), clocks: std.sync.Mutex.new([]) }
 }
 
 /// What came of a file.
@@ -36,9 +37,14 @@ pub fn Ahead.work_beside(w: Ahead, cores: u64) -> Vec<Vec<Read>> needs { std.sys
 /// whoever needs it reads it again, and says why.
 pub fn Ahead.work(w: Ahead) -> Vec<Read> needs { std.sys.Fs } {
     let out: Vec<Read> = []
+    let k0 = std.perf.now_ns()
     loop {
         let i = w.next.fetch_add(1, .Relaxed)
-        if i >= w.paths.len() { return move out }
+        if i >= w.paths.len() {
+            let said = span("read and parse own files", k0)
+            w.clocks.with { mut c => c.push(said.clone()) }
+            return move out
+        }
         let read = w.read(i)
         if move read is .Some(what) { out.push(move what) }
     }
@@ -104,14 +110,13 @@ pub fn trees_after(mut a: syntax.Ast, count: u64, changed: Map<str, str>) -> Map
     out
 }
 
-pub fn clock(name: str, from: u64) -> str { "clock $name ( ${(std.perf.now_ns() - from) / 1000000} ms )" }
-
 /// Writes files, by path and text, as `put_file` does. They are compared side by side,
 /// and written one after the other, in order.
 pub fn put_files(files: Vec<(str, str)>, cores: u64) -> str needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let k0 = std.perf.now_ns()
     let same = std.tasks.par_map_dynamic(files, share_of(files.len(), cores)) { f => holds(f.0, f.1) }
-    let said = clock("compare with what is there", k0)
+    let said = span("compare with what is there", k0)
+    let k1 = std.perf.now_ns()
     // A path can be there twice, and then what was found of it no longer holds.
     let written: Set<str> = Set.new()
     for i in 0..files.len() {
@@ -119,7 +124,7 @@ pub fn put_files(files: Vec<(str, str)>, cores: u64) -> str needs { std.sys.Fs, 
         let _ = written.insert(rojo.key(files[i].0))
         write_file(files[i].0, std.bytes.of_str(files[i].1))?
     }
-    said
+    "$said\n${span("write", k1)}"
 }
 
 /// Whether the file at `path` holds `text`.

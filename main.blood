@@ -46,10 +46,16 @@ priv fn compile_project(args: Vec<str>, move style: report.Style) -> u8 needs { 
     let k0 = std.perf.now_ns()
     let me = project.own_stamp()
     let k1 = std.perf.now_ns()
-    let said = project.build_again(words, ".", style, move me, .None)
+    let state = project.no_time()
+    let said = provide { project.Timed(state.share()) } { project.build_again(words, ".", style, move me, .None) }
     let k2 = std.perf.now_ns()
-    if said.text != "" || !said.is_ok { let _ = project.tell(said.text) }
-    if words.contains("--verbose") { let _ = project.tell("clock own stamp ( ${(k1 - k0) / 1000000} ms )\nclock tell ( ${(std.perf.now_ns() - k2) / 1000000} ms )\nclock main ( ${(std.perf.now_ns() - k0) / 1000000} ms )") }
+    if !words.contains("--verbose") {
+        if said.text != "" || !said.is_ok { let _ = project.tell(said.text) }
+        return if said.is_ok { 0 } else { 1 }
+    }
+    let stamp = project.span_on("own stamp", k0, k1 - k0, std.perf.thread_id())
+    let _ = project.tell(project.clear_clocks("$stamp\n${said.text}\n${project.all_spent(move state)}", k0))
+    let _ = project.tell(project.clear_clocks("${project.span("tell", k2)}\n${project.span("all of the program", k0)}", k0))
     if said.is_ok { 0 } else { 1 }
 }
 

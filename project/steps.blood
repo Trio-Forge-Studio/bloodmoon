@@ -19,17 +19,33 @@ priv struct Step {
 /// add to it. Empty when nobody asks, and then the clock is not read.
 pub struct Stopwatch { took: Vec<std.sync.Atomic<u64>> = [], marks: Vec<std.sync.Atomic<u64>> = [] }
 
-pub fn Stopwatch.mark(w: Stopwatch, at: u64) needs { std.sys.Clock } {
+/// Where the core of a mark stands, after all marks.
+const CORES: u64 = 200
+
+pub fn Stopwatch.mark(w: Stopwatch, at: u64) {
     let all = w.marks.view_of()
-    if at < all.len() { all[at].store(std.sys.Clock.now(), .Relaxed) }
+    if at >= all.len() { return }
+    all[at].store(std.perf.now_ns(), .Relaxed)
+    all[CORES + at].store(std.perf.thread_id(), .Relaxed)
 }
 
-pub fn Steps.marks(mut s: Steps, notes: Problems, w: Stopwatch, from: u64) {
+/// Says what lies between the marks, each on the core that ran it.
+pub fn Steps.marks(mut s: Steps, notes: Problems, w: Stopwatch) {
     if !s.is_on { return }
+    let spans: Vec<(str, u64, u64)> = [("bind", 0, 1), ("draw the flow", 1, 2), ("start the checker", 2, 3), ("check", 3, 4), ("complete", 4, 5), ("copy the checker for group 2", 3, 10), ("wait for the other groups", 11, 12), ("complete group 1", 12, 13), ("join the groups", 14, 198), ("past of", 195, 196)]
+    for g in 0..18 {
+        let at = 10 + 10 * g
+        spans.push(("check group ${g + 1}", at, at + 1))
+        spans.push(("lower group ${g + 1}", at + 3, at + 4))
+        if g == 0 { continue }
+        spans.push(("complete group ${g + 1}", at + 1, at + 3))
+        spans.push(("copy the checker for group ${g + 2}", at + 5, at))
+    }
     let all = w.marks.view_of()
-    for i in 0..all.len() {
-        let at = all[i].load(.Relaxed)
-        if at > 0 { s.say(notes, timed("clock mark $i", at - from)) }
+    for one in spans {
+        let from = all[one.1].load(.Relaxed)
+        let to = all[one.2].load(.Relaxed)
+        if from > 0 && to >= from { s.say(notes, span_on(one.0, from, to - from, all[CORES + one.2].load(.Relaxed))) }
     }
 }
 
@@ -39,14 +55,14 @@ pub fn Steps.say(mut s: Steps, notes: Problems, text: str) {
 }
 
 /// The time to give to [[Steps.done]], or 0 when nobody asks.
-pub fn Steps.now(s: Steps) -> u64 needs { std.sys.Clock } { if s.is_on { std.sys.Clock.now() } else { 0 } }
+pub fn Steps.now(s: Steps) -> u64 { if s.is_on { std.perf.now_ns() } else { 0 } }
 
 /// Says a step that began at `from`.
-pub fn Steps.done(mut s: Steps, notes: Problems, text: str, from: u64) needs { std.sys.Clock } {
-    if s.is_on { s.say(notes, timed(text, std.sys.Clock.now() - from)) }
+pub fn Steps.done(mut s: Steps, notes: Problems, text: str, from: u64) {
+    if s.is_on { s.say(notes, if text.starts_with("clock ") { span(text[6..].clone(), from) } else { timed(text, std.perf.now_ns() - from) }) }
 }
 
-priv fn timed(text: str, took: u64) -> str { "$text ( ${took / 1000000} ms )" }
+priv fn timed(text: str, took: u64) -> str { "$text ( ${ms(took)} ms )" }
 
 /// Says the files at `some` of `p`, which were made anew.
 pub fn Steps.files(mut s: Steps, notes: Problems, p: Program, some: Vec<u64>, here: str, w: Stopwatch) {
@@ -80,7 +96,7 @@ pub fn Steps.among(s: Steps, text: str) -> str {
 /// A path as the system writes it.
 pub fn native(path: str) -> str { if std.os.windows() { path.replace("/", "\\") } else { path.clone() } }
 
-pub fn Steps.stopwatch(s: Steps, p: Program) -> Stopwatch { if s.is_on { Stopwatch { took: [std.sync.Atomic.new(0u64) for _ in p.ast.files], marks: [std.sync.Atomic.new(0u64) for _ in 0..200] } } else { Stopwatch {} } }
+pub fn Steps.stopwatch(s: Steps, p: Program) -> Stopwatch { if s.is_on { Stopwatch { took: [std.sync.Atomic.new(0u64) for _ in p.ast.files], marks: [std.sync.Atomic.new(0u64) for _ in 0..400] } } else { Stopwatch {} } }
 
 /// The time to give to [[Stopwatch.stop]], or 0 when nobody asks.
 pub fn Stopwatch.now(w: Stopwatch) -> u64 needs { std.sys.Clock } { if w.took.len() > 0 { std.sys.Clock.now() } else { 0 } }

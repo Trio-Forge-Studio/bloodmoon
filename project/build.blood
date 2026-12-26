@@ -121,6 +121,7 @@ priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.F
             let from = held.steps.now()
             put_include(n.site.include, n.site.ext())?
             held.steps.done(notes, "copy include files", from)
+            held.steps.done(notes, "clock include files", from)
         }
     }
     let wrong = Problems {}
@@ -200,7 +201,7 @@ priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) 
     held.steps.done(notes, "clock before writing", t2)
     let from = held.steps.now()
     let compared = put_files(made.files, site.options.hands())?
-    held.steps.say(notes, compared)
+    for line in compared.lines() { held.steps.say(notes, line) }
     if made.files.len() > 0 { held.steps.done(notes, "writing compiled files", from) }
     let t3 = held.steps.now()
     o.sync()?
@@ -256,21 +257,29 @@ priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> (
         let tree = kept.remove(path)
         if move tree is .Some(one) { read.insert(path.clone(), move one) }
     }
-    if site.options.hands() == 1 { return (library_of(site.config, .Some(roblox), mut held)?, Trees { read: move read, kept: move kept }, move leaving) }
+    if site.options.hands() == 1 {
+        let k = std.perf.now_ns()
+        let known = library_of(site.config, .Some(roblox), mut held)?
+        held.clocks.push(span("packages", k))
+        return (move known, Trees { read: move read, kept: move kept }, move leaving)
+    }
     let own = Ahead.new([f.clone() for f in site.config.files if !unwritten.contains(f) && !read.contains(f) && !leaving.has(f)], move kept)
     let k0 = std.perf.now_ns()
     let (known, found) = scope {
         let rest = fork { own.work_beside(site.options.hands()) }
         let known = try library_of(site.config, .Some(roblox), mut held)
-        held.clocks.push(clock("beside: packages read", k0))
+        held.clocks.push(span("packages", k0))
         let mine = if known is .Ok(_) { own.work() } else { [] }
-        held.clocks.push(clock("beside: own files parsed here", k0))
+        let k1 = std.perf.now_ns()
         let found = std.tasks.Task.join_ok(move rest)
-        held.clocks.push(clock("beside: own files parsed by all", k0))
+        held.clocks.push(span("wait for own files", k1))
+        held.clocks.append_move(own.clocks.with { mut c => std.mem.take(mut c) })
         found.push(move mine)
         (move known, move found)
     }
+    let k2 = std.perf.now_ns()
     let trees = own.trees(move found)
+    held.clocks.push(span("gather the trees", k2))
     match move known {
         .Ok(all) => {
             for path in [p.clone() for p in read.keys_view()] {
@@ -323,7 +332,7 @@ priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, tra
     let t1 = held.steps.now()
     let (known, ahead, leaving) = begin_reading(site, unwritten, mut held)?
     for line in std.mem.take(mut held.clocks) { held.steps.say(notes, line) }
-    held.steps.done(notes, "clock begin reading (packages)", t1)
+    held.steps.done(notes, "clock all of the reading ahead", t1)
     let given = known.0.files.len()
     let finder = Finder.new(c)
     finder.others = behind.others.clone()
@@ -361,7 +370,7 @@ priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, tra
     let t2 = held.steps.now()
     let p = read_program(c, mut finder, move known.0, move known.1, Map.new(), false, move ahead, Leaving {})?
     held.steps.done(notes, "clock read program", t2)
-    for i in 0..p.clocks.len() { held.steps.say(notes, "clock reading ${["files", "parse", "join", "find", "packages after", "links", "turns", "-"][i]} ( ${p.clocks[i] / 1000000} ms )") }
+    for i in 0..p.clocks.len() { if held.steps.is_on && p.clocks[i].0 > 0 { held.steps.say(notes, "${span_on("reading, ${["files", "parse", "join", "find", "packages after", "links", "turns"][i]}", p.clocks[i].0, p.clocks[i].1, std.perf.thread_id())} sum") } }
     let made = try compile_program(site, behind, translator, again, given, mut p, mut finder, mut held, mut o, mut notes, mut secrets)
     let t3 = held.steps.now()
     if made is .Ok(_) && std.mem.replace(mut p.built, .None) is .Some(built) { held.built.insert(c.path.clone(), built) }
@@ -541,8 +550,8 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let unsure: Set<u64> = Set.new()
     let checker = match move grouped {
         .Some(.Done(files)) => {
-            held.steps.done(notes, "clock groups", c3)
-            held.steps.marks(notes, w, c3)
+            held.steps.done(notes, "clock all of the groups", c3)
+            held.steps.marks(notes, w)
             let c4 = held.steps.now()
             held.steps.files(notes, p, [f.file for f in files if f.stays is .None], site.here, w)
             for n in 0..files.len() {
@@ -576,8 +585,8 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         // Those of a part are in the order roblox-ts compiles them in after this edit, as all are in a full build.
         _ => check_timed(p.ast, if is_part { order.clone() } else { checked_in_turn(p.ast, order) }, w)
     }
-    held.steps.done(notes, "clock one checker", c3)
-    held.steps.marks(notes, w, c3)
+    held.steps.done(notes, "clock all of the check", c3)
+    held.steps.marks(notes, w)
     let c5 = held.steps.now()
     let found = placed(checker.diags, mut wrong)
     // Only the files being compiled may not silence TypeScript.
