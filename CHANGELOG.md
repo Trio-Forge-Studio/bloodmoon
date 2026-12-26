@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-alpha.7
+
+- Interfaces that share what they extend, as when each of many levels has two that extend the level below, are checked at once. Each level
+  doubled the time: 18 levels took 5 seconds, and with 40 Bloodmoon never ended.
+
 ## 0.1.0-alpha.6
 
 - Larger projects build faster: Bloodmoon now checks a program on one to three cores, by its size, on every system. Until now
@@ -14,8 +19,6 @@
   This repairs the known fault of 0.1.0-alpha.4 and 0.1.0-alpha.5.
 - An interface that needs its own members to know what it extends, as `interface Own extends Base<Own["k"]> { k: 1 }`, is an error, as
   with roblox-ts: "Type 'Own' recursively references itself as a base type." It made Bloodmoon crash, or was not told.
-- Interfaces that share what they extend, as when each of many levels has two that extend the level below, are checked at once. Each level
-  doubled the time: 18 levels took 5 seconds, and with 40 Bloodmoon never ended.
 - `void & {}`, also written `NonNullable<void>`, and `void & { mark: 1 }` are types of their own and no longer `never`, and
   `Required` takes `void` away with `undefined`, as in TypeScript. With Flamework, a guard for such a type was an error or refused
   `nil`, and one for `Required<{ a?: void }>` asked that `a` is `nil`.
