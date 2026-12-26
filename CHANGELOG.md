@@ -2,6 +2,12 @@
 
 ## 0.1.0-alpha.6
 
+- Larger projects build faster: Bloodmoon now checks a program on one to three cores, by its size, on every system. Until now
+  Linux used one, and Windows several only for larger projects. **It takes more memory for that.** Against one core, a full build on
+  Linux took 23 % less time with 37 % more memory for a game of 195 files, 33 % less with 32 % more for 594 files, and 37 %
+  less with 25 % more for 2,401 files. Smaller projects still take one core, below a hundred files or so.
+  With Flamework most projects gain little or nothing, because Flamework's own step has to look at the whole program first, on
+  one core, and that leaves little to share out. The Luau and the errors stay the same, and `--cores 1` works on one core as before.
 - An interface or a class may ask for its own members inside a mapped type in what it extends, as
   `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`. That member was `never`, and for a class there was a false
   error, "Type 'Own' recursively references itself as a base type." `Own[number]` in there is no false error TS2537 any more either.
