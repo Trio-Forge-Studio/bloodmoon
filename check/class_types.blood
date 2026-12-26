@@ -266,6 +266,7 @@ priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, gi
     // TypeScript takes one of several classes, and then gives the class nothing of any.
     if c.t.is_union(ctor) { return NEVER }
     let made: Option<u32> = .None
+    let others: Vec<u32> = []
     let .Extends { expr, .. } = a.nodes[node].data else { return NEVER }
     for s in sigs {
         let formal = c.t.sigs[s].type_params.clone()
@@ -273,10 +274,7 @@ priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, gi
         let raw = c.ret_of(a, s)
         let ret = c.subst(a, raw, formal, all)
         if made is .Some(first) {
-            if ret != first && !(c.t.kinds[ctor] is .Param { .. }) && !c.identical(a, ret, first) {
-                c.report(expr, 2510, "Base constructors must all have the same return type.")
-                break
-            }
+            if ret != first && !(c.t.kinds[ctor] is .Param { .. }) { others.push(ret) }
             continue
         }
         let low = c.reduced(a, ret)
@@ -287,7 +285,10 @@ priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, gi
         }
         made = .Some(ret)
     }
-    if made is .Some(ty) { return ty }
+    if made is .Some(ty) {
+        if others.len() > 0 { c.ops.also_made.insert(node, move others) }
+        return ty
+    }
     c.report(node, 2508, "No base constructor has the specified number of type arguments.")
     NEVER
 }
