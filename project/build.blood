@@ -177,6 +177,7 @@ priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut not
 
 /// Builds the project at `at`, after those it refers to.
 priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    held.make_room()
     let site = nodes[at].site.clone()
     // roblox-ts has the paths of the others from TypeScript, which writes them with slashes.
     held.steps.say(notes, "Building project: ${if at + 1 == nodes.len() { native(site.config.path) } else { site.config.path.clone() }}")
@@ -366,7 +367,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let overwritten: Vec<str> = []
     for i in p.order {
         o.add_source(translator, p.ast.files[i].path)?
-        if !c.declares() { continue }
+        if !c.declares() || p.outside.contains(p.ast.files[i].path) { continue }
         let to = declarations_path(c, p, i)
         o.add(to, p.ast.files[i].path)?
         // The map of the last build is no leftover.
@@ -381,7 +382,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         wrong.settle()?
     }
 
-    let router = routes_of(site, translator, p.shown, std.mem.take(mut o.resolver), mut notes)?
+    let router = routes_of(site, translator, take_shown(mut p), std.mem.take(mut o.resolver), mut notes)?
     router.others = behind.luau.clone()
     // roblox-ts stops at these, and goes on with what is wrong so far.
     let apart = misplaced(router, site, p)
@@ -400,7 +401,8 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
 
     for i in p.order {
         let f = p.ast.files[i].clone()
-        if c.text("rootDir") != "" && !rojo.is_under(f.path, c.text("rootDir")) {
+        let is_outside = p.outside.contains(f.path)
+        if !is_outside && c.text("rootDir") != "" && !rojo.is_under(f.path, c.text("rootDir")) {
             let why = "File '${f.path}' is not under 'rootDir' '${c.text("rootDir")}'. 'rootDir' is expected to contain all source files."
             if p.asked.lookup(f.path) is .Some(spec) {
                 let by = p.ast.files[p.ast.file_of(spec)].clone()
@@ -409,7 +411,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
                 wrong.say("error TS6059: $why")
             }
         }
-        if c.is_on("composite") && !c.files.contains(f.path) {
+        if !is_outside && c.is_on("composite") && !c.files.contains(f.path) {
             not_listed(p, c, f.path, mut wrong)
         }
         if c.text("jsx") == "" { needs_jsx_for(p.ast, i, mut wrong) }
@@ -459,7 +461,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             if move left is .Some(some) {
                 early = std.mem.take(mut some.early)
                 // Only these are looked at by their paths after this.
-                if onward.is_on || !held.is_partial { went_on = go_on(mut p, move some, c, mut finder, turns, done.changed, early, mut router, site.options, held.steps, held.looks_deep, mut first_took) }
+                if onward.is_on || !held.is_partial { went_on = go_on(mut p, move some, c, mut finder, turns, done.changed, early, mut router, site.options, mut held, mut first_took) }
                 held.went_on = went_on is .Some(_)
                 if held.went_on && p.before > 0 { held.brought = [f.first for f in p.ast.files[p.before..] if f.origin is .Package].len() }
             }
@@ -489,8 +491,9 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
                 made.files.push((to, p.ast.files[i].text.clone()))
             }
         }
+        // Who went on has what is new in it.
+        if went_on is .None { router.shown = take_shown(mut p) }
         if onward.is_on { held.spare(c.path, p, router, mut onward) }
-        if went_on is .None { router.shown = p.shown.clone() }
         p.origins = std.mem.replace(mut done.origins, Map.new())
         p.built = built.clone()
         wrong.join(p.problems)
@@ -507,12 +510,12 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     held.anew = order.len()
     let has_gone_on = went_on is .Some(_)
     let kept: Option<Vec<Lowered>> = if has_gone_on { move went_on } else if !onward.is_on && now is .Some(known) { held.remake(c.path, known, p, router, site.options, w) } else { .None }
-    if kept is .None && early.len() > 0 && wrong.is_clear() { kept = lower_rest(p, order, early, seen, router, site.options, w) }
+    if kept is .None && early.len() > 0 && wrong.is_clear() { kept = lower_rest(p, order, early, seen, router, site.options, w, mut held) }
     if kept is .None && p.ast.leaves_some() { fail stop("a file without its tree is needed") }
     // Declarations name the parts of unions, in the order one checker makes them.
     let grouped = match move kept {
         .Some(files) => Option.Some(Grouped.Done(move files))
-        .None => if c.declares() || is_part && !is_most(p.ast, set_of(order), site.options.cores) || !wrong.is_clear() { Option<Grouped>.None } else if is_beside {
+        .None => if c.declares() || is_part && !is_most(p.ast, set_of(order), site.options, std.tasks.Tasks.width()) || !wrong.is_clear() { Option<Grouped>.None } else if is_beside {
             let (past, out) = past_beside(site, p, router, order, w)
             now = .Some(move past)
             move out
@@ -552,7 +555,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         }
         .Some(.Checked(all)) => move all
         // Those of a part are in the order roblox-ts compiles them in after this edit, as all are in a full build.
-        _ => check_timed(p.ast, if is_part { order.clone() } else { checked_in_turn(p.ast, order) }, w)
+        _ => check_timed(p.ast, if is_part { order.clone() } else { checked_in_turn(p.ast, order) }, c.declares(), w)
     }
     let found = placed(checker.diags, mut wrong)
     // Only the files being compiled may not silence TypeScript.
@@ -568,7 +571,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         let own = report.sorted(report.before_lowering(p.ast, i, found, site.options.comment_directives))
         let is_told = own.len() > 0 && before.tell(p.ast.files[i].path, site.options, mut wrong)
         if !is_told { wrong.add(p.ast, own) }
-        if c.declares() && !is_told { checker = declared.write(move checker, c, p, i, mut wrong) }
+        if c.declares() && !is_told { checker = declared.write(move checker, c, p, router, i, mut wrong) }
         if !wrong.is_clear() { continue }
         let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, site.options))
         w.stop(i, from)
@@ -600,6 +603,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     }
     // Nothing else is left in it.
     notes.join(wrong)
+    held.leave(move checker)
     made
 }
 
@@ -691,12 +695,12 @@ priv fn needs_jsx(a: syntax.Ast, at: u64, mut wrong: Problems) {
 }
 
 /// Works out where everything goes in Roblox. `known` is the project's Rojo project, if it was read.
-priv fn routes_of(site: Site, translator: rojo.Translator, shown: Map<str, str>, known: Option<rojo.Resolver>, mut notes: Problems) -> Router needs { std.sys.Fs } fails { Refused } {
+priv fn routes_of(site: Site, translator: rojo.Translator, move shown: Map<str, str>, known: Option<rojo.Resolver>, mut notes: Problems) -> Router needs { std.sys.Fs } fails { Refused } {
     let resolver = known.clone() ?? read_rojo(site)?
     for w in resolver.warnings { notes.say(w) }
     let kind = site.options.kind ?? (if site.is_package { Kind.Package } else if resolver.is_game { Kind.Game } else { Kind.Model })
     let r = Router {
-        kind, translator: translator.clone(), resolver: move resolver, shown: shown.clone(), dir: site.config.dir.clone(),
+        kind, translator: translator.clone(), resolver: move resolver, shown: move shown, dir: site.config.dir.clone(),
         modules: site.modules.clone(), type_roots: site.config.list("typeRoots"), is_printed: site.config.transformers.len() > 0, cuts_end: site.config.entry(FLAMEWORK) is .Some(_),
         no_comments: site.config.is_on("removeComments")
     }

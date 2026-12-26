@@ -1,0 +1,42 @@
+namespace project
+
+// What a package is found by can lead to sources: those of the package, or of a folder beside the project that
+// it is a link to. roblox-ts compiles them too, and leaves their Luau beside them. They belong to the package: they
+// may be outside `rootDir`, and nothing declares them.
+
+/// The files that only packages lead to, once everything is followed.
+pub fn Reader.outside(mut r: Reader) -> Set<str> needs { std.sys.Fs } {
+    let out: Set<str> = Set.new()
+    // Nearly every project has no such source.
+    if !(r.order.any { i => !is_listed(r.options, r.ast.files[i].path) }) { return out }
+    let leads: Map<str, Vec<str>> = Map.new()
+    for l in r.links {
+        if l.to.shown.contains("/node_modules/") { continue }
+        let all = leads.lookup(l.from) ?? []
+        all.push(l.to.real.clone())
+        leads.insert(l.from.clone(), move all)
+    }
+    let next = r.options.files.clone()
+    // So do the declarations the project names itself.
+    let begins = r.loader.first_files()
+    for f in r.loader.files {
+        if !f.path.contains("/node_modules/") && !begins.contains(f.path) { next.push(f.path.clone()) }
+    }
+    for path in r.loader.modules {
+        if !path.contains("/node_modules/") && !begins.contains(path) { next.push(path.clone()) }
+    }
+    let inside: Set<str> = Set.new()
+    while next.len() > 0 {
+        let path = next.pop() ?? ""
+        if !inside.insert(path.clone()) { continue }
+        for to in leads.lookup(path) ?? [] { next.push(to.clone()) }
+    }
+    for i in r.order {
+        let path = r.ast.files[i].path.clone()
+        if !inside.contains(path) { let _ = out.insert(move path) }
+    }
+    out
+}
+
+/// Whether the source at `path` is where those of the project are.
+priv fn is_listed(c: Config, path: str) -> bool { c.text("rootDir") != "" && rojo.is_under(path, c.text("rootDir")) && !path.contains("/node_modules/") }
