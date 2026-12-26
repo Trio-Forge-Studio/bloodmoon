@@ -26,18 +26,38 @@ pub fn Bound.joins_param(mut b: Bound, a: syntax.Ast, name: u32, decl: u32) -> b
 /// the type of the first. Answers whether that is what it is.
 pub fn Checker.repeats_var(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
     let .Decl { name, .. } = a.nodes[id].data else { return false }
-    let .Ident(text) = a.nodes[name].data else { return false }
+    if !(a.nodes[name].data is .Ident(_)) { return false }
     let sym = c.b.of[name]
     if sym == NO_SYM || !is_repeated_var(a, id, c.b.syms[sym].decls[0]) { return false }
     let first = c.symbol_type(a, sym)
     c.declare_names(a, id)
     let own = c.sym_ty.lookup(sym) ?? first
     c.sym_ty.insert(sym, first)
+    c.expect_as_first(a, name, first, own)
+    true
+}
+
+/// Whether the variable `sym` that the name `name` of a pattern declares was declared before. It keeps the type
+/// it has, which `own` must be too.
+pub fn Checker.repeats_in_pattern(mut c: Checker, a: syntax.Ast, name: u32, sym: u32, own: u32) -> bool {
+    let item = a.parent(name)
+    if !(a.nodes[item].data is .PatItem { .. }) || !is_repeated_var(a, item, c.b.syms[sym].decls[0]) { return false }
+    let first = c.symbol_type(a, sym)
+    c.expect_as_first(a, name, first, own)
+    true
+}
+
+/// Whether the first declaration of `sym` is the one that `name` is part of.
+pub fn Checker.begins_in(c: Checker, a: syntax.Ast, sym: u32, name: u32) -> bool {
+    let first = c.b.syms[sym].decls[0]
+    !is_repeated_var(a, name, first) || root_of(a, first) == root_of(a, a.parent(name))
+}
+
+/// Reports the name of a variable that is declared with the type `own`, and before with the type `first`.
+priv fn Checker.expect_as_first(mut c: Checker, a: syntax.Ast, name: u32, first: u32, own: u32) {
     // One without a type takes any.
     let whole = if first == AUTO { ANY } else { first }
-    if own == AUTO { own = ANY }
-    if whole != ERROR && own != ERROR && !c.identical(a, whole, own) {
-        c.report(name, 2403, "Subsequent variable declarations must have the same type.  Variable '$text' must be of type '${c.shown(a, whole)}', but here has type '${c.shown(a, own)}'.")
-    }
-    true
+    let given = if own == AUTO { ANY } else { own }
+    if whole == ERROR || given == ERROR || c.identical(a, whole, given) { return }
+    c.report(name, 2403, "Subsequent variable declarations must have the same type.  Variable '${a.text(name)}' must be of type '${c.shown(a, whole)}', but here has type '${c.shown(a, given)}'.")
 }
