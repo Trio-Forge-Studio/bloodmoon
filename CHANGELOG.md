@@ -17,6 +17,8 @@
   `nil`, and one for `Required<{ a?: void }>` asked that `a` is `nil`.
 - The guard for `NonNullable<Enum.Axis>` lists the items of the enum, as with roblox-ts. It took any item of it, also one that a later
   Roblox adds.
+- The types of a package may be its source, or lead to it, as with a package linked from a folder beside the project. As with
+  roblox-ts, that source is compiled too, and its Luau put beside it. It was refused.
 - `bloodmoon lint` has two more of typescript-eslint's rules that ask for types, off until you name them:
   `no-unsafe-enum-comparison` finds an enum compared with a plain number or text, and `switch-exhaustiveness-check` a `switch`
   that leaves out a value of its type.
