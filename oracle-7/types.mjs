@@ -1,6 +1,8 @@
 // node oracle-7/types.mjs CONFIG [FILE.ts...]             what TypeScript 7.1.2 makes of a project
 // node oracle-7/types.mjs --compare CONFIG [FILE.ts...]   where that is another than of 5.9.3
 //   --with 5|6|7       another compiler than 7.1.2
+//   --errors           only the errors
+//   --each             each file a program of its own, only the errors, by 7.1.2: what one says never hangs on another
 //   --library-as-is    without the lines of library.mjs, which 6.0.3 and 7.1.2 get otherwise
 //
 // CONFIG is the project's tsconfig.json, FILE.ts files of it; without any, all it compiles. A line is
@@ -22,11 +24,13 @@ import { parsed, translated } from "./settings.mjs";
 const args = process.argv.slice(2);
 const flag = name => args.includes(name) && args.splice(args.indexOf(name), 1).length > 0;
 const comparing = flag("--compare");
+const each = flag("--each");
+const onlyErrors = flag("--errors") || each;
 const asIs = flag("--library-as-is");
 const at = args.indexOf("--with");
 const version = at < 0 ? "7" : args.splice(at, 2)[1];
-if (args.length === 0 || !["5", "6", "7"].includes(version)) {
-	console.error("node oracle-7/types.mjs [--compare] [--with 5|6|7] [--library-as-is] CONFIG [FILE.ts...]");
+if (args.length === 0 || !["5", "6", "7"].includes(version) || (each && (comparing || version !== "7"))) {
+	console.error("node oracle-7/types.mjs [--compare] [--with 5|6|7] [--errors] [--each] [--library-as-is] CONFIG [FILE.ts...]");
 	process.exit(2);
 }
 const slashes = file => file.replaceAll("\\", "/");
@@ -41,12 +45,23 @@ const NO_TRUNCATION = five.TypeFormatFlags.NoTruncation;
 /** Whether `file` is compiled, and asked for. */
 const compiled = file => !/\.d\.[cm]?ts$|\.json$/.test(file) && !file.includes("/node_modules/") && (only.length === 0 || only.includes(file));
 
+const libraries = new Map();
 /** `{ program, checker }` of TypeScript 5.9.3 or 6.0.3, with the lines of library.mjs or not. */
 function opened(ts, { fileNames, options }, lines) {
 	const settings = { ...options, incremental: undefined, tsBuildInfoFile: undefined, composite: undefined };
 	const host = ts.createCompilerHost(settings, true);
 	const { readFile, getSourceFile } = host;
-	if (lines) {
+	if (each) {
+		// The declarations are read once for all the programs of the same settings.
+		const key = JSON.stringify(settings);
+		if (!libraries.has(key)) libraries.set(key, new Map());
+		const library = libraries.get(key);
+		host.getSourceFile = (file, target, ...more) => {
+			if (compiled(file)) return getSourceFile.call(host, file, target, ...more);
+			if (!library.has(file)) library.set(file, lines && isIterable(file) ? ts.createSourceFile(file, iterable(file), target, true) : getSourceFile.call(host, file, target, ...more));
+			return library.get(file);
+		};
+	} else if (lines) {
 		host.readFile = file => (isIterable(file) ? iterable(file) : readFile.call(host, file));
 		host.getSourceFile = (file, target, ...more) =>
 			isIterable(file) ? ts.createSourceFile(file, iterable(file), target, true) : getSourceFile.call(host, file, target, ...more);
@@ -70,10 +85,10 @@ function places(program) {
 }
 
 /** What a compiler says: `types`, one for each place, and `errors`. */
-const old = (ts, { program, checker }, all) => {
+const old = (ts, { program, checker }, all, only) => {
 	// The errors first: some types are only known, or endless, where TypeScript met them first.
-	const errors = [...program.getOptionsDiagnostics(), ...program.getGlobalDiagnostics()];
-	for (const file of program.getSourceFiles()) errors.push(...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file));
+	const errors = only ? [] : [...program.getOptionsDiagnostics(), ...program.getGlobalDiagnostics()];
+	for (const file of only ? [program.getSourceFile(only)] : program.getSourceFiles()) errors.push(...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file));
 	const nodes = new Map();
 	const same = ({ file, start }) => {
 		if (!nodes.has(file.fileName)) {
@@ -97,18 +112,22 @@ const old = (ts, { program, checker }, all) => {
 /** The text of an error of 7 with what explains it, in one line. */
 const whole = d => [d.text, ...(d.messageChain ?? []).map(whole)].join(" ");
 
-function seven(all) {
-	const { json, notes } = translated(five, config);
-	for (const n of notes) console.error(`settings: ${n}`);
+const forSeven = version === "7" ? translated(five, config) : undefined;
+for (const n of forSeven?.notes ?? []) console.error(`settings: ${n}`);
+/** The settings with only these files, or all. */
+const having = (json, file) => (file ? JSON.stringify({ ...JSON.parse(json), files: [`./${path.posix.relative(dir, file)}`] }) : json);
+
+function seven(all, file) {
+	const json = having(forSeven.json, file);
 	// The settings are a file that is only told, beside the project's own.
 	const told = path.posix.join(dir, "tsconfig.oracle-7.json");
 	const api = new API({
 		cwd: dir,
 		fs: {
 			directoryExists: serverFS.useOS,
-			fileExists: file => (slashes(file) === told ? true : serverFS.useOS),
+			fileExists: f => (slashes(f) === told ? true : serverFS.useOS),
 			getAccessibleEntries: serverFS.useOS,
-			readFile: file => (slashes(file) === told ? json : !asIs && isIterable(file) ? iterable(file) : serverFS.useOS),
+			readFile: f => (slashes(f) === told ? json : !asIs && isIterable(f) ? iterable(f) : serverFS.useOS),
 			realpath: serverFS.useOS,
 			stat: serverFS.useOS,
 			writeFile: serverFS.noop,
@@ -118,12 +137,10 @@ function seven(all) {
 	try {
 		const project = api.createSnapshot({ openProjects: [told] }).getProjects()[0];
 		const { program, checker } = project;
-		const errors = [
-			...program.getProgramDiagnostics(),
-			...program.getGlobalDiagnostics(),
-			...program.getSyntacticDiagnostics(),
-			...program.getSemanticDiagnostics(),
-		];
+		// Of one file, as roblox-ts asks: the errors of the library are not looked for then.
+		const errors = file
+			? [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)]
+			: [...program.getProgramDiagnostics(), ...program.getGlobalDiagnostics(), ...program.getSyntacticDiagnostics(), ...program.getSemanticDiagnostics()];
 		const types = [];
 		for (let i = 0; i < all.length; ) {
 			let end = i;
@@ -141,8 +158,8 @@ function seven(all) {
 }
 
 const own = parsed(five, config);
-const before = opened(five, own, version === "5" && !asIs && !comparing);
-const all = places(before.program);
+const before = each ? undefined : opened(five, own, version === "5" && !asIs && !comparing);
+const all = onlyErrors ? [] : places(before.program);
 
 /** What 6.0.3 is told and 7 cannot be: what the project says, or 5.9.3 where it says nothing. */
 const { esModuleInterop = false, target = 1, downlevelIteration } = own.options;
@@ -152,9 +169,9 @@ const its = { esModuleInterop, target: Math.max(target, 1), downlevelIteration }
  * What 7 says, `now`, mended with 6.0.3, which still knows what 7 dropped: what `esModuleInterop` changes when it is off, and a target
  * of ES5, the helpers that are missing, and all of a file that has TS2497, `import * as f` of `export =` a function or class.
  */
-function mended(now) {
-	const right = askSix(its);
-	const on = its.esModuleInterop && its.target > 1 ? right : askSix({ ...its, esModuleInterop: true, target: Math.max(its.target, 2) });
+function mended(now, file) {
+	const right = askSix(its, file);
+	const on = its.esModuleInterop && its.target > 1 ? right : askSix({ ...its, esModuleInterop: true, target: Math.max(its.target, 2) }, file);
 	const key = e => `${slashes(e.file ?? "")} ${e.start} ${e.code}`;
 	const [with_, without] = [on, right].map(a => new Set(a.errors.map(key)));
 	const refused = new Set(right.errors.filter(e => e.code === 2497).map(e => slashes(e.file)));
@@ -172,13 +189,34 @@ const ask = () => {
 	return askSix(its);
 };
 
-function askSix(more) {
+function askSix(more, file) {
 	const six = require("typescript-6");
-	const { json, notes } = translated(five, config);
+	const { json, notes } = forSeven ?? translated(five, config);
 	if (version === "6") for (const n of notes) console.error(`settings: ${n}`);
-	const told = six.parseJsonConfigFileContent(JSON.parse(json), six.sys, dir);
+	const told = six.parseJsonConfigFileContent(JSON.parse(having(json, file)), six.sys, dir);
 	// 6.0.3 orders the members of a union as 7 does when it is told to.
-	return old(six, opened(six, { ...told, options: { ...told.options, ...more, ignoreDeprecations: "6.0", stableTypeOrdering: true } }, !asIs), all);
+	return old(six, opened(six, { ...told, options: { ...told.options, ...more, ignoreDeprecations: "6.0", stableTypeOrdering: true } }, !asIs), all, file);
+}
+
+if (each) {
+	for (const file of own.fileNames.map(slashes).filter(compiled)) {
+		const name = path.posix.relative(dir, file);
+		const source = five.createSourceFile(file, five.sys.readFile(file), 99);
+		// 6.0.3 is only asked where `mended` could change something.
+		const asked = its.target === 1 || own.options.importHelpers || (!its.esModuleInterop && /\bfrom\s*["']|\bimport\s*["'(]|\brequire\s*\(/.test(source.text));
+		try {
+			const now = seven([], file);
+			const lines = (asked ? mended(now, file) : now).errors.filter(e => e.file && slashes(e.file) === file).map(e => {
+				const { line, character } = source.getLineAndCharacterOfPosition(e.start);
+				return `${name}:${line + 1}:${character + 1} error TS${e.code}: ${flat(e.text)}`;
+			});
+			for (const l of new Set(lines)) console.log(l);
+		} catch (error) {
+			console.log(`${name}:1:1 error crash: ${flat(error.message).slice(0, 200)}`);
+		}
+	}
+	console.log("each");
+	process.exit(0);
 }
 
 const where = (file, start) => {
