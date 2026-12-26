@@ -11,6 +11,16 @@
   `nil`, and one for `Required<{ a?: void }>` asked that `a` is `nil`.
 - The guard for `NonNullable<Enum.Axis>` lists the items of the enum, as with roblox-ts. It took any item of it, also one that a later
   Roblox adds.
+- `bloodmoon lint` has two more of typescript-eslint's rules that ask for types, off until you name them:
+  `no-unsafe-enum-comparison` finds an enum compared with a plain number or text, and `switch-exhaustiveness-check` a `switch`
+  that leaves out a value of its type.
+- `prefer-nullish-coalescing` of typescript-eslint, off until you name it: it finds `a || b` and `a ? a : b` where `a ?? b` says
+  what is meant. Like the real rule it leaves the change to you.
+- `prefer-optional-chain` of typescript-eslint, off until you name it: it finds `a && a.b` where `a?.b` says the same. It has a fix
+  where the program does the same afterwards, which `docs/lint.md` tells more of.
+- `bloodmoon lint` has `react-hooks/rules-of-hooks`, off until you name it: it finds hooks of React in a condition, in a loop, in
+  a callback, behind an early `return` and outside of a component. It leaves `useEvent` and the like of Matter alone, and knows
+  that the `story` of a UI Labs story is a component.
 
 ## 0.1.0-alpha.5
 
