@@ -66,6 +66,8 @@ priv struct Walk {
     aloud: bool = false
     /// How many pairs of those begin `from` and `to`.
     base: u64 = 0
+    /// Whether what was cut short before is compared anew.
+    again: bool = false
 }
 
 pub struct Relating {
@@ -93,6 +95,8 @@ pub struct Relating {
     priv endless: Set<(u8, u32, u32)> = Set.new()
     /// Those of `done` that came to nothing only because the comparison around them was given up.
     priv cut: Set<u64> = Set.new()
+    /// Whether something `explain` looked at took too many comparisons, so that all of it was given up.
+    pub given_up: bool = false
     /// By interface of the library.
     pub heirs: Map<u32, Heirs> = Map.new()
     /// By member: whether it is the same one in every type that has it.
@@ -146,8 +150,14 @@ pub fn Checker.related(mut c: Checker, a: syntax.Ast, rel: Rel, from: u32, to: u
 /// Whether `from` fits `to` in the sense that is being explained, where the pairs around it do.
 pub fn Checker.fits_told(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
     if from == to { return true }
+    if c.is_endless(c.r.told, from, to) { return false }
+    let rel = c.r.told
     let walk = c.r.begin_aloud()
-    c.related_in(a, move walk, from, to)
+    let outer = std.mem.replace(mut c.r.now, move walk)
+    let out = c.relate(a, rel, from, to, BOTH_SIDES, 0)
+    if c.r.now.over { c.r.given_up = true }
+    c.r.now = move outer
+    out != NO
 }
 
 /// The same whatever is around it, for a first try of several, of which nothing is told.
@@ -186,6 +196,7 @@ pub fn Checker.again_too_long(mut c: Checker, a: syntax.Ast, from: u32, to: u32)
     if !c.r.cut.remove(key) { return false }
     let _ = c.r.done.remove(key)
     let walk = c.r.begin(rel)
+    walk.again = true
     let outer = std.mem.replace(mut c.r.now, move walk)
     let _ = c.relate(a, rel, x, y, BOTH_SIDES, 0)
     let over = c.r.now.over
@@ -528,7 +539,8 @@ pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
     let aloud = c.r.now.aloud && rel == c.r.told
     if aloud && (c.r.telling.contains((x, y)) || c.r.told_fits.contains(key)) { return MAYBE }
     // What did not fit may do so where the pairs around it are assumed.
-    if c.r.done.lookup(key) is .Some(known) && (known || !aloud) {
+    let anew = c.r.now.again && c.r.cut.contains(key)
+    if c.r.done.lookup(key) is .Some(known) && (known || !(aloud || anew)) {
         if c.r.doubts.lookup(key) is .Some(doubt) { c.r.doubt |= doubt }
         return if known { YES } else { NO }
     }
@@ -558,7 +570,11 @@ pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
     if out == NO {
         if !c.r.now.vague {
             c.r.done.insert(key, false)
-            if c.r.now.over { let _ = c.r.cut.insert(key) }
+            if c.r.now.over {
+                let _ = c.r.cut.insert(key)
+            } else if c.r.cut.len() > 0 {
+                let _ = c.r.cut.remove(key)
+            }
             if c.r.doubt != 0 { c.r.doubts.insert(key, c.r.doubt) }
         }
         c.r.now.left -= 1
