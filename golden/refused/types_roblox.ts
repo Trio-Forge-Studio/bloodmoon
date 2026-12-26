@@ -77,9 +77,9 @@ part.Touched.Connect((other) => print(other.Size, other.Nme));
 part.Touched.Connect((a, b) => print(a, b));
 part.Touched.Fire(part);
 part.Touched.Connect();
-part.GetPropertyChangedSignal("Sise").Connect(() => print(1)); // wording: TypeScript shortens long unions, and orders this one as it met its names
+part.GetPropertyChangedSignal("Sise").Connect(() => print(1));
 part.GetPropertyChangedSignal("Size").Connect((x) => print(x));
-part.GetPropertyChangedSignal("Destroy"); // wording: TypeScript shortens long unions, and orders this one as it met its names
+part.GetPropertyChangedSignal("Destroy");
 remote.FireServer();
 remote.FireClient(1);
 remote.FireAllClients(1, "x", 2);

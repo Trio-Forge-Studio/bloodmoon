@@ -96,14 +96,14 @@ priv fn Checker.rank_files(mut c: Checker, a: syntax.Ast) {
 }
 
 /// The places of the properties `names`, declared at `decls` (0: nowhere), in TypeScript 7's order: as they are declared, then what is
-/// declared nowhere, by name. What a pattern asks for counts as declared nowhere. `.None` when they stand so already.
+/// declared nowhere, by name. What a pattern asks for counts as declared nowhere, and so do the children of an element. `.None` when they stand so already.
 pub fn Checker.props_in_order(mut c: Checker, a: syntax.Ast, decls: Vec<u32>, names: Vec<str>) -> Option<Vec<u64>> {
     c.rank_files(a)
     let keys: Vec<(u64, u32)> = []
     for i in 0..decls.len() {
         let d = decls[i]
         // The `prototype` of a class is written nowhere.
-        let is_made = d == 0 || a.nodes[d].data is .PatItem { .. } || (names[i] == "prototype" && a.nodes[d].data is .Class { .. })
+        let is_made = d == 0 || a.nodes[d].data is .PatItem { .. } | .Jsx { .. } | .JsxFragment(_) || (names[i] == "prototype" && a.nodes[d].data is .Class { .. })
         keys.push(if is_made { (std.u64.MAX, 0) } else { (c.ops.file_ranks[a.file_of(d)], a.nodes[d].start) })
     }
     let ordered = true
@@ -435,9 +435,16 @@ priv fn Checker.outermost_first(c: Checker, a: syntax.Ast, node: u32, args: Vec<
 /// The delayed reference that `id` is, or that turned out to be `id`.
 priv fn Checker.delayed_as(c: Checker, a: syntax.Ast, id: u32) -> Option<(u32, Vec<u32>)> {
     if c.t.delayed.lookup(id) is .Some(held) { return .Some((held.0, c.outermost_first(a, held.0, held.1))) }
-    let .Some(from) = c.ops.came_from.lookup(id) else { return .None }
-    let .Some(held) = c.t.delayed.lookup(from) else { return .None }
+    let .Some(held) = c.ops.came_from.lookup(id) else { return .None }
     .Some((held.0, c.outermost_first(a, held.0, held.1)))
+}
+
+/// Notes that `made` is `id` with `args` for `params`: what a delayed reference turned out to be stays that.
+pub fn Checker.came_along(mut c: Checker, a: syntax.Ast, id: u32, made: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
+    let .Some(held) = c.ops.came_from.lookup(id) else { return made }
+    if made == id || c.t.delayed.contains(made) || c.ops.came_from.contains(made) { return made }
+    c.ops.came_from.insert(made, (held.0, c.subst_all(a, held.1, params, args)))
+    made
 }
 
 /// Arrays and tuples written in an alias that leads back to itself go by where they are written, before all others.
@@ -543,6 +550,10 @@ test "types stand in the order of TypeScript 7, whatever was made first" {
     assert as_sorted("interface Zed { z: 1 }\ninterface Bee { b: 1 }\ninterface Has<T> { do(x: T): void }\ndeclare const from: Has<Zed> | Has<Bee>;\nconst x = from.do;")? == "(x: Bee) => void (x: Zed) => void"
     // `f<T>` by where it is written.
     assert as_sorted("declare function id<T>(x: T): T;\nconst b = id<string>, n = id<number>;\ndeclare const which: typeof n | typeof b;\nconst x = which;")? == "(x: string) => string (x: number) => number"
+    // One that `infer` had a part in by what is around it first, where the literals would say otherwise.
+    let change = "type Rest<T> = { [K in Exclude1<keyof T>]: T[K] };\ntype Exclude1<K> = K extends 'type' ? never : K;\ntype Change = { type: 'set'; v: 1 } | { type: 'delete' };\n"
+    assert as_sorted("${change}type L<T> = T extends { type: infer I } ? [I, L<Rest<T>>] : 0;\ndeclare const x: L<Change>;")? == "[\"set\", 0] [\"delete\", 0]"
+    assert as_sorted("${change}type L<T> = T extends T ? [T['type' & keyof T], L<Rest<T>>] : never;\ndeclare const x: L<Change>;")?.starts_with("[\"set\"")
     // One that leads back to itself before the others.
     assert as_sorted("type Deep = [1, Deep] | ['a', 'a'];\ndeclare const x: Deep;")?.starts_with("[1, ")
 }

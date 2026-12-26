@@ -372,8 +372,8 @@ export declare const p: {
 export declare const q: {
     k: number;
     l: number;
-    m?: string | undefined;
     n: Array<string>;
+    m?: string | undefined;
     o?: Array<1>;
 };
 export declare const r: {
@@ -403,7 +403,7 @@ export declare const s: {
 export declare const t: {
     k: number;
     l: string | number;
-    m?: string | undefined;
     n: Array<string>;
+    m?: string | undefined;
     o?: Array<1>;
 };

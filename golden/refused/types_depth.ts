@@ -62,7 +62,7 @@ type Z<T> = T extends object ? ["raw", 1] : ["blob"]; type Z2<T> = T extends obj
 // ---
 type G<T> = [T] extends [EnumItem] ? ExtractKeys<Enums, T["EnumType"]> : never; function a<T>(x: G<T>) { const y: { q: 1 } = x; }
 // ---
-type G2<T extends EnumItem> = ExtractKeys<Enums, T["EnumType"]>; function b<T extends EnumItem>(x: G2<T>) { const y: { q: 1 } = x; } // wording: a type written in place, or an alias, is shown in short
+type G2<T extends EnumItem> = ExtractKeys<Enums, T["EnumType"]>; function b<T extends EnumItem>(x: G2<T>) { const y: { q: 1 } = x; }
 // ---
 interface D { a: 1; b: 2; c: string } type G3<T extends D> = ExtractKeys<D, T["a"]>; function c<T extends D>(x: G3<T>) { const y: undefined = x; }
 // ---
@@ -84,7 +84,7 @@ interface D3 { a: { x: 1 }; b: 2 } function e<T extends { P: unknown }>(x: Extra
 // ---
 interface D3 { a: { x: 1 }; b: 2 } function f<T extends EnumItem>(x: ExtractKeys<D3, T["EnumType"]>) { const y: undefined = x; }
 // ---
-function g<T>(x: ExtractKeys<Enums, T>) { const y: undefined = x; } // wording: a type written in place, or an alias, is shown in short
+function g<T>(x: ExtractKeys<Enums, T>) { const y: undefined = x; }
 // ---
 function h<T>(x: keyof Enums extends T ? 1 : 2) { const y: undefined = x; }
 // ---

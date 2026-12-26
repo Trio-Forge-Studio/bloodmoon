@@ -15,11 +15,11 @@ export declare const c3: {
     w: undefined;
 };
 export declare const c4: {
-    r: number;
     l: Array<number>;
     w: undefined;
     two: (number);
     a: number;
+    r: number;
 };
 export declare function c5(maybe: boolean): {
     l?: number[] | undefined;

@@ -80,7 +80,7 @@ export declare const m14: (this: {
     'b-': "x";
 };
 export declare const m15: {
-    a: number;
     'b-': "x";
     b: import("./strings").Sq;
+    a: number;
 };
