@@ -1,0 +1,139 @@
+# Is a program level with an older one, on GitHub's machines? `benchmark/since.mjs --level` in several jobs, since each gets another
+# machine, none of them quiet: every job builds with both programs in turns and is compared within itself, and the last job puts them
+# together. It fails when the program is not level, or when that is not known.
+#
+# It compares two of our own versions, and says processor, protections of the kernel, large pages and page faults beside them. Those differ
+# from machine to machine, and so does what a page fault costs.
+name: Level
+
+on:
+  workflow_dispatch:
+    inputs:
+      new:
+        description: "The new program: `--run RUN` of packages.yml, or `--npm VERSION`"
+        required: true
+      against:
+        description: The version on npm to compare with
+        required: true
+      jobs:
+        description: "Jobs, each on another machine: 2 for a first look, 4 for an answer near the limit"
+        default: "4"
+      turns:
+        description: "Builds of each program for each game in a job: 48 take 4 to 7 minutes"
+        default: "48"
+      pages:
+        description: Large pages
+        type: choice
+        options: ["as they are", always, madvise]
+        default: "as they are"
+  workflow_call:
+    inputs:
+      new:
+        type: string
+        required: true
+      against:
+        type: string
+        required: true
+      jobs:
+        type: string
+        default: "4"
+      turns:
+        type: string
+        default: "48"
+      pages:
+        type: string
+        default: "as they are"
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NEW: ${{ inputs.new }}
+  AGAINST: ${{ inputs.against }}
+  JOBS: ${{ inputs.jobs }}
+  TURNS: ${{ inputs.turns }}
+  PAGES: ${{ inputs.pages }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - id: plan
+        run: |
+          [[ "$NEW" =~ ^--(run|npm)\ [0-9A-Za-z.-]+$ && "$AGAINST" =~ ^[0-9A-Za-z.-]+$ ]] || { echo "not a program: $NEW against $AGAINST"; exit 1; }
+          [[ "$JOBS" =~ ^[1-8]$ && "$TURNS" =~ ^([6-9]|[1-9][0-9])$ ]] || { echo "1 to 8 jobs of 6 to 99 turns, not $JOBS of $TURNS"; exit 1; }
+          echo "jobs=[$(seq -s , "$JOBS")]" >> "$GITHUB_OUTPUT"
+
+  measure:
+    needs: plan
+    name: Machine ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      # GitHub runs 20 jobs at once for all of us.
+      max-parallel: 5
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Set the large pages
+        if: inputs.pages != 'as they are'
+        run: echo "$PAGES" | sudo tee /sys/kernel/mm/transparent_hugepage/enabled
+      - name: The machine
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\)|L3'
+          uname -r
+          grep . /sys/devices/system/cpu/vulnerabilities/* | sed 's|.*/||'
+          grep . /sys/kernel/mm/transparent_hugepage/{enabled,defrag} | sed 's|.*/||'
+      - name: Build with both programs in turns
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # 1 and 3 are answers of a part, which decide nothing.
+        run: |
+          node benchmark/since.mjs --level parts --any-machine $NEW --against "$AGAINST" --turns "$TURNS" || [ $? != 2 ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: level ${{ inputs.new }} ${{ inputs.against }} ${{ inputs.pages }}, ${{ matrix.job }}
+          path: parts
+          if-no-files-found: error
+          retention-days: 7
+
+  answer:
+    needs: measure
+    if: ${{ !cancelled() && needs.measure.result != 'skipped' }}
+    name: Level
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: level ${{ inputs.new }} ${{ inputs.against }} ${{ inputs.pages }}, ?
+          path: parts
+          merge-multiple: true
+      # A machine that measured nothing must not go unseen: the others alone could come out level.
+      - run: '[ "${{ needs.measure.result }}" = success ]'
+        if: always()
+      - run: node benchmark/since.mjs --level parts --any-machine | tee -a "$GITHUB_STEP_SUMMARY"
+        if: always()
