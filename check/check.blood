@@ -149,6 +149,25 @@ pub fn start(a: syntax.Ast) -> Checker {
     c
 }
 
+/// Another checker that goes on from here, for a task of its own. The tables that have hardly
+/// anything in them yet are made anew: memory that nobody wrote to costs nothing, a copy does.
+pub fn Checker.twin(mut c: Checker) -> Checker {
+    let types = std.mem.take(mut c.node_ty)
+    let seen = std.mem.take(mut c.fl.seen)
+    let out = c.clone()
+    out.node_ty = Vec.filled(types.len(), ANY)
+    for i in 0..types.len() {
+        if types[i] != ANY { out.node_ty[i] = types[i] }
+    }
+    out.fl.seen = Vec.filled(seen.len(), false)
+    for i in 0..seen.len() {
+        if seen[i] { out.fl.seen[i] = true }
+    }
+    c.node_ty = move types
+    c.fl.seen = move seen
+    out
+}
+
 /// Checks file `i`, when it is a module.
 pub fn Checker.check_file(mut c: Checker, a: syntax.Ast, i: u64) {
     if a.files[i].origin != syntax.Origin.Module { return }
@@ -996,6 +1015,7 @@ pub fn Checker.is_bound_lost(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, name: str, site: Option<u32>) -> u32 {
     if name.starts_with("#") && a.nodes[node].data is .Member { .. } { return c.private_member(a, node, base, name, site) }
     if c.t.is_any(base) || base == SILENT { return base }
+    c.gather_bases(a, base)
     // `T & string` of a `T extends number`.
     if c.t.kinds[base] is .Inter(_) && c.base_bound(a, base) == .Some(NEVER) { return c.member_type(a, node, NEVER, name, site) }
     if c.function_prop(a, base, name) is .Some(p) {
