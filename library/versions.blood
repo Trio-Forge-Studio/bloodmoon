@@ -1,0 +1,277 @@
+// Translated from TypeScript's semver.ts and moduleNameResolver.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace library
+
+// `typesVersions` in the `package.json` of a package: other declarations for some versions of TypeScript.
+
+/// The TypeScript whose types a program gets, for the ranges in `typesVersions`. Nothing else here asks for a version.
+const TYPESCRIPT: Version = Version { major: 5, minor: 9, patch: 3 }
+
+@derive(Copy)
+priv struct Version {
+    major: u64
+    minor: u64
+    patch: u64
+    /// Whether it comes before its release, as `5.9.3-beta` does. Which one it is does not matter, as
+    /// [[TYPESCRIPT]] is a release.
+    is_early: bool = false
+}
+
+/// One entry of a mapping: a name, with at most one `*` in it, and the places it leads to.
+pub struct Mapping {
+    pub name: str
+    pub to: Vec<str>
+}
+
+/// What the `typesVersions` of `about`, a `package.json`, say for our TypeScript.
+pub fn version_paths(about: std.json.Value) -> Option<Vec<Mapping>> {
+    let .Some(all) = about.get_view("typesVersions") else { return .None }
+    let .Object { keys, values } = all else { return .None }
+    for i in in_turn(keys) {
+        if !fits(keys[i]) { continue }
+        let .Object { keys: names, values: places } = values[i] else { return .None }
+        return .Some([Mapping { name: names[n].clone(), to: texts(places[n]) } for n in 0..names.len()])
+    }
+    .None
+}
+
+/// The keys of an object in the order JavaScript goes through them: whole numbers first.
+priv fn in_turn(keys: Vec<str>) -> Vec<u64> {
+    let numbers: Vec<(u64, u64)> = []
+    let rest: Vec<u64> = []
+    for i in 0..keys.len() {
+        if number(keys[i]) is .Some(n) && n < 4294967295 { numbers.push((n, i)) } else { rest.push(i) }
+    }
+    numbers.sort_by({ x, y => x.0.cmp(y.0) })
+    let out: Vec<u64> = [n.1 for n in numbers]
+    for i in rest { out.push(i) }
+    out
+}
+
+/// The places of an entry. TypeScript takes a text for the list of its letters.
+priv fn texts(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.as_str() is .Some(text) {
+        for i in 0..text.len() {
+            if text.byte(i) < 128 { out.push(text[i..i + 1].clone()) }
+        }
+        return out
+    }
+    if !v.is_array() { return out }
+    for i in 0..v.len() {
+        if v.at_view(i) is .Some(one) && one.as_str() is .Some(text) { out.push(text) }
+    }
+    out
+}
+
+/// Where `name` leads by `all`, or nothing when no entry has it.
+pub fn mapped(all: Vec<Mapping>, name: str) -> Option<Vec<str>> {
+    let best: Option<Vec<str>> = .None
+    let longest: u64 = 0
+    for m in all {
+        if m.name == name && !name.contains("*") { return .Some(m.to.clone()) }
+        let parts = m.name.split("*")
+        if parts.len() != 2 || name.len() < parts[0].len() + parts[1].len() || !name.starts_with(parts[0]) || !name.ends_with(parts[1]) { continue }
+        if best is .Some(_) && parts[0].len() <= longest { continue }
+        longest = parts[0].len()
+        let held = name[longest..name.len() - parts[1].len()].clone()
+        best = .Some([with_star(to, held) for to in m.to])
+    }
+    best
+}
+
+/// `to` with `held` for its first `*`, which stays when it holds nothing.
+priv fn with_star(to: str, held: str) -> str {
+    if held == "" { return to.clone() }
+    let at = to.find("*") catch { NotFound { .. } => { return to.clone() } }
+    "${to[0..at]}$held${to[at + 1..]}"
+}
+
+// ---- Ranges ----
+
+/// Whether our TypeScript is in the range `text`. One that cannot be read holds none.
+priv fn fits(text: str) -> bool {
+    let any = false
+    let is_empty = true
+    // A part that cannot be read spoils the others too.
+    for part in text.trim().split("||") {
+        if part == "" { continue }
+        is_empty = false
+        let .Some(yes) = fits_part(part) else { return false }
+        any = any || yes
+    }
+    any || is_empty
+}
+
+/// Whether our TypeScript is in one part of a range, or nothing when that cannot be read.
+priv fn fits_part(part: str) -> Option<bool> {
+    let words = words_of(part)
+    if words.len() == 0 { return .None }
+    if words.len() == 3 && words[1] == "-" {
+        let .Some(low) = partial(words[0]) else { return .None }
+        let .Some(high) = partial(words[2]) else { return .None }
+        return .Some((low.known == 0 || order(low.of) >= 0) && (high.known == 0 || if high.known == 3 { order(high.of) <= 0 } else { order(next(high.of, high.known)) < 0 }))
+    }
+    let all = true
+    for word in words {
+        let sign = if word.starts_with("<=") || word.starts_with(">=") { word[0..2].clone() } else if word.len() > 0 && word.byte(0) is '~' | '^' | '<' | '>' | '=' { word[0..1].clone() } else { "" }
+        let .Some(p) = partial(word[sign.len()..].clone()) else { return .None }
+        all = all && holds(sign, p)
+    }
+    .Some(all)
+}
+
+priv fn words_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    for i in 0..text.len() {
+        if text.byte(i) is ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c' {
+            if word != "" { out.push(std.mem.replace(mut word, "")) }
+        } else {
+            word.push(text[i..i + 1])
+        }
+    }
+    if word != "" { out.push(move word) }
+    out
+}
+
+/// A version of which only the first `known` numbers may be given: `5.x`, `5` or `*`.
+@derive(Copy)
+priv struct Partial {
+    of: Version
+    known: u64
+}
+
+priv fn partial(text: str) -> Option<Partial> {
+    let end: u64 = 0
+    while end < text.len() && !(text.byte(end) is '-' | '+') { end += 1 }
+    let numbers = text[0..end].split(".")
+    if numbers.len() > 3 { return .None }
+    let is_early = false
+    if end < text.len() {
+        // Only a version with all three numbers can have more behind it.
+        if numbers.len() != 3 { return .None }
+        let rest = text[end + 1..].clone()
+        if text.byte(end) == '-' {
+            is_early = true
+            if rest.contains("+") {
+                let plus = rest.find("+") ?? 0
+                if !is_label(rest[plus + 1..], false) { return .None }
+                rest = rest[0..plus].clone()
+            }
+        }
+        if !is_label(rest, is_early) { return .None }
+    }
+    let given: Vec<u64> = []
+    let is_open = false
+    for n in numbers {
+        if n == "*" || n == "x" || n == "X" {
+            is_open = true
+        } else {
+            let .Some(value) = number(n) else { return .None }
+            if !is_open { given.push(value) }
+        }
+    }
+    let known = given.len()
+    while given.len() < 3 { given.push(0) }
+    .Some(Partial { of: Version { major: given[0], minor: given[1], patch: given[2], is_early }, known })
+}
+
+/// Whether `text` can stand behind the `-` or, when not `is_early`, the `+` of a version.
+priv fn is_label(text: str, is_early: bool) -> bool {
+    for part in text.split(".") {
+        if part == "" { return false }
+        let only_digits = true
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if !(b >= '0' && b <= '9') { only_digits = false }
+            if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '-') { return false }
+        }
+        if is_early && (only_digits && part.len() > 1 && part.byte(0) == '0' || !only_digits && part.byte(0) >= '0' && part.byte(0) <= '9') { return false }
+    }
+    true
+}
+
+priv fn number(text: str) -> Option<u64> {
+    if text == "" || (text.len() > 1 && text.byte(0) == '0') { return .None }
+    let n: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' || n > 100000000000000 { return .None }
+        n = n * 10 + (b - '0').to_u64()
+    }
+    .Some(n)
+}
+
+/// How our TypeScript compares to `v`: below 0 when it is older, above 0 when it is newer.
+priv fn order(v: Version) -> i64 {
+    let t = TYPESCRIPT
+    for pair in [(t.major, v.major), (t.minor, v.minor), (t.patch, v.patch)] {
+        if pair.0 != pair.1 { return if pair.0 < pair.1 { -1 } else { 1 } }
+    }
+    if v.is_early { 1 } else { 0 }
+}
+
+/// The first version after all those that have the first `known` numbers of `v`.
+priv fn next(v: Version, known: u64) -> Version {
+    if known == 1 { return Version { major: v.major + 1, minor: 0, patch: 0 } }
+    if known == 2 { return Version { major: v.major, minor: v.minor + 1, patch: 0 } }
+    Version { major: v.major, minor: v.minor, patch: v.patch + 1 }
+}
+
+priv fn early(v: Version) -> Version { Version { major: v.major, minor: v.minor, patch: v.patch, is_early: true } }
+
+/// Whether our TypeScript is what `sign` before `p` asks for.
+priv fn holds(sign: str, p: Partial) -> bool {
+    let v = p.of
+    // `*` is every version, and nothing is before or after all of them.
+    if p.known == 0 { return sign != "<" && sign != ">" }
+    match sign {
+        "~" => order(v) >= 0 && order(next(v, if p.known == 1 { 1 } else { 2 })) < 0
+        "^" => order(v) >= 0 && order(next(v, if v.major > 0 || p.known == 1 { 1 } else if v.minor > 0 || p.known == 2 { 2 } else { 3 })) < 0
+        "<" => order(if p.known < 3 { early(v) } else { v }) < 0
+        ">=" => order(if p.known < 3 { early(v) } else { v }) >= 0
+        "<=" => if p.known < 3 { order(early(next(v, p.known))) < 0 } else { order(v) <= 0 }
+        ">" => if p.known < 3 { order(early(next(v, p.known))) >= 0 } else { order(v) > 0 }
+        _ => if p.known < 3 { order(early(v)) >= 0 && order(early(next(v, p.known))) < 0 } else { order(v) == 0 }
+    }
+}
+
+// ---- Declarations by a mapping ----
+
+/// The declarations that the mapping in `about`, the `package.json` of the folder `dir`, has for the package itself, whose
+/// entry is `entry`. Nothing when it has none, and `.Some(.None)` when they lead nowhere.
+priv fn main_by_version(dir: str, about: str, entry: Option<str>) -> Option<Option<str>> needs { std.sys.Fs } {
+    let .Some(paths) = paths_in(about) else { return .None }
+    let named = rojo.normalize(std.path.join(dir, entry ?? "index"))
+    let root = rojo.normalize(dir)
+    if !rojo.is_under(named, root) { return .None }
+    let .Some(to) = mapped(paths, rojo.relative(root, named)) else { return .None }
+    for t in to {
+        if entry_file(rojo.normalize(std.path.join(dir, t))) is .Some(found) { return .Some(.Some(found)) }
+    }
+    .Some(.None)
+}
+
+/// The declarations `name` means in the folder `modules`: those of a package, or of a file or folder of one.
+priv fn in_package(modules: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let whole = std.path.join(modules, name)
+    let parts = name.split("/")
+    let own: u64 = if name.starts_with("@") { 2 } else { 1 }
+    if parts.len() > own && !is_file(std.path.join(whole, "package.json")) {
+        let package = if own == 2 { "${parts[0]}/${parts[1]}" } else { parts[0].clone() }
+        let root = std.path.join(modules, package)
+        if read(std.path.join(root, "package.json")) is .Some(about) && paths_in(about) is .Some(paths) && mapped(paths, name[package.len() + 1..].clone()) is .Some(to) {
+            for t in to {
+                let at = rojo.normalize(std.path.join(root, t))
+                if entry_file(at) is .Some(found) { return .Some(found) }
+            }
+            return .None
+        }
+    }
+    file_or_dir(whole)
+}
+
+priv fn paths_in(about: str) -> Option<Vec<Mapping>> {
+    if !about.contains("typesVersions") { return .None }
+    version_paths(std.json.Value.parse(about) catch { std.json.Bad { .. } => { return .None } })
+}
