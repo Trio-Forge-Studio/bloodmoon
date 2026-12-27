@@ -16,7 +16,8 @@ which expected files will change.
 - roblox-ts decides. Read its code in `oracle/roblox-ts/src/TSTransformer` and TypeScript's
   behavior through the oracle. Never edit an expected file by hand; regenerate it.
 - Never emit Luau that may be wrong. What is not supported yet is a located error.
-- Everything is Blood, except the scripts in `oracle/` and `golden/` that drive roblox-ts.
+- Everything is Blood, except the scripts in `oracle/` and `golden/` that drive roblox-ts, and the extension
+  for VS Code in `vscode/`, which `vscode/CONTRIBUTING.md` tells of.
 - Put a feature in files of its own (`check/classes.blood`, `lower/classes.blood`), with one
   line in the shared `match` that calls it. Others are editing the shared files too.
 - Do not reformat, rename or move code outside your area.
