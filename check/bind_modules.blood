@@ -265,6 +265,8 @@ priv fn Bound.export_value(mut b: Bound, a: syntax.Ast, s: u32, expr: u32, name:
             if e.value == NO_SYM { e.value = b.scopes[i].values.lookup(text) ?? NO_SYM }
             if e.ty == NO_SYM { e.ty = b.scopes[i].types.lookup(text) ?? NO_SYM }
             if e.space == NO_SYM { e.space = b.scopes[i].spaces.lookup(text) ?? NO_SYM }
+            // The nearest counts, whatever it means: not the global `print` behind a type of that name.
+            if e.value != NO_SYM || e.ty != NO_SYM || e.space != NO_SYM { break }
         }
         if name == "default" && b.is_hidden_by_type(e) { e.value = NO_SYM }
     }
@@ -278,6 +280,17 @@ priv fn Bound.is_hidden_by_type(b: Bound, e: Export) -> bool {
     if e.value == NO_SYM || !b.syms[e.value].exported || b.syms[e.value].kind is .Import { return false }
     for own in [e.ty, e.space] {
         if own != NO_SYM && own != e.value && !b.syms[own].exported && !b.syms[own].lib && !(b.syms[own].kind is .Import) { return true }
+    }
+    false
+}
+
+/// Whether a type or a namespace called `name` is nearer than any value of that name.
+priv fn Bound.hides_value(b: Bound, name: str) -> bool {
+    let i = b.scopes.len()
+    while i > 0 {
+        i -= 1
+        if b.scopes[i].values.contains(name) { return false }
+        if b.scopes[i].types.contains(name) || b.scopes[i].spaces.contains(name) { return true }
     }
     false
 }
@@ -719,14 +732,15 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
             }
             b.check_isolated_default(a, expr)
             // The name of a type alone exports the type.
+            let covered = if a.nodes[expr].data is .Ident(text) { b.hides_value(text) } else { false }
             let hidden = a.nodes[id].data is .ExportDefault(_) && a.nodes[expr].data is .Ident(text) &&
                 b.is_hidden_by_type(Export { name: "default", node: id, value: b.find(text, .Value) ?? NO_SYM, ty: b.find(text, .Type) ?? NO_SYM })
-            if a.nodes[expr].data is .Ident(text) && (hidden || b.find(text, .Value) is .None) && b.find(text, .Type) is .Some(sym) {
+            if a.nodes[expr].data is .Ident(text) && (hidden || covered || b.find(text, .Value) is .None) && b.find(text, .Type) is .Some(sym) {
                 let _ = b.follow(a, expr, sym, .Type)
                 return true
             }
             // And that of a namespace with no value.
-            if a.nodes[expr].data is .Ident(text) && b.find(text, .Value) is .None && b.find(text, .Space) is .Some(sym) {
+            if a.nodes[expr].data is .Ident(text) && (covered || b.find(text, .Value) is .None) && b.find(text, .Space) is .Some(sym) {
                 let _ = b.follow(a, expr, sym, .Space)
                 return true
             }

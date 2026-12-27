@@ -255,12 +255,17 @@ roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter o
 Luau that does not load; Bloodmoon refuses both. It also refuses a tagged template with a text that Luau
 cannot read, such as `` tag`\u{67` `` or `` tag`a\\` ``, which roblox-ts puts between quotes as it is. roblox-ts ends without an
 answer where a program uses a variable that `declare` gives a name Luau has not, such as `$a` or `end`: that is an
-error at its place. Three mistakes of roblox-ts are kept,
-since the output is
-defined to be its own. Two are with enums: `CE.A.method()` on a `const enum` reads a table that is not there, and so
-does the bare name of a member in a computed initializer. The third is with a class that a namespace exports, where a
-namespace of the class's name that only holds types stands before it: `M.A` is `nil` when the program runs, as the export is
-written before there is a class, or not at all when the two stand in different blocks of `M`. Put the namespace behind the class.
+error at its place.
+
+These mistakes of roblox-ts are kept, since the output is defined to be its own:
+
+- `CE.A.method()` on a `const enum` reads a table that is not there, and so does the bare name of a member in a computed
+  initializer.
+- `for (let i = 0; i < 4; i++)` becomes Luau's own loop, which goes on from its own count, also when the body writes `i` behind a
+  `...` in a pattern (`[...[i]] = [2]`), under a `!` (`i! += 1`) or under a cast.
+- Where a namespace that only holds types stands before an exported class of its name, in a namespace `M`, `M.A` is `nil` when the
+  program runs: the export is written before there is a class, or not at all when the two stand in different blocks of `M`. Put
+  the namespace behind the class.
 
 Not planned: four cases of roblox-ts's own tests (`compiler-transformer-invalidSource/3.tsx` to `6.tsx`)
 hold code that compiles only under `@ts-nocheck`. roblox-ts and Bloodmoon both refuse that comment in a
