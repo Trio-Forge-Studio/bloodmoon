@@ -53,6 +53,47 @@ test "a trace says nothing once someone else writes" {
     assert w.is_torn
 }
 
+test "a trace can go back to what files with code held before the build wrote them" {
+    let state = std.sync.Shared.new_mutex<Trace>(Trace {})
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/out")?
+        for name in ["n.json", "n.luau"] {
+            std.sys.write_text("/out/$name", "old")?
+            provide { Traced(state.share()) } {
+                assert std.sys.Fs.read_text("/out/$name")? == "old"
+                put_file("/out/$name", std.bytes.of_str("new"))?
+            }
+            let t = std.sync.Shared.with_mutex(state) { mut t => std.mem.replace(mut t, Trace {}) }
+            assert t.settle(4)
+            assert t.asked.all({ q => q.stands() })
+            t.doubt_own_code()
+            // Luau is no code to the next build.
+            assert t.asked.all({ q => q.stands() }) == (name == "n.luau")
+        }
+    }
+}
+
+test "what is asked of a file and written to it under a name in other letters is one file on Windows, and two elsewhere" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("bloodmoon-letters")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().replace("\\", "/")
+        std.sys.write_text("$root/name.luau", "old")?
+        let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: true })
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Traced(state.share()) } {
+            assert std.sys.Fs.read_text("$root/name.luau")? == "old"
+            put_file("$root/NAME.luau", std.bytes.of_str("new"))?
+        }
+        let t = std.sync.Shared.with_mutex(state) { mut t => std.mem.replace(mut t, Trace {}) }
+        assert t.settle(4)
+        assert t.asked.all({ q => answer_now(q.ask, q.path).0 == q.answer })
+        assert t.asked[0].answer == digest(std.bytes.of_str(if std.os.windows() { "new" } else { "old" }))
+        assert t.asked.all({ q => q.stands() })
+    }
+}
+
 test "a way to write that is not followed tears the trace" {
     let state = std.sync.Shared.new_mutex<Trace>(Trace {})
     defer std.sync.Shared.release_mutex(move state)
