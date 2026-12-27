@@ -1,0 +1,87 @@
+namespace lower
+
+// A list pattern with a default, as a parameter. TypeScript keeps for the pattern the type that is written for the
+// parameter, or that the place of the function asks of it, with the `undefined` that the default stands in for.
+// roblox-ts goes by that type, and knows no way to go over what may be `undefined`.
+
+/// Refuses the parameter `param` when it is such a pattern and what it takes may be `undefined`.
+pub fn Lower.check_list_default(mut l: Lower, a: syntax.Ast, func: u32, param: u32) {
+    let .Param { name, ty, init: .Some(_), rest: false, .. } = a.nodes[param].data else { return }
+    if !(a.nodes[name].data is .ArrPat(_)) { return }
+    let taken: Option<u32> = .None
+    if ty is .Some(written) {
+        taken = .Some(l.c.type_node(a, written))
+    } else if l.asked_function(a, func) is .Some(sig) {
+        let .Func { params, .. } = a.nodes[func].data else { return }
+        taken = l.c.param_at(a, sig, params.find_index({ p => p == param }) ?? 0)
+    }
+    if taken is .Some(all) && l.c.t.has_undefined(all) { l.refuse(name, rbxts.NO_UNSUPPORTED_ITERATION) }
+}
+
+/// The signature that the place of the function `func` asks for, once the calls around it are known.
+priv fn Lower.asked_function(mut l: Lower, a: syntax.Ast, func: u32) -> Option<u32> {
+    let .Some(whole) = l.asked(a, func) else { return .None }
+    let sigs = l.c.calls_of(a, l.c.non_null(whole))
+    if sigs.len() == 1 { .Some(sigs[0]) } else { .None }
+}
+
+/// The type that the place of `id` asks for: TypeScript's `getContextualType`, where a function can stand.
+priv fn Lower.asked(mut l: Lower, a: syntax.Ast, id: u32) -> Option<u32> {
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .Paren(_) => l.asked(a, up)
+        .Cond { cond, .. } => if cond == id { .None } else { l.asked(a, up) }
+        .Decl { ty: .Some(ty), .. } | .Param { ty: .Some(ty), .. } | .CField { ty: .Some(ty), .. } | .Satisfies { ty, .. } => .Some(l.c.type_node(a, ty))
+        .As { ty, .. } => if a.text(ty) == "const" { l.asked(a, up) } else { .Some(l.c.type_node(a, ty)) }
+        .Assign { left, right, .. } => if right == id { .Some(l.c.node_ty[a.skip_down(left)]) } else { .None }
+        .Binary { op: .Or | .Nullish, left, right } => {
+            let around = l.asked(a, up)
+            if around is .None && right == id { .Some(l.c.node_ty[left]) } else { around }
+        }
+        .Call { callee, args, .. } | .New { callee, args, .. } => {
+            if callee == id { return .None }
+            let .Some(found) = l.c.i.calls.lookup(up) else { return .None }
+            if found.failed { return .None }
+            for i in 0..args.len() {
+                if args[i] == id { return l.c.param_at(a, found.sig, i) }
+                if a.nodes[args[i]].data is .Spread(_) { return .None }
+            }
+            .None
+        }
+        .Prop { key, value } => if value == id { l.asked_member(a, a.parent(up), key) } else { .None }
+        .MethodDef { key, .. } => l.asked_member(a, a.parent(up), key)
+        .Array(items) => {
+            let .Some(list) = l.asked(a, up) else { return .None }
+            let solid = l.c.non_null(list)
+            let at = items.find_index({ i => i == id }) ?? 0
+            if l.c.t.kinds[solid].clone() is .Tuple { items: held, form } && at < l.c.tuple_fixed(held, form) { return .Some(held[at]) }
+            l.c.element_type(a, solid)
+        }
+        .Return(_) => {
+            let at = up
+            while !(a.nodes[at].data is .Func { .. } | .File(_)) { at = a.parent(at) }
+            l.asked_return(a, at)
+        }
+        .Func { kind: .Arrow, body: .Some(body), .. } => if body == id { l.asked_return(a, up) } else { .None }
+        _ => .None
+    }
+}
+
+/// What the object literal `object` is asked to have under `key`.
+priv fn Lower.asked_member(mut l: Lower, a: syntax.Ast, object: u32, key: u32) -> Option<u32> {
+    let .Some(whole) = l.asked(a, object) else { return .None }
+    let .Some(name) = l.c.key_name(a, key) else { return .None }
+    let solid = l.c.non_null(whole)
+    if l.c.t.is_any(solid) { return .None }
+    let .Some(p) = l.c.prop(a, solid, name) else { return .None }
+    .Some(l.c.read_type(p))
+}
+
+/// What the function `func` is asked to return.
+priv fn Lower.asked_return(mut l: Lower, a: syntax.Ast, func: u32) -> Option<u32> {
+    let .Func { ret, mods, .. } = a.nodes[func].data else { return .None }
+    if mods.is_gen || mods.is_async { return .None }
+    if ret is .Some(ty) { return .Some(l.c.type_node(a, ty)) }
+    let .Some(sig) = l.asked_function(a, func) else { return .None }
+    .Some(l.c.ret_of(a, sig))
+}
