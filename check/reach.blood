@@ -363,11 +363,20 @@ pub fn asserted(a: syntax.Ast, func: u32) -> Option<u64> {
 
 // ---- Guards nobody wrote ----
 
-/// What `sig` says of an argument when it is true, written down or not.
+/// What `sig` says of an argument when it is true, written down or not. One that is not written is only
+/// worked out for who asks, as in TypeScript: it can take far longer than all else about the function.
 pub fn Checker.guard_of(mut c: Checker, a: syntax.Ast, sig: u32) -> Option<Guard> {
     if c.t.sigs[sig].guard is .Some(g) { return .Some(c.written_guard(a, sig, g)) }
     if !c.t.sigs[sig].inferred || (!c.t.sigs[sig].pending && c.t.sigs[sig].ret != BOOL) || !c.fl.implied.insert(sig) { return .None }
     let func = c.t.sigs[sig].node
+    if c.t.sigs[sig].put is .Some(put) {
+        // One with something filled in says what the one it was made of says.
+        let .Some(raw) = c.guard_of(a, put.sig) else { return .None }
+        let with = c.t.fillings[put.with].clone()
+        let filled = Guard { param: raw.param, ty: c.subst(a, raw.ty, with.params, with.args) }
+        c.t.sigs[sig].guard = .Some(filled)
+        return .Some(filled)
+    }
     let before = c.step_aside(a, sig)
     let found = c.implied_guard(a, func)
     c.step_in(a, func, move before)
