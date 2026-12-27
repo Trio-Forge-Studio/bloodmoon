@@ -517,10 +517,13 @@ pub fn Checker.narrowed(mut c: Checker, a: syntax.Ast, ty: u32, to: u32, holds: 
             }
             return c.t.kept_of(ty, out)
         }
+        if c.is_among(ty, to) { return NEVER }
         let whole = if ty == UNKNOWN { c.t.union([LEFT, UNDEFINED, NULL]) } else { ty }
         let matched = c.narrowed(a, whole, to, true, false)
+        let gone: Set<u32> = Set.new()
+        for p in c.t.parts(matched) { let _ = gone.insert(p) }
         for p in c.t.parts(whole) {
-            if !c.is_subset(p, matched) { out.push(p) }
+            if !gone.contains(p) { out.push(p) }
         }
         return c.rejoin_unknown(c.t.kept_of(whole, out))
     }
@@ -557,6 +560,23 @@ pub fn Checker.narrowed(mut c: Checker, a: syntax.Ast, ty: u32, to: u32, holds: 
     if c.assignable(a, ty, to) { return ty }
     if c.assignable(a, to, ty) { return to }
     c.common(a, ty, to)
+}
+
+/// Whether each member of the union `ty` is an object that `to` has as a member too: the same type, not one like it.
+/// Where `to` holds, such a member is compared with itself too and stays, so nothing of `ty` is left where it does not.
+/// TypeScript compares each with each to say so, which for the 800 classes of Roblox takes it seconds: a guard with a
+/// name that does not exist, as everybody types on the way to one that does, is a guard for all of them.
+/// Literals and the members of enums may be folded into others, and `any`, `unknown`, intersections and what waits for
+/// a type parameter may come out as something else. With one of them on either side they are compared. So they are for
+/// `instanceof`, which asks what a class extends.
+priv fn Checker.is_among(c: Checker, ty: u32, to: u32) -> bool {
+    let .Union(items) = c.t.kinds[ty] else { return false }
+    let known: Set<u32> = Set.new()
+    for p in c.t.parts(to) {
+        if !c.t.is_object(p) { return false }
+        let _ = known.insert(p)
+    }
+    items.all { p => known.contains(p) }
 }
 
 // ---- `switch` ----
