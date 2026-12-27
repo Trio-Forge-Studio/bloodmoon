@@ -1,6 +1,7 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 -- What decorators are told of members with computed names, and classes that extend what they are given.
 local word = "worded"
+local loose = "loose"
 local told = {}
 local function byText(_target, key)
 	table.insert(told, key)
@@ -37,6 +38,10 @@ do
 	function Marked:plain()
 		return 4
 	end
+	local _key_2 = loose
+	Marked[_key_2] = function(self)
+		return 5
+	end
 	local _descriptor = byMark(Marked, _key, {
 		value = Marked[_key],
 	})
@@ -55,6 +60,12 @@ do
 	})
 	if _descriptor_2 then
 		Marked.plain = _descriptor_2.value
+	end
+	local _descriptor_3 = byMark(Marked, _key_2, {
+		value = Marked[_key_2],
+	})
+	if _descriptor_3 then
+		Marked[_key_2] = _descriptor_3.value
 	end
 end
 local Both

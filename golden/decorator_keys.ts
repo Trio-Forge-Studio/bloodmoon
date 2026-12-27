@@ -2,6 +2,7 @@
 
 declare const mark: unique symbol;
 const word = "worded";
+const loose = "loose" as any;
 
 const told = new Array<string>();
 function byText(_target: object, key: string) {
@@ -24,6 +25,9 @@ class Marked {
 	@byText ["in quotes"] = 3;
 	@either plain() {
 		return 4;
+	}
+	@byMark [loose]() {
+		return 5;
 	}
 }
 
