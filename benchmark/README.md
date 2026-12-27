@@ -203,8 +203,8 @@ every biome reaches the rest of the game. The same seed gives the same files.
 | `roblox-ts-dev` | roblox-ts 3.0.0-dev-d850993 on TypeScript 5.9.3 | `ts5-dev` | plain, flamework-v1 | (reference) |
 | `roblox-ts-68648b0` | roblox-ts master at 68648b0, published as 3.0.0-dev-68648b0, on TypeScript 5.9.3 | `ts5-68648b0` | all three | (reference) |
 | `bloodmoon` | this repository, `blood build --release` | `ts5-dev` | plain, flamework-v1 | `roblox-ts-dev` |
-| `rbxts-rs` | rbxts-rs 0.1.7, `rbxtsc`, built from the tag with `cargo install --locked` (see below) | `ts7` | plain | `roblox-ts-68648b0` |
-| `flamework-rs` | flamework-rs 0.1.5, `rbxtsc-fw`, built the same way | `ts7` | flamework-v2 | `roblox-ts-68648b0` |
+| `rbxts-rs` | rbxts-rs 0.1.8, `rbxtsc`, built from the tag with `cargo install --locked` (see below) | `ts7` | plain | `roblox-ts-68648b0` |
+| `flamework-rs` | flamework-rs 0.1.6, `rbxtsc-fw`, built the same way | `ts7` | flamework-v2 | `roblox-ts-68648b0` |
 | `roblox-ts-3.0.0` | the 3.0.0 release on TypeScript 5.5.3; only when named in `--compilers` | `ts5-300` | all three | (reference) |
 | `bloodmoon-cores-1` | the same binary as `bloodmoon`, with `--cores 1`; the full build only | `ts5-dev` | plain, flamework-v1 | `roblox-ts-dev` |
 | `bloodmoon-alt` | only with `BLOODMOON_ALT=PATH`: another Bloodmoon binary, such as one built by another version of Blood; `PATH.json` beside it says what it is, `BLOODMOON_ALT_LABEL` names it | `ts5-dev` | plain, flamework-v1 | `roblox-ts-dev` |

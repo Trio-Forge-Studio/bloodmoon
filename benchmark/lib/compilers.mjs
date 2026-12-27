@@ -37,8 +37,8 @@ function stockRobloxTs({ id, stack, variants, label }) {
 	};
 }
 
-const RBXTS_RS = { version: "0.1.7", repo: "https://github.com/rbxts-rs/rbxts-rs", toolchain: "1.100.0" };
-const FLAMEWORK_RS = { version: "0.1.5", repo: "https://github.com/rbxts-rs/flamework-rs", toolchain: "1.100.0" };
+const RBXTS_RS = { version: "0.1.8", repo: "https://github.com/rbxts-rs/rbxts-rs", toolchain: "1.100.0" };
+const FLAMEWORK_RS = { version: "0.1.6", repo: "https://github.com/rbxts-rs/flamework-rs", toolchain: "1.100.0" };
 
 function cargoTool({ id, label, pin, crate, binary, variants, reference, divergences }) {
 	const root = path.join(TOOLS, `${binary}-${pin.version}`);
@@ -121,7 +121,7 @@ export const COMPILERS = [
 	},
 	cargoTool({
 		id: "rbxts-rs",
-		label: "rbxts-rs 0.1.7",
+		label: "rbxts-rs 0.1.8",
 		pin: RBXTS_RS,
 		crate: "rbxts_cli",
 		binary: "rbxtsc",
@@ -131,7 +131,7 @@ export const COMPILERS = [
 	}),
 	cargoTool({
 		id: "flamework-rs",
-		label: "flamework-rs 0.1.5 (rbxtsc-fw)",
+		label: "flamework-rs 0.1.6 (rbxtsc-fw)",
 		pin: FLAMEWORK_RS,
 		crate: "rbxtsc_fw",
 		binary: "rbxtsc-fw",
