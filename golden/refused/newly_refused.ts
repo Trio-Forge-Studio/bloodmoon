@@ -28,7 +28,7 @@ type Size = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16
 export class Bar<T> { num!: number; Value = callme(new Foo(this)).bar.num; Field: number = callme(new Foo(this)).bar.num; } declare function callme(x: Foo<any>): Foo<any>; declare function callme(x: object): string; class Foo<T> { bar!: Bar<T>; constructor(bar: Bar<T>) { this.bar = bar; } } // missed: comes last in step 5
 type Text = string; const check = () => 1; check.text = (v: unknown): asserts v is Text => {}; export function size(v: string | number) { check.text(v); return v.size() + check(); } // missed: comes last in step 5
 const check = () => 1; check.fail = (): never => { throw "failed"; }; export function either(b: boolean) { let s: string; if (b) { s = "a"; } else { check.fail(); } return s; } // missed: comes last in step 5
-interface Button { press(times: number): void; } class Button { press = (times: number): void => {}; } export function press(button: Button) { button.press(2); } // missed: comes last in step 5
+interface Button { press(times: number): void; } class Button { press = (times: number): void => {}; } export function press(button: Button) { button.press(2); }
 const NAME = "size"; let changes = () => 1; changes[NAME] = 1;
 const NAME = "size"; let changes = () => 1; changes[NAME] = 1; print(changes.size);
 interface Tagged { (): string; list: number[]; } const LIST = "list"; const tagged: Tagged = () => ""; tagged[LIST] = []; print(tagged.list); // missed: comes last in step 5

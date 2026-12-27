@@ -376,10 +376,13 @@ priv fn Checker.optional_alike(mut c: Checker, a: syntax.Ast, members: Vec<u32>)
 priv fn Checker.twice_written(mut c: Checker, a: syntax.Ast, members: Vec<u32>) {
     let seen: Map<str, u32> = Map.new()
     for m in members {
-        let .MField { key, .. } = a.nodes[m].data else { continue }
+        // Since TypeScript 7.1 a property cannot follow an accessor either.
+        let .MField { key, .. } | .MAccessor { key, .. } = a.nodes[m].data else { continue }
         if a.nodes[key].data is .Computed(_) { continue }
         let .Some(name) = c.key_name(a, key) else { continue }
-        if seen.lookup(name) is .Some(old) {
+        if a.nodes[m].data is .MAccessor { .. } {
+            if !seen.contains(name) { seen.insert(name, key) }
+        } else if seen.lookup(name) is .Some(old) {
             for at in [old, key] { c.report(at, 2300, "Duplicate identifier '$name'.") }
         } else {
             seen.insert(name, key)
@@ -392,7 +395,8 @@ fn may_join(a: syntax.Ast, old: u32, m: u32) -> bool {
     match a.nodes[m].data {
         .MMethod { .. } => a.nodes[old].data is .MMethod { .. } | .CMethod { .. }
         .MAccessor { is_get, .. } => a.nodes[old].data is .MAccessor { is_get: other, .. } && other != is_get
-        _ => true
+        // Since TypeScript 7.1 a property cannot follow a method: they are not called alike.
+        _ => !(a.nodes[old].data is .MMethod { .. } | .CMethod { .. })
     }
 }
 
@@ -419,6 +423,18 @@ priv fn Checker.later_field(mut c: Checker, a: syntax.Ast, p: Prop, first: u32) 
     c.report(at, if is_param { 2403 } else { 2717 }, "Subsequent $kind '${a.text(at)}' must be of type '${c.shown(a, first)}', but here has type '${c.shown(a, ty)}'.")
 }
 
+/// The members of all declarations of `sym` that are called `name`, as they are written: `known`, and those of a class beside them.
+priv fn Checker.all_named(mut c: Checker, a: syntax.Ast, sym: u32, name: str, known: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for home in as_written(a, c.b.syms[sym].decls) {
+        for m in own_members(a, home) {
+            let .Some(key) = declared_key(a, m) else { continue }
+            if c.key_name(a, key) == .Some(name.clone()) { out.push(m) }
+        }
+    }
+    if out.len() > known.len() { out } else { known.clone() }
+}
+
 /// Compares each of `members` with what the same name is elsewhere in `sym`.
 priv fn Checker.same_everywhere(mut c: Checker, a: syntax.Ast, sym: u32, members: Vec<u32>) {
     let at = c.list_members(a, sym)
@@ -436,13 +452,20 @@ priv fn Checker.same_everywhere(mut c: Checker, a: syntax.Ast, sym: u32, members
             if !may_join(a, d, m) { clash = true }
         }
         if clash {
-            for d in decls {
+            for d in c.all_named(a, sym, named.0, decls) {
                 c.report(declared_key(a, d) ?? d, 2300, "Duplicate identifier '${a.text(key)}'.")
                 if d == m { break }
             }
             continue
         }
         if a.nodes[m].data is .MMethod { .. } && m == decls[0] && model != m && c.prop(a, c.self_type(a, sym), named.0) is .Some(p) && c.comes_later(a, m, p.decl) {
+            if a.nodes[p.decl].data is .CField { .. } {
+                for d in c.all_named(a, sym, named.0, decls) {
+                    c.report(declared_key(a, d) ?? d, 2300, "Duplicate identifier '${a.text(key)}'.")
+                    if d == p.decl { break }
+                }
+                continue
+            }
             let first = c.first_type(a, sym, i, m)
             c.later_field(a, p, first)
         }

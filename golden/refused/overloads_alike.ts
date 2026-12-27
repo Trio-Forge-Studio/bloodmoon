@@ -7,7 +7,7 @@ interface A { m(): void } interface A { m(): void }
 interface A { m?(): void; m(): string } interface A { m?(): number; m(): boolean }
 interface A { m(): void } interface A { m?(): void } interface A { m(): number }
 interface A { m?(): void } interface A { m(): void } interface A { m(): number }
-interface A { m?(): void } interface A { m?: number } // differs: as TypeScript 7.1 judges it
+interface A { m?(): void } interface A { m?: number }
 interface A { m?: () => void } interface A { m(): void }
 interface A { "m"?(): void } interface A { ["m"](): void }
 interface A { 1?(): void } interface A { "1"(): void }
@@ -73,5 +73,5 @@ const o = { m?() {} };
 const s = "x"; interface A { [s]?(): void } interface A { [s](): void }
 interface A { m?(): void } interface A { m(): void } declare const v: A; v.m(); v.m?.();
 interface A { m?(): void } interface A { m?(): number } declare const v: A | undefined; v.m();
-interface A { m(): void } interface A { m?: () => number } declare const v: A; v.m(); // differs: as TypeScript 7.1 judges it
+interface A { m(): void } interface A { m?: () => number } declare const v: A; v.m();
 interface A { m?: () => number } interface A { m(): void } declare const v: A; v.m();

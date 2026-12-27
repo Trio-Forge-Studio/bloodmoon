@@ -38,7 +38,7 @@ class A { f?(): void; } interface A { f?(n: number): void } new A().f?.(1);
 interface Signals { fire(name: "a", v: number): void; fire(name: "b"): void } class Signals { private list = new Map<string, Callback[]>(); fire(name: string, ...args: unknown[]) { for (const go of this.list.get(name) ?? []) go(...args); } connect(name: string, go: Callback) { this.list.set(name, [go]); } } interface Signals { connect(name: "a", go: (v: number) => void): void; connect(name: "b", go: () => void): void } const s = new Signals(); s.connect("a", (v) => print(v + 1)); s.connect("b", () => print("b")); s.fire("a", 1); s.fire("b"); s.fire("c", 1);
 interface A { f: number } class A { f = "a" }
 class A { f = "a" } interface A { f: number }
-interface A { f(n: number): void } class A { f = 1 } // differs: as TypeScript 7.1 judges it
+interface A { f(n: number): void } class A { f = 1 }
 class A { f(): void {} } interface A { f: number } // differs: as TypeScript 7.1 judges it
 class A { f() {} } interface A { f(n: number): void } const { f } = new A(); const k: keyof A = "f"; declare function g<T>(o: { f(x: T): void }): T; const r: 1 = g(new A());
 class A { f(x?: string) { return x; } } interface A { f(n: number): void } type R = ReturnType<A["f"]>; const r: 1 = undefined! as R; const p: 1 = undefined! as Parameters<A["f"]>;
@@ -63,7 +63,7 @@ const K = class A { f() {} }; interface A { f(n: number): void } new K().f(); de
 function outer() { class A { f() {} } interface A { f(n: number): void } new A().f(1); } outer();
 class A { ["f"]() {} } interface A { ["f"](n: number): void } new A().f(1);
 declare const s: unique symbol; class A { [s]() {} } interface A { [s](n: number): void } new A()[s](1);
-class A { f() {} } interface A { f(n: number): void } interface A { f: string } // differs: as TypeScript 7.1 judges it
+class A { f() {} } interface A { f(n: number): void } interface A { f: string }
 class A { f(x: number) { return x; } } interface A { f<T extends string>(x: T): T } const l: "a" = new A().f("a"); print(l, new A().f(1));
 class T1 { ["__index"] = 1; f() {} } interface T1 { f(n: number): void } new T1().f(1);
 class A { f() { return 1; } } interface A { f(n: number): string } const o = { ...new A() }; print(o); type P = Partial<A>; declare const p: P; p.f?.(1); type Pk = Pick<A, "f">; declare const k: Pk; k.f(1); k.f();
