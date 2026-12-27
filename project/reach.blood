@@ -229,7 +229,9 @@ priv fn tell_resolver(r: rojo.Resolver, mut out: std.bytes.Bytes) {
 /// The files to compile that differ from those of `old`, and those that import, in however many
 /// steps, one that shows something else. Nothing when that is not known.
 pub fn Past.reached(now: Past, old: Past, p: Program) -> Option<Set<u64>> {
-    if now.world != old.world || p.ast.problems.len() > 0 || is_turned(old.pairs, p) { return .None }
+    if now.world != old.world || is_turned(old.pairs, p) { return .None }
+    let broken: Set<u64> = Set.new()
+    for one in p.ast.problems { let _ = broken.insert(one.file) }
     let importers: Vec<Vec<u64>> = [[] for _ in p.ast.files]
     let out: Set<u64> = Set.new()
     let next: Vec<u64> = []
@@ -246,7 +248,8 @@ pub fn Past.reached(now: Past, old: Past, p: Program) -> Option<Set<u64>> {
                 continue
             }
             out.insert(i)
-            if was.shape == has.shape { continue }
+            // Nobody knows what one that cannot be read through shows.
+            if was.shape == has.shape && !broken.contains(i) { continue }
         }
         out.insert(i)
         next.push(i)
@@ -260,6 +263,7 @@ pub fn Past.reached(now: Past, old: Past, p: Program) -> Option<Set<u64>> {
         out.insert(i)
         next.append_copy(importers[i])
     }
+    if broken.items_view().any({ i => !out.contains(i) }) { return .None }
     .Some(out)
 }
 
@@ -278,10 +282,11 @@ priv fn is_most(a: syntax.Ast, some: Set<u64>, options: Options, width: u64) -> 
     width > 1 && options.groups(nodes, width) > 1 && options.takes_all(own, all)
 }
 
-/// The Luau of every file in the order of `p`, of which only what a change reached is made anew.
-/// Nothing when something is wrong, or an output is not what the last build made: a full build
-/// tells what. Nothing either when a full build is as fast, as it works on several cores.
-pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: Router, options: Options, w: Stopwatch) -> Option<Worked> needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock } {
+/// The Luau of every file of `p` in the order `order`, of which only what a change reached is made anew.
+/// What is wrong is told too: `old` is the last build that was right, so nothing is wrong in what is
+/// not reached. Nothing when only a full build can tell, see [[is_all_wrong]], or when an output is not
+/// what the last build made. Nothing either when a full build is as fast, as it works on several cores.
+pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, order: Vec<u64>, router: Router, options: Options, w: Stopwatch) -> Option<Grouped> needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock } {
     let .Some(old) = held.pasts.get_view(config) else { return .None }
     let .Some(reached) = now.reached(old, p) else { return .None }
     let is_whole = !p.ast.leaves_some()
@@ -293,7 +298,7 @@ pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: R
     // By output that stays, and is read to see that it is what it was: what it was.
     let rest: Vec<(str, str)> = []
     let known: Vec<str> = []
-    for i in p.order {
+    for i in order {
         if reached.contains(i) {
             anew.push(i)
             made.push(Lowered { file: i, text: "", diags: [], warnings: [] })
@@ -308,27 +313,50 @@ pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: R
     if stay.any({ is_same => !is_same }) { return .None }
     let pairs = old.pairs.clone()
     if anew.len() > 0 {
-        let checker = check_timed(p.ast, anew, false, w)
-        if checker.diags.len() > 0 { return .None }
+        // Checked as they were read, what is imported first: in the order of `order` more types are made on the way.
+        let first = [i for i in p.order if reached.contains(i)]
+        let checker = check_timed(p.ast, first, false, w)
         let targets = Targets {}
+        let said = checker.diags.clone()
+        let is_wrong = false
         for n in 0..made.len() {
             let i = made[n].file
             if !reached.contains(i) { continue }
-            if report.before_lowering(p.ast, i, [], options.comment_directives).len() > 0 { return .None }
+            // Nothing after the first file that is wrong is lowered.
+            is_wrong = is_wrong || report.before_lowering(p.ast, i, said, options.comment_directives).len() > 0
+            if is_wrong { break }
             let from = w.now()
             let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, options, mut targets))
             w.stop(i, from)
-            if done.diags.len() > 0 { return .None }
             made[n].text = done.code.clone()
+            made[n].diags = done.diags.clone()
             made[n].warnings = done.warnings.clone()
+            is_wrong = done.diags.len() > 0
             checker = move done.checker
+        }
+        if is_wrong || said.len() + p.ast.problems.len() > 0 {
+            if !is_wrong || !is_all_wrong(p, checker, said, reached, anew) { return .None }
+            held.leave(move checker)
+            held.anew = anew.len()
+            for path in known { held.unread.use(path) }
+            return .Some(Grouped.Wrong(move said, move made))
         }
         join_pairs(mut pairs, pairs_of(checker, p.ast))
         held.leave(move checker)
     }
     held.anew = anew.len()
     for path in known { held.unread.use(path) }
-    .Some(Worked { files: move made, pairs: move pairs })
+    .Some(Grouped.Done(Worked { files: move made, pairs: move pairs }))
+}
+
+/// Whether what `checker` says of the files at `reached` is all that is wrong with `p`, as a build of
+/// every file would say it. `anew` are those among them that were checked.
+priv fn is_all_wrong(p: Program, checker: check.Checker, said: Vec<check.Diag>, reached: Set<u64>, anew: Vec<u64>) -> bool {
+    if checker.is_swayed() || checker.is_first_to_say() || checker.cuts_short() { return false }
+    // Nobody has looked at a declaration file that changed.
+    if reached.len() != anew.len() { return false }
+    // Something that hangs on more than what a file imports.
+    said.all { d => d.code != 2318 && reached.contains(p.ast.file_of(d.node)) }
 }
 
 priv fn text_at(path: str) -> Option<str> needs { std.sys.Fs } {

@@ -154,10 +154,19 @@ shows to its importers (`project/shape.blood`), without the bodies of functions 
 return and without what nothing exported names. A file is made anew when its text or its imports
 differ, or when a file it imports, in however many steps, shows something else. Options, routes and
 global declarations reach every file. The others keep their Luau, if it is still what the last build
-made. `check.check_some` checks only some files, and learns of the rest what these need. When
-anything is wrong, a full build says what. When a change reaches more code than one core of a full
+made. `check.check_some` checks only some files, and learns of the rest what these need. When a
+change reaches more code than one core of a full
 build has to do, the full build is made, as it is as fast. Projects with `declaration` are built in full as
-yet. Transformers always go over the whole project: what Flamework writes for a file can depend on
+yet.
+
+What is compared with is always the last build that was right, however many wrong ones came after it. So
+nothing is wrong in a file that is not reached, and when something is wrong, the reached files say all of
+it (`Held.remake`). A wrong build writes nothing and keeps no `Past`. Some errors hang on what was checked before, and
+then all files are checked anew, as in a full build (`check/shared_work.blood`): circles, limits, what TypeScript says once for
+a program or a file, and a type that is cut short in an error as it leads back to itself. So it is too with an
+error in a file that was not reached, a changed declaration file, and with a transformer.
+
+Transformers always go over the whole project: what Flamework writes for a file can depend on
 any other, and rbxts-transform-debug writes the time. Only their output is compiled in part, and it
 is that text which is compared.
 

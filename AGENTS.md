@@ -42,6 +42,7 @@ node golden/public.mjs NAME   # a public project, by both compilers; without NAM
 node golden/typescript.mjs NAME   # TypeScript's own tests whose path has NAME, by both compilers; the queue runs all, with --check
 node golden/run.mjs           # run the fixtures: their Luau must print what JavaScript prints
 node golden/dealt.mjs EXE     # several cores, with the files dealt to them at random, give what one gives
+node golden/circles.mjs EXE   # files that lead back to each other: a build after an edit says what one from nothing says
 node golden/fuzz/forms.mjs TABLE   # every form of a thing against all it may have, by both; `--only TEXT` shows a case
 node golden/broken.mjs EXE    # programs broken at random: the compiler must always end by itself. With a --dev build it says where not
 node benchmark/check.mjs      # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte
@@ -105,7 +106,7 @@ you start, and use `blood test -k TEXT` while working.
   `.github/workflows/checks.yml` are green there:
   - "blood check, lint, test", on Linux, with `golden/run.mjs`; the only one that runs for a pull
     request before the queue, at each push.
-  - "same as roblox-ts": `golden/conformance.mjs`, `benchmark/check.mjs`, `golden/fuzz/forms.mjs` on a share of its cases,
+  - "same as roblox-ts": `golden/conformance.mjs`, `benchmark/check.mjs`, `golden/circles.mjs`, `golden/fuzz/forms.mjs` on a share of its cases,
     `oracle/order.mjs --strict`, red when
     a union of a fixture is in another order than TypeScript's, `oracle/declarations.mjs --compare` and `oracle-flamework/compare.mjs`,
     red when a fixture is refused or differs, `golden/refresh.mjs` on the fixtures, red when their Luau is not the judge's, and `golden/typescript.mjs --check`, red

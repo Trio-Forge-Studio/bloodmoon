@@ -1,4 +1,4 @@
-// node golden/rebuild.mjs EXE [--watch] [--polling] [--cases] [--planned] [--steps N] [--seed N] [NAME...]
+// node golden/rebuild.mjs EXE [--watch] [--polling] [--cases] [--planned] [--broken] [--steps N] [--seed N] [NAME...]
 // A NAME with a slash in it is the folder of another project, whose packages stay as they are.
 // Holds that a build which may lean on the last one leaves what a full build does. Two copies of
 // each project of golden/projects get the same random edits; EXE builds both after each, one of
@@ -7,6 +7,8 @@
 // With --watch, one EXE that goes on watching builds the first copy instead. With --cases, the edits
 // are the cases of `cases.txt`, one after the other, with the project as it was in between. With --planned,
 // they are those of `planned`, which this script once judged wrongly.
+// With --broken, every third edit makes something wrong, which stays so while others follow: a build is held
+// against the last right one, however many wrong ones came after it.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -29,6 +31,8 @@ const goesByCase = args.includes("--cases");
 if (goesByCase) args.splice(args.indexOf("--cases"), 1);
 const goesByPlan = args.includes("--planned");
 if (goesByPlan) args.splice(args.indexOf("--planned"), 1);
+const breaks = args.includes("--broken");
+if (breaks) args.splice(args.indexOf("--broken"), 1);
 const steps = option("--steps", 60);
 const seed = option("--seed", 1);
 const [given, ...only] = args;
@@ -431,10 +435,25 @@ function edit(dir, first, cases, n, isWrong, given) {
 		() => swap("another optional", /\w+(?=: )/g, t => `${t}?`),
 		() => swap("another value", /(?<== )(\d+|"[^"]*"|true|false)(?=;|,)/g, () => pick(["1", '"one"', "true", "undefined", "[1]", "{ a: 1 }"])),
 	];
+	const fault = (title, line) => {
+		const f = pick(code);
+		return [`${title} in ${f}`, put(f, `${all.get(f)}\n${line}\n`)];
+	};
+	const faults = [
+		() => fault("a type error", `const w${n}: string = ${n};`),
+		() => fault("a type error others see", `export const w${n}: { a: string } = { b: ${n} };`),
+		() => fault("a var", `var w${n} = ${n};`),
+		() => fault("an any", `export const w${n} = (undefined! as any).x;`),
+		() => fault("a circle", `export const w${n} = () => w${n}();`),
+		() => fault("no end", `if (${n} === ${n}) {`),
+		() => fault("a name twice", `const w${n} = 1; const w${n} = 2;`),
+		() => fault("no such module", `import "./none${n}";`),
+		() => fault("a silenced error", `// @ts-expect-error\nconst w${n}: string = ${n};`),
+	];
 	const one = goesByCase && n % 2 === 1 ? cases[(n - 1) / 2] : undefined;
 	if (one !== undefined) return the(one);
 	// Back to the project as it was, before all of it is too broken to compile.
-	if (goesByCase || n % 7 === 0 || code.length === 0 || (isWrong && below(3) > 0)) {
+	if (goesByCase || n % 7 === 0 || code.length === 0 || (isWrong && !breaks && below(3) > 0)) {
 		return ["everything back", side => {
 			variables = { ...given };
 			for (const f of own) if (!first.has(f)) gone(f)(side);
@@ -444,6 +463,7 @@ function edit(dir, first, cases, n, isWrong, given) {
 			for (const f of texts) if (f.startsWith("node_modules/") && !first.has(f)) gone(f)(side);
 		}];
 	}
+	if (breaks && below(3) === 0) return pick(faults)();
 	const which = below(5);
 	return pick(which < 2 ? seen : which < 4 ? kinds : [leads, leads, leadsNoMore])();
 }

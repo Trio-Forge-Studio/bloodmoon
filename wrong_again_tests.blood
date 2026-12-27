@@ -1,0 +1,188 @@
+namespace bloodmoon
+
+/// What a build with `held` says, in lines and as JSON, and the output it leaves.
+priv fn told(cmd: project.Command, mut held: project.Held) -> (str, str, Vec<(str, str)>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
+    let (text, json) = try {
+        let notes = project.build_with(cmd, mut held)?
+        ("right\n${notes.show(.Plain)}", notes.show(.Json))
+    } catch { why => ("wrong\n${why.show(.Plain)}", why.show(.Json)) }
+    let made: Vec<(str, str)> = if std.sys.Fs.exists("$HOME/out")? { listing("$HOME/out")? } else { [] }
+    (move text, move json, move made)
+}
+
+/// One change to a project: files with their texts, of which "" takes one away. Then how many files it has
+/// made anew or says something of, and a part of what has to be said, "" when all is right.
+priv struct Turn {
+    files: Vec<(str, str)>
+    anew: u64
+    says: str
+}
+
+/// Makes the changes one after the other. After each, a build that leans on the last ones has to say and leave
+/// what one from nothing does, and what it knows of the last right build stays while something is wrong.
+/// Answers what is not so, "" when all is.
+priv fn go_through(turns: Vec<Turn>, shared: syntax.Ast, cores: str, is_kept: bool) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, project.Refused } {
+    let cmd = project.command(["-p", HOME.clone(), "--cores", cores.clone(), "--logTruthyChanges"], "/work")?
+    let held = project.Held { given: .Some(shared.clone()), is_partial: true, is_kept }
+    let known = ""
+    let out: Vec<str> = []
+    for n in 0..turns.len() {
+        for f in turns[n].files {
+            if f.1 == "" { std.sys.Fs.remove("$HOME/${f.0}")? } else { write_at("$HOME/${f.0}", f.1)? }
+        }
+        let leaning = told(cmd, mut held)?
+        // Several cores make every file when the part is large.
+        if cores == "1" && held.anew != turns[n].anew { out.push("$n makes ${held.anew} files, not ${turns[n].anew}") }
+        let how = if turns[n].says == "" { "right\n" } else { "wrong\n" }
+        if !leaning.0.starts_with(how) || !leaning.0.contains(turns[n].says) { out.push("$n says ${leaning.0}") }
+        let _ = held.save("/work/files", "me")
+        let now = std.sys.Fs.read_text("/work/files")?
+        if turns[n].says != "" && now != known { out.push("$n keeps something else") }
+        known = move now
+        let whole = project.Held { given: .Some(shared.clone()) }
+        let from_nothing = told(cmd, mut whole)?
+        if from_nothing != leaning { out.push("$n is another from nothing: ${from_nothing.0}") }
+    }
+    std.text.join(out, "\n")
+}
+
+const NUMBER: str = "export const a = 1;\n"
+const USES: str = "import { a } from \"./a\";\nprint(a);\n"
+
+test "errors stay said until their files are right, whatever changes in between" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let turns: Vec<Turn> = [
+        Turn { files: [("src/c.ts", "export const c = 1;\n"), ("src/d.ts", "export const d = 1;\n")], anew: 4, says: "" },
+        Turn { files: [("src/c.ts", "export const c: string = 1;\n")], anew: 1, says: "src/c.ts:1:14: error TS2322" },
+        // Another file changes, and is right.
+        Turn { files: [("src/a.ts", "${NUMBER}const own = 2;\n")], anew: 2, says: "src/c.ts:1:14: error TS2322" },
+        // Two are wrong, then the first is as it was.
+        Turn { files: [("src/d.ts", "export const d = 1;\nconst e: string = d;\nprint(e);\n")], anew: 3, says: "src/d.ts:2:7: error TS2322" },
+        Turn { files: [("src/c.ts", "export const c = 1;\n")], anew: 2, says: "src/d.ts:2:7: error TS2322" },
+        // A new file, wrong by what one shows that is not changed.
+        Turn { files: [("src/e.ts", "import { c } from \"./c\";\nprint(c.none);\n")], anew: 3, says: "src/e.ts:2:9: error TS2339" },
+        // One goes away that another asks for.
+        Turn { files: [("src/a.ts", "")], anew: 3, says: "src/b.ts:1:19: error TS2307" },
+        Turn { files: [("src/a.ts", NUMBER)], anew: 2, says: "src/e.ts:2:9: error TS2339" },
+        Turn { files: [("src/e.ts", ""), ("src/d.ts", "export const d = 2;\n")], anew: 1, says: "" },
+        Turn { files: [], anew: 0, says: "" }
+    ]
+    provide { std.tasks.PoolTasks } {
+        for (cores, is_kept) in [("1", false), ("1", true), ("4", true)] {
+            provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed } {
+                lay()?
+                assert go_through(turns, shared, cores, is_kept)? == ""
+            }
+        }
+    }
+}
+
+test "what roblox-ts refuses and warns of is said by a later build" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let warned = "export const c = 1;\nif (c === 1 && c) print(c);\ndeclare const n: number;\nif (n) print(n);\n"
+    let turns: Vec<Turn> = [
+        Turn { files: [("src/c.ts", warned.clone()), ("src/d.ts", "export const d = 1;\n")], anew: 4, says: "" },
+        // The warning is said before what is refused, and not after it.
+        Turn { files: [("src/d.ts", "export var d = 1;\n")], anew: 2, says: "`var` keyword is not supported" },
+        Turn { files: [("src/b.ts", "import { a } from \"./a\";\nvar b = a;\nprint(b);\n")], anew: 3, says: "src/b.ts:2:1" },
+        // An error of TypeScript is said of every file.
+        Turn { files: [("src/d.ts", "export var d: string = 1;\n")], anew: 3, says: "src/d.ts:1:12: error TS2322" },
+        Turn { files: [("src/b.ts", USES.clone())], anew: 2, says: "src/d.ts:1:12: error TS2322" },
+        // One that a comment silences is roblox-ts's to refuse.
+        Turn { files: [("src/d.ts", "// @ts-expect-error\nexport const d: string = 1;\n")], anew: 2, says: "src/d.ts" },
+        Turn { files: [("src/d.ts", "export const d = 1;\n")], anew: 1, says: "" }
+    ]
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        assert go_through(turns, shared, "1", false)? == ""
+    }
+}
+
+test "a file that cannot be read through is told, and those that import it" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let turns: Vec<Turn> = [
+        Turn { files: [("src/c.ts", "export const c = 1;\n"), ("src/d.ts", "import { c } from \"./c\";\nexport const d: number = c;\n")], anew: 4, says: "" },
+        Turn { files: [("src/c.ts", "export const c = (1;\n")], anew: 2, says: "src/c.ts:1:20: error TS1005" },
+        // The end of the file is missing.
+        Turn { files: [("src/c.ts", "export const c = 1;\nif (c === 1) {\n")], anew: 2, says: "src/c.ts:3:1: error TS1005" },
+        Turn { files: [("src/a.ts", "export const a: string = 1;\n")], anew: 4, says: "src/a.ts:1:14: error TS2322" },
+        // The same name twice, which the parser tells.
+        Turn { files: [("src/c.ts", "export const c = 1;\nexport const c = 2;\n"), ("src/a.ts", NUMBER)], anew: 2, says: "src/c.ts:1:14: error TS2451" },
+        Turn { files: [("src/new.ts", "export const = 1;\n")], anew: 3, says: "src/new.ts:1:14: error TS1134" },
+        Turn { files: [("src/new.ts", ""), ("src/c.ts", "export const c = 2;\n")], anew: 2, says: "" }
+    ]
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        assert go_through(turns, shared, "1", true)? == ""
+    }
+}
+
+test "settings and packages that change count while something is wrong" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let other = "{ \"compilerOptions\": { ${OPTIONS.replace("\"strict\": true", "\"strict\": true, \"noUnusedLocals\": true")} } }"
+    let turns: Vec<Turn> = [
+        Turn { files: [
+            ("default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\", \"node_modules\": { \"$$className\": \"Folder\", \"@rbxts\": { \"$$path\": \"node_modules/@rbxts\" } } }, \"TS\": { \"$$path\": \"out\" } } } }"),
+            ("node_modules/@rbxts/p/package.json", "{ \"name\": \"@rbxts/p\", \"types\": \"index.d.ts\", \"main\": \"init.lua\" }"),
+            ("node_modules/@rbxts/p/index.d.ts", "export declare const p: number;\n"), ("node_modules/@rbxts/p/init.lua", "return {}"),
+            ("src/c.ts", "import { p } from \"@rbxts/p\";\nexport const c: number = p;\n"), ("src/d.ts", "const own = 1;\nexport const d = 1;\n")
+        ], anew: 4, says: "" },
+        Turn { files: [("src/a.ts", "export const a: string = 1;\n")], anew: 2, says: "src/a.ts:1:14: error TS2322" },
+        // A package makes a file wrong that did not change.
+        Turn { files: [("node_modules/@rbxts/p/index.d.ts", "export declare const p: string;\n")], anew: 4, says: "src/c.ts:2:14: error TS2322" },
+        // The settings reach every file.
+        Turn { files: [("tsconfig.json", other.clone())], anew: 4, says: "src/d.ts:1:7: error TS6133" },
+        Turn { files: [("node_modules/@rbxts/p/index.d.ts", "export declare const p: number;\n"), ("src/d.ts", "export const d = 1;\n")], anew: 4, says: "src/a.ts:1:14: error TS2322" },
+        Turn { files: [("src/a.ts", NUMBER)], anew: 4, says: "" },
+        Turn { files: [("src/a.ts", "export const a: string = 1;\n")], anew: 2, says: "src/a.ts:1:14: error TS2322" }
+    ]
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        assert go_through(turns, shared, "1", false)? == ""
+    }
+}
+
+// What a checker says of a circle hangs on where it came in, and an unchanged file may come first.
+test "what hangs on the order of checking is said by a build of every file" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let turns: Vec<Turn> = [
+        Turn { files: [("src/c.ts", "export const c = 1;\n")], anew: 3, says: "" },
+        Turn { files: [("src/c.ts", "export const c = f();\nfunction f() { return c; }\n")], anew: 3, says: "error TS7022" },
+        // Told once, where the type is first gone through.
+        Turn {
+            files: [
+                ("src/c.ts", "export declare const c: { [Symbol.iterator](): { next(): { done: boolean; value: number }; return: number } };\n")
+                ("src/a.ts", "import { c } from \"./c\";\nexport const a = 1;\nfor (const x of c) print(x);\n")
+                ("src/b.ts", "import { a } from \"./a\";\nimport { c } from \"./c\";\nfor (const x of c) print(x, a);\n")
+            ]
+            anew: 3
+            says: "error TS2767"
+        },
+        Turn { files: [("src/a.ts", NUMBER), ("src/b.ts", USES), ("src/c.ts", "export const c = 2;\n")], anew: 1, says: "" }
+    ]
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        assert go_through(turns, shared, "1", false)? == ""
+    }
+}
+
+test "an error is said without a tree of the files it does not reach" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        write_at("$HOME/src/c.ts", "export const c = 1;\n")?
+        assert again(shared).is_ok
+        for text in ["export const c: string = 1;\n", "export var c = 1;\n"] {
+            write_at("$HOME/src/c.ts", text)?
+            let held = project.Held { given: .Some(shared.clone()) }
+            let said = project.build_into(["-p", HOME.clone()], "/work", .Plain, .Some("me"), mut held)
+            assert !said.is_ok && held.anew == 1 && held.left == 2
+            // Nothing changes, and it is said again.
+            assert again(shared).text == said.text
+        }
+        write_at("$HOME/src/c.ts", "export const c = 2;\n")?
+        assert again(shared).is_ok
+        assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("c = 2")
+        assert stands(shared)?
+    }
+}
