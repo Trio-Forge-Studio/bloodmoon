@@ -4,7 +4,8 @@
 // - `--files` of the fixtures of `golden/` and the cases of `golden/refused`, 60 if nothing is said. One start
 //   compiles them all, each on its own, with `--batch`;
 // - `--projects` of `golden/projects`, 2 if nothing is said, or one of its cases, or a program of thirty fixtures and
-//   cases, which writes declarations as often as not. A file may go too. Each is built on one to three cores, broken again, and built once more over the same output.
+//   cases, which writes declarations as often as not. A file may go too. Each is built on one to three cores,
+//   broken again, and built once more over the same output.
 // With `--from`, the files broken are those of a folder of any TypeScript, such as the tests of TypeScript itself
 // that `typescript.mjs` fetches.
 // A find is only an end that is no answer, more than `--seconds` (60), or more than `--memory` (4000), which Windows
