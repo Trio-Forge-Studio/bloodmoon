@@ -120,7 +120,9 @@ in which the whole program asks: every class first, then the rest file by file. 
 and literals are `$p:string`, `$pn:12` and `$ps:text`. A mapped type, an object type or literal, and a
 function type have no name: theirs is `$p:error` in the file that writes them, so `Partial<T>` and `Record<K, V>` all share one.
 That of an object made with a spread is refused for now. A package's identifiers come from its
-own `flamework.build`.
+own `flamework.build`. As in the original, what it does not name gets the
+prefix of the first build found above it, going through the files of the program in order and up to four
+folders above each: one around `node_modules` can come before the package's.
 
 **Classes.** One that has a Flamework decorator (its type has `_flamework_Decorator`), or
 `@metadata reflect`, on itself or through an interface it implements, gets a static block of
