@@ -199,7 +199,12 @@ priv fn Checker.sort_alike(c: Checker, a: syntax.Ast, mut ids: Vec<u32>, from: u
         return
     }
     if to - from > WORTH_HALVING {
-        c.merge_alike(a, mut ids, from, to, mut o)
+        let some = ids.slice(from, to)
+        // Looked up once for each and not for each comparison, as nearly all are told apart by them: the classes and enums of Roblox.
+        let names = [c.name_text(id).clone() for id in some]
+        let places = [i for i in 0..some.len()]
+        c.merge_alike(a, some, names, mut places, 0, some.len(), mut o)
+        for i in 0..some.len() { ids[from + i] = some[places[i]] }
         return
     }
     for i in from + 1..to {
@@ -213,27 +218,36 @@ priv fn Checker.sort_alike(c: Checker, a: syntax.Ast, mut ids: Vec<u32>, from: u
     }
 }
 
-/// The same for many, with far fewer comparisons: it sorts each half and then puts the two together.
-priv fn Checker.merge_alike(c: Checker, a: syntax.Ast, mut ids: Vec<u32>, from: u64, to: u64, mut o: Orders) {
+/// Sorts from `from` to `to` the `places` that `ids`, called `names`, have, with far fewer comparisons: each half, and then the two together.
+priv fn Checker.merge_alike(c: Checker, a: syntax.Ast, ids: Vec<u32>, names: Vec<str>, mut places: Vec<u64>, from: u64, to: u64, mut o: Orders) {
     if to - from < 2 { return }
     let middle = (from + to) / 2
-    c.merge_alike(a, mut ids, from, middle, mut o)
-    c.merge_alike(a, mut ids, middle, to, mut o)
-    if c.sort_two_alike(a, ids[middle - 1], ids[middle], mut o) != .Greater { return }
-    let left = ids.slice(from, middle)
+    c.merge_alike(a, ids, names, mut places, from, middle, mut o)
+    c.merge_alike(a, ids, names, mut places, middle, to, mut o)
+    if !c.is_before(a, ids, names, places[middle], places[middle - 1], mut o) { return }
+    let left = places.slice(from, middle)
     let i: u64 = 0
     let next = middle
     let at = from
     while i < left.len() {
-        if next < to && c.sort_two_alike(a, ids[next], left[i], mut o) == .Less {
-            ids[at] = ids[next]
+        if next < to && c.is_before(a, ids, names, places[next], left[i], mut o) {
+            places[at] = places[next]
             next += 1
         } else {
-            ids[at] = left[i]
+            places[at] = left[i]
             i += 1
         }
         at += 1
     }
+}
+
+/// Whether the type at `x` comes before the one of its kind at `y`.
+priv fn Checker.is_before(c: Checker, a: syntax.Ast, ids: Vec<u32>, names: Vec<str>, x: u64, y: u64, mut o: Orders) -> bool {
+    if names[x] != "" && names[y] != "" {
+        let by = names[x].cmp(names[y])
+        if by != .Equal { return by == .Less }
+    }
+    c.sort_two_alike(a, ids[x], ids[y], mut o) == .Less
 }
 
 /// From how many types of one kind on a sort that halves is worth its copies.
@@ -369,7 +383,7 @@ priv fn Checker.compare_parts(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: 
     if one is .BoolLit { value, .. } && other is .BoolLit { value: is, .. } { return if value == is { .Equal } else if value { .Greater } else { .Less } }
     if one is .EnumLit { owner, member, .. } && other is .EnumLit { owner: from, member: name, .. } {
         if owner != from { return compare_places(c.symbol_place(a, owner), c.symbol_place(a, from)) }
-        let all = c.t.enum_parts.lookup(owner) ?? []
+        let .Some(all) = c.t.enum_parts.get_view(owner) else { return .Equal }
         return at_name(all, c.t.member_names[member]).cmp(at_name(all, c.t.member_names[name]))
     }
     if one is .Keyof(of) && other is .Keyof(from) { return c.sort_two(a, of, from, mut o) }
