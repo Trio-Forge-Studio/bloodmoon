@@ -8,11 +8,14 @@ pub struct Names {
     first: Map<str, str> = Map.new()
     /// By that name: the import that asked for it first.
     sites: Map<str, Mention> = Map.new()
+    /// On Linux: the files that were reported, each by its own name.
+    told: Set<str> = Set.new()
     pub wrong: Vec<Miscased> = []
 }
 
-/// A name in another case than the first, which `at` imports, or nothing.
+/// A name in another case than `first`, which `at` imports, or nothing.
 pub struct Miscased {
+    pub first: str
     pub at: Option<Mention>
     pub code: u32
     pub why: str
@@ -33,7 +36,8 @@ pub fn Names.admit(mut n: Names, path: str, from: Option<Mention>) -> str {
     let key = std.text.ascii_lower_str(path)
     let known = n.first.lookup(key) ?? path.clone()
     n.first.insert(move key, known.clone())
-    if known != path {
+    // On Linux it is a file of its own, which TypeScript only meets once.
+    if known != path && !(rojo.tells_case() && !n.told.insert(path.clone())) {
         let before = n.sites.lookup(known)
         let code: u32 = if from is .None && before is .Some(_) { 1261 } else { 1149 }
         let why = if code == 1261 {
@@ -41,11 +45,15 @@ pub fn Names.admit(mut n: Names, path: str, from: Option<Mention>) -> str {
         } else {
             "File name '$path' differs from already included file name '$known' only in casing."
         }
-        n.wrong.push(Miscased { at: if from is .Some(_) { from.clone() } else { move before }, code, why: move why })
+        n.wrong.push(Miscased { first: known.clone(), at: if from is .Some(_) { from.clone() } else { move before }, code, why: move why })
     }
     if from is .Some(s) && !n.sites.contains(known) { n.sites.insert(known.clone(), s.clone()) }
     known
 }
+
+/// Where TypeScript reports `w`, once it knows every import: at the first of the file that was there before
+/// when no import asked for this one.
+pub fn Names.place_of(n: Names, w: Miscased) -> Option<Mention> { if w.at is .Some(at) { .Some(at.clone()) } else { n.sites.lookup(w.first) } }
 
 /// The name `path` goes by, if it was asked for.
 pub fn Names.known(n: Names, path: str) -> str { n.first.lookup(std.text.ascii_lower_str(path)) ?? path.clone() }
@@ -66,4 +74,15 @@ test "a file of the project that an import names in another case is reported the
     assert n.wrong[0].code == 1261 && n.wrong[0].why == "Already included file name '/p/Lib.ts' differs from file name '/p/lib.ts' only in casing."
     assert n.wrong[0].at is .Some(at) && at.start == 3
     assert n.known("/p/LIB.ts") == "/p/Lib.ts"
+}
+
+test "two files of the project whose names only differ in case are reported where the first is imported" {
+    let n = Names {}
+    let _ = n.admit("/p/Lib.ts", .None)
+    let _ = n.admit("/p/lib.ts", .None)
+    assert n.wrong.len() == 1 && n.wrong[0].at is .None && n.place_of(n.wrong[0]) is .None
+    let _ = n.admit("/p/Lib.ts", .Some(Mention { path: "a.ts", start: 3, end: 7 }))
+    assert n.place_of(n.wrong[0]) is .Some(at) && at.start == 3
+    let _ = n.admit("/p/lib.ts", .Some(Mention { path: "a.ts", start: 13, end: 17 }))
+    assert n.wrong.len() == (if rojo.tells_case() { 1 } else { 2 })
 }

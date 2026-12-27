@@ -62,7 +62,9 @@ of bigints; one before ES2015 is not followed further than that. With `rewriteRe
 `emitDeclarationOnly`, a module can be named as its file, `./a.ts`. Not yet: `verbatimModuleSyntax`, with which roblox-ts
 refuses every `import … from` and every `export` of a value. An option that is not followed is an error, never ignored.
 `importHelpers` asks for the module `tslib` where TypeScript does, and changes nothing in the Luau. As with roblox-ts, `noEmit` still writes the Luau, but no `.d.ts` file of a source, `emitDeclarationOnly` changes
-nothing, and `allowJs` refuses a project that has JavaScript.
+nothing. With `allowJs`, a project that has JavaScript is refused on Windows, as roblox-ts does there. On Linux and macOS
+roblox-ts compiles that JavaScript and then copies the file itself over what comes out, which is not supported yet. `.mts` and
+`.cts` files are the same, with or without `allowJs`.
 
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables

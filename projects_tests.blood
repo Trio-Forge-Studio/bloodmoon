@@ -191,6 +191,15 @@ priv fn too_many(said: str, verdict: str) -> str {
     ""
 }
 
+/// Whether a case is for another system than this one: what its title ends with, which `golden/projects.mjs`
+/// describes.
+priv fn is_elsewhere(title: str) -> bool {
+    for one in [("Windows", rojo.on_windows()), ("Linux", rojo.tells_case())] {
+        if (title.ends_with(", on ${one.0}") || title.contains(", on ${one.0};")) && !one.1 { return true }
+    }
+    false
+}
+
 /// Compares a fixture of `golden/projects` with what roblox-ts made of it.
 priv fn same_project(name: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, NotInstalled } { same_part(name, 0, 1)? }
 
@@ -235,7 +244,17 @@ priv fn same_part(name: str, part: u64, parts: u64) -> bool needs { std.sys.Fs, 
         let end = wanted[i].find("\n") ?? wanted[i].len()
         let title = wanted[i][0..end].clone()
         let verdict = wanted[i][std.num.min(end + 1, wanted[i].len())..].trim()
+        if verdict == "" {
+            std.sys.Stdio.eprintln("$name, $title: what roblox-ts says is missing")
+            same = false
+        }
+        if is_elsewhere(title) { continue }
         let one = fixture.build(extra)?
+        if title.contains("; missed: ") {
+            if one.wrong.contains("Bloodmoon does not support") { continue }
+            std.sys.Stdio.eprintln("$name, $title: this is no longer missed")
+            same = false
+        }
         one.warned = std.text.join(["$w\n" for w in one.warned.lines() if !"\n${base.warned}".contains("\n$w\n")], "")
         if !verdict.starts_with("ok") {
             let touched = one.removed.clone()
