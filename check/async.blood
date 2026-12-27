@@ -76,6 +76,13 @@ pub fn Checker.unpromised(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     c.settle_all(a, ty, [], mut circled)
 }
 
+/// `unpromised`, or nothing for a promise that only leads back to itself.
+priv fn Checker.settled_end(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let circled = false
+    let settled = c.settle_all(a, ty, [], mut circled)
+    if circled && settled == NEVER { .None } else { .Some(settled) }
+}
+
 /// `unpromised`, which leaves out a promise of what is being settled, `within`, and says so.
 priv fn Checker.settle_all(mut c: Checker, a: syntax.Ast, ty: u32, within: Vec<u32>, mut circled: bool) -> u32 {
     let out: Vec<u32> = []
@@ -209,7 +216,7 @@ pub fn Checker.inner_return(mut c: Checker, a: syntax.Ast, func: u32, ty: Option
     let .Some(outer) = ty else { return .None }
     if is_generator(a, func) { return if c.generated(a, outer) is .Some(of) { .Some(of.returns) } else { .None } }
     if !mods_of(a, func).is_async { return ty }
-    let settled = c.unpromised(a, outer)
+    let settled = c.settled_end(a, outer) ?? ANY
     .Some(c.no_then(a, .None, settled, outer))
 }
 
@@ -272,7 +279,7 @@ pub fn Checker.return_context(mut c: Checker, a: syntax.Ast, func: u32, expr: u3
     if mods_of(a, func).is_async { c.or_promise(a, expr, wanted) } else { wanted }
 }
 
-pub fn Checker.return_value(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> u32 { if mods_of(a, func).is_async { c.unpromised(a, ty) } else { ty } }
+pub fn Checker.return_value(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> u32 { if mods_of(a, func).is_async { c.settled_end(a, ty) ?? ANY } else { ty } }
 
 /// The same for what the statement `node`, or the body `node` of an arrow, gives where the
 /// return type is written.
@@ -306,6 +313,11 @@ pub fn Checker.check_return_type(mut c: Checker, a: syntax.Ast, func: u32, node:
     }
     // A type that is wrong itself is enough.
     if c.is_lost_name(a, node) || (c.t.is_any(ty) && a.nodes[node].data is .TName { .. } && c.b.of[node] == c.promise_sym) { return }
-    let plain = c.unpromised(a, ty)
+    // What no `await` gets to the end of settles to nothing.
+    let plain = VOID
+    if c.settled_end(a, ty) is .Some(settled) {
+        let kept = c.no_then(a, .None, settled, ty)
+        if c.t.is_any(settled) || !c.t.is_any(kept) { plain = kept }
+    }
     c.report(node, 1064, "The return type of an async function or method must be the global Promise<T> type. Did you mean to write 'Promise<${c.shown(a, plain)}>'?")
 }

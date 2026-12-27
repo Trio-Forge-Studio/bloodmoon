@@ -1,0 +1,53 @@
+namespace lint
+
+/// `bloodmoon/no-needless-comparator`: `list.sort((a, b) => a < b)` of numbers or strings, which is the order
+/// `sort()` has by itself. Luau then compares without calling a function each time.
+priv fn no_needless_comparator(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Call { callee, args, .. } = a.nodes[id].data else { return }
+    if args.len() != 1 || !is_ascending(a, bare(a, args[0])) { return }
+    let .Some(list) = called_on(a, mut c, id, "sort", ["Array"]) else { return }
+    let .Some(given) = loose_type_of(mut c, a, list) else { return }
+    let there = c.non_null(given)
+    let .Some(elem) = c.element_type(a, there) else { return }
+    let of = constrained(mut c, a, elem)
+    let what = if is_wholly(c, of, true) { "numbers" } else if is_wholly(c, of, false) { "strings" } else { return }
+    let end = a.nodes[id].end
+    let from = a.nodes[bare(a, callee)].end
+    // The parentheses stay, and all that stands in them goes.
+    let open = a.next_from(id, a.nodes[callee].end)
+    let is_plain = callee == bare(a, callee) && a.files[a.file_of(id)].text[open..].starts_with("(") && !has_comment(a, id, from, end)
+    let fix: Option<Edit> = if is_plain { .Some(Edit { start: open, end, text: "()" }) } else { .None }
+    l.report(a, args[0], "sort() already puts $what in this order. Without the function, Luau compares them by itself, which is quicker.", fix)
+}
+
+/// Whether the function `id` is `(a, b) => a < b`, or says the same as `b > a`.
+priv fn is_ascending(a: syntax.Ast, id: u32) -> bool {
+    let .Func { params, .. } = a.nodes[id].data else { return false }
+    if params.len() != 2 { return false }
+    let .Some(first) = plain_param(a, params[0]) else { return false }
+    let .Some(second) = plain_param(a, params[1]) else { return false }
+    if first == second { return false }
+    let .Some(value) = only_value(a, id) else { return false }
+    let .Binary { op, left, right } = a.nodes[bare(a, value)].data else { return false }
+    if op == syntax.Op.Lt { return is_named(a, bare(a, left), first) && is_named(a, bare(a, right), second) }
+    op == syntax.Op.Gt && is_named(a, bare(a, left), second) && is_named(a, bare(a, right), first)
+}
+
+/// The name of the parameter `id`, when it is nothing but a name and perhaps a type.
+priv fn plain_param(a: syntax.Ast, id: u32) -> Option<str> {
+    let .Param { name, init: .None, rest: false, .. } = a.nodes[id].data else { return .None }
+    if a.nodes[name].data is .Ident(said) { .Some(said.clone()) } else { .None }
+}
+
+/// Whether every value of `ty` is a number, or with `numeric` false a string. One with a brand is, too.
+priv fn is_wholly(c: check.Checker, ty: u32, numeric: bool) -> bool {
+    let parts = c.t.parts(ty)
+    for p in parts {
+        let fits = match c.t.kinds[p] {
+            .Inter(items) => items.any({ i => if numeric { c.t.is_numeric(i) } else { c.t.is_stringy(i) } })
+            _ => if numeric { c.t.is_numeric(p) } else { c.t.is_stringy(p) }
+        }
+        if !fits { return false }
+    }
+    parts.len() > 0
+}

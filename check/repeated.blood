@@ -100,6 +100,35 @@ pub fn Checker.repeated(mut c: Checker, a: syntax.Ast, members: Vec<u32>) {
         let group = groups.lookup(name) ?? []
         if group.len() > 1 { c.repeated_as(a, group) }
     }
+    if members.any({ m => key_of(a, m) is .Some(key) && names_no_member(a, key) }) { c.meant_twice(a, members) }
+}
+
+/// Reports the members of a class whose names mean the same as those before them, though the class has none
+/// by such a name: `[("a")]` beside `a`. TypeScript's `checkClassForDuplicateDeclarations`.
+priv fn Checker.meant_twice(mut c: Checker, a: syntax.Ast, members: Vec<u32>) {
+    let used: Map<str, u8> = Map.new()
+    let named: Vec<(u32, u32, str)> = []
+    for m in members {
+        if a.nodes[m].data is .Ctor { func, .. } {
+            let .Func { params, .. } = a.nodes[func].data else { continue }
+            for p in params {
+                if a.nodes[p].data is .Param { name, is_prop: true, .. } { named.push((p, name, a.text(name).clone())) }
+            }
+            continue
+        }
+        let .Some(key) = key_of(a, m) else { continue }
+        let .Some(name) = c.meant_name(a, key) else { continue }
+        named.push((m, key, if is_static(a, m) { "static $name" } else { name }))
+    }
+    for n in named {
+        let mine = use_of(a, n.0)
+        let known = used.lookup(n.2) ?? 0
+        if if known == 0 { false } else if known == CALL || mine == CALL { known != mine } else { known & mine != 0 } {
+            c.report(n.1, 2300, "Duplicate identifier '${a.text(n.1)}'.")
+        } else {
+            used.insert(n.2.clone(), known | mine)
+        }
+    }
 }
 
 priv fn note_named(mut groups: Map<str, Vec<Twin>>, name: str, n: Twin) {
