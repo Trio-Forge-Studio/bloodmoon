@@ -103,7 +103,7 @@ class C { a() {} [("a")] = 1; }⏎export { C }; // differs: as TypeScript 7.1 ju
 class C { [("a")] = 1; a() {} }⏎export { C }; // differs: as TypeScript 7.1 judges it
 class C { [("a")]: number; }⏎export { C };
 class C { [("a")]: number; constructor() { this["a"] = 1; } }⏎export { C };
-class C { static [("prototype")]() {} }⏎export { C }; // missed: TypeScript 7.1 takes it
+class C { static [("prototype")]() {} }⏎export { C };
 class C { static [("a")]() {} [("a")] = 1 }⏎export { C };
 class B { a = 1 }⏎class C extends B { override [("a")] = 1 }⏎export { C };
 class C { get [("a")]() { return 1; } set [("a")](x: number) {} }⏎export { C };
