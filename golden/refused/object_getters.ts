@@ -19,4 +19,4 @@ const o = { get a(): number { return o.a; } }; wants(o.a);
 const o = { get a(): number { return "a"; } };
 const o = { ...read, many: "x" }; wants(o.many); const n: number = o.key;
 const o = { get [read.key](): number { return 1; } }; wants(o.key);
-const o = { get a() { return 1; } }; const n: string = o.a; // wording: Bloodmoon takes a getter without a written type for its function
+const o = { get a() { return 1; } }; const n: string = o.a;

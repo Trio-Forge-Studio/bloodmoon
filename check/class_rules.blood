@@ -67,7 +67,7 @@ pub fn Checker.class_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
         if a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { body: .Some(body), .. } {
             has_ctor = true
             let of_null = from is .Some(f) && a.nodes[f].data is .Extends { expr, .. } && c.node_ty[expr] == NULL
-            if from is .Some(_) && !of_null && !calls_super(a, body) { c.report(m, 2377, "Constructors for derived classes must contain a 'super' call.") }
+            if from is .Some(_) && !of_null && first_super(a, body) is .None { c.report(m, 2377, "Constructors for derived classes must contain a 'super' call.") }
             if from is .Some(_) { c.super_first(a, members, m) }
         }
     }
@@ -76,17 +76,6 @@ pub fn Checker.class_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
             if c.lacks_value(a, m) { c.no_value(a, m) }
         }
     }
-    c.static_params(a, id, members)
-}
-
-/// Whether `super(...)` stands under `id`, outside any function.
-priv fn calls_super(a: syntax.Ast, id: u32) -> bool {
-    if a.nodes[id].data is .Call { callee, .. } && a.nodes[callee].data is .Super { return true }
-    if a.nodes[id].data is .Func { .. } | .Class { .. } { return false }
-    for child in a.children(id) {
-        if calls_super(a, child) { return true }
-    }
-    false
 }
 
 /// Reports a class that extends one whose constructor is private.
@@ -136,9 +125,10 @@ priv fn Checker.member_marks(mut c: Checker, a: syntax.Ast, id: u32, m: u32) {
     let .Some(key) = key_of(a, m) else { return }
     let text = a.text(key)
     let _ = name
-    if mods.is_static && c.key_name(a, key) is .Some(real) && (real == "prototype" || (keeps_fields(a, m) && real is "name" | "length" | "caller" | "arguments")) {
-        if plain && real == "prototype" { c.report(key, 2300, "Duplicate identifier '$text'.") }
-        c.report(key, 2699, "Static property '$real' conflicts with built-in property 'Function.$real' of constructor function '${c.b.syms[sym].name}'.")
+    if mods.is_static && c.meant_name(a, key) is .Some(real) && (real == "prototype" || (keeps_fields(a, m) && real is "name" | "length" | "caller" | "arguments")) {
+        if plain && real == "prototype" && !names_no_member(a, key) { c.report(key, 2300, "Duplicate identifier '$text'.") }
+        // Where nothing is run it is only said what `prototype` is.
+        if real != "prototype" || !is_ambient(a, id) { c.report(key, 2699, "Static property '$real' conflicts with built-in property 'Function.$real' of constructor function '${c.b.syms[sym].name}'.") }
     }
     if !plain && a.nodes[key].data is .Str(_) && (text == "\"constructor\"" || text == "'constructor'") { c.report(key, 18006, "Classes may not have a field named 'constructor'.") }
     if a.nodes[m].data is .Accessor { .. } && !mods.is_static && text == "constructor" { c.report(key, 1341, "Class constructor may not be an accessor.") }
@@ -190,34 +180,6 @@ priv fn Checker.check_override(mut c: Checker, a: syntax.Ast, node: u32, sym: u3
     let text = "This member cannot have an 'override' modifier because it is not declared in the base class '${c.shown(a, base.instance)}'."
     let known = [p.name.clone() for p in c.prop_names(a, from)]
     if syntax.closest(name, known) is .Some(near) { c.report(node, 4117, "$text Did you mean '$near'?") } else { c.report(node, 4113, text) }
-}
-
-/// Reports a static member that uses its class's type parameters.
-priv fn Checker.static_params(mut c: Checker, a: syntax.Ast, id: u32, members: Vec<u32>) {
-    for m in members {
-        if is_static(a, m) { c.no_class_params(a, id, m) }
-    }
-}
-
-/// Whether `id` is in a static member of the class that has the type parameter `param`, where that
-/// is an error, and no type.
-pub fn in_static(a: syntax.Ast, id: u32, param: u32) -> bool {
-    let whole = a.parent(param)
-    if !(a.nodes[whole].data is .Class { .. }) { return false }
-    let at = id
-    loop {
-        let up = a.parent(at)
-        if up == whole { return is_static(a, at) }
-        if up == at { return false }
-        at = up
-    }
-}
-
-priv fn Checker.no_class_params(mut c: Checker, a: syntax.Ast, whole: u32, id: u32) {
-    if a.nodes[id].data is .TName { .. } && c.b.of[id] != NO_SYM && a.parent(c.b.syms[c.b.of[id]].decls[0]) == whole {
-        c.report(id, 2302, "Static members cannot reference class type parameters.")
-    }
-    for child in a.children(id) { c.no_class_params(a, whole, child) }
 }
 
 // ---- Several of one name ----

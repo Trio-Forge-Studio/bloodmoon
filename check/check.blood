@@ -68,7 +68,7 @@ pub struct Checker {
     pub entered: Map<u32, u32>
     pub busy: Set<u32>
     pub shapes: Map<u32, u32>
-    pub bases: Map<u32, Vec<u32>>
+    pub bases: Bases
     /// By class: the shape of its static side, what it extends and how it is constructed.
     pub statics: Map<u32, u32>
     pub class_bases: Map<u32, Base>
@@ -125,7 +125,7 @@ pub fn start(a: syntax.Ast) -> Checker {
     let c = Checker {
         t: Types.new(), b: move b, diags: [], later: [], site: 0, node_ty: Vec.filled(a.nodes.len(), ANY), node_prop: Map.new(), node_want: Map.new(), ops: Ops {},
         fl: FlowState.new(move graph, a.nodes.len()), sym_ty: Map.new(), declared: Set.new(), done: Set.new(), entered: Map.new(), busy: Set.new(), shapes: Map.new(),
-        bases: Map.new(), statics: Map.new(), class_bases: Map.new(), class_made: Map.new(), this_types: Map.new(), funcs: [],
+        bases: Bases {}, statics: Map.new(), class_bases: Map.new(), class_made: Map.new(), this_types: Map.new(), funcs: [],
         chained: Map.new(), auto_array: ANY,
         array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, promise_sym: NO_SYM, constants: Map.new(), valued: Set.new(), enum_said: Map.new()
     }
@@ -357,7 +357,7 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
     }
     let decl = c.b.syms[sym].decls[0]
     if c.b.syms[sym].kind is .TypeParam {
-        if given.len() == 0 { return if in_static(a, id, decl) { ANY } else { c.type_param(a, decl) } }
+        if given.len() == 0 { return c.type_param(a, decl) }
         c.report(id, 2315, "Type '$name' is not generic.")
         return ERROR
     }
@@ -375,7 +375,10 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         given = move all
     } else {
         let shown = "$name<${std.text.join([c.b.syms[c.name_sym(a, p)].name.clone() for p in params], ", ")}>"
-        if params.len() == 0 {
+        if c.is_in_itself(a, id, sym) {
+            // It takes nothing while TypeScript works out what it is.
+            if given.len() > 0 { c.report(id, 2315, "Type '$name' is not generic.") }
+        } else if params.len() == 0 {
             c.report(id, 2315, "Type '$name' is not generic.")
         } else {
             c.wrong_args(id, if a.nodes[decl].data is .Alias { .. } { name } else { shown }, c.fewest_type_args(a, formal), params.len())
@@ -453,7 +456,10 @@ pub fn Checker.type_param_types(mut c: Checker, a: syntax.Ast, decls: [u32]) -> 
 }
 
 /// A property name that is known before the program runs.
-pub fn Checker.key_name(mut c: Checker, a: syntax.Ast, key: u32) -> Option<str> {
+pub fn Checker.key_name(mut c: Checker, a: syntax.Ast, key: u32) -> Option<str> { if names_no_member(a, key) { .None } else { c.meant_name(a, key) } }
+
+/// The name that the property key `key` comes to by its type, also where no member of a class has it.
+pub fn Checker.meant_name(mut c: Checker, a: syntax.Ast, key: u32) -> Option<str> {
     match a.nodes[key].data {
         .Ident(name) => .Some(name.clone())
         .Str(raw) => .Some(cooked(raw))
@@ -506,7 +512,7 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
             }
             if c.busy.contains(root) {
                 c.ops.looped += 1
-                return c.part_type(a, sym, decl)
+                return c.half_told(a, root) ?? c.part_type(a, sym, decl)
             }
             c.declare_names(a, root)
         }
@@ -600,11 +606,22 @@ pub fn Checker.read_type(mut c: Checker, p: Prop) -> u32 {
 /// Whether `ty` is an array or a tuple, or an interface built on one. `ArrayLike` is
 /// neither for roblox-ts.
 pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
+    let seen: Set<u32> = Set.new()
+    c.is_array_by(ty, mut seen)
+}
+
+priv fn Checker.is_array_by(c: Checker, ty: u32, mut seen: Set<u32>) -> bool {
     if c.t.kinds[ty] is .Tuple { .. } { return true }
     let .Ref { name, sym, .. } = c.t.kinds[ty] else { return false }
     if c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "TemplateStringsArray" || name == "ReadVoxelsArray") { return true }
-    for base in c.bases.lookup(sym) ?? [] {
-        if c.is_array(base) || (c.t.kinds[base] is .Inter(items) && items.any({ i => c.is_array(i) })) { return true }
+    let bases = c.bases.lookup(sym) ?? []
+    if c.forks(bases) && !seen.insert(ty) { return false }
+    for base in bases {
+        if c.is_array_by(base, mut seen) { return true }
+        let .Inter(items) = c.t.kinds[base] else { continue }
+        for i in items {
+            if c.is_array_by(i, mut seen) { return true }
+        }
     }
     false
 }
@@ -616,7 +633,7 @@ pub fn Checker.param_at(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> Opti
     if c.f.defaults.len() > 0 { c.takes_default(a, c.t.sigs[sig].node, i) }
     if c.f.raw_defaults.len() > 0 { c.asked_first(a, sig, i) }
     let n = c.t.sigs[sig].params.len()
-    if i < n && !c.t.sigs[sig].params[i].rest {
+    if i < n && !c.is_rest(sig, i) {
         let ty = c.param_ty(a, sig, i)
         return .Some(if c.t.sigs[sig].params[i].opt { c.t.union([ty, UNDEFINED]) } else { ty })
     }
@@ -632,10 +649,12 @@ pub fn Checker.required(mut c: Checker, a: syntax.Ast, sig: u32) -> u64 {
     c.read_params(a, sig)
     let least: u64 = 0
     let types: Vec<u32> = []
+    let at: u64 = 0
     for p in c.t.sigs[sig].params {
-        if !p.rest {
+        at += 1
+        if !p.rest || at < c.t.sigs[sig].params.len() {
             types.push(p.held)
-            if !p.opt { least = types.len() }
+            if !p.opt && !p.rest { least = types.len() }
         } else if c.t.kinds[p.held] is .Tuple { items, form } && c.tuple_least(items, form) > 0 {
             // A rest parameter that is a tuple asks for its elements.
             least = types.len() + c.tuple_least(items, form)
@@ -852,7 +871,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         }
         .Num(text) => if a.is_bigint(id) { c.t.big_lit(text, true) } else { c.t.num_lit(text, true) }
         .Str(raw) => c.t.str_lit(cooked(raw), true)
-        .TplText(_) | .Tpl { .. } if a.nodes[a.parent(id)].data is .Tagged { .. } => c.strings_type(a)
+        .TplText(_) | .Tpl { .. } if is_tagged_text(a, id) => c.strings_type(a)
         .Tagged { tag, type_args, tpl } => c.tagged(a, id, tag, type_args, tpl, wanted)
         .TplText(raw) => c.t.str_lit(cooked(raw), true)
         .Tpl { .. } => c.template_value(a, id, wanted)
@@ -918,11 +937,11 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let ty = c.index_type(a, id, base, index, by)
             c.linked(a, id, c.property(a, id, ty, wanted), link.stops)
         }
-        .Call { callee, type_args, args, opt } => c.call(a, id, callee, type_args, args, opt, wanted)
-        .New { callee, type_args, args } => c.construct(a, id, callee, type_args, args, wanted)
+        .Call { callee, type_args, args, opt } => c.call_apart(a, id, callee, type_args, args, opt, wanted)
+        .New { callee, type_args, args } => c.construct_apart(a, id, callee, type_args, args, wanted)
         .Func { .. } => c.function(a, id, wanted)
         .Unary { op: .Await, expr } => c.await_expression(a, id, expr, wanted)
-        .Yield { expr, all } => c.yield_expression(a, id, expr, all, wanted)
+        .Yield { expr, all } => c.yield_at(a, id, expr, all, wanted)
         .Unary { op, expr } => c.unary(a, id, op, expr)
         .Step { expr, .. } => {
             let place = a.skip_down(expr)
@@ -1363,7 +1382,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         return if op is .Set | .And | .Or | .Nullish { given } else { c.operator(a, id, op, left, ANY, right, given) }
     }
     if op is .Set | .And | .Or | .Nullish {
-        let given = c.expr(a, right, if c.own_auto(a, target) is .Some(_) { .None } else if op == syntax.Op.Set && c.b.expando_of.contains(left) { c.expando_want(a, left) } else { c.place_want(a, left, left, slot) })
+        let given = c.expr(a, right, if c.own_auto(a, target) is .Some(_) { .None } else if op == syntax.Op.Set && c.b.expando_of.contains(left) && !is_late(a, left) { c.expando_want(a, left) } else { c.place_want(a, left, left, slot) })
         if !c.unsure() { c.fl.settled.insert(right, given) }
         if !c.writes_chain(a, left, 2779) {
             c.expect_assignable(a, left, right, given, if op == syntax.Op.Set || cast { slot } else { c.write_type(a, target, slot) }, c.exact_code(a, left, given))

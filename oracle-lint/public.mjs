@@ -37,9 +37,10 @@ const names = args.filter(a => !a.startsWith("--")).map(a => a.toLowerCase());
 const exe = path.resolve(given ?? path.join(root, process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon"));
 if (!args.includes("--no-build") && !given) execFileSync("blood", ["build", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 
-/** The rules Bloodmoon has, as its code names them. */
+/** The rules Bloodmoon has, as its code names them, without its own, which ESLint does not have. */
 const known = fs.readdirSync(path.join(root, "lint")).filter(f => f.endsWith(".blood"))
-	.flatMap(f => [...fs.readFileSync(path.join(root, "lint", f), "utf8").matchAll(/(?:About \{\s*name: |about_unused\()"([^"]+)"/g)].map(m => m[1]));
+	.flatMap(f => [...fs.readFileSync(path.join(root, "lint", f), "utf8").matchAll(/(?:About \{\s*name: |about_unused\()"([^"]+)"/g)].map(m => m[1]))
+	.filter(name => !name.startsWith("bloodmoon/"));
 const chosen = asked?.map(name => {
 	const rule = [name, `roblox-ts/${name}`, `@typescript-eslint/${name}`].find(n => known.includes(n));
 	if (!rule) throw new Error(`Bloodmoon has no rule ${name}`);

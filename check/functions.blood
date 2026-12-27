@@ -426,7 +426,7 @@ priv fn Checker.either_sig(mut c: Checker, a: syntax.Ast, given: Vec<u32>) -> Op
     let rets: Vec<u32> = []
     for sig in sigs { rets.push(c.ret_of(a, sig)) }
     for i in 0..out.params.len() {
-        if out.params[i].rest { continue }
+        if out.params[i].rest && i + 1 == out.params.len() { continue }
         let types: Vec<u32> = []
         for sig in sigs { types.push(c.param_at(a, sig, i) ?? UNKNOWN) }
         out.params[i].held = c.t.union(types)
@@ -502,7 +502,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
             given = c.passed_at_once(a, id, args, at - 1, rest, init is .Some(_))
             if at > written && !rest { next.params[at - 1].opt = true }
         } else if model is .Some(m) && sensitive && type_params.len() == 0 {
-            if rest {
+            if rest && p == params[params.len() - 1] {
                 c.read_params(a, m)
                 let list = c.t.sigs[m].params.clone()
                 // The places of its elements are known once the list is.
@@ -556,6 +556,8 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
         // Where nothing is known, the pattern says what there is.
         if g == UNKNOWN && is_pattern { g = c.pattern_type(a, name) }
         next.params[at - 1].held = g
+        // One before the last is given no list.
+        if rest && c.i.mode & INFERRING == 0 { c.check_rest(a, p, g) }
     }
     if model is .Some(m) && sensitive {
         if next.this_ty is .None && c.t.sigs[m].this_ty is .Some(this) {
@@ -858,7 +860,10 @@ priv fn name_place(a: syntax.Ast, func: u32) -> Option<(u32, Option<(u32, u32)>,
     if a.nodes[func].data is .Func { name: .Some(name), .. } {
         at = name
     } else {
-        match a.nodes[a.parent(func)].data {
+        // The getter of an object literal stands in what roblox-ts refuses.
+        let up = a.parent(func)
+        if a.nodes[up].data is .Refused { .. } && a.is_getter(a.parent(up)) is .Some(_) { up = a.parent(up) }
+        match a.nodes[up].data {
             .Prop { key, .. } | .MethodDef { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => { at = key }
             .PatItem { name, .. } => { at = name }
             .Decl { name, .. } if a.nodes[name].data is .Ident(_) => { at = name }
@@ -990,6 +995,8 @@ priv fn Checker.go_back(mut c: Checker, a: syntax.Ast, stay: Stay) {
 priv fn Checker.returns(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     let func = c.t.sigs[sig].node
     let .Func { kind, body: .Some(body), .. } = a.nodes[func].data else { return ANY }
+    // One that the parser missed says nothing.
+    if a.is_absent(body) { return ANY }
     let wanted = c.wanted_return(a, sig)
     let mode: u8 = 0
     let own = false
