@@ -749,6 +749,7 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
             _ => .None
         }
     }
+    if written is .Some(t) && !is_made && w.is_copied(a, t) { written = .None }
     let name = w.made_key(a, p)
     w.count(units(name) + 1)
     let mark = if p.opt { "?" } else { "" }
@@ -835,7 +836,9 @@ priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
             if w.c.t.kinds[ty] is .UniqueSym { .. } {
                 return w.symbol_key(a, expr, ty)
             }
-            if w.c.t.is_stringy(ty) { string_key(p.name, false) } else { free_key(p.name) }
+            // In a type, `[-1]` is a name like another.
+            let is_plain = a.nodes[expr].data is .Unary { .. } && !p.mapped && a.nodes[p.decl].data is .MField { .. } | .MMethod { .. } | .CField { .. } | .CMethod { .. }
+            if w.c.t.is_stringy(ty) || is_plain { string_key(p.name, false) } else { free_key(p.name) }
         }
         _ => p.name.clone()
     }
@@ -876,6 +879,12 @@ pub fn Writer.is_same(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) -> bool {
     w.shape_of(a, ty) is .Some(_) && !names_params(w.c, a, id) && w.c.t.show(own) == w.c.t.show(ty)
 }
 
+/// Whether what the type node `id` says is another type than the one TypeScript has there, though it looks the same.
+priv fn Writer.is_copied(mut w: Writer, a: syntax.Ast, id: u32) -> bool { has_unnamed(a, id) && w.c.is_copied_type(a, id) }
+
+/// Whether a type node says what a type without a name has.
+priv fn has_unnamed(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .TObject(_) | .TFunc(_) | .TNew { .. } | .TMapped { .. } || a.children(id).any({ i => has_unnamed(a, i) }) }
+
 /// Whether a type node uses a type parameter from outside it.
 pub fn names_params(c: check.Checker, a: syntax.Ast, id: u32) -> bool {
     if a.nodes[id].data is .TName { .. } | .TThis {
@@ -910,6 +919,8 @@ priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
     w.sigs.push(func)
     // What a constructor gives is not in its text.
     let own = w.is_own(sig) && !(a.nodes[func].data is .Func { kind: .Ctor, .. })
+    // The function itself is one without a name, but its text may still hold.
+    if own && a.children(func).any({ i => has_unnamed(a, i) }) && w.c.is_copied_type(a, func) { own = false }
     let outer = if own { w.enter_params(a, func) } else { w.params.len() }
     let filled = w.filled
     let filled_for = w.filled_for.clone()
@@ -1004,7 +1015,7 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
         }
         let must = p.filled && i < asked
         w.put(if p.opt && !must { "?: " } else { ": " })
-        if own.len() == made.params.len() && w.param_said(a, own[i], p, must) { continue }
+        if own.len() == made.params.len() && !w.is_copied(a, own[i]) && w.param_said(a, own[i], p, must) { continue }
         if must || p.opt && !p.filled { w.optional(a, p.held, false) } else { w.of_type(a, p.held) }
     }
     for p in made.params { w.count(units(p.name) + 3) }
