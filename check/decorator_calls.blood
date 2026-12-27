@@ -11,13 +11,15 @@ pub fn Checker.decorating(mut c: Checker, a: syntax.Ast, d: u32, sigs: Vec<u32>,
         c.report(d, code, "$head\n  This expression is not callable.\n    ${c.why_uncallable(a, ty, false).replace("\n", "\n  ")}")
         return .None
     }
+    let object = decorator_object(a, d)
+    let on = if object is .Some(o) { c.node_ty[o] } else { VOID }
     let unfit: Vec<u32> = []
     let passes: Vec<Rel> = if sigs.len() > 1 { [.Sub, .Assign] } else { [.Assign] }
     let ordered = c.in_order(a, sigs)
     for rel in passes {
         unfit = []
         for sig in ordered {
-            if c.choose_given(a, a.parent(d), given(d, args[..c.passes(a, d, sig, args)]), sig, rel, mut unfit) is .Some(chosen) { return .Some(chosen) }
+            if c.choose_given(a, a.parent(d), given(d, args[..c.passes(a, d, sig, args)]), on, sig, rel, mut unfit) is .Some(chosen) { return .Some(chosen) }
         }
     }
     let nearest = c.nearest_given(a, a.parent(d), given(d, args), ordered)
@@ -26,7 +28,7 @@ pub fn Checker.decorating(mut c: Checker, a: syntax.Ast, d: u32, sigs: Vec<u32>,
         return .Some(nearest)
     }
     let failed: Vec<Tried> = []
-    for sig in unfit { failed.push(Tried { chosen: sig, wrong: [c.decorator_misfit(a, d, sig, args)] }) }
+    for sig in unfit { failed.push(Tried { chosen: sig, wrong: [c.decorator_misfit(a, d, sig, on, args)] }) }
     if failed.len() == 2 || failed.len() == 3 {
         let before = c.diags.len()
         c.no_overload(a, d, failed, sigs.len())
@@ -39,7 +41,7 @@ pub fn Checker.decorating(mut c: Checker, a: syntax.Ast, d: u32, sigs: Vec<u32>,
     let last = failed[failed.len() - 1].wrong[0].clone()
     let text = "$head\n  ${last.text.replace("\n", "\n  ")}"
     if failed.len() > 1 { text = "$head\n  No overload matches this call.\n    The last overload gave the following error.\n      ${last.text.replace("\n", "\n      ")}" }
-    c.report_over(d, last.span, code, move text)
+    c.report_over(last.node, last.span, code, move text)
     .Some(nearest)
 }
 
@@ -50,10 +52,20 @@ priv fn given(d: u32, types: [u32]) -> Vec<Arg> {
     out
 }
 
-/// What the decorator `d` cannot be told by a call of `sig`: first its `this`, which nobody gives.
-priv fn Checker.decorator_misfit(mut c: Checker, a: syntax.Ast, d: u32, sig: u32, args: Vec<u32>) -> Diag {
-    if c.t.sigs[sig].this_ty is .Some(wanted) && wanted != VOID && !c.assignable(a, VOID, wanted) {
-        let why = c.why_not(a, VOID, wanted, 2684)
+/// What the decorator `d` is called on: only one of JavaScript gets a `this`.
+priv fn decorator_object(a: syntax.Ast, d: u32) -> Option<u32> {
+    if !has_newer(a, d) { return .None }
+    match a.nodes[a.skip_down(d)].data {
+        .Member { object, .. } | .Index { object, .. } => .Some(object)
+        _ => .None
+    }
+}
+
+/// What the decorator `d`, called on `on`, cannot be told by a call of `sig`: its `this` comes first.
+priv fn Checker.decorator_misfit(mut c: Checker, a: syntax.Ast, d: u32, sig: u32, on: u32, args: Vec<u32>) -> Diag {
+    if c.t.sigs[sig].this_ty is .Some(wanted) && wanted != VOID && !c.assignable(a, on, wanted) {
+        let why = c.why_not(a, on, wanted, 2684)
+        if decorator_object(a, d) is .Some(object) { return Diag { node: object, code: why.0, text: why.1.clone() } }
         return Diag { node: d, code: why.0, text: why.1.clone(), span: .Some((a.at_sign(d), a.nodes[d].end)) }
     }
     for i in 0..c.passes(a, d, sig, args) {
