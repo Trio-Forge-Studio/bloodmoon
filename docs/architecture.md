@@ -190,9 +190,8 @@ do for the next one, and to say the same.
 
 `node golden/rebuild.mjs ./bloodmoon.exe` holds that such a build leaves what a full one does, after
 random edits to the projects of `golden/projects`. Run it when you change `project/`.
-With Flamework, it leaves out the order of a union, and `node golden/edits.mjs ./bloodmoon.exe` holds
-the rest: it edits a made-up project at random and compares with what stock roblox-ts leaves after
-the same edits, byte for byte. Both take `--watch`, `--seed` and `--steps`.
+`node golden/edits.mjs ./bloodmoon.exe` edits a made-up project with Flamework at random and compares
+with what stock roblox-ts leaves after the same edits. Both take `--watch`, `--seed` and `--steps`.
 
 `node golden/back.mjs ./bloodmoon.exe` holds that one can go from roblox-ts to Bloodmoon and back in the
 same folder: `project/info.blood` has roblox-ts forget the build it noted in its `.rbxtsc.tsbuildinfo`

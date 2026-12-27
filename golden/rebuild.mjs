@@ -3,16 +3,13 @@
 // Holds that a build which may lean on the last one leaves what a full build does. Two copies of
 // each project of golden/projects get the same random edits; EXE builds both after each, one of
 // them having forgotten the last build. Their files and what is said have to stay the same.
-// With Flamework, a build after an edit follows roblox-ts, which does not meet the members of a union
-// in the order of a full build then; golden/edits.mjs holds that. Here that order is left out, and
-// of flamework.build, which keeps what is no more, only what both have counts.
+// Of flamework.build, which keeps what is no more, only what both have counts.
 // With --watch, one EXE that goes on watching builds the first copy instead. With --cases, the edits
 // are the cases of `cases.txt`, one after the other, with the project as it was in between.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { settled } from "./unions.mjs";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
@@ -89,7 +86,7 @@ function alike(f, a, b) {
 		const [old, all] = [x, y].map(t => JSON.parse(t));
 		return ["identifiers", "stringHashes"].every(k => Object.entries(all[k] ?? {}).every(([name, id]) => (watches ? old[k]?.[name] !== undefined : (old[k]?.[name] ?? id) === id)));
 	}
-	return /\.luau?$/.test(f) && settled(named(x, known[0])) === settled(named(y, known[1]));
+	return /\.luau?$/.test(f) && named(x, known[0]) === named(y, known[1]);
 }
 const plain = (dir, said) => slashes(said.replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
 const run = (dir, words) => {
