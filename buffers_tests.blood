@@ -1,0 +1,244 @@
+namespace bloodmoon
+
+/// How each `type` of `text` lies in a buffer: `Name 1A2B3C4D its layout`, or why it cannot. The types of `bloodmoon` are there.
+priv fn layouts_of(shared: syntax.Ast, text: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, syntax.Syntax } {
+    let own = std.sys.Fs.read_text("kit/index.d.ts")?
+    let a = syntax.parse_file(shared.clone(), "a.ts", "$own\n$text")?
+    let c = check.check(a)
+    let out: Vec<str> = ["error: ${d.text}" for d in c.diags]
+    let place = lower.Place.standard()
+    place.kit.insert("a.ts", lower.KitModule { name: "init", route: .Wrong { text: "", whole_file: false } })
+    let l = lower.Lower { c: move c, diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), place: move place, uses_runtime: false, class_ids: Map.new() }
+    for s in a.children(a.files[a.files.len() - 1].root) {
+        let .Alias { name, ty, .. } = a.nodes[s].data else { continue }
+        // Those of `bloodmoon` are not asked for.
+        if a.nodes[s].start.to_u64() < own.len() { continue }
+        let found = l.c.type_node(a, ty)
+        out.push(match try l.shape_of(a, found) {
+            .Ok(shape) => match l.shapes.unpackable(shape, false) {
+                .Some(why) => "${a.text(name)}: ${why.told("no")}"
+                .None => {
+                    let layout = l.shapes.layout(shape)
+                    "${a.text(name)} ${lower.hex_of(lower.layout_code(layout))} $layout"
+                }
+            }
+            .Err(why) => "${a.text(name)}: ${why.told("no")}"
+        })
+    }
+    out
+}
+
+/// Whether `text` gives the lines `wanted`. Prints what differs.
+priv fn lies(shared: syntax.Ast, text: str, wanted: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, syntax.Syntax } {
+    let got = std.text.join(layouts_of(shared, text)?, "\n")
+    if got == wanted.trim() { return true }
+    std.sys.Stdio.eprintln("got:\n$got\n")
+    false
+}
+
+// These may never change once they are released: games keep saves, and a save whose type has another code is lost. When
+// this test fails, the change is wrong, not the test. Something new gets a new line.
+test "the code of a type stays as it is" {
+    provide { std.sys.Host } {
+        let shared = installed()?
+        assert lies(shared, "
+type Save = { coins: u16; level: u8; items: Array<string> };
+type Moved = { items: Array<string>; level: u8; coins: u16 };
+type Limited = { coins: Between<u16, 0, 100>; level: u8; items: Max<Array<Max<string, 9>>, 20> };
+type Numbers = [u8, u16, u32, i8, i16, i32, f32, number, AnyNumber];
+type Plain = [string, boolean, buffer, \"only\", 5, Vector3, Vector2, Color3, UDim, UDim2, NumberRange, CFrame];
+type Tables = { set: Set<u8>; map: Map<string, u16>; record: Record<string, u16>; \"odd key\"?: { deep: boolean } };
+", "
+Save 0x17606A51 {coins:u16;items:[string];level:u8}
+Moved 0x17606A51 {coins:u16;items:[string];level:u8}
+Limited 0x17606A51 {coins:u16;items:[string];level:u8}
+Numbers 0x996645ED (u8;u16;u32;i8;i16;i32;f32;f64;f64)
+Plain 0xA88E078C (string;boolean;buffer;'only';5;Vector3;Vector2;Color3;UDim;UDim2;NumberRange;CFrame)
+Tables 0x31BD53C7 {map:map<string;u16>;'odd key'?:{deep:boolean};record:map<string;u16>;set:set<u8>}
+")?
+        assert lies(shared, "
+type Rarity = \"rare\" | \"common\" | 3 | \"epic\" | true;
+type Shape = { kind: \"circle\"; r: number } | { kind: \"box\"; w: f32; label?: string } | { kind: \"none\" | \"off\" };
+type Mixed = Array<string | number | { a: u8 } | Vector3 | boolean>;
+type Items = [Enum.Material, Enum.Material.Wood | Enum.Material.Plastic, Enum.ReservedHighlightId];
+type Json = string | number | boolean | Array<Json>;
+type Folder = { name: string; files: Array<File>; parent?: Folder };
+type File = { size: u32; folder?: Folder };
+type Tree = { kind: \"leaf\"; value: f32 } | { kind: \"node\"; left: Tree; right?: Tree };
+", "
+Rarity 0x2703A324 'common'|'epic'|'rare'|3|true
+Shape 0x2C2593BF by 'kind'<'box'={label?:string;w:f32};'circle'={r:f64};'none'|'off'={kind:'none'|'off'}>
+Mixed 0x4077BAF9 [either<Vector3;boolean;f64;string;{a:u8}>]
+Items 0x5073093E (Enum.Material;Enum.Material;Enum.ReservedHighlightId:4)
+Json 0xBF16FAA5 #0=either<boolean;f64;string;#1=[@0]>
+Folder 0xC45DECA7 #0={files:#1=[#2={folder?:@0;size:u32}];name:string;parent?:@0}
+File 0xA666A3DC #0={folder?:#1={files:#2=[@0];name:string;parent?:@1};size:u32}
+Tree 0x004A95D6 #0=by 'kind'<'leaf'={value:f32};'node'={left:@0;right?:@0}>
+")?
+        // Names and values with the signs of the text itself in them. A keyword of Luau stands as any other name.
+        assert lies(shared, "
+type Odd = { \";\": u8; \"a:u8;b\": u8; \"}\": u8; \"it's\": u8; \"a|b\"?: u8; end: u8; \"1a\": u8 };
+type Words = \"a'|'b\" | \"a\" | \"b\" | \"a\\\\\" | \"x;y\" | \"}\" | \"3\" | 3;
+type Tag = { \"k;\": \"a>\"; x: u8 } | { \"k;\": \"b=<\"; y: u8 };
+type Index = { 1: u8; two: u8 };
+type Wide = Enum.ReservedHighlightId;
+type WideOne = Enum.ReservedHighlightId.Active;
+type Half = \"\\uD800\";
+type Chain = [u8, Chain?];
+type Shared = [Chain?, Chain?];
+", "
+Odd 0xA9CCE5E5 {'1a':u8;';':u8;'a:u8;b':u8;'a|b'?:u8;end:u8;'it\\'s':u8;'}':u8}
+Words 0xA41519D7 '3'|'a'|'a\\'|\\'b'|'a\\\\'|'b'|'x;y'|'}'|3
+Tag 0x6A9A027C by 'k;'<'a>'={x:u8};'b=<'={y:u8}>
+Index 0x6792193B {1:u8;two:u8}
+Wide 0x7A1E5BA9 Enum.ReservedHighlightId:4
+WideOne 0x7A1E5BA9 Enum.ReservedHighlightId:4
+Half 0x254953FC '�'
+Chain 0xCBE7CA3B #0=(u8;@0?)
+Shared 0x72281DA3 (#0=(u8;@0?)?;@0?)
+")?
+        // What holds itself has bits of its own, and what does not gives them to the object around it: other bytes, so another text,
+        // though a limit is all that differs.
+        assert lies(shared, "
+type Inner = { n: string; next?: Inner };
+type Outer = { n: Max<string, 5>; next?: Inner };
+type Twin = { a: Outer; z: u8 };
+type Alone = { a: Inner; z: u8 };
+", "
+Inner 0xEFA7A603 #0={n:string;next?:@0}
+Outer 0x4BBC0DD9 {n:string;next?:#0={n:string;next?:@0}}
+Twin 0xA2E3CD32 {a:{n:string;next?:#0={n:string;next?:@0}};z:u8}
+Alone 0xC9E7D8F0 {a:#0={n:string;next?:@0};z:u8}
+")?
+    }
+}
+
+// An item above 65535 that is written in two bytes comes back as another one. When this fails, Roblox gave an enum such an
+// item: add the enum to `WIDE_ENUMS`. That makes another type of it, so what was packed before is refused, and not read wrong.
+test "the enums with an item above 65535 are those that take four bytes" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("oracle/node_modules/@rbxts/types/include/generated/enums.d.ts")? }
+    let kind = ""
+    let count: u64 = 0
+    let wide: Vec<str> = []
+    for line in text.split("\n") {
+        let words = line.trim().split(" ")
+        if words.len() == 4 && line.trim().starts_with("export namespace ") { kind = words[2].clone() }
+        if words.len() != 2 || words[0] != "Value:" || words[1] == "number;" { continue }
+        count += 1
+        let value = syntax.number_value(words[1].replace(";", "")) ?? 1e9
+        if value > 65535.0 && !wide.contains(kind) { wide.push(kind.clone()) }
+    }
+    assert count > 3000
+    assert wide.len() == lower.WIDE_ENUMS.len() && wide.all({ w => lower.WIDE_ENUMS.any({ k => k == w }) })
+}
+
+test "what cannot lie in a buffer is told with the way to it" {
+    provide { std.sys.Host } {
+        let shared = installed()?
+        assert lies(shared, "
+type A = { list: Array<{ use: () => void }> };
+type B = { part?: Instance };
+type C = { a: unknown };
+type D = [defined];
+type E = { a: number } | { b: string };
+type F = Set<{ a: number }>;
+type G = Map<string, { tween: TweenInfo }>;
+type H = [string, ...Array<number>];
+type I = { u: u8 } | Array<string>;
+", "
+A: no a function: `list[].use`
+B: no an Instance, which has no place in a buffer: `part`
+C: no `unknown`, which could be anything: `a`
+D: no a type that does not say what is in it: `[0]`
+E: no a union whose members Luau cannot tell apart (give them a tag, such as `kind`)
+F: no a set of objects: those that are read would be others
+G: no a `TweenInfo`, which has no place in a buffer: `[].tween`
+H: no a tuple with `...` in it, which Bloodmoon does not support yet
+I: no a union whose members Luau cannot tell apart (give them a tag, such as `kind`)
+")?
+    }
+}
+
+test "`toBuffer`, `fromBuffer` and `isBufferOf` refuse what they cannot do, where it stands" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    let cases: Vec<(str, str)> = [
+        ("print(fromBuffer(x));", "a.ts:5:7: error"), ("print(fromBuffer(x));", "Write the type that `fromBuffer` reads"),
+        ("print(isBufferOf(x));", "Write the type that `isBufferOf` looks for, as in `isBufferOf<Save>(data)`"), ("print([5].filter(isBufferOf));", "can only be called"),
+        ("print(toBuffer({ coins: 3 }));", "Write the type that `toBuffer` packs"), ("print(toBuffer((3)));", "Write the type that `toBuffer` packs"),
+        ("const f = toBuffer;", "can only be called"), ("print([5].map(toBuffer));", "can only be called"),
+        ("print(toBuffer(maybe));", "`toBuffer` cannot pack a value that may be `undefined`"),
+        ("print(fromBuffer<Save | undefined>(x));", "`fromBuffer` cannot read a value that may be `undefined`: pack the value only when it is there"),
+        ("print(isBufferOf<Save | undefined>(x));", "`isBufferOf` cannot look for a value that may be `undefined`: pack the value only when it is there"),
+        ("print(isBufferOf<{ use: () => void }>(x));", "a.ts:5:7: error bloodmoon: `isBufferOf` cannot look for a function: `use`"),
+        ("print(toBuffer<{ save: { use: () => void } }>({ save: { use: () => {} } }));", "`toBuffer` cannot pack a function: `save.use`"),
+        ("print(fromBuffer<{ part: BasePart }>(x));", "`fromBuffer` cannot read an Instance, which has no place in a buffer: `part`"),
+        ("print(toBuffer(x));", "`toBuffer` cannot pack `unknown`"), ("print(fromBuffer<any>(x));", "`fromBuffer` cannot read `any`"),
+        ("function f<T>(v: T) { return toBuffer<T>(v); }\nf(x);", "`toBuffer` cannot pack the type parameter `T`"),
+        ("print(fromBuffer<{ a: number } | { b: string }>(x));", "give them a tag, such as `kind`")
+    ]
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let wrong: u64 = 0
+        for (text, wanted) in cases {
+            let head = "import { fromBuffer, isBufferOf, toBuffer } from \"bloodmoon\";\ndeclare const x: unknown;\ninterface Save { coins: number }\ndeclare const maybe: Save | undefined;"
+            let said = game_of(shared, declared, "$head\n$text\nexport { x, maybe };\n")?.0
+            if said.contains(wanted) { continue }
+            wrong += 1
+            provide { std.sys.Host } { std.sys.Stdio.eprintln("$text\n$said") }
+        }
+        assert wrong == 0
+    }
+}
+
+test "many types in one file, and many fields in one, stay below the 200 variables of Luau" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    let text = "import { fromBuffer, toBuffer } from \"bloodmoon\";\ndeclare const x: unknown;\n"
+    for i in 0..60 { text.push("print(toBuffer(fromBuffer<{ a$i: string }>(x)!));\n") }
+    let wide = text[0..text.find("print")?].clone()
+    for n in [150u64, 201] {
+        let fields = std.text.join(["f$i: u8" for i in 0..n], "; ")
+        wide.push("print(fromBuffer<{ $fields }>(x));\n")
+    }
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let (said, made) = game_of(shared, declared, text)?
+        assert said == ""
+        // Three functions for each type: the first hundred are locals, and the others fields of one table.
+        assert made.split("\nlocal function ").len() == 101 && made.split("\nfunction _library.").len() == 81
+        assert made.contains("local _library = {}\n") && made.contains(", _library.readValue60)")
+        let refused = game_of(shared, declared, wide.replace("from \"bloodmoon\"", "from \"bloodmoon\"; import type { u8 } from \"bloodmoon\""))?.0
+        assert refused.contains("a.ts:4:7: error") && refused.contains("so many fields in one object") && !refused.contains("a.ts:3:")
+    }
+}
+
+/// Why a union of `n` numbers cannot be packed, or "".
+priv fn why_not(n: u64) -> str {
+    let s = lower.Shapes {}
+    s.all.push(.Choice([lower.Literal.Number("$i") for i in 0..n]))
+    s.names.push("Many")
+    if s.unpackable(0, false) is .Some(why) { why.told("no") } else { "" }
+}
+
+test "a union of more values than two bytes can count is refused" {
+    assert why_not(65535) == "" && why_not(65536) == "no a union of more than 65535 values: `Many`"
+}
+
+/// A union of `n` objects told apart by their `kind`.
+priv fn union_of(n: u64) -> str {
+    let words = std.text.join(["\"w$i\"" for i in 0..n], " | ")
+    "import { fromBuffer, toBuffer } from \"bloodmoon\";\ntype Word = $words;\ntype Union = { [K in Word]: { kind: K; word: Word } }[Word];\ndeclare const union: Union;\nprint(fromBuffer<Union>(toBuffer(union)));\n"
+}
+
+test "more than 255 choices are counted in two bytes, and more than 500 objects are refused" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let (said, made) = game_of(shared, declared, union_of(500))?
+        assert said == ""
+        assert made.contains("\t\tbuffer.writeu16(out, at, 500)\n") && made.contains("\t\tbuffer.writeu16(out, at + 2, wordNumber)\n")
+        assert made.contains("local kindNumber = buffer.readu16(data, at)\n") && made.contains("wordValues[buffer.readu16(data, at + 2)]\n")
+        assert !made.contains("writeu8(") && !made.contains("readu8(")
+        // Luau takes about 1,000 branches in one `if`.
+        assert game_of(shared, declared, union_of(501))?.0.contains("`fromBuffer` cannot read a union of more than 500 objects: `Union`")
+    }
+}

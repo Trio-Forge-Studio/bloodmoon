@@ -63,7 +63,8 @@ And straight from `bloodmoon`:
 | `is<Save>(value)` | Says whether a value has a type, and narrows it | 91 check types by hand or with `t` |
 | `match(value, cases)` | Gives one value for each case, and wants every case | 38 compare a tag with `===` |
 | `toBuffer<Save>(value)` | Packs a value into a `buffer` | 26 pack data |
-| `fromBuffer<Save>(data)` | Reads it back, or gives `undefined` | |
+| `fromBuffer<Save>(data)` | Reads it back, or gives an error | |
+| `isBufferOf<SaveV1>(data)` | Says whether data was packed as that type | |
 | `u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `f32` | Types: numbers that take fewer bytes when packed | |
 | `Between<u8, 0, 100>`, `Max<Array<T>, 20>`, `AnyNumber` | Types: limits that `is`, `fromBuffer` and networking check | |
 
@@ -419,7 +420,7 @@ A client gets its code from the server it joins, so both normally have the same 
 was synced. The name of the remote therefore holds a short code made from all messages: if it differs, the client
 says so in the output after a few seconds, and never reads one message as another. The same source always gives the same code.
 
-## `is`, `toBuffer` and `fromBuffer`
+## `is`, `toBuffer`, `fromBuffer` and `isBufferOf`
 
 They check and pack from a type. Networking uses the same packing and the same checks underneath; there is no second one.
 
@@ -432,12 +433,160 @@ const data: unknown = HttpService.JSONDecode(answer);
 if (is<Save>(data)) print(data.coins);           // data is a Save here
 
 const packed = toBuffer<Save>(save);
-const again = fromBuffer<Save>(packed);          // Save, or undefined
+const again = fromBuffer<Save>(packed);          // a Save, or an error
 ```
 
-A save lives longer than its type. So `toBuffer` writes a short code of the type in front, and `fromBuffer` gives `undefined` when it is another
-one, never a wrong value. To change a type, keep the old one: `fromBuffer<Save>(data) ?? upgrade(fromBuffer<OldSave>(data))`.
+`fromBuffer` gives a `Save` or an error, never `undefined`. A game that got `undefined` would take the player for a new one, and
+write an empty save over the old one. The error stands at the line of the call and says what is wrong:
+
+| `data` | The error |
+|---|---|
+| `undefined` | `fromBuffer: there is no data` |
+| Something else than a buffer | `fromBuffer: this is a string, not a buffer` |
+| Packed as another type | `fromBuffer: this was packed as another type (0x17606A51, not 0xE8CD7D6B)` |
+| Packed by a later version, in another format | `fromBuffer: format 7, which this version of Bloodmoon does not know` |
+| Cut, changed, or outside a limit | `fromBuffer: too short`, `fromBuffer: coins: outside its limits` |
+| Longer than its type | `fromBuffer: there are more bytes than the type has` |
+
+A type that may itself be `undefined` is an error of the compiler. Pack the value only when it is there.
 We have not tried keeping such a buffer in a DataStore yet.
+
+### When the type changes
+
+A save lives longer than its type. So `toBuffer` writes a short code of the type in front, and `isBufferOf<SaveV1>(data)` says whether
+`data` was packed as a `SaveV1`. It looks at that code and the format alone and is never an error; `fromBuffer` checks the rest.
+
+```ts
+import { fromBuffer, isBufferOf, type u16 } from "bloodmoon";
+
+interface SaveV1 { coins: u16 }
+interface Save { coins: u16; gems: u16 }
+
+function load(data: unknown): Save {
+	if (data === undefined) return { coins: 0, gems: 0 };                           // a new player
+	if (isBufferOf<SaveV1>(data)) return { ...fromBuffer<SaveV1>(data), gems: 0 };  // from before gems
+	return fromBuffer<Save>(data);                                                  // an error for anything else
+}
+```
+
+| Makes another type | Does not |
+|---|---|
+| A field more or less, or with another name | Fields in another order |
+| Another type of a field, such as `u16` for `u8` | Another name of the type itself |
+| One more literal: `"sword" \| "bow" \| "axe"` | Another `Between` or `Max` |
+
+- **Before you change a type that players have saves of,** keep the old one under another name, and add its line to `load`. Both stay
+  as long as there may be such saves. Each further version is one more line.
+- **A limit made smaller** refuses the saves that have a value outside it, with an error. The code does not see that, so look at your limits before.
+- **A field that means something else now** needs another name, as the code sees only its type.
+- **A list that keeps growing,** such as the items of a shop, is better a `string` in a save than a union of literals.
+- **While an update rolls out,** an old server may get a save from a new one. That is the same error, and the save stays as it is.
+
+**A player whose save could not be loaded must not be saved when they leave.** So keep the saves that were loaded, and write only those:
+
+```ts
+const saves = new Map<Player, Save>();
+
+Players.PlayerAdded.Connect(player => {
+	const [data] = store.GetAsync(`${player.UserId}`);
+	saves.set(player, load(data));  // after an error, the player is not in the map
+});
+Players.PlayerRemoving.Connect(player => {
+	const save = saves.get(player);
+	if (save) store.SetAsync(`${player.UserId}`, toBuffer<Save>(save));
+	saves.delete(player);
+});
+```
+
+### The format of a buffer
+
+First one byte for the version of this format, `1`. Then four bytes for the code of the type, then the value, and nothing after it.
+All numbers are little-endian, as Luau's `buffer` writes them. The `Save` from above, with 500 coins, level 3 and one `"bow"`:
+
+| `01` | `51 6A 60 17` | `F4 01` | `03` | `01` | `03 62 6F 77` |
+|---|---|---|---|---|---|
+| The format | The code, 0x17606A51 | `coins` | `level` | One item | Its length, and `bow` |
+
+| Type | Bytes | |
+|---|---|---|
+| `u8` `i8`, `u16` `i16`, `u32` `i32`, `f32`, `number` | 1, 2, 4, 4, 8 | `Between` changes what is allowed, not the bytes |
+| A count, for all that has a length | 1, or 5 from 255 on | The byte 255 says that the count follows as a `u32` |
+| `string`, `buffer` | the count and the bytes | |
+| `Array`, `ReadonlyArray`, `Set` | the count and the entries | An entry with nothing to write, such as a `"sword"` that can be nothing else, takes one byte |
+| `Map`, `Record<string, T>` | the count, then each key and its value | In no fixed order, so equal maps may give different buffers |
+| One of several literals, such as `"sword" \| "bow"` | 1, or 2 for more than 255 | Its place in the sorted list, from 1 |
+| A literal alone | 0 | |
+| A union of objects with a tag, or of `string \| number` | 1, or 2 for more than 255, then the member | Its place among the tags in order, or among the names that `typeof` gives, from 1 |
+| `Vector3`, `Vector2`, `Color3` | 12, 8, 12 | As `f32`, which is what Roblox holds: they come back exactly |
+| `UDim`, `UDim2`, `NumberRange` | 8, 16, 8 | A scale as `f32`, an offset as `i32` |
+| `CFrame` | 24 | The position exactly; the rotation as an axis, right to about a ten thousandth of a degree |
+| An item of an enum | 2, or 4 where Roblox has values above 65,535 | Its `Value` |
+| An object or a tuple | see below | |
+
+**An object** has three parts. First the bits, eight to a byte: one for each `boolean`, and one for each field that may be `undefined`, which says whether
+it is there. Then all fields whose size is fixed. Last the others: strings, lists, and what the bits say is there. In each part the fields
+stand by name, so moving a line in an interface changes nothing. An object inside, when it is always there, gives its fields to the
+object around it. So a reader looks once whether the bytes are there, and then reads all that is fixed.
+A `boolean` or an `undefined` with no object around it takes a byte.
+
+**The code** is FNV-1a, 32 bits, over a text of the type: `{coins:u16;items:[string];level:u8}`. It says nothing of the format, so a type keeps
+its code when the format changes. The names of types and the limits (`Between`, `Max`) are not in it, as they do not change the bytes. See "When the type changes".
+An enum whose items take four bytes stands there as `Enum.ReservedHighlightId:4`. So if Roblox gives another enum values above 65,535,
+old saves with it are refused, and never read wrong.
+
+One exception: a type that holds itself, such as a folder of folders, beside one that is the same but for a limit. A change of that limit can change the code.
+
+**What is checked.** Each value must fit its type, both ways: `toBuffer` gives an error where it is called, with the field
+(`items[3].count: 70000 does not fit in u16`), and so does `fromBuffer`. So what one takes, the other takes.
+`NaN` and infinity fit only `AnyNumber`. An `f32` must be no larger than the largest one, about 3.4e38. Whatever the bytes are, `fromBuffer` gives a value of the type or one of its own errors, and it
+makes a table for a list only when the bytes for that many entries are there.
+
+**The largest:** a buffer of Roblox holds 1 GB. Unlike networking, `toBuffer` has no limit of 1,000 entries: a save that grew past it would
+be lost. A type that holds itself, such as a folder of folders, may be 1,000 deep.
+
+**What cannot be packed** is an error of the compiler, with the way to it: a function, an `Instance`, a `thread`, `unknown`, and a union whose members
+`typeof` cannot tell apart, such as `{ a: number } | { b: string }`, which a tag repairs. Networking sends instances beside the buffer. `toBuffer({ coins: 3 })`
+without a type is an error too: `coins` would be any `number`, and `fromBuffer<Save>` would not take it. So is, for now, an object with more than about 170 fields,
+as Luau has room for 200 variables in a function, and a tuple with `...` in it.
+
+### The Luau of a type
+
+For each type a file packs, the compiler writes up to three functions into that file. Networking calls the same ones.
+
+```lua
+local function sizeSave(save) … end                   -- how many bytes; only a number when that is fixed
+local function writeSave(out, at, save, level) … end  -- returns where it ended
+local function readSave(data, at) … end               -- returns where it ended and the value, or nil and why
+
+local packed = bloodmoon.toBuffer(save, 0x17606A51, sizeSave, writeSave)
+local again = bloodmoon.fromBuffer(packed, 0x17606A51, readSave)
+local isOne = bloodmoon.isBufferOf(packed, 0x17606A51)
+```
+
+The size is worked out first. In Lune that took about a third less time than a buffer that grows, for objects with strings, and the
+buffer has the right length at once. `writeSave` for the `Save` above:
+
+```lua
+local function writeSave(out, at, save, level)
+	local coins, items, saveLevel = save.coins, save.items, save.level
+	if coins % 1 ~= 0 or coins < 0 or coins > 65535 then
+		error(`coins: {coins} does not fit in u16`, level)
+	end
+	if saveLevel % 1 ~= 0 or saveLevel < 0 or saveLevel > 255 then
+		error(`level: {saveLevel} does not fit in u8`, level)
+	end
+	buffer.writeu16(out, at, coins)
+	buffer.writeu8(out, at + 2, saveLevel)
+	at = bloodmoon.writeCount(out, at + 3, #items)
+	for i = 1, #items do
+		local item = items[i]
+		at = bloodmoon.writeString(out, at, item)
+	end
+	return at
+end
+```
+
+Several values may lie in one buffer, as the messages of networking do: `write` begins at any place, and `read` says where it ended.
 
 ### What `is` checks
 
