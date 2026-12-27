@@ -20,9 +20,15 @@ priv struct Turn {
 
 /// Makes the changes one after the other. After each, a build that leans on the last ones has to say and leave
 /// what one from nothing does, and what it knows of the last right build stays while something is wrong.
+/// `cores` are options, and what builds from nothing works on one core.
 /// Answers what is not so, "" when all is.
-priv fn go_through(turns: Vec<Turn>, shared: syntax.Ast, cores: str, is_kept: bool) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, project.Refused } {
-    let cmd = project.command(["-p", HOME.clone(), "--cores", cores.clone(), "--logTruthyChanges"], "/work")?
+priv fn go_through(turns: Vec<Turn>, shared: syntax.Ast, cores: Vec<str>, is_kept: bool) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, project.Refused } {
+    let words: Vec<str> = ["-p", HOME.clone(), "--logTruthyChanges", "--cores"]
+    let alone = words.clone()
+    alone.push("1")
+    let plain = project.command(alone, "/work")?
+    words.append_cloned(cores)
+    let cmd = project.command(words, "/work")?
     let held = project.Held { given: .Some(shared.clone()), is_partial: true, is_kept }
     let known = ""
     let out: Vec<str> = []
@@ -31,8 +37,7 @@ priv fn go_through(turns: Vec<Turn>, shared: syntax.Ast, cores: str, is_kept: bo
             if f.1 == "" { std.sys.Fs.remove("$HOME/${f.0}")? } else { write_at("$HOME/${f.0}", f.1)? }
         }
         let leaning = told(cmd, mut held)?
-        // Several cores make every file when the part is large.
-        if cores == "1" && held.anew != turns[n].anew { out.push("$n makes ${held.anew} files, not ${turns[n].anew}") }
+        if held.anew != turns[n].anew { out.push("$n makes ${held.anew} files, not ${turns[n].anew}") }
         let how = if turns[n].says == "" { "right\n" } else { "wrong\n" }
         if !leaning.0.starts_with(how) || !leaning.0.contains(turns[n].says) { out.push("$n says ${leaning.0}") }
         let _ = held.save("/work/files", "me")
@@ -40,7 +45,7 @@ priv fn go_through(turns: Vec<Turn>, shared: syntax.Ast, cores: str, is_kept: bo
         if turns[n].says != "" && now != known { out.push("$n keeps something else") }
         known = move now
         let whole = project.Held { given: .Some(shared.clone()) }
-        let from_nothing = told(cmd, mut whole)?
+        let from_nothing = told(plain, mut whole)?
         if from_nothing != leaning { out.push("$n is another from nothing: ${from_nothing.0}") }
     }
     std.text.join(out, "\n")
@@ -71,7 +76,35 @@ test "errors stay said until their files are right, whatever changes in between"
         for (cores, is_kept) in [("1", false), ("1", true), ("4", true)] {
             provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed } {
                 lay()?
-                assert go_through(turns, shared, cores, is_kept)? == ""
+                assert go_through(turns, shared, [cores.clone()], is_kept)? == ""
+            }
+        }
+    }
+}
+
+test "the files that a change reaches are shared out among several checkers" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let turns: Vec<Turn> = [
+        Turn { files: [("src/c.ts", "import { a } from \"./a\";\nexport const c = [a];\n"), ("src/d.ts", "import { c } from \"./c\";\nexport const d = c[0];\n"), ("src/e.ts", "export const e = 1;\n")], anew: 5, says: "" },
+        // Right, and it reaches all but one file.
+        Turn { files: [("src/a.ts", "export const a = \"x\";\n")], anew: 4, says: "" },
+        // Wrong where it stands, then in another file, then in two.
+        Turn { files: [("src/a.ts", "export const a: string = 1;\n")], anew: 4, says: "src/a.ts:1:14: error TS2322" },
+        Turn { files: [("src/a.ts", NUMBER), ("src/d.ts", "import { c } from \"./c\";\nexport const d: string = c[0];\n")], anew: 4, says: "src/d.ts:2:14: error TS2322" },
+        Turn { files: [("src/b.ts", "import { a } from \"./a\";\nprint(a.none);\n")], anew: 4, says: "src/b.ts:2:9: error TS2339" },
+        // What roblox-ts refuses, in one file and in two, and a warning before it.
+        Turn { files: [("src/b.ts", USES), ("src/d.ts", "import { c } from \"./c\";\nexport var d = c[0];\n")], anew: 4, says: "`var` keyword is not supported" },
+        Turn { files: [("src/b.ts", "import { a } from \"./a\";\nvar b = a;\nprint(b);\n"), ("src/a.ts", "export const a = 1;\ndeclare const n: number;\nif (n) print(n);\n")], anew: 4, says: "src/b.ts:2:1" },
+        Turn { files: [("src/b.ts", USES), ("src/d.ts", "import { c } from \"./c\";\nexport const d = c[0];\n")], anew: 4, says: "" },
+        // It has a warning, and is made again each time.
+        Turn { files: [("src/e.ts", "export const e = 2;\n")], anew: 2, says: "" },
+        Turn { files: [("src/a.ts", "export const a = (1;\n")], anew: 4, says: "src/a.ts:1:20: error TS1005" }
+    ]
+    provide { std.tasks.PoolTasks } {
+        for (cores, seed) in [("2", "1"), ("4", "2"), ("4", "3")] {
+            provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed } {
+                lay()?
+                assert go_through(turns, shared, [cores.clone(), "--deal", seed.clone()], true)? == ""
             }
         }
     }
@@ -94,7 +127,7 @@ test "what roblox-ts refuses and warns of is said by a later build" {
     ]
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         lay()?
-        assert go_through(turns, shared, "1", false)? == ""
+        assert go_through(turns, shared, ["1"], false)? == ""
     }
 }
 
@@ -113,7 +146,7 @@ test "a file that cannot be read through is told, and those that import it" {
     ]
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         lay()?
-        assert go_through(turns, shared, "1", true)? == ""
+        assert go_through(turns, shared, ["1"], true)? == ""
     }
 }
 
@@ -138,7 +171,7 @@ test "settings and packages that change count while something is wrong" {
     ]
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         lay()?
-        assert go_through(turns, shared, "1", false)? == ""
+        assert go_through(turns, shared, ["1"], false)? == ""
     }
 }
 
@@ -162,7 +195,7 @@ test "what hangs on the order of checking is said by a build of every file" {
     ]
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         lay()?
-        assert go_through(turns, shared, "1", false)? == ""
+        assert go_through(turns, shared, ["1"], false)? == ""
     }
 }
 

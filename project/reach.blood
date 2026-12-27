@@ -267,31 +267,15 @@ pub fn Past.reached(now: Past, old: Past, p: Program) -> Option<Set<u64>> {
     .Some(out)
 }
 
-/// Whether a full build in groups, on up to `width` cores, is to make the files at `some`.
-priv fn is_most(a: syntax.Ast, some: Set<u64>, options: Options, width: u64) -> bool {
-    let nodes: u64 = 0
-    let all: u64 = 0
-    let own: u64 = 0
-    for i in 0..a.files.len() {
-        if a.files[i].origin != syntax.Origin.Module { continue }
-        let size = weight(a.files[i].path, a.files[i].text.len())
-        nodes += size_of(a, i)
-        all += size
-        if some.contains(i) { own += size }
-    }
-    width > 1 && options.groups(nodes, width) > 1 && options.takes_all(own, all)
-}
-
 /// The Luau of every file of `p` in the order `order`, of which only what a change reached is made anew.
 /// What is wrong is told too: `old` is the last build that was right, so nothing is wrong in what is
 /// not reached. Nothing when only a full build can tell, see [[is_all_wrong]], or when an output is not
-/// what the last build made. Nothing either when a full build is as fast, as it works on several cores.
+/// what the last build made.
 pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, order: Vec<u64>, router: Router, options: Options, w: Stopwatch) -> Option<Grouped> needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock } {
     let .Some(old) = held.pasts.get_view(config) else { return .None }
     let .Some(reached) = now.reached(old, p) else { return .None }
     let is_whole = !p.ast.leaves_some()
     if !is_whole && reached.items_view().any({ i => p.ast.is_left(i) }) { return .None }
-    if is_whole && is_most(p.ast, reached, options, std.tasks.Tasks.width()) { return .None }
     let made: Vec<Lowered> = []
     let anew: Vec<u64> = []
     let hands = options.hands()
@@ -315,7 +299,25 @@ pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, order: Ve
     if anew.len() > 0 {
         // Checked as they were read, what is imported first: in the order of `order` more types are made on the way.
         let first = [i for i in p.order if reached.contains(i)]
-        let checker = check_timed(p.ast, first, false, w)
+        let checker = match part_in_groups(p, router, first, anew, options, w) {
+            .Some(.Done(work)) => {
+                let is_wrong = work.files.any { f => f.diags.len() > 0 }
+                // Nobody has looked at a declaration file that changed.
+                if is_wrong && reached.len() != anew.len() { return .None }
+                let at: u64 = 0
+                for n in 0..made.len() {
+                    if !reached.contains(made[n].file) { continue }
+                    made[n] = std.mem.replace(mut work.files[at], Lowered { file: made[n].file, text: "", diags: [], warnings: [] })
+                    at += 1
+                }
+                join_pairs(mut pairs, work.pairs)
+                held.anew = anew.len()
+                for path in known { held.unread.use(path) }
+                return .Some(if is_wrong { Grouped.Wrong([], move made) } else { Grouped.Done(Worked { files: move made, pairs: move pairs }) })
+            }
+            .Some(.Checked(all)) => move all
+            _ => check_timed(p.ast, first, false, w)
+        }
         let targets = Targets {}
         let said = checker.diags.clone()
         let is_wrong = false

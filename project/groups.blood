@@ -55,13 +55,12 @@ pub fn Options.groups(o: Options, size: u64, width: u64) -> u64 {
     std.num.min(count, width)
 }
 
-/// Whether to check all of a program rather than `some` of `all` its code that a change reached,
-/// which only one core works on: both as [[weight]] adds them up. Groups that nobody asked for cost half as
-/// much memory again. They were as fast from half of a program of 594 files on, and from two thirds of one of 195.
-pub fn Options.takes_all(o: Options, some: u64, all: u64) -> bool { if o.cores > 0 { some * o.hands() >= all } else { some * 3 >= all * 2 } }
+/// Whether to read all of a program at once rather than `some` of `all` its code that a change reached,
+/// and then what turns out to be needed besides: both as [[weight]] adds them up.
+pub fn Options.takes_all(o: Options, some: u64, all: u64) -> bool { if o.cores > 0 { some * o.hands() >= all } else { some * 10 >= all * 9 } }
 
-/// How much of a program the file at `path` with `size` characters is. Before a build it is asked without
-/// a tree, and again with all of them: with another answer then, one core would work on a program read as a whole.
+/// How much of a program the file at `path` with `size` characters is, as far as the work of a build goes:
+/// declarations are not compiled.
 pub fn weight(path: str, size: u64) -> u64 { if path.ends_with(".d.ts") { 0 } else { size } }
 
 /// What the tasks tell each other.
@@ -76,6 +75,8 @@ priv struct Signals {
 priv struct Job {
     router: Router
     groups: Vec<Vec<u64>>
+    /// All files of the groups, in the order one checker has them.
+    files: Vec<u64>
     /// The files to lower, in order.
     order: Vec<u64>
     options: Options
@@ -93,17 +94,20 @@ pub fn checked_in_turn(a: syntax.Ast, order: Vec<u64>) -> Vec<u64> {
     out
 }
 
-/// Splits `files` of `a` into groups that follow each other. It hangs on the options, the program and
-/// how many cores there are alone, so that a build can be repeated.
-priv fn split(a: syntax.Ast, files: Vec<u64>, options: Options, width: u64) -> Vec<Vec<u64>> {
-    [[files[k] for k in part] for part in shares([a.files[i].text.len() for i in files], groups_for(a, files, options, width))]
+/// Splits `files` of `a` into `count` groups that follow each other, or deals them as the options say.
+priv fn split(a: syntax.Ast, files: Vec<u64>, count: u64, options: Options) -> Vec<Vec<u64>> {
+    if options.deal > 0 { return dealt(files, options.hands(), options.deal) }
+    [[files[k] for k in part] for part in shares([a.files[i].text.len() for i in files], count)]
 }
 
-/// In how many groups to check `files` of `a`.
-pub fn groups_for(a: syntax.Ast, files: Vec<u64>, options: Options, width: u64) -> u64 {
+/// In how many groups to check `files` of `a`. It hangs on the options, the files and how many
+/// cores there are alone, so that a build can be repeated.
+pub fn groups_for(a: syntax.Ast, files: Vec<u64>, options: Options, width: u64) -> u64 { options.groups(nodes_of(a, files), width) }
+
+priv fn nodes_of(a: syntax.Ast, files: Vec<u64>) -> u64 {
     let nodes: u64 = 0
     for i in files { nodes += size_of(a, i) }
-    options.groups(nodes, width)
+    nodes
 }
 
 /// Which of `sizes`, in characters, go into each of `count` groups. By nodes of the tree, three groups
@@ -130,18 +134,32 @@ priv fn size_of(a: syntax.Ast, i: u64) -> u64 { (a.files[i].root - a.files[i].fi
 
 /// Checks `p` in groups, and lowers the files in `order`. `None` when it is not to be split.
 pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, w: Stopwatch) -> Option<Grouped> needs { std.tasks.Tasks, std.sys.Clock } {
-    // A file with syntax errors is wrong already, and dealing shows as much there as elsewhere.
-    let width = std.tasks.Tasks.width()
-    if width == 1 || p.ast.problems.len() > 0 && options.deal == 0 { return .None }
     let files = checked_in_turn(p.ast, order)
-    let groups = if options.deal > 0 { dealt(files, options.hands(), options.deal) } else { split(p.ast, files, options, width) }
-    if groups.len() < 2 { return .None }
+    let count = groups_for(p.ast, files, options, std.tasks.Tasks.width())
+    work_apart(p, router, split(p.ast, files, count, options), files, order, options, w)
+}
+
+/// Checks only `files` of `p` in groups, and lowers them in the order `order`. `None` when they are not to
+/// be split. A checker that answers has checked these files and no others.
+pub fn part_in_groups(p: Program, router: Router, files: Vec<u64>, order: Vec<u64>, options: Options, w: Stopwatch) -> Option<Grouped> needs { std.tasks.Tasks, std.sys.Clock } {
+    let count = options.part_groups(nodes_of(p.ast, files), std.tasks.Tasks.width())
+    work_apart(p, router, split(p.ast, files, count, options), files, order, options, w)
+}
+
+/// In how many groups to check a part of `size` nodes. However many the command line asks for, a small
+/// part is not worth another checker.
+pub fn Options.part_groups(o: Options, size: u64, width: u64) -> u64 { std.num.min(o.groups(size, width), 1 + size / SIZES[0]) }
+
+/// Checks `groups`, which are `files` of `p`, beside each other, and lowers the files in `order`.
+priv fn work_apart(p: Program, router: Router, move groups: Vec<Vec<u64>>, files: Vec<u64>, order: Vec<u64>, options: Options, w: Stopwatch) -> Option<Grouped> needs { std.tasks.Tasks, std.sys.Clock } {
+    // A file with syntax errors is wrong already, and dealing shows as much there as elsewhere.
+    if groups.len() < 2 || std.tasks.Tasks.width() == 1 || p.ast.problems.len() > 0 && options.deal == 0 { return .None }
     let c = check.start(p.ast)
     c.t.turned = options.deal > 0
     // Every group would have a copy.
     c.b.forget_files()
     let s = Signals { is_wrong: std.sync.Atomic.new(p.ast.problems.len() > 0), others: std.sync.Latch.new(groups.len() - 1) }
-    let job = Job { router: router.clone(), groups: move groups, order: order.clone(), options: options.clone() }
+    let job = Job { router: router.clone(), groups: move groups, files: files.clone(), order: order.clone(), options: options.clone() }
     let out = first_of(p, job, move c, s, w)
     .Some(move out)
 }
@@ -177,7 +195,7 @@ priv fn in_order(job: Job, move made: Worked, move more: Worked) -> Grouped {
 /// Checks and lowers the first group, or checks everything once something is wrong.
 priv fn lead(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwatch) -> Grouped needs { std.sys.Clock } {
     let own = job.groups[0].clone()
-    let all = checked_in_turn(p.ast, job.order)
+    let all = job.files.clone()
     // How many files of `all` are done.
     let next: u64 = 0
     for i in own {

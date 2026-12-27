@@ -71,8 +71,8 @@ with `declaration` are not split yet.
 The groups follow from the files alone, never from how busy the machine is. `Options.groups` has the
 rule, the same on every system: one to three, by the size of the program in nodes of the tree, but
 no more than the cores the process may use (`Tasks.width`, which knows of affinity and quotas).
-`--cores N` makes N groups of any program. A change that reaches less than two thirds of a
-program is checked by one checker, which only reads those files (`Options.takes_all`).
+`--cores N` makes N groups of any program. The files that a change reaches are split by the same rule, when
+they are enough for more than one group (`Options.part_groups`).
 `node golden/cores.mjs EXE PROJECT...` holds that a project comes out the same with 1 to 4, also
 with random mistakes in it. `node golden/cores-refused.mjs EXE` holds that the refused cases are
 told the same way. Run both when you make the lowering or the checker remember something new from
@@ -154,9 +154,9 @@ shows to its importers (`project/shape.blood`), without the bodies of functions 
 return and without what nothing exported names. A file is made anew when its text or its imports
 differ, or when a file it imports, in however many steps, shows something else. Options, routes and
 global declarations reach every file. The others keep their Luau, if it is still what the last build
-made. `check.check_some` checks only some files, and learns of the rest what these need. When a
-change reaches more code than one core of a full
-build has to do, the full build is made, as it is as fast. Projects with `declaration` are built in full as
+made. A checker checks only some files, and learns of the rest what these need, so the files made anew
+go to groups as those of a full build do (`part_in_groups`). When a change reaches more code than one core of a full
+build has to do, all files are read at once, since most are needed (`Options.takes_all`). Projects with `declaration` are built in full as
 yet.
 
 What is compared with is always the last build that was right, however many wrong ones came after it. So
