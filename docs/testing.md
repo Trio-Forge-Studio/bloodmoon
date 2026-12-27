@@ -47,6 +47,8 @@ FAIL src/shared/units.spec.ts (1 test, 12 ms)
 - Nothing new to learn and nothing to install: the tests people already have for `@rbxts/jest-globals` and TestEZ are to run as
   they are. We try that on the specs of public projects.
 - Your `out` folder is not touched, and a normal build does no more work than before.
+- Specs run also when `globIgnorePaths` leaves them out of the game, as `**/*.spec.luau` does. A pattern that leaves out a spec, or a
+  folder with one, does not count in a test run; the others do.
 
 ## How it works
 
