@@ -18,6 +18,15 @@
   nil there, `Fast.Name.upper()` fails where `Fast` is a `const enum`, `16` and `"16"` are two keys, and an exported `let` can be lost. Each
   warning says what to write instead, and `--fix` does it where nothing can go wrong. `docs/lint.md` in the repository has the whole list.
 
+### Fixed
+
+- **`keyof` of a list or a tuple, and a spread of one, are right also where the code that uses them is read before the types.** That
+  is so when it stands above them in the file, and can be so when two files import each other, wherever the types stand there. With
+  `type Pair = [number, 4]; type Key = keyof Pair;` below it, `const key: Key = "size"` was refused with TS2322, "not assignable to
+  type 'never'", and a value of type `Key` could be given to anything without an error. The Luau could be wrong too: `if (key)` ran for
+  the key `0`, which is not true in TypeScript. In `type Longer = [...Pair, 5]` the elements of `Pair` were `any`. 0.1.0-alpha.2, 4, 6, 7
+  and 8 have this fault. We did not try 3 and 5.
+
 ### Faster
 
 - **A build after a change that reaches most of a project** works on several cores already from two thirds of its code on, no longer from
@@ -25,6 +34,8 @@
   and 15 % less in one of 195 files, 329 to 281 ms. In watch mode it is 29 and 22 % less. **It takes more memory for that:** 108 to
   150 MB and 80 to 116 MB, as much as a full build. Smaller changes take the same time and memory as before, and `--cores 1` stays on
   one core.
+- On Windows, full builds write their files with up to eight threads instead of four, as many as the processor allows: 2 to 4 % less time
+  on a machine with eight or more. Memory stays the same.
 
 ## 0.1.0-alpha.8
 
