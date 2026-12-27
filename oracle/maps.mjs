@@ -1,6 +1,6 @@
 // node oracle/maps.mjs --write               golden/maps/NAME.d.ts.map of each NAME.ts there
 // node oracle/maps.mjs FILE.ts...            each line of the declarations, and which place in the
-//                                            source TypeScript 5.9.3 says each part of it is from
+//                                            source TypeScript 6.0.3 says each part of it is from
 // node oracle/maps.mjs FILE.ts MADE.map      the same, by a map that Bloodmoon made
 import "../oracle-7/on-six.mjs";
 import fs from "node:fs";

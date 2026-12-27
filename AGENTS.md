@@ -47,9 +47,9 @@ one file: `blood build --dev -o bloodmoon.exe`, then `node oracle/types.mjs --co
 Lowering reads those types, so a difference there is often wrong Luau elsewhere.
 `node oracle/tree.mjs --compare [FILE.ts]` does the same for the parser's tree. When you add a
 node, name it in `syntax/dump.blood` and there. `node oracle/declarations.mjs --compare [FILE.ts]` does
-it for the `.d.ts` files of `dts/`. `node oracle/order.mjs --compare [--moments] [FILE.ts]` does it for the
-order types are made in, which is that of a union's members: the checker looks at things when
-TypeScript does, also where only that order tells. With `--save FILE` it keeps the counts, and
+it for the `.d.ts` files of `dts/`. `node oracle/order.mjs --compare [FILE.ts]` does it for the
+order of a union's members, which TypeScript 7.1.2 sorts by what they are (with `--five`, for that of
+5.9.3: when each type was first made). With `--save FILE` it keeps the counts, and
 `--against FILE` says which fixtures got worse, better or stayed, and exits with 1 when one got worse.
 
 - `golden/NAME.ts` with `NAME.luau`: output fixtures. Add your own files, named after your

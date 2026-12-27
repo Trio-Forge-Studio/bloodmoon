@@ -1,4 +1,4 @@
-// node oracle/declarations.mjs FILE.ts...        the declarations TypeScript 5.9.3 writes for each file
+// node oracle/declarations.mjs FILE.ts...        the declarations TypeScript 6.0.3 writes for each file, in the order of 7.1.2
 // node oracle/declarations.mjs --write               golden/declarations/NAME.d.ts of each NAME.ts there
 // node oracle/declarations.mjs --compare [FILE.ts...]
 //

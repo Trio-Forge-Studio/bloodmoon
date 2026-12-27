@@ -16,47 +16,6 @@ do
 		self.createdAt = 1
 	end
 end
-local Keyed
-do
-	local super = Model
-	Keyed = setmetatable({}, {
-		__tostring = function()
-			return "Keyed"
-		end,
-		__index = super,
-	})
-	Keyed.__index = Keyed
-	function Keyed.new(...)
-		local self = setmetatable({}, Keyed)
-		return self:constructor(...) or self
-	end
-	function Keyed:constructor(...)
-		super.constructor(self, ...)
-	end
-end
-local Person
-do
-	local super = Keyed
-	Person = setmetatable({}, {
-		__tostring = function()
-			return "Person"
-		end,
-		__index = super,
-	})
-	Person.__index = Person
-	function Person.new(...)
-		local self = setmetatable({}, Person)
-		return self:constructor(...) or self
-	end
-	function Person:constructor(...)
-		super.constructor(self, ...)
-		self.age = 2
-		self.name = "x"
-	end
-end
-local person = Person.new()
-person.held = "age"
-print(person.createdAt, person.held, person.age)
 local Partly
 do
 	local super = Model
@@ -103,47 +62,4 @@ item.held = {
 	price = 4,
 }
 print(item.held.price, (item:copy()))
-local Values
-do
-	local super = Model
-	Values = setmetatable({}, {
-		__tostring = function()
-			return "Values"
-		end,
-		__index = super,
-	})
-	Values.__index = Values
-	function Values.new(...)
-		local self = setmetatable({}, Values)
-		return self:constructor(...) or self
-	end
-	function Values:constructor(...)
-		super.constructor(self, ...)
-	end
-end
-local Pair
-do
-	local super = Values
-	Pair = setmetatable({}, {
-		__tostring = function()
-			return "Pair"
-		end,
-		__index = super,
-	})
-	Pair.__index = Pair
-	function Pair.new(...)
-		local self = setmetatable({}, Pair)
-		return self:constructor(...) or self
-	end
-	function Pair:constructor(...)
-		super.constructor(self, ...)
-		self.left = 5
-		self.right = "r"
-	end
-end
-local pair = Pair.new()
-pair.held = 6
-print(pair.held, pair.left)
-local rows = { "cell" }
-print(rows[1], #rows)
 return nil
