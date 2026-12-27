@@ -21,13 +21,13 @@ declare const any: any; function f() {} f[any] = 1; f[nothing] = 1; // wording: 
 function f() {} f[(key)] = 1; f["a" + "b"] = 1; f[-1] = 1; f[plain("a")] = 1; print(f.o); // wording: as TypeScript 7.1 says it
 const K = { deep: "deep" } as const; function f() {} f[K["deep"]] = 1; print(f.deep); // wording: as TypeScript 7.1 says it
 const K = { deep: "deep" }; function f() {} f[K.deep] = 1; print(f.deep); // wording: as TypeScript 7.1 says it
-function f() {} f[key] = { a: 1 }; const a: number = f.o; // differs: as TypeScript 7.1 judges it
-function f() {} f[key] = [1]; const g = () => 1; g[key] = []; const h = () => 1; h[key] = (n) => n; h[other] = function () {}; // differs: as TypeScript 7.1 judges it
-function f() {} f[key] = maybe ? 1 : { a: 1 }; f[other] = undefined ?? [1]; f[E.B] = ([1]); f[mark] = [1] as const; // differs: as TypeScript 7.1 judges it
-function f() {} f[key] = same(1); f[other] = new Map([["a", 1]]); f[E.B] = [1].map((n) => n); f[mark] = [1].filter((n) => n > 1); f[E.A] = either("a"); // missed: TypeScript 7.1 takes it
-let n = 1; function f() {} f[key] = `a${n}`; // missed: TypeScript 7.1 takes it
-function f() {} f.o = 1; f[key] = { a: 1 }; // missed: TypeScript 7.1 takes it
-function f() {} f.o = () => 1; f[key] = 2; f[key] = () => "x"; // missed: TypeScript 7.1 takes it
+function f() {} f[key] = { a: 1 }; const a: number = f.o;
+function f() {} f[key] = [1]; const g = () => 1; g[key] = []; const h = () => 1; h[key] = (n) => n; h[other] = function () {};
+function f() {} f[key] = maybe ? 1 : { a: 1 }; f[other] = undefined ?? [1]; f[E.B] = ([1]); f[mark] = [1] as const;
+function f() {} f[key] = same(1); f[other] = new Map([["a", 1]]); f[E.B] = [1].map((n) => n); f[mark] = [1].filter((n) => n > 1); f[E.A] = either("a");
+let n = 1; function f() {} f[key] = `a${n}`;
+function f() {} f.o = 1; f[key] = { a: 1 };
+function f() {} f.o = () => 1; f[key] = 2; f[key] = () => "x";
 function f() {} f[key] = f[key]; f[other] = f[mark]; f[mark] = f[other];
 function f() { return f[key]; } f[key] = f();
 const f = () => 1; const k = f(); f[k] = 1;
@@ -39,10 +39,10 @@ function f() {} f[key] = 1; f[f.o] = 1; // differs: TypeScript reads the key onc
 function f() {} f[late] = 1; const late = "x"; print(f.x);
 function f() {} print(f[key], f.o); f[key] = 1; f.early = 1; function g() {} print(g.early); g.early = 1; g[key] = 1; const early = "early"; g[early] = 2;
 function f() {} f[key] += 1; f[other] ??= 1; [f[E.B]] = [1]; f?.[key] = 1; // wording: as TypeScript 7.1 says it
-function f() {} f[key] = void 0; f.b = void 0; f[other] = void 1; // missed: TypeScript 7.1 takes it
+function f() {} f[key] = void 0; f.b = void 0; f[other] = void 1;
 function f() {} f?.q = 1;
 class C { static m() {} } C[key] = 1; C.m[key] = 1; const o = { m() {} }; o.m[key] = 1; (() => 1)[key] = 1; function g(cb = () => {}) { cb[key] = 1; }
-let f = () => 1; f[key] = 1; f.p = 1; f = () => 2; // differs: as TypeScript 7.1 judges it
+let f = () => 1; f[key] = 1; f.p = 1; f = () => 2;
 const f = () => 1; f[key] = 1; const g: typeof f = () => 2; const h: typeof f = {}; const i: { (): number; o: string } = f;
 const f = () => 1; f[mark] = 1; const a: typeof f = () => 2; const g = () => 1; g[E.B] = 1; const b: typeof g = () => 2; const h = () => 1; h[key] = 1; h[mark] = 1; h.x = 1; const c: typeof h = () => 2; // wording: as TypeScript 7.1 says it
 interface F { (): void; o: { a: number }; p?: (n: number) => number } const f: F = () => {}; f[key] = { a: "a" }; f[other] = (n) => "x"; f[E.B] = 1; // differs: as TypeScript 7.1 judges it

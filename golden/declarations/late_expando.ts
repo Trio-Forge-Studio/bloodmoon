@@ -52,8 +52,6 @@ typed[key] = 2;
 export const held = { arrow, plain };
 export const copy = arrow;
 
-export let changed = () => 1;
-changed[key] = 1;
 function overloaded(a: string): void;
 function overloaded(a: number): void;
 function overloaded(a: unknown) {}

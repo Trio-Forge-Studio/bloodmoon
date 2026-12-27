@@ -17,22 +17,6 @@ pub fn is_late(a: syntax.Ast, access: u32) -> bool {
     }
 }
 
-/// Whether the assignment `id` gives `void 0`, which declares nothing.
-fn gives_void(a: syntax.Ast, id: u32) -> bool {
-    let at = id
-    while a.nodes[at].data is .Assign { op: .Set, right, .. } { at = right }
-    let .Unary { op: .Void, expr } = a.nodes[at].data else { return false }
-    let .Num(text) = a.nodes[expr].data else { return false }
-    syntax.plain_number(text) == "0"
-}
-
-/// Whether the variable that `decl` declares begins as a function, whatever may be put in it later.
-/// That is enough for `f[key] = 0`, where `f.name = 0` asks for a constant.
-fn begins_as_function(a: syntax.Ast, decl: u32) -> bool {
-    let .Decl { name, init: .Some(e), .. } = a.nodes[decl].data else { return false }
-    a.nodes[name].data is .Ident(_) && a.nodes[e].data is .Func { .. }
-}
-
 /// The property that the assignment to `left`, which `is_late`, declares, with the type `keyof` gives
 /// back for it, or 0 for that of its name.
 pub fn Checker.late_name(mut c: Checker, a: syntax.Ast, left: u32) -> Option<(str, u32)> {
@@ -72,24 +56,6 @@ pub fn Checker.add_late(mut c: Checker, a: syntax.Ast, sym: u32, ty: u32) {
     let props = c.t.shapes[at].props.clone()
     let .Some(order) = c.props_in_order(a, [p.decl for p in props], [p.name.clone() for p in props]) else { return }
     c.t.shapes[at].props = [props[i].clone() for i in order]
-}
-
-/// Whether reading the value of `f[key] = value` asks for the type of its place, which is that of the
-/// value itself. `f.name = value` never asks.
-pub fn Checker.asks_place(c: Checker, a: syntax.Ast, id: u32) -> bool {
-    match a.nodes[id].data {
-        .Object(_) | .Array(_) | .Func { .. } => true
-        // One whose text is known is that text.
-        .Tpl { .. } => c.node_ty[id] == STR
-        .As { expr, ty } => is_const_word(a, ty) && c.asks_place(a, expr)
-        .Paren(e) | .NonNull(e) | .Unary { op: .Await, expr: e } => c.asks_place(a, e)
-        .Cond { yes, no, .. } => c.asks_place(a, yes) || c.asks_place(a, no)
-        .Binary { op: .Or | .Nullish, left, right } => c.asks_place(a, left) || c.asks_place(a, right)
-        .Binary { op: .And | .Comma, right, .. } => c.asks_place(a, right)
-        // One that tried something generic looked there for the type arguments.
-        .Call { .. } | .New { .. } | .Tagged { .. } => c.i.asking.contains(id)
-        _ => false
-    }
 }
 
 /// Reports the property that `left` declares, whose value asks for its own type.

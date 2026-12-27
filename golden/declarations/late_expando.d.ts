@@ -74,7 +74,6 @@ export declare const copy: {
     0: number;
     bigger: number;
 };
-export declare let changed: () => number;
 declare function overloaded(a: string): void;
 declare function overloaded(a: number): void;
 declare namespace overloaded {

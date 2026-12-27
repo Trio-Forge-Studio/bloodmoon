@@ -60,17 +60,17 @@ pub fn Bound.note_expando(mut b: Bound, a: syntax.Ast, id: u32) {
     let .Assign { op: .Set, left, right } = a.nodes[id].data else { return }
     let late = is_late(a, left)
     let name = spelled_name(a, left) ?? ""
-    if (name == "" && !late) || gives_void(a, id) { return }
+    if name == "" && !late { return }
     let .Member { object, .. } | .Index { object, .. } = a.nodes[left].data else { return }
     let first = object
     while a.nodes[first].data is .Member { object: inner, .. } { first = inner }
     if !(a.nodes[first].data is .Ident(_)) || b.uses.contains(first) { return }
     let root = b.of[first]
-    if root == NO_SYM || !(b.syms[root].kind is .Func | .Const | .Namespace || (late && b.syms[root].kind is .Let)) { return }
+    if root == NO_SYM || !(b.syms[root].kind is .Func | .Const | .Namespace) { return }
     let sym = if first == object { root } else { b.entity(a, object) }
-    if sym == NO_SYM || !(b.syms[sym].kind is .Func | .Const || (late && b.syms[sym].kind is .Let)) { return }
+    if sym == NO_SYM || !(b.syms[sym].kind is .Func | .Const) { return }
     let made = b.syms[sym].decls[0]
-    if !(holds_function(a, made) || (late && begins_as_function(a, made))) || (name == "prototype" && a.nodes[right].data is .Object(_)) { return }
+    if !holds_function(a, made) || (name == "prototype" && a.nodes[right].data is .Object(_)) { return }
     let near = names_around(a, id, true)
     let far = names_around(a, id, false)
     let is_beside = false
@@ -83,24 +83,8 @@ pub fn Bound.note_expando(mut b: Bound, a: syntax.Ast, id: u32) {
     b.expando_of.insert(left, sym)
     if !late && b.member_of(sym, name, .Value) is .Some(_) { return }
     let list = b.expandos.lookup(sym) ?? []
-    for old in list {
-        if late || !is_function(a, right) || is_function(a, right_of(a, old)) || spelled_name(a, old) != Option<str>.Some(name.clone()) { continue }
-        // What a function is assigned to is a method, and there is a property already.
-        for at in [old, left] { b.diags.push(Diag { node: at, code: 2300, text: "Duplicate identifier '$name'.", span: .Some(access_place(a, at)) }) }
-        return
-    }
     list.push(left)
     b.expandos.insert(sym, move list)
-}
-
-/// Where the name of an access stands.
-priv fn access_place(a: syntax.Ast, access: u32) -> (u32, u32) {
-    let end = a.nodes[access].end
-    match a.nodes[access].data {
-        .Member { name, .. } => (end - name.len().to_u32(), end)
-        .Index { index, .. } => (a.nodes[index].start, a.nodes[index].end)
-        _ => (a.nodes[access].start, end)
-    }
 }
 
 /// The assignments that declare the same property as `left`, in their order.
@@ -119,15 +103,6 @@ priv fn Checker.same_expando(mut c: Checker, a: syntax.Ast, left: u32) -> Vec<u3
 priv fn Checker.expando_name(mut c: Checker, a: syntax.Ast, left: u32) -> Option<str> {
     if !is_late(a, left) { return spelled_name(a, left) }
     if c.late_name(a, left) is .Some(named) { .Some(named.0.clone()) } else { .None }
-}
-
-/// Whether `decl` is an assignment that gives a function a method: it does not change its type.
-pub fn Checker.is_expando_method(mut c: Checker, a: syntax.Ast, decl: u32) -> bool {
-    if !c.b.expando_of.contains(decl) { return false }
-    for left in c.same_expando(a, decl) {
-        if is_late(a, left) || !is_function(a, right_of(a, left)) { return false }
-    }
-    true
 }
 
 /// Adds to the type `ty` of the function `sym` what is assigned to it.
@@ -192,8 +167,6 @@ pub fn Checker.expando_type(mut c: Checker, a: syntax.Ast, left: u32) -> u32 {
     if want is .Some(ty) { return ty }
     let all = c.same_expando(a, left)
     if all.len() == 0 { return ANY }
-    let first = right_of(a, all[0])
-    if !is_late(a, all[0]) && (is_function(a, first) || (a.nodes[first].data is .Object(props) && props.len() == 0)) { all.truncate(1) }
     let types: Vec<u32> = []
     for other in all {
         let e = right_of(a, other)
@@ -203,8 +176,6 @@ pub fn Checker.expando_type(mut c: Checker, a: syntax.Ast, left: u32) -> u32 {
             given = c.array_of(ANY)
         }
         types.push(c.t.widen(given))
-        // It is told by what is being worked out here.
-        if is_late(a, other) && c.asks_place(a, e) { let _ = c.ask(left) }
     }
     c.widened(a, c.t.union(types))
 }
