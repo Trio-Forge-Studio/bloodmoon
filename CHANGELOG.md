@@ -208,6 +208,8 @@ build tells you where: `return await` of something that cannot be awaited, and `
 - Every build does a little less work, with Flamework and without. What it writes is the same.
 - **A name that does not exist in `IsA` of an `EnumItem` is an error at once**, as it is for an `Instance` since 0.1.0-alpha.9. It took
   over a minute. In a callback, `items.filter((x) => x.IsA("Nope"))` over a list of `EnumItem` still takes that long, with roblox-ts too.
+- A type guard that leaves some members of a large union with a literal in each, such as forty kinds of `{ kind: "..." }`, takes a
+  fraction of the time, above all where the same guard is used often.
 
 ## 0.1.0-alpha.9
 

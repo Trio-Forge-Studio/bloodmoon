@@ -508,6 +508,17 @@ pub fn Checker.is_least(c: Checker, ty: u32) -> bool {
 
 /// `ty` when it is a `to`, or is not. `derived` asks for classes that extend `to` by name.
 pub fn Checker.narrowed(mut c: Checker, a: syntax.Ast, ty: u32, to: u32, holds: bool, derived: bool) -> u32 {
+    if !c.t.is_union(ty) { return c.narrowed_anew(a, ty, to, holds, derived) }
+    let how: u8 = if holds { 1 } else { 0 }
+    let key = (ty, to, if derived { how + 2 } else { how })
+    if c.ops.narrowed.lookup(key) is .Some(known) { return known }
+    let before = c.stir()
+    let out = c.narrowed_anew(a, ty, to, holds, derived)
+    if c.is_calm(before) { c.ops.narrowed.insert(key, out) }
+    out
+}
+
+priv fn Checker.narrowed_anew(mut c: Checker, a: syntax.Ast, ty: u32, to: u32, holds: bool, derived: bool) -> u32 {
     let out: Vec<u32> = []
     if !holds {
         if ty == to { return NEVER }
@@ -530,9 +541,13 @@ pub fn Checker.narrowed(mut c: Checker, a: syntax.Ast, ty: u32, to: u32, holds: 
     // `x instanceof Function` says nothing of an `any`.
     if c.t.is_any(ty) && c.is_least(to) { return ty }
     if c.t.is_any(ty) || ty == UNKNOWN || ty == to { return to }
+    let name = c.telling_name(a, ty)
     for want in c.t.parts(to) {
         let direct: Vec<u32> = []
-        for p in c.t.parts(ty) {
+        let near: Option<u32> = if name is .Some(key) { c.member_like(a, ty, key, want) } else { .None }
+        let parts = c.t.parts(ty)
+        if near is .Some(one) { parts = [one] }
+        for p in parts {
             if derived {
                 if c.extends_type(a, p, want) { direct.push(p) } else if c.extends_type(a, want, p) { direct.push(want) }
             } else if c.related(a, .StrictSub, p, want) {
