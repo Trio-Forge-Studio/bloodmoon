@@ -118,9 +118,10 @@ changed through `ScriptEditorService`. One change is one step for undo. What fai
 ## From the compiler, by way of the disk
 
 Files are handed over by their paths and read again from the disk. Holding them in memory instead was measured on Linux: reading them
-again takes 0.5 ms in a game of 600 files and 1.1 to 1.6 ms in one of 2,401, of about 750 from saving to sending. So the detour stays
-as long as that is true on Windows too: Studio has what is on the disk, whoever wrote it, and there is one way in. The plan is to
-measure Windows on GitHub's machines, and to hand over contents if it takes more than 5 ms there.
+again takes 0.5 ms in a game of 600 files and 1.1 to 1.6 ms in one of 2,401, of about 750 from saving to sending. On GitHub's Windows
+machines it takes 1.3 to 3.6 ms, and 9 to 13 ms with Defender looking at each file. The whole way hardly tells the two apart: 82 to
+86 ms in a small project, 406 ms both times in one of 2,401 files. So the detour stays: Studio has what is on the disk, whoever wrote
+it, and there is one way in. It is worth another look once a build of a large project takes less than 100 ms.
 
 ## Trying it without Studio
 
@@ -129,7 +130,9 @@ and the reading of models are those of Lune's `roblox` library, and the rest is 
 program and compare the place with what `bloodmoon pack` makes of the same folder.
 
 A stand-in cannot tell what Studio itself does. That is what the trial is for: a script that installs the plugin, opens an empty place,
-makes the edits and reads from the plugin's answers whether each arrived.
+makes the edits and reads from the plugin's answers whether each arrived. A second plugin, of the trial's own, only reads the place and
+tells the script what it sees. `node oracle-rojo/studio-trial.mjs PROGRAM` is that script, and
+[studio-trial.md](../oracle-rojo/studio-trial.md) says what the person beside it does.
 
 ## License
 
@@ -138,5 +141,6 @@ from Roblox's documentation of Studio and from our own server.
 
 ## How far it is
 
-`serve` and `-w --serve` work through Rojo's plugin. The server's half of the protocol is there, in `place/serve/own/`:
-`node oracle-rojo/own.mjs PROGRAM` talks to it as the plugin does. The plugin and `bloodmoon studio` are not there yet.
+`serve` and `-w --serve` work through Rojo's plugin and through our own. The server's half of the protocol is in `place/serve/own/`:
+`node oracle-rojo/own.mjs PROGRAM` talks to it as the plugin does. `bloodmoon studio` installs the plugin, `serve` replaces an older
+one and takes the next port when 34872 is taken. The trial in Studio is written and has not been run.
