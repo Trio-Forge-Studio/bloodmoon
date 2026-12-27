@@ -229,7 +229,7 @@ if (each) {
 			for (const l of new Set(lines)) console.log(l);
 		} catch (error) {
 			const text = flat(error.message).slice(0, 200);
-			console.log(inJson ? JSON.stringify({ file: name, start: 0, length: 0, code: "crash", text }) : `${name}:1:1 error crash: ${text}`);
+			console.log(inJson ? JSON.stringify({ file: name, start: 0, length: 0, code: "stopped", text }) : `${name}:1:1 error stopped: ${text}`);
 		}
 	}
 	// Into a pipe, what is written is not gone yet when the process ends.

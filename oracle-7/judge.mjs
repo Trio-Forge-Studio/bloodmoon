@@ -5,7 +5,8 @@
 //   onSix(["script.mjs", ...], { seven })             runs a script of Node with stock on 6.0.3; `seven` has the errors of 7.1.2
 //   await verdicts({ "a.ts": text })                  what is said of each file as a program of its own, by whoever has a say
 //
-// `start` and `length` count UTF-16 units. `code` is `TS1234`, `roblox-ts` or `crash`, as in `oracle/diagnose.mjs`.
+// `start` and `length` count UTF-16 units. `code` is `TS1234`, `roblox-ts` or `crash`, as in
+// `oracle/diagnose.mjs`, or `stopped` where 7.1.2 itself gives no answer.
 // Needs oracle/setup.mjs and oracle-7/setup.mjs.
 import fs from "node:fs";
 import path from "node:path";

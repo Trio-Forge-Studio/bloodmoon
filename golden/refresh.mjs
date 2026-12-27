@@ -60,7 +60,7 @@ for (const f of fs.readdirSync(`${here}/refused`).filter(isSource)) {
 	cases[name] = text.slice(cut + 7).trimEnd().split("\n").map((line, i) => {
 		const id = `${name}_${i}${ext}`;
 		texts[id] = `${shared}${line.replace(/ \/\/ (missed|differs|wording|unanswered): .*$/, "").replaceAll("⏎", "\n")}\n`;
-		return { id, from: shared.length, isUnanswered: / \/\/ unanswered: /.test(line) };
+		return { id, from: shared.length, mark: / \/\/ (missed|differs|wording|unanswered): /.exec(line)?.[1] };
 	});
 }
 const answers = await verdicts(texts);
@@ -68,12 +68,12 @@ const unmarked = [];
 for (const name in cases) {
 	const file = `${here}/refused/${name}.txt`;
 	const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n") : [];
-	const lines = cases[name].map(({ id, from, isUnanswered }, i) => {
-		// Where 7.1.2 stops, the answer of 5.9.3 stays, and the case says so.
-		const crash = answers[id].find(e => e.code === "crash");
-		if (crash && !isUnanswered) unmarked.push(`${name} ${i + 1}: ${crash.text}`);
-		if (!crash && isUnanswered) unmarked.push(`${name} ${i + 1}: it has an answer now, so take \`// unanswered\` out`);
-		if (crash) return before[i] ?? "";
+	const lines = cases[name].map(({ id, from, mark }, i) => {
+		// Where 7.1.2 stops, the answer of 5.9.3 stays, and the case says so, or says already how Bloodmoon differs from that.
+		const stopped = answers[id].find(e => e.code === "stopped");
+		if (stopped && !mark) unmarked.push(`${name} ${i + 1}: ${stopped.text}`);
+		if (!stopped && mark === "unanswered") unmarked.push(`${name} ${i + 1}: it has an answer now, so take \`// unanswered\` out`);
+		if (stopped) return before[i] ?? "";
 		const found = answers[id].map(({ start, length, code, text }) => {
 			if (start < from) throw new Error(`the declarations of ${name}.ts are refused: ${text}`);
 			return `${start - from + 1}+${length} ${code} ${text.replaceAll("\n", "\\n")}`;

@@ -16,6 +16,8 @@
 //   script  JavaScript, with `allowJs`, and `.mts` and `.cts`: roblox-ts refuses them on Windows, and Bloodmoon does everywhere.
 //           It does not read `.d.mts` and `.d.cts` either
 //   broken  JSON that is none, behind a package that nobody imports: TypeScript keeps it, and Bloodmoon leaves it out
+// TypeScript is 5.9.3 here, as `typesVersions` in a package is read for that version (`library/versions.blood`). 6.0.3, with
+// `--require ./oracle-7/stock.cjs`, finds the same files but for the cases of `types_versions`.
 // It runs ../bloodmoon.exe, or $BLOODMOON.
 import fs from "node:fs";
 import os from "node:os";
