@@ -6,6 +6,7 @@
 //   deaf       hears neither `shutdown`, nor `exit`, nor the end of its input, nor a polite signal
 //   dumb       is alive, and never answers
 //   broken     ends before it answers
+// Each WRONG in a document is a type error.
 // A document with the text DIE ends it, as a fault in it would.
 "use strict";
 const fs = require("node:fs");
@@ -41,6 +42,7 @@ let options = {};
 function look({ uri, version, text }) {
 	documents.set(uri, text);
 	if (text.includes("DIE")) process.exit(101);
+	if (options.typeErrors) send({ method: "bloodmoon/typeErrors", params: { uri, count: text.split("WRONG").length - 1 } });
 	if (options.lint) send({ method: "textDocument/publishDiagnostics", params: { uri, version, diagnostics: found(text) } });
 }
 function places(text, wanted) {

@@ -107,7 +107,7 @@ changed through `ScriptEditorService`. One change is one step for undo. What fai
 |---|---|
 | Studio is closed, or opened later | The program holds the tree. The plugin connects within 2 seconds and gets all of it |
 | The program stops and starts again | The plugin waits, connects again by itself and compares |
-| The connection breaks while both run | It goes on after the last change it had, up to 1,000 changes back |
+| The connection breaks while both run | It goes on after the last change it had, up to 1,000 changes back, with 64 MB of contents at most |
 | A build has errors | Nothing is sent. Studio keeps the last build that worked |
 | A file is deleted or gets another name | The old instance is removed and a new one added, in one change where it is one build |
 | A model, `.json`, `.toml`, `.csv`, `.txt`, `.meta.json` or plain Luau changes | The same way as code, without a build |

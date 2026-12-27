@@ -85,7 +85,7 @@ describe("the extension", { skip: process.platform === "win32" }, () => {
 		assert.deepEqual(it.seen.messages, []);
 
 		const [asked] = it.heard("initialize");
-		assert.deepEqual(asked.initializationOptions, { lint: true, format: true });
+		assert.deepEqual(asked.initializationOptions, { lint: true, format: true, typeErrors: true });
 		assert.equal(asked.processId, process.pid);
 		assert.deepEqual(asked.workspaceFolders.map(({ uri }: { uri: string }) => uri), [new URL(`file://${it.root}`).href]);
 	});
@@ -108,6 +108,19 @@ describe("the extension", { skip: process.platform === "win32" }, () => {
 		const uri = (name: string): string => new URL(`file://${at(name)}`).href;
 		assert.deepEqual(changes, [{ uri: uri("tsconfig.json"), type: 2 }, { uri: uri("node_modules"), type: 1 }, { uri: uri("gone.folder"), type: 3 }]);
 		assert.ok(it.seen.watched.includes("**/*.{ts,tsx,json}"));
+	});
+
+	test("says when type errors stop a build of the file at hand", async t => {
+		const it = setUp(t, INSTALLED);
+		it.start();
+		const document = it.act.open(path.join(it.root, "a.ts"));
+		await ready(it);
+		document.type("WRONG WRONG");
+		await until("the count", () => it.seen.status?.detail === "0.9.0: a build stops at 2 type errors in this file");
+		assert.equal(it.seen.status?.severity, 1);
+		// The other one has none.
+		it.act.open(path.join(it.root, "b.ts"));
+		assert.deepEqual([it.seen.status?.detail, it.seen.status?.severity], ["0.9.0", 0]);
 	});
 
 	test("has one server for a window of several folders", async t => {
@@ -205,7 +218,7 @@ describe("the extension", { skip: process.platform === "win32" }, () => {
 		// The second one may be stopped before it has heard anything.
 		await until("the third server", () => it.servers().length === 3);
 		await ready(it);
-		assert.deepEqual(it.heard("initialize").at(-1).initializationOptions, { lint: false, format: false });
+		assert.deepEqual(it.heard("initialize").at(-1).initializationOptions, { lint: false, format: false, typeErrors: true });
 		assert.equal(it.seen.diagnostics.size, 0);
 		assert.equal(it.seen.formatters, 0);
 		assert.ok(it.notes().some(({ method, pid }) => method === "exit" && pid === it.servers()[0]));

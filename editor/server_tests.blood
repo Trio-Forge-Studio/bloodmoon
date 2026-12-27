@@ -14,6 +14,7 @@ priv fn set_up() needs { std.sys.Fs } fails { std.sys.IoError } {
     let globals = [if name == "Array" { "interface Array<T> { size(): number }" } else { "interface $name {}" } for name in check.missing_globals(syntax.Ast.new())]
     put("node_modules/@rbxts/compiler-types/index.d.ts", "${std.text.join(globals, "\n")}\ninterface ReadonlyArray<T> { size(): number }\n")?
     put("bloodmoon.json", "{ \"lint\": { \"recommended\": false, \"rules\": { \"roblox-ts/lua-truthiness\": \"error\", \"prefer-const\": \"warn\" } } }")?
+    put("default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"TS\": { \"$$path\": \"out\" }, \"include\": { \"$$path\": \"include\" } } } }")?
     put("src/b.ts", "export const n: number = 1;\n")?
     // What an editor has open is somewhere, with an older text.
     put("src/a.ts", "")?
@@ -144,5 +145,75 @@ test "the first answer knows what the project says" {
         // TypeScript would refuse the function without a call, which only the types tell.
         assert (inner(said[2], ["result"]) ?? .Null).len() == 1
         assert problems_in(said[3]) == problems_in(said[1])
+    }
+}
+
+test "what a build refuses comes with the types, also without the rules" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let begin = "{\"method\":\"initialize\",\"id\":1,\"params\":{\"initializationOptions\":{\"lint\":false}}}"
+        let text = "let a = 1;\nexport const b = a == 1;\n"
+        let said = talk([begin, opens("src/a.ts", 1, text), "{\"id\":2,\"method\":\"textDocument/codeAction\",\"params\":{\"textDocument\":{\"uri\":\"file:///work/game/src/a.ts\"},\"range\":{\"start\":{\"line\":1,\"character\":18},\"end\":{\"line\":1,\"character\":18}},\"context\":{\"diagnostics\":[]}}}"])?
+        assert said.len() == 3 && problems_in(said[2]) == "roblox-ts@1:17"
+        let both = talk([OPEN_ONE, opens("src/a.ts", 1, text)])?
+        assert problems_in(both[1]) == "prefer-const@0:4" && problems_in(both[2]) == "prefer-const@0:4 roblox-ts@1:17"
+    }
+}
+
+test "errors of types hide what is refused, and an editor that asks hears how many" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let text = "const a: string = 1;\nexport const b = a == \"\";\n"
+        assert talk([OPEN_ONE, opens("src/a.ts", 1, text)])?.len() == 1
+        let begin = "{\"method\":\"initialize\",\"id\":1,\"params\":{\"initializationOptions\":{\"typeErrors\":true}}}"
+        let said = talk([begin, opens("src/a.ts", 1, text)])?
+        assert said.len() == 2 && text_at(said[1], ["method"]) == "bloodmoon/typeErrors" && whole_at(said[1], ["params", "count"]) == 1
+    }
+}
+
+test "what a transformer may change is left to the build" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let text = "declare function $$say(x: unknown): void;\n/** @metadata macro */\ndeclare function id(x: unknown): void;\n$$say(null);\nid(null);\nexport const a = null;\n"
+        assert problems_in(talk([OPEN_ONE, opens("src/a.ts", 1, text)])?[1]) == "bloodmoon@3:0 roblox-ts@3:5 roblox-ts@4:3 roblox-ts@5:17"
+        put("tsconfig.json", std.sys.Fs.read_text("/work/game/tsconfig.json")?.replace("\"strict\": true", "\"strict\": true, \"plugins\": [{ \"transform\": \"rbxts-transform-debug\" }]"))?
+        assert problems_in(talk([OPEN_ONE, opens("src/a.ts", 1, text)])?[1]) == "roblox-ts@5:17"
+        // The import of the macros goes with them. Another without a scope stays wrong.
+        for name in ["rbxts-transform-debug", "other"] { put("node_modules/$name/index.d.ts", "export const x: number;\n")? }
+        let imports = "import { x } from \"rbxts-transform-debug\";\nimport { x as y } from \"other\";\nexport const a = [x, y];\n"
+        assert problems_in(talk([OPEN_ONE, opens("src/a.ts", 1, imports)])?[1]) == "roblox-ts@1:23"
+    }
+}
+
+test "a file under a wrong name, and a project without Rojo, are told" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        put("src/init.ts", "")?
+        let said = talk([OPEN_ONE, opens("src/init.ts", 1, "export const a = null;\n")])?
+        assert text_at(said[1], ["method"]) == "window/showMessage" && text_at(said[1], ["params", "message"]).contains("index.ts")
+        assert problems_in(said[2]) == "roblox-ts@0:17"
+        std.sys.Fs.remove("/work/game/default.project.json")?
+        let bare = talk([OPEN_ONE, opens("src/a.ts", 1, "export const a = null;\n")])?
+        assert bare.len() == 2 && text_at(bare[1], ["params", "message"]).contains("Rojo project file")
+    }
+}
+
+test "what a rule says is not said again" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        put("bloodmoon.json", "{ \"lint\": { \"recommended\": false, \"rules\": { \"roblox-ts/no-null\": \"warn\" } } }")?
+        let said = talk([OPEN_ONE, opens("src/a.ts", 1, "export const a = null;\n// bloodmoon-disable-next-line roblox-ts/no-null\nexport const b = null;\n")])?
+        assert problems_in(said[1]) == "roblox-ts/no-null@0:17" && problems_in(said[2]) == "roblox-ts/no-null@0:17 roblox-ts@2:17"
+        assert whole_at((inner(said[2], ["params", "diagnostics"]) ?? .Null).at(0)?, ["severity"]) == 1
+    }
+}
+
+test "a file that does not parse hides what is refused only from those that import it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        put("src/half.ts", "const x = ;\n")?
+        assert problems_in(talk([OPEN_ONE, opens("src/a.ts", 1, "export const a = null;\n")])?[1]) == "roblox-ts@0:17"
+        put("src/half.ts", "export const x = ;\n")?
+        assert talk([OPEN_ONE, opens("src/a.ts", 1, "import { x } from \"./half\";\nexport const a = null;\nexport const b = x;\n")])?.len() == 1
     }
 }

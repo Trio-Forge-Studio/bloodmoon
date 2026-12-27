@@ -40,6 +40,11 @@ pub struct Pool {
     pub blobs: Vec<Vec<u8>> = []
     /// The blobs with a hash.
     priv by_hash: Map<u64, Vec<u32>>
+    /// The numbers of blobs that nobody holds any more.
+    priv free: Vec<u32> = []
+    /// How many bytes came since the last [[Pool.keep]], and how many were left by it.
+    priv fresh: u64 = 0
+    priv kept: u64 = 0
 }
 
 pub fn Pool.new() -> Pool { Pool { by_hash: Map.new() } }
@@ -67,11 +72,92 @@ pub fn Pool.blob(mut p: Pool, bytes: [u8]) -> u32 {
         }
     }
     let at = p.blobs.len().to_u32()
-    p.blobs.push(bytes.to_vec())
+    if p.free.try_pop() is .Some(i) {
+        at = i
+        p.blobs[i.to_u64()] = bytes.to_vec()
+    } else {
+        p.blobs.push(bytes.to_vec())
+    }
+    p.fresh += bytes.len
     let all = p.by_hash.lookup(hash) ?? []
     all.push(at)
     p.by_hash.insert(hash, move all)
     at
+}
+
+/// Less than this is not worth looking for what nobody holds, in bytes.
+const WORTH_KEEPING: u64 = 4194304
+
+/// Whether so much came that it is time for [[Pool.keep]].
+pub fn Pool.is_full(p: Pool) -> bool { p.fresh > std.num.max(WORTH_KEEPING, p.kept) }
+
+/// Forgets all blobs but those with a number in `used`.
+pub fn Pool.keep(mut p: Pool, used: Set<u32>) {
+    p.fresh = 0
+    p.kept = 0
+    p.by_hash.clear()
+    p.free.clear()
+    for i in 0..p.blobs.len() {
+        let n = i.to_u32()
+        if !used.contains(n) {
+            p.blobs[i] = []
+            p.free.push(n)
+            continue
+        }
+        p.kept += p.blobs[i].len()
+        p.by_hash.push_entry(std.hash.xxh64(p.blobs[i], 0), n)
+    }
+}
+
+/// Adds to `out` the numbers of the blobs that `v` holds.
+pub fn blobs_in(v: Value, mut out: Set<u32>) {
+    match v {
+        .SharedString(i) | .NetAssetRef(i) => { let _ = out.insert(i) }
+        .Attributes(all) => for a in all { blobs_in(a.value, mut out) }
+        _ => {}
+    }
+}
+
+/// Which number the next node gets, for [[Pool.back_to]].
+pub fn Pool.mark(p: Pool) -> u64 { p.next }
+
+/// Gives the numbers from `mark` on again: no node that is still there has one of them.
+pub fn Pool.back_to(mut p: Pool, mark: u64) { p.next = mark }
+
+/// Moves `root`, which was read with the pool `from`, into this one: its nodes get numbers that are new here.
+pub fn Pool.adopt(mut p: Pool, mut root: Node, from: Pool) {
+    let blobs: Map<u32, u32> = Map.new()
+    adopt_node(mut root, p.next, from, mut blobs, mut p)
+    p.next += from.next
+}
+
+priv fn adopt_node(mut n: Node, base: u64, from: Pool, mut blobs: Map<u32, u32>, mut p: Pool) {
+    n.id += base
+    for q in mut n.properties { adopt_value(mut q.value, base, from, mut blobs, mut p) }
+    for c in mut n.children { adopt_node(mut c, base, from, mut blobs, mut p) }
+}
+
+priv fn adopt_value(mut v: Value, base: u64, from: Pool, mut blobs: Map<u32, u32>, mut p: Pool) {
+    if v is .Ref(id) {
+        if id != 0 { v = .Ref(id + base) }
+    } else if v is .Content(.Object(id)) {
+        if id != 0 { v = .Content(.Object(id + base)) }
+    } else if v is .SharedString(i) {
+        v = .SharedString(p.adopt_blob(i, from, mut blobs))
+    } else if v is .NetAssetRef(i) {
+        v = .NetAssetRef(p.adopt_blob(i, from, mut blobs))
+    } else if v is .Attributes(all) {
+        let own = all.clone()
+        for a in mut own { adopt_value(mut a.value, base, from, mut blobs, mut p) }
+        v = .Attributes(move own)
+    }
+}
+
+priv fn Pool.adopt_blob(mut p: Pool, i: u32, from: Pool, mut blobs: Map<u32, u32>) -> u32 {
+    if blobs.lookup(i) is .Some(known) { return known }
+    let now = p.blob(from.blobs[i.to_u64()])
+    blobs.insert(i, now)
+    now
 }
 
 pub fn Node.property(n: Node, name: str) -> Option<view Value> {

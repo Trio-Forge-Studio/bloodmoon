@@ -40,6 +40,16 @@ const tests = {
 		await until("no problem", () => problems("a.ts").length === 0);
 	},
 
+	async "shows what a build refuses"() {
+		if (isFake) return;
+		const editor = await vscode.window.showTextDocument(uri("a.ts"));
+		await editor.edit(edit => edit.insert(new vscode.Position(0, 0), "export const e = (n: number) => n == 1;\n"));
+		const [problem] = await until("a refusal", () => problems("a.ts").length > 0 && problems("a.ts"));
+		assert.deepEqual([problem.code, editor.document.getText(problem.range)], ["roblox-ts", "n == 1"]);
+		await editor.edit(edit => edit.delete(new vscode.Range(0, 0, 1, 0)));
+		await until("no refusal", () => problems("a.ts").length === 0);
+	},
+
 	async "formats on save"() {
 		const settings = vscode.workspace.getConfiguration("editor", { languageId: "typescript" });
 		await settings.update("defaultFormatter", "rofoundry.bloodmoon", vscode.ConfigurationTarget.Global, true);

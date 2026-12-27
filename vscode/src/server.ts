@@ -20,6 +20,8 @@ export interface Options {
 	trace: boolean;
 	log: LogOutputChannel;
 	watchers: FileSystemWatcher[];
+	/** Hears how many type errors a build would stop at in a document, whenever that changes. */
+	onTypeErrors: (uri: string, count: number) => void;
 }
 
 /** How a server ended. */
@@ -48,7 +50,7 @@ export class Server {
 	readonly #client: Client;
 	#stopping: Promise<void> | undefined;
 
-	constructor({ program, folder, lint, format, trace, log, watchers }: Options) {
+	constructor({ program, folder, lint, format, trace, log, watchers, onTypeErrors }: Options) {
 		const child = spawn(program, ["lsp"], { cwd: folder, windowsHide: true });
 		this.#process = child;
 		let wasReady = false;
@@ -86,7 +88,7 @@ export class Server {
 			{
 				documentSelector: DOCUMENTS,
 				synchronize: { fileEvents: watchers },
-				initializationOptions: { lint, format },
+				initializationOptions: { lint, format, typeErrors: true },
 				outputChannel: log,
 				...(trace && { traceOutputChannel: loud(log) }),
 				initializationFailedHandler: () => false,
@@ -97,6 +99,7 @@ export class Server {
 				},
 			},
 		);
+		this.#client.onNotification("bloodmoon/typeErrors", ({ uri, count }: { uri: string; count: number }) => onTypeErrors(uri, count));
 		// Also a client that closes by itself has to leave no process behind.
 		this.#client.onDidChangeState(() => {
 			if (wasReady && !this.#client.isRunning()) void this.stop();

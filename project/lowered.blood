@@ -1,0 +1,39 @@
+namespace project
+
+// What to know of a project before a file of it can be lowered, for whoever wants to hear what is refused there and
+// writes nothing.
+
+/// Where the files of a project go, and what its options say of its Luau.
+pub struct Leading {
+    router: Router
+    options: Options
+    /// Whether transformers change the code before it is lowered.
+    pub is_changed: bool
+    /// Whether the comments that silence TypeScript are let be.
+    pub silences: bool
+    /// Whether JSX was asked for.
+    pub has_jsx: bool
+}
+
+/// What a build of `site` knows before it lowers `p`, and what it says of the Rojo project and of the names of files.
+/// Such a problem stops a build. When it leaves nothing to go by, there is only that.
+priv fn leading_of(site: Site, behind: Behind, mut p: Program) -> (Option<Leading>, str) needs { std.sys.Fs } {
+    let shown = take_shown(mut p)
+    let translator = site.translator()
+    let notes = Problems {}
+    let router = routes_of(site, translator, move shown, .None, mut notes) catch {
+        Refused { text, files, problems } => { return (.None, Refused { text, files, problems }.show(.Plain)) }
+    }
+    router.others = behind.luau.clone()
+    let apart = misplaced(router, site, p)
+    let c = site.config.clone()
+    (.Some(Leading {
+        router: move router, options: site.options.clone(), is_changed: c.transformers.len() > 0, silences: site.options.comment_directives, has_jsx: c.text("jsx") != ""
+    }), move apart)
+}
+
+/// What the lowerer needs to know of the file at `i` of `a`.
+pub fn Leading.place(l: Leading, a: syntax.Ast, i: u64) -> lower.Place {
+    let targets = Targets {}
+    l.router.place(a, i, l.options, mut targets)
+}
