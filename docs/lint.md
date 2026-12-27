@@ -385,8 +385,9 @@ array, takes less than half of the time. This is not on by itself: `filter(...).
 
 ## Rules about Roblox
 
-These are about code that compiles and does something else in Roblox than it says. They need types, and to know Roblox. ESLint does
-not have them, so to silence one in a project that runs ESLint too, write `bloodmoon-disable-next-line`. None has a fix: each says what to write.
+These are about code that compiles and, in Roblox, does something else than it says, or far more work. They need types, and to know Roblox.
+ESLint does not have them, so to silence one in a project that runs ESLint too, write `bloodmoon-disable-next-line`. None has a fix: each
+says what to write.
 
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
@@ -394,6 +395,7 @@ not have them, so to silence one in a project that runs ESLint too, write `blood
 | `bloodmoon/no-key-press-while-typing` | warn | yes | |
 | `bloodmoon/no-random-past-end` | warn | yes | |
 | `bloodmoon/no-stale-character` | warn | yes | |
+| `bloodmoon/no-tree-walk-each-frame` | warn | yes | |
 | `bloodmoon/no-uncleared-player-map` | warn | yes | |
 
 ### `bloodmoon/no-find-abstract-class`
@@ -505,6 +507,40 @@ It does not see:
 - in an editor, one that only other files use later: it reads a file and what that imports, not who imports it. `bloodmoon lint` finds these.
 
 In a game where nobody respawns the first character is the only one. Switch the rule off there.
+
+### `bloodmoon/no-tree-walk-each-frame`
+
+```ts
+RunService.Heartbeat.Connect(() => {
+	for (const part of car.GetDescendants()) paint(part); // reported
+});
+
+const parts = car.GetDescendants();
+RunService.Heartbeat.Connect(() => {
+	for (const part of parts) paint(part);
+});
+```
+
+`GetDescendants()` goes through everything below an instance, and `FindFirstChild(name, true)` searches it. The bigger the tree, the longer that takes,
+and here it runs in every frame. The message says to do it once, outside. When the tree changes, `DescendantAdded` and `DescendantRemoving` keep the
+list right, and `CollectionService` finds instances by a tag. Roblox has more on this under
+[High frequency events](https://create.roblox.com/docs/performance-optimization/improve).
+
+What runs in every frame is a function connected to an event of `RunService` such as `Heartbeat` or `PreRender`, one given to `BindToRenderStep`, and
+the methods `onTick`, `onRender` and `onPhysics` of a Flamework class that implements their interface. The functions and methods that these call count
+as well. When the walk is in another file, the call that leads there is reported.
+
+Nothing is said of a walk that does not run in most frames:
+
+- one with a condition around it, such as `if`, `&&`, `??` or a `switch`;
+- one behind an early `return` or `continue` that compares with a clock or a counter, looks into a `Set` or a `Map`, or checks something that the
+  function itself changes, as in `if (target === last) return; last = target;`;
+- one for each element of a list that the function filters, fills from nothing or clears, since that list is mostly empty;
+- one in a handler that disconnects itself.
+
+An early `return` for something that is missing or switched off does not count, since the walk then runs in all the other frames.
+
+`GetChildren()` and `GetTagged()` are never reported.
 
 ### `bloodmoon/no-uncleared-player-map`
 

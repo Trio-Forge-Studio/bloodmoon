@@ -427,3 +427,146 @@ test "a map of players that nobody clears is said of" {
         for code in far { assert on_player_map(l, "ServerScriptService/a", code, "") == 1 && on_player_map_in(l, "ServerScriptService/a", code, "", false) == 0 }
     }
 }
+
+/// `body` as what runs in every frame, with `before` outside.
+priv fn each_frame(before: str, body: str) -> str { "declare const RunService: RunService; declare const model: Model; $before RunService.Heartbeat.Connect(dt => { $body });" }
+
+test "a walk through all descendants in every frame is said of" {
+    provide { std.sys.Host } {
+        let walk = "for (const part of model.GetDescendants()) print(part);"
+        let services = "declare const RunService: RunService; declare const model: Model;"
+        let flamework = "$services interface OnTick { onTick(dt: number): void } interface OnRender { onRender(dt: number): void }"
+        let l = bloodmoon.installed()?
+        let rule = "bloodmoon/no-tree-walk-each-frame"
+        assert tells(l, rule, [
+            each_frame("", walk),
+            each_frame("", "model.GetDescendants().forEach(d => print(d));"),
+            each_frame("", "print(model.FindFirstChild(\"Head\", true), dt);"),
+            each_frame("", "print(model.FindFirstChildWhichIsA(\"BasePart\", true));"),
+            each_frame("declare const maybe: Model | undefined;", "print(maybe?.GetDescendants());"),
+            each_frame("", "if (model.FindFirstChild(\"Head\", true)) print(1);"),
+            each_frame("", "task.spawn(() => { $walk });"),
+            each_frame("declare const all: Array<Model>;", "for (const m of all) print(m.GetDescendants());"),
+            each_frame("declare const all: Array<Model>;", "all.forEach(m => print(m.GetDescendants()));"),
+            each_frame("declare const all: Map<Player, Model>;", "for (const [, m] of all) print(m.GetDescendants());"),
+            each_frame("declare const Players: Players;", "const all = Players.GetPlayers(); for (const p of all) { const m = p.Character; if (!m) continue; print(m.GetDescendants()); }"),
+            // What is missing or switched off is no reason to walk in all other frames.
+            each_frame("declare const player: Player;", "const character = player.Character; if (!character) return; print(character.GetDescendants());"),
+            each_frame("let on = false; export function set(to: boolean) { on = to; }", "if (!on) return; $walk"),
+            each_frame("", "let at = model.Parent; at = at?.Parent; if (at === undefined) return undefined; $walk"),
+            "$services RunService.BindToRenderStep(\"a\", 1, () => { $walk });",
+            "$services RunService.PreSimulation.ConnectParallel(() => { $walk });",
+            "$services function step() { $walk } RunService.RenderStepped.Connect(step); RunService.Stepped.Connect(() => step());",
+            "$services class A { go() { RunService.Heartbeat.Connect(() => this.step()); } step() { this.paint(); } paint() { $walk } }",
+            "$services declare function listen(to: RBXScriptSignal<(dt: number) => void>, f: (dt: number) => void): void; listen(RunService.Heartbeat, () => { $walk });",
+            "$flamework class A implements OnTick { onTick() { $walk } }",
+            "$flamework class A implements OnRender { onRender() { this.paint(); } paint() { $walk } }"
+        ], [
+            "$services $walk",
+            each_frame("const parts = model.GetDescendants();", "for (const part of parts) print(part);"),
+            each_frame("", "print(model.GetChildren(), model.FindFirstChild(\"Head\"), model.FindFirstChild(\"Head\", false));"),
+            each_frame("declare const mine: { GetDescendants(): Array<number> };", "print(mine.GetDescendants());"),
+            // A condition around it.
+            each_frame("let changed = true;", "if (changed) { changed = false; $walk }"),
+            each_frame("let head: Instance | undefined;", "head = head ?? model.FindFirstChild(\"Head\", true);"),
+            each_frame("let head: Instance | undefined;", "head ??= model.FindFirstChild(\"Head\", true);"),
+            each_frame("declare const on: boolean;", "print(on && model.GetDescendants(), on ? model.GetDescendants() : 1);"),
+            each_frame("declare const on: number;", "switch (on) { case 1: $walk }"),
+            each_frame("function step() { $walk } declare const on: boolean;", "if (on) step();"),
+            // A clock, a counter, or what the handler notes itself.
+            each_frame("let next = 0;", "if (os.clock() < next) return; next = os.clock() + 1; $walk"),
+            each_frame("let count = 0;", "count++; if (count % 10 !== 0) return; $walk"),
+            each_frame("let past = 0;", "past += dt; const early = past < 1; if (early) return; past = 0; $walk"),
+            each_frame("let done = false;", "if (done) return; done = true; $walk"),
+            each_frame("let seen: Instance | undefined;", "const now = model.Parent; if (now === seen) return; seen = now; $walk"),
+            each_frame("const seen = new Set<Instance>(); declare const all: Array<Model>;", "for (const m of all) { if (seen.has(m)) continue; seen.add(m); print(m.GetDescendants()); }"),
+            each_frame("const kept = new Map<Model, Array<Instance>>(); const parts = (m: Model) => { const known = kept.get(m); if (known) return known; const all = m.GetDescendants(); kept.set(m, all); return all; };", "print(parts(model));"),
+            "$services class A { private last = 0; go() { RunService.Heartbeat.Connect(() => { if (!this.isDue()) return; $walk }); } isDue() { return os.clock() - this.last > 1; } }",
+            // Once for each of what is mostly nothing.
+            each_frame("declare const all: Array<Model>;", "const lost: Array<Model> = []; for (const m of all) { if (m.Parent === undefined) lost.push(m); } for (const m of lost) print(m.GetDescendants());"),
+            each_frame("declare const all: Array<Model>;", "const lost = new Set<Model>(); for (const m of all) { if (m.Parent === undefined) lost.add(m); } lost.forEach(m => print(m.GetDescendants()));"),
+            each_frame("declare const all: Array<Model>;", "for (const m of all.filter(m => m.Parent === undefined)) print(m.GetDescendants());"),
+            each_frame("declare const all: Array<Model>;", "const lost = all.filter(m => m.Parent === undefined); for (const m of lost) print(m.GetDescendants());"),
+            each_frame("const added = new Set<Model>();", "for (const m of added) print(m.GetDescendants()); added.clear();"),
+            each_frame("let added: Array<Model> = [];", "for (const m of added) print(m.GetDescendants()); added = [];"),
+            // It runs once, or later.
+            "$services const c = RunService.Heartbeat.Connect(() => { c.Disconnect(); $walk });",
+            "$services RunService.Heartbeat.Once(() => { $walk });",
+            each_frame("", "model.Destroying.Connect(() => { $walk });"),
+            "$services model.ChildAdded.Connect(() => { $walk });",
+            "$flamework class A { onTick() { $walk } }",
+            "$flamework class A implements OnTick { onTick() {} onRender() { $walk } }"
+        ])
+        let what = "This runs in every frame and"
+        assert said_of(l, rule, each_frame("", walk)) == "$what goes through all descendants each time. Collect them once, outside, and keep up with changes by DescendantAdded and DescendantRemoving, or use a tag."
+        assert said_of(l, rule, each_frame("", "print(model.FindFirstChild(\"Head\", true));")) == "$what searches all descendants each time. Find it once, outside, and keep it."
+    }
+}
+
+test "a walk in a function of another file is said of where it is called" {
+    provide { std.sys.Host } {
+        let start = "declare const RunService: RunService; declare const model: Model;"
+        let a = read_with(bloodmoon.installed()?, "a.ts", "$start export function paint() { print(model.GetDescendants()); } export function now(on: boolean) { if (on) print(model.GetDescendants()); }")
+        let at = a.files.len() - 1
+        a = read_with(a, "b.ts", "import { now, paint } from \"./a\"; $start RunService.Heartbeat.Connect(() => { now(true); paint(); });")
+        a.files[at + 1].links.insert("./a", at.to_u32())
+        let c = check.check(a)
+        let config = just(["bloodmoon/no-tree-walk-each-frame"])
+        assert file(a, mut c, at, config).len() == 0
+        let found = file(a, mut c, at + 1, config)
+        assert found.len() == 1
+        let text = a.files[at + 1].text
+        assert text[found[0].start.to_u64()..found[0].end.to_u64()] == "paint()"
+        assert found[0].text.starts_with("This runs in every frame and calls GetDescendants, which goes through all descendants each time.")
+    }
+}
+
+test "constants that are made of themselves or of each other end every rule about Roblox" {
+    provide { std.sys.Host } {
+        let start = "declare const Players: Players;\ndeclare const RunService: RunService;\ndeclare const UIS: UserInputService;\ndeclare function use(...of: Array<unknown>): void;\n"
+        // Each in turn with itself, and with another one.
+        let kinds: Vec<(str, str, str)> = [
+            ("Player", "X", "use(X.Character); RunService.Heartbeat.Connect(() => use(X.Character));"),
+            ("Model", "X.Parent as Model", "RunService.Heartbeat.Connect(() => use(X, X.GetDescendants()));"),
+            ("Model", "X ?? Players.LocalPlayer.Character", "RunService.Heartbeat.Connect(() => use(X));"),
+            ("number", "X", "use([1, 2][X], [1, 2][math.random(0, X)]);"),
+            ("number", "math.random(0, X)", "use([1, 2][X]);"),
+            ("Array<Model>", "X", "use(X[math.random(0, X.size())]); RunService.Heartbeat.Connect(() => { for (const m of X) use(m.GetDescendants()); });"),
+            ("Array<Model>", "X.move(0, 1, 2)", "RunService.Heartbeat.Connect(() => { X.forEach(m => use(m.GetDescendants())); });"),
+            ("Array<Enum.KeyCode>", "[...X]", "UIS.InputBegan.Connect(input => { if (X.includes(input.KeyCode)) use(1); });"),
+            ("Array<Enum.KeyCode>", "X", "UIS.InputBegan.Connect(input => { if (X.includes(input.KeyCode)) use(1); });"),
+            ("(input: InputObject) => void", "X", "UIS.InputBegan.Connect(X);"),
+            ("(input: InputObject) => void", "input => X(input)", "UIS.InputBegan.Connect(X);"),
+            ("() => void", "X", "RunService.Heartbeat.Connect(X); RunService.Heartbeat.Connect(() => X());"),
+            ("() => boolean", "() => X()", "RunService.Heartbeat.Connect(() => { if (X()) return; use(game.GetDescendants()); });"),
+            ("boolean", "!X", "RunService.Heartbeat.Connect(() => { if (X) return; use(game.GetDescendants()); });"),
+            ("Map<Player, number>", "X", "export function f(p: Player) { X.set(p, 1); }"),
+            ("\"BasePart\"", "X", "use(game.FindFirstChildOfClass(X));")
+        ]
+        let codes: Vec<str> = []
+        for (ty, init, then) in kinds {
+            let alone = "const a: $ty = ${init.replace("X", "a")};"
+            let both = "const a: $ty = ${init.replace("X", "b")}; const b: $ty = ${init.replace("X", "a")};"
+            for given in [alone, both] {
+                codes.push("$given ${then.replace("X", "a")}")
+                // The same where the constant is one of the handler.
+                codes.push("RunService.Heartbeat.Connect(() => { $given ${then.replace("export ", "").replace("X", "a")} for (const m of a) use(m.GetDescendants()); });")
+            }
+        }
+        let l = bloodmoon.installed()?
+        let rules = [r.about().name.clone() for r in engine_rules()]
+        for home in ["ServerScriptService/a", "StarterPlayer/StarterPlayerScripts/a"] {
+            let config = just(rules)
+            config.is_whole = true
+            for code in codes {
+                let a = read_with(l, "a.ts", "$start$code\nexport {};\n")
+                assert a.problems.len() == 0
+                let c = check.check(a)
+                let homes: Map<str, Vec<str>> = Map.new()
+                homes.insert("a.ts", home.split("/"))
+                config.settle(a, move homes)
+                let _ = file(a, mut c, a.files.len() - 1, config)
+            }
+        }
+    }
+}
