@@ -31,6 +31,7 @@ pub fn Parser.rescan(mut p: Parser, at: u32) {
 pub fn jsx_pragmas(mut file: SourceFile) {
     for comment in leading_comments(file.text, 0) {
         if !comment.block { continue }
+        if names_maker(comment.text) { file.jsx_named = true }
         for said in pragmas(comment.text) {
             let name = said.0.clone()
             let value = said.1.clone()
@@ -49,6 +50,26 @@ pub fn jsx_pragmas(mut file: SourceFile) {
             }
         }
     }
+}
+
+/// Whether a comment has an `@jsx` with something after it on the same line, where that is the first
+/// `@name` of the line.
+priv fn names_maker(text: str) -> bool {
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) != '@' || i + 1 == text.len() || is_gap(text.byte(i + 1)) {
+            i += 1
+            continue
+        }
+        let end = i + 1
+        while end < text.len() && !is_gap(text.byte(end)) { end += 1 }
+        let at = end
+        while at < text.len() && (text.byte(at) == ' ' || text.byte(at) == '\t') { at += 1 }
+        if same_letters(text[i + 1..end], "jsx") && at < text.len() && !is_gap(text.byte(at)) { return true }
+        i = end
+        while i < text.len() && text.byte(i) != '\n' && text.byte(i) != '\r' { i += 1 }
+    }
+    false
 }
 
 /// What `@name value` a comment has. TypeScript looks for them with
@@ -610,4 +631,9 @@ test "the comments of a file are read as TypeScript's expression reads them" {
     assert pragmas("*\n * @file\n * @jsx h.make\n ") == [("file", "*")]
     assert pragmas("* @jsx\n h.make\n @JSXFRAG x") == [("jsx", "h.make"), ("JSXFRAG", "x*/")]
     assert pragmas("* @ @jsx@jsx a") == [("jsx@jsx", "a*/")]
+}
+
+test "an `@jsx` names something only on its own line" {
+    assert names_maker("* @jsx h") && names_maker(" @JSX\th.make now ") && names_maker("*\n * @file\n * @jsx 1")
+    assert !names_maker("* @jsx ") && !names_maker("* @jsx\n h.make") && !names_maker("* @jsxFrag h") && !names_maker("* a@b @jsx h")
 }
