@@ -3,7 +3,7 @@ namespace lint
 /// A write to the variable of a loop that counts from one constant to another. roblox-ts writes such a loop as the
 /// numeric `for` of Luau, whose next turn does not look at the variable, unless it finds a write in the body. It does not
 /// find one behind a `!`, a cast or the `...` of a pattern.
-priv fn Look.lost_counter(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+pub fn Look.lost_counter(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
     let .For { body, .. } = a.nodes[id].data else { return }
     if !l.optimized_loops { return }
     let sym = counter_of(a, c, id)
@@ -19,12 +19,20 @@ priv fn Look.lost_counter(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: 
     }
     for at in hidden {
         // The next turn has to come. In a function, nobody knows when it is written.
-        let turning = loop_around(a, mut c, at)
-        while turning is .Some(inner) && inner != id && !(a.nodes[inner].data is .Func { .. }) { turning = loop_around(a, mut c, inner) }
-        if turning != .Some(id) || function_around(a, at) != function_around(a, id) { continue }
+        if function_around(a, at) != function_around(a, id) || !comes_again(a, mut c, at, id) { continue }
         let name = a.text(at)
         l.report(a, at, "The next turn of the loop does not see this write to $name in Luau. Write `$name = ...` without the `!`, the cast or the spread.", .None)
     }
+}
+
+/// Whether another turn of the loop `id` follows what `at` does, also out of loops inside it.
+priv fn comes_again(a: syntax.Ast, mut c: check.Checker, at: u32, id: u32) -> bool {
+    let from = at
+    while loop_around(a, mut c, from) is .Some(next) {
+        if next == id { return true }
+        from = next
+    }
+    false
 }
 
 priv enum Written {

@@ -2,7 +2,7 @@ namespace lint
 
 /// `export let [first] = [1]`: roblox-ts gives all names of such a pattern their values at once, as variables of the file.
 /// An exported `let` is no variable, but a field of what the file gives others, and nothing sets that.
-priv fn Look.lost_names(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+pub fn Look.lost_names(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
     let .Var { kind: .Let, decls, mods } = a.nodes[id].data else { return }
     for d in decls {
         let .Decl { name: list, init: .Some(init), .. } = a.nodes[d].data else { continue }
@@ -34,7 +34,12 @@ priv fn Look.lost_names(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u3
 priv fn gives_at_once(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
     let at = a.skip_down(id)
     match a.nodes[at].data {
-        .Array(items) => items.len() > 0 && !items.any({ i => a.nodes[i].data is .Spread(_) })
+        .Array(items) => {
+            for i in items {
+                if a.nodes[i].data is .Spread(_) { return false }
+            }
+            items.len() > 0
+        }
         .Call { .. } => !a.in_chain(at) && gives_tuple(mut c, a, at)
         _ => false
     }
@@ -62,7 +67,7 @@ priv fn is_used_before(a: syntax.Ast, c: check.Checker, sym: u32, id: u32) -> bo
 
 /// `export { count, count as total }` of a `let`: such a variable is written as the field that others read, and roblox-ts
 /// keeps one name for each.
-priv fn Look.exported_twice(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+pub fn Look.exported_twice(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
     let file = a.file_of(id)
     for e in c.b.exports[file].list {
         if e.value == check.NO_SYM || !(c.b.syms[e.value].kind is .Let) || e.from is .Some(_) || e.type_only { continue }
@@ -77,7 +82,7 @@ priv fn Look.exported_twice(mut l: Look, a: syntax.Ast, c: check.Checker, id: u3
 /// `import { count } from "./count"; export { count }`, or `import count = Inner.count; export { count }`, of a `let`: what
 /// can change is exported where it is declared, and roblox-ts leaves out every other export of it. Only
 /// `export { count } from "./count"` is written another way.
-priv fn Look.passed_on(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+pub fn Look.passed_on(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
     for e in c.b.exports[a.file_of(id)].list {
         if e.value == check.NO_SYM || e.from is .Some(_) || e.type_only || a.nodes[e.node].data is .ImportAlias { .. } { continue }
         let real: u32 = match c.b.syms[e.value].kind {
@@ -111,7 +116,7 @@ priv fn spec_of(a: syntax.Ast, id: u32) -> Option<u32> {
 }
 
 /// `export import count = Inner.count` of a `let`, by the same.
-priv fn Look.alias_passed_on(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+pub fn Look.alias_passed_on(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
     let .ImportAlias { name, target, mods } = a.nodes[id].data else { return }
     let sym = c.b.of[name]
     if !mods.exported || sym == check.NO_SYM || check.is_ambient(a, id) { return }
