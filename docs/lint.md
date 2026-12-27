@@ -359,6 +359,7 @@ not have them, so to silence one in a project that runs ESLint too, write `blood
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
 | `bloodmoon/no-find-abstract-class` | warn | yes | |
+| `bloodmoon/no-key-press-while-typing` | warn | yes | |
 | `bloodmoon/no-random-past-end` | warn | yes | |
 
 ### `bloodmoon/no-find-abstract-class`
@@ -375,6 +376,41 @@ Which classes are so follows from the `@rbxts/types` of the project: `new Instan
 other classes extend them. `StarterPlayerScripts` and `StatsItem` are so too, but Roblox makes instances of them, so the rule leaves them out.
 
 There is no fix, since the code behind such a call never ran, and would from then on.
+
+### `bloodmoon/no-key-press-while-typing`
+
+```ts
+UserInputService.InputBegan.Connect(input => {                    // reported: an E in the chat opens the shop
+	if (input.KeyCode === Enum.KeyCode.E) openShop();
+});
+
+UserInputService.InputBegan.Connect((input, gameProcessed) => {
+	if (gameProcessed) return;
+	if (input.KeyCode === Enum.KeyCode.E) openShop();
+});
+```
+
+`UserInputService.InputBegan` also fires for what the player types in the chat or in another text box. The second parameter, `gameProcessed`, is
+`true` then. The rule reports a handler that compares the key with a letter, a digit, Space or Shift, and does not use that parameter.
+
+The handler can stand in the call, or be a function or a method of the same file. What it calls in the file counts too. It can also be given to a
+function that takes the event and the handler, one behind the other, such as `useEventListener`.
+
+Shift is a smaller mistake: it writes nothing by itself, but somebody who writes a capital letter begins to sprint. There, ask
+`UserInputService.GetFocusedTextBox()`. With Shift Lock on, `gameProcessed` is `true` for Shift also when nobody types, and returning early would switch
+sprinting off.
+
+Nothing is said of:
+
+- a handler that asks `GetFocusedTextBox()` or `IsFocused()`, itself or in a function it calls, and a file that uses `TextBoxFocused`,
+  `TextBoxFocusReleased` or `Focused`;
+- a handler that hands the input to a function of another file or package, which may ask;
+- a handler that looks for Ctrl, Alt or Meta with `IsKeyDown()`, or calls `IsModifierKeyDown()`: a shortcut writes nothing;
+- a key that is not known, such as one from the player's settings, and one for which nothing happens: `if (input.KeyCode === Enum.KeyCode.L) return;`;
+- `InputEnded`. Returning early there would leave a key pressed that was released while the player typed;
+- `ContextActionService` and packages with an input of their own. Roblox does not call an action while the player types.
+
+A variable of the file that says whether somebody types is not understood, unless it is set by one of the events above.
 
 ### `bloodmoon/no-random-past-end`
 
@@ -838,7 +874,11 @@ same, also in its spaces.
 ## Adding a rule
 
 For one of our own, which no plugin has, the group is `lint/speed.blood` or, about Roblox, `lint/engine.blood`. The examples are in
-`lint/speed_tests.blood` and `lint/engine_tests.blood`. For the others:
+`lint/speed_tests.blood` and `lint/engine_tests.blood`. For the others, see the steps below.
+
+Every rule in the tables above also needs its words and an example in `site/src/lib/rule-examples.mjs`: without them the website does not
+build. `node site/check-rules.mjs PROGRAM` lints the examples, and `node manual/copy.mjs` brings them into `bloodmoon docs`.
+
 
 1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
    `node oracle-lint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their

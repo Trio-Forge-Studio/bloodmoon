@@ -5,29 +5,42 @@
   </picture>
 </p>
 
-Bloodmoon builds your roblox-ts game into the same Luau as roblox-ts, from one native program.
-Only the command changes.
+Write TypeScript. Ship Roblox games. Bloodmoon is one fast program that builds, lints, formats, tests and packs your game.
 
 > [!WARNING]
-> Bloodmoon is a prototype and is not ready for production. Keep roblox-ts in your project,
-> and compare what the two write before you ship anything Bloodmoon compiled.
+> Bloodmoon is a prototype and is not ready for production. If your game is live, keep roblox-ts in your project, and compare
+> what the two write before you publish.
 
-## What you get
+```sh
+npm install --save-dev bloodmoon
+npx bloodmoon -w
+```
 
-- **The same Luau.** It aims at what `roblox-ts@next` writes, byte for byte, and at the same
-  errors.
-- **Nothing to change.** Your `tsconfig.json`, packages, types and Rojo project stay.
-- **Flamework built in**, as 1.3.2, and so are `rbxts-transform-debug` and
-  `rbxts-transform-env`.
-- **No guessing.** What Bloodmoon cannot build yet is an error at its place.
-- **One program.** It runs without Node.js.
+No project yet? Start with [Your first game](https://bloodmoon-rbx.dev/docs/first-game/).
 
-## Speed
+## Commands
 
-Bloodmoon exists to make builds faster than roblox-ts. The figures will go here when the
-benchmark has them.
+| Command | What it does |
+|---|---|
+| `bloodmoon` | Compiles TypeScript to Luau |
+| `bloodmoon -w` | Builds again on every save |
+| `bloodmoon lint` | Finds and fixes mistakes, with rules for Roblox |
+| `bloodmoon fmt` | Formats your code like Prettier |
+| `bloodmoon test` | Runs Jest and TestEZ tests without Studio |
+| `bloodmoon pack` | Builds a place or model file, like `rojo build` |
+| `bloodmoon docs` | Opens the documentation in the terminal, offline |
 
-<!-- Speed figures go here: for each project, the time roblox-ts takes and the time Bloodmoon takes, from the benchmark. -->
+The [documentation](https://bloodmoon-rbx.dev/docs/) has every command, option and lint rule.
+
+## Compatible with roblox-ts
+
+- **The same Luau.** Bloodmoon writes what `roblox-ts@next` writes, byte for byte, and reports the same errors.
+- **Nothing to change.** Your code, `tsconfig.json`, packages and Rojo project stay as they are.
+- **Flamework 1 built in**, and so are `rbxts-transform-debug` and `rbxts-transform-env`.
+- **No guessing.** If Bloodmoon cannot build something yet, it reports an error at that place.
+
+To switch, see [Migrate a game](https://bloodmoon-rbx.dev/docs/from-roblox-ts/). The [speed page](https://bloodmoon-rbx.dev/docs/speed/)
+compares the build times.
 
 ## An example
 
@@ -49,8 +62,7 @@ export function greet(player: Player) {
 for (const player of Players.GetPlayers()) greet(player);
 ```
 
-`out/server/players.luau`, as both Bloodmoon and roblox-ts write it, below the comment that
-heads every file:
+`out/server/players.luau`, without the comment at the top of every file:
 
 ```luau
 local Players = game:GetService("Players")
@@ -75,15 +87,12 @@ return {
 
 ## Install
 
-In a roblox-ts project:
-
 ```sh
 npm install --save-dev bloodmoon
 ```
 
-Then write `bloodmoon` for `rbxtsc` in the scripts of `package.json`. It runs on Windows x64, macOS on
-Apple silicon, and Linux x64 and arm64 with glibc 2.34 or newer. The
-[documentation](https://bloodmoon-rbx.dev/docs/installation/) goes step by step.
+It runs on Windows x64, macOS on Apple silicon, and Linux x64 and arm64 with glibc 2.34 or newer. See
+[Install](https://bloodmoon-rbx.dev/docs/installation/).
 
 To build it from source, you need [Blood](https://github.com/anomalyco/blood), and a C compiler in
 `BLOOD_CC` (on Linux, Clang 16 or newer):
@@ -98,26 +107,13 @@ blood build -o bloodmoon.exe   # on Windows; elsewhere -o bloodmoon
 Blood can also build for a Linux with musl instead of glibc, which has not been tried with Bloodmoon. musl has no `mallopt`:
 take `heap.blood` out, with its call in `main.blood` and its name in `package.blood`.
 
-## Use
-
-Run it where you would run `rbxtsc`, with the same options, in a script or behind `npx`:
-
-```sh
-bloodmoon                      # build the project in this folder
-bloodmoon -p path/to/project   # build another one
-bloodmoon -w                   # build again after each change
-bloodmoon src/shared/module.ts # print the Luau of one file
-```
-
-[The command](docs/support.md#the-command) has every option, and what watch mode does.
-
 ## Not supported yet
 
 - Transformers other than the three built in.
 - Flamework in projects that refer to each other.
 - Some TypeScript options. Bloodmoon names each one it does not follow.
 - Importing from a module declared without a body, `declare module "x";`.
-- Some refusals give another message or place than roblox-ts's.
+- Some errors have another message or place than in roblox-ts.
 
 The full lists: [what works](docs/support.md), [Flamework](docs/flamework.md) and
 [the other transformers](docs/transformers.md).

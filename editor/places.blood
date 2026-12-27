@@ -1,0 +1,123 @@
+namespace editor
+
+// Where something is in a text: the compiler counts bytes, an editor lines and UTF-16 units, both from 0.
+
+/// Where the lines of a text begin.
+struct Lines { starts: Vec<u64> }
+
+@derive(Copy, Eq)
+struct Spot { line: u64, unit: u64 }
+
+fn Lines.of(text: str) -> Lines {
+    let starts: Vec<u64> = [0]
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        i += 1
+        if c == '\n' || (c == '\r' && (i == text.len() || text.byte(i) != '\n')) { starts.push(i) }
+    }
+    Lines { starts: move starts }
+}
+
+/// The line, from 0, that byte `at` is on.
+fn Lines.line_of(l: Lines, at: u64) -> u64 {
+    let low: u64 = 0
+    let high = l.starts.len()
+    while high - low > 1 {
+        let mid = (low + high) / 2
+        if l.starts[mid] <= at { low = mid } else { high = mid }
+    }
+    low
+}
+
+fn Lines.spot(l: Lines, text: str, at: u64) -> Spot {
+    let line = l.line_of(at)
+    let unit: u64 = 0
+    for i in l.starts[line]..std.num.min(at, text.len()) { unit += syntax.utf16_units(text.byte(i)) }
+    Spot { line, unit }
+}
+
+/// The byte at `s`. What lies behind the end of a line is its end.
+fn Lines.byte_of(l: Lines, text: str, s: Spot) -> u64 {
+    if s.line >= l.starts.len() { return text.len() }
+    let at = l.starts[s.line]
+    let unit: u64 = 0
+    while at < text.len() && unit < s.unit && text.byte(at) != '\n' && text.byte(at) != '\r' {
+        unit += syntax.utf16_units(text.byte(at))
+        at += 1
+        while at < text.len() && !text.is_char_boundary(at) { at += 1 }
+    }
+    at
+}
+
+fn Spot.json(s: Spot) -> str { "{\"line\":${s.line},\"character\":${s.unit}}" }
+
+/// The bytes `start..end` as the range of a message.
+fn Lines.range(l: Lines, text: str, start: u64, end: u64) -> str { "{\"start\":${l.spot(text, start).json()},\"end\":${l.spot(text, end).json()}}" }
+
+/// What makes one text of another: `text` in place of the bytes `start..end`.
+struct Change { start: u64, end: u64, text: str }
+
+/// The smallest change that makes `now` of `was`, or nothing when they are the same.
+fn change_of(was: str, now: str) -> Option<Change> {
+    if was == now { return .None }
+    let start = std.bytes.common_prefix_len(was, now)
+    while start > 0 && !(was.is_char_boundary(start) && now.is_char_boundary(start) && !is_within_break(was, start) && !is_within_break(now, start)) { start -= 1 }
+    let most = std.num.min(was.len(), now.len()) - start
+    let same: u64 = 0
+    while same < most && was.byte(was.len() - 1 - same) == now.byte(now.len() - 1 - same) { same += 1 }
+    while same > 0 && !(was.is_char_boundary(was.len() - same) && now.is_char_boundary(now.len() - same) && !is_within_break(was, was.len() - same) && !is_within_break(now, now.len() - same)) { same -= 1 }
+    .Some(Change { start, end: was.len() - same, text: now[start..now.len() - same].clone() })
+}
+
+/// Whether byte `at` is between the two halves of a line break.
+priv fn is_within_break(text: str, at: u64) -> bool { at > 0 && at < text.len() && text.byte(at) == '\n' && text.byte(at - 1) == '\r' }
+
+/// Takes `found`, places in the text `was`, over to `now`. What the change touches is left out: nobody knows whether it
+/// still holds.
+fn moved(found: Vec<lint.Finding>, was: str, now: str) -> Vec<lint.Finding> {
+    let .Some(c) = change_of(was, now) else { return found.clone() }
+    let out: Vec<lint.Finding> = []
+    let gone = c.end - c.start
+    for f in found {
+        if f.end.to_u64() < c.start {
+            out.push(f.clone())
+        } else if f.start.to_u64() > c.end {
+            let one = f.clone()
+            one.start = (f.start.to_u64() - gone + c.text.len()).to_u32()
+            one.end = (f.end.to_u64() - gone + c.text.len()).to_u32()
+            one.fix = .None
+            if f.fix is .Some(e) && e.start.to_u64() > c.end {
+                one.fix = .Some(lint.Edit { start: (e.start.to_u64() - gone + c.text.len()).to_u32(), end: (e.end.to_u64() - gone + c.text.len()).to_u32(), text: e.text.clone() })
+            }
+            out.push(move one)
+        }
+    }
+    for f in mut out { if f.fix is .Some(e) && f.end.to_u64() < c.start && e.end.to_u64() >= c.start { f.fix = .None } }
+    out
+}
+
+test "places in a text" {
+    let text = "aé😀b\r\nc\rd\n"
+    let l = Lines.of(text)
+    assert l.starts == [0, 10, 12, 14]
+    assert l.spot(text, 7) == Spot { line: 0, unit: 4 } && l.byte_of(text, Spot { line: 0, unit: 4 }) == 7
+    assert l.byte_of(text, Spot { line: 0, unit: 99 }) == 8 && l.byte_of(text, Spot { line: 9, unit: 0 }) == text.len()
+    assert l.range(text, 10, 14) == "{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":3,\"character\":0}}"
+}
+
+test "the smallest change" {
+    for (was, now) in [("abc", "abxc"), ("aé", "aè"), ("a\r\nb", "a\nb"), ("aa", "aaa"), ("", "x"), ("x", ""), ("a😀b", "a😁b")] {
+        let .Some(c) = change_of(was, now) else { assert false; continue }
+        assert "${was[..c.start]}${c.text}${was[c.end..]}" == now
+    }
+    assert change_of("a", "a") is .None
+}
+
+priv fn at(start: u32, end: u32) -> lint.Finding { lint.Finding { start, end, name: "r", level: .Warn, text: "", fix: .Some(lint.Edit { start, end, text: "" }) } }
+
+test "findings move with the text around them" {
+    let kept = moved([at(0, 2), at(3, 5), at(8, 9)], "ab cd ef gh", "ab cxxd ef gh")
+    assert [(f.start, f.end) for f in kept] == [(0, 2), (10, 11)]
+    assert kept[1].fix is .Some(e) && e.start == 10
+}

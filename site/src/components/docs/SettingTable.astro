@@ -1,0 +1,53 @@
+---
+// Settings of `bloodmoon.json`, one line each. Which there are comes from the program: a page that leaves one out,
+// or tells of one that is gone, fails the build.
+import { inline } from "../../lib/inline";
+import { formatOptions, matched } from "../../lib/program";
+
+interface Row {
+	name: string;
+	type: string;
+	default: string;
+	what: string;
+}
+interface Props {
+	/** The section of the file. */
+	of: "lint" | "format";
+	/** For `lint`: every setting. For `format`: only what each does, since the rest is in the program. */
+	rows?: Row[];
+	what?: Record<string, string>;
+}
+const { of, rows, what = {} } = Astro.props;
+const same = (told: string[], real: string[]) => {
+	for (const r of real) if (!told.includes(r)) throw new Error(`the page does not tell of "${of}.${r}"`);
+	for (const t of told) if (!real.includes(t)) throw new Error(`"${of}.${t}" is on the page and not in the program`);
+};
+let all: Row[];
+if (of === "lint") {
+	all = rows!;
+	same(all.map((r) => r.name), matched("lint/config.blood", "pub fn config_of("));
+} else {
+	const real = formatOptions();
+	same(Object.keys(what), real.map((r) => r.name));
+	all = Object.entries(what).map(([name, text]) => {
+		const r = real.find((o) => o.name === name)!;
+		return { name, type: r.values.map((v) => (v === "number" ? "number" : `\`${v}\``)).join(", "), default: `\`${r.default}\``, what: text };
+	});
+}
+/** A long name may break before a capital letter. */
+const name = (n: string) => (n.length > 18 ? n.replace(/(?=[A-Z])/g, "<wbr>") : n);
+---
+
+<table class="bm-lookup four">
+	<thead><tr><th>Option</th><th>What it does</th><th>Values</th><th>Default</th></tr></thead>
+	<tbody>
+		{all.map((r) => (
+			<tr id={`${of}-${r.name.toLowerCase()}`}>
+				<td><code set:html={name(r.name)} /></td>
+				<td set:html={inline(r.what)} />
+				<td data-label="Values" set:html={inline(r.type)} />
+				<td data-label="Default" set:html={inline(r.default)} />
+			</tr>
+		))}
+	</tbody>
+</table>

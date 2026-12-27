@@ -33,7 +33,7 @@ test("www leads to the same address without it", async () => {
 	for (const [from, to] of [
 		["https://www.bloodmoon-rbx.dev/", `${site}/`],
 		["http://www.bloodmoon-rbx.dev/", `${site}/`],
-		["https://www.bloodmoon-rbx.dev/docs/lint/?a=1&b=%20x", `${site}/docs/lint/?a=1&b=%20x`],
+		["https://www.bloodmoon-rbx.dev/docs/errors/?a=1&b=%20x", `${site}/docs/errors/?a=1&b=%20x`],
 		["https://www.bloodmoon-rbx.dev/not/there?x", `${site}/not/there?x`],
 		["https://www.bloodmoon-rbx.dev//example.com/", `${site}//example.com/`],
 	]) {
@@ -48,7 +48,7 @@ test("www leads to the same address without it", async () => {
 
 test("a page is HTML for browsers, search engines and all who do not ask", async () => {
 	for (const accept of [chrome, "*/*", undefined, "text/html, text/markdown;q=0.9"]) {
-		for (const path of ["/", "/docs/lint/"]) {
+		for (const path of ["/", "/docs/errors/"]) {
 			const r = await ask(path, accept);
 			assert.deepEqual([r.status, r.type, r.vary], [200, "text/html; charset=utf-8", "Accept"]);
 			assert.match(r.text, /^<!doctype html>/i);
@@ -59,15 +59,15 @@ test("a page is HTML for browsers, search engines and all who do not ask", async
 });
 
 test("a page is Markdown for who asks", async () => {
-	const r = await ask("/docs/lint/?from=x", "text/markdown, text/html, */*");
+	const r = await ask("/docs/errors/?from=x", "text/markdown, text/html, */*");
 	assert.deepEqual([r.status, r.type, r.vary], [200, "text/markdown; charset=utf-8", "Accept"]);
-	assert.equal(r.link, `<${site}/docs/lint/>; rel="canonical"`);
-	assert.equal(r.headers.get("content-location"), "/docs/lint.md");
+	assert.equal(r.link, `<${site}/docs/errors/>; rel="canonical"`);
+	assert.equal(r.headers.get("content-location"), "/docs/errors.md");
 	assert.equal(r.headers.get("x-content-type-options"), "nosniff");
-	const file = await ask("/docs/lint.md");
+	const file = await ask("/docs/errors.md");
 	assert.deepEqual([file.status, file.type, file.link], [200, "text/markdown; charset=utf-8", r.link]);
 	assert.equal(file.text, r.text);
-	assert.match(r.text, /^# Find mistakes\n/);
+	assert.match(r.text, /^# Error messages\n/);
 
 	const home = await ask("/", "text/markdown");
 	assert.deepEqual([home.status, home.type, home.link], [200, "text/markdown; charset=utf-8", `<${site}/>; rel="canonical"`]);
@@ -76,17 +76,17 @@ test("a page is Markdown for who asks", async () => {
 
 test("each form is asked for again under its own tag", async () => {
 	for (const accept of [chrome, "text/markdown"]) {
-		const etag = String((await ask("/docs/lint/", accept)).headers.get("etag"));
-		const again = await ask("/docs/lint/", accept, { headers: { "if-none-match": etag } });
+		const etag = String((await ask("/docs/errors/", accept)).headers.get("etag"));
+		const again = await ask("/docs/errors/", accept, { headers: { "if-none-match": etag } });
 		assert.deepEqual([again.status, again.vary, again.text], [304, "Accept", ""]);
-		const other = await ask("/docs/lint/", accept === chrome ? "text/markdown" : chrome, { headers: { "if-none-match": etag } });
+		const other = await ask("/docs/errors/", accept === chrome ? "text/markdown" : chrome, { headers: { "if-none-match": etag } });
 		assert.equal(other.status, 200);
 	}
 });
 
 test("HEAD says what GET would, without the text", async () => {
 	for (const accept of [chrome, "text/markdown"]) {
-		for (const path of ["/", "/docs/lint/", "/docs/not-there/"]) {
+		for (const path of ["/", "/docs/errors/", "/docs/not-there/"]) {
 			const [head, get] = [await ask(path, accept, { method: "HEAD" }), await ask(path, accept)];
 			assert.deepEqual([head.status, head.type, head.vary, head.text], [get.status, get.type, get.vary, ""]);
 		}
@@ -95,8 +95,8 @@ test("HEAD says what GET would, without the text", async () => {
 
 test("without the slash at the end, one is led to it", async () => {
 	for (const accept of [chrome, "text/markdown"]) {
-		const r = await ask("/docs/lint?x=1", accept);
-		assert.deepEqual([r.status, r.to], [307, "/docs/lint/?x=1"]);
+		const r = await ask("/docs/errors?x=1", accept);
+		assert.deepEqual([r.status, r.to], [307, "/docs/errors/?x=1"]);
 	}
 });
 
@@ -128,7 +128,7 @@ test("an error in the Worker gives the file as it is", async () => {
 	console.error = () => {};
 	let calls = 0;
 	const ASSETS = { fetch: async () => (calls++ ? new Response("the page") : Promise.reject(new Error("no"))) };
-	const r = await worker.fetch(new Request(`${site}/docs/lint/`, { headers: { accept: "text/markdown" } }), { ASSETS });
+	const r = await worker.fetch(new Request(`${site}/docs/errors/`, { headers: { accept: "text/markdown" } }), { ASSETS });
 	console.error = wrong;
 	assert.equal(await r.text(), "the page");
 });

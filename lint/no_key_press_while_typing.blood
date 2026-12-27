@@ -1,0 +1,336 @@
+namespace lint
+
+/// How far a handler is followed into the functions it calls.
+const CALLS: u64 = 4
+
+/// The keys that write something and have a name of more than a letter, and Shift, which goes with them.
+const TYPED_KEYS: [str; 23] = [
+    "Space",
+    "LeftShift",
+    "RightShift",
+    "Zero",
+    "One",
+    "Two",
+    "Three",
+    "Four",
+    "Five",
+    "Six",
+    "Seven",
+    "Eight",
+    "Nine",
+    "KeypadZero",
+    "KeypadOne",
+    "KeypadTwo",
+    "KeypadThree",
+    "KeypadFour",
+    "KeypadFive",
+    "KeypadSix",
+    "KeypadSeven",
+    "KeypadEight",
+    "KeypadNine"
+]
+
+/// The keys that make another one a shortcut, which writes nothing.
+const SHORTCUT_KEYS: [str; 8] = ["LeftControl", "RightControl", "LeftAlt", "RightAlt", "LeftMeta", "RightMeta", "LeftSuper", "RightSuper"]
+
+/// What is known of a handler of `InputBegan` once it was read, with the functions it calls.
+priv struct Heard {
+    /// Whether it compares the key with one that people type, and whether one of these is Shift.
+    typed: bool = false
+    shift: bool = false
+    /// Whether it looks at where the player types, or may do so where nobody can see it.
+    knows: bool = false
+    /// The declarations of the names that hold the input, and of those that hold its key.
+    inputs: Vec<u32> = []
+    keys: Vec<u32> = []
+    /// The functions that were read, each with how many inputs and keys were known of then.
+    seen: Vec<(u32, u64)> = []
+}
+
+/// `bloodmoon/no-key-press-while-typing`: a handler of `UserInputService.InputBegan` that waits for a key people type, and never
+/// asks whether the player is typing. Then an E in the chat opens the shop.
+///
+/// There is no fix: it would change what the program does. `InputEnded` is left alone, where returning early would leave a key pressed.
+priv fn no_key_press_while_typing(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Call { callee, args, .. } = a.nodes[id].data else { return }
+    let given: Option<u32> = .None
+    if a.nodes[bare(a, callee)].data is .Member { object, name, .. } && (name == "Connect" || name == "Once" || name == "ConnectParallel") {
+        if args.len() == 1 && is_input_began(a, mut c, object) { given = .Some(args[0]) }
+    } else {
+        for i in 1..args.len() {
+            if is_input_began(a, mut c, args[i - 1]) && takes_two(a, mut c, args[i]) { given = .Some(args[i]) }
+        }
+    }
+    let .Some(listener) = given else { return }
+    let .Some(func) = function_behind(a, c, listener, l.file) else { return }
+    if a.file_of(func) != l.file { return }
+    let .Func { params, body: .Some(body), .. } = a.nodes[func].data else { return }
+    if params.len() == 0 || params.any({ p => a.nodes[p].data is .Param { rest: true, .. } }) { return }
+    if params.len() > 1 && is_used_in(a, c, params[1], body) { return }
+    // The file knows from elsewhere when somebody types.
+    for at in a.files[l.file].first..a.files[l.file].root {
+        if a.nodes[at].data is .Member { name, .. } && (name == "TextBoxFocused" || name == "TextBoxFocusReleased" || name == "Focused") { return }
+    }
+    let heard = Heard {}
+    heard.take(a, params[0], false)
+    heard.read(a, mut c, func, l.file, 0)
+    if heard.knows || !heard.typed { return }
+    let place = if params.len() > 1 { params[1] } else { params[0] }
+    let rule = l.rules[l.at].rule.about().name
+    let start = a.nodes[place].start
+    // A handler may be connected more than once.
+    if l.found.any({ f => f.start == start && f.name == rule }) { return }
+    let what = "This also runs when the player types in the chat or in another text box."
+    let how = if heard.shift {
+        "Return when UserInputService.GetFocusedTextBox() gives one. gameProcessed will not do for Shift: Shift Lock makes it true."
+    } else if params.len() > 1 {
+        "Return when ${name_of_param(a, place)} is true."
+    } else {
+        "Take the second parameter, gameProcessed, and return when it is true."
+    }
+    l.report(a, place, "$what $how", .None)
+}
+
+/// Whether `id` is `InputBegan` of `UserInputService`, and not that of a `GuiObject`.
+priv fn is_input_began(a: syntax.Ast, mut c: check.Checker, id: u32) -> bool {
+    let .Member { object, name, .. } = a.nodes[untyped(a, id)].data else { return false }
+    if name != "InputBegan" { return false }
+    let .Some(ty) = loose_type_of(mut c, a, object) else { return false }
+    let there = c.non_null(ty)
+    c.t.parts(there).len() > 0 && is_builtin(mut c, a, there, ["UserInputService"])
+}
+
+/// Whether the function that is given at `id` gets a second argument, as with `useEventListener(event, listener)`.
+priv fn takes_two(a: syntax.Ast, mut c: check.Checker, id: u32) -> bool {
+    let .Some(ty) = asked_of(mut c, a, id) else { return false }
+    let sigs = c.calls_of(a, c.non_null(ty))
+    sigs.len() == 1 && c.param_at(a, sigs[0], 1) is .Some(_)
+}
+
+priv fn name_of_param(a: syntax.Ast, param: u32) -> str { if a.nodes[param].data is .Param { name, .. } { a.text(name) } else { "" } }
+
+/// The declaration of what the name `id` stands for, when there is one.
+priv fn declared_at(a: syntax.Ast, c: check.Checker, id: u32) -> Option<u32> {
+    if !(a.nodes[id].data is .Ident(_)) { return .None }
+    let sym = c.b.of[id]
+    if sym == check.NO_SYM || c.b.syms[sym].decls.len() != 1 { return .None }
+    .Some(c.b.syms[sym].decls[0])
+}
+
+/// Whether anything in `body` names the parameter `param`.
+priv fn is_used_in(a: syntax.Ast, c: check.Checker, param: u32, body: u32) -> bool {
+    for id in check.first_node(a, body)..body {
+        if declared_at(a, c, id) == .Some(param) { return true }
+    }
+    declared_at(a, c, body) == .Some(param)
+}
+
+/// The function with a body that `id` stands for: written there, a name, or a method of the file `file`, whose types are known.
+priv fn function_behind(a: syntax.Ast, c: check.Checker, id: u32, file: u64) -> Option<u32> {
+    let at = untyped(a, id)
+    match a.nodes[at].data {
+        .Func { body: .Some(_), .. } => .Some(at)
+        .Ident(_) => if declared_at(a, c, at) is .Some(decl) { function_given(a, decl) } else { .None }
+        .Member { .. } => if a.file_of(at) == file && c.node_prop.lookup(at) is .Some(decl) { function_given(a, decl) } else { .None }
+        _ => .None
+    }
+}
+
+/// The function with a body that the declaration `decl` gives its name.
+priv fn function_given(a: syntax.Ast, decl: u32) -> Option<u32> {
+    let value = match a.nodes[decl].data {
+        .Func { .. } => decl
+        .CMethod { func, .. } | .MethodDef { func, .. } => func
+        .Decl { init: .Some(init), .. } | .CField { init: .Some(init), .. } => untyped(a, init)
+        .Prop { value, .. } => untyped(a, value)
+        _ => { return .None }
+    }
+    // React keeps the function that `useCallback` is given.
+    if a.nodes[value].data is .Call { callee, args, .. } && args.len() > 0 {
+        let is_kept = match a.nodes[bare(a, callee)].data {
+            .Ident(name) | .Member { name, .. } => name == "useCallback"
+            _ => false
+        }
+        if is_kept { value = untyped(a, args[0]) }
+    }
+    if a.nodes[value].data is .Func { body: .Some(_), .. } { .Some(value) } else { .None }
+}
+
+/// Notes that the parameter or variable `decl` holds the input, or with `is_key` its key.
+priv fn Heard.take(mut h: Heard, a: syntax.Ast, decl: u32, is_key: bool) {
+    let .Param { name, .. } | .Decl { name, .. } = a.nodes[decl].data else { return }
+    if a.nodes[name].data is .Ident(_) {
+        if is_key {
+            if !h.keys.contains(decl) { h.keys.push(decl) }
+        } else if !h.inputs.contains(decl) {
+            h.inputs.push(decl)
+        }
+        return
+    }
+    if is_key { return }
+    let .ObjPat(items) = a.nodes[name].data else { return }
+    for item in items {
+        let .PatItem { key, name: own, rest, .. } = a.nodes[item].data else { continue }
+        // What the rest is used for is not followed.
+        if rest { h.knows = true }
+        if is_named(a, key ?? own, "KeyCode") && !h.keys.contains(item) { h.keys.push(item) }
+    }
+}
+
+priv fn Heard.is_input(h: Heard, a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    declared_at(a, c, untyped(a, id)) is .Some(decl) && h.inputs.contains(decl)
+}
+
+/// Whether `id` is the key of the input, or the name of the key.
+priv fn Heard.is_key(h: Heard, a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    let at = untyped(a, id)
+    if a.nodes[at].data is .Member { object, name, .. } { return (name == "KeyCode" && h.is_input(a, c, object)) || (name == "Name" && h.is_key(a, c, object)) }
+    declared_at(a, c, at) is .Some(decl) && h.keys.contains(decl)
+}
+
+/// Reads the function `func`, which is in the file `file` or in another. Of those in others only names are known, not types.
+priv fn Heard.read(mut h: Heard, a: syntax.Ast, mut c: check.Checker, func: u32, file: u64, depth: u64) {
+    let known = h.inputs.len() + h.keys.len()
+    if depth > CALLS || h.seen.contains((func, known)) { return }
+    h.seen.push((func, known))
+    let .Func { body: .Some(body), .. } = a.nodes[func].data else { return }
+    let is_here = a.file_of(func) == file
+    for id in check.first_node(a, body)..body + 1 {
+        if h.knows { return }
+        match a.nodes[id].data {
+            .Decl { init: .Some(init), .. } => {
+                if h.is_input(a, c, init) { h.take(a, id, false) } else if h.is_key(a, c, init) { h.take(a, id, true) }
+            }
+            .Binary { op: .Eq | .Ne, left, right } => {
+                if !is_here || is_left_out(a, id) { continue }
+                if h.is_key(a, c, left) { h.compare(a, mut c, right) }
+                if h.is_key(a, c, right) { h.compare(a, mut c, left) }
+            }
+            .Switch { expr, cases } => {
+                if !is_here || !h.is_key(a, c, expr) { continue }
+                for i in 0..cases.len() {
+                    if a.nodes[cases[i]].data is .Case { cond: .Some(cond), .. } && !does_nothing(a, cases, i) { h.compare(a, mut c, cond) }
+                }
+            }
+            .Call { .. } | .New { .. } => h.follow(a, mut c, id, file, depth)
+            _ => {}
+        }
+    }
+}
+
+/// Whether the comparison `id` only says for which key nothing happens: `if (key === E) return;` before what other keys do, or
+/// `if (key !== E) act();`. `KEYS.includes(key)` is one, too.
+priv fn is_left_out(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    let is_same = !(a.nodes[id].data is .Binary { op: .Ne, .. })
+    loop {
+        match a.nodes[a.parent(at)].data {
+            .Paren(_) | .Binary { op: .And | .Or, .. } => {}
+            .Unary { op: .Not, .. } => { is_same = !is_same }
+            _ => { break }
+        }
+        at = a.parent(at)
+    }
+    let .If { cond, yes, .. } = a.nodes[a.parent(at)].data else { return false }
+    if cond != at { return false }
+    let only_leaves = match a.nodes[yes].data {
+        .Block(stmts) => stmts.all { s => is_bare_return(a, s) }
+        _ => is_bare_return(a, yes)
+    }
+    is_same == only_leaves
+}
+
+priv fn is_bare_return(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Return { expr: .None } }
+
+/// Whether the case at `i` of a `switch` only leaves it, or the function.
+priv fn does_nothing(a: syntax.Ast, cases: Vec<u32>, i: u64) -> bool {
+    for one in cases[i..] {
+        let .Case { stmts, .. } = a.nodes[one].data else { return true }
+        if stmts.len() > 0 { return a.nodes[stmts[0]].data is .Break || is_bare_return(a, stmts[0]) }
+    }
+    true
+}
+
+/// Notes what the key is compared with, when it is sure to be one that people type.
+priv fn Heard.compare(mut h: Heard, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let names = keys_named(a, mut c, id)
+    if names.len() == 0 { return }
+    for name in names {
+        if !is_typed_key(name) { return }
+    }
+    h.typed = true
+    if names.any({ n => n.ends_with("Shift") }) { h.shift = true }
+}
+
+/// The keys that `id` can be, by its type: `Enum.KeyCode.E`, a constant for it, or `"E"`. Nothing where one is not known.
+priv fn keys_named(a: syntax.Ast, mut c: check.Checker, id: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(ty) = loose_type_of(mut c, a, id) else { return out }
+    for part in c.t.parts(ty) {
+        let named = part
+        if !(c.t.kinds[part] is .StrLit { .. }) {
+            if !(c.t.kinds[part] is .Ref { .. }) { return [] }
+            let .Some(p) = c.prop(a, part, "Name") else { return [] }
+            named = p.ty
+        }
+        let .StrLit { value, .. } = c.t.kinds[named] else { return [] }
+        out.push(value.clone())
+    }
+    out
+}
+
+priv fn is_typed_key(name: str) -> bool { (name.len() == 1 && name.byte(0) >= 'A' && name.byte(0) <= 'Z') || project.one_of(TYPED_KEYS, name) }
+
+/// Looks at the call `id` and at the function it calls.
+priv fn Heard.follow(mut h: Heard, a: syntax.Ast, mut c: check.Checker, id: u32, file: u64, depth: u64) {
+    let is_new = a.nodes[id].data is .New { .. }
+    let .Call { callee, args, .. } | .New { callee, args, .. } = a.nodes[id].data else { return }
+    let is_here = a.file_of(id) == file
+    if a.nodes[bare(a, callee)].data is .Member { object, name, .. } {
+        if name == "GetFocusedTextBox" || name == "IsFocused" || name == "IsModifierKeyDown" { h.knows = true }
+        if name == "IsKeyDown" && args.len() == 1 && is_here && keys_named(a, mut c, args[0]).any({ n => project.one_of(SHORTCUT_KEYS, n) }) { h.knows = true }
+        if (name == "includes" || name == "indexOf") && args.len() > 0 && is_here && h.is_key(a, c, args[0]) && !(name == "includes" && is_left_out(a, id)) {
+            for one in listed_in(a, c, object) { h.compare(a, mut c, one) }
+        }
+    }
+    if h.knows { return }
+    let behind: Option<u32> = if is_new { .None } else { function_behind(a, c, callee, file) }
+    let is_seen = behind is .Some(func) && a.file_of(func) == file
+    for i in 0..args.len() {
+        let is_input = h.is_input(a, c, args[i])
+        if !is_seen {
+            // Whoever has the input may ask, except for Roblox itself.
+            if holds_input(h, a, c, args[i]) && !(is_here && signature_of(c, id) is .Some(sig) && c.t.sigs[sig].node < c.b.user) {
+                h.knows = true
+                return
+            }
+            continue
+        }
+        if !is_input {
+            if holds_input(h, a, c, args[i]) { h.knows = true }
+            if !h.is_key(a, c, args[i]) { continue }
+        }
+        let .Some(func) = behind else { continue }
+        let .Func { params, .. } = a.nodes[func].data else { continue }
+        if i < params.len() && a.nodes[params[i]].data is .Param { rest: false, .. } { h.take(a, params[i], !is_input) } else if is_input { h.knows = true }
+    }
+    if behind is .Some(func) { h.read(a, mut c, func, file, depth + 1) }
+}
+
+/// Whether the argument `id` is the input, or an array or an object with it.
+priv fn holds_input(h: Heard, a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    match a.nodes[untyped(a, id)].data {
+        .Array(items) | .Object(items) => items.any { i => holds_input(h, a, c, i) }
+        .Prop { value, .. } => holds_input(h, a, c, value)
+        .Short(name) | .Spread(name) => h.is_input(a, c, name)
+        .Cond { yes, no, .. } => holds_input(h, a, c, yes) || holds_input(h, a, c, no)
+        _ => h.is_input(a, c, id)
+    }
+}
+
+/// What stands in the array `id`, which is written there or in a `const`.
+priv fn listed_in(a: syntax.Ast, c: check.Checker, id: u32) -> Vec<u32> {
+    let at = untyped(a, id)
+    if const_at(a, c, at) is .Some(decl) && a.nodes[decl].data is .Decl { init: .Some(init), .. } { at = untyped(a, init) }
+    if a.nodes[at].data is .Array(items) { items.clone() } else { [] }
+}

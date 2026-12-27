@@ -127,3 +127,79 @@ test "a class that no instance has as its own is said of" {
         assert said_of(bloodmoon.installed()?, "bloodmoon/no-find-abstract-class", "use(game.FindFirstChildOfClass(\"BasePart\"));") == "No instance has BasePart as its ClassName, only classes built on it, so FindFirstChildOfClass() always gives undefined. Use FindFirstChildWhichIsA()."
     }
 }
+
+/// `body` as a handler of `InputBegan` that takes `params`.
+priv fn on_press(params: str, body: str) -> str { "const UIS = game.GetService(\"UserInputService\"); UIS.InputBegan.Connect(($params) => { $body });" }
+
+test "a key press that also counts while the player types is said of" {
+    provide { std.sys.Host } {
+        let is_e = "if (input.KeyCode === Enum.KeyCode.E) print(1);"
+        assert tells(bloodmoon.installed()?, "bloodmoon/no-key-press-while-typing", [
+            on_press("input", is_e),
+            on_press("input, _processed", is_e),
+            on_press("input", "if (Enum.KeyCode.Space !== input.KeyCode) return; print(1);"),
+            on_press("input", "if (input.KeyCode === Enum.KeyCode.LeftShift) print(1);"),
+            on_press("input", "if (input.KeyCode === Enum.KeyCode.One || input.KeyCode === Enum.KeyCode.F4) print(1);"),
+            on_press("input", "switch (input.KeyCode) { case Enum.KeyCode.F1: break; case Enum.KeyCode.Q: print(1); }"),
+            on_press("input", "switch (input.KeyCode) { case Enum.KeyCode.Q: case Enum.KeyCode.F1: print(1); }"),
+            on_press("input", "if (input.KeyCode !== Enum.KeyCode.E && input.KeyCode !== Enum.KeyCode.F) { return; } print(1);"),
+            on_press("input", "if (input.KeyCode.Name === \"E\") print(1);"),
+            on_press("input", "if ([Enum.KeyCode.E, Enum.KeyCode.F].includes(input.KeyCode as never)) print(1);"),
+            on_press("input", "if (![Enum.KeyCode.E, Enum.KeyCode.F].includes(input.KeyCode as never)) return; print(1);"),
+            on_press("input", "if (!(input.KeyCode === Enum.KeyCode.E)) return; print(1);"),
+            on_press("input", "const key = input.KeyCode; if (key === Enum.KeyCode.E) print(1);"),
+            on_press("input", "const { KeyCode } = input; if (KeyCode === Enum.KeyCode.E) print(1);"),
+            on_press("{ KeyCode: key }", "if (key === Enum.KeyCode.E) print(1);"),
+            on_press("input", "print(input); if (input.KeyCode === Enum.KeyCode.E) task.spawn(() => print(1));"),
+            "const KEY = Enum.KeyCode.E; ${on_press("input", "if (input.KeyCode === KEY) print(1);")}",
+            "declare const key: Enum.KeyCode.E | Enum.KeyCode.F; ${on_press("input", "if (input.KeyCode === key) print(1);")}",
+            "declare const UIS: UserInputService | undefined; UIS?.InputBegan.Once(input => { $is_e });",
+            // The handler stands elsewhere, or calls what does it.
+            "declare const UIS: UserInputService; function press(input: InputObject) { $is_e } UIS.InputBegan.Connect(press); UIS.InputBegan.Connect(press);",
+            "declare const UIS: UserInputService; const press = (input: InputObject) => { $is_e }; UIS.InputBegan.Connect(press);",
+            "declare const UIS: UserInputService; class A { go() { UIS.InputBegan.Connect(input => this.press(input)); } press(input: InputObject) { $is_e } }",
+            "declare const UIS: UserInputService; class A { go() { UIS.InputBegan.Connect(input => this.press(input.KeyCode)); } press(key: Enum.KeyCode) { if (key === Enum.KeyCode.E) print(1); } }",
+            "declare const UIS: UserInputService; class A { go() { UIS.InputBegan.Connect(this.press); } press = (input: InputObject) => { $is_e }; }",
+            "declare const UIS: UserInputService; declare function useCallback<T>(f: T, on: Array<unknown>): T; const press = useCallback((input: InputObject) => { $is_e }, []); UIS.InputBegan.Connect(press);",
+            "declare const UIS: UserInputService; declare function listen<T extends Array<unknown>>(to: RBXScriptSignal<(...args: T) => void>, f: (...args: T) => void): void; listen(UIS.InputBegan, input => { $is_e });"
+        ], [
+            on_press("input, processed", "if (processed) return; $is_e"),
+            on_press("input, processed", "if (input.KeyCode === Enum.KeyCode.E && !processed) print(1);"),
+            on_press("input, processed", "use(input, processed); $is_e"),
+            on_press("...args", "if (args[0].KeyCode === Enum.KeyCode.E) print(1);"),
+            on_press("input", "if (UIS.GetFocusedTextBox()) return; $is_e"),
+            "declare const box: TextBox; ${on_press("input", "if (box.IsFocused()) return; $is_e")}",
+            "const typing = () => game.GetService(\"UserInputService\").GetFocusedTextBox() !== undefined; ${on_press("input", "if (typing()) return; $is_e")}",
+            "let typing = false; game.GetService(\"UserInputService\").TextBoxFocused.Connect(() => { typing = true; }); ${on_press("input", "if (typing) return; $is_e")}",
+            // Keys that write nothing, or that nobody can tell.
+            on_press("input", "if (input.KeyCode === Enum.KeyCode.F4 || input.KeyCode === Enum.KeyCode.Escape) print(1);"),
+            on_press("input", "if (input.KeyCode === Enum.KeyCode.ButtonA) print(1);"),
+            on_press("input", "if (input.UserInputType === Enum.UserInputType.MouseButton1) print(1);"),
+            "declare const key: Enum.KeyCode; ${on_press("input", "if (input.KeyCode === key) print(1);")}",
+            "declare const key: Enum.KeyCode.E | Enum.KeyCode.F4; ${on_press("input", "if (input.KeyCode === key) print(1);")}",
+            on_press("input", "print(input.KeyCode, Enum.KeyCode.E);"),
+            on_press("input", "if (input.KeyCode === Enum.KeyCode.P && UIS.IsKeyDown(Enum.KeyCode.LeftControl)) print(1);"),
+            on_press("input", "if (input.KeyCode === Enum.KeyCode.P && input.IsModifierKeyDown(Enum.ModifierKey.Ctrl)) print(1);"),
+            // The key that does nothing.
+            on_press("input", "if (input.KeyCode === Enum.KeyCode.L) return; print(1);"),
+            on_press("input", "if (input.KeyCode !== Enum.KeyCode.L) print(1);"),
+            on_press("input", "if (!(input.KeyCode === Enum.KeyCode.L)) print(1);"),
+            on_press("input", "if ([Enum.KeyCode.W, Enum.KeyCode.S].includes(input.KeyCode as never)) return; print(1);"),
+            on_press("input", "if (![Enum.KeyCode.W, Enum.KeyCode.S].includes(input.KeyCode as never)) { print(1); }"),
+            on_press("input", "switch (input.KeyCode) { case Enum.KeyCode.L: case Enum.KeyCode.M: return; default: print(1); }"),
+            // Whoever gets the input may ask.
+            "declare function allowed(input: InputObject): boolean; ${on_press("input", "if (!allowed(input)) return; $is_e")}",
+            "declare const to: { send(of: { input: InputObject }): void }; ${on_press("input", "to.send({ input }); $is_e")}",
+            // Another event.
+            "declare const UIS: UserInputService; UIS.InputEnded.Connect(input => { $is_e });",
+            "declare const frame: Frame; frame.InputBegan.Connect(input => { $is_e });",
+            "declare const UIS: UserInputService; UIS.InputBegan.Connect(() => { UIS.InputEnded.Once(input => { $is_e }); });"
+        ])
+        let l = bloodmoon.installed()?
+        let rule = "bloodmoon/no-key-press-while-typing"
+        let what = "This also runs when the player types in the chat or in another text box."
+        assert said_of(l, rule, on_press("input", is_e)) == "$what Take the second parameter, gameProcessed, and return when it is true."
+        assert said_of(l, rule, on_press("input, _done", is_e)) == "$what Return when _done is true."
+        assert said_of(l, rule, on_press("input", "if (input.KeyCode === Enum.KeyCode.RightShift) print(1);")) == "$what Return when UserInputService.GetFocusedTextBox() gives one. gameProcessed will not do for Shift: Shift Lock makes it true."
+    }
+}

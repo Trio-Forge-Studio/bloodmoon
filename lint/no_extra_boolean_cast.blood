@@ -6,7 +6,7 @@ priv fn no_extra_boolean_cast(mut l: Look, a: syntax.Ast, mut c: check.Checker, 
         .Unary { op: .Not, expr } => {
             let outer = around(a, id)
             if !(a.nodes[outer].data is .Unary { op: .Not, .. }) || !l.is_tested(a, c, outer) { return }
-            l.report(a, outer, "Redundant double negation.", uncast(a, mut c, outer, expr))
+            l.report(a, outer, "Redundant double negation.", uncast(a, mut c, l.checked, outer, expr))
         }
         .Call { callee, args, .. } => {
             if !is_boolean(a, c, callee) || !l.is_tested(a, c, id) { return }
@@ -14,7 +14,7 @@ priv fn no_extra_boolean_cast(mut l: Look, a: syntax.Ast, mut c: check.Checker, 
             let fix: Option<Edit> = if args.len() > 1 {
                 .None
             } else if args.len() == 1 {
-                if a.nodes[args[0]].data is .Spread(_) { .None } else { uncast(a, mut c, id, args[0]) }
+                if a.nodes[args[0]].data is .Spread(_) { .None } else { uncast(a, mut c, l.checked, id, args[0]) }
             } else if a.nodes[outer].data is .Unary { op: .Not, .. } {
                 if has_comments(a, outer) { .None } else { instead(a, outer, "true") }
             } else {
@@ -62,8 +62,8 @@ priv fn Look.is_tested(l: Look, a: syntax.Ast, c: check.Checker, id: u32) -> boo
 
 /// The fix that leaves `given` of the cast `id`, or nothing where that would lose a comment or break
 /// the code.
-priv fn uncast(a: syntax.Ast, mut c: check.Checker, id: u32, given: u32) -> Option<Edit> {
-    if has_comments(a, id) || is_always_there(a, mut c, id, given) { return .None }
+priv fn uncast(a: syntax.Ast, mut c: check.Checker, checked: bool, id: u32, given: u32) -> Option<Edit> {
+    if has_comments(a, id) || is_always_there(a, mut c, checked, id, given) { return .None }
     let inner = bare(a, given)
     let text = a.text(inner)
     if needs_parens(a, id, inner) { return instead(a, id, "($text)") }
@@ -92,9 +92,10 @@ priv fn begins_code(a: syntax.Ast, id: u32) -> bool {
 pub fn has_comments(a: syntax.Ast, id: u32) -> bool { comments_of(a, a.file_of(id)).any { one => one.start >= a.nodes[id].start && one.start < a.nodes[id].end } }
 
 /// Whether the compiler would refuse `given` in place of the cast `id`: a function or a promise that
-/// is always there is tested by mistake, unless what comes after the test uses it.
-priv fn is_always_there(a: syntax.Ast, mut c: check.Checker, id: u32, given: u32) -> bool {
-    if type_at(c, a, bare(a, given)) is .None { return false }
+/// is always there is tested by mistake, unless what comes after the test uses it. When the checker did not go over the file, any test that something comes
+/// after may be one.
+priv fn is_always_there(a: syntax.Ast, mut c: check.Checker, checked: bool, id: u32, given: u32) -> bool {
+    if checked && type_at(c, a, bare(a, given)) is .None { return false }
     // What comes after the test: the other side of each `&&`, and the branch of an `if` or a `? :`.
     let after: Vec<u32> = []
     let at = id
@@ -118,6 +119,7 @@ priv fn is_always_there(a: syntax.Ast, mut c: check.Checker, id: u32, given: u32
         at = up
     }
     if after.len() == 0 { return false }
+    if !checked { return true }
     for body in after {
         // The checker says so itself when it is asked. That is no error of the program.
         let known = c.diags.len()
