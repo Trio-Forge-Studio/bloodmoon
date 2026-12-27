@@ -488,3 +488,26 @@ test "an exported alias of a let is said of" {
         ])
     }
 }
+
+test "values that a circle with an export type * loses are said of" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        let main = ("main", "import { own } from \"./a\";\nimport { count } from \"./b\";\nexport const both = [own, count];\n")
+        let types = "export type * from \"./b\";\nexport const own = 1;\nexport type Own = number;\n"
+        let two = project_says([("a", types), ("b", "export const count = 2;\nexport * from \"./a\";\n"), main.clone()])?
+        assert two.lines().len() == 2
+        assert two.contains("a.ts:1 Luau does not export own: \"./b\" passes that back") && two.contains("b.ts:2 Luau does not export count: \"./a\" passes that back")
+        let three = project_says([("a", types), ("b", "export const count = 2;\nexport * from \"./c\";\n"), ("c", "export const third = 3;\nexport * from \"./a\";\n"), main.clone()])?
+        assert three.lines().len() == 3 && three.contains("b.ts:2 Luau does not export count:") && three.contains("c.ts:2 Luau does not export third:")
+        // The ways round, a circle of values, which stops by itself, and one that loses only types.
+        for files in [
+            [("a", "export type { Kept } from \"./b\";\nexport const own = 1;\n"), ("b", "export type Kept = string;\nexport const count = 2;\nexport * from \"./a\";\n")],
+            [("a", types), ("b", "export const count = 2;\nexport { own } from \"./a\";\n")],
+            [("a", types.replace("export type *", "export *")), ("b", "export const count = 2;\nexport * from \"./a\";\n")],
+            [("a", types), ("b", "export const count = 2;\n")]
+        ] {
+            files.push(main.clone())
+            assert project_says(files)? == ""
+        }
+        assert project_says([("a", "export type * from \"./b\";\nexport type Own = number;\n"), ("b", "export type Count = number;\nexport * from \"./a\";\n")])? == ""
+    }
+}
