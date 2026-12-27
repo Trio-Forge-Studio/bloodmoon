@@ -67,6 +67,28 @@ pub fn Checker.class_index_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u3
 
 // ---- Bases ----
 
+/// The classes and interfaces that the base `ty` is or is put together from: TypeScript's `hasBaseType`
+/// goes through an intersection as well. A union is no base, but to say so TypeScript reads the members of
+/// the intersections in it.
+pub fn Types.heads(t: Types, ty: u32) -> Vec<u32> {
+    match t.kinds[ty] {
+        .Ref { sym, .. } => [sym]
+        .Inter(items) => {
+            let out: Vec<u32> = []
+            for i in items { out.append_move(t.heads(i)) }
+            out
+        }
+        .Union(items) => {
+            let out: Vec<u32> = []
+            for i in items {
+                if t.kinds[i] is .Inter(_) { out.append_move(t.heads(i)) }
+            }
+            out
+        }
+        _ => []
+    }
+}
+
 /// Whether nothing the interface `sym` extends is in a circle, by interfaces alone. Then `sym` is in none
 /// either, and nothing above it leads back to it.
 priv fn Checker.is_straight(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
@@ -76,8 +98,9 @@ priv fn Checker.is_straight(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
     // What comes back here on the way up is a circle.
     c.ops.straight.insert(sym, false)
     for base in c.listed_bases(a, sym) {
-        let .Ref { sym: up, .. } = c.t.kinds[base] else { continue }
-        if !c.is_straight(a, up) { return false }
+        for up in c.t.heads(base) {
+            if !c.is_straight(a, up) { return false }
+        }
     }
     c.ops.straight.insert(sym, true)
     true
@@ -92,10 +115,11 @@ priv fn Checker.leads_to(mut c: Checker, a: syntax.Ast, at: u32, sym: u32, mut s
         if seen.insert(up) && c.leads_to(a, up, sym, mut seen) { return true }
     }
     for base in c.listed_bases(a, at) {
-        let .Ref { sym: up, .. } = c.t.kinds[base] else { continue }
-        if up == sym { return true }
-        if !(c.b.syms[up].kind is .Interface | .Class) || !seen.insert(up) { continue }
-        if c.leads_to(a, up, sym, mut seen) { return true }
+        for up in c.t.heads(base) {
+            if up == sym { return true }
+            if !(c.b.syms[up].kind is .Interface | .Class) || !seen.insert(up) { continue }
+            if c.leads_to(a, up, sym, mut seen) { return true }
+        }
     }
     false
 }
@@ -107,7 +131,9 @@ priv fn Checker.has_as_base(mut c: Checker, a: syntax.Ast, at: u32, sym: u32, mu
     if !(c.b.syms[at].kind is .Interface) || !seen.insert(at) { return false }
     if !c.bases.contains(at) { let _ = c.bases_of(a, at, c.formal(a, at)) }
     for base in c.bases.lookup(at) ?? [] {
-        if c.t.kinds[base] is .Ref { sym: up, .. } && (up == sym || c.has_as_base(a, up, sym, mut seen)) { return true }
+        for up in c.t.heads(base) {
+            if up == sym || c.has_as_base(a, up, sym, mut seen) { return true }
+        }
     }
     false
 }
@@ -128,26 +154,56 @@ pub fn Checker.first_of_circle(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     first
 }
 
-/// What the interfaces declared as `sym` extend, without what leads back to `sym`.
+/// What the interfaces declared as `sym` extend, without what leads back to `sym` and what cannot be a base.
 pub fn Checker.straight_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     if c.is_straight(a, sym) {
         // Those above it get their bases first, as when a circle is looked for.
         for base in c.listed_bases(a, sym) {
-            if c.t.kinds[base] is .Ref { sym: up, .. } && !c.bases.contains(up) { let _ = c.bases_of(a, up, c.formal(a, up)) }
+            for up in c.t.heads(base) {
+                if !c.bases.contains(up) { let _ = c.bases_of(a, up, c.formal(a, up)) }
+            }
         }
-        return c.listed_bases(a, sym)
+        return [base for base in c.listed_bases(a, sym) if c.can_be_base(a, base)]
     }
     let out: Vec<u32> = []
     // In a declaration file nobody is told: `interface Workspace extends Workspace`, which adds
     // to the one of the library.
     for base in c.listed_bases(a, sym) {
-        if c.t.kinds[base] is .Ref { sym: up, .. } {
+        let is_back = false
+        for up in c.t.heads(base) {
             let seen: Set<u32> = Set.new()
-            if up == sym || c.has_as_base(a, up, sym, mut seen) { continue }
+            is_back = is_back || up == sym || c.has_as_base(a, up, sym, mut seen)
         }
-        out.push(base)
+        if !is_back && c.can_be_base(a, base) { out.push(base) }
     }
     out
+}
+
+/// Whether `ty` is a type parameter whose bound is the interface `sym`, or one that leads there. As a base of `sym` it
+/// gives it nothing: `interface B<S extends B<S>> extends S {}`.
+pub fn Checker.is_bound_by(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32) -> bool {
+    if !(c.t.kinds[ty] is .Param { .. }) { return false }
+    let at = ty
+    // What bounds a parameter may be another one, but never itself: that is a circle, and no bound.
+    while c.t.kinds[at] is .Param { .. } { at = c.bound(a, at) ?? { return false } }
+    for up in c.t.heads(at) {
+        let seen: Set<u32> = Set.new()
+        if up == sym || c.reaches_back(a, up, sym, mut seen) { return true }
+    }
+    false
+}
+
+/// The same from the interface `at`, by what it extends and by what bounds that.
+priv fn Checker.reaches_back(mut c: Checker, a: syntax.Ast, at: u32, sym: u32, mut seen: Set<u32>) -> bool {
+    if !(c.b.syms[at].kind is .Interface) || !seen.insert(at) { return false }
+    for base in c.listed_bases(a, at) {
+        let from = base
+        while c.t.kinds[from] is .Param { .. } { from = c.bound(a, from) ?? { break } }
+        for up in c.t.heads(from) {
+            if up == sym || c.reaches_back(a, up, sym, mut seen) { return true }
+        }
+    }
+    false
 }
 
 /// Whether an interface can extend `ty`.
@@ -214,13 +270,18 @@ priv fn Checker.extends_right(mut c: Checker, a: syntax.Ast, sym: u32, name: u32
     let this = c.self_type(a, sym)
     let .Ref { args, .. } = c.t.kinds[own].clone() else { return false }
     let bases = [b for b in c.bases_of(a, sym, args) if !c.t.is_any(b) && c.can_be_base(a, b)]
+    // It has to fit those too that give it nothing.
+    for b in c.listed_bases(a, sym) {
+        if c.is_bound_by(a, b, sym) { bases.push(b) }
+    }
     if !c.bases_agree(a, sym, name, bases) { return false }
     for base in bases {
         if c.enum_index(a, base) is .Some(want) && c.index_for(a, own, NUM) is .Some(have) && !c.assignable(a, have.ty, want.ty) {
             c.report(name, 2430, "Interface '${c.shown(a, own)}' incorrectly extends interface '${c.shown(a, base)}'.\n  ${c.explain_index(a, have, want, false).replace("\n", "\n  ")}")
             continue
         }
-        if c.fits_as_this(a, this, base) { continue }
+        // What a type parameter stands for may have more than its bound.
+        if !(c.t.kinds[base] is .Param { .. }) && c.fits_as_this(a, this, base) { continue }
         if c.assignable(a, own, base) {
             // What the base says of `this` holds for everything that extends this one too.
             for want in c.gather(a, base, this, true) {

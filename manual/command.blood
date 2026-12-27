@@ -1,6 +1,6 @@
 namespace manual
 
-const USAGE: str = "usage: bloodmoon docs                 list all pages\n       bloodmoon docs PAGE[#SECTION]  print a page, or one section of it\n       bloodmoon docs NAME            look up an error code (TS2322), a lint rule or an option\n       bloodmoon docs search WORDS    search all pages\n       bloodmoon docs skill           print the skill for coding agents, a SKILL.md\n\nPrints the documentation of the installed version as Markdown. Works offline.\n\n  --md        print Markdown even in a terminal\n  -h, --help  show this help\n\nExit codes: 0 found, 1 nothing found, 2 invalid usage\n"
+const USAGE: str = "usage: bloodmoon docs                 list all pages\n       bloodmoon docs PAGE[#SECTION]  print a page, or one section of it\n       bloodmoon docs NAME            look up an error code (TS2322), a lint rule or an option\n       bloodmoon docs search WORDS    search all pages\n       bloodmoon docs skill           print the skill for coding agents, a SKILL.md\n\nOpens the documentation of the installed version in the terminal. Works offline.\nWhen the output is not a terminal, it is Markdown.\n\n  --md        print Markdown even in a terminal\n  -h, --help  show this help\n\nExit codes: 0 found, 1 nothing found, 2 invalid usage\n"
 
 /// How many passages a search shows, and how many pieces of each.
 const SHOWN: u64 = 10
@@ -10,14 +10,24 @@ const PIECES: u64 = 4
 pub struct Answer {
     pub text: str
     pub status: u8 = 0
+    /// Where the reader opens for it. Without that, the text is all there is.
+    pub start: Option<Start> = .None
 }
 
+/// Where the reader begins: with the list of pages, at a section of one, or with the results of a search.
+pub enum Start { Home, Page { at: u64, anchor: str }, Search { words: str } }
+
 /// `bloodmoon docs`. `version` is what `bloodmoon --version` prints.
-pub fn command(args: Vec<str>, version: str) -> u8 needs { std.sys.Stdio } {
+pub fn command(args: Vec<str>, version: str) -> u8 needs { std.sys.Stdio, std.sys.Env, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
     let said = answer(PAGES, args, version)
     if said.status != 0 {
         std.sys.Stdio.eprintln(said.text.trim_end())
         return said.status
+    }
+    if said.start is .Some(start) && !args.any({ a => a == "--md" }) && std.sys.Stdio.is_tty(1) && std.sys.Env.var("TERM") != .Some("dumb") {
+        let r = Reader.new(version)
+        r.begin(start)
+        if r.run() { return 0 }
     }
     std.sys.Stdio.write_out(said.text) catch { std.sys.IoError { .. } => { return 2 } }
     0
@@ -30,7 +40,7 @@ pub fn answer(pages: [Page], args: [str], version: str) -> Answer {
         if a == "--md" { continue }
         words.push(a.clone())
     }
-    if words.len() == 0 { return Answer { text: contents(pages, version) } }
+    if words.len() == 0 { return Answer { text: contents(pages, version), start: .Some(Start.Home) } }
     if words[0] == "search" {
         let asked = std.text.join(words.slice(1, words.len()), " ").split_whitespace()
         if asked.len() == 0 { return Answer { text: "Missing search words. Usage: bloodmoon docs search WORDS", status: 2 } }
@@ -74,12 +84,12 @@ priv fn call_of(pages: [Page], s: Section) -> str {
 
 priv fn page_or_part(pages: [Page], at: u64, anchor: str) -> Answer {
     let p = pages[at]
-    if anchor == "" { return Answer { text: "${page_head(p)}${p.text}" } }
+    if anchor == "" { return Answer { text: "${page_head(p)}${p.text}", start: .Some(Start.Page { at, anchor: "" }) } }
     let found = sections(pages)
     let known: Vec<str> = []
     for i in 0..found.len() {
         if found[i].page != at || found[i].anchor == "" { continue }
-        if std.text.eq_ignore_ascii_case(found[i].anchor, anchor) { return Answer { text: "${p.text[found[i].start..whole_end(found, i)].trim_end()}\n" } }
+        if std.text.eq_ignore_ascii_case(found[i].anchor, anchor) { return Answer { text: "${p.text[found[i].start..whole_end(found, i)].trim_end()}\n", start: .Some(Start.Page { at, anchor: found[i].anchor.clone() }) } }
         known.push(found[i].anchor.clone())
     }
     let near = if nearest(anchor, known) is .Some(n) { " Did you mean `bloodmoon docs ${p.name}#$n`?" } else { "" }
@@ -117,7 +127,7 @@ priv fn searched(pages: [Page], words: Vec<str>) -> Answer {
     if hits.len() > 0 {
         let shown = [passage(pages, found[hits[i].section], pieces(pages[found[hits[i].section].page].text, hits[i].blocks)) for i in 0..std.num.min(hits.len(), SHOWN)]
         let more = if hits.len() > SHOWN { "\n${hits.len() - SHOWN} more results. Add a word to narrow the search.\n" } else { "" }
-        return Answer { text: "${std.text.join(shown, "\n")}$more" }
+        return Answer { text: "${std.text.join(shown, "\n")}$more", start: .Some(Start.Search { words: asked }) }
     }
     for w in words {
         if search(pages, found, [w.clone()]).len() > 0 { continue }
@@ -153,5 +163,5 @@ priv fn said_of(pages: [Page], asked: str) -> Answer {
             out.push("- `${call_of(pages, s)}`: ${s.heading}\n")
         }
     }
-    Answer { text: out }
+    Answer { text: out, start: .Some(Start.Page { at: first.page, anchor: first.anchor.clone() }) }
 }

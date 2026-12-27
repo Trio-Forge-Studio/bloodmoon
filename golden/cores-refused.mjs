@@ -11,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { refusedCases } from "./refused.mjs";
 
 const args = process.argv.slice(2);
 const option = (name, otherwise) => {
@@ -74,17 +75,10 @@ function project(name, files) {
 	return dir;
 }
 
-// The format is described in golden_tests.blood.
 const typed = [];
 const lowered = [];
-for (const f of fs.readdirSync(path.join(import.meta.dirname, "refused")).filter(f => /\.tsx?$/.test(f))) {
-	const text = fs.readFileSync(path.join(import.meta.dirname, "refused", f), "utf8");
-	const cut = text.indexOf("// ---\n");
-	const said = fs.readFileSync(path.join(import.meta.dirname, "refused", f.replace(/\.tsx?$/, ".txt")), "utf8").split("\n");
-	text.slice(cut + 7).trimEnd().split("\n").forEach((line, i) => {
-		const one = { name: `${f}: ${i + 1}`, ext: path.extname(f), text: `${text.slice(0, cut)}${line.replace(/ \/\/ (missed|differs|wording): .*$/, "").replaceAll("⏎", "\n")}\n` };
-		(/ roblox-ts /.test(said[i]) ? lowered : typed).push(one);
-	});
+for (const { file, line, text, isLowered } of refusedCases()) {
+	(isLowered ? lowered : typed).push({ name: `${file}: ${line}`, ext: path.extname(file), text });
 }
 const work = [];
 for (let i = 0; i < typed.length; i += 40) {

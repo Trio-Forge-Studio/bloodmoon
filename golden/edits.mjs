@@ -15,6 +15,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { random } from "./random.mjs";
 import { settled } from "./unions.mjs";
 
 const packages = path.join(import.meta.dirname, "../oracle-flamework/node_modules");
@@ -31,12 +32,7 @@ if (args[0] === undefined) throw new Error("name the compiler to run");
 const ours = [path.resolve(args[0])];
 const stock = [process.execPath, cli];
 
-let state = seed;
-const below = n => {
-	state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-	return Math.floor((state / 2 ** 32) * n);
-};
-const pick = list => list[below(list.length)];
+const { below, pick } = random(seed);
 const chance = n => below(n) === 0;
 
 // The project, as what its files say.

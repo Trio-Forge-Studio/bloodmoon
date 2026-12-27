@@ -168,14 +168,35 @@ pub fn Checker.named_base(c: Checker, a: syntax.Ast, sym: u32) -> Option<u32> {
     if to != NO_SYM && c.b.syms[to].kind is .Class { .Some(to) } else { .None }
 }
 
+/// The class that the class `sym` extends, when it names one outright or is followed by one:
+/// `class A extends class {} {}`.
+priv fn Checker.plain_base(c: Checker, a: syntax.Ast, sym: u32) -> Option<u32> {
+    if c.named_base(a, sym) is .Some(to) { return .Some(to) }
+    let .Class { base: .Some(from), .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return .None }
+    let .Extends { expr, .. } = a.nodes[from].data else { return .None }
+    let at = expr
+    while a.nodes[at].data is .Paren(inner) { at = inner }
+    if a.nodes[at].data is .Class { .. } && c.b.of[at] != NO_SYM { .Some(c.b.of[at]) } else { .None }
+}
+
 pub fn Checker.extends_itself(c: Checker, a: syntax.Ast, sym: u32) -> bool {
     let at = sym
     for _ in 0..1000 {
-        let .Some(next) = c.named_base(a, at) else { return false }
+        let .Some(next) = c.plain_base(a, at) else { return false }
         if next == sym { return true }
         at = next
     }
     false
+}
+
+/// Whether what `sym` extends, step by step, comes to an expression that only its type tells of.
+priv fn Checker.may_turn(c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    let at = sym
+    for _ in 0..1000 {
+        let .Some(next) = c.plain_base(a, at) else { break }
+        at = next
+    }
+    a.nodes[c.b.syms[at].decls[0]].data is .Class { base: .Some(_), .. }
 }
 
 /// The type of what comes after `extends` in the class `sym`, without its type arguments. The
@@ -183,7 +204,7 @@ pub fn Checker.extends_itself(c: Checker, a: syntax.Ast, sym: u32) -> bool {
 pub fn Checker.base_ctor(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<u32> {
     if c.class_bases.lookup(sym) is .Some(found) {
         // Something in it asked for a member of the class, and so for what it extends.
-        if found.state is .Ctor { c.class_bases.insert(sym, Base { ctor: ANY, instance: NEVER, state: .Circular }) }
+        if found.state is .Ctor { c.mark_circular(sym) }
         return if c.t.is_any(found.ctor) { .None } else { .Some(found.ctor) }
     }
     let decl = c.b.syms[sym].decls[0]
@@ -192,7 +213,12 @@ pub fn Checker.base_ctor(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<u32>
     c.class_bases.insert(sym, Base { ctor: ANY, instance: NEVER, state: .Ctor })
     let around = c.extends_itself(a, sym)
     let before = c.begin_once()
+    c.ops.based.push(sym)
     let ctor = c.expr(a, expr, .None)
+    // TypeScript asks for the base of what it found as well. That matters where the way back here is not
+    // plain, as when a function makes a class that extends this one.
+    if !around && c.may_turn(a, sym) && c.t.kinds[ctor] is .ClassOf { sym: other, .. } { let _ = c.base_ctor(a, other) }
+    let _ = c.ops.based.pop() ?? sym
     if c.class_bases.lookup(sym) is .Some(found) && found.state is .Known | .Args | .Done {
         // It was typed again meanwhile, and what came out then counts.
         c.end_once(a, from, before)
@@ -221,6 +247,18 @@ pub fn Checker.base_ctor_again(mut c: Checker, a: syntax.Ast, sym: u32) -> Optio
     if !(c.state_of_base(sym) is .Ctor) { return .None }
     c.class_bases.insert(sym, Base { ctor, instance: NEVER, state: if c.t.is_any(ctor) { .Done } else { .Known } })
     if c.t.is_any(ctor) { .None } else { .Some(ctor) }
+}
+
+/// Marks the class `sym`, whose base is asked for while it is being typed, and all whose bases are
+/// being typed for that.
+priv fn Checker.mark_circular(mut c: Checker, sym: u32) {
+    let i = c.ops.based.len()
+    while i > 0 {
+        i -= 1
+        let at = c.ops.based[i]
+        if c.state_of_base(at) is .Ctor { c.class_bases.insert(at, Base { ctor: ANY, instance: NEVER, state: .Circular }) }
+        if at == sym { return }
+    }
 }
 
 /// Marks a class that needs its own members to know what it extends.
@@ -395,7 +433,7 @@ priv fn Checker.member_names(mut c: Checker, a: syntax.Ast, decl: u32, statics: 
             c.key_kind(a, key)
             continue
         }
-        let known = if name.starts_with("@@") { c.node_ty[a.children(key)[0]] } else { c.key_written(a, key) }
+        let known = if names_symbol(name) { c.node_ty[a.children(key)[0]] } else { c.key_written(a, key) }
         if find_prop(shape, name) is .None { shape.props.push(Prop { name, ty: ANY, opt: optional, decl: m, lazy: true, readonly, key: known }) }
     }
     if !again { let _ = c.named_now.remove(place) }
