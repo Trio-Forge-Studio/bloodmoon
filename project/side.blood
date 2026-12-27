@@ -110,11 +110,25 @@ pub fn put_files(files: Vec<(str, str)>, cores: u64) needs { std.sys.Fs, std.tas
     let same = std.tasks.par_map_dynamic(files, share_of(files.len(), cores)) { f => holds(f.0, f.1) }
     // A path can be there twice, and then what was found of it no longer holds.
     let written: Set<str> = Set.new()
+    let known: Set<str> = Set.new()
     for i in 0..files.len() {
         if same[i] && (written.len() == 0 || !written.contains(rojo.key(files[i].0))) { continue }
         let _ = written.insert(rojo.key(files[i].0))
+        make_way(rojo.parent(files[i].0), mut known)
         write_file(files[i].0, std.bytes.of_str(files[i].1))?
     }
+}
+
+/// Makes the folder `dir`, and those above it that are missing, unless `known` has it. [[write_file]]
+/// could do so too, but it begins at the root of the drive for every one, which Windows takes long
+/// over. It still does when this fails, and then says why.
+priv fn make_way(dir: str, mut known: Set<str>) needs { std.sys.Fs } {
+    if !known.insert(dir.clone()) { return }
+    let .Err(std.sys.IoError { kind: .NotFound, .. }) = try std.sys.Fs.create_dir(dir) else { return }
+    let up = rojo.parent(dir)
+    if up == dir { return }
+    make_way(up, mut known)
+    let _ = try std.sys.Fs.create_dir(dir)
 }
 
 /// Whether the file at `path` holds `text`.
