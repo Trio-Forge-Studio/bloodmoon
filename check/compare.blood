@@ -582,19 +582,25 @@ priv fn Checker.param_place(c: Checker, a: syntax.Ast, node: u32, param: u32) ->
     for decl in c.b.syms[sym].decls {
         if a.file_of(decl) != a.file_of(node) { continue }
         let is_param = a.nodes[decl].data is .TypeParam { .. }
-        let at = if is_param { a.parent(decl) } else { decl }
-        loop {
-            if a.nodes[at].start <= a.nodes[node].start && a.nodes[at].end >= a.nodes[node].end {
-                if at == node { return .None }
-                let far = std.u64.MAX - (a.nodes[at].end - a.nodes[at].start).to_u64()
-                return .Some((far, if is_param { a.nodes[decl].start.to_u64() } else { std.u64.MAX }))
-            }
-            let up = a.parent(at)
-            if up == at { break }
-            at = up
-        }
+        let at = if is_param { home_of_param(a, decl) } else { decl }
+        if at == node { return .None }
+        if a.nodes[at].start > a.nodes[node].start || a.nodes[at].end < a.nodes[node].end { continue }
+        let far = std.u64.MAX - (a.nodes[at].end - a.nodes[at].start).to_u64()
+        return .Some((far, if is_param { a.nodes[decl].start.to_u64() } else { std.u64.MAX }))
     }
     .None
+}
+
+/// What the type parameter written at `decl` is declared for: what is generic, or the conditional type that an `infer` stands in.
+priv fn home_of_param(a: syntax.Ast, decl: u32) -> u32 {
+    let at = a.parent(decl)
+    if !(a.nodes[at].data is .TInfer(_)) { return at }
+    loop {
+        let up = a.parent(at)
+        if up == at { return at }
+        if a.nodes[up].data is .TCond { bound, .. } && bound == at { return up }
+        at = up
+    }
 }
 
 /// The numbers of `keys` in their order.

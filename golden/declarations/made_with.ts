@@ -18,6 +18,16 @@ function within<U>(u: U) {
 	const inner = <V>(v: V) => ({ u, v });
 	return inner;
 }
+function arrow<T>(x: T) {
+	const give = () => ({ made: x });
+	return give();
+}
+function twice<T>(x: T) {
+	return lit(lit(x));
+}
+function nested<T>(x: T) {
+	return { made: { deep: x } };
+}
 class Box<T> {
 	constructor(public held: T) {}
 	shown() {
@@ -26,7 +36,7 @@ class Box<T> {
 }
 
 // Each made in the other order first.
-export const firsts = [lit(true), lit(1), lit("a"), spread(1), spread("a"), deep(1), deep("a"), both(1, "a"), both("a", 1), both("a", "b"), wrapped(1), wrapped("a"), lit([true])];
+export const firsts = [lit(true), lit(1), lit("a"), spread(1), spread("a"), deep(1), deep("a"), both(1, "a"), both("a", 1), both("a", "b"), wrapped(1), wrapped("a"), lit([true]), arrow(1), twice(1), lit(lit(1)), nested(1)];
 
 export declare const lits: ReturnType<typeof lit<string>> | ReturnType<typeof lit<number>> | ReturnType<typeof lit<boolean>>;
 export const chosen = math.random() > 0.5 ? lit(1) : math.random() > 0.5 ? lit("a") : lit(true);
@@ -37,6 +47,11 @@ export const pairs = math.random() > 0.5 ? both("a", "b") : math.random() > 0.5 
 export const wraps = math.random() > 0.5 ? wrapped(1) : math.random() > 0.5 ? wrapped("a") : lit([true]);
 export const curried = math.random() > 0.5 ? within(1)("a") : math.random() > 0.5 ? within("a")(1) : within("a")("b");
 export const boxes = math.random() > 0.5 ? new Box(1).shown() : new Box("a").shown();
+export const arrows = math.random() > 0.5 ? arrow(1) : arrow("a");
+export const twos = math.random() > 0.5 ? twice(1) : math.random() > 0.5 ? twice("a") : lit(lit(true));
+export const nests = math.random() > 0.5 ? nested(1) : nested("a");
+export const deepest = nests.made;
+export const seconds = math.random() > 0.5 ? both("a", true) : math.random() > 0.5 ? both("a", 1) : both("a", "b");
 type Named = ReturnType<typeof lit<number>> | ReturnType<typeof lit<string>>;
 export declare const named: Named | undefined;
 export const listed = [lit(1), lit("a")];
