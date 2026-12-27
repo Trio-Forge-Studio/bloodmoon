@@ -3,7 +3,8 @@
 // Runs the tests of our own library under Lune, those whose path has TEXT:
 // - each `kit/NAME.spec.luau`, a function that gets all of the module `kit/NAME.luau`, those functions included that
 //   no game sees by themselves, and the folder `kit`; it can `require` each `kit/**/NAME.help.luau` as `./NAME.help`;
-// - each `golden/kit/NAME.luau` that has a NAME.ts beside it: what the compiler made of every call. Its asserts have to hold.
+// - the `golden/kit/NAME.luau` of each NAME.ts there: what the compiler made of every call. Its asserts have to hold.
+//   One that the compiler did not write yet fails.
 //   With a NAME.spec.luau too, that is run instead: a function that gets the paths of NAME.luau and of `kit`;
 // With --game, the compiler EXE makes a game of the fixtures, and they run with the functions that this game got: a function
 // that the compiler forgets to give it is only missing there.
@@ -69,8 +70,17 @@ local game = { GetService = function(_, name) return name end }
 local script = nil
 local TS = { import = function(_, _, _, _, ...) return modules["/" .. table.concat({ ... }, "/")] end }
 `;
-for (const f of listed(golden).filter(f => f.endsWith(".luau") && fs.existsSync(path.join(golden, f.replace(/luau$/, "ts"))))) {
-	const text = fs.readFileSync(made ? path.join(made.temp, "out", f) : path.join(golden, f), "utf8").replace(/^local TS = require\(.*\)$/m, "");
+for (const f of listed(golden).filter(f => f.endsWith(".ts")).map(f => f.replace(/ts$/, "luau"))) {
+	const from = made ? path.join(made.temp, "out", f) : path.join(golden, f);
+	const whole = fs.existsSync(from) ? fs.readFileSync(from, "utf8") : "";
+	if (!whole.startsWith("-- Compiled with ")) {
+		// An empty file, or one that only holds its place, would run without a word.
+		if (!`golden/kit/${f}`.includes(only)) continue;
+		failed++;
+		console.log(`FAILED golden/kit/${f}\nThe compiler did not write this one yet: node kit/golden.mjs EXE ${f.slice(0, -".luau".length)}`);
+		continue;
+	}
+	const text = whole.replace(/^local TS = require\(.*\)$/m, "");
 	const spec = path.join(golden, f.replace(/luau$/, "spec.luau"));
 	if (fs.existsSync(spec)) {
 		if (made) continue; // Its world loads the whole module.

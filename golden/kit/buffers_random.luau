@@ -1126,7 +1126,7 @@ local function readTree(data, at, depth)
 	end
 	return at, tree
 end
--- Random values of many types go into a buffer and come back, and no bytes whatever make `fromBuffer` throw.
+-- Random values of many types go into a buffer and come back, and bytes that are no good give an error of `fromBuffer`, never one of Luau.
 local seed = 1
 local function draw(most)
 	seed = (seed * 48271) % 2147483647
@@ -1234,8 +1234,8 @@ end
 local function goesThrough(name, make, pack, read)
 	local attempt = function(data, what)
 		local ok, got = pcall(read, data)
-		assert(ok, `{name}, {what}: {got}`)
-		if got == nil then
+		if not ok then
+			assert((string.find(tostring(got), ": fromBuffer: ", 1, true)) ~= nil, `{name}, {what}: {got}`)
 			return false
 		end
 		-- What can be read can be written.
