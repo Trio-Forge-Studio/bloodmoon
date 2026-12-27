@@ -4,7 +4,7 @@ import { docs, npm, profiles, repo } from "./site";
 import { version } from "./source";
 
 export const siteName = "Bloodmoon";
-export const siteDescription = "A toolchain for making Roblox games in TypeScript. It builds, finds mistakes, formats, tests and packs, in one program.";
+export const siteDescription = "A toolchain for making Roblox games in TypeScript. One program that builds, lints, formats, tests and packs.";
 
 export interface Picture {
 	path: string;

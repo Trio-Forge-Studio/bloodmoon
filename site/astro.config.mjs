@@ -24,7 +24,7 @@ export default defineConfig({
 		}),
 		starlight({
 			title: "Bloodmoon",
-			description: "A toolchain for making Roblox games in TypeScript. It builds, finds mistakes, formats, tests and packs, in one program.",
+			description: "A toolchain for making Roblox games in TypeScript. One program that builds, lints, formats, tests and packs.",
 			logo: {
 				light: "./src/assets/brand/lockup.svg",
 				dark: "./src/assets/brand/lockup-dark.svg",
