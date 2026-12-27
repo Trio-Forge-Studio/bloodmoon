@@ -57,6 +57,7 @@ pub fn Checker.object_type_rules(mut c: Checker, a: syntax.Ast, id: u32, members
 pub fn Checker.class_index_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, members: Vec<u32>) {
     if sym == NO_SYM { return }
     let own = [m for m in members if a.nodes[m].data is .MIndex { .. } && !is_static(a, m)]
+    if c.b.syms[sym].decls.len() > 1 { own.append_copy(c.ops.members[c.list_members(a, sym)].indexes) }
     if !c.goes_round(a, sym, id) { c.check_indexes(a, id, sym, c.instance_of(a, sym)) }
     c.check_static_indexes(a, id, sym)
     c.named_fit(a, members, c.indexes_of(a, c.instance_of(a, sym)), false)
@@ -462,7 +463,7 @@ priv fn Checker.twice_indexed(mut c: Checker, a: syntax.Ast, nodes: Vec<u32>) {
 
 /// Whether the member `m` is written in `sym` itself, or in the object type `id`.
 priv fn Checker.is_own(c: Checker, a: syntax.Ast, id: u32, sym: u32, m: u32) -> bool {
-    if a.nodes[id].data is .Class { .. } && c.home_of(a, m) == sym { return true }
+    if c.b.syms[sym].kind is .Class && c.home_of(a, m) == sym { return true }
     a.parent(m) == id || c.b.syms[sym].decls.contains(a.parent(m))
 }
 
@@ -493,7 +494,8 @@ priv fn Checker.check_indexes(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, 
     let bases: Vec<u32> = []
     let whole: Option<u32> = .None
     let props = c.all_props(a, ty)
-    if a.nodes[id].data is .Interface { name, .. } {
+    // One that is a class too answers only for what it writes.
+    if a.nodes[id].data is .Interface { name, .. } && !(c.b.syms[sym].kind is .Class) {
         whole = .Some(name)
         if c.t.kinds[ty].clone() is .Ref { args, .. } { bases = c.bases_of(a, sym, args) }
         // What a class has as a value beside its members: `interface I extends TypeOfC`.

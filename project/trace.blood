@@ -63,7 +63,14 @@ pub struct Trace {
     pub is_stamping: bool = false
     /// Whether the build has begun to change files, so that answers may be other ones by now.
     has_changed: bool = false
-    /// By question: answers got just before the build, for those it may ask.
+    /// Where the runtime library was copied to before anything else was read or written: its files,
+    /// and the folders around them. Only the answers about these may be other ones for that.
+    copied: Set<str> = Set.new()
+    /// A folder that was made, and nothing put in it yet.
+    made: Option<str> = .None
+    /// Whether a file was read since: from then on every change counts.
+    is_reading: bool = false
+    /// By question: answers got just before the build, for those it may ask until it changes something.
     pub ahead: Map<str, (str, Vec<str>)> = Map.new()
     /// Of files with code that the build itself wrote or removed: where they are in `asked`, and
     /// what they held before.
@@ -211,12 +218,62 @@ pub fn Trace.note_seen(mut t: Trace, path: str, answer: str, seen: Seen) {
     t.asked[i].dev = seen.dev
 }
 
+/// The build is about to change what is at `path`: a file, or a folder that it makes with `is_folder`.
+/// From then on any answer may be another one, as a link can lead there under any name.
+///
+/// The runtime library does not count when it is copied before the rest is read: a build has asked
+/// little by then, and it would ask most of its questions twice. When it has met a link, that counts too.
+/// What was asked ahead of the build is all from before the copy, and is not handed out after it.
+priv fn Trace.changes(mut t: Trace, path: str, is_folder: bool) {
+    if t.has_changed { return }
+    let at = rojo.key(rojo.clean(path))
+    let is_waiting = t.made is .Some(_)
+    let is_first = !t.is_reading && !is_waiting && !t.has_met_link()
+    if is_folder && is_first {
+        t.made = .Some(move at)
+        return
+    }
+    let is_in_made = if t.made is .Some(dir) { dir == rojo.parent(at) } else { false }
+    if is_folder || !is_runtime(path) || !(is_first || is_in_made) {
+        t.has_changed = true
+        return
+    }
+    t.made = .None
+    while t.copied.insert(at.clone()) {
+        let up = rojo.parent(at)
+        if up == at || up == "." { return }
+        at = up
+    }
+}
+
+/// Whether an answer tells of a link: a listed folder has one in it, a path is one, or it really is
+/// elsewhere. A link that was only followed ([[Ask.Behind]]) does not show; before the copy only settings
+/// are asked for like that, and the next build asks again.
+priv fn Trace.has_met_link(t: Trace) -> bool { t.asked.any({ q => q.tells_of_link() }) }
+
+priv fn Asked.tells_of_link(q: Asked) -> bool {
+    match q.ask {
+        .Names => q.names.any({ n => !(n[0..1] == "f" || n[0..1] == "d") })
+        .Kind => q.answer == "l" || q.answer == "o"
+        // Only the folder that the build was started in is asked for by a name that is not whole.
+        .Real => q.answer.starts_with("=") && rojo.is_absolute(q.path) && rojo.key(rojo.clean(q.path)) != rojo.key(rojo.clean(q.answer[1..].clone()))
+        _ => false
+    }
+}
+
+test "where a path really is tells of a link only when that is elsewhere" {
+    for q in [("/game", "=/game", false), ("/tmp/game", "=/private/tmp/game", true), ("c:/Game", "=C:\\Game", false), ("C:/Game", "=D:/Game", true), (".", "=/game", false), ("/gone", "-", false)] {
+        assert (Asked { ask: Ask.Real, path: q.0.clone(), answer: q.1.clone() }).tells_of_link() == q.2
+    }
+}
+
 /// The answer to a question that was asked before, while it cannot have changed by this build. One
 /// that someone else changes meanwhile is found by the next build, which asks again.
 priv fn Trace.said(mut t: Trace, ask: Ask, path: str) -> Option<(str, Vec<str>)> {
-    if t.has_changed { return .None }
+    if t.has_changed || t.made is .Some(_) { return .None }
+    if t.copied.len() > 0 && t.copied.contains(rojo.key(rojo.clean(path))) { return .None }
     let key = "${ask.letter()}$path"
-    if !t.at.contains(key) && t.ahead.get_view(key) is .Some(a) && a.0 != "!" { t.note(ask, path, a.0.clone(), a.1.clone()) }
+    if !t.at.contains(key) && t.copied.len() == 0 && t.ahead.get_view(key) is .Some(a) && a.0 != "!" { t.note(ask, path, a.0.clone(), a.1.clone()) }
     let i = t.at.lookup(key)?
     // Why else it failed is not in the notes.
     if t.asked[i].answer == "!" { return .None }
@@ -380,7 +437,7 @@ pub layer Traced(move state: std.sync.Shared<std.sync.Mutex<Trace>>): std.sys.Fs
     }
     fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
         if how != std.sys.OpenHow.Truncate { tear(state) }
-        changing(state)
+        changing(state, path, false)
         let file = std.sys.Fs.open(path, how)?
         let number = file.borrow().raw_fd()
         std.sync.Shared.with_mutex(state) { mut t => t.note_open(number, path) }
@@ -402,11 +459,11 @@ pub layer Traced(move state: std.sync.Shared<std.sync.Mutex<Trace>>): std.sys.Fs
     }
     fn make_dir_all(path: str) fails { std.sys.IoError } {
         // What is put in it is noted, and nothing makes one to leave it empty.
-        changing(state)
+        changing(state, path, true)
         std.sys.Fs.make_dir_all(path)?
     }
     fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } {
-        changing(state)
+        changing(state, path, true)
         std.sys.Fs.create_dir_mode(path, mode)?
     }
     // Nothing here uses the rest.
@@ -523,9 +580,9 @@ priv fn said(state: view std.sync.Shared<std.sync.Mutex<Trace>>, ask: Ask, path:
 /// The entries of a folder, as far as they are noted.
 priv fn entries_of(names: Vec<str>) -> Vec<std.sys.DirEntry> { [std.sys.DirEntry { name: n[1..].clone(), kind: letter_kind(n[0..1].clone()) } for n in names] }
 
-/// Says that the build begins to change files.
-priv fn changing(state: view std.sync.Shared<std.sync.Mutex<Trace>>) {
-    std.sync.Shared.with_mutex(state) { mut t => { t.has_changed = true } }
+/// As [[Trace.changes]].
+priv fn changing(state: view std.sync.Shared<std.sync.Mutex<Trace>>, path: str, is_folder: bool) {
+    std.sync.Shared.with_mutex(state) { mut t => t.changes(path, is_folder) }
 }
 
 /// Whether nothing read the file at `path` yet, and stamps are asked for.
@@ -536,6 +593,7 @@ priv fn is_to_stamp(state: view std.sync.Shared<std.sync.Mutex<Trace>>, path: st
 priv fn note_text(state: view std.sync.Shared<std.sync.Mutex<Trace>>, path: str, answer: str, seen: Option<Seen>) {
     std.sync.Shared.with_mutex(state) { mut t => {
         t.note(Ask.Text, path, answer, [])
+        if t.copied.len() > 0 && !is_runtime(path) { t.is_reading = true }
         if seen is .Some(s) { t.note_seen(path, answer, s) }
     } }
 }
@@ -547,7 +605,7 @@ priv fn missed(state: view std.sync.Shared<std.sync.Mutex<Trace>>, ask: Ask, pat
 
 priv fn wrote(state: view std.sync.Shared<std.sync.Mutex<Trace>>, path: str, holds: str) {
     std.sync.Shared.with_mutex(state) { mut t => {
-        t.has_changed = true
+        t.changes(path, false)
         t.note_write(path, holds)
     } }
 }
