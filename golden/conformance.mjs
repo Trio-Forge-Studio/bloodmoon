@@ -127,6 +127,7 @@ const refresh = async () => {
 	const guessed = Object.keys(typed).filter(f => typed[f].some(e => /^TS(2304|2552|2874|2879)$/.test(e.code)));
 	if (guessed.length > 0) Object.assign(typed, await ofProject(config, { each: true, files: guessed.map(f => path.join(suite, f)) }));
 	process.env.SEVEN = path.join(root, "oracle/seven/suite.json");
+	fs.mkdirSync(path.dirname(process.env.SEVEN), { recursive: true });
 	fs.writeFileSync(process.env.SEVEN, JSON.stringify(Object.fromEntries([...sources, ...cases].map(f => [`tests/src/${f}`, typed[`src/${f}`] ?? []]))));
 
 	fs.rmSync(wantedDir, { recursive: true, force: true });
