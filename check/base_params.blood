@@ -1,0 +1,78 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// A class whose base is an intersection: `declare const B: (new (x: C["p"]) => {}) & (new () => {})`
+// with `class C extends B`. TypeScript looks whether two of its constructors are the same, for which
+// it has to know whether their last parameters take `void`, and so asks for the types of those while
+// the class has no base yet.
+
+/// A parameter of a signature whose written type is being read.
+@derive(Copy)
+pub struct ParamRead {
+    pub sig: u32
+    pub at: u64
+    /// The type asks for itself.
+    pub circular: bool = false
+}
+
+/// Reads what comparing the constructors of `ctor`, which the class `sym` extends, asks for. Whether that
+/// leads back to the class, which is told then.
+pub fn Checker.base_leads_back(mut c: Checker, a: syntax.Ast, sym: u32, ctor: u32) -> bool {
+    if !(c.t.kinds[ctor] is .Inter(_)) { return false }
+    let sigs = c.news_of(a, ctor)
+    if sigs.len() < 2 { return false }
+    for s in sigs {
+        let open = c.ops.param_reads.find_index({ r => r.sig == s })
+        // The last one that has to be given.
+        let last: u64 = 0
+        for i in 0..c.t.sigs[s].params.len() {
+            if !c.t.sigs[s].params[i].opt && !c.t.sigs[s].params[i].rest { last = i + 1 }
+        }
+        if open is .Some(i) {
+            // It was asked for first, and is what led to the class.
+            c.ops.param_reads[i].circular = true
+            last = c.ops.param_reads[i].at
+        } else {
+            let _ = c.min_args(a, s)
+            if last == 0 { continue }
+            last -= 1
+            // The type may be known since something else asked for it, which did not need the base here.
+            if !c.is_base_circular(sym) && !c.takes_member(a, c.t.sigs[s].node, last, sym) { continue }
+        }
+        let decl = c.b.syms[sym].decls[0]
+        if param_node(a, c.t.sigs[s].node, last) is .Some(p) && a.nodes[p].data is .Param { name, .. } { c.annotated_by_itself(p, a.text(name)) }
+        c.report(decl, 2310, "Type '${c.class_name(a, sym)}' recursively references itself as a base type.")
+        return true
+    }
+    false
+}
+
+/// Whether the parameter `i` of `func` is written as what the class `sym` holds, whose members are asked for then.
+priv fn Checker.takes_member(c: Checker, a: syntax.Ast, func: u32, i: u64, sym: u32) -> bool {
+    let .Some(p) = param_node(a, func, i) else { return false }
+    let .Param { ty: .Some(ty), .. } = a.nodes[p].data else { return false }
+    c.reads_member(a, ty, sym)
+}
+
+priv fn Checker.reads_member(c: Checker, a: syntax.Ast, ty: u32, sym: u32) -> bool {
+    match a.nodes[ty].data {
+        .TParen(inner) | .TReadonly(inner) | .TArray(inner) => c.reads_member(a, inner, sym)
+        .TUnion(items) | .TInter(items) => items.any({ t => c.reads_member(a, t, sym) })
+        .TKeyof(of) => c.b.of[of] == sym && a.nodes[of].data is .TName { .. }
+        .TIndex { object, index } => (c.b.of[object] == sym && a.nodes[object].data is .TName { .. }) || c.reads_member(a, object, sym) || c.reads_member(a, index, sym)
+        _ => false
+    }
+}
+
+/// The parameter `i` of `func`, `this` not counted.
+priv fn param_node(a: syntax.Ast, func: u32, i: u64) -> Option<u32> {
+    let .Func { params, .. } = a.nodes[func].data else { return .None }
+    let at: u64 = 0
+    for p in params {
+        let .Param { name, .. } = a.nodes[p].data else { continue }
+        if a.nodes[name].data is .This { continue }
+        if at == i { return .Some(p) }
+        at += 1
+    }
+    .None
+}

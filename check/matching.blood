@@ -36,6 +36,11 @@ pub struct Matching {
     /// The targets that one of `params` occurs in, of those looked at so far.
     open: Map<u32, bool> = Map.new()
     depth: u64 = 0
+    /// The sources and the targets whose members are being matched, the last one last.
+    from: Vec<u32> = []
+    to: Vec<u32> = []
+    /// Which of the two go on forever.
+    wide: u8 = 0
     /// The references whose arguments are being matched.
     refs: Vec<(u32, u32)> = []
     /// The target the matching started with.
@@ -349,7 +354,7 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         return
     }
     if want is .Cond { .. } {
-        if enter(source, target, mut m) is .Some(outer) {
+        if c.begin_pair(a, source, target, mut m) is .Some(outer) {
             c.match_cond(a, source, target, mut m)
             leave(source, target, outer, mut m)
         }
@@ -385,34 +390,53 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         source = c.apparent(a, source)
         if !(c.t.kinds[source] is .Ref { .. }) { return }
     }
-    if enter(source, target, mut m) is .Some(outer) {
+    if c.is_tuple_alike(source, target) && m.depth < 20 {
+        // Their arguments are matched as those of two `Box`es are: they are not among what goes on forever.
+        m.depth += 1
+        c.match_objects(a, source, target, mut m)
+        m.depth -= 1
+        return
+    }
+    if c.begin_pair(a, source, target, mut m) is .Some(outer) {
         c.match_objects(a, source, target, mut m)
         leave(source, target, outer, mut m)
     }
 }
 
+/// What to go back to after a pair.
+@derive(Copy)
+struct Entered { best: i64, wide: u8 }
+
 /// Starts on a pair, unless it was matched before. Answers what `leave` needs.
-priv fn enter(source: u32, target: u32, mut m: Matching) -> Option<i64> {
+priv fn Checker.begin_pair(mut c: Checker, a: syntax.Ast, source: u32, target: u32, mut m: Matching) -> Option<Entered> {
     let key = (source, target)
     if m.visited.lookup(key) is .Some(known) {
         m.best = std.num.min(m.best, known)
         return .None
     }
-    // A type that goes on forever is cut where TypeScript would call it deeply nested.
-    if m.depth > 20 {
-        m.best = CIRCULAR
-        return .None
-    }
     m.visited.insert(key, CIRCULAR)
-    let outer = m.best
+    let outer = Entered { best: m.best, wide: m.wide }
     m.best = NONE
     m.depth += 1
+    m.from.push(source)
+    m.to.push(target)
+    if m.wide & FROM_SIDE == 0 && c.nests_among(a, source, m.from) { m.wide |= FROM_SIDE }
+    if m.wide & TO_SIDE == 0 && c.nests_among(a, target, m.to) { m.wide |= TO_SIDE }
+    // Where both go on forever nothing more is found. Not every such pair shows itself here, so the depth ends it too.
+    if m.wide == BOTH_SIDES || m.depth > 20 {
+        m.best = CIRCULAR
+        leave(source, target, outer, mut m)
+        return .None
+    }
     .Some(outer)
 }
 
-priv fn leave(source: u32, target: u32, outer: i64, mut m: Matching) {
+priv fn leave(source: u32, target: u32, outer: Entered, mut m: Matching) {
     m.visited.insert((source, target), m.best)
-    m.best = std.num.min(m.best, outer)
+    m.best = std.num.min(m.best, outer.best)
+    m.wide = outer.wide
+    m.from.truncate(m.from.len() - 1)
+    m.to.truncate(m.to.len() - 1)
     m.depth -= 1
 }
 
@@ -782,9 +806,17 @@ priv fn Checker.solve(mut c: Checker, a: syntax.Ast, given: u32, held: u32, slot
     if c.ops.unmapping >= UNMAP_DEPTH { return UNKNOWN }
     let key = "$given,$held,$slot,${c.ops.unmapping}"
     if c.ops.solved.lookup(key) is .Some(known) { return known }
+    // What a function gives may ask for the call it is given to, which then knows nothing of it yet:
+    // `const $ = scope({ b: () => $.type("a") })`.
+    let same = "$given,$held,$slot"
+    let calls = c.f.calling.len()
+    if c.ops.solving.lookup(same) is .Some(begun) && begun < calls { return UNKNOWN }
+    let outer = c.ops.solving.lookup(same)
+    c.ops.solving.insert(same.clone(), calls)
     c.ops.unmapping += 1
     let out = c.solve_now(a, given, held, slot)
     c.ops.unmapping -= 1
+    if outer is .Some(before) { c.ops.solving.insert(same, before) } else { let _ = c.ops.solving.remove(same) }
     c.ops.solved.insert(key, out)
     out
 }
@@ -830,8 +862,15 @@ pub fn Checker.unmapped(mut c: Checker, a: syntax.Ast, source: u32, given_target
         let elem = c.element_type(a, source) ?? ANY
         return .Some(c.array_of(c.solve(a, elem, held, slot)))
     }
+    // `Deep<A>` of an `interface A { a: A }` comes back to the same two: what it is made of holds itself. Only
+    // where no type parameter is in it, which somebody might put a type for, all the way round.
+    let key = "$source,$target,$of"
+    if c.ops.undoing.lookup(key) is .Some(begun) { return .Some(begun) }
     let props = c.all_props(a, source)
     let indexes = c.indexes_of(a, source)
+    // TypeScript makes the types of the properties when they are asked for, but that of an index signature at once.
+    let place: Option<u32> = if indexes.len() == 0 && c.t.is_closed(source) { .Some(c.t.object(Shape {})) } else { .None }
+    if place is .Some(made) { c.ops.undoing.insert(key.clone(), made) }
     let out = Shape {}
     for p in props {
         let from = c.read_type(p)
@@ -841,6 +880,11 @@ pub fn Checker.unmapped(mut c: Checker, a: syntax.Ast, source: u32, given_target
     }
     for i in indexes {
         if i.key == STR { add_index(mut out, Index { key: STR, ty: c.solve(a, i.ty, held, slot), readonly: i.readonly }) }
+    }
+    if place is .Some(made) && c.t.kinds[made] is .Object(shape) {
+        let _ = c.ops.undoing.remove(key)
+        c.t.shapes[shape] = move out
+        return place
     }
     .Some(c.t.object(move out))
 }

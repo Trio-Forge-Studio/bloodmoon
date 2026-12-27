@@ -55,7 +55,7 @@ pub fn Checker.identifier(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
     let lib = c.b.syms[sym].lib
     let name = c.b.syms[c.own_symbol(id)].name.clone()
     c.too_early(a, id, sym)
-    if c.in_own_pattern(a, id, sym) { return ANY }
+    if c.in_own_pattern(a, id, sym) { return if is_passed_on(a, id) { PATTERN_ANY } else { ANY } }
     let raw = c.symbol_type(a, sym)
     if sym == c.b.arguments { return raw }
     if kind is .Func | .Class | .Namespace | .Module | .Enum | .ConstEnum | .EnumMember || c.meets_later(raw) { return raw }
@@ -99,6 +99,13 @@ pub fn Checker.identifier(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
             if !c.unsure() {
                 if c.declared_name(a, id) is .Some(declared) { c.report(declared, 7034, "Variable '$name' implicitly has type '$whole' in some locations where its type cannot be determined.") }
                 c.report(id, 7005, "Variable '$name' implicitly has an '$whole' type.")
+            } else if c.fl.effecting > 0 && found == c.auto_array && c.i.patterns.len() == 0 {
+                // `if (!seen.some(f)) seen.push(x)` in a loop: what the call says of `seen` is asked while
+                // only the empty array before the loop is known. TypeScript tells of it all the same.
+                if a.nodes[decl].data is .Decl { name: declared, .. } {
+                    c.fl.kept.push(Diag { node: declared, code: 7034, text: "Variable '$name' implicitly has type '$whole' in some locations where its type cannot be determined." })
+                }
+                c.fl.kept.push(Diag { node: id, code: 7005, text: "Variable '$name' implicitly has an '$whole' type." })
             }
             return c.settled_auto(found)
         }
