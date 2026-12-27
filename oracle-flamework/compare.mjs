@@ -3,7 +3,7 @@
 // packages, and compares what comes out: the TypeScript Flamework leaves, its `flamework.build`
 // and the Luau. `blood test` does it without the packages of Flamework, which some fixtures import.
 // Needs `node oracle-flamework/setup.mjs` once, and a built `bloodmoon.exe`. Exits with 1 when
-// something Bloodmoon made is different; what it refuses is only listed.
+// something Bloodmoon made is different, or it refuses one.
 import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -65,4 +65,4 @@ for (const name of names) {
 }
 clean();
 console.log(`${same} of ${names.length} the same, ${different} different`);
-process.exit(different ? 1 : 0);
+process.exit(same === names.length ? 0 : 1);

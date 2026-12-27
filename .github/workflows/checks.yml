@@ -189,7 +189,27 @@ jobs:
             echo "Against main, $MAIN"
             against=(--against order.json)
           fi
-          node oracle/order.mjs --compare --save order.json "${against[@]}"
+          node oracle/order.mjs --compare --strict --save order.json "${against[@]}"
+      # The `.d.ts` file of each fixture, by both. What Bloodmoon does not write yet stands in oracle/known.txt.
+      - run: node oracle/declarations.mjs --compare
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          BLOODMOON: ${{ github.workspace }}/bloodmoon
+      # `blood test` holds Bloodmoon to golden/*.luau. This holds those files to the judge, so that none is edited by hand or
+      # old. The refused cases, which take longer, are asked again once a day (typescript-7.yml).
+      - name: Is the Luau of the fixtures what the judge makes?
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          names=$(cd golden && ls *.ts *.tsx | sed -E 's/\.tsx?$//')
+          node golden/refresh.mjs $names
+          git add --intent-to-add golden/*.luau
+          git diff --exit-code -- 'golden/*.luau' ':!golden/*/*'
+      # What Flamework's transformer leaves of a file, its guards and its lists, with the real packages of Flamework.
+      - name: node oracle-flamework/compare.mjs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          node oracle-flamework/setup.mjs
+          node oracle-flamework/compare.mjs
       # TypeScript's own tests, each a program of its own: they show wide changes of the checker that no
       # fixture and no public project does. Held against main as the order of the types is. What
       # roblox-ts makes of them is known from golden/typescript-theirs.txt.

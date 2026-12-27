@@ -1,7 +1,7 @@
 // node oracle/order.mjs FILE.ts...        the unions of each file and where their members come from
 // node oracle/order.mjs --compare [-v] [FILE.ts...]
 // node oracle/order.mjs --compare --five [-v] [--moments] [FILE.ts...]
-// node oracle/order.mjs --compare [--save RESULT.json] [--against RESULT.json] [--jobs N] [FILE.ts...]
+// node oracle/order.mjs --compare [--save RESULT.json] [--against RESULT.json] [--strict] [--jobs N] [FILE.ts...]
 //
 // TypeScript 7.1.2 sorts the members of a union by what they are. That order is read in `.d.ts` files, in errors and in
 // the guards Flamework writes. The second form checks each file with both compilers and says how many unions have their
@@ -15,7 +15,8 @@
 // unions now (its version moved, or the declarations) is told apart and is never worse; nor is
 // a type made at another moment. With either of them several files are checked side by side, as many
 // as there are cores and memory for, or `--jobs`. The exit code is 1 when a fixture got worse,
-// and 2 when the comparison could not be made.
+// and 2 when the comparison could not be made. With `--strict` it is 1 too when a union is in another order, or
+// Bloodmoon fails on a file, and oracle/known.txt does not say so, or says so of a file that is right.
 //
 // The order is that of TypeScript 7.1.2, which does not tell when a type was made: so it is asked of the 6.0.3 of
 // oracle-7/six.cjs, which `oracle-7/order.mjs` holds to 7.1.2 itself. Run oracle-7/setup.mjs first. `--five` compares with the
@@ -33,6 +34,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import Module, { createRequire } from "node:module";
 import { Worker, isMainThread, parentPort } from "node:worker_threads";
+import { nameOf, unknown } from "./known.mjs";
 import { typeWriter } from "./same_type.mjs";
 
 const here = import.meta.dirname;
@@ -86,8 +88,9 @@ const { MacroManager } = require(path.join(here, "node_modules/roblox-ts/out/TST
 const comparing = args.includes("--compare");
 const verbose = args.includes("-v");
 const tracing = args.includes("--moments");
+const strict = args.includes("--strict");
 const fixtures = dir => fs.readdirSync(dir).filter(f => /\.tsx?$/.test(f) && !f.endsWith(".d.ts")).map(f => path.join(dir, f));
-if (counting && !comparing) throw new Error("--save and --against need --compare");
+if ((counting || strict) && !comparing) throw new Error("--save, --against and --strict need --compare");
 const asked = args.filter(a => !a.startsWith("-"));
 const files = asked.length > 0 ? asked.map(f => path.resolve(f)) : [...fixtures(golden), ...fixtures(path.join(golden, "declarations")), ...(seven ? fixtures(path.join(here, "../oracle-7/order")) : [])];
 
@@ -370,9 +373,6 @@ async function compareAll(done) {
 	);
 }
 
-/** The name of a fixture in a saved result, the same on every machine. */
-const nameOf = file => path.relative(path.join(here, ".."), file).replaceAll("\\", "/");
-
 const FORMAT = 1;
 
 function readResult(file) {
@@ -452,8 +452,8 @@ async function main() {
 		all.push(counted);
 		now[nameOf(file)] = counted;
 		details.set(nameOf(file), lines);
-		// Against a result, only what got worse is told in full, unless one asks for all of it.
-		for (const line of before && !verbose ? moments : [...moments, ...lines]) console.log(line);
+		// Against a result, only what got worse is told in full, unless one asks for all of it, or none may be wrong.
+		for (const line of before && !verbose && !strict ? moments : [...moments, ...lines]) console.log(line);
 	});
 	const sum = of => all.reduce((n, c) => n + of(c), 0);
 	const same = sum(c => c.same);
@@ -461,7 +461,9 @@ async function main() {
 	const worse = before ? judge(before, now, details) : 0;
 	console.log(`${same} of ${same + sum(c => c.apart.length)} unions in order, ${all.filter(c => !c.failed && c.apart.length === 0).length} of ${files.length} files; ${sum(c => c.unmatched.length)} unions that Bloodmoon has no equal of; ${types - sum(c => c.moved)} of ${types} types in place`);
 	if (saving) writeResult(saving, now);
-	if (worse > 0) process.exitCode = 1;
+	const wrong = new Map(Object.entries(now).filter(([, c]) => c.failed || c.apart.length > 0).map(([name, c]) => [name, c.failed ? "refused" : "order"]));
+	const news = strict ? unknown("order", wrong, Object.keys(now), asked.length === 0) : 0;
+	if (worse + news > 0) process.exitCode = 1;
 }
 
 if (isMainThread) await main();

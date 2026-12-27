@@ -57,7 +57,8 @@ Lowering reads those types, so a difference there is often wrong Luau elsewhere.
 node, name it in `syntax/dump.blood` and there. `node oracle/declarations.mjs --compare [FILE.ts]` does
 it for the `.d.ts` files of `dts/`. `node oracle/order.mjs --compare [FILE.ts]` does it for the
 order of a union's members, which TypeScript 7.1.2 sorts by what they are, not by when they were made. With `--save FILE` it keeps
-the counts, and `--against FILE` says which fixtures got worse, better or stayed, and exits with 1 when one got worse.
+the counts, and `--against FILE` says which fixtures got worse, better or stayed, and exits with 1 when one got worse. The queue
+runs it with `--strict`: every union has to be in order, but for what `oracle/known.txt` names with its reason.
 The errors that `types.mjs` shows are those of 6.0.3: `node oracle-7/types.mjs --errors oracle/tsconfig.json FILE.ts` has those of 7.1.2.
 
 A union keeps its members by number, so `parts` gives them in the order they were made. Where the order shows, in a text, a
@@ -105,8 +106,9 @@ you start, and use `blood test -k TEXT` while working.
   - "blood check, lint, test", on Linux, with `golden/run.mjs`; the only one that runs for a pull
     request before the queue, at each push.
   - "same as roblox-ts": `golden/conformance.mjs`, `benchmark/check.mjs`, `golden/fuzz/forms.mjs` on a share of its cases, `oracle/files.mjs`, red when the files of
-    a project are in another order than TypeScript has them, `oracle/order.mjs`, red when
-    the unions of a fixture are in a worse order than on `main`, and `golden/typescript.mjs --check`, red
+    a project are in another order than TypeScript has them, `oracle/order.mjs --strict`, red when
+    a union of a fixture is in another order than TypeScript's, `oracle/declarations.mjs --compare` and `oracle-flamework/compare.mjs`,
+    red when a fixture is refused or differs, `golden/refresh.mjs` on the fixtures, red when their Luau is not the judge's, and `golden/typescript.mjs --check`, red
     when one of TypeScript's own tests comes out worse than there.
   - "Windows": a build and `blood test`.
 - GitHub runs 20 jobs at once for all of us, and the queue waits with the rest: push when a step is

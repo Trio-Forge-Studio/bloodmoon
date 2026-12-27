@@ -3,9 +3,9 @@
 // node oracle/declarations.mjs --compare [FILE.ts...]
 //
 // The last form prints where `bloodmoon --declarations FILE.ts` differs from the first form, for
-// the given files or for every fixture in golden/ and golden/declarations/. What Bloodmoon refuses to write is not a
-// difference; it is counted. It runs ../bloodmoon.exe, or $BLOODMOON: build it first with
-// `blood build --dev -o bloodmoon.exe`.
+// the given files or for every fixture in golden/ and golden/declarations/. The exit code is 1 when one differs or is
+// refused that oracle/known.txt does not name, or when that names one that is right. It runs ../bloodmoon.exe, or
+// $BLOODMOON: build it first with `blood build --dev -o bloodmoon.exe`.
 //
 // Of a FILE.d.ts it is what roblox-ts puts in the output of a project that has declarations.
 import "../oracle-7/on-six.mjs";
@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { nameOf, unknown } from "./known.mjs";
 
 const here = import.meta.dirname;
 const ts = createRequire(path.join(here, "node_modules/roblox-ts/package.json"))("typescript");
@@ -56,6 +57,7 @@ const exe = process.env.BLOODMOON ?? path.join(here, "../bloodmoon.exe");
 let same = 0;
 let refused = 0;
 let differing = 0;
+const wrong = new Map();
 for (const file of files) {
 	const theirs = declarations(file);
 	const name = path.relative(process.cwd(), file);
@@ -72,6 +74,7 @@ for (const file of files) {
 	if (run.status !== 0) {
 		console.log(`# ${name}: refused\n${(run.stderr || String(run.error)).trim().split("\n").map(l => `  ${l}`).join("\n")}`);
 		refused += 1;
+		wrong.set(nameOf(file), "refused");
 		continue;
 	}
 	if (run.stdout === theirs) {
@@ -79,6 +82,7 @@ for (const file of files) {
 		continue;
 	}
 	differing += 1;
+	wrong.set(nameOf(file), "differs");
 	console.log(`# ${name}`);
 	const [x, y] = [theirs.split("\n"), run.stdout.split("\n")];
 	let shown = 0;
@@ -88,4 +92,7 @@ for (const file of files) {
 		shown += 1;
 	}
 }
-if (comparing) console.log(`${same} the same, ${refused} refused, ${differing} differ`);
+if (comparing) {
+	console.log(`${same} the same, ${refused} refused, ${differing} differ`);
+	if (unknown("declarations", wrong, files.map(nameOf), args.length === 0) > 0) process.exitCode = 1;
+}
