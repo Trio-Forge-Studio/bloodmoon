@@ -207,6 +207,8 @@ pub fn Lower.export_value(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
     if a.nodes[expr].data is .Ident(_) && l.c.b.uses.lookup(expr) is .None && sym != check.NO_SYM && l.is_mutable(sym) {
         l.refuse(id, rbxts.NO_EXPORT_ASSIGNMENT_LET)
     }
+    // roblox-ts asks where the member was written: `o.x` is of a `let` when the object it is written in is.
+    if l.is_let_member(a, expr) { l.refuse(id, rbxts.NO_EXPORT_ASSIGNMENT_LET) }
     // A type leaves nothing.
     let seen: Vec<(u32, str)> = []
     let t = l.c.b.exported(file.to_u32(), if equals { check.EQUALS } else { "default" }, mut seen)
@@ -219,6 +221,14 @@ pub fn Lower.export_value(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
     l.exports_whole = true
     let all = a.children(a.files[file].root)
     if all[all.len() - 1] == id { done.push(.Return([move value])) } else { done.push(.Local { names: [luau.name("exports")], values: [move value] }) }
+}
+
+/// Whether `id` is `x.name` for a member that was written inside a `let`. TypeScript does not say
+/// where one that a mapped type makes was written.
+priv fn Lower.is_let_member(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let .Member { object, name, .. } = a.nodes[id].data else { return false }
+    let from = l.c.non_null(l.type_of(a, object))
+    l.c.prop(a, from, name) is .Some(p) && !p.mapped && stands_in_let(a, p.decl)
 }
 
 /// Finds the names an importer must see change: `exports.x` stands for each everywhere.
