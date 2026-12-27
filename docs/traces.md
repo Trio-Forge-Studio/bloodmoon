@@ -100,7 +100,8 @@ A build without `--traces` takes the folder away again. Otherwise the lines in i
 
 ## Limits
 
-- The line is that where the statement begins. In a long chain of calls over several lines it is the first one.
+- The line is that where the statement begins, or the expression of an arrow function without a block. In a long chain of calls over several
+  lines, or in a large element of React, it is the first one.
 - Two files can end up as scripts of the same name in the same place. A place in one of those stays as it is, and the command says why.
 - A script that the game clones to another place has a name that no project file knows. It stays as it is.
 - Errors in packages stay as they are: their Luau is what their authors wrote.
