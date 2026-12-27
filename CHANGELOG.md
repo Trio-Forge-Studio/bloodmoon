@@ -36,6 +36,10 @@
 
 ### Fixed
 
+- **After an update of a package, a project with Flamework gets the right Luau.** Since alpha.6, a build that went on from the last one, with
+  `--watch` or with `"incremental": true`, did not count that the declarations of a package had changed. Files that use the package could keep
+  their old Luau, such as a call with `.` where it now takes `:`, and an error could go unsaid. The first build with this version makes everything
+  anew. Before it, delete the output folder after you update a package, and start `--watch` again.
 - **`keyof` of a list or a tuple, and a spread of one, are right also where the code that uses them is read before the types.** That
   is so when it stands above them in the file, and can be so when two files import each other, wherever the types stand there. With
   `type Pair = [number, 4]; type Key = keyof Pair;` below it, `const key: Key = "size"` was refused with TS2322, "not assignable to
