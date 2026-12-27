@@ -62,7 +62,8 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 `bloodmoon/maths/random` is a file of the package `bloodmoon`, `maths/random.d.ts`, so TypeScript, editors and `project/find.blood`
 find it like any other. Only its declarations are there. The Luau, `kit/maths/random.luau`, is in the program: after a change,
 `node kit/write.mjs` puts it into `kit/source_maths_random.blood`, and `node kit/run.mjs` runs its tests under Lune. A folder has a module of its
-own: `bloodmoon/maths` is `kit/maths/index.d.ts` with `kit/maths/init.luau`, and `bloodmoon` itself `kit/index.d.ts` with `kit/init.luau`.
+own: `bloodmoon/maths` is `kit/maths/index.d.ts` with `kit/maths/init.luau`, and `bloodmoon` itself `kit/index.d.ts` with `kit/init.luau`. Declarations without Luau of their own belong to the folder above:
+`maths/spline/catmull-rom.d.ts` to `maths/spline/init.luau`.
 
 `golden/kit/NAME.ts` has the calls as people write them, and `NAME.luau` what becomes of them. `blood test` compares,
 `node kit/golden.mjs EXE` writes them anew, and `node kit/run.mjs` runs them.

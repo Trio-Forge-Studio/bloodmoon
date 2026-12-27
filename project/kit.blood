@@ -22,6 +22,24 @@ pub fn kit_dir(path: str) -> str {
     if at is .Some(start) { path[0..start + mark.len() - 1].clone() } else { "" }
 }
 
+/// The module that has the Luau of the declarations `name`: its own, or that of the nearest folder above it which has some.
+/// So `maths/spline/catmull-rom` and its like share what is in `maths/spline/init`.
+priv fn with_luau(name: str) -> str {
+    let all = kit.modules()
+    let at = name.clone()
+    while !all.contains(at) {
+        let up = rojo.parent(at)
+        if up == at || up == "." || up == "" { return name.clone() }
+        at = up
+        if all.contains("$at/init") { return "$at/init" }
+    }
+    at
+}
+
+test "declarations without Luau of their own are of the folder above" {
+    assert with_luau("maths/random") == "maths/random" && with_luau("other/thing") == "other/thing" && with_luau("thing") == "thing"
+}
+
 /// Finds the modules of the library among the files of `p`. `dir` is the package's folder.
 pub fn Router.find_kit(mut r: Router, site: Site, p: Program, dir: str) needs { std.sys.Fs } {
     r.include = site.include.clone()
@@ -40,7 +58,7 @@ pub fn Router.find_kit(mut r: Router, site: Site, p: Program, dir: str) needs { 
         if !f.path.ends_with(".d.ts") || !rojo.is_under(f.path, dir) { continue }
         let name = f.path[dir.len() + 1..f.path.len() - ".d.ts".len()].clone()
         // The folder's own module, whose Luau has to be the folder in Roblox too.
-        if name == "index" || name.ends_with("/index") { name = "${name[0..name.len() - "index".len()]}init" }
+        name = if name == "index" || name.ends_with("/index") { "${name[0..name.len() - "index".len()]}init" } else { with_luau(name) }
         r.kit.insert(f.path.clone(), (move name, why.clone()))
     }
 }
