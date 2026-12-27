@@ -1,4 +1,4 @@
-# From an error in the game to the line of TypeScript: the design
+# From an error in the game to the line of TypeScript
 
 An error in a running game names the Luau that Bloodmoon wrote. You wrote TypeScript. This is what you get instead:
 
@@ -24,9 +24,9 @@ Stack End
 
 | | What you do | What comes | State |
 |---|---|---|---|
-| 1 | `npx bloodmoon trace`, and paste the error | The same text with the places in TypeScript | First piece |
-| 2 | `npx bloodmoon trace --save lines.json` when you publish, later `--map lines.json` | The same for the version that players have, however much you changed since | First piece |
-| 3 | `npx bloodmoon -w --traces` | The game itself prints the error with its places in TypeScript, in Studio and on live servers | Second piece |
+| 1 | `npx bloodmoon trace`, and paste the error | The same text with the places in TypeScript | Done |
+| 2 | `npx bloodmoon trace --save lines.json` when you publish, later `--map lines.json` | The same for the version that players have, however much you changed since | Done |
+| 3 | `npx bloodmoon -w --traces` | The game itself prints the error with its places in TypeScript, in Studio and on live servers | Done, not tried in Studio yet |
 
 Without these, nothing changes: the Luau is that of roblox-ts byte for byte, there are no more files, and a build does no more work.
 
