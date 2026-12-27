@@ -58,11 +58,21 @@ Module.prototype._compile = function (text, file, ...rest) {
 	const at = "function getPreEmitDiagnostics(program, sourceFile, cancellationToken) {";
 	change(at, `${at}
   const own = ofSix(program, sourceFile, cancellationToken);
-  const said = sourceFile && errorsOfSeven(sourceFile.fileName);
+  let said = sourceFile && errorsOfSeven(sourceFile.fileName);
   if (!said) return own;
   // What a transformer made of a file has other errors than its source, and 7.1.2 doesn't see it. Those of the source go first.
-  if (said.length === 0 && sys.readFile(sourceFile.fileName) !== sourceFile.text) return own;
-  return [...own.filter(d => d.category !== 1), ...said.map(e => ({ file: sourceFile, start: e.start, length: e.length, category: 1, code: +e.code.slice(2), messageText: e.text }))];
+  const changed = sys.readFile(sourceFile.fileName) !== sourceFile.text;
+  if (said.length === 0 && changed) return own;
+  // Where the transformer took all errors away, those are gone that 6.0.3 has of the source too: $nameof(names) in names itself.
+  if (changed && !own.some(d => d.category === 1)) {
+    const before = createProgram(program.getRootFileNames(), program.getCompilerOptions());
+    const known = new Set(ofSix(before, before.getSourceFile(sourceFile.fileName), cancellationToken).map(d => d.start + " " + d.code));
+    said = said.filter(e => !known.has(e.start + " " + e.code.slice(2)));
+  }
+  // What is wrong with the settings, with a library or with a declaration that is to be written stays what 6.0.3 says.
+  const declared = getEmitDeclarations(program.getCompilerOptions()) ? new Set(program.getDeclarationDiagnostics(sourceFile, cancellationToken).map(d => d.start + " " + d.code)) : new Set();
+  const stays = d => d.category !== 1 || d.file !== sourceFile || declared.has(d.start + " " + d.code);
+  return [...own.filter(stays), ...said.map(e => ({ file: sourceFile, start: e.start, length: e.length, category: 1, code: +e.code.slice(2), messageText: e.text }))];
 }
 function errorsOfSeven(name) {
   const from = process.env.SEVEN;
