@@ -6,7 +6,7 @@ const STARTS = ["let i = 0", "let i = 1", "let i = -1", "let i = 10", "let i = n
 const TESTS = ["i < 10", "i <= 10", "i > 0", "i >= 0", "i !== 10", "10 > i", "0 <= i", "i < n", "i < xs.size()", "i <= xs.size()", "i < K", "i < 5 + 5", "(i < 10)", "i < 10 && c", "!(i > 9)", "i < 9.5", "i < -3", "true", "", "i < use()", "i < (10 as number)"];
 const STEPS = ["i++", "++i", "i--", "--i", "i += 2", "i -= 2", "i = i + 1", "i = 1 + i", "i = i - 1", "i = 1 - i", "i += n", "i += K", "i += 0", "i += -1", "i -= -1", "i += 0.5", "i *= 2", "(i++)", "i++, n++", "", "i += 1 + 1", "i = i + 1 as number", "i += (2)"];
 const BODIES = {
-	"read": "use(i);", "closure": "use(() => i);", "written": "i += 1; use(i);", "written in a closure": "use(() => { i++; });", "continue": "if (c) continue; use(i);", "continue and a closure": "if (c) continue; use(() => i);", "break": "if (c) break; use(i);", "not used": "use(1);", "nothing": "", "another of the name": "{ let i = 5; i++; use(i); }", "written by a pattern": "[i] = [2]; use(i);",
+	"read": "use(i);", "closure": "use(() => i);", "written": "i += 1; use(i);", "written in a closure": "use(() => { i++; });", "continue": "if (c) continue; use(i);", "continue and a closure": "if (c) continue; use(() => i);", "break": "if (c) break; use(i);", "not used": "use(1);", "nothing": "", "another of the name": "{ let i = 5; i++; use(i); }", "written by a pattern": "[i] = [2]; use(i);", "written behind a rest": "[...[i]] = [2]; use(i);", "written under a mark": "i! += 1; use(i);",
 	"in a loop": "for (let j = 0; j < i; j++) use(i, j);", "as an index": "use(xs[i], xs[i - 1], xs[i + 1]);", "return": "if (c) return i;", "written and a closure and continue": "if (c) continue; i++; use(() => i);", "in a try": "try { use(i); continue; } catch { break; }", "pushed": "xs.push(i);", "a switch": "switch (i) { case 1: continue; case 2: break; default: use(i); }",
 };
 
@@ -22,12 +22,22 @@ const HEADS = {
 };
 const INSIDE = { "read": "use(N);", "closure": "use(() => [N]);", "written": "WRITE use(N);", "break": "if (c) break; use(N);", "continue": "if (c) continue; use(N);", "nothing": "", "return": "if (c) return; use(N);", "another loop": "for (const z of xs) { if (c) break; use(z, N); }" };
 
+/** Where a loop is, and the constant it counts by. */
+const AROUND = {
+	"a static block": "const by = 2; class A { static { LOOP } } use(A);", "a constant in the static block": "class A { static { const by = 2; LOOP } } use(A);",
+	"a static block in a function": "function f() { const by = 2; class A { static { LOOP } } return A; } use(f);", "a method": "const by = 2; class A { m() { LOOP } } use(A);",
+	"a constant after it": "function f() { LOOP const by = 2; use(by); } use(f);", "a constant of a namespace": "namespace N { const by = 2; LOOP } use(1);", "a block": "{ const by = 2; { LOOP } }",
+};
+
 export function* cases() {
 	for (const start of STARTS) for (const test of TESTS) for (const step of STEPS) for (const [what, body] of Object.entries(BODIES)) {
 		// Two of the four are plain.
 		const plain = [["let i = 0", "let i = 10", "let i = 1"].includes(start), ["i < 10", "i >= 0", "i < xs.size()"].includes(test), ["i++", "i--", "i += 2"].includes(step), ["read", "closure", "written", "continue and a closure"].includes(what)];
 		if (plain.filter(x => x).length < 2) continue;
 		yield [`for (${start}; ${test}; ${step}), ${what}`, `${HEAD}\n${start.startsWith("i ") ? "let i: number; " : ""}function f() { for (${start}; ${test}; ${step}) { ${body} } } use(f); export {};`];
+	}
+	for (const step of STEPS) for (const [where, whole] of Object.entries(AROUND)) {
+		yield [`for (let i = 0; i < 10; ${step}), ${where}`, `${HEAD}\n${whole.replace("LOOP", () => `for (let i = 0; i < 10; ${step.replace("K", "by")}) use(i);`)} export {};`];
 	}
 	for (const [name, over] of Object.entries(OVER)) for (const [head, [left, names]] of Object.entries(HEADS)) for (const [what, inside] of Object.entries(INSIDE)) {
 		const body = inside.replaceAll("N", () => names).replace("WRITE", () => (left.startsWith("let") ? `${names.split(",")[0]} = undefined!;` : "n++;"));

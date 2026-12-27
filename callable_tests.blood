@@ -1,0 +1,30 @@
+namespace bloodmoon
+
+test "what is told from the kind of a type is what the checker says" {
+    provide { std.sys.Host } {
+        let src = "interface Call { (): string } interface Make { new (): Make; (n: number): void } class Own { run() {} static make() { return new Own() } } enum E { A, B = \"b\" }
+type Either<T extends \"a\"> = (T & \"a\") | undefined | null; type Cut<T> = (T & null) | Call; function f<T extends \"a\", U>(x: Either<T>, y: Cut<U>, z: T | null, k: keyof U | undefined) { return [x!, y!, z!, k!]; }
+declare let a: Call | null, b: Call | Make | undefined, c: string | Call, d: [Call, 1] | null | void, e: E | undefined | Make, g: (() => void) | (() => string) | null, h: true | Call | undefined, i: typeof Own | null, j: any, k: unknown, l: never, m: Own | \"x\" | 1 | 2n, n: { [K in \"p\" | \"q\"]?: Call }, o: `a$${string}` | symbol | undefined;
+const all = [a!, b!, c!, d!, e!, g!, h!, i!, m!, n.p!, o!, E.A, typeof Own, null, void 0, f];\n"
+        let a = syntax.parse_file(installed()?, "t.ts", src)?
+        let l = lower.over(check.check(a), a)
+        let plain: u64 = 0
+        // Unions where only some members have signatures, as `string | Call`.
+        let mixed: u64 = 0
+        for at in 0..l.c.t.kinds.len() {
+            let ty = at.to_u32()
+            let parts = l.c.t.parts(l.c.non_null(ty))
+            assert l.present_parts(ty) == parts
+            let all = parts.all { p => l.c.calls_of(a, p).len() > 0 || l.c.news_of(a, p).len() > 0 }
+            if l.shares_none(ty) {
+                if !l.is_plain(ty) { mixed += 1 }
+                assert parts.len() == 0 || !all
+            }
+            if l.is_plain(ty) {
+                plain += 1
+                assert !l.has_calls(a, ty) && !l.takes_self(a, 0, ty) && l.shares_none(ty) == (!(l.c.t.kinds[ty] is .Union(_)) || parts.len() > 0)
+            }
+        }
+        assert plain > 20 && mixed >= 3
+    }
+}

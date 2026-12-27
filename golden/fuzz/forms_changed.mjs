@@ -26,8 +26,8 @@ const isJsxText = node => {
 	}
 	return false;
 };
-/** Where a comment may stand: before each word, but not inside of a template or of an element. */
-const starts = ({ all, file }) => [...new Set(all.filter(n => n.getChildCount(file) === 0 && !isJsxText(n) && !ts.isTemplateMiddleOrTemplateTail(n) && !(n.parent && ts.isJsxClosingElement(n.parent))).map(n => n.getStart(file)))];
+/** Where a comment may stand: before each word, but not inside of a template or of an element's text. */
+const starts = ({ all, file }) => [...new Set(all.filter(n => n.getChildCount(file) === 0 && !isJsxText(n) && !ts.isTemplateMiddleOrTemplateTail(n)).map(n => n.getStart(file)))];
 
 const isType = node => {
 	for (let at = node; at; at = at.parent) {

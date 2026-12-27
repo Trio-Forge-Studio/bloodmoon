@@ -130,7 +130,11 @@ fn Fixture.build_in(f: Fixture, dir: str, extra: Vec<(str, str)>) -> Outcome nee
     try {
         let cmd = project.command(words, dir)?
         let held = project.Held { given: .Some(move shared) }
-        warned = warnings_in(project.build_with(cmd, mut held)?.show(.Plain))
+        // Through its notes, as a build from the command line: they answer what is asked again.
+        let notes = project.blank_trace()
+        defer std.sync.Shared.release_mutex(move notes)
+        let said = provide { project.Traced(notes.share()) } { project.build_with(cmd, mut held)? }
+        warned = warnings_in(said.show(.Plain))
     } catch { why => { wrong = if why.text == "" && why.problems.len() == 0 { "refused" } else { why.show(.Plain) }
         warned = warnings_in(wrong)
     } }
@@ -544,6 +548,10 @@ test "imports and exports that cannot be are refused as roblox-ts does" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("imports")? }
 }
 
+test "constants of other files name the properties of functions" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("late_expandos")? }
+}
+
 test "what a project never reads is reported as TypeScript does" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("unused")? }
 }
@@ -630,6 +638,10 @@ test "import() gives a module the default it does not have" {
 
 test "syntax that needs a helper asks for the module of the helpers" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("helpers")? }
+}
+
+test "methods added to interfaces whose methods are all macros" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("added_methods")? }
 }
 
 test "a chain of files compiles as roblox-ts has it" {

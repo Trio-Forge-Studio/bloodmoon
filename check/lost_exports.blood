@@ -1,0 +1,36 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What a file passes on though it is not there: `export { x } from "./y"` where `./y` has no
+// `x`. That is reported where it is passed on, once, and whoever reads it from there finds a name
+// that stands for anything.
+
+/// Whether `file` exports `name`, but nothing stands behind it.
+pub fn Bound.is_lost(b: Bound, file: u32, name: str) -> bool {
+    let files: Vec<u32> = []
+    let seen: Vec<(u32, str)> = []
+    b.passes_on(file, name, mut files) && b.exported(file, name, mut seen).lost
+}
+
+/// Whether `file` lists `name` among what it exports, or a file does that it passes on whole.
+priv fn Bound.passes_on(b: Bound, file: u32, name: str, mut seen: Vec<u32>) -> bool {
+    if file == NO_SYM || seen.contains(file) { return false }
+    seen.push(file)
+    if b.exports[file].at(name) is .Some(_) { return true }
+    if name == "default" || name == EQUALS { return false }
+    for s in b.exports[file].stars {
+        if b.passes_on(s.file, name, mut seen) { return true }
+    }
+    false
+}
+
+/// Whether `owner` is all that a file exports, and `name` is lost there.
+pub fn Bound.lacks(b: Bound, a: syntax.Ast, owner: u32, name: str) -> bool {
+    owner != NO_SYM && b.syms[owner].kind is .Module && b.is_lost(b.module_of(a, b.syms[owner].decls[0]), name)
+}
+
+/// The property of all that a file exports for the lost `name`.
+pub fn Checker.lost_export(mut c: Checker, a: syntax.Ast, owner: u32, name: str) -> Option<Prop> {
+    if !c.b.lacks(a, owner, name) { return .None }
+    .Some(Prop { name: name.clone(), ty: ERROR, opt: false, decl: c.b.syms[owner].decls[0] })
+}

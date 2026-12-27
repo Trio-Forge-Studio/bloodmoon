@@ -151,7 +151,7 @@ pub fn Checker.takes_generator(mut c: Checker, a: syntax.Ast, ty: u32, waits: bo
 pub fn Checker.generator_type(mut c: Checker, a: syntax.Ast, func: u32, returns: u32) -> u32 {
     let had = c.f.yielded.remove(func) ?? Yielded {}
     let whole = c.context_return(a, func)
-    let asked = c.generated_part(a, if whole is .Some(to) { c.returnable(a, func, to) } else { .None })
+    let asked = c.asked_generator(a, func, whole)
     // Literals stay when all of what the place allows says so.
     let kept: Option<Iteration> = if whole is .Some(to) { c.generated(a, to) } else { .None }
     let yields: u32 = NEVER
@@ -167,6 +167,14 @@ priv fn Checker.context_return(mut c: Checker, a: syntax.Ast, func: u32) -> Opti
     if c.f.made.get_view(sig) is .Some(made) { made.wanted } else { .None }
 }
 
+/// What the place of the generator `func`, which wants it to return `whole`, asks of its parts.
+/// One that wants `any` asks nothing.
+priv fn Checker.asked_generator(mut c: Checker, a: syntax.Ast, func: u32, whole: Option<u32>) -> Option<Iteration> {
+    let .Some(to) = whole else { return .None }
+    if c.t.is_any(to) { return .None }
+    c.generated_part(a, c.returnable(a, func, to))
+}
+
 /// Types `yield expr` and `yield* expr`.
 pub fn Checker.yield_expression(mut c: Checker, a: syntax.Ast, id: u32, expr: Option<u32>, all: bool, wanted: Option<u32>) -> u32 {
     let func = func_of(a, id)
@@ -175,7 +183,7 @@ pub fn Checker.yield_expression(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
     if !mods.is_gen { return ANY }
     let written: Option<u32> = if ret is .Some(r) { .Some(c.type_node(a, r)) } else { .None }
     let place = c.context_return(a, func)
-    let asked = c.generated_part(a, if written is .Some(_) { written } else if place is .Some(to) { c.returnable(a, func, to) } else { .None })
+    let asked = if written is .Some(_) { c.generated_part(a, written) } else { c.asked_generator(a, func, place) }
     let given: u32 = UNDEFINED
     if expr is .Some(e) {
         let want: Option<u32> = if asked is .Some(of) { .Some(of.yields) } else { .None }

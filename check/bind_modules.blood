@@ -93,14 +93,16 @@ pub fn Bound.declare_imports(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
 pub fn import_name(a: syntax.Ast, decl: u32, text: str) -> u32 {
     if a.nodes[decl].data is .Import { name, space, .. } {
         for n in [name, space] {
-            if n is .Some(id) && a.text(id) == text { return id }
+            if n is .Some(id) && shown(a, id) == text { return id }
         }
     }
     decl
 }
 
 pub fn Bound.declare_import(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, move from: Remote) {
-    let .Ident(text) = a.nodes[name].data else { return }
+    let .Ident(written) = a.nodes[name].data else { return }
+    let text = if written == "" { NAMELESS } else { written.clone() }
+    if written == "" { b.clash_nameless(a, name) }
     let sym = b.syms.len().to_u32()
     b.syms.push(Symbol { name: text.clone(), kind: .Import, decls: [decl], exported: false, home: NO_SYM, assigned: false, lib: false })
     b.imports.insert(sym, move from)
@@ -210,6 +212,7 @@ priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, m
         .ExportDefault(expr) => b.export_value(a, s, expr, "default", mut out)
         .ExportEquals(expr) => b.export_value(a, s, expr, EQUALS, mut out)
         .Func { name: .None, mods, .. } => {
+            if b.joins_default(a, s, out) { return }
             let sym = b.unnamed(s, .Func)
             if mods.exported { b.add_export(a, mut out, Export { name: "default", node: s, value: sym }) }
         }
@@ -220,6 +223,7 @@ priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, m
         _ => {
             let found = declares(a, s)
             if !found.1.exported && !implicit { return }
+            if found.1.is_default && b.names_default(a, s, out) { return }
             for n in found.0 {
                 let .Ident(text) = a.nodes[n].data else { continue }
                 let top = b.scopes.len() - 1
@@ -256,6 +260,8 @@ priv fn Bound.export_value(mut b: Bound, a: syntax.Ast, s: u32, expr: u32, name:
             if e.value == NO_SYM { e.value = b.scopes[i].values.lookup(text) ?? NO_SYM }
             if e.ty == NO_SYM { e.ty = b.scopes[i].types.lookup(text) ?? NO_SYM }
             if e.space == NO_SYM { e.space = b.scopes[i].spaces.lookup(text) ?? NO_SYM }
+            // The nearest counts, whatever it means: not the global `print` behind a type of that name.
+            if e.value != NO_SYM || e.ty != NO_SYM || e.space != NO_SYM { break }
         }
         if name == "default" && b.is_hidden_by_type(e) { e.value = NO_SYM }
     }
@@ -269,6 +275,17 @@ priv fn Bound.is_hidden_by_type(b: Bound, e: Export) -> bool {
     if e.value == NO_SYM || !b.syms[e.value].exported || b.syms[e.value].kind is .Import { return false }
     for own in [e.ty, e.space] {
         if own != NO_SYM && own != e.value && !b.syms[own].exported && !b.syms[own].lib && !(b.syms[own].kind is .Import) { return true }
+    }
+    false
+}
+
+/// Whether a type or a namespace called `name` is nearer than any value of that name.
+priv fn Bound.hides_value(b: Bound, name: str) -> bool {
+    let i = b.scopes.len()
+    while i > 0 {
+        i -= 1
+        if b.scopes[i].values.contains(name) { return false }
+        if b.scopes[i].types.contains(name) || b.scopes[i].spaces.contains(name) { return true }
     }
     false
 }
@@ -295,7 +312,7 @@ pub fn Bound.add_export(mut b: Bound, a: syntax.Ast, mut out: Exports, move e: E
     let old = out.list[at].clone()
     if b.clash_exports(a, old, e) { return }
     if e.name == "default" || e.name == EQUALS {
-        b.clash_default(a, old.node, e.node)
+        b.clash_default(a, if old.value != NO_SYM && b.syms[old.value].kind is .Func { b.syms[old.value].decls.clone() } else { [old.node] }, e.node)
     } else {
         for node in [old.node, e.node] { b.report(node, 2300, "Duplicate identifier '${e.name}'.") }
     }
@@ -608,8 +625,7 @@ pub fn Bound.unknown(mut b: Bound, a: syntax.Ast, id: u32, name: str, is_type: b
     if !is_type && b.extended_interface(a, id, name) is .Some(whole) { return b.report(id, 2689, "Cannot extend an interface '$whole'. Did you mean 'implements'?") }
     if b.find(name, .Space) is .Some(sym) && b.is_space(sym, is_type) && b.find(name, if is_type { .Type } else { .Value }) is .None {
         b.diags.push(Diag { node: id, code: if is_type { 2709 } else { 2708 }, text: "Cannot use namespace '$name' as a ${if is_type { "type" } else { "value" }}.", span: bare_name(a, id, name) })
-    } else if b.find(name, if is_type { .Value } else { .Type }) is .None || (!is_type && b.is_own_param(a, b.find(name, .Type) ?? NO_SYM)) {
-        // A class cannot extend its own type parameter, and does not see it there.
+    } else if b.find(name, if is_type { .Value } else { .Type }) is .None || (!is_type && b.withheld(a, id, b.find(name, .Type) ?? NO_SYM) is .Some(_)) {
         if b.is_arguments(a, id, name, is_type) { return }
         if !is_type && b.extending == .Some(id) && name is "any" | "number" | "boolean" | "never" | "unknown" {
             return b.report(id, 2863, "A class cannot extend a primitive type like '$name'. Classes can only extend constructable values.")
@@ -631,7 +647,7 @@ pub fn Bound.unknown(mut b: Bound, a: syntax.Ast, id: u32, name: str, is_type: b
 /// look for them.
 priv fn has_wrong_clause(a: syntax.Ast, id: u32) -> bool {
     let file = a.file_of(id)
-    a.problems.any { p => p.file == file && p.code is 1363 | 2206 && p.start >= a.nodes[id].start && p.end <= a.nodes[id].end }
+    a.problems.any { p => p.file == file && p.code is 1363 | 2206 | 2837 | 2858 && p.start >= a.nodes[id].start && p.end <= a.nodes[id].end }
 }
 
 /// What `extends` names, or stands before type arguments as in `Box<string>`, with `id` in it.
@@ -677,7 +693,7 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
         .ExportAll { spec, name, .. } => {
             if !b.has_module(a, spec) { return true }
             let file = b.asked(a, spec)
-            if name is .None && b.exports[file].at(EQUALS) is .Some(_) {
+            if b.exports[file].at(EQUALS) is .Some(_) {
                 b.report(spec, 2498, "Module '\"${a.spec_text(spec)}\"' uses 'export =' and cannot be used with 'export *'.")
             }
             if name is .None { b.check_stars(a, id, file) }
@@ -685,7 +701,7 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
         .ExportList { items, spec, type_only } => {
             if b.visit_list(a, id) { return true }
             if spec is .Some(at) {
-                if !b.has_module(a, at) { return true }
+                if has_wrong_clause(a, id) || !b.has_module(a, at) { return true }
                 for i in items {
                     let .Specifier { name: n, from, .. } = a.nodes[i].data else { continue }
                     b.check_remote(a, from ?? n, a.outer_name(from ?? n), at)
@@ -711,14 +727,15 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
             }
             b.check_isolated_default(a, expr)
             // The name of a type alone exports the type.
+            let covered = if a.nodes[expr].data is .Ident(text) { b.hides_value(text) } else { false }
             let hidden = a.nodes[id].data is .ExportDefault(_) && a.nodes[expr].data is .Ident(text) &&
                 b.is_hidden_by_type(Export { name: "default", node: id, value: b.find(text, .Value) ?? NO_SYM, ty: b.find(text, .Type) ?? NO_SYM })
-            if a.nodes[expr].data is .Ident(text) && (hidden || b.find(text, .Value) is .None) && b.find(text, .Type) is .Some(sym) {
+            if a.nodes[expr].data is .Ident(text) && (hidden || covered || b.find(text, .Value) is .None) && b.find(text, .Type) is .Some(sym) {
                 let _ = b.follow(a, expr, sym, .Type)
                 return true
             }
             // And that of a namespace with no value.
-            if a.nodes[expr].data is .Ident(text) && b.find(text, .Value) is .None && b.find(text, .Space) is .Some(sym) {
+            if a.nodes[expr].data is .Ident(text) && (covered || b.find(text, .Value) is .None) && b.find(text, .Space) is .Some(sym) {
                 let _ = b.follow(a, expr, sym, .Space)
                 return true
             }
@@ -823,7 +840,7 @@ priv fn Bound.check_remote(mut b: Bound, a: syntax.Ast, id: u32, name: str, spec
         let seen: Vec<(u32, str)> = []
         let whole = b.exported(file, EQUALS, mut seen)
         let is_enum = whole.value != NO_SYM && b.syms[whole.value].kind is .Enum | .ConstEnum
-        let is_plain = is_enum || (whole.value != NO_SYM && !(b.syms[whole.value].kind is .Const | .Let | .Module) && whole.space == NO_SYM)
+        let is_plain = is_enum || b.is_made_there(a, whole.value) || (whole.value != NO_SYM && !(b.syms[whole.value].kind is .Const | .Let | .Module) && whole.space == NO_SYM)
         if name != "default" && is_plain {
             b.report(spec, 2497, "This module can only be referenced with ECMAScript imports/exports by turning on the 'esModuleInterop' flag and referencing its default export.")
         } else if t.lost && name != EVERYTHING && name != "default" {
@@ -837,6 +854,14 @@ priv fn Bound.check_remote(mut b: Bound, a: syntax.Ast, id: u32, name: str, spec
     } else if !b.is_lost(file, name) {
         b.report_missing(a, id, name, spec, file)
     }
+}
+
+/// Whether `sym` is what `export = { a: 1 }` gives, which has no name. A JSON file is read as one of those, and
+/// may be taken in any way.
+priv fn Bound.is_made_there(b: Bound, a: syntax.Ast, sym: u32) -> bool {
+    if sym == NO_SYM || b.syms[sym].decls.len() == 0 { return false }
+    if a.files[a.file_of(b.syms[sym].decls[0])].path.ends_with(".json") { return false }
+    a.nodes[b.syms[sym].decls[0]].data is .ExportEquals(expr) && !(a.nodes[a.skip_down(expr)].data is .Ident(_) | .Member { .. })
 }
 
 /// Reports a name two `export *` of a file both give, with different meanings.

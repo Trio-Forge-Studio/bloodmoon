@@ -49,6 +49,26 @@ priv fn logical(op: Op) -> str {
     }
 }
 
+/// Reports `&&` and `||` beside a `??` with the operands `left` and `right`. Under another operator TypeScript
+/// only looks whether that is a `||` after it, so `x = a || b ?? c` is right.
+priv fn Ast.check_mixed(a: Ast, up: u32, left: u32, right: u32, mut f: Findings) {
+    match a.nodes[up].data {
+        .Binary { op, left: first, .. } => {
+            if op == Op.Or && a.nodes[first].data is .Binary { .. } { f.late(a.range(first), 5076, mixed("??", "||")) }
+        }
+        .Assign { .. } => {}
+        _ => {
+            if a.nodes[left].data is .Binary { op, .. } {
+                if op is .Or | .And { f.late(a.range(left), 5076, mixed(logical(op), "??")) }
+            } else if a.nodes[right].data is .Binary { op: .And, .. } {
+                f.late(a.range(right), 5076, mixed("??", "&&"))
+            }
+        }
+    }
+}
+
+priv fn mixed(one: str, other: str) -> str { "'$one' and '$other' operations cannot be mixed without parentheses." }
+
 /// The first word or mark of a node.
 pub fn Ast.first_token(a: Ast, text: str, id: u32) -> (u32, u32) {
     let start = a.nodes[id].start
@@ -133,12 +153,7 @@ priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
             let using = if kind == VarKind.Const { a.using_word(text, decls) } else { "" }
             if using != "" { a.check_using(text, id, up, using, mut f) }
             a.check_vars(text, id, up, kind, decls, using != "", mut f)
-            if mods.exported && !mods.declared {
-                for d in decls {
-                    let name = a.nodes[d].data is .Decl { name: n, .. } && a.nodes[n].data is .Ident("__esModule")
-                    if name { f.late(a.range(a.children(d)[0]), 1216, "Identifier expected. '__esModule' is reserved as an exported marker when transforming ECMAScript modules.") }
-                }
-            }
+            a.check_marker(text, id, mut f)
         }
         .Func { kind, params, body, mods, .. } => {
             if kind == FuncKind.Decl && (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
@@ -219,14 +234,7 @@ priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
         .If { yes, .. } => {
             if a.nodes[yes].data is .Empty { f.note(a.range(yes), 1313, "The body of an 'if' statement cannot be the empty statement.") }
         }
-        .Binary { op: outer, left, right } => {
-            for side in [left, right] {
-                let .Binary { op: inner, .. } = a.nodes[side].data else { continue }
-                if !(if outer == Op.Nullish { inner is .Or | .And } else { outer is .Or | .And && inner == Op.Nullish }) { continue }
-                f.late(a.range(side), 5076, "'${logical(inner)}' and '${logical(outer)}' operations cannot be mixed without parentheses.")
-                break
-            }
-        }
+        .Binary { op: .Nullish, left, right } => a.check_mixed(up, left, right, mut f)
         .ObjPat(items) | .ArrPat(items) => {
             for i in 0..items.len() {
                 let .PatItem { key, name, init, rest: true } = a.nodes[items[i]].data else { continue }

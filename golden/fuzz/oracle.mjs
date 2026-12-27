@@ -30,7 +30,7 @@ const runtime = rojo.getRbxPathFromFilePath(path.join(data.projectOptions.includ
 const slashes = file => path.resolve(file).replaceAll("\\", "/");
 const kept = new Map();
 let texts = new Map();
-/** The folders of `texts`, which are not on the disk. */
+/** The folders of `texts`, which are not on the disk: TypeScript looks for no import in one that is not there. */
 let folders = new Set();
 const host = ts.createCompilerHost(options, true);
 const { fileExists, readFile, getSourceFile } = host;

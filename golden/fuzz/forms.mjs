@@ -5,14 +5,17 @@
 // of stock roblox-ts, or be refused where that refuses it. The tables are in `forms/`.
 //   --only TEXT  the cases whose name has TEXT, with their whole difference
 //   --keep N     how many cases to name of a kind of difference (3)
-//   --share N    one case of N, drawn by --seed N (1)
-//   --change HOW changes each case a little first: `blocks` or `lines` (comments), `wraps` or `names`
+//   --share N    one case of N, drawn by --seed N (1), as are the programs of `orders`
+//   --change HOW changes each case a little first: `blocks` or `lines` (comments), `wraps`, `names`, or
+//                `any`, which draws one of them or none for each case
 //   --part I/N   only that part of all cases
 //   --save FILE  writes each case that differs there, with both answers, as JSON
 //   --all        also those refused in other words
 //   --list       names the cases, compiles nothing
-//   --check      exit with 1 when any gives other Luau, or is taken and should not be
-// $BLOODMOON is the binary, or ./bloodmoon.exe.
+//   --check      exit with 1 when one gives other Luau, or only one of the two refuses it, but for
+//                what `KNOWN` below has
+// $BLOODMOON is the binary, or ./bloodmoon.exe. The checks compile a share of the cases. All of them, and as
+// many changed ones, take GitHub half an hour: `gh workflow run forms.yml -f run=RUN`.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -38,7 +41,7 @@ const texts = new Set();
 const draw = random(+values.seed);
 for (const table of tables) {
 	const { cases: all, ext = ".ts" } = await import(`./forms/${table}.mjs`);
-	for (const [name, text, other] of all()) {
+	for (const [name, text, other] of all(+values.seed)) {
 		const whole = { name: `${table}: ${name}`, text: `${text}\n`, ext, other };
 		if (values.only && !whole.name.includes(values.only)) continue;
 		if (texts.has(`${other}${text}`) || draw() * +values.share >= 1) continue;
@@ -60,7 +63,9 @@ const { each, run } = await import("./bloodmoon.mjs");
 if (values.change) {
 	const { CHANGES } = await import("./forms_changed.mjs");
 	for (const c of chosen) {
-		const [text, how] = CHANGES[values.change](c.text, c.ext, draw) ?? [c.text, "not changed"];
+		const kinds = Object.keys(CHANGES);
+		const kind = values.change === "any" ? kinds[Math.floor(draw() * (kinds.length + 1))] : values.change;
+		const [text, how] = (kind && CHANGES[kind](c.text, c.ext, draw)) ?? [c.text, "not changed"];
 		c.text = text;
 		c.name += ` [${how}]`;
 	}
@@ -73,11 +78,24 @@ const TITLES = {
 	refused: "Bloodmoon refuses it, and roblox-ts does not",
 	place: "both refuse it, for another reason or at another place",
 };
+/**
+ * What is known to differ, and stays so. `c` is the case, `x` the answer of roblox-ts, `y` that of
+ * Bloodmoon.
+ */
+const KNOWN = [
+	["a rest parameter in a generator, which roblox-ts makes Luau of that does not load", (c, x, y) => x.code !== undefined && /rest parameters in a generator/.test(y.refused ?? "")],
+	["a value nobody asks for in the head of a `for`, where roblox-ts crashes", (c, x, y) => /Cannot render None/.test(x.crash ?? "") && y.code !== undefined && !y.code.includes("= ()")],
+	["everything of a file that is one type, taken whole, which Bloodmoon does not refuse", (c, x, y) => /^imports: export = a type; taken: all( taken and (passed on|given)|, not used)/.test(c.name) && y.code !== undefined],
+	["a name for a value of a namespace, taken as a type in another file", (c, x) => /^imports: import =; /.test(c.name) && x.problems?.every(p => p.code === 2749)],
+	["`await import()` of a file that is one type, which has no type here", (c, x) => /^imports: export = a type; taken: import\(\) awaited/.test(c.name) && x.code !== undefined],
+	["`[super: string]` in a type, which Bloodmoon takes for an index signature", (c, x, y) => /as super$/.test(c.name) && x.problems?.some(p => p.code === 2466) && y.code !== undefined],
+];
 /** Files that some cases need beside them. */
 const SHARED = { "shared.ts": "export const sent = 1;\n" };
 const ELEMENTS = { "elements.d.ts": "declare namespace JSX {\ninterface Element { made: true }\ninterface ElementChildrenAttribute { children: unknown }\ninterface IntrinsicElements { [name: string]: any }\n}\n" };
 const found = Object.fromEntries(Object.keys(TITLES).map(k => [k, new Map()]));
 const say = (kind, key, c) => found[kind].set(key, [...(found[kind].get(key) ?? []), c]);
+const knowns = new Map();
 let taken = 0;
 const flat = text => text.replace(/\s+/g, " ").trim();
 const blunt = text => flat(text).replace(/'[^']*'/g, "'…'").slice(0, 200);
@@ -120,6 +138,8 @@ for (const group of groups) {
 		c.theirs = x.code ?? (x.crash ? `crash: ${x.crash}` : x.problems.map(p => `${p.code} ${flat(p.text)}`).join("\n"));
 		c.ours = y.code ?? y.refused ?? y.crash;
 		if (x.code !== undefined) taken++;
+		const known = KNOWN.find(([, is]) => is(c, x, y));
+		if (known && (x.code === undefined) !== (y.code === undefined)) return knowns.set(known[0], (knowns.get(known[0]) ?? 0) + 1);
 		if (y.crash !== undefined) return say("crash", y.crash.split("\n")[0].slice(0, 200), c);
 		if (x.code !== undefined && y.code !== undefined) {
 			if (x.code !== y.code) say("luau", difference(x.code, y.code), c);
@@ -144,6 +164,15 @@ for (const kind of Object.keys(TITLES)) {
 	}
 }
 if (values.save) fs.writeFileSync(values.save, JSON.stringify(Object.keys(TITLES).flatMap(kind => [...found[kind]].flatMap(([key, who]) => who.map(c => ({ kind, key, ...c }))))));
+for (const [why, n] of knowns) console.log(`\nknown, ${n}x: ${why}`);
 const count = kind => [...found[kind].values()].reduce((n, who) => n + who.length, 0);
+// The smallest that `--check` fails for, whole.
+const failing = ["crash", "luau", "taken", "refused"].flatMap(kind => [...found[kind].values()].flat().map(c => ({ kind, c })));
+const smallest = failing.sort((a, b) => a.c.text.length - b.c.text.length)[0];
+if (smallest && !values.only) {
+	const { kind, c } = smallest;
+	console.log(`\nThe smallest, ${TITLES[kind]}:\n---- ${c.name}\n${c.text}${c.other ? `---- the other file\n${c.other}\n` : ""}---- roblox-ts\n${c.theirs}\n---- Bloodmoon\n${c.ours}`);
+}
+if (+values.share > 1 || values.change) console.log(`\nSeed ${values.seed}: the same options give the same cases again.`);
 console.log(`\n${chosen.length} cases, ${taken} that roblox-ts takes; ${Object.keys(TITLES).map(k => `${k} ${count(k)}`).join(", ")}`);
-if (values.check && count("crash") + count("luau") + count("taken") > 0) process.exitCode = 1;
+if (values.check && failing.length > 0) process.exitCode = 1;

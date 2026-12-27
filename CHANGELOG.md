@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.8
+
+- A declaration file whose first `import` or `export` comes right behind a byte order mark, a form feed or a no-break space is a
+  module, as with TypeScript. When no other one began a line, importing the file was the error TS2306, "is not a module".
+- A full build asks the disk less: a question it has asked before is answered from its notes, also after the runtime library was
+  copied. On Windows it takes 5 % less time for a game of 594 files, 422 to 402 ms, and 4 % less for one of 195 files, 257 to
+  248 ms, with the same peak memory. Builds after an edit take as long as before.
+
 ## 0.1.0-alpha.7
 
 If you use 0.1.0-alpha.6, update: this version fixes one fault that made wrong Luau and two that
