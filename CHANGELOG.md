@@ -43,6 +43,8 @@
     that was a false error.
   - `T.length` of a tuple `T` suggests `T["length"]` (TS2713), and `extends T.a` of an interface no longer suggests anything (TS2702).
   - `b = this["zz"]` in a class without `zz` no longer says as well that `b` refers to itself.
+- A call of a union in which one function has a rest parameter that is not its last, as in `(...a: string[], b: number) => void`,
+  stopped the compiler. Such a parameter is an error, and now counts as any other in all that follows from it, as in TypeScript.
 
 ## 0.1.0-alpha.6
 
