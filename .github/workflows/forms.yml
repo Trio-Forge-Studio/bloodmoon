@@ -1,0 +1,62 @@
+# Every form of a thing against everything it may have, compiled by roblox-ts and by a program that a run of
+# the checks built, all of `golden/fuzz/forms.mjs` where the checks take a share:
+#   gh workflow run forms.yml -f run=RUN
+# It takes about a quarter of an hour. What differs is an artifact for a few days, as text and as JSON.
+#
+# Only somebody who may write here can start it, so RUN is for them to choose. Never that of a stranger's
+# pull request: it would run their program.
+name: Every form
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The run of the checks that built the program
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  forms:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: first half, file: first, what: "--part 1/2" }
+          - { name: second half, file: second, what: "--part 2/2" }
+          - { name: with comments, file: blocks, what: "--change blocks --share 4 --seed 1" }
+          - { name: with comments of a line, file: lines, what: "--change lines --share 4 --seed 2" }
+          - { name: with casts, file: wraps, what: "--change wraps --share 3 --seed 3" }
+          - { name: with other names, file: names, what: "--change names --share 3 --seed 4" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node oracle/setup.mjs
+      - name: Get the program
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+        run: |
+          gh run download "$RUN" -n bloodmoon-linux -D programs
+          chmod +x programs/bloodmoon
+      - name: node golden/fuzz/forms.mjs
+        env:
+          WHAT: ${{ matrix.what }}
+          FILE: ${{ matrix.file }}
+        run: |
+          mkdir made
+          BLOODMOON="$PWD/programs/bloodmoon" node golden/fuzz/forms.mjs $WHAT --check --keep 6 --save "made/$FILE.json" > "made/$FILE.txt" || status=$?
+          { echo '```'; grep '^====\|^known\|^[0-9]* cases' "made/$FILE.txt"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${status:-0}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: forms-${{ matrix.file }}
+          path: made
+          retention-days: 3
