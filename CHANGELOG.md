@@ -45,13 +45,12 @@ If you use 0.1.0-alpha.6, update: this version fixes two faults that get in the 
 
 ### Faster
 
-- On Windows, a build that writes 32 files or more writes them on up to four threads, and makes each folder once. Against
-  0.1.0-alpha.6, a full build takes 15 % less time for a game of 594 files, 560 to 479 ms, and 7 % less for one of 195 files, 298 to
-  276 ms, with the same peak memory. Smaller rebuilds, `--cores 1` and other systems write one file after the other, as before. A
-  build that fails while it writes tells of the same file as before, but some files after that one can be written already. The next
-  build writes what is missing.
-- A build no longer reads its output back once it is written. On Windows, a full build of the same two games takes another 34 and 7 ms
-  less for it, 476 to 442 ms and 274 to 267 ms. Builds after an edit take as long as before.
+- On Windows, a full build takes about 20 % less time than with 0.1.0-alpha.6 on a generated game of 594 files (571 to 453 ms), and
+  about 10 % less on one of 195 files (304 to 274 ms). Peak memory is the same, 139 and 109 MB.
+- For that, a build on Windows that writes 32 files or more writes them on up to four threads, and makes each folder once. Smaller
+  rebuilds, `--cores 1` and other systems write one file after the other, as before. A build that fails while it writes tells of the
+  same file as before, but some files after that one can be written already. The next build writes what is missing.
+- A build no longer reads its output back once it is written.
 
 ### `tsconfig.json`
 
