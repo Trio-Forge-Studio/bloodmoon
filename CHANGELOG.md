@@ -51,11 +51,11 @@ and the Luau while you type. Tests that need the real Roblox run in Studio.
   the key `0`, which is not true in TypeScript. In `type Longer = [...Pair, 5]` the elements of `Pair` were `any`. 0.1.0-alpha.2, 4, 6, 7
   and 8 have this fault. We did not try 3 and 5.
 <!-- Open: until #756 is on main, which brings a line of its own: keep one. Then it goes to the top of this list. -->
-- **With Flamework, a build no longer leaves files old after a change in a `.d.ts` or `.json` file.** With `"incremental": true` or in watch
-  mode, when a `.d.ts` file of the project, a `.json` file that the code imports or, after an update, the type declarations of a package had
-  changed, files that import it could keep their old Luau. After an update of a package, new errors could also go unreported.
-  0.1.0-alpha.8 has this fault, for packages every version since 0.1.0-alpha.4. The first build with 0.1.0-alpha.9 puts such files right.
-  With those versions, delete the output folder and build again. Without `incremental`, starting `--watch` again is enough. Building
+- **With Flamework, a build no longer leaves files old after a change in a `.d.ts` or `.json` file.** This was so with `"incremental": true` and
+  in watch mode, when one of these had changed: a `.d.ts` file of the project, a file with `declare module "…"`, a `.json` file that the code
+  imports or, after an update, the type declarations of a package. Files that use it could keep their old Luau. After an update of a package,
+  new errors could also go unreported. 0.1.0-alpha.4 to 0.1.0-alpha.8 have this fault. The first build with 0.1.0-alpha.9 puts such files
+  right. With those versions, delete the output folder and build again. Without `incremental`, starting `--watch` again is enough. Building
   once more is not.
 - A callback that may also be a plain value gets the types of its parameters, as `s` in `either(state, s => s.size())` with
   `either<V, C>(value: V, made: C | ((value: V) => C))`. It was the error TS7006.
