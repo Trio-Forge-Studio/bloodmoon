@@ -35,6 +35,20 @@ pub fn Checker.explain(mut c: Checker, a: syntax.Ast, from: u32, to: u32, code: 
     c.told(a, mut say, from, to)
 }
 
+/// Why the index signature `have` does not fit `want`.
+pub fn Checker.explain_index(mut c: Checker, a: syntax.Ast, have: Index, want: Index) -> str {
+    let say = Say {}
+    c.tell(a, mut say, have.ty, want.ty, 2322)
+    c.tell_keys(a, mut say, have.key, want.key)
+    c.told(a, mut say, have.ty, want.ty).1.clone()
+}
+
+/// Names the index signatures by `have` and `want` that do not fit each other.
+priv fn Checker.tell_keys(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32, want: u32) {
+    let key = c.shown_near(a, want)
+    if have == want { c.add_line(a, mut say, 2634, "'$key' index signatures are incompatible.") } else { c.add_line(a, mut say, 2330, "'${c.shown_near(a, have)}' and '$key' index signatures are incompatible.") }
+}
+
 /// The same for a cast (2352) or a case (2678), where either may be a part of the other.
 pub fn Checker.explain_compared(mut c: Checker, a: syntax.Ast, from: u32, to: u32, code: u32) -> (u32, str) {
     c.r.told = .Compare
@@ -736,8 +750,7 @@ priv fn Checker.tell_index(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
         if c.index_for(a, from, want.key) is .Some(mine) {
             if c.fits_told(a, mine.ty, want.ty) { continue }
             c.tell(a, mut say, mine.ty, want.ty, 2322)
-            if mine.key != want.key { return c.add_line(a, mut say, 2330, "'${c.shown_near(a, mine.key)}' and '$key' index signatures are incompatible.") }
-            return c.add_line(a, mut say, 2634, "'$key' index signatures are incompatible.")
+            return c.tell_keys(a, mut say, mine.key, want.key)
         }
         if !c.has_open_index(from) { return c.add_line(a, mut say, 2329, "Index signature for type '$key' is missing in type '${c.shown_near(a, from)}'.") }
         for p in c.all_props(a, from) {
@@ -747,10 +760,15 @@ priv fn Checker.tell_index(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
             c.tell(a, mut say, given, want.ty, 2322)
             return c.add_line(a, mut say, 2530, "Property '${c.said_name(a, p)}' is incompatible with index signature.")
         }
+        // `{ [n: number]: T }` where every key counts: its numbers are some of them.
+        for mine in c.indexes_of(a, from) {
+            if !c.key_applies(a, mine.key, want.key) || c.fits_told(a, mine.ty, want.ty) { continue }
+            c.tell(a, mut say, mine.ty, want.ty, 2322)
+            return c.tell_keys(a, mut say, mine.key, want.key)
+        }
         if c.t.kinds[from] is .Space { sym, .. } && c.space_element(a, sym) is .Some(given) && !c.fits_told(a, given, want.ty) {
             c.tell(a, mut say, given, want.ty, 2322)
-            if want.key != NUM { return c.add_line(a, mut say, 2330, "'${c.shown(a, NUM)}' and '$key' index signatures are incompatible.") }
-            return c.add_line(a, mut say, 2634, "'$key' index signatures are incompatible.")
+            return c.tell_keys(a, mut say, NUM, want.key)
         }
     }
 }
