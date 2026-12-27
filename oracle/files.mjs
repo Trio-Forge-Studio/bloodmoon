@@ -64,7 +64,8 @@ function sevenths(config) {
 	const seven = path.join(here, "../oracle-7/node_modules/typescript-7/bin/tsc");
 	if (!fs.existsSync(seven)) throw new Error("run `node oracle-7/setup.mjs` first");
 	const told = path.join(path.dirname(config), "tsconfig.oracle-7.json");
-	fs.writeFileSync(told, translated(ts, config).json);
+	const { references } = ts.readConfigFile(config, ts.sys.readFile).config;
+	fs.writeFileSync(told, JSON.stringify({ ...JSON.parse(translated(ts, config).json), references }));
 	const run = spawnSync(process.execPath, [seven, "-p", told, "--listFilesOnly"], { encoding: "utf8", maxBuffer: 1 << 28 });
 	fs.rmSync(told);
 	if (run.error) throw run.error;
