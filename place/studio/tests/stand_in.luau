@@ -173,6 +173,9 @@ function stand_in.make(game: any, time: any): (any, any)
 			seen.steps += 1
 			seen.open_steps -= 1
 		end,
+		on_undo = function(on)
+			seen.undo = on
+		end,
 		selected = function()
 			return table.clone(seen.selected)
 		end,
