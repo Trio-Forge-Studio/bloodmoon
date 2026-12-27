@@ -6,7 +6,8 @@
 // The projects are those that `node golden/public.mjs` has fetched into `oracle/.public`. One that is not
 // there is told of. The rules are all that Bloodmoon has, or those of `--rules`, each an error and
 // without options; `lua-truthiness` stands for `roblox-ts/lua-truthiness` when no rule has that name.
-// Problems of `react-hooks/rules-of-hooks` that ours leaves out on purpose are only counted, as "meant".
+// Problems that ours leaves out on purpose are only counted, as "meant": some of `react-hooks/rules-of-hooks`, and what
+// `meant.mjs` tells.
 // It ends with 1 when something differs. While it runs, `oracle/.public/bloodmoon.json` has the settings
 // for Bloodmoon, so run one at a time.
 import fs from "node:fs";
@@ -17,6 +18,7 @@ const here = import.meta.dirname;
 const root = path.dirname(here);
 if (!fs.existsSync(path.join(here, "node_modules"))) execSync("npm ci --no-audit --no-fund", { cwd: here, stdio: "inherit" });
 const { Linter } = await import("eslint");
+const { isContradicted } = await import("./meant.mjs");
 const parser = await import("@typescript-eslint/parser");
 const typescript = (await import("@typescript-eslint/eslint-plugin")).default;
 const plugin = (await import("eslint-plugin-roblox-ts")).default;
@@ -53,8 +55,12 @@ process.on("exit", () => fs.rmSync(settings, { force: true }));
 const slashes = file => file.replaceAll("\\", "/");
 const line = (file, p) => `${file}:${p.line}:${p.column}-${p.endLine}:${p.endColumn} ${p.rule} ${p.text.replaceAll("\n", "⏎")}`;
 
+/** The lines that `lua-truthiness` contradicts. */
+const contradicted = new Set();
+
 /** What ESLint says of each file of the project `config`: lines, or why it could not look. */
 const byESLint = config => {
+	contradicted.clear();
 	const dir = path.dirname(config);
 	const program = parser.createProgram(config, dir);
 	const linter = new Linter({ cwd: dir });
@@ -71,10 +77,15 @@ const byESLint = config => {
 				rules,
 			}], { filename: source.fileName });
 			const fatal = told.find(m => m.fatal);
+			const all = [...told, ...linter.getSuppressedMessages()];
 			found.set(file, fatal ? fatal.message : told
 				// Comments may name rules of plugins that only the project has.
 				.filter(m => !m.message.startsWith("Definition for rule "))
-				.map(m => line(file, { ...m, endLine: m.endLine ?? m.line, endColumn: m.endColumn ?? m.column, rule: m.ruleId ?? "eslint", text: m.message.replace("your eslint.config file", "your bloodmoon.json file") })));
+				.map(m => {
+					const own = line(file, { ...m, endLine: m.endLine ?? m.line, endColumn: m.endColumn ?? m.column, rule: m.ruleId ?? "eslint", text: m.message.replace("your eslint.config file", "your bloodmoon.json file") });
+					if (isContradicted(m, all)) contradicted.add(own);
+					return own;
+				}));
 		} catch (e) {
 			found.set(file, String(e.message ?? e).split("\n")[0]);
 		}
@@ -100,8 +111,9 @@ const byBloodmoon = config => {
 	return found;
 };
 
-/** Whether only ESLint is meant to have the problem `l` of a file with this text: `docs/lint.md` says so of hooks. */
+/** Whether only ESLint is meant to have the problem `l` of a file with this text: `docs/lint.md` says so. */
 const isMeant = (file, text, l) => {
+	if (contradicted.has(l)) return true;
 	if (!l.includes(" react-hooks/rules-of-hooks ")) return false;
 	// The React of Roblox has no such hook, so ours does not look at how it is used.
 	if (/React Hook "useEffectEvent"(?:, and| can only be called at the top level of your component\.)/.test(l)) return true;

@@ -1,0 +1,227 @@
+// rules: @typescript-eslint/strict-boolean-expressions [{ "allowNullableObject": false, "allowNumber": false, "allowString": false }]
+declare let flag: boolean;
+declare let yes: true;
+declare let no: false;
+declare let maybe: boolean | undefined;
+declare let perhaps: true | undefined;
+declare let never: never;
+declare let nil: undefined;
+declare let text: string;
+declare let word: "a" | "b";
+declare let empty: "" | "a";
+declare let blank: "";
+declare let optionalText: string | undefined;
+declare let optionalWord: "a" | undefined;
+declare let optionalEmpty: "" | undefined;
+declare let template: `a${string}`;
+declare let n: number;
+declare let one: 1 | 2;
+declare let zero: 0;
+declare let optionalNumber: number | undefined;
+declare let optionalOne: 1 | undefined;
+declare let optionalZero: 0 | 1 | undefined;
+declare let part: { a: number };
+declare let optionalPart: { a: number } | undefined;
+declare let nothing: {};
+declare let solid: object;
+declare let list: Array<number>;
+declare let pair: [number, string] | undefined;
+declare let run: () => boolean;
+declare let optionalRun: (() => boolean) | undefined;
+declare let loose: any;
+declare let dark: unknown;
+declare let mixed: string | number;
+declare let optionalMixed: string | number | undefined;
+declare let flagOrText: boolean | string;
+declare let flagOrPart: boolean | { a: number };
+declare let branded: boolean & { brand: "a" };
+declare let brandedText: string & { brand: "a" };
+declare let brandedNumber: (number & { brand: "a" }) | undefined;
+declare let anyText: string & {};
+declare let sign: symbol;
+enum Kind { Zero, One, Two }
+enum Late { One = 1, Two }
+enum Only { One = 1 }
+enum Tool { Saw = "saw", Axe = "axe" }
+enum Hole { None = "", Some = "some" }
+enum Both { Zero, Saw = "saw" }
+enum Made { A = "abc".size(), B = 2 }
+declare let kind: Kind;
+declare let late: Late;
+declare let only: Only;
+declare let tool: Tool;
+declare let hole: Hole;
+declare let both: Both;
+declare let made: Made;
+declare let optionalKind: Kind | undefined;
+declare let optionalLate: Late | undefined;
+declare let optionalOnly: Only | undefined;
+declare let optionalTool: Tool | undefined;
+declare let optionalHole: Hole | undefined;
+declare let optionalBoth: Both | undefined;
+declare let optionalMade: Made | undefined;
+declare let kindOrText: Kind | string;
+declare let kindOrFlag: Kind | boolean;
+declare let key: keyof { a: number; b: number };
+declare function use(...args: Array<unknown>): void;
+declare function act(): void;
+function types() {
+	if (flag) act();
+	if (yes) act();
+	if (no) act();
+	if (maybe) act();
+	if (perhaps) act();
+	if (nil) act();
+	if (text) act();
+	if (word) act();
+	if (empty) act();
+	if (blank) act();
+	if (optionalText) act();
+	if (optionalWord) act();
+	if (optionalEmpty) act();
+	if (template) act();
+	if (n) act();
+	if (one) act();
+	if (zero) act();
+	if (optionalNumber) act();
+	if (optionalOne) act();
+	if (optionalZero) act();
+	if (part) act();
+	if (optionalPart) act();
+	if (nothing) act();
+	if (solid) act();
+	if (list) act();
+	if (pair) act();
+	if (run) act();
+	if (optionalRun) act();
+	if (loose) act();
+	if (dark) act();
+	if (mixed) act();
+	if (optionalMixed) act();
+	if (flagOrText) act();
+	if (flagOrPart) act();
+	if (branded) act();
+	if (brandedText) act();
+	if (brandedNumber) act();
+	if (anyText) act();
+	if (sign) act();
+	if (kind) act();
+	if (late) act();
+	if (only) act();
+	if (tool) act();
+	if (hole) act();
+	if (both) act();
+	if (made) act();
+	if (optionalKind) act();
+	if (optionalLate) act();
+	if (optionalOnly) act();
+	if (optionalTool) act();
+	if (optionalHole) act();
+	if (optionalBoth) act();
+	if (optionalMade) act();
+	if (kindOrText) act();
+	if (kindOrFlag) act();
+	if (key) act();
+	if (act()) act();
+	if (Kind) act();
+	if (types) act();
+}
+function ends() { if (never) act(); }
+function places() {
+	while (optionalText) act();
+	do act(); while (optionalText);
+	for (; optionalText; ) act();
+	for (;;) { if (flag) break; }
+	use(optionalText ? 1 : 2);
+	use(!optionalText);
+	use(!!optionalText);
+	use(optionalText && 1, optionalText || 1, optionalText ?? 1);
+	use(1 && optionalText);
+	if (flag && optionalText) act();
+	if (flag || (optionalText)) act();
+	if (flag && (flag || optionalText)) act();
+	if (flag && (flag ? optionalText : text)) act();
+	if (flag && !optionalText) act();
+	if ((optionalText ?? optionalNumber) && flag) act();
+	if (optionalText ?? "a") act();
+	if (optionalText ?? optionalNumber) act();
+	flag && optionalText;
+	flag && (optionalText && act());
+	(flag && optionalText) || act();
+	use((optionalText ? optionalNumber : maybe) ? 1 : 2);
+	use(!(flag && optionalText));
+	use(flag ? flag && optionalText : 1);
+	use((((optionalText))) ? 1 : 2);
+	if ((optionalText as string)) act();
+	if (optionalText!) act();
+	if (part.a) act();
+	if (list.size()) act();
+	if (list[0]) act();
+	let x: string | undefined;
+	if ((x = optionalText)) act();
+	x ||= "a";
+	x &&= "a";
+	switch (optionalText) { case "a": act(); }
+	if (text === "a" && optionalText) act();
+}
+declare function assert(value: unknown, message?: string): asserts value;
+declare function assertSecond(first: unknown, value: unknown): asserts value;
+declare function assertText(value: unknown): asserts value is string;
+declare function isText(value: unknown): value is string;
+declare const tools: { check(value: unknown): asserts value };
+function asserted(rest: [string, string]) {
+	assert(optionalText);
+	assert(optionalText, "no");
+	assert(flag && optionalText);
+	assert(!optionalText);
+	assert(((optionalText)));
+	assertSecond(optionalText, optionalNumber);
+	assertSecond(...rest);
+	assertText(optionalText);
+	isText(optionalText);
+	tools.check(optionalText);
+	tools["check"](optionalText);
+}
+declare const lists: ReadonlyArray<string | undefined>;
+declare const optionalList: Array<string> | undefined;
+declare const own: { filter(f: (x: number) => unknown): void; some(f: (x: number) => unknown): void };
+declare const listed: Array<number> & { extra: number };
+declare function named(x: number): string | undefined;
+declare function guard(x: string | undefined): x is string;
+declare function many(x: number): boolean;
+declare function many(x: string): string;
+function predicates<T extends string | undefined, U>(t: T, u: U) {
+	list.filter((x) => x > 1);
+	list.filter((x) => x as unknown as boolean);
+	lists.filter((x) => x as unknown as boolean | undefined);
+	lists.some((x): x is string => x !== undefined);
+	lists.filter(guard);
+	list.filter(named as unknown as (x: number) => boolean);
+	list.find(loose);
+	list.filter((x) => loose);
+	list.every(function (x) { return loose; });
+	list.every((x) => { return loose as string as unknown as boolean; });
+	list.some(async (x) => true);
+	optionalList?.filter((x) => loose);
+	optionalList!["filter"]((x) => loose);
+	own.filter((x) => x);
+	own.some((x) => optionalText);
+	listed.filter((x) => loose);
+	list.map((x) => optionalText);
+	list.forEach((x) => optionalText);
+	list.filter(many as never);
+}
+function generic<T, U extends string, V extends string | undefined, W extends { a: number }, X extends boolean, K extends keyof W>(t: T, u: U, v: V, w: W, x: X, k: K, wk: W[K], tn: NonNullable<T>, b: T & string, p: Partial<W>) {
+	if (t) act();
+	if (u) act();
+	if (v) act();
+	if (w) act();
+	if (x) act();
+	if (k) act();
+	if (wk) act();
+	if (tn) act();
+	if (b) act();
+	if (p.a) act();
+	const f = (y: T | undefined) => { if (y) act(); };
+	return f;
+}

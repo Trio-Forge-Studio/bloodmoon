@@ -15,6 +15,7 @@
 //   NAME.txt       one line for each problem: `LINE:COL-LINE:COL SEVERITY RULE MESSAGE`, and when it
 //                  has a fix ` => LINE:COL-LINE:COL "TEXT"`, its place and its text, in the source.
 //   NAME.fixed.ts  what `eslint --fix` leaves of the file, only when that is another text.
+// What ours leaves out on purpose (`meant.mjs`) is not in it.
 // Places count lines and UTF-16 units from 1, as ESLint shows them.
 import fs from "node:fs";
 import path from "node:path";
@@ -28,6 +29,7 @@ const isCurrent = name => fs.existsSync(path.join(here, "node_modules", name, "p
 if (!Object.keys(wanted).every(isCurrent)) execSync("npm ci --no-audit --no-fund", { cwd: here, stdio: "inherit" });
 
 const { ESLint } = await import("eslint");
+const { isContradicted } = await import("./meant.mjs");
 const parser = (await import("@typescript-eslint/parser")).default;
 const js = (await import("@eslint/js")).default;
 const typescript = (await import("@typescript-eslint/eslint-plugin")).default;
@@ -120,8 +122,9 @@ for (const f of fixtures) {
 	const unused = /^(\/\/.*\r?\n)*\/\/ unused comments: /.test(text) ? "warn" : "off";
 	const [plain] = await linter(rules, false, unused).lintFiles([file]);
 	const [fixed] = await linter(rules, true, unused).lintFiles([file]);
+	const all = [...plain.messages, ...plain.suppressedMessages];
 	// Comments may name rules of other plugins, which only this ESLint does not have.
-	const lines = plain.messages.filter(m => !m.message.startsWith("Definition for rule ")).map(m => {
+	const lines = plain.messages.filter(m => !m.message.startsWith("Definition for rule ") && !isContradicted(m, all)).map(m => {
 		const rule = m.ruleId ?? "eslint";
 		let line = `${m.line}:${m.column}-${m.endLine ?? m.line}:${m.endColumn ?? m.column} ${m.severity === 2 ? "error" : "warning"} ${rule} ${m.message.replaceAll(here + path.sep, "").replaceAll("\n", "⏎")}`;
 		if (m.fix) line += ` => ${placeOf(text, m.fix.range[0])}-${placeOf(text, m.fix.range[1])} ${JSON.stringify(m.fix.text)}`;
