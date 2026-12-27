@@ -52,7 +52,7 @@ type M6<K extends string> = { [P in K as `_${P}`]: P }; export function f6<K ext
 // ---
 export function f<T, U extends T, A extends string, B extends A>(x: { [P in B as `p_${P}`]: T }, y: { [Q in A as `p_${Q}`]: U }, z: { [Q in A as `q_${Q}`]: U }) { x = y; y = x; x = z; return x; }
 // ---
-type Circular<T> = { [P in keyof T]: Circular<T> }; type Four = [number, number, number, number]; export function f(a: Circular<Four>): Four { return a; }
+type Circular<T> = { [P in keyof T]: Circular<T> }; type Four = [number, number, number, number]; export function f(a: Circular<Four>): Four { return a; } // differs: as TypeScript 7.1 judges it
 // ---
 export function f<T extends { [K in keyof T]: string }>(k: keyof T) { k = 42; k = "hello"; }
 // ---
