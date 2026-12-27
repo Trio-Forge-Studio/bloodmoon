@@ -137,6 +137,19 @@ priv fn note_named(mut groups: Map<str, Vec<Twin>>, name: str, n: Twin) {
     groups.insert(name.clone(), group)
 }
 
+/// Whether TypeScript 7.1 counts `n` as the only member of its name: the first of `group` is asked how many it is
+/// before those are known whose names stand in brackets, `[KEY]`.
+priv fn is_passed_by(a: syntax.Ast, group: Vec<Twin>, n: Twin) -> bool {
+    n.at == group[0].at && use_of(a, n.at) != CALL && !is_named_by_value(a, n.key) && group.len() > 1
+        && group[1..group.len()].all({ o => is_named_by_value(a, o.key) })
+}
+
+/// Whether the name `key` of a member is that of a constant or a property: `[KEY]`, `[Key.One]`.
+priv fn is_named_by_value(a: syntax.Ast, key: u32) -> bool {
+    let .Computed(expr) = a.nodes[key].data else { return false }
+    is_entity(a, expr)
+}
+
 priv fn Checker.repeated_as(mut c: Checker, a: syntax.Ast, group: Vec<Twin>) {
     let wrong: Vec<u32> = []
     // What makes up the member; a method or an accessor that clashes with it stands apart.
@@ -151,6 +164,7 @@ priv fn Checker.repeated_as(mut c: Checker, a: syntax.Ast, group: Vec<Twin>) {
         } else {
             joined.push(n)
         }
+        if is_passed_by(a, group, n) { continue }
         let known = if used == 0 { false } else if used == CALL || mine == CALL { used != mine } else { used & mine != 0 }
         if known { wrong.push(n.key) } else { used = used | mine }
     }
