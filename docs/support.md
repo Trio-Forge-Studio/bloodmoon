@@ -104,7 +104,8 @@ loops, `switch` (also over `true` and `typeof`), discriminants, equality, `typeo
 optional chains, conditions kept in a `const` (of an imported name they say nothing, as in TypeScript),
 type predicates, also those a function is without saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
 the types of what is put in them. Uses before assignment and functions that end without a value are
-reported.
+reported, also a getter whose type only its setter says. `==` keeps the types that JavaScript converts, `in` on a type
+that says nothing of a member adds `Record<name, unknown>`, and what a test leaves of a union keeps the names of the unions it was made of.
 
 As in TypeScript, `await` takes anything with a method `then` that calls back. What a type predicate, an assertion function or an
 index signature may say is checked, and so is what can stand before `=`, `++` and `delete`.
