@@ -40,7 +40,7 @@ env:
   BLOOD: "0.0.22"
   # The programs run on other machines too, so they use no instruction that some do not have.
   BLOOD_CPU: x86-64
-  # What golden/run.mjs runs Luau with, and the SHA-256 of its lune-VERSION-linux-x86_64.zip.
+  # What golden/run.mjs and the tests of our plugin for Studio run Luau with, and the SHA-256 of its lune-VERSION-linux-x86_64.zip.
   LUNE_VERSION: "0.11.0"
   LUNE_SHA256: 5a0ea32c3e13e5e3b1dc415c2056bcfe44258b3a811dcd473c50e3b437d10f72
 
@@ -69,19 +69,14 @@ jobs:
       - run: node oracle/setup.mjs
       - run: blood test
       # The rest comes last, so that whatever happens to it, `blood test` has had its say.
-      - name: Install Lune
-        run: |
-          for wait in 5 15 45 0; do
-            curl -fsSL "https://github.com/lune-org/lune/releases/download/v$LUNE_VERSION/lune-$LUNE_VERSION-linux-x86_64.zip" -o "$RUNNER_TEMP/lune.zip" && break
-            [ "$wait" != 0 ] || exit 1
-            sleep "$wait"
-          done
-          echo "$LUNE_SHA256  $RUNNER_TEMP/lune.zip" | sha256sum --check
-          unzip -q "$RUNNER_TEMP/lune.zip" -d "$RUNNER_TEMP/lune"
-          chmod +x "$RUNNER_TEMP/lune/lune"
-          echo "LUNE=$RUNNER_TEMP/lune/lune" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/lune
+        with:
+          version: ${{ env.LUNE_VERSION }}
+          sha256: ${{ env.LUNE_SHA256 }}
       # The Luau that stock roblox-ts writes, against the same TypeScript as JavaScript. No build.
       - run: node golden/run.mjs
+      # Our plugin for Roblox Studio, in a stand-in of Studio, and whether the program has it as it is now. No build.
+      - run: node place/studio/test.mjs
       # `bloodmoon-luau` is a program apart, with the Luau of testing/luau in it, so it is only looked at by
       # a change of its own, and by hand.
       - id: machine
@@ -138,8 +133,16 @@ jobs:
       # the compiler ask for the time of every file because the system does not tell it of changes.
       - run: node oracle-rojo/live.mjs bloodmoon
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      - uses: ./.github/actions/lune
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          version: ${{ env.LUNE_VERSION }}
+          sha256: ${{ env.LUNE_SHA256 }}
       # What `serve` sends to our own plugin.
       - run: node oracle-rojo/own.mjs bloodmoon
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      # What our own plugin makes of it, in Lune in Studio's place: after each change the place is what `pack` makes.
+      - run: node place/studio/tests/live.mjs bloodmoon
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       # Also when a step above is red: it says more of what is wrong. So does the next.
       - run: node benchmark/check.mjs --keep
@@ -283,6 +286,9 @@ jobs:
           if-no-files-found: error
       - run: node oracle/setup.mjs
       - run: blood test
+      # Files, links and the system's word of changes are all others here than on Linux.
+      - run: node oracle-rojo/live.mjs bloodmoon.exe
+        if: ${{ !cancelled() }}
       - id: machine
         run: git diff --quiet HEAD^1 -- machine testing/luau .github || echo "changed=true" >> "$GITHUB_OUTPUT"
       - name: node machine/try.mjs
