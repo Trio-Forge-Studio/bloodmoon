@@ -24,26 +24,51 @@ pub struct Heard {
     pub wrong: Vec<place.Problem> = []
 }
 
+/// How much the changes that are kept may hold together, in bytes.
+const MOST_HELD: u64 = 67108864
+/// So many times all is read while others are answered. Then they wait.
+const TRIES: u64 = 3
+
 /// Takes in that the files at `paths` have changed, been made or gone, or with `.None` that any may have, and those that the
 /// compiler has handed over since. Has the door tell every listener what is different. **This is the one way new contents get
 /// to Studio.** Everything is read through `std.sys.Fs`: who has contents that are not on the disk yet gives them with a
-/// layer of it.
+/// layer of it. Nobody waits while the whole project is read.
 pub fn changed(paths: Option<Vec<str>>, handed: std.sync.Shared<std.sync.Mutex<Handed>>, shown: std.sync.Mutex<Shown>, door: std.sys.Waker) -> Heard needs { std.sys.Fs } {
-    let heard = shown.with { mut s =>
-        // Taken only now that nobody else reads: all that one build wrote is one change.
+    // Taken only now that nobody else reads: all that one build wrote is one change.
+    let news = shown.with { mut s =>
         let (more, build) = handed.with_mutex { mut h => h.take() }
         let all = paths.clone() ?? []
         all.append_move(more)
-        let heard = s.take_in(if paths is .None { .None } else { .Some(all) }, build)
-        handed.with_mutex { mut h => h.places = .Some(s.project.named.clone()) }
-        heard
+        let news = s.touched(if paths is .None { .None } else { .Some(all) }, build)
+        if !news.is_whole { s.take_parts(mut news, handed) }
+        news
     }
-    if heard.is_new { door.wake() }
-    heard
+    if news.is_whole {
+        for i in 0..TRIES {
+            if read_apart(mut news, handed, shown) { break }
+            if i + 1 == TRIES { shown.with { mut s => s.read_whole(mut news) } }
+        }
+        shown.with { mut s =>
+            // Until what is wrong is right, the parts are read that can be.
+            if news.heard.wrong.len() > 0 { s.take_parts(mut news, handed) } else { s.tidy(handed) }
+        }
+    }
+    if news.heard.is_new { door.wake() }
+    news.heard
 }
 
-priv fn Shown.take_in(mut s: Shown, given: Option<Vec<str>>, build: u64) -> Heard needs { std.sys.Fs } {
-    let heard = Heard {}
+/// What is to be read again, and what came of it.
+priv struct News {
+    /// The nodes that what has changed is of.
+    ids: Set<u64>
+    is_whole: bool
+    build: u64
+    heard: Heard = Heard {}
+}
+
+/// Finds out what is to be read again.
+priv fn Shown.touched(mut s: Shown, given: Option<Vec<str>>, build: u64) -> News needs { std.sys.Fs } {
+    s.turn += 1
     let ids: Set<u64> = Set.new()
     for id in std.mem.take(mut s.failed) { ids.insert(id) }
     let paths = given.clone() ?? []
@@ -53,40 +78,84 @@ priv fn Shown.take_in(mut s: Shown, given: Option<Vec<str>>, build: u64) -> Hear
         // Most files that no node is of are of no matter: a `.ts` beside its Luau.
         if !touch(s.session.tree, path, is_there, mut ids) && place.files.may_have(s.project.named, path) { is_whole = true }
     }
-    if is_whole || ids.contains(s.session.tree.id) {
-        match (try place.files.read(s.project.settings.path, mut s.kit)) {
-            .Ok(now) => {
-                s.is_behind = false
-                let tree = std.mem.replace(mut now.root, s.kit.pool.node("", ""))
-                s.project = move now
-                heard.is_new = s.session.update(move tree, build)
-                return heard
-            }
-            .Err(why) => {
-                // Until that is right, the parts are read that can be.
-                s.is_behind = true
-                heard.wrong.push(why)
-            }
-        }
+    if ids.contains(s.session.tree.id) { is_whole = true }
+    // Who comes before this is read has to read all as well.
+    if is_whole { s.is_behind = true }
+    News { ids: move ids, is_whole, build }
+}
+
+/// Reads the whole project while others are answered. Answers whether that is what is there: not if something else was
+/// taken in or written meanwhile.
+priv fn read_apart(mut news: News, handed: std.sync.Shared<std.sync.Mutex<Handed>>, shown: std.sync.Mutex<Shown>) -> bool needs { std.sys.Fs } {
+    let (path, turn) = shown.with { mut s => (s.project.settings.path.clone(), s.turn) }
+    let kit = place.Kit.new()
+    let got = try place.files.read(path, mut kit)
+    // Closures cannot take it over.
+    let project: Option<place.files.Project> = .None
+    match move got {
+        .Ok(now) => project = .Some(move now)
+        .Err(why) => news.heard.wrong = [why]
     }
+    let is_true = shown.with { mut s =>
+        let is_true = s.turn == turn && !handed.with_mutex({ mut h => h.is_waiting() })
+        if is_true && project.take() is .Some(now) {
+            let mark = s.kit.pool.mark()
+            s.kit.pool.adopt(mut now.root, kit.pool)
+            s.put_in(move now, mark, mut news)
+        }
+        is_true
+    }
+    if !is_true { news.heard.wrong = [] }
+    is_true
+}
+
+/// Reads the whole project while everybody waits.
+priv fn Shown.read_whole(mut s: Shown, mut news: News) needs { std.sys.Fs } {
+    let mark = s.kit.pool.mark()
+    match move (try place.files.read(s.project.settings.path, mut s.kit)) {
+        .Ok(now) => s.put_in(move now, mark, mut news)
+        .Err(why) => news.heard.wrong = [why]
+    }
+}
+
+/// Puts a project that was read whole in the place of the one that is shown. Its nodes have numbers from `mark` on.
+priv fn Shown.put_in(mut s: Shown, move now: place.files.Project, mark: u64, mut news: News) {
+    s.is_behind = false
+    s.turn += 1
+    let tree = std.mem.replace(mut now.root, nobody())
+    s.project = move now
+    news.heard.is_new = s.session.update(move tree, news.build)
+    // Every node has the number it had.
+    if !news.heard.is_new { s.kit.pool.back_to(mark) }
+}
+
+/// Reads again the parts of the tree that `news` names.
+priv fn Shown.take_parts(mut s: Shown, mut news: News, handed: std.sync.Shared<std.sync.Mutex<Handed>>) needs { std.sys.Fs } {
     let spots: Vec<Spot> = []
-    for c in s.session.tree.children { topmost(c, s.session.tree.class, ids, mut spots) }
+    for c in s.session.tree.children { topmost(c, s.session.tree.class, news.ids, mut spots) }
     let parts: Vec<Part> = []
     for spot in spots {
         match (try place.files.read_again(mut s.project, spot.node, spot.parent, mut s.kit)) {
             .Ok(node) => parts.push(Part { id: spot.node.id, node: move node })
             .Err(why) => {
                 s.failed.push(spot.node.id)
-                heard.wrong.push(why)
+                news.heard.wrong.push(why)
             }
         }
     }
     if parts.len() > 0 {
         let notes = place.files.Notes {}
-        heard.is_new = s.session.swap(move parts, build) { root => place.files.references(root, mut notes) }
+        news.heard.is_new = s.session.swap(move parts, news.build) { root => place.files.references(root, mut notes) }
         s.project.warnings.append_move(std.mem.take(mut notes.warnings))
     }
-    heard
+    s.tidy(handed)
+}
+
+/// What is to be done after each change: says where the project is now, and forgets what nobody can ask for.
+priv fn Shown.tidy(mut s: Shown, handed: std.sync.Shared<std.sync.Mutex<Handed>>) {
+    handed.with_mutex { mut h => h.places = .Some(s.project.named.clone()) }
+    s.session.lighten(s.kit.pool, MOST_HELD)
+    if s.kit.pool.is_full() { s.kit.pool.keep(s.session.blobs()) }
 }
 
 /// Keeps the session up to date with the files until `is_over`.
@@ -97,14 +166,24 @@ pub fn follow(home: str, handed: std.sync.Shared<std.sync.Mutex<Handed>>, shown:
         let ears = place.Ears {}
         let voice = Voice { warnings: Set.new() }
         let read_at = std.sys.Clock.now() + DISTRUST * 1000000
+        // Which turn the folders are watched of.
+        let turn: Option<u64> = .None
         while !is_over.load(.Acquire) {
-            let is_unheard = shown.with { mut s => ears.attach_tree(mut w, home, s.session.tree) }
-            if is_unheard { voice.take_in(.None, handed, shown, door) }
+            let places: Option<place.Places> = shown.with { mut s =>
+                let is_known = turn == .Some(s.turn)
+                turn = .Some(s.turn)
+                if is_known { .None } else { .Some(place.places_of(s.session.tree)) }
+            }
+            if places is .Some(places) && ears.attach_places(mut w, home, places) { voice.take_in(.None, handed, shown, door) }
             let heard = settled(mut w)?
             let now = std.sys.Clock.now()
             if heard is .None && now < read_at { continue }
             let paths = heard ?? []
-            voice.take_in(if paths.len() > 0 { .Some(paths) } else { .None }, handed, shown, door)
+            let is_known = paths.len() > 0
+            if is_known { voice.take_in(.Some(paths), handed, shown, door) }
+            // What only a whole reading forgets does not pile up either while somebody saves all the time.
+            if is_known && now < read_at { continue }
+            voice.take_in(.None, handed, shown, door)
             // Reading all of a large project for nothing should not be felt.
             let took = std.sys.Clock.now() - now
             read_at = now + std.num.max(DISTRUST * 1000000, took * 100)

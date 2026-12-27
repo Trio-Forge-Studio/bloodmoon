@@ -44,7 +44,7 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 - `own`: [rules of the project's own](#rules-of-your-own).
 - `recommended`: with `false`, only the rules that `rules` names run, and those of `own`. Else the others are as in the
   configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
-  the plugin's `recommended`, one over the other (`lint/presets.blood`). Our own, [about speed](#rules-of-bloodmoon) and [about Roblox](#rules-about-roblox), come after them.
+  the plugin's `recommended`, one over the other (`lint/presets.blood`). Our own, [about Luau](#rules-of-bloodmoon) and [about Roblox](#rules-about-roblox), come after them.
 - `reportUnusedDisableDirectives`: `off`, `warn` or `error` for [comments that silence nothing](#comments-that-silence-nothing),
   or `true` for `warn` and `false` for `off`. Without it they are warnings, as in ESLint.
 
@@ -291,14 +291,45 @@ Other differences:
 
 ## Rules of Bloodmoon
 
-These are about code that is right, but slower in Luau than it has to be. ESLint does not have them, so to silence one
-in a project that runs ESLint too, write `bloodmoon-disable-next-line`.
+These are about code that is slower in Luau than it has to be, and about code that goes wrong there. ESLint does not have them, so
+to silence one in a project that runs ESLint too, write `bloodmoon-disable-next-line`.
 
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
+| `bloodmoon/no-miscompiled` | warn | yes | sometimes |
 | `bloodmoon/no-needless-comparator` | warn | yes | yes |
 | `bloodmoon/no-size-in-loop` | warn | yes | |
 | `bloodmoon/no-wasted-filter` | warn | yes | sometimes |
+
+### `bloodmoon/no-miscompiled`
+
+In some places roblox-ts writes Luau that does something else than the TypeScript says, without an error. Bloodmoon writes the same
+Luau as roblox-ts, so it does that too. This rule reports those places. Each was run beside JavaScript, and it is only reported where
+it goes wrong each time that it runs.
+
+| Code | In Luau | Instead |
+|---|---|---|
+| A function that is used above its declaration: called, passed on or put in an object, in code that runs before it | the function is nil there | The declaration above its first use |
+| The same through a function that is called first: `start(); function helper() {}`, where `start` calls `helper` | `helper` is nil in that call | `helper` above the call of `start` |
+| `Fast.Name.upper()`, where `Fast` is a `const enum` | an error: there is no table `Fast` | `(Fast.Name as string).upper()`, which `--fix` writes |
+| `enum Kind { First = f(), Second = First + 1 }` | `First` is nil: a member is only in the table of its enum | `Second = Kind.First + 1`, which `--fix` writes |
+| An exported `namespace A` with only types, before the class, `const` or enum `A` of the same namespace | `A` is exported before its value is made, and is nil | The namespace below the value |
+| `for (let i = 0; i < 9; i++) { i! += 2; }`, also behind a cast or a `...`, where start, limit and step are constant whole numbers | the loop goes on as if nothing was written to `i` | `i += 2` |
+| `export let [first] = [1]`, or from a call that gives a `LuaTuple` | `first` is nil, in the file itself too | `const [value] = [1]; export let first = value;` |
+| `export { count, count as total }`, where `count` is a `let` | only the last name is exported | One name |
+| `import { count } from "./state"; export { count }`, or `export default count`, where `count` is a `let` | `count` is not exported | `export { count } from "./state"` |
+| `export import count = Inner.count`, where `count` is a `let` of the namespace `Inner` | `count` is not exported | `Inner.count` where it is needed |
+| `export type * from "./b"` in `a.ts`, where `b.ts` has `export * from "./a"`. Also over more files | neither file exports the values it declares itself | The names: `export type { T } from "./b"`, or `export { own } from "./a"` |
+| A function that one `case` declares and another uses, also a class or an `enum` where the first case runs on into the other | an error: each case has only its own | The declaration above the `switch` |
+| `names[16]`, where `names` is `{ "16": "a" }`, or `names["16"]` where it is `{ 16: "a" }`. Also in a class, and `{ "16": "a" }` where a `Record<number, string>` is asked for | nil: 16 and `"16"` are two keys | The key as it is written, which `--fix` puts into the read |
+| `thing.run = function () { return this.value; }` | an error: such a function gets no `this` | `return thing.value`, or a method where the object is made |
+| `(typeIs as (v: unknown, name: string) => boolean)(...)`, also `typeOf`, `classIs` and `identity` | an error: there is no function of that name | The call without a cast |
+| `import Id = Types.Id`, where `Types` holds only types or is a `const enum` | the whole file fails to load | `type Id = Types.Id`, which `--fix` writes where the type takes no other types |
+| `const Id = 1; import Id = Types.Id`, where the second is only a type | `Id` is nil below the alias | Another name for the alias |
+
+The rule is quiet where the code may be right. For a function that is used too early, it only looks where the use runs each
+time. So it does not see a function that is called by another one behind an `if`, a `return` or an `await`, in a `try`, as a method,
+or by what it was passed to, as in `task.spawn(start)` and `list.forEach(start)`. Nor does it look into other files.
 
 ### `bloodmoon/no-needless-comparator`
 
@@ -874,11 +905,13 @@ same, also in its spaces.
 ## Adding a rule
 
 For one of our own, which no plugin has, the group is `lint/speed.blood` or, about Roblox, `lint/engine.blood`. The examples are in
-`lint/speed_tests.blood` and `lint/engine_tests.blood`. For the others, see the steps below.
+`lint/speed_tests.blood` and `lint/engine_tests.blood`. A new place where the Luau does something else than the TypeScript says is a
+case of `bloodmoon/no-miscompiled`: a function in a `lint/miscompiled_*.blood` that `lint/no_miscompiled.blood` calls, with its
+examples in `lint/no_miscompiled_tests.blood` and the proof in a `golden/miscompiled_*.ts`, which `node golden/run.mjs miscompiled` runs
+beside JavaScript. For the others, see the steps below.
 
 Every rule in the tables above also needs its words and an example in `site/src/lib/rule-examples.mjs`: without them the website does not
 build. `node site/check-rules.mjs PROGRAM` lints the examples, and `node manual/copy.mjs` brings them into `bloodmoon docs`.
-
 
 1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
    `node oracle-lint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their

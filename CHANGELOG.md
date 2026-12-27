@@ -20,6 +20,10 @@
   anything.
 - `bloodmoon/no-key-press-while-typing`, as a warning, for a handler of `UserInputService.InputBegan` that waits for a key such as E and
   also runs when the player types it in the chat.
+- **`bloodmoon lint` warns where the Luau does something else than your TypeScript says**, with `bloodmoon/no-miscompiled`. In some
+  places roblox-ts writes such Luau without an error, and Bloodmoon writes the same: a function that is used above its declaration is
+  nil there, `Fast.Name.upper()` fails where `Fast` is a `const enum`, `16` and `"16"` are two keys, and an exported `let` can be lost. Each
+  warning says what to write instead, and `--fix` does it where nothing can go wrong. `docs/lint.md` in the repository has the whole list.
 
 ### Fixed
 
