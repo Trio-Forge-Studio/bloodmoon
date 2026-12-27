@@ -26,7 +26,7 @@ pub struct Mapping {
 pub fn version_paths(about: std.json.Value) -> Option<Vec<Mapping>> {
     let .Some(all) = about.get_view("typesVersions") else { return .None }
     let .Object { keys, values } = all else { return .None }
-    for i in in_turn(keys) {
+    for i in in_turn([keys[k].clone() for k in 0..keys.len()]) {
         if !fits(keys[i]) { continue }
         let .Object { keys: names, values: places } = values[i] else { return .None }
         return .Some([Mapping { name: names[n].clone(), to: texts(places[n]) } for n in 0..names.len()])
@@ -144,7 +144,8 @@ priv struct Partial {
 priv fn partial(text: str) -> Option<Partial> {
     let end: u64 = 0
     while end < text.len() && !(text.byte(end) is '-' | '+') { end += 1 }
-    let numbers = text[0..end].split(".")
+    let given_part = text[0..end].clone()
+    let numbers = given_part.split(".")
     if numbers.len() > 3 { return .None }
     let is_early = false
     if end < text.len() {
@@ -234,44 +235,4 @@ priv fn holds(sign: str, p: Partial) -> bool {
         ">" => if p.known < 3 { order(early(next(v, p.known))) >= 0 } else { order(v) > 0 }
         _ => if p.known < 3 { order(early(v)) >= 0 && order(early(next(v, p.known))) < 0 } else { order(v) == 0 }
     }
-}
-
-// ---- Declarations by a mapping ----
-
-/// The declarations that the mapping in `about`, the `package.json` of the folder `dir`, has for the package itself, whose
-/// entry is `entry`. Nothing when it has none, and `.Some(.None)` when they lead nowhere.
-priv fn main_by_version(dir: str, about: str, entry: Option<str>) -> Option<Option<str>> needs { std.sys.Fs } {
-    let .Some(paths) = paths_in(about) else { return .None }
-    let named = rojo.normalize(std.path.join(dir, entry ?? "index"))
-    let root = rojo.normalize(dir)
-    if !rojo.is_under(named, root) { return .None }
-    let .Some(to) = mapped(paths, rojo.relative(root, named)) else { return .None }
-    for t in to {
-        if entry_file(rojo.normalize(std.path.join(dir, t))) is .Some(found) { return .Some(.Some(found)) }
-    }
-    .Some(.None)
-}
-
-/// The declarations `name` means in the folder `modules`: those of a package, or of a file or folder of one.
-priv fn in_package(modules: str, name: str) -> Option<str> needs { std.sys.Fs } {
-    let whole = std.path.join(modules, name)
-    let parts = name.split("/")
-    let own: u64 = if name.starts_with("@") { 2 } else { 1 }
-    if parts.len() > own && !is_file(std.path.join(whole, "package.json")) {
-        let package = if own == 2 { "${parts[0]}/${parts[1]}" } else { parts[0].clone() }
-        let root = std.path.join(modules, package)
-        if read(std.path.join(root, "package.json")) is .Some(about) && paths_in(about) is .Some(paths) && mapped(paths, name[package.len() + 1..].clone()) is .Some(to) {
-            for t in to {
-                let at = rojo.normalize(std.path.join(root, t))
-                if entry_file(at) is .Some(found) { return .Some(found) }
-            }
-            return .None
-        }
-    }
-    file_or_dir(whole)
-}
-
-priv fn paths_in(about: str) -> Option<Vec<Mapping>> {
-    if !about.contains("typesVersions") { return .None }
-    version_paths(std.json.Value.parse(about) catch { std.json.Bad { .. } => { return .None } })
 }
