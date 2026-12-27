@@ -1,7 +1,7 @@
 # The library: design
 
-Status: a design that is being built. `bloodmoon/maths`, `bloodmoon/maths/random`, the splines, `is` and the number types work, the rest does
-not yet, and nothing is released. The names and paths, and what is said under [Only what is used](#only-what-is-used), are decided; the rest can still
+Status: built, but not released. `bloodmoon/maths`, `bloodmoon/maths/random`, three kinds of splines, `is`, the number types, `toBuffer`, `bloodmoon/networking` and
+`match` work; what is marked "Next" does not yet. The names and paths, and what is said under [Only what is used](#only-what-is-used), are decided; the rest can still
 change.
 
 The library comes in the package `bloodmoon`, with the compiler and always of its version. What is useful everywhere comes
@@ -673,8 +673,20 @@ local speed = if state == "idle" then 0 elseif state == "walk" then 16 elseif st
 local area = if shape.kind == "circle" then math.pi * shape.r ^ 2 elseif shape.kind == "box" then shape.w * shape.h else error(`match: no case for {shape.kind}`)
 ```
 
-A missing case is a type error, so the editor shows it. `_` gives a default. The `error` at the end stays, for values
-that come from outside.
+A missing case is a type error, so the editor shows it: `Property 'run' is missing`. `_` is for all others, and has to be there when the
+value can be `undefined`, any string or any number. The `error` at the end stays without it, for values that come from outside.
+
+- **Only the case that fits is worked out,** unlike in an object that is made first. So a case can cost something.
+- **A case that is a function is called with the value,** which has the type of that case. Written in place, its body takes the place of the
+  call, also with statements in it. One from elsewhere, or with a `return` in the middle, is really called. To give a function, write `() => f`.
+- **`return` in a case gives its value,** as in any arrow function, and the code after the `match` goes on. `break`, `continue`, `await` and
+  `yield` of the code around it are TypeScript's own errors there. An `async` case gives its promise: `await match(...)`.
+- **Cases are named by strings, numbers, `true` and `false`, and members of an enum,** `[Mode.Fast]: 2`.
+- **The value is worked out once.** With three cases or more, the property that tells objects apart is read once too.
+- **At most 400 cases,** since Luau cannot read an `if` of a thousand. A long list is better looked up in an object.
+- **As a statement,** `match(shape, "kind", { circle: s => { ... }, box: s => { ... } })` becomes an `if` with `elseif`.
+- An error at its place: cases, or the name of the property, that are not written in the call; `match` itself as a value; a case that can be a
+  function or something else; a `LuaTuple` as the result. A value of a type parameter is a type error: give it a type that names the cases.
 
 This comes from the older design of a package named `sugar` (#104), which this one replaces. Its rules now hold for the
 whole library:
