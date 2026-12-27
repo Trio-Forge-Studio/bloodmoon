@@ -14,10 +14,21 @@ says what works.
 | What roblox-ts refuses, what Bloodmoon does not support, what is wrong with the Rojo project | the server |
 | The Luau of the file, beside it, following the cursor | the server, on request |
 
-Nothing shows twice: the server never sends a problem with a TypeScript code, nor a syntax error. When Bloodmoon finds
-type errors in a file, it does not look for refusals there, as a build does not. The status item of the
-editor says so and how many there are, because a build would stop at them even where VS Code's TypeScript, which can be
-another version, sees nothing.
+Nothing shows twice: the server never sends a problem with a TypeScript code, nor a syntax error. Where a rule such as
+`roblox-ts/no-null` is about what a build refuses there, only the rule speaks, because it may have a fix, and always as an error. When Bloodmoon finds
+type errors in a file, it does not look for refusals there, as a build does not. The status item of VS Code
+says so and how many there are, because a build would stop at them even where VS Code's TypeScript, which can be
+another version, sees nothing. Another editor gets that count when it asks for it (`bloodmoon lsp --help`).
+
+What a build refuses comes from the lowering itself, `lower.tree` as for a build, with where the project puts each file
+(`project/lowered.blood`). So there is no second list of what is refused. A file that does not
+parse hides what is refused only in itself and in those that import it, as the types they get from it are not known. A problem that has no place, of the Rojo project or the name of
+a file, is a message, once.
+
+With a transformer in the project, what is lowered is not what was written, and only a build runs them: Flamework's looks at the whole
+program. So the server lowers the source and leaves out what stands where a transformer may write something else
+(`may_change` in `editor/refusals.blood`): in a macro and its arguments, in the import of the macros, in a decorator, in an `if` on a name with a `$`, and in a write to
+`x.attributes.name`. It shows fewer there than a build rather than one that a build does not have.
 
 ## How an answer comes at once
 
@@ -88,6 +99,7 @@ are not kept between answers. A project with no open file is let go after a few 
 | `editor/places.blood` | Bytes to the lines and UTF-16 columns of the protocol, and back |
 | `editor/server.blood` | What each message asks for; who works on what, on which thread |
 | `editor/problems.blood` | The rules over one document, with and without its program |
+| `editor/refusals.blood` | What a build refuses in one document |
 | `project/around.blood` | The program around one file, over what is kept |
 | `vscode/` | The extension: finds the program, starts it, shows the Luau |
 
@@ -99,9 +111,6 @@ belongs in the server.
 | Piece | |
 |---|---|
 | 1. Lint while typing, fixes, "disable this rule here", formatting | yes |
-| 2. What roblox-ts refuses, what is not supported | |
+| 2. What roblox-ts refuses, what is not supported | yes |
 | 3. The Luau beside the TypeScript, following the cursor | |
 | 4. Fix everything on save; the problems of files that are not open | |
-
-Open: what to say in a project with Flamework before a save. Its transformer changes the code that is
-lowered, so refusals are only sure after it.

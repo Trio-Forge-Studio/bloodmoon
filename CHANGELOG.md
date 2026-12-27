@@ -7,7 +7,8 @@
 - **`bloodmoon lsp`, a language server for editors.** While you type it shows the problems of `bloodmoon lint`, with a fix for those that
   have one and a comment that turns the rule off for a line, and it formats as `bloodmoon fmt` does. Rules that need no types answer
   within some milliseconds of a key, the others after a short pause. Type errors, hovers and completions stay with your editor's own
-  TypeScript. An extension for VS Code comes with it, in `vscode/`; it is not in the Marketplace yet.
+  TypeScript. It also shows what a build refuses, without a build: what roblox-ts cannot compile, and what Bloodmoon does not support. In
+  a project with a transformer, some of that still shows only in a build. An extension for VS Code comes with it, in `vscode/`; it is not in the Marketplace yet.
 - `bloodmoon lint` has its first two rules about Roblox, as warnings: `bloodmoon/no-random-past-end` for `maps[math.random(0, maps.size())]`,
   which is sometimes `undefined`, and `bloodmoon/no-find-abstract-class` for `FindFirstChildOfClass("BasePart")`, which never finds
   anything.
