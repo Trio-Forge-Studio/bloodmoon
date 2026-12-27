@@ -31,7 +31,7 @@ After a key, three things happen, each on its own, and a newer key makes an olde
 3. **The other open files, after that, and after a save.** What this file shows to its importers may have changed what is
    wrong in them.
 
-Formatting never waits for 2 or 3: it has a thread of its own, and needs no program.
+Formatting never waits for 2 or 3: it runs on the thread of 1, and needs no program.
 
 What makes this work without a second compiler: everything in Bloodmoon asks for files through `std.sys.Fs`. The server puts
 a layer there (`editor/desk.blood`) that
@@ -39,6 +39,9 @@ a layer there (`editor/desk.blood`) that
 - gives the text of an open document instead of the file, so that unsaved code is what is checked, and
 - remembers every other answer until the editor tells of a change to a file, so that a second look at the project asks
   the disk for nothing.
+
+Nobody tells of a package that was installed, as editors do not watch `node_modules`. So the first key after ten seconds of
+rest makes the server ask the disk again.
 
 So the reading of a project, its packages, its settings and its Rojo files is that of the command line, and
 cannot differ from it.
@@ -56,6 +59,8 @@ are not kept between answers. A project with no open file is let go after a few 
 
 ## Safety
 
+- The server ends when its input does, also in the middle of an answer. So it goes with the editor, and there is one for each
+  window.
 - The server writes no file. Fixes and formatting go to the editor as edits, which it can undo.
 - Formatting that cannot be sure (`docs/format.md`) gives no edit, and says why once.
 - A fix from the light bulb is one fix, which the user chose. Fixing everything on save has to hold to what `lint --fix`

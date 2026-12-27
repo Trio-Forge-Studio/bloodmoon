@@ -1,0 +1,136 @@
+namespace editor
+
+// What the light bulb offers for a problem: its fix, and a comment that switches the rule off for the line.
+
+/// The answer to a question for what can be done in the bytes `from..to` of `p`.
+fn offers(p: Paper, from: u64, to: u64, names_versions: bool) -> str {
+    let text = p.shown_text
+    let lines = Lines.of(text)
+    let out: Vec<str> = []
+    let off: Vec<str> = []
+    // Read only when there is something to offer.
+    let tree: Option<syntax.Ast> = .None
+    for f in p.shown {
+        if f.start.to_u64() > to || f.end.to_u64() < from { continue }
+        let about = problem(lines, text, f)
+        if f.fix is .Some(_) && lint.repaired(p.path, text, [f.clone()]) is .Some(now) && change_of(text, now) is .Some(c) {
+            out.push(offer(p, lines, "Fix this ${f.name} problem", about, c, names_versions, true))
+        }
+        if f.name == "eslint" { continue }
+        if tree is .None { tree = (try syntax.parse_file(syntax.Ast.new(), p.path, text)).ok() }
+        let .Some(a) = tree else { continue }
+        if silenced(a, lines, text, f) is .Some(c) { off.push(offer(p, lines, "Disable ${f.name} for this line", about, c, names_versions, false)) }
+    }
+    out.append_move(move off)
+    "[${std.text.join(out, ",")}]"
+}
+
+priv fn offer(p: Paper, lines: Lines, title: str, about: str, c: Change, names_versions: bool, is_best: bool) -> str {
+    let edit = "[{\"range\":${lines.range(p.shown_text, c.start, c.end)},\"newText\":${quoted(c.text)}}]"
+    let edits = if names_versions { "\"documentChanges\":[{\"textDocument\":{\"uri\":${quoted(p.uri)},\"version\":${p.version}},\"edits\":$edit}]" } else { "\"changes\":{${quoted(p.uri)}:$edit}" }
+    let best = if is_best { ",\"isPreferred\":true" } else { "" }
+    "{\"title\":${quoted(title)},\"kind\":\"quickfix\",\"diagnostics\":[$about]$best,\"edit\":{$edits}}"
+}
+
+const OURS: str = "bloodmoon-disable-next-line"
+
+/// The change that has a comment keep `f` back, or nothing where no comment can stand.
+priv fn silenced(a: syntax.Ast, lines: Lines, text: str, f: lint.Finding) -> Option<Change> {
+    let line = lines.line_of(f.start.to_u64())
+    let start = lines.starts[line]
+    let at = start
+    while at < text.len() && (text.byte(at) == ' ' || text.byte(at) == '\t') { at += 1 }
+    let comments = lint.comments_of(a, 0)
+    if comments.any({ c => c.start.to_u64() < start && lint.comment_end(c).to_u64() > start }) { return .None }
+    if line > 0 {
+        // One that stands there already takes the rule too.
+        let above = lines.starts[line - 1]
+        for c in comments {
+            if c.start.to_u64() < above || lint.comment_end(c).to_u64() > start { continue }
+            let own = c.text.trim()
+            let word = if own.starts_with(OURS) { OURS } else { "eslint-disable-next-line" }
+            if !own.starts_with(word) || own.contains("\n") { continue }
+            let first = (try text.find_from(word, c.start.to_u64())).ok() ?? start
+            let end = lint.comment_end(c).to_u64() - (if c.block { 2 } else { 0 })
+            let reason = (try text[first..end].find(" --")).ok()
+            let to = if reason is .Some(more) { first + more } else { end }
+            while to > first && text.byte(to - 1) is ' ' | '\t' | '\r' | '\n' { to -= 1 }
+            // It names no rule and so means all: then it stands for something else, as the problem is still there.
+            if to == first + word.len() { return .None }
+            return .Some(Change { start: to, end: to, text: ", ${f.name}" })
+        }
+    }
+    let .Some(is_child) = place_for(a, start, at) else { return .None }
+    let said = if is_child { "{/* $OURS ${f.name} */}" } else { "// $OURS ${f.name}" }
+    let end = if start > 1 && text.byte(start - 1) == '\n' && text.byte(start - 2) == '\r' { "\r\n" } else { "\n" }
+    .Some(Change { start, end: start, text: "${text[start..at]}$said$end" })
+}
+
+/// Whether a line before the one that begins at byte `start`, with its first word at `at`, stands between the tags of an
+/// element, or nothing when it would stand in a string or in the middle of what a tag shows.
+priv fn place_for(a: syntax.Ast, start: u64, at: u64) -> Option<bool> {
+    let id = a.files[0].root
+    let is_child = false
+    loop {
+        let inside: Option<u32> = .None
+        for kid in a.children(id) {
+            let n = a.nodes[kid]
+            if n.start.to_u64() < start && n.end.to_u64() > start { inside = .Some(kid) }
+        }
+        let .Some(next) = inside else { break }
+        id = next
+    }
+    match a.nodes[id].data {
+        .Str(_) | .TplText(_) | .Tpl { .. } | .TTpl { .. } | .JsxName(_) => { return .None }
+        .JsxText { .. } => {
+            // A line break between words of a text shows as a space.
+            let from = a.nodes[id].start.to_u64()
+            if a.files[0].text[from..at].trim() != "" { return .None }
+            is_child = true
+        }
+        .Jsx { children, .. } | .JsxFragment { children } => {
+            let first: Option<u32> = .None
+            for kid in children { if first is .None { first = .Some(kid) } }
+            is_child = first is .Some(kid) && a.nodes[kid].start.to_u64() <= at
+        }
+        _ => {}
+    }
+    .Some(is_child)
+}
+
+priv fn paper(path: str, text: str, found: Vec<lint.Finding>) -> Paper { Paper { uri: "file://$path", key: path.clone(), path: path.clone(), text: text.clone(), version: 1, shown: found.clone(), shown_text: text.clone() } }
+
+/// `text` once the rule `r` is silenced where `word` stands, or "" when nothing is offered.
+priv fn after(path: str, text: str, word: str) -> str {
+    let a = syntax.parse_file(syntax.Ast.new(), path, text) catch { syntax.Syntax { .. } => { return "broken" } }
+    let start = (text.find(word) ?? 0).to_u32()
+    let f = lint.Finding { start, end: start + word.len().to_u32(), name: "r", level: .Warn, text: "" }
+    let .Some(c) = silenced(a, Lines.of(text), text, f) else { return "" }
+    "${text[..c.start]}${c.text}${text[c.end..]}"
+}
+
+test "a rule is switched off for a line" {
+    assert after("/a.ts", "{\n\tfoo();\n}", "foo") == "{\n\t// bloodmoon-disable-next-line r\n\tfoo();\n}"
+    assert after("/a.ts", "foo();\r\nbar();", "bar") == "foo();\r\n// bloodmoon-disable-next-line r\r\nbar();"
+    assert after("/a.ts", "// bloodmoon-disable-next-line x\nfoo();", "foo") == "// bloodmoon-disable-next-line x, r\nfoo();"
+    assert after("/a.ts", "/* eslint-disable-next-line x -- why */\nfoo();", "foo") == "/* eslint-disable-next-line x, r -- why */\nfoo();"
+    assert after("/a.ts", "/* a\n b */ foo();", "foo") == ""
+    assert after("/a.ts", "f(`a\n$${foo}`);", "foo") == ""
+    assert after("/a.ts", "f(`a$${\nfoo}`);", "foo") == "f(`a$${\n// bloodmoon-disable-next-line r\nfoo}`);"
+}
+
+test "a rule is switched off between tags" {
+    assert after("/a.tsx", "x = <a>\n  <b c={foo} />\n</a>;", "foo") == "x = <a>\n  {/* bloodmoon-disable-next-line r */}\n  <b c={foo} />\n</a>;"
+    assert after("/a.tsx", "x = <a\n  c={foo}\n/>;", "foo") == "x = <a\n  // bloodmoon-disable-next-line r\n  c={foo}\n/>;"
+    assert after("/a.tsx", "x = <a>\n  one\n  two {foo}\n</a>;", "foo") == ""
+    assert after("/a.tsx", "x = <a>\n  one {foo}\n</a>;", "foo") == "x = <a>\n  {/* bloodmoon-disable-next-line r */}\n  one {foo}\n</a>;"
+}
+
+test "the light bulb offers the fix first" {
+    let text = "let x = 1;\n"
+    let f = lint.Finding { start: 0, end: 3, name: "prefer-const", level: .Warn, text: "t", fix: .Some(lint.Edit { start: 0, end: 3, text: "const" }) }
+    let said = offers(paper("/a.ts", text, [f.clone()]), 0, 0, true)
+    let v = std.json.Value.parse(said)?
+    assert v.len() == 2 && text_at(v.at(0)?, ["title"]) == "Fix this prefer-const problem" && text_at(v.at(1)?, ["title"]) == "Disable prefer-const for this line"
+    assert offers(paper("/a.ts", text, [f]), 5, 6, true) == "[]"
+}
