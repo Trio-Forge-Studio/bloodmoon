@@ -4,6 +4,10 @@
 
 ### New
 
+- **`bloodmoon lsp`, a language server for editors.** While you type it shows the problems of `bloodmoon lint`, with a fix for those that
+  have one and a comment that turns the rule off for a line, and it formats as `bloodmoon fmt` does. Rules that need no types answer
+  within some milliseconds of a key, the others after a short pause. Type errors, hovers and completions stay with your editor's own
+  TypeScript. An extension for VS Code comes with it, in `vscode/`; it is not in the Marketplace yet.
 - `bloodmoon lint` has its first two rules about Roblox, as warnings: `bloodmoon/no-random-past-end` for `maps[math.random(0, maps.size())]`,
   which is sometimes `undefined`, and `bloodmoon/no-find-abstract-class` for `FindFirstChildOfClass("BasePart")`, which never finds
   anything.
@@ -18,6 +22,14 @@
   type 'never'", and a value of type `Key` could be given to anything without an error. The Luau could be wrong too: `if (key)` ran for
   the key `0`, which is not true in TypeScript. In `type Longer = [...Pair, 5]` the elements of `Pair` were `any`. 0.1.0-alpha.2, 4, 6, 7
   and 8 have this fault. We did not try 3 and 5.
+
+### Faster
+
+- **A build after a change that reaches most of a project** works on several cores already from two thirds of its code on, no longer from
+  nine tenths. On Linux, a new export in the file that most others import takes 28 % less time in a game of 594 files, 645 to 469 ms,
+  and 15 % less in one of 195 files, 329 to 281 ms. In watch mode it is 29 and 22 % less. **It takes more memory for that:** 108 to
+  150 MB and 80 to 116 MB, as much as a full build. Smaller changes take the same time and memory as before, and `--cores 1` stays on
+  one core.
 
 ## 0.1.0-alpha.8
 
