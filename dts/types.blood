@@ -5,7 +5,7 @@ namespace dts
 
 /// Writes the type node `id`, and the comments around it.
 pub fn Writer.written(mut w: Writer, a: syntax.Ast, id: u32) {
-    if a.file_of(id) != w.file { return w.written_alone(a, id) }
+    if a.file_of(id) != w.file { return w.repeated(a, id) }
     let full = a.nodes[id].full
     let end = a.nodes[id].end
     w.before(full)
@@ -13,7 +13,7 @@ pub fn Writer.written(mut w: Writer, a: syntax.Ast, id: u32) {
     w.around = (full, end)
     let kept = std.mem.replace(mut w.kept, .All)
     w.start(a, id)
-    w.written_alone(a, id)
+    w.repeated(a, id)
     w.stop(a, id)
     w.kept = kept
     w.around = outer
@@ -26,6 +26,15 @@ priv fn Writer.indexed(mut w: Writer, a: syntax.Ast, id: u32) {
     let from = w.out.len()
     w.written(a, id)
     if w.is_made && !w.copies && a.nodes[id].data is .TTypeof { .. } | .TKeyof(_) && !w.out[from..].starts_with("typeof import(") { w.wrap(from) }
+}
+
+/// Writes the type node `id`. In a type nobody wrote, it counts as long as it is in the source.
+priv fn Writer.repeated(mut w: Writer, a: syntax.Ast, id: u32) {
+    if !w.is_made || w.size.is_repeated { return w.written_alone(a, id) }
+    w.count(units(a.files[a.file_of(id)].text[a.nodes[id].full..a.nodes[id].end]))
+    w.size.is_repeated = true
+    w.written_alone(a, id)
+    w.size.is_repeated = false
 }
 
 pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
@@ -290,7 +299,7 @@ priv fn Writer.type_list_by(mut w: Writer, a: syntax.Ast, ids: [u32], between: s
     }
 }
 
-/// A tuple stays on one line when it is on one in the source.
+/// A tuple stays on one line when it is on one in the source. Printed before that, it is on several.
 priv fn Writer.tuple(mut w: Writer, a: syntax.Ast, id: u32, items: Vec<u32>) {
     let own = a.file_of(id) == w.file
     let text = a.files[a.file_of(id)].text[a.nodes[id].full..a.nodes[id].end].clone()
@@ -298,7 +307,12 @@ priv fn Writer.tuple(mut w: Writer, a: syntax.Ast, id: u32, items: Vec<u32>) {
     w.put("[")
     if own { w.after(open) }
     // It does so when it makes declarations, but not when it only prints them.
-    if !w.copies && (w.is_made || !text.contains("\n")) {
+    if !w.copies && (w.is_made || !(own && w.printing is .Spread) && !text.contains("\n")) {
+        // Printing writes the comments behind the `[` twice.
+        if own && w.printing is .Marked && !w.is_made && items.len() > 0 {
+            w.after(open)
+            w.between(a.nodes[items[0]].full)
+        }
         w.type_list_by(a, items, ", ")
         w.put("]")
         return
