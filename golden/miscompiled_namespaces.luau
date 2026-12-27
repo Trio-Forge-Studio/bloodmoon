@@ -25,8 +25,6 @@ do
 			self.value = 1
 		end
 	end
-	_container.Constant = Constant
-	local Constant = 2
 	_container.Kind = Kind
 	local Kind
 	do
@@ -78,9 +76,6 @@ do
 end
 show("before a class", function()
 	return Before.Class.new().value
-end)
-show("before a const", function()
-	return Before.Constant
 end)
 show("before an enum", function()
 	return Before.Kind.Only

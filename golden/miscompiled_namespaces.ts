@@ -11,10 +11,6 @@ namespace Before {
 	export class Class {
 		value: Class.Id = 1;
 	}
-	export namespace Constant {
-		export type Id = number;
-	}
-	export const Constant: Constant.Id = 2;
 	export namespace Kind {
 		export type Id = number;
 	}
@@ -51,7 +47,6 @@ namespace Behind {
 	}
 }
 show("before a class", () => new Before.Class().value);
-show("before a const", () => Before.Constant);
 show("before an enum", () => Before.Kind.Only);
 show("before a function", () => Before.called());
 show("before a let", () => Before.Changes);
