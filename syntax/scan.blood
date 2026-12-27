@@ -129,6 +129,34 @@ pub fn skip_trivia(s: [u8], from: u64, mut newline: bool) -> u64 fails { Syntax 
     at
 }
 
+/// The bytes where white space and comments are over without another look: those of ASCII that are
+/// no white space and begin no comment and no conflict marker.
+const ENDS_TRIVIA: [bool; 256] = [
+    true, true, true, true, true, true, true, true, true, false, false, false, false, false, true, true,
+    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false,
+    true, true, true, true, true, true, true, true, true, true, true, true, false, false, false, true,
+    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true, true, true, false, true, true, true,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+]
+
+/// `trivia_end` for the scanner. Most tokens stand right at `from` or behind one blank.
+@inline
+priv fn token_start(s: [u8], from: u64, mut newline: bool, mut wrong: Vec<Wrong>) -> u64 {
+    let i = if from < s.len() && s[from] == ' ' { from + 1 } else { from }
+    if i < s.len() && ENDS_TRIVIA[s[i]] { i } else { trivia_end(s, i, mut newline, mut wrong) }
+}
+
 /// The same, going on to the end after a comment that is never closed.
 pub fn trivia_end(s: [u8], from: u64, mut newline: bool, mut wrong: Vec<Wrong>) -> u64 {
     let i = from
@@ -445,7 +473,7 @@ pub fn scan_from(text: str, from: u64, open: Vec<bool>, until_closed: bool, tsx:
     let i = if from == 0 { mark_len(text) } else { from }
     loop {
         let newline = false
-        i = trivia_end(s, i, mut newline, mut wrong)
+        i = token_start(s, i, mut newline, mut wrong)
         let start = i
         if i >= s.len() {
             out.push(Token { tok: .Eof, start: start.to_u32(), end: start.to_u32(), newline })
@@ -454,7 +482,7 @@ pub fn scan_from(text: str, from: u64, open: Vec<bool>, until_closed: bool, tsx:
         let c = s[i]
         let tok: Tok = .Eof
         if is_word_start(c) || (c == '\\' && name_end(s, i) > i) {
-            i = name_end(s, i)
+            i = if c < 128 && c != '\\' { parts_end(s, i + 1) } else { name_end(s, i) }
             tok = .Word
             if i == start && char_at(s, i).0 == 0xFFFD {
                 // Nothing after it is read.
@@ -573,4 +601,26 @@ test "scan nests braces inside templates" {
 test "leading comments skip the one trailing the previous token" {
     let c = leading_comments("; // no\n// yes\n/* too */ x", 1)
     assert c.len() == 2 && c[0].text == " yes" && c[1].text == " too "
+}
+
+test "a token starts where the white space before it ends" {
+    let befores: [str; 8] = ["", " ", "  ", "\n", " \n", " \t ", "/* a */", " // a\n "]
+    for b in 0..256 {
+        for before in befores {
+            for after in [" a", "/ a\n b", "* a */b", "======\n", ""] {
+                let text: Vec<u8> = []
+                for c in std.bytes.of_str(before) { text.push(c) }
+                text.push(b.to_u8())
+                for c in std.bytes.of_str(after) { text.push(c) }
+                for from in 0..text.len() + 1 {
+                    let (one, two) = (false, false)
+                    let first: Vec<Wrong> = []
+                    let second: Vec<Wrong> = []
+                    assert token_start(text, from, mut one, mut first) == trivia_end(text, from, mut two, mut second)
+                    assert one == two && first.len() == second.len()
+                    for i in 0..first.len() { assert first[i].from == second[i].from && first[i].start == second[i].start && first[i].end == second[i].end }
+                }
+            }
+        }
+    }
 }

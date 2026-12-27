@@ -1,0 +1,110 @@
+namespace editor
+
+// How an editor and a language server speak: JSON-RPC, each message after a header that gives its length. What goes
+// out is written as text, as most of it is places in a file.
+
+/// More than any message with a source in it.
+const MOST: u64 = 268435456
+
+const AT_ONCE: u64 = 65536
+
+/// What came in and is not read yet.
+struct Wire { held: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+/// The next message, or nothing once the editor has gone or says what cannot be understood.
+fn Wire.next(mut w: Wire) -> Option<std.json.Value> needs { std.sys.Stdio } {
+    let end = loop {
+        if ends_header(w.held) is .Some(at) { break at }
+        if w.held.len() > 65536 || !w.more() { return .None }
+    }
+    let head = w.held.to_str_range(0, end) catch { std.Malformed { .. } => { return .None } }
+    let length: Option<u64> = .None
+    for line in head.split("\r\n") {
+        let at = line.find(":") ?? line.len()
+        if std.text.ascii_lower_str(line[..at].trim()) != "content-length" || at == line.len() { continue }
+        length = (try std.num.parse_u64(line[at + 1..].trim())).ok()
+    }
+    let .Some(size) = length else { return .None }
+    if size > MOST { return .None }
+    let start = end + 4
+    while w.held.len() < start + size { if !w.more() { return .None } }
+    let message = (try std.json.Value.parse_bytes(w.held.view_range(start, start + size))).ok()
+    w.held.consume(start + size)
+    message
+}
+
+/// Where the first header in `held` ends.
+priv fn ends_header(held: std.bytes.Bytes) -> Option<u64> {
+    let i: u64 = 0
+    while i + 4 <= held.len() {
+        if held.byte(i) == '\r' && held.byte(i + 1) == '\n' && held.byte(i + 2) == '\r' && held.byte(i + 3) == '\n' { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+/// Waits for more, and says whether there was any.
+priv fn Wire.more(mut w: Wire) -> bool needs { std.sys.Stdio } {
+    let count = std.sys.Stdio.read_in_max(mut w.held, AT_ONCE) catch { std.sys.IoError { .. } => 0 }
+    count > 0
+}
+
+/// A message as it goes over the wire.
+fn framed(text: str) -> str { "Content-Length: ${text.len()}\r\n\r\n$text" }
+
+/// `text` as JSON has it.
+fn quoted(text: str) -> str { std.json.encode(text) }
+
+fn answer(id: str, result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}" }
+
+fn refusal(id: str, code: str, why: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${quoted(why)}}}" }
+
+fn notice(method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":${quoted(method)},\"params\":$params}" }
+
+/// What stands at the end of `path` in `v`.
+fn inner(v: std.json.Value, path: Vec<str>) -> Option<std.json.Value> {
+    let at = v.clone()
+    for key in path {
+        let .Some(next) = at.get_view(key) else { return .None }
+        at = next.to_owned()
+    }
+    .Some(at)
+}
+
+fn text_at(v: std.json.Value, path: Vec<str>) -> str {
+    let .Some(found) = inner(v, path) else { return "" }
+    found.as_str() ?? ""
+}
+
+priv layer Given(move state: std.sync.Shared<std.sync.Mutex<std.bytes.Bytes>>): std.sys.Stdio needs { std.sys.Stdio } {
+    fn read_in_max(mut into: std.bytes.Bytes, max: u64) -> u64 fails { std.sys.IoError } {
+        // In pieces that end anywhere.
+        let part = std.sync.Shared.with_mutex(state) { mut held => {
+            let count = std.num.min(std.num.min(held.len(), max), 7)
+            let out = held.view_range(0, count).to_vec()
+            held.consume(count)
+            out
+        } }
+        into.push_bytes(part)
+        part.len()
+    }
+    ..
+}
+
+test "messages come in pieces" {
+    let all = std.bytes.Bytes.new()
+    all.push_str(framed("{\"id\":1,\"a\":\"é😀\"}"))
+    all.push_str("Content-Type: x\r\ncontent-length:  2\r\n\r\n{}")
+    all.push_str("Content-Length: 9\r\n\r\n{}")
+    let empty = std.json.Value.parse("{}")?
+    let state = std.sync.Shared.new_mutex<std.bytes.Bytes>(move all)
+    provide { std.sys.Host, Given(state.share()) } {
+        let w = Wire {}
+        let first = w.next()
+        assert first is .Some(_) && text_at(first ?? .Null, ["a"]) == "é😀"
+        assert w.next() == .Some(empty)
+        // The last one is cut off.
+        assert w.next() is .None
+    }
+    std.sync.Shared.release_mutex(move state)
+}
