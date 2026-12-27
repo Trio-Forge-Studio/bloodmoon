@@ -1,6 +1,7 @@
 namespace editor
 
-// What `bloodmoon lint` has to say of an open document: at once without types, and after a pause with them.
+// What `bloodmoon lint` has to say of an open document: at once without types, and after a pause with them. Then also what a
+// build refuses in it.
 
 /// The project file whose sources have the file at `path`: the nearest one that names it, below a folder whose packages
 /// have the compiler's types. With its options. Nothing when there is none, as for the pages of a site beside a game.
@@ -39,41 +40,76 @@ fn seen_alone(path: str, text: str, ways: project.Ways, config: lint.Config) -> 
 
 /// What was seen with types.
 struct Seen {
-    /// Nothing when the file does not parse.
+    /// What the rules and the compilers say, or nothing when the file does not parse.
     found: Option<Vec<lint.Finding>> = .None
+    /// How many errors of types Bloodmoon finds, which hide what a build refuses besides.
+    type_errors: u64 = 0
     /// The keys of the files the program had, but for those of packages.
     reached: Set<str> = Set.new()
     notes: Vec<str> = []
+    /// What the user has to hear: what is wrong with the settings of the linter, and with the project.
+    warnings: Vec<str> = []
+    /// The Luau, when it was asked for.
+    made: Option<Made> = .None
 }
 
-/// What `bloodmoon lint` finds in the file at `path`.
-fn seen_whole(mut w: project.Around, path: str) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { settings.Bad, project.Refused } {
-    let (told, config) = config_for(w.place)?
-    let out = Seen { notes: config.notes.clone() }
-    if config.leaves(path) {
-        out.found = .Some([])
-        return out
+/// What a build refuses in the file at `path`, and with `lints` what `bloodmoon lint` finds there.
+/// With `shows` also its Luau.
+fn seen_whole(mut w: project.Around, path: str, lints: bool, shows: bool) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    let out = Seen {}
+    if shows { out.made = no_luau("This file does not parse.") }
+    let rules: Option<(settings.Settings, lint.Config)> = .None
+    let aside: Vec<(str, str)> = []
+    if lints {
+        match try config_for(w.place) {
+            .Ok(both) => {
+                out.notes = both.1.notes.clone()
+                if !both.1.leaves(path) {
+                    if both.1.types_file(rojo.parent(w.place)) is .Some(one) { aside.push(one.clone()) }
+                    rules = .Some(both)
+                }
+            }
+            .Err(why) => out.warnings.push(why.text.clone())
+        }
     }
-    let aside: Vec<(str, str)> = if config.types_file(rojo.parent(w.place)) is .Some(one) { [one.clone()] } else { [] }
     let read = w.read(Map.new(), aside, .Some(path.clone()))?
-    config.take_over(read)
+    if read.stops != "" { out.warnings.push(read.stops.trim_end().clone()) }
     let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
     for f in a.files { if !f.path.contains("/node_modules/") { out.reached.insert(rojo.key(f.path)) } }
     let at = a.files.find_index({ f => f.path == path })
-    let wrong: Option<str> = .None
-    if at is .Some(i) && !a.problems.any({ p => p.file == i && p.code != lint.STRAY_INFER }) {
+    if at is .Some(i) && !a.problems.any({ p => p.file == i && p.code != lint.STRAY_INFER && !is_refusal(p.code) }) {
         let checked: Vec<u64> = [i]
         let hidden: Option<u64> = if aside.len() > 0 { a.files.find_index({ f => f.path == aside[0].0 }) } else { .None }
         if hidden is .Some(h) { checked.push(h) }
         let c = check.check_some(a, checked)
-        if hidden is .Some(h) {
-            config.settle_types(told, a, mut c, h) catch { settings.Bad { text } => { wrong = .Some(text.clone()) } }
+        // The rules ask for types that nobody has looked at yet, and what they come upon is no error of a build.
+        let wrong = c.diags.clone()
+        let found: Vec<lint.Finding> = []
+        // The rules have no opinion on what does not parse.
+        if rules is .Some(both) && !a.problems.any({ p => p.file == i && is_refusal(p.code) }) {
+            let (told, config) = both.clone()
+            config.take_over(a, read)
+            let is_right = true
+            if hidden is .Some(h) {
+                config.settle_types(told, a, mut c, h) catch { settings.Bad { text } => {
+                    out.warnings.push(text.clone())
+                    is_right = false
+                } }
+            }
+            if is_right { found = lint.file(a, mut c, i, config) }
         }
-        if wrong is .None { out.found = .Some(lint.file(a, mut c, i, config)) }
+        if read.leading is .Some(leading) {
+            let verdict = verdict_of(a, i, move c, wrong, leading, shows)
+            if shows { out.made = verdict.made.clone() }
+            out.type_errors = verdict.type_errors
+            found = with_refused(move found, verdict.refused)
+        } else if shows {
+            out.made = no_luau("The Rojo project does not say where this file goes.")
+        }
+        out.found = .Some(move found)
     }
     read.program.ast = move a
     w.take_back(move read)
-    if wrong is .Some(text) { fail settings.Bad { text: text.clone() } }
     out
 }
 

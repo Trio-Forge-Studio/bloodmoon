@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { type Command, commands, env, type ExtensionContext, type FileSystemWatcher, languages, LanguageStatusSeverity, type LanguageStatusItem, type LogOutputChannel, type TextDocument, window, workspace } from "vscode";
 import { watch } from "./files.ts";
 import { findProgram, type Program } from "./program.ts";
+import { LuauView } from "./luau.ts";
 import { installCommand, projectAround } from "./project.ts";
 import { DOCUMENTS, type End, Server } from "./server.ts";
 
@@ -33,6 +34,13 @@ class Bloodmoon {
 	#server: Server | undefined;
 	/** What was started last, running or not, as `stamp` has it. */
 	#started: { program: Program; stamp: string } | undefined;
+	/** The version of the server that runs, once it has answered. */
+	#version: string | undefined;
+	/** By open document: how many type errors a build would stop at. */
+	readonly #typeErrors = new Map<string, number>();
+	readonly #luau = new LuauView(uri => {
+		if (this.#version !== undefined) this.#server?.showLuau(uri);
+	}, isOurs);
 	/** When servers ended by themselves. */
 	#deaths: number[] = [];
 	/** Whatever starts or stops a server waits for the one before. */
@@ -44,6 +52,8 @@ class Bloodmoon {
 		this.#log = window.createOutputChannel("Bloodmoon", { log: true });
 		context.subscriptions.push(
 			this.#log,
+			this.#luau,
+			commands.registerCommand("bloodmoon.showLuau", () => this.#luau.open()),
 			commands.registerCommand(SHOW.command, () => this.#log.show()),
 			commands.registerCommand(RESTART.command, () => this.look("asked")),
 			workspace.onDidChangeConfiguration(change => {
@@ -53,7 +63,9 @@ class Bloodmoon {
 			workspace.onDidOpenTextDocument(document => {
 				if (isOurs(document)) void this.look();
 			}),
+			workspace.onDidCloseTextDocument(({ uri }) => this.#typeErrors.delete(uri.toString())),
 			workspace.onDidChangeWorkspaceFolders(() => this.look()),
+			window.onDidChangeActiveTextEditor(() => this.#showReady()),
 			window.onDidChangeWindowState(({ focused }) => {
 				if (focused) void this.look();
 			}),
@@ -127,11 +139,23 @@ class Bloodmoon {
 			trace: settings.get("trace.server", "off") !== "off",
 			log: this.#log,
 			watchers: this.#watchers,
+			onTypeErrors: (uri, count) => {
+				if (this.#server !== server) return;
+				this.#typeErrors.set(uri, count);
+				this.#showReady();
+			},
+			onLuau: luau => {
+				if (this.#server === server) this.#luau.hear(luau);
+			},
 		});
 		this.#server = server;
 		server.ready.then(
 			version => {
-				if (this.#server === server) this.#show({ detail: version ?? program.version ?? "ready", command: SHOW });
+				if (this.#server !== server) return;
+				this.#version = version ?? program.version ?? "ready";
+				this.#showReady();
+				this.#luau.again();
+				void commands.executeCommand("setContext", "bloodmoon.isRunning", true);
 			},
 			(error: unknown) => {
 				if (this.#server === server) this.#log.error(`The server did not start: ${error}`);
@@ -146,6 +170,7 @@ class Bloodmoon {
 	async #stop(): Promise<void> {
 		const server = this.#server;
 		this.#server = undefined;
+		this.#forget();
 		await server?.stop();
 	}
 
@@ -153,6 +178,7 @@ class Bloodmoon {
 	#ended(server: Server, end: End, program: Program, project: string): void {
 		if (this.#server !== server || this.#isClosed) return;
 		this.#server = undefined;
+		this.#forget();
 		this.#log.error(`The server ended by itself: ${end.how}`);
 		if (end.isTooOld) {
 			const own = `Bloodmoon${program.version === undefined ? "" : ` ${program.version}`}`;
@@ -167,6 +193,20 @@ class Bloodmoon {
 		this.#deaths = [...this.#deaths.filter(then => now - then < WHILE), now];
 		if (this.#deaths.length < DEATHS) this.#start(program, project);
 		else this.#tell(`Bloodmoon's server ended ${DEATHS} times within three minutes (${end.how}), and is not started again. Its output says more.`, "asked");
+	}
+
+	#forget(): void {
+		void commands.executeCommand("setContext", "bloodmoon.isRunning", false);
+		this.#version = undefined;
+		this.#typeErrors.clear();
+	}
+
+	/** Shows which version runs, and whether type errors in the document at hand hide what else a build refuses there. */
+	#showReady(): void {
+		if (this.#version === undefined) return;
+		const count = this.#typeErrors.get(window.activeTextEditor?.document.uri.toString() ?? "") ?? 0;
+		if (count === 0) this.#show({ detail: this.#version, command: SHOW });
+		else this.#show({ detail: `${this.#version}: a build stops at ${count === 1 ? "a type error" : `${count} type errors`} in this file`, severity: LanguageStatusSeverity.Warning, command: SHOW });
 	}
 
 	/** Says what is wrong: in the status, and once in a message. One that asks for an install is not repeated in each new window. */

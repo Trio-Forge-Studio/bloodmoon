@@ -6,6 +6,8 @@
 //   deaf       hears neither `shutdown`, nor `exit`, nor the end of its input, nor a polite signal
 //   dumb       is alive, and never answers
 //   broken     ends before it answers
+// Each WRONG in a document is a type error. Its Luau has a line of the compiler's, then its own lines, and with MACRO a transformer
+// changes it.
 // A document with the text DIE ends it, as a fault in it would.
 "use strict";
 const fs = require("node:fs");
@@ -36,12 +38,19 @@ const send = message => {
 };
 const documents = new Map();
 let options = {};
+let luauOf;
 
 /** `null` is a problem with a fix, and ` ;` is badly formatted. */
 function look({ uri, version, text }) {
 	documents.set(uri, text);
 	if (text.includes("DIE")) process.exit(101);
+	if (options.typeErrors) send({ method: "bloodmoon/typeErrors", params: { uri, count: text.split("WRONG").length - 1 } });
+	if (uri === luauOf) tellLuau(uri, version, text);
 	if (options.lint) send({ method: "textDocument/publishDiagnostics", params: { uri, version, diagnostics: found(text) } });
+}
+function tellLuau(uri, version, text) {
+	const what = text.includes("WRONG") ? { missing: "A build stops." } : { text: `-- Compiled\n${text}`, lines: text.split("\n").map((_, i) => [i + 2, i + 1]), isChanged: text.includes("MACRO") };
+	send({ method: "bloodmoon/luau", params: { uri, version, ...what } });
 }
 function places(text, wanted) {
 	return text.split("\n").flatMap((line, i) => {
@@ -67,6 +76,9 @@ function answer({ id, method, params }) {
 			return look(params.textDocument);
 		case "textDocument/didChange":
 			return look({ ...params.textDocument, text: params.contentChanges[0].text });
+		case "bloodmoon/showLuau":
+			luauOf = params.uri;
+			return documents.has(luauOf) ? tellLuau(luauOf, 1, documents.get(luauOf)) : undefined;
 		case "textDocument/codeAction":
 			return send({
 				id,

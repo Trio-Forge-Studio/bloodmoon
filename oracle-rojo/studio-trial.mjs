@@ -471,14 +471,16 @@ async function byHand(home, door) {
 		await editor(text => text.includes('"the file wins"') && !text.includes("mine"));
 		return told(t);
 	});
-	await step("one change is one step for undo", async () => {
-		await edit(door, () => put(home, { "src/shared/hello.ts": 'export const hello = "before";\n', "src/shared/other.ts": "export const other = 2;\n" }), HELLO, "Source", { has: '"before"' });
+	await step("one change is one step for undo, and connecting again brings it back", async () => {
+		const [one, two] = ["undone", "undone2"].map(name => ["ReplicatedStorage", "Shared", name]);
 		await sleep(1000);
-		await edit(door, () => put(home, { "src/shared/hello.ts": 'export const hello = "undo me";\n', "src/shared/other.ts": "export const other = 77;\n" }), HELLO, "Source", { has: '"undo me"' });
-		await person("Click into the empty 3D view, then press Ctrl+Z (Cmd+Z on a Mac) once.", () => witness.until(HELLO, "Source", { has: '"before"' }, PATIENCE), { do: "undo" });
-		await witness.until(["ReplicatedStorage", "Shared", "other"], "Source", { has: "other = 2" }, 3000);
-		// What was undone and is not saved again stays so, until the place is compared.
-		return told(await edit(door, () => put(home, { "src/shared/hello.ts": 'export const hello = "after undo";\n', "src/shared/other.ts": "export const other = 3;\n" }), HELLO, "Source", { has: '"after undo"' }));
+		await edit(door, () => put(home, { "src/shared/undone.ts": "export {};\n", "src/shared/undone2.ts": "export {};\n" }), one, "ClassName", { is: "ModuleScript" });
+		await witness.until(two, "ClassName", { is: "ModuleScript" });
+		await person("Click into the empty 3D view, then press Ctrl+Z (Cmd+Z on a Mac) once.", () => witness.until(one, "ClassName", { gone: true }, PATIENCE), { do: "undo" });
+		await witness.until(two, "ClassName", { gone: true }, 3000);
+		await person("Bloodmoon's window should say that undo took something back. Press Disconnect there, and then Connect.", () => witness.until(one, "ClassName", { is: "ModuleScript" }, PATIENCE), { do: "reconnect" });
+		await witness.until(two, "ClassName", { is: "ModuleScript" }, 3000);
+		return told(await edit(door, save("after undo"), HELLO, "Source", { has: '"after undo"' }));
 	});
 	await step("a playtest: the place in edit mode is changed", async () => {
 		if (!lune) await look("Press F5 to play, wait until your character or the camera stands in the game, and come back here without stopping it. Does it play?");

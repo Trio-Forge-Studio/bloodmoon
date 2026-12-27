@@ -87,6 +87,7 @@ try {
 	write("src/shared/moon.ts", 'export function createMoon() {\n  const moon = new Instance("Part");\n  moon.Anchored = true;\n  return moon;\n}\n');
 	write("src/shared/moon.spec.ts", 'import { expect, it } from "@rbxts/jest-globals";\nimport { createMoon } from "./moon";\n\nit("hangs in the air", () => {\n  expect(createMoon().Anchored).toBe(true);\n});\n');
 	write("src/server/main.server.ts", 'import { createMoon } from "../shared/moon";\n\ncreateMoon().Parent = game.GetService("Workspace");\n');
+	write("error.txt", "ReplicatedStorage.TS.moon:4: attempt to index nil with 'Anchored'\n");
 	const npm = shell("npm install --silent --no-audit --no-fund --ignore-scripts");
 	assert.equal(npm.status, 0, npm.said);
 
@@ -109,6 +110,8 @@ try {
 	}
 	for (const name of ["game.rbxl", "sourcemap.json"]) assert.ok(fs.statSync(path.join(dir, name)).size > 0, name);
 	console.log(`skill: ${commands.size} commands work`);
+
+	assert.match(run("trace error.txt"), /^src\/shared\/moon\.ts:3: /, "trace gives the line of TypeScript");
 
 	run("pack -o whole.rbxlx");
 	write("default.project.json", JSON.stringify({ ...rojo, globIgnorePaths: ["**/*.spec.luau"] }));

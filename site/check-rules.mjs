@@ -36,6 +36,15 @@ try {
 			write(`src/${i}/${kind}/main.ts`, /^\/\/\/|^import|^export \{/.test(r[kind]) ? `${r[kind]}\n${r.setup ?? ""}\n` : `${r.setup ?? ""}\n${r[kind]}\n`);
 		}
 	});
+	// Only the examples with a home have a place in the game.
+	const game = { $className: "DataModel" };
+	all.forEach((r, i) => {
+		if (!r.home) return;
+		let at = game;
+		for (const name of r.home.split("/")) at = at[name] ??= {};
+		for (const kind of ["bad", "good"]) at[`${kind}${i}`] = { $path: `out/${i}/${kind}` };
+	});
+	write("default.project.json", JSON.stringify({ name: "rules", tree: game }));
 	const done = run(program, ["lint", "--json"]);
 	assert.ok(done.status === 1, `bloodmoon lint ended with ${done.status}: ${done.stderr}${done.stdout.slice(0, 2000)}`);
 	const found = JSON.parse(done.stdout);

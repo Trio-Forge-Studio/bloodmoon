@@ -57,7 +57,7 @@ pub fn of_change(tree: place.Node, c: place.serve.Change, mut kit: place.Kit) ->
     let at: Map<u64, u64> = Map.new()
     for i in 0..c.updated.len() { at.insert(c.updated[i].id, i) }
     let anew: Set<u64> = Set.new()
-    if at.len() > 0 { p.update(tree, c.updated, at, mut anew, mut kit.data) }
+    if at.len() > 0 { p.update(tree, c.updated, at, mut anew, mut kit) }
     for a in c.added { p.add(a.node, a.parent, mut kit.data) }
     if anew.len() > 0 {
         at.clear()
@@ -83,24 +83,24 @@ priv fn Packing.fill(mut p: Packing, move e: Entry, n: place.Node, mut data: pla
 }
 
 /// Adds what is told of the nodes of `tree` that `all` has at `at`. Those that have to be made anew go to `anew`.
-priv fn Packing.update(mut p: Packing, n: place.Node, all: Vec<place.serve.Updated>, at: Map<u64, u64>, mut anew: Set<u64>, mut data: place.Database) {
+priv fn Packing.update(mut p: Packing, n: place.Node, all: Vec<place.serve.Updated>, at: Map<u64, u64>, mut anew: Set<u64>, mut kit: place.Kit) {
     if at.lookup(n.id) is .Some(i) {
         let u = all[i]
-        let stands_in = needs_stand_in(n.class, mut data)
-        if u.class is .Some(_) || (!stands_in && is_only_in_models(n.class, u.properties, mut data)) {
+        let stands_in = needs_stand_in(n.class, mut kit.data)
+        if u.class is .Some(_) || (!stands_in && is_only_in_models(n.class, u.properties, mut kit.data)) {
             anew.insert(n.id)
-            p.fill(Entry { id: n.id, name: .Some(n.name.clone()), class: .Some(n.class.clone()), keeps_unknown: u.keeps_unknown }, n, mut data)
+            p.fill(Entry { id: n.id, name: .Some(n.name.clone()), class: .Some(n.class.clone()), keeps_unknown: u.keeps_unknown }, n, mut kit.data)
         } else {
             let e = Entry { id: n.id, name: u.name.clone(), keeps_unknown: u.keeps_unknown }
             let load = Load {}
-            for g in u.properties {
-                if g.value is .Some(v) { p.put(mut e, mut load, n, place.Property { name: g.name.clone(), value: v.clone() }, stands_in, mut data) } else { p.clear(mut e, n, g.name, mut data) }
-            }
+            // Defaults first: `TimeOfDay` that goes while `ClockTime` comes is the same clock.
+            for g in u.properties { if g.value is .None { p.clear(mut e, mut load, n, g.name, stands_in, mut kit) } }
+            for g in u.properties { if g.value is .Some(v) { p.put(mut e, mut load, n, place.Property { name: g.name.clone(), value: v.clone() }, stands_in, mut kit.data) } }
             let is_told = e.name is .Some(_) || e.keeps_unknown is .Some(_) || e.source is .Some(_) || e.set.len() + e.cleared.len() + e.refs.len() > 0
             if is_told { p.close(move e, move load, n.class, stands_in) }
         }
     }
-    for c in n.children { p.update(c, all, at, mut anew, mut data) }
+    for c in n.children { p.update(c, all, at, mut anew, mut kit) }
 }
 
 /// Whether one of these cannot be assigned, so that only the instance out of a model can have it.
@@ -148,16 +148,19 @@ priv fn Packing.put(mut p: Packing, mut e: Entry, mut load: Load, n: place.Node,
 
 priv fn tell(mut e: Entry, name: str) { if !e.set.contains(name) { e.set.push(name.clone()) } }
 
-/// Says that `n` has the property `name` no more.
-priv fn Packing.clear(mut p: Packing, mut e: Entry, n: place.Node, name: str, mut data: place.Database) {
-    let f = facts_of(n.class, name, mut data)
+/// Says that `n` has the property `name` no more. Studio does not tell the default of what cannot be made, a service above all, so that goes along as a value.
+priv fn Packing.clear(mut p: Packing, mut e: Entry, mut load: Load, n: place.Node, name: str, stands_in: bool, mut kit: place.Kit) {
+    let f = facts_of(n.class, name, mut kit.data)
     if !f.is_assignable { return }
     if f.names[0] == "Source" {
         e.source = .Some((p.code.len(), 0))
         return
     }
     for x in f.names {
-        if n.property(x) is .None { e.cleared.push(x.clone()) }
+        if n.property(x) is .Some(_) { continue }
+        e.cleared.push(x.clone())
+        if !stands_in || x == "Attributes" || x == "Tags" { continue }
+        if kit.data.default_of(n.class, x, mut kit.pool) is .Some(v) { p.put(mut e, mut load, n, place.Property { name: x.clone(), value: v }, stands_in, mut kit.data) }
     }
 }
 

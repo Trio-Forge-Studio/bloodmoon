@@ -1,0 +1,117 @@
+namespace project
+
+// The folders of the output, from one build to the next.
+
+/// Notes the folders that are listed.
+priv layer Listed(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.sys.Fs needs { std.sys.Fs } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(log) { mut l => l.push(dir.clone()) }
+        std.sys.Fs.list(dir)?
+    }
+    ..
+}
+
+/// Builds as a new process does, on as many cores as `cores` says, after some seconds.
+priv fn build_anew(cores: str) -> Said needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    std.sys.Clock.sleep(std.time.millis(5000))
+    build_again(["-p", HOME.clone(), "--cores", cores.clone()], "/work", .Plain, .Some("me"), .Some(syntax.Ast.new()))
+}
+
+test "a build after an edit lists a folder of the output once when nothing in it changes" {
+    let log = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_game()?
+        for name in ["still/in/c.ts", "deep/d.ts"] { write_at("src/$name", "export const c = 1;\n")? }
+        write_at("src/copied/in/c.txt", "copied")?
+        assert build_anew("1").is_ok
+        for n in 2..4 {
+            write_at("src/deep/d.ts", "export const c = $n;\n")?
+            let _ = std.sync.Shared.with_mutex(log) { mut l => std.mem.take(mut l) }
+            // On one core, the look at what the last build asked ends at the file that changed, before any folder.
+            assert provide { Listed(log.share()) } { build_anew("1") }.is_ok
+            let seen = std.sync.Shared.with_mutex(log) { mut l => std.mem.take(mut l) }
+            for dir in ["still", "still/in", "copied", "copied/in"] { assert seen.filter({ d => d == "$HOME/out/$dir" }).len() == 1 }
+            assert std.sys.Fs.read_text("$HOME/out/deep/d.luau")?.contains("c = $n")
+        }
+    }
+}
+
+test "a folder of the output goes with the last thing in it, and stays with anything else" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_game()?
+        write_at("src/some/in/x.ts", "export const x = 1;\n")?
+        write_at("src/some/y.ts", "export const y = 1;\n")?
+        write_at("src/words/in/t.txt", "copied")?
+        assert build_anew("1").is_ok
+        // What somebody else left there: a folder in a folder with nothing in it, a file, and a repository.
+        std.sys.Fs.make_dir_all("$HOME/out/bare/in")?
+        write_at("out/theirs/in/z.luau", "")?
+        write_at("out/repository/.git/head", "")?
+        write_at("out/some/in/z.luau", "")?
+        assert build_anew("1").is_ok
+        for dir in ["bare", "theirs"] { assert !rojo.is_dir("$HOME/out/$dir") }
+        for dir in ["some/in", "words/in", "repository/.git", "deep"] { assert rojo.is_dir("$HOME/out/$dir") }
+        std.sys.Fs.remove("$HOME/src/some/in/x.ts")?
+        std.sys.Fs.remove("$HOME/src/words/in/t.txt")?
+        assert build_anew("1").is_ok
+        assert !rojo.is_dir("$HOME/out/some/in") && rojo.is_file("$HOME/out/some/y.luau") && !rojo.is_dir("$HOME/out/words")
+        std.sys.Fs.remove("$HOME/src/some/y.ts")?
+        // One goes from a folder and another comes into it.
+        std.sys.Fs.remove("$HOME/src/deep/b.txt")?
+        write_at("src/deep/n.ts", "export const n = 1;\n")?
+        assert build_anew("1").is_ok
+        assert !rojo.is_dir("$HOME/out/some") && rojo.is_file("$HOME/out/deep/n.luau") && !rojo.is_file("$HOME/out/deep/b.txt")
+    }
+}
+
+/// Whether there is Luau of exactly those of `names` that `there` has.
+priv fn has_only(names: Vec<str>, there: Vec<str>) -> bool needs { std.sys.Fs } { !names.any({ n => rojo.is_file("$HOME/out/$n.luau") != there.contains(n) }) }
+
+/// Lets files and folders of the sources come and go, and builds after each step: anew on `cores`, or as a
+/// watch does when that is "". Answers after which steps the output was not that of the sources.
+priv fn come_and_go(cores: str) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
+    let held = Held { given: .Some(syntax.Ast.new()), is_kept: true, is_partial: true }
+    let all: Vec<str> = ["a", "new", "deep/new", "wide/x", "wide/in/y"]
+    let wrong: Vec<str> = []
+    for step in 0..11 {
+        let there: Vec<str> = ["a"]
+        match step % 5 {
+            1 => {
+                write_at("src/new.ts", "export const n = $step;\n")?
+                there = ["a", "new"]
+            }
+            2 => {
+                write_at("src/deep/new.ts", "export const d = $step;\n")?
+                there = ["a", "new", "deep/new"]
+            }
+            3 => {
+                write_at("src/wide/in/y.ts", "export const y = $step;\n")?
+                write_at("src/wide/x.ts", "import { y } from \"./in/y\";\nexport const x = y;\n")?
+                there = all.clone()
+            }
+            4 => {
+                std.sys.Fs.remove_tree("$HOME/src/wide")?
+                std.sys.Fs.remove("$HOME/src/new.ts")?
+                there = ["a", "deep/new"]
+            }
+            _ => { if step > 0 { std.sys.Fs.remove("$HOME/src/deep/new.ts")? } }
+        }
+        let is_ok = if cores != "" { build_anew(cores).is_ok } else {
+            std.sys.Clock.sleep(std.time.millis(5000))
+            watched_build(["-p", HOME.clone()], "/work", .Plain, mut held).1 == 0
+        }
+        let is_wide = there.contains("wide/x")
+        if !is_ok || !has_only(all, there) || rojo.is_dir("$HOME/out/wide") != is_wide || !rojo.is_dir("$HOME/out/deep") { wrong.push("$step") }
+    }
+    wrong
+}
+
+test "files and folders that come and go between two builds are all seen, in new processes and while watching" {
+    for cores in ["1", "4", ""] {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+            lay_game()?
+            assert come_and_go(cores)?.is_empty()
+        }
+    }
+}

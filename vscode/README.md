@@ -5,10 +5,16 @@ from TypeScript to Luau.
 
 - **Problems while you type.** What `bloodmoon lint` finds is underlined in the editor and listed in the Problems view, with the
   rules and settings of your `bloodmoon.json`.
+- **What a build refuses.** What roblox-ts cannot compile and what Bloodmoon does not support yet, without a build. In a project
+  with Flamework or another transformer, a few of these show only in a build.
 - **Quick fixes.** The light bulb offers the fix of a problem.
 - **Formatting.** What `bloodmoon fmt` writes, with the Prettier settings of your project.
+- **The Luau beside your TypeScript.** The button at the top right of a TypeScript file, or the command **Show Luau Beside**, shows
+  what a build writes for the file. It changes while you type. The lines that belong to the cursor are marked, on either side.
 
-Type errors, hovers and completions still come from VS Code's own TypeScript.
+Type errors, hovers and completions still come from VS Code's own TypeScript. If it marks `moduleResolution` in your
+`tsconfig.json` as deprecated, VS Code uses a newer TypeScript than your project: run **TypeScript: Select TypeScript Version**
+with a TypeScript file open, and choose **Use Workspace Version**.
 
 This extension is a preview, as Bloodmoon is.
 
@@ -56,7 +62,7 @@ If you also use the ESLint extension, a problem that both find is shown twice. Y
 | Setting | Default | |
 |---|---|---|
 | `bloodmoon.path` | | The `bloodmoon` program to run. When empty, it is the one of the project, or else the one on the `PATH`. |
-| `bloodmoon.lint.enable` | `true` | Show problems and offer fixes. |
+| `bloodmoon.lint.enable` | `true` | Show the problems of `bloodmoon lint` and offer fixes. What a build refuses shows in any case. |
 | `bloodmoon.format.enable` | `true` | Offer Bloodmoon as a formatter. |
 | `bloodmoon.trace.server` | `off` | Write the messages between VS Code and the server to the output: `messages`, or `verbose` for all of each. |
 
@@ -65,13 +71,14 @@ Plug'n'Play, where there is no `node_modules`.
 
 ## Commands
 
+- **Bloodmoon: Show Luau Beside**
 - **Bloodmoon: Restart Server**
 - **Bloodmoon: Show Output**
 
 ## When something is wrong
 
 Click `{}` beside the language in the status bar: it says which version of Bloodmoon runs, or what is wrong. The output has the
-details.
+details. When it says that a build stops at type errors in the file, what else a build refuses there shows once they are gone.
 
 On Windows, a program that runs cannot be replaced. If installing a new version of Bloodmoon fails because a file is in use,
 close VS Code and install again.

@@ -26,9 +26,6 @@ local line = {}
 local BETWEEN_SIGNS = 10
 local SILENCE = 15
 
--- How the address of a WebSocket begins for this Studio: when one way fails, the next try takes the other.
-local scheme = "ws"
-
 -- Asks for all changes after the one with the number `after`. `number` gives the last one that is in the place.
 function line.open(studio: types.Studio, way: string, after: number, number: () -> number, on: Listener): Line
 	local is_alive, is_open = true, false
@@ -54,7 +51,6 @@ function line.open(studio: types.Studio, way: string, after: number, number: () 
 	end
 
 	local function refuse(why: string)
-		scheme = if scheme == "ws" then "http" else "ws"
 		finish(`Studio cannot open the connection for changes: {why}`)
 	end
 
@@ -97,7 +93,7 @@ function line.open(studio: types.Studio, way: string, after: number, number: () 
 		end
 	end
 
-	local is_done, made = pcall(studio.connect, `{scheme}://{way}&after={string.format("%.0f", after)}`, {
+	local is_done, made = pcall(studio.connect, `ws://{way}&after={string.format("%.0f", after)}`, {
 		opened = function()
 			is_open = true
 			asked_at = nil

@@ -26,7 +26,7 @@ Stack End
 |---|---|---|---|
 | 1 | `npx bloodmoon trace`, and paste the error | The same text with the places in TypeScript | Done |
 | 2 | `npx bloodmoon trace --save lines.json` when you publish, later `--map lines.json` | The same for the version that players have, however much you changed since | Done |
-| 3 | `npx bloodmoon -w --traces` | The game itself prints the error with its places in TypeScript, in Studio and on live servers | Done, not tried in Studio yet |
+| 3 | `npx bloodmoon -w --traces` | The game itself prints the error with its places in TypeScript, in Studio and on live servers | Done |
 
 Without these, nothing changes: the Luau is that of roblox-ts byte for byte, there are no more files, and a build does no more work.
 
@@ -106,14 +106,22 @@ A build without `--traces` takes the folder away again. Otherwise the lines in i
 - A script that the game clones to another place has a name that no project file knows. It stays as it is.
 - Errors in packages stay as they are: their Luau is what their authors wrote.
 
-## To try in Studio
+## Tried in Studio
 
-1. The text of the output, copied, and that of the developer console, with `trace`.
-2. What `ScriptContext.Error` gives as the trace, on the server and on the client, also for an error in a module and after a `task.wait`.
-3. Whether the warning of a Promise comes whole by `MessageOut`, and what our own warning does there: it must not be read again.
-4. That the script for the client runs once it is put into `ReplicatedStorage`, and what it misses of errors before that.
-5. How large a module may be when Rojo or `serve` sends it.
-6. What the warning looks like, and that an error within the listener does not repeat itself.
+On 27 December 2026, a small game with `--traces`, played once in a place that was never published:
+
+- `ScriptContext.Error` gives the whole trace on the server and on the client, also after a `task.wait` and for an error in a module that is
+  required. Every error came back with its lines in TypeScript, and once.
+- The warning of a Promise comes whole by `MessageOut`, on both sides. Our own warnings were not read again.
+- The script for the client runs once it is in `ReplicatedStorage`. Errors that the first scripts raised at the start of the game were
+  caught as well, on both sides. That is no promise: nothing says which script Roblox starts first.
+- Studio refuses the source of a module from 200,000 characters on. Ours have 150,000 at most.
+- `bloodmoon trace` finds the places in all that Studio wrote.
+- For a module that fails, there is a second error at the `import` of it, with `RuntimeLib, line 108 - function import` above the place. That line
+  stays as it is, since the runtime library has no TypeScript of yours.
+
+Not tried: the text of the developer console, a live server and `--traces all`, the lines sent by Rojo's plugin instead of being in the
+place, and errors in a tool that a player holds.
 
 [1]: https://create.roblox.com/docs/reference/engine/classes/ScriptContext
 [2]: https://create.roblox.com/docs/cloud/guides/error-reporting

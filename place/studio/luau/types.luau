@@ -28,6 +28,8 @@ export type Studio = {
 	-- One step for undo, or nil when none can begin.
 	begin_step: (name: string) -> string?,
 	end_step: (step: string) -> (),
+	-- Calls `on` with the name of each step that the person takes back.
+	on_undo: (on: (name: string) -> ()) -> (),
 	selected: () -> { Instance },
 	select: (instances: { Instance }) -> (),
 

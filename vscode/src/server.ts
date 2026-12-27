@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
 import { type FileSystemWatcher, LogLevel, type LogOutputChannel } from "vscode";
 import { CloseAction, ErrorAction, LanguageClient } from "vscode-languageclient/node";
+import type { Luau } from "./luau.ts";
 
 /** How long a server has to end by itself, in milliseconds. */
 const GRACE = 2000;
@@ -20,6 +21,10 @@ export interface Options {
 	trace: boolean;
 	log: LogOutputChannel;
 	watchers: FileSystemWatcher[];
+	/** Hears how many type errors a build would stop at in a document, whenever that changes. */
+	onTypeErrors: (uri: string, count: number) => void;
+	/** Hears of the Luau that `showLuau` asked for, after each change. */
+	onLuau: (luau: Luau) => void;
 }
 
 /** How a server ended. */
@@ -48,7 +53,7 @@ export class Server {
 	readonly #client: Client;
 	#stopping: Promise<void> | undefined;
 
-	constructor({ program, folder, lint, format, trace, log, watchers }: Options) {
+	constructor({ program, folder, lint, format, trace, log, watchers, onTypeErrors, onLuau }: Options) {
 		const child = spawn(program, ["lsp"], { cwd: folder, windowsHide: true });
 		this.#process = child;
 		let wasReady = false;
@@ -86,7 +91,7 @@ export class Server {
 			{
 				documentSelector: DOCUMENTS,
 				synchronize: { fileEvents: watchers },
-				initializationOptions: { lint, format },
+				initializationOptions: { lint, format, typeErrors: true },
 				outputChannel: log,
 				...(trace && { traceOutputChannel: loud(log) }),
 				initializationFailedHandler: () => false,
@@ -97,6 +102,8 @@ export class Server {
 				},
 			},
 		);
+		this.#client.onNotification("bloodmoon/typeErrors", ({ uri, count }: { uri: string; count: number }) => onTypeErrors(uri, count));
+		this.#client.onNotification("bloodmoon/luau", onLuau);
 		// Also a client that closes by itself has to leave no process behind.
 		this.#client.onDidChangeState(() => {
 			if (wasReady && !this.#client.isRunning()) void this.stop();
@@ -113,6 +120,12 @@ export class Server {
 		);
 		// Whoever wants to know asks again.
 		this.ready.catch(() => {});
+	}
+
+	/** Has the Luau of the document `uri` told from now on, or of none. */
+	showLuau(uri: string | undefined): void {
+		// A server that ends meanwhile is asked by the next one's start.
+		void this.#client.sendNotification("bloodmoon/showLuau", { uri }).catch(() => {});
 	}
 
 	/** Ends the process, by force when it takes too long, and waits until it is gone. */

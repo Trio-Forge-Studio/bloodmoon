@@ -74,7 +74,8 @@ decimal strings where they are keys. A string in JSON is UTF-8; code never is in
   instance is used. What is no kind of attribute, or no script may assign, is left out with a warning that names file and property.
 - `set`, `cleared` and `refs` use the names of today, `Color` and not `BrickColor`. A model may hold more than `set` lists: what only
   Studio itself needs to know of a new instance.
-- `cleared` names properties that go back to the default of the class.
+- `cleared` names properties that go back to the default of the class. What Studio cannot make, as a service, does not tell its defaults:
+  there `set` has the name too, and the model has the default.
 - `refs` are properties that name another node, by id, or `""` for none.
 
 When the session is another one, or the changes after `after` are forgotten, the socket gets the JSON text `{"again":true}` and closes:
@@ -99,7 +100,11 @@ with its selection and its open editors. What is only in Studio is removed, unle
 connection to a place that is up to date changes nothing.
 
 **A change** is applied in this order: removed, new and changed, references. A script that is open in the editor is
-changed through `ScriptEditorService`. One change is one step for undo. What fails is said and the rest goes on.
+changed through `ScriptEditorService`. What fails is said and the rest goes on.
+
+**Undo.** One change is one step for undo, but Studio has no history of the code of scripts. So Ctrl+Z after a script was saved
+takes back something older, maybe an instance that came from a file. The plugin sees that one of its steps was undone and says so. Nothing
+is put back by itself. Disconnect and Connect compares the whole tree again, and leaves what the person has made since.
 
 ## What happens when
 
@@ -143,4 +148,4 @@ from Roblox's documentation of Studio and from our own server.
 
 `serve` and `-w --serve` work through Rojo's plugin and through our own. The server's half of the protocol is in `place/serve/own/`:
 `node oracle-rojo/own.mjs PROGRAM` talks to it as the plugin does. `bloodmoon studio` installs the plugin, `serve` replaces an older
-one and takes the next port when 34872 is taken. The trial in Studio is written and has not been run.
+one and takes the next port when 34872 is taken.
