@@ -8,6 +8,9 @@
 //                      stands for its `.env`
 // NAME/project/links.txt  links to make, a line `PATH FOLDER` for each, both from the project's folder
 // NAME/cases.txt       `=== a case`, then files that replace or join the project's: `--- PATH`
+//                      A title that ends with `, on Windows` or `, on Linux` is for that system only, where
+//                      roblox-ts answers otherwise than on the other one. Another system leaves its answer as it
+//                      is. After that, `; missed: why` says that Bloodmoon does not take it yet, and roblox-ts does
 // NAME/files.txt       written: every file there is after a build that was not there before
 // NAME/made/           written: those files, but for the runtime library's
 // NAME/cases.out.txt   written: for each case what is wrong, or `ok` and the files that differ,
@@ -23,7 +26,7 @@ const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
 const cli = path.join(oracle, "roblox-ts/out/CLI/cli.js");
 const [, , only, some] = process.argv;
-const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-projects-")));
+const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-projects-")));
 const put = (file, text) => {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	fs.writeFileSync(file, text);
@@ -161,6 +164,9 @@ async function build(name, extra) {
 }
 /** What goes in a list of files, each on lines of its own. */
 const listed = text => (text === "" || text.endsWith("\n") ? text : `${text}\n`);
+/** The system a case is for, or undefined. */
+const systemOf = title => /, on (Windows|Linux)(?=$|;)/m.exec(title)?.[1];
+const system = { win32: "Windows", linux: "Linux" }[process.platform];
 const is_library = f => /(^|\/)(RuntimeLib|Promise)\.luau?$/.test(f);
 
 for (const name of projects()) {
@@ -176,12 +182,14 @@ for (const name of projects()) {
 	let out = "";
 	const written = path.join(here, name, "cases.out.txt");
 	const kept = new Map();
-	if (some !== undefined && fs.existsSync(written)) {
+	if (fs.existsSync(written)) {
 		for (const one of fs.readFileSync(written, "utf8").split(/^=== /m).slice(1)) kept.set(one.slice(0, one.indexOf("\n") + 1), one);
 	}
 	for (const [title, extra] of cases) {
-		if (kept.has(title) && !title.includes(some)) {
-			out += `=== ${kept.get(title)}`;
+		const isElsewhere = systemOf(title) !== undefined && systemOf(title) !== system;
+		if (isElsewhere && !kept.has(title)) console.log(`${name} still needs the answer of ${systemOf(title)}: ${title.trim()}`);
+		if (isElsewhere || (some !== undefined && kept.has(title) && !title.includes(some))) {
+			out += `=== ${kept.get(title) ?? title}`;
 			continue;
 		}
 		const { wrong, warned, made, removed } = await build(name, extra);

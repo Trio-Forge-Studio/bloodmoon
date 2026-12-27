@@ -44,14 +44,14 @@ const ISOLATED: [str; 6] = [
 pub fn Resolver.new() -> Resolver { Resolver { files: Map.new() } }
 
 /// The project file at `path`.
-pub fn from_config(path: str) -> Resolver needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn from_config(path: str) -> Resolver needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, NotJson } {
     let r = Resolver.new()
     r.config(path, .None)?
     r
 }
 
 /// A made-up project that syncs only the directory `dir`.
-pub fn synthetic(dir: str) -> Resolver needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn synthetic(dir: str) -> Resolver needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, NotJson } {
     let r = Resolver.new()
     r.path(dir)?
     r
@@ -78,11 +78,11 @@ pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
 }
 
 /// Reads a project file into the place `r` is at, or into `name` there.
-priv fn Resolver.config(mut r: Resolver, path: str, under: Option<bool>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+priv fn Resolver.config(mut r: Resolver, path: str, under: Option<bool>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, NotJson } {
     // One in a folder that it names itself: roblox-ts goes on until its stack is full.
     if r.within.contains(path) { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
     r.configs.push(path.clone())
-    let whole = std.json.Value.parse(std.sys.Fs.read_text(path)?)?
+    let whole = read_json(path, std.sys.Fs.read_text(path)?)?
     if invalid(whole) is .Some(why) {
         r.warnings.push("RojoResolver: Invalid configuration! $why")
         return
@@ -95,7 +95,7 @@ priv fn Resolver.config(mut r: Resolver, path: str, under: Option<bool>) needs {
     r.within.truncate(r.within.len() - 1)
 }
 
-priv fn Resolver.tree(mut r: Resolver, base: str, name: Option<str>, node: std.json.Value) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+priv fn Resolver.tree(mut r: Resolver, base: str, name: Option<str>, node: std.json.Value) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, NotJson } {
     if name is .Some(n) { r.at.push(n.clone()) }
     if node.get_view("$$path") is .Some(given) {
         if given.as_str() is .Some(at) {
@@ -118,7 +118,7 @@ priv fn to_luau(path: str) -> str { if ext(path) == ".lua" { "${path}u" } else {
 
 priv fn is_module_ext(e: str) -> bool { e == ".luau" || e == ".json" || e == ".toml" }
 
-priv fn Resolver.path(mut r: Resolver, given: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+priv fn Resolver.path(mut r: Resolver, given: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, NotJson } {
     let item = to_luau(given)
     if is_config(item) {
         if is_file(item) { r.config(item, .None)? }
@@ -138,7 +138,7 @@ priv fn Resolver.path(mut r: Resolver, given: str) needs { std.sys.Fs } fails { 
 }
 
 /// Looks under a synced directory for project files of its own.
-priv fn Resolver.search(mut r: Resolver, dir: str, item: Option<str>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+priv fn Resolver.search(mut r: Resolver, dir: str, item: Option<str>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, NotJson } {
     let children = std.sys.Fs.list(dir)?
     for c in children {
         if c.name == DEFAULT { return r.config("$dir/$DEFAULT", .Some(true))? }

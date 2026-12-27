@@ -29,6 +29,10 @@ beside it. Nothing but `include` is written when the code is wrong. As in roblox
 the types of Roblox are known by where they are: those that a link or a folder further up brings in
 are types like any other, so `math.clamp` is a value there and not a builtin.
 
+What is wrong in a `tsconfig.json`, or in one it extends, is told at its line and column. Three things that roblox-ts refuses are
+taken: unknown names in `watchOptions` and `typeAcquisition`, `prepend` under `references`, and an option that is written twice
+and only wrong the first time.
+
 The projects under `references` are built first, each with its own options, and a project sees only
 the declarations of those it refers to. They can be `composite`, have a `declarationDir`, and share a
 Rojo project or have their own. When the code of one is wrong, those that need it are not built.
@@ -58,7 +62,8 @@ of bigints; one before ES2015 is not followed further than that. With `rewriteRe
 `emitDeclarationOnly`, a module can be named as its file, `./a.ts`. Not yet: `verbatimModuleSyntax`, with which roblox-ts
 refuses every `import … from` and every `export` of a value. An option that is not followed is an error, never ignored.
 `importHelpers` asks for the module `tslib` where TypeScript does, and changes nothing in the Luau. As with roblox-ts, `noEmit` still writes the Luau, but no `.d.ts` file of a source, `emitDeclarationOnly` changes
-nothing, and `allowJs` refuses a project that has JavaScript.
+nothing. With `allowJs`, a project that has JavaScript is refused on Windows, as roblox-ts does there. So are `.mts` and
+`.cts` files, with or without it. On Linux and macOS roblox-ts builds such projects, and Bloodmoon does not: see "Not planned" below.
 
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
@@ -97,8 +102,8 @@ known about a variable that nothing assigns after it.
 
 Types follow control flow through TypeScript's own flow graph (`check/graph.blood`, `check/flow.blood`):
 loops, `switch` (also over `true` and `typeof`), discriminants, equality, `typeof`, `instanceof`,
-optional chains, conditions kept in a `const`, type predicates, also those a function is without
-saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
+optional chains, conditions kept in a `const` (of an imported name they say nothing, as in TypeScript),
+type predicates, also those a function is without saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
 the types of what is put in them. Uses before assignment and functions that end without a value are
 reported.
 
@@ -196,7 +201,7 @@ Bloodmoon refuses those.
   gives what roblox-ts gives after the same edit, such as the order of `t.literal("b", "a")`, where
   its full build may have another.
 
-## From 0.1.0-alpha.7 on: TypeScript 7.1
+## From 0.1.0-alpha.8 on: TypeScript 7.1
 
 Bloodmoon will then judge as TypeScript 7.1.2 does, and write the Luau that roblox-ts writes on TypeScript 6.0.3, the last
 one it can run on. Until then nothing of this holds, and TypeScript 5.9.3 decides. These are the places where Bloodmoon will
@@ -250,6 +255,12 @@ does the bare name of a member in a computed initializer.
 Not planned: four cases of roblox-ts's own tests (`compiler-transformer-invalidSource/3.tsx` to `6.tsx`)
 hold code that compiles only under `@ts-nocheck`. roblox-ts and Bloodmoon both refuse that comment in a
 project, so Bloodmoon refuses the four with an error at their place, and `golden/conformance.txt` counts them apart.
+
+Not planned either: JavaScript in a project with `allowJs`, and `.mts` and `.cts` files, on Linux and macOS. roblox-ts checks the
+JavaScript there by TypeScript's rules for it, takes for example `export const two = 2`, refuses `any`, `var` and `==`, and crashes on
+`exports.a = 1`. Then it copies the file itself over the Luau, and an import of it asks for a module `two.js`, which Rojo does not make. So
+nobody gains by it, and Bloodmoon refuses the project with the name of the file. The cases of `golden/projects/options` whose titles
+have `missed` say what roblox-ts makes of it.
 
 Anything unsupported is an error with its place in the source, never wrong Luau.
 

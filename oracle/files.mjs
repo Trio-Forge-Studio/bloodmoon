@@ -13,7 +13,8 @@
 // has not, or when it lacks one for no known reason. These are known, and `-v` lists them:
 //   copy    a second copy of one version of a package, in place of which TypeScript takes the first as well
 //   cased   a file whose name is that of another but for the case of its letters, on Linux: an error
-//   script  JavaScript, with `allowJs`: roblox-ts makes nothing of it
+//   script  JavaScript, with `allowJs`, and `.mts` and `.cts`: roblox-ts refuses them on Windows, and Bloodmoon does everywhere.
+//           It does not read `.d.mts` and `.d.cts` either
 //   broken  JSON that is none, behind a package that nobody imports: TypeScript keeps it, and Bloodmoon leaves it out
 // It runs ../bloodmoon.exe, or $BLOODMOON.
 import fs from "node:fs";
@@ -105,7 +106,7 @@ function compare(config, base) {
 		if (mine.has(f.fileName)) continue;
 		if (f.redirectInfo) known.push(`copy    ${short(f.fileName)}`);
 		else if (!mayDiffer && cased.has(f.fileName.toLowerCase())) known.push(`cased   ${short(f.fileName)}`);
-		else if (/\.[cm]?jsx?$/.test(f.fileName)) known.push(`script  ${short(f.fileName)}`);
+		else if (/\.([cm]?jsx?|[cm]ts)$/.test(f.fileName)) known.push(`script  ${short(f.fileName)}`);
 		else if (f.fileName.includes("/node_modules/") && f.fileName.endsWith(".json") && !isJson(f.text)) known.push(`broken  ${short(f.fileName)}`);
 		else wrong.push(`only TypeScript has ${short(f.fileName)}`);
 	}
