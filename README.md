@@ -495,6 +495,18 @@ build, then memory.
 - Tried and left out: a name hashed once for all scopes it is looked up in, not once for each, and its alias asked for once, not up to three
   times (`Bound.find_way`, on d2a85095). Instructions, one core, small, small with Flamework, medium, medium with Flamework: -0.14, -0.19, -0.09,
   -0.13 %. Names are short and an empty map answers before it looks, so hashing again costs little; the look-ups in full maps are what is left.
+- **The words of the language told once, in the scanner** (#637, #638, on `main`), 2026-12-27. The parser asked for the same words by their letters over and over: a
+  name went through the lists of 36 reserved words, 15 modifiers and 9 words of strict mode, some several times. Now a token keeps a number.
+  One core, `instructions:u`, against 1346c464, small, small with Flamework, medium, medium with Flamework: **-8.50, -6.33, -5.63, -4.55 %** together, -5.71, -4.24,
+  -3.79, -3.07 for the first. Cycles in 24 turns: -4.1, -1.4, -0.8, -2.3 %, the intervals up to 5 % wide. The peak stays.
+- Three small ones behind it (#724, on `main`), each against the one before, same games in the same order. The end of a name by a table of the 256 bytes: -1.07, -0.82, -0.71,
+  -0.58 %. No list for a union that has one type: -0.65, -0.45, -0.37, -0.28. Two bytes looked at before white space is searched: -0.59, -0.47, -0.41, -0.35.
+  A first loop over a name took 9 instructions a byte, as escapes and letters beyond ASCII were dealt with inside it; with these in a function
+  of their own, never inlined, it takes 6. A rare case inside a hot loop costs also where it never happens.
+- Signatures not asked for where a type cannot have any (#621, against c8eaf52e): -1.35, -1.03, -1.70, -1.35 %. Of 11,900 comparisons of a value with what is
+  wanted on medium some 1,300 had a signature on both sides. A name compared only with the keywords that begin as it does (#622, against
+  ea107415): -0.31, -0.22, -0.45, -0.34 %.
+- Instructions compare only between programs built the same way: one built here and one built by GitHub from the same commit differ by more than these gains.
 
 ## Flamework
 
