@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { type Command, commands, env, type ExtensionContext, type FileSystemWatcher, languages, LanguageStatusSeverity, type LanguageStatusItem, type LogOutputChannel, type TextDocument, window, workspace } from "vscode";
 import { watch } from "./files.ts";
 import { findProgram, type Program } from "./program.ts";
+import { LuauView } from "./luau.ts";
 import { installCommand, projectAround } from "./project.ts";
 import { DOCUMENTS, type End, Server } from "./server.ts";
 
@@ -37,6 +38,9 @@ class Bloodmoon {
 	#version: string | undefined;
 	/** By open document: how many type errors a build would stop at. */
 	readonly #typeErrors = new Map<string, number>();
+	readonly #luau = new LuauView(uri => {
+		if (this.#version !== undefined) this.#server?.showLuau(uri);
+	}, isOurs);
 	/** When servers ended by themselves. */
 	#deaths: number[] = [];
 	/** Whatever starts or stops a server waits for the one before. */
@@ -48,6 +52,8 @@ class Bloodmoon {
 		this.#log = window.createOutputChannel("Bloodmoon", { log: true });
 		context.subscriptions.push(
 			this.#log,
+			this.#luau,
+			commands.registerCommand("bloodmoon.showLuau", () => this.#luau.open()),
 			commands.registerCommand(SHOW.command, () => this.#log.show()),
 			commands.registerCommand(RESTART.command, () => this.look("asked")),
 			workspace.onDidChangeConfiguration(change => {
@@ -138,6 +144,9 @@ class Bloodmoon {
 				this.#typeErrors.set(uri, count);
 				this.#showReady();
 			},
+			onLuau: luau => {
+				if (this.#server === server) this.#luau.hear(luau);
+			},
 		});
 		this.#server = server;
 		server.ready.then(
@@ -145,6 +154,8 @@ class Bloodmoon {
 				if (this.#server !== server) return;
 				this.#version = version ?? program.version ?? "ready";
 				this.#showReady();
+				this.#luau.again();
+				void commands.executeCommand("setContext", "bloodmoon.isRunning", true);
 			},
 			(error: unknown) => {
 				if (this.#server === server) this.#log.error(`The server did not start: ${error}`);
@@ -185,6 +196,7 @@ class Bloodmoon {
 	}
 
 	#forget(): void {
+		void commands.executeCommand("setContext", "bloodmoon.isRunning", false);
 		this.#version = undefined;
 		this.#typeErrors.clear();
 	}
