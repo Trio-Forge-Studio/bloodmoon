@@ -16,3 +16,9 @@ namespace M { export function f() {} f(); }⏎namespace M { export namespace f {
 namespace M { export namespace N { export const x = 1; } export namespace N { export const y = 1; } }⏎namespace M { export const z = 1; }
 namespace M { export namespace N { export const x = 1; } export namespace N { export const y = 1; } }⏎declare namespace M { const z: number; }
 class SomeBase {}⏎class Made extends SomeBase<string> { constructor() { super(); } }
+namespace O { export namespace N { export const a = 1; } }⏎declare namespace O { namespace N { const b: number; } }⏎print(O.N.a, O.N.b);
+namespace A.B { export const a = 1; }⏎declare namespace A.B { const b: number; }⏎print(A.B.a, A.B.b);
+declare namespace A.B { const b: number; }⏎namespace A.B { export const a = 1; }⏎print(A.B.a, A.B.b);
+namespace A { export namespace B { export const a = 1; } }⏎declare namespace A.B { const b: number; }⏎print(A.B.a, A.B.b);
+namespace A.B { export const a = 1; }⏎declare namespace A { namespace B { const b: number; } }⏎print(A.B.a, A.B.b);
+declare namespace f { const z: number; }⏎function f() {}⏎namespace f { export type T = 1; }⏎f(); print(f.z);

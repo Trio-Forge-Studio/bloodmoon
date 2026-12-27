@@ -148,7 +148,7 @@ pub fn Bound.declare_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
             }
         }
         b.of[name] = sym
-        if !ambient && has_values(a, id) { b.leaves_table(a, id, sym) }
+        if !ambient && has_values(a, id) { b.leaves_table(a, id, sym) } else if !b.lib && defines(a, id) { b.stands_beside(sym) }
     }
     b.scopes.push(Scope { values: Map.new(), types: Map.new(), spaces: Map.new(), owner: sym, ambient, lists: has_list(a, space_body(a, body)) })
     b.hoist(a, space_body(a, body))
@@ -209,9 +209,27 @@ priv fn Bound.leaves_table(mut b: Bound, a: syntax.Ast, id: u32, sym: u32) {
         return
     }
     b.tables.insert(sym, id)
-    for d in b.syms[sym].decls.clone() {
-        if d != id && leaves_value(a, d) { let _ = b.unmerged.insert(id) }
+    let is_alone = !b.beside.contains(sym) && !b.syms[sym].decls.any({ d => d != id && (leaves_value(a, d) || defines(a, d)) })
+    if !is_alone { let _ = b.unmerged.insert(id) }
+}
+
+/// Whether roblox-ts takes a declaration for one that defines a value. It looks for a `declare` of its own and
+/// not around it, so that one in `declare module "./x" { ... }` counts, and `B` in `declare namespace A.B`.
+pub fn defines(a: syntax.Ast, decl: u32) -> bool {
+    match a.nodes[decl].data {
+        .Namespace { mods, .. } => {
+            let is_inner = a.nodes[a.parent(decl)].data is .Namespace { body, .. } && body == decl
+            (is_inner || !mods.declared) && has_values(a, decl)
+        }
+        .Func { mods, body, .. } => !mods.declared && body is .Some(_)
+        .Class { mods, .. } | .Enum { mods, .. } => !mods.declared
+        _ => false
     }
+}
+
+/// Notes that something which leaves no value at run time, but counts, has the name `sym` too.
+pub fn Bound.stands_beside(mut b: Bound, sym: u32) {
+    if b.tables.lookup(sym) is .Some(first) { let _ = b.unmerged.insert(first) } else { let _ = b.beside.insert(sym) }
 }
 
 /// Resolves what a namespace holds.
