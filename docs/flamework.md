@@ -206,6 +206,8 @@ program that does something else:
 - **The order of fields in a serializer can change with that update.** Most such lists change once, then no more
   by an edit elsewhere.
 - **Server and players must come from the same build.** One side with another order reads one field for another, often without an error.
+- **While an update rolls out, old and new servers run side by side.** Packed data that they send each other (`MessagingService`, a `MemoryStore`)
+  is read in the wrong order. Send none during this one update, or shut the old servers down first.
 - **Data that a game saved in packed form has the old order.** Read it with the old order first. A tuple describes that order:
 
   ```ts
