@@ -87,6 +87,32 @@ priv fn is_accessor(a: syntax.Ast, decl: u32) -> bool {
     }
 }
 
+priv fn is_method(a: syntax.Ast, decl: u32) -> bool { a.nodes[decl].data is .CMethod { .. } | .MMethod { .. } }
+
+/// Which halves of an accessor the member `name` that `decl` declares has: 1 for `get`, 2 for `set`, 3 for both.
+priv fn Checker.halves(mut c: Checker, a: syntax.Ast, decl: u32, name: str) -> u32 {
+    if !is_accessor(a, decl) { return 0 }
+    if a.nodes[decl].data is .CField { .. } { return 3 }
+    let out: u32 = 0
+    for m in a.children(a.parent(decl)) {
+        let .Accessor { is_get, .. } | .MAccessor { is_get, .. } = a.nodes[m].data else { continue }
+        if is_static(a, m) != is_static(a, decl) { continue }
+        if declared_key(a, m) is .Some(key) && c.key_name(a, key) == .Some(name.clone()) { out = out | (if is_get { 1 } else { 2 }) }
+    }
+    out
+}
+
+/// Whether the member `name` that `decl` and `parts` declare is an accessor. Where several types are put
+/// together, each must have the same halves of it: a `get` in one and a `set` in the next make a property.
+priv fn Checker.has_accessor(mut c: Checker, a: syntax.Ast, parts: Vec<Prop>, name: str, decl: u32) -> bool {
+    let mine = c.halves(a, decl, name)
+    if mine == 0 { return false }
+    for p in parts {
+        if c.halves(a, p.decl, name) != mine { return false }
+    }
+    true
+}
+
 /// Whether the property `name` of `base` is none of its own, or of a mapped type.
 priv fn Checker.is_promised(mut c: Checker, a: syntax.Ast, base: u32, name: str, decl: u32) -> bool {
     match c.t.kinds[base].clone() {
@@ -159,9 +185,11 @@ pub fn Checker.kinds_match(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, bas
         // TypeScript finds no member under a name in brackets that it does not take.
         if old_key is .Some(k) && !is_name_taken(a, k) { continue }
         let label = if old_key is .Some(k) { a.text(k).clone() } else { c.t.prop_name(old) }
-        let was_method = a.nodes[old.decl].data is .CMethod { .. } | .MMethod { .. }
-        let was_accessor = is_accessor(a, old.decl)
-        if a.nodes[m].data is .CMethod { .. } | .MMethod { .. } {
+        // Of several types put together: methods of all of them still give a property to override.
+        let parts = c.sources(a, base.instance, one.name)
+        let was_method = is_method(a, old.decl) && parts.all({ p => is_method(a, p.decl) })
+        let was_accessor = c.has_accessor(a, parts, one.name, old.decl)
+        if is_method(a, m) {
             if was_accessor {
                 c.report(key, 2426, "Class '$theirs' defines instance member accessor '$label', but extended class '$mine' defines it as instance member function.")
             } else if !was_method {
@@ -170,7 +198,7 @@ pub fn Checker.kinds_match(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, bas
             continue
         }
         let now_accessor = decls.any({ d => is_accessor(a, d) })
-        if was_method {
+        if was_method && parts.len() < 2 {
             if now_accessor { c.report(key, 2423, "Class '$theirs' defines instance member function '$label', but extended class '$mine' defines it as instance member accessor.") }
             continue
         }
