@@ -48,13 +48,16 @@ async function check(version) {
 	const news = read("CHANGELOG.md").split(/^## /m).find(part => part.split("\n")[0].trim() === version);
 	if (!news || news.split("\n").slice(1).join("").trim() === "") stop(`CHANGELOG.md does not say what is new in ${version}`);
 
-	const { GITHUB_REPOSITORY: on, GITHUB_SHA: commit, GITHUB_REF: ref, GITHUB_TOKEN: token } = process.env;
+	const { GITHUB_REPOSITORY: on, GITHUB_SHA: commit, GITHUB_REF: ref, GITHUB_TOKEN: token, GITHUB_API_URL: api = "https://api.github.com" } = process.env;
 	if (ref !== "refs/heads/main") stop(`a release is made from main, not from ${ref}`);
-	const answer = await fetch(`https://api.github.com/repos/${on}/commits/${commit}/check-runs?per_page=100`, { headers: { authorization: `Bearer ${token}` } });
+	const answer = await fetch(`${api}/repos/${on}/commits/${commit}/check-runs?per_page=100`, { headers: { authorization: `Bearer ${token}` } });
 	if (!answer.ok) stop(`GitHub answers ${answer.status} when asked for the checks of ${commit}`);
 	const runs = (await answer.json()).check_runs.filter(r => r.app.slug === "github-actions");
 	for (const job of JOBS) {
-		const last = runs.filter(r => r.name === job).sort((a, b) => b.id - a.id)[0];
+		const all = runs.filter(r => r.name === job).sort((a, b) => b.id - a.id);
+		// What the merge queue has checked is this very commit. The push to `main` leaves out two of the jobs then,
+		// and GitHub has them as skipped beside the queue's. That says nothing, for or against.
+		const last = all.find(r => r.conclusion !== "skipped") ?? all[0];
 		if (last?.conclusion !== "success") stop(`"${job}" is not green on ${commit}, but ${last ? (last.conclusion ?? last.status) : "missing"}`);
 	}
 

@@ -24,7 +24,10 @@ function lay(programs, ext, modules) {
 		fs.rmSync(path.join(project, part), { recursive: true, force: true });
 		fs.mkdirSync(path.join(project, part));
 	}
-	for (const [name, text] of Object.entries(modules)) fs.writeFileSync(path.join(project, "src", name), text);
+	for (const [name, text] of Object.entries(modules)) {
+		fs.mkdirSync(path.dirname(path.join(project, "src", name)), { recursive: true });
+		fs.writeFileSync(path.join(project, "src", name), text);
+	}
 	programs.forEach((text, i) => fs.writeFileSync(path.join(project, "src", `p${i}${ext}`), text));
 }
 
@@ -49,27 +52,43 @@ export function build(programs, { ext = ".ts", modules = {} } = {}) {
 	return [...build(programs.slice(0, half), { ext, modules }), ...build(programs.slice(half), { ext, modules })];
 }
 
+/** Asks about each of the files `names` of the project that is laid. */
+const asked = names => {
+	const list = path.join(project, "list.txt");
+	fs.writeFileSync(list, names.map(name => `src/${name}\n`).join(""));
+	return spawnSync(binary, ["--each", project, list], { timeout: 20_000 + 5_000 * names.length, maxBuffer: 1 << 30 });
+};
+function answers(stdout) {
+	const out = [];
+	for (let at = 0; at < stdout.length;) {
+		const end = stdout.indexOf(10, at);
+		const [, taken, size] = /^@@ \d+ (ok|no) (\d+)$/.exec(stdout.toString("utf8", at, end));
+		const text = stdout.toString("utf8", end + 1, end + 1 + +size);
+		out.push(taken === "ok" ? { code: text } : { refused: text.trim() });
+		at = end + 1 + +size + 1;
+	}
+	return out;
+}
+
+/** The same for files with names, `{ "folder/a.ts": text }`, which can import one another: an answer for each, in their order. */
+export function eachFile(named, modules = {}) {
+	lay([], ".ts", { ...modules, ...named });
+	const names = Object.keys(named);
+	const done = asked(names);
+	return done.status === 0 ? answers(done.stdout) : names.map(() => ({ crash: `exit ${done.status ?? done.signal}: ${done.stderr.toString().slice(0, 2000)}` }));
+}
+
 /** The same, with all that is wrong with each program, whatever the others are like. */
 export function each(programs, { ext = ".ts", modules = {} } = {}) {
 	if (programs.length === 0) return [];
 	lay(programs, ext, modules);
-	const list = path.join(project, "list.txt");
-	fs.writeFileSync(list, programs.map((_, i) => `src/p${i}${ext}\n`).join(""));
-	const done = spawnSync(binary, ["--each", project, list], { timeout: 20_000 + 5_000 * programs.length, maxBuffer: 1 << 30 });
+	const done = asked(programs.map((_, i) => `p${i}${ext}`));
 	if (done.status !== 0) {
 		if (programs.length === 1) return [{ crash: `exit ${done.status ?? done.signal}: ${done.stderr.toString().slice(0, 2000)}` }];
 		const half = programs.length >> 1;
 		return [...each(programs.slice(0, half), { ext, modules }), ...each(programs.slice(half), { ext, modules })];
 	}
-	const out = [];
-	for (let at = 0; at < done.stdout.length;) {
-		const end = done.stdout.indexOf(10, at);
-		const [, taken, size] = /^@@ \d+ (ok|no) (\d+)$/.exec(done.stdout.toString("utf8", at, end));
-		const text = done.stdout.toString("utf8", end + 1, end + 1 + +size);
-		out.push(taken === "ok" ? { code: text } : { refused: text.trim() });
-		at = end + 1 + +size + 1;
-	}
-	return out;
+	return answers(done.stdout);
 }
 
 /** `{ code }`, `{ refused }` or `{ crash }` for each program. */

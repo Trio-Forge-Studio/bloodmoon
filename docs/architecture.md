@@ -37,6 +37,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `rojo/` | Rojo project files, and where each file ends up in Roblox |
 | `place/` | What Rojo does: places and models, sourcemaps, serving to Studio. `docs/rojo.md` has the plan and what works |
 | `testing/` | `bloodmoon test`, which is still being built: `docs/testing.md` is its design, `testing/README.md` says how the parts meet |
+| `traces/` | `bloodmoon trace`: leads an error of the running game back to its line of TypeScript. `docs/traces.md` is its design |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
 | `debug/` | The same for `rbxts-transform-debug`; see `docs/transformers.md` |
 | `env/` | The same for `rbxts-transform-env`; see `docs/transformers.md` |
@@ -259,6 +260,10 @@ programs with macros of their own, with Flamework's transformer.
 without a name, against everything it may have, `async`, a pattern, a rest parameter. That finds a short way
 through the compiler that leaves out what the long one does. A new one belongs in the tables of `golden/fuzz/forms`.
 The checks compile a share of the cases, and `gh workflow run forms.yml -f run=RUN` all of them.
+`golden/fuzz/meet.mjs` puts many such forms into one program,
+inside each other: alone, with `--files` in projects whose files pass on what they import, and with `--again` in a folder
+that is built again after small edits, which must give what a build from nothing gives. `flamework.mjs --met` does it
+with services, components and guards. Each find names its seed.
 
 `node golden/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
 `golden/projects`, which `projects_tests.blood` compares with. `node oracle/include.mjs` writes

@@ -99,12 +99,23 @@ function check(program, env, keep) {
 	throw new Error(`${program} does not make of the small benchmark game what roblox-ts makes of it`);
 }
 
-/** Runs `program`, which counts, over what it is to learn from. `aside` is for counts nobody needs. */
-function train(program, aside, into) {
+/**
+ * How much more the counts of the games weigh than those of the fixtures. Each fixture is a run of its own that
+ * reads the whole library again: they make 96 of 100 counts of all runs, and little of that is checking. With this
+ * weight the games make about two thirds, and what is hot in a real build counts as hot. The fixtures stay in, as they
+ * alone have the rare features and the errors.
+ */
+const GAMES = 40;
+
+/**
+ * Runs `program`, which counts, over what it is to learn from. What the games count goes to `games`, and `aside`
+ * is for counts nobody needs.
+ */
+function train(program, aside, into, games) {
 	fs.mkdirSync(into, { recursive: true });
 	const compile = (words, ends, options) => {
 		const done = ask(program, words, options);
-		if (!ends.includes(done.status)) throw new Error(`the program with counters ended with ${done.status ?? done.signal} on ${words.join(" ")}: ${done.stderr.slice(0, 500)}`);
+		if (done.error || (ends && !ends.includes(done.status))) throw new Error(`the program with counters ended with ${done.status ?? done.signal ?? done.error} on ${words.join(" ")}: ${done.stderr?.slice(0, 500)}`);
 		return done;
 	};
 	const sources = dir => fs.readdirSync(path.join(root, dir)).filter(f => f.endsWith(".ts") && !f.endsWith(".d.ts")).sort().map(f => `${dir}/${f}`);
@@ -112,21 +123,28 @@ function train(program, aside, into) {
 	const lone = (f, ends) => compile(["--project", "oracle", f, "-o", path.join(into, "out.luau")], ends);
 	for (const f of sources("golden")) lone(f, [0, 1]);
 	// These hold many small programs, which `blood test` compiles one by one. Here they are one
-	// program with every name declared many times. A crash on it (101) is worth a line, but it is
-	// `blood test` that says whether the compiler is right.
+	// program with every name declared many times. A crash on it, 101 or a signal, is worth a line, but it
+	// is `blood test` that says whether the compiler is right. More than two are no longer the odd program
+	// that nobody writes: then this one was built wrongly.
+	const crashed = [];
 	for (const f of sources("golden/refused")) {
-		const done = lone(f, [0, 1, 101]);
-		if (done.status === 101) console.error(`release: nothing learned from ${f}, taken as one program: ${done.stderr.split("\n")[0]}`);
+		const done = lone(f);
+		if ([0, 1].includes(done.status)) continue;
+		crashed.push(f);
+		console.error(`release: NOTHING LEARNED from ${f}, taken as one program, as it ended with ${done.status ?? done.signal}: ${done.stderr.split("\n")[0]}`);
 	}
+	if (crashed.length > 0) console.error(`release: ${crashed.length} of the refused files passed over, two at most`);
+	if (crashed.length > 2) throw new Error(`the program with counters crashed on ${crashed.join(", ")}`);
 	const projects = check(program, { ...process.env, LLVM_PROFILE_FILE: path.join(aside, "%p.profraw") }, true);
+	const env = { ...process.env, LLVM_PROFILE_FILE: path.join(games, "%p.profraw") };
 	try {
 		for (const dir of projects) {
 			for (const x of ["out", "include", "node_modules/.cache"]) fs.rmSync(path.join(dir, x), { recursive: true, force: true });
-			compile(["--cores", "1", "-p", dir], [0], { cwd: dir });
+			compile(["--cores", "1", "-p", dir], [0], { cwd: dir, env });
 			// And once more after an edit, which goes another way through the compiler.
 			const edited = fs.readdirSync(path.join(dir, "src"), { recursive: true }).filter(f => f.endsWith(".ts") && !f.endsWith(".d.ts")).sort().at(-1);
 			fs.appendFileSync(path.join(dir, "src", edited), "\nexport const trainingEdit = 1;\n");
-			compile(["--cores", "1", "-p", dir], [0], { cwd: dir });
+			compile(["--cores", "1", "-p", dir], [0], { cwd: dir, env });
 		}
 	} finally {
 		for (const dir of projects) fs.rmSync(dir, { recursive: true, force: true });
@@ -138,18 +156,26 @@ function buildWithProfile(work) {
 	const merge = profdata();
 	if (!fs.existsSync(path.join(root, "oracle/node_modules/@rbxts/compiler-types"))) throw new Unable("the packages of oracle/ are not installed (npm ci --prefix oracle)");
 	const counts = path.join(work, "counts");
+	const games = path.join(work, "games");
 	const counting = path.join(work, exe("counting"));
 	build(counting, ["--pgo", `generate=${counts}`]);
 	over("built the program with counters");
 	// The counts of an earlier run would be added to these.
 	fs.rmSync(counts, { recursive: true, force: true });
 	fs.mkdirSync(counts, { recursive: true });
-	train(counting, path.join(work, "aside"), path.join(work, "written"));
-	const files = fs.readdirSync(counts).filter(f => f.endsWith(".profraw")).map(f => path.join(counts, f));
+	fs.rmSync(games, { recursive: true, force: true });
+	fs.mkdirSync(games, { recursive: true });
+	train(counting, path.join(work, "aside"), path.join(work, "written"), games);
+	const counted = (dir, weight) => fs.readdirSync(dir).filter(f => f.endsWith(".profraw")).map(f => `${weight},${path.join(dir, f)}`);
+	const files = counted(counts, 1);
+	const more = counted(games, GAMES);
 	// Blood builds without counters, and says nothing, when it does not know its compiler as Clang.
-	if (files.length === 0) throw new Unable("the program with counters counted nothing");
+	if (files.length === 0 || more.length === 0) throw new Unable("the program with counters counted nothing");
 	const profile = path.join(work, "counts.profdata");
-	const merged = ask(merge, ["merge", "-o", profile, ...files]);
+	// In a file, as a command on Windows cannot be long enough for them all.
+	const list = path.join(work, "counts.txt");
+	fs.writeFileSync(list, [...files, ...more].join("\n"));
+	const merged = ask(merge, ["merge", "-o", profile, "-f", list]);
 	const functions = Number(ask(merge, ["show", profile]).stdout?.match(/Total functions: (\d+)/)?.[1] ?? 0);
 	if (merged.status !== 0 || functions === 0) throw new Unable(`llvm-profdata made nothing of the counts: ${merged.stderr}`);
 	over(`counted ${functions} functions`);
