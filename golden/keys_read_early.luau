@@ -54,10 +54,16 @@ do
 	end
 end
 local reader = Reader.new("1"):read({ 5, 4 })
+-- 0 is a key, and Luau takes it for true.
+local function holds(key)
+	return if key ~= 0 and key == key and key then "holds" else "zero"
+end
+local both = { holds(0), holds("0") }
 return {
 	take = take,
 	pick = pick,
 	which = which,
+	holds = holds,
 	k = k,
 	zero = zero,
 	n = n,
@@ -70,4 +76,5 @@ return {
 	rest = rest,
 	Reader = Reader,
 	reader = reader,
+	both = both,
 }

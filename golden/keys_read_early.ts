@@ -21,6 +21,9 @@ export class Reader<K extends T3 = "0"> {
 	read(list: T4) { return list[this.key as "0"]; }
 }
 export const reader = new Reader("1").read([5, 4]);
+// 0 is a key, and Luau takes it for true.
+export function holds(key: T3) { return key ? "holds" : "zero"; }
+export const both = [holds(0), holds("0")];
 type Mapped = { [K in T3]: 1 };
 type Flags = { [K in "0" | "1" as K & T3]: boolean };
 type ListKey = keyof List;
