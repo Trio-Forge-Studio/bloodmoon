@@ -16,11 +16,11 @@ const { asSeven, keepsReceivers } = require("./six.cjs");
 
 const how = process.env.ON_SIX || "";
 if (!["", "six-this", "shipped", "five"].includes(how)) throw new Error(`ON_SIX=${how}?`);
+// For on-six.mjs.
+globalThis.stockOnSix = how || "seven";
 const it = how === "five" ? path.join(__dirname, "../oracle/node_modules/typescript/lib/typescript.js") : path.join(__dirname, "node_modules/typescript-6/lib/typescript.js");
 if (!fs.existsSync(it)) throw new Error(`${it} is not there: run oracle/setup.mjs and oracle-7/setup.mjs`);
 
-// For on-six.mjs.
-globalThis.stockOnSix = true;
 const find = Module._resolveFilename;
 Module._resolveFilename = function (name, ...rest) {
 	return /^typescript(\/lib\/typescript(\.js)?)?$/.test(name) ? it : find.call(this, name, ...rest);

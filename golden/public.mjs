@@ -47,7 +47,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { ofProject } from "../oracle-7/judge.mjs";
+import { forStock, ofProject } from "../oracle-7/judge.mjs";
 
 const here = import.meta.dirname;
 const root = path.dirname(here);
@@ -605,13 +605,11 @@ const judge = async p => {
 	const out = text.match(/"outDir"\s*:\s*"([^"]+)"/);
 	if (out) config.outDir = path.posix.normalize(out[1]).replace(/\/$/, "");
 	const hides = salted(file);
-	// Whole paths, without what stands before the first name. What has no error is in the list too, by the star.
 	// Settings that nobody can read are for roblox-ts to refuse, and it is held to that below.
 	let unread;
 	const seven = await ofProject(file).catch(error => ((unread = error), {}));
-	const named = f => path.resolve(path.dirname(file), f).replaceAll("\\", "/").replace(/^\//, "");
 	const known = path.join(store, ".errors.json");
-	fs.writeFileSync(known, JSON.stringify({ "*": [], ...Object.fromEntries(Object.entries(seven).map(([f, all]) => [named(f), all])) }));
+	fs.writeFileSync(known, forStock(file, seven));
 	const byStock = () => compile("stock", byStockCli, dir, config, home, hides, { SEVEN: known });
 	let right = byStock();
 	const inTransformer = s => /isDiagnosticWithLocation|transformers?[\\/.]/.test(s.said);

@@ -2,6 +2,9 @@
 // Rewrites what stock roblox-ts makes of the projects in golden/projects. With TEXT, only what
 // it makes of the cases of NAME whose titles have it, and of new ones.
 //
+// The names of files are in the order of Windows, so write it there: Linux has capitals first, and builds what Windows refuses for
+// two names of one file (a script beside its declarations, with `allowJs`).
+//
 // NAME/project/        the project. `packages` stands for its `node_modules`.
 // NAME/args.txt        what the command line says besides the folder
 // NAME/env.txt         environment variables, a line `NAME=VALUE` for each. `dot-env` in the project
@@ -19,6 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import Module, { createRequire } from "node:module";
 import { casesOf, lay, projects } from "./laid.mjs";
+import { errorsOf } from "../oracle-7/judge.mjs";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
@@ -121,7 +125,13 @@ async function build(name, extra) {
 	delete process.env.NODE_ENV;
 	for (const [k, v] of variables) process.env[k] = v;
 	const before = files(dir);
+	// What is wrong with the types is what 7.1.2 says. Where it cannot read the settings, 6.0.3 is left to say so.
+	const named = args.findIndex(a => /^(-p|--project)$/.test(a));
+	const config = path.resolve(dir, named < 0 ? "" : args[named + 1]);
+	const known = globalThis.stockOnSix === "five" ? undefined : await errorsOf(config.endsWith(".json") ? config : path.join(config, "tsconfig.json"), `${name}\0${JSON.stringify(extra)}`);
+	if (known) process.env.SEVEN = known;
 	const done = await rbxtsc(args);
+	delete process.env.SEVEN;
 	globalThis.Date = realDate;
 	for (const k of Object.keys(process.env)) delete process.env[k];
 	Object.assign(process.env, around);

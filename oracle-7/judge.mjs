@@ -71,6 +71,32 @@ export async function ofProject(config, { each = false, files = [] } = {}) {
 	return said;
 }
 
+/** The text of the file that SEVEN names, of `said` by `ofProject(config)`: whole paths, and the star for all that has no error. */
+export function forStock(config, said) {
+	const named = f => path.resolve(path.dirname(config), f).replaceAll("\\", "/").replace(/^\//, "");
+	return JSON.stringify({ "*": [], ...Object.fromEntries(Object.entries(said).map(([f, all]) => [named(f), all])) });
+}
+
+/**
+ * The file for SEVEN of the project of `config`, or nothing when 7.1.2 cannot read its settings. `about` is all that the project is made
+ * of besides its own folder: with the files there it tells whether what was said before still holds.
+ */
+export async function errorsOf(config, about = "") {
+	const dir = path.dirname(config);
+	const hash = createHash("sha1").update(`${version}\0${about}`);
+	for (const e of fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }) : []) {
+		const file = path.join(e.parentPath, e.name);
+		if (e.isFile() && !/node_modules[\\/](@rbxts[\\/](compiler-)?types|roblox-ts|rbxts-transform)/.test(file)) hash.update(`${path.relative(dir, file)}\0`).update(fs.readFileSync(file));
+	}
+	const kept = path.join(work, "projects", `${hash.digest("hex")}.json`);
+	if (!fs.existsSync(kept)) {
+		const said = await ofProject(config).catch(() => undefined);
+		fs.mkdirSync(path.dirname(kept), { recursive: true });
+		fs.writeFileSync(kept, said ? forStock(config, said) : "");
+	}
+	return fs.statSync(kept).size > 0 ? kept : undefined;
+}
+
 /** What 7.1.2 says of each of `texts`: of one program with the settings of `oracle/`, or with `each` of a program for each. */
 export async function errors(texts, { each = false, at = `program-${process.pid}` } = {}) {
 	const dir = path.join(work, at);
