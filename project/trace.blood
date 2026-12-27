@@ -55,8 +55,8 @@ pub struct Trace {
     at: Map<str, u64> = Map.new()
     /// By path: the answer to `Text` after the last write, or "" for one that was removed.
     wrote: Map<str, str> = Map.new()
-    /// The file being written.
-    open: str = ""
+    /// The files being written, by the number the system gave each.
+    open: Map<i32, str> = Map.new()
     /// Something happened that does not fit in here, so it says nothing of the next build.
     pub is_torn: bool = false
     /// Whether to look at what a file shows of itself before each is read.
@@ -189,17 +189,16 @@ pub fn Trace.note(mut t: Trace, ask: Ask, path: str, answer: str, move names: Ve
 
 pub fn Trace.note_write(mut t: Trace, path: str, holds: str) { t.wrote.insert(rojo.key(rojo.clean(path)), holds.clone()) }
 
-/// A file was opened, and is empty now.
-priv fn Trace.note_open(mut t: Trace, path: str) {
-    if t.open != "" { t.is_torn = true }
-    t.open = path.clone()
+/// A file was opened as number `fd`, and is empty now.
+priv fn Trace.note_open(mut t: Trace, fd: i32, path: str) {
+    if t.open.contains(fd) { t.is_torn = true }
+    t.open.insert(fd, path.clone())
 }
 
-/// The file that is open was filled, with one write.
-priv fn Trace.note_filled(mut t: Trace, holds: str) {
-    if t.open == "" { t.is_torn = true }
-    let path = std.mem.take(mut t.open)
-    t.note_write(path, holds)
+/// The file that is open as number `fd` was filled, with one write.
+priv fn Trace.note_filled(mut t: Trace, fd: i32, holds: str) {
+    let path = t.open.remove(fd)
+    if path is .Some(p) { t.note_write(p, holds) } else { t.is_torn = true }
 }
 
 /// Notes what the file at `path` showed of itself before it was read with this answer. A change
@@ -246,7 +245,7 @@ priv fn answers_now(asked: Vec<(Ask, str)>, cores: u64) -> Vec<(str, Vec<str>)> 
 /// Brings the answers up to date with what the build itself wrote. Answers whether they hold
 /// for the next one: not when anyone else has written in the same places. Asks on `cores` cores.
 pub fn Trace.settle(mut t: Trace, cores: u64) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
-    if t.is_torn || t.open != "" { return false }
+    if t.is_torn || t.open.len() > 0 { return false }
     if t.wrote.len() == 0 { return true }
     let around = t.around()
     let near = [i for i in 0..t.asked.len() if t.touches(around, t.asked[i].path)]
@@ -363,12 +362,14 @@ pub layer Traced(move state: std.sync.Shared<std.sync.Mutex<Trace>>): std.sys.Fs
         if how != std.sys.OpenHow.Truncate { tear(state) }
         changing(state)
         let file = std.sys.Fs.open(path, how)?
-        std.sync.Shared.with_mutex(state) { mut t => t.note_open(path) }
+        let number = file.borrow().raw_fd()
+        std.sync.Shared.with_mutex(state) { mut t => t.note_open(number, path) }
         file
     }
     fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
         let holds = digest(bytes)
-        std.sync.Shared.with_mutex(state) { mut t => t.note_filled(holds) }
+        let number = fd.borrow().raw_fd()
+        std.sync.Shared.with_mutex(state) { mut t => t.note_filled(number, holds) }
         std.sys.Fs.write_all(fd, bytes)?
     }
     fn remove(path: str) fails { std.sys.IoError } {
@@ -384,6 +385,10 @@ pub layer Traced(move state: std.sync.Shared<std.sync.Mutex<Trace>>): std.sys.Fs
         changing(state)
         std.sys.Fs.make_dir_all(path)?
     }
+    fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } {
+        changing(state)
+        std.sys.Fs.create_dir_mode(path, mode)?
+    }
     // Nothing here uses the rest.
     fn rename(from: str, to: str) fails { std.sys.IoError } {
         tear(state)
@@ -392,10 +397,6 @@ pub layer Traced(move state: std.sync.Shared<std.sync.Mutex<Trace>>): std.sys.Fs
     fn read_into(path: str, mut into: std.bytes.Bytes) fails { std.sys.IoError } {
         tear(state)
         std.sys.Fs.read_into(path, mut into)?
-    }
-    fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } {
-        tear(state)
-        std.sys.Fs.create_dir_mode(path, mode)?
     }
     fn read_link(path: str) -> str fails { std.sys.IoError } {
         tear(state)

@@ -90,3 +90,31 @@ test "files that cannot be written leave what came before them, and no folder fo
     }
     assert same
 }
+
+/// Notes what is asked of the disk.
+layer Noted(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(log) { mut l => l.push("open $path") }
+        std.sys.Fs.open(path, how)?
+    }
+    fn make_dir_all(path: str) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(log) { mut l => l.push("make all of $path") }
+        std.sys.Fs.make_dir_all(path)?
+    }
+    fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } {
+        std.sys.Fs.create_dir_mode(path, mode)?
+        std.sync.Shared.with_mutex(log) { mut l => l.push("make $path") }
+    }
+    ..
+}
+
+test "each folder is made once, and no file is opened in vain" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/here")?
+        let log = std.sync.Shared.new_mutex<Vec<str>>([])
+        defer std.sync.Shared.release_mutex(move log)
+        provide { Noted(log.share()) } { put_files([("/here/out/a/1", ""), ("/here/out/a/b/2", ""), ("/here/out/a/3", ""), ("/here/out/c/4", "")], 1)? }
+        let said = std.sync.Shared.with_mutex(log) { mut l => std.text.join(l, "\n") }
+        assert said == "make /here/out\nmake /here/out/a\nopen /here/out/a/1\nmake /here/out/a/b\nopen /here/out/a/b/2\nopen /here/out/a/3\nmake /here/out/c\nopen /here/out/c/4"
+    }
+}

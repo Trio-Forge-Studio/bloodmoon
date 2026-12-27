@@ -1,0 +1,134 @@
+namespace project
+
+// Many files to write: what holds whether one thread writes them or several.
+
+/// What was asked of the disk, by whichever thread.
+priv struct Asks {
+    /// The files opened, in order.
+    opened: Vec<str> = []
+    /// How many are open.
+    now: u64 = 0
+    most: u64 = 0
+}
+
+/// Notes which files are opened, and lets nobody open those that are held: the ones that are slow say so late.
+layer Counted(move asks: std.sync.Shared<std.sync.Mutex<Asks>>): std.sys.Fs needs { std.sys.Fs, std.sys.Clock } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if path.ends_with(".slow") { std.sys.Clock.sleep(std.time.millis(3)) }
+        if path.ends_with(".slow") || path.ends_with(".held") { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+        let file = std.sys.Fs.open(path, how)?
+        std.sync.Shared.with_mutex(asks) { mut a => {
+            a.opened.push(path.clone())
+            a.now += 1
+            a.most = std.num.max(a.most, a.now)
+        } }
+        file
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(asks) { mut a => { a.now -= 1 } }
+        std.sys.Fs.close(move fd)?
+    }
+    ..
+}
+
+/// A hundred files in ten folders.
+priv fn hundred() -> Vec<(str, str)> { [("/here/out/${i / 10}/$i", "text $i") for i in 0..100] }
+
+/// Writes `files` on four threads: the path that the failure names, or "-" when all is well, and what was asked.
+priv fn asked_for(files: Vec<(str, str)>) -> (str, Asks) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let asks = std.sync.Shared.new_mutex<Asks>(Asks {})
+    let names = provide { Counted(asks.share()) } {
+        try {
+            put_files_with(files, 4, 4)?
+            "-"
+        } catch { std.sys.IoError { path, .. } => path.clone() }
+    }
+    let all = std.sync.Shared.with_mutex(asks) { mut a => std.mem.replace(mut a, Asks {}) }
+    std.sync.Shared.release_mutex(move asks)
+    (move names, move all)
+}
+
+test "of many files that cannot be written the first is told, and all before it are there" {
+    // The first one says so later than the other.
+    for at in [(0u64, 1u64), (3, 99), (37, 41), (37, 90), (63, 64)] {
+        for _ in 0..8 {
+            provide { std.sys.Host, std.tasks.PoolTasks } {
+                provide { std.sys.MemFs } {
+                    std.sys.Fs.make_dir_all("/here")?
+                    let files = hundred()
+                    files[at.0].0 = "${files[at.0].0}.slow"
+                    files[at.1].0 = "${files[at.1].0}.held"
+                    let (names, _) = asked_for(files)
+                    assert names == files[at.0].0
+                    for i in 0..at.0 { assert std.sys.Fs.read_text(files[i].0)? == files[i].1 }
+                    // What comes after is whole or not there.
+                    for i in at.0..100 {
+                        if std.sys.Fs.exists(files[i].0)? { assert i != at.0 && i != at.1 && std.sys.Fs.read_text(files[i].0)? == files[i].1 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "of many files, a disk that is full cuts only one short" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/here")?
+        let files = hundred()
+        for f in files { put_file(f.0, std.bytes.of_str("old"))? }
+        files[40].1 = "no room"
+        let is_told = provide { Full } { (try put_files_with(files, 4, 4)).is_err() }
+        assert is_told
+        for i in 0..40 { assert std.sys.Fs.read_text(files[i].0)? == files[i].1 }
+        assert std.sys.Fs.read_text(files[40].0)? == "no "
+        for i in 41..100 {
+            let now = std.sys.Fs.read_text(files[i].0)?
+            assert now == "old" || now == files[i].1
+        }
+        // Once there is room, all is mended.
+        put_files_with(files, 4, 4)?
+        for f in files { assert std.sys.Fs.read_text(f.0)? == f.1 }
+    }
+}
+
+test "up to 31 files that changed are written one after the other, in order, and never more than four are open" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for count in [1u64, 16, 31, 40, 100] {
+            provide { std.sys.MemFs } {
+                std.sys.Fs.make_dir_all("/here")?
+                let files = hundred()
+                for f in files { put_file(f.0, std.bytes.of_str(f.1))? }
+                let changed: Vec<str> = []
+                for k in 0..count {
+                    // All over the list.
+                    let i = k * 100 / count
+                    files[i].1 = "new $i"
+                    changed.push(files[i].0.clone())
+                }
+                let (names, asks) = asked_for(files)
+                assert names == "-" && asks.most <= 4 && asks.opened.len() == count
+                if count < 32 { assert asks.most == 1 && asks.opened == changed }
+                for f in files { assert std.sys.Fs.read_text(f.0)? == f.1 }
+            }
+        }
+    }
+}
+
+test "a path that is there twice among many files ends with the later text" {
+    for _ in 0..8 {
+        provide { std.sys.Host, std.tasks.PoolTasks } {
+            let dir = std.r#test.TempDir.with_prefix("bloodmoon-many")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let root = dir.path().replace("\\", "/")
+            let files = [("$root/${i / 10}/f$i", "text $i") for i in 0..100]
+            files[80].0 = files[10].0.clone()
+            // On Windows this is the same file as well.
+            files[90].0 = "$root/1/F11"
+            put_files_with(files, 4, 4)?
+            for i in 0..100 {
+                if i == 10 || i == 11 { continue }
+                assert std.sys.Fs.read_text(files[i].0)? == files[i].1
+            }
+        }
+    }
+}
