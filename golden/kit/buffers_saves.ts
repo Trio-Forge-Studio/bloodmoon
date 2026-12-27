@@ -34,6 +34,13 @@ assert(now.coins === 500 && now.gems === 7 && now.pets.join() === "cat");
 assert(isBufferOf<Save>(packed) && !isBufferOf<SaveV2>(packed));
 assert(!isBufferOf<Save>("a string") && !isBufferOf<Save>(undefined) && !isBufferOf<Save>(buffer.create(3)));
 
+// What was packed as another type is still a buffer.
+function bytesOfOthers(data: buffer | undefined) {
+	if (isBufferOf<SaveV1>(data)) return 0;
+	return data ? buffer.len(data) : 0;
+}
+assert(bytesOfOthers(packed) === buffer.len(packed) && bytesOfOthers(toBuffer<SaveV1>({ coins: 1 })) === 0 && bytesOfOthers(undefined) === 0);
+
 // Each error, at the line of the call.
 let line = 0;
 function here() {

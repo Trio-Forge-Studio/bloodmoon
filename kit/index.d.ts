@@ -75,7 +75,8 @@ export declare function fromBuffer<T = never>(data: unknown): T;
  * ```
  *
  * It looks only at the type that stands in front of the bytes. {@link fromBuffer} checks the rest.
+ * It does not narrow `data`, as a buffer of another type is still a buffer.
  */
-export declare function isBufferOf<T = never>(data: unknown): data is buffer;
+export declare function isBufferOf<T = never>(data: unknown): boolean;
 
 export {};
