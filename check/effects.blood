@@ -14,15 +14,20 @@ pub fn is_idle(a: syntax.Ast, id: u32) -> bool {
         .Binary { left, right, .. } => is_idle(a, left) && is_idle(a, right)
         .Unary { op, .. } => !(op is .Void | .Delete | .Await)
         .Step { .. } => false
+        .Refused { why, .. } => why == rbxts.NO_REGEX
         _ => false
     }
 }
 
-/// Reports the left of a comma when it is there for nothing. `(0, o.f)()` is a known idiom.
+/// Reports the left of a comma when it is there for nothing. `(0, o.f)()` is a known idiom, also with a template.
 pub fn Checker.comma(mut c: Checker, a: syntax.Ast, id: u32, left: u32, right: u32) {
     if !is_idle(a, left) { return }
     let up = a.parent(id)
-    let called = a.nodes[up].data is .Paren(_) && a.nodes[a.parent(up)].data is .Call { callee, .. } && callee == up
+    let called = a.nodes[up].data is .Paren(_) && match a.nodes[a.parent(up)].data {
+        .Call { callee, .. } => callee == up
+        .Tagged { tag, .. } => tag == up
+        _ => false
+    }
     let detached = a.nodes[right].data is .Member { .. } | .Index { .. }
     if called && detached && a.nodes[left].data is .Num(text) && text == "0" { return }
     c.report(left, 2695, "Left side of comma operator is unused and has no side effects.")
