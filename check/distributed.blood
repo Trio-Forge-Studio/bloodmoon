@@ -11,26 +11,71 @@ namespace check
 pub fn Checker.misfits_distributed(mut c: Checker, a: syntax.Ast, at: u32, formal: Vec<u32>, actual: Vec<u32>, known: Vec<u32>, i: u64, limit: u32) -> Option<(u32, u32)> {
     // A bound that goes by no other argument has none of them in it.
     if !c.t.mentions(limit, formal) { return .None }
-    let from = c.distributed_at(a, at)
-    if from.len() == 0 { return .None }
-    let to = [c.one_member(p) for p in from]
+    let from: Vec<u32> = []
+    let to: Vec<u32> = []
+    if !c.distributed_at(a, at, mut from, mut to) { return .None }
     let given = c.subst(a, known[i], from, to)
     let wanted = c.subst(a, limit, formal, c.subst_all(a, actual, from, to))
     if c.assignable(a, given, wanted) { .None } else { .Some((c.subst(a, actual[i], from, to), wanted)) }
 }
 
-/// The type parameters that a conditional type around `at` distributes over: TypeScript's `isInDistributiveContext`.
-priv fn Checker.distributed_at(mut c: Checker, a: syntax.Ast, at: u32) -> Vec<u32> {
-    let out: Vec<u32> = []
+/// What the type parameters around `at` are there, `to` for `from`, from the outermost in: one member of those that a
+/// conditional type distributes over (TypeScript's `isInDistributiveContext`), and for those declared inside of it, whose
+/// bounds have such a one, the same with that bound. The answer is no when there are none, or when it cannot be told.
+priv fn Checker.distributed_at(mut c: Checker, a: syntax.Ast, at: u32, mut from: Vec<u32>, mut to: Vec<u32>) -> bool {
+    let steps: Vec<u32> = []
+    let count: u64 = 0
     let up = at
     // The top of a file is its own parent.
     while a.parent(up) != up {
-        if a.nodes[up].data is .TCond { check, .. } && c.is_bare_param(a, check) {
-            let ty = c.cond_root(a, up).check
-            if c.t.kinds[ty] is .Param { .. } && !out.contains(ty) { out.push(ty) }
-        }
+        steps.push(up)
+        if a.nodes[up].data is .TCond { check, .. } && c.is_bare_param(a, check) { count = steps.len() }
         up = a.parent(up)
     }
+    for i in 0..count {
+        let node = steps[count - 1 - i]
+        if a.nodes[node].data is .TCond { check, .. } && c.is_bare_param(a, check) {
+            let ty = c.cond_root(a, node).check
+            let whole = if from.find_index { p => p == ty } is .Some(n) { to[n] } else { ty }
+            let .Param { sym, name, .. } = c.t.kinds[whole].clone() else { return false }
+            let one = c.t.twin_param(sym, name, "^$whole", whole)
+            stands_for(mut from, mut to, ty, one)
+        }
+        let own = c.declared_at(a, node)
+        for n in 0..own.len() {
+            let .Some(bound) = c.bound(a, own[n]) else { continue }
+            if !c.t.mentions(bound, from) { continue }
+            // A bound that goes by its own parameter, or by a later one, has no type yet.
+            if c.t.mentions(bound, own.slice(n, own.len())) { return false }
+            let .Param { sym, name, .. } = c.t.kinds[own[n]].clone() else { return false }
+            let limit = c.subst(a, bound, from, to)
+            let twin = c.t.twin_param(sym, name, "^$limit", limit)
+            stands_for(mut from, mut to, own[n], twin)
+        }
+    }
+    from.len() > 0
+}
+
+/// Notes that `one` stands for `ty` from here in.
+priv fn stands_for(mut from: Vec<u32>, mut to: Vec<u32>, ty: u32, one: u32) {
+    if from.find_index { p => p == ty } is .Some(n) {
+        to[n] = one
+    } else {
+        from.push(ty)
+        to.push(one)
+    }
+}
+
+/// The type parameters that the type `node` declares.
+priv fn Checker.declared_at(mut c: Checker, a: syntax.Ast, node: u32) -> Vec<u32> {
+    let decls: Vec<u32> = match a.nodes[node].data {
+        .Func { type_params, .. } => a.list(type_params).to_vec()
+        .TMapped { param, .. } => [param]
+        .TCond { .. } => { return c.cond_root(a, node).infers }
+        _ => []
+    }
+    let out: Vec<u32> = []
+    for d in decls { out.push(c.type_param(a, d)) }
     out
 }
 
@@ -39,12 +84,6 @@ priv fn Checker.is_bare_param(c: Checker, a: syntax.Ast, node: u32) -> bool {
     let .TName { args, .. } = a.nodes[node].data else { return false }
     let sym = c.b.of[node]
     args.len() == 0 && sym != NO_SYM && c.b.syms[sym].kind is .TypeParam
-}
-
-/// The type parameter that stands for one member of what `param` was given.
-priv fn Checker.one_member(mut c: Checker, param: u32) -> u32 {
-    let .Param { sym, name, .. } = c.t.kinds[param].clone() else { return param }
-    c.t.twin_param(sym, name, "^$param", param)
 }
 
 /// The type parameter that `ty` is one member of.
