@@ -265,8 +265,7 @@ that is built again after small edits, which must give what a build from nothing
 with services, components and guards. Each find names its seed.
 
 `node golden/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
-`golden/projects`, which `projects_tests.blood` compares with. With `--two` both are asked that decide from TypeScript 7.1 on.
-`node oracle/include.mjs` writes
+`golden/projects`, which `projects_tests.blood` compares with. `node oracle/include.mjs` writes
 `project/include.blood`, the runtime library that goes into every project.
 `node oracle/declarations.mjs --write` writes what TypeScript declares for the files of
 `golden/declarations`, and `--compare [FILE.ts]` shows where `bloodmoon --declarations` differs from it.

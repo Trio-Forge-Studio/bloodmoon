@@ -1,7 +1,8 @@
-// node golden/projects.mjs [--two] [NAME [TEXT]]
+// node golden/projects.mjs [NAME [TEXT]]
 // Rewrites what stock roblox-ts makes of the projects in golden/projects. With TEXT, only what
-// it makes of the cases of NAME whose titles have it, and of new ones. With `--two`, TypeScript 7.1.2 says first what is
-// wrong, and roblox-ts runs on 6.0.3, without the errors that 7.1.2 does not have (`oracle-7/setup.mjs` installs both).
+// it makes of the cases of NAME whose titles have it, and of new ones. Under `oracle-7/stock.cjs`, which gives it
+// TypeScript 6.0.3, a case with `typesVersions` in a package is first asked of 7.1.2: what that finds wrong is the answer, and
+// what only 6.0.3 finds wrong does not count.
 //
 // NAME/project/        the project. `packages` stands for its `node_modules`.
 // NAME/args.txt        what the command line says besides the folder
@@ -22,13 +23,12 @@ import os from "node:os";
 import path from "node:path";
 import Module, { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { casesOf, lay, projects } from "./laid.mjs";
+import { casesOf, hasVersions, lay, projects } from "./laid.mjs";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
 const cli = path.join(oracle, "roblox-ts/out/CLI/cli.js");
-const two = process.argv.includes("--two");
-const [only, some] = process.argv.slice(2).filter(a => a !== "--two");
+const [, , only, some] = process.argv;
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-projects-")));
 const put = (file, text) => {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -53,11 +53,10 @@ const dir = path.join(temp, "project");
 fs.mkdirSync(dir);
 process.chdir(dir);
 const load = createRequire(cli);
-const seventh = path.join(import.meta.dirname, "../oracle-7");
-if (two) {
-	process.env.PAST = path.join(temp, "past.json");
-	load(path.join(seventh, "stock.cjs"));
-}
+// `stock.cjs` reads it for every build. The files that are not in it keep all their errors.
+process.env.PAST = path.join(temp, "past.json");
+fs.writeFileSync(process.env.PAST, "{}");
+const isSix = load("typescript").version.startsWith("6.");
 const { DiagnosticService } = load("../TSTransformer/classes/DiagnosticService.js");
 let heard = "";
 const crash = why => {
@@ -114,7 +113,7 @@ class Then extends Date {
 /** What TypeScript 7.1.2 finds wrong in the project. When that is nothing, no file has an error for 6.0.3 either. */
 function askSeven() {
 	const env = { ...process.env, NODE_OPTIONS: "" };
-	const said = execFileSync(process.execPath, [path.join(seventh, "types.mjs"), "--errors", path.join(dir, "tsconfig.json")], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] });
+	const said = execFileSync(process.execPath, [path.join(import.meta.dirname, "../oracle-7/types.mjs"), "--errors", path.join(dir, "tsconfig.json")], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] });
 	const past = [...files(dir).keys()].filter(f => /\.tsx?$/.test(f) && !f.endsWith(".d.ts"));
 	fs.writeFileSync(process.env.PAST, JSON.stringify(Object.fromEntries(past.map(f => [f, []]))));
 	return new Set([...said.matchAll(/^(\S+):(\d+):\d+ error (TS\d+): /gm)].map(([, at, line, code]) => `${at}:${line}: ${code}`));
@@ -140,7 +139,8 @@ async function build(name, extra) {
 	delete process.env.NODE_ENV;
 	for (const [k, v] of variables) process.env[k] = v;
 	const before = files(dir);
-	const refused = two ? askSeven() : new Set();
+	fs.writeFileSync(process.env.PAST, "{}");
+	const refused = isSix && hasVersions(dir) ? askSeven() : new Set();
 	if (refused.size > 0) return { wrong: [...refused], warned: [], made: new Map(), removed: [], said: [...refused].join("\n") };
 	const done = await rbxtsc(args);
 	globalThis.Date = realDate;
