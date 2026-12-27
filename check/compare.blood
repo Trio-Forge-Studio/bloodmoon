@@ -101,9 +101,7 @@ pub fn Checker.props_in_order(mut c: Checker, a: syntax.Ast, decls: Vec<u32>, na
     let keys: Vec<(u64, u32)> = []
     for i in 0..decls.len() {
         let d = decls[i]
-        // The `prototype` of a class is written nowhere.
-        let is_made = d == 0 || a.nodes[d].data is .PatItem { .. } | .Jsx { .. } | .JsxFragment(_) || (names[i] == "prototype" && a.nodes[d].data is .Class { .. })
-        keys.push(if is_made { (std.u64.MAX, 0) } else { (c.ops.file_ranks[a.file_of(d)], a.nodes[d].start) })
+        keys.push(if is_made(a, d, names[i]) { (std.u64.MAX, 0) } else { (c.ops.file_ranks[a.file_of(d)], a.nodes[d].start) })
     }
     let ordered = true
     for i in 1..std.num.max(keys.len(), 1) { ordered = ordered && !(after(keys, names, i - 1, i) == .Greater) }
@@ -115,10 +113,27 @@ pub fn Checker.props_in_order(mut c: Checker, a: syntax.Ast, decls: Vec<u32>, na
 
 /// The type of an object that an expression or a pattern makes, whose properties TypeScript 7 sorts.
 pub fn Checker.object_in_order(mut c: Checker, a: syntax.Ast, move shape: Shape) -> u32 {
-    if c.props_in_order(a, [p.decl for p in shape.props], [p.name.clone() for p in shape.props]) is .Some(order) {
+    if shape.props.len() > 1 && !c.stands_in_order(a, shape.props) && c.props_in_order(a, [p.decl for p in shape.props], [p.name.clone() for p in shape.props]) is .Some(order) {
         shape.props = [shape.props[i].clone() for i in order]
     }
     c.t.object(move shape)
+}
+
+/// Whether `props` surely stand in that order already, as nearly all do: each is declared behind the one before it, in one file.
+priv fn Checker.stands_in_order(c: Checker, a: syntax.Ast, props: Vec<Prop>) -> bool {
+    let file = a.file_of(props[0].decl)
+    for i in 0..props.len() {
+        let d = props[i].decl
+        if d < a.files[file].first || d > a.files[file].root || is_made(a, d, props[i].name) { return false }
+        if i > 0 && a.nodes[props[i - 1].decl].start >= a.nodes[d].start { return false }
+    }
+    true
+}
+
+/// Whether the property `name`, declared at `d`, counts as declared nowhere.
+priv fn is_made(a: syntax.Ast, d: u32, name: str) -> bool {
+    // The `prototype` of a class is written nowhere.
+    d == 0 || a.nodes[d].data is .PatItem { .. } | .Jsx { .. } | .JsxFragment(_) || (name == "prototype" && a.nodes[d].data is .Class { .. })
 }
 
 priv fn after(keys: Vec<(u64, u32)>, names: Vec<str>, x: u64, y: u64) -> Ordering {
