@@ -1,0 +1,29 @@
+namespace bloodmoon
+
+const WEIGHTS_FIRST: str = "import { stream } from \"bloodmoon/maths/random\";\nconst loot = stream(1);\n"
+
+test "weights without an order are refused, and those that cannot be" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text("kit/maths/random.d.ts")? }
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let none: Vec<str> = []
+        let unwritten = "error bloodmoon: The names and weights of `weighted` have to be written in the call"
+        for (text, wanted) in [
+            ("const all = { a: 1, b: 2 };\nloot.weighted(all);", "a.ts:4:15: $unwritten"),
+            ("const all = { a: 1, b: 2 };\nloot.weighted({ ...all, c: 3 });", "a.ts:4:17: $unwritten"),
+            ("loot.weighted({ [\"a\"]: 1 });", "a.ts:3:17: $unwritten"),
+            ("loot.weighted({ 1: 1 });", "a.ts:3:17: $unwritten"),
+            ("loot.weighted({});", "a.ts:3:15: error bloodmoon: `weighted` needs a weight above 0"),
+            ("loot.weighted({ a: 0, b: 0 });", "a.ts:3:15: error bloodmoon: `weighted` needs a weight above 0"),
+            ("loot.weighted({ a: 1, b: -1 });", "a.ts:3:26: error bloodmoon: This cannot be a weight"),
+            ("let n = 1;\nloot.weighted({ a: n, b: -1 });", "a.ts:4:26: error bloodmoon: This cannot be a weight"),
+            ("loot.weighted({ a: 1, b: 1e301 });", "a.ts:3:26: error bloodmoon: This cannot be a weight"),
+        ] {
+            let said = said_of(shared, types, "$WEIGHTS_FIRST$text", none, kit.VERSION)?
+            if !said.contains(wanted) { provide { std.sys.Host } { std.sys.Stdio.eprintln("$text\n$said") } }
+            assert said.contains(wanted)
+        }
+        // A list with a function says its order itself.
+        assert said_of(shared, types, "${WEIGHTS_FIRST}loot.weighted([\"a\", \"b\"], name => name.size());", none, kit.VERSION)? == ""
+    }
+}
