@@ -366,6 +366,8 @@ pub struct Types {
     /// By the same symbol: its members, by name.
     pub enum_parts: Map<u32, Vec<(str, EnumValue)>> = Map.new()
     pub interned: Map<str, u32>
+    /// The unions and references among them, which need no text.
+    pub numbered: Map<Numbered, ()> = Map.new()
     /// The parts of conditional types that an error spells out.
     pub split: Map<u32, CondParts> = Map.new()
     /// By mapped type that waits for a type parameter: what showing it needs.
@@ -452,7 +454,7 @@ pub fn Types.new() -> Types {
     t
 }
 
-priv fn Types.add(mut t: Types, move kind: Kind) -> u32 {
+pub fn Types.add(mut t: Types, move kind: Kind) -> u32 {
     t.kinds.push(move kind)
     (t.kinds.len() - 1).to_u32()
 }
@@ -630,8 +632,7 @@ pub fn list_key(tag: str, ids: Vec<u32>) -> str {
 }
 
 pub fn Types.reference(mut t: Types, sym: u32, name: str, move args: Vec<u32>) -> u32 {
-    let key = list_key("r$sym:", args)
-    t.intern(move key, .Ref { sym, name: name.clone(), args: move args })
+    t.reference_hashed(hash_by(sym, args), sym, name, move args)
 }
 
 /// The place of a reference whose arguments are still to be made.
@@ -639,10 +640,10 @@ pub fn Types.reserve(mut t: Types, sym: u32, name: str) -> u32 { t.add(.Ref { sy
 
 /// Gives the reference `at` its arguments, unless that one was made elsewhere by now.
 pub fn Types.settle_reference(mut t: Types, at: u32, sym: u32, name: str, move args: Vec<u32>) {
-    let key = list_key("r$sym:", args)
-    if t.interned.lookup(key) is .Some(_) { return }
+    let hash = hash_by(sym, args)
+    if t.reference_by(hash, sym, args) is .Some(_) { return }
     t.kinds[at] = .Ref { sym, name: name.clone(), args: move args }
-    t.interned.insert(move key, at)
+    t.numbered.insert(Numbered { hash, id: at }, ())
 }
 
 /// A tuple whose elements are all required.
@@ -745,8 +746,7 @@ pub fn Types.union_kept(mut t: Types, ids: Vec<u32>) -> u32 {
     if t.is_any(least) || least == UNKNOWN || t.kinds[least] is .Any { return least }
     let flat = t.distinct_parts(ids)
     if flat.len() == t.parts(least).len() { return least }
-    let key = list_key("u:", flat)
-    t.intern(move key, .Union(move flat))
+    t.union_by(move flat)
 }
 
 /// The parts of `ids`, each once and in order of their numbers. Unions multiplied out have
@@ -816,8 +816,7 @@ priv fn Types.union_of(mut t: Types, given: Vec<u32>) -> u32 {
         t.settled = Set.new()
         for p in kept { let _ = t.settled.insert(p) }
     }
-    let key = list_key("u:", kept)
-    let id = t.intern(move key, .Union(move kept))
+    let id = t.union_by(move kept)
     t.with_names(id, ids)
 }
 
