@@ -409,6 +409,9 @@ build, then memory.
   gain either. `past_of` alone was not timed. With several cores #494 runs it beside the check. The branch is `speed-shape-scan`.
   **Taken up again, 2026-12-27, #623**, counted by `instructions:u` on 40f4a876, one core, GitHub's programs: small -0.66 %, small with Flamework
   -0.62, medium -0.83, medium with Flamework -0.78, large -0.94, same Luau. 18 pairs by the clock could not show that.
+  On `main` since 394a9f04. The same random edits by it and by the `main` before it, each over its own last build, gave the same on 9 projects of 40 to
+  80 steps and the 58 golden ones. Both need a first build of their own for that: over a copy of the other's folder the next build is a whole one, which
+  orders the members of a union otherwise in a project with Flamework, as is known.
 - Binding in a full build, large, one core, by samples: 152 ms, of which imports 39. Working out what an import means once instead of
   twice would save 6 to 8 ms (estimated), so it was not built.
 - For where imports lead in Roblox (`Router.place`): the place of the importing file worked out once instead of for every import, and
@@ -432,6 +435,12 @@ build, then memory.
   questions were repeats: 2,690 imports lead to 601 modules (small 845 to 202, large 11,042 to 2,408), and of `route`'s 76 M only 2 depend on both
   the module and the file that imports it. Each module worked out once for a loop over files, against 40f4a876, GitHub's programs, one core:
   small -0.71 %, small with Flamework -0.43, medium -1.27, medium with Flamework -0.95, large -1.72, same Luau. Several cores not measured.
+- Joining two paths that are plain already without taking them apart (`rojo.join`), 2026-12-27: dropped. Against 8545cbca, one core, `instructions:u`, 3
+  turns: small -0.17 %, medium -0.35, small with Flamework -0.11, under the bar of 0.2 % on small. A first form gave -0.20 % and a wrong
+  place for `b/a:b.ts`, a name that reads like a drive; asking for that cost what is missing.
+- The packages' declarations parsed in two parts at once, 2026-12-27: no gain on Linux. Against 8545cbca, three cores, 40 turns by the clock: small -3.9 %
+  (-7.8 to +4.4), medium +1.3 % (-4.5 to +5.0); peak memory +4.3 and +4.7 %, instructions +0.5 and +0.25 %. With one core nothing changes. Same Luau.
+  Windows is not measured. The branch is `packages-in-two-parts`.
 - Writing the 2,401 files of large, with a small C program of its own, ext4, 11 runs, medians: 95 ms on one thread, 108 on two, 109 on
   four, with 95, 170 and 231 ms of CPU. So several threads gain nothing. Written to names beside them first and renamed at the end,
   the renames take 36: at best 59 ms less, if a core is free to write while files are still lowered, and 36 more on one core.
