@@ -66,7 +66,8 @@ own: `bloodmoon/maths` is `kit/maths/index.d.ts` with `kit/maths/init.luau`, and
 `maths/spline/catmull-rom.d.ts` to `maths/spline/init.luau`.
 
 `golden/kit/NAME.ts` has the calls as people write them, and `NAME.luau` what becomes of them. `blood test` compares,
-`node kit/golden.mjs EXE` writes them anew, and `node kit/run.mjs` runs them.
+`node kit/golden.mjs EXE` writes them anew, and `node kit/run.mjs` runs them. With `--game EXE` they run with
+the files that a game gets, which GitHub does for every entry of the queue.
 
 - `lower/kit.blood` sees each use, by where a function or a method was declared. `deck.shuffle(cards)` becomes `random.shuffle(deck, cards)`,
   and `Done.takes` says that the file takes `maths/random.shuffle`. What it cannot tell is an error.

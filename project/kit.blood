@@ -114,7 +114,7 @@ priv fn Held.uses_of(held: Held, config: str, module: str) -> Vec<str> {
 
 /// Writes the library to the folder of the runtime library that `nodes` share, and takes away what nobody uses.
 /// Projects that are built apart can share it as well: what they use stays while their project file is there.
-pub fn put_kit(nodes: Vec<Node>, held: Held) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn put_kit(nodes: Vec<Node>, held: Held) needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
     let done: Vec<str> = []
     for n in nodes {
         if !n.has_runtime || n.site.options.no_include || n.site.acts_as_package() || done.contains(n.site.include) { continue }
@@ -125,12 +125,14 @@ pub fn put_kit(nodes: Vec<Node>, held: Held) needs { std.sys.Fs } fails { std.sy
     }
 }
 
-priv fn put_module(include: str, module: str, ext: str, configs: Vec<str>, held: Held) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn put_module(include: str, module: str, ext: str, configs: Vec<str>, held: Held) needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
     let to = kit_path(include, module, ext)
     let before = text_at(to)
     let users: Vec<kit.User> = []
     for c in configs {
         let names = held.uses_of(c, module)
+        let lacking = kit.lacks(module, names)
+        if lacking != "" { fail Refused { text: "error: `${kit.import_of(module)}` of this Bloodmoon has no function `$lacking`, though the Luau of ${rojo.relative(include, c)} calls it. That is a fault of Bloodmoon: please report it" } }
         if names.len() > 0 { users.push(kit.User { config: rojo.relative(include, c), names }) }
     }
     for u in kit.users_in(before ?? "") {
