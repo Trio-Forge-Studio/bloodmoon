@@ -60,14 +60,24 @@ priv fn escaped(text: str, quote: u32) -> str {
     out
 }
 
-/// Whether the member `decl` is declared under a name between `'`.
-pub fn is_single_quoted(a: syntax.Ast, decl: u32) -> bool {
+/// The text that names the member `decl`, if one does.
+priv fn naming_text(a: syntax.Ast, decl: u32) -> Option<u32> {
     match a.nodes[decl].data {
         .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } | .Prop { key, .. } | .MethodDef { key, .. } =>
-            a.nodes[key].data is .Str(_) && a.files[a.file_of(key)].text.byte(a.nodes[key].start.to_u64()) == '\''
-        _ => false
+            if a.nodes[key].data is .Str(_) { .Some(key) } else { .None }
+        _ => .None
     }
 }
+
+/// Whether the member `decl` is named by a text, also in brackets.
+pub fn is_text_named(a: syntax.Ast, decl: u32) -> bool {
+    if naming_text(a, decl) is .Some(_) { return true }
+    let .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .MMethod { key, .. } = a.nodes[decl].data else { return false }
+    a.nodes[key].data is .Computed(by) && a.nodes[by].data is .Str(_) | .TplText(_)
+}
+
+/// Whether the member `decl` is declared under a name between `'`.
+pub fn is_single_quoted(a: syntax.Ast, decl: u32) -> bool { naming_text(a, decl) is .Some(key) && a.files[a.file_of(key)].text.byte(a.nodes[key].start.to_u64()) == '\'' }
 
 test "texts are escaped as TypeScript writes them" {
     assert quoted("a\"b\\c\n'") == "\"a\\\"b\\\\c\\n'\""

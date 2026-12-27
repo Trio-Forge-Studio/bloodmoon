@@ -1,0 +1,53 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Where `import A = B` finds no `B`, TypeScript looks for a name that `B` may have been meant as, and
+// follows every other alias in sight to know what it is. One that leads to `A` closes a circle, as `A` is
+// not known yet.
+
+/// Reports the alias `sym`, declared by `id`, when nothing is called `lost` and what is guessed for that
+/// leads back to `sym`.
+pub fn Bound.check_guessed_circle(mut b: Bound, a: syntax.Ast, id: u32, sym: u32, lost: str) {
+    if b.find(lost, .Type) is .Some(_) { return }
+    let around = a.parent(id)
+    loop {
+        for s in a.children(around) {
+            if s != id && b.guess_leads(a, s, id, sym) {
+                return b.report_once(id, 2303, "Circular definition of import alias '${b.syms[sym].name}'.")
+            }
+        }
+        if a.parent(around) == around { return }
+        around = a.parent(around)
+    }
+}
+
+/// Whether `s` gives a name to something that leads to `sym`. An `import` before `id` was followed before it.
+priv fn Bound.guess_leads(b: Bound, a: syntax.Ast, s: u32, id: u32, sym: u32) -> bool {
+    match a.nodes[s].data {
+        .ImportAlias { target, .. } => a.nodes[s].start > a.nodes[id].start && b.leads_to(a, target, sym, [])
+        .ExportDefault(expr) | .ExportEquals(expr) => b.leads_to(a, expr, sym, [])
+        .ExportList { items, spec: .None, .. } => items.any { i =>
+            if a.nodes[i].data is .Specifier { name, from, .. } { b.leads_to(a, from ?? name, sym, []) } else { false }
+        }
+        _ => false
+    }
+}
+
+/// Whether the names of `id`, or the aliases among them, come to the alias `sym`.
+priv fn Bound.leads_to(b: Bound, a: syntax.Ast, id: u32, sym: u32, seen: Vec<u32>) -> bool {
+    let at = id
+    let last = ""
+    while a.nodes[at].data is .Member { object, name, .. } {
+        last = name.clone()
+        at = object
+    }
+    let .Ident(first) = a.nodes[at].data else { return false }
+    let root = b.find(first, .Space) ?? b.open_alias(first) ?? NO_SYM
+    if root == NO_SYM || seen.contains(root) { return false }
+    if root == sym { return true }
+    if last != "" && b.member_of(root, last, .Space) == .Some(sym) { return true }
+    let .ImportAlias { target, .. } = a.nodes[b.syms[root].decls[0]].data else { return false }
+    let more = seen.clone()
+    more.push(root)
+    b.leads_to(a, target, sym, more)
+}

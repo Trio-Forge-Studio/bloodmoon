@@ -20,7 +20,8 @@ pub fn member_name(a: syntax.Ast, key: u32) -> Option<str> {
 /// Declares an enum, which is a value, a type and a space of types at once.
 pub fn Bound.declare_enum(mut b: Bound, a: syntax.Ast, id: u32) {
     let .Enum { name, members, is_const, mods } = a.nodes[id].data else { return }
-    let .Ident(text) = a.nodes[name].data else { return }
+    let .Ident(written) = a.nodes[name].data else { return }
+    let text = if written == "" { NAMELESS } else { written.clone() }
     let kind: SymKind = if is_const { .ConstEnum } else { .Enum }
     let sym = b.held(text, .Value) ?? b.held(text, .Type) ?? b.held(text, .Space) ?? NO_SYM
     if sym != NO_SYM && b.syms[sym].kind is .Namespace && !(is_const && [d for d in b.syms[sym].decls if is_value(a, d)].len() > 0) {
@@ -31,7 +32,7 @@ pub fn Bound.declare_enum(mut b: Bound, a: syntax.Ast, id: u32) {
         b.syms[sym].decls = move decls
         b.put(text, .Value, sym)
         b.put(text, .Type, sym)
-        if leaves_value(a, id) && b.tables.lookup(sym) is .Some(first) { let _ = b.unmerged.insert(first) }
+        if defines(a, id) { b.stands_beside(sym) }
     }
     if sym != NO_SYM && b.syms[sym].kind != kind {
         b.clash_enum(a, name, id, sym)
@@ -196,12 +197,6 @@ priv fn Checker.enum_values(mut c: Checker, a: syntax.Ast, id: u32) {
     }
     c.enum_said.insert(id, c.diags.slice(before, c.diags.len()))
     c.diags.truncate(before)
-}
-
-priv fn is_numeric_name(name: str) -> bool {
-    if name == "Infinity" || name == "-Infinity" || name == "NaN" { return false }
-    let value = std.num.parse_f64(name) catch { std.Malformed { .. } => { return false } }
-    js_number(value) == name
 }
 
 priv fn Checker.member_value(mut c: Checker, a: syntax.Ast, member: u32, init: u32, is_const: bool) -> Const {
@@ -374,13 +369,13 @@ pub fn Checker.enum_member_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 
 
 /// The property `name` of what an enum's name gives.
 pub fn Checker.space_prop(mut c: Checker, a: syntax.Ast, owner: u32, name: str) -> Option<Prop> {
-    let .Some(sym) = c.b.member_of(owner, name, .Value) else { return .None }
+    let .Some(sym) = c.b.member_of(owner, name, .Value) else { return c.lost_export(a, owner, name) }
     if c.b.is_adrift(sym) { return .Some(Prop { name: name.clone(), ty: ANY, opt: false, decl: c.b.syms[sym].decls[0] }) }
     // What an alias stands for may only be a type.
     if c.b.value_of(sym) == NO_SYM { return .None }
     if owner == c.b.global_this && is_hidden_global(c.b, a, sym) { return .None }
     let decl = c.b.syms[sym].decls[0]
-    .Some(Prop { name: name.clone(), ty: c.symbol_type(a, sym), opt: false, decl, readonly: is_fixed(a, decl) })
+    .Some(Prop { name: name.clone(), ty: c.symbol_type(a, sym), opt: false, decl, readonly: is_fixed(a, decl) || a.nodes[decl].data is .EnumMember { .. } })
 }
 
 pub fn Checker.space_props(mut c: Checker, a: syntax.Ast, owner: u32) -> Vec<Prop> {
@@ -404,6 +399,13 @@ pub fn Checker.space_element(mut c: Checker, a: syntax.Ast, owner: u32) -> Optio
         if c.t.is_numeric(part) { return .Some(STR) }
     }
     .None
+}
+
+/// The same as an index signature of `ty`, when that is what an enum is as a value.
+pub fn Checker.enum_index(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Index> {
+    let .Space { sym, .. } = c.t.kinds[ty] else { return .None }
+    let .Some(held) = c.space_element(a, sym) else { return .None }
+    .Some(Index { key: NUM, ty: held, readonly: true, of_enum: true })
 }
 
 /// Whether `from` fits `to` when one is a member of an enum and the other a member, a number
@@ -479,7 +481,7 @@ pub fn Checker.check_enum(mut c: Checker, a: syntax.Ast, id: u32) {
     for m in members {
         let .EnumMember { key, init } = a.nodes[m].data else { continue }
         if member_name(a, key) is .Some(name) {
-            if is_numeric_name(name) { c.report(key, 2452, "An enum member cannot have a numeric name.") }
+            if is_finite_name(name) { c.report(key, 2452, "An enum member cannot have a numeric name.") }
         } else {
             c.report(key, 1164, "Computed property names are not allowed in enums.")
         }

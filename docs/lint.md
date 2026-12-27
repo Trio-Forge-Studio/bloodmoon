@@ -44,7 +44,7 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 - `own`: [rules of the project's own](#rules-of-your-own).
 - `recommended`: with `false`, only the rules that `rules` names run, and those of `own`. Else the others are as in the
   configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
-  the plugin's `recommended`, one over the other (`lint/presets.blood`).
+  the plugin's `recommended`, one over the other (`lint/presets.blood`). [Our own](#rules-of-bloodmoon) come after them.
 - `reportUnusedDisableDirectives`: `off`, `warn` or `error` for [comments that silence nothing](#comments-that-silence-nothing),
   or `true` for `warn` and `false` for `off`. Without it they are warnings, as in ESLint.
 
@@ -289,6 +289,68 @@ Other differences:
 - `no-object-math` goes by the name of a type. The plugin also takes the name of a function or method for
   one, as in `function UDim() {}` and then `UDim + 1`. Here nothing is said of that.
 
+## Rules of Bloodmoon
+
+These are about code that is right, but slower in Luau than it has to be. ESLint does not have them, so to silence one
+in a project that runs ESLint too, write `bloodmoon-disable-next-line`.
+
+| Rule | Usually | Types | Fix |
+|---|---|---|---|
+| `bloodmoon/no-needless-comparator` | warn | yes | yes |
+| `bloodmoon/no-size-in-loop` | warn | yes | |
+| `bloodmoon/no-wasted-filter` | warn | yes | sometimes |
+
+### `bloodmoon/no-needless-comparator`
+
+```ts
+numbers.sort((a, b) => a < b); // reported
+numbers.sort();                // the same order
+```
+
+Without a function, Luau compares two numbers or two strings by itself. With one, it calls that function for each comparison.
+Sorting 100 numbers takes about an eighth of the time without it.
+
+It is only said of arrays of numbers and arrays of strings, where the order cannot be another. `--fix` takes the function out,
+unless there is a comment in it.
+
+### `bloodmoon/no-size-in-loop`
+
+```ts
+for (const enemy of enemies) think(enemy, players.size()); // reported when players is a Map or a Set
+
+const count = players.size();
+for (const enemy of enemies) think(enemy, count);
+```
+
+Luau does not keep how many entries a table with keys has. So `size()` of a `Map` or a `Set` goes over all of them, and in a
+loop it does so in each turn. In a loop over 40 enemies that moved each of them, too, asking once before the loop saved 15 % of the
+time of the whole loop. The more entries there are, the more it saves. Arrays and strings know their size, and nothing is said of them.
+
+The rule is quiet where the size may be another in the next turn: the loop changes the `Map`, assigns another to its name, hands it to a function, calls a
+function of the same file that changes it, or waits. It is also quiet in the condition of a `while`, and where the loop ends right after.
+
+It does not see what functions of other files do. When one of them changes the `Map`, the code is right as it is, and asking once before the loop
+would be wrong. That is why there is no fix.
+
+### `bloodmoon/no-wasted-filter`
+
+```ts
+const boss = enemies.filter(e => e.isBoss)[0];                // find(e => e.isBoss)
+if (enemies.filter(e => e.isBoss).size() > 0) print("boss!"); // some(e => e.isBoss)
+```
+
+`filter()` calls its function for every element and makes a new array. When only the first is read, `find()` stops there: with
+100 elements and the first match in the middle, that takes about a third of the time. `some()` stops there too.
+
+With `{ "counts": true }`, the rule also reports `filter(...).size()` where the number itself is wanted. Counting in a loop, without the
+array, takes less than half of the time. This is not on by itself: `filter(...).size()` is short and clear, and mostly runs too seldom to matter.
+
+`--fix` writes `find()` for `[0]`, and only where nothing can change:
+
+- The function only reads and compares. One that calls something would be called less often, since `find()` stops early.
+- The place takes `undefined`, which the type of `find()` has and that of `[0]` usually has not: `?.`, `??`, a comparison with
+  `undefined`, a variable whose type says so, or a project with `noUncheckedIndexedAccess`.
+
 ## General rules
 
 Those of [ESLint](https://github.com/eslint/eslint) 10.17.0,
@@ -353,8 +415,10 @@ Rules that need types say nothing of declaration files (`.d.ts`), as the compile
 | `@typescript-eslint/restrict-plus-operands` | off | yes | | `allowAny`, `allowBoolean`, `allowNullish`, `allowNumberAndString`, `allowRegExp`, `skipCompoundAssignments` |
 | `@typescript-eslint/restrict-template-expressions` | off | yes | | `allowAny`, `allowArray`, `allowBoolean`, `allowNever`, `allowNullish`, `allowNumber`, `allowRegExp` |
 | `@typescript-eslint/return-await` | off | yes | yes | `"in-try-catch"`, `"always"`, `"never"` or `"error-handling-correctness-only"` |
+| `@typescript-eslint/strict-boolean-expressions` | off | yes | | see below |
 | `@typescript-eslint/switch-exhaustiveness-check` | off | yes | | `allowDefaultCaseForExhaustiveSwitch`, `considerDefaultExhaustiveForUnions`, `defaultCaseCommentPattern`, `requireDefaultForNonUnion` |
 | `@typescript-eslint/triple-slash-reference` | error | | | `lib`, `path`, `types` |
+| `array-callback-return` | off | | | `allowImplicit`, `allowVoid`, `checkForEach` |
 | `curly` | off | | yes | `"all"`, `"multi"`, `"multi-line"` or `"multi-or-nest"`, and `"consistent"` |
 | `dot-notation` | off | | yes | `allowKeywords`, `allowPattern` |
 | `for-direction` | error | | | |
@@ -444,11 +508,27 @@ options, and `prefer-import` for `types`.
 
 `allow` of `@typescript-eslint/no-require-imports` and `@typescript-eslint/no-var-requires` is refused, as it is a list
 of regular expressions. In `errorClassNames` of `preserve-caught-error` only names are taken, not objects. What
-`no-prototype-builtins`, `no-unsafe-enum-comparison`, `prefer-nullish-coalescing`, `prefer-optional-chain`,
-`preserve-caught-error`, `switch-exhaustiveness-check` and `use-isnan` suggest in an editor is not shown.
+`array-callback-return`, `no-prototype-builtins`, `no-unsafe-enum-comparison`, `prefer-nullish-coalescing`,
+`prefer-optional-chain`, `preserve-caught-error`, `strict-boolean-expressions`, `switch-exhaustiveness-check` and
+`use-isnan` suggest in an editor is not shown.
 
 `ignorePrimitives` of `prefer-nullish-coalescing` is `true`, or an object with `bigint`, `boolean`, `number` and `string`.
-`allowRuleToRunWithoutStrictNullChecksIKnowWhatIAmDoing` changes nothing here: `strictNullChecks` is always on.
+`allowRuleToRunWithoutStrictNullChecksIKnowWhatIAmDoing`, which `strict-boolean-expressions` has too, changes nothing here:
+`strictNullChecks` is always on.
+
+`@typescript-eslint/strict-boolean-expressions` takes `allowAny`, `allowEnum`, `allowNullableBoolean`, `allowNullableEnum`,
+`allowNullableNumber`, `allowNullableObject`, `allowNullableString`, `allowNumber` and `allowString`. As there,
+`allowNullableObject`, `allowNumber` and `allowString` are true when nobody says, and the others false. The real one says of a
+value of the type `{}` that "the condition is always true". That is wrong, as it may be `0` or `""`, and
+`roblox-ts/lua-truthiness` says so. With both on for a file, here only the second speaks at such an expression, also where
+a comment silences it:
+
+```ts
+declare const value: {};
+if (value) print(1); // only roblox-ts/lua-truthiness
+```
+
+Every other report of the rule stays, and without `lua-truthiness` this one does too.
 
 The compiler refuses to read a member of an `any` itself, linter or not. What `no-unsafe-member-access` adds is the
 writing of one: `loose.a = 1`.
@@ -704,6 +784,8 @@ same, also in its spaces.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule
+
+For one of our own, which no plugin has, `lint/speed.blood` is the group, and its examples are in `lint/speed_tests.blood`. For the others:
 
 1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
    `node oracle-lint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their

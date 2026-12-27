@@ -38,6 +38,17 @@ pub fn unescaped_name(text: str) -> str {
     out
 }
 
+/// Tells which word of the language token `i` is.
+pub fn Parser.read_word(mut p: Parser, i: u64) {
+    p.toks[i].word = if p.toks[i].tok == Tok.Word { keyword_of(p.text_at(i)) } else { .None }
+}
+
+/// The same for the names from `pos` on that have escapes, which the scanner leaves.
+pub fn Parser.escaped_words(mut p: Parser) {
+    if !p.escapes_names { return }
+    for i in p.pos..p.toks.len() { p.read_word(i) }
+}
+
 /// Reports the escapes in the words that are read as keywords: all that name nothing.
 pub fn Parser.escaped_keywords(mut p: Parser, first: u32) {
     if !p.escapes_names { return }
@@ -47,13 +58,13 @@ pub fn Parser.escaped_keywords(mut p: Parser, first: u32) {
         match p.ast.nodes[i].data {
             .Ident(_) | .Member { .. } => { let _ = ends.insert(p.ast.nodes[i].end) }
             .TName { name, .. } => {
-                if !takes_no_args(name) && name != "void" { let _ = starts.insert(p.ast.nodes[i].start) }
+                if !keyword_of(name).takes_no_args() && name != "void" { let _ = starts.insert(p.ast.nodes[i].start) }
             }
             _ => {}
         }
     }
     for t in p.toks {
-        if t.tok == Tok.Word && p.src[t.start..t.end].contains("\\") && is_keyword(unescaped_name(p.src[t.start..t.end])) && !starts.contains(t.start) && !ends.contains(t.end) {
+        if t.word.is_keyword() && p.src[t.start..t.end].contains("\\") && !starts.contains(t.start) && !ends.contains(t.end) {
             p.problems.push(Problem { file: p.ast.files.len(), start: t.start, end: t.end, code: 1260, text: "Keywords cannot contain escape characters." })
         }
     }

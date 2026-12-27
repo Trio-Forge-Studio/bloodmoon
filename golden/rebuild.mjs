@@ -12,6 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { random } from "./random.mjs";
 import { settled } from "./unions.mjs";
 
 const here = path.join(import.meta.dirname, "projects");
@@ -35,15 +36,11 @@ if (given === undefined) throw new Error("name the compiler to run");
 const exe = path.resolve(given);
 
 let isOther = false;
+/** Declarations that a project or one of its cases comes with where output lies, by path and text: a build reads them. */
+let declared = new Set();
 /** The environment variables that the project asks for. */
 let variables = {};
-let state = 0;
-/** The next random number below `n`. */
-const below = n => {
-	state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-	return Math.floor((state / 2 ** 32) * n);
-};
-const pick = list => list[below(list.length)];
+const { below, pick, restart } = random(0);
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-rebuild-")));
 const sides = ["again", "fresh"].map(n => path.join(temp, n));
 const slashes = p => p.replaceAll("\\", "/");
@@ -157,6 +154,7 @@ function runClean(dir, words) {
 	// Nor does a build write what an edit put beside that library, or to `out` when its output is elsewhere. What is in `src` it reads.
 	const outDir = path.posix.normalize(settings.match(/"outDir"\s*:\s*"([^"]+)"/)?.[1] ?? "out");
 	const stays = f => {
+		if (declared.has(`${f}\n${all.get(f)}`)) return true;
 		if (isRuntime(f)) return isPackage || words.includes("--noInclude");
 		return f.startsWith("include/") || (outDir !== "out" && f.startsWith("out/")) || (!outDir.startsWith("src/") && f.startsWith("src/")) || (keeps && /\.d\.ts(\.map)?$/.test(f));
 	};
@@ -425,7 +423,7 @@ let wrong = 0;
 for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	isOther = /[\\/]/.test(name);
 	const project = isOther ? path.resolve(name) : path.join(here, name, "project");
-	state = seed;
+	restart(seed);
 	older = undefined;
 	held = new Map();
 	changed = new Map();
@@ -457,6 +455,8 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		const [title, ...rest] = one.split(/^--- /m);
 		return { title: title.trim(), files: rest.map(f => [placed(f.slice(0, f.indexOf("\n"))), f.slice(f.indexOf("\n") + 1)]).filter(([f]) => f !== "args.txt") };
 	});
+	const come = [...(isOther ? [] : files(project)), ...cases.flatMap(one => one.files)];
+	declared = new Set(come.filter(([f]) => isMade(f) && f.endsWith(".d.ts")).map(([f, text]) => `${f}\n${text}`));
 	if (cases.length === 0) cases.push({ title: "none", files: [] });
 	const watcher = watches ? new Watcher(again, usual, path.join(temp, "log")) : undefined;
 	await watcher?.rest();

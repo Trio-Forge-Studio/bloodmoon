@@ -34,10 +34,13 @@ test "a trace says nothing once someone else writes" {
         std.sys.Fs.make_dir_all("/out")?
         let t = small(state, "one")?
         assert t.settle(4)
-        // In a file the build wrote.
+        // In a file the build wrote: the next one asks again, and gets another answer.
         let u = small(state, "two")?
         std.sys.write_text("/out/b", "three")?
-        assert !u.settle(4)
+        assert u.settle(4)
+        assert !u.asked.all({ q => q.stands() })
+        std.sys.write_text("/out/b", "two")?
+        assert u.asked.all({ q => q.stands() })
         // Next to it.
         let v = small(state, "four")?
         std.sys.write_text("/out/c", "")?
@@ -51,6 +54,47 @@ test "a trace says nothing once someone else writes" {
     assert !w.is_torn
     w.note(Ask.Text, "/a", "=2", [])
     assert w.is_torn
+}
+
+test "a trace can go back to what files with code held before the build wrote them" {
+    let state = std.sync.Shared.new_mutex<Trace>(Trace {})
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/out")?
+        for name in ["n.json", "n.luau"] {
+            std.sys.write_text("/out/$name", "old")?
+            provide { Traced(state.share()) } {
+                assert std.sys.Fs.read_text("/out/$name")? == "old"
+                put_file("/out/$name", std.bytes.of_str("new"))?
+            }
+            let t = std.sync.Shared.with_mutex(state) { mut t => std.mem.replace(mut t, Trace {}) }
+            assert t.settle(4)
+            assert t.asked.all({ q => q.stands() })
+            t.doubt_own_code()
+            // Luau is no code to the next build.
+            assert t.asked.all({ q => q.stands() }) == (name == "n.luau")
+        }
+    }
+}
+
+test "what is asked of a file and written to it under a name in other letters is one file on Windows, and two elsewhere" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("bloodmoon-letters")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().replace("\\", "/")
+        std.sys.write_text("$root/name.luau", "old")?
+        let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: true })
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Traced(state.share()) } {
+            assert std.sys.Fs.read_text("$root/name.luau")? == "old"
+            put_file("$root/NAME.luau", std.bytes.of_str("new"))?
+        }
+        let t = std.sync.Shared.with_mutex(state) { mut t => std.mem.replace(mut t, Trace {}) }
+        assert t.settle(4)
+        assert t.asked.all({ q => answer_now(q.ask, q.path).0 == q.answer })
+        assert t.asked[0].answer == digest(std.bytes.of_str(if std.os.windows() { "new" } else { "old" }))
+        assert t.asked.all({ q => q.stands() })
+    }
 }
 
 test "a way to write that is not followed tears the trace" {
@@ -202,6 +246,131 @@ test "a question is asked once until the build writes" {
             assert !rojo.is_dir("/gone")
             std.sys.Fs.make_dir_all("/gone")?
             assert rojo.is_dir("/gone")
+        }
+    }
+}
+
+/// How many questions reached the disk.
+priv fn count_of(asked: view std.sync.Shared<std.sync.Mutex<u64>>) -> u64 { std.sync.Shared.with_mutex(asked) { mut n => n } }
+
+test "the runtime library, which a build copies first, changes only the answers about where it lies" {
+    let state = std.sync.Shared.new_mutex<Trace>(Trace {})
+    defer std.sync.Shared.release_mutex(move state)
+    let asked = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move asked)
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/in/sub")?
+        std.sys.Fs.make_dir_all("/lib")?
+        std.sys.write_text("/in/a", "one")?
+        std.sys.write_text("/lib/tsconfig.json", "{}")?
+        let plain = look_around()?
+        provide { Counting(asked.share()) } { provide { Traced(state.share()) } {
+            assert std.sys.Fs.read_text("/lib/tsconfig.json")? == "{}"
+            assert look_around()? == plain
+            // The folder it comes to is not there yet.
+            assert std.sys.Fs.list("/lib")?.len() == 1
+            assert !rojo.is_dir("/lib/include")
+            assert !rojo.is_file("/lib/include/Promise.luau")
+            put_include("/lib/include", ".luau")?
+            let before = count_of(asked)
+            assert look_around()? == plain
+            assert count_of(asked) == before
+            assert std.sys.Fs.list("/lib")?.len() == 2
+            assert std.sys.Fs.list("/lib/include")?.len() == 2
+            assert rojo.is_dir("/lib/include")
+            assert rojo.is_file("/lib/include/Promise.luau")
+            // That of another project of the same build.
+            put_include("/other/include", ".lua")?
+            before = count_of(asked)
+            assert look_around()? == plain
+            assert count_of(asked) == before
+            // Once the build reads, a file with the same name is one like any other.
+            assert std.sys.Fs.read_text("/in/a")? == "one"
+            put_include("/in/sub", ".luau")?
+            before = count_of(asked)
+            assert look_around()? == plain
+            assert count_of(asked) > before
+        } }
+        let t = trace_in(state.share())
+        assert t.settle(1)
+    }
+}
+
+test "any other change before the build reads ends what the notes answer" {
+    for what in 0..3 {
+        let state = std.sync.Shared.new_mutex<Trace>(Trace {})
+        defer std.sync.Shared.release_mutex(move state)
+        let asked = std.sync.Shared.new_mutex<u64>(0)
+        defer std.sync.Shared.release_mutex(move asked)
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            std.sys.Fs.make_dir_all("/in/sub")?
+            std.sys.Fs.make_dir_all("/lib")?
+            std.sys.write_text("/in/a", "one")?
+            let plain = look_around()?
+            provide { Counting(asked.share()) } { provide { Traced(state.share()) } {
+                assert look_around()? == plain
+                put_include("/lib/include", ".luau")?
+                match what {
+                    0 => put_file("/lib/b", std.bytes.of_str("two"))?
+                    1 => std.sys.Fs.make_dir_all("/lib/new")?
+                    _ => std.sys.Fs.remove("/lib/include/Promise.luau")?
+                }
+                let before = count_of(asked)
+                assert look_around()? == plain
+                // The last is a file of the library too.
+                assert (count_of(asked) > before) == (what < 2)
+            } }
+        }
+    }
+}
+
+test "a link to where the runtime library lies shows the folder that was made for it" {
+    // However the build met the link: in a folder, by its name, or by where a path through it really is.
+    for how in 0..3 {
+        let state = std.sync.Shared.new_mutex<Trace>(Trace {})
+        defer std.sync.Shared.release_mutex(move state)
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/game/src")?
+            std.sys.Fs.make_dir_all("/packages")?
+            std.sys.Fs.symlink("/game", "/packages/game")?
+            provide { Traced(state.share()) } {
+                match how {
+                    0 => { assert std.sys.Fs.list("/packages")?.len() == 1 }
+                    1 => { let _ = std.sys.Fs.stat("/packages/game")? }
+                    _ => { assert std.sys.Fs.resolve("/packages/game/src")? == "/game/src" }
+                }
+                assert !rojo.is_dir("/packages/game/include")
+                put_include("/game/include", ".luau")?
+                assert rojo.is_dir("/packages/game/include")
+                assert rojo.is_file("/packages/game/include/Promise.luau")
+            }
+        }
+    }
+}
+
+/// Whether a build that got its answers ahead sees `at` once it has copied the runtime
+/// library to `/game/include`. The last build had asked `asked`, and for `at`.
+priv fn sees_after_copy(asked: Vec<(Ask, str)>, at: str) -> bool needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let last: Vec<Asked> = []
+    for q in asked { last.push(Asked { ask: q.0, path: q.1.clone(), answer: "" }) }
+    last.push(Asked { ask: Ask.Behind, path: at.clone(), answer: "" })
+    let known = vouched(last, 2)
+    let state = std.sync.Shared.new_mutex<Trace>(Trace { ahead: std.mem.take(mut known.ahead) })
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Traced(state.share()) } {
+        put_include("/game/include", ".luau")?
+        rojo.is_dir(at)
+    }
+}
+
+test "answers got ahead of a build do not hide what a link to the runtime library shows after the copy" {
+    // The folder the link is in, the link itself, where a path through it really is, and nothing that tells of it.
+    for asked in [(Ask.Names, "/packages"), (Ask.Kind, "/packages/game"), (Ask.Real, "/packages/game/src"), (Ask.Behind, "/packages/game/src")] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            std.sys.Fs.make_dir_all("/game/src")?
+            std.sys.Fs.make_dir_all("/packages")?
+            std.sys.Fs.symlink("/game", "/packages/game")?
+            assert sees_after_copy([(asked.0, asked.1.clone())], "/packages/game/include")?
         }
     }
 }

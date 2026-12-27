@@ -30,7 +30,7 @@ either.
 ## A release
 
 1. A pull request with the version in `package.blood` and `main.blood`, and what is new under
-   `## VERSION` in `CHANGELOG.md`.
+   `## VERSION` in `CHANGELOG.md`. Run `node manual/copy.mjs` for it, so that `bloodmoon docs` shows the site's pages as they are then.
 2. Has it got slower since the last release? When it is on `main`: `gh workflow run packages.yml --ref main`, which publishes
    nothing, and when that run is done, on a Linux machine with little else to do:
    `node benchmark/since.mjs --run RUN`. It builds three games with that program and with the one on npm, in turns, on one core, and takes
@@ -40,6 +40,8 @@ either.
      `## VERSION` in `CHANGELOG.md`.
    - Exit 3, it cannot tell: that is no yes. Run it again when less runs on the machine.
    - A line `MORE MEMORY` stops nothing, but should have a reason.
+   - When Bloodmoon takes another number of cores by itself than in the last release, run it a second time with `--usual-cores`: that
+     compares how long people wait.
    - When the last release went out although it was slower, compare with the one before it as well: `--against VERSION`. Against the slow one
      alone, the next would pass without having repaired anything.
 3. When the checks of `main` are green:

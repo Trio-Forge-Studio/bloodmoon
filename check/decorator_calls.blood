@@ -1,0 +1,114 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Which signature a decorator is called with, and why it can be called with none.
+
+/// The signature among `sigs` that the decorator `d`, of the type `ty`, is called with. When it
+/// takes none of `args`, that is reported, and the one that TypeScript goes on with comes back.
+pub fn Checker.decorating(mut c: Checker, a: syntax.Ast, d: u32, sigs: Vec<u32>, code: u32, what: str, args: Vec<u32>, ty: u32) -> Option<u32> {
+    let head = "Unable to resolve signature of $what decorator when called as an expression."
+    if sigs.len() == 0 {
+        c.report(d, code, "$head\n  This expression is not callable.\n    ${c.why_uncallable(a, ty, false).replace("\n", "\n  ")}")
+        return .None
+    }
+    let object = decorator_object(a, d)
+    let on = if object is .Some(o) { c.node_ty[o] } else { VOID }
+    let unfit: Vec<u32> = []
+    let passes: Vec<Rel> = if sigs.len() > 1 { [.Sub, .Assign] } else { [.Assign] }
+    let ordered = c.in_order(a, sigs)
+    for rel in passes {
+        unfit = []
+        for sig in ordered {
+            if c.choose_given(a, a.parent(d), given(d, args[..c.passes(a, d, sig, args)]), on, sig, rel, mut unfit) is .Some(chosen) { return .Some(chosen) }
+        }
+    }
+    let nearest = c.nearest_given(a, a.parent(d), given(d, args), ordered)
+    if unfit.len() == 0 {
+        c.decorator_count(a, d, sigs, code, head, args)
+        return .Some(nearest)
+    }
+    let failed: Vec<Tried> = []
+    for sig in unfit { failed.push(Tried { chosen: sig, wrong: [c.decorator_misfit(a, d, sig, on, args)] }) }
+    if failed.len() == 2 || failed.len() == 3 {
+        let before = c.diags.len()
+        c.no_overload(a, d, failed, sigs.len())
+        for i in before..c.diags.len() {
+            c.diags[i].code = code
+            c.diags[i].text = "$head\n  ${c.diags[i].text.replace("\n", "\n  ")}"
+        }
+        return .Some(nearest)
+    }
+    let last = failed[failed.len() - 1].wrong[0].clone()
+    let text = "$head\n  ${last.text.replace("\n", "\n  ")}"
+    if failed.len() > 1 { text = "$head\n  No overload matches this call.\n    The last overload gave the following error.\n      ${last.text.replace("\n", "\n      ")}" }
+    c.report_over(last.node, last.span, code, move text)
+    .Some(nearest)
+}
+
+/// Arguments of these types, all given by the decorator `d`.
+priv fn given(d: u32, types: [u32]) -> Vec<Arg> {
+    let out: Vec<Arg> = []
+    for ty in types { out.push(.Item { node: d, ty, spread: false }) }
+    out
+}
+
+/// What the decorator `d` is called on: only one of JavaScript gets a `this`.
+priv fn decorator_object(a: syntax.Ast, d: u32) -> Option<u32> {
+    if !has_newer(a, d) { return .None }
+    match a.nodes[a.skip_down(d)].data {
+        .Member { object, .. } | .Index { object, .. } => .Some(object)
+        _ => .None
+    }
+}
+
+/// What the decorator `d`, called on `on`, cannot be told by a call of `sig`: its `this` comes first.
+priv fn Checker.decorator_misfit(mut c: Checker, a: syntax.Ast, d: u32, sig: u32, on: u32, args: Vec<u32>) -> Diag {
+    if c.t.sigs[sig].this_ty is .Some(wanted) && wanted != VOID && !c.assignable(a, on, wanted) {
+        let why = c.why_not(a, on, wanted, 2684)
+        if decorator_object(a, d) is .Some(object) { return Diag { node: object, code: why.0, text: why.1.clone() } }
+        return Diag { node: d, code: why.0, text: why.1.clone(), span: .Some((a.at_sign(d), a.nodes[d].end)) }
+    }
+    for i in 0..c.passes(a, d, sig, args) {
+        let slot = c.param_at(a, sig, i) ?? ANY
+        if c.assignable(a, args[i], slot) { continue }
+        let why = c.why_not(a, args[i], slot, 2345)
+        return Diag { node: d, code: why.0, text: why.1.clone() }
+    }
+    Diag { node: d, code: 2345, text: "" }
+}
+
+/// Reports that none of `sigs` takes as many arguments as the decorator `d` is given.
+priv fn Checker.decorator_count(mut c: Checker, a: syntax.Ast, d: u32, sigs: Vec<u32>, code: u32, head: str, args: Vec<u32>) {
+    let count = args.len()
+    let least = c.required(a, sigs[0])
+    let most: u64 = 0
+    let below: u64 = 0
+    let above: Option<u64> = .None
+    let has_rest = false
+    for sig in sigs {
+        let from = c.required(a, sig)
+        let to = c.param_count(sig)
+        least = std.num.min(least, from)
+        most = std.num.max(most, to)
+        if from < count { below = std.num.max(below, from) }
+        if to > count { above = .Some(std.num.min(above ?? to, to)) }
+        if c.has_rest(sig) { has_rest = true }
+    }
+    let whole = Option<(u32, u32)>.Some((a.at_sign(d), a.nodes[d].end))
+    if least < count && count < most && above is .Some(next) {
+        c.report_over(d, whole, code, "$head\n  No overload expects $count arguments, but overloads do exist that expect either $below or $next arguments.")
+        return
+    }
+    let range = if has_rest { "at least $least" } else if least < most { "$least-$most" } else { "$least" }
+    // What is missing is missed by the decorator, and what is too much by its expression.
+    c.report_over(d, if count < least { whole } else { .None }, code, "$head\n  The runtime will invoke the decorator with $count arguments, but the decorator expects $range.")
+}
+
+/// How many of `args` a signature is given: the descriptor of a method is left out for one that
+/// takes two.
+/// Decorators of JavaScript may take fewer arguments than there are.
+pub fn Checker.passes(c: Checker, a: syntax.Ast, d: u32, sig: u32, args: Vec<u32>) -> u64 {
+    if args.len() == 2 && args[1] == DEFINED { return std.num.clamp(c.t.sigs[sig].params.len(), 1, 2) }
+    if args.len() < 3 || c.t.sigs[sig].params.len() > 2 { return args.len() }
+    if a.nodes[a.parent(d)].data is .CMethod { .. } | .Accessor { .. } { 2 } else { 3 }
+}

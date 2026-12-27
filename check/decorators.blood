@@ -157,7 +157,18 @@ pub fn Checker.param_decorators(mut c: Checker, a: syntax.Ast, p: u32, at: u64) 
 pub fn Checker.decorated(mut c: Checker, a: syntax.Ast, m: u32, key: u32) -> Vec<u32> {
     let sym = c.b.of[a.parent(m)]
     let target = if is_static(a, m) { c.class_value(a, sym) } else { c.instance_of(a, sym) }
-    [target, if c.key_name(a, key) is .Some(name) { c.t.str_lit(name, false) } else { STR }]
+    [target, c.told_name(a, key)]
+}
+
+/// The name `key` of a member as its decorators are told it: what is computed is any string, or
+/// what it is when that can be a symbol, as `any` can.
+priv fn Checker.told_name(mut c: Checker, a: syntax.Ast, key: u32) -> u32 {
+    let name = c.key_name(a, key)
+    if a.nodes[key].data is .Computed(expr) {
+        let ty = c.expr(a, expr, .None)
+        return if c.assignable(a, ty, SYMBOL) { ty } else { STR }
+    }
+    if name is .Some(n) { c.t.str_lit(n, false) } else { STR }
 }
 
 /// Checks a decorator as a call with arguments of these types, which gives back `want`.
@@ -177,19 +188,11 @@ pub fn Checker.decorator(mut c: Checker, a: syntax.Ast, d: u32, code: u32, what:
         c.report_over(d, .Some((a.at_sign(d), a.nodes[d].end)), 1329, "'$text' accepts too few arguments to be used as a decorator here. Did you mean to call it first and write '@$text()'?")
         return
     }
-    let found = c.decorates(a, d, sigs, args)
-    if found is .None {
-        c.no_decorator_call(a, d, sigs, code, what, args, ty)
-        if sigs.len() != 1 { return }
-    }
-    // TypeScript goes on with the only signature there is, even when it does not fit.
-    let ret = c.ret_of(a, found ?? sigs[0])
+    let .Some(sig) = c.decorating(a, d, sigs, code, what, args, ty) else { return }
+    let ret = c.ret_of(a, sig)
     if c.t.is_any(ret) || c.assignable(a, ret, want) { return }
-    if want == VOID {
-        c.report(d, 1271, "Decorator function return type is '${c.shown(a, ret)}' but is expected to be 'void' or 'any'.")
-    } else {
-        c.report(d, 1270, "Decorator function return type '${c.shown(a, ret)}' is not assignable to type '${c.shown(a, want)}'.")
-    }
+    let why = c.why_not(a, ret, want, if want == VOID { 1271 } else { 1270 })
+    c.report(d, why.0, why.1.clone())
 }
 
 /// The function that is asked of the decorator `d`, which a call that makes one learns from.
@@ -198,39 +201,6 @@ priv fn Checker.decorator_type(mut c: Checker, d: u32, args: Vec<u32>, want: u32
     let params: Vec<SigParam> = []
     for i in 0..args.len() { params.push(SigParam { name: names[i].clone(), held: args[i], opt: false, rest: false }) }
     c.t.callable([c.t.sig(Sig { type_params: [], params, ret: want, pending: false, guard: .None, node: d, is_method: false })])
-}
-
-/// Reports a decorator that cannot be called with `args`, and why.
-priv fn Checker.no_decorator_call(mut c: Checker, a: syntax.Ast, d: u32, sigs: Vec<u32>, code: u32, what: str, args: Vec<u32>, ty: u32) {
-    let head = "Unable to resolve signature of $what decorator when called as an expression."
-    if sigs.len() == 0 {
-        c.report(d, code, "$head\n  This expression is not callable.\n    Type '${c.shown_apparent(a, ty)}' has no call signatures.")
-        return
-    }
-    if sigs.len() > 1 {
-        c.report(d, code, head)
-        return
-    }
-    let count = c.passes(a, d, sigs[0], args)
-    let least = c.required(a, sigs[0])
-    let most = c.t.sigs[sigs[0]].params.len()
-    let has_rest = most > 0 && c.t.sigs[sigs[0]].params[most - 1].rest
-    if count < least || (count > most && !has_rest) {
-        let range = if has_rest { "at least $least" } else if least < most { "$least-$most" } else { "$least" }
-        // What is missing is missed by the decorator, and what is too much by its expression.
-        let span: Option<(u32, u32)> = if count < least { .Some((a.at_sign(d), a.nodes[d].end)) } else { .None }
-        c.report_over(d, span, code, "$head\n  The runtime will invoke the decorator with ${args.len()} arguments, but the decorator expects $range.")
-        return
-    }
-    for i in 0..count {
-        let slot = c.param_at(a, sigs[0], i) ?? ANY
-        if !c.assignable(a, args[i], slot) {
-            let why = c.why_not(a, c.general(a, args[i], slot), slot, 2345)
-            c.report(d, code, "$head\n  ${why.1.replace("\n", "\n  ")}")
-            return
-        }
-    }
-    c.report(d, code, head)
 }
 
 /// Whether `d` is a name with members, called once at most, or stands in parentheses.
@@ -254,29 +224,6 @@ priv fn is_decorator_form(a: syntax.Ast, d: u32) -> bool {
             _ => { return false }
         }
     }
-}
-
-/// How many of `args` a signature is given: the descriptor of a method is left out for one that
-/// takes two.
-/// Decorators of JavaScript may take fewer arguments than there are.
-priv fn Checker.passes(c: Checker, a: syntax.Ast, d: u32, sig: u32, args: Vec<u32>) -> u64 {
-    if args.len() == 2 && args[1] == DEFINED { return std.num.clamp(c.t.sigs[sig].params.len(), 1, 2) }
-    if args.len() < 3 || c.t.sigs[sig].params.len() > 2 { return args.len() }
-    if a.nodes[a.parent(d)].data is .CMethod { .. } | .Accessor { .. } { 2 } else { 3 }
-}
-
-/// The first of `sigs`, with its type parameters settled, that takes arguments of these types.
-priv fn Checker.decorates(mut c: Checker, a: syntax.Ast, d: u32, sigs: Vec<u32>, args: Vec<u32>) -> Option<u32> {
-    let passes: Vec<Rel> = if sigs.len() > 1 { [.Sub, .Assign] } else { [.Assign] }
-    let ordered = c.in_order(a, sigs)
-    for rel in passes {
-        for sig in ordered {
-            let given: Vec<Arg> = []
-            for ty in args[..c.passes(a, d, sig, args)] { given.push(.Item { node: d, ty, spread: false }) }
-            if c.choose_given(a, a.parent(d), given, sig, rel) is .Some(chosen) { return .Some(chosen) }
-        }
-    }
-    .None
 }
 
 /// Whether the parameter `p` of `func` can have decorators.

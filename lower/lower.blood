@@ -40,6 +40,8 @@ pub struct Lower {
     pub mixed_seen: Set<u32> = Set.new()
     /// By namespace: the variable its exports are written to.
     pub containers: Map<u32, luau.Expr> = Map.new()
+    /// The names that were refused for being declared more than once.
+    pub merged: Set<u32> = Set.new()
     /// By statement of a namespace: what to put after it.
     pub exporting: Map<u32, Vec<luau.Stmt>> = Map.new()
     pub usage: Usage = Usage {}
@@ -293,7 +295,7 @@ pub fn Lower.has_nothing(l: Lower, ty: u32) -> bool {
 
 pub fn Lower.maybe_part(l: Lower, part: u32, what: Is) -> bool {
     if l.c.t.is_any(part) || part == check.UNKNOWN || l.c.t.kinds[part] is .Param { .. } | .Access { .. } { return true }
-    if part == check.DEFINED || l.c.ops.bare.contains(part) || l.has_nothing(part) { return what != Is.Undefined }
+    if check.is_empty(part) || l.c.ops.bare.contains(part) || l.has_nothing(part) { return what != Is.Undefined }
     l.part_is(part, what)
 }
 
@@ -404,8 +406,10 @@ const TAKEN: [str; 27] = [
 /// Whether `id` is an element, or picks one. Without the types of a JSX library the checker
 /// calls it `any`; TypeScript has a type of its own there, which roblox-ts takes.
 priv fn is_element(a: syntax.Ast, id: u32) -> bool {
-    match a.nodes[a.skip_down(id)].data {
+    match a.nodes[id].data {
         .Jsx { .. } | .JsxFragment(_) => true
+        // A cast to `any` is refused as everywhere.
+        .Paren(inner) | .NonNull(inner) | .Satisfies { expr: inner, .. } => is_element(a, inner)
         .Cond { yes, no, .. } => is_element(a, yes) || is_element(a, no)
         .Binary { op: .And | .Or | .Nullish, left, right } => is_element(a, left) || is_element(a, right)
         _ => false
@@ -449,7 +453,7 @@ pub fn Lower.may_name_method(l: Lower, a: syntax.Ast, id: u32) -> bool {
         .Unary { op, .. } => op is .Not | .Minus | .Plus | .BitNot
         .Call { callee, .. } => {
             let at = a.skip_down(callee)
-            a.nodes[at].data is .Ident(name) && l.c.b.syms[l.c.b.of[at]].lib && (name == "typeIs" || name == "typeOf")
+            a.nodes[at].data is .Ident(name) && l.is_global(a, at) && (name == "typeIs" || name == "typeOf")
         }
         _ => false
     }
@@ -499,8 +503,9 @@ pub fn Lower.check_name(mut l: Lower, a: syntax.Ast, id: u32) {
         l.refuse(id, rbxts.NO_INVALID_IDENTIFIER)
         return
     }
+    let first = name.byte(0)
     for t in TAKEN {
-        if t == name { l.refuse(id, rbxts.NO_RESERVED_IDENTIFIER) }
+        if t.byte(0) == first && t == name { l.refuse(id, rbxts.NO_RESERVED_IDENTIFIER) }
     }
 }
 
@@ -542,6 +547,7 @@ pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     }
     if l.export_slot(sym) is .Some(slot) { return slot }
     l.hoist_use(a, id, sym)
+    l.no_such_name(a, id, sym)
     l.declared(a, id)
 }
 
@@ -648,7 +654,8 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
         }
         .Paren(expr) => {
             let inner = l.expr(a, mut out, a.skip_down(expr))
-            if inner.is_simple() || inner is .Array(_) { inner } else { luau.paren(move inner) }
+            // `for (({ a } = o); ;)` asks for nothing, and `()` is no Luau.
+            if inner.is_simple() || inner is .Array(_) | .None { inner } else { luau.paren(move inner) }
         }
         .As { expr, .. } => l.expr(a, mut out, expr)
         .Satisfies { expr, .. } => l.expr(a, mut out, expr)
@@ -900,7 +907,8 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
     let .Func { params, .. } = a.nodes[func].data else { return (out, varargs) }
     l.check_tuple_function(a, func)
     l.check_overloads(a, func)
-    if l.takes_self(a, func, l.c.node_ty[func]) { out.push(luau.name("self")) }
+    // A cast around it says how it is called.
+    if l.takes_self(a, func, l.type_of(a, func)) { out.push(luau.name("self")) }
     for p in params {
         let .Param { name, init, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This { continue }
@@ -919,7 +927,10 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
             out.push(id.clone())
         }
         if init is .Some(e) { l.default(a, mut body, id, e) }
-        if !plain { l.unpack(a, mut body, name, id) }
+        if !plain {
+            l.check_list_default(a, func, p)
+            l.unpack(a, mut body, name, id)
+        }
     }
     (out, varargs)
 }
