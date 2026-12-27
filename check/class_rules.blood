@@ -67,7 +67,7 @@ pub fn Checker.class_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
         if a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { body: .Some(body), .. } {
             has_ctor = true
             let of_null = from is .Some(f) && a.nodes[f].data is .Extends { expr, .. } && c.node_ty[expr] == NULL
-            if from is .Some(_) && !of_null && !calls_super(a, body) { c.report(m, 2377, "Constructors for derived classes must contain a 'super' call.") }
+            if from is .Some(_) && !of_null && first_super(a, body) is .None { c.report(m, 2377, "Constructors for derived classes must contain a 'super' call.") }
             if from is .Some(_) { c.super_first(a, members, m) }
         }
     }
@@ -77,16 +77,6 @@ pub fn Checker.class_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
         }
     }
     c.static_params(a, id, members)
-}
-
-/// Whether `super(...)` stands under `id`, outside any function.
-priv fn calls_super(a: syntax.Ast, id: u32) -> bool {
-    if a.nodes[id].data is .Call { callee, .. } && a.nodes[callee].data is .Super { return true }
-    if a.nodes[id].data is .Func { .. } | .Class { .. } { return false }
-    for child in a.children(id) {
-        if calls_super(a, child) { return true }
-    }
-    false
 }
 
 /// Reports a class that extends one whose constructor is private.
@@ -136,8 +126,8 @@ priv fn Checker.member_marks(mut c: Checker, a: syntax.Ast, id: u32, m: u32) {
     let .Some(key) = key_of(a, m) else { return }
     let text = a.text(key)
     let _ = name
-    if mods.is_static && c.key_name(a, key) is .Some(real) && (real == "prototype" || (keeps_fields(a, m) && real is "name" | "length" | "caller" | "arguments")) {
-        if plain && real == "prototype" { c.report(key, 2300, "Duplicate identifier '$text'.") }
+    if mods.is_static && c.meant_name(a, key) is .Some(real) && (real == "prototype" || (keeps_fields(a, m) && real is "name" | "length" | "caller" | "arguments")) {
+        if plain && real == "prototype" && !names_no_member(a, key) { c.report(key, 2300, "Duplicate identifier '$text'.") }
         // Where nothing is run it is only said what `prototype` is.
         if real != "prototype" || !is_ambient(a, id) { c.report(key, 2699, "Static property '$real' conflicts with built-in property 'Function.$real' of constructor function '${c.b.syms[sym].name}'.") }
     }
