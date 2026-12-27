@@ -127,7 +127,9 @@ computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declara
 literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
 
 Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
-`Promise.all`, and generator functions with `yield` and `yield*`.
+`Promise.all`, and generator functions with `yield` and `yield*`. roblox-ts has no Luau for `for await` and `async`
+generators, and Bloodmoon refuses them as it does. Their types are checked all the same, with TypeScript's own errors: what
+cannot be waited for or gone through, what is wrong with an iterator of your own, and what `yield` and `return` give and take.
 
 The library is the real one: every global, class, enum and service of `@rbxts/types` and
 `@rbxts/compiler-types`, with `GetService`, `Instance` trees, `RBXScriptSignal`, `typeIs` and

@@ -13,6 +13,10 @@
   constructed itself, as with TypeScript. With `esModuleInterop` it was refused, and is taken now.
 - An object literal that a file exports with `export default` or `export =` no longer refuses a value that has more than it. What an
   object spread copied from a class can be written to, also where the class says `readonly`. Both were false type errors.
+- `for await`, and `yield*` in an `async` generator, are checked as TypeScript does it, before roblox-ts refuses them: what has no
+  `[Symbol.asyncIterator]()` is the error TS2504, and not TS2488 also for what can be waited for. What is wrong with the `next`,
+  `return` or `throw` of an iterator of your own is told, as TS2489, TS2490, TS2519, TS2547, TS2767 or TS2768.
+- `yield*` over an iterator whose `next` has overloads is no longer refused. That was a false type error.
 - `typeof E.A` of a `const enum` is the error TS2475, as with TypeScript.
 - With `declaration`, a type may name a whole module of another file, as `typeof import("./x")`, and what an object spread copied
   from a class or a namespace is written as fields. Both were refused.

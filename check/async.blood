@@ -154,12 +154,19 @@ priv fn Checker.unwrapped(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     c.t.union([c.awaited_param(a, p) ?? p for p in c.t.parts(ty)])
 }
 
+/// What TypeScript says of a value that has a method `then` and is no promise.
+pub const AWAITED: (u32, str) = (1320, "Type of 'await' operand must either be a valid promise or must not contain a callable 'then' member.")
+
 /// What `await` gives for a value of type `ty`.
-priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u32 {
+priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u32 { c.waited_for(a, ty, .Some(node), AWAITED) ?? ANY }
+
+/// What waiting for a value of type `ty` gives, unless it can never settle. That is said at `node`, if
+/// there is one, as `why` does.
+pub fn Checker.waited_for(mut c: Checker, a: syntax.Ast, ty: u32, node: Option<u32>, why: (u32, str)) -> Option<u32> {
     let out: Vec<u32> = []
     let circled = false
     let settled = c.settle_all(a, ty, [], mut circled)
-    if circled && c.f.own_promises.insert(ty) { c.report(node, 1062, "Type is referenced directly or indirectly in the fulfillment callback of its own 'then' method.") }
+    if circled && node is .Some(at) && c.f.own_promises.insert(ty) { c.report(at, 1062, "Type is referenced directly or indirectly in the fulfillment callback of its own 'then' method.") }
     let lost = false
     for part in c.t.parts(settled) {
         if c.awaits_param(a, part) && c.awaited_node(a) is .Some(alias) {
@@ -169,9 +176,9 @@ priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u3
             continue
         }
         if c.awaited_param(a, part) is .None && c.has_then(a, part) {
-            if !lost && !c.f.half_settled.contains(ty) {
-                let text = c.then_error(a, "Type of 'await' operand must either be a valid promise or must not contain a callable 'then' member.", part)
-                c.report(node, 1320, text)
+            if node is .Some(at) && !lost && !c.f.half_settled.contains(ty) {
+                let text = c.then_error(a, why.1, part)
+                c.report(at, why.0, text)
             }
             lost = true
             continue
@@ -179,7 +186,7 @@ priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u3
         out.push(part)
     }
     if lost && c.t.is_union(ty) { let _ = c.f.half_settled.insert(ty) }
-    if lost && out.len() == 0 { ANY } else { c.t.union(out) }
+    if lost && out.len() == 0 { .None } else { .Some(c.t.union(out)) }
 }
 
 /// Types `await expr`.
@@ -204,7 +211,14 @@ pub fn mods_of(a: syntax.Ast, func: u32) -> syntax.Mods { if a.nodes[func].data 
 /// What `return` must give in `func`, when its callers are to get `ty`.
 pub fn Checker.inner_return(mut c: Checker, a: syntax.Ast, func: u32, ty: Option<u32>) -> Option<u32> {
     let .Some(outer) = ty else { return .None }
-    if is_generator(a, func) { return if c.generated(a, outer) is .Some(of) { .Some(of.returns) } else { .None } }
+    if is_generator(a, func) {
+        let waits = mods_of(a, func).is_async
+        let .Some(of) = c.generated(a, outer, waits) else { return .None }
+        if !waits { return .Some(of.returns) }
+        // What is returned is waited for, so a `T` will do for an `Awaited<T>`.
+        let plain = c.unwrapped(a, of.returns)
+        return .Some(c.unpromised(a, plain))
+    }
     if !mods_of(a, func).is_async { return ty }
     let settled = c.unpromised(a, outer)
     .Some(c.no_then(a, .None, settled, outer))
@@ -230,7 +244,7 @@ pub fn Checker.literals_wanted(mut c: Checker, a: syntax.Ast, sig: u32, wanted: 
     let whole: Option<u32> = if c.f.made.get_view(sig) is .Some(made) { made.wanted } else { .None }
     let .Some(to) = whole else { return wanted }
     if !c.t.is_union(to) { return wanted }
-    if is_generator(a, func) { return if c.generated(a, to) is .Some(of) { .Some(of.returns) } else { .None } }
+    if is_generator(a, func) { return if c.generated(a, to, mods_of(a, func).is_async) is .Some(of) { .Some(of.returns) } else { .None } }
     if mods_of(a, func).is_async { .None } else { wanted }
 }
 
