@@ -123,8 +123,10 @@ Without `experimentalDecorators` a decorator is refused, as Roblox's declaration
 newer ones, and so is `new.target`, on which roblox-ts fails.
 
 `as const` and `satisfies` keep and check what TypeScript does. `bigint` works as a type, without its literals. Symbols work as values and as
-computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. An object
-literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
+computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. A name in brackets may be
+one of several symbols, or text or a symbol. A class has the index signatures that an interface of its name writes, and
+its members must fit them. An object literal is checked for unknown properties at any depth, through arrays,
+conditionals and unions.
 
 Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
 `Promise.all`, and generator functions with `yield` and `yield*`.
