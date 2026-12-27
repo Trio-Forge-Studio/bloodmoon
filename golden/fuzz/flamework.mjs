@@ -7,6 +7,8 @@
 //   --keep N     how many differences of a kind to show; the rest are only counted
 //   --group N    how many programs go in one project
 //   --described  also put decorators on classes that Flamework describes
+//   --met        programs of `meet_flamework.mjs` in place of macros: services, components, guards and
+//                `Dependency` inside other features, and those inside them
 //   --skip WORD  leave `text` (the text of a type) or `many` (`GenericMany`) out; can repeat
 //   --stock      ask only roblox-ts, and show what it refuses: to try the generator
 //   --raw        do not shrink
@@ -20,6 +22,7 @@ import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
 import { compilerOptions } from "../../oracle-flamework/options.mjs";
 import { macros } from "./macros.mjs";
+import { met } from "./meet_flamework.mjs";
 import { shrink } from "./shrink.mjs";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -29,6 +32,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	keep: { type: "string", default: "3" },
 	group: { type: "string", default: "25" },
 	described: { type: "boolean", default: false },
+	met: { type: "boolean", default: false },
 	skip: { type: "string", multiple: true, default: [] },
 	stock: { type: "boolean", default: false },
 	raw: { type: "boolean", default: false },
@@ -264,7 +268,7 @@ if (positionals.length > 0) {
 } else {
 	for (let n = 0; n < +values.count && Date.now() < until; n += +values.group) {
 		const seeds = Array.from({ length: Math.min(+values.group, +values.count - n) }, (_, i) => +values.seed + n + i);
-		check(seeds.map(seed => join(new Map(Object.entries(macros(seed, { described: values.described, skip: values.skip }))))), seeds.map(seed => `seed ${seed}`));
+		check(seeds.map(seed => join(new Map(Object.entries(values.met ? met(seed) : macros(seed, { described: values.described, skip: values.skip }))))), seeds.map(seed => `seed ${seed}`));
 	}
 }
 console.log(`compared ${compared} programs, ${taken} of which roblox-ts takes`);
