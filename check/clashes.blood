@@ -131,10 +131,24 @@ pub fn Bound.clash_params(mut b: Bound, a: syntax.Ast) {
 /// The same for an enum, which clashes with anything as an enum.
 pub fn Bound.clash_enum(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, old: u32) {
     let text = b.syms[old].name.clone()
+    let first = b.syms[old].decls[0]
     for d in b.syms[old].decls.clone() {
+        // A variable that clashed with the first is of no symbol that this one could clash with.
+        if d != first && a.nodes[d].data is .Decl { .. } | .PatItem { .. } && !(is_var(a, d) && is_var(a, first)) { continue }
         if d != decl { b.report_once(declared_as(a, d, text), 2567, "Enum declarations can only merge with namespace or other enum declarations.") }
     }
     b.report_once(name, 2567, "Enum declarations can only merge with namespace or other enum declarations.")
+}
+
+/// Reports the import `name`, which lacks its name, beside each thing after it that lacks one too and
+/// clashes with something: to TypeScript they are all of one symbol, in which functions come first.
+pub fn Bound.clash_nameless(mut b: Bound, a: syntax.Ast, name: u32) {
+    let found: Vec<(u32, str)> = []
+    for d in b.diags {
+        if !(d.code is 2300 | 2451 | 2567) || !a.is_missing(d.node) || a.file_of(d.node) != a.file_of(name) { continue }
+        if a.nodes[d.node].start > a.nodes[name].start && !(a.nodes[a.parent(d.node)].data is .Func { .. }) { found.push((d.code, d.text.clone())) }
+    }
+    for f in found { b.report_once(name, f.0, f.1.clone()) }
 }
 
 /// Reports two things that a module exports as its default.

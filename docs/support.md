@@ -329,7 +329,8 @@ asks more of a value than Luau does. In `--json` each entry has a `category`, `e
 
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
 Names may be written with escapes (`\u0061`), and what a merge left behind (`<<<<<<<`) is an error of its own.
-What is inside a regular expression is not looked at. `import(…)` with a second argument and `import … with`
+What a reserved word leaves without a name clashes with whatever else has none, as in TypeScript.
+What is inside a regular expression or the body of a `with` is not looked at. `import(…)` with a second argument and `import … with`
 are refused, as roblox-ts has no types for them.
 `import defer` is refused too, as TypeScript has it only for the modules of ECMAScript. `import defer "x"`, which names nothing, is a
 syntax error here: roblox-ts takes it as `import "x"`, and TypeScript 7.1 refuses it.
