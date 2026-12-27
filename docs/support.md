@@ -272,6 +272,8 @@ These mistakes of roblox-ts are kept, since the output is defined to be its own:
 - Where a namespace that only holds types stands before an exported class of its name, in a namespace `M`, `M.A` is `nil` when the
   program runs: the export is written before there is a class, or not at all when the two stand in different blocks of `M`. Put
   the namespace behind the class.
+- The same goes for an exported `const` or enum behind such a namespace, `export namespace C { … }` and then `export const C: C.Id = 2`
+  in a namespace `N`: `N.C` is `nil`. A function, a `let` and what a file itself exports are there.
 - When `a.ts` says `export type * from "./b"` and `b.ts` says `export * from "./a"`, neither file exports the values that are its
   own: who imports them gets `nil`, with no error, though TypeScript's types say that they are there. Name the types instead,
   `export type { T } from "./b"`, or name the values, `export { x } from "./a"`, or put what both need into a third file: any of

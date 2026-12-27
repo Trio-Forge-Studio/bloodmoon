@@ -59,7 +59,7 @@ priv fn Lower.plan_exports(mut l: Lower, a: syntax.Ast, owner: u32, container: l
             if in_module(a, decl) { l.report(decl, "Bloodmoon does not support an exported `let` in a `module`; write `namespace`") }
             continue
         }
-        if l.value_statement(a, sym) is .Some(statement) {
+        if l.value_statement(a, owner, sym) is .Some(statement) {
             let after = l.exporting.lookup(statement) ?? []
             after.push(.Assign { target: luau.prop(container.clone(), name), op: "=", value: luau.name(name) })
             l.exporting.insert(statement, move after)
@@ -84,11 +84,15 @@ pub fn Lower.leaves_name(l: Lower, sym: u32) -> bool {
     real != check.NO_SYM && !(l.c.b.syms[real].kind is .ConstEnum | .Interface | .Alias | .TypeParam)
 }
 
-/// The first statement that declares a symbol as more than a type.
-priv fn Lower.value_statement(l: Lower, a: syntax.Ast, sym: u32) -> Option<u32> {
+/// The first statement that declares what `owner` exports as `sym` as more than a type. A namespace of that name counts too, also when it
+/// only holds types: roblox-ts then exports a variable before there is one. TypeScript has functions before all else.
+priv fn Lower.value_statement(l: Lower, a: syntax.Ast, owner: u32, sym: u32) -> Option<u32> {
     let best: Option<u32> = .None
     let decls = l.c.b.led_by.lookup(sym) ?? []
     decls.append_copy(l.c.b.syms[sym].decls)
+    if l.c.b.syms[sym].kind is .Const | .Let && l.c.b.member_of(owner, l.c.b.syms[sym].name, .Space) is .Some(space) {
+        if l.c.b.syms[space].kind is .Namespace { decls.append_copy(l.c.b.syms[space].decls) }
+    }
     for d in decls {
         let at = d
         while (a.nodes[at].data is .Decl { .. } | .PatItem { .. } | .ObjPat(_) | .ArrPat(_)) { at = a.parent(at) }
