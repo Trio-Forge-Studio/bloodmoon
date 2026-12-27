@@ -318,6 +318,7 @@ it goes wrong each time that it runs.
 | `export let [first] = [1]`, or from a call that gives a `LuaTuple` | `first` is nil, in the file itself too | `const [value] = [1]; export let first = value;` |
 | `export { count, count as total }`, where `count` is a `let` | only the last name is exported | One name |
 | `import { count } from "./state"; export { count }`, or `export default count`, where `count` is a `let` | `count` is not exported | `export { count } from "./state"` |
+| `export import count = Inner.count`, where `count` is a `let` of the namespace `Inner` | `count` is not exported | `Inner.count` where it is needed |
 | A function that one `case` declares and another uses, also a class or an `enum` where the first case runs on into the other | an error: each case has only its own | The declaration above the `switch` |
 | `names[16]`, where `names` is `{ "16": "a" }`, or `names["16"]` where it is `{ 16: "a" }`. Also in a class, and `{ "16": "a" }` where a `Record<number, string>` is asked for | nil: 16 and `"16"` are two keys | The key as it is written, which `--fix` puts into the read |
 | `thing.run = function () { return this.value; }` | an error: such a function gets no `this` | `return thing.value`, or a method where the object is made |
