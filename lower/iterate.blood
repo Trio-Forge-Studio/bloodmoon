@@ -5,7 +5,17 @@ namespace lower
 pub enum Source { Array, Set, Map, Str, Func, Tuples, Generator, Iterable, Unknown }
 
 priv fn Lower.part_comes_from(l: Lower, part: u32, source: Source) -> bool {
-    if l.c.t.kinds[part] is .Inter(items) { return items.any { i => l.part_comes_from(i, source) } }
+    let seen: Set<u32> = Set.new()
+    l.part_comes_by(part, source, mut seen)
+}
+
+priv fn Lower.part_comes_by(l: Lower, part: u32, source: Source, mut seen: Set<u32>) -> bool {
+    if l.c.t.kinds[part] is .Inter(items) {
+        for i in items {
+            if l.part_comes_by(i, source, mut seen) { return true }
+        }
+        return false
+    }
     match source {
         .Array => l.c.is_array(part)
         .Set => l.c.is_lib_type(part, ["Set", "ReadonlySet", "WeakSet"])
@@ -16,8 +26,10 @@ priv fn Lower.part_comes_from(l: Lower, part: u32, source: Source) -> bool {
             let .Ref { sym, args, .. } = l.c.t.kinds[part] else { return false }
             if args.len() > 0 { return l.c.is_lib_type(part, ["IterableFunction"]) && l.c.is_lua_tuple(l.bound(args[0])) }
             // An interface or a class built on one, like the `World` of matter.
-            for base in l.c.bases.lookup(sym) ?? [] {
-                if l.part_comes_from(base, source) { return true }
+            let bases = l.c.bases.lookup(sym) ?? []
+            if l.c.forks(bases) && !seen.insert(part) { return false }
+            for base in bases {
+                if l.part_comes_by(base, source, mut seen) { return true }
             }
             false
         }

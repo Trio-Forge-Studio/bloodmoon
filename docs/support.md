@@ -29,6 +29,10 @@ beside it. Nothing but `include` is written when the code is wrong. As in roblox
 the types of Roblox are known by where they are: those that a link or a folder further up brings in
 are types like any other, so `math.clamp` is a value there and not a builtin.
 
+What is wrong in a `tsconfig.json`, or in one it extends, is told at its line and column. Three things that roblox-ts refuses are
+taken: unknown names in `watchOptions` and `typeAcquisition`, `prepend` under `references`, and an option that is written twice
+and only wrong the first time.
+
 The projects under `references` are built first, each with its own options, and a project sees only
 the declarations of those it refers to. They can be `composite`, have a `declarationDir`, and share a
 Rojo project or have their own. When the code of one is wrong, those that need it are not built.
@@ -97,8 +101,8 @@ known about a variable that nothing assigns after it.
 
 Types follow control flow through TypeScript's own flow graph (`check/graph.blood`, `check/flow.blood`):
 loops, `switch` (also over `true` and `typeof`), discriminants, equality, `typeof`, `instanceof`,
-optional chains, conditions kept in a `const`, type predicates, also those a function is without
-saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
+optional chains, conditions kept in a `const` (of an imported name they say nothing, as in TypeScript),
+type predicates, also those a function is without saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
 the types of what is put in them. Uses before assignment and functions that end without a value are
 reported.
 

@@ -47,11 +47,14 @@ pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
         }
         .Ref { sym, name, args } => {
             if c.b.syms[sym].lib && (name == "Iterable" || name == "Generator" || name == "IterableIterator") { return .Some(args[0]) }
+            if c.knows_none("iterated", ty, 0) { return .None }
             if !c.b.syms[sym].lib && c.own_yields(a, ty) is .Some(elem) { return .Some(elem) }
             for base in c.bases_of(a, sym, args) {
                 if c.iterated(a, base) is .Some(elem) { return .Some(elem) }
             }
-            c.own_yields(a, ty)
+            let own = c.own_yields(a, ty)
+            if own is .None { c.found_none("iterated", ty, 0) }
+            own
         }
         _ => c.own_yields(a, ty)
     }
@@ -89,8 +92,18 @@ pub fn Checker.symbol_member(mut c: Checker, a: syntax.Ast, ty: u32, key: str) -
 
 /// Whether `ty` is one of the library types `names`, or an interface built on one.
 pub fn Checker.is_lib_type(c: Checker, ty: u32, names: [str]) -> bool {
+    let seen: Set<u32> = Set.new()
+    c.is_lib_by(ty, names, mut seen)
+}
+
+priv fn Checker.is_lib_by(c: Checker, ty: u32, names: [str], mut seen: Set<u32>) -> bool {
     // What an interface extends may be an intersection that has a name.
-    if c.t.kinds[ty] is .Inter(items) { return items.any { i => c.is_lib_type(i, names) } }
+    if c.t.kinds[ty] is .Inter(items) {
+        for i in items {
+            if c.is_lib_by(i, names, mut seen) { return true }
+        }
+        return false
+    }
     let .Ref { sym, name, args } = c.t.kinds[ty] else { return false }
     if c.b.syms[sym].lib {
         for n in names {
@@ -99,8 +112,10 @@ pub fn Checker.is_lib_type(c: Checker, ty: u32, names: [str]) -> bool {
     }
     // roblox-ts does not look behind a generic interface.
     if args.len() > 0 { return false }
-    for base in c.bases.lookup(sym) ?? [] {
-        if c.is_lib_type(base, names) { return true }
+    let bases = c.bases.lookup(sym) ?? []
+    if c.forks(bases) && !seen.insert(ty) { return false }
+    for base in bases {
+        if c.is_lib_by(base, names, mut seen) { return true }
     }
     false
 }

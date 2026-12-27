@@ -156,7 +156,7 @@ priv fn Checker.path_key(mut c: Checker, a: syntax.Ast, id: u32) -> Option<str> 
         return .Some("$base.$name")
     }
     match a.nodes[id].data {
-        .Ident(_) => if c.b.of[id] == NO_SYM { .None } else { .Some("${c.b.of[id]}") }
+        .Ident(_) => if c.b.of[id] == NO_SYM { .None } else { .Some("${c.own_symbol(id)}") }
         .This => .Some("this")
         .Super => .Some("super")
         // A field stands for `this` and its name.
@@ -176,9 +176,7 @@ priv fn Checker.path_key(mut c: Checker, a: syntax.Ast, id: u32) -> Option<str> 
 /// The variable `x[i]` is indexed by, when nothing assigns it.
 priv fn Checker.fixed_index(c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
     let .Index { index, .. } = a.nodes[id].data else { return .None }
-    if !(a.nodes[index].data is .Ident(_)) || c.b.of[index] == NO_SYM { return .None }
-    let sym = c.b.of[index]
-    if c.is_const(sym) || (c.is_mutable(a, sym) && !c.is_assigned(sym)) { .Some(sym) } else { .None }
+    if a.nodes[index].data is .Ident(_) { c.fixed_name(a, index) } else { .None }
 }
 
 /// The property an access reads, a pattern's item takes or a parameter stands for.
@@ -255,6 +253,30 @@ pub fn Checker.is_undefined(c: Checker, a: syntax.Ast, id: u32) -> bool {
 
 pub fn Checker.is_const(c: Checker, sym: u32) -> bool { c.b.syms[sym].kind is .Const }
 
+/// The symbol of the name `id` itself. For an imported name that is the import, which TypeScript
+/// takes for no constant and no variable, whatever it stands for.
+pub fn Checker.own_symbol(c: Checker, id: u32) -> u32 {
+    let sym = c.b.of[id]
+    if sym == NO_SYM { sym } else { c.b.uses.lookup(id) ?? sym }
+}
+
+/// Whether `id` is the name of a `const`, and not one that imports it.
+pub fn Checker.is_own_const(c: Checker, id: u32) -> bool {
+    let sym = c.own_symbol(id)
+    sym != NO_SYM && c.is_const(sym)
+}
+
+/// The variable `id` names, when nothing ever changes it.
+priv fn Checker.fixed_name(c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    let sym = c.own_symbol(id)
+    if sym != NO_SYM && (c.is_const(sym) || (c.is_mutable(a, sym) && !c.is_assigned(sym))) { .Some(sym) } else { .None }
+}
+
+/// Whether two names are the same one. Two imports of one variable are not.
+priv fn Checker.is_same_name(c: Checker, one: u32, other: u32) -> bool {
+    c.b.of[one] != NO_SYM && c.b.of[one] == c.b.of[other] && c.own_symbol(one) == c.own_symbol(other)
+}
+
 /// The declaration or parameter that `sym` is, or whose pattern it is in.
 pub fn root_of(a: syntax.Ast, decl: u32) -> u32 {
     let at = decl
@@ -280,10 +302,7 @@ pub fn Checker.is_settled(c: Checker, a: syntax.Ast, sym: u32, at: u32) -> bool 
 pub fn Checker.is_constant_reference(c: Checker, a: syntax.Ast, id: u32) -> bool {
     match a.nodes[id].data {
         .This => true
-        .Ident(_) => {
-            let sym = c.b.of[id]
-            sym != NO_SYM && (c.is_const(sym) || (c.is_mutable(a, sym) && !c.is_assigned(sym)))
-        }
+        .Ident(_) => c.fixed_name(a, id) is .Some(_)
         .Member { object, .. } | .Index { object, .. } => c.is_constant_reference(a, object) && c.is_readonly_access(a, id)
         .ObjPat(items) | .ArrPat(items) => {
             let root = root_of(a, a.parent(id))
@@ -341,7 +360,7 @@ pub fn Checker.matches(mut c: Checker, a: syntax.Ast, source: u32, target: u32) 
             let sym = c.b.of[source]
             if sym == NO_SYM { return false }
             match a.nodes[target].data {
-                .Ident(_) => c.b.of[target] == sym
+                .Ident(_) => c.is_same_name(source, target)
                 .Decl { name, .. } => c.b.of[name] == sym
                 .PatItem { name, .. } => c.b.of[name] == sym
                 _ => false
@@ -359,8 +378,7 @@ pub fn Checker.matches(mut c: Checker, a: syntax.Ast, source: u32, target: u32) 
             let .Computed(by) = a.nodes[key].data else { return false }
             let .Index { index, .. } = a.nodes[target].data else { return false }
             if !(a.nodes[by].data is .Ident(_)) || !(a.nodes[index].data is .Ident(_)) { return false }
-            let sym = c.b.of[by]
-            sym != NO_SYM && c.is_const(sym) && c.b.of[index] == sym
+            c.is_own_const(by) && c.is_same_name(by, index)
         }
         .Paren(e) | .NonNull(e) => c.matches(a, e, target)
         .Satisfies { expr, .. } => c.matches(a, expr, target)
@@ -603,7 +621,7 @@ priv fn Checker.at_condition(mut c: Checker, q: Query, a: syntax.Ast, node: u32,
 /// `narrow` for the condition at a point. Every reference after a test walks past it, so what
 /// it says of a variable is kept, once the types in the test can no longer change.
 priv fn Checker.tested_type(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, node: u32, holds: bool) -> u32 {
-    let sym = if a.nodes[q.reference].data is .Ident(_) && q.reference != c.fl.item { c.b.of[q.reference] } else { NO_SYM }
+    let sym = if a.nodes[q.reference].data is .Ident(_) && q.reference != c.fl.item { c.own_symbol(q.reference) } else { NO_SYM }
     if sym == NO_SYM { return c.narrow(q, a, ty, node, holds) }
     if c.fl.tested.get_view(node) is .Some(known) {
         for i in 0..known.len() {
@@ -620,7 +638,7 @@ priv fn Checker.tested_type(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, no
 /// Whether the condition `id` compares or reads `sym` itself, and calls nothing.
 priv fn Checker.tests(c: Checker, a: syntax.Ast, id: u32, sym: u32) -> bool {
     match a.nodes[id].data {
-        .Ident(_) => c.b.of[id] == sym
+        .Ident(_) => c.own_symbol(id) == sym
         .Paren(e) | .NonNull(e) => c.tests(a, e, sym)
         .Unary { op: .Not | .Typeof, expr } => c.tests(a, expr, sym)
         .Member { object, .. } => c.tests(a, object, sym)

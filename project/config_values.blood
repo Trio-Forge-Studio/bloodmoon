@@ -1,0 +1,71 @@
+// Translated from TypeScript's commandLineParser.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace project
+
+// What a project file may say of single values, beside the plain ones in `config.blood`.
+
+/// Options that only the command line may have.
+const ONLY_COMMANDS: [str; 5] = ["help", "watch", "locale", "showConfig", "listFilesOnly"]
+/// Those of `tsc --build` that nothing else has.
+const ONLY_BUILDS: [str; 5] = ["verbose", "dry", "force", "clean", "stopBuildOnErrors"]
+/// Those `tsc --build` has as well. TypeScript says nothing when they stand beside `compilerOptions`.
+const COMMON: [str; 22] = [
+    "preserveWatchOutput", "listFiles", "explainFiles", "listEmittedFiles", "pretty", "traceResolution", "diagnostics",
+    "extendedDiagnostics", "generateCpuProfile", "generateTrace", "incremental", "declaration", "declarationMap",
+    "emitDeclarationOnly", "sourceMap", "inlineSourceMap", "noCheck", "noEmit", "assumeChangesOnlyAffectDirectDependencies",
+    "help", "watch", "locale"
+]
+
+/// What is wrong with `name` as an option of a project file, where it belongs to the command line.
+pub fn not_of_a_file(name: str) -> Option<(u32, str)> {
+    if one_of(ONLY_COMMANDS, name) { return .Some((6266, "Option '$name' can only be specified on command line.")) }
+    let lower = std.text.ascii_lower_str(name)
+    if lower == "build" { return .Some((6369, "Option '--build' must be the first command line argument.")) }
+    for o in ONLY_BUILDS {
+        if std.text.ascii_lower_str(o) == lower { return .Some((5093, "Compiler option '--$name' may only be used with '--build'.")) }
+    }
+    .None
+}
+
+/// Whether an error with this code is about an option's name, and not about its value.
+pub fn is_of_name(code: u32) -> bool { code == 5023 || code == 5025 || code == 5093 || code == 6266 || code == 6369 }
+
+/// Says what is wrong with the properties of the project file `t` itself, beside its lists and options.
+pub fn Problems.at_root(mut f: Problems, t: Tree) {
+    if t.root == 0 { return }
+    let .Object(props) = t.ast.nodes[t.root].data else { return }
+    let has_options = t.member(t.root, "compilerOptions") is .Some(_)
+    let first = true
+    for p in props {
+        let .Prop { key, value } = t.ast.nodes[p].data else { continue }
+        let .Some(name) = t.string(key) else { continue }
+        if name == "excludes" { f.at_value(t, key, 6114, "Unknown option 'excludes'. Did you mean 'exclude'?") }
+        if name == "compileOnSave" && !(t.ast.nodes[value].data is .True | .False | .Null) { f.at_value(t, value, 5024, "Compiler option 'compileOnSave' requires a value of type boolean.") }
+        if !has_options && first && is_option(name) && !one_of(COMMON, name) {
+            f.at_value(t, key, 6258, "'$name' should be set inside the 'compilerOptions' object of the config json file")
+            first = false
+        }
+    }
+}
+
+/// `paths` with its `$${configDir}` as the folder `main`, which only counts where a path begins with it.
+pub fn paths_in(main: str, given: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = given else { return given.clone() }
+    let all: Vec<str> = []
+    for i in 0..keys.len() {
+        let list = std.json.encode(values[i])
+        if values[i].is_array() {
+            let paths: Vec<str> = []
+            for n in 0..values[i].len() {
+                if values[i].at_view(n) is .Some(p) { paths.push(path_in(main, p)) }
+            }
+            list = "[${std.text.join(paths, ",")}]"
+        }
+        all.push("${std.json.encode(keys[i])}:$list")
+    }
+    std.json.Value.parse("{${std.text.join(all, ",")}}") catch { std.json.Bad { .. } => given.clone() }
+}
+
+priv fn path_in(main: str, given: std.json.Value) -> str {
+    let .Some(text) = given.as_str() else { return std.json.encode(given) }
+    std.json.encode(if std.text.ascii_lower_str(text).starts_with("$${configdir}") { rojo.join(main, text.replace("$${configDir}", ".")) } else { text })
+}
