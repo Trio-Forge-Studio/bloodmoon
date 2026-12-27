@@ -73,7 +73,9 @@ function digest(page) {
 	const seen = reached(page.source, new Map());
 	for (const f of ["sidebar.mjs", "markdown-pages.mjs"]) reached(path.join(site, "src/lib", f), seen);
 	const hash = createHash("sha256");
-	for (const f of [...seen.keys()].sort()) hash.update(`${path.relative(root, f).split(path.sep).join("/")}\0${seen.get(f)}\0`);
+	// By their names with `/`, or Windows would sort them in another way than Linux.
+	const named = [...seen].map(([f, text]) => [path.relative(root, f).split(path.sep).join("/"), text]).sort(([a], [b]) => (a < b ? -1 : 1));
+	for (const [name, text] of named) hash.update(`${name}\0${text}\0`);
 	return hash.digest("hex").slice(0, 16);
 }
 const mark = page => `// ${path.relative(root, page.source).split(path.sep).join("/")} ${digest(page)}`;
