@@ -160,8 +160,8 @@ priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u3
     let circled = false
     let settled = c.settle_all(a, ty, [], mut circled)
     if circled && c.f.own_promises.insert(ty) { c.report(node, 1062, "Type is referenced directly or indirectly in the fulfillment callback of its own 'then' method.") }
-    let lost = false
-    for part in c.sorted_parts(a, settled) {
+    let lost: Vec<str> = []
+    for part in c.t.parts(settled) {
         if c.awaits_param(a, part) && c.awaited_node(a) is .Some(alias) {
             let waiting = c.cond_type(a, alias, [part])
             if c.t.kinds[waiting] is .Cond { .. } { waiting = c.t.named_as(waiting, "Awaited", [part], c.b.lib_type("Awaited")) }
@@ -169,17 +169,23 @@ priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u3
             continue
         }
         if c.awaited_param(a, part) is .None && c.has_then(a, part) {
-            if !lost && !c.f.half_settled.contains(ty) {
-                let text = c.then_error(a, "Type of 'await' operand must either be a valid promise or must not contain a callable 'then' member.", part)
-                c.report(node, 1320, text)
-            }
-            lost = true
+            lost.push(c.then_error(a, "Type of 'await' operand must either be a valid promise or must not contain a callable 'then' member.", part))
             continue
         }
         out.push(part)
     }
-    if lost && c.t.is_union(ty) { let _ = c.f.half_settled.insert(ty) }
-    if lost && out.len() == 0 { ANY } else { c.t.union(out) }
+    c.report_then(node, 1320, lost, ty, out.len() > 0)
+    if lost.len() > 0 && out.len() == 0 { ANY } else { c.t.union(out) }
+}
+
+/// Reports what is wrong with the methods `then` of members of `ty`. Of errors that begin with the same line TypeScript
+/// keeps the first by its text. It says so once of a union if it `goes_on` with the other members.
+priv fn Checker.report_then(mut c: Checker, node: u32, code: u32, texts: Vec<str>, ty: u32, goes_on: bool) {
+    if texts.len() == 0 || c.f.half_settled.contains(ty) { return }
+    let sorted = texts.clone()
+    sorted.sort()
+    c.report(node, code, sorted[0].clone())
+    if goes_on && c.t.is_union(ty) { let _ = c.f.half_settled.insert(ty) }
 }
 
 /// Types `await expr`.
@@ -235,23 +241,19 @@ pub fn Checker.literals_wanted(mut c: Checker, a: syntax.Ast, sig: u32, wanted: 
 }
 
 /// What a promise can settle to of `ty`, which `whole` settles to. Reports `node`, if there is
-/// one, for what has a method `then`: of a union only the first time.
+/// one, for what has a method `then`.
 priv fn Checker.no_then(mut c: Checker, a: syntax.Ast, node: Option<u32>, ty: u32, whole: u32) -> u32 {
     let kept: Vec<u32> = []
-    let lost = false
-    for part in c.sorted_parts(a, ty) {
+    let lost: Vec<str> = []
+    for part in c.t.parts(ty) {
         if c.awaits_param(a, part) || c.awaited_param(a, part) is .Some(_) || !c.has_then(a, part) {
             kept.push(part)
             continue
         }
-        if node is .Some(at) && !lost && !c.f.half_settled.contains(whole) {
-            let text = c.then_error(a, "The return type of an async function must either be a valid promise or must not contain a callable 'then' member.", part)
-            c.report(at, 1058, text)
-        }
-        lost = true
+        lost.push(c.then_error(a, "The return type of an async function must either be a valid promise or must not contain a callable 'then' member.", part))
     }
-    if lost && c.t.is_union(whole) { let _ = c.f.half_settled.insert(whole) }
-    if !lost { ty } else if kept.len() == 0 { ANY } else { c.t.union(kept) }
+    if node is .Some(at) { c.report_then(at, 1058, lost, whole, kept.len() > 0) }
+    if lost.len() == 0 { ty } else if kept.len() == 0 { ANY } else { c.t.union(kept) }
 }
 
 /// What callers of `func` get when its body gives `ty`.
