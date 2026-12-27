@@ -66,7 +66,8 @@ pub fn Bound.note_expando(mut b: Bound, a: syntax.Ast, id: u32) {
     while a.nodes[first].data is .Member { object: inner, .. } { first = inner }
     if !(a.nodes[first].data is .Ident(_)) || b.uses.contains(first) { return }
     let root = b.of[first]
-    if root == NO_SYM || !(b.syms[root].kind is .Func | .Const | .Namespace) { return }
+    // Since TypeScript 7.1 a function gets none by way of its namespace: `names.f.x = 0`.
+    if root == NO_SYM || !(b.syms[root].kind is .Func | .Const) { return }
     let sym = if first == object { root } else { b.entity(a, object) }
     if sym == NO_SYM || !(b.syms[sym].kind is .Func | .Const) { return }
     let made = b.syms[sym].decls[0]
@@ -79,12 +80,18 @@ pub fn Bound.note_expando(mut b: Bound, a: syntax.Ast, id: u32) {
         let home = names_around(a, d, true)
         if home == near || home == far { is_beside = true }
     }
-    if !is_beside { return }
+    if !is_beside && !b.is_part_of(a, near, root) && !b.is_part_of(a, far, root) { return }
     b.expando_of.insert(left, sym)
     if !late && b.member_of(sym, name, .Value) is .Some(_) { return }
     let list = b.expandos.lookup(sym) ?? []
     list.push(left)
     b.expandos.insert(sym, move list)
+}
+
+/// Whether `place` is a part of the namespace that exports `sym`: `namespace N { f.x = 0; }`, with `f` in another part.
+priv fn Bound.is_part_of(b: Bound, a: syntax.Ast, place: u32, sym: u32) -> bool {
+    let .Namespace { name, .. } = a.nodes[place].data else { return false }
+    b.syms[sym].home != NO_SYM && b.of[name] == b.syms[sym].home
 }
 
 /// The assignments that declare the same property as `left`, in their order.

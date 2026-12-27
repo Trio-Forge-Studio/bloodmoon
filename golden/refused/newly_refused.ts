@@ -11,15 +11,15 @@ for (const x of [1, 2]) class A { v = x; }
 for (let i = 0; i < 2; i++) class A { v = i; }
 for (const [a, b] of pairs({ x: 1 })) class A { v = b; k = a; }
 export function f() { if (go) class A { m() { return new A(); } } else print("x"); return 1; }
-declare namespace app { function foo(): void; } app.foo.bar = (function () { return 1; })(); app.foo(); // missed: comes last in step 5
-namespace real { export function foo() {} } real.foo(); real.foo.bar = 1; real.foo.bar = 2; real.foo(); // missed: comes last in step 5
-namespace real { export namespace In { export function g() {} } } real.In.g.deep = 1; real.In.g(); // missed: comes last in step 5
-namespace deep { export const before = () => In.g(); export namespace In { export function g() {} } In.g(); } deep.In.g.z = 1; deep.In.g(); // missed: comes last in step 5
-namespace used { export function foo() {} } const early = () => used.foo(); early(); used.foo.count = 1; // missed: comes last in step 5
-namespace plain { export function foo() {} } if (plain.foo) { plain.foo.inner = 1; } plain.foo(); // missed: comes last in step 5
-namespace chained { export function foo() {} } let other = 1; other = chained.foo.first = 2; print(other); // missed: comes last in step 5
-namespace wrapped { export function foo() {} } (wrapped.foo.first = 2); // missed: comes last in step 5
-namespace blocks { export function foo() {} } { blocks.foo.first = 2; blocks.foo(); } // missed: comes last in step 5
+declare namespace app { function foo(): void; } app.foo.bar = (function () { return 1; })(); app.foo();
+namespace real { export function foo() {} } real.foo(); real.foo.bar = 1; real.foo.bar = 2; real.foo();
+namespace real { export namespace In { export function g() {} } } real.In.g.deep = 1; real.In.g();
+namespace deep { export const before = () => In.g(); export namespace In { export function g() {} } In.g(); } deep.In.g.z = 1; deep.In.g();
+namespace used { export function foo() {} } const early = () => used.foo(); early(); used.foo.count = 1;
+namespace plain { export function foo() {} } if (plain.foo) { plain.foo.inner = 1; } plain.foo();
+namespace chained { export function foo() {} } let other = 1; other = chained.foo.first = 2; print(other);
+namespace wrapped { export function foo() {} } (wrapped.foo.first = 2);
+namespace blocks { export function foo() {} } { blocks.foo.first = 2; blocks.foo(); }
 const enum Half { Pair = "\uD83D" + "\uDE00" } const same: Half.Pair extends "😀" ? true : false = true; print(same); // missed: comes last in step 5
 type Called = { c: (by: number) => void; d?: boolean }; type Kind = { kind?: "y"; e?: unknown }; function both<T extends { d: number } | { e: "x"; d: 1 }>(what: T & (Called | Kind)): T { return what; } const made = both({ kind: "y", d: 1, c: (v) => print(v + 1) }); made.c(1); // missed: comes last in step 5
 type Called = { c: (by: number) => void; d?: boolean }; type Kind = { kind?: "y"; e?: unknown }; function both<T extends { d: number } | { e: "x"; d: 1 }>(what: T & (Called | Kind)): T { return what; } const made = both({ d: 1, c: (v) => print(v + 2) }); made.c(1); // missed: comes last in step 5

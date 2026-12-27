@@ -49,7 +49,7 @@ interface F { (): void; o: { a: number }; p?: (n: number) => number } const f: F
 interface F { (): void; o: number; p: number } const f: F = () => {}; f[key] = 1;
 function f() {} { const key = "inner"; f[key] = 1; { f[other] = 1; } } function g() { f[E.B] = 1; } print(f.inner);
 function outer<T>(v: T) { const f = () => f[key]; f[key] = v; return f; } const a: string = outer(1).o; const b: string = outer(1)();
-namespace N { export function f() {} export const k = "k"; f[k] = 1; } N.f[key] = "a"; const a: string = N.f.k; const b: number = N.f.o; // differs: as TypeScript 7.1 judges it
+namespace N { export function f() {} export const k = "k"; f[k] = 1; } N.f[key] = "a"; const a: string = N.f.k; const b: number = N.f.o;
 function f() {} namespace f { export let o = 1; } f[key] = "a";
 function f() {} namespace f { export const x = 1; } f[key] = "a";
 function f() {} f[key] = 1; f[key] = 2; delete f[key]; const { o, [other]: q } = f; const a: string = o; // wording: as TypeScript 7.1 says it
