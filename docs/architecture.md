@@ -265,7 +265,7 @@ which place each part of the declarations is from, by TypeScript or by a `.d.ts.
 
 ## TypeScript 7.1
 
-This is the target since 0.1.0-alpha.9. roblox-ts can't run on TypeScript 7, so two are asked:
+This is the target after 0.1.0-alpha.8. roblox-ts can't run on TypeScript 7, so two are asked:
 
 | Question | Asked of |
 |---|---|
