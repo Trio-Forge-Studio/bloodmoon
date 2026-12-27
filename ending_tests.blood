@@ -1,0 +1,55 @@
+namespace bloodmoon
+
+// Another program at the output between the last write of a build and its end, as a formatter or a tool
+// that syncs may be.
+
+/// What the other program does.
+priv enum Meddling { Changes, Empties, Removes, Adds, AddsFolder }
+
+/// Does it to `out/2/m20.luau` once the build has written all its output and begins with its notes.
+layer Meddled(move done: std.sync.Shared<std.sync.Mutex<bool>>, what: Meddling): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if !path.ends_with(".files") { return std.sys.Fs.open(path, how)? }
+        let was = std.sync.Shared.with_mutex(done) { mut d => std.mem.replace(mut d, true) }
+        let at = "$MANY/out/2/m20.luau"
+        if !was {
+            match what {
+                .Changes => std.sys.write_text(at, "-- formatted\n")?
+                .Empties => std.sys.write_text(at, "")?
+                .Removes => std.sys.Fs.remove(at)?
+                .Adds => std.sys.write_text("$MANY/out/2/stray.luau", "-- stray\n")?
+                .AddsFolder => {
+                    std.sys.Fs.make_dir_all("$MANY/out/strays")?
+                    std.sys.write_text("$MANY/out/strays/stray.luau", "-- stray\n")?
+                }
+            }
+        }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+test "what another program does to the output before a build ends is mended by the next one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let shared = installed()?
+        for what in [Meddling.Changes, Meddling.Empties, Meddling.Removes, Meddling.Adds, Meddling.AddsFolder] {
+            // The next build has nothing else to do, or one other file.
+            for is_edited in [false, true] {
+                provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test } {
+                    lay_many("old")?
+                    let done = std.sync.Shared.new_mutex<bool>(false)
+                    let first = provide { Meddled(done.share(), what) } { build_many(shared) }
+                    let is_done = std.sync.Shared.with_mutex(done) { mut d => std.mem.replace(mut d, true) }
+                    assert first.is_ok && is_done
+                    std.sync.Shared.release_mutex(move done)
+                    if is_edited { put("$MANY/src/0/m1.ts", "export const a = \"old 1\";\nexport const b = 2;\n")? }
+                    let next = build_many(shared)
+                    assert next.is_ok && !next.text.contains("nothing has changed since the last build") && is_whole("old")?
+                    assert !std.sys.Fs.exists("$MANY/out/2/stray.luau")? && !std.sys.Fs.exists("$MANY/out/strays/stray.luau")?
+                    assert std.sys.Fs.read_text("$MANY/out/0/m1.luau")?.contains("local b = 2") == is_edited
+                    assert build_many(shared).text.contains("nothing has changed since the last build")
+                }
+            }
+        }
+    }
+}

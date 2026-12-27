@@ -353,8 +353,10 @@ Rules that need types say nothing of declaration files (`.d.ts`), as the compile
 | `@typescript-eslint/restrict-plus-operands` | off | yes | | `allowAny`, `allowBoolean`, `allowNullish`, `allowNumberAndString`, `allowRegExp`, `skipCompoundAssignments` |
 | `@typescript-eslint/restrict-template-expressions` | off | yes | | `allowAny`, `allowArray`, `allowBoolean`, `allowNever`, `allowNullish`, `allowNumber`, `allowRegExp` |
 | `@typescript-eslint/return-await` | off | yes | yes | `"in-try-catch"`, `"always"`, `"never"` or `"error-handling-correctness-only"` |
+| `@typescript-eslint/strict-boolean-expressions` | off | yes | | see below |
 | `@typescript-eslint/switch-exhaustiveness-check` | off | yes | | `allowDefaultCaseForExhaustiveSwitch`, `considerDefaultExhaustiveForUnions`, `defaultCaseCommentPattern`, `requireDefaultForNonUnion` |
 | `@typescript-eslint/triple-slash-reference` | error | | | `lib`, `path`, `types` |
+| `array-callback-return` | off | | | `allowImplicit`, `allowVoid`, `checkForEach` |
 | `curly` | off | | yes | `"all"`, `"multi"`, `"multi-line"` or `"multi-or-nest"`, and `"consistent"` |
 | `dot-notation` | off | | yes | `allowKeywords`, `allowPattern` |
 | `for-direction` | error | | | |
@@ -444,11 +446,27 @@ options, and `prefer-import` for `types`.
 
 `allow` of `@typescript-eslint/no-require-imports` and `@typescript-eslint/no-var-requires` is refused, as it is a list
 of regular expressions. In `errorClassNames` of `preserve-caught-error` only names are taken, not objects. What
-`no-prototype-builtins`, `no-unsafe-enum-comparison`, `prefer-nullish-coalescing`, `prefer-optional-chain`,
-`preserve-caught-error`, `switch-exhaustiveness-check` and `use-isnan` suggest in an editor is not shown.
+`array-callback-return`, `no-prototype-builtins`, `no-unsafe-enum-comparison`, `prefer-nullish-coalescing`,
+`prefer-optional-chain`, `preserve-caught-error`, `strict-boolean-expressions`, `switch-exhaustiveness-check` and
+`use-isnan` suggest in an editor is not shown.
 
 `ignorePrimitives` of `prefer-nullish-coalescing` is `true`, or an object with `bigint`, `boolean`, `number` and `string`.
-`allowRuleToRunWithoutStrictNullChecksIKnowWhatIAmDoing` changes nothing here: `strictNullChecks` is always on.
+`allowRuleToRunWithoutStrictNullChecksIKnowWhatIAmDoing`, which `strict-boolean-expressions` has too, changes nothing here:
+`strictNullChecks` is always on.
+
+`@typescript-eslint/strict-boolean-expressions` takes `allowAny`, `allowEnum`, `allowNullableBoolean`, `allowNullableEnum`,
+`allowNullableNumber`, `allowNullableObject`, `allowNullableString`, `allowNumber` and `allowString`. As there,
+`allowNullableObject`, `allowNumber` and `allowString` are true when nobody says, and the others false. The real one says of a
+value of the type `{}` that "the condition is always true". That is wrong, as it may be `0` or `""`, and
+`roblox-ts/lua-truthiness` says so. With both on for a file, here only the second speaks at such an expression, also where
+a comment silences it:
+
+```ts
+declare const value: {};
+if (value) print(1); // only roblox-ts/lua-truthiness
+```
+
+Every other report of the rule stays, and without `lua-truthiness` this one does too.
 
 The compiler refuses to read a member of an `any` itself, linter or not. What `no-unsafe-member-access` adds is the
 writing of one: `loose.a = 1`.

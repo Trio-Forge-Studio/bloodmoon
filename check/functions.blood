@@ -494,7 +494,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
         for p in params {
             if c.i.mode & INFERRING == 0 { c.tell_circled(p) }
             if !c.i.untyped.contains(p) { continue }
-            for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
+            c.report_untyped(a, p)
         }
         c.wait(id)
         return ty
@@ -511,7 +511,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
         if a.nodes[name].data is .This {
             let known = is_held_function(a, id) || (model is .Some(m) && c.t.sigs[m].this_ty is .Some(_))
             if ty is .None && !known {
-                for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
+                c.report_untyped(a, p)
             }
             continue
         }
@@ -554,7 +554,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
             }
             if c.i.mode & INFERRING == 0 { c.tell_circled(p) }
             let _ = c.i.untyped.insert(p)
-            for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
+            c.report_untyped(a, p)
             continue
         }
         let _ = c.f.circled.remove(p)
@@ -894,7 +894,10 @@ priv fn name_place(a: syntax.Ast, func: u32) -> Option<(u32, Option<(u32, u32)>,
     if a.nodes[func].data is .Func { name: .Some(name), .. } {
         at = name
     } else {
-        match a.nodes[a.parent(func)].data {
+        // The getter of an object literal stands in what roblox-ts refuses.
+        let up = a.parent(func)
+        if a.nodes[up].data is .Refused { .. } && a.is_getter(a.parent(up)) is .Some(_) { up = a.parent(up) }
+        match a.nodes[up].data {
             .Prop { key, .. } | .MethodDef { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => { at = key }
             .PatItem { name, .. } => { at = name }
             .Decl { name, .. } if a.nodes[name].data is .Ident(_) => { at = name }
