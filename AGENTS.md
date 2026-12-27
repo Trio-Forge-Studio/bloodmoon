@@ -38,6 +38,7 @@ node golden/public.mjs NAME   # a public project, by both compilers; without NAM
 node golden/typescript.mjs NAME   # TypeScript's own tests whose path has NAME, by both compilers; the queue runs all, with --check
 node golden/run.mjs           # run the fixtures: their Luau must print what JavaScript prints
 node golden/dealt.mjs EXE     # several cores, with the files dealt to them at random, give what one gives
+node golden/broken.mjs EXE    # programs broken at random: the compiler must always end by itself. With a --dev build it says where not
 node benchmark/check.mjs      # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte
 blood test                    # unit tests and golden comparisons
 blood check && blood lint     # before every pull request

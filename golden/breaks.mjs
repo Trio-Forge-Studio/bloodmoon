@@ -1,0 +1,155 @@
+// Ways to break a TypeScript program at random, and to make a broken one smaller, for `broken.mjs`.
+import path from "node:path";
+import { createRequire } from "node:module";
+
+const ts = createRequire(path.join(import.meta.dirname, "../oracle/package.json"))("typescript");
+
+const parse = (text, isTsx) => ts.createSourceFile(isTsx ? "a.tsx" : "a.ts", text, ts.ScriptTarget.ESNext, true);
+const cut = (text, from, to, by = "") => text.slice(0, from) + by + text.slice(to);
+
+/** Every node of a tree that says something, and every list of nodes in it, each with its tree. */
+function parts(tree) {
+	const nodes = [];
+	const lists = [];
+	const visit = node => {
+		if (node.end > node.getStart(tree)) nodes.push(node);
+		ts.forEachChild(node, visit, list => {
+			if (list.length > 0) lists.push(list);
+			list.forEach(visit);
+		});
+	};
+	visit(tree);
+	return { nodes: nodes.slice(1), lists };
+}
+/** The tokens of a tree, in order. */
+function tokens(tree) {
+	const out = [];
+	const visit = node => {
+		const children = node.getChildren(tree);
+		if (children.length > 0) return children.forEach(visit);
+		if (node.end > node.getStart(tree)) out.push([node.getStart(tree), node.end]);
+	};
+	visit(tree);
+	return out;
+}
+/** `text` without the node at `i` of a list, and without a comma beside it. */
+function without(text, tree, list, i) {
+	const start = list[i].getStart(tree);
+	const after = /^\s*,/.exec(text.slice(list[i].end));
+	if (after) return cut(text, start, list[i].end + after[0].length);
+	const before = /,\s*$/.exec(text.slice(0, start));
+	return cut(text, start - (before && i > 0 ? before[0].length : 0), list[i].end);
+}
+const swapped = (text, [a, b], [c, d]) => text.slice(0, a) + text.slice(c, d) + text.slice(b, c) + text.slice(a, b) + text.slice(d);
+
+/** What a node may do without, with the token before it that goes along. */
+const SPARE = { type: /(:|=>|=|\bis|\bas|\bsatisfies)\s*$/, initializer: /=\s*$/, constraint: /\b(extends|in)\s*$/, default: /=\s*$/, body: /$/, name: /$/, expression: /$/, questionToken: /$/, exclamationToken: /$/, dotDotDotToken: /$/, asteriskToken: /$/, qualifier: /$/, moduleSpecifier: /$/, propertyName: /$/, elseStatement: /\belse\s*$/, thisArg: /$/ };
+const WORDS = [["const", "let", "var"], ["interface", "class", "enum", "namespace"], ["extends", "implements"], ["get", "set"], ["export", "declare", "import"], ["public", "private", "static", "abstract", "readonly"], ["keyof", "typeof", "unique"], ["string", "number", "never", "any", "undefined", "this"], ["return", "yield", "await", "throw"], ["break", "continue"], ["for", "while", "if"], ["in", "of"], ["true", "null"], ["super", "this"]];
+
+/** The ways: each makes another text of `text`, or nothing when there is nothing of its kind. */
+const ways = ({ below, pick }) => {
+	const ofTokens = change => (text, tree) => {
+		const all = tokens(tree);
+		return all.length < 3 ? undefined : change(text, all, below(all.length - 1));
+	};
+	const ofLists = (least, change) => (text, tree, { lists }) => {
+		const some = lists.filter(l => l.length >= least);
+		if (some.length === 0) return undefined;
+		const list = pick(some);
+		return change(text, tree, list, below(list.length - least + 1));
+	};
+	const another = is => (text, tree, { nodes }) => {
+		const some = nodes.filter(is);
+		if (some.length < 2) return undefined;
+		const [a, b] = [pick(some), pick(some)];
+		return cut(text, a.getStart(tree), a.end, b.getText(tree));
+	};
+	const isValue = n => ts.isExpression(n) && !(ts.isIdentifier(n) && n.parent.name === n) && !ts.isExpressionWithTypeArguments(n);
+	const isType = n => ts.isTypeNode(n) && !ts.isExpressionWithTypeArguments(n);
+	return {
+		"a token left out": ofTokens((text, all, i) => cut(text, ...all[i])),
+		"a token twice": ofTokens((text, all, i) => cut(text, all[i][1], all[i][1], ` ${text.slice(...all[i])}`)),
+		"two tokens swapped": ofTokens((text, all, i) => swapped(text, all[i], all[i + 1])),
+		"another word": text => {
+			const found = [...text.matchAll(/\b[a-z]+\b/g)].filter(m => WORDS.some(w => w.includes(m[0])));
+			if (found.length === 0) return undefined;
+			const m = pick(found);
+			return cut(text, m.index, m.index + m[0].length, pick(WORDS.find(w => w.includes(m[0]))));
+		},
+		"cut off": text => text.slice(0, below(text.length)),
+		"another name at its declaration": (text, tree, { nodes }) => {
+			const some = nodes.filter(n => ts.isIdentifier(n) && n.parent.name === n && !ts.isPropertyAccessExpression(n.parent));
+			if (some.length === 0) return undefined;
+			const one = pick(some);
+			return cut(text, one.getStart(tree), one.end, below(3) === 0 ? pick(some).text : `${one.text}Z`);
+		},
+		"another name": another(ts.isIdentifier),
+		"a part taken away": (text, tree, { nodes }) => {
+			const some = nodes.flatMap(n => Object.keys(SPARE).filter(k => n[k]?.end > n[k]?.pos && n[k].parent === n).map(k => [k, n[k]]));
+			if (some.length === 0) return undefined;
+			const [key, one] = pick(some);
+			const start = one.getStart(tree);
+			return cut(text, start - (SPARE[key].exec(text.slice(0, start))?.[0].length ?? 0), one.end);
+		},
+		"no modifier": (text, tree, { nodes }) => {
+			const some = nodes.filter(ts.isModifier);
+			if (some.length === 0) return undefined;
+			const one = pick(some);
+			return cut(text, one.getStart(tree), one.end);
+		},
+		"one of a list left out": ofLists(1, without),
+		"one of a list twice": ofLists(1, (text, tree, list, i) => cut(text, list[i].end, list[i].end, `${/^\s*,|,\s*$/.test(text.slice(list[i].end)) || ts.isParameter(list[i]) || (ts.isExpression(list[i]) && list[i].parent.arguments === list) ? "," : ""}\n${list[i].getText(tree)}`)),
+		"two of a list swapped": ofLists(2, (text, tree, list, i) => swapped(text, [list[i].getStart(tree), list[i].end], [list[i + 1].getStart(tree), list[i + 1].end])),
+		"another value": another(isValue),
+		"another type": another(isType),
+		"another member": another(n => ts.isClassElement(n) || ts.isTypeElement(n)),
+		"another statement": another(n => ts.isStatement(n) && !ts.isBlock(n)),
+	};
+};
+// What does not parse is hardly checked, so those that mostly parse come more often.
+const RARE = new Set(["a token left out", "a token twice", "two tokens swapped", "cut off"]);
+
+/** Breaks `text` in one to three places: `[text, what was done]`. */
+export function broken(chance, text, isTsx = false) {
+	const all = ways(chance);
+	const names = Object.keys(all).flatMap(n => (RARE.has(n) ? [n] : [n, n, n]));
+	const done = [];
+	for (let n = 1 + chance.below(3), tries = 0; n > 0 && tries < 20; tries++) {
+		const name = chance.pick(names);
+		const tree = parse(text, isTsx);
+		const next = all[name](text, tree, parts(tree));
+		if (next === undefined || next === text) continue;
+		text = next;
+		done.push(name);
+		n--;
+	}
+	return [text, done.join(", ")];
+}
+
+/** Smaller texts than `text` that may still go wrong the same way, those that lose the most first. */
+export function smaller(text, isTsx = false) {
+	const out = new Set();
+	const lines = text.split("\n");
+	for (let size = lines.length >> 1; size >= 1; size >>= 1) {
+		for (let at = 0; at < lines.length; at += size) out.add([...lines.slice(0, at), ...lines.slice(at + size)].join("\n"));
+	}
+	const tree = parse(text, isTsx);
+	const { nodes, lists } = parts(tree);
+	for (const list of lists) for (let i = 0; i < list.length; i++) out.add(without(text, tree, list, i));
+	for (const node of nodes) {
+		const start = node.getStart(tree);
+		const before = /(:|=>|=|\bextends|\bin|\belse|\?|!|\.\.\.)\s*$/.exec(text.slice(0, start));
+		out.add(cut(text, start, node.end));
+		if (before) out.add(cut(text, start - before[0].length, node.end));
+		// A node in the place of the one around it.
+		ts.forEachChild(node, child => void out.add(cut(text, start, node.end, child.getText(tree))));
+		if (ts.isBlock(node)) out.add(cut(text, start, node.end, text.slice(start + 1, node.end - 1)));
+		if (ts.isExpression(node) && node.end - start > 1) out.add(cut(text, start, node.end, "0"));
+		if (ts.isTypeNode(node) && node.end - start > 3) out.add(cut(text, start, node.end, "any"));
+		if (ts.isIdentifier(node) && node.text.length > 2) {
+			const short = "abcdefghijklmnopqrstuvwxyz".split("").find(l => !new RegExp(`\\b${l}\\b`).test(text));
+			if (short) out.add(text.replaceAll(new RegExp(`\\b${node.text.replaceAll("$", "\\$")}\\b`, "g"), short));
+		}
+	}
+	return [...out].filter(t => t.length < text.length).sort((a, b) => a.length - b.length);
+}
