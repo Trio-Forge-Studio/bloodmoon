@@ -445,6 +445,9 @@ build, then memory.
 - The packages' declarations parsed in two parts at once, 2026-12-27: no gain on Linux. Against 8545cbca, three cores, 40 turns by the clock: small -3.9 %
   (-7.8 to +4.4), medium +1.3 % (-4.5 to +5.0); peak memory +4.3 and +4.7 %, instructions +0.5 and +0.25 %. With one core nothing changes. Same Luau.
   Windows is not measured. The branch is `packages-in-two-parts`.
+- Each `package.json` read once in a build (#651), 2026-12-27: right, but dropped. Reads up to the first Luau 101 to 17 on small and medium, instructions -0.05
+  and -0.03 %. By the clock on Windows, 80 rounds: small -2.0 ms (-5.2 to +1.7), medium -5.0 (-10.2 to -0.1), the same program again +0.5 and -2.5. The bar was
+  3 ms on both.
 - Writing the 2,401 files of large, with a small C program of its own, ext4, 11 runs, medians: 95 ms on one thread, 108 on two, 109 on
   four, with 95, 170 and 231 ms of CPU. So several threads gain nothing. Written to names beside them first and renamed at the end,
   the renames take 36: at best 59 ms less, if a core is free to write while files are still lowered, and 36 more on one core.
