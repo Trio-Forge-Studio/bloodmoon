@@ -40,15 +40,42 @@ pub fn lower_untouched(p: Program, move checker: check.Checker, changed: Map<str
 /// The files of `a` that every file sees something of, in the order of the program.
 pub fn seen_by_all(a: syntax.Ast) -> Vec<str> { [a.files[i].path.clone() for i in a.in_program() if is_seen_by_all(a, i)] }
 
+/// What the Luau that the first checker made hangs on, beside the files it is made of.
+pub struct Stood {
+    /// The files that every file sees something of, as [[seen_by_all]] has them.
+    seen: Vec<str> = []
+    /// All files, in the order of the program.
+    files: Vec<str> = []
+}
+
+pub fn Stood.of(a: syntax.Ast) -> Stood { Stood { seen: seen_by_all(a), files: [a.files[i].path.clone() for i in a.in_program()] } }
+
+/// Whether the files of `a` that were there before stand in the same order among themselves, but for those at `anew`. An import
+/// that a transform adds can bring a package forward, and types that nothing else tells apart are sorted by where their files stand.
+/// A new file between the others turns nothing round.
+priv fn Stood.stands_in(was: Stood, a: syntax.Ast, anew: Set<u64>) -> bool {
+    let places: Map<str, u64> = Map.new()
+    for n in 0..was.files.len() { places.insert(was.files[n].clone(), n) }
+    let last: u64 = 0
+    for i in a.in_program() {
+        if anew.contains(i) { continue }
+        let .Some(at) = places.lookup(a.files[i].path) else { continue }
+        if at < last { return false }
+        last = at
+    }
+    true
+}
+
 /// The Luau of the files of `p` in `order`, of which `early` has some. Nothing when anything is
-/// to be said of the others, or when what every file sees is not `seen`, as where `early` came from.
-/// The files only some see may come in another order: those of `early` see the same.
-pub fn lower_rest(p: Program, order: Vec<u64>, early: Map<str, str>, seen: Vec<str>, router: Router, options: Options, w: Stopwatch, mut held: Held) -> Option<Vec<Lowered>> needs { std.sys.Clock } {
-    if p.ast.problems.len() > 0 || seen_by_all(p.ast) != seen { return .None }
+/// to be said of the others, or when what `early` hangs on is not as it `stood`.
+pub fn lower_rest(p: Program, order: Vec<u64>, early: Map<str, str>, stood: Stood, router: Router, options: Options, w: Stopwatch, mut held: Held) -> Option<Vec<Lowered>> needs { std.sys.Clock } {
+    if p.ast.problems.len() > 0 || seen_by_all(p.ast) != stood.seen { return .None }
     let rest: Vec<u64> = []
     for i in order {
         if !early.contains(p.ast.files[i].path) { rest.push(i) }
     }
+    // Nobody but these leads to what the transform changed.
+    if !stood.stands_in(p.ast, set_of(rest)) { return .None }
     let checker = check_timed(p.ast, rest, false, w)
     if checker.diags.len() > 0 { return .None }
     let out: Vec<Lowered> = []
@@ -79,4 +106,22 @@ pub fn Held.may_keep(held: Held, c: Config, o: Outputs, p: Program, translator: 
         if !there.contains(rojo.key(translator.output(p.ast.files[i].path))) { return false }
     }
     true
+}
+
+test "files that were there before stand in the same order or not" {
+    let a = syntax.Ast.new()
+    for path in ["/a.ts", "/b.ts", "/c.ts", "/d.ts"] { a = syntax.parse_file(move a, path, "export {};\n")? }
+    let was = Stood { files: ["/a.ts", "/b.ts", "/d.ts", "/gone.ts"] }
+    let none: Set<u64> = Set.new()
+    // A new file between them, and one at the end.
+    a.program = [0, 2, 1, 3]
+    assert was.stands_in(a, none)
+    a.program = [0, 1, 3, 2]
+    assert was.stands_in(a, none)
+    a.program = [1, 0, 2, 3]
+    assert !was.stands_in(a, none)
+    // One that is made again does not count.
+    let anew: Set<u64> = Set.new()
+    let _ = anew.insert(0)
+    assert was.stands_in(a, anew)
 }
