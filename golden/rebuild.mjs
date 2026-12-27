@@ -391,6 +391,19 @@ function edit(dir, first, cases, n, isWrong, given) {
 			return the(one);
 		},
 	];
+	// An import that brings no name along: it has a part only in the order of the files, by which some types are sorted.
+	const mute = /^import type \{\} from "[^"]+";\n/gm;
+	const leads = () => {
+		const f = pick(code);
+		const to = pick([...code, ...declared].filter(t => t !== f && (!t.startsWith("node_modules/") || /\/index\.d\.ts$/.test(t))).concat(f));
+		if (to === f) return ["nothing", () => {}];
+		const way = to.startsWith("node_modules/") ? to.slice("node_modules/".length).replace(/\/index\.d\.ts$/, "") : path.posix.relative(path.posix.dirname(f), to.replace(/(\/index)?(\.d)?\.tsx?$/, ""));
+		const line = `import type {} from "${way === "" ? "." : to.startsWith("node_modules/") || way.startsWith(".") ? way : `./${way}`}";\n`;
+		// Before the other imports it says most.
+		const text = all.get(f);
+		return below(3) > 0 ? [`${f} leads to ${to} first`, put(f, line + text)] : [`${f} leads to ${to} last`, put(f, `${text}\n${line}`)];
+	};
+	const leadsNoMore = () => (code.some(f => all.get(f).match(mute)) ? swap("no such import", mute, () => "") : leads());
 	// What other files see of one: a type, a name, or what a function gives.
 	const seen = [
 		() => swap("another type", /\b(number|string|boolean)\b/g, () => pick(["number", "string", "boolean", "unknown"])),
@@ -418,7 +431,8 @@ function edit(dir, first, cases, n, isWrong, given) {
 			for (const f of texts) if (f.startsWith("node_modules/") && !first.has(f)) gone(f)(side);
 		}];
 	}
-	return pick(below(2) === 0 ? seen : kinds)();
+	const which = below(5);
+	return pick(which < 2 ? seen : which < 4 ? kinds : [leads, leads, leadsNoMore])();
 }
 
 let wrong = 0;

@@ -177,6 +177,11 @@ checker that read the source for Flamework lowers those files before the program
 and only the others are checked anew (`project/first.blood`). Anything to say, or another set of
 files that every file sees, and the whole program is checked again instead.
 
+Two types that nothing else tells apart come in the order of their files, which any import can change. The
+checker notes the files it told apart so, two and two (`Checker.file_pairs`), and `Past.pairs` keeps them, those of
+all checkers and of the builds before (`project/pairs.blood`). When one pair stands the other way round, every file is made.
+What sorts by where something is declared has to go through `Orders.compare_places` or `Checker.props_in_order`, or note its pairs itself.
+
 What a new pass takes from outside the files it is given has to join `past_of`.
 
 `project/steps.blood` is `--verbose`. The build notes its steps in `Held.steps`, each with how many

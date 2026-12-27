@@ -6,8 +6,8 @@ namespace project
 
 /// The Luau of the files of `p` that a transform left alone, with all they reach, by path.
 /// `checker` read `p` for it, and `changed` has what it changed. Empty when one of those files
-/// has something to say, which a whole compile says.
-pub fn lower_untouched(p: Program, move checker: check.Checker, changed: Map<str, str>, router: Router, options: Options, w: Stopwatch) -> Map<str, str> needs { std.sys.Clock } {
+/// has something to say, which a whole compile says. `pairs` gets those the Luau hangs on.
+pub fn lower_untouched(p: Program, move checker: check.Checker, changed: Map<str, str>, router: Router, options: Options, w: Stopwatch, mut pairs: Set<(str, str)>) -> Map<str, str> needs { std.sys.Clock } {
     let out: Map<str, str> = Map.new()
     let importers: Vec<Vec<u64>> = [[] for _ in p.ast.files]
     let next: Vec<u64> = []
@@ -34,6 +34,7 @@ pub fn lower_untouched(p: Program, move checker: check.Checker, changed: Map<str
         out.insert(p.ast.files[i].path.clone(), done.code.clone())
         checker = move done.checker
     }
+    join_pairs(mut pairs, pairs_of(checker, p.ast))
     out
 }
 
@@ -67,8 +68,8 @@ priv fn Stood.stands_in(was: Stood, a: syntax.Ast, anew: Set<u64>) -> bool {
 }
 
 /// The Luau of the files of `p` in `order`, of which `early` has some. Nothing when anything is
-/// to be said of the others, or when what `early` hangs on is not as it `stood`.
-pub fn lower_rest(p: Program, order: Vec<u64>, early: Map<str, str>, stood: Stood, router: Router, options: Options, w: Stopwatch, mut held: Held) -> Option<Vec<Lowered>> needs { std.sys.Clock } {
+/// to be said of the others, or when what `early` hangs on is not as it `stood`. `pairs` are those of the first checker.
+pub fn lower_rest(p: Program, order: Vec<u64>, early: Map<str, str>, stood: Stood, pairs: Set<(str, str)>, router: Router, options: Options, w: Stopwatch, mut held: Held) -> Option<Worked> needs { std.sys.Clock } {
     if p.ast.problems.len() > 0 || seen_by_all(p.ast) != stood.seen { return .None }
     let rest: Vec<u64> = []
     for i in order {
@@ -92,8 +93,11 @@ pub fn lower_rest(p: Program, order: Vec<u64>, early: Map<str, str>, stood: Stoo
         out.push(Lowered { file: i, text: done.code.clone(), diags: [], warnings: done.warnings.clone() })
         checker = move done.checker
     }
+    // One that turned tells of files that were made again.
+    let all = standing(pairs, p.ast)
+    join_pairs(mut all, pairs_of(checker, p.ast))
     held.leave(move checker)
-    .Some(out)
+    .Some(Worked { files: move out, pairs: move all })
 }
 
 /// Whether the last build's Luau of every file of `p` is there, so that only what a change

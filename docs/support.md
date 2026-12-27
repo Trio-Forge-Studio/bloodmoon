@@ -190,9 +190,31 @@ Bloodmoon refuses those.
   file adds to with `declare module`. When such an edit makes a file wrong that
   nobody saved, roblox-ts finds 0 errors and goes on, and Bloodmoon says the error. With
   `assumeChangesOnlyAffectDirectDependencies`, roblox-ts leaves also the files that import the edited
-  one through another; Bloodmoon makes them again. In everything else, a build after an edit
-  gives what roblox-ts gives after the same edit, such as the order of `t.literal("b", "a")`, where
-  its full build may have another.
+  one through another; Bloodmoon makes them again.
+- On purpose: a build after an edit writes what a build from nothing writes, with `incremental` and `--watch` too.
+  roblox-ts can leave a file there as it was, though a build from nothing gives it another text. Which of two
+  types comes first can hang on nothing but the order of their files in the program, and an import that you add or
+  take out can turn these round for files that import neither:
+
+  ```ts
+  // mine.ts
+  export interface OnInit { onInit: () => void }
+
+  // theirs.ts
+  export interface OnInit { onInit(): void }
+
+  // user.ts: the first of the two stays in the list, so this is each.onInit() with mine.ts first, and each:onInit() with theirs.ts
+  import type { OnInit as Mine } from "./mine";
+  import type { OnInit as Theirs } from "./theirs";
+  export function run(mine: Mine, theirs: Theirs) { for (const each of [mine, theirs]) each.onInit(); }
+
+  // a.ts: the first file of the program. With this import, theirs.ts comes before mine.ts
+  import type { OnInit } from "./theirs";
+  ```
+
+  After the edit to `a.ts`, roblox-ts writes `user.ts` again without `incremental`, and leaves it as it was with it and under
+  `--watch`. Bloodmoon knows which files settled such an order, and makes every file again when two of them change places. The
+  imports that Flamework adds count as well.
 
 ## From 0.1.0-alpha.8 on: TypeScript 7.1
 
