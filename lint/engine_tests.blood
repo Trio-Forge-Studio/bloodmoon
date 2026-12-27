@@ -203,3 +203,126 @@ test "a key press that also counts while the player types is said of" {
         assert said_of(l, rule, on_press("input", "if (input.KeyCode === Enum.KeyCode.RightShift) print(1);")) == "$what Return when UserInputService.GetFocusedTextBox() gives one. gameProcessed will not do for Shift: Shift Lock makes it true."
     }
 }
+
+/// How often the rule about old characters speaks of `code`, a file at `home`, when `other` is one that may import it from `./a`.
+/// The packages of the tests do not have `@rbxts/services`.
+priv fn on_character(library: syntax.Ast, home: str, code: str, other: str) -> u64 needs { std.sys.Stdio } { on_character_in(library, home, code, other, true) }
+
+/// [[on_character]], where `is_whole` says whether all files of the project are there.
+priv fn on_character_in(library: syntax.Ast, home: str, code: str, other: str, is_whole: bool) -> u64 needs { std.sys.Stdio } {
+    let start = "declare const Players: Players;\ndeclare const RunService: RunService;\ndeclare const Workspace: Workspace;\nconst player = Players.LocalPlayer;\ndeclare function use(...of: Array<unknown>): void;\n"
+    let a = read_with(library, "a.ts", "$start$code\nexport {};\n")
+    let at = a.files.len() - 1
+    a = read_with(a, "b.ts", "$other\nexport {};\n")
+    a.files[at + 1].links.insert("./a", at.to_u32())
+    let c = check.check(a)
+    let config = just(["bloodmoon/no-stale-character"])
+    if home != "" { config.homes.insert("a.ts", home.split("/")) }
+    config.is_whole = is_whole
+    file(a, mut c, at, config).len()
+}
+
+test "a constant that keeps the first character is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let kept = "const character = player.Character ?? player.CharacterAdded.Wait()[0];"
+        let wrong: Vec<str> = [
+            "$kept RunService.Heartbeat.Connect(() => use(character));",
+            "$kept function f() { use(character.Name); } export { f };",
+            "$kept export const f = () => character.PivotTo(new CFrame());",
+            "$kept while (true) { task.wait(); use(character.Name); }",
+            "$kept while (task.wait(1)) use(character);",
+            "$kept task.spawn(() => { for (;;) { task.wait(); use(character); } });",
+            "$kept task.spawn(() => { RunService.Heartbeat.Connect(() => use(character)); });",
+            "$kept class A { own = character; } use(new A());",
+            "$kept export class A { static go() { return character; } }",
+            "let character = player.Character!; export function f() { return character; }",
+            "const character = (player.Character || player.CharacterAdded.Wait()[0]) as Model & { Head: BasePart }; export const f = () => character.Head;",
+            "const character = Players.LocalPlayer.Character; export const f = () => character;",
+            "const character = player.CharacterAdded.Wait() as never as Player[\"Character\"]; export const f = () => character;",
+            "const [character] = player.CharacterAdded.Wait(); export const f = () => character;",
+            "const { Character } = player; export const f = () => Character;",
+            "const { UserId, Character: mine } = player; export const f = () => [UserId, mine];",
+            "const character = player.Character ? player.Character : player.CharacterAdded.Wait()[0]; export const f = () => character;",
+            // Something in it.
+            "const head = player.Character!.WaitForChild(\"Head\") as BasePart; export const f = () => head.Position;",
+            "$kept const human = character.WaitForChild(\"Humanoid\") as Humanoid; export const f = () => human.Health;",
+            "$kept const human = character.FindFirstChildOfClass(\"Humanoid\")!; const track = human.FindFirstChild(\"Animator\"); export const f = () => track;",
+            "const part = player.Character!.PrimaryPart; export const f = () => part;",
+            // Put where it stays, or connected once.
+            "$kept const state = { on: true, character }; use(state);",
+            "$kept const state = { all: [character as Instance] }; use(state);",
+            "$kept const rules = new RaycastParams(); rules.FilterDescendantsInstances = [character]; use(rules);",
+            "$kept const light = new Instance(\"Highlight\"); light.Adornee = character;",
+            "$kept const human = character.WaitForChild(\"Humanoid\") as Humanoid; human.Died.Connect(() => use(1));",
+            "$kept (character.WaitForChild(\"Humanoid\") as Humanoid).GetPropertyChangedSignal(\"Health\").Connect(() => use(1));",
+            // The next one is waited for, but not for this.
+            "$kept player.CharacterAdded.Connect(next => use(next)); export const f = () => character;"
+        ]
+        let right: Vec<str> = [
+            "export const f = () => { const character = player.Character; use(character); };",
+            "$kept use(character);",
+            "$kept",
+            "export $kept",
+            "let character = player.Character; player.CharacterAdded.Connect(next => { character = next; }); export const f = () => character;",
+            "$kept function begin(it: Model) { use(it); } begin(character); player.CharacterAdded.Connect(begin);",
+            "$kept function begin(it: Model) { (it.WaitForChild(\"Humanoid\") as Humanoid).Died.Connect(() => use(it)); } begin(character); player.CharacterAdded.Connect(begin);",
+            "$kept for (const part of character.GetDescendants()) use(part, character);",
+            "$kept character.GetDescendants().forEach(part => use(part, character));",
+            "$kept task.spawn(() => use(character.WaitForChild(\"Head\")));",
+            "$kept const [ok] = pcall(() => character.WaitForChild(\"Head\")); use(ok);",
+            "$kept (() => { use(character); })();",
+            "$kept function first() { return character.WaitForChild(\"Head\"); } use(first());",
+            "$kept const first = () => character.WaitForChild(\"Head\"); use(first());",
+            "$kept function first() { use(character.WaitForChild(\"Head\")); } task.spawn(first);",
+            "$kept export function f(it: typeof character.Name) { return it; }",
+            "$kept while (!character.FindFirstChild(\"Head\")) task.wait();",
+            "$kept Workspace.CurrentCamera!.CameraSubject = character.WaitForChild(\"Humanoid\") as Humanoid;",
+            "$kept const state = { character }; player.CharacterAdded.Connect(next => { state.character = next; });",
+            "$kept const human = character.WaitForChild(\"Humanoid\") as Humanoid; human.Died.Connect(() => use(human.Health, character)); player.CharacterAdded.Connect(next => use(next));",
+            "$kept export const f = () => player.Character ?? character;",
+            "$kept export type Kept = typeof character; export function f(it: typeof character) { return it; }",
+            "const name = player.Character!.Name; export const f = () => name;",
+            "const health = (player.Character!.WaitForChild(\"Humanoid\") as Humanoid).Health; export const f = () => health;",
+            "const event = player.CharacterAdded; export const f = () => event;",
+            "const gui = player.WaitForChild(\"PlayerGui\"); export const f = () => gui;",
+            "declare const hero: { Character: Model }; const character = hero.Character; export const f = () => character;",
+            "export function f() { const kept = player.Character; return () => kept; }",
+            "while (true) { const character = player.Character ?? player.CharacterAdded.Wait()[0]; use(character); character.Destroying.Wait(); }"
+        ]
+        let is_right = true
+        for code in wrong {
+            if on_character(l, "StarterPlayer/StarterPlayerScripts/a", code, "") == 1 { continue }
+            is_right = false
+            std.sys.Stdio.eprintln("not one report in $code")
+        }
+        for code in right {
+            if on_character(l, "ReplicatedStorage/a", code, "") == 0 { continue }
+            is_right = false
+            std.sys.Stdio.eprintln("a report in $code")
+        }
+        assert is_right
+    }
+}
+
+test "where the file is and who imports it decides about an old character" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let used = "const character = player.Character!; export const f = () => character;"
+        for home in ["ReplicatedStorage/shared/a", "ReplicatedFirst/a", "StarterPlayer/StarterPlayerScripts/a"] { assert on_character(l, home, used, "") == 1 }
+        for home in ["", "StarterPlayer/StarterCharacterScripts/a", "StarterGui/a", "StarterPack/tool/a", "StarterPlayer", "Workspace/a"] { assert on_character(l, home, used, "") == 0 }
+        let given = "export const character = player.Character!;"
+        assert on_character(l, "ReplicatedStorage/a", given, "") == 0
+        assert on_character(l, "ReplicatedStorage/a", given, "import { character } from \"./a\"; print(character);") == 0
+        assert on_character(l, "ReplicatedStorage/a", given, "import { character } from \"./a\"; export const f = () => character;") == 1
+        assert on_character(l, "ReplicatedStorage/a", given, "import { character as own } from \"./a\"; export const f = () => own.Name;") == 1
+        assert on_character(l, "ReplicatedStorage/a", given, "import { character } from \"./a\"; const head = character.WaitForChild(\"Head\"); export const f = () => head;") == 1
+        assert on_character(l, "ReplicatedStorage/a", given, "import { character } from \"./a\"; export const f = (character: string) => character;") == 0
+        // An editor may not have the file that calls a function, so it says nothing that `bloodmoon lint` does not.
+        let named = "$given export function first() { return character.Name; }"
+        assert on_character(l, "ReplicatedStorage/a", named, "") == 1
+        assert on_character(l, "ReplicatedStorage/a", named, "import { first } from \"./a\"; print(first());") == 0
+        assert on_character_in(l, "ReplicatedStorage/a", named, "", false) == 0
+        assert on_character_in(l, "ReplicatedStorage/a", "$given RunService.Heartbeat.Connect(() => use(character));", "", false) == 1
+    }
+}

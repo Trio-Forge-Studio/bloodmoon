@@ -1,0 +1,315 @@
+namespace lint
+
+const STALE_CHARACTER: str = "bloodmoon/no-stale-character"
+
+/// Functions that go from an instance to another one of its tree.
+const TREE_STEPS: [str; 8] = [
+    "WaitForChild", "FindFirstChild", "FindFirstChildOfClass", "FindFirstChildWhichIsA", "FindFirstAncestor", "FindFirstAncestorOfClass",
+    "FindFirstAncestorWhichIsA", "FindFirstDescendant"
+]
+
+/// Functions that call the function they are given once, or a few times in a row, and then never again.
+const CALLED_SOON: [str; 23] = [
+    "spawn", "defer", "delay", "pcall", "xpcall", "forEach", "map", "mapFiltered", "filter", "filterUndefined", "some", "every", "find",
+    "findIndex", "reduce", "sort", "then", "andThen", "catch", "finally", "try", "Once", "wrap"
+]
+
+/// What one constant keeps of a character, and what is known of it.
+priv struct Keeping {
+    /// The symbols that hold the character or something in it.
+    syms: Vec<u32>
+    /// The functions being asked about, so that one that calls itself ends.
+    asked: Vec<u32> = []
+    /// Whether all files of the project are there.
+    is_whole: bool
+}
+
+/// Whether a rule wants to know where files end up. A comment can switch one on.
+priv fn asks_for_homes(a: syntax.Ast, config: Config) -> bool {
+    config.active.any({ r => r.level != Level.Off && r.rule.about().name == STALE_CHARACTER }) || a.files.any({ f => f.origin == syntax.Origin.Module && f.text.contains(STALE_CHARACTER) })
+}
+
+/// `bloodmoon/no-stale-character`: a constant at the top of a file that holds the character of a player, or something in it, and
+/// is still used after the first respawn. By then the player has another character.
+///
+/// Only where the file is known to run once: what is in `StarterCharacterScripts`, `StarterGui` or `StarterPack` runs again.
+priv fn no_stale_character(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Decl { name, init: .Some(init), .. } = a.nodes[id].data else { return }
+    if !stands_at_top(a, id) || !runs_once(l.home) { return }
+    let .Some((own, player, is_part)) = character_in(a, mut c, name, init) else { return }
+    let sym = c.b.of[own]
+    if sym == check.NO_SYM || c.b.syms[sym].assigned { return }
+    let k = Keeping { syms: [sym], is_whole: l.is_whole }
+    k.grow(a, c)
+    if !k.is_used_later(a, c) { return }
+    let whose = if path_end(a, player) is .Some(_) { "${a.text(untyped(a, player))}.Character" } else { "the Character of the player" }
+    let what = if is_part { "this stays in the first" } else { "this keeps the first" }
+    l.report(a, own, "A player gets a new character at each respawn, and $what. Read $whose where it is needed.", .None)
+}
+
+/// Whether the declaration `id` stands at the top of its file, in no block.
+priv fn stands_at_top(a: syntax.Ast, id: u32) -> bool { a.nodes[a.parent(a.parent(id))].data is .File(_) }
+
+/// Whether Roblox runs a file at `home` once for each player that joins, and not again for each character.
+priv fn runs_once(home: Vec<str>) -> bool {
+    if home.len() == 0 { return false }
+    home[0] == "ReplicatedStorage" || home[0] == "ReplicatedFirst" || (home.len() > 1 && home[0] == "StarterPlayer" && home[1] == "StarterPlayerScripts")
+}
+
+/// The name in the pattern `name` that gets a character out of `init`, or something in one; the player; and whether it is only
+/// something in it.
+priv fn character_in(a: syntax.Ast, mut c: check.Checker, name: u32, init: u32) -> Option<(u32, u32, bool)> {
+    match a.nodes[name].data {
+        .Ident(_) => {
+            let .Some((player, is_part)) = kept_by(a, mut c, init) else { return .None }
+            // The name of a character is as good after a respawn.
+            if is_part {
+                let .Some(ty) = loose_type_of(mut c, a, init) else { return .None }
+                let there = c.non_null(ty)
+                if c.t.parts(there).len() == 0 || !is_builtin(mut c, a, there, ["Instance"]) { return .None }
+            }
+            .Some((name, player, is_part))
+        }
+        .ArrPat(items) => {
+            let .Some(player) = waited_for(a, mut c, untyped(a, init)) else { return .None }
+            if items.len() > 0 && a.nodes[items[0]].data is .PatItem { name: own, rest: false, .. } && a.nodes[own].data is .Ident(_) { .Some((own, player, false)) } else { .None }
+        }
+        .ObjPat(items) => {
+            for item in items {
+                let .PatItem { key, name: own, rest: false, .. } = a.nodes[item].data else { continue }
+                if is_named(a, key ?? own, "Character") && a.nodes[own].data is .Ident(_) && is_player(a, mut c, init) { return .Some((own, init, false)) }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// The player whose character `id` is, or whose character it is in, and whether it is only in it.
+priv fn kept_by(a: syntax.Ast, mut c: check.Checker, id: u32) -> Option<(u32, bool)> {
+    let at = untyped(a, id)
+    let is_part = false
+    loop {
+        if a.nodes[at].data is .Member { object, name, .. } && name == "Character" && is_player(a, mut c, object) { return .Some((object, is_part)) }
+        if waited_for(a, mut c, at) is .Some(player) { return .Some((player, is_part)) }
+        let sides: (u32, u32) = match a.nodes[at].data {
+            .Binary { op: .Or | .Nullish, left, right } => (left, right)
+            .Cond { yes, no, .. } => (yes, no)
+            .Binary { op: .And, right, .. } => (right, right)
+            _ => {
+                let .Some(up) = step_from(a, at, true) else { return .None }
+                at = up
+                is_part = true
+                continue
+            }
+        }
+        let first = kept_by(a, mut c, sides.0)
+        let .Some(one) = if first is .Some(_) { first } else { kept_by(a, mut c, sides.1) } else { return .None }
+        return .Some((one.0, is_part || one.1))
+    }
+}
+
+/// The player of `player.CharacterAdded.Wait()`, also with `[0]` behind it.
+priv fn waited_for(a: syntax.Ast, mut c: check.Checker, id: u32) -> Option<u32> {
+    let at = if a.nodes[id].data is .Index { object, .. } { untyped(a, object) } else { id }
+    let .Call { callee, .. } = a.nodes[at].data else { return .None }
+    let .Member { object: event, name, .. } = a.nodes[bare(a, callee)].data else { return .None }
+    if name != "Wait" { return .None }
+    let .Member { object, name: what, .. } = a.nodes[untyped(a, event)].data else { return .None }
+    if what == "CharacterAdded" && is_player(a, mut c, object) { .Some(object) } else { .None }
+}
+
+priv fn is_player(a: syntax.Ast, mut c: check.Checker, id: u32) -> bool {
+    let .Some(ty) = loose_type_of(mut c, a, id) else { return false }
+    let there = c.non_null(ty)
+    c.t.parts(there).len() > 0 && is_builtin(mut c, a, there, ["Player"])
+}
+
+/// What `id` was found from: `x` of `x.WaitForChild("Head")`, and with `members` of `x.Head`.
+priv fn step_from(a: syntax.Ast, id: u32, members: bool) -> Option<u32> {
+    match a.nodes[id].data {
+        .Member { object, .. } if members => .Some(untyped(a, object))
+        .Call { callee, .. } => {
+            let .Member { object, name, .. } = a.nodes[bare(a, callee)].data else { return .None }
+            if project.one_of(TREE_STEPS, name) { .Some(untyped(a, object)) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+/// Whether `id` is one of the names, or was found from one.
+priv fn Keeping.holds(k: Keeping, a: syntax.Ast, c: check.Checker, id: u32, members: bool) -> bool {
+    let at = untyped(a, id)
+    loop {
+        if a.nodes[at].data is .Ident(_) { return k.syms.contains(c.b.of[at]) }
+        let .Some(up) = step_from(a, at, members) else { return false }
+        at = up
+    }
+}
+
+/// Adds the constants at the top of any file that get something out of one that is known: `const head = character.WaitForChild("Head")`.
+/// Of other files only names are known, not types, so what `character.Head` gives is not followed.
+priv fn Keeping.grow(mut k: Keeping, a: syntax.Ast, c: check.Checker) {
+    loop {
+        let before = k.syms.len()
+        for f in a.files {
+            if f.origin != syntax.Origin.Module { continue }
+            let .File(stmts) = a.nodes[f.root].data else { continue }
+            for s in stmts {
+                let .Var { decls, .. } = a.nodes[s].data else { continue }
+                for d in decls {
+                    let .Decl { name, init: .Some(init), .. } = a.nodes[d].data else { continue }
+                    if !(a.nodes[name].data is .Ident(_)) || !k.holds(a, c, init, false) { continue }
+                    let sym = c.b.of[name]
+                    if sym != check.NO_SYM && !c.b.syms[sym].assigned && !k.syms.contains(sym) { k.syms.push(sym) }
+                }
+            }
+        }
+        if k.syms.len() == before { return }
+    }
+}
+
+/// Whether anything uses one of the names once the files have run.
+priv fn Keeping.is_used_later(mut k: Keeping, a: syntax.Ast, c: check.Checker) -> bool {
+    for f in a.files {
+        if f.origin != syntax.Origin.Module { continue }
+        let follows: Option<bool> = .None
+        for id in f.first..f.root {
+            if !(a.nodes[id].data is .Ident(_)) || !k.syms.contains(c.b.of[id]) || only_names(a, id) { continue }
+            if k.is_later(a, c, id) { return true }
+            if !k.stays(a, id) { continue }
+            // What is connected or put somewhere is right when the file does it again for the next character.
+            let again = follows ?? follows_respawns(a, f.first, f.root)
+            follows = .Some(again)
+            if !again { return true }
+        }
+    }
+    false
+}
+
+/// Whether the name `id` only declares, imports, exports, or stands in a type.
+priv fn only_names(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[a.parent(id)].data {
+        .Decl { name, .. } | .PatItem { name, .. } => name == id
+        .Specifier { .. } | .Import { .. } | .ExportDefault(_) | .ExportEquals(_) | .TTypeof { .. } | .TQualified { .. } => true
+        _ => false
+    }
+}
+
+/// Whether the file does something of its own when a character comes, more than waiting for the first.
+priv fn follows_respawns(a: syntax.Ast, first: u32, root: u32) -> bool {
+    for id in first..root {
+        if !(a.nodes[id].data is .Member { name, .. } && (name == "CharacterAdded" || name == "CharacterAppearanceLoaded")) { continue }
+        if !(a.nodes[around(a, id)].data is .Member { name: next, .. } && next == "Wait") { return true }
+    }
+    false
+}
+
+/// Whether the code at `id` runs when the file has long been run: in a function, in a field of a class, or in a loop without an end.
+priv fn Keeping.is_later(mut k: Keeping, a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    // `player.Character ?? character` asks for the one of now first.
+    if a.nodes[around(a, id)].data is .Binary { op: .Or | .Nullish, right, .. } && bare(a, right) == id { return false }
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .File(_) | .TTypeof { .. } => { return false }
+            .CField { mods, .. } => { if !mods.is_static { return true } }
+            .While { cond, .. } | .Do { cond, .. } => { if never_ends(a, cond) { return true } }
+            .For { cond: .None, .. } => { return true }
+            .Func { .. } => {
+                let .Some(call) = k.called_soon(a, c, up) else { return true }
+                if call == up { return false }
+                up = call
+            }
+            _ => {}
+        }
+        if up == at { return false }
+        at = up
+    }
+}
+
+/// Whether a loop goes on while `cond`: `true` or `task.wait()`.
+priv fn never_ends(a: syntax.Ast, cond: u32) -> bool {
+    if is_endless(a, cond) { return true }
+    let .Call { callee, .. } = a.nodes[bare(a, cond)].data else { return false }
+    let .Member { name, .. } | .Ident(name) = a.nodes[bare(a, callee)].data else { return false }
+    name == "wait" || name == "Wait"
+}
+
+/// The call that runs the function `func` there and then, or `func` itself when it is only called while the files run.
+priv fn Keeping.called_soon(mut k: Keeping, a: syntax.Ast, c: check.Checker, func: u32) -> Option<u32> {
+    let at = func
+    while untyped(a, a.parent(at)) == untyped(a, at) { at = a.parent(at) }
+    let up = a.parent(at)
+    if k.runs(a, c, at, up) { return .Some(up) }
+    let named: Option<u32> = if a.nodes[func].data is .Func { kind: .Decl, name, .. } { name } else if a.nodes[up].data is .Decl { name, .. } { .Some(name) } else { .None }
+    let .Some(name) = named else { return .None }
+    let sym = c.b.of[name]
+    if sym == check.NO_SYM { return .None }
+    if k.asked.contains(func) { return .Some(func) }
+    k.asked.push(func)
+    let is_run = false
+    for f in a.files {
+        if f.origin != syntax.Origin.Module { continue }
+        for id in f.first..f.root {
+            if c.b.of[id] != sym || !(a.nodes[id].data is .Ident(_)) || id == name || only_names(a, id) { continue }
+            let user = around(a, id)
+            if !k.runs(a, c, id, user) || k.is_later(a, c, user) { return .None }
+            is_run = true
+        }
+    }
+    // One that nobody calls may be for whoever imports the file. In an editor the file with the call may not be there.
+    if is_run || !k.is_whole { .Some(func) } else { .None }
+}
+
+/// Whether the call `call` runs the function `func`, which it calls or is given, there and then.
+priv fn Keeping.runs(k: Keeping, a: syntax.Ast, c: check.Checker, func: u32, call: u32) -> bool {
+    match a.nodes[call].data {
+        .Call { callee, .. } => {
+            let whole = bare(a, callee)
+            if whole == bare(a, func) { return true }
+            let .Member { name, .. } | .Ident(name) = a.nodes[whole].data else { return false }
+            if project.one_of(CALLED_SOON, name) { return true }
+            // What waits for the first character to die or to be hit is over with it.
+            a.nodes[whole].data is .Member { object, .. } && is_connect(name) && k.is_event_of(a, c, object)
+        }
+        .New { callee, .. } => is_named(a, bare(a, callee), "Promise")
+        _ => false
+    }
+}
+
+priv fn is_connect(name: str) -> bool { name == "Connect" || name == "ConnectParallel" }
+
+/// Whether `id` is an event of what is kept: `humanoid.Died`, or `humanoid.GetPropertyChangedSignal("Health")`.
+priv fn Keeping.is_event_of(k: Keeping, a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    let at = untyped(a, id)
+    if a.nodes[at].data is .Call { callee, .. } { at = bare(a, callee) }
+    if a.nodes[at].data is .Member { object, .. } { k.holds(a, c, object, true) } else { false }
+}
+
+/// Whether the code at the top of a file connects something to what the name `id` holds, or puts that where it stays: in a variable with an
+/// object or a list, or in a property. The camera is let go, whose subject Roblox sets again.
+priv fn Keeping.stays(k: Keeping, a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    let in_list = false
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Paren(_) | .As { .. } | .Satisfies { .. } | .NonNull(_) => {}
+            .Member { object, name, .. } => {
+                if object != at { return false }
+                let call = around(a, up)
+                let is_called = a.nodes[call].data is .Call { callee, .. } && bare(a, callee) == up
+                if is_called && is_connect(name) { return true }
+                if is_called { up = call }
+            }
+            .Prop { value, .. } => { if value != at { return false } }
+            .Short(_) | .Spread(_) | .Object(_) | .Array(_) => { in_list = true }
+            .Decl { init, .. } => { return in_list && init == .Some(at) }
+            .Assign { op: .Set, left, right } => { return right == at && a.nodes[untyped(a, left)].data is .Member { name, .. } && name != "CameraSubject" }
+            _ => { return false }
+        }
+        at = up
+    }
+}
