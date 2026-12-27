@@ -38,6 +38,7 @@ const lune = option("lune");
 const PORT = 34872;
 const OURS = "Bloodmoon.rbxm";
 const WITNESS = "BloodmoonTrial.lua";
+const version = spawnSync(program, ["--version"], { encoding: "utf8" }).stdout?.trim();
 /** How long a person may take. */
 const PATIENCE = lune ? 20000 : 180000;
 
@@ -55,7 +56,7 @@ const count = { ok: 0, WRONG: 0, "not tried": 0 };
 const cell = text => String(text).replace(/\s*\n\s*/g, " / ").replaceAll("|", "\\|").slice(0, 400);
 
 function write() {
-	const about = [`Program: ${spawnSync(program, ["--version"], { encoding: "utf8" }).stdout?.trim()}`, `System: ${os.type()} ${os.release()} ${os.arch()}, ${os.cpus()[0]?.model}`, ...facts];
+	const about = [`Program: ${version}`, `System: ${os.type()} ${os.release()} ${os.arch()}, ${os.cpus()[0]?.model}`, ...facts];
 	const text = `# The trial in Studio\n\n${about.map(x => `- ${x}`).join("\n")}\n- ${count.ok} ok, ${count.WRONG} wrong, ${count["not tried"]} not tried, in ${Math.round((Date.now() - began) / 60000)} minutes\n\n| | What | Said |\n|---|---|---|\n${lines.join("\n")}\n${notes.length ? `\n## In full\n\n${notes.join("\n\n")}\n` : ""}`;
 	// Whoever ran it is nobody's business.
 	const hidden = [[work, "WORK"], [os.homedir(), "HOME"]].flatMap(([dir, name]) => [[dir, name], [dir.replaceAll("\\", "/"), name]]);
@@ -98,7 +99,7 @@ const typed = readline.createInterface({ input: process.stdin });
 async function person(text, until, act) {
 	console.log(`\u0007\n>>> ${text}\n`);
 	if (lune) await witness.ask("person", act);
-	return await until;
+	return await until();
 }
 
 /** Asks the person what they see. Empty or `y` is yes, anything else is what is wrong. */
@@ -203,7 +204,7 @@ let studio;
 
 async function startStudio(place) {
 	await studio?.stop();
-	studio = lune ? new LuneStudio(lune, witness) : new Studio(findStudio());
+	studio = lune ? new LuneStudio(lune, witness, version.split(" ")[0]) : new Studio(findStudio());
 	witness.heard = 0;
 	studio.start(place);
 	const limit = Date.now() + (lune ? 20000 : 300000);
@@ -274,6 +275,8 @@ const several = all => {
 async function probes() {
 	await step("probes", async () => {
 		const all = await witness.ask("probe", {}, 60000);
+		// JSON of an empty table is an object in Lune.
+		if (!Array.isArray(all)) return "none";
 		for (const { name, ok, said } of all) record(ok ? "ok" : "WRONG", `Studio: ${name}`, said);
 		return `${all.length} asked`;
 	});
@@ -291,7 +294,7 @@ async function firstTime(door) {
 		return `asked for the program ${heard - door.opened} ms after there was one`;
 	});
 	return await step("the first time", async () => {
-		await person("In Studio, Bloodmoon asks about the project `bloodmoon-trial`. It should say that instances are added and that 1 is removed. Say yes.", witness.until(HELLO, "Source", { has: '"one"' }, PATIENCE), { do: "yes" });
+		await person("In Studio, Bloodmoon asks about the project `bloodmoon-trial`. It should say that instances are added and that 1 is removed. Say yes.", () => witness.until(HELLO, "Source", { has: '"one"' }, PATIENCE), { do: "yes" });
 		await witness.until(stray, "ClassName", { gone: true });
 		await witness.until(["ReplicatedStorage", "Stays"], "ClassName", { is: "Folder" });
 		return await same(door.to);
@@ -327,9 +330,11 @@ const VALUES = [
 async function values() {
 	await step("properties, services, attributes, tags, references and models", async () => {
 		const is = await witness.ask("see", { all: VALUES.map(([way, what]) => [way, what]) });
-		const wrong = VALUES.flatMap(([way, what, should], i) => (is[i] === should ? [] : [`${way.join(".")}.${what} is ${is[i]}, not ${should}`]));
+		// Lune does not know every property.
+		const isUnknown = i => lune && is[i].includes("missing default value");
+		const wrong = VALUES.flatMap(([way, what, should], i) => (is[i] === should || isUnknown(i) ? [] : [`${way.join(".")}.${what} is ${is[i]}, not ${should}`]));
 		expect(wrong.length === 0, `${wrong.length} of ${VALUES.length}: ${wrong.join("; ")}`);
-		return `all ${VALUES.length}`;
+		return `all ${VALUES.length}${lune ? `, but for ${is.filter((_, i) => isUnknown(i)).length} that Lune cannot read` : ""}`;
 	});
 	await step("the picture", () => look("Look at the 3D view, zoomed out a little: a glowing red slab in the air, a blue ball, two red unions and a blue one, a large sword, a yellow sword and a part with red and yellow sparks. Is all of it there?"));
 }
@@ -438,7 +443,7 @@ async function byHand(home, door) {
 		return told(t);
 	});
 	await step("a script that was changed in Studio: the file wins", async () => {
-		await person("Studio has the script `hello` open. Type  -- mine  at its very end.", editor(text => text.includes("mine")), { do: "type", way: HELLO, text: "-- mine" });
+		await person("Studio has the script `hello` open. Type  -- mine  at its very end.", () => editor(text => text.includes("mine")), { do: "type", way: HELLO, text: "-- mine" });
 		const t = await edit(door, save("the file wins"), HELLO, "Source", { has: '"the file wins"' });
 		await editor(text => text.includes('"the file wins"') && !text.includes("mine"));
 		return told(t);
@@ -447,7 +452,7 @@ async function byHand(home, door) {
 		await edit(door, save("before"), HELLO, "Source", { has: '"before"' });
 		await sleep(1000);
 		await edit(door, () => put(home, { "src/shared/hello.ts": 'export const hello = "undo me";\n', "src/shared/other.ts": "export const other = 77;\n" }), HELLO, "Source", { has: '"undo me"' });
-		await person("Click into the empty 3D view, then press Ctrl+Z (Cmd+Z on a Mac) once.", witness.until(HELLO, "Source", { has: '"before"' }, PATIENCE), { do: "undo" });
+		await person("Click into the empty 3D view, then press Ctrl+Z (Cmd+Z on a Mac) once.", () => witness.until(HELLO, "Source", { has: '"before"' }, PATIENCE), { do: "undo" });
 		await witness.until(["ReplicatedStorage", "Shared", "other"], "Source", { has: "other = 2" }, 3000);
 		// What was undone and is not saved again stays so, until the place is compared.
 		return told(await edit(door, () => put(home, { "src/shared/hello.ts": 'export const hello = "after undo";\n', "src/shared/other.ts": "export const other = 3;\n" }), HELLO, "Source", { has: '"after undo"' }));
@@ -469,7 +474,7 @@ async function undoRemoval(home, door) {
 		await edit(door, () => put(home, { "src/shared/gone.ts": "export {};\n" }), gone, "ClassName", { is: "ModuleScript" });
 		await sleep(1000);
 		await edit(door, () => fs.rmSync(path.join(home, "src/shared/gone.ts")), gone, "ClassName", { gone: true });
-		await person("Once more: click into the empty 3D view, then press Ctrl+Z (Cmd+Z on a Mac) once.", witness.until(gone, "ClassName", { is: "ModuleScript" }, PATIENCE), { do: "undo" });
+		await person("Once more: click into the empty 3D view, then press Ctrl+Z (Cmd+Z on a Mac) once.", () => witness.until(gone, "ClassName", { is: "ModuleScript" }, PATIENCE), { do: "undo" });
 	});
 }
 
@@ -519,12 +524,22 @@ async function breaks(home, door, p, start) {
 	return p;
 }
 
+/** The three unions of rbx-dom's tests, in one model: Rojo takes no file with several instances at its top. */
+function unionsModel() {
+	const file = path.join(here, "rbx-dom", "test-files", "models", "unions", "xml.rbxmx");
+	if (!fs.existsSync(file)) spawnSync(process.execPath, [path.join(here, "setup.mjs")], { stdio: "inherit" });
+	const text = fs.readFileSync(file, "utf8");
+	const [from, to] = [text.indexOf("<Item "), text.lastIndexOf("</Item>") + "</Item>".length];
+	const top = `<Item class="Model" referent="TOP"><Properties><string name="Name">unions</string></Properties>${text.slice(from, to)}</Item>`;
+	put(at("unions"), { "default.project.json": '{ "name": "unions", "tree": { "$path": "unions.rbxmx" } }', "unions.rbxmx": text.slice(0, from) + top + text.slice(to) });
+	run("pack", at("unions"), "-o", at("unions.rbxm"));
+	return fs.readFileSync(at("unions.rbxm"));
+}
+
 async function smallProject() {
 	const home = at("small");
 	installPackages();
-	const unions = path.join(here, "rbx-dom", "test-files", "models", "unions", "binary.rbxm");
-	if (!fs.existsSync(unions)) spawnSync(process.execPath, [path.join(here, "setup.mjs")], { stdio: "inherit" });
-	put(home, small(fs.readFileSync(unions)));
+	put(home, small(unionsModel()));
 	linkTree(modules, path.join(home, "node_modules"));
 	const door = new Door(PORT, await freePort());
 	const start = async () => {
@@ -562,7 +577,7 @@ async function smallProject() {
 		const opened = await startStudio(place).then(() => true, e => (record("WRONG", "Studio is closed and opened again", e.message), false));
 		if (opened) {
 			await step("Studio is closed and opened again", async () => {
-				await person("Studio is open again, with the same empty place. Bloodmoon asks once more: say yes.", witness.until(["Workspace", "Block"], "ClassName", { is: "Part" }, PATIENCE), { do: "yes" });
+				await person("Studio is open again, with the same empty place. Bloodmoon asks once more: say yes.", () => witness.until(["Workspace", "Block"], "ClassName", { is: "Part" }, PATIENCE), { do: "yes" });
 				await sleep(1000);
 				return await same(door.to);
 			});
@@ -572,6 +587,7 @@ async function smallProject() {
 		const failed = door.applied.flatMap(a => a.failed ?? []);
 		if (failed.length) notes.push(`What the plugin said failed:\n\n${failed.map(f => `- ${JSON.stringify(f)}`).join("\n")}`);
 		notes.push(`What the program said, the small project:\n\n\`\`\`\n${p.said.slice(-6000)}\n\`\`\``);
+		if (studio?.said) notes.push(`What the plugin showed last, in Lune:\n\n\`\`\`\n${studio.said.slice(-3000)}\n\`\`\``);
 		await p.stop();
 		await door.shut();
 	}
@@ -592,7 +608,7 @@ async function largeProject() {
 		const [side, ...rest] = leaf.replace(/\.tsx?$/, "").split("/");
 		const way = [...{ server: ["ServerScriptService"], shared: ["ReplicatedStorage"], client: ["StarterPlayer", "StarterPlayerScripts"] }[side], "TS", ...rest];
 		const isIn = await step(`a large project, ${importGraph(home).files.length} files`, async () => {
-			const there = witness.until(way, "ClassName", { is: "ModuleScript" }, 2 * PATIENCE);
+			const there = () => witness.until(way, "ClassName", { is: "ModuleScript" }, 2 * PATIENCE);
 			await person("The large project: Bloodmoon asks about `lanternfall`. Say yes.", there, { do: "yes" });
 			for (const until = Date.now() + 2 * PATIENCE; ; await sleep(1000)) {
 				try {
@@ -639,7 +655,7 @@ async function throughRojo() {
 		await p.until(/Serving/);
 		await startStudio(makePlace("rojo"));
 		await step(`Rojo's plugin: ${names[0]}`, async () => {
-			await person(`Now Rojo's own plugin: with its two-way sync off, ${connect}.`, witness.until(shared("Hello"), "Source", { has: "one" }, PATIENCE));
+			await person(`Now Rojo's own plugin: with its two-way sync off, ${connect}.`, () => witness.until(shared("Hello"), "Source", { has: "one" }, PATIENCE));
 			await until(["ServerScriptService", "Server", "Main"], "ClassName", { is: "Script" });
 			const [position, color] = await witness.ask("see", { all: [[block, "Position"], [block, "Color"]] });
 			expect(position === "0, 10, 0" && color === "255, 0, 0", `the block is at ${position} with the color ${color}`);
@@ -670,7 +686,7 @@ async function throughRojo() {
 			p = new Program(["serve", home], home);
 			await p.until(/Serving/);
 			put(home, { "shared/Hello.luau": 'return "three"\n' });
-			await person(`The program was started again. Rojo's plugin says that the connection is lost: ${connect}.`, witness.until(shared("Hello"), "Source", { has: "three" }, PATIENCE));
+			await person(`The program was started again. Rojo's plugin says that the connection is lost: ${connect}.`, () => witness.until(shared("Hello"), "Source", { has: "three" }, PATIENCE));
 			expect(await witness.ask("isHeld", { way: shared("Hello") }), "the script is another instance now");
 		});
 		await step(`Rojo's plugin: ${names[6]}`, async () => {
@@ -681,7 +697,7 @@ async function throughRojo() {
 			p = new Program(["-w", "--serve", "-p", own], own);
 			await p.until(/Found 0 errors/);
 			const hello = ["ReplicatedStorage", "Shared", "hello"];
-			await person(`Another project is served now: ${connect}.`, witness.until(hello, "Source", { has: '"rojo"' }, PATIENCE));
+			await person(`Another project is served now: ${connect}.`, () => witness.until(hello, "Source", { has: '"rojo"' }, PATIENCE));
 			const all = [];
 			for (let i = 0; i < 5; i++) {
 				all.push(await edit(undefined, () => put(own, { "src/shared/hello.ts": `export const hello = "r${i}.";\n` }), hello, "Source", { has: `"r${i}."` }));

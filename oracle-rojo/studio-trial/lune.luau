@@ -1,4 +1,4 @@
--- Runs Bloodmoon's plugin and the witness in Lune, with the plugin's stand-in for Studio: `lune run lune.luau PLACE PORT TOKEN`.
+-- Runs Bloodmoon's plugin and the witness in Lune, with the plugin's stand-in for Studio: `lune run lune.luau PLACE PORT TOKEN VERSION`.
 -- It is for trying the script of the trial, and says nothing of Studio.
 local fs = require("@lune/fs")
 local net = require("@lune/net")
@@ -12,7 +12,7 @@ local link = require("../../place/studio/luau/link")
 local make_studio = require("../../place/studio/tests/stand_in").make
 local witness: any = require("./witness")
 
-local place, port, token = process.args[1], process.args[2], process.args[3]
+local place, port, token, version = table.unpack(process.args)
 local game: any = roblox.deserializePlace(fs.readFile(place))
 local DEFAULTS: any = { Workspace = { Gravity = 196.2 } }
 
@@ -82,7 +82,17 @@ studio.begin_step = function(name)
 	return begin_step(name)
 end
 
-local connection = link.make(studio, "0", function() end)
+-- What the plugin's window would show.
+local shown = ""
+local connection
+connection = link.make(studio, version, function()
+	local state = connection.state
+	local now = serde.encode("json", { state.status, state.trouble or "", state.note or "", state.failed })
+	if now ~= shown then
+		shown = now
+		print(now)
+	end
+end)
 
 local acts: any = {
 	yes = function()

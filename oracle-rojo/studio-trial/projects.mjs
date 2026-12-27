@@ -41,7 +41,7 @@ export const project = (change = tree => tree) => ({
 export const things = (color = [0, 0, 1]) => ({
 	ClassName: "Model",
 	Children: [
-		{ Name: "Ball", ClassName: "Part", Properties: { Anchored: true, Shape: "Ball", Size: [6, 6, 6], Position: [16, 6, 0], Color: color, Tags: ["Round", "Trial"] }, Attributes: { Weight: 2.5 } },
+		{ Name: "Ball", ClassName: "Part", Properties: { Anchored: true, Shape: "Ball", Size: [6, 6, 6], Position: [16, 6, 0], Color: color, Tags: ["Round", "Trial"] }, attributes: { Weight: 2.5 } },
 		{ Name: "Sword", ClassName: "Part", Properties: { Anchored: true, Size: [1, 1, 4], Position: [-16, 8, 0] }, Children: [{ Name: "Mesh", ClassName: "SpecialMesh", Properties: { MeshType: "FileMesh", MeshId: "rbxasset://fonts/sword.mesh", TextureId: "rbxasset://textures/SwordTexture.png", Scale: [4, 4, 4] } }] },
 		// Its mesh is something that no plugin can set by itself.
 		{ Name: "MeshPart", ClassName: "MeshPart", Properties: { Anchored: true, Size: [4, 4, 8], Position: [-24, 8, 0], MeshId: "rbxasset://fonts/sword.mesh", Color: [1, 1, 0] } },

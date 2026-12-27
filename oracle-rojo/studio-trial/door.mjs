@@ -139,7 +139,10 @@ export class Door {
 	hear(message) {
 		try {
 			const said = JSON.parse(message.toString("utf8"));
-			if (said.applied !== undefined) this.applied.push({ at: Date.now(), ...said });
+			if (said.applied !== undefined) {
+				// JSON of an empty table is an object in Lune.
+				this.applied.push({ at: Date.now(), ...said, failed: Object.values(said.failed ?? {}) });
+			}
 		} catch (e) {
 			this.wrong.push(`the plugin said ${message.toString("utf8", 0, 200)}: ${e.message}`);
 		}
