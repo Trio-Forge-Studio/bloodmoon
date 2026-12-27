@@ -130,7 +130,7 @@ newer ones, and so is `new.target`, on which roblox-ts fails.
 `as const` and `satisfies` keep and check what TypeScript does. `bigint` works as a type, without its literals. Symbols work as values and as
 computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. A name in brackets may be
 one of several symbols, or text or a symbol. A class has the index signatures that an interface of its name writes, and
-its members must fit them. An object literal is checked for unknown properties at any depth, through arrays,
+its members must fit them. A method that both declare takes the calls of both. An object literal is checked for unknown properties at any depth, through arrays,
 conditionals and unions.
 
 Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
@@ -237,8 +237,7 @@ TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon will do as it 
   `verbatimModuleSyntax` and the other options `project/options.blood` lists. Of those of `strict`,
   only `strictNullChecks` cannot be turned off.
 - Properties of functions whose names a constant or a symbol holds (`f[key] = 1`).
-- Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class
-  after a namespace and an interface of its name.
+- Importing from a module declared without a body (`declare module "x";`) and an exported `let` in a namespace written `module A`.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
   `golden/refused` ends with a comment that says so.
 
