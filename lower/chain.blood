@@ -230,8 +230,7 @@ pub fn Lower.deleted(l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, 
 
 /// Whether `callee` is one of Roblox's own functions, rather than the program's.
 pub fn Lower.is_native(mut l: Lower, a: syntax.Ast, callee: u32) -> bool {
-    let ty = l.c.non_null(l.type_of(a, callee))
-    for part in l.c.t.parts(ty) {
+    for part in l.present_parts(l.type_of(a, callee)) {
         for sig in l.c.calls_of(a, part) {
             if a.origin(l.c.t.sigs[sig].node) == syntax.Origin.Roblox { return true }
         }
@@ -241,9 +240,12 @@ pub fn Lower.is_native(mut l: Lower, a: syntax.Ast, callee: u32) -> bool {
 
 /// Some C functions refuse a call that returned nothing; `(f())` turns it into `nil`.
 pub fn Lower.solid_args(mut l: Lower, a: syntax.Ast, callee: u32, mut values: Vec<luau.Expr>, args: Vec<u32>) {
-    if !l.is_native(a, callee) { return }
+    let native: Option<bool> = .None
     for i in 0..args.len() {
         if a.nodes[args[i]].data is .Call { .. } && l.maybe(l.type_of(a, args[i]), .Undefined) {
+            // Few calls have such an argument, so this is asked only then.
+            if native is .None { native = .Some(l.is_native(a, callee)) }
+            if native == Option<bool>.Some(false) { return }
             values[i] = luau.paren(luau.take(mut values[i]))
         }
     }
