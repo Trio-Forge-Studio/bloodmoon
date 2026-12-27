@@ -22,7 +22,8 @@ priv fn care_for_plugin(asked: Asked) -> str needs { std.sys.Fs, std.sys.Env } f
     }
     let to = asked.output.clone()
     if !to.ends_with(".rbxm") { fail Failed { text: "the plugin is a model: the file should end in .rbxm, not $to" } }
-    put_whole(to, plugin_of(asked.version, mut kit)?) catch { std.sys.IoError { kind, .. } => fail Failed { text: "cannot write $to: ${kind.message()}" } }
+    let bytes = plugin_of(asked.version, mut kit)?
+    put_whole(to, bytes) catch { std.sys.IoError { kind, .. } => fail Failed { text: "cannot write $to: ${kind.message()}" } }
     "Wrote the plugin for Studio, version ${asked.version}, to $to. It belongs in Studio's plugin folder: %LOCALAPPDATA%\\Roblox\\Plugins on Windows, ~/Documents/Roblox/Plugins on macOS."
 }
 
@@ -104,11 +105,8 @@ priv fn find_plugin(dir: str, mut kit: Kit) -> Found needs { std.sys.Fs } fails 
     let .Some(.Attributes(all)) = roots[0].property("Attributes") else { return .Strange }
     for a in all {
         if a.name != "Version" { continue }
-        let version = match a.value {
-            .String(text) => text.clone()
-            .BinaryString(text) => std.text.from_utf8_slice(text) catch { std.Malformed { .. } => return .Strange }
-            _ => return .Strange
-        }
+        let .BinaryString(text) = a.value else { return .Strange }
+        let version = std.text.from_utf8_slice(text) catch { std.Malformed { .. } => return .Strange }
         return .Ours { version: move version, bytes: move bytes }
     }
     .Strange
