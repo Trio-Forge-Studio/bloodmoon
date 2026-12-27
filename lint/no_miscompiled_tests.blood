@@ -410,3 +410,44 @@ test "a call that uses a function declared below it is said of" {
         assert counts(l, MISCOMPILED, ["start(); function start() { helper(); } $below"]) == [1]
     }
 }
+
+test "a key that is a number in one place and a string in the other is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let of = "const names = { \"16\": \"a\", \"1.5\": \"b\", [\"18\"]: \"c\", 17: \"d\", \"01\": \"e\" };"
+        let slots = "class Slots { \"3\" = 1; 4 = 2; \"5\"() { return 1; } static \"6\" = 1; own() { return this[4]; } }"
+        assert tells(l, MISCOMPILED, [
+            "$of use(names[16]);",
+            "$of use(names[1.5]);",
+            "$of use(names[18]);",
+            "$of use(names[\"17\"]);",
+            "$of use((names)[16]);",
+            "$of const { 16: found } = names; use(found);",
+            "const all = { names: { \"16\": 1 } }; use(all.names[16]);",
+            "const run = { \"16\"() { return 1; } }; use(run[16]());",
+            "$slots use(new Slots()[3]);",
+            "$slots const one = new Slots(); use(one[\"4\"]);",
+            "$slots use(new Slots()[5]());",
+            "$slots use(Slots[6]);",
+            "class Own { \"3\" = 1; get() { return this[3]; } } use(new Own());",
+            "const byNumber: Record<number, string> = { \"1\": \"a\", 2: \"b\" }; use(byNumber);",
+            "function take(of: { [n: number]: string }) { use(of); } take({ \"1\": \"a\" });"
+        ], [
+            "$of use(names[\"16\"], names[17], names[\"01\"], names[\"1.5\"], names[\"18\"]);",
+            "$of const { \"16\": found } = names; use(found);",
+            "$slots use(new Slots()[\"3\"], new Slots()[4], new Slots().own());",
+            "const names: { 16: string } = { \"16\": \"a\" }; names[16] = \"b\"; use(names[16]);",
+            "const names: Record<string, string> = { \"1\": \"a\", 2: \"b\" }; use(names);",
+            "const names: Record<string | number, string> = { \"1\": \"a\" }; use(names);",
+            "const byNumber: Record<number, string> = { 1: \"a\" }; use(byNumber[1]);",
+            "let names = { \"16\": \"a\" }; names = { 16: \"b\" }; use(names[16]);",
+            "function f(names: { \"16\": string }) { return names[16]; }",
+            "const list = [\"a\", \"b\"]; use(list[1]);"
+        ])
+        assert repairs(l, MISCOMPILED, "$HEAD$of\nexport function f() {", [
+            pair("use(names[16]);", "use(names[\"16\"]);"),
+            pair("use(names[\"17\"]);", "use(names[17]);"),
+            pair("use(names[18]);", "use(names[\"18\"]);")
+        ])
+    }
+}
