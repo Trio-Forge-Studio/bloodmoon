@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-alpha.8
+
+- A declaration file whose first `import` or `export` comes right behind a byte order mark, a form feed or a no-break space is a
+  module, as with TypeScript. When no other one began a line, importing the file was the error TS2306, "is not a module".
+
 ## 0.1.0-alpha.7
 
 - On Windows, a build that writes 32 files or more writes them on up to four threads, and makes each folder once. Against
