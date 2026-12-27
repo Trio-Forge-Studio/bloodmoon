@@ -233,7 +233,7 @@ Bloodmoon refuses those.
 
 ## TypeScript 7.1
 
-Up to 0.1.0-alpha.8 Bloodmoon follows TypeScript 5.9.3. A later version finds the errors of TypeScript 7.1.2, and writes the Luau that
+Up to 0.1.0-alpha.9 Bloodmoon follows TypeScript 5.9.3. A later version finds the errors of TypeScript 7.1.2, and writes the Luau that
 roblox-ts writes on TypeScript 6.0.3, the last one it can run on. These are the places where it does not follow 7.1.2, on purpose:
 
 - **Settings**: those that roblox-ts needs or its projects use keep their meaning, also where 7.1.2 dropped them, such as

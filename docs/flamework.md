@@ -182,7 +182,7 @@ refused.
 ## The order of lists
 
 In a later version, the members of a union have the order of TypeScript 7 (`check/compare.blood`), and so has every list that a
-macro makes of one. It goes by what the types are, not by when they were made. Until 0.1.0-alpha.8, and in roblox-ts on
+macro makes of one. It goes by what the types are, not by when they were made. Until 0.1.0-alpha.9, and in roblox-ts on
 TypeScript 5.9.3, it was the order in which the compiler met the types, which an edit in another file could change.
 
 | Members | Order |

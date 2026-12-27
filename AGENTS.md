@@ -8,7 +8,7 @@ transformer. Two decide what is correct, and `oracle-7/judge.mjs` asks both:
   pinned to 3.0.0-dev-d850993. It cannot run on TypeScript 7, so it runs on 6.0.3, set to the order of types that 7.1.2 has.
 
 Correct means the same Luau byte for byte, and the same programs refused. The few places where Bloodmoon does otherwise
-on purpose have a rule in `docs/support.md`, under "TypeScript 7.1". Until 0.1.0-alpha.8 TypeScript 5.9.3 decided. Now it only
+on purpose have a rule in `docs/support.md`, under "TypeScript 7.1". Until 0.1.0-alpha.9 TypeScript 5.9.3 decided. Now it only
 does for the linter. "TypeScript 7.1" in `docs/architecture.md` says which script asks whom.
 
 Read `docs/architecture.md` for the layout, and `blood guide` or the `blood` skill, if you have it, before writing Blood.
