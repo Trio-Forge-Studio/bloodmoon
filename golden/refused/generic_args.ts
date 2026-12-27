@@ -27,7 +27,7 @@ const f: () => Promise<number> | string = async () => "a";
 // ---
 const f: () => Generator<number> | string = function* () { yield "a"; };
 // ---
-type G = Generator<"a" | "b", 1 | 2, 3 | 4>; const f: () => G | undefined = function* () { yield "a"; return 1; };
+type G = Generator<"a" | "b", 1 | 2, 3 | 4>; const f: () => G | undefined = function* () { yield "a"; return 1; }; // wording: TypeScript writes the interface, not its alias
 // ---
 type G = Generator<"a" | "b", 1 | 2, 3 | 4>; const f: () => G | string = function* () { const x: 5 = yield "a"; return 1; };
 // ---
