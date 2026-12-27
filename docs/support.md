@@ -194,7 +194,7 @@ Bloodmoon refuses those.
   gives what roblox-ts gives after the same edit, such as the order of `t.literal("b", "a")`, where
   its full build may have another.
 
-## From 0.1.0-alpha.7 on: TypeScript 7.1
+## From 0.1.0-alpha.9 on: TypeScript 7.1
 
 Bloodmoon will then judge as TypeScript 7.1.2 does, and write the Luau that roblox-ts writes on TypeScript 6.0.3, the last
 one it can run on. Until then nothing of this holds, and TypeScript 5.9.3 decides. These are the places where Bloodmoon will

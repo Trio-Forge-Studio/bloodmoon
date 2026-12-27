@@ -7,7 +7,7 @@ roblox-ts on TypeScript 6.0.3 in the order of 7.1.2, byte for byte. Read `docs/a
 the `blood` skill, if you have it, before writing Blood.
 
 `oracle-7/judge.mjs` asks both, and every expected file comes from it. "TypeScript 7.1" in
-`docs/architecture.md` says who is asked what. Up to 0.1.0-alpha.6 TypeScript 5.9.3 decided.
+`docs/architecture.md` says who is asked what. Up to 0.1.0-alpha.8 TypeScript 5.9.3 decided.
 
 ## Rules
 
