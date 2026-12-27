@@ -1,0 +1,32 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+/// Whether the class `sym`, whose base is being worked out, would extend itself by the base `ty`: `ty` is the class, holds it
+/// as a member of an intersection, or extends it. What is inside `ty`, as the type of a member, does not count. The bases on
+/// the way are worked out for that, and each that asks for one still being worked out is in the circle too. TypeScript's
+/// `hasBaseType`.
+pub fn Checker.class_leads_back(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32) -> bool {
+    let seen: Set<u32> = Set.new()
+    c.stands_above(a, ty, sym, mut seen)
+}
+
+priv fn Checker.stands_above(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32, mut seen: Set<u32>) -> bool {
+    for up in c.t.heads(ty) {
+        if up == sym { return true }
+        if !seen.insert(up) { continue }
+        let kind = c.b.syms[up].kind
+        if kind is .Class {
+            // One that had its base before does not lead here: it would have asked for this one.
+            let settled = c.has_base_settled(up) && !c.ops.extending.any({ l => l.sym == sym && l.circular })
+            if !settled && c.class_base(a, up) is .Some(base) && c.stands_above(a, base.instance, sym, mut seen) { return true }
+            if c.b.syms[up].decls.len() == 1 { continue }
+        } else if !(kind is .Interface) { continue }
+        for base in c.listed_bases(a, up) {
+            if c.stands_above(a, base, sym, mut seen) { return true }
+        }
+    }
+    false
+}
+
+/// Whether it is known what the class `sym` extends.
+priv fn Checker.has_base_settled(c: Checker, sym: u32) -> bool { c.class_bases.lookup(sym) is .Some(found) && found.state is .Done }
