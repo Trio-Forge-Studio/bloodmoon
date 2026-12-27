@@ -1,0 +1,126 @@
+namespace lint
+
+/// `export let [first] = [1]`: roblox-ts gives all names of such a pattern their values at once, as variables of the file.
+/// An exported `let` is no variable, but a field of what the file gives others, and nothing sets that.
+pub fn Look.lost_names(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Var { kind: .Let, decls, mods } = a.nodes[id].data else { return }
+    for d in decls {
+        let .Decl { name: list, init: .Some(init), .. } = a.nodes[d].data else { continue }
+        let .ArrPat(items) = a.nodes[list].data else { continue }
+        if !gives_at_once(mut c, a, init) || check.is_ambient(a, id) { continue }
+        let lost: Vec<u32> = []
+        let is_apart = false
+        for i in items {
+            let .PatItem { name, rest, .. } = a.nodes[i].data else { continue }
+            if rest { is_apart = true }
+            // One in a pattern of its own is set later.
+            if !(a.nodes[name].data is .Ident(_)) { continue }
+            if mods.exported || names_exported(a, c, c.b.of[name]).len() > 0 {
+                lost.push(name)
+            } else if is_used_before(a, c, c.b.of[name], id) {
+                // A variable that is declared further up does not let them have their values at once.
+                is_apart = true
+            }
+        }
+        if is_apart { continue }
+        for name in lost {
+            let text = a.text(name)
+            l.report(a, name, "Luau does not export the value of $text: an exported `let` from a list is nil. Take it out into a `const` first, then write `export let $text = ...`.", .None)
+        }
+    }
+}
+
+/// Whether roblox-ts writes the list `id` as several values: a list that stands there, or a call that gives a `LuaTuple`.
+priv fn gives_at_once(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = a.skip_down(id)
+    match a.nodes[at].data {
+        .Array(items) => {
+            for i in items {
+                if a.nodes[i].data is .Spread(_) { return false }
+            }
+            items.len() > 0
+        }
+        .Call { .. } => !a.in_chain(at) && gives_tuple(mut c, a, at)
+        _ => false
+    }
+}
+
+/// The names that the file of the variable `sym` exports it by, as what they stand for: the specifiers and the declaration.
+/// The last is the one that TypeScript has last.
+priv fn names_exported(a: syntax.Ast, c: check.Checker, sym: u32) -> Vec<(str, u32)> {
+    let out: Vec<(str, u32)> = []
+    if sym == check.NO_SYM { return out }
+    let file = a.file_of(c.b.syms[sym].decls[0])
+    for e in c.b.exports[file].list {
+        if e.value == sym && e.from is .None && !e.type_only { out.push((e.name.clone(), e.node)) }
+    }
+    out
+}
+
+/// Whether something names `sym` above `id`, in the same file.
+priv fn is_used_before(a: syntax.Ast, c: check.Checker, sym: u32, id: u32) -> bool {
+    for at in check.first_node(a, a.files[a.file_of(id)].root)..check.first_node(a, id) {
+        if c.b.of[at] == sym && a.nodes[at].data is .Ident(_) { return true }
+    }
+    false
+}
+
+/// `export { count, count as total }` of a `let`: such a variable is written as the field that others read, and roblox-ts
+/// keeps one name for each.
+pub fn Look.exported_twice(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let file = a.file_of(id)
+    for e in c.b.exports[file].list {
+        if e.value == check.NO_SYM || !(c.b.syms[e.value].kind is .Let) || e.from is .Some(_) || e.type_only { continue }
+        let names = names_exported(a, c, e.value)
+        let last = names[names.len() - 1].0
+        if last == e.name { continue }
+        let at = if a.nodes[e.node].data is .Specifier { .. } { e.node } else { declared_name(a, c.b.syms[e.value].decls[0]) }
+        l.report(a, at, "Luau keeps only one exported name of a `let`, here $last, so ${e.name} is nil in other files. Export it once.", .None)
+    }
+}
+
+/// `import { count } from "./count"; export { count }`, or `import count = Inner.count; export { count }`, of a `let`: what
+/// can change is exported where it is declared, and roblox-ts leaves out every other export of it. Only
+/// `export { count } from "./count"` is written another way.
+pub fn Look.passed_on(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    for e in c.b.exports[a.file_of(id)].list {
+        if e.value == check.NO_SYM || e.from is .Some(_) || e.type_only || a.nodes[e.node].data is .ImportAlias { .. } { continue }
+        let real: u32 = match c.b.syms[e.value].kind {
+            .ImportAlias => c.b.value_of(e.value)
+            .Import => {
+                let meant = c.b.targets.lookup(e.value) ?? check.Meant {}
+                if meant.type_only is .No { c.b.value_of(meant.value) } else { check.NO_SYM }
+            }
+            _ => check.NO_SYM
+        }
+        if real == check.NO_SYM || !(c.b.syms[real].kind is .Let) { continue }
+        let way = "Export it only where it is declared"
+        if c.b.imports.lookup(e.value) is .Some(from) {
+            // `import count = require("./count")` was not tried.
+            if from.name == check.EQUALS { continue }
+            let named = if from.name == e.name { e.name.clone() } else { "${from.name} as ${e.name}" }
+            if spec_of(a, c.b.syms[e.value].decls[0]) is .Some(spec) { way = "Write `export { $named } from ${a.text(spec)}`" }
+        }
+        l.report(a, e.node, "Luau does not export ${e.name}: it is a `let` from somewhere else, so it is nil in other files. $way.", .None)
+    }
+}
+
+/// The path of the import that `id` is a part of.
+priv fn spec_of(a: syntax.Ast, id: u32) -> Option<u32> {
+    let at = id
+    loop {
+        if a.nodes[at].data is .Import { spec, .. } { return .Some(spec) }
+        if a.parent(at) == at { return .None }
+        at = a.parent(at)
+    }
+}
+
+/// `export import count = Inner.count` of a `let`, by the same.
+pub fn Look.alias_passed_on(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let .ImportAlias { name, target, mods } = a.nodes[id].data else { return }
+    let sym = c.b.of[name]
+    if !mods.exported || sym == check.NO_SYM || check.is_ambient(a, id) { return }
+    let real = c.b.value_of(sym)
+    if real == check.NO_SYM || !(c.b.syms[real].kind is .Let) { return }
+    l.report(a, name, "Luau does not export ${a.text(name)}: it stands for a `let`, so it is nil for others. Let them read ${a.text(target)}.", .None)
+}

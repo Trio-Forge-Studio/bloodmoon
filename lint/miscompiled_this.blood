@@ -1,0 +1,52 @@
+namespace lint
+
+/// `thing.run = function () { return this.value }`: roblox-ts writes `this` as `self`, and only gives a function that name
+/// where it is written as a method, in an object, or with `this` as its first parameter.
+pub fn Look.lost_this(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Assign { op: .Set, left, right } = a.nodes[id].data else { return }
+    let func = bare(a, right)
+    let .Func { kind: .Expr, body: .Some(body), .. } = a.nodes[func].data else { return }
+    let object = match a.nodes[a.skip_down(left)].data {
+        .Member { object, .. } | .Index { object, .. } => object
+        _ => { return }
+    }
+    let .Some(place) = this_in(a, body) else { return }
+    if names_this(mut c, a, func) || has_self(mut c, a, id) || check.is_ambient(a, id) { return }
+    let held = a.text(object)
+    let instead_of = if path_end(a, object) is .Some(_) && !held.contains("\n") { held } else { "the object itself" }
+    l.report(a, place, "A function that is assigned to a property gets no `this` in Luau, so this fails. Use $instead_of.", .None)
+}
+
+/// The first `this` in `id` that belongs to the function around it.
+priv fn this_in(a: syntax.Ast, id: u32) -> Option<u32> {
+    match a.nodes[id].data {
+        .This => { return .Some(id) }
+        .Func { kind, .. } => { if kind != syntax.FuncKind.Arrow { return .None } }
+        .Class { .. } | .TTypeof { .. } => { return .None }
+        _ => {}
+    }
+    for kid in a.children(id) {
+        if this_in(a, kid) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+/// Whether the function `func` is written with a `self`, or says that it has no `this`.
+priv fn names_this(mut c: check.Checker, a: syntax.Ast, func: u32) -> bool {
+    let sig = own_signature(mut c, a, func)
+    c.t.sigs[sig].is_method || c.t.sigs[sig].this_ty is .Some(_)
+}
+
+/// Whether Luau has a `self` where `id` stands. That may be the same object, and then all is well.
+priv fn has_self(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.parent(at) != at {
+        at = a.parent(at)
+        match a.nodes[at].data {
+            .Class { .. } => { return true }
+            .Func { kind, .. } => { if kind != syntax.FuncKind.Arrow && names_this(mut c, a, at) { return true } }
+            _ => {}
+        }
+    }
+    false
+}
