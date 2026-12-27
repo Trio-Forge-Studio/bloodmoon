@@ -259,7 +259,7 @@ programs with macros of their own, with Flamework's transformer.
 without a name, against everything it may have, `async`, a pattern, a rest parameter. That finds a short way
 through the compiler that leaves out what the long one does. A new one belongs in the tables of `golden/fuzz/forms`.
 The checks compile a share of the cases, and `gh workflow run forms.yml -f run=RUN` all of them.
-`golden/fuzz/meet.mjs` puts many of them into one program,
+`golden/fuzz/meet.mjs` puts many such forms into one program,
 inside each other: alone, with `--files` in projects whose files pass on what they import, and with `--again` in a folder
 that is built again after small edits, which must give what a build from nothing gives. `flamework.mjs --met` does it
 with services, components and guards. Each find names its seed.
