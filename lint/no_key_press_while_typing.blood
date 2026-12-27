@@ -202,20 +202,45 @@ priv fn Heard.read(mut h: Heard, a: syntax.Ast, mut c: check.Checker, func: u32,
                 if h.is_input(a, c, init) { h.take(a, id, false) } else if h.is_key(a, c, init) { h.take(a, id, true) }
             }
             .Binary { op: .Eq | .Ne, left, right } => {
-                if !is_here { continue }
+                if !is_here || is_left_out(a, id) { continue }
                 if h.is_key(a, c, left) { h.compare(a, mut c, right) }
                 if h.is_key(a, c, right) { h.compare(a, mut c, left) }
             }
             .Switch { expr, cases } => {
                 if !is_here || !h.is_key(a, c, expr) { continue }
-                for one in cases {
-                    if a.nodes[one].data is .Case { cond: .Some(cond), .. } { h.compare(a, mut c, cond) }
+                for i in 0..cases.len() {
+                    if a.nodes[cases[i]].data is .Case { cond: .Some(cond), .. } && !does_nothing(a, cases, i) { h.compare(a, mut c, cond) }
                 }
             }
             .Call { .. } | .New { .. } => h.follow(a, mut c, id, file, depth)
             _ => {}
         }
     }
+}
+
+/// Whether the comparison `id` only says for which key nothing happens: `if (key === E) return;` before what other keys do, or
+/// `if (key !== E) act();`.
+priv fn is_left_out(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[a.parent(at)].data is .Paren(_) | .Binary { op: .And | .Or, .. } { at = a.parent(at) }
+    let .If { cond, yes, .. } = a.nodes[a.parent(at)].data else { return false }
+    if cond != at { return false }
+    let only_leaves = match a.nodes[yes].data {
+        .Block(stmts) => stmts.all { s => is_bare_return(a, s) }
+        _ => is_bare_return(a, yes)
+    }
+    if a.nodes[id].data is .Binary { op: .Eq, .. } { only_leaves } else { !only_leaves }
+}
+
+priv fn is_bare_return(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Return { expr: .None } }
+
+/// Whether the case at `i` of a `switch` only leaves it, or the function.
+priv fn does_nothing(a: syntax.Ast, cases: Vec<u32>, i: u64) -> bool {
+    for one in cases[i..] {
+        let .Case { stmts, .. } = a.nodes[one].data else { return true }
+        if stmts.len() > 0 { return a.nodes[stmts[0]].data is .Break || is_bare_return(a, stmts[0]) }
+    }
+    true
 }
 
 /// Notes what the key is compared with, when it is sure to be one that people type.

@@ -406,7 +406,7 @@ Nothing is said of:
   `TextBoxFocusReleased` or `Focused`;
 - a handler that hands the input to a function of another file or package, which may ask;
 - a handler that looks for Ctrl, Alt or Meta with `IsKeyDown()`, or calls `IsModifierKeyDown()`: a shortcut writes nothing;
-- a key that is not known, such as one from the player's settings;
+- a key that is not known, such as one from the player's settings, and one for which nothing happens: `if (input.KeyCode === Enum.KeyCode.L) return;`;
 - `InputEnded`. Returning early there would leave a key pressed that was released while the player typed;
 - `ContextActionService` and packages with an input of their own. Roblox does not call an action while the player types.
 
