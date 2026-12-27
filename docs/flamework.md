@@ -69,6 +69,12 @@ argument goes), `intrinsic-const` (the argument must be a literal) and
 `intrinsic-middleware` (its keys are obfuscated). `{@link NAME KEY}` says which parameter or
 function.
 
+**Lists that move.** A macro that is given an array of a union (`(keyof T)[]`, or what a serializer lays out from a type) gets
+the members in the order the checker has them. Who numbers them and saves by the numbers reads old data wrongly once
+that order is another. So before a build writes a file with such a call, it compares the call with the one in the output there, also
+when roblox-ts wrote that, and warns with the type, the old list and the new one (`project/moved.blood`). Members added after the
+others say nothing. Networking goes by name, guards by value: neither counts. Without an earlier output, nothing is said.
+
 **Guards.** `t` is imported from `@rbxts/t`, or used as the file already imports it, under
 another name if `t` is taken.
 

@@ -21,14 +21,17 @@ pub fn Pass.macro_call(mut w: Pass, a: syntax.Ast, id: u32, callee: u32, type_ar
     w.written = type_args.clone()
     let asked: Vec<Option<Wanted>> = []
     let last: u64 = 0
+    let lists: Vec<u64> = []
     for i in 0..w.parameter_count(sig) {
         if i < args.len() && !(a.nodes[args[i]].data is .Ident("undefined")) {
             asked.push(.None)
             continue
         }
         let ty = w.parameter(a, sig, i)
+        w.met_list = false
         let found = w.wanted_of_union(a, ty)?
         if found is .Some(_) { last = i + 1 }
+        if found is .Some(_) && w.met_list { lists.push(i) }
         asked.push(move found)
     }
     let added: Vec<str> = []
@@ -57,6 +60,7 @@ pub fn Pass.macro_call(mut w: Pass, a: syntax.Ast, id: u32, callee: u32, type_ar
         w.inline(a, id, sig, inlined[0], args, added, from)?
         return
     }
+    w.note_lists(a, id, sig, callee, type_args, lists, doc.asks("intrinsic-arg-shift"))
     w.check_const(a, sig, doc.linked("intrinsic-const"), args)?
     w.blame = id
     let target: Option<Linked> = .None
@@ -219,6 +223,7 @@ pub fn Pass.wanted_many(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> f
         }
         .Ref { args, .. } if listed => {
             let items = w.members(args[0])
+            w.met_list = w.met_list || items.len() > 1
             return w.wanted_list(a, items)?
         }
         .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } => { return .Some(.Value(w.value_of(ty)? ?? "")) }
