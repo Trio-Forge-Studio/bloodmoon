@@ -1,0 +1,170 @@
+namespace lint
+
+// The rules of `lint/speed.blood` are ours, so nothing but these examples says what they do.
+
+const HEAD: str = "declare const numbers: Array<number>;\ndeclare const names: Array<string>;\ndeclare const players: ReadonlyArray<Player>;\ndeclare const teams: Map<string, { count: number }>;\ndeclare const alive: Set<Player>;\ndeclare const list: Array<{ id: number; on: boolean; at?: number }>;\ndeclare function use(...args: Array<unknown>): void;\n"
+
+/// What `rule` says of each of `codes`, which have to be right TypeScript: how often it finds something.
+priv fn counts(library: syntax.Ast, rule: str, codes: Vec<str>) -> Vec<u64> needs { std.sys.Stdio } {
+    let out: Vec<u64> = []
+    let config = just([rule.clone()])
+    for code in codes {
+        let a = read_with(library, "a.ts", "$HEAD$code\nexport {};\n")
+        if a.problems.len() > 0 || a.files.len() == library.files.len() {
+            std.sys.Stdio.eprintln("$code: ${if a.problems.len() > 0 { a.problems[0].text.clone() } else { "it does not parse" }}")
+            continue
+        }
+        let c = check.check(a)
+        for d in c.diags { std.sys.Stdio.eprintln("$code: ${d.text}") }
+        out.push(file(a, mut c, a.files.len() - 1, config).len())
+    }
+    out
+}
+
+/// Whether `rule` finds one thing in each of `wrong` and nothing in each of `right`.
+priv fn tells(library: syntax.Ast, rule: str, wrong: Vec<str>, right: Vec<str>) -> bool needs { std.sys.Stdio } {
+    let found = counts(library, rule, wrong)
+    let quiet = counts(library, rule, right)
+    let is_right = found.len() == wrong.len() && quiet.len() == right.len()
+    for i in 0..found.len() {
+        if found[i] == 1 { continue }
+        is_right = false
+        std.sys.Stdio.eprintln("$rule: ${found[i]} instead of 1 in ${wrong[i]}")
+    }
+    for i in 0..quiet.len() {
+        if quiet[i] == 0 { continue }
+        is_right = false
+        std.sys.Stdio.eprintln("$rule: ${quiet[i]} instead of none in ${right[i]}")
+    }
+    is_right
+}
+
+test "size() of a map or a set is said of in a loop that leaves it alone" {
+    provide { std.sys.Host } {
+        assert tells(bloodmoon.installed()?, "bloodmoon/no-size-in-loop", [
+            "for (const p of players) use(p, teams.size());",
+            "for (const p of players) { if (alive.has(p)) { use(teams.size()); } }",
+            "for (let i = 0; i < alive.size(); i++) use(i);",
+            "for (let i = 0; i < 3; i++) use(teams!.size());",
+            "let n = 0; while (n < 9) { n += alive.size(); }",
+            "let n = 0; do { n += (alive).size(); } while (n < 9);",
+            "players.forEach(p => use(p, teams.size()));",
+            "alive.forEach(p => { use(p, teams.size()); });",
+            "for (const p of players) { for (const q of players) { if (p === q) { use(alive.size()); break; } } }",
+            "for (const p of players) { switch (p.Name) { case \"a\": use(alive.size()); break; } }",
+            "for (const p of players) { if (alive.has(p)) continue; use(teams.size()); }",
+            "class A { m = new Map<string, number>(); go() { for (const p of players) use(p, this.m.size()); } }",
+            "class A { m = new Map<string, number>(); go(b: { drop(): void }) { for (const p of players) { b.drop(); use(p, this.m.size()); } } drop() { this.m.clear(); } }",
+            "const held = { inner: new Set<string>() }; for (const p of players) use(p, held.inner.size());",
+            "declare const m: ReadonlyMap<string, number> | undefined; for (const p of players) use(p, m?.size());",
+            "for (const p of players) { alive.delete(p); use(teams.size()); }"
+        ], [
+            "use(teams.size());",
+            "for (const p of players) use(p, numbers.size(), \"text\".size());",
+            // The loop changes it, or ends by it.
+            "for (const p of players) { alive.delete(p); use(alive.size()); }",
+            "for (const p of players) { const both = alive; both.add(p); use(both.size()); }",
+            "while (alive.size() > 0) { use(1); }",
+            "do { use(1); } while (alive.size() > 0);",
+            "function fill(m: Map<string, { count: number }>) { m.clear(); } for (const p of players) { fill(teams); use(p, teams.size()); }",
+            "class A { m = new Map<string, number>(); go() { for (const p of players) { this.drop(p); use(this.m.size()); } } drop(p: Player) { this.away(p.Name); } away(n: string) { this.m.delete(n); } }",
+            "class A { m = new Map<string, number>(); go() { for (const p of players) { this.m = new Map(); use(p, this.m.size()); } } }",
+            "const drop = (p: Player) => { alive.delete(p); }; for (const p of players) { drop(p); use(alive.size()); }",
+            // Another one in each turn.
+            "declare const sets: Array<Set<number>>; for (const s of sets) use(s.size());",
+            "declare const sets: Array<{ of: Set<number> }>; for (const s of sets) use(s.of.size());",
+            "declare const sets: Array<Set<number>>; for (let i = 0; i < 3; i++) use(sets[i].size());",
+            "declare function next(): Set<number>; for (const p of players) use(p, next().size());",
+            // Time goes by.
+            "while (true) { task.wait(1); use(alive.size()); }",
+            "async function f(p: Promise<void>) { for (const q of players) { await p; use(q, alive.size()); } }",
+            // It happens once at most.
+            "for (const p of players) { if (alive.has(p)) { use(alive.size()); break; } }",
+            "function f() { for (const p of players) { if (alive.has(p)) return alive.size(); } return 0; }",
+            "function f() { for (const p of players) { for (const q of players) { if (p !== q) { use(alive.size()); return; } } } }",
+            "for (const p of teams.size() > 1 ? players : []) use(p);",
+            "for (let i = alive.size(); i > 0; i--) use(i);",
+            // Somebody calls it later.
+            "for (const p of players) p.CharacterAdded.Connect(() => use(alive.size()));"
+        ])
+    }
+}
+
+test "a list that filter() makes for one thing is said of" {
+    provide { std.sys.Host } {
+        assert tells(bloodmoon.installed()?, "bloodmoon/no-wasted-filter", [
+            "use(list.filter(x => x.on)[0]);",
+            "use((list.filter(x => x.on))[0]);",
+            "if (list.filter(x => x.on).size() > 0) use(1);",
+            "if (list.filter(x => x.on).isEmpty()) use(1);",
+            "use(players.filter(p => p.IsA(\"Player\"))[0]);"
+        ], [
+            "use(list.filter(x => x.on)[1]);",
+            "use(list.filter(x => x.on));",
+            "use(list.filter(x => x.on).size());",
+            "const some = list.filter(x => x.on); use(some[0], some.size());",
+            "list.filter(x => x.on)[0] = list[0];",
+            "class Own { filter(f: (x: number) => boolean) { return [f(1)]; } } use(new Own().filter(x => x > 1)[0]);"
+        ])
+        let l = bloodmoon.installed()?
+        assert said_of(l, "bloodmoon/no-wasted-filter", "if (list.filter(x => x.on).size() !== 0) use(1);").contains("Use some()")
+        assert said_of(l, "bloodmoon/no-wasted-filter", "if (1 <= list.filter(x => x.on).size()) use(1);").contains("Use some()")
+        assert said_of(l, "bloodmoon/no-wasted-filter", "if (list.filter(x => x.on).size() > 1) use(1);") == ""
+        assert said_of(l, "bloodmoon/no-wasted-filter [{ \"counts\": true }]", "if (list.filter(x => x.on).size() > 1) use(1);").contains("Count what fits")
+    }
+}
+
+/// What `rule` says first of `code`.
+priv fn said_of(library: syntax.Ast, rule: str, code: str) -> str needs { std.sys.Stdio } {
+    let a = read_with(library, "a.ts", "$HEAD$code\nexport {};\n")
+    let c = check.check(a)
+    let found = file(a, mut c, a.files.len() - 1, just([rule.clone()]))
+    if found.len() > 0 { found[0].text.clone() } else { "" }
+}
+
+test "filter() and [0] become find() where nobody can tell" {
+    provide { std.sys.Host } {
+        assert repairs(bloodmoon.installed()?, "bloodmoon/no-wasted-filter", "${HEAD}export function f(id: number) {", [
+            pair("const a: { id: number } | undefined = list.filter(x => x.on && x.id === id)[0];", "const a: { id: number } | undefined = list.find(x => x.on && x.id === id);"),
+            pair("use(a, list.filter(x => x.on)[0]?.id);", "use(a, list.find(x => x.on)?.id);"),
+            pair("use(list.filter(x => { return !x.on; })[0] ?? 1);", "use(list.find(x => { return !x.on; }) ?? 1);"),
+            pair("if (list.filter(function (x) { return x.on; })[0] !== undefined) use(1);", "if (list.find(function (x) { return x.on; }) !== undefined) use(1);"),
+            // The type would be another.
+            left("const b = list.filter(x => x.on)[0];"),
+            left("use(b, list.filter(x => x.on)[0].id);"),
+            // `find` would call it less often.
+            left("use(list.filter(x => { use(x); return x.on; })[0]?.id);"),
+            left("use(list.filter(x => (x.id += 1) > 3)[0]?.id);"),
+            left("use(players.filter(p => p.IsA(\"Player\"))[0]?.Name);"),
+            // A comment would go.
+            left("use(list.filter(x => x.on) /* first */ [0]?.id);")
+        ])
+    }
+}
+
+test "a function that sorts as sort() does is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        assert tells(l, "bloodmoon/no-needless-comparator", [
+            "numbers.sort((a, b) => a < b);",
+            "names.sort((x, y) => y > x);",
+            "enum Kind { A, B } declare const kinds: Array<Kind>; kinds.sort((a, b) => a < b);",
+            "declare const ids: Array<number & { _id: 1 }>; ids.sort((a, b) => a < b);"
+        ], [
+            "numbers.sort();",
+            "numbers.sort((a, b) => a > b);",
+            "numbers.sort((a, b) => b < a);",
+            "numbers.sort((a, b) => a <= b);",
+            "numbers.sort((a, b) => -a < b);",
+            "list.sort((a, b) => a.id < b.id);",
+            "numbers.sort((a, b) => { use(a); return a < b; });",
+            "function f<T extends number | string>(of: Array<T>) { of.sort((a, b) => a < b); }"
+        ])
+        assert repairs(l, "bloodmoon/no-needless-comparator", "${HEAD}export function f() {", [
+            pair("numbers.sort((a, b) => a < b);", "numbers.sort();"),
+            pair("use([...names].sort((a: string, b: string): boolean => { return a < b; })[0]);", "use([...names].sort()[0]);"),
+            pair("numbers.sort(function (a, b) { return b > a; },);", "numbers.sort();"),
+            left("numbers.sort((a, b) => a < b /* up */);")
+        ])
+    }
+}

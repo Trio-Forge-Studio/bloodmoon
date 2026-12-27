@@ -15,4 +15,4 @@ export {}; class C { #f = 1; m(v: object) { return #f in v; } }
 export {}; class C { static #f = 1; static { class D { static { #f in C; } } } }
 export {}; const g = { get a() { return 4; }, set a(n: string) { } }; const h = { x = 1, y = 2 }; let z = 1; const i = { z = 2 }; const j = { z = zz };
 export {}; const g = { get a() { return 4; }, set a(n: string) { } }; const h = { set b(n: string) {}, get b() { return 1; } }; class C { get a() { return 1; } set a(n: string) {} }
-export {}; class C { [Symbol.iterator] = 1; ["a" + ""] = 1; [1 + 1] = 2; static ["b" + "c"]: 1; } function* g() { class C { [yield 1] = yield 2; static [yield 3] = yield 4; } } // differs: a `yield` in the field of a class
+export {}; class C { [Symbol.iterator] = 1; ["a" + ""] = 1; [1 + 1] = 2; static ["b" + "c"]: 1; } function* g() { class C { [yield 1] = yield 2; static [yield 3] = yield 4; } }

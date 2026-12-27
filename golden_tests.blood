@@ -330,6 +330,27 @@ test "what roblox-ts turns into Luau that does not load is refused" {
     }
 }
 
+test "a tagged template with a text that Luau cannot read is refused" {
+    provide { std.sys.Host } {
+        let lost: Vec<str> = ["\\u{67", "\\u12", "\\x4g", "\\u{}", "\\u{110000}", "\\u{67 }", "\\256", "a$${1}\\xZ$${2}b", "a\\\\u{67", "a\\\\", "a\\0", "a\\rb"]
+        let read: Vec<str> = ["\\1", "\\08", "\\9", "\\012", "\\u{67}", "\\x67", "a\\\\n", "\"'\\\\u{67", "a\\nb\\\\x4"]
+        let sources: Vec<Source> = []
+        for text in lost { sources.push(Source { path: "a${sources.len()}.ts", text: "function tag(...parts: unknown[]) {}\ntag`$text`;\n" }) }
+        for text in read { sources.push(Source { path: "a${sources.len()}.ts", text: "function tag(...parts: unknown[]) {}\ntag`$text`;\n" }) }
+        let made = compile_apart(installed()?, sources)
+        for i in 0..made.len() {
+            match made[i] {
+                .Ok(_) => { assert i >= lost.len() }
+                .Err(refusal) => {
+                    assert i < lost.len()
+                    assert refusal.problems.len() == 1
+                    assert refusal.problems[0].code == syntax.OWN && refusal.problems[0].start == 40
+                }
+            }
+        }
+    }
+}
+
 /// The source map of the declarations of `text`, which is all of the file `path`.
 fn declaration_map_of(move shared: syntax.Ast, path: str, text: str) -> Result<str, str> {
     match declared(move shared, path, text, true) {
