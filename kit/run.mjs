@@ -14,7 +14,19 @@ const golden = path.join(here, "../golden/kit");
 const only = process.argv[2] ?? "";
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-kit-"));
 const DATATYPES = ["Vector2", "Vector3", "CFrame", "Color3", "UDim", "UDim2", "Enum", "Instance"];
-const datatypes = `local roblox = require("@lune/roblox")\nlocal ${DATATYPES.join(", ")} = ${DATATYPES.map(d => `roblox.${d}`).join(", ")}\n`;
+// In Roblox a `Vector3` is Luau's own vector. Lune's is not, so the functions of `vector` have to be others here.
+const vector = `local vector = {
+	create = Vector3.new,
+	zero = Vector3.zero,
+	one = Vector3.one,
+	dot = function(a, b) return a:Dot(b) end,
+	cross = function(a, b) return a:Cross(b) end,
+	magnitude = function(a) return a.Magnitude end,
+	normalize = function(a) return a.Unit end,
+	min = function(a, b) return a:Min(b) end,
+	max = function(a, b) return a:Max(b) end,
+}`;
+const datatypes = `local roblox = require("@lune/roblox")\nlocal ${DATATYPES.join(", ")} = ${DATATYPES.map(d => `roblox.${d}`).join(", ")}\n${vector}\n`;
 const listed = dir => fs.readdirSync(dir, { recursive: true }).map(f => f.replaceAll("\\", "/")).sort();
 const short = name => `module_${name.replaceAll("/", "_")}`;
 
