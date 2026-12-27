@@ -140,5 +140,6 @@ from Roblox's documentation of Studio and from our own server.
 
 ## How far it is
 
-`serve` and `-w --serve` work through Rojo's plugin. `bloodmoon studio` installs a plugin, `serve` replaces an older one and takes the
-next port when 34872 is taken. The trial in Studio is written and has not been run.
+`serve` and `-w --serve` work through Rojo's plugin and through our own. The server's half of the protocol is in `place/serve/own/`:
+`node oracle-rojo/own.mjs PROGRAM` talks to it as the plugin does. `bloodmoon studio` installs the plugin, `serve` replaces an older
+one and takes the next port when 34872 is taken. The trial in Studio is written and has not been run.

@@ -1,0 +1,84 @@
+namespace place.serve
+
+// Requests of a plugin of ours, and what it says.
+
+priv fn small() -> Shown fails { std.os.Errno } {
+    provide { std.sys.Random.Fixed } {
+        let kit = place.Kit.new()
+        let root = kit.pool.node("ga\"me", "DataModel")
+        let script = kit.pool.node("main", "ModuleScript")
+        script.set("Source", .String("return 1"))
+        script.origin.files.push("/g/main.luau")
+        root.children.push(move script)
+        let settings = place.files.Settings { path: "", home: "", place_ids: .Some([1, 2]), game_id: .Some(5) }
+        let s = Shown.new(move kit, place.files.Project { settings: move settings, root: move root })?
+        s.version = "1.2.3"
+        s
+    }
+}
+
+priv fn request(method: str, target: str, headers: Vec<(str, str)>) -> Request {
+    Request { method: method.clone(), target: target.clone(), headers: headers.clone(), body: std.bytes.Bytes.new(), is_last: false }
+}
+
+/// The status and the text of an answer, or where a WebSocket begins.
+priv fn answered(mut s: Shown, target: str, headers: Vec<(str, str)>) -> str {
+    provide { std.sys.Stdio.Null } {
+        match s.reply(request("GET", target, headers)) {
+            .Say(a) => "${a.status} ${a.body.to_str() ?? "?"}"
+            .Follow { after, .. } => if after is .Some(n) { "after $n" } else { "again" }
+            .Listen { .. } => "?"
+        }
+    }
+}
+
+test "our plugin asks who is there" {
+    let s = small()?
+    assert answered(mut s, "/bloodmoon", []) == "200 {\"protocol\":1,\"version\":\"1.2.3\",\"session\":\"${s.id}\",\"project\":\"ga\\\"me\",\"placeIds\":[1,2],\"gameId\":5}"
+    assert answered(mut s, "/bloodmoon/x", []) == "404 {\"error\":\"nothing is at /bloodmoon/x\"}"
+    assert answered(mut s, "/bloodmoonx", []).starts_with("404 {\"kind\"")
+    provide { std.sys.Stdio.Null } { assert s.reply(request("POST", "/bloodmoon", [])) is .Say(a) && a.status == 404 }
+}
+
+test "our plugin goes on after a change, or begins again" {
+    let s = small()?
+    let is_socket: Vec<(str, str)> = [("upgrade", "websocket"), ("connection", "Upgrade"), ("sec-websocket-version", "13"), ("sec-websocket-key", "x")]
+    let id = s.id.clone()
+    assert answered(mut s, "/bloodmoon/changes?session=$id&after=0", is_socket) == "after 0"
+    assert answered(mut s, "/bloodmoon/changes?after=0&session=$id", is_socket) == "after 0"
+    for target in ["session=$id&after=1", "session=x&after=0", "session=&after=0", "session=$id&after=18446744073709551615"] { assert answered(mut s, "/bloodmoon/changes?$target", is_socket) == "again" }
+    for target in ["", "?", "?session=$id", "?session=$id&after=", "?session=$id&after=-1", "?session=$id&after=99999999999999999999", "?session=$id&after=1x", "?after=0", "?&&=&"] {
+        assert answered(mut s, "/bloodmoon/changes$target", is_socket).starts_with("400 ")
+    }
+    assert answered(mut s, "/bloodmoon/changes?session=$id&after=0", []).starts_with("400 ")
+}
+
+/// What is answered to `text` by the listener `n`.
+priv fn told_back(mut s: Shown, mut p: own.Plugin, n: u64, text: str) -> str {
+    provide { std.sys.Stdio.Null } { own.hear(mut s, mut p, n, std.bytes.of_str(text), 5000000) ?? "" }
+}
+
+test "our plugin says what it has" {
+    let s = small()?
+    let n = s.session.join(0)
+    s.session.apply(n, 0)
+    let now = s.session.tree.clone()
+    now.children[0].set("Source", .String("return 2"))
+    assert s.session.update(move now, 7)
+    let p = own.Plugin.new()
+    provide { std.sys.Stdio.Null } {
+        let .Some(packets) = own.news(mut s, n) else { assert false; return }
+        assert packets.len() == 1 && packets[0].number == 1 && packets[0].count == 1
+        p.is_sent(packets[0], 1000000)
+        // Nothing is said twice.
+        assert own.news(mut s, n) is .Some(none) && none.len() == 0
+    }
+    assert told_back(mut s, mut p, n, "{\"here\":0}") == "{\"here\":1}"
+    assert s.session.applied_build() == .Some(0)
+    assert told_back(mut s, mut p, n, "{\"applied\":1,\"ms\":3,\"failed\":[{\"id\":\"2\",\"what\":\"no\\u001b[2J\"},{\"id\":\"x\"},5]}") == ""
+    assert s.session.applied_build() == .Some(7)
+    for text in ["", "{", "5", "[]", "null", "{\"applied\":-1}", "{\"applied\":\"1\"}", "{\"applied\":9}", "{\"applied\":1,\"ms\":-1,\"failed\":{}}", "{\"applied\":1,\"ms\":1e99,\"failed\":[[]]}", std.text.repeat("[", 5000)] {
+        assert told_back(mut s, mut p, n, text) == ""
+    }
+    assert s.session.applied_build() == .Some(7)
+}
