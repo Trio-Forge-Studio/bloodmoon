@@ -44,6 +44,11 @@ and the Luau while you type. Tests that need the real Roblox run in Studio.
 
 ### Fixed
 
+- **With Flamework, a change of a declaration file, a JSON file or a package reaches all files that use it.** Since alpha.4, a build that
+  went on from the last one, with `--watch` or with `"incremental": true`, could leave the Luau of such files as it was when a `.d.ts` file
+  of the project changed, an imported `.json` file, or the declarations of a package, as after an update. A call could keep its `.` where it
+  now takes `:`, and an error could go unsaid. After you update Bloodmoon, the first build makes everything anew, and nothing needs doing. With
+  an older version, delete the output folder after such a change, and start `--watch` again.
 - **`keyof` of a list or a tuple, and a spread of one, are right also where the code that uses them is read before the types.** That
   is so when it stands above them in the file, and can be so when two files import each other, wherever the types stand there. With
   `type Pair = [number, 4]; type Key = keyof Pair;` below it, `const key: Key = "size"` was refused with TS2322, "not assignable to
