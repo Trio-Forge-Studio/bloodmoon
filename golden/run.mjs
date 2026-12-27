@@ -6,7 +6,7 @@
 // GitHub, where there is no build of it, that file fails.
 //
 // A fixture that `ours.txt` lists has Bloodmoon's own Luau as its expected file. Nobody else says that it is
-// right, so it has to print what JavaScript prints, and its runs have to come to every place where it differs from
+// right, so it has to print what JavaScript prints, by TypeScript 7.1.2 and not by that of roblox-ts, and its runs have to come to every place where it differs from
 // what stock makes of it. Whether stock's Luau prints the same is said too: then the change repairs nothing.
 //
 // `run/NAME.json` gives fixture NAME the names it declares, and calls what it exports: a list of
@@ -83,9 +83,29 @@ function waits(name, source) {
 	return find(ts.createSourceFile(sourceOf(name), source, ts.ScriptTarget.ES2022));
 }
 
+/**
+ * The JavaScript that TypeScript 7.1.2 makes of a fixture with Luau of our own. That version says what a program means, and
+ * the one of roblox-ts, which is older, may read it otherwise. Needs `node oracle-7/setup.mjs`.
+ */
+function bySeven(name, source) {
+	const tsc = path.join(root, "oracle-7/node_modules/typescript-7/bin/tsc");
+	if (!fs.existsSync(tsc)) throw new Error(`${name} has Luau of our own, and runs as TypeScript 7.1.2 has it: run \`node oracle-7/setup.mjs\` first`);
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-seven-"));
+	try {
+		const file = path.join(dir, sourceOf(name));
+		fs.writeFileSync(file, source);
+		const done = spawnSync(process.execPath, [tsc, "--ignoreConfig", "--noCheck", "--target", "es2022", "--module", "commonjs", "--jsx", "react", "--experimentalDecorators", "--outDir", path.join(dir, "out"), file], { encoding: "utf8", timeout: 60000 });
+		const made = path.join(dir, "out", `${name}.js`);
+		if (done.error || done.status !== 0 || !fs.existsSync(made)) throw done.error ?? new Error(`${name}: ${done.stdout}${done.stderr}`);
+		return fs.readFileSync(made, "utf8");
+	} finally {
+		fs.rmSync(dir, { recursive: true });
+	}
+}
+
 /** Runs `source` as JavaScript and answers the lines it prints. */
 async function runTypeScript(name, source, run) {
-	const { outputText } = ts.transpileModule(source, {
+	const outputText = own.has(name) ? bySeven(name, source) : ts.transpileModule(source, {
 		fileName: sourceOf(name),
 		compilerOptions: {
 			target: ts.ScriptTarget.ES2022,
@@ -94,7 +114,7 @@ async function runTypeScript(name, source, run) {
 			strict: true,
 			experimentalDecorators: true,
 		},
-	});
+	}).outputText;
 	const lines = [];
 	const context = vm.createContext({ __print: line => lines.push(line), __run: JSON.stringify(run), setTimeout });
 	give(context, run);

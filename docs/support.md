@@ -169,6 +169,8 @@ Bloodmoon refuses those.
 - On purpose: in a `.d.ts` file, the `infer T extends X` of a condition nobody wrote gets parentheses where the text
   would otherwise read as something else, as in `() => (infer T extends string) ? T : never`, and `X` names the type
   parameters that are there. TypeScript 6.0.3 writes some of these so that the file does not parse, or says another type.
+- On purpose: in `<a b= "C:\new" />`, with a space after the `=`, the string has no escapes, as TypeScript 7.1 reads it and as it
+  is without the space. roblox-ts on TypeScript 6.0.3 or 5.9.3 makes `\n` a new line there.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
