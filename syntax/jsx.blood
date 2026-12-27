@@ -22,6 +22,7 @@ pub fn Parser.rescan(mut p: Parser, at: u32) {
         }
     }
     scan_from(p.src, at.to_u64(), open, p.jsx_brace is .Some(_), p.tsx, mut p.toks, mut p.wrong)
+    p.escaped_words()
     close_brackets(p.toks, p.pos, mut p.closes)
 }
 
@@ -107,14 +108,11 @@ pub fn Parser.forget(mut p: Parser, at: u32) {
 
 /// Whether the `<` here opens an arrow function's type parameters, in a file with JSX.
 pub fn Parser.generic_arrow(p: Parser) -> bool {
-    let at: u64 = if p.word_ahead(1) == "const" { 2 } else { 1 }
-    if p.word_ahead(at) == "" { return false }
-    if p.word_ahead(at + 1) == "extends" { return !(p.peek(at + 2) is .Eq | .Gt | .Slash) }
+    let at: u64 = if p.keyword(1) is .Const { 2 } else { 1 }
+    if p.peek(at) != Tok.Word { return false }
+    if p.keyword(at + 1) is .Extends { return !(p.peek(at + 2) is .Eq | .Gt | .Slash) }
     p.peek(at + 1) is .Comma | .Eq
 }
-
-/// The word `n` tokens ahead, or "" when it is not a word.
-priv fn Parser.word_ahead(p: Parser, n: u64) -> str { if p.peek(n) is .Word { p.text_at(p.pos + n) } else { "" } }
 
 /// Scans the token after the last one read as part of a tag. What does not belong in one is
 /// read as TypeScript, for the parser to refuse.
@@ -158,6 +156,7 @@ priv fn Parser.tag_token(mut p: Parser) {
         }
     }
     p.toks.push(Token { tok, start: start.to_u32(), end: end.to_u32(), newline })
+    p.read_word(p.pos)
     if open { p.error_at(end.to_u32(), end.to_u32(), 1002, "Unterminated string literal.") }
 }
 
@@ -358,7 +357,10 @@ priv fn Parser.jsx_tag(mut p: Parser) -> u32 {
     while p.at(.Dot) {
         p.tag_step()
         // A `-` is part of the names of tags alone.
-        if p.at(.Word) { p.toks[p.pos].end = p.toks[p.pos].start + p.text_at(p.pos).split("-")[0].len().to_u32() }
+        if p.at(.Word) {
+            p.toks[p.pos].end = p.toks[p.pos].start + p.text_at(p.pos).split("-")[0].len().to_u32()
+            p.read_word(p.pos)
+        }
         if !p.at(.Word) || p.newline() { p.rescan(p.behind()) }
         let hidden = p.at(.Hash)
         let field = p.member_name()
