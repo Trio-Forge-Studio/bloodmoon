@@ -33,13 +33,15 @@ some code that came out as wrong Luau is right.
   - a string of JSX with a space before it, `a= "x\n"`, kept its escapes as they are written;
   - a call of a method that the project itself adds to `Array`, `String`, `Map`, `Set` and the like failed when it ran. It is an error now;
   - a variable that `declare` gives a name Luau does not have, as `$a` or `end`, is an error where the name would be written.
-- Three things come out as with roblox-ts, where they did not:
+- These come out as with roblox-ts, where they did not:
   - A class whose `toString` comes through a mapped type such as `Pick`, `Readonly` or `Omit`, or from two different members of an
     intersection, has no `__tostring` any more. `tostring(object)` then shows the class's name, or what its base class gives. A class
     that gets `toString` from the method of an object literal has one now.
   - A counting loop whose body writes its variable behind a `...` in a pattern, `[...[i]] = [2]`, is Luau's own `for`, so that write no
     longer changes how often the loop runs.
   - The arguments of `super(…)` and `super.method(…)` need fewer variables.
+- Files that pass each other on with `export *` get the same Luau as from roblox-ts. An export that such a circle loses there is lost here
+  too, without an error: [the list of what roblox-ts gets wrong](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/support.md) says how to avoid it.
 - A declaration file whose first `import` or `export` comes right behind a byte order mark, a form feed or a no-break space is a
   module, as with TypeScript. When no other one began a line, importing the file was the error TS2306, "is not a module".
 - **Bloodmoon no longer crashes or hangs on several programs that are half typed**, as you save them in watch mode: `class A extends` above
@@ -103,6 +105,7 @@ some code that came out as wrong Luau is right.
 - A full build asks the disk less: a question it has asked before is answered from its notes, also after the runtime library was
   copied. On Windows it takes 5 % less time for a game of 594 files, 422 to 402 ms, and 4 % less for one of 195 files, 257 to
   248 ms, with the same peak memory. Builds after an edit take as long as before.
+- The program that you download is tuned more on whole games. On Linux, a full build does 1.7 % less work, over twelve public projects.
 
 ### Code that is an error now
 
@@ -121,6 +124,7 @@ TypeScript and roblox-ts refuse all of these. Bloodmoon took them until now.
   interface of its name declared before it, type parameters of the class in a static member or in the name of a member (TS2302, TS2304,
   TS2503), and `super(…)` in such a name (TS2466).
 - Decorators that cannot be called, and those before exports that can have none. A mixin class whose constructor does not fit.
+- A list pattern with a default, as in `new Map([[1, ([b] = [1]) => b]])`, where the parameter may be `undefined`.
 - A method named `[p in P]` in an interface or a type.
 - `export const { __esModule } = x` (TS1216), and exporting a global name from a declared namespace.
 - `export = { … }` or `export = 1` imported as a module (TS2497), and `export * as N` of a file with `export =` (TS2498).
