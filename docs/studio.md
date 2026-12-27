@@ -138,4 +138,5 @@ from Roblox's documentation of Studio and from our own server.
 
 ## How far it is
 
-Nothing of this is there yet but `serve` and `-w --serve` themselves, through Rojo's plugin.
+`serve` and `-w --serve` work through Rojo's plugin. The server's half of the protocol is there, in `place/serve/own/`:
+`node oracle-rojo/own.mjs PROGRAM` talks to it as the plugin does. The plugin and `bloodmoon studio` are not there yet.
