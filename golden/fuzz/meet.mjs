@@ -6,9 +6,10 @@
 //   --files      projects of several files, which import from one another in every way
 //   --again      such projects, many in a folder, and 25 small edits after one another for each seed: what is built
 //                over the last build must be what a build from nothing gives. Asks only Bloodmoon
-//   --flamework  the same with services, components and guards; needs `node oracle-flamework/setup.mjs` once
+//   --options    such projects under other options (`meet_options.mjs` has them), built by both command lines
+//   --flamework  with --again: the same with services, components and guards; needs `node oracle-flamework/setup.mjs` once
 //   --seed N     the first program (1); each has a seed of its own, so that a find comes back with it
-//   --count N    how many (3000, 600 projects, or 10 folders), unless --seconds N (60) runs out first
+//   --count N    how many (3000, 600 projects, 10 folders, or 15 options), unless --seconds N (60) runs out first
 //   --keep N     how many finds of a kind to cut down (4); the rest are only counted
 //   --raw        does not cut them down
 //   --show       only writes the programs
@@ -20,6 +21,7 @@ import { JSX, project } from "./meet_files.mjs";
 const { values } = parseArgs({ options: {
 	files: { type: "boolean", default: false },
 	again: { type: "boolean", default: false },
+	options: { type: "boolean", default: false },
 	flamework: { type: "boolean", default: false },
 	seed: { type: "string", default: "1" },
 	count: { type: "string" },
@@ -29,7 +31,7 @@ const { values } = parseArgs({ options: {
 	show: { type: "boolean", default: false },
 	check: { type: "boolean", default: false },
 } });
-const [first, count, keep] = [+values.seed, +(values.count ?? (values.files ? 600 : values.again ? 10 : 3000)), +values.keep];
+const [first, count, keep] = [+values.seed, +(values.count ?? (values.files ? 600 : values.again ? 10 : values.options ? 15 : 3000)), +values.keep];
 /** The files of a seed by name. A program alone is one, without a name. */
 const make = seed => (values.files ? project(seed) : { "": meeting(seed).text });
 const written = files => Object.entries(files).map(([name, text]) => `${name && `// ---- ${name}\n`}${text.trim()}\n`).join("");
@@ -37,6 +39,11 @@ if (values.show) {
 	for (let i = 0; i < Math.min(count, 20); i++) console.log(`// seed ${first + i}\n${written(make(first + i))}`);
 	process.exit(0);
 }
+
+const flat = text => text.replace(/\s+/g, " ").trim();
+const blunt = text => flat(text).replace(/'[^']*'/g, "'…'").replace(/`[^`]*`/g, "`…`").slice(0, 160);
+/** A line of Luau without its names and numbers. */
+const plain = line => (line ?? "(nothing)").trim().replace(/"[^"]*"/g, "\"\"").replace(/\b(?!local|function|end|if|then|else|return|while|do|for|in|and|or|not|nil|true|false|repeat|until|continue|break|TS)[A-Za-z_]\w*/g, "x").replace(/\d+/g, "0");
 
 if (values.again) {
 	const { edited, smaller } = await import("./meet_again.mjs");
@@ -63,16 +70,41 @@ if (values.again) {
 	process.exit(values.check && all > 0 ? 1 : 0);
 }
 
+if (values.options) {
+	const { built } = await import("./meet_options.mjs");
+	const until = Date.now() + 1000 * +values.seconds;
+	let [builds, taken] = [0, 0];
+	const kinds = new Map();
+	for (let seed = first; seed < first + count && Date.now() < until; seed++) {
+		const { finds, taken: some } = await built(seed);
+		builds++;
+		taken += some;
+		for (const find of finds) {
+			const [x, y] = [find.theirs.split("\n"), find.ours.split("\n")];
+			const at = x.findIndex((line, i) => line !== y[i]);
+			const key = find.file ? `${find.what}, ${find.file.replace(/^[^.]*/, "")}: ${plain(x[at])} | ${plain(y[at])}` : `${find.what}: ${blunt((find.theirs === "(taken)" ? find.ours : find.theirs).replace(/^\S*:\d+:\d+/, ""))}`;
+			if (!kinds.has(key)) kinds.set(key, []);
+			kinds.get(key).push({ ...find, at, x, y });
+		}
+		process.stderr.write(`\r${builds} builds, ${[...kinds.values()].reduce((sum, k) => sum + k.length, 0)} finds`);
+	}
+	for (const [key, finds] of [...kinds].sort((a, b) => b[1].length - a[1].length)) {
+		console.log(`\n==== ${key}\n${finds.length} times`);
+		for (const { options, project: which, file, x, y, at, files } of finds.slice(0, keep)) {
+			const from = Math.max(0, at - 3);
+			console.log(`options ${options}, project ${which}${file ? `, ${file}` : ""}\n${values.raw ? "" : written(files)}---- roblox-ts\n${x.slice(from, from + 8).join("\n")}\n---- Bloodmoon\n${y.slice(from, from + 8).join("\n")}`);
+		}
+	}
+	const all = [...kinds.values()].reduce((sum, k) => sum + k.length, 0);
+	console.log(`\n${builds} builds, ${taken} projects that both take; ${all} finds of ${kinds.size} kinds`);
+	process.exit(values.check && all > 0 ? 1 : 0);
+}
+
 const { compile, compileFiles, ts } = await import("./oracle.mjs");
 const { run, eachFile } = await import("./bloodmoon.mjs");
 const { shrink } = await import("./shrink.mjs");
 const GROUP = values.files ? 30 : 100;
 const until = Date.now() + 1000 * +values.seconds;
-
-const flat = text => text.replace(/\s+/g, " ").trim();
-const blunt = text => flat(text).replace(/'[^']*'/g, "'…'").replace(/`[^`]*`/g, "`…`").slice(0, 160);
-/** A line of Luau without its names and numbers. */
-const plain = line => (line ?? "(nothing)").trim().replace(/"[^"]*"/g, "\"\"").replace(/\b(?!local|function|end|if|then|else|return|while|do|for|in|and|or|not|nil|true|false|repeat|until|continue|break|TS)[A-Za-z_]\w*/g, "x").replace(/\d+/g, "0");
 
 /** How the two disagree about a program, or undefined: the first is what it is told as, the second what tells causes apart. */
 function verdict(theirs, ours) {
