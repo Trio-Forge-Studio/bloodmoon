@@ -23,7 +23,7 @@ if (typeOf(name) === "string") { const a: 1 = name; } else { const a: 1 = name; 
 declare const mixed: Name | Size | undefined; if (typeIs(mixed, "string")) { const a: 1 = mixed; } else { const a: 1 = mixed; } // wording: a union that narrowing gives back loses its name
 declare const mixed: Name | Size | undefined; if (mixed) { const a: false = mixed; } else { const a: false = mixed; } const a: false = mixed ?? true; const b: false = mixed!;
 const a: Open = text; const b: string = open; const c: Name = text; const d: string = name; const e: Open = "a"; const f: Open = 1;
-const a: Name = 1; const b: Size = "a"; const c: Open = undefined; const d: Name = {}; const e: Open = {}; const f: "a" = open; const g: Brand = open;
+const a: Name = 1; const b: Size = "a"; const c: Open = undefined; const d: Name = {}; const e: Open = {}; const f: "a" = open; const g: Brand = open; // differs: as TypeScript 7.1 judges it
 const a: Name[] = [1]; const b: { n: Name } = { n: 1 }; const c: () => Name = () => 1; const d: Name | undefined = 1; const e: Name | false = 1; 
 let a = name; a = 1; let b = open; b = 1; const c = open; const d: 1 = c; let e = [name]; const f: 1 = e; const g: 1 = { name, open }; let h = { name }; h.name = "b"; h.name = 1;
 const a: 1 = name + "a"; const b: 1 = open + 1; const c: 1 = size + 1; const d: 1 = size + size; const e: 1 = open + open; const f: 1 = size + open; const g: 1 = -size;
@@ -45,7 +45,7 @@ const a: 1 = undefined! as string | Open; const b: 1 = undefined! as Name | stri
 declare function f<T extends Name>(t: T): T; const a: 1 = f("b"); const b: 1 = f(name); const c: 1 = f(open); const d: 1 = f(text); f(1);
 declare function f<T extends Open>(t: T): T[]; const a: 1 = f("b"); let b = f("b"); const c: 1 = b; const d: 1 = f(open); f(1);
 declare function f<T>(t: T): { t: T }; const a: 1 = f(open); const b: 1 = f(name); let c = f(name); const d: 1 = c; declare function g<T>(a: T, b: T): T; const e: 1 = g(open, "a"); const h: 1 = g(text, open); const i: 1 = g(size, "a"); 
-declare function f<K extends Name>(k: K, v: Record<K, number>): K; f("a", {}); f("b", { b: 1 }); f(name, { a: 1 }); f(name, {}); const a: 1 = f(open, {});
+declare function f<K extends Name>(k: K, v: Record<K, number>): K; f("a", {}); f("b", { b: 1 }); f(name, { a: 1 }); f(name, {}); const a: 1 = f(open, {}); // differs: as TypeScript 7.1 judges it
 function f(n: Name): Open { if (n === "a") return n; return n; } function g(n: Name): "a" { return n; } function h<T extends Name>(t: T): 1 { return t; } function i<T extends Open>(t: T) { if (t === "a") { const x: 1 = t; } return t.nothing; }
 const f = (n: Name) => n; const a: 1 = f; const b = () => name; const c: 1 = b; const d = () => (num ? name : "c"); const e: 1 = d; const g = () => (num ? open : text); const h: 1 = g; const i = () => (num ? open : "z"); const j: 1 = i;
 const a: 1 = num ? open : text; const b: 1 = num ? name : 1; const c: 1 = [open, text]; const d: 1 = [open, "a"]; const e: 1 = [name, "b"]; const g: 1 = [open, open]; const h: 1 = name || open; const i: 1 = open || 1; const j: 1 = open && 1; const k: 1 = open ?? 1;
@@ -64,6 +64,6 @@ type D = "a" | (string & {}) | undefined; const a: 1 = undefined! as D; const b:
 declare const a: (string & {}) | (number & {}); const b: 1 = a; const c: 1 = a + 1; const d: 1 = `${a}`; const e: string | number = a; const f: typeof a = text; const g: typeof a = true; if (typeIs(a, "string")) { const x: 1 = a; } else { const x: 1 = a; }
 declare const b: bigint & {};
 print(name as Open as "z"); const n: never = open; const m: never = name; const o: unknown = open; const p: {} = name; const q: object = name; const r: defined = open; const s: Hollow = open; const t: { size(): number } = open; const v: { size: 1 } = open; const w: { x?: 1 } = open;
-declare function over(n: "a"): 1; declare function over(n: Open): 2; const a: 3 = over("a"); const b: 3 = over("b"); const c: 3 = over(name); const d: 3 = over(open); const e: 3 = over(text); over(1);
+declare function over(n: "a"): 1; declare function over(n: Open): 2; const a: 3 = over("a"); const b: 3 = over("b"); const c: 3 = over(name); const d: 3 = over(open); const e: 3 = over(text); over(1); // wording: as TypeScript 7.1 says it
 declare function f(s: string): 1; declare const g: (s: Open) => 1; const a: typeof f = g; const b: typeof g = f; declare const h: (s: Name) => 1; const c: typeof f = h; const d: (s: "a") => 1 = h; const e: 5 = h;
 let x: string = open; const a: 1 = x; let y: string | number = open; const b: 1 = y; let z: Name | undefined = open; const c: 1 = z; z = "a"; const d: 1 = z; z = "b"; const e: 1 = z; z = text; const f: 1 = z; let w: Open | "a" = "a"; const g: 1 = w;

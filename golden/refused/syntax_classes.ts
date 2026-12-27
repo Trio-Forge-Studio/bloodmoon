@@ -12,7 +12,7 @@ class A { b = 1 c = 2 }
 class A { b = 1, c = 2 }
 class A { b() }
 class A { b() { return 1 }
-class A { b( { return 1; } }
+class A { b( { return 1; } } // differs: as TypeScript 7.1 judges it
 class A { b() return 1; }
 class A { b(c d) { return 1; } }
 class A { b(): { return 1; } }

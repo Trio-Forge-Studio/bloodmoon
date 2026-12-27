@@ -149,7 +149,7 @@ import d5 = Space.nothing;
 import d6 = Nowhere.inner;
 export { oo };
 export { nowhere };
-aa; ab; ac; ad; ae; af; ag; ah; ai; aj; prnt;
+aa; ab; ac; ad; ae; af; ag; ah; ai; aj; prnt; // differs: as TypeScript 7.1 judges it
 const f = 1; prnt; { const prnt2 = 1; prnt; }
 function f1(valeu: number) { return value; }
 function f2() { return value1; const value2 = 1; }

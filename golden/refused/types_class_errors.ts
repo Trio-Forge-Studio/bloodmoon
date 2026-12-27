@@ -13,7 +13,7 @@ class A8 extends Base { m = 5; }
 class A9 extends Base { get n() { return 1; } }
 new Base().p; new Base().q; Base.q; class B1 extends Base { t(b: Base) { return b.q; } }
 class B2 { constructor(private a: number, a: string) {} }
-class B3 { a = 1; a = 2; b() {} b() {} }
+class B3 { a = 1; a = 2; b() {} b() {} } // differs: as TypeScript 7.1 judges it
 class B4 extends Missing {} 
 class B5 extends I {}
 class B6 implements Missing {}

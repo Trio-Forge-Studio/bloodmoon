@@ -17,7 +17,7 @@ declare const step: Action; declare const yes: boolean;
 read({ ...step, settings: { ...step.settings, input: { ...step.settings.input, k: ["5"] } } });
 const x = [{ a: { b: 1 } }, { a: { c: 2, d: { e: 1 } } }, { a: { d: { f: "" } } }]; const n: never = x;
 const x = yes ? { a: { b: 1 }, z: 1 } : { a: yes ? { c: [{ g: 1 }, { h: 1 }] } : { c: [] } }; const n: never = x;
-const x = [{ a: { b: 1, ...step } }, { a: { c: 2 } }]; const n: number = x[0].a.b; const m: number = x[1].a.settings;
+const x = [{ a: { b: 1, ...step } }, { a: { c: 2 } }]; const n: number = x[0].a.b; const m: number = x[1].a.settings; // wording: as TypeScript 7.1 says it
 const x = [{ a: {} }, { a: { c: 2 } }, {}]; const n: never = x; const m: string = x[2].a!.c;
 const x = made([{ a: 1, b: { c: 1 } }, { a: "", b: { d: 1 } }]); const n: never = x; x[0].b.d; x[0].b.e;
 let x = yes ? { a: { b: 1 } } : { a: { c: { d: 1 } } }; x = { a: { b: 1 } }; x = { a: { c: { d: 1 } } }; x = { a: { c: { e: 1 } } };

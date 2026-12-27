@@ -28,17 +28,17 @@ o[k] = undefined!;
 [o[ka]] = [1];
 o.b &= 1;
 b | n;
-true & false;
-o.f |= b;
+true & false; // differs: as TypeScript 7.1 judges it
+o.f |= b; // differs: as TypeScript 7.1 judges it
 for (const x of maybe) {}
 for (const x of maybe!) { print(x); }
 for (const x of undefined) {}
 for (const x of b ? nums : undefined) {}
 for (const x of (undefined as unknown as string[] | undefined)) {}
-let v = b; v &= b;
+let v = b; v &= b; // differs: as TypeScript 7.1 judges it
 let v = b; v ^= n;
 let t = "a"; t -= 1;
-o?.f | b;
+o?.f | b; // differs: as TypeScript 7.1 judges it
 for (print() of nums) {}
 for (1 of nums) {}
 on?.a++;

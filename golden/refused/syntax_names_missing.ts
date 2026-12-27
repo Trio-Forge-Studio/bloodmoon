@@ -21,16 +21,16 @@ export default function (); let x = ;
 export default function (a) let y = 1;
 export default function (a: number): void; function g() {}
 export default function* ();
-let b = { foo(), foo() {} };
-let b = { foo() {}, foo() {} };
-let b = { foo() {}, foo() {} }; let c = ;
+let b = { foo(), foo() {} }; // differs: as TypeScript 7.1 judges it
+let b = { foo() {}, foo() {} }; // differs: as TypeScript 7.1 judges it
+let b = { foo() {}, foo() {} }; let c = ; // differs: as TypeScript 7.1 judges it
 function f(x: number)=>2*x; f(undefined!); let w; w = f(1); f(w);
 declare function f(x: number)=>2*x; let v: string = f(1);
 type T1<in in> = T1;⏎type T2<out out> = T2;
 type T1<Q> = T1; type T2 = T2; type T3<Q> = T3<Q>; type T4<Q> = { q: T4 }; type T5<Q> = T5 | 1; type T6<Q> = T6[];
 type T1<Q> = T8; type T8 = T1; type T9<Q> = T9<Q, Q>;
-function identity<T>(arg: T: T {⏎    return arg;⏎}
-function f(q: { b: number }: string) { return b; } type F = (arg: T: T { return arg; }) => void;
-declare function f(q: number, { b: q }): void; declare function g({ x: r, y: r }): void;
-declare function f({ x: q }, { b: q }): typeof q;
+function identity<T>(arg: T: T {⏎    return arg;⏎} // differs: as TypeScript 7.1 judges it
+function f(q: { b: number }: string) { return b; } type F = (arg: T: T { return arg; }) => void; // differs: as TypeScript 7.1 judges it
+declare function f(q: number, { b: q }): void; declare function g({ x: r, y: r }): void; // differs: as TypeScript 7.1 judges it
+declare function f({ x: q }, { b: q }): typeof q; // differs: as TypeScript 7.1 judges it
 let q = 1; let q = 2; enum q {} function r() {} let r = 1; enum r {} var s = 1; var s = 2; enum s {}
