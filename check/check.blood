@@ -950,7 +950,11 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let ty = c.expr(a, expr, .None)
             if !is_cast_place(a, expr) {
                 ty = c.written_slot(a, place, ty)
-                if !c.writable(a, place) && a.nodes[place].data is .Ident(_) { return NUM }
+                if !c.writable(a, place) {
+                    if a.nodes[place].data is .Ident(_) { return NUM }
+                    // What is only for reading has no type then, unless a signature says so.
+                    if c.diags.len() > 0 && c.diags[c.diags.len() - 1].code == 2540 { ty = ERROR }
+                }
             }
             let there = c.solid(a, expr, ty)
             if !c.assignable(a, there, NUM) && !(c.may_be_bigint(a, there) && c.assignable(a, there, c.t.union([NUM, BIGINT]))) {
@@ -1442,6 +1446,10 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
             }
             if a.nodes[target].data is .Member { object, .. } {
                 let base = c.non_null(c.node_ty[object])
+                if name == "globalThis" && c.is_fixed_entry(a, base, name) {
+                    c.report_name(a, target, 2540, "Cannot assign to '$name' because it is a read-only property.")
+                    return false
+                }
                 if c.t.is_union(base) && c.mixed_member(a, base, name) is .Some(p) && p.readonly {
                     c.report_name(a, target, 2540, "Cannot assign to '$name' because it is a read-only property.")
                     return false
@@ -1449,16 +1457,9 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
             }
             return c.signature_writable(a, target)
         }
-        .Index { object, .. } => {
+        .Index { object, index, .. } => {
             let from = c.node_ty[object]
-            if c.t.kinds[from] is .Space { .. } {
-                if a.nodes[target].data is .Index { index, .. } && !c.t.is_stringy(c.node_ty[index]) {
-                    c.report(target, 2542, "Index signature in type '${c.shown(a, from)}' only permits reading.")
-                    return false
-                }
-                c.report_name(a, target, 2540, "Cannot assign to '${c.accessed_name(a, target) ?? a.text(target)}' because it is a read-only property.")
-                return false
-            }
+            if c.t.kinds[from] is .Space { .. } { return c.entry_writable(a, target, from, index) }
             if !c.signature_writable(a, target) { return false }
             return c.index_writable(a, target)
         }
