@@ -206,6 +206,8 @@ build tells you where: `return await` of something that cannot be awaited, and `
 - On Windows, a build after a change to one file takes 5 to 6 % less time in our two test games without Flamework: it asks for the folders
   of the project on several cores. It takes 0.4 MB more memory for that.
 - Every build does a little less work, with Flamework and without. What it writes is the same.
+- **A name that does not exist in `IsA` of an `EnumItem` is an error at once**, as it is for an `Instance` since 0.1.0-alpha.9. It took
+  over a minute. In a callback, `items.filter((x) => x.IsA("Nope"))` over a list of `EnumItem` still takes that long, with roblox-ts too.
 
 ## 0.1.0-alpha.9
 
