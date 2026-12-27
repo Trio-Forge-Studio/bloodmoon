@@ -5,7 +5,7 @@ declare class Horn { constructor(options: { onplayerror?: () => void }); once(na
 declare class Horn { constructor(options: { onplayerror?: () => void }); once(name: "unlock", then: () => void): this; n: number }⏎export const i = new Horn({ onplayerror: () => { i.once("unlock", () => {}); } });
 declare class Horn { constructor(options: { onplayerror?: () => void }); once(name: "unlock", then: () => void): this; n: number }⏎export const i = new Horn({ onplayerror: () => { return i.once("unlock", () => {}); } });
 declare class Horn { constructor(options: { any?: () => any }); n: number }⏎export const i = new Horn({ any: () => i.n });
-declare class Horn { constructor(options: { num?: () => number }); n: number }⏎export const i = new Horn({ num: () => i.n });
+declare class Horn { constructor(options: { num?: () => number }); n: number }⏎export const i = new Horn({ num: () => i.n }); // differs: as TypeScript 7.1 judges it
 declare class Horn { constructor(options: { unk?: () => unknown }); n: number }⏎export const i = new Horn({ unk: () => i.n }); // differs: as TypeScript 7.1 judges it
 declare class Horn { constructor(options: { opt?: (x: number) => void  }); n: number }⏎export const i = new Horn({ opt: (x) => i.n });
 declare class Horn { constructor(options: { onplayerror?: () => void }); n: number }⏎export const i = new Horn({ onplayerror: function () { return i.n; } });

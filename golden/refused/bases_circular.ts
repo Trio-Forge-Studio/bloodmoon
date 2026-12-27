@@ -2,11 +2,11 @@ interface Base<T> { tag: T }
 type R<T> = T extends { k: unknown } ? 1 : 2;
 interface Limited<T extends { k: 1 }> { tag: T }
 // ---
-interface Own extends Base<R<Own>> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
+interface Own extends Base<R<Own>> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: as TypeScript 7.1 judges it
 // ---
-interface Own extends Base<Own["k"]> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
+interface Own extends Base<Own["k"]> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: as TypeScript 7.1 judges it
 // ---
-interface Own extends Base<keyof Own> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
+interface Own extends Base<keyof Own> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: as TypeScript 7.1 judges it
 // ---
 interface Own extends Partial<Own> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
 // ---
@@ -28,11 +28,11 @@ interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Own { }⏎de
 // ---
 interface Two extends Own { }⏎interface Own extends Base<R<Two>> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: Two, which only leads there by name, is not told
 // ---
-interface Own extends Base<R<Own>> { k: 1 }⏎interface Own { l: 2 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
+interface Own extends Base<R<Own>> { k: 1 }⏎interface Own { l: 2 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: as TypeScript 7.1 judges it
 // ---
 interface Own extends Base<Exclude<Own, 1>> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
 // ---
-interface Own extends Base<Omit<Own, "k">> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
+interface Own extends Base<Omit<Own, "k">> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: as TypeScript 7.1 judges it
 // ---
 interface Own extends Base<Own | { k: 2 }> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
 // ---
@@ -40,9 +40,9 @@ interface Own extends Base<{ [K in "x"]: R<Own> }> { k: 1 }⏎declare const own:
 // ---
 interface Own extends Base<{ [K in keyof Own as "x"]: 1 }> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: the key K is not told
 // ---
-interface Own extends Base<Record<"x", R<Own>>> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
+interface Own extends Base<Record<"x", R<Own>>> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: as TypeScript 7.1 judges it
 // ---
-interface Own extends Base<ReturnType<Own>> { (): string; k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
+interface Own extends Base<ReturnType<Own>> { (): string; k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: as TypeScript 7.1 judges it
 // ---
 interface Own extends Base<Own["k"][]> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: as TypeScript 7.1 judges it
 // ---
@@ -78,7 +78,7 @@ type T = Own; let q: T; const z: keyof T = 99;⏎interface Own extends Base<R<Ow
 // ---
 declare const own: Own; const z: 99 = own.tag;⏎interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Base<R<Own>> { } declare const two: Two; const y: 99 = two.tag;
 // ---
-declare const own: Own; const z: { tag: 99 } = own;⏎interface Own extends Base<R<Own>> { k: 1 } const y: 99 = own.tag;
+declare const own: Own; const z: { tag: 99 } = own;⏎interface Own extends Base<R<Own>> { k: 1 } const y: 99 = own.tag; // differs: as TypeScript 7.1 judges it
 // ---
 declare const own: Sub; const z: 99 = own.tag;⏎interface Own extends Base<R<Own>> { k: 1 }⏎interface Sub extends Own { } declare const two: Own; const y: 99 = two.tag; // differs: Sub has what Own lost in roblox-ts, and here it has not
 // ---

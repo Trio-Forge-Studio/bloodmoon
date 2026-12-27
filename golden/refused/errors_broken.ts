@@ -14,7 +14,7 @@ export {}; let s = `abc ${1 `; let t = "a\u{110000}b\x1\u12"; let u = 'a\⏎b'; 
 export {}; import a, b from "x"; import { a, b c } from "x"; import * from "x"; import a from x; import "x" y; import { default } from "x"; import { "a" } from "x"; export { default }; export * as from "x"; export { a as }; export a;
 export {}; const f = async x => x; const g = async (x) => await x; const h = async⏎x => x; const i = (x): => 1; const j = (x)⏎=> 1; const k = x: number => 1; const l = (x?) => 1; const m = (x => 1)(2); const n = () => { a: 1 }.b;
 export {}; a.; a?.; a[; a.1; a..b; a?.[; a!.b; a.b!; new; new a.; new a?.b(); delete; typeof; void; !; -; ~; a **; -a ** 2; (-a) ** 2; a ?? b || c; a && b ?? c;
-export {}; label: label: for (;;) { break label; continue other; } function f() { break label; } foo: { continue foo; } label2: function g() {} label3: class C {} label4: let x = 1;
+export {}; label: label: for (;;) { break label; continue other; } function f() { break label; } foo: { continue foo; } label2: function g() {} label3: class C {} label4: let x = 1; // wording: as TypeScript 7.1 says it
 export {}; @a @b export class A {} export @a class B {} @a export @b class C {} @a function f() {} @a let x = 1; class D { @a constructor() {} f(@a x, @a y) {} } @a enum E {} @a interface F {}
 export {}; class A { constructor(x: 1); constructor(x: 1) {} constructor(x: 1) {} m(x: 1): void; m(x: 1) {} m(x: 1) {} } class B { constructor(x: 1); constructor(x: "") {} constructor(y: 2) {} }
 export {}; enum { } enum A { a = , b } namespace { } interface { } type = 1; class { } function () { } let; const; var = 1; let [] = 1;

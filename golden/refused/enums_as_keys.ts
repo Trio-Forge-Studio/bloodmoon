@@ -12,7 +12,7 @@ enum E { "x y" = "x y", B = "b-c" } declare const o: Record<E, string>; const p:
 enum E { A = "a", B = "b" } declare const o: Pick<Record<E, string>, E.A>; const q: Record<E, string> = o; print(q); // wording: as TypeScript 7.1 says it
 namespace N { export enum E { A, B } } const o: Record<N.E, string> = { [N.E.A]: "a" }; print(o); // wording: as TypeScript 7.1 says it
 enum E { A, B } const o: Record<E | "z", string> = { [E.A]: "a", z: "" }; print(o); // wording: as TypeScript 7.1 says it
-enum E { A } const o: Record<E, string> = {}; print(o);
+enum E { A } const o: Record<E, string> = {}; print(o); // wording: as TypeScript 7.1 says it
 enum E { A = "a", B = "b" } function f<K extends E>(o: { [P in K]: string }) { print(o); } f<E>({ [E.A]: "x" }); // differs: as TypeScript 7.1 judges it
 enum E { "x y" = "x y" } const o: Record<E, string> = {}; print(o); // wording: as TypeScript 7.1 says it
 enum E { A = "a", B = "b" } interface I { [E.A]: string; [E.B]: number } const o: Required<Partial<I>> = { a: "a" }; print(o);

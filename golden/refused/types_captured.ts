@@ -41,7 +41,7 @@ declare const xs: Array<number>;
 { let x: number; function f() { print(x); } x += 1; f(); }
 { let x: number; function f() { print(x); run(() => { x = 1; }); } f(); }
 { let x: number | undefined; function f() { print(x); } f(); }
-{ for (let x of xs) { function f() { print(x); } f(); } } // missed: TypeScript 7.1 takes it
+{ for (let x of xs) { function f() { print(x); } f(); } }
 { let x!: number; function f() { print(x); } f(); }
 { let x: number; function f() { print(x); } ({ x } = { x: 1 }); f(); }
 { let x: number; class A { m() { return x; } } print(A); }

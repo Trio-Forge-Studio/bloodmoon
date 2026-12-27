@@ -49,9 +49,9 @@ abstract class A { @dec abstract m(): void; @dec abstract p: number; @dec declar
 declare function dec(c: number): void; declare function dec(c: string): void; @dec class A {} // wording: as TypeScript 7.1 says it
 declare function dec(c: number): void; declare function dec(c: string): void; declare function dec(c: boolean): void; @dec class A {} // wording: as TypeScript 7.1 says it
 declare function dec(c: number): void; declare function dec(c: string): void; declare function dec(c: boolean): void; declare function dec(c: symbol): void; @dec class A {}
-declare function dec(c: number): string; declare function dec(c: string): string; @dec class A {} class B { @dec p = 1; @dec m() {} }
+declare function dec(c: number): string; declare function dec(c: string): string; @dec class A {} class B { @dec p = 1; @dec m() {} } // wording: as TypeScript 7.1 says it
 declare function dec(c: number): string; declare function dec<T>(c: T[]): T; @dec class A {} class B { @dec p = 1; @dec m() {} } // wording: as TypeScript 7.1 says it
-declare function dec(t: object, k: number): void; declare function dec(t: object, k: boolean, d: unknown): void; class B { @dec p = 1; @dec m() {} n(@dec x: number) {} }
+declare function dec(t: object, k: number): void; declare function dec(t: object, k: boolean, d: unknown): void; class B { @dec p = 1; @dec m() {} n(@dec x: number) {} } // wording: as TypeScript 7.1 says it
 declare function dec<T>(target: T, k: keyof T): void; class C { @dec ["a"]() {} @dec ["b"] = 1; @dec c = 1; @dec 1 = 1; @dec "d-e" = 1; }
 declare function dec(t: unknown, k: string): void; declare const s: unique symbol; class C { @dec [s]() {} @dec [s] = 1; @dec m() {} } // differs: as TypeScript 7.1 judges it
 declare function dec(t: unknown, k: "a"): void; class C { @dec ["a"]() {} @dec a2() {} } class D { @dec a() {} } class E { @dec "a"() {} }
