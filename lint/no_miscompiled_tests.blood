@@ -208,3 +208,28 @@ test "what one case declares and another uses is said of" {
         assert said_of(l, MISCOMPILED, "function f(n: number) { switch (n) {\ncase 1: function go() { return 1; }\ncase 2:\nreturn go(); } }").contains("on line 11 ")
     }
 }
+
+test "a function that is assigned and reads this is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let run = "interface Run { value: number; run(): number; field?: () => number; own?(this: Run): number }\nconst made: Run = { value: 1, run() { return this.value; } };"
+        assert tells(l, MISCOMPILED, [
+            "$run made.run = function () { return this.value; };",
+            "$run made[\"run\"] = function () { return this.value; };",
+            "$run made.field = function () { return this.value; };",
+            "$run made.run = (function () { return this.value; });",
+            "$run made.run = function () { const f = () => this.value; return f(); };",
+            "$run function set(of: Run) { of.run = function () { return this.value + this.value; }; }"
+        ], [
+            "$run made.run = function () { return made.value; };",
+            "$run made.run = function (this: Run) { return this.value; };",
+            "$run made.own = function () { return this.value; };",
+            "$run made.run = () => 1;",
+            "$run made.run = function () { const other = { value: 2, get() { return this.value; } }; return other.get(); };",
+            "$run const other = { value: 1, run: function () { return this.value; } }; use(other);",
+            // There is a `self`, which may be the right one.
+            "class Box { value = 1; run = () => 1; constructor() { this.run = function () { return this.value; }; } }"
+        ])
+        assert said_of(l, MISCOMPILED, "$run made.run = function () { return this.value; };").ends_with("Use made.")
+    }
+}
