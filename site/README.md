@@ -98,6 +98,12 @@ The night is near black, `#0B0909`, with no violet, so that the blood red of the
 `public/social-preview.png` on that night: the brand's social preview, with the moon, the name in
 outlines from `brand/lockup-dark.svg`, and its line lifted off the plum. `brand/` is not changed.
 
+## The lint rules
+
+`/docs/rules/` is made from the tables of `../docs/lint.md` (`src/lib/rules.mjs`) and the words and examples of
+`src/lib/rule-examples.mjs`. The build fails when a rule has no example. `node site/check-rules.mjs PROGRAM`, at the root, lints every
+example with a `bloodmoon`: each rule has to report its bad code and to accept its good code. GitHub does it for the packages.
+
 ## Examples come from the tests
 
 The code on the site is never typed in by hand. `src/lib/golden.ts` reads the fixtures of

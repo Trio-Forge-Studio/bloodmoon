@@ -1,45 +1,38 @@
 ---
 title: Transformers
 searchTitle: "Transformers: Flamework, debug and env"
-description: "The three transformers built into Bloodmoon: Flamework's, rbxts-transform-debug and rbxts-transform-env. How to turn them on, and what they do."
+description: "The three transformers built into Bloodmoon: Flamework, rbxts-transform-debug and rbxts-transform-env. How to enable them, and every function."
 ---
 
-A transformer is a package that changes your code while it is built. It lets you write `$print(coins)`, for example, and have the
-name of the file and the line in the game's output.
+A transformer changes your code during the build. Three are built in:
 
-With roblox-ts, any package can do that. Bloodmoon has the three most used ones built in, and refuses others:
-
-```txt
-Bloodmoon does not support the transformer "rbxts-transform-something"
-```
-
-| Transformer | What it is for |
+| Transformer | What it does |
 |---|---|
 | `rbxts-transformer-flamework` | [Flamework](/docs/flamework/) |
-| `rbxts-transform-debug` | Output that says where it comes from |
-| `rbxts-transform-env` | Values that are set outside the code, such as a different server for tests |
+| `rbxts-transform-debug` | Prints with the file and line |
+| `rbxts-transform-env` | Reads environment variables and `.env` |
 
-If your `tsconfig.json` lists a transformer that is neither built in nor installed, you get the warning `Transformer … was not found!`, as
-from roblox-ts, and the build goes on without it.
-
-## Turn them on
-
-List them under `plugins` in `tsconfig.json`, in this order:
+Enable those you use in `tsconfig.json`, in this order:
 
 ```json title="tsconfig.json"
-"plugins": [
-	{ "transform": "rbxts-transform-debug" },
-	{ "transform": "rbxts-transformer-flamework" },
-	{ "transform": "rbxts-transform-env" }
-]
+{
+	"compilerOptions": {
+		"plugins": [
+			{ "transform": "rbxts-transform-debug" },
+			{ "transform": "rbxts-transformer-flamework" },
+			{ "transform": "rbxts-transform-env" }
+		]
+	}
+}
 ```
 
-Take only those you use. In another order, a few combinations of them are an error.
+Your code imports the functions of the other two, so install those packages:
 
-Install the last two, since your code imports their functions: `npm install --save-dev rbxts-transform-debug rbxts-transform-env`.
-Flamework's needs no installation.
+```sh
+npm install --save-dev rbxts-transform-debug rbxts-transform-env
+```
 
-## rbxts-transform-debug
+## `rbxts-transform-debug`
 
 ```ts title="src/shared/purse.ts"
 import { $dbg, $print } from "rbxts-transform-debug";
@@ -49,30 +42,25 @@ $print("coins:", coins);
 $dbg(coins * 2);
 ```
 
-becomes
-
 ```luau title="out/shared/purse.luau"
 local coins = 3
 print('[src/shared/purse.ts:4]', "coins:", coins)
 print('[src/shared/purse.ts:5] coins * 2 =', coins * 2)
 ```
 
-| Function | What it becomes |
+| Function | Compiles to |
 |---|---|
-| `$print(…)`, `$warn(…)` | `print` or `warn`, with the file and the line before |
-| `$error(message, level)` | `error`, with the file and the line before |
-| `$assert(x, message)` | `assert`, with the place, the source of `x` and the message |
-| `$dbg(x)` | A `print` of the source of `x` and its value. As a part of something, it also gives the value on |
+| `$print(…)`, `$warn(…)` | `print` or `warn`, with the file and line |
+| `$error(message, level)` | `error`, with the file and line |
+| `$assert(x, message)` | `assert`, with the file and line, the code of `x` and the message |
+| `$dbg(x)` | A `print` of the code of `x` and its value. It also returns the value |
 | `$nameof(x)`, `$nameof<T>()` | The name as a string |
-| `$file.filePath`, `$file.lineNumber` | The path of the file, and the line |
-| `$package.NAME` | What `package.json` says under that name |
-| `$git()`, `$git().Commit` | The branch, the commit and more, of your Git repository |
+| `$file.filePath`, `$file.lineNumber` | The path of the file, the line |
+| `$package.NAME` | That field of `package.json` |
+| `$git()`, `$git().Commit` | The branch, commit and more of your Git repository |
 | `$compileTime(kind)` | The time of the build |
 
-## rbxts-transform-env
-
-A value from the environment is one that you set outside the code: in the terminal, in the settings of GitHub Actions, or in a file named
-`.env`:
+## `rbxts-transform-env`
 
 ```txt title=".env"
 GREETING=salut
@@ -85,24 +73,28 @@ print($env.string("GREETING", "hello"));
 if ($NODE_ENV === "development") print("for us only");
 ```
 
-The second value, `"hello"`, is for when nothing is set. A part under `$NODE_ENV === "development"` is only in the game when you build with
-`NODE_ENV` set to `development`. Otherwise it is left out.
-
-| Function | What it becomes |
+| Function | Compiles to |
 |---|---|
 | `$NODE_ENV` | `"production"`, unless it is set |
 | `$env.string(name, default)` | The value, or `default` |
 | `$env.number(name, default)` | The value as a number, or `default` |
-| `$env.boolean(name, default)` | `true` unless the value is `false`. When nothing is set, `default` |
+| `$env.boolean(name, default)` | `true` unless the value is `false`. If it is not set, `default` |
 
-A value that is set in the terminal wins over the same one in `.env`.
+Code under `$NODE_ENV === "development"` is left out unless you build with `NODE_ENV=development`. A variable of the terminal takes precedence over `.env`.
 
-**Do not put a password or a key there** if players must not have it. The values end up in the Luau, and what is in
-`ReplicatedStorage` reaches every player. This is the same with roblox-ts.
+:::caution
+Do not use this for passwords or keys. The values are in the Luau, and players can read everything in `ReplicatedStorage`.
+:::
 
-## If it does not work
+## Troubleshooting
 
-**The path in the output is wrong, or `.env` is not read.** Both start at the folder in which you start Bloodmoon. Use `npm run`, which
-always starts in the folder of `package.json`.
+<div class="bm-stack">
 
-**A function such as `$print` is not found when the game runs.** The transformer is not listed under `plugins`.
+| Error | Fix |
+|---|---|
+| `Bloodmoon does not support the transformer "…"` | Only the three above work. Remove it, or keep roblox-ts |
+| `Transformer … was not found!` | The package is not installed. The build continues without it |
+| The path in the output is wrong, or `.env` is not read | Start Bloodmoon in the folder of `package.json` |
+| `$print` is not found when the game runs | Add the transformer to `plugins` |
+
+</div>

@@ -48,6 +48,15 @@ export function markdown(html, address) {
 			parent.children.splice(i, 1);
 			return [SKIP, i];
 		}
+		// What a click opens is open here: its title is a heading of its own, and the tags beside it a line.
+		if (e.tagName === "summary") {
+			e.tagName = "div";
+			for (const c of e.children) {
+				if (c.type !== "element" || !is(c, "tags")) continue;
+				c.tagName = "p";
+				c.children = c.children.filter((t) => t.type === "element").flatMap((t, n) => (n ? [{ type: "text", value: ", " }, t] : [t]));
+			}
+		}
 		// The boxes of a drawing stand apart by their looks alone.
 		if (is(e, "box")) e.children = e.children.flatMap((c) => [c, { type: "text", value: " " }]);
 		for (const name of ["href", "src"]) {
