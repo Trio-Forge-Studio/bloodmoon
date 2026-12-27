@@ -36,6 +36,11 @@ priv fn Lower.library_at(l: Lower, a: syntax.Ast, id: u32) -> Option<str> {
 
 /// Whether every value of type `ty` is something Roblox declares.
 priv fn Lower.only_roblox(l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    let seen: Set<u32> = Set.new()
+    l.only_roblox_by(a, ty, mut seen)
+}
+
+priv fn Lower.only_roblox_by(l: Lower, a: syntax.Ast, ty: u32, mut seen: Set<u32>) -> bool {
     match l.c.t.kinds[ty] {
         .Union(items) => {
             for i in items {
@@ -45,7 +50,7 @@ priv fn Lower.only_roblox(l: Lower, a: syntax.Ast, ty: u32) -> bool {
         }
         .Inter(items) => {
             for i in items {
-                if l.only_roblox(a, i) { return true }
+                if l.only_roblox_by(a, i, mut seen) { return true }
             }
             false
         }
@@ -54,8 +59,10 @@ priv fn Lower.only_roblox(l: Lower, a: syntax.Ast, ty: u32) -> bool {
             for d in l.c.b.syms[sym].decls {
                 if a.origin(d) == syntax.Origin.Roblox { return true }
             }
-            for base in l.c.bases.lookup(sym) ?? [] {
-                if l.only_roblox(a, base) { return true }
+            let bases = l.c.bases.lookup(sym) ?? []
+            if l.c.forks(bases) && !seen.insert(ty) { return false }
+            for base in bases {
+                if l.only_roblox_by(a, base, mut seen) { return true }
             }
             false
         }

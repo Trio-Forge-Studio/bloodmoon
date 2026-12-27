@@ -100,7 +100,8 @@ pub fn Checker.is_past_super(mut c: Checker, a: syntax.Ast, start: u32) -> bool 
     let at = start
     let shared: u32 = NO_FLOW
     let found = loop {
-        if c.fl.g.nodes[at].shared && shared == NO_FLOW {
+        if c.fl.g.nodes[at].shared {
+            if shared != NO_FLOW { break c.is_past_super(a, at) }
             if c.fl.past_super.lookup(at) is .Some(known) { return known }
             shared = at
         }
@@ -115,6 +116,15 @@ pub fn Checker.is_past_super(mut c: Checker, a: syntax.Ast, start: u32) -> bool 
                 break all
             }
             .Loop => { at = c.fl.g.nodes[at].before[0] }
+            .Reduce => {
+                // Who comes out of a `finally` came in by some of its ways only.
+                let target = c.fl.g.nodes[at].from
+                let ways = c.fl.g.nodes[at].before.clone()
+                let old = std.mem.replace(mut c.fl.g.nodes[target].before, move ways)
+                let all = c.is_past_super(a, c.fl.g.nodes[at].prev)
+                c.fl.g.nodes[target].before = move old
+                break all
+            }
             _ => { at = c.fl.g.nodes[at].prev }
         }
     }

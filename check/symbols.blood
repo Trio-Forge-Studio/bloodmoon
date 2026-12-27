@@ -17,14 +17,28 @@ pub fn Types.any_symbol(mut t: Types, ty: u32) -> u32 {
     if out.len() == 1 { out[0] } else if out == t.parts(ty) { ty } else { t.union(out) }
 }
 
+/// Whether a value of type `ty` can be a symbol: also a key of a type parameter, as `K extends keyof T` is.
+pub fn Checker.may_be_symbol(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    for p in c.t.parts(ty) {
+        if c.t.has_symbol(p) || (c.is_open(p) && c.base_bound(a, p) is .Some(bound) && c.t.has_symbol(bound)) { return true }
+    }
+    false
+}
+
+/// Whether a symbol is among the members of `ty`.
+priv fn Types.has_symbol(t: Types, ty: u32) -> bool {
+    match t.kinds[ty] {
+        .Union(items) | .Inter(items) => items.any({ i => t.has_symbol(i) })
+        _ => t.is_symbol(ty)
+    }
+}
+
 /// Reports a symbol on either side of an operator that would turn it into text or a number.
-pub fn Checker.symbol_operand(mut c: Checker, op: str, left: u32, x: u32, right: u32, y: u32) -> bool {
+pub fn Checker.symbol_operand(mut c: Checker, a: syntax.Ast, op: str, left: u32, x: u32, right: u32, y: u32) -> bool {
     for side in [(left, x), (right, y)] {
-        for p in c.t.parts(side.1) {
-            if !c.t.is_symbol(p) { continue }
-            c.report(side.0, 2469, "The '$op' operator cannot be applied to type 'symbol'.")
-            return true
-        }
+        if !c.may_be_symbol(a, side.1) { continue }
+        c.report(side.0, 2469, "The '$op' operator cannot be applied to type 'symbol'.")
+        return true
     }
     false
 }
