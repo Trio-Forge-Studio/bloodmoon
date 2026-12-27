@@ -323,6 +323,7 @@ it goes wrong each time that it runs.
 | `thing.run = function () { return this.value; }` | an error: such a function gets no `this` | `return thing.value`, or a method where the object is made |
 | `(typeIs as (v: unknown, name: string) => boolean)(...)`, also `typeOf`, `classIs` and `identity` | an error: there is no function of that name | The call without a cast |
 | `import Id = Types.Id`, where `Types` holds only types or is a `const enum` | the whole file fails to load | `type Id = Types.Id`, which `--fix` writes where the type takes no other types |
+| `const Id = 1; import Id = Types.Id`, where the second is only a type | `Id` is nil below the alias | Another name for the alias |
 
 The rule is quiet where the code may be right. For a function that is used too early, it only looks where the use runs each
 time. So it does not see a function that is called by another one behind an `if`, a `return` or an `await`, in a `try`, as a method,

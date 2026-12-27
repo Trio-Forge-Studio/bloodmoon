@@ -37,9 +37,13 @@ priv fn Look.types_before_value(mut l: Look, a: syntax.Ast, c: check.Checker, id
 /// but reads the alias from it. That fails while the file loads.
 priv fn Look.alias_of_nothing(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
     let .ImportAlias { name, target, .. } = a.nodes[id].data else { return }
-    let .Member { object, .. } = a.nodes[target].data else { return }
     if check.is_ambient(a, id) { return }
-    let .Some(empty) = without_table(a, c, object) else { return }
+    let empty = target
+    if a.nodes[target].data is .Member { object, .. } && without_table(a, c, object) is .Some(first) {
+        empty = first
+    } else {
+        return l.alias_over_value(a, c, id, name)
+    }
     let said = "Luau has no table for ${a.text(empty)}, so this file fails to load."
     let own = c.b.of[name]
     let to = if own == check.NO_SYM { check.Target {} } else { c.b.aliases.lookup(own) ?? check.Target {} }
@@ -50,6 +54,40 @@ priv fn Look.alias_of_nothing(mut l: Look, a: syntax.Ast, c: check.Checker, id: 
     if to.ty is .Some(ty) && is_plain_type(a, c, ty) && lead.trim() == "import" { fix = .Some(Edit { start, end: a.nodes[name].start, text: "type " }) }
     if to.ty is .Some(ty) && is_plain_type(a, c, ty) && lead.trim() == "export import" { fix = .Some(Edit { start, end: a.nodes[name].start, text: "export type " }) }
     l.report(a, target, "$said Write `type ${a.text(name)} = ${a.text(target)}`.", fix)
+}
+
+/// `const Id = 1; import Id = Types.Id`: a type and a value may have one name, but roblox-ts makes a variable of the alias
+/// too, and that one is nil.
+priv fn Look.alias_over_value(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32, name: u32) {
+    let own = c.b.of[name]
+    if own == check.NO_SYM { return }
+    let .Some(to) = c.b.aliases.lookup(own) else { return }
+    if !to.done || to.value is .Some(_) { return }
+    let text = a.text(name)
+    let list = a.parent(id)
+    let stmts = match a.nodes[list].data {
+        .File(stmts) | .Block(stmts) => stmts.clone()
+        _ => { return }
+    }
+    for s in stmts {
+        if s == id { return }
+        if !(a.nodes[s].data is .Var { kind: .Const | .Let, .. } | .Func { body: .Some(_), .. }) || check.is_ambient(a, s) { continue }
+        for n in check.declares(a, s).0 {
+            let sym = c.b.of[n]
+            if a.text(n) != text || sym == check.NO_SYM || c.b.syms[sym].assigned { continue }
+            let is_given = a.nodes[list].data is .File(_) && names_exported(a, c, sym).len() > 0
+            if is_given || is_read_behind(a, c, sym, id) { l.report(a, name, "In Luau this alias hides the value $text, which is nil from here on. Give the alias another name.", .None) }
+            return
+        }
+    }
+}
+
+/// Whether something reads `sym` below `id`, in the same file.
+priv fn is_read_behind(a: syntax.Ast, c: check.Checker, sym: u32, id: u32) -> bool {
+    for at in id + 1..a.files[a.file_of(id)].root {
+        if c.b.of[at] == sym && is_value_use(a, at) { return true }
+    }
+    false
 }
 
 /// The first part of `A` or `A.B.C` that is read in Luau and is not there.
