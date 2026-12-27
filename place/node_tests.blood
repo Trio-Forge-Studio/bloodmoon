@@ -1,0 +1,60 @@
+namespace place
+
+test "blobs that nobody holds go, and their numbers come again" {
+    let p = Pool.new()
+    let a = p.blob([1])
+    let b = p.blob([2])
+    let c = p.blob([3])
+    let used: Set<u32> = Set.new()
+    blobs_in(.SharedString(a), mut used)
+    blobs_in(.Attributes([Property { name: "x", value: .NetAssetRef(c) }]), mut used)
+    p.keep(used)
+    assert p.blob([1]) == a && p.blob([3]) == c && p.blobs[b.to_u64()].len() == 0
+    assert p.blob([4]) == b && p.blob([2]) == 3 && p.blob([4]) == b
+    assert p.blobs.len() == 4
+}
+
+test "a pool is full when as much came as is held" {
+    let p = Pool.new()
+    let big: Vec<u8> = Vec.filled(WORTH_KEEPING + 1, 7)
+    let a = p.blob(big)
+    assert p.is_full()
+    let used: Set<u32> = Set.new()
+    used.insert(a)
+    p.keep(used)
+    assert !p.is_full()
+    big[0] = 8
+    p.blob(big)
+    assert !p.is_full()
+    big[0] = 9
+    p.blob(big)
+    assert p.is_full()
+}
+
+test "a tree of another pool is taken over with its references and blobs" {
+    let p = Pool.new()
+    let here = p.node("here", "Folder")
+    let old = p.blob([1])
+    let from = Pool.new()
+    let root = from.node("a", "Folder")
+    let link = from.node("b", "ObjectValue")
+    link.set("Value", .Ref(root.id))
+    link.set("None", .Ref(0))
+    let two = from.blob([2])
+    link.set("X", .SharedString(two))
+    let one = from.blob([1])
+    link.set("Y", .SharedString(one))
+    root.children.push(move link)
+    let mark = p.mark()
+    p.adopt(mut root, from)
+    assert root.id > here.id && root.children[0].id > here.id && root.children[0].id != root.id
+    let b = root.children[0].clone()
+    assert b.property("Value") is .Some(.Ref(id)) && id == root.id
+    assert b.property("None") is .Some(.Ref(id)) && id == 0
+    assert b.property("Y") is .Some(.SharedString(i)) && i == old
+    assert b.property("X") is .Some(.SharedString(i)) && p.blobs[i.to_u64()] == [2]
+    let next = p.node("c", "Folder")
+    assert next.id > root.id && next.id > b.id
+    p.back_to(mark)
+    assert p.node("d", "Folder").id == mark
+}

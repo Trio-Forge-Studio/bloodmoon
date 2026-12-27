@@ -25,13 +25,30 @@ pub fn open_watch(quiet: u64 = 20) -> watch.Watch needs { std.sys.Fs } fails { s
 
 /// Has the system watch what `p` was read from. Answers whether any of it was not watched before, and so
 /// may have changed unheard.
-pub fn Ears.attach(mut e: Ears, mut w: watch.Watch, p: files.Project) -> bool needs { std.sys.Fs } { e.attach_tree(mut w, p.settings.home, p.root) }
+pub fn Ears.attach(mut e: Ears, mut w: watch.Watch, p: files.Project) -> bool needs { std.sys.Fs } { e.attach_places(mut w, p.settings.home, places_of(p.root)) }
 
-/// The same for a tree that stands apart from its project, whose folder is `home`.
-pub fn Ears.attach_tree(mut e: Ears, mut w: watch.Watch, home: str, root: Node) -> bool needs { std.sys.Fs } {
-    let dirs: Set<str> = Set.new()
+/// Where a tree was read from: the folders of its files, and what may be folders itself.
+pub struct Places { dirs: Set<str>, sources: Set<str> }
+
+pub fn places_of(root: Node) -> Places {
+    let out = Places { dirs: Set.new(), sources: Set.new() }
+    gather_places(root, mut out)
+    out
+}
+
+priv fn gather_places(n: Node, mut out: Places) {
+    for file in n.origin.files { out.dirs.insert(rojo.parent(file)) }
+    if n.origin.source is .Some(source) { out.sources.insert(source.path.clone()) }
+    for child in n.children { gather_places(child, mut out) }
+}
+
+/// The same for the `places` of a tree that stands apart from its project, whose folder is `home`.
+pub fn Ears.attach_places(mut e: Ears, mut w: watch.Watch, home: str, places: Places) -> bool needs { std.sys.Fs } {
+    let dirs = places.dirs.clone()
     dirs.insert(home.clone())
-    gather_folders(root, mut dirs)
+    for path in places.sources.items_view() {
+        if rojo.is_dir(path) { dirs.insert(path.clone()) }
+    }
     let all: Vec<str> = []
     for dir in dirs.items() { if (try std.sys.Fs.resolve(dir)) is .Ok(real) { all.push(real.replace("\\", "/")) } }
     // An outer folder before those in it.
@@ -47,13 +64,6 @@ pub fn Ears.attach_tree(mut e: Ears, mut w: watch.Watch, home: str, root: Node) 
         }
     }
     is_new
-}
-
-/// The folders that `n` and all below it were read from.
-priv fn gather_folders(n: Node, mut out: Set<str>) needs { std.sys.Fs } {
-    for file in n.origin.files { out.insert(rojo.parent(file)) }
-    if n.origin.source is .Some(source) && rojo.is_dir(source.path) { out.insert(source.path.clone()) }
-    for child in n.children { gather_folders(child, mut out) }
 }
 
 /// Whether watching `root` tells of what is in the folder `dir`.
