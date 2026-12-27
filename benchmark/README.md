@@ -28,6 +28,10 @@ Each kind of build counts 5 times for roblox-ts and 25 times for a native compil
 of a second, and of 5 such builds the middle one moves by a tenth or more: too much to say which of two is ahead. The rounds after the fifth
 are theirs alone.
 
+**Who is ahead** in a row of the website's tables is decided by the rounds, as every compiler builds once in each: for each round the ratio of the
+two, and one is ahead only when the 95 % interval of the mean ratio does not hold 1 (`site/src/lib/ahead.ts`). Otherwise the two are level,
+whatever their middle builds say. It is the same rule for every row and compiler, for time and for memory.
+
 With `--slot`, each turn and each round of watch mode waits for its place in the machine's own queue script, alone. What the `--untimed` compilers
 build waits for one beside others. No round begins that would end later than 9 minutes into its turn, and a turn ends after two rounds in which
 no build counted, because another program was at work. The longest is a full build of the medium game by every compiler, roblox-ts too, about 7 minutes.

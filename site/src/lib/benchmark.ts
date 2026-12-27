@@ -2,6 +2,7 @@
 // a full build of the medium game with roblox-ts, rbxts-rs and Bloodmoon, without and with Flamework.
 // Each variant comes from the newest run that has all three, and is left out unless every build
 // finished and Bloodmoon's output was the same as roblox-ts's for every file.
+import { ahead, first, type Build } from "./ahead";
 import { listRepo, readRepo } from "./golden";
 
 export interface Stat {
@@ -15,6 +16,7 @@ export interface Scenario {
 	wall: Stat;
 	rss: Stat;
 	check?: { identical: number; different: number; missing: number };
+	runs: Build[];
 }
 export interface Results {
 	started: string;
@@ -88,13 +90,19 @@ export const native = {
 export interface Line {
 	label: string;
 	times: (number | undefined)[];
+	/** The place of the one that is ahead of the others for sure (lib/ahead.ts). */
+	first?: number;
+	/** The other native compiler is ahead of Bloodmoon for sure. */
+	behind: boolean;
 }
 const line = (run: Results, of: string, variant: Variant, kind: string, label: string): Line => {
 	const { ours, theirs, id } = native[variant];
 	const ourRun = scenario(run, of, ours, us, kind);
-	const timed = (s?: Scenario) => (usable(s) ? s!.wall.median : undefined);
 	// A time of Bloodmoon counts only when what it wrote was the same as roblox-ts's for every file.
-	return { label, times: [timed(scenario(run, of, ours, them, kind)), timed(scenario(run, of, theirs, id, kind)), same(ourRun) ? timed(ourRun) : undefined] };
+	const all = [scenario(run, of, ours, them, kind), scenario(run, of, theirs, id, kind), same(ourRun) ? ourRun : undefined].map((s) => (usable(s) ? s! : undefined));
+	const builds = all.map((s) => s?.runs);
+	const [, other, own] = builds;
+	return { label, times: all.map((s) => s?.wall.median), first: first(builds, "wall"), behind: !!other && !!own && ahead(other, own, "wall") };
 };
 /** The newest run that has both native compilers for a full build. */
 const newest = (of: string, variant: Variant) => runs.find((r) => line(r, of, variant, "full", "").times.slice(1).every((t) => t !== undefined));
@@ -113,7 +121,9 @@ export const bySize: Line[] = ["small", "medium", "large"].flatMap((of) => {
 /** A full build of one game: the time and the memory of each compiler, Bloodmoon also as it is with `--cores 1`. */
 export interface Full {
 	label: string;
-	builds: { name: string; time: number; memory: number }[];
+	builds: { name: string; time: number; memory: number; runs: Build[] }[];
+	/** The place of the one that is ahead of the others for sure, in time and in memory. */
+	first: { time?: number; memory?: number };
 }
 const full = (of: string, variant: Variant): Full[] => {
 	const run = newest(of, variant);
@@ -126,15 +136,13 @@ const full = (of: string, variant: Variant): Full[] => {
 		{ name: "Bloodmoon with --cores 1", variant: ours, id: "bloodmoon-cores-1" },
 	].flatMap(({ name, variant, id }) => {
 		const s = scenario(run, of, variant, id, "full");
-		return usable(s) && (!id.startsWith(us) || same(s)) ? [{ name, time: s!.wall.median, memory: s!.rss.median }] : [];
+		return usable(s) && (!id.startsWith(us) || same(s)) ? [{ name, time: s!.wall.median, memory: s!.rss.median, runs: s!.runs }] : [];
 	});
-	return [{ label: `${run.sizes[of].files?.[ours]?.toLocaleString("en")} files${variant === "flamework" ? ", with Flamework" : ""}`, builds }];
+	return [{ label: `${run.sizes[of].files?.[ours]?.toLocaleString("en")} files${variant === "flamework" ? ", with Flamework" : ""}`, builds, first: { time: first(builds.map((b) => b.runs), "wall"), memory: first(builds.map((b) => b.runs), "rss") } }];
 };
 export const fullBuilds: Full[] = [...["small", "medium", "large"].flatMap((of) => full(of, "plain")), ...full(size, "flamework")];
-/** Whether `time` is as good as `best`: a difference of less than 5 % is none, as builds vary by more than that. */
-export const level = (time: number, best: number) => time < best * 1.05;
-/** The lines in which the other native compiler is the faster one. */
-export const behind = (lines: Line[]) => lines.filter(({ times: [, other, ours] }) => other !== undefined && ours !== undefined && !level(ours, other));
+/** The lines in which the other native compiler is ahead of Bloodmoon. */
+export const behind = (lines: Line[]) => lines.filter((l) => l.behind);
 
 export const seconds = (s: number) => `${s.toFixed(s < 1 ? 2 : 1)} s`;
 export const range = (s: Scenario) => `${seconds(s.wall.min)} to ${seconds(s.wall.max)}`;
