@@ -11,6 +11,9 @@
 - `typeof E.A` of a `const enum` is the error TS2475, as with TypeScript.
 - With `declaration`, a type may name a whole module of another file, as `typeof import("./x")`, and what an object spread copied
   from a class or a namespace is written as fields. Both were refused.
+- A build that could not write a file, because another program held it for example, is tried again by the next one. When there was
+  an older file in its place, every build after that repeated "error: cannot read or write" without another try, also once
+  the file was free, until something in the project changed. 0.1.0-alpha.5 and 0.1.0-alpha.6 do this; earlier ones were not tried.
 
 ## 0.1.0-alpha.6
 

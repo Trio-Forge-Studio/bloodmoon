@@ -13,7 +13,7 @@ pub fn Checker.no_index(mut c: Checker, a: syntax.Ast, id: u32, base: u32, index
         _ => .None
     }
     // The key of a `const enum` is reported already.
-    if c.is_const_enum(base) && name is .None { return ANY }
+    if c.is_const_enum(base) && name is .None { return ERROR }
     let is_key = !c.is_nullish(by) && (c.t.is_any(by) || c.t.is_stringy(by) || c.t.is_numeric(by) || c.t.is_symbol(by) || (kind is .Inter(_) && c.assignable(a, by, ANY_KEY)))
     if is_key && a.nodes[id].data is .Index { .. } && !c.is_const_enum(base) { return c.no_element(a, id, base, index, by, name) }
     if name is .Some(n) {
@@ -23,7 +23,7 @@ pub fn Checker.no_index(mut c: Checker, a: syntax.Ast, id: u32, base: u32, index
     } else {
         c.report(index, 2538, "Type '${c.shown(a, if c.t.kinds[by] is .BigLit { .. } { BIGINT } else { by })}' cannot be used as an index type.")
     }
-    ANY
+    ERROR
 }
 
 /// `no_index` for an access of the kind `a[b]`, whose key has a type that keys can have.
@@ -43,32 +43,32 @@ priv fn Checker.no_element(mut c: Checker, a: syntax.Ast, id: u32, base: u32, in
         }
     }
     if name is .Some(n) {
-        if c.no_global(a, id, base, n) { return ANY }
+        if c.no_global(a, id, base, n) { return ERROR }
     }
     if c.loose_any {
         // Nobody sees it, but the key has found nothing.
         c.report(id, 7053, "")
-        return ANY
+        return ERROR
     }
     if name is .Some(n) {
         if c.static_owner(a, base, n) is .Some(owner) {
             let text = a.files[a.file_of(index)].text[a.nodes[index].start.to_u64()..a.nodes[index].end.to_u64()]
             c.report(id, 2576, "Property '$n' does not exist on type '$shown'. Did you mean to access the static member '$owner[$text]' instead?")
-            return ANY
+            return ERROR
         }
     }
     if c.element_type(a, base) is .Some(_) || c.has_numbers(base) {
         c.report(index, 7015, "Element implicitly has an 'any' type because index expression is not of type 'number'.")
-        return ANY
+        return ERROR
     }
     let known = [p.name.clone() for p in c.all_props(a, base)]
     if name is .Some(n) && syntax.closest(n, known) is .Some(near) {
         c.report(index, 2551, "Property '$n' does not exist on type '$shown'. Did you mean '$near'?")
-        return ANY
+        return ERROR
     }
     if c.keyed_method(a, id, base, by) is .Some(call) {
         c.report(id, 7052, "Element implicitly has an 'any' type because type '$shown' has no index signature. Did you mean to call '$call'?")
-        return ANY
+        return ERROR
     }
     let whole = c.shown(a, c.node_ty[index])
     let out = "Element implicitly has an 'any' type because expression of type '$whole' can't be used to index type '$shown'."
@@ -82,7 +82,7 @@ priv fn Checker.no_element(mut c: Checker, a: syntax.Ast, id: u32, base: u32, in
         out.push("\n  No index signature with a parameter of type '${c.t.show(by)}' was found on type '$shown'.")
     }
     c.report(id, 7053, out)
-    ANY
+    ERROR
 }
 
 /// `index_type` for a key of one of several types. The first that finds nothing is reported.
@@ -100,7 +100,7 @@ pub fn Checker.index_each(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         if lost && c.diags[before].code != 2538 && a.nodes[id].data is .Index { .. } { c.diags.truncate(before) }
         lost = true
     }
-    if lost { ANY } else { c.t.union(types) }
+    if lost { ERROR } else { c.t.union(types) }
 }
 
 /// The `get`, or for an assignment the `set`, that `base` has for a key like `by`.

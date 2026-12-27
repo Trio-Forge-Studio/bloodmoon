@@ -1,0 +1,38 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// The `prototype` of a class against that of what it extends. TypeScript passes over the one every
+// class has, but not over what several classes put together have, or one that is written down.
+
+/// Why the `prototype` of the class `sym` does not fit that of what it extends, whose static side is `base`
+/// and whose instances are `made`. Empty when it does.
+pub fn Checker.prototype_misfit(mut c: Checker, a: syntax.Ast, sym: u32, base: u32, made: u32) -> str {
+    let parts: Vec<u32> = if c.t.kinds[base] is .Inter(items) { items.clone() } else { [base] }
+    let types: Vec<u32> = []
+    let is_written = false
+    // A class whose instances have the members of all fits, for these were compared before.
+    let has_all = true
+    for part in parts {
+        if c.t.kinds[part] is .ClassOf { sym: other, .. } {
+            if c.prototype_of(a, other, "prototype") is .Some(p) { types.push(p.ty) }
+            if !c.is_made_by(a, made, other) { has_all = false }
+        } else if c.prop(a, part, "prototype") is .Some(p) {
+            types.push(c.read_type(p))
+            is_written = true
+        }
+    }
+    if types.len() == 0 || (!is_written && (types.len() == 1 || has_all)) { return "" }
+    let .Some(mine) = c.prototype_of(a, sym, "prototype") else { return "" }
+    let wanted = if types.len() == 1 { types[0] } else { c.intersect(a, types) }
+    if c.assignable(a, mine.ty, wanted) { "" } else { c.at_property(a, "prototype", mine.ty, wanted) }
+}
+
+/// Reports what a class extends, at `from`, when its constructors do not all make `first`.
+pub fn Checker.one_made(mut c: Checker, a: syntax.Ast, from: u32, first: u32) {
+    let .Extends { expr, .. } = a.nodes[from].data else { return }
+    for other in c.ops.also_made.lookup(from) ?? [] {
+        if c.identical(a, other, first) { continue }
+        c.report(expr, 2510, "Base constructors must all have the same return type.")
+        return
+    }
+}
