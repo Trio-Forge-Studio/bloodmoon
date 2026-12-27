@@ -1,0 +1,105 @@
+namespace lower
+
+// `loot.weighted({ common: 70, rare: 25, legendary: 5 })`, of `bloodmoon/maths/random`. A table has no order, so
+// the names and weights are taken apart here: one draw, and an `if` that says whose it is.
+
+const NO_WEIGHT: str = "`weighted` needs a weight above 0"
+
+/// Up to here, every whole number is one of Luau's.
+const WHOLE: f64 = 9007199254740992.0
+
+/// Whether the call is one of `weighted` with weights by name.
+pub fn KitMethod.is_by_name(m: KitMethod, args: Vec<u32>) -> bool { m.module.name == "maths/random" && m.name == "weighted" && args.len() == 1 }
+
+/// The names of `{ common: 70, rare: 25 }`, and the nodes of their weights.
+priv fn Lower.kit_weights(mut l: Lower, a: syntax.Ast, given: u32) -> Option<(Vec<luau.Expr>, Vec<u32>)> {
+    let .Object(props) = a.nodes[a.skip_down(given)].data else {
+        l.unwritten_weights(given)
+        return .None
+    }
+    let names: Vec<luau.Expr> = []
+    let weights: Vec<u32> = []
+    for p in props {
+        let (key, value) = match a.nodes[p].data {
+            .Prop { key, value } => (key, value)
+            .Short(name) => (name, name)
+            _ => (p, p)
+        }
+        if !(a.nodes[key].data is .Ident(_) | .Str(_)) {
+            l.unwritten_weights(p)
+            return .None
+        }
+        let none: Vec<luau.Stmt> = []
+        names.push(l.key(a, mut none, key))
+        weights.push(value)
+    }
+    if weights.len() == 0 {
+        l.report(given, NO_WEIGHT)
+        return .None
+    }
+    .Some((names, weights))
+}
+
+priv fn Lower.unwritten_weights(mut l: Lower, node: u32) {
+    l.report(node, "The names and weights of `weighted` have to be written in the call, as in `weighted({ common: 70, rare: 25 })`. A table has no order, so the same seed could give other draws")
+}
+
+/// The name that is drawn, as `if n <= 70 then "common" else "rare"`.
+pub fn Lower.kit_weighted(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, access: u32, move base: luau.Expr, given: u32, found: KitMethod) -> luau.Expr {
+    let .Some(taken) = l.kit_weights(a, given) else { return .None }
+    let (names, weights) = move taken
+    let all = l.kit_given(a, mut out, move base, weights)
+    // What `choose` does while the game runs, for weights that are numbers here. It has to draw the same.
+    let known: Vec<f64> = []
+    let total = 0.0
+    let is_whole = true
+    for i in 0..weights.len() {
+        let .Some(n) = luau.literal_value(all[i + 1]) else { continue }
+        total += n
+        if !(n >= 0.0 && total <= 1e300) {
+            l.report(weights[i], "This cannot be a weight: it is below 0, or too large")
+            return .None
+        }
+        if n > WHOLE || n.to_i64().to_f64() != n { is_whole = false }
+        known.push(n)
+    }
+    if known.len() < weights.len() {
+        let call = luau.call(l.kit_function(a, access, found.module, "choose"), move all)
+        if is_statement(a, id) { return call }
+        let which = l.keep(mut out, move call, "drawn")
+        return named([(luau.binary(which.clone(), "==", luau.number(i.to_i64() + 1)), names[i].clone()) for i in 0..names.len()])
+    }
+    if total == 0.0 {
+        l.report(given, NO_WEIGHT)
+        return .None
+    }
+    if total > WHOLE { is_whole = false }
+    let from = luau.take(mut all[0])
+    let call = if is_whole {
+        luau.call(l.kit_function(a, access, found.module, "integer"), [move from, luau.number(1), luau.float(total)])
+    } else {
+        luau.call(l.kit_function(a, access, found.module, "number"), [move from, luau.number(0), luau.float(total)])
+    }
+    // Without a use of the name, the draw alone moves the stream on.
+    if is_statement(a, id) { return call }
+    let drawn = l.keep(mut out, move call, "drawn")
+    let ways: Vec<(luau.Expr, luau.Expr)> = []
+    let reached = 0.0
+    for i in 0..names.len() {
+        if known[i] == 0.0 { continue }
+        reached += known[i]
+        ways.push((luau.binary(drawn.clone(), if is_whole { "<=" } else { "<" }, luau.float(reached)), names[i].clone()))
+    }
+    named(ways)
+}
+
+/// `if way then name else ...`. The last one needs no question.
+priv fn named(ways: Vec<(luau.Expr, luau.Expr)>) -> luau.Expr {
+    let i = ways.len() - 1
+    let out = ways[i].1.clone()
+    while i > 0 {
+        i -= 1
+        out = .If { cond: Box.new(ways[i].0.clone()), yes: Box.new(ways[i].1.clone()), no: Box.new(move out) }
+    }
+    out
+}
