@@ -205,7 +205,9 @@ not follow 7.1.2, on purpose:
 - **Iterable**: a library whose `Iterable` has one type parameter is taken, as `@rbxts/compiler-types` has it.
 - **JavaScript's guards**: no error that only guards the JavaScript TypeScript would write and that 5.9.3 does not give: TS2441 for
   a file's own `Object`, and TS2354 without `esModuleInterop`. `esModuleInterop` keeps its meaning when it is off, by 6.0.3.
-- **Receivers**: a function expression takes the `this` it is expected to have, in its type too.
+- **Receivers**: a function expression takes the `this` it is expected to have, in its type too. TypeScript 6 and 7 leave it out
+  where the body has no `this`; then `make(function (by: string) {})`, where a `(this: Button, by: string) => void` is wanted, would
+  have no `self` in Luau and still be called with `:`. `golden/receivers_wanted.ts` holds it, and its namesake among the declarations.
 - **Silent faults**: any other rule of 7 that would give wrong Luau without a word stays as in 5.9.3.
 - **Flamework's guards**: a guard takes every value it took before. Where that can't be, the build says so.
 
