@@ -80,35 +80,35 @@ pub fn standard(dir: str) -> syntax.Ast needs { std.sys.Fs } fails { Missing, Br
         if !is_dir(std.path.join(dir, "node_modules/@rbxts/$package")) { fail Missing { code: 0, text: "@rbxts/$package is not installed in $dir/node_modules" } }
     }
     let l = Loader.new(Options.standard(dir))
-    l.packages()?
+    l.packages(mut Abouts {})?
     l.parse()?
 }
 
 /// Every global declaration file of a project, beyond those its modules refer to.
-pub fn Loader.packages(mut l: Loader) needs { std.sys.Fs } fails { Missing } {
+pub fn Loader.packages(mut l: Loader, mut abouts: Abouts) needs { std.sys.Fs } fails { Missing } {
     let begins: Vec<str> = []
-    for name in l.package_names() {
-        let .Some(path) = l.find_types(name, l.options.dir.clone()) else {
+    for name in l.package_names(mut abouts) {
+        let .Some(path) = l.find_types(name, l.options.dir.clone(), mut abouts) else {
             fail Missing { code: 2688, text: "Cannot find type definition file for '$name'." }
         }
-        l.add(path)?
+        l.add(path, mut abouts)?
         begins.push(l.real_file(path))
     }
     l.begins = .Some(move begins)
 }
 
 /// The first file of each package that is included without being asked for, where it really is.
-pub fn Loader.first_files(mut l: Loader) -> Vec<str> needs { std.sys.Fs } {
+pub fn Loader.first_files(mut l: Loader, mut abouts: Abouts) -> Vec<str> needs { std.sys.Fs } {
     if l.begins is .Some(known) { return known.clone() }
     let out: Vec<str> = []
-    for name in l.package_names() {
-        if l.find_types(name, l.options.dir.clone()) is .Some(path) { out.push(l.real_file(path)) }
+    for name in l.package_names(mut abouts) {
+        if l.find_types(name, l.options.dir.clone(), mut abouts) is .Some(path) { out.push(l.real_file(path)) }
     }
     out
 }
 
 /// The packages included without being asked for.
-priv fn Loader.package_names(l: Loader) -> Vec<str> needs { std.sys.Fs } {
+priv fn Loader.package_names(l: Loader, mut abouts: Abouts) -> Vec<str> needs { std.sys.Fs } {
     if l.options.types is .Some(names) { return names.clone() }
     let out: Vec<str> = []
     for root in l.options.type_roots {
@@ -120,48 +120,47 @@ priv fn Loader.package_names(l: Loader) -> Vec<str> needs { std.sys.Fs } {
         names.sort()
         for n in names {
             // `"typings": null` marks a package that has nothing to declare.
-            let about = read(std.path.join(std.path.join(root, n), "package.json")) ?? "{}"
-            if !has_null_typings(about) { out.push(n.clone()) }
+            if !abouts.is_bare(std.path.join(std.path.join(root, n), "package.json")) { out.push(n.clone()) }
         }
     }
     out
 }
 
 /// Adds the files a module's `/// <reference>` comments name.
-pub fn Loader.refs_of(mut l: Loader, path: str, text: str) needs { std.sys.Fs } fails { Missing } {
-    for r in refs(text) { l.follow(path, r)? }
+pub fn Loader.refs_of(mut l: Loader, path: str, text: str, mut abouts: Abouts) needs { std.sys.Fs } fails { Missing } {
+    for r in refs(text) { l.follow(path, r, mut abouts)? }
 }
 
 /// Adds the file a `/// <reference>` comment of the one at `path` names.
-pub fn Loader.follow(mut l: Loader, path: str, r: Ref) needs { std.sys.Fs } fails { Missing } {
+pub fn Loader.follow(mut l: Loader, path: str, r: Ref, mut abouts: Abouts) needs { std.sys.Fs } fails { Missing } {
     let dir = std.path.parent(path) ?? "."
     match r.kind {
         .Path => {
             let to = rojo.normalize(std.path.join(dir, r.name))
             if !is_file(to) { fail Missing { code: 6053, text: "File '$to' not found." } }
-            l.add(to)?
+            l.add(to, mut abouts)?
         }
         .Types => {
-            let .Some(to) = l.find_types(r.name, dir) else {
+            let .Some(to) = l.find_types(r.name, dir, mut abouts) else {
                 fail Missing { code: 2688, text: "Cannot find type definition file for '${r.name}'." }
             }
-            l.add(to)?
+            l.add(to, mut abouts)?
         }
     }
 }
 
 /// The file a `/// <reference>` comment of the one at `path` names, where it really is.
-pub fn Loader.referred(mut l: Loader, path: str, r: Ref) -> Option<str> needs { std.sys.Fs } {
+pub fn Loader.referred(mut l: Loader, path: str, r: Ref, mut abouts: Abouts) -> Option<str> needs { std.sys.Fs } {
     let dir = std.path.parent(path) ?? "."
     let to = match r.kind {
         .Path => rojo.normalize(std.path.join(dir, r.name))
-        .Types => l.find_types(r.name, dir) ?? { return .None }
+        .Types => l.find_types(r.name, dir, mut abouts) ?? { return .None }
     }
     .Some(l.real_file(to))
 }
 
 /// Adds one file, after those it refers to.
-priv fn Loader.add(mut l: Loader, path: str) needs { std.sys.Fs } fails { Missing } {
+priv fn Loader.add(mut l: Loader, path: str, mut abouts: Abouts) needs { std.sys.Fs } fails { Missing } {
     // Package managers link packages to each other; a file is one file by any path.
     let real = l.real_file(path)
     if !l.seen.insert(real.clone()) { return }
@@ -173,9 +172,9 @@ priv fn Loader.add(mut l: Loader, path: str) needs { std.sys.Fs } fails { Missin
     }
     // Nobody hears of what a declaration file refers to and is not there.
     if real.ends_with(".d.ts") {
-        for r in refs(text) { let _ = try l.follow(real, r) }
+        for r in refs(text) { let _ = try l.follow(real, r, mut abouts) }
     } else {
-        l.refs_of(real, text)?
+        l.refs_of(real, text, mut abouts)?
     }
     let (own, toks) = module_tokens(text)
     if own {
@@ -223,16 +222,16 @@ pub struct Broken {
 // ---- Finding packages ----
 
 /// The declaration file `/// <reference types="name" />` means in a file of `from`.
-priv fn Loader.find_types(mut l: Loader, name: str, from: str) -> Option<str> needs { std.sys.Fs } {
+priv fn Loader.find_types(mut l: Loader, name: str, from: str, mut abouts: Abouts) -> Option<str> needs { std.sys.Fs } {
     for root in l.options.type_roots {
-        if file_or_dir(std.path.join(root, name)) is .Some(found) { return .Some(found) }
+        if file_or_dir(std.path.join(root, name), mut abouts) is .Some(found) { return .Some(found) }
     }
-    if name.starts_with("./") || name.starts_with("../") { return file_or_dir(std.path.join(from, name)) }
+    if name.starts_with("./") || name.starts_with("../") { return file_or_dir(std.path.join(from, name), mut abouts) }
     let dir = if l.options.keeps_links { rojo.normalize(from) } else { l.real_dir(from) }
     loop {
         let modules = std.path.join(dir, "node_modules")
-        if file_or_dir(std.path.join(modules, name)) is .Some(found) { return .Some(found) }
-        if file_or_dir(std.path.join(modules, "@types/${mangled(name)}")) is .Some(found) { return .Some(found) }
+        if file_or_dir(std.path.join(modules, name), mut abouts) is .Some(found) { return .Some(found) }
+        if file_or_dir(std.path.join(modules, "@types/${mangled(name)}"), mut abouts) is .Some(found) { return .Some(found) }
         let up = rojo.above(dir)
         if up == dir { return .None }
         dir = move up
@@ -243,10 +242,10 @@ priv fn Loader.find_types(mut l: Loader, name: str, from: str) -> Option<str> ne
 priv fn mangled(name: str) -> str { if name.starts_with("@") { name[1..].clone().replace("/", "__") } else { name.clone() } }
 
 /// The declarations of `path`, a file without its extension or a package.
-priv fn file_or_dir(path: str) -> Option<str> needs { std.sys.Fs } {
+priv fn file_or_dir(path: str, mut abouts: Abouts) -> Option<str> needs { std.sys.Fs } {
     if with_extension(path) is .Some(found) { return .Some(found) }
     if !is_dir(path) { return .None }
-    if read(std.path.join(path, "package.json")) is .Some(about) && types_field(about) is .Some(entry) {
+    if abouts.entry(std.path.join(path, "package.json")) is .Some(entry) {
         let to = rojo.normalize(std.path.join(path, entry))
         if entry.ends_with(".d.ts") && is_file(to) { return .Some(to) }
         // It may name a source, though nothing else here does.

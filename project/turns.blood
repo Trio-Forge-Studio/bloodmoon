@@ -6,11 +6,11 @@ namespace project
 // sees the files in this order, and TypeScript makes types on the way.
 
 /// The files `path` names in `/// <reference>` comments, by their places in `index`.
-priv fn referred(mut loader: library.Loader, index: Map<str, u32>, path: str, text: str) -> Vec<u32> needs { std.sys.Fs } {
+priv fn referred(mut loader: library.Loader, mut abouts: library.Abouts, index: Map<str, u32>, path: str, text: str) -> Vec<u32> needs { std.sys.Fs } {
     let paths: Vec<u32> = []
     let types: Vec<u32> = []
     for r in library.refs(text) {
-        let .Some(real) = loader.referred(path, r) else { continue }
+        let .Some(real) = loader.referred(path, r, mut abouts) else { continue }
         let .Some(at) = index.lookup(real) else { continue }
         if r.kind is .Path { paths.push(at) } else { types.push(at) }
     }
@@ -43,7 +43,7 @@ priv fn declared(a: syntax.Ast) -> Map<str, Vec<u32>> {
 /// The files each file of `a`, whose places are in `index`, leads to, in the order TypeScript
 /// follows them, which finds no `.tsx` where nothing `has_jsx`, and then those it uses: a module that is declared is where that is done, and
 /// TypeScript takes every file for one that uses a module with several declarations.
-priv fn reached(a: syntax.Ast, index: Map<str, u32>, has_jsx: bool, mut loader: library.Loader) -> (Vec<Vec<u32>>, Vec<Vec<u32>>) needs { std.sys.Fs } {
+priv fn reached(a: syntax.Ast, index: Map<str, u32>, has_jsx: bool, mut loader: library.Loader, mut abouts: library.Abouts) -> (Vec<Vec<u32>>, Vec<Vec<u32>>) needs { std.sys.Fs } {
     let out: Vec<Vec<u32>> = []
     let used: Vec<Vec<u32>> = []
     let modules = declared(a)
@@ -53,7 +53,7 @@ priv fn reached(a: syntax.Ast, index: Map<str, u32>, has_jsx: bool, mut loader: 
         if files.len() > 1 { shared.append_copy(files) }
     }
     for i in 0..a.files.len() {
-        let to = referred(mut loader, index, a.files[i].path, a.files[i].text)
+        let to = referred(mut loader, mut abouts, index, a.files[i].path, a.files[i].text)
         let uses = to.clone()
         if a.files[i].links.len() > 0 || modules.len() > 0 {
             let names = a.spec_names(i)
@@ -94,10 +94,10 @@ priv fn spread_from(from: Vec<Vec<u32>>, at: u32, is_direct: bool, mut seen: Set
 /// Puts the files of `a` in the order TypeScript has them in its program: `roots`, which are those
 /// of the project, each after what it leads to, and then what the packages declare for every file. Gives
 /// those that `roots` and `order` lead to, and by file those that lead to it.
-pub fn in_program(mut a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, has_jsx: bool, mut loader: library.Loader) -> (Vec<u32>, Vec<Vec<u32>>) needs { std.sys.Fs } {
+pub fn in_program(mut a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, has_jsx: bool, mut loader: library.Loader, mut abouts: library.Abouts) -> (Vec<u32>, Vec<Vec<u32>>) needs { std.sys.Fs } {
     let index: Map<str, u32> = Map.new()
     for i in 0..a.files.len() { index.insert(a.files[i].path.clone(), i.to_u32()) }
-    let (to, used) = reached(a, index, has_jsx, mut loader)
+    let (to, used) = reached(a, index, has_jsx, mut loader, mut abouts)
     let seen: Set<u32> = Set.new()
     let all: Vec<u32> = []
     for root in roots {
@@ -106,7 +106,7 @@ pub fn in_program(mut a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, has_jsx: 
     let whole = all.clone()
     let known = seen.clone()
     // Files of packages refer to each other in circles, so it matters where one begins.
-    for first in loader.first_files() {
+    for first in loader.first_files(mut abouts) {
         if index.lookup(first) is .Some(at) { list_from(to, at, mut known, mut whole) }
     }
     for i in 0..a.files.len() { list_from(to, i.to_u32(), mut known, mut whole) }
@@ -175,7 +175,7 @@ priv fn turns_with(declares: str) -> str fails { syntax.Syntax } {
     }
     provide { std.sys.MemFs } {
         let loader = library.Loader.new(library.Options.standard("/"))
-        let (all, from) = in_program(mut a, [1, 2, 3, 4], ["/a.ts", "/b.ts", "/c.ts", "/d.ts", "/x.d.ts"], false, mut loader)
+        let (all, from) = in_program(mut a, [1, 2, 3, 4], ["/a.ts", "/b.ts", "/c.ts", "/d.ts", "/x.d.ts"], false, mut loader, mut library.Abouts {})
         let order = turns_from(from, all, [1, 2, 3, 4], false)
         std.text.join([a.files[i].path[1..2].clone() for i in order], "")
     }
@@ -212,10 +212,10 @@ test "files that refer to each other in a circle begin with the first of their p
         // Whatever comes first among those that were read.
         a = syntax.parse_as(move a, "$at/other.d.ts", "/// <reference path=\"two.d.ts\" />", .Global)?
         let loader = library.Loader.new(library.Options { dir: "/p", type_roots: ["/p/node_modules/@rbxts"], types: .None })
-        let _ = in_program(mut a, [], [], false, mut loader)
+        let _ = in_program(mut a, [], [], false, mut loader, mut library.Abouts {})
         assert a.in_program() == [0, 1, 2, 3]
         let late = library.Loader.new(library.Options { dir: "/p", type_roots: [], types: .None })
-        let _ = in_program(mut a, [], [], false, mut late)
+        let _ = in_program(mut a, [], [], false, mut late, mut library.Abouts {})
         assert a.in_program() == [1, 2, 0, 3]
     }
 }

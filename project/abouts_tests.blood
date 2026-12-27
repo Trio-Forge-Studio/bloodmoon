@@ -1,0 +1,43 @@
+namespace project
+
+test "a package that comes, changes, goes away and comes back is seen by each build of a watch" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_game()?
+        write_at("src/a.ts", "/// <reference types=\"lamp\" />\nexport const a = LAMP + LAMP;\n")?
+        let held = Held { is_kept: true, is_partial: true }
+        // One that every file sees, and then one that only a file of the project names, in a `node_modules` further in.
+        for home in ["node_modules/@rbxts/lamp", "src/node_modules/lamp"] {
+            for (name, wanted) in [("", ""), ("one", "LAMP + LAMP"), ("two", "LAMP .. LAMP"), ("", ""), ("two", "LAMP .. LAMP"), ("", "")] {
+                if name != "" {
+                    write_at("$home/one.d.ts", "declare const LAMP: number;\n")?
+                    write_at("$home/two.d.ts", "declare const LAMP: string;\n")?
+                    write_at("$home/package.json", "{ \"types\": \"$name.d.ts\" }")?
+                } else if std.sys.Fs.exists("$HOME/$home")? {
+                    std.sys.Fs.remove_tree("$HOME/$home")?
+                }
+                std.sys.Clock.Test.advance(std.time.millis(5000))
+                let failed = watched_build(["-p", HOME.clone()], "/work", .Plain, mut held).1
+                assert (failed > 0) == (name == "")
+                if name != "" { assert std.sys.Fs.read_text("$HOME/out/a.luau")?.contains(wanted) }
+            }
+        }
+    }
+}
+
+test "what a package says is noted, also when it was read for something else first" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/p/lamp")?
+        std.sys.write_text("/p/lamp/package.json", "{ \"name\": \"lamp\", // the light\n \"version\": \"1.0.0\" }")?
+        let state = blank_trace()
+        provide { Traced(state.share()) } {
+            let k = Abouts {}
+            assert k.files.text("/p/lamp/package.json") is .Some(_)
+            for _ in 0..2 {
+                assert text_of(k.of("/p/lamp"), "version") == .Some("1.0.0")
+                assert k.of("/p/gone") is .Null
+            }
+        }
+        let t = trace_in(move state)
+        assert ["${q.ask.letter()}${q.path}" for q in t.asked] == ["t/p/lamp/package.json", "b/p/lamp/package.json", "b/p/gone/package.json"]
+    }
+}

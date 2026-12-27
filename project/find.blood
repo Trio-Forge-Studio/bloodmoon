@@ -21,6 +21,7 @@ pub struct Finder {
     /// By path: what is in declaration files that are not written.
     pub made: Map<str, str> = Map.new()
     disk: Disk = Disk {}
+    pub abouts: Abouts = Abouts {}
     /// By folder and module name, with a line break between: what was found.
     known: Map<str, Option<Found>> = Map.new()
     /// By folder: the module it is.
@@ -245,7 +246,7 @@ priv fn Finder.folder_module(mut f: Finder, whole: str) -> Option<str> needs { s
 
 /// The module that the folder `whole` is.
 priv fn Finder.main_module(mut f: Finder, whole: str) -> Option<str> needs { std.sys.Fs } {
-    if main_entry(whole) is .Some(to) && f.entry_module(to) is .Some(found) { return .Some(found) }
+    if f.main_entry(whole) is .Some(to) && f.entry_module(to) is .Some(found) { return .Some(found) }
     f.file_module(rojo.join(whole, "index"))
 }
 
@@ -258,20 +259,14 @@ priv fn Finder.entry_module(mut f: Finder, to: str) -> Option<str> needs { std.s
 
 /// Where the `package.json` of the folder `whole` says its module is. Only the first field that
 /// is there counts.
-priv fn main_entry(whole: str) -> Option<str> needs { std.sys.Fs } {
-    let about = package_json(whole)
+priv fn Finder.main_entry(mut f: Finder, whole: str) -> Option<str> needs { std.sys.Fs } {
+    let about = f.abouts.of(whole)
     for key in ["typings", "types", "main"] {
         let .Some(v) = about.get_view(key) else { continue }
         let .Some(entry) = v.as_str() else { continue }
         if entry != "" { return .Some(rojo.join(whole, entry)) }
     }
     .None
-}
-
-pub fn package_json(dir: str) -> std.json.Value needs { std.sys.Fs } {
-    let path = "$dir/package.json"
-    if !rojo.is_file(path) { return .Null }
-    try { read_json(path)? } catch { Refused { .. } => std.json.Value.Null }
 }
 
 /// A package in a `node_modules` folder of `dir` or of those around it.
@@ -301,7 +296,7 @@ priv fn Finder.from_roots(mut f: Finder, name: str) -> Option<str> needs { std.s
             if path != "" && f.disk.is_file(path) { return .Some(path.clone()) }
         }
         if !f.disk.is_dir(whole) { continue }
-        if main_entry(whole) is .Some(to) {
+        if f.main_entry(whole) is .Some(to) {
             let beside = declared_beside(to)
             if beside != "" && f.disk.is_file(beside) { return .Some(beside) }
             if f.entry_module(to) is .Some(found) { return .Some(found) }

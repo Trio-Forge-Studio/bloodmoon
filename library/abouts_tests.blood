@@ -1,0 +1,36 @@
+namespace library
+
+/// Notes every file that is read.
+priv layer Reads(move of: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.sys.Fs needs { std.sys.Fs } {
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } {
+        std.sync.Shared.with_mutex(of) { mut all => all.push(path.clone()) }
+        std.sys.Fs.read_text(path)?
+    }
+    ..
+}
+
+test "a build reads a `package.json` once, however many files refer to the package" {
+    let reads = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move reads)
+    provide { std.sys.MemFs } {
+        let at = "/p/node_modules/@rbxts"
+        put("$at/compiler-types/package.json", "{\"types\": \"core.d.ts\"}")?
+        put("$at/compiler-types/core.d.ts", "/// <reference types=\"@rbxts/types\"/>\n/// <reference path=\"a.d.ts\" />\n")?
+        put("$at/compiler-types/a.d.ts", "/// <reference types=\"@rbxts/types\"/>\ndeclare const a: 1;")?
+        put("$at/types/package.json", "{\"types\": \"roblox.d.ts\"}")?
+        put("$at/types/roblox.d.ts", "/// <reference types=\"@rbxts/compiler-types\" />\n")?
+        put("$at/bare/package.json", "{\"typings\": null}")?
+        provide { Reads(reads.share()) } {
+            let l = Loader.new(Options.standard("/p"))
+            let known = Abouts {}
+            l.packages(mut known)?
+            l.follow("/p/a.ts", Ref { kind: .Types, name: "@rbxts/types" }, mut known)?
+            let all = std.sync.Shared.with_mutex(reads) { mut all => std.mem.take(mut all) }
+            for name in ["bare", "compiler-types", "types"] { assert all.filter({ p => p == "$at/$name/package.json" }).len() == 1 }
+            // The next build has none of it.
+            put("$at/types/other.d.ts", "")?
+            put("$at/types/package.json", "{\"types\": \"other.d.ts\"}")?
+            assert l.referred("/p/a.ts", Ref { kind: .Types, name: "@rbxts/types" }, mut Abouts {}) == .Some("$at/types/other.d.ts")
+        }
+    }
+}

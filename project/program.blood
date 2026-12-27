@@ -123,7 +123,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
             if r.wake()? { continue }
             break
         }
-        let path = r.names.admit(r.copies.one_of(r.loader.modules[known], r.loader.modules[known]), .None)
+        let path = r.names.admit(r.copies.one_of(r.loader.modules[known], r.loader.modules[known], mut r.finder.abouts), .None)
         known += 1
         r.is_spare = true
         r.visit(path)?
@@ -133,7 +133,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     let outside = r.outside()
     for one in r.additions {
         let to = one.to.clone()
-        to.real = r.names.known(r.copies.one_of(to.real, to.shown))
+        to.real = r.names.known(r.copies.one_of(to.real, to.shown, mut r.finder.abouts))
         if r.index.contains(to.real) { r.links.push(Link { from: one.from.clone(), name: one.name.clone(), to: move to }) }
     }
     for i in r.order {
@@ -142,7 +142,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
             let name = r.ast.spec_text(s)
             // It only finds files that something else brought in.
             let .Some(to) = r.finder.find_in(path, name) else { continue }
-            to.real = r.names.known(r.copies.one_of(to.real, to.shown))
+            to.real = r.names.known(r.copies.one_of(to.real, to.shown, mut r.finder.abouts))
             if r.index.contains(to.real) { r.links.push(Link { from: path.clone(), name: move name, to: move to }) }
         }
     }
@@ -186,7 +186,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
         r.ast.files[i].interop = c.is_on("esModuleInterop")
         r.ast.files[i].rules = rules_of(c)
     }
-    let (listed, above) = in_program(mut r.ast, r.order, c.files, c.text("jsx") != "", mut r.loader)
+    let (listed, above) = in_program(mut r.ast, r.order, c.files, c.text("jsx") != "", mut r.loader, mut r.finder.abouts.files)
     if r.changed.len() > 0 {
         listed = []
         above = []
@@ -263,7 +263,7 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
     }
     let declares = source_ext(path) == ".d.ts"
     for ref in library.refs(text) {
-        r.loader.follow(path, ref) catch {
+        r.loader.follow(path, ref, mut r.finder.abouts.files) catch {
             library.Missing { code, text: why } => {
                 // roblox-ts only asks for the errors of source files.
                 if declares { continue }
@@ -332,7 +332,7 @@ priv fn Reader.follow(mut r: Reader, path: str, names: Vec<(str, u32, u32)>) nee
         let .Some(to) = r.finder.find_in(path, one.0) else { continue }
         // What nobody uses does not have to be right.
         if r.is_spare && to.real.ends_with(".json") && !is_json(to.real) { continue }
-        to.real = r.names.admit(r.copies.one_of(to.real, to.shown), .Some(Mention { path: path.clone(), start: one.1, end: one.2 }))
+        to.real = r.names.admit(r.copies.one_of(to.real, to.shown, mut r.finder.abouts), .Some(Mention { path: path.clone(), start: one.1, end: one.2 }))
         r.links.push(Link { from: path.clone(), name: one.0.clone(), to: to.clone() })
         if !is_quiet { let _ = r.wanted.insert(to.real.clone()) }
         // A source file that it leads to is none.

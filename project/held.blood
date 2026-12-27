@@ -50,8 +50,8 @@ priv struct HeldLibrary {
 }
 
 /// `given` with what the project's other packages declare for every file, when they can be read.
-priv fn beside(move given: syntax.Ast, mut loader: library.Loader) -> syntax.Ast needs { std.sys.Fs } {
-    if (try loader.packages()) is .Err(_) { return given }
+priv fn beside(move given: syntax.Ast, mut loader: library.Loader, mut abouts: library.Abouts) -> syntax.Ast needs { std.sys.Fs } {
+    if (try loader.packages(mut abouts)) is .Err(_) { return given }
     for f in loader.files {
         if given.files.any({ known => known.path == f.path }) { continue }
         let one = syntax.parse_as(syntax.Ast.new(), f.path, library.unparsed(f), f.origin) catch { syntax.Syntax { .. } => { continue } }
@@ -61,11 +61,11 @@ priv fn beside(move given: syntax.Ast, mut loader: library.Loader) -> syntax.Ast
 }
 
 /// The declarations for `options` of the project file at `c`, read again only when one of them,
-/// or where they are found, has changed.
-pub fn Held.library(mut h: Held, c: Config, move options: library.Options) -> (syntax.Ast, library.Loader) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+/// or where they are found, has changed. `abouts` is what this build knows already.
+pub fn Held.library(mut h: Held, c: Config, move options: library.Options, mut abouts: library.Abouts) -> (syntax.Ast, library.Loader) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
     let loader = library.Loader.new(options.clone())
-    if h.given is .Some(given) { return (beside(given.clone(), mut loader), move loader) }
-    if !h.is_kept { return (read_library(c, mut loader)?, move loader) }
+    if h.given is .Some(given) { return (beside(given.clone(), mut loader, mut abouts), move loader) }
+    if !h.is_kept { return (read_library(c, mut loader, mut abouts)?, move loader) }
     let key = std.text.join([options.dir.clone(), std.text.join(options.type_roots, "\t"), std.text.join(options.types ?? ["\t"], "\t"), options.roblox ?? "", "${options.keeps_links}"], "\n")
     // One that did not come back is lost.
     if h.libraries.any({ l => l.is_out }) { h.libraries = [l.clone() for l in h.libraries if !l.is_out] }
@@ -76,7 +76,7 @@ pub fn Held.library(mut h: Held, c: Config, move options: library.Options) -> (s
     }
     h.libraries = [l.clone() for l in h.libraries if l.key != key]
     let state = blank_trace()
-    let read = try { Result<syntax.Ast, Refused>.Ok(provide { Traced(state.share()) } { read_library(c, mut loader)? }) } catch { Refused { text, files, problems } => Result<syntax.Ast, Refused>.Err(Refused { text, files, problems }) }
+    let read = try { Result<syntax.Ast, Refused>.Ok(provide { Traced(state.share()) } { read_library(c, mut loader, mut abouts)? }) } catch { Refused { text, files, problems } => Result<syntax.Ast, Refused>.Err(Refused { text, files, problems }) }
     let t = trace_in(move state)
     let ast = match move read {
         .Ok(tree) => tree

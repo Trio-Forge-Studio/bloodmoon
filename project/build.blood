@@ -88,9 +88,9 @@ pub fn ancestor(dirs: Vec<str>) -> str {
     at
 }
 
-pub fn read_library(c: Config, mut loader: library.Loader) -> syntax.Ast needs { std.sys.Fs } fails { Refused } {
+pub fn read_library(c: Config, mut loader: library.Loader, mut abouts: library.Abouts) -> syntax.Ast needs { std.sys.Fs } fails { Refused } {
     try {
-        loader.packages()?
+        loader.packages(mut abouts)?
         loader.parse()?
     } catch {
         library.Missing { code, text } => fail Refused { text: "error TS$code: $text" }
@@ -226,15 +226,15 @@ pub fn Site.translator(s: Site) -> rojo.Translator {
 /// The declarations of the project's packages, and what reads more.
 ///
 /// `roblox` is where `@rbxts/types` has to be, as `library.Options` has it.
-priv fn library_of(c: Config, move roblox: Option<str>, mut held: Held) -> (syntax.Ast, library.Loader) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+priv fn library_of(c: Config, move roblox: Option<str>, mut held: Held, mut abouts: library.Abouts) -> (syntax.Ast, library.Loader) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
     let types: Option<Vec<str>> = if c.has("types") { .Some(c.list("types")) } else { .None }
-    held.library(c, library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types, roblox, keeps_links: c.is_on("preserveSymlinks") })?
+    held.library(c, library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types, roblox, keeps_links: c.is_on("preserveSymlinks") }, mut abouts)?
 }
 
 /// The declarations of the project's packages, what reads more, and the trees of its own files.
 /// Those that `unwritten` stands for are not read. When little changed since the last build, it
 /// says which files need no tree.
-priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> ((syntax.Ast, library.Loader), Trees, Leaving) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held, mut abouts: library.Abouts) -> ((syntax.Ast, library.Loader), Trees, Leaving) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
     let roblox = rojo.join(site.modules, "@rbxts/types")
     let kept = held.trees_of(site.config.path)
     let leaving = Leaving {}
@@ -260,11 +260,11 @@ priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> (
         let tree = kept.remove(path)
         if move tree is .Some(one) { read.insert(path.clone(), move one) }
     }
-    if site.options.hands() == 1 { return (library_of(site.config, .Some(roblox), mut held)?, Trees { read: move read, kept: move kept }, move leaving) }
+    if site.options.hands() == 1 { return (library_of(site.config, .Some(roblox), mut held, mut abouts)?, Trees { read: move read, kept: move kept }, move leaving) }
     let own = Ahead.new([f.clone() for f in site.config.files if !unwritten.contains(f) && !read.contains(f) && !leaving.has(f)], move kept)
     let (known, found) = scope {
         let rest = fork { own.work_beside(site.options.hands()) }
-        let known = try library_of(site.config, .Some(roblox), mut held)
+        let known = try library_of(site.config, .Some(roblox), mut held, mut abouts)
         let mine = if known is .Ok(_) { own.work() } else { [] }
         let found = std.tasks.Task.join_ok(move rest)
         found.push(move mine)
@@ -316,9 +316,9 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
 
 priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems, mut secrets: Vec<str>) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let c = site.config.clone()
-    let (known, ahead, leaving) = begin_reading(site, unwritten, mut held)?
-    let given = known.0.files.len()
     let finder = Finder.new(c)
+    let (known, ahead, leaving) = begin_reading(site, unwritten, mut held, mut finder.abouts.files)?
+    let given = known.0.files.len()
     finder.others = behind.others.clone()
     finder.made = unwritten.clone()
     let round: u64 = 0
@@ -392,7 +392,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         wrong.settle()?
     }
 
-    let router = routes_of(site, translator, take_shown(mut p), std.mem.take(mut o.resolver), mut notes)?
+    let router = routes_of(site, translator, take_shown(mut p), std.mem.take(mut o.resolver), mut finder.abouts, mut notes)?
     router.others = behind.luau.clone()
     // roblox-ts stops at these, and goes on with what is wrong so far.
     let apart = misplaced(router, site, p)
@@ -564,7 +564,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     }
     let lowered: Vec<(u64, str)> = []
     let declared = Declared {}
-    if c.declares() { name_packages(mut p.ast, site.modules, p.copies) }
+    if c.declares() { name_packages(mut p.ast, site.modules, p.copies, mut finder.abouts) }
     // roblox-ts goes on to a file's Luau until the first file with an error, and reads the types of all.
     for i in order {
         let from = w.now()
@@ -695,7 +695,7 @@ priv fn needs_jsx(a: syntax.Ast, at: u64, mut wrong: Problems) {
 }
 
 /// Works out where everything goes in Roblox. `known` is the project's Rojo project, if it was read.
-priv fn routes_of(site: Site, translator: rojo.Translator, move shown: Map<str, str>, known: Option<rojo.Resolver>, mut notes: Problems) -> Router needs { std.sys.Fs } fails { Refused } {
+priv fn routes_of(site: Site, translator: rojo.Translator, move shown: Map<str, str>, known: Option<rojo.Resolver>, mut abouts: Abouts, mut notes: Problems) -> Router needs { std.sys.Fs } fails { Refused } {
     let resolver = known.clone() ?? read_rojo(site)?
     for w in resolver.warnings { notes.say(w) }
     let kind = site.options.kind ?? (if site.is_package { Kind.Package } else if resolver.is_game { Kind.Game } else { Kind.Model })
@@ -704,7 +704,7 @@ priv fn routes_of(site: Site, translator: rojo.Translator, move shown: Map<str, 
         modules: site.modules.clone(), type_roots: site.config.list("typeRoots"), is_printed: site.config.transformers.len() > 0, cuts_end: site.config.entry(FLAMEWORK) is .Some(_),
         no_comments: site.config.is_on("removeComments")
     }
-    try { r.read_packages()? } catch {
+    try { r.read_packages(mut abouts)? } catch {
         std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read $path" }
         std.Malformed { .. } | std.json.Bad { .. } => fail stop("error: a Rojo project file of a package cannot be read")
     }
