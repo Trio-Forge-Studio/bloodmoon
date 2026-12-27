@@ -38,6 +38,9 @@ export function largePages() {
 	return { enabled: chosen("enabled"), defrag: chosen("defrag") };
 }
 
+/** Whether this process and what it starts may have large pages (lib/no-large-pages.py). */
+export const largePagesAllowed = () => /^THP_enabled:\s+1$/m.test(read("/proc/self/status") ?? "");
+
 export function load() {
 	const [one, five, fifteen] = os.loadavg();
 	return { one, five, fifteen };
@@ -54,6 +57,8 @@ export function machine() {
 		cgroupCpuLimit: cpuLimit(),
 		memory: os.totalmem(),
 		node: process.version,
+		protections: protections(),
+		largePages: { ...largePages(), allowed: largePagesAllowed() },
 		load: load(),
 	};
 }

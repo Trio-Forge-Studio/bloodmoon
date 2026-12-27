@@ -141,7 +141,7 @@ export const COMPILERS = [
 	}),
 ];
 
-// Bloodmoon on one core (`--cores 1`; it takes up to three by default), for the full build only.
+// Bloodmoon on one core (`--cores 1`; since 0.1.0-alpha.6 it takes one to three by itself, by the size of the program), for the full build only.
 {
 	const bloodmoon = COMPILERS.find(c => c.id === "bloodmoon");
 	COMPILERS.splice(COMPILERS.indexOf(bloodmoon) + 1, 0, {

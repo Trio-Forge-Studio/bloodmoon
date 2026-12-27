@@ -82,7 +82,35 @@ function summary(results) {
 }
 
 /** How quiet the machine was, by `lib/quiet.mjs`. */
-export const quietness = ({ others: o }) => `${o.during > o.limit || o.before > o.limit || o.after > o.limit ? "Not quiet" : "Quiet during the series"}: other programs used ${o.before.toFixed(2)} cores before it, ${o.during.toFixed(2)} at most during the counted builds of one compiler in one scenario, and ${o.after.toFixed(2)} after it, by the kernel's count. A build during which they used more than ${o.limit} does not count and was made again${o.again === undefined ? "" : `: ${o.again} of ${o.builds}`}.`;
+export const quietness = ({ others: o }) => {
+	const again = `A build during which they used more than ${o.limit} does not count and was made again${o.again === undefined ? "" : `: ${o.again} of ${o.builds}`}.`;
+	const busy = Math.max(o.during, o.before ?? 0, o.after ?? 0) > o.limit;
+	const at = o.before === undefined ? `${o.during.toFixed(2)} cores at most` : `${o.before.toFixed(2)} cores before it, ${o.during.toFixed(2)} at most`;
+	return `${busy ? "Not quiet" : "Quiet during the series"}: other programs used ${at} during the counted builds of one compiler in one scenario${o.after === undefined ? "" : `, and ${o.after.toFixed(2)} after it`}, by the kernel's count. ${again}`;
+};
+
+/** What of the kernel changes how long a page fault takes, and how many there are. */
+function kernel({ protections, largePages }) {
+	const off = Object.entries(protections).filter(([, state]) => state.startsWith("Vulnerable")).map(([name]) => name);
+	const pages = largePages.allowed
+		? `The programs could have large pages, which the system gives (${largePages.enabled}). Some compilers take them and others refuse them, so they do not help all alike.`
+		: `No program had large pages, though the system would give them (${largePages.enabled}): most systems give none unasked, and some compilers take them while others refuse them.`;
+	return `Kernel: its protections against weaknesses of the processor ${off.length > 0 ? `are off or not whole for ${off.join(", ")}, which makes page faults cheaper` : "are on"}. ${pages}`;
+}
+
+/** The turns of a series, each with its own load and speed of the machine. */
+function turns({ turns, steady }) {
+	if (!turns) return [];
+	const size = steady?.size;
+	return [
+		`Turns: each kind of build of one size is one turn of the machine, with all compilers in it, in random order in each round. **Compare times within a turn only**: the machine may have another speed in the next.${steady ? ` Its speed is that of one fixed program, Bloodmoon ${steady.program.commit.slice(0, 12)}, on the plain ${size} game, at the beginning and the end of each turn. A turn in which it moved by more than a tenth was taken again.` : ""}`,
+		"",
+		"| Size | Turn | Began, UTC | Load before, after | Cores used by others, at most | Builds, of them made again | The fixed program |",
+		"|---|---|---|---|---|---|---|",
+		...turns.map(t => `| ${t.size} | ${SCENARIOS[t.kind] ?? t.kind} | ${t.started.slice(0, 16).replace("T", " ")} | ${t.load.before.one.toFixed(2)}, ${t.load.after.one.toFixed(2)} | ${t.others?.toFixed(2) ?? "—"} | ${t.builds > 0 ? `${t.builds}, ${t.again}` : "—"} | ${t.steady?.length ? t.steady.map(p => `${s(p.wall)} s`).join(", ") : "—"} |`),
+		"",
+	];
+}
 
 /** How many builds of each compiler were made again, so that anybody sees whether that favours one. */
 function madeAgain(results) {
@@ -96,7 +124,7 @@ function madeAgain(results) {
 
 /** Whether the machine kept its speed, by the fixed program of `lib/steady.mjs`. */
 function steadiness({ steady }) {
-	if (!steady) return [];
+	if (!steady?.points) return [];
 	const { points, program, size } = steady;
 	const [wall, cpu] = [drift(points, "wall"), drift(points, "cpu")];
 	const times = points.map(p => `${s(p.wall)} s (${p.moment})`).join(", ");
@@ -112,14 +140,14 @@ export function writeReport(results) {
 	lines.push(
 		`Machine: ${m.host}, ${m.distro ?? m.os}, ${m.cpu}, ${m.logicalCpus} logical CPUs${m.cgroupCpuLimit ? `, limited to ${m.cgroupCpuLimit} CPUs` : ""}, ${(m.memory / 2 ** 30).toFixed(0)} GiB. ${m.note}`,
 		"",
-		`Load average at the start: ${m.load.one.toFixed(2)} / ${m.load.five.toFixed(2)} / ${m.load.fifteen.toFixed(2)}${m.loadAfter ? `${m.loadDuring ? `; when a build started: ${m.loadDuring.min.toFixed(2)} to ${m.loadDuring.max.toFixed(2)}` : ""}; at the end: ${m.loadAfter.one.toFixed(2)} / ${m.loadAfter.five.toFixed(2)} / ${m.loadAfter.fifteen.toFixed(2)}` : ""}. Each timed build also records the one-minute load when it started (in the JSON).`,
-		"",
-		`Runs: ${results.settings.runs} of each scenario, interleaved across compilers. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.${results.settings.slot ? " The warm-ups, each scenario (its rounds, interleaved) and each round of watch mode ran while the machine's queue held back every other build; work outside the queue could still run." : ""}`,
+		...(m.protections ? [kernel(m), ""] : []),
+		...(m.load ? [`Load average at the start: ${m.load.one.toFixed(2)} / ${m.load.five.toFixed(2)} / ${m.load.fifteen.toFixed(2)}${m.loadAfter ? `${m.loadDuring ? `; when a build started: ${m.loadDuring.min.toFixed(2)} to ${m.loadDuring.max.toFixed(2)}` : ""}; at the end: ${m.loadAfter.one.toFixed(2)} / ${m.loadAfter.five.toFixed(2)} / ${m.loadAfter.fifteen.toFixed(2)}` : ""}. Each timed build also records the one-minute load when it started (in the JSON).`, ""] : []),
+		`Runs: ${results.settings.runs} of each scenario, ${results.turns ? "in rounds of all compilers" : "interleaved across compilers"}. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.${results.settings.slot ? " The warm-ups, each scenario (its rounds, interleaved) and each round of watch mode ran while the machine's queue held back every other build; work outside the queue could still run." : ""}`,
 		"",
 	);
 	lines.push(...madeAgain(results));
 	if (results.notKept) lines.push(`**Not a series to keep**: ${results.notKept.join("; ")}.`, "");
-	lines.push(...steadiness(results));
+	lines.push(...steadiness(results), ...turns(results));
 	lines.push(...summary(results));
 	lines.push("## Versions", "", "| Compiler | Versions |", "|---|---|");
 	for (const [id, v] of Object.entries(results.versions)) {
