@@ -131,6 +131,19 @@ build, then memory.
 - That threads wait for each other in the same folder is not why one file at a time is slower: with the neighbours apart it is
   the same. Why it is slower is not known.
 - On Linux making each folder once costs and gives nothing: user instructions the same to 0.03 %.
+- The same in the compiler: 0.1.0-alpha.6 from npm, its code with each folder made once (#610), and that with four threads of 16 files (#615), both
+  from `packages.yml`. Full builds, 42 rounds in random order, nobody at the machine, medians: medium 560, 538 and 479 ms, small 298, 291 and 276.
+  Peak 139 and 109 MB in all. The step "writing compiled files" of `--verbose`, 21 rounds: medium 168, 146 and 55 ms, small 43, 41 and 16.
+- 18 builds of medium with four writing threads killed on the way: 0 to 4 files empty or cut short, and the next build mended all.
+- 0.1.0-alpha.6 against 0.1.0-alpha.5, both from npm, full builds, 42 rounds in random order, medians of wall time and peak:
+
+  | | alpha.5 | alpha.6 | alpha.5, `--cores 1` | alpha.6, `--cores 1` |
+  |---|---|---|---|---|
+  | small | 404 ms, 83 MB | 289, 108 | 429, 82 | 406, 75 |
+  | medium | 569, 151 | 527, 139 | 854, 112 | 813, 101 |
+  | small with Flamework | 602, 89 | 575, 76 | 640, 88 | 592, 75 |
+  | medium with Flamework | 1081, 120 | 992, 103 | 1164, 118 | 1087, 101 |
+
 - Against several threads on Linux, see "From the parser to the printer, and memory": there they gained nothing.
 
 ## Roblox's declarations
