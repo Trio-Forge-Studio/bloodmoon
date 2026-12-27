@@ -29,11 +29,18 @@ priv fn Name.last(n: Name, back: u64) -> str {
 
 priv fn Name.drop_ext(mut n: Name) { n.exts.truncate(n.exts.len() - 1) }
 
-priv fn Name.path(n: Name) -> str { join(n.dir, "${n.stem}${std.text.join(n.exts, "")}") }
+priv fn Name.whole(n: Name) -> str { "${n.stem}${std.text.join(n.exts, "")}" }
+
+priv fn Name.path(n: Name) -> str { join(n.dir, n.whole()) }
 
 priv fn Name.is_script(n: Name) -> bool { n.last(0) == ".ts" || n.last(0) == ".tsx" }
 
-priv fn Translator.moved(t: Translator, n: Name) -> str { join(t.out, relative(t.root, n.path())) }
+priv fn Translator.moved(t: Translator, n: Name) -> str {
+    // Nearly always both folders and the file are named plainly, and one is under the other.
+    let name = n.whole()
+    if t.out != "/" && !is_absolute(name) && inside(t.root, "${n.dir}/$name") is .Some(rest) && !is_absolute(rest) && is_clean(t.out) { return "${t.out}/$rest" }
+    join(t.out, relative(t.root, join(n.dir, name)))
+}
 
 /// What a source file or a copied one becomes.
 pub fn Translator.output(t: Translator, path: str) -> str {
@@ -71,6 +78,14 @@ pub fn Translator.imported(t: Translator, path: str, is_package: bool) -> str {
 test "files are given their places" {
     let t = Translator { root: "/p/src", out: "/p/out", ext: ".luau" }
     assert t.output("/p/src/a/index.server.ts") == "/p/out/a/init.server.luau"
+    // The way that takes no closer look, and the ones that do.
+    for (root, out) in [("/p/src", "/p/out"), ("/p/./src", "/p/out/"), ("/p/src", "/"), ("/", "/out"), ("src", "out"), ("/p/other", "/p/out"), ("C:/p/src", "C:/p/out")] {
+        let odd = Translator { root: root.clone(), out: out.clone(), ext: ".luau" }
+        for path in ["/p/src/a.ts", "/p/src/a:b.ts", "/p/src/.a/b.ts", "/p/src/a:/b.ts", "/p/src/b/a:b.ts", "/a.ts", "src/a.ts", "a.ts", "/p//src/a.ts", "C:/p/src/b/a.ts"] {
+            let name = base_name(path)
+            assert odd.output(path) == join(out, relative(root, join(parent(path), "${name[0..name.len() - 3]}.luau")))
+        }
+    }
     assert t.output("/p/src/a.d.ts") == "/p/out/a.d.ts" && t.output("/p/src/a.json") == "/p/out/a.json"
     assert t.transformed("/p/src/index.server.tsx") == "/p/out/index.server.transformed.tsx"
     assert t.imported("/p/src/a.d.ts", false) == "/p/out/a.luau"
