@@ -976,7 +976,7 @@ Checked 3 files, all formatted
 | `Ignored unknown option` | Check the spelling. The other options still apply |
 | `1 file left alone because of errors` | Fix the syntax error in the line above |
 "# },
-    // site/src/content/docs/docs/commands/test.mdx 6bb722c29f9e6bbe
+    // site/src/content/docs/docs/commands/test.mdx b2e6525816564007
     Page { group: "Commands", name: "commands/test", label: "test", title: "bloodmoon test", about: "bloodmoon test runs the tests of your Roblox game in the terminal, without opening Studio. Options, filters, watch mode, output and common errors.", brief: "Run tests without Studio", text: r#"Runs your tests in the terminal, in Roblox’s own Luau, without opening Studio.
 
 ```sh
@@ -1012,6 +1012,14 @@ npx bloodmoon test -w
 ```
 
 After a save, only the tests that use the changed files run again.
+
+### Run the tests that need Studio
+
+```sh
+npx bloodmoon test --roblox
+```
+
+Tests for physics or raycasts, for example, need the real Roblox. This runs them in Studio, on Windows. See [Run a test in Roblox Studio](https://bloodmoon-rbx.dev/docs/integrations/tests.md#run-a-test-in-roblox-studio).
 
 ### Leave the tests out of your game
 
@@ -1057,13 +1065,19 @@ FAIL src/shared/moon.spec.ts (2 tests, 14 ms)
       at src/shared/moon.spec.ts:7
 ```
 
+Tests that need Studio are skipped without `--roblox`:
+
+```txt
+SKIP src/shared/falls.spec.ts (needs Roblox)
+```
+
 If your code does not compile, it prints the errors, and no test runs.
 
 ## Exit codes
 
 | Code | Meaning |
 | - | - |
-| `0` | All tests passed |
+| `0` | All tests passed. Some may be skipped |
 | `1` | A test failed, or your code has errors |
 | `2` | It could not run: an unknown option, for example |
 
@@ -1071,7 +1085,7 @@ If your code does not compile, it prints the errors, and no test runs.
 
 - **A test that passes here can still fail in Roblox.** Much of Roblox is imitated. See [what works](https://bloodmoon-rbx.dev/docs/integrations/tests.md#which-roblox-apis-work).
 - **`out/` is not changed.**
-- **Time passes at once.** `task.wait(3)` takes no real time.
+- **Time passes at once.** `task.wait(3)` takes no real time, except in Studio.
 
 ## Troubleshooting
 
@@ -1080,6 +1094,7 @@ If your code does not compile, it prints the errors, and no test runs.
 | `no spec files, whose names end in .spec.ts or .test.ts` | Name your test `NAME.spec.ts`. If you passed a filter, no path contains it |
 | `Cannot find module '@rbxts/jest-globals'` | Run `npm install --save-dev @rbxts/jest-globals` |
 | `Exceeded timeout of 5000 ms for the test` | The test waits for more than five seconds of game time. Pass a timeout after the function: `it("waits", () => { … }, 20000)` |
+| `1 of the spec files needs Roblox Studio, but …` | The rest of the message says why Studio cannot start. `--roblox` only works on Windows: leave it out elsewhere, for example in GitHub Actions on Linux |
 | `the Rojo project has no place for this file` | The file is in no folder of `default.project.json`. Up to 0.1.0-alpha.7, `globIgnorePaths` causes this too: update Bloodmoon |
 "# },
     // site/src/content/docs/docs/commands/trace.mdx fdeb96e30d7286a1
@@ -6737,8 +6752,8 @@ createRoot(playerGui).render(<App />);
 | `Infinite yield possible on …` in Studio, with `@rbxts-js` | Add `@rbxts-js` to `default.project.json`. The build cannot see this |
 | `'React' refers to a UMD global, but the current file is a module.` | Add `import React from "@rbxts/react"` |
 "# },
-    // site/src/content/docs/docs/integrations/tests.mdx a909faefe47149b4
-    Page { group: "Integrations", name: "integrations/tests", label: "Jest and TestEZ", title: "Jest and TestEZ", about: "Write tests for a Roblox game in TypeScript with Jest or TestEZ, mock what is missing, and see which Roblox APIs work in bloodmoon test.", brief: "Write tests, and which Roblox APIs work", text: r#"[`bloodmoon test`](https://bloodmoon-rbx.dev/docs/commands/test.md) runs tests written with `@rbxts/jest-globals` or `@rbxts/testez`.
+    // site/src/content/docs/docs/integrations/tests.mdx d4922246960153ba
+    Page { group: "Integrations", name: "integrations/tests", label: "Jest and TestEZ", title: "Jest and TestEZ", about: "Write tests for a Roblox game in TypeScript with Jest or TestEZ, see which Roblox APIs work without Studio, and run the rest in Studio.", brief: "Write tests, and which Roblox APIs work", text: r#"[`bloodmoon test`](https://bloodmoon-rbx.dev/docs/commands/test.md) runs tests written with `@rbxts/jest-globals` or `@rbxts/testez`.
 
 ## Jest
 
@@ -6817,8 +6832,8 @@ Your tests run in Roblox’s own Luau. The Roblox API is imitated:
 | Remotes | Work. A test is server and client at once |
 | `TweenService` | Works, with the same clock |
 | `HttpService` | JSON and GUIDs work. Requests do not |
-| Physics | Not there. Nothing falls, moves or touches by itself |
-| Raycasts, pathfinding, `TextService` sizes | Not there. The test fails |
+| Physics | [Only in Studio](#run-a-test-in-roblox-studio). Here, nothing falls, moves or touches by itself |
+| Raycasts, pathfinding, `TextService` sizes | [Only in Studio](#run-a-test-in-roblox-studio). Here, the test fails |
 | Data stores and other networking | Not there. The test fails |
 
 A test that uses a missing API fails and names it:
@@ -6829,9 +6844,43 @@ src/shared/ray.spec.ts:4: WorldRoot:Raycast does not exist in bloodmoon test. Mo
 
 Every test file starts with a new game. It contains what your Rojo project contains: your code, properties, attributes, tags and models.
 
+## Run a test in Roblox Studio
+
+Some tests need the real Roblox: for physics, raycasts, pathfinding or the size of text. Say so in the first line of the file, and write the rest as usual:
+
+```ts title="src/shared/falls.spec.ts"
+// @test-environment roblox
+import { expect, it } from "@rbxts/jest-globals";
+
+const Workspace = game.GetService("Workspace");
+
+it("falls", () => {
+  const part = new Instance("Part");
+  part.Position = new Vector3(0, 100, 0);
+  part.Parent = Workspace;
+  task.wait(1);
+  expect(part.Position.Y).toBeLessThan(90);
+});
+```
+
+```sh
+npx bloodmoon test --roblox
+```
+
+This runs your other tests first, then starts Studio once for all files that need it. That takes about a minute.
+
+You need Windows, and Studio with your account logged in. You need no plugin and no key, and nothing is uploaded. It works on a copy of your place, and leaves a Studio that is already open alone.
+
+If a test needs a player with a character, write `// @test-environment roblox-player` instead.
+
+- **Without `--roblox`, these files are skipped.** The output says so, and how to run them.
+- **The scripts of your game do not start by themselves.** Import what you want to test.
+- **Undo changes to services.** If a test changes `Workspace.Gravity`, for example, set it back in `afterEach`. Otherwise it stays for the next file.
+- **Time is real here.** Wait for an event where you can, since a slow computer needs longer.
+
 ## Differences from Roblox
 
-A test that passes here can still fail in Roblox. Play your game before you publish.
+A test that passes without Studio can still fail in Roblox. Play your game before you publish.
 
 - **Do not measure speed in a test.** Its time is not real.
 - **`expect(promise).rejects.toThrow("…")`** accepts any reason here. Jest on Roblox expects an error object, and fails with a string.
