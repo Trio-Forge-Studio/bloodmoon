@@ -3,7 +3,7 @@ namespace editor
 // `bloodmoon lsp`: a language server for any editor, over what comes in and goes out. One thread reads and keeps the
 // documents, one answers what takes a moment, and one looks at types once nobody types for a while. It writes no file.
 
-const LSP_USAGE: str = "usage: bloodmoon lsp\n\nA language server, for an editor to start: it speaks the Language Server Protocol over\nstandard input and output. While you type it shows the problems of bloodmoon lint, offers\ntheir fixes, and formats documents as bloodmoon fmt does.\n\nOptions the editor can send as it begins (initializationOptions):\n  lint    false for no problems\n  format  false for no formatting\n"
+const LSP_USAGE: str = "usage: bloodmoon lsp\n\nA language server, for an editor to start: it speaks the Language Server Protocol over\nstandard input and output. While you type it shows the problems of bloodmoon lint and what a\nbuild refuses, offers fixes, and formats documents as bloodmoon fmt does.\n\nOptions the editor can send as it begins (initializationOptions):\n  lint        false for only what a build refuses\n  format      false for no formatting\n  typeErrors  true for a notice bloodmoon/typeErrors, with the uri of a document and the count\n              of the type errors a build would stop at, whenever that count changes\n"
 
 /// How long nobody types before the types are looked at.
 const PAUSE: u64 = 150000000
@@ -187,11 +187,13 @@ priv fn begin(state: std.sync.Shared<std.sync.Mutex<Desk>>, params: std.json.Val
     let folders = addresses(inner(params, ["workspaceFolders"]))
     if folders.len() == 0 && path_of(text_at(params, ["rootUri"])) is .Some(path) { folders.push(path) }
     let lints = inner(params, ["initializationOptions", "lint"]) != .Some(.Bool { value: false })
+    let counts = inner(params, ["initializationOptions", "typeErrors"]) == .Some(.Bool { value: true })
     let formats = inner(params, ["initializationOptions", "format"]) != .Some(.Bool { value: false })
     let names_versions = inner(params, ["capabilities", "workspace", "workspaceEdit", "documentChanges"]) == .Some(.Bool { value: true })
     state.with_mutex { mut d => {
         d.folders = folders.clone()
         d.lints = lints
+        d.counts = counts
         d.formats = formats
         d.names_versions = names_versions
     } }
@@ -304,6 +306,8 @@ priv fn home_for(state: std.sync.Shared<std.sync.Mutex<Desk>>, p: Paper) -> str 
 
 /// What the rules without types find in `p`, a document of the project file `home`. Nothing while it does not parse.
 priv fn alone(state: std.sync.Shared<std.sync.Mutex<Desk>>, p: Paper, home: str) -> Option<Vec<lint.Finding>> needs { std.sys.Fs } fails { settings.Bad } {
+    let lints = state.with_mutex { mut d => d.lints }
+    if !lints { return .Some([]) }
     let (_, config) = config_for(home)?
     let known = state.with_mutex { mut d => d.ways.lookup(home) }
     // Forgotten in between: then the document is looked at again.
@@ -314,7 +318,7 @@ priv fn alone(state: std.sync.Shared<std.sync.Mutex<Desk>>, p: Paper, home: str)
 
 /// Shows what the rules without types find, with what the others found before, as far as that still stands.
 priv fn look(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, uri: str) needs { std.sys.Fs, std.sys.Stdio } {
-    let paper = state.with_mutex { mut d => if d.lints { d.paper(uri) } else { Option<Paper>.None } }
+    let paper = state.with_mutex { mut d => d.paper(uri) }
     let .Some(p) = paper else { return }
     let home = home_for(state, p)
     let found: Vec<lint.Finding> = []
@@ -395,8 +399,8 @@ priv fn look_deep(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.
         if now - last > TRUSTED { state.with_mutex { mut d => d.forget() } }
         while bell.recv_timeout(PAUSE) is .Ok(_) {}
         while bell.len() == 0 {
+            let lints = state.with_mutex { mut d => d.lints }
             let next = state.with_mutex { mut d => {
-                if !d.lints { return Option<Paper>.None }
                 let best: Option<u64> = .None
                 for i in 0..d.papers.len() {
                     if d.papers[i].is_stale && (best is .None || d.papers[i].turn > d.papers[best ?? 0].turn) { best = .Some(i) }
@@ -410,17 +414,14 @@ priv fn look_deep(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.
             if home == "" { continue }
             let at = projects.find_index({ w => w.place == home }) ?? projects.len()
             if at == projects.len() { projects.push(project.Around.kept(home)) }
-            let seen = seen_whole(mut projects[at], p.path) catch {
-                settings.Bad { text } => {
-                    warn(state, mouth, text)
-                    continue
-                }
+            let seen = seen_whole(mut projects[at], p.path, lints) catch {
                 project.Refused { text, files, problems, .. } => {
                     tell(state, mouth, if problems.len() == 0 { text.clone() } else { report.write(files, problems, .Plain) })
                     continue
                 }
             }
             for text in seen.notes { tell(state, mouth, text) }
+            for text in seen.warnings { warn(state, mouth, text) }
             settle(state, mouth, p, seen)
         }
         // A project that nothing is open of takes no memory.
@@ -438,13 +439,16 @@ priv fn settle(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mut
         let some = try { alone(state, p, home_for(state, p))? ?? [] } catch { settings.Bad { .. } => [] }
         late = without(found, some)
     }
-    let is_current = state.with_mutex { mut d => {
-        let .Some(i) = d.named(p.uri) else { return false }
+    let (is_current, is_counted) = state.with_mutex { mut d => {
+        let .Some(i) = d.named(p.uri) else { return (false, false) }
         d.papers[i].reached = seen.reached.clone()
-        if seen.found is .None { return false }
+        if seen.found is .None { return (false, false) }
         d.papers[i].late = late.clone()
         d.papers[i].late_text = p.text.clone()
-        d.papers[i].version == p.version
+        let is_news = d.counts && d.papers[i].type_errors != seen.type_errors
+        d.papers[i].type_errors = seen.type_errors
+        (d.papers[i].version == p.version, is_news)
     } }
+    if is_counted { say(mouth, notice("bloodmoon/typeErrors", "{\"uri\":${quoted(p.uri)},\"count\":${seen.type_errors}}")) }
     if is_current { show(state, mouth, p, found) }
 }

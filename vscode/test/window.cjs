@@ -191,6 +191,8 @@ exports.open = ({ folders = [], settings = {} }) => {
 			const document = { uri: Uri.file(file), languageId, version: 1, getText: () => text, isClosed: false };
 			vscode.workspace.textDocuments.push(document);
 			events.open.fire(document);
+			vscode.window.activeTextEditor = { document };
+			events.editor.fire(vscode.window.activeTextEditor);
 			return {
 				type: now => {
 					text = now;

@@ -2,7 +2,7 @@
 //
 // Downloads VS Code, opens a small project in it with the extension, and runs `tests.cjs` inside. With a display, or through
 // `xvfb-run -a npm run test:editor`. Without more, the server is the one that only plays its part, `test/server.cjs`.
-//   BLOODMOON=PROGRAM       the real one, by its absolute path
+//   BLOODMOON=PROGRAM       the real one, by its absolute path. It needs the packages that `node oracle/setup.mjs` installs, or PROJECT
 //   PROJECT=FOLDER          a project to copy, with its node_modules, instead of the small one. Its files a.ts and b.ts are replaced
 //   VSCODE_VERSION=1.91.0   another version than the newest
 //   VSCODE_CACHE=FOLDER     where VS Code is kept, instead of .vscode-test
@@ -26,6 +26,13 @@ try {
 		"project/node_modules/roblox-ts/package.json": "{}",
 	});
 	const project = path.join(root, "project");
+	if (BLOODMOON !== undefined) {
+		const oracle = path.join(here, "../../../oracle");
+		const options = JSON.parse(fs.readFileSync(path.join(oracle, "tsconfig.json"), "utf8")).compilerOptions;
+		fs.writeFileSync(path.join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { ...options, rootDir: "." }, include: ["*.ts"] }));
+		fs.copyFileSync(path.join(oracle, "default.project.json"), path.join(project, "default.project.json"));
+		if (PROJECT === undefined) fs.cpSync(path.join(oracle, "node_modules/@rbxts"), path.join(project, "node_modules/@rbxts"), { recursive: true });
+	}
 	if (PROJECT !== undefined) fs.cpSync(PROJECT, project, { recursive: true, verbatimSymlinks: true });
 	fs.writeFileSync(path.join(project, "a.ts"), "export const a = null;\n");
 	fs.writeFileSync(path.join(project, "b.ts"), "export const b = 1 ;\n");

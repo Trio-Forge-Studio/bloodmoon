@@ -20,6 +20,10 @@ code --install-extension bloodmoon-0.1.0.vsix
 ```
 
 The tests need Node 24.5 or newer. Both kinds use `test/server.cjs`, which plays the part of the server. To see VS Code with the real
-one: `BLOODMOON=/path/to/bloodmoon npm run test:editor`. `test/editor/run.ts` names what else can be set.
+one: `node oracle/setup.mjs` once, in the folder of the repository, then `BLOODMOON=/path/to/bloodmoon npm run test:editor`.
+`test/editor/run.ts` names what else can be set.
+
+A run of the checks by hand tries that on Windows too, and keeps the package beside the program for a day: `gh run download RUN -n
+bloodmoon-vscode`.
 
 The build stops when `THIRD_PARTY_NOTICES.md` lacks a package that goes into the bundle.
