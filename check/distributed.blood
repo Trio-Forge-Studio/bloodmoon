@@ -41,16 +41,29 @@ priv fn Checker.distributed_at(mut c: Checker, a: syntax.Ast, at: u32, mut from:
             let one = c.t.twin_param(sym, name, "^$whole", whole)
             stands_for(mut from, mut to, ty, one)
         }
-        let own = c.declared_at(a, node)
-        for n in 0..own.len() {
-            let .Some(bound) = c.bound(a, own[n]) else { continue }
-            if !c.t.mentions(bound, from) { continue }
-            // A bound that goes by its own parameter, or by a later one, has no type yet.
-            if c.t.mentions(bound, own.slice(n, own.len())) { return false }
-            let .Param { sym, name, .. } = c.t.kinds[own[n]].clone() else { return false }
-            let limit = c.subst(a, bound, from, to)
-            let twin = c.t.twin_param(sym, name, "^$limit", limit)
-            stands_for(mut from, mut to, own[n], twin)
+        // One may go by another that is written after it.
+        let left = c.declared_at(a, node)
+        while left.len() > 0 {
+            let later: Vec<u32> = []
+            for p in left {
+                let .Some(bound) = c.bound(a, p) else { continue }
+                if c.t.mentions(bound, left) {
+                    later.push(p)
+                } else if c.t.mentions(bound, from) {
+                    let .Param { sym, name, .. } = c.t.kinds[p].clone() else { return false }
+                    let limit = c.subst(a, bound, from, to)
+                    let twin = c.t.twin_param(sym, name, "^$limit", limit)
+                    stands_for(mut from, mut to, p, twin)
+                }
+            }
+            if later.len() == left.len() {
+                // Bounds that go by themselves have no type of their own here.
+                for p in later {
+                    if c.bound(a, p) is .Some(bound) && c.t.mentions(bound, from) { return false }
+                }
+                break
+            }
+            left = later
         }
     }
     from.len() > 0
