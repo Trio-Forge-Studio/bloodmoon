@@ -1,16 +1,16 @@
 // What roblox-ts on TypeScript 5.9.3 takes and TypeScript 7.1.2 refuses.
 declare const go: boolean;
 // ---
-if (go) class A { x = 1; } // missed: comes last in step 5
-if (go) class A { x = 1; } else class B { y = 2; } // missed: comes last in step 5
-if (go) class A { x = 1; } else enum E { A } // missed: comes last in step 5
-if (!go) if (go) class A {} // missed: comes last in step 5
-while (go) class A { static s = 1; } // missed: comes last in step 5
-do class A { x = 1; } while (go); // missed: comes last in step 5
-for (const x of [1, 2]) class A { v = x; } // missed: comes last in step 5
-for (let i = 0; i < 2; i++) class A { v = i; } // missed: comes last in step 5
-for (const [a, b] of pairs({ x: 1 })) class A { v = b; k = a; } // missed: comes last in step 5
-export function f() { if (go) class A { m() { return new A(); } } else print("x"); return 1; } // missed: comes last in step 5
+if (go) class A { x = 1; }
+if (go) class A { x = 1; } else class B { y = 2; }
+if (go) class A { x = 1; } else enum E { A }
+if (!go) if (go) class A {}
+while (go) class A { static s = 1; }
+do class A { x = 1; } while (go);
+for (const x of [1, 2]) class A { v = x; }
+for (let i = 0; i < 2; i++) class A { v = i; }
+for (const [a, b] of pairs({ x: 1 })) class A { v = b; k = a; }
+export function f() { if (go) class A { m() { return new A(); } } else print("x"); return 1; }
 declare namespace app { function foo(): void; } app.foo.bar = (function () { return 1; })(); app.foo(); // missed: comes last in step 5
 namespace real { export function foo() {} } real.foo(); real.foo.bar = 1; real.foo.bar = 2; real.foo(); // missed: comes last in step 5
 namespace real { export namespace In { export function g() {} } } real.In.g.deep = 1; real.In.g(); // missed: comes last in step 5

@@ -37,7 +37,7 @@ export {}; const x = <const>[1, 2]; const y: 1 = x[0];
 export {}; let a: const; let b: Array<number | const>;
 export {}; type F = (a = 1) => void; interface I { m(a = 1): void; new (b = 2): I } declare function g(a: number = "a"): void; abstract class C { abstract m(a = 1): void; constructor(a = 1); constructor() {} }
 export {}; null(); undefined(); (null as null | (() => void))(); (undefined as undefined | (() => void))(); (undefined as undefined | null | (() => void))();
-export {}; if (1) const a = 1; while (0) let b = 1; for (;;) const c = 1; print(a, b, c); label: let z = 1; if (1) class D {} if (1) type T = 1; let t: T; if (1) var v = 1; // differs: as TypeScript 7.1 judges it
+export {}; if (1) const a = 1; while (0) let b = 1; for (;;) const c = 1; print(a, b, c); label: let z = 1; if (1) class D {} if (1) type T = 1; let t: T; if (1) var v = 1; // wording: as TypeScript 7.1 says it
 export {}; const [...a, b] = [1]; const { ...c, d } = { d: 1 }; let q = [1]; [...q, q[0]] = [1]; function g(...a, b) {} // differs: the value after a `...` that is not last
 export {}; [1].map(; print(; [1].insert(1; new Map(
 export {}; class A { constructor: number; } class B { "constructor"() {} } class C { constructor = 1; } class D { "constructor": 1 } class E { get constructor() { return 1; } }

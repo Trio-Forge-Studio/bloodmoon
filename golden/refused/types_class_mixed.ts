@@ -39,7 +39,7 @@ let x: A.B; class A { static B = class {}; } let y: typeof A.B; let z: InstanceT
 class A { static x = 1; y = 2; } A.y; new A().x; A.z; new A().z; A.prototype.y; A.prototype = new A(); 
 class A { foo = 1; bar() {} } new A().Foo; new A().baz(); new A().foo(); A(); new (new A())(); A.call(1);
 class A { m(this: void) { this; } n(this: B) {} } class B {} new A().n(); const f = new A().n; f();
-if (true) class A {}  // missed: TypeScript 7.1 refuses it
+if (true) class A {}
 class A { x: string = 1; static y: number = "a"; m(a: number = "b") {} } class A2 { [k: string]: number; x = "a"; m() {} }
 class any {} class string {} interface A {} class A { x = 1; } enum E {} class E {} class Object {} 
 class A { x = 1 y = 2; m() {} n } class B { x() }

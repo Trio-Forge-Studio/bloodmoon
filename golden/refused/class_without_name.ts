@@ -4,7 +4,7 @@ export {};
 { class { a(): this } }
 { class { a(): this { return this } } }
 { class { a!: string } class { b!: this } }
-if (1 > 0) class { x!: this } // differs: as TypeScript 7.1 judges it
+if (1 > 0) class { x!: this }
 class A { m(): this { class { x!: this } return this } }
 function f() { class extends f {} }
 { class { a!: this; b(): string { return this } c(): this { return new Map() } } }
