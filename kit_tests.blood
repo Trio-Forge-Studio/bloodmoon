@@ -114,6 +114,27 @@ test "projects that share a runtime library share the library too" {
     }
 }
 
+test "a project that another one refers to uses the library too" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text(TYPES)? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        lay_kit(types, kit.VERSION)?
+        write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS }, \"include\": [\"src\"], \"references\": [{ \"path\": \"shared\" }] }")?
+        write_at("$HOME/shared/tsconfig.json", "{ \"compilerOptions\": { ${OPTIONS.replace("node_modules", "../node_modules")}, \"composite\": true, \"declaration\": true }, \"include\": [\"src\"] }")?
+        write_at("$HOME/default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" }, \"Shared\": { \"$$path\": \"shared/out\" } } } }")?
+        write_at("$HOME/shared/src/deck.ts", "import { stream } from \"bloodmoon/maths/random\";\nexport const deck = stream(1);\n")?
+        write_at("$HOME/src/a.ts", "import { stream } from \"bloodmoon/maths/random\";\nexport const a = stream(2).integer(1, 6);\n")?
+        assert again(shared).text == ""
+        assert given()? == "return { stream = stream, integer = integer }"
+        assert std.sys.Fs.read_text("$HOME/shared/out/deck.luau")?.contains("\"bloodmoon\", \"maths\", \"random\")")
+        // Only the other project uses it.
+        write_at("$HOME/src/a.ts", "export const a = 1;\n")?
+        assert again(shared).text == ""
+        assert given()? == "return { stream = stream }"
+    }
+}
+
 /// What a build says of a game with `text` for its file `a.ts`.
 priv fn said_of(shared: syntax.Ast, types: str, text: str, args: Vec<str>, version: str) -> str needs { std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.MemFs } {
