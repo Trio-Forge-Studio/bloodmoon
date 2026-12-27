@@ -677,7 +677,7 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
         .ExportAll { spec, name, .. } => {
             if !b.has_module(a, spec) { return true }
             let file = b.asked(a, spec)
-            if name is .None && b.exports[file].at(EQUALS) is .Some(_) {
+            if b.exports[file].at(EQUALS) is .Some(_) {
                 b.report(spec, 2498, "Module '\"${a.spec_text(spec)}\"' uses 'export =' and cannot be used with 'export *'.")
             }
             if name is .None { b.check_stars(a, id, file) }
@@ -823,7 +823,7 @@ priv fn Bound.check_remote(mut b: Bound, a: syntax.Ast, id: u32, name: str, spec
         let seen: Vec<(u32, str)> = []
         let whole = b.exported(file, EQUALS, mut seen)
         let is_enum = whole.value != NO_SYM && b.syms[whole.value].kind is .Enum | .ConstEnum
-        let is_plain = is_enum || (whole.value != NO_SYM && !(b.syms[whole.value].kind is .Const | .Let | .Module) && whole.space == NO_SYM)
+        let is_plain = is_enum || b.is_made_there(a, whole.value) || (whole.value != NO_SYM && !(b.syms[whole.value].kind is .Const | .Let | .Module) && whole.space == NO_SYM)
         if name != "default" && is_plain {
             b.report(spec, 2497, "This module can only be referenced with ECMAScript imports/exports by turning on the 'esModuleInterop' flag and referencing its default export.")
         } else if t.lost && name != EVERYTHING && name != "default" {
@@ -837,6 +837,12 @@ priv fn Bound.check_remote(mut b: Bound, a: syntax.Ast, id: u32, name: str, spec
     } else if !b.is_lost(file, name) {
         b.report_missing(a, id, name, spec, file)
     }
+}
+
+/// Whether `sym` is what `export = { a: 1 }` gives, which has no name.
+priv fn Bound.is_made_there(b: Bound, a: syntax.Ast, sym: u32) -> bool {
+    if sym == NO_SYM || b.syms[sym].decls.len() == 0 { return false }
+    a.nodes[b.syms[sym].decls[0]].data is .ExportEquals(expr) && !(a.nodes[a.skip_down(expr)].data is .Ident(_) | .Member { .. })
 }
 
 /// Reports a name two `export *` of a file both give, with different meanings.
