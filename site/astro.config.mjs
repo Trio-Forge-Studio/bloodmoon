@@ -24,7 +24,7 @@ export default defineConfig({
 		}),
 		starlight({
 			title: "Bloodmoon",
-			description: "A TypeScript to Luau compiler for Roblox, written in Blood. The same Luau as roblox-ts, Flamework included.",
+			description: "A toolchain for making Roblox games in TypeScript. One program that builds, lints, formats, tests and packs.",
 			logo: {
 				light: "./src/assets/brand/lockup.svg",
 				dark: "./src/assets/brand/lockup-dark.svg",
@@ -42,6 +42,8 @@ export default defineConfig({
 			customCss: ["./src/styles/fonts.css", "./src/styles/tokens.css", "./src/styles/page.css", "./src/styles/docs.css"],
 			expressiveCode: {
 				themes: [darkTheme, lightTheme],
+				// A command needs no window drawn around it.
+				defaultProps: { overridesByLang: { "sh,bash": { frame: "none" } } },
 				useStarlightDarkModeSwitch: true,
 				useStarlightUiThemeColors: false,
 				styleOverrides: {

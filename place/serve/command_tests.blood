@@ -1,0 +1,30 @@
+namespace place.serve
+
+test "the next free port, but only where nobody chose one" {
+    provide { std.sys.Host } {
+        let here = std.sys.IpAddr.V4(std.sys.Ipv4Addr.LOCALHOST)
+        let other = std.sys.Net.listen(std.sys.SocketAddr.from_ip(here, 0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move other)
+        let taken = std.sys.Net.local_port(other)?
+        let chosen = Hosts { address: here, port: taken, last_port: taken }
+        let why = try {
+            std.sys.Net.close_quiet(move listen(mut chosen)?)
+            ""
+        } catch { place.Wrong { text } => text }
+        assert why.contains("Another program may have the port") && !why.contains("ports from")
+        if taken < 65000 {
+            let free = Hosts { address: here, port: taken, last_port: taken + 100 }
+            let at = listen(mut free)?
+            defer std.sys.Net.close_quiet(move at)
+            assert free.port > taken && std.sys.Net.local_port(at)? == free.port
+        }
+    }
+}
+
+test "which ports are tried" {
+    let own = place.files.Settings { home: "", path: "" }
+    let any = hosts_of(place.Asked {}, own)?
+    assert any.port == 34872 && any.last_port == 34876
+    let asked = hosts_of(place.Asked { port: .Some(34872) }, own)?
+    assert asked.port == 34872 && asked.last_port == 34872
+}

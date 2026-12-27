@@ -1,0 +1,197 @@
+namespace traces
+
+// Finds the scripts of a game in the text of an error. Nothing here goes by the form of a trace, which Roblox may change:
+// a name that is known with a line behind it is a place, and all else stays as it is.
+
+/// The scripts of a game, by the full names they have in Roblox.
+pub struct Known {
+    pub scripts: Map<str, Lines> = Map.new()
+    /// Names that more than one file has. Which one an error means cannot be known.
+    pub shared: Set<str> = Set.new()
+    /// Whether the names are those of a model, which can be anywhere in a game.
+    pub is_model: bool = false
+}
+
+pub fn Known.add(mut k: Known, name: str, move lines: Lines) {
+    if k.shared.contains(name) { return }
+    if k.scripts.contains(name) {
+        let _ = k.scripts.remove(name)
+        let _ = k.shared.insert(name.clone())
+    } else {
+        k.scripts.insert(name.clone(), move lines)
+    }
+}
+
+/// A place in a script that was found, for whoever wants to look at it.
+@derive(Eq)
+pub struct Found {
+    /// The name the project gives the script.
+    pub name: str
+    /// The line of its Luau.
+    pub number: u64
+    /// What stands for it now, or "" when nothing could.
+    pub place: str
+}
+
+/// What scripts in these places run as, a copy each: `Players.Ann.PlayerScripts.` with what follows it.
+priv fn original(name: str) -> Vec<str> {
+    let parts = name.split(".")
+    if parts.len() < 3 { return [] }
+    let after = parts[0].len() + parts[1].len() + 2
+    if parts[0] == "Workspace" { return ["StarterPlayer.StarterCharacterScripts.${name[after..]}", "StarterPack.${name[after..]}"] }
+    if parts[0] != "Players" || parts.len() < 4 { return [] }
+    let rest = name[after + parts[2].len() + 1..]
+    match parts[2] {
+        "PlayerScripts" => ["StarterPlayer.StarterPlayerScripts.$rest"]
+        "PlayerGui" => ["StarterGui.$rest"]
+        "Backpack" => ["StarterPack.$rest"]
+        _ => []
+    }
+}
+
+priv fn Known.has(k: Known, name: str) -> bool { k.scripts.contains(name) || k.shared.contains(name) }
+
+/// The name in the project for the one an error has.
+priv fn Known.name_of(k: Known, given: str) -> Option<str> {
+    if k.has(given) { return .Some(given.clone()) }
+    for name in original(given) {
+        if k.has(name) { return .Some(name.clone()) }
+    }
+    .None
+}
+
+/// More than the longest name that Luau writes.
+const LONGEST: u64 = 300
+
+/// What a name may stand behind.
+priv fn ends_word(c: u8) -> bool { c is ' ' | '\t' | '\'' | '"' | '`' | '(' | '[' | '{' | '<' | '=' | ',' | ';' | ':' | '|' | '>' }
+
+/// Where the name that ends at `end` begins, not before `from`, and which it is. The longest one counts: names can have spaces.
+priv fn Known.name_before(k: Known, text: str, from: u64, end: u64) -> Option<(u64, str)> {
+    let first = std.num.max(from, if end > LONGEST { end - LONGEST } else { 0 })
+    let word = first
+    for at in first..end {
+        if at == from || ends_word(text.byte(at - 1)) {
+            word = at
+            if k.name_of(text[at..end].clone()) is .Some(name) { return .Some((at, name.clone())) }
+        } else if k.is_model && text.byte(at) == '.' && k.name_of(text[at + 1..end].clone()) is .Some(name) {
+            return .Some((word, name.clone()))
+        }
+    }
+    .None
+}
+
+/// The end of the digits at `at`.
+priv fn digits_from(text: str, at: u64) -> u64 {
+    let end = at
+    while end < text.len() && syntax.is_digit(text.byte(end)) { end += 1 }
+    end
+}
+
+/// The number of a line of Luau behind the name that ends at `at`, and where it ends: `:41`, `', Line 41` or `, line 41`.
+priv fn number_at(text: str, at: u64) -> Option<(u64, u64)> {
+    let start = at
+    if text.byte(at) == ':' {
+        start = at + 1
+    } else {
+        let quote: u64 = if text.byte(at) is '\'' | '"' { 1 } else { 0 }
+        let rest = text[at + quote..]
+        if !rest.starts_with(", Line ") && !rest.starts_with(", line ") { return .None }
+        start = at + quote + 7
+    }
+    let end = digits_from(text, start)
+    // `12:30:59` is no place, but nothing ends a name there either.
+    if end == start { return .None }
+    let number = std.num.parse_u64(text[start..end]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    .Some((number, end))
+}
+
+/// A line of an error with its places in TypeScript. `found` gets the places, also those that stay.
+pub fn Known.led_back(k: Known, text: str, mut found: Vec<Found>) -> str {
+    let out = ""
+    // Up to here the text is in `out`.
+    let done: u64 = 0
+    let from = found.len()
+    let at: u64 = 0
+    while at < text.len() {
+        if text.byte(at) is ':' | '\'' | '"' | ',' && number_at(text, at) is .Some(n) && k.name_before(text, done, at) is .Some(b) {
+            let place = ""
+            if k.scripts.get_view(b.1) is .Some(lines) && lines.at(n.0) is .Some(line) { place = "${lines.path}:$line" }
+            found.push(Found { name: b.1.clone(), number: n.0, place: place.clone() })
+            if place != "" {
+                // `Script 'NAME', Line 41` becomes one word.
+                let start = if text[done..b.0].ends_with("Script '") { b.0 - 8 } else { b.0 }
+                out.push(text[done..start])
+                out.push(place)
+                done = n.1
+            }
+            at = n.1
+            continue
+        }
+        at += 1
+    }
+    out.push(text[done..])
+    // Studio writes the script once more at the end, by its last name: `  -  Server - shop:41`.
+    for f in found[from..] {
+        if f.place == "" { continue }
+        let cut = out.trim_end().len()
+        for i in 0..f.name.len() {
+            if i > 0 && f.name.byte(i - 1) != '.' { continue }
+            let short = " - ${f.name[i..]}:${f.number}"
+            if out[..cut].ends_with(short) {
+                out = "${out[..cut - short.len()]} - ${rojo.base_name(f.place)}${out[cut..]}"
+                break
+            }
+        }
+    }
+    out
+}
+
+priv fn sample() -> Known {
+    let k = Known {}
+    k.add("ServerScriptService.server.shop", Lines { path: "src/server/shop.ts", from: [(3, 1), (41, 23)] })
+    k.add("ServerScriptService.server.shop.spec", Lines { path: "src/server/shop.spec.ts", from: [(1, 7)] })
+    k.add("ReplicatedStorage.My Things.a", Lines { path: "src/a.ts", from: [(1, 5)] })
+    k.add("StarterPlayer.StarterPlayerScripts.TS.main", Lines { path: "src/client/main.client.ts", from: [(1, 2)] })
+    k.add("StarterPlayer.StarterCharacterScripts.run", Lines { path: "src/run.client.ts", from: [(1, 4)] })
+    k.add("ServerScriptService.twice", Lines { path: "a.ts", from: [(1, 1)] })
+    k.add("ServerScriptService.twice", Lines { path: "b.ts", from: [(1, 1)] })
+    k
+}
+
+priv fn led(text: str) -> str {
+    let found: Vec<Found> = []
+    sample().led_back(text, mut found)
+}
+
+test "each form that Roblox writes a place in is led back" {
+    assert led("ServerScriptService.server.shop:41: attempt to index nil with 'price'") == "src/server/shop.ts:23: attempt to index nil with 'price'"
+    assert led("Script 'ServerScriptService.server.shop', Line 41 - function buy") == "src/server/shop.ts:23 - function buy"
+    assert led("ServerScriptService.server.shop, line 5 - function buy") == "src/server/shop.ts:1 - function buy"
+    assert led("\tServerScriptService.server.shop.spec:41 function buy") == "\tsrc/server/shop.spec.ts:7 function buy"
+    assert led("ReplicatedStorage.My Things.a:9: ServerScriptService.server.shop:44: no") == "src/a.ts:5: src/server/shop.ts:23: no"
+    assert led("12:01:33.345  ServerScriptService.server.shop:41: no: 3  -  Server - shop:41 \n") == "12:01:33.345  src/server/shop.ts:23: no: 3  -  Server - shop.ts:23 \n"
+}
+
+test "what a player runs is a copy of what the project has" {
+    assert led("Players.Ann_1.PlayerScripts.TS.main:9: no") == "src/client/main.client.ts:2: no"
+    assert led("Workspace.Ann_1.run:9: no") == "src/run.client.ts:4: no"
+}
+
+test "what is not known stays as it is" {
+    for text in [
+        "", "Stack Begin", "12:01:33", "price: 41", "Workspace.shop:41: no", "MyServerScriptService.server.shop:41", "ServerScriptService.server.shop:1: before any line"
+        "ServerScriptService.server.shop: no line", "ServerScriptService.server.shop.other:41: no", "ServerScriptService.server.shop:99999999999999999999999", "é:1 ServerScriptService.é:2"
+    ] { assert led(text) == text }
+    let found: Vec<Found> = []
+    assert sample().led_back("ServerScriptService.twice:1: which?", mut found) == "ServerScriptService.twice:1: which?"
+    assert found == [Found { name: "ServerScriptService.twice", number: 1, place: "" }]
+}
+
+test "the scripts of a model are found wherever it is" {
+    let k = Known { is_model: true }
+    k.add("Plugin.TS.main", Lines { path: "src/main.ts", from: [(1, 3)] })
+    let found: Vec<Found> = []
+    assert k.led_back("cannot load user_Plugin.rbxm.Plugin.TS.main:8: no", mut found) == "cannot load src/main.ts:3: no"
+    assert k.led_back("Plugin.TS.main:8: no", mut found) == "src/main.ts:3: no"
+}

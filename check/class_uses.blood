@@ -81,8 +81,9 @@ priv fn Checker.is_instance_of(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32)
 
 /// Reports a private or protected member of `base` used at `id`, where it cannot be seen.
 pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, name: str) {
+    let parts = c.t.parts(base)
     // What some of them lack is reported as missing.
-    for part in c.t.parts(base) {
+    for part in parts {
         if c.prop(a, part, name) is .None { return }
     }
     if c.t.is_union(base) && c.prop(a, base, name) is .None { return }
@@ -90,13 +91,15 @@ pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
     let writes = assignment_of(a, id) is .Some(_)
     let open = false
     let closed = false
-    for part in c.t.parts(base) {
+    for part in parts {
         for p in c.sources(a, part, name) {
             let access = access_of(a, c.used_accessor(a, p.decl, writes))
             open = open || access is .Public
             closed = closed || access is .Private
         }
     }
+    // Then only what is abstract can still be told, and only of `this`.
+    if open && !closed && !reads_this(a, id) { return }
     // The first of them that cannot be seen is told.
     for part in c.sorted_parts(a, base) {
         let .Some(p) = c.prop(a, part, name) else { continue }

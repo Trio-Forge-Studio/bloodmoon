@@ -1,8 +1,8 @@
 namespace place
 
-// `bloodmoon pack`, `bloodmoon sourcemap` and `bloodmoon serve`.
+// `bloodmoon pack`, `bloodmoon sourcemap`, `bloodmoon serve` and `bloodmoon studio`.
 
-pub const USAGE: str = "       bloodmoon pack [PROJECT] -o FILE.rbxl|.rbxm|.rbxlx|.rbxmx [--watch]\n       bloodmoon sourcemap [PROJECT] [-o FILE.json] [--include-non-scripts] [--absolute] [--watch]\n       bloodmoon serve [PROJECT] [--port N] [--address IP] [--allowed-hosts HOST,...]\n"
+pub const USAGE: str = "       bloodmoon pack [PROJECT] -o FILE.rbxl|.rbxm|.rbxlx|.rbxmx [--watch]\n       bloodmoon sourcemap [PROJECT] [-o FILE.json] [--include-non-scripts] [--absolute] [--watch]\n       bloodmoon serve [PROJECT] [--port N] [--address IP] [--allowed-hosts HOST,...]\n       bloodmoon studio [--remove] [-o FILE.rbxm]\n\n  PROJECT                  a Rojo project file, or a folder with a default.project.json\n  -o, --output FILE        the file to write. The extension sets the format\n  -p, --plugin NAME        pack: write to Studio's plugins folder instead\n  --watch                  pack, sourcemap: write the file again on every change\n  --include-non-scripts    sourcemap: include every instance, not only scripts\n  --absolute               sourcemap: write absolute paths\n  --port N                 serve: the port (default: 34872, or the next free one up to 34876)\n  --address IP             serve: the address to listen on (default: localhost)\n  --allowed-hosts HOSTS    serve: other host names that may connect, separated by commas\n  --remove                 studio: remove the plugin from Studio's plugins folder\n"
 
 /// What the words after a command ask for.
 pub struct Asked {
@@ -18,13 +18,17 @@ pub struct Asked {
     pub port: Option<u16> = .None
     pub address: str = ""
     pub hosts: Vec<str> = []
+    /// `--remove`
+    pub is_removal: bool = false
+    /// Bloodmoon's own version.
+    pub version: str = ""
 }
 
 /// Whether the first word of a command line is one of these commands.
-pub fn is_command(word: str) -> bool { word == "pack" || word == "sourcemap" || word == "serve" }
+pub fn is_command(word: str) -> bool { word == "pack" || word == "sourcemap" || word == "serve" || word == "studio" }
 
-/// Runs the command that `args` begins with. Answers the exit status.
-pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
+/// Runs the command that `args` begins with. `version` is that of the program. Answers the exit status.
+pub fn run(args: Vec<str>, version: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
     let asked = match read_words(args) {
         .Ok(asked) => asked
         .Err(why) => {
@@ -32,7 +36,12 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio,
             return 2
         }
     }
+    asked.version = version.clone()
     let why = try {
+        if args[0] == "studio" {
+            std.sys.Stdio.eprintln(care_for_plugin(asked)?)
+            return 0
+        }
         if args[0] == "serve" { return serve.serve(asked) }
         let to = output_of(asked)?
         let made = make(args[0], asked, to)?
@@ -63,12 +72,18 @@ pub fn read_words(args: Vec<str>) -> Result<Asked, str> {
             word = word[..at].clone()
         }
         let of = match word {
-            "-o" | "--output" => "pack sourcemap"
+            "-o" | "--output" => "pack sourcemap studio"
             "-p" | "--plugin" => "pack"
             "--port" | "--address" | "--allowed-hosts" => "serve"
             "--watch" => {
                 out.is_watch = true
                 if command == "serve" { return .Err("serve always watches: it has no --watch") }
+                if command == "studio" { return .Err("$command has no option $word") }
+                continue
+            }
+            "--remove" => {
+                if command != "studio" { return .Err("$command has no option $word") }
+                out.is_removal = true
                 continue
             }
             "--include-non-scripts" | "--absolute" => {
@@ -78,6 +93,7 @@ pub fn read_words(args: Vec<str>) -> Result<Asked, str> {
             }
             _ => {
                 if word.starts_with("-") { return .Err("$command has no option $word") }
+                if command == "studio" { return .Err("studio takes no project, and $word is no option") }
                 if has_project { return .Err("two projects: ${out.project} and $word") }
                 out.project = word.clone()
                 has_project = true
@@ -103,6 +119,7 @@ pub fn read_words(args: Vec<str>) -> Result<Asked, str> {
         }
     }
     if command == "pack" && (out.output == "") == (out.plugin == "") { return .Err("pack needs either -o or --plugin") }
+    if out.is_removal && out.output != "" { return .Err("--remove takes the plugin out of Studio's folder: it does not go with -o") }
     .Ok(out)
 }
 
@@ -112,4 +129,8 @@ test "the words of a command" {
     assert read_words(["pack"]) is .Err(_)
     assert read_words(["serve", "--absolute"]) is .Err(_)
     assert read_words(["sourcemap", "--port", "1"]) is .Err(_)
+    assert read_words(["studio", "--remove"]) is .Ok(x) && x.is_removal
+    assert read_words(["studio", "-o", "x.rbxm"]) is .Ok(x) && x.output == "x.rbxm"
+    let wrong: Vec<Vec<str>> = [["studio", "a"], ["studio", "--watch"], ["studio", "--port", "1"], ["studio", "--remove", "-o", "x.rbxm"], ["serve", "--remove"]]
+    for words in wrong { assert read_words(words) is .Err(_) }
 }

@@ -1,0 +1,106 @@
+namespace place.serve.own
+
+// What a plugin of ours says, and what the terminal shows of it.
+
+/// So many failures of one packet are shown.
+const MOST_SHOWN: u64 = 10
+/// A plugin that never answers is not remembered more packets of.
+const MOST_WAITING: u64 = 1000
+
+/// One that is connected.
+pub struct Plugin {
+    /// What it was sent and has not answered yet, the first one first.
+    priv waiting: Vec<Sent> = []
+}
+
+@derive(Copy)
+priv struct Sent {
+    number: u64
+    /// When, in nanoseconds.
+    at: u64
+    count: u64
+    first: u64
+}
+
+pub fn Plugin.new() -> Plugin { Plugin {} }
+
+/// Notes that `p` was sent at the time `now`.
+pub fn Plugin.is_sent(mut l: Plugin, p: Packet, now: u64) {
+    if l.waiting.len() == MOST_WAITING { l.waiting.drop_front(1) }
+    l.waiting.push(Sent { number: p.number, at: now, count: p.count, first: p.first })
+}
+
+/// Takes in what `listener` says at the time `now`. Answers what to say to that, if anything. What makes no sense is left
+/// alone: a plugin that is newer may say more.
+pub fn hear(mut s: place.serve.Shown, mut l: Plugin, listener: u64, text: [u8], now: u64) -> Option<str> needs { std.sys.Stdio } {
+    let .Ok(v) = try std.json.Value.parse_bytes(text) else { return .None }
+    if v.get_view("here") is .Some(_) { return .Some("{\"here\":${s.session.had(listener)}}") }
+    let number = (v.get_view("applied") ?? return .None).as_u64() ?? return .None
+    if number > s.session.had(listener) { return .None }
+    s.session.apply(listener, number)
+    let count: u64 = 0
+    let first: u64 = 0
+    // The whole tree was not sent on this connection, so only the plugin can tell how long that took.
+    let is_whole = l.waiting.len() == 0 || l.waiting[0].number > number
+    let ms = if is_whole { number_at(v, "ms") } else { (now - l.waiting[0].at) / 1000000 }
+    while l.waiting.len() > 0 && l.waiting[0].number <= number {
+        count += l.waiting[0].count
+        if first == 0 { first = l.waiting[0].first }
+        l.waiting.drop_front(1)
+    }
+    let failed: Vec<str> = []
+    if v.get_view("failed") is .Some(.List { items }) {
+        for i in 0..items.len() { failed.push(failure(s, items[i])) }
+    }
+    if !is_whole && count == 0 && failed.len() == 0 { return .None }
+    let what = if is_whole { "all of ${plain(s.about.name)}" } else if count == 1 && where_is(s.session.tree, first, "") is .Some(at) { plain(at.name) } else { "$count changes" }
+    std.sys.Stdio.eprintln("Studio is up to date${if failed.len() > 0 { " but for ${failed.len()} that failed" } else { "" }}, $ms ms: $what")
+    for i in 0..std.num.min(failed.len(), MOST_SHOWN) { std.sys.Stdio.eprintln("warning bloodmoon: ${failed[i]}") }
+    if failed.len() > MOST_SHOWN { std.sys.Stdio.eprintln("warning bloodmoon: and ${failed.len() - MOST_SHOWN} more that Studio could not do") }
+    .None
+}
+
+priv fn number_at(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(x) { x.as_u64() ?? 0 } else { 0 } }
+
+priv fn text_at(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+/// One thing that Studio could not do, with the file that it came from.
+priv fn failure(s: place.serve.Shown, v: std.json.Value) -> str {
+    let what = plain(text_at(v, "what"))
+    let .Some(at) = where_is(s.session.tree, number_in(text_at(v, "id")) ?? 0, "") else { return "Studio: $what" }
+    "${at.file}: ${plain(at.name)}: $what"
+}
+
+/// Says once each what does not get to Studio, with the file that it came from.
+pub fn warn_of(mut s: place.serve.Shown, lost: Vec<Lost>) needs { std.sys.Stdio } {
+    for l in lost {
+        let .Some(at) = where_is(s.session.tree, l.id, "") else { continue }
+        let text = "warning bloodmoon: ${at.file}: ${plain(at.name)}: ${l.text}"
+        if s.said.insert(text.clone()) { std.sys.Stdio.eprintln(text) }
+    }
+}
+
+/// What a node is called, and the file that it is from.
+priv struct Whereabouts { file: str, name: str }
+
+/// Where the node `id` is, of `n` and those below it. What is inside a model is from the `file` of that.
+priv fn where_is(n: place.Node, id: u64, file: str) -> Option<Whereabouts> {
+    let own = if n.origin.files.len() > 0 { n.origin.files[0].clone() } else if n.origin.source is .Some(source) { source.path.clone() } else { file.clone() }
+    if n.id == id { return .Some(Whereabouts { file: move own, name: n.name.clone() }) }
+    for c in n.children {
+        if where_is(c, id, own) is .Some(at) { return .Some(at) }
+    }
+    .None
+}
+
+/// A text for one line of a terminal: not too long, and with nothing in it that a terminal obeys.
+priv fn plain(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let n: u64 = 0
+    for c in text.chars() {
+        if n == 300 { break }
+        n += 1
+        let _ = out.push_scalar(if c < 32 || (c >= 127 && c < 160) { 32 } else { c })
+    }
+    out.into_str() ?? ""
+}

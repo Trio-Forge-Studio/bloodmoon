@@ -39,6 +39,11 @@ priv fn Types.rank(t: Types, id: u32) -> u64 {
     }
 }
 
+/// The same, but that `NoInfer<T>` is a kind of its own for TypeScript.
+priv fn Checker.rank_of(c: Checker, id: u32) -> u64 {
+    if c.t.kinds[id] is .Ref { .. } && c.is_no_infer(id) { 16777216 } else { c.t.rank(id) }
+}
+
 priv struct Orders {
     /// By union: its members in order.
     lists: Map<u32, Vec<u32>> = Map.new()
@@ -188,7 +193,7 @@ priv fn Checker.sorted_by_kind(c: Checker, a: syntax.Ast, ids: Vec<u32>, mut o: 
     // By kind first, which is all that `T | undefined` needs.
     let ranks: Vec<u64> = []
     for id in ids {
-        let rank = c.t.rank(id)
+        let rank = c.rank_of(id)
         let at = out.len()
         out.push(id)
         ranks.push(rank)
@@ -222,7 +227,7 @@ priv fn Checker.sort_alike(c: Checker, a: syntax.Ast, mut ids: Vec<u32>, from: u
         let some = ids.slice(from, to)
         // Looked up once for each and not for each comparison, as nearly all are told apart by them: the classes and enums of Roblox.
         let names: Vec<str> = []
-        for id in some { names.push("${c.name_text(id)}") }
+        for id in some { names.push("${c.name_text(a, id)}") }
         let places = [i for i in 0..some.len()]
         c.merge_alike(a, some, names, mut places, 0, some.len(), mut o)
         for i in 0..some.len() { ids[from + i] = some[places[i]] }
@@ -334,16 +339,36 @@ priv fn Checker.name_owner(c: Checker, id: u32) -> Option<u32> {
 }
 
 /// That name.
-priv fn Checker.name_text(c: Checker, id: u32) -> view str {
+priv fn Checker.name_text(c: Checker, a: syntax.Ast, id: u32) -> view str {
     if c.t.names.get_view(id) is .Some(n) { return n.name }
     match c.t.kinds[id] {
-        .Param { name, .. } | .Ref { name, .. } => name
+        // `this` has the name of its class.
+        .Param { sym, name, .. } if name == "this" && sym.to_u64() < c.b.syms.len() => {
+            let own = c.other_name(a, sym)
+            if own == "" { c.b.syms[sym].name } else { own }
+        }
+        .Ref { sym, name, .. } => {
+            let own = c.other_name(a, sym)
+            if own == "" { name } else { own }
+        }
+        .Param { name, .. } => name
         .Casing { how, .. } => match how {
             .Upper => "Uppercase"
             .Lower => "Lowercase"
             .Capital => "Capitalize"
             .Uncapital => "Uncapitalize"
         }
+        _ => ""
+    }
+}
+
+/// The name TypeScript gives the symbol `sym` where the program has another or none: `default` when it is exported so where it is
+/// declared. That of a class without one, which messages call by the variable it is in, comes after all that can be written. "" for all others.
+priv fn Checker.other_name(c: Checker, a: syntax.Ast, sym: u32) -> view str {
+    if sym.to_u64() >= c.b.syms.len() || c.b.syms[sym].decls.len() == 0 { return "" }
+    match a.nodes[c.b.syms[sym].decls[0]].data {
+        .Class { name: own, mods, .. } => if mods.is_default { "default" } else if own is .None { "\u{10FFFF}class" } else { "" }
+        .Interface { mods, .. } => if mods.is_default { "default" } else { "" }
         _ => ""
     }
 }
@@ -355,7 +380,7 @@ priv fn Checker.sort_args(c: Checker, a: syntax.Ast, id: u32) -> Vec<u32> {
     if c.is_type_alias(a, sym) { args.clone() } else { [] }
 }
 
-priv fn Checker.is_type_alias(c: Checker, a: syntax.Ast, sym: u32) -> bool {
+fn Checker.is_type_alias(c: Checker, a: syntax.Ast, sym: u32) -> bool {
     sym.to_u64() < c.b.syms.len() && c.b.syms[sym].decls.len() > 0 && a.nodes[c.b.syms[sym].decls[0]].data is .Alias { .. }
 }
 
@@ -364,7 +389,7 @@ priv fn Checker.compare_names(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: 
     let other = c.name_owner(y)
     let .Some(p) = one else { return if other is .None { .Equal } else { .Greater } }
     let .Some(q) = other else { return .Less }
-    let by = c.name_text(x).cmp(c.name_text(y))
+    let by = c.name_text(a, x).cmp(c.name_text(a, y))
     if by != .Equal { return by }
     if p == q { c.compare_lists(a, c.sort_args(a, x), c.sort_args(a, y), mut o) } else { o.compare_places(c.symbol_place(a, p), c.symbol_place(a, q)) }
 }
@@ -381,7 +406,7 @@ priv fn Checker.compare_lists(c: Checker, a: syntax.Ast, x: Vec<u32>, y: Vec<u32
 
 priv fn Checker.sort_two(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orders) -> Ordering {
     if x == y { return .Equal }
-    let by = c.t.rank(x).cmp(c.t.rank(y))
+    let by = c.rank_of(x).cmp(c.rank_of(y))
     if by == .Equal { c.sort_two_alike(a, x, y, mut o) } else { by }
 }
 

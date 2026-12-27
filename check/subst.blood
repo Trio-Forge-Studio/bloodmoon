@@ -149,6 +149,8 @@ pub struct Ops {
     /// union only without.
     pub props: Map<u32, Vec<Prop>> = Map.new()
     pub names: Map<u32, Vec<Prop>> = Map.new()
+    /// By interface with its arguments: how many properties it has, and whether that is all of them or as many as were counted.
+    pub counted: Map<u32, (u64, bool)> = Map.new()
     /// The same: what can be called on it, and what `new` can use.
     pub calls: Map<u32, Vec<u32>> = Map.new()
     pub news: Map<u32, Vec<u32>> = Map.new()
@@ -284,12 +286,23 @@ priv struct Made {
     ty: u32
 }
 
+/// The key of [[Ops.made]], which keeps one answer for each: of two types with the same key, asked for in turn, each would be
+/// made again every time. Both `id` and `params` are small numbers, so `id` is mixed before they meet.
 @overflow(wrap)
 priv fn put_key(id: u32, params: Vec<u32>, args: Vec<u32>) -> u64 {
-    let key: u64 = id.to_u64() + 0x9E3779B97F4A7C15
+    let key: u64 = (id.to_u64() + (params.len() << 32) + 0x9E3779B97F4A7C15) * 0xFF51AFD7ED558CCD
     for p in params { key = (key ^ p.to_u64()) * 0xFF51AFD7ED558CCD }
     for x in args { key = ((key ^ (key >> 29)) ^ x.to_u64()) * 0xC4CEB9FE1A85EC53 }
     key
+}
+
+test "types and parameters with numbers near each other have keys of their own" {
+    let keys: Set<u64> = Set.new()
+    for id in 0..64 {
+        for p in 0..64 {
+            assert keys.insert(put_key(id.to_u32(), [p.to_u32()], [7]))
+        }
+    }
 }
 
 priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
@@ -990,6 +1003,8 @@ priv fn Checker.written_tuple(mut c: Checker, a: syntax.Ast, items: Vec<u32>, re
             if rest { flag = .Variadic }
         }
         let ty = c.type_node(a, inner)
+        // While an alias is read, a list waits, and nobody knows its elements yet.
+        if flag is .Variadic { c.fill_early(a, ty) }
         if flag is .Variadic && !c.t.is_union(ty) && c.is_list(ty) && !(c.t.kinds[ty] is .Tuple { .. }) {
             ty = c.element_type(a, ty) ?? ANY
             flag = .Rest

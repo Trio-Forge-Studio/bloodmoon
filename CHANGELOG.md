@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.1.0-alpha.9
+
+### New
+
+- **`bloodmoon trace` leads an error of the running game back to TypeScript:** paste what Studio, a log or the Error Report says, and
+  `ServerScriptService.server.shop:41` becomes `src/server/shop.ts:23`, in the whole trace. `--save` keeps the lines of a version that
+  you publish, for later.
+- **`--traces` has the game itself lead its errors back to TypeScript.** The build adds a folder `traces` to the output that goes into
+  `ServerScriptService`. It writes each error of the server once more as a warning, with its places in TypeScript, also for what an
+  `async` function raises. In Studio the client does the same, and with `--traces all` that of every player. No other file changes, and
+  a build without the option removes the folder.
+- **`bloodmoon lsp`, a language server for editors.** While you type it shows the problems of `bloodmoon lint`, with a fix for those that
+  have one and a comment that turns the rule off for a line, and it formats as `bloodmoon fmt` does. Rules that need no types answer
+  within some milliseconds of a key, the others after a short pause. Type errors, hovers and completions stay with your editor's own
+  TypeScript. An extension for VS Code comes with it, in `vscode/`; it is not in the Marketplace yet.
+- `bloodmoon lint` has its first two rules about Roblox, as warnings: `bloodmoon/no-random-past-end` for `maps[math.random(0, maps.size())]`,
+  which is sometimes `undefined`, and `bloodmoon/no-find-abstract-class` for `FindFirstChildOfClass("BasePart")`, which never finds
+  anything.
+- `bloodmoon/no-key-press-while-typing`, as a warning, for a handler of `UserInputService.InputBegan` that waits for a key such as E and
+  also runs when the player types it in the chat.
+
+### Fixed
+
+- **`keyof` of a list or a tuple, and a spread of one, are right also where the code that uses them is read before the types.** That
+  is so when it stands above them in the file, and can be so when two files import each other, wherever the types stand there. With
+  `type Pair = [number, 4]; type Key = keyof Pair;` below it, `const key: Key = "size"` was refused with TS2322, "not assignable to
+  type 'never'", and a value of type `Key` could be given to anything without an error. The Luau could be wrong too: `if (key)` ran for
+  the key `0`, which is not true in TypeScript. In `type Longer = [...Pair, 5]` the elements of `Pair` were `any`. 0.1.0-alpha.2, 4, 6, 7
+  and 8 have this fault. We did not try 3 and 5.
+
+### Faster
+
+- **A build after a change that reaches most of a project** works on several cores already from two thirds of its code on, no longer from
+  nine tenths. On Linux, a new export in the file that most others import takes 28 % less time in a game of 594 files, 645 to 469 ms,
+  and 15 % less in one of 195 files, 329 to 281 ms. In watch mode it is 29 and 22 % less. **It takes more memory for that:** 108 to
+  150 MB and 80 to 116 MB, as much as a full build. Smaller changes take the same time and memory as before, and `--cores 1` stays on
+  one core.
+- On Windows, full builds write their files with up to eight threads instead of four, as many as the processor allows: 2 to 4 % less time
+  on a machine with eight or more. Memory stays the same.
+
 ## 0.1.0-alpha.8
 
 The documentation now comes with the program, for you and for coding agents. Specs that you leave out of the game still run, and

@@ -1,18 +1,6 @@
 namespace bloodmoon
 
-/// Luau without its marks.
-priv fn unmarked(code: str) -> str {
-    let out = ""
-    let from: u64 = 0
-    while from < code.len() {
-        let to = (code.find_from("\n", from) ?? code.len() - 1) + 1
-        if !code[from..to].trim().starts_with("--${lower.MARK}") { out.push(code[from..to]) }
-        from = to
-    }
-    out
-}
-
-/// `bloodmoon test` runs marked Luau, which has to do what the Luau of a build does.
+/// `bloodmoon test` runs marked Luau, which has to do what the Luau of a build does. `bloodmoon trace` goes by its lines.
 test "marks change nothing else in the Luau" {
     provide { std.sys.Host } {
         let waiting = pending()?
@@ -31,7 +19,7 @@ test "marks change nothing else in the Luau" {
             place.marks = lower.marks_of(a.files[w.0].text)
             let done = lower.file(move c, a, w.0, move place)
             c = move done.checker
-            if !done.code.contains("--${lower.MARK}") || unmarked(done.code) != w.2 {
+            if !done.code.contains("--${lower.MARK}") || traces.unmarked(done.code).0 != w.2 {
                 std.sys.Stdio.eprintln("golden/${w.1} differs once its marks are out")
                 wrong += 1
             }
@@ -40,6 +28,24 @@ test "marks change nothing else in the Luau" {
     }
 }
 
-test "marks come out again" {
-    assert unmarked("--@line 1\nlocal a = 1\ndo\n\t--@line 2\n\t-- mine\nend\n") == "local a = 1\ndo\n\t-- mine\nend\n"
+test "an arrow function with only an expression has a line of its own" {
+    provide { std.sys.Host } {
+        let text = "declare const all: Array<{ price: number }>;\nconst dear = all\n\t.filter((x) => (\n\t\tx.price > 10\n\t))\n\t.map((x) => x.price);\nprint(dear);\n"
+        let a = syntax.parse_file(installed()?, "a.ts", text)?
+        let at = a.files.len() - 1
+        let place = lower.Place.standard()
+        place.marks = lower.marks_of(text)
+        let c = check.check(a)
+        let done = lower.file(move c, a, at, move place)
+        let (luau, lines) = traces.unmarked(done.code)
+        let told: Vec<(str, u64)> = []
+        let number: u64 = 0
+        for line in luau.lines() {
+            number += 1
+            for part in ["price > 10", "return x.price\n", "print("] {
+                if "$line\n".contains(part) { told.push((part.trim().clone(), lines.at(number) ?? 0)) }
+            }
+        }
+        assert told == [("price > 10", 4), ("return x.price", 6), ("print(", 7)]
+    }
 }

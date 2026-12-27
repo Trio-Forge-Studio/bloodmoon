@@ -105,21 +105,19 @@ pub fn trees_after(mut a: syntax.Ast, count: u64, changed: Map<str, str>) -> Map
     out
 }
 
-/// How many threads write files, at most, and how many files one of them takes at a time.
-const WRITERS: u64 = 4
+/// How many files a thread that writes takes at a time.
 const TAKEN: u64 = 16
 
-/// Writes files, by path and text, as `put_file` does. They are compared side by side, and written in
-/// order by one thread. On Windows, where a file takes long to open and to close, several write when
-/// there are many.
-pub fn put_files(files: Vec<(str, str)>, cores: u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
-    put_files_with(files, cores, if std.os.windows() { std.num.min(cores, WRITERS) } else { 1 })?
-}
-
-/// The same, with up to `hands` threads to write. The failure is that of the first file of the list that
-/// cannot be written, and all before that one are written, whoever wrote them.
-pub fn put_files_with(files: Vec<(str, str)>, cores: u64, hands: u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
-    let same = std.tasks.par_map_dynamic(files, share_of(files.len(), cores)) { f => holds(f.0, f.1) }
+/// Writes files, by path and text, as `put_file` does. Those that may have been there before the build
+/// are compared side by side, on `cores` cores. One that was not there is written without a look: a file
+/// that somebody has put there since is written over, whatever it holds. They are written in order by one
+/// thread, or by up to `hands` when there are many ([[Options.writers]]). The failure is that of the first file of
+/// the list that cannot be written, and all before that one are written, whoever wrote them.
+pub fn Outputs.put_files(o: Outputs, files: Vec<(str, str)>, cores: u64, hands: u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let old = [i for i in 0..files.len() if !o.is_new(files[i].0)]
+    let found = std.tasks.par_map_dynamic(old, share_of(old.len(), cores)) { i => holds(files[i].0, files[i].1) }
+    let same = [false for _ in 0..files.len()]
+    for k in 0..old.len() { same[old[k]] = found[k] }
     // A path can be there twice, and then what was found of it no longer holds.
     let written: Set<str> = Set.new()
     let todo: Vec<u64> = []
@@ -133,17 +131,17 @@ pub fn put_files_with(files: Vec<(str, str)>, cores: u64, hands: u64) needs { st
     // Few are written in order, as whoever watches the folder may go by it. So are any that stand in
     // each other's way.
     if hands < 2 || todo.len() < 2 * TAKEN || clashes || is_folder_among(written) {
-        let known: Set<str> = Set.new()
+        let known = o.seen.clone()
         for i in todo {
-            make_way(rojo.parent(files[i].0), mut known)
+            o.make_way(rojo.parent(files[i].0), mut known)
             write_file(files[i].0, std.bytes.of_str(files[i].1))?
         }
         return
     }
     let next = std.sync.Atomic.new(0u64)
-    let way = std.sync.Mutex.new(Way { end: todo.len() })
+    let way = std.sync.Mutex.new(Way { known: o.seen.clone(), end: todo.len() })
     let threads = [i for i in 0..hands]
-    let _ = std.tasks.par_map_dynamic(threads, 1) { _ => write_some(files, todo, next, way) }
+    let _ = std.tasks.par_map_dynamic(threads, 1) { _ => o.write_some(files, todo, next, way) }
     let end = std.sync.Mutex.into_inner(move way)
     if end.wrong is .Some(why) { fail std.sys.IoError { kind: why.0, path: why.1.clone() } }
 }
@@ -165,8 +163,8 @@ priv fn is_folder_among(files: Set<str>) -> bool {
 
 /// What the threads that write files share.
 priv struct Way {
-    /// The folders that are made.
-    known: Set<str> = Set.new()
+    /// The folders that are made, or were there.
+    known: Set<str>
     /// Where the first file is that could not be written: none after it is begun.
     end: u64
     /// Why it could not.
@@ -175,7 +173,7 @@ priv struct Way {
 
 /// Writes those of `files` that `todo` names, some at a time, until none is left. After a failure it
 /// goes on with what comes before that one.
-priv fn write_some(files: Vec<(str, str)>, todo: Vec<u64>, next: std.sync.Atomic<u64>, way: std.sync.Mutex<Way>) -> u64 needs { std.sys.Fs } {
+priv fn Outputs.write_some(o: Outputs, files: Vec<(str, str)>, todo: Vec<u64>, next: std.sync.Atomic<u64>, way: std.sync.Mutex<Way>) -> u64 needs { std.sys.Fs } {
     let count: u64 = 0
     loop {
         let from = next.fetch_add(TAKEN, .Relaxed)
@@ -184,7 +182,7 @@ priv fn write_some(files: Vec<(str, str)>, todo: Vec<u64>, next: std.sync.Atomic
             let path = files[todo[k]].0.clone()
             // One thread at a time makes folders, so that each is there for whoever needs it next.
             let goes = way.with { mut w =>
-                if k < w.end { make_way(rojo.parent(path), mut w.known) }
+                if k < w.end { o.make_way(rojo.parent(path), mut w.known) }
                 k < w.end
             }
             if !goes { return count }
@@ -204,12 +202,16 @@ priv fn write_some(files: Vec<(str, str)>, todo: Vec<u64>, next: std.sync.Atomic
 /// Makes the folder `dir`, and those above it that are missing, unless `known` has it. [[write_file]]
 /// could do so too, but it begins at the root of the drive for every one, which Windows takes long
 /// over. It still does when this fails, and then says why.
-priv fn make_way(dir: str, mut known: Set<str>) needs { std.sys.Fs } {
+///
+/// In the folders that the build writes to it begins at the top. So the notes of the build have each that is
+/// new, even one that somebody else has made meanwhile, with something in it ([[Trace.folders]]).
+pub fn Outputs.make_way(o: Outputs, dir: str, mut known: Set<str>) needs { std.sys.Fs } {
     if !known.insert(dir.clone()) { return }
-    let .Err(std.sys.IoError { kind: .NotFound, .. }) = try std.sys.Fs.create_dir(dir) else { return }
     let up = rojo.parent(dir)
+    if is_in(dir, o.made) && !o.made.contains(dir) { o.make_way(up, mut known) }
+    let .Err(std.sys.IoError { kind: .NotFound, .. }) = try std.sys.Fs.create_dir(dir) else { return }
     if up == dir { return }
-    make_way(up, mut known)
+    o.make_way(up, mut known)
     let _ = try std.sys.Fs.create_dir(dir)
 }
 
