@@ -110,6 +110,27 @@ export const bySize: Line[] = ["small", "medium", "large"].flatMap((of) => {
 	const run = newest(of, "plain");
 	return run ? [line(run, of, "plain", "full", `${run.sizes[of].files?.plain?.toLocaleString("en")} files`)] : [];
 });
+/** A full build of one game: the time and the memory of each compiler, Bloodmoon also as it is with `--cores 1`. */
+export interface Full {
+	label: string;
+	builds: { name: string; time: number; memory: number }[];
+}
+const full = (of: string, variant: Variant): Full[] => {
+	const run = newest(of, variant);
+	if (!run) return [];
+	const { ours, theirs, id } = native[variant];
+	const builds = [
+		{ name: "roblox-ts", variant: ours, id: them },
+		{ name: id, variant: theirs, id },
+		{ name: "Bloodmoon", variant: ours, id: us },
+		{ name: "Bloodmoon with --cores 1", variant: ours, id: "bloodmoon-cores-1" },
+	].flatMap(({ name, variant, id }) => {
+		const s = scenario(run, of, variant, id, "full");
+		return usable(s) && (!id.startsWith(us) || same(s)) ? [{ name, time: s!.wall.median, memory: s!.rss.median }] : [];
+	});
+	return [{ label: `${run.sizes[of].files?.[ours]?.toLocaleString("en")} files${variant === "flamework" ? ", with Flamework" : ""}`, builds }];
+};
+export const fullBuilds: Full[] = [...["small", "medium", "large"].flatMap((of) => full(of, "plain")), ...full(size, "flamework")];
 /** Whether `time` is as good as `best`: a difference of less than 5 % is none, as builds vary by more than that. */
 export const level = (time: number, best: number) => time < best * 1.05;
 /** The lines in which the other native compiler is the faster one. */

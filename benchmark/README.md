@@ -30,6 +30,8 @@ no build counted, because another program was at work. The longest is a full bui
 
 ## The figures on the website
 
+<!-- FIGURES: this section, and the tables under "Results" -->
+
 [bloodmoon-rbx.dev](https://bloodmoon-rbx.dev) shows a full build of the medium game: 594 TypeScript files, on a quiet Linux
 server, the median of 5 builds each. They are of 25 December 2026, with roblox-ts 3.0.0-dev-d850993, rbxts-rs 0.1.7, flamework-rs
 0.1.5 and Bloodmoon 0.1.0-alpha.2 from npm (`results/medium.md`, and `results/full-large-small.md` for the other sizes).
