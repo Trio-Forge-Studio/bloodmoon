@@ -444,7 +444,7 @@ build, then memory.
   characters: 331, 663, 879, 1,123 byte by byte; 926, 946, 835, 752 by searching. It wins only from about 80 characters on, so the loop stays.
 - The packages' declarations parsed in two parts at once, 2026-12-27: no gain on Linux. Against 8545cbca, three cores, 40 turns by the clock: small -3.9 %
   (-7.8 to +4.4), medium +1.3 % (-4.5 to +5.0); peak memory +4.3 and +4.7 %, instructions +0.5 and +0.25 %. With one core nothing changes. Same Luau.
-  Windows is not measured. The branch is `packages-in-two-parts`.
+  On Windows, 42 rounds: small -6.1 ms (-10.6 to -1.9), medium +0.3 (-8.9 to +11.3), peak the same; the bar was 8 ms on both. Dropped (eaa376a9).
 - Each `package.json` read once in a build (#651), 2026-12-27: right, but dropped. Reads up to the first Luau 101 to 17 on small and medium, instructions -0.05
   and -0.03 %. By the clock on Windows, 80 rounds: small -2.0 ms (-5.2 to +1.7), medium -5.0 (-10.2 to -0.1), the same program again +0.5 and -2.5. The bar was
   3 ms on both.
