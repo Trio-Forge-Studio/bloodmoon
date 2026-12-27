@@ -29,7 +29,7 @@
 //   --steady PATH                the fixed program that tells whether the machine kept its speed, a Bloodmoon
 //                                (default: the one that is timed; lib/steady.mjs)
 //   --slot PATH                  take turns through this machine's queue script (lib/slot.mjs):
-//                                each scenario (its rounds) and each round of watch mode alone, the builds between beside others
+//                                each turn and each round of watch mode alone, what the --untimed compilers build beside others
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -323,19 +323,22 @@ for (const size of sizes) {
 
 	const about = { ...sizeResult, kept: Object.fromEntries(games.map(g => [g.variant, g.kept])) };
 	const timedOnes = g => g.compilers.filter(c => !untimed.has(c.id));
-	// What a turn begins and ends with: every project built from the original source.
-	const settle = why =>
-		slot("build", why, async () => {
-			for (const g of games) {
-				Object.assign(g.state, g.stateOf("full", 0));
-				for (const c of timedOnes(g)) {
-					g.setState(c, 0, 0);
-					const { build } = await g.buildOnce(c, "settle", "settle");
-					if (build.code !== 0) log(`  ${g.variant} ${c.id}: exit ${build.code}, ${build.luauFiles} Luau files, not a timing`);
-				}
-			}
+	// What a turn begins with: every project built from the original source. Not timed, so four at a time.
+	const settle = async () => {
+		const todo = games.flatMap(g => {
+			Object.assign(g.state, g.stateOf("full", 0));
+			return timedOnes(g).map(c => ({ g, c }));
 		});
-	await settle("the first builds, not timed");
+		const worker = async () => {
+			for (let next; (next = todo.shift()); ) {
+				const { g, c } = next;
+				g.setState(c, 0, 0);
+				const { build } = await g.buildOnce(c, "settle", "settle");
+				if (build.code !== 0) log(`  ${g.variant} ${c.id}: exit ${build.code}, ${build.luauFiles} Luau files, not a timing`);
+			}
+		};
+		await Promise.all([worker(), worker(), worker(), worker()]);
+	};
 
 	// One turn of the machine for each kind of build: its rounds, with the compilers of all variants in random order.
 	for (const scenario of scenarios.filter(k => open.includes(k))) {
@@ -347,6 +350,7 @@ for (const size of sizes) {
 			const turn = await slot("measure", `${size} ${scenario}`, async () => {
 				const began = Date.now();
 				const turn = { ...about, size, kind: scenario, runner, started: new Date().toISOString(), load: { before: load() }, steady: [] };
+				await settle();
 				if (steadyExe) turn.steady.push(await steady({ exe: steadyExe, dir: steadyDir }));
 				for (let r = 0, longest = 0, from = Date.now(); r < ROUNDS && Date.now() - began + longest < LONGEST; r++) {
 					// After the usual rounds only those go on that miss builds of a quiet machine, with their references.
@@ -377,6 +381,8 @@ for (const size of sizes) {
 					log(`  ${size} ${scenario} round ${r + 1}: ${round.map(({ id, build: b }) => `${id} ${b.wall.toFixed(2)}s${b.disturbed ? " (disturbed)" : ""}`).join(", ")}`);
 					longest = Math.max(longest, Date.now() - from);
 					from = Date.now();
+					// Another program is at work that will not end soon: the machine is for who comes next.
+					if (r === 1 && Object.values(timed).every(v => Object.values(v).every(builds => builds.every(b => b.disturbed)))) break;
 				}
 				if (steadyExe) turn.steady.push(await steady({ exe: steadyExe, dir: steadyDir }));
 				return { ...turn, load: { ...turn.load, after: load() }, finished: new Date().toISOString(), timed };
@@ -386,9 +392,6 @@ for (const size of sizes) {
 			const keep = why.length === 0 || flag("trial");
 			if (keep) series.save(size, scenario, turn);
 			log(`  ${size} ${scenario}: ${keep ? "kept" : `not kept: ${why.join("; ")}`}, ${((new Date(turn.finished) - new Date(turn.started)) / 60000).toFixed(1)} minutes`);
-			// For the next turn, or this one again. Not timed, so beside other work.
-			const last = scenario === open.at(-1) && (keep || attempt === TRIES);
-			if (!last && ["leaf", "hub", "hubType"].includes(scenario)) await settle(`back to the source as it was, after ${scenario}`);
 			if (keep) break;
 			if (attempt === TRIES) missing.push(`${size} ${scenario}: ${why.join("; ")}`);
 		}
