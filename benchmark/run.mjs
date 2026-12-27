@@ -9,6 +9,7 @@
 //   --compilers a,b              ids from lib/compilers.mjs (default: all but the optional); their references are added
 //   --variants plain,...         plain, flamework-v1, flamework-v2 (default: every one a compiler builds)
 //   --scenarios full,noop,leaf,hub,hubType   (default: all five; hubType changes the hub's types too)
+//   --now full,...               of the --scenarios, those to take now. The series is of all of them, and written when the last is there
 //   --runs N                     timed runs of each scenario, in rounds of all compilers in random order (default: 5)
 //   --native-runs N              timed runs of the native compilers (default: 25, or --runs with --trial). They build in a fraction of a second,
 //                                so that five say little of which is ahead. The rounds after those of --runs are theirs alone
@@ -74,6 +75,7 @@ const LONGEST = 9 * 60 * 1000;
 // How often a turn is taken that is not one to keep, before the series goes on without it.
 const TRIES = 2;
 const scenarios = list("scenarios", "full,noop,leaf,hub,hubType");
+const now = list("now", scenarios.join(","));
 const seed = Number(option("seed", "1"));
 // The last of the usual rounds with the same edit as round `r`, after the same edit: an edit goes back and forth, and
 // before round 0 there was none.
@@ -188,7 +190,7 @@ if (steadyExe && series && sizes.some(size => scenarios.some(k => !series.has(si
 }
 
 for (const size of sizes) {
-	const open = kinds.filter(k => !series?.has(size, k));
+	const open = kinds.filter(k => !series?.has(size, k) && (now.includes(k) || !scenarios.includes(k)));
 	log(`size ${size}: ${flag("prepare") ? "what is not timed" : open.length === 0 ? "all turns are there" : `to take: ${open.join(", ")}`}`);
 	if (open.length === 0) continue;
 	const generated = path.join(WORK, "generated", size);
@@ -330,11 +332,12 @@ for (const size of sizes) {
 
 	const about = { ...sizeResult, kept: Object.fromEntries(games.map(g => [g.variant, g.kept])) };
 	const timedOnes = g => g.compilers.filter(c => !untimed.has(c.id));
-	// What a turn begins with: every project built from the original source. Not timed, so four at a time.
-	const settle = async () => {
+	// What a turn begins with: every project built from the original source. Not timed, so four at a time. A full build
+	// begins from nothing, so there it only brings what the native compilers read into memory: roblox-ts would take minutes.
+	const settle = async scenario => {
 		const todo = games.flatMap(g => {
 			Object.assign(g.state, g.stateOf("full", 0));
-			return timedOnes(g).map(c => ({ g, c }));
+			return timedOnes(g).filter(c => scenario !== "full" || c.reference).map(c => ({ g, c }));
 		});
 		const worker = async () => {
 			for (let next; (next = todo.shift()); ) {
@@ -358,7 +361,7 @@ for (const size of sizes) {
 			const turn = await slot("measure", `${size} ${scenario}`, async () => {
 				const began = Date.now();
 				const turn = { ...about, size, kind: scenario, runner, started: new Date().toISOString(), load: { before: load() }, steady: [] };
-				await settle();
+				await settle(scenario);
 				if (steadyExe) turn.steady.push(await steady({ exe: steadyExe, dir: steadyDir }));
 				for (let r = 0, longest = 0, from = Date.now(); r < ROUNDS && Date.now() - began + longest < LONGEST; r++) {
 					// After the usual rounds only those go on that miss builds. None pauses for a round: an edit would then find its work done.
@@ -421,6 +424,11 @@ for (const size of sizes) {
 }
 
 if (flag("prepare")) process.exit(0);
+const later = sizes.flatMap(size => kinds.filter(k => !series.has(size, k)).map(k => `${size} ${k}`));
+if (missing.length === 0 && later.length > 0) {
+	log(`these turns are there; not taken yet: ${later.join(", ")}`);
+	process.exit(0);
+}
 if (missing.length > 0) {
 	fail(`Not every turn is there. The same command again goes on with them:\n${missing.join("\n")}`);
 }
