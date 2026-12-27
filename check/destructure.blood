@@ -25,7 +25,10 @@ pub fn is_cast_place(a: syntax.Ast, place: u32) -> bool {
 /// The type a place takes. `target_of` tells the checker that it is not read.
 pub fn Checker.slot_type(mut c: Checker, a: syntax.Ast, place: u32) -> u32 {
     let slot = c.held_slot(a, place)
-    if c.t.is_any(slot) || is_cast_place(a, place) { slot } else { c.write_type(a, a.skip_down(place), slot) }
+    if c.t.is_any(slot) || is_cast_place(a, place) { return slot }
+    let takes = c.write_type(a, a.skip_down(place), slot)
+    // `x! = undefined` is refused, whatever `x` takes.
+    c.reread(a, place, takes)
 }
 
 /// The type a place that is written holds.
@@ -127,12 +130,12 @@ pub fn Checker.named_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, nam
     let before = c.diags.len()
     // TypeScript points at the key where the name is another.
     let at = if a.nodes[node].data is .PatItem { key: .Some(key), .. } { key } else { node }
+    let own = if c.t.kinds[ty] is .Param { .. } { c.base_bound(a, ty) ?? UNKNOWN } else { ty }
     if name.starts_with("#") && !a.is_private_name(at) && c.has_private(a, ty, name) {
-        c.report(at, 2339, "Property '$name' does not exist on type '${c.shown(a, ty)}'.")
+        c.report(at, 2339, "Property '$name' does not exist on type '${c.shown(a, own)}'.")
         return ERROR
     }
     let held = c.member_type(a, at, ty, name, .None)
-    let own = if c.t.kinds[ty] is .Param { .. } { c.base_bound(a, ty) ?? UNKNOWN } else { ty }
     if c.diags.len() > before && (own == BOOL || !c.t.is_union(own)) {
         // A pattern looks into the `Number` that a number is.
         let from = "on type '${c.shown(a, own)}'"
@@ -155,9 +158,8 @@ pub fn Checker.taken_apart(mut c: Checker, a: syntax.Ast, pattern: u32, ty: u32,
             true
         }
         if some {
-            for part in c.t.parts(ty) {
-                if !(c.t.kinds[c.list_of(part)] is .Tuple { .. }) { c.check_sent(a, pattern, part, 2765) }
-            }
+            let lists = [part for part in c.t.parts(ty) if !(c.t.kinds[c.list_of(part)] is .Tuple { .. })]
+            if lists.len() > 0 { c.check_sent(a, pattern, c.t.union(lists), 2765) }
             return ty
         }
     }

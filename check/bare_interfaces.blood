@@ -35,14 +35,18 @@ priv fn Checker.lone_base(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32>
             _ => {}
         }
     }
-    if !c.has_own_this(a, sym, 0) { return .None }
+    let known: Map<u32, bool> = Map.new()
+    if !c.has_own_this(a, sym, 0, mut known) { return .None }
     let bases = c.bases_of(a, sym, args)
     if bases.len() == 1 && bases[0] != ty { .Some(bases[0]) } else { .None }
 }
 
 /// Whether TypeScript gives the interface or class `sym` a `this` of its own. One without, made
 /// of nothing but others without, is only ever compared as itself.
-priv fn Checker.has_own_this(mut c: Checker, a: syntax.Ast, sym: u32, depth: u64) -> bool {
+priv fn Checker.has_own_this(mut c: Checker, a: syntax.Ast, sym: u32, depth: u64, mut known: Map<u32, bool>) -> bool {
+    // Several may extend the same one.
+    if known.lookup(sym) is .Some(has) { return has }
+    known.insert(sym, true)
     if depth > 50 || c.formal(a, sym).len() > 0 { return true }
     for d in c.b.syms[sym].decls.clone() {
         let .Interface { bases, .. } = a.nodes[d].data else { return true }
@@ -53,9 +57,10 @@ priv fn Checker.has_own_this(mut c: Checker, a: syntax.Ast, sym: u32, depth: u64
         if this { return true }
         for b in a.list(bases).to_vec() {
             let up = c.b.of[b]
-            if up == NO_SYM || !(c.b.syms[up].kind is .Interface) || c.has_own_this(a, up, depth + 1) { return true }
+            if up == NO_SYM || !(c.b.syms[up].kind is .Interface) || c.has_own_this(a, up, depth + 1, mut known) { return true }
         }
     }
+    known.insert(sym, false)
     false
 }
 

@@ -34,8 +34,16 @@ pub struct Members {
     pub at: Map<str, u64> = Map.new()
 }
 
+/// What the name of a property begins with whose key is a symbol. No program has it at the start of a name: a plain `@@`
+/// some do, as `"@@xstate/typegen"`.
+pub const SYMBOL_MARK: str = "\u{1}@@"
+
 /// The name a property has when its key is the unique symbol declared at `decl`.
-pub fn symbol_key(decl: u32) -> str { "@@$decl" }
+pub fn symbol_key(decl: u32) -> str { "$SYMBOL_MARK$decl" }
+
+/// Whether a property of this name has a symbol for its key.
+@inline
+pub fn names_symbol(name: str) -> bool { name.starts_with(SYMBOL_MARK) }
 
 /// The name of a property key and the type of the key itself, when both are known before
 /// the program runs. For a number that is written there it is `NUM`, as its own type is only made
@@ -312,6 +320,11 @@ priv fn Checker.with_this(c: Checker, sym: u32, self_ty: u32, mut formal: Vec<u3
 /// What a reference's bases become with its arguments.
 pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) -> Vec<u32> {
     if c.meets_extending(sym) { return [] }
+    c.bases_with(a, sym, args)
+}
+
+/// The same for one whose bases are not being listed.
+priv fn Checker.bases_with(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) -> Vec<u32> {
     // What a class extends is known once its shape is.
     if !c.bases.contains(sym) { c.read_bases(a, sym) }
     let .Some(raw) = c.bases.get_view(sym) else { return [] }
@@ -320,7 +333,10 @@ pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>)
     for i in 0..raw.len() { closed = closed && c.t.is_closed(raw[i]) }
     let held = raw.to_owned()
     if closed { return held }
-    c.subst_all(a, held, c.formal(a, sym), args)
+    let made = c.subst_all(a, held, c.formal(a, sym), args)
+    // One that is still a parameter may be bound by this very interface, and would lead back here for ever.
+    if made.any({ b => c.t.kinds[b] is .Param { .. } }) { made = [b for b in made if !c.is_bound_by(a, b, sym)] }
+    made
 }
 
 priv fn Checker.read_bases(mut c: Checker, a: syntax.Ast, sym: u32) {
@@ -356,7 +372,8 @@ pub fn Checker.bases_for(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>
     c.ops.climbs.push(self_ty)
     // What waits for the bases may ask for the members of `self_ty` too.
     c.ops.basing += 1
-    let out = c.bases_of(a, sym, args)
+    // Nothing above lists any bases, so the answer to the first question holds.
+    let out = c.bases_with(a, sym, args)
     c.ops.climbs.truncate(c.ops.climbs.len() - 1)
     c.end_basing(a)
     out
@@ -376,7 +393,9 @@ pub fn Checker.gather_bases(mut c: Checker, a: syntax.Ast, ty: u32) {
 
 /// Whether what the interface `sym` extends is being read, so that asking for its members or bases now
 /// leads back to it. Every interface on the way has the error then: TypeScript's `pushTypeResolution`.
-priv fn Checker.meets_extending(mut c: Checker, sym: u32) -> bool {
+pub fn Checker.meets_extending(mut c: Checker, sym: u32) -> bool {
+    // Asked at each step up, and nearly never while there are any.
+    if c.ops.extending.len() == 0 { return false }
     let .Some(start) = c.ops.extending.find_index({ l => l.sym == sym }) else { return false }
     for i in start..c.ops.extending.len() { c.ops.extending[i].circular = true }
     c.ops.extending[start].asked = true
@@ -387,9 +406,10 @@ priv fn Checker.meets_extending(mut c: Checker, sym: u32) -> bool {
 /// Looks whether the base `ty` leads to an interface whose bases are being read, as TypeScript does
 /// before it takes one: `hasBaseType`.
 priv fn Checker.meets_above(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: Set<u32>) {
-    let .Ref { sym, .. } = c.t.kinds[ty] else { return }
-    if !(c.b.syms[sym].kind is .Interface) || !seen.insert(sym) || c.meets_extending(sym) { return }
-    for up in c.listed_bases(a, sym) { c.meets_above(a, up, mut seen) }
+    for sym in c.t.heads(ty) {
+        if !(c.b.syms[sym].kind is .Interface) || !seen.insert(sym) || c.meets_extending(sym) { continue }
+        for up in c.listed_bases(a, sym) { c.meets_above(a, up, mut seen) }
+    }
 }
 
 /// Reports the interface `sym`, whose bases ask for its own members.
@@ -513,7 +533,7 @@ pub fn shape_indexes(shape: Shape) -> Vec<Index> {
     out
 }
 
-priv fn Checker.own_sigs(mut c: Checker, a: syntax.Ast, sym: u32, news: bool) -> Vec<u32> {
+pub fn Checker.own_sigs(mut c: Checker, a: syntax.Ast, sym: u32, news: bool) -> Vec<u32> {
     let m = c.list_members(a, sym)
     let known = if news { c.ops.members[m].new_sigs.clone() } else { c.ops.members[m].call_sigs.clone() }
     if known is .Some(done) { return done.clone() }
@@ -547,7 +567,7 @@ priv fn Checker.read_indexes(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Ind
         let ty = c.type_node(a, value)
         let label = c.t.label(index_label(a, n))
         // Of two for the same keys the first counts.
-        for k in c.t.parts(by) {
+        for k in c.sorted_parts(a, by) {
             if !out.any({ i => i.key == k }) { out.push(Index { key: k, ty, readonly, label }) }
         }
     }
@@ -603,30 +623,19 @@ pub fn Checker.prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option
 
 /// The property `name` of `ty`, whose `this` type is `self_ty`.
 pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_ty: u32) -> Option<Prop> {
-    let kind = c.t.kinds[ty].clone()
     if c.no_infer_of(ty) is .Some(inner) { return c.prop_for(a, inner, name, self_ty) }
+    // Nearly all that are asked are one of these two, and need no copy of what they are.
+    if c.t.kinds[ty] is .Ref { sym, .. } { return c.prop_of_ref(a, ty, sym, name, self_ty) }
+    if c.t.kinds[ty] is .Object(shape) {
+        for i in 0..c.t.shapes[shape].props.len() {
+            if c.t.shapes[shape].props[i].name == name { return .Some(c.settled(a, shape, i)) }
+        }
+        return .None
+    }
+    let kind = c.t.kinds[ty].clone()
     match kind {
-        .Ref { sym, args, .. } if c.b.syms[sym].kind is .Class => c.member_of(a, sym, args, name, self_ty)
         .ClassOf { sym, args, .. } => if c.prototype_of(a, sym, name) is .Some(p) { .Some(p) } else { c.static_of(a, sym, args, name) }
-        .Ref { sym, args, .. } => {
-            let m = c.list_members(a, sym)
-            if !c.bases.contains(sym) { let _ = c.bases_of(a, sym, args) }
-            if c.ops.members[m].at.lookup(name) is .Some(i) {
-                let raw = c.member_slot(a, sym, i)
-                return .Some(c.slot_prop(m, i, c.placed_member(a, c.ops.members[m].slots[i].decls[0], raw, sym, args, self_ty)))
-            }
-            for base in c.bases_for(a, sym, args, self_ty) {
-                if c.prop_for(a, base, name, self_ty) is .Some(p) { return .Some(p) }
-            }
-            .None
-        }
         .Space { sym, .. } => c.space_prop(a, sym, name)
-        .Object(shape) => {
-            for i in 0..c.t.shapes[shape].props.len() {
-                if c.t.shapes[shape].props[i].name == name { return .Some(c.settled(a, shape, i)) }
-            }
-            .None
-        }
         .Mapped { .. } => {
             let least = c.mapped_least(a, ty)
             if least != ty { return c.prop_for(a, least, name, self_ty) }
@@ -644,7 +653,7 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
                         // What one may leave out is `undefined` there, which the other may take.
                         let undone = std.num.max(old.undone, p.undone)
                         let both = if old.opt == p.opt && undone == 0 { c.t.intersection([old.ty, p.ty]) } else { c.t.intersection([c.read_type(old), c.read_type(p)]) }
-                        found = .Some(Prop { name: name.clone(), ty: both, opt: old.opt && p.opt, decl: old.decl, readonly: old.readonly && p.readonly, key: old.key, undone, copied: undone > 0 })
+                        found = .Some(Prop { name: name.clone(), ty: both, opt: old.opt && p.opt, decl: old.decl, readonly: old.readonly && p.readonly, key: old.key, undone, copied: undone > 0, joined: old.joined || p.joined || old.mapped || p.mapped || old.decl != p.decl || old.ty != p.ty })
                     } else {
                         found = .Some(p)
                     }
@@ -687,6 +696,12 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
                 let p = c.slot_prop(m, i, held)
                 let _ = seen.insert(p.name.clone())
                 out.push(move p)
+            }
+            if c.is_woven(sym) {
+                for p in c.woven_props(a, ty, sym, args, self_ty, typed) {
+                    if seen.insert(p.name.clone()) { out.push(p.clone()) }
+                }
+                return out
             }
             for base in c.bases_for(a, sym, args, self_ty) {
                 for p in c.gather(a, base, self_ty, typed) {
@@ -764,31 +779,13 @@ priv fn Checker.member_heads(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<
 /// The property `name` of `ty` without its type.
 pub fn Checker.has_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> { c.has_prop_for(a, ty, name, ty) }
 
-priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_ty: u32) -> Option<Prop> {
-    let kind = c.t.kinds[ty].clone()
+pub fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_ty: u32) -> Option<Prop> {
     if c.no_infer_of(ty) is .Some(inner) { return c.has_prop_for(a, inner, name, self_ty) }
+    if c.t.kinds[ty] is .Ref { sym, .. } { return c.head_of_ref(a, ty, sym, name, self_ty) }
+    if c.t.kinds[ty] is .Object(_) { return c.prop(a, ty, name) }
+    let kind = c.t.kinds[ty].clone()
     match kind {
-        .Ref { sym, args, .. } if !(c.b.syms[sym].kind is .Class) => {
-            let m = c.list_members(a, sym)
-            // TypeScript makes all members at once, and so asks for the bases also for one written here.
-            if c.meets_extending(sym) || !c.bases.contains(sym) { let _ = c.bases_of(a, sym, args) }
-            if c.ops.members[m].at.lookup(name) is .Some(i) { return .Some(c.slot_prop(m, i, UNKNOWN)) }
-            for base in c.bases_for(a, sym, args, self_ty) {
-                if c.has_prop_for(a, base, name, self_ty) is .Some(p) { return .Some(p) }
-            }
-            .None
-        }
-        .Object(_) => c.prop(a, ty, name)
         .Space { sym, .. } => c.space_prop(a, sym, name)
-        .Ref { sym, args, .. } => {
-            for p in c.t.shapes[c.own_shape(a, sym)].props {
-                if p.name == name { return .Some(Prop { lazy: false, ..p.clone() }) }
-            }
-            for base in c.bases_for(a, sym, args, self_ty) {
-                if c.has_prop_for(a, base, name, self_ty) is .Some(p) { return .Some(p) }
-            }
-            .None
-        }
         .Mapped { .. } => {
             let least = c.mapped_least(a, ty)
             if least == ty { c.mapped_head(a, ty, name) } else { c.has_prop(a, least, name) }
@@ -802,6 +799,7 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
                 let out = whole ?? p.clone()
                 out.opt = out.opt && p.opt
                 out.readonly = out.readonly && p.readonly
+                out.joined = out.joined || p.joined || out.mapped || p.mapped || out.decl != p.decl
                 whole = .Some(move out)
             }
             whole
@@ -829,21 +827,18 @@ pub fn Checker.can_call(mut c: Checker, a: syntax.Ast, ty: u32) -> bool { c.puts
 pub fn Checker.news_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> { c.kept_sigs(a, ty, true) }
 
 pub fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self_ty: u32) -> Vec<u32> {
+    if c.t.kinds[ty] is .Ref { sym, .. } { return c.sigs_of_ref(a, ty, sym, news, self_ty) }
+    if c.t.kinds[ty] is .Object(shape) { return if news { c.t.shapes[shape].news.clone() } else { c.t.shapes[shape].calls.clone() } }
+    // A text, a number, a tuple and the like have none.
+    if !(c.t.kinds[ty] is .ClassOf { .. } | .Union(_) | .Inter(_) | .Param { .. } | .Access { .. } | .Cond { .. }) { return [] }
     let kind = c.t.kinds[ty].clone()
     match kind {
-        .Object(shape) => if news { c.t.shapes[shape].news.clone() } else { c.t.shapes[shape].calls.clone() }
         .ClassOf { sym, args, .. } => {
             if !news { return if c.b.called.lookup(sym) is .Some(func) { c.calls_of(a, c.symbol_type(a, func)) } else { [] } }
             let outer = c.outer(a, sym)
             [c.subst_sig(a, s, outer, args) for s in c.class_news(a, sym)]
         }
         .Inter(items) if news => c.news_of_all(a, items)
-        .Ref { sym, args, .. } => {
-            let out: Vec<u32> = []
-            for s in c.own_sigs(a, sym, news) { out.push(c.placed_sig(a, s, sym, args, self_ty)) }
-            for base in c.bases_for(a, sym, args, self_ty) { out.append_copy(c.sigs_of(a, base, news, self_ty)) }
-            out
-        }
         .Union(items) => {
             let held = if news { c.ops.shared_news.lookup(ty) } else { c.ops.shared_calls.lookup(ty) }
             if held is .Some(known) { return known }
@@ -879,10 +874,18 @@ pub fn Checker.indexes_for(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32)
             let out: Vec<Index> = []
             let own = if c.b.syms[sym].kind is .Class { c.class_indexes(a, sym, false) } else { c.own_indexes(a, sym) }
             for i in own { out.push(Index { key: i.key, ty: c.placed(a, i.ty, sym, args, ty), readonly: i.readonly, label: i.label, named: i.named }) }
+            if c.is_woven(sym) {
+                for i in c.woven_indexes(a, ty, sym, args, self_ty) {
+                    if !out.any({ o => o.key == i.key }) { out.push(i) }
+                }
+                return out
+            }
             for base in c.bases_for(a, sym, args, self_ty) {
                 for i in c.indexes_for(a, base, self_ty) {
                     if !out.any({ o => o.key == i.key }) { out.push(i) }
                 }
+                // An interface may extend the type of an enum, which has names for numbers.
+                if c.enum_index(a, base) is .Some(i) && !out.any({ o => o.key == i.key }) { out.push(i) }
             }
             out
         }
@@ -908,6 +911,7 @@ pub fn Checker.indexes_for(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32)
                     if at is .Some(n) {
                         out[n].ty = c.t.intersection([out[n].ty, i.ty])
                         out[n].readonly = out[n].readonly && i.readonly
+                        out[n].of_enum = false
                     } else {
                         out.push(i)
                     }
@@ -915,7 +919,8 @@ pub fn Checker.indexes_for(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32)
             }
             out
         }
-        .Union(items) => {
+        .Union(_) => {
+            let items = c.sorted_parts(a, ty)
             let out = c.indexes_of(a, items[0])
             for x in items {
                 let theirs = c.indexes_of(a, x)

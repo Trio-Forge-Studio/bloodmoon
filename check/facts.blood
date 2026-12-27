@@ -44,21 +44,6 @@ const UNDEFINED_FACTS: u32 = 26607360
 const NULL_FACTS: u32 = 42917664
 const ALL_FACTS: u32 = 83886079
 
-/// The fact that `typeof x === name` states.
-pub fn typeof_fact(name: str) -> u32 {
-    match name {
-        "string" => TYPEOF_STRING
-        "number" => TYPEOF_NUMBER
-        "bigint" => TYPEOF_BIGINT
-        "boolean" => TYPEOF_BOOLEAN
-        "symbol" => TYPEOF_SYMBOL
-        "object" => TYPEOF_OBJECT
-        "function" => TYPEOF_FUNCTION
-        "undefined" => IS_UNDEFINED
-        _ => TYPEOF_HOST
-    }
-}
-
 /// The fact that `typeof x !== name` states.
 pub fn typeof_other_fact(name: str) -> u32 {
     match name {
@@ -143,14 +128,13 @@ pub fn Checker.with_fact(mut c: Checker, a: syntax.Ast, ty: u32, fact: u32) -> u
     for p in parts {
         if c.has_fact(a, p, fact) { kept.push(p) }
     }
-    // A union that loses nothing keeps its name.
-    if kept.len() == parts.len() { ty } else { c.t.union(kept) }
+    c.t.kept_of(ty, kept)
 }
 
 /// `ty` once `fact` holds of it: `unknown` splits into `{}`, `null` and `undefined`, and a
 /// type parameter that may be nullish meets `{}`.
 pub fn Checker.narrowed_to(mut c: Checker, a: syntax.Ast, ty: u32, fact: u32) -> u32 {
-    let whole = if ty == UNKNOWN { c.t.union([DEFINED, UNDEFINED, NULL]) } else { ty }
+    let whole = if ty == UNKNOWN { c.t.union([LEFT, UNDEFINED, NULL]) } else { ty }
     let left = c.rejoin_unknown(c.with_fact(a, whole, fact))
     let out: Vec<u32> = []
     match fact {
@@ -186,7 +170,7 @@ pub fn Checker.narrowed_to(mut c: Checker, a: syntax.Ast, ty: u32, fact: u32) ->
 /// `{} | null | undefined` is `unknown` again.
 pub fn Checker.rejoin_unknown(mut c: Checker, ty: u32) -> u32 {
     if !c.t.is_union(ty) || c.t.parts(ty).len() != 3 { return ty }
-    if ty == c.t.union([DEFINED, UNDEFINED, NULL]) { UNKNOWN } else { ty }
+    if ty == c.t.union([LEFT, UNDEFINED, NULL]) { UNKNOWN } else { ty }
 }
 
 /// `string` for `"a"`, `boolean` for `true`: what a literal is one of.
@@ -260,9 +244,11 @@ pub fn Checker.extends_type(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -
         .Ref { sym, args, .. } => {
             if c.t.is_hollow(to) { return true }
             if c.t.kinds[to] is .Ref { sym: other, .. } && other == sym { return true }
+            if c.knows_none("extends", from, to) { return false }
             for base in c.bases_of(a, sym, args) {
                 if c.extends_type(a, base, to) { return true }
             }
+            c.found_none("extends", from, to)
             false
         }
         .Object(_) | .Tuple { .. } | .Mapped { .. } | .NonPrimitive | .ClassOf { .. } | .Space { .. } => c.t.is_hollow(to) || from == to

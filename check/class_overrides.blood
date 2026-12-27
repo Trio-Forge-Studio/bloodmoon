@@ -36,7 +36,7 @@ priv fn Checker.add_sources(mut c: Checker, a: syntax.Ast, ty: u32, name: str, m
         _ => {}
     }
     let .Some(p) = c.declared_prop(a, whole, name) else { return }
-    if !out.any({ q => q.decl == p.decl }) { out.push(p.clone()) }
+    if !out.any({ q => q.decl == p.decl && q.mapped == p.mapped }) { out.push(p.clone()) }
 }
 
 /// What `prop` finds, without the type of a member of a class or an interface.
@@ -87,6 +87,39 @@ priv fn is_accessor(a: syntax.Ast, decl: u32) -> bool {
     }
 }
 
+priv fn is_method(a: syntax.Ast, decl: u32) -> bool { a.nodes[decl].data is .CMethod { .. } | .MMethod { .. } | .MethodDef { .. } }
+
+/// Whether `p` is a method and not a property that a mapped type or a spread made of one.
+priv fn stays_method(a: syntax.Ast, p: Prop) -> bool { is_method(a, p.decl) && !p.mapped && !p.copied }
+
+/// Whether TypeScript takes the property `p` for one method: one of its own for several of an
+/// intersection is none.
+pub fn is_one_method(a: syntax.Ast, p: Prop) -> bool { stays_method(a, p) && !p.joined }
+
+/// Which halves of an accessor the member `name` that `decl` declares has: 1 for `get`, 2 for `set`, 3 for both.
+priv fn Checker.halves(mut c: Checker, a: syntax.Ast, decl: u32, name: str) -> u32 {
+    if !is_accessor(a, decl) { return 0 }
+    if a.nodes[decl].data is .CField { .. } { return 3 }
+    let out: u32 = 0
+    for m in a.children(a.parent(decl)) {
+        let .Accessor { is_get, .. } | .MAccessor { is_get, .. } = a.nodes[m].data else { continue }
+        if is_static(a, m) != is_static(a, decl) { continue }
+        if declared_key(a, m) is .Some(key) && c.key_name(a, key) == .Some(name.clone()) { out = out | (if is_get { 1 } else { 2 }) }
+    }
+    out
+}
+
+/// Whether the member `name` that `decl` and `parts` declare is an accessor. Where several types are put
+/// together, each must have the same halves of it: a `get` in one and a `set` in the next make a property.
+priv fn Checker.has_accessor(mut c: Checker, a: syntax.Ast, parts: Vec<Prop>, name: str, decl: u32) -> bool {
+    let mine = c.halves(a, decl, name)
+    if mine == 0 { return false }
+    for p in parts {
+        if c.halves(a, p.decl, name) != mine { return false }
+    }
+    true
+}
+
 /// Whether the property `name` of `base` is none of its own, or of a mapped type.
 priv fn Checker.is_promised(mut c: Checker, a: syntax.Ast, base: u32, name: str, decl: u32) -> bool {
     match c.t.kinds[base].clone() {
@@ -107,35 +140,63 @@ priv fn Checker.is_promised(mut c: Checker, a: syntax.Ast, base: u32, name: str,
     }
 }
 
-/// Reports members that are not the kind of member they override.
-pub fn Checker.kinds_match(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: Base) {
-    let .Class { members, .. } = a.nodes[id].data else { return }
-    let mine = c.class_name(a, sym)
-    let theirs = c.shown(a, base.instance)
-    // A getter and its setter are one.
-    let seen: Set<str> = Set.new()
-    let all: Vec<(u32, u32)> = []
-    for m in members {
-        if a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { params, .. } {
-            for p in params {
-                if a.nodes[p].data is .Param { name: held, is_prop: true, .. } { all.push((p, held)) }
+/// The declarations of one member, in a class and in the interfaces of its name: TypeScript asks of them together.
+priv struct Redeclared {
+    name: str
+    decls: Vec<u32>
+    /// Those whose names in brackets are looked up. They come after the others.
+    late: Vec<u32>
+}
+
+priv fn Checker.redeclared(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Redeclared> {
+    let out: Vec<Redeclared> = []
+    let at: Map<str, u64> = Map.new()
+    for d in as_written(a, c.b.syms[sym].decls) {
+        for m in own_members(a, d) {
+            let held: Vec<u32> = []
+            if a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { params, .. } {
+                for p in params {
+                    if a.nodes[p].data is .Param { is_prop: true, .. } { held.push(p) }
+                }
+            }
+            if !is_private_member(a, m) { held.push(m) }
+            for decl in held {
+                let .Some(key) = declared_key(a, decl) else { continue }
+                if !is_name_taken(a, key) { continue }
+                let .Some(name) = c.key_name(a, key) else { continue }
+                let i = at.lookup(name) ?? out.len()
+                if i == out.len() {
+                    at.insert(name.clone(), i)
+                    out.push(Redeclared { name: move name, decls: [], late: [] })
+                }
+                if is_late_name(a, key) { out[i].late.push(decl) } else { out[i].decls.push(decl) }
             }
         }
-        if !is_static(a, m) && !is_private_member(a, m) && key_of(a, m) is .Some(key) { all.push((m, key)) }
     }
-    for at in all {
-        let (m, key) = at
+    out
+}
+
+/// Reports members that are not the kind of member they override.
+pub fn Checker.kinds_match(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: Base) {
+    let mine = c.class_name(a, sym)
+    let theirs = c.shown(a, base.instance)
+    for one in c.redeclared(a, sym) {
+        let decls = one.decls.clone()
+        decls.append_copy(one.late)
+        let m = decls[0]
         if access_of(a, m) is .Private { continue }
-        let named: Option<str> = c.key_name(a, key)
-        if a.nodes[m].data is .Param { .. } { named = .Some(a.text(key).clone()) }
-        let .Some(name) = named else { continue }
-        if a.nodes[m].data is .Accessor { .. } && !seen.insert(name.clone()) { continue }
-        let .Some(old) = c.prop(a, base.instance, name) else { continue }
+        let key = declared_key(a, m) ?? m
+        let .Some(old) = c.prop(a, base.instance, one.name) else { continue }
         if access_of(a, old.decl) is .Private { continue }
-        let was_method = a.nodes[old.decl].data is .CMethod { .. } | .MMethod { .. }
-        let was_accessor = is_accessor(a, old.decl)
-        let label = c.said_name(a, old)
-        if a.nodes[m].data is .CMethod { .. } {
+        let old_key = declared_key(a, old.decl)
+        // TypeScript finds no member under a name in brackets that it does not take.
+        if old_key is .Some(k) && !is_name_taken(a, k) { continue }
+        let label = if old_key is .Some(k) { a.text(k).clone() } else { c.t.prop_name(old) }
+        // Of several types put together: methods of all of them still give a property to override.
+        let parts = c.sources(a, base.instance, one.name)
+        let was_method = is_method(a, old.decl) && !old.mapped && parts.all({ p => stays_method(a, p) })
+        let was_accessor = c.has_accessor(a, parts, one.name, old.decl)
+        if is_method(a, m) {
             if was_accessor {
                 c.report(key, 2426, "Class '$theirs' defines instance member accessor '$label', but extended class '$mine' defines it as instance member function.")
             } else if !was_method {
@@ -143,27 +204,43 @@ pub fn Checker.kinds_match(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, bas
             }
             continue
         }
-        let now_accessor = is_accessor(a, m)
-        if was_method {
+        let now_accessor = decls.any({ d => is_accessor(a, d) })
+        if was_method && parts.len() < 2 {
             if now_accessor { c.report(key, 2423, "Class '$theirs' defines instance member function '$label', but extended class '$mine' defines it as instance member accessor.") }
             continue
         }
-        if c.is_promised(a, base.instance, name, old.decl) { continue }
+        if c.is_promised(a, base.instance, one.name, old.decl) { continue }
         if now_accessor && !was_accessor {
             c.report(key, 2611, "'$label' is defined as a property in class '$theirs', but is overridden here in '$mine' as an accessor.")
         } else if was_accessor && !now_accessor {
             c.report(key, 2610, "'$label' is defined as an accessor in class '$theirs', but is overridden here in '$mine' as an instance property.")
-        } else if a.nodes[m].data is .CField { init: .None, mods, .. } && !keeps_fields(a, m) && !mods.declared && !mods.is_abstract && !is_abstract(a, old.decl) && !is_ambient(a, m) && c.overwrites(a, members, m) {
+        } else if one.late.len() == 0 && !keeps_fields(a, id) && !is_abstract(a, m) && !is_abstract(a, old.decl) && c.overwrites(a, id, sym, decls) {
             c.report(key, 2612, "Property '$label' will overwrite the base property in '$theirs'. If this is intentional, add an initializer. Otherwise, add a 'declare' modifier or remove the redundant declaration.")
         }
     }
 }
 
-/// Whether redeclaring the field `m` loses the value its base gave it.
-priv fn Checker.overwrites(mut c: Checker, a: syntax.Ast, members: Vec<u32>, m: u32) -> bool {
-    if a.nodes[m].data is .CField { definite: true, .. } { return true }
+/// Whether declaring a member of the class `id` again, by `decls`, loses the value its base gave it.
+priv fn Checker.overwrites(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, decls: Vec<u32>) -> bool {
+    let bare: Option<u32> = .None
+    for d in decls {
+        if is_ambient(a, d) { return false }
+        if a.nodes[d].data is .CField { init, mods, .. } {
+            if mods.declared { return false }
+            if init is .None && bare is .None { bare = .Some(d) }
+        }
+    }
+    let .Some(m) = bare else { return false }
+    let .CField { key, definite, .. } = a.nodes[m].data else { return false }
+    // Of a name in quotes or brackets, or a number, TypeScript does not ask the constructor.
+    if definite || !(a.nodes[key].data is .Ident(_)) { return true }
+    let .Class { members, .. } = a.nodes[id].data else { return true }
     for other in members {
-        if a.nodes[other].data is .Ctor { func, .. } && a.nodes[func].data is .Func { body: .Some(_), .. } { return c.is_left_out(a, func, m) }
+        if a.nodes[other].data is .Ctor { func, .. } && a.nodes[func].data is .Func { body: .Some(_), .. } {
+            // It asks with the type of the class, not of the field: so a field set to `undefined` is set.
+            let own = c.instance_of(a, sym)
+            return c.is_left_out_of(a, func, m, own)
+        }
     }
     true
 }
@@ -202,13 +279,7 @@ priv fn is_bound_late(a: syntax.Ast, decl: u32) -> bool {
         .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => .Some(key)
         _ => .None
     }
-    let .Some(k) = key else { return false }
-    let .Computed(name) = a.nodes[k].data else { return false }
-    match a.nodes[name].data {
-        .Str(_) | .TplText(_) | .Num(_) => false
-        .Unary { expr, .. } => !(a.nodes[expr].data is .Num(_))
-        _ => true
-    }
+    key is .Some(k) && is_late_name(a, k)
 }
 
 /// Reports the abstract members a concrete class leaves out.

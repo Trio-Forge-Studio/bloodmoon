@@ -93,21 +93,26 @@ priv fn spread_from(from: Vec<Vec<u32>>, at: u32, is_direct: bool, mut seen: Set
 
 /// Puts the files of `a` in the order TypeScript has them in its program: `roots`, which are those
 /// of the project, each after what it leads to, and then what the packages declare for every file. Gives
-/// those that `roots` and `order` lead to, and by file those that lead to it.
-pub fn in_program(mut a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, has_jsx: bool, mut loader: library.Loader) -> (Vec<u32>, Vec<Vec<u32>>) needs { std.sys.Fs } {
+/// those that `roots` and `order` lead to, by file those that lead to it, and what the order follows from.
+pub fn in_program(mut a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, has_jsx: bool, mut loader: library.Loader) -> (Vec<u32>, Vec<Vec<u32>>, Ways) needs { std.sys.Fs } {
     let index: Map<str, u32> = Map.new()
     for i in 0..a.files.len() { index.insert(a.files[i].path.clone(), i.to_u32()) }
     let (to, used) = reached(a, index, has_jsx, mut loader)
     let seen: Set<u32> = Set.new()
     let all: Vec<u32> = []
+    let firsts: Vec<u32> = []
     for root in roots {
-        if index.lookup(root) is .Some(at) { list_from(to, at, mut seen, mut all) }
+        let .Some(at) = index.lookup(root) else { continue }
+        firsts.push(at)
+        list_from(to, at, mut seen, mut all)
     }
     let whole = all.clone()
     let known = seen.clone()
     // Files of packages refer to each other in circles, so it matters where one begins.
     for first in loader.first_files() {
-        if index.lookup(first) is .Some(at) { list_from(to, at, mut known, mut whole) }
+        let .Some(at) = index.lookup(first) else { continue }
+        firsts.push(at)
+        list_from(to, at, mut known, mut whole)
     }
     for i in 0..a.files.len() { list_from(to, i.to_u32(), mut known, mut whole) }
     a.program = [at.to_u64() for at in whole]
@@ -126,7 +131,7 @@ pub fn in_program(mut a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, has_jsx: 
             }
         }
     }
-    (move all, move from)
+    (move all, move from, Ways { to: move to, firsts: move firsts })
 }
 
 /// By file, those that add to it with `declare module`.
@@ -175,7 +180,7 @@ priv fn turns_with(declares: str) -> str fails { syntax.Syntax } {
     }
     provide { std.sys.MemFs } {
         let loader = library.Loader.new(library.Options.standard("/"))
-        let (all, from) = in_program(mut a, [1, 2, 3, 4], ["/a.ts", "/b.ts", "/c.ts", "/d.ts", "/x.d.ts"], false, mut loader)
+        let (all, from, _) = in_program(mut a, [1, 2, 3, 4], ["/a.ts", "/b.ts", "/c.ts", "/d.ts", "/x.d.ts"], false, mut loader)
         let order = turns_from(from, all, [1, 2, 3, 4], false)
         std.text.join([a.files[i].path[1..2].clone() for i in order], "")
     }

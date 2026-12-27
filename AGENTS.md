@@ -37,7 +37,10 @@ node golden/public.mjs NAME   # a public project, by both compilers; without NAM
 node golden/typescript.mjs NAME   # TypeScript's own tests whose path has NAME, by both compilers; the queue runs all, with --check
 node golden/run.mjs           # run the fixtures: their Luau must print what JavaScript prints
 node golden/dealt.mjs EXE     # several cores, with the files dealt to them at random, give what one gives
+node golden/fuzz/forms.mjs TABLE   # every form of a thing against all it may have, by both; `--only TEXT` shows a case
+node golden/broken.mjs EXE    # programs broken at random: the compiler must always end by itself. With a --dev build it says where not
 node benchmark/check.mjs      # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte
+node manual/copy.mjs          # after a change of a page of site/: the copy that `bloodmoon docs` shows; with --check, whether it is old
 blood test                    # unit tests and golden comparisons
 blood check && blood lint     # before every pull request
 ```
@@ -92,7 +95,7 @@ you start, and use `blood test -k TEXT` while working.
   `.github/workflows/checks.yml` are green there:
   - "blood check, lint, test", on Linux, with `golden/run.mjs`; the only one that runs for a pull
     request before the queue, at each push.
-  - "same as roblox-ts": `golden/conformance.mjs`, `benchmark/check.mjs`, `oracle/files.mjs`, red when the files of
+  - "same as roblox-ts": `golden/conformance.mjs`, `benchmark/check.mjs`, `golden/fuzz/forms.mjs` on a share of its cases, `oracle/files.mjs`, red when the files of
     a project are in another order than TypeScript has them, `oracle/order.mjs`, red when
     the types of a fixture are made in a worse order than on `main`, and `golden/typescript.mjs --check`, red
     when one of TypeScript's own tests comes out worse than there.

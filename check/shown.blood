@@ -63,6 +63,7 @@ pub fn Checker.shown_sig(mut c: Checker, a: syntax.Ast, sig: u32, built: bool) -
     let seen: Set<u32> = Set.new()
     c.settle_params(a, sig, mut seen)
     c.settle_shown(a, c.ret_of(a, sig), mut seen)
+    c.settle_guard(a, sig, mut seen)
     c.t.show_sig(sig, built)
 }
 
@@ -91,6 +92,8 @@ pub fn pattern_text(a: syntax.Ast, node: u32) -> str {
 /// Works out what showing `ty` needs: what functions in it return, and the members of the types
 /// written in place.
 priv fn Checker.settle_shown(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: Set<u32>) {
+    // One value shows as it is. An enum has hundreds, and what stands behind them may show as well.
+    if c.t.kinds[ty] is .StrLit { .. } | .NumLit { .. } | .BigLit { .. } | .BoolLit { .. } { return }
     // Nothing past the length of an error shows.
     if seen.len() > 200 || !seen.insert(ty) { return }
     if c.reduced(a, ty) == NEVER && !c.t.whole { return }
@@ -128,7 +131,10 @@ priv fn Checker.settle_shown(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: S
             }
             let _ = c.draw(a, ty)
         }
-        .Object(_) => {}
+        .Object(_) => {
+            // It shows as `typeof` its name, whatever it returns.
+            if c.t.spaces.contains(ty) { return }
+        }
         .Keyof(of) | .Casing { of, .. } => { return c.settle_shown(a, of, mut seen) }
         .Access { object, index } => {
             c.settle_shown(a, object, mut seen)
@@ -159,17 +165,29 @@ priv fn Checker.settle_shown(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: S
     if props.len() > 0 { c.settle_shown(a, props[props.len() - 1].ty, mut seen) }
     for p in props {
         if is_single_quoted(a, p.decl) { let _ = c.t.singles.insert(p.decl) }
+        if is_numeric(p.name) && is_text_named(a, p.decl) { let _ = c.t.worded.insert(p.decl) }
+        if p.name.starts_with("#") && is_private_entry(a, p.decl) { let _ = c.t.privates.insert(p.decl) }
         c.settle_shown(a, p.ty, mut seen)
     }
     // Those that show: asking again would copy them.
     let at = c.t.drawn_shape(ty) ?? { return }
+    for i in shape_indexes(c.t.shapes[at]) {
+        c.settle_shown(a, i.key, mut seen)
+        c.settle_shown(a, i.ty, mut seen)
+    }
     let sigs = c.t.shapes[at].calls.clone()
     sigs.append_copy(c.t.shapes[at].news)
     for sig in sigs {
         c.read_sig(a, sig)
         c.settle_shown(a, c.ret_of(a, sig), mut seen)
+        c.settle_guard(a, sig, mut seen)
         c.settle_params(a, sig, mut seen)
     }
+}
+
+/// Works out what showing the type in `x is T` needs.
+priv fn Checker.settle_guard(mut c: Checker, a: syntax.Ast, sig: u32, mut seen: Set<u32>) {
+    if c.guard_of(a, sig) is .Some(g) { c.settle_shown(a, g.ty, mut seen) }
 }
 
 priv fn Checker.settle_params(mut c: Checker, a: syntax.Ast, sig: u32, mut seen: Set<u32>) {

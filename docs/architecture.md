@@ -42,6 +42,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `env/` | The same for `rbxts-transform-env`; see `docs/transformers.md` |
 | `machine/` | A package and a program of its own, `bloodmoon-luau`: Roblox's Luau, which runs the specs of `bloodmoon test`. `machine/README.md` says why it is apart |
 | `format/` | `bloodmoon fmt`: writes TypeScript as Prettier does, from `syntax/`'s tree; see `docs/format.md` |
+| `manual/` | `bloodmoon docs`: the pages of `site/`, which `manual/copy.mjs` writes to `manual/pages.blood`, what finds things in them, and the reader for a terminal (`manual/reader.blood`, drawn by `manual/screen.blood`) |
 | `rbxts/` | What roblox-ts says when it refuses a program |
 | `report/` | Problems for a terminal, one per line, or as JSON |
 | `golden/` | What stock roblox-ts makes of each fixture |
@@ -177,6 +178,17 @@ checker that read the source for Flamework lowers those files before the program
 and only the others are checked anew (`project/first.blood`). Anything to say, or another set of
 files that every file sees, and the whole program is checked again instead.
 
+Two types that nothing else tells apart come in the order of their files, which any import can change. The
+checker notes the files it told apart so, two and two (`Checker.file_pairs`), and `Past.pairs` keeps them, those of
+all checkers and of the builds before (`project/pairs.blood`). When one pair stands the other way round, every file is made.
+What sorts by where something is declared has to go through `Orders.compare_places` or `Checker.props_in_order`, or note its pairs itself.
+
+With Flamework the imports it adds have a part in that order too, and bring in files that nothing else leads to. A
+new process has only the source of the files it leaves alone, so `Past.led` keeps where they led, and `Onward.set_order`
+in `project/led.blood` works out the order with it.
+The files that every file sees something of stand in that order as well, and it says which overload comes first. No type is sorted there,
+so no pair is noted: `Past.seen` has them all, and another order of them is a change that every file sees.
+
 What a new pass takes from outside the files it is given has to join `past_of`.
 
 `project/steps.blood` is `--verbose`. The build notes its steps in `Held.steps`, each with how many
@@ -253,6 +265,14 @@ Both must print the same.
 difference to a few lines. It needs a built `bloodmoon.exe`; the options are at its top.
 `golden/fuzz/matrix.mjs TABLE` does it for tables of cases, and `golden/fuzz/flamework.mjs` for
 programs with macros of their own, with Flamework's transformer.
+`golden/fuzz/forms.mjs` takes every form of a thing, a function as a statement, a method, a default export
+without a name, against everything it may have, `async`, a pattern, a rest parameter. That finds a short way
+through the compiler that leaves out what the long one does. A new one belongs in the tables of `golden/fuzz/forms`.
+The checks compile a share of the cases, and `gh workflow run forms.yml -f run=RUN` all of them.
+`golden/fuzz/meet.mjs` puts many such forms into one program,
+inside each other: alone, with `--files` in projects whose files pass on what they import, and with `--again` in a folder
+that is built again after small edits, which must give what a build from nothing gives. `flamework.mjs --met` does it
+with services, components and guards. Each find names its seed.
 
 `node golden/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
 `golden/projects`, which `projects_tests.blood` compares with. `node oracle/include.mjs` writes

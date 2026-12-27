@@ -110,6 +110,8 @@ pub struct Prop {
     pub mapped: bool = false
     /// A spread made it anew, as a field too.
     pub copied: bool = false
+    /// Several members of an intersection have it, and not the same one.
+    pub joined: bool = false
     /// The first that says its type of those a spread put together, when `decl` does not; or 0.
     pub typed: u32 = 0
     /// The mapped type that was undone to find it, or 0. Its type is all that reading it gives:
@@ -149,6 +151,8 @@ pub struct Index {
     pub label: u32 = 0
     /// The members it stands for, in `Types.run_names`, or 0.
     pub named: u32 = 0
+    /// The one that the type of an enum has: `keyof` does not count it.
+    pub of_enum: bool = false
 }
 
 /// The members of an object type.
@@ -306,6 +310,9 @@ pub const PATTERN_ANY: u32 = 26
 pub const WILD: u32 = 27
 /// What an error left, which acts as `any`. Names that mean nothing have types of their own like it.
 pub const ERROR: u32 = 28
+/// `{}` for what a test leaves of an `unknown`. Nobody wrote it, so that it has no keys to go by: it
+/// does not fit a `Record<string, string>`, as a written `{}` does.
+pub const LEFT: u32 = 29
 
 pub struct Types {
     /// How many members of unions were tried with what they meet, which `work_tests` reads.
@@ -347,8 +354,14 @@ pub struct Types {
     pub settled: Set<u32> = Set.new()
     /// Aliases of `{}`, such as `defined`: an intersection takes them for `{}` itself.
     pub hollow: Set<u32> = Set.new()
+    /// By type of a type parameter where a condition says what it is besides.
+    pub known_as: Map<u32, KnownAs> = Map.new()
     /// The declarations of members named between `'`, of the types shown so far.
     pub singles: Set<u32> = Set.new()
+    /// The same of those named by a text that is a number, `"1"`.
+    pub worded: Set<u32> = Set.new()
+    /// The same of the entries of object literals that are named by a private name, `#x`, and not by a text.
+    pub privates: Set<u32> = Set.new()
     /// By symbol: the type of an enum, once its members are known.
     pub enums: Map<u32, u32>
     /// By the same symbol: its members, by name.
@@ -402,6 +415,9 @@ pub struct Types {
     priv closed: Vec<Closed> = []
     /// What `?` adds to the type of a property: `MISSING` under `exactOptionalPropertyTypes`.
     pub missing: u32 = UNDEFINED
+    /// Only for tests: whether unions made from now on have their members the other way round, so that what goes by
+    /// the order of `parts`, and should not, shows.
+    pub turned: bool = false
     /// Above zero while a signature that others may see already is being filled in.
     pub filling: u64 = 0
 }
@@ -437,6 +453,7 @@ pub fn Types.new() -> Types {
     t.kinds.push(.Any)
     t.kinds.push(.Any)
     t.kinds.push(.Any)
+    let _ = t.object(Shape {})
     t
 }
 
@@ -670,7 +687,9 @@ pub fn Types.is_digits(t: Types, id: u32) -> bool {
     t.kinds[id] is .Tpl { texts, types } && types.len() == 1 && types[0] == NUM && texts[0] == "" && texts[1] == ""
 }
 
-/// The members of a union, or the type alone.
+/// The members of a union, or the type alone. They come by when they were made, which is another order when another file is
+/// checked first: enough for a new union, and for what asks whether one is there. What goes by the first, or lists them, asks
+/// `Checker.sorted_parts`.
 pub fn Types.parts(t: Types, id: u32) -> Vec<u32> {
     match t.kinds[id] {
         .Union(items) => items.clone()
@@ -716,6 +735,7 @@ pub fn Types.union_kept(mut t: Types, ids: Vec<u32>) -> u32 {
     let flat = t.distinct_parts(ids)
     if flat.len() == t.parts(least).len() { return least }
     let key = list_key("u:", flat)
+    if t.turned { flat.reverse() }
     t.intern(move key, .Union(move flat))
 }
 
@@ -787,6 +807,7 @@ priv fn Types.union_of(mut t: Types, given: Vec<u32>) -> u32 {
         for p in kept { let _ = t.settled.insert(p) }
     }
     let key = list_key("u:", kept)
+    if t.turned { kept.reverse() }
     let id = t.intern(move key, .Union(move kept))
     t.with_names(id, ids)
 }
@@ -864,6 +885,11 @@ pub fn Types.regular(mut t: Types, id: u32) -> u32 {
     if t.kinds[id] is .Never { return id }
     let out: Vec<u32> = []
     for p in t.parts(id) {
+        // Most are none of these, and stay as they are.
+        if !(t.kinds[p] is .StrLit { .. } | .NumLit { .. } | .BigLit { .. } | .BoolLit { .. } | .EnumLit { .. }) {
+            out.push(p)
+            continue
+        }
         let kind = t.kinds[p].clone()
         out.push(match kind {
             .StrLit { value, fresh: true } => t.str_lit(value, false)
@@ -1031,12 +1057,21 @@ pub fn Types.drawn_shape(t: Types, id: u32) -> Option<u32> {
 }
 
 /// A property's name as TypeScript writes it: `[key]` for a symbol, quoted if it is no word.
-pub fn Types.prop_name(t: Types, p: Prop) -> str {
+pub fn Types.prop_name(t: Types, p: Prop) -> str { if p.name.starts_with("#") { p.name.clone() } else { t.listed_name(p) } }
+
+/// The same in the text of a type, where `"#x"` may be a text.
+pub fn Types.listed_name(t: Types, p: Prop) -> str {
     if p.key != 0 && t.kinds[p.key] is .UniqueSym { name, .. } { return if t.well_known.contains(p.key) { "[Symbol.$name]" } else { "[$name]" } }
-    if p.name.starts_with("@@") { return "[Symbol.${p.name[2..]}]" }
-    if is_plain_name(p.name) || is_numeric(p.name) || p.name.starts_with("[") || p.name.starts_with("#") { return p.name.clone() }
+    if names_symbol(p.name) { return "[Symbol.${p.name[SYMBOL_MARK.len()..]}]" }
+    // A number less than nothing has to stand in brackets where it is no text.
+    if p.name.starts_with("-") && is_numeric(p.name) && !t.worded.contains(p.decl) { return "[${p.name}]" }
+    if is_plain_name(p.name) || t.shows_number(p) || p.name.starts_with("[") || t.privates.contains(p.decl) { return p.name.clone() }
     if t.singles.contains(p.decl) { single_quoted(p.name) } else { quoted(p.name) }
 }
+
+/// Whether the name of a property is a number that stands without quotes, as none does that its
+/// declaration writes as a text.
+priv fn Types.shows_number(t: Types, p: Prop) -> bool { is_numeric(p.name) && !t.worded.contains(p.decl) }
 
 /// The types an intersection is made of, however deep, or the type itself.
 pub fn Types.members_of(t: Types, id: u32) -> Vec<u32> {

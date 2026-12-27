@@ -16,16 +16,16 @@ struct Attributes {
 }
 
 /// Whether attributes follow the path of a module.
-priv fn Parser.at_attributes(p: Parser) -> bool { (p.at_word("with") || p.at_word("assert")) && !p.newline() }
+priv fn Parser.at_attributes(p: Parser) -> bool { (p.at_word(.With) || p.at_word(.Assert)) && !p.newline() }
 
 /// The attributes behind the path of an import or export. `type_only`: of `import type`.
 pub fn Parser.import_attributes(mut p: Parser, type_only: bool) {
     if !p.at_attributes() { return }
     let start = p.toks[p.pos].start
-    let asserts = p.at_word("assert")
+    let asserts = p.at_word(.Assert)
     p.pos += 1
     p.needs_type("ImportAttributes")
-    let held = p.attributes()
+    let held = p.attributes(asserts)
     let place = (start, p.behind())
     // One that says how to look for types is all TypeScript has a use for.
     if type_only && p.check_mode(held, place, asserts) { return }
@@ -36,11 +36,11 @@ pub fn Parser.import_attributes(mut p: Parser, type_only: bool) {
 pub fn Parser.type_attributes(mut p: Parser) {
     if !p.eat(.Comma) { return }
     p.expect(.LBrace, "{")
-    let asserts = p.at_word("assert")
-    if asserts || p.at_word("with") { p.pos += 1 } else { p.lacks("with") }
+    let asserts = p.at_word(.Assert)
+    if asserts || p.at_word(.With) { p.pos += 1 } else { p.lacks("with") }
     p.expect(.Colon, ":")
     let start = p.toks[p.pos].start
-    let held = p.attributes()
+    let held = p.attributes(asserts)
     let _ = p.check_mode(held, (start, p.behind()), asserts)
     let _ = p.eat(.Comma)
     p.expect(.RBrace, "}")
@@ -53,7 +53,7 @@ priv fn Parser.needs_type(mut p: Parser, name: str) {
     p.notes.push(Problem { file: p.ast.files.len(), start: 0, end: 0, code: 2318, text: move text })
 }
 
-priv fn Parser.attributes(mut p: Parser) -> Attributes {
+priv fn Parser.attributes(mut p: Parser, asserts: bool) -> Attributes {
     let held = Attributes {}
     if !p.at(.LBrace) {
         p.lacks("{")
@@ -70,7 +70,7 @@ priv fn Parser.attributes(mut p: Parser) -> Attributes {
         let value = p.assign() catch { Syntax { .. } => { break } }
         let place = (p.ast.nodes[value].start, p.ast.nodes[value].end)
         let text: Option<str> = if p.ast.nodes[value].data is .Str(inner) { .Some(inner.clone()) } else { .None }
-        if text is .None { p.notes.push(Problem { file: p.ast.files.len(), start: place.0, end: place.1, code: 2858, text: "Import attribute values must be string literal expressions." }) }
+        if text is .None { p.notes.push(Problem { file: p.ast.files.len(), start: place.0, end: place.1, code: if asserts { 2837 } else { 2858 }, text: "Import ${if asserts { "assertion" } else { "attribute" }} values must be string literal expressions." }) }
         // Nothing looks at what else it may be.
         p.ast.nodes.truncate(known)
         held.count += 1

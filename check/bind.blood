@@ -127,6 +127,10 @@ pub struct Bound {
     pub tables: Map<u32, u32> = Map.new()
     /// The namespaces roblox-ts refuses to merge.
     pub unmerged: Set<u32> = Set.new()
+    /// The names of which something counts as another definition, though it leaves nothing at run time.
+    pub beside: Set<u32> = Set.new()
+    /// By class: the namespaces of its name that stand before it.
+    pub led_by: Map<u32, Vec<u32>> = Map.new()
     /// By file: how many names were not found.
     pub guesses: Map<u32, u64> = Map.new()
     /// The files that are declarations of a package.
@@ -136,6 +140,8 @@ pub struct Bound {
     pub extending: Option<u32> = .None
     /// How many names in brackets are being read, one in the other.
     pub keys: u32 = 0
+    /// How many static members of classes are being read, one in the other.
+    pub fixed: u32 = 0
     /// The function a declared class is as well.
     pub called: Map<u32, u32> = Map.new()
     /// By function: the assignments that declare its properties, and the function of each.
@@ -389,8 +395,8 @@ pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
             .Alias { name, mods, .. } => b.declare(a, name, s, .Alias, mods.exported)
             .Enum { .. } => b.declare_enum(a, s)
             .Class { name: .Some(name), mods, .. } => b.declare_class(a, name, s, mods.exported)
-            // `export default` is an error in a namespace, where nothing else gives it a symbol.
-            .Class { name: .None, .. } if a.nodes[a.parent(a.parent(s))].data is .Namespace { .. } => { let _ = b.unnamed(s, .Class) }
+            // Only what a module holds itself gets one with its exports. Elsewhere the name is missing.
+            .Class { name: .None, .. } if !(a.nodes[a.parent(s)].data is .File(_)) => { let _ = b.unnamed(a, s, .Class) }
             .Namespace { .. } => b.declare_namespace(a, s)
             .ImportAlias { .. } => if !b.has_rival(a, s, stmts) { b.declare_alias(a, s) }
             .ExportList { .. } => b.declare_list(a, s)
@@ -565,8 +571,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             if is_keyword_type(name) || is_const_word(a, id) { return }
             if b.find_way(name, .Type) is .Some(found) {
                 let sym = found.sym
-                if b.is_own_param(a, sym) { return b.report(id, 2562, "Base class expressions cannot reference class type parameters.") }
-                if b.keys > 0 && b.names_key_by(a, id, sym) { return b.report(id, 2467, "A computed property name cannot reference a type parameter from its containing type.") }
+                if b.withheld(a, id, sym) is .Some(why) { return b.diags.push(Diag { node: id, code: why.0, text: why.1.clone(), span: bare_name(a, id, name) }) }
                 b.of[id] = b.follow(a, id, sym, .Type)
                 b.note_through(id, name, found)
             } else if !is_intrinsic(name) {

@@ -18,6 +18,13 @@ pub struct Past {
     pub globals: Map<str, str> = Map.new()
     /// By file that others add to with `declare module`: what tells those from what they were.
     pub added: Map<str, str> = Map.new()
+    /// The files whose order the Luau of any file may hang on.
+    pub pairs: Set<(str, str)> = Set.new()
+    /// For a project that goes onward: the files that every file sees something of, in the order of the program. That tells which overload
+    /// and which declaration of a name comes first.
+    pub seen: Vec<str> = []
+    /// What Flamework had a part in, for a project of which it left files alone.
+    pub led: Led = Led {}
 }
 
 /// What is known of such a file. `Past.world` changes with it.
@@ -220,7 +227,7 @@ priv fn tell_resolver(r: rojo.Resolver, mut out: std.bytes.Bytes) {
 /// The files to compile that differ from those of `old`, and those that import, in however many
 /// steps, one that shows something else. Nothing when that is not known.
 pub fn Past.reached(now: Past, old: Past, p: Program) -> Option<Set<u64>> {
-    if now.world != old.world || p.ast.problems.len() > 0 { return .None }
+    if now.world != old.world || p.ast.problems.len() > 0 || is_turned(old.pairs, p) { return .None }
     let importers: Vec<Vec<u64>> = [[] for _ in p.ast.files]
     let out: Set<u64> = Set.new()
     let next: Vec<u64> = []
@@ -269,7 +276,7 @@ priv fn is_most(a: syntax.Ast, some: Set<u64>, options: Options, width: u64) -> 
 /// The Luau of every file in the order of `p`, of which only what a change reached is made anew.
 /// Nothing when something is wrong, or an output is not what the last build made: a full build
 /// tells what. Nothing either when a full build is as fast, as it works on several cores.
-pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: Router, options: Options, w: Stopwatch) -> Option<Vec<Lowered>> needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock } {
+pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: Router, options: Options, w: Stopwatch) -> Option<Worked> needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock } {
     let .Some(old) = held.pasts.get_view(config) else { return .None }
     let .Some(reached) = now.reached(old, p) else { return .None }
     let is_whole = !p.ast.leaves_some()
@@ -294,26 +301,29 @@ pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: R
     }
     let stay = std.tasks.par_map_dynamic(rest, share_of(rest.len(), hands)) { r => text_at(r.0) is .Some(text) && known_digest(text) == r.1 }
     if stay.any({ is_same => !is_same }) { return .None }
+    let pairs = old.pairs.clone()
     if anew.len() > 0 {
         let checker = check_timed(p.ast, anew, false, w)
         if checker.diags.len() > 0 { return .None }
+        let targets = Targets {}
         for n in 0..made.len() {
             let i = made[n].file
             if !reached.contains(i) { continue }
             if report.before_lowering(p.ast, i, [], options.comment_directives).len() > 0 { return .None }
             let from = w.now()
-            let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, options))
+            let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, options, mut targets))
             w.stop(i, from)
             if done.diags.len() > 0 { return .None }
             made[n].text = done.code.clone()
             made[n].warnings = done.warnings.clone()
             checker = move done.checker
         }
+        join_pairs(mut pairs, pairs_of(checker, p.ast))
         held.leave(move checker)
     }
     held.anew = anew.len()
     for path in known { held.unread.use(path) }
-    .Some(made)
+    .Some(Worked { files: move made, pairs: move pairs })
 }
 
 priv fn text_at(path: str) -> Option<str> needs { std.sys.Fs } {
@@ -324,9 +334,10 @@ priv fn text_at(path: str) -> Option<str> needs { std.sys.Fs } {
 /// warning, so that the file is made again each time, unless `is_quiet`.
 pub fn note_of(file: u64, text: str, stays: Option<str>, warnings: Vec<check.Diag>, is_quiet: bool) -> (u64, str) { (file, stays.clone() ?? if warnings.len() > 0 && !is_quiet { "" } else { known_digest(text) }) }
 
-/// Keeps what a build that was right made of `p`, by file as [[note_of]] gives it.
-pub fn Held.note(mut held: Held, config: str, now: Past, p: Program, made: Vec<(u64, str)>) {
+/// Keeps what a build that was right made of `p`, by file as [[note_of]] gives it, and the `pairs` that all of it hangs on.
+pub fn Held.note(mut held: Held, config: str, now: Past, p: Program, made: Vec<(u64, str)>, pairs: Set<(str, str)>) {
     let kept = now.clone()
+    kept.pairs = pairs.clone()
     for m in made {
         let path = p.ast.files[m.0].path.clone()
         if !kept.files.contains(path) {

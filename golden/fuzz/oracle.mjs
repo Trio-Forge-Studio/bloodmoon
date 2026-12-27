@@ -33,9 +33,12 @@ const runtime = rojo.getRbxPathFromFilePath(path.join(data.projectOptions.includ
 const slashes = file => path.resolve(file).replaceAll("\\", "/");
 const kept = new Map();
 let texts = new Map();
+/** The folders of `texts`, which are not on the disk: TypeScript looks for no import in one that is not there. */
+let folders = new Set();
 const host = ts.createCompilerHost(options, true);
 const { fileExists, readFile, getSourceFile } = host;
 host.fileExists = file => texts.has(slashes(file)) || fileExists(file);
+host.directoryExists = dir => folders.has(slashes(dir)) || ts.sys.directoryExists(dir);
 host.readFile = file => texts.get(slashes(file)) ?? readFile(file);
 host.getSourceFile = (file, target) => {
 	const at = slashes(file);
@@ -56,9 +59,15 @@ export function typed(programs) {
  * A problem has the place it starts at and its text. `modules` are files the programs import.
  */
 export function compile(programs, { ext = ".ts", modules = {} } = {}) {
-	texts = new Map(programs.map((text, i) => [slashes(path.join(src, `p${i}${ext}`)), text]));
+	return compileFiles(Object.fromEntries(programs.map((text, i) => [`p${i}${ext}`, text])), modules);
+}
+
+/** The same for files with names, `{ "folder/a.ts": text }`, which can import one another: an answer for each, in their order. */
+export function compileFiles(named, modules = {}) {
+	texts = new Map(Object.entries(named).map(([name, text]) => [slashes(path.join(src, name)), text]));
 	const files = [...texts.keys()];
 	for (const [name, text] of Object.entries(modules)) texts.set(slashes(path.join(src, name)), text);
+	folders = new Set([...texts.keys()].map(file => path.posix.dirname(file)));
 	const program = ts.createProgram([...texts.keys()], options, host);
 	const checker = program.getTypeChecker();
 	const services = createTransformServices(checker);

@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { random } from "./random.mjs";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
@@ -36,13 +37,7 @@ let isOther = false;
 let declared = new Set();
 /** The environment variables that the project asks for. */
 let variables = {};
-let state = 0;
-/** The next random number below `n`. */
-const below = n => {
-	state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-	return Math.floor((state / 2 ** 32) * n);
-};
-const pick = list => list[below(list.length)];
+const { below, pick, restart } = random(0);
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-rebuild-")));
 const sides = ["again", "fresh"].map(n => path.join(temp, n));
 const slashes = p => p.replaceAll("\\", "/");
@@ -391,6 +386,21 @@ function edit(dir, first, cases, n, isWrong, given) {
 			return the(one);
 		},
 	];
+	// An import that brings no name along: it has a part only in the order of the files, by which some types are sorted.
+	const mute = /^(import type \{\} from "[^"]+";|\/\/\/ <reference path="[^"]+" \/>)\n/gm;
+	const leads = () => {
+		const f = pick(code);
+		const to = pick([...code, ...declared].filter(t => t !== f && (!t.startsWith("node_modules/") || /\/index\.d\.ts$/.test(t))).concat(f));
+		if (to === f) return ["nothing", () => {}];
+		const way = to.startsWith("node_modules/") ? to.slice("node_modules/".length).replace(/\/index\.d\.ts$/, "") : path.posix.relative(path.posix.dirname(f), to.replace(/(\/index)?(\.d)?\.tsx?$/, ""));
+		// A file that every file sees something of is led to by a reference, which only counts at the top.
+		if (to.endsWith(".d.ts") && !to.startsWith("node_modules/") && below(2) > 0) return [`${f} refers to ${to}`, put(f, `/// <reference path="${path.posix.relative(path.posix.dirname(f), to)}" />\n${all.get(f)}`)];
+		const line = `import type {} from "${way === "" ? "." : to.startsWith("node_modules/") || way.startsWith(".") ? way : `./${way}`}";\n`;
+		// Before the other imports it says most.
+		const text = all.get(f);
+		return below(3) > 0 ? [`${f} leads to ${to} first`, put(f, line + text)] : [`${f} leads to ${to} last`, put(f, `${text}\n${line}`)];
+	};
+	const leadsNoMore = () => (code.some(f => all.get(f).match(mute)) ? swap("no such import", mute, () => "") : leads());
 	// What other files see of one: a type, a name, or what a function gives.
 	const seen = [
 		() => swap("another type", /\b(number|string|boolean)\b/g, () => pick(["number", "string", "boolean", "unknown"])),
@@ -418,14 +428,15 @@ function edit(dir, first, cases, n, isWrong, given) {
 			for (const f of texts) if (f.startsWith("node_modules/") && !first.has(f)) gone(f)(side);
 		}];
 	}
-	return pick(below(2) === 0 ? seen : kinds)();
+	const which = below(5);
+	return pick(which < 2 ? seen : which < 4 ? kinds : [leads, leads, leadsNoMore])();
 }
 
 let wrong = 0;
 for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	isOther = /[\\/]/.test(name);
 	const project = isOther ? path.resolve(name) : path.join(here, name, "project");
-	state = seed;
+	restart(seed);
 	older = undefined;
 	held = new Map();
 	changed = new Map();

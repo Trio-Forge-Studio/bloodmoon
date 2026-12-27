@@ -9,10 +9,13 @@ pub fn Checker.promised(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
         .Ref { sym, name, args } => {
             if c.b.syms[sym].lib && name == "Promise" { return .Some(args[0]) }
             if c.foreign_then(a, ty) is .Some(_) { return .None }
+            if c.knows_none("promised", ty, 0) { return .None }
             for base in c.bases_of(a, sym, args) {
                 if c.promised(a, base) is .Some(inner) { return .Some(inner) }
             }
-            c.settles_to(a, ty)
+            let own = c.settles_to(a, ty)
+            if own is .None { c.found_none("promised", ty, 0) }
+            own
         }
         .Object(_) => c.settles_to(a, ty)
         .Param { .. } => if c.bound(a, ty) is .Some(b) { c.promised(a, b) } else { .None }
@@ -71,6 +74,13 @@ priv fn Checker.settles_to(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
 pub fn Checker.unpromised(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     let circled = false
     c.settle_all(a, ty, [], mut circled)
+}
+
+/// `unpromised`, or nothing for a promise that only leads back to itself.
+priv fn Checker.settled_end(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let circled = false
+    let settled = c.settle_all(a, ty, [], mut circled)
+    if circled && settled == NEVER { .None } else { .Some(settled) }
 }
 
 /// `unpromised`, which leaves out a promise of what is being settled, `within`, and says so.
@@ -154,13 +164,20 @@ priv fn Checker.unwrapped(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     c.t.union([c.awaited_param(a, p) ?? p for p in c.t.parts(ty)])
 }
 
+/// What TypeScript says of a value that has a method `then` and is no promise.
+pub const AWAITED: (u32, str) = (1320, "Type of 'await' operand must either be a valid promise or must not contain a callable 'then' member.")
+
 /// What `await` gives for a value of type `ty`.
-priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u32 {
+priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u32 { c.waited_for(a, ty, .Some(node), AWAITED) ?? ANY }
+
+/// What waiting for a value of type `ty` gives, unless it can never settle. That is said at `node`, if
+/// there is one, as `why` does.
+pub fn Checker.waited_for(mut c: Checker, a: syntax.Ast, ty: u32, node: Option<u32>, why: (u32, str)) -> Option<u32> {
     let out: Vec<u32> = []
     let circled = false
     let settled = c.settle_all(a, ty, [], mut circled)
-    if circled && c.f.own_promises.insert(ty) { c.report(node, 1062, "Type is referenced directly or indirectly in the fulfillment callback of its own 'then' method.") }
-    let lost = false
+    if circled && node is .Some(at) && c.f.own_promises.insert(ty) { c.report(at, 1062, "Type is referenced directly or indirectly in the fulfillment callback of its own 'then' method.") }
+    let lost: Vec<str> = []
     for part in c.t.parts(settled) {
         if c.awaits_param(a, part) && c.awaited_node(a) is .Some(alias) {
             let waiting = c.cond_type(a, alias, [part])
@@ -169,17 +186,25 @@ priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u3
             continue
         }
         if c.awaited_param(a, part) is .None && c.has_then(a, part) {
-            if !lost && !c.f.half_settled.contains(ty) {
-                let text = c.then_error(a, "Type of 'await' operand must either be a valid promise or must not contain a callable 'then' member.", part)
-                c.report(node, 1320, text)
-            }
-            lost = true
+            lost.push(c.then_error(a, why.1, part))
             continue
         }
         out.push(part)
     }
-    if lost && c.t.is_union(ty) { let _ = c.f.half_settled.insert(ty) }
-    if lost && out.len() == 0 { ANY } else { c.t.union(out) }
+    c.report_then(node, why.0, lost, ty, out.len() > 0)
+    if lost.len() > 0 && out.len() == 0 { .None } else { .Some(c.t.union(out)) }
+}
+
+/// Reports what is wrong with the methods `then` of members of `ty`. Of errors that begin with the same line TypeScript
+/// keeps the first by its text. It says so once of a union if it `goes_on` with the other members.
+priv fn Checker.report_then(mut c: Checker, node: Option<u32>, code: u32, texts: Vec<str>, ty: u32, goes_on: bool) {
+    if texts.len() == 0 || c.f.half_settled.contains(ty) { return }
+    if node is .Some(at) {
+        let sorted = texts.clone()
+        sorted.sort()
+        c.report(at, code, sorted[0].clone())
+    }
+    if goes_on && c.t.is_union(ty) { let _ = c.f.half_settled.insert(ty) }
 }
 
 /// Types `await expr`.
@@ -204,9 +229,16 @@ pub fn mods_of(a: syntax.Ast, func: u32) -> syntax.Mods { if a.nodes[func].data 
 /// What `return` must give in `func`, when its callers are to get `ty`.
 pub fn Checker.inner_return(mut c: Checker, a: syntax.Ast, func: u32, ty: Option<u32>) -> Option<u32> {
     let .Some(outer) = ty else { return .None }
-    if is_generator(a, func) { return if c.generated(a, outer) is .Some(of) { .Some(of.returns) } else { .None } }
+    if is_generator(a, func) {
+        let waits = mods_of(a, func).is_async
+        let .Some(of) = c.generated(a, outer, waits) else { return .None }
+        if !waits { return .Some(of.returns) }
+        // What is returned is waited for, so a `T` will do for an `Awaited<T>`.
+        let plain = c.unwrapped(a, of.returns)
+        return .Some(c.unpromised(a, plain))
+    }
     if !mods_of(a, func).is_async { return ty }
-    let settled = c.unpromised(a, outer)
+    let settled = c.settled_end(a, outer) ?? ANY
     .Some(c.no_then(a, .None, settled, outer))
 }
 
@@ -230,28 +262,24 @@ pub fn Checker.literals_wanted(mut c: Checker, a: syntax.Ast, sig: u32, wanted: 
     let whole: Option<u32> = if c.f.made.get_view(sig) is .Some(made) { made.wanted } else { .None }
     let .Some(to) = whole else { return wanted }
     if !c.t.is_union(to) { return wanted }
-    if is_generator(a, func) { return if c.generated(a, to) is .Some(of) { .Some(of.returns) } else { .None } }
+    if is_generator(a, func) { return if c.generated(a, to, mods_of(a, func).is_async) is .Some(of) { .Some(of.returns) } else { .None } }
     if mods_of(a, func).is_async { .None } else { wanted }
 }
 
 /// What a promise can settle to of `ty`, which `whole` settles to. Reports `node`, if there is
-/// one, for what has a method `then`: of a union only the first time.
+/// one, for what has a method `then`.
 priv fn Checker.no_then(mut c: Checker, a: syntax.Ast, node: Option<u32>, ty: u32, whole: u32) -> u32 {
     let kept: Vec<u32> = []
-    let lost = false
+    let lost: Vec<str> = []
     for part in c.t.parts(ty) {
         if c.awaits_param(a, part) || c.awaited_param(a, part) is .Some(_) || !c.has_then(a, part) {
             kept.push(part)
             continue
         }
-        if node is .Some(at) && !lost && !c.f.half_settled.contains(whole) {
-            let text = c.then_error(a, "The return type of an async function must either be a valid promise or must not contain a callable 'then' member.", part)
-            c.report(at, 1058, text)
-        }
-        lost = true
+        lost.push(c.then_error(a, "The return type of an async function must either be a valid promise or must not contain a callable 'then' member.", part))
     }
-    if lost && c.t.is_union(whole) { let _ = c.f.half_settled.insert(whole) }
-    if !lost { ty } else if kept.len() == 0 { ANY } else { c.t.union(kept) }
+    if node is .Some(_) { c.report_then(node, 1058, lost, whole, kept.len() > 0) }
+    if lost.len() == 0 { ty } else if kept.len() == 0 { ANY } else { c.t.union(kept) }
 }
 
 /// What callers of `func` get when its body gives `ty`.
@@ -269,7 +297,7 @@ pub fn Checker.return_context(mut c: Checker, a: syntax.Ast, func: u32, expr: u3
     if mods_of(a, func).is_async { c.or_promise(a, expr, wanted) } else { wanted }
 }
 
-pub fn Checker.return_value(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> u32 { if mods_of(a, func).is_async { c.unpromised(a, ty) } else { ty } }
+pub fn Checker.return_value(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> u32 { if mods_of(a, func).is_async { c.settled_end(a, ty) ?? ANY } else { ty } }
 
 /// The same for what the statement `node`, or the body `node` of an arrow, gives where the
 /// return type is written.
@@ -303,6 +331,11 @@ pub fn Checker.check_return_type(mut c: Checker, a: syntax.Ast, func: u32, node:
     }
     // A type that is wrong itself is enough.
     if c.is_lost_name(a, node) || (c.t.is_any(ty) && a.nodes[node].data is .TName { .. } && c.b.of[node] == c.promise_sym) { return }
-    let plain = c.unpromised(a, ty)
+    // What no `await` gets to the end of settles to nothing.
+    let plain = VOID
+    if c.settled_end(a, ty) is .Some(settled) {
+        let kept = c.no_then(a, .None, settled, ty)
+        if c.t.is_any(settled) || !c.t.is_any(kept) { plain = kept }
+    }
     c.report(node, 1064, "The return type of an async function or method must be the global Promise<T> type. Did you mean to write 'Promise<${c.shown(a, plain)}>'?")
 }

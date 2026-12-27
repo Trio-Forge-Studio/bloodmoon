@@ -113,7 +113,7 @@ pub fn Checker.class_this(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32>
 pub fn Checker.class_value(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     let name = c.b.syms[sym].name.clone()
     let own = c.t.class_of(sym, name, c.outer(a, sym))
-    if c.mixed_into(a, sym) is .Some(param) { c.t.intersection([param, own]) } else { own }
+    if c.mixed_into(a, sym) is .Some(param) { c.t.intersection([own, param]) } else { own }
 }
 
 /// The type parameters of the functions and classes around a declaration, the outermost first.
@@ -168,14 +168,35 @@ pub fn Checker.named_base(c: Checker, a: syntax.Ast, sym: u32) -> Option<u32> {
     if to != NO_SYM && c.b.syms[to].kind is .Class { .Some(to) } else { .None }
 }
 
+/// The class that the class `sym` extends, when it names one outright or is followed by one:
+/// `class A extends class {} {}`.
+priv fn Checker.plain_base(c: Checker, a: syntax.Ast, sym: u32) -> Option<u32> {
+    if c.named_base(a, sym) is .Some(to) { return .Some(to) }
+    let .Class { base: .Some(from), .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return .None }
+    let .Extends { expr, .. } = a.nodes[from].data else { return .None }
+    let at = expr
+    while a.nodes[at].data is .Paren(inner) { at = inner }
+    if a.nodes[at].data is .Class { .. } && c.b.of[at] != NO_SYM { .Some(c.b.of[at]) } else { .None }
+}
+
 pub fn Checker.extends_itself(c: Checker, a: syntax.Ast, sym: u32) -> bool {
     let at = sym
     for _ in 0..1000 {
-        let .Some(next) = c.named_base(a, at) else { return false }
+        let .Some(next) = c.plain_base(a, at) else { return false }
         if next == sym { return true }
         at = next
     }
     false
+}
+
+/// Whether what `sym` extends, step by step, comes to an expression that only its type tells of.
+priv fn Checker.may_turn(c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    let at = sym
+    for _ in 0..1000 {
+        let .Some(next) = c.plain_base(a, at) else { break }
+        at = next
+    }
+    a.nodes[c.b.syms[at].decls[0]].data is .Class { base: .Some(_), .. }
 }
 
 /// The type of what comes after `extends` in the class `sym`, without its type arguments. The
@@ -183,7 +204,7 @@ pub fn Checker.extends_itself(c: Checker, a: syntax.Ast, sym: u32) -> bool {
 pub fn Checker.base_ctor(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<u32> {
     if c.class_bases.lookup(sym) is .Some(found) {
         // Something in it asked for a member of the class, and so for what it extends.
-        if found.state is .Ctor { c.class_bases.insert(sym, Base { ctor: ANY, instance: NEVER, state: .Circular }) }
+        if found.state is .Ctor { c.mark_circular(sym) }
         return if c.t.is_any(found.ctor) { .None } else { .Some(found.ctor) }
     }
     let decl = c.b.syms[sym].decls[0]
@@ -192,7 +213,17 @@ pub fn Checker.base_ctor(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<u32>
     c.class_bases.insert(sym, Base { ctor: ANY, instance: NEVER, state: .Ctor })
     let around = c.extends_itself(a, sym)
     let before = c.begin_once()
+    c.ops.based.push(sym)
     let ctor = c.expr(a, expr, .None)
+    // TypeScript asks for the base of what it found as well. That matters where the way back here is not
+    // plain, as when a function makes a class that extends this one.
+    if !around && c.may_turn(a, sym) && c.t.kinds[ctor] is .ClassOf { sym: other, .. } { let _ = c.base_ctor(a, other) }
+    let _ = c.ops.based.pop() ?? sym
+    if c.class_bases.lookup(sym) is .Some(found) && found.state is .Known | .Args | .Done {
+        // It was typed again meanwhile, and what came out then counts.
+        c.end_once(a, from, before)
+        return if c.t.is_any(found.ctor) { .None } else { .Some(found.ctor) }
+    }
     if around || c.state_of_base(sym) is .Circular {
         ctor = ANY
         c.report(decl, 2506, "'${c.b.syms[sym].name}' is referenced directly or indirectly in its own base expression.")
@@ -200,6 +231,34 @@ pub fn Checker.base_ctor(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<u32>
     c.end_once(a, from, before)
     c.class_bases.insert(sym, Base { ctor, instance: NEVER, state: if c.t.is_any(ctor) { .Done } else { .Known } })
     if c.t.is_any(ctor) { .None } else { .Some(ctor) }
+}
+
+/// The type of what the class `sym` extends, asked for while it is being typed: when that makes the
+/// constructors of a class that hands on the type of this one, TypeScript types it once more.
+pub fn Checker.base_ctor_again(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<u32> {
+    if c.ops.making.len() == 0 || c.ops.retyped.contains(sym) { return .None }
+    let .Class { base: .Some(from), .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return .None }
+    let .Extends { expr, .. } = a.nodes[from].data else { return .None }
+    c.ops.retyped.push(sym)
+    let before = c.begin_once()
+    let ctor = c.expr(a, expr, .None)
+    c.end_once(a, from, before)
+    let _ = c.ops.retyped.pop() ?? sym
+    if !(c.state_of_base(sym) is .Ctor) { return .None }
+    c.class_bases.insert(sym, Base { ctor, instance: NEVER, state: if c.t.is_any(ctor) { .Done } else { .Known } })
+    if c.t.is_any(ctor) { .None } else { .Some(ctor) }
+}
+
+/// Marks the class `sym`, whose base is asked for while it is being typed, and all whose bases are
+/// being typed for that.
+priv fn Checker.mark_circular(mut c: Checker, sym: u32) {
+    let i = c.ops.based.len()
+    while i > 0 {
+        i -= 1
+        let at = c.ops.based[i]
+        if c.state_of_base(at) is .Ctor { c.class_bases.insert(at, Base { ctor: ANY, instance: NEVER, state: .Circular }) }
+        if at == sym { return }
+    }
 }
 
 /// Marks a class that needs its own members to know what it extends.
@@ -316,7 +375,7 @@ priv fn Checker.class_args(mut c: Checker, a: syntax.Ast, node: u32, sym: u32, g
 pub fn Checker.forget_class(mut c: Checker, sym: u32) {
     let _ = c.shapes.remove(sym)
     let _ = c.statics.remove(sym)
-    let _ = c.bases.remove(sym)
+    c.bases.remove(sym)
     let _ = c.class_bases.remove(sym)
     let _ = c.class_made.remove(sym)
 }
@@ -367,28 +426,36 @@ priv fn Checker.member_names(mut c: Checker, a: syntax.Ast, decl: u32, statics: 
             _ => { continue }
         }
         let named = c.key_name(a, key)
+        // One in brackets that TypeScript does not take there gives no member.
+        if !is_name_taken(a, key) { named = .None }
         let .Some(name) = named else {
             // One whose name is only known at run time is no property.
             c.key_kind(a, key)
             continue
         }
-        let known = if name.starts_with("@@") { c.node_ty[a.children(key)[0]] } else { c.key_written(a, key) }
+        let known = if names_symbol(name) { c.node_ty[a.children(key)[0]] } else { c.key_written(a, key) }
         if find_prop(shape, name) is .None { shape.props.push(Prop { name, ty: ANY, opt: optional, decl: m, lazy: true, readonly, key: known }) }
     }
     if !again { let _ = c.named_now.remove(place) }
     shape
 }
 
-/// Adds the index signatures the class `sym` writes to its shape, or to that of its static side.
+/// Adds the index signatures the class `sym` writes to its shape, or to that of its static side. Those
+/// of an interface of the same name are its own too. Of two for the same keys the first counts.
 priv fn Checker.written_indexes(mut c: Checker, a: syntax.Ast, sym: u32, shape: u32, statics: bool) {
-    let .Class { members, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return }
-    for m in members {
-        let .MIndex { key, value, readonly, is_static: fixed } = a.nodes[m].data else { continue }
-        if fixed != statics || a.is_absent_type(key) { continue }
-        let by = c.type_node(a, key)
-        let ty = c.type_node(a, value)
-        let label = c.t.label(index_label(a, m))
-        for part in c.t.parts(by) { add_index(mut c.t.shapes[shape], Index { key: part, ty, readonly, label }) }
+    for d in c.b.syms[sym].decls.clone() {
+        let .Class { members, .. } | .Interface { members, .. } = a.nodes[d].data else { continue }
+        for m in members {
+            let .MIndex { key, value, readonly, is_static: fixed } = a.nodes[m].data else { continue }
+            if fixed != statics || a.is_absent_type(key) { continue }
+            let by = c.type_node(a, key)
+            let ty = c.type_node(a, value)
+            let label = c.t.label(index_label(a, m))
+            for part in c.sorted_parts(a, by) {
+                if shape_indexes(c.t.shapes[shape]).any({ i => i.key == part }) { continue }
+                add_index(mut c.t.shapes[shape], Index { key: part, ty, readonly, label })
+            }
+        }
     }
 }
 
@@ -405,7 +472,13 @@ pub fn Checker.class_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
         // What the interfaces of the same name add.
         let more = c.listed_shape(a, sym)
         for p in more.props {
-            if find_prop(c.t.shapes[at], p.name) is .None { c.t.shapes[at].props.push(p.clone()) }
+            let .Some(i) = find_prop(c.t.shapes[at], p.name) else {
+                c.t.shapes[at].props.push(p.clone())
+                continue
+            }
+            // Together they are one method, which may be missing when any of them says so.
+            let both = a.nodes[c.t.shapes[at].props[i].decl].data is .CMethod { .. } && a.nodes[p.decl].data is .MMethod { .. }
+            if both && p.opt { c.t.shapes[at].props[i].opt = true }
         }
         c.t.shapes[at].calls.append_copy(more.calls)
         types.append_copy(c.straight_bases(a, sym))
@@ -436,7 +509,7 @@ pub fn Checker.settled(mut c: Checker, a: syntax.Ast, shape: u32, i: u64) -> Pro
     let p = c.t.shapes[shape].props[i].clone()
     if !p.lazy { return p }
     p.lazy = false
-    if c.is_asked(p.decl) && c.told_early(a, p.decl, p.decl) is .Some(ty) {
+    if c.is_begun(p.decl) && c.told_early(a, p.decl, p.decl) is .Some(ty) {
         p.ty = ty
         return p
     }
@@ -459,10 +532,13 @@ pub fn Checker.settled(mut c: Checker, a: syntax.Ast, shape: u32, i: u64) -> Pro
             .Accessor { func, .. } if is_annotated(a, func) => c.annotated_by_itself(p.decl, p.name)
             // What its getter returns was reported.
             .Accessor { .. } | .Prop { .. } => {}
+            .Index { .. } if is_late(a, p.decl) => c.late_circle(a, p.decl)
             _ => c.circle(p.decl, 7022, "'${if key_of(a, p.decl) is .Some(key) { a.text(key) } else { p.name.clone() }}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.")
         }
         p.ty = ANY
     }
+    if !c.t.shapes[shape].props[i].lazy { return c.t.shapes[shape].props[i].clone() }
+    if a.nodes[p.decl].data is .CField { .. } { p.ty = c.as_method_before(a, p) }
     c.t.shapes[shape].props[i] = p.clone()
     p
 }
@@ -521,7 +597,8 @@ priv fn Checker.method_type(mut c: Checker, a: syntax.Ast, decl: u32, name: str)
     // Of several bodies only the first counts.
     real.truncate(1)
     let _ = whole
-    c.func_filled(place, if heads.len() > 0 { move heads } else { move real })
+    let own = if heads.len() > 0 { move heads } else { move real }
+    c.func_filled(place, if is_static(a, decl) { move own } else { c.with_interfaces(a, a.parent(decl), name, move own) })
 }
 
 priv fn Checker.accessor_type(mut c: Checker, a: syntax.Ast, decl: u32, func: u32, is_get: bool) -> u32 {
@@ -681,10 +758,23 @@ pub fn Checker.class_news(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
         if a.nodes[func].data is .Func { body: .Some(_), .. } { real.push(sig) } else { heads.push(sig) }
     }
     let out = if heads.len() > 0 { heads.clone() } else { real.clone() }
+    let early = false
     if out.len() == 0 {
-        if c.class_base(a, sym) is .Some(from) {
+        if c.ops.making.contains(sym) {
+            // What it hands to the class it extends asks for its constructors, which are made with
+            // that: it has none yet. Nothing that is told of the class now is kept.
+            c.ops.looped += 1
+            c.r.now.vague = true
+            return []
+        }
+        c.ops.making.push(sym)
+        // The same, but for what the class extends: TypeScript reads what it hands on once more.
+        early = c.state_of_base(sym) is .Args
+        let above: Option<Base> = if early { c.class_bases.lookup(sym) } else { c.class_base(a, sym) }
+        if above is .Some(from) {
             for s in c.extended_news(a, base ?? decl, from) { out.push(c.t.sig(c.t.sigs[s].clone())) }
         }
+        let _ = c.ops.making.pop() ?? sym
         if out.len() == 0 {
             out.push(c.t.sig(Sig { type_params: [], params: [], ret: instance, pending: false, guard: .None, node: decl, is_method: false }))
         }
@@ -698,7 +788,12 @@ pub fn Checker.class_news(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
         c.t.sigs[s].is_method = false
         c.t.sigs[s].is_abstract = mods.is_abstract
     }
-    c.class_made.insert(sym, out.clone())
+    if early {
+        c.ops.looped += 1
+        c.r.now.vague = true
+    } else {
+        c.class_made.insert(sym, out.clone())
+    }
     out
 }
 

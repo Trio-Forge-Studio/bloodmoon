@@ -231,8 +231,8 @@ priv fn Loader.find_types(mut l: Loader, name: str, from: str) -> Option<str> ne
     let dir = if l.options.keeps_links { rojo.normalize(from) } else { l.real_dir(from) }
     loop {
         let modules = std.path.join(dir, "node_modules")
-        if file_or_dir(std.path.join(modules, name)) is .Some(found) { return .Some(found) }
-        if file_or_dir(std.path.join(modules, "@types/${mangled(name)}")) is .Some(found) { return .Some(found) }
+        if in_package(modules, name) is .Some(found) { return .Some(found) }
+        if in_package(std.path.join(modules, "@types"), mangled(name)) is .Some(found) { return .Some(found) }
         let up = rojo.above(dir)
         if up == dir { return .None }
         dir = move up
@@ -246,14 +246,20 @@ priv fn mangled(name: str) -> str { if name.starts_with("@") { name[1..].clone()
 priv fn file_or_dir(path: str) -> Option<str> needs { std.sys.Fs } {
     if with_extension(path) is .Some(found) { return .Some(found) }
     if !is_dir(path) { return .None }
-    if read(std.path.join(path, "package.json")) is .Some(about) && types_field(about) is .Some(entry) {
-        let to = rojo.normalize(std.path.join(path, entry))
-        if entry.ends_with(".d.ts") && is_file(to) { return .Some(to) }
-        // It may name a source, though nothing else here does.
-        if as_source(without_script_extension(to)) is .Some(found) { return .Some(found) }
-        if as_source(std.path.join(to, "index")) is .Some(found) { return .Some(found) }
+    if read(std.path.join(path, "package.json")) is .Some(about) {
+        let entry = types_field(about)
+        if about.contains("typesVersions") && main_by_version(path, about, entry) is .Some(found) { return found }
+        if entry is .Some(to) && entry_file(rojo.normalize(std.path.join(path, to))) is .Some(found) { return .Some(found) }
     }
     with_extension(std.path.join(path, "index"))
+}
+
+/// The declarations at `to`, which a `package.json` names.
+priv fn entry_file(to: str) -> Option<str> needs { std.sys.Fs } {
+    if to.ends_with(".d.ts") && is_file(to) { return .Some(to.clone()) }
+    // It may name a source, though nothing else here does.
+    if as_source(without_script_extension(to)) is .Some(found) { return .Some(found) }
+    as_source(std.path.join(to, "index"))
 }
 
 priv fn as_source(path: str) -> Option<str> needs { std.sys.Fs } {
@@ -306,7 +312,8 @@ priv fn may_open(text: str, word: str) -> bool {
         let at = text.find_from(word, from) catch { NotFound { .. } => { return false } }
         let i = at
         while i > 0 && text.byte(i - 1) is ' ' | '\t' { i -= 1 }
-        if i == 0 || text.byte(i - 1) is '\n' | '\r' | ';' | '}' | '/' { return true }
+        // The bytes from 128 on may be a line break or a space of Unicode, or the mark a file begins with.
+        if i == 0 || text.byte(i - 1) is '\n' | '\r' | ';' | '}' | '/' | '\x0b' | '\x0c' || text.byte(i - 1) >= 128 { return true }
         from = at + word.len()
     }
 }

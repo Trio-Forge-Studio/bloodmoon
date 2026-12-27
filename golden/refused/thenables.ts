@@ -15,3 +15,7 @@ let g: Awaited<PromiseLike<number>> = "a"; async function f(): Promise<PromiseLi
 new Promise<number>(r => r(1)).then(v => { const n: 1 = v; return like; }); // wording: how the parameter is shown
 declare const pick: PromiseLike<number> | PromiseLike<string> | undefined; async function f() { const n: 1 = await pick; } if (like) { print(1); }
 class Sub extends Promise<number> { more = 1; } declare const sub: Sub; async function f() { const n: 1 = await sub; }
+declare const x: { then(): void } | undefined; async function f() { return await x; }
+declare const x: { then(): void } | { then(n: 1): void }; async function f() { return await x; }
+declare const x: { then(): void } | { then(n: 1): void }; async function f() { return [await x]; }
+declare const x: { then(): void } | { then(n: 1): void }; const f = async () => await x;

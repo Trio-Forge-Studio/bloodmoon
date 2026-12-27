@@ -33,6 +33,17 @@ priv fn Checker.stays_empty(c: Checker, a: syntax.Ast, sym: u32) -> bool {
     a.nodes[c.b.syms[sym].decls[0]].data is .Decl { init: .None, definite: false, .. } && c.is_mutable(a, sym) && !c.fl.g.given.contains(sym)
 }
 
+/// The name in the declaration of the variable that `id` names, or in the import it comes by.
+priv fn Checker.declared_name(c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    let sym = c.own_symbol(id)
+    let decl = c.b.syms[sym].decls[0]
+    match a.nodes[decl].data {
+        .Decl { name, .. } | .Specifier { name, .. } | .ImportRequire { name, .. } => .Some(name)
+        .Import { .. } => .Some(import_name(a, decl, c.b.syms[sym].name))
+        _ => .None
+    }
+}
+
 /// The type of the identifier `id` where it stands.
 pub fn Checker.identifier(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u32>) -> u32 {
     let sym = c.b.of[id]
@@ -42,7 +53,7 @@ pub fn Checker.identifier(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
     let decl = c.b.syms[sym].decls[0]
     let kind = c.b.syms[sym].kind
     let lib = c.b.syms[sym].lib
-    let name = c.b.syms[sym].name.clone()
+    let name = c.b.syms[c.own_symbol(id)].name.clone()
     c.too_early(a, id, sym)
     if c.in_own_pattern(a, id, sym) { return ANY }
     let raw = c.symbol_type(a, sym)
@@ -52,6 +63,8 @@ pub fn Checker.identifier(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
     let use_ = target_of(a, id)
     // The binder reports the assignment.
     if use_ != Assigned.No && kind is .Const { return ANY }
+    // Nor is `globalThis` a variable, which a test could say more of.
+    if sym == c.b.global_this { return raw }
     if use_ == Assigned.Definite { return c.settled_auto(if is_like_update(a, id) { c.base_literal(raw) } else { raw }) }
     let ty = c.read_as(a, id, raw, wanted)
     let root = root_of(a, decl)
@@ -64,7 +77,8 @@ pub fn Checker.identifier(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
     while around != home && fixed && sees_out(a, around) { around = home_of(a, around) }
     let auto = raw == AUTO || raw == c.auto_array
     let forced = a.nodes[a.parent(id)].data is .NonNull(_)
-    let has_value = is_param || (outer && !c.stays_empty(a, sym)) || forced || lib || in_same_pattern(a, id, root) || a.nodes[decl].data is .ImportAlias { .. } || is_ambient(a, root) || is_definite(a, decl)
+    // What is imported has its value, to TypeScript.
+    let has_value = is_param || c.b.uses.contains(id) || (outer && !c.stays_empty(a, sym)) || forced || lib || in_same_pattern(a, id, root) || a.nodes[decl].data is .ImportAlias { .. } || is_ambient(a, root) || is_definite(a, decl)
     if !auto && !has_value { has_value = ty == VOID || ty == UNKNOWN || c.t.kinds[ty] is .Any || in_type_query(a, id) || never_runs(a, id) }
     let initial = if auto && forced {
         UNDEFINED
@@ -86,9 +100,7 @@ pub fn Checker.identifier(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
             let whole = c.t.show(found)
             // A loop that is not worked out yet may find another array in the end, but TypeScript has said it by then.
             if !c.unsure() || (found == c.auto_array && c.i.patterns.len() == 0) {
-                if a.nodes[decl].data is .Decl { name: declared, .. } {
-                    c.report(declared, 7034, "Variable '$name' implicitly has type '$whole' in some locations where its type cannot be determined.")
-                }
+                if c.declared_name(a, id) is .Some(declared) { c.report(declared, 7034, "Variable '$name' implicitly has type '$whole' in some locations where its type cannot be determined.") }
                 c.report(id, 7005, "Variable '$name' implicitly has an '$whole' type.")
             }
             return c.settled_auto(found)
