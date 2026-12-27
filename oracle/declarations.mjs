@@ -4,8 +4,8 @@
 //
 // The last form prints where `bloodmoon --declarations FILE.ts` differs from the first form, for
 // the given files or for every fixture in golden/ and golden/declarations/. The exit code is 1 when one differs or is
-// refused that oracle/known.txt does not name, or when that names one that is right. It runs ../bloodmoon.exe, or
-// $BLOODMOON: build it first with `blood build --dev -o bloodmoon.exe`.
+// refused that oracle/known.txt does not name, or when that names one that is right. One that TypeScript refuses with the
+// same errors counts as the same. It runs ../bloodmoon.exe, or $BLOODMOON: build it first with `blood build --dev -o bloodmoon.exe`.
 //
 // Of a FILE.d.ts it is what roblox-ts puts in the output of a project that has declarations.
 import "../oracle-7/on-six.mjs";
@@ -71,6 +71,11 @@ for (const file of files) {
 		continue;
 	}
 	const run = spawnSync(exe, ["--project", here, "--declarations", file], { encoding: "utf8", maxBuffer: 1 << 28 });
+	const codes = text => [...text.matchAll(/^(?:.*: )?error (TS\d+): /gm)].map(m => m[1]).join(" ");
+	if (run.status !== 0 && codes(theirs) !== "" && codes(theirs) === codes(run.stderr)) {
+		same += 1;
+		continue;
+	}
 	if (run.status !== 0) {
 		console.log(`# ${name}: refused\n${(run.stderr || String(run.error)).trim().split("\n").map(l => `  ${l}`).join("\n")}`);
 		refused += 1;

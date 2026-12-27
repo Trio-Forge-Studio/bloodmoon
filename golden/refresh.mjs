@@ -1,4 +1,5 @@
 // node golden/refresh.mjs [NAME...]
+// node golden/refresh.mjs --luau          only the Luau of the fixtures, golden/*.luau, and golden/library.txt
 // Rewrites the expected files with what the judge says (`oracle-7/judge.mjs`): the errors of TypeScript 7.1.2, and the Luau, the
 // `.d.ts` files and the refusals of stock roblox-ts 3.0.0-dev-d850993 on TypeScript 6.0.3 with the order of 7.1.2.
 // Run `node oracle/setup.mjs` and `node oracle-7/setup.mjs` once before. NAMEs leave the rest, and the whole projects, as they are.
@@ -14,7 +15,8 @@ const here = import.meta.dirname;
 const src = path.join(project, "src");
 const cli = path.join(project, "node_modules/roblox-ts/out/CLI/cli.js");
 if (!fs.existsSync(cli)) throw new Error("run `node oracle/setup.mjs` first");
-const only = process.argv.slice(2);
+const luau = process.argv.includes("--luau");
+const only = process.argv.slice(2).filter(a => a !== "--luau");
 const isSource = f => /(?<!\.d)\.tsx?$/.test(f) && (only.length === 0 || only.includes(path.parse(f).name));
 
 // The declaration files of the packages alone, in TypeScript's order. This process has 6.0.3 for `typescript` too.
@@ -52,7 +54,7 @@ if (fixtures.length > 0) {
 // The format is described in golden_tests.blood.
 const texts = {};
 const cases = {};
-for (const f of fs.readdirSync(`${here}/refused`).filter(isSource)) {
+for (const f of luau ? [] : fs.readdirSync(`${here}/refused`).filter(isSource)) {
 	const { name, ext } = path.parse(f);
 	const text = fs.readFileSync(`${here}/refused/${f}`, "utf8");
 	const cut = text.indexOf("// ---\n");
@@ -86,7 +88,7 @@ for (const name in cases) {
 }
 
 // The declarations TypeScript writes, and their source maps. Then the whole projects, which are built in a folder of their own.
-for (const [script, ...args] of only.length === 0 ? [["oracle/declarations.mjs", "--write"], ["oracle/maps.mjs", "--write"], ["golden/projects.mjs"]] : []) {
+for (const [script, ...args] of only.length === 0 && !luau ? [["oracle/declarations.mjs", "--write"], ["oracle/maps.mjs", "--write"], ["golden/projects.mjs"]] : []) {
 	const written = spawnSync(process.execPath, [path.join(here, "..", script), ...args], { stdio: "inherit" });
 	if (written.status !== 0) throw new Error(`${script} failed`);
 }
