@@ -1,0 +1,73 @@
+// Translated from Flamework's transformer (MIT, (c) 2021 Flamework), and changed.
+namespace flamework
+
+// Which builds of others a program takes up: Flamework looks for `flamework.build` above every file,
+// and so finds also one that is not of a package, as that of a project around this one.
+
+/// A build that is not the project's own.
+pub struct Dep {
+    pub folder: str
+    /// The folder inside the project, even when it is a link to one elsewhere.
+    pub module: str
+    pub build: Build
+}
+
+/// The folders whose `flamework.build` a program of `files` takes up, in the order they are found: from each file
+/// the nearest, up to four folders above its own, unless that is the one in `own`.
+pub fn build_folders(files: Vec<str>, own: str) -> Vec<str> needs { std.sys.Fs } {
+    let holds: Map<str, bool> = Map.new()
+    let begun: Set<str> = Set.new()
+    let found: Set<str> = Set.new()
+    let mine = rojo.key(rojo.normalize(own.replace("\\", "/")))
+    for file in files {
+        let dir = rojo.above(rojo.normalize(file.replace("\\", "/")))
+        if !begun.insert(dir.clone()) { continue }
+        for _ in 0..5 {
+            if !holds.contains(dir) { holds.insert(dir.clone(), there(std.path.join(dir, "flamework.build"))) }
+            if holds.lookup(dir) ?? false {
+                if rojo.key(dir) != mine { let _ = found.insert(dir.clone()) }
+                break
+            }
+            dir = rojo.above(dir)
+        }
+    }
+    [dir.clone() for dir in found.items_view()]
+}
+
+/// Reads the builds that the files of the program lead to.
+pub fn Home.find_builds(h: Home, mut p: Project, files: Vec<str>) needs { std.sys.Fs } fails { Refused } {
+    for folder in build_folders(files, h.dir) {
+        let build = Build.read(text_of(std.path.join(folder, "flamework.build"))?)?
+        p.deps.push(Dep { folder: folder.clone(), module: h.inside_project(folder), build: move build })
+    }
+}
+
+/// The folder of a build by the name of the package it is in, for one outside of the project.
+priv fn Home.inside_project(h: Home, folder: str) -> str needs { std.sys.Fs } {
+    if rojo.is_under(folder, h.root) { return folder.clone() }
+    let .Some(dir) = package_dir(std.path.join(folder, "flamework.build")) else { return folder.clone() }
+    let name = package_name(dir) catch { Refused { .. } => return folder.clone() }
+    let module = rojo.join(h.root, "node_modules/$name")
+    if dir == folder { module } else { rojo.join(module, rojo.relative(dir, folder)) }
+}
+
+/// The build that speaks for a file which is not of the program: the first that was found above it, and not the nearest.
+pub fn Project.build_over(p: Project, path: str) -> Option<u64> {
+    for i in 0..p.deps.len() {
+        if rojo.is_under(path, p.deps[i].folder) { return .Some(i) }
+    }
+    .None
+}
+
+test "builds are found above the files of a program, in their order" {
+    provide { std.sys.MemFs } {
+        for dir in ["/all", "/all/game", "/all/game/node_modules/@me/lib", "/far"] { put("$dir/flamework.build", "{}")? }
+        let lib = "/all/game/node_modules/@me/lib/out/index.d.ts"
+        let holder = "/all/game/node_modules/@me/lib"
+        assert build_folders([lib.clone()], "/all/game") == [holder.clone()]
+        assert build_folders(["/all/game/src/a.ts", lib.clone()], "/all/game") == [holder.clone()]
+        // Without a build of its own yet, the project finds that of the folder around it.
+        assert build_folders(["/all/place/src/a.ts", lib.clone(), "/all/place/src/b.ts"], "/all/place") == ["/all", holder.clone()]
+        assert build_folders(["/far/1/2/3/4/a.ts"], "/") == ["/far"] && build_folders(["/far/1/2/3/4/5/a.ts"], "/").len() == 0
+    }
+}

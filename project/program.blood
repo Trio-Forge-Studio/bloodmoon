@@ -18,6 +18,8 @@ pub struct Program {
     priv shown: Option<Map<str, str>> = .None
     /// The sources that only packages lead to; see `outside.blood`.
     pub outside: Set<str> = Set.new()
+    /// By path that a package was found at through a link: where it really is.
+    pub behind: Map<str, str> = Map.new()
     /// By file that was left out: why it cannot be read.
     pub unread: Map<str, str> = Map.new()
     /// What was known of files that are there without a tree, and of others.
@@ -169,7 +171,13 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
         }
     }
     let shown: Map<str, str> = Map.new()
+    let behind: Map<str, str> = Map.new()
     for l in r.links {
+        if l.to.real != l.to.shown && !behind.contains(l.to.shown) {
+            let real = r.finder.disk.real_path(l.to.shown)
+            // It can also be a copy that another one stands for, or a name in other letters.
+            if std.text.ascii_lower_str(real) != std.text.ascii_lower_str(l.to.shown) { behind.insert(l.to.shown.clone(), move real) }
+        }
         let at = r.index.lookup(l.from) ?? 0
         if r.index.lookup(l.to.real) is .Some(to) { r.ast.files[at].links.insert(l.name.clone(), to) }
         shown.insert("${l.from}\n${l.name}", l.to.shown.clone())
@@ -182,7 +190,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     }
     let turns = turns_from(above, listed, r.order, c.is_direct())
     finder = move r.finder
-    Program { ast: move r.ast, order: move r.order, turns: move turns, listed: move listed, leads: move above, problems: move r.problems, shown: .Some(move shown), outside: move outside, unread: move r.unread, leaving: move r.leaving, copies: move r.copies.others, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
+    Program { ast: move r.ast, order: move r.order, turns: move turns, listed: move listed, leads: move above, problems: move r.problems, shown: .Some(move shown), outside: move outside, behind: move behind, unread: move r.unread, leaving: move r.leaving, copies: move r.copies.others, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
 }
 
 priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {

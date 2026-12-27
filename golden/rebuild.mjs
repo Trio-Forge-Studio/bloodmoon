@@ -1,4 +1,4 @@
-// node golden/rebuild.mjs EXE [--watch] [--polling] [--cases] [--steps N] [--seed N] [NAME...]
+// node golden/rebuild.mjs EXE [--watch] [--polling] [--cases] [--planned] [--steps N] [--seed N] [NAME...]
 // A NAME with a slash in it is the folder of another project, whose packages stay as they are.
 // Holds that a build which may lean on the last one leaves what a full build does. Two copies of
 // each project of golden/projects get the same random edits; EXE builds both after each, one of
@@ -7,7 +7,8 @@
 // in the order of a full build then; golden/edits.mjs holds that. Here that order is left out, and
 // of flamework.build, which keeps what is no more, only what both have counts.
 // With --watch, one EXE that goes on watching builds the first copy instead. With --cases, the edits
-// are the cases of `cases.txt`, one after the other, with the project as it was in between.
+// are the cases of `cases.txt`, one after the other, with the project as it was in between. With --planned,
+// they are those of `planned`, which this script once judged wrongly.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -29,15 +30,26 @@ const watches = polls || args.includes("--watch");
 if (args.includes("--watch")) args.splice(args.indexOf("--watch"), 1);
 const goesByCase = args.includes("--cases");
 if (goesByCase) args.splice(args.indexOf("--cases"), 1);
+const goesByPlan = args.includes("--planned");
+if (goesByPlan) args.splice(args.indexOf("--planned"), 1);
 const steps = option("--steps", 60);
 const seed = option("--seed", 1);
 const [given, ...only] = args;
 if (given === undefined) throw new Error("name the compiler to run");
 const exe = path.resolve(given);
 
+/** By project: edits, what they do to either copy, and with which words the build after them comes. */
+const planned = {
+	// A build of nothing writes nothing, but takes the old output away.
+	declaration_order: [["remove the only source", side => fs.rmSync(path.join(side, "src/index.ts")), "--noInclude"]],
+	// No build writes this file, whatever it says.
+	linked_sources: [["add to a declaration beside output", side => fs.appendFileSync(path.join(side, "libs/hidden/out/index.d.ts"), "\n")]],
+};
 let isOther = false;
 /** Declarations that a project or one of its cases comes with where output lies, by path and text: a build reads them. */
 let declared = new Set();
+/** The paths of these. */
+let brought = [];
 /** The environment variables that the project asks for. */
 let variables = {};
 const { below, pick, restart } = random(0);
@@ -140,7 +152,7 @@ const placed = f => f.replace(/^dot-(?=env$|git\/)/, ".");
 const isWritten = f => isMade(f) && /\.(luau|lua|d\.ts|d\.ts\.map)$/.test(f);
 /**
  * A full build in `dir` without what earlier ones wrote, so that a file they all lose is missed. What
- * was in a folder that this one writes nothing to comes back.
+ * was in a folder that this one writes nothing to comes back, and another full build takes away what has to go.
  */
 function runClean(dir, words) {
 	const all = files(dir);
@@ -166,10 +178,14 @@ function runClean(dir, words) {
 	// or its settings lead elsewhere: another output, no files of its own, no reference to that project any more.
 	const place = f => f.match(/^.*?(^|\/)(out|include|dist|build|runtime)\//)[0];
 	const wrote = new Set([...after.keys()].filter(f => isWritten(f) && !stays(f)).map(place));
-	for (const [f, text] of before) {
-		if (after.has(f) || wrote.has(place(f))) continue;
+	const back = before.filter(([f]) => !after.has(f) && !wrote.has(place(f)));
+	for (const [f, text] of back) {
 		fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
 		fs.writeFileSync(path.join(dir, f), text, "latin1");
+	}
+	if (back.length > 0 && said.startsWith("0\n")) {
+		fs.rmSync(path.join(dir, "node_modules/.cache"), { recursive: true, force: true });
+		run(dir, words);
 	}
 	return said;
 }
@@ -420,7 +436,8 @@ function edit(dir, first, cases, n, isWrong, given) {
 }
 
 let wrong = 0;
-for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
+for (const name of only.length > 0 ? only : goesByPlan ? Object.keys(planned) : fs.readdirSync(here)) {
+	if (goesByPlan && planned[name] === undefined) throw new Error(`nothing is planned for ${name}`);
 	isOther = /[\\/]/.test(name);
 	const project = isOther ? path.resolve(name) : path.join(here, name, "project");
 	restart(seed);
@@ -456,7 +473,9 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		return { title: title.trim(), files: rest.map(f => [placed(f.slice(0, f.indexOf("\n"))), f.slice(f.indexOf("\n") + 1)]).filter(([f]) => f !== "args.txt") };
 	});
 	const come = [...(isOther ? [] : files(project)), ...cases.flatMap(one => one.files)];
-	declared = new Set(come.filter(([f]) => isMade(f) && f.endsWith(".d.ts")).map(([f, text]) => `${f}\n${text}`));
+	const cameWith = come.filter(([f]) => isMade(f) && f.endsWith(".d.ts"));
+	declared = new Set(cameWith.map(([f, text]) => `${f}\n${text}`));
+	brought = [...new Set(cameWith.map(([f]) => f))];
 	if (cases.length === 0) cases.push({ title: "none", files: [] });
 	const watcher = watches ? new Watcher(again, usual, path.join(temp, "log")) : undefined;
 	await watcher?.rest();
@@ -466,12 +485,17 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	let isWrong = false;
 	const build = path.join(again, "flamework.build");
 	let left = fs.existsSync(build) ? fs.readFileSync(build) : undefined;
-	for (let n = 1; n <= (goesByCase ? 2 * cases.length : steps); n++) {
-		const [what, apply] = edit(again, first, cases, n, isWrong, told);
-		const words = !watches && below(8) === 0 ? [...usual, pick(["--json", "--noInclude", "--luau=false"])] : usual;
+	const plan = goesByPlan ? planned[name] : undefined;
+	for (let n = 1; n <= (plan?.length ?? (goesByCase ? 2 * cases.length : steps)); n++) {
+		const [what, apply, word] = plan?.[n - 1] ?? edit(again, first, cases, n, isWrong, told);
+		const words = watches ? usual : word !== undefined ? [...usual, word] : !goesByPlan && below(8) === 0 ? [...usual, pick(["--json", "--noInclude", "--luau=false"])] : usual;
 		past.push(`${what}${words === usual ? "" : ` with ${words.at(-1)}`}`);
 		const changed = watches && files(again);
+		const texts = () => brought.map(f => (fs.existsSync(path.join(again, f)) ? fs.readFileSync(path.join(again, f), "latin1") : undefined));
+		const old = texts();
 		sides.forEach(apply);
+		// With another text it is still none that a build wrote.
+		texts().forEach((text, i) => text !== undefined && text !== old[i] && declared.add(`${brought[i]}\n${text}`));
 		// One that watches goes on from this file, as roblox-ts does, and refuses another version of it. A full build
 		// does not read it without `incremental`. There it stays as the last one that was right left it, or goes.
 		const settings = path.join(again, "tsconfig.json");
