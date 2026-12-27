@@ -49,7 +49,7 @@ and the Luau while you type. Tests that need the real Roblox run in Studio.
   imports or, after an update, the type declarations of a package. Files that use it could keep their old Luau. After an update of a package,
   new errors could also go unreported. 0.1.0-alpha.4 to 0.1.0-alpha.8 have this fault. The first build with 0.1.0-alpha.9 puts such files
   right. With those versions, delete the output folder and build again. Without `incremental`, starting `--watch` again is enough. Building
-  once more is not.
+  once more is not. In such a project, the build after an update of a package now makes everything anew, and takes about as long as a full one.
 - **`keyof` of a list or a tuple, and a spread of one, are right also where the code that uses them is read before the types.** That
   is so when it stands above them in the file, and can be so when two files import each other, wherever the types stand there. With
   `type Pair = [number, 4]; type Key = keyof Pair;` below it, `const key: Key = "size"` was refused with TS2322, "not assignable to
