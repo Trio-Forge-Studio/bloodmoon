@@ -116,8 +116,9 @@ pub fn Parser.inside(p: Parser, i: u64, end: u64) -> str {
     // One that is never closed can be shorter than its marks.
     if p.toks[i].end.to_u64() < from + end { return "" }
     let to = p.toks[i].end.to_u64()
-    // One that the end of the file cuts off has no quote there.
-    if end == 1 && to == p.src.len() && !(p.src.byte(to - 1) is '`' | '"' | '\'') { return p.src[from..to].clone() }
+    // One that nothing closes has no quote there.
+    let last = p.src.byte(to - 1)
+    if end == 1 && (if p.toks[i].tok is .Str { last != p.src.byte(from - 1) } else { to == p.src.len() && last != '`' }) { return p.src[from..to].clone() }
     p.src[from..to - end].clone()
 }
 
@@ -1167,18 +1168,34 @@ pub fn Parser.literal(mut p: Parser) -> u32 {
     let from = p.pos
     p.pos += 1
     if p.toks[from].tok is .Num { return p.finish(from, .Num(p.text_at(from))) }
-    p.escapes(from, 1)
+    p.escapes(from)
     p.finish(from, .Str(p.inside(from, 1)))
 }
 
-/// Reports the escapes in token `i` that mean nothing. `end` is how long the mark at its end is.
-pub fn Parser.escapes(mut p: Parser, i: u64, end: u64) {
+/// Reports the escapes in token `i` that mean nothing.
+pub fn Parser.escapes(mut p: Parser, i: u64) {
     let from = p.toks[i].start.to_u64()
     let to = p.toks[i].end.to_u64()
-    if !p.src[from..to].contains("\\") || to < from + 1 + end { return }
+    if !p.src[from..to].contains("\\") { return }
+    // The scanner has reported those of a string that nothing closes.
+    if p.toks[i].tok is .Str && p.src.byte(to - 1) != p.src.byte(from) { return }
     let found: Vec<Wrong> = []
-    check_escapes(p.src, from + 1, to - end, mut found)
+    check_escapes(p.src, from, to, mut found)
+    if found.len() == 0 { return }
+    p.reach(p.pos)
+    // At the end of a template that nothing closes, TypeScript reads the escapes before it looks for more.
+    let count = p.problems.len()
+    let is_open = p.toks[i].tok is .TplTail && to == p.src.len() && count > 0 && p.problems[count - 1].code == 1160
+    if is_open { p.problems.truncate(count - 1) }
     for w in found { p.error_at(w.start, w.end, w.code, w.text) }
+    if is_open { p.error_at(to.to_u32(), to.to_u32(), 1160, "Unterminated template literal.") }
+}
+
+/// The same for the template that began at token `from` and was just read.
+pub fn Parser.template_escapes(mut p: Parser, from: u64) {
+    for i in from..p.pos {
+        if p.toks[i].tok is .TplHead | .TplMid | .TplTail { p.escapes(i) }
+    }
 }
 
 pub fn Parser.template(mut p: Parser) -> u32 fails { Syntax } {
@@ -1271,14 +1288,12 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         .Num | .Str => { return p.literal() }
         .TplWhole => {
             p.pos += 1
-            p.escapes(from, 1)
+            p.escapes(from)
             return p.finish(from, .TplText(p.inside(from, 1)))
         }
         .TplHead => {
             let id = p.template()?
-            for i in from..p.pos {
-                if p.toks[i].tok is .TplHead | .TplMid { p.escapes(i, 2) } else if p.toks[i].tok is .TplTail { p.escapes(i, 1) }
-            }
+            p.template_escapes(from)
             return id
         }
         .LParen => {
@@ -1426,4 +1441,16 @@ priv fn wrong_in(text: str) -> str fails { Syntax } {
 
 test "a missing semicolon does not end the file" {
     assert wrong_in("let a = 1 let b = 2 let c")? == "10 1005, 14 1005, 20 1005, 24 1005"
+}
+
+test "an escape that the end of the file cuts off is said before the text that is open" {
+    assert wrong_in("let a = \"\\u{67")? == "14 1126"
+    assert wrong_in("let a = \"\\u{110000")? == "12 1198, 18 1126"
+    assert wrong_in("let a = \"\\u12")? == "13 1125"
+    assert wrong_in("let a = \"b\\")? == "11 1126"
+    assert wrong_in("let a = `\\u{67")? == "14 1160"
+    assert wrong_in("let a = `\\")? == "10 1126"
+    assert wrong_in("let a = `$${1}\\u{67")? == "18 1126"
+    assert wrong_in("tag`")? == "4 1160"
+    assert wrong_in("tag`a")? == "5 1160"
 }
