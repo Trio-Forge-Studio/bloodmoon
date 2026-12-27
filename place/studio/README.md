@@ -17,6 +17,7 @@ What it does and the protocol are in [docs/studio.md](../../docs/studio.md). Thi
 | `luau/memory.luau` | Which projects a person has let into a place |
 | `luau/view.luau`, `luau/window.luau` | What the window says, and how it draws that |
 | `files.blood` | A copy of the Luau for the program. `node place/studio/copy.mjs` writes it, after each change of the Luau |
+| `tests/speed.luau` | `lune run place/studio/tests/speed [SCRIPTS] [KILOBYTES]`: how long it takes with a large game, and the longest time Studio would stand still |
 | `plugin.blood` | `plugin_file`: the file for Studio's plugin folder |
 | `tests/` | `node place/studio/test.mjs [TEXT]` runs the tests, in Lune 0.11.0, and says whether `files.blood` is old |
 | `tests/live.mjs` | `node place/studio/tests/live.mjs PROGRAM [NAME...]`: the plugin in Lune with the real program, against what `pack` makes of the same folder |
