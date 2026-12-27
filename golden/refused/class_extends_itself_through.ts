@@ -10,10 +10,10 @@ declare const M: new () => E & { z: 1 }; class D extends M { y = 1 } class E ext
 declare const M: new () => E; class D extends M { y = 1 } class E extends D { } new D().z;
 declare const M: new () => I; interface I extends D { } class D extends M { y = 1 } new D().z;
 declare const M: new () => I & { z: 1 }; interface I extends D { } class D extends M { y = 1 } new D().z;
-declare function mix<T extends new (...a: any[]) => object>(b: T): T & (new () => D); class A { a = 1 } class D extends mix(A) { y = 1 } new D().z;
+declare function mix<T extends new (...a: any[]) => object>(b: T): T & (new () => D); class A { a = 1 } class D extends mix(A) { y = 1 } new D().z; // differs: that the constructors of an intersection make different types is said first
 declare function mix<T>(): new () => T & { z: 1 }; class D extends mix<D>() { y = 1 } new D().z;
 declare function mix<T>(): new () => Partial<T>; class D extends mix<D>() { y = 1 } new D().z;
-declare function mix<T>(): new () => Pick<T, keyof T>; class D extends mix<D>() { y = 1 } new D().z;
+declare function mix<T>(): new () => Pick<T, keyof T>; class D extends mix<D>() { y = 1 } new D().z; // differs: that `Pick` asks for the keys of the class it is a base of is not said, but `z` is missed
 declare const M: new <S>() => S & { z: 1 }; class D<T> extends M<D<T>> { y!: T } new D<string>().z;
 declare const M: new <S>() => S & { z: 1 }; class D<T> extends M<D<D<T>>> { y!: T } new D<string>().z;
 declare const M: new <S>() => S; class D<T> extends M<D<D<T>>> { y!: T } new D<string>().z;

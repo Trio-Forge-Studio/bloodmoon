@@ -22,11 +22,11 @@ interface Own extends Base<`a${keyof Own}`> { k: 1 }⏎declare const own: Own; c
 // ---
 interface Own extends Base<Two> { k: 1 }⏎interface Two extends Base<R<Own>> { }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
 // ---
-interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Base<R<Own>> { }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: the bases of Two are asked for first here, so it is the one without `tag`
+interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Base<R<Own>> { }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
 // ---
-interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Own { }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: Two, which only leads there by name, is not told
+interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Own { }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
 // ---
-interface Two extends Own { }⏎interface Own extends Base<R<Two>> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: Two, which only leads there by name, is not told
+interface Two extends Own { }⏎interface Own extends Base<R<Two>> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
 // ---
 interface Own extends Base<R<Own>> { k: 1 }⏎interface Own { l: 2 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
 // ---
@@ -62,7 +62,7 @@ interface Own extends Base<Own extends Base<infer U> ? U : 1> { k: 1 }⏎declare
 // ---
 interface Own<T> extends Base<R<Own<T>>> { k: T }⏎declare const own: Own<1>; const a: 99 = own; const z: 99 = own.tag;
 // ---
-interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Base<R<Own>> { }⏎declare const two: Two; const z: 99 = two.tag; // differs: the bases of Two are asked for first here, so it is the one without `tag`
+interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Base<R<Own>> { }⏎declare const two: Two; const z: 99 = two.tag;
 // ---
 interface One extends Base<R<Two>> { k: 1 }⏎interface Two extends Base<R<Three>> { k: 1 }⏎interface Three extends Base<R<Two>> { }⏎declare const all: [One, Two, Three]; const x: 97 = all[0].tag; const y: 98 = all[1].tag; const z: 99 = all[2].tag;
 // ---
@@ -82,7 +82,7 @@ declare const own: Own; const z: { tag: 99 } = own;⏎interface Own extends Base
 // ---
 declare const own: Sub; const z: 99 = own.tag;⏎interface Own extends Base<R<Own>> { k: 1 }⏎interface Sub extends Own { } declare const two: Own; const y: 99 = two.tag; // differs: Sub has what Own lost in roblox-ts, and here it has not
 // ---
-declare const own: Sub; const z: 99 = own.tag;⏎interface Own extends Base<R<Sub>> { k: 1 }⏎interface Sub extends Own { } declare const two: Own; const y: 99 = two.tag; // differs: Sub, which only leads there by name, is not told, and Own is the one without `tag`
+declare const own: Sub; const z: 99 = own.tag;⏎interface Own extends Base<R<Sub>> { k: 1 }⏎interface Sub extends Own { } declare const two: Own; const y: 99 = two.tag;
 // ---
 const q: Own = { k: 1 }; declare const own: Own; const y: 99 = own.tag;⏎interface Own extends Base<R<Own>> { k: 1 } // differs: a comparison with Own does not keep its bases here
 // ---
