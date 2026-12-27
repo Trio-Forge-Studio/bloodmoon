@@ -18,7 +18,8 @@ decorators, `instanceof` and `in`, mixins, and classes inside generic functions.
 have to extend another, and fields without a value. A field without a type takes what its
 constructor or a static block leaves in it. Fields and methods whose names are only known at run time
 act as an index signature. A declared class can be a function as well. A function can have properties
-that assignments next to it declare, as `f.count = 0`. As with roblox-ts, that stops when it runs: Luau cannot index a function.
+that assignments next to it declare, as `f.count = 0`, also under a constant key: `f[key] = 0`, where `key` is a name for a
+text, a number, a member of an enum or a `unique symbol`. As with roblox-ts, that stops when it runs: Luau cannot index a function.
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, also of what a package exports, `paths`,
 `rootDirs` and `rbxts`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps) and by the

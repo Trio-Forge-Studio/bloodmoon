@@ -14,6 +14,11 @@
 - An object literal that a file exports with `export default` or `export =` no longer refuses a value that has more than it. What an
   object spread copied from a class can be written to, also where the class says `readonly`. Both were false type errors.
 - `typeof E.A` of a `const enum` is the error TS2475, as with TypeScript.
+- A function gets a property under a constant key, `View[NAME] = "x"`, also when the constant is of another file, a member of an
+  enum or a symbol, and declarations have it. It was refused as TS7053. As with TypeScript, an object, a list, a function or a
+  generic call without its type arguments needs a cast there (TS7022), which `View.name = {}` does not. `f.name = void 0` gives
+  the function no property, as with TypeScript. An error that names such a function by `typeof View` no longer brings a false TS7023
+  for what the function returns.
 - With `declaration`, a type may name a whole module of another file, as `typeof import("./x")`, and what an object spread copied
   from a class or a namespace is written as fields. Both were refused.
 - A build that could not write a file, because another program held it for example, is tried again by the next one. When there was
