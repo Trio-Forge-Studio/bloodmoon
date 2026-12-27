@@ -109,11 +109,18 @@ test "the same cases are refused, for the same reasons: part 8 of 8" {
     provide { std.sys.Host } { assert misjudged(7)? == 0 }
 }
 
+test "the cases that take long are refused, for the same reasons" {
+    provide { std.sys.Host } { assert misjudged(PARTS)? == 0 }
+}
+
 /// How many tests share the cases. Each may take 30 seconds, also on a slow machine.
 const PARTS: u64 = 8
 
+/// The file whose case takes seconds, and more beside others. It has a test of its own.
+const SLOW: str = "types_crossed.ts"
+
 /// Says which cases of one part come out otherwise than their comment says, and counts them. The
-/// parts take the cases in turn, so that those of a slow file are shared out.
+/// parts take the cases in turn, so that those of a slow file are shared out. Part `PARTS` has those of `SLOW`.
 priv fn misjudged(part: u64) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, NotFound, NotInstalled } {
     let waiting = pending()?
     let wrong: u64 = 0
@@ -125,6 +132,8 @@ priv fn misjudged(part: u64) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { 
     let turn: u64 = 0
     for entry in std.sys.Fs.list("golden/refused")? {
         let .Some(name) = source_stem(entry.name) else { continue }
+        let slow = entry.name == SLOW
+        if slow != (part == PARTS) { continue }
         let source = std.sys.Fs.read_text("golden/refused/${entry.name}")?
         let said = std.sys.Fs.read_text("golden/refused/$name.txt")?
         let answers = said.lines()
@@ -134,7 +143,7 @@ priv fn misjudged(part: u64) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { 
         assert cases.len() == answers.len()
         for i in 0..cases.len() {
             turn += 1
-            if turn % PARTS != part { continue }
+            if !slow && turn % PARTS != part { continue }
             wanted.push(answers[i].clone())
             let marked = split_mark(cases[i])
             sources.push(Source { path: entry.name.clone(), text: "$shared${marked.0.replace("⏎", "\n")}\n" })
