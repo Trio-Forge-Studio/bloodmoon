@@ -7,6 +7,8 @@
   to 276 ms, with the same peak memory. Smaller rebuilds, `--cores 1` and other systems write one file after the other, as before.
   A build that fails while it writes tells of the same file as before, but some files after that one can be written already. The
   next build writes what is missing.
+- A build no longer reads its output back once it is written. On Windows, a full build of the same two games takes another 34 and 7 ms
+  less for it, 476 to 442 ms and 274 to 267 ms. Builds after an edit take as long as before.
 - More of `tsconfig.json` is followed as by roblox-ts: `importHelpers` asks for `tslib` where TypeScript does, `isolatedModules`
   refuses a `const enum` that is used before it is declared, and with `noEmit` names that JavaScript keeps for itself are no errors.
 - `import("./x")` of a module with `export =` has the members of what it exports beside a `default`, and can no longer be called or
