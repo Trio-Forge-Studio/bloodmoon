@@ -293,7 +293,7 @@ pub fn Lower.has_nothing(l: Lower, ty: u32) -> bool {
 
 pub fn Lower.maybe_part(l: Lower, part: u32, what: Is) -> bool {
     if l.c.t.is_any(part) || part == check.UNKNOWN || l.c.t.kinds[part] is .Param { .. } | .Access { .. } { return true }
-    if part == check.DEFINED || l.c.ops.bare.contains(part) || l.has_nothing(part) { return what != Is.Undefined }
+    if check.is_empty(part) || l.c.ops.bare.contains(part) || l.has_nothing(part) { return what != Is.Undefined }
     l.part_is(part, what)
 }
 
@@ -404,8 +404,10 @@ const TAKEN: [str; 27] = [
 /// Whether `id` is an element, or picks one. Without the types of a JSX library the checker
 /// calls it `any`; TypeScript has a type of its own there, which roblox-ts takes.
 priv fn is_element(a: syntax.Ast, id: u32) -> bool {
-    match a.nodes[a.skip_down(id)].data {
+    match a.nodes[id].data {
         .Jsx { .. } | .JsxFragment(_) => true
+        // A cast to `any` is refused as everywhere.
+        .Paren(inner) | .NonNull(inner) | .Satisfies { expr: inner, .. } => is_element(a, inner)
         .Cond { yes, no, .. } => is_element(a, yes) || is_element(a, no)
         .Binary { op: .And | .Or | .Nullish, left, right } => is_element(a, left) || is_element(a, right)
         _ => false
@@ -543,6 +545,7 @@ pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     }
     if l.export_slot(sym) is .Some(slot) { return slot }
     l.hoist_use(a, id, sym)
+    l.no_such_name(a, id, sym)
     l.declared(a, id)
 }
 
@@ -649,7 +652,8 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
         }
         .Paren(expr) => {
             let inner = l.expr(a, mut out, a.skip_down(expr))
-            if inner.is_simple() || inner is .Array(_) { inner } else { luau.paren(move inner) }
+            // `for (({ a } = o); ;)` asks for nothing, and `()` is no Luau.
+            if inner.is_simple() || inner is .Array(_) | .None { inner } else { luau.paren(move inner) }
         }
         .As { expr, .. } => l.expr(a, mut out, expr)
         .Satisfies { expr, .. } => l.expr(a, mut out, expr)

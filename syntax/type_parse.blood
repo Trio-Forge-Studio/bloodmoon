@@ -108,7 +108,7 @@ pub fn Parser.return_type(mut p: Parser) -> u32 fails { Syntax } {
 /// Whether a name follows the `(` here, and maybe modifiers: how many tokens are up to it.
 priv fn Parser.names_param(p: Parser) -> u64 {
     let at: u64 = 1
-    while p.word_in(at, ALL_MODIFIERS) && p.peek(at + 1) is .Word | .LBrace | .LBracket && !p.toks[p.pos + at + 1].newline { at += 1 }
+    while p.keyword(at).is_modifier() && p.peek(at + 1) is .Word | .LBrace | .LBracket && !p.toks[p.pos + at + 1].newline { at += 1 }
     if p.is_name(at) || p.peek_word(at, "this") || (at > 1 && p.peek(at) is .LBrace | .LBracket) { at } else { 0 }
 }
 
@@ -363,14 +363,14 @@ pub fn Parser.type_primary(mut p: Parser) -> u32 fails { Syntax } {
         .Word => {}
         _ => { return p.no_type() }
     }
-    let word = p.text_at(p.pos)
-    if word == "true" || word == "false" || word == "null" {
+    let word = p.toks[p.pos].word
+    if word is .True | .False | .Null {
         let expr = p.primary()?
         return p.finish(from, .TLit(expr))
     }
-    if word == "asserts" && p.names_next() { return p.return_type()? }
-    if word == "function" && p.peek(1) == Tok.LParen { return p.jsdoc_function()? }
-    if word == "typeof" {
+    if word is .Asserts && p.names_next() { return p.return_type()? }
+    if word is .Function && p.peek(1) == Tok.LParen { return p.jsdoc_function()? }
+    if word is .Typeof {
         if p.peek_word(1, "import") {
             p.pos += 1
             return p.import_type(from, true)?
@@ -382,34 +382,35 @@ pub fn Parser.type_primary(mut p: Parser) -> u32 fails { Syntax } {
         let args = p.name_args()?
         return p.finish(from, .TTypeof { expr, args: move args })
     }
-    if word == "import" { return p.import_type(from, false)? }
+    if word is .Import { return p.import_type(from, false)? }
     // The checker says where a guard may not stand.
-    if word == "this" && p.peek_word(1, "is") && !p.toks[p.pos + 1].newline { return p.return_type()? }
-    if word == "this" || word == "void" {
+    if word is .This && p.peek_word(1, "is") && !p.toks[p.pos + 1].newline { return p.return_type()? }
+    if word is .This | .Void {
         p.pos += 1
-        if word == "this" && p.at_word("is") && !p.newline() {
+        if word is .This && p.at_word("is") && !p.newline() {
             p.pos += 1
             let ty = p.type_expr()?
             let id = p.finish(from, .TPred { name: "this", ty })
             p.note(id, 1228, "A type predicate is only allowed in return type position for functions and methods.")
             return id
         }
-        return if word == "this" { p.finish(from, .TThis) } else { p.finish(from, .TName { name: move word, args: [] }) }
+        return if word is .This { p.finish(from, .TThis) } else { p.finish(from, .TName { name: "void", args: [] }) }
     }
+    let name = p.text_at(p.pos)
     // Types are read outside of any `async`.
-    if word != "await" || !p.words.nested { p.check_word(word, p.toks[p.pos].start) }
+    if word != Keyword.None && (word != Keyword.Await || !p.words.nested) { p.check_word(name, p.toks[p.pos].start) }
     if p.peek(1) == Tok.Dot && p.peek(2) == Tok.Lt {
         // `Array.<T>`, as comments have it.
         p.pos += 2
         p.late(p.toks[from + 1].start, p.toks[from + 1].end, 8020, "JSDoc types can only be used inside documentation comments.")
         let args = p.name_args()?
-        return p.finish(from, .TName { name: move word, args: move args })
+        return p.finish(from, .TName { name: move name, args: move args })
     }
     if p.peek(1) == Tok.Dot { return p.qualified_type()? }
     p.pos += 1
     // `x as number < 2` compares: these take no type arguments.
-    let args: Vec<u32> = if takes_no_args(word) { [] } else { p.name_args()? }
-    p.finish(from, .TName { name: move word, args: move args })
+    let args: Vec<u32> = if word.takes_no_args() { [] } else { p.name_args()? }
+    p.finish(from, .TName { name: move name, args: move args })
 }
 
 /// The type that stands for a missing one.
@@ -650,12 +651,4 @@ pub fn Parser.member(mut p: Parser, named: bool) -> u32 fails { Syntax } {
         return p.finish(from, .MField { key, opt, readonly, ty })
     }
     id
-}
-
-/// Whether `word` is a type of the language, which nothing in angle brackets can follow.
-priv fn takes_no_args(word: str) -> bool {
-    match word {
-        "any" | "unknown" | "never" | "undefined" | "string" | "number" | "boolean" | "object" | "symbol" | "bigint" => true
-        _ => false
-    }
 }
