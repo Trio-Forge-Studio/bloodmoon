@@ -16,8 +16,6 @@ pub struct Program {
     /// By file and module name, with a line break between: the path the module was found at. It is only here until
     /// the router has it ([[take_shown]]): ask that.
     priv shown: Option<Map<str, str>> = .None
-    /// By file: the string that asks for it first.
-    pub asked: Map<str, u32> = Map.new()
     /// The sources that only packages lead to; see `outside.blood`.
     pub outside: Set<str> = Set.new()
     /// By file that was left out: why it cannot be read.
@@ -158,24 +156,10 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
         }
     }
     let shown: Map<str, str> = Map.new()
-    let asked: Map<str, u32> = Map.new()
-    // The links of a file mostly follow each other.
-    let from = std.u32.MAX
-    let specs: Vec<u32> = []
     for l in r.links {
         let at = r.index.lookup(l.from) ?? 0
         if r.index.lookup(l.to.real) is .Some(to) { r.ast.files[at].links.insert(l.name.clone(), to) }
         shown.insert("${l.from}\n${l.name}", l.to.shown.clone())
-        if asked.contains(l.to.real) { continue }
-        if at != from {
-            specs = r.ast.specs(at.to_u64())
-            from = at
-        }
-        for s in specs {
-            if r.ast.spec_text(s) != l.name { continue }
-            asked.insert(l.to.real.clone(), s)
-            break
-        }
     }
     // Where elements are left as they are, or are none, a name of two parts is any name.
     if !(c.text("jsx") is "react" | "react-jsx" | "react-jsxdev") { r.ast.problems = r.ast.problems.filter { p => p.code != 2639 } }
@@ -193,7 +177,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     }
     let turns = turns_from(above, listed, r.order, c.is_direct())
     finder = move r.finder
-    Program { ast: move r.ast, order: move r.order, turns: move turns, listed: move listed, leads: move above, problems: move r.problems, shown: .Some(move shown), asked: move asked, outside: move outside, unread: move r.unread, leaving: move r.leaving, copies: move r.copies.others, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
+    Program { ast: move r.ast, order: move r.order, turns: move turns, listed: move listed, leads: move above, problems: move r.problems, shown: .Some(move shown), outside: move outside, unread: move r.unread, leaving: move r.leaving, copies: move r.copies.others, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
 }
 
 priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {
@@ -256,7 +240,8 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
     }
     let text = if r.changed.lookup(path) is .Some(new) { new } else if r.finder.made.lookup(path) is .Some(new) { new } else if !path.ends_with(".json") && r.ahead.read.get_view(path) is .Some(tree) { tree.files[0].text.clone() } else if r.leaving.text_of(path) is .Some(known) { known } else { read_file(path)? }
     if path.ends_with(".json") {
-        let _ = std.json.Value.parse(text) catch { std.json.Bad { .. } => fail Refused { text: "$path: error: not a JSON file" } }
+        // TypeScript takes what it can read of a broken one, without a word.
+        if (try std.json.Value.parse(text)) is .Err(_) { text = std.json.encode(Tree.of(path, text).value()?) }
         // To its importers it is a module whose whole is that value.
         let _ = r.parse(path, "export = ($text);", .Package)?
         return
