@@ -6,7 +6,7 @@ transformer. The version to match is `roblox-ts@next`, pinned to 3.0.0-dev-d8509
 same programs refused. Read `docs/architecture.md` for the layout, and `blood guide` or
 the `blood` skill, if you have it, before writing Blood.
 
-From 0.1.0-alpha.8 on the target is TypeScript 7.1.2, with roblox-ts on TypeScript 6.0.3 beside it. Until
+From a later version on the target is TypeScript 7.1.2, with roblox-ts on TypeScript 6.0.3 beside it. Until
 the pin moves, 5.9.3 decides and its bytes count: write no code for 7.1 that changes what comes out
 today. "TypeScript 7.1" in `docs/architecture.md` says who will be asked what, and `golden/pending-7.txt`
 which expected files will change.
@@ -39,6 +39,7 @@ node golden/typescript.mjs NAME   # TypeScript's own tests whose path has NAME, 
 node golden/run.mjs           # run the fixtures: their Luau must print what JavaScript prints
 node golden/dealt.mjs EXE     # several cores, with the files dealt to them at random, give what one gives
 node benchmark/check.mjs      # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte
+node manual/copy.mjs          # after a change of a page of site/: the copy that `bloodmoon docs` shows; with --check, whether it is old
 blood test                    # unit tests and golden comparisons
 blood check && blood lint     # before every pull request
 ```

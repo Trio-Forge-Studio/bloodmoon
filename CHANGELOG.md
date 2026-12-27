@@ -1,11 +1,19 @@
 # Changelog
 
+## 0.1.0-alpha.8
+
+- A declaration file whose first `import` or `export` comes right behind a byte order mark, a form feed or a no-break space is a
+  module, as with TypeScript. When no other one began a line, importing the file was the error TS2306, "is not a module".
+
 ## 0.1.0-alpha.7
 
-If you use 0.1.0-alpha.6, update: this version fixes two faults that get in the way while you work, the first two below.
+If you use 0.1.0-alpha.6, update: this version fixes one fault that made wrong Luau and two that
+get in the way while you work, the first three below.
 
 ### Fixed
 
+- **`export default async function` and `export default function*` without a name** are an async function and a generator. Both were
+  written as plain functions.
 - **`bloodmoon --watch` could stop without a message** when an export was renamed or deleted that another module still passes on, as
   `export { x } from "./y"` does, and a file uses it from there. A build could end the same way, with exit code 101. Now both tell you
   the error and where it is, and `--watch` goes on.

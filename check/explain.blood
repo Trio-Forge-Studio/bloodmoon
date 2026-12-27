@@ -510,6 +510,7 @@ pub fn written_key(a: syntax.Ast, decl: u32) -> Option<u32> {
 
 /// The name of a property in a message: with its quotes, when its declaration has any.
 pub fn Checker.said_name(c: Checker, a: syntax.Ast, p: Prop) -> str {
+    if a.nodes[p.decl].data is .Index { .. } && is_late(a, p.decl) { return a.text(p.decl) }
     let key = written_key(a, p.decl)
     if key is .Some(k) && (a.nodes[k].data is .Str(_) || (p.key != 0 && a.nodes[k].data is .Computed(_)) || has_text(a, k)) { a.text(k) } else { c.t.prop_name(p) }
 }
@@ -538,7 +539,7 @@ priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     if missing.len() == 1 {
         let shown = (c.shown_bare(a, from), c.shown_bare(a, to))
         if shown.0 == shown.1 { shown = c.shown_pair(a, from, to) }
-        let lone = if last is .Some(p) { c.missing_name(a, to, p) } else { missing[0].clone() }
+        let lone = if last is .Some(p) { c.late_key(a, p) ?? c.missing_name(a, to, p) } else { missing[0].clone() }
         c.add_line(a, mut say, 2741, "Property '$lone' is missing in type '${shown.0}' but required in type '${shown.1}'.")
     } else if missing.len() > 5 {
         c.add_line(a, mut say, 2740, "Type '$have' is missing the following properties from type '$want': ${std.text.join(missing.slice(0, 4), ", ")}, and ${missing.len() - 4} more.")
@@ -722,7 +723,7 @@ priv fn Checker.param_name(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> s
     let at = std.num.min(i, n - 1)
     let name = c.t.sigs[sig].params[at].name.clone()
     // A rest parameter that is a tuple is one for each of its elements.
-    if c.t.sigs[sig].params[at].rest && c.t.kinds[c.param_ty(a, sig, at)] is .Tuple { items, form } && items.len() > 0 {
+    if c.is_rest(sig, at) && c.t.kinds[c.param_ty(a, sig, at)] is .Tuple { items, form } && items.len() > 0 {
         let k = std.num.min(i - at, items.len() - 1)
         let label = c.t.forms[form].names.get_cloned(k) ?? ""
         return if label != "" { label } else if c.t.elem(form, k) is .Rest | .Variadic { name.clone() } else { "${name}_$k" }

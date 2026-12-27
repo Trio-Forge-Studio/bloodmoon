@@ -1,0 +1,129 @@
+namespace check
+
+// The list of all types moves when it has to grow. Looking for one member may do that, in the middle.
+
+const WIDTH: u64 = 3000
+
+/// A member of `Wide<T>` that holds `WIDTH` types made of `T`: `[T, 0] | [T, 1] | ...`.
+priv fn many_of(param: str) -> str {
+    let out = ""
+    for i in 0..WIDTH { out.push("| [$param, $i] ") }
+    out
+}
+
+/// How many types there are after `before` of them, once more than twice as many: the list had to move then.
+priv fn has_moved(c: Checker, before: u64) -> bool { c.t.kinds.len() > before * 2 }
+
+priv fn named(c: Checker, name: str) -> u32 { c.b.files[0].types.lookup(name) ?? NO_SYM }
+
+priv fn wide() -> str {
+    let many = many_of("T")
+    "interface Wide<T, U> { own: $many; last: U }
+interface Over<T, U> extends Wide<T, U> { mine: U }
+interface Two<T, U> extends Over<T, U>, Other<U> {}
+interface Other<U> { other: U }
+declare class Made<T, U> { own: $many; last: U }
+declare class Next<T, U> extends Made<T, U> { mine: U }
+interface Call<T, U> { (one: $many): U; new (one: $many): U; (two: U): T }
+interface Calls<T, U> extends Call<T, U> { (three: T): U }
+"
+}
+
+test "a member is right when the list of types moves while it is looked for" {
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", wide())?
+    for name in ["Wide", "Over", "Two", "Made", "Next"] {
+        let c = start(a)
+        let sym = named(c, name)
+        assert sym != NO_SYM
+        // What is written in the declarations is read here, so that only filling in is left.
+        let warm = c.t.reference(sym, name, [STR, NUM])
+        assert c.prop(a, warm, "own") is .Some(_)
+        let ty = c.t.reference(sym, name, [BOOL, STR])
+        let before = c.t.kinds.len()
+        let .Some(own) = c.prop(a, ty, "own") else {
+            assert false
+            return
+        }
+        assert c.t.kinds.len() >= before + WIDTH
+        assert c.t.parts(own.ty).len() == WIDTH
+        for part in c.t.parts(own.ty) {
+            assert c.t.kinds[part] is .Tuple { items, .. } && items[0] == BOOL
+        }
+        // The arguments are still those of `ty`, for what comes after.
+        assert c.prop(a, ty, "last") is .Some(last) && last.ty == STR
+        assert c.has_prop(a, ty, "own") is .Some(head) && head.name == "own"
+        assert c.has_prop(a, ty, "nothing") is .None
+    }
+}
+
+test "a member is right when even what is written is first read while it is looked for" {
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", wide())?
+    for name in ["Wide", "Over", "Two", "Made", "Next"] {
+        let c = start(a)
+        let sym = named(c, name)
+        let ty = c.t.reference(sym, name, [BOOL, STR])
+        let before = c.t.kinds.len()
+        let .Some(own) = c.prop(a, ty, "own") else {
+            assert false
+            return
+        }
+        assert has_moved(c, before)
+        assert c.t.parts(own.ty).len() == WIDTH
+        assert c.prop(a, ty, "last") is .Some(last) && last.ty == STR
+        if name is "Over" | "Two" | "Next" { assert c.prop(a, ty, "mine") is .Some(mine) && mine.ty == STR }
+        if name == "Two" { assert c.prop(a, ty, "other") is .Some(other) && other.ty == STR }
+    }
+}
+
+test "signatures are right when the list of types moves while they are filled in" {
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", wide())?
+    for name in ["Call", "Calls"] {
+        let c = start(a)
+        let sym = named(c, name)
+        let ty = c.t.reference(sym, name, [BOOL, STR])
+        let before = c.t.kinds.len()
+        let calls = c.sigs_of(a, ty, false, ty)
+        let news = c.sigs_of(a, ty, true, ty)
+        assert calls.len() == (if name == "Calls" { 3 } else { 2 })
+        assert news.len() == 1
+        let first = calls[calls.len() - 2]
+        assert c.t.parts(c.param_ty(a, first, 0)).len() == WIDTH
+        assert has_moved(c, before)
+        assert c.ret_of(a, first) == STR
+        let second = calls[calls.len() - 1]
+        assert c.param_ty(a, second, 0) == STR
+        assert c.ret_of(a, second) == BOOL
+        assert c.ret_of(a, news[0]) == STR
+    }
+}
+
+test "two references are related right when the list of types moves meanwhile" {
+    let row = ""
+    for i in 0..WIDTH { row.push("p$i: Cell<T, $i>; ") }
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", "interface Cell<T, N> { of: T; at: N }
+interface Row<T> { $row }
+interface Sink<T> { put: (row: Row<T>) => void }
+")?
+    for name in ["Row", "Sink"] {
+        let c = start(a)
+        let sym = named(c, name)
+        let narrow = c.t.str_lit("a", false)
+        let few = c.t.reference(sym, name, [narrow])
+        let more = c.t.reference(sym, name, [STR])
+        let other = c.t.reference(sym, name, [NUM])
+        let before = c.t.kinds.len()
+        // What `T` does in it is worked out for the first question, with types made for that alone.
+        assert c.fits(a, few, more) == (name == "Row")
+        assert has_moved(c, before)
+        assert c.fits(a, more, few) == (name == "Sink")
+        assert !c.fits(a, more, other)
+        assert !c.fits(a, other, more)
+        // And as parts of a union and an intersection, whose lists are gone through.
+        let either = c.t.union([few, other])
+        assert c.fits(a, few, either)
+        assert !c.fits(a, either, few)
+        let both = c.t.intersection([few, other])
+        assert c.fits(a, both, few)
+        assert c.fits(a, both, other)
+    }
+}

@@ -93,6 +93,9 @@ priv fn is_cut_short(a: syntax.Ast, id: u32) -> bool {
     }
 }
 
+/// Where a call is blamed that lacks arguments: a template with a tag as a whole.
+priv fn few_place(a: syntax.Ast, id: u32) -> Option<(u32, u32)> { if is_tagged(a, id) { .None } else { call_place(a, id) } }
+
 /// Reports a number of arguments that none of `sigs` can take.
 pub fn Checker.wrong_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>, given: Vec<Arg>) {
     for g in given {
@@ -122,7 +125,7 @@ pub fn Checker.wrong_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32
         if c.has_rest(sig) { has_rest = true }
     }
     if least < n && n < most {
-        return c.report_over(id, call_place(a, id), 2575, "No overload expects $n arguments, but overloads do exist that expect either $below or $above arguments.")
+        return c.report_over(id, few_place(a, id), 2575, "No overload expects $n arguments, but overloads do exist that expect either $below or $above arguments.")
     }
     let range = if has_rest || least == most { "$least" } else { "$least-$most" }
     let code: u32 = if has_rest { 2555 } else { 2554 }
@@ -131,7 +134,7 @@ pub fn Checker.wrong_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32
         code = 2794
         text = "Expected 1 arguments, but got 0. Did you forget to include 'void' in your type argument to 'Promise'?"
     }
-    if n < least { return c.report_over(id, call_place(a, id), code, move text) }
+    if n < least { return c.report_over(id, few_place(a, id), code, move text) }
     let first = arg_node(given[most])
     let span = (a.nodes[first].start, a.nodes[arg_node(given[n - 1])].end)
     c.report_over(first, .Some(span), code, move text)
@@ -261,6 +264,7 @@ pub fn Checker.not_callable(mut c: Checker, a: syntax.Ast, id: u32, callee: u32,
 pub fn Checker.shown_apparent(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
     if c.t.is_stringy(ty) { return "String" }
     if c.t.is_numeric(ty) { return "Number" }
+    if c.t.is_symbol(ty) { return "Symbol" }
     if ty == BOOL || c.t.kinds[ty] is .BoolLit { .. } { return "Boolean" }
     if c.t.kinds[ty] is .BigInt | .BigLit { .. } | .NonPrimitive { return "{}" }
     if c.t.kinds[ty].clone() is .Inter { items: parts } {
@@ -286,11 +290,20 @@ priv fn gives_type(a: syntax.Ast, id: u32) -> bool {
     }
 }
 
+/// What `not_solid` calls `id`, or nothing when it is only an object to TypeScript.
+priv fn solid_name(a: syntax.Ast, id: u32) -> str {
+    if a.nodes[id].data is .This && in_type_query(a, id) { return "this" }
+    // The dots in a type are of another kind.
+    if !is_entity(a, id) || (a.nodes[id].data is .Member { .. } && in_type_query(a, id)) { return "" }
+    // Names are shown without the marks of a chain, and not at all when they are long.
+    let name = a.text(id).replace("?.", ".")
+    if name.len() < 100 { name } else { "" }
+}
+
 /// Reports something that may be `null` or `undefined` where neither will do, or whose type is
 /// `unknown`.
 pub fn Checker.not_solid(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) {
-    // Names are shown without the marks of a chain.
-    let name = if is_entity(a, id) { a.text(id).replace("?.", ".") } else if a.nodes[id].data is .This && in_type_query(a, id) { "this" } else { "" }
+    let name = solid_name(a, id)
     if ty == UNKNOWN { return c.report(id, if name != "" { 18046 } else { 2571 }, "${if name != "" { "'$name'" } else { "Object" }} is of type 'unknown'.") }
     // `void` is only asked about where it counts as missing.
     let has_undefined = c.has_fact(a, ty, ONLY_UNDEFINED) || ty == VOID
@@ -311,7 +324,7 @@ pub fn Checker.not_solid(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) {
 pub fn is_entity(a: syntax.Ast, id: u32) -> bool {
     match a.nodes[id].data {
         .Ident(_) => true
-        .Member { object, .. } => is_entity(a, object)
+        .Member { object, name, .. } => !name.starts_with("#") && is_entity(a, object)
         // After `typeof` in a type it is a name like any other.
         .This => {
             let at = a.parent(id)
