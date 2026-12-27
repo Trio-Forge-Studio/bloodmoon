@@ -156,10 +156,24 @@ pub fn Checker.at_top(mut c: Checker, a: syntax.Ast, ty: u32, param: u32, depth:
         .Union(items) | .Inter(items) => items.any { i => c.at_top(a, i, param, depth) }
         .Cond { .. } if depth < 3 => {
             let ways = c.branches(a, ty)
-            c.at_top(a, ways.0, param, depth + 1) || c.at_top(a, ways.1, param, depth + 1)
+            (c.at_top(a, ways.0, param, depth + 1) && !c.is_told_more(a, ty, param)) || c.at_top(a, ways.1, param, depth + 1)
         }
         _ => false
     }
+}
+
+/// Whether the first branch of the conditional type `ty` knows more of `param` than its bound: in
+/// `T extends string ? T : 0`, the second `T` is not just `T`.
+priv fn Checker.is_told_more(mut c: Checker, a: syntax.Ast, ty: u32, param: u32) -> bool {
+    let sides = c.compared(a, ty)
+    let check = sides.0
+    let bound = sides.1
+    // `[T] extends [string]` says as much of `T`.
+    while c.only_item(check) is .Some(x) && c.only_item(bound) is .Some(y) {
+        check = x
+        bound = y
+    }
+    check == param && bound != param && bound != UNKNOWN && !c.t.is_any(bound)
 }
 
 /// Whether what a type parameter is bound to holds a primitive, so that literals given for
