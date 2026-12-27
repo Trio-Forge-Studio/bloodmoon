@@ -2,6 +2,7 @@
 // connection while both run.
 import http from "node:http";
 import net from "node:net";
+import { pathOf } from "./witness.mjs";
 
 /** The packet of docs/studio.md: its JSON, and the bytes after that. */
 export function readPacket(bytes) {
@@ -85,6 +86,7 @@ export class Door {
 	}
 
 	pass(q, reply) {
+		q.url = pathOf(q.url);
 		this.asked.push({ at: Date.now(), url: q.url });
 		const on = http.request({ host: "127.0.0.1", port: this.to, path: q.url, method: q.method, headers: this.heads(q) }, r => {
 			reply.writeHead(r.statusCode, r.headers);
@@ -96,6 +98,7 @@ export class Door {
 	}
 
 	join(q, socket, head) {
+		q.url = pathOf(q.url);
 		this.asked.push({ at: Date.now(), url: q.url });
 		const to = net.connect(this.to, "127.0.0.1");
 		this.sockets.add(to);

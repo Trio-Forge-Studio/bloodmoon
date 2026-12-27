@@ -20,6 +20,7 @@ export class Witness {
 
 	async start() {
 		this.server = http.createServer((q, reply) => {
+			q.url = pathOf(q.url);
 			if (q.url === `/${this.token}/big`) return reply.end(big);
 			if (q.method !== "POST" || q.url !== `/${this.token}`) return reply.writeHead(404).end();
 			let body = "";
@@ -95,6 +96,9 @@ export class Witness {
 		this.server?.close();
 	}
 }
+
+/** Lune asks with the whole address. */
+export const pathOf = url => url.replace(/^http:\/\/[^/]*/, "");
 
 /** As `sum_of` in witness.luau. */
 export function sumOf(bytes) {

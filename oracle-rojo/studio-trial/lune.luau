@@ -1,4 +1,4 @@
--- Runs Bloodmoon's plugin and the witness in Lune, with the plugin's stand-in for Studio: `lune run lune.luau -- PLACE PORT TOKEN`.
+-- Runs Bloodmoon's plugin and the witness in Lune, with the plugin's stand-in for Studio: `lune run lune.luau PLACE PORT TOKEN`.
 -- It is for trying the script of the trial, and says nothing of Studio.
 local fs = require("@lune/fs")
 local net = require("@lune/net")

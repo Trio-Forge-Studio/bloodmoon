@@ -5,7 +5,8 @@
 // A second plugin (studio-trial/witness.luau) only reads the place: so each edit is seen where it has to arrive, and the time is
 // that from saving. It opens places of its own in a Studio of its own, and puts back what it found: the plugins, and Studio's folders.
 // `--only` takes the names of the parts below: probes, small, large, rojo.
-// `--lune PROGRAM` puts Lune, with the plugin's stand-in for Studio, in Studio's place, to try this script itself.
+// `--lune PROGRAM` puts Lune, with the plugin's stand-in for Studio, in Studio's place, to try this script itself. It has to be Lune
+// itself: a tool manager's stand-in for it cannot be stopped.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
