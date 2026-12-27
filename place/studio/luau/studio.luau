@@ -96,6 +96,9 @@ function studio.make(plugin: Plugin): types.Studio
 		end_step = function(step)
 			ChangeHistoryService:FinishRecording(step, Enum.FinishRecordingOperation.Commit)
 		end,
+		on_undo = function(on)
+			ChangeHistoryService.OnUndo:Connect(on)
+		end,
 		selected = function()
 			return Selection:Get()
 		end,

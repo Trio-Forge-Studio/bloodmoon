@@ -72,7 +72,7 @@ fs.copyFileSync(args[0], place);
 fs.writeFileSync(at("start.luau"), fs.readFileSync(path.join(import.meta.dirname, "studio-trial", "place.luau"), "utf8").replace("@MODE@", play).replace("--@RUN@", () => option("run", "")));
 const output = at("output.log");
 // Several players have a Studio each.
-await roomForStudio(play > 1 ? 6 : 4);
+await roomForStudio(play > 1 ? 8 : 4);
 const began = Date.now();
 studio.start("--task", "RunScript", "--localPlaceFile", place, "--runScriptFile", at("start.luau"), "--outputFile", output);
 console.log(`Studio opens ${path.basename(args[0])}. It is waited for at most ${minutes} minutes.`);
@@ -111,4 +111,6 @@ if (found?.lines.length || red.length) fs.writeFileSync(save, `${[...(found?.lin
 const seconds = Math.round((Date.now() - began) / 1000);
 if (found?.isWhole) console.log(`${found.lines.length} lines are in ${save}, after ${seconds} seconds.`);
 else console.error(`After ${seconds} seconds ${studio.failed ?? (studio.isOver ? "Studio has ended" : "the time is up")}, and ${found?.lines.length ? `only the beginning came, which is in ${save}` : `${from} did not come`}.`);
+// Windows holds the folder as long as Studio runs.
+await studio.stop();
 process.exit(found?.isWhole ? 0 : 1);
