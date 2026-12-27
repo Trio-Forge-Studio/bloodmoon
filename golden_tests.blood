@@ -141,11 +141,19 @@ test "the same cases are refused, for the same reasons: part 16 of 16" {
     provide { std.sys.Host } { assert misjudged(15)? == 0 }
 }
 
+test "the same cases are refused, for the same reasons: the slow ones" {
+    provide { std.sys.Host } { assert misjudged(PARTS)? == 0 }
+}
+
 /// How many tests share the cases. Each may take 30 seconds, also on a slow machine.
 const PARTS: u64 = 16
 
+/// The file whose cases have a test of their own, the one after the others: it holds a comparison that TypeScript gives
+/// up after two million steps, which takes as long as four parts of the rest.
+const SLOW: str = "types_crossed.ts"
+
 /// Says which cases of one part come out otherwise than their comment says, and counts them. The
-/// parts take the cases in turn, so that those of a slow file are shared out.
+/// parts take the cases in turn, so that those of a slow file are shared out; `PARTS` itself takes those of `SLOW`.
 priv fn misjudged(part: u64) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, NotFound, NotInstalled } {
     let waiting = pending()?
     let wrong: u64 = 0
@@ -165,8 +173,12 @@ priv fn misjudged(part: u64) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { 
         let cases = source[start + 7..].lines()
         assert cases.len() == answers.len()
         for i in 0..cases.len() {
-            turn += 1
-            if turn % PARTS != part { continue }
+            if entry.name == SLOW {
+                if part != PARTS { continue }
+            } else {
+                turn += 1
+                if turn % PARTS != part { continue }
+            }
             wanted.push(answers[i].clone())
             let marked = split_mark(cases[i])
             sources.push(Source { path: entry.name.clone(), text: "$shared${marked.0.replace("⏎", "\n")}\n" })
