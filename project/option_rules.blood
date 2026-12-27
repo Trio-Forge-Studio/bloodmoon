@@ -41,6 +41,15 @@ priv fn Rules.needs(mut r: Rules, name: str, others: [str]) {
 /// What is wrong with the options of `c`, as far as roblox-ts lets them be.
 pub fn option_rules(c: Config) -> Problems needs { std.sys.Fs } fails { Refused } {
     let r = Rules { config: c.clone(), tree: read_tree(c.path)? }
+    if c.is_off("strictNullChecks") {
+        for name in ["strictPropertyInitialization", "exactOptionalPropertyTypes"] { r.needs(name, ["strictNullChecks"]) }
+    }
+    let strict_modules = if c.is_on("verbatimModuleSyntax") { "verbatimModuleSyntax" } else { "isolatedModules" }
+    r.not_with("outFile", strict_modules)
+    if c.is_on("isolatedDeclarations") {
+        if c.takes_scripts() { r.say(["allowJs", "isolatedDeclarations"], false, 5053, "Option 'allowJs' cannot be specified with option 'isolatedDeclarations'.") }
+        r.needs("isolatedDeclarations", ["declaration", "composite"])
+    }
     r.not_with("sourceMap", "inlineSourceMap")
     if r.is_set("inlineSourceMap") { r.not_with("mapRoot", "inlineSourceMap") }
     if c.is_on("composite") {
@@ -57,10 +66,12 @@ pub fn option_rules(c: Config) -> Problems needs { std.sys.Fs } fails { Refused 
     r.needs("mapRoot", ["sourceMap", "declarationMap"])
     for name in ["declarationDir", "declarationMap", "emitDeclarationOnly"] { r.needs(name, ["declaration", "composite"]) }
     r.not_with("lib", "noLib")
-    if c.is_on("isolatedModules") && c.is_off("preserveConstEnums") {
-        r.say(["isolatedModules", "preserveConstEnums"], false, 5091, "Option 'preserveConstEnums' cannot be disabled when 'isolatedModules' is enabled.")
+    if c.is_on(strict_modules) && c.is_off("preserveConstEnums") {
+        r.say([strict_modules.clone(), "preserveConstEnums"], false, 5091, "Option 'preserveConstEnums' cannot be disabled when '$strict_modules' is enabled.")
     }
-    r.needs("checkJs", ["allowJs"])
+    r.not_with("declarationDir", "outFile")
+    if r.is_set("outFile") && !c.is_on("emitDeclarationOnly") { r.say(["outFile", "module"], false, 6082, "Only 'amd' and 'system' modules are supported alongside --outFile.") }
+    if c.is_off("allowJs") { r.needs("checkJs", ["allowJs"]) }
     r.needs("emitDecoratorMetadata", ["experimentalDecorators"])
     r.jsx()
     if c.is_on("allowImportingTsExtensions") && !c.is_on("noEmit") && !c.is_on("emitDeclarationOnly") && !c.is_on("rewriteRelativeImportExtensions") {
@@ -110,7 +121,7 @@ priv fn Rules.paths(mut r: Rules) {
             let at: u32 = if n < items.len() { items[n] } else { 0 }
             if to.as_str() is .Some(text) {
                 if stars(text) > 1 { r.at_path(at, 5062, "Substitution '$text' in pattern '$key' can have at most one '*' character.") }
-                if !has_base && !rojo.is_absolute(text) && !is_near(text) { r.at_path(at, 5090, "Non-relative paths are not allowed when 'baseUrl' is not set. Did you forget a leading './'?") }
+                if !has_base && !has_root(text) && !is_near(text) { r.at_path(at, 5090, "Non-relative paths are not allowed when 'baseUrl' is not set. Did you forget a leading './'?") }
             } else {
                 let kind = if to.is_number() { "number" } else if to.is_bool() { "boolean" } else { "object" }
                 r.at_path(at, 5064, "Substitution '${if to.is_object() { "[object Object]" } else { std.json.encode(to) }}' for pattern '$key' has incorrect type, expected 'string', got '$kind'.")
@@ -119,7 +130,13 @@ priv fn Rules.paths(mut r: Rules) {
     }
 }
 
-priv fn is_near(path: str) -> bool { path == "." || path == ".." || path.starts_with("./") || path.starts_with("../") }
+priv fn is_near(path: str) -> bool {
+    let plain = path.replace("\\", "/")
+    plain == "." || plain == ".." || plain.starts_with("./") || plain.starts_with("../")
+}
+
+/// Whether TypeScript takes `path` to begin at a root, as an address does.
+priv fn has_root(path: str) -> bool { rojo.is_absolute(path) || path.contains("://") }
 
 priv fn Rules.at_path(mut r: Rules, id: u32, code: u32, why: str) {
     if id == 0 { r.say([], false, code, why) } else { r.wrong.at_value(r.tree, id, code, why) }

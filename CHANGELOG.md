@@ -6,6 +6,12 @@
   refuses a `const enum` that is used before it is declared, and with `noEmit` names that JavaScript keeps for itself are no errors.
 - `import("./x")` of a module with `export =` has the members of what it exports beside a `default`, and can no longer be called or
   constructed itself, as with TypeScript. With `esModuleInterop` it was refused, and is taken now.
+- What is wrong in a `tsconfig.json` is told with its line and column, as by roblox-ts, and when a file should not be in the
+  program, what asks for it. Some of it was taken without a word: `lib` beside `noLib` (TS5053), options that TypeScript took away,
+  as `suppressImplicitAnyIndexErrors` (TS5102) and the target `ES3` (TS5108), `resolvePackageJsonExports` and others that ask for another
+  `moduleResolution` (TS5098), an `ignoreDeprecations` other than `"5.0"` (TS5103), and paths without `./` in `paths` where
+  there is no `baseUrl` (TS5090). roblox-ts refuses these projects as well.
+- In `tsconfig.json`, `paths` can begin with `${configDir}`, and a text can have a tab in it.
 - An object literal that a file exports with `export default` or `export =` no longer refuses a value that has more than it. What an
   object spread copied from a class can be written to, also where the class says `readonly`. Both were false type errors.
 - `typeof E.A` of a `const enum` is the error TS2475, as with TypeScript.
