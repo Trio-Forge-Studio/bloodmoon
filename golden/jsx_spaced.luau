@@ -1,6 +1,6 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What stands between the parts of a tag. A text is one of JSX, without escapes, only right after the `=`. For the errors
--- of TypeScript 7.1 it is that after a space too, so a quote with a `\` before it ends it.
+-- What stands between the parts of a tag. A text is one of JSX, without escapes, but not behind a comment. That it is one
+-- behind a space too, where roblox-ts still follows escapes, is told in `syntax/jsx.blood`.
 local function near()
 	return React.createElement("text", {
 		a = "C:\\users\\x41\\new",
@@ -11,10 +11,10 @@ local function near()
 end
 local function spaced()
 	return React.createElement("text", {
-		a = "C:\\usersA\x0aew",
-		b = 'A"',
+		a = "users",
+		b = '"',
 		c = "<\x0a\x0a",
-		d = "\x09tab",
+		d = "tab",
 	})
 end
 local function closing()

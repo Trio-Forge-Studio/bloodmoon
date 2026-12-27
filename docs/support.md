@@ -166,6 +166,8 @@ Bloodmoon refuses those.
   which it met the types. It shows in messages, in `.d.ts` files, and in the lists and guards that Flamework writes. The members are
   the same, and so is what the type means. For packed data it matters:
   [`flamework.md`](flamework.md#the-order-of-lists) says how.
+- On purpose: in `<a b= "C:\new" />`, with a space after the `=`, the string has no escapes, as TypeScript 7.1 reads it and as it
+  is without the space. roblox-ts on TypeScript 6.0.3 or 5.9.3 makes `\n` a new line there.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
