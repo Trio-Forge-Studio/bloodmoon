@@ -47,6 +47,10 @@ some code that came out as wrong Luau is right.
   package, a bare `const` in a `.d.ts`, `type T = string | readonly T`, an import typed above other code, interfaces that lead back
   to themselves through a type alias, and a type parameter bound by itself. A call of a union in which one function has a rest
   parameter that is not its last no longer crashes it either. `bloodmoon fmt` no longer hangs on a decorator with nothing behind it.
+- **A property whose name begins with `@@`**, as `"@@xstate/typegen"`, is a property like any other. In a class it ended the compiler,
+  also in correct programs.
+- An interface that extends a type parameter it bounds itself, `interface B<S extends B<S>> extends S {}`, no longer ends the compiler. It
+  is the error TS2430, as with TypeScript.
 - An array of object literals nested in each other no longer takes minutes to check.
 - A name that a module passes on although it is gone is reported once, where it is passed on, and no longer again at each use
   through `import * as all`.
@@ -99,8 +103,6 @@ some code that came out as wrong Luau is right.
 - A full build asks the disk less: a question it has asked before is answered from its notes, also after the runtime library was
   copied. On Windows it takes 5 % less time for a game of 594 files, 422 to 402 ms, and 4 % less for one of 195 files, 257 to
   248 ms, with the same peak memory. Builds after an edit take as long as before.
-- **A property whose name begins with `@@`**, as `"@@xstate/typegen"`, is a property like any other. In a class it ended the compiler,
-  also in correct programs.
 
 ### Code that is an error now
 
