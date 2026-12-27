@@ -45,7 +45,6 @@ If you use 0.1.0-alpha.6, update: this version fixes two faults that get in the 
 
 ### Faster
 
-- On Linux, a full build of a larger project takes 2 to 3 % less time: 3 % for a game of 594 files, 2 % for one of 2,401.
 - On Windows, a build that writes 32 files or more writes them on up to four threads, and makes each folder once. Against
   0.1.0-alpha.6, a full build takes 15 % less time for a game of 594 files, 560 to 479 ms, and 7 % less for one of 195 files, 298 to
   276 ms, with the same peak memory. Smaller rebuilds, `--cores 1` and other systems write one file after the other, as before. A
