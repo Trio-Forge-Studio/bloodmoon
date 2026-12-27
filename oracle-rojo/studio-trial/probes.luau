@@ -28,7 +28,7 @@ end
 
 -- What comes through a WebSocket that sends all 256 bytes.
 local function socket_by(scheme: string)
-	local client = HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, { Url = `{scheme}://127.0.0.1:@PORT@/@TOKEN@` })
+	local client = HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, { Url = `{scheme}://localhost:@PORT@/@TOKEN@` })
 	local got, wrong
 	client.MessageReceived:Connect(function(message)
 		got = message
@@ -78,7 +78,7 @@ local probes = {
 		"an answer of 20 MB comes whole",
 		function()
 			local from = os.clock()
-			local body = HttpService:RequestAsync({ Url = "http://127.0.0.1:@PORT@/@TOKEN@/big" }).Body
+			local body = HttpService:RequestAsync({ Url = "http://localhost:@PORT@/@TOKEN@/big" }).Body
 			assert(#body == 20 * 1024 * 1024 and string.sub(body, -4) == "cdef", `{#body} bytes`)
 			return `in {math.round((os.clock() - from) * 1000)} ms`
 		end,

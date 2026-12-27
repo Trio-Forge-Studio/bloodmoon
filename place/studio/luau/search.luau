@@ -42,13 +42,13 @@ local function is_nobody(why: string): boolean
 	return false
 end
 
--- Asks all ports at once, since Windows takes two seconds to say that nobody listens at one, and waits for all answers.
+-- Asks all ports at once, by the name of this computer: Studio refuses its address, as "private/reserved". All at once, since Windows takes two seconds to say that nobody listens at one, and waits for all answers.
 function search.run(studio: types.Studio, place: number): Found
 	local answers: { { is_done: boolean, text: string } } = {}
 	local open = #PORTS
 	for i, port in PORTS do
 		studio.spawn(function()
-			local is_done, text = studio.ask(`http://127.0.0.1:{port}/bloodmoon`)
+			local is_done, text = studio.ask(`http://localhost:{port}/bloodmoon`)
 			answers[i] = { is_done = is_done, text = text }
 			open -= 1
 		end)

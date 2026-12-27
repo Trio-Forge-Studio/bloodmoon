@@ -74,7 +74,7 @@ local function start(before: ((world: any) -> ())?)
 
 	studio.ask = function(address)
 		world.asked += 1
-		local port, way = string.match(address, "^http://127%.0%.0%.1:(%d+)/bloodmoon(.*)$")
+		local port, way = string.match(address, "^http://localhost:(%d+)/bloodmoon(.*)$")
 		time.wait(world.delay or 0.01)
 		local p = world.programs[tonumber(port)]
 		if world.ask_error then
@@ -92,7 +92,7 @@ local function start(before: ((world: any) -> ())?)
 		if world.connect_error then
 			error(world.connect_error, 0)
 		end
-		local scheme, port, session, after = string.match(address, "^(%w+)://127%.0%.0%.1:(%d+)/bloodmoon/changes%?session=([^&]+)&after=(%d+)$")
+		local scheme, port, session, after = string.match(address, "^(%w+)://localhost:(%d+)/bloodmoon/changes%?session=([^&]+)&after=(%d+)$")
 		assert(port, address)
 		local p = world.programs[tonumber(port)]
 		local socket: any = { on = on }

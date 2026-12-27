@@ -163,7 +163,7 @@ function link.make(studio: Studio, version: string, show: () -> ()): Link
 
 	-- Stays with one program until that is over. Answers what went wrong, if something did.
 	local function follow(project: Project): string?
-		local address = `127.0.0.1:{project.port}/bloodmoon`
+		local address = `localhost:{project.port}/bloodmoon`
 		local is_alive = true
 		local trouble: string? = nil
 		local wire: line.Line? = nil

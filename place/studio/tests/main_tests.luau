@@ -194,10 +194,10 @@ tests["it starts, asks, applies and stops"] = function()
 	local tree = packets.pack(4, packets.tree({ class = "DataModel", name = "game", { class = "ReplicatedStorage",
 		{ class = "ModuleScript", name = "m", code = "1" }, { class = "Part", name = "p", values = { Transparency = 0.5 } } } }))
 	local seen = start(game, true, function(address)
-		if address == "http://127.0.0.1:34873/bloodmoon" then
+		if address == "http://localhost:34873/bloodmoon" then
 			return serde.encode("json", { protocol = 1, version = "1", session = "s", project = "mine" })
 		end
-		return if address == "http://127.0.0.1:34873/bloodmoon/tree" then tree else nil
+		return if address == "http://localhost:34873/bloodmoon/tree" then tree else nil
 	end)
 	await("the question", function()
 		return texts(seen)[1] == "Connect to mine?"
@@ -209,7 +209,7 @@ tests["it starts, asks, applies and stops"] = function()
 		return #seen.sent > 0
 	end)
 	same({ seen.sent[1].applied, #seen.sent[1].failed, seen.steps }, { 4, 0, 1 })
-	same(seen.address, "ws://127.0.0.1:34873/bloodmoon/changes?session=s&after=4")
+	same(seen.address, "ws://localhost:34873/bloodmoon/changes?session=s&after=4")
 	same(check.lines(game:GetService("ReplicatedStorage")), "ModuleScript m: 1\nPart p")
 	seen.client.MessageReceived.fire(packets.pack(5, { { id = "3", code = "2" } }))
 	await("the change", function()

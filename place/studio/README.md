@@ -52,9 +52,9 @@ do not say for sure:
 |---|---|
 | A binary message of a WebSocket comes as a string with the same bytes | The plugin sees that it is no packet, or from the number in the answer to `here` that one is missing, and reads the whole tree by HTTP instead, for each change. The window says so |
 | The address of a WebSocket begins with `ws://` | The next try, 2 seconds later, takes `http://`, and so on in turns. The window has Studio's error |
-| `CreateWebStreamClient` may reach `127.0.0.1` from a plugin | The window has Studio's error. Nothing is changed in the place |
+| `CreateWebStreamClient` may reach `localhost` from a plugin | The window has Studio's error. Nothing is changed in the place |
 | `RequestAsync` works for a plugin without "Allow HTTP Requests" in the game's settings | The window has Studio's error, which names the setting |
-| Studio asks once whether the plugin may reach `127.0.0.1`, and a request waits for the answer | Were it to ask for each port, there would be five questions. After a no the window has the error, and it asks the ports every 10 seconds only |
+| Studio asks once whether the plugin may reach `localhost`, and a request waits for the answer | Were it to ask for each port, there would be five questions. After a no the window has the error, and it asks the ports every 10 seconds only |
 | A port where nobody listens gives an error with `ConnectFail`, `refused` or `timeout` in it | Its error stands in the window as long as there is no program |
 | An answer of many MB arrives whole | The lengths in the packet do not fit: "cut off" stands in the window, and nothing is changed |
 | `DeserializeInstancesAsync` reads our models | Scripts still work, as they need no model. The failure is told, and new instances have the default properties |
