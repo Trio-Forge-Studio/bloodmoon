@@ -1,4 +1,4 @@
-// node golden/broken.mjs EXE [--seed N|new] [--rounds N] [--files N] [--projects N] [--only TEXT] [--from DIR] [--memory MB] [--seconds N] [--whole]
+// node golden/broken.mjs EXE [--seed N|new] [--rounds N] [--files N] [--projects N] [--only TEXT] [--from DIR] [--typed] [--memory MB] [--seconds N] [--whole]
 // Looks for broken programs on which the compiler EXE dies. It always has to end by itself, with an answer.
 // Each round breaks programs at random, in one to four places, as `breaks.mjs` says:
 // - `--files` of the fixtures of `golden/` and the cases of `golden/refused`, 60 if nothing is said. One start
@@ -8,8 +8,11 @@
 //   broken again, and built once more over the same output.
 // With `--from`, the files broken are those of a folder of any TypeScript, such as the tests of TypeScript itself
 // that `typescript.mjs` fetches.
+// With `--typed`, they are broken only as someone breaks them who types: a character gone, half a line.
 // A find is only an end that is no answer, more than `--seconds` (60), or more than `--memory` (4000), which Windows
 // does not limit. What the errors say is not looked at.
+//
+// Of a program that does not end it asks stock roblox-ts too, with as much time and ten seconds more.
 //
 // Each find is cut down, the first of its place alone: the others there are only counted, or with
 // `--whole` cut down too. Give it a program of `blood build --dev`: that one says where it stopped.
@@ -39,6 +42,7 @@ const only = option("--only", "");
 const from = option("--from", undefined);
 const memory = Number(option("--memory", "4000"));
 const seconds = Number(option("--seconds", "60"));
+const isTyped = args.includes("--typed") && args.splice(args.indexOf("--typed"), 1).length > 0;
 const whole = args.includes("--whole") && args.splice(args.indexOf("--whole"), 1).length > 0;
 if (args.length !== 1 || ![seed, rounds, memory, seconds].every(n => n > 0) || !(many >= 0 && few >= 0)) throw new Error("name the compiler; what follows an option is a number");
 const exe = path.resolve(args[0]);
@@ -139,6 +143,20 @@ async function reduce(text, why) {
 		text = found;
 	}
 	return text;
+}
+
+/** What to say of how stock roblox-ts takes a text on which this compiler does not end. */
+async function stock(text) {
+	const file = path.join(temp, "stock.ts");
+	fs.writeFileSync(file, text);
+	child = spawn(process.execPath, [path.join(oracle, "diagnose.mjs"), file], { stdio: ["ignore", "ignore", "ignore"] });
+	const late = setTimeout(() => child.kill("SIGKILL"), (seconds + 10) * 1000);
+	const began = Date.now();
+	const status = await new Promise((done, fail) => child.on("error", fail).on("close", done));
+	clearTimeout(late);
+	child = undefined;
+	if (status === null) return "  roblox-ts does not end either\n";
+	return `  roblox-ts ${status === 0 ? "ends" : "fails"} after ${((Date.now() - began) / 1000).toFixed(1)} s\n`;
 }
 
 const slashes = p => p.replaceAll("\\", "/");
@@ -259,13 +277,16 @@ for (let round = seed; round < seed + rounds; round++) {
 	for (let i = 0; i < many && isSmall; i++) {
 		// The cases are many and small, the fixtures few and large.
 		const from = pick((plain.length > 0 && below(6) === 0) || plainCases.length === 0 ? plain : plainCases);
-		texts.push([...broken(chance, from.text, false, () => pick(plainCases.length > 0 ? plainCases : plain).text), from.name]);
+		texts.push([...broken(chance, from.text, false, () => pick(plainCases.length > 0 ? plainCases : plain).text, isTyped), from.name]);
 	}
 	programs += texts.length;
 	if (texts.length > 0) {
 		for (const [i, why] of await culprits(texts.map(([t]) => t))) {
 			if (i < 0) await note(why, `seed ${round}, all files`, () => "");
-			else await note(why, `seed ${round}, ${texts[i][2]} with ${texts[i][1]}`, async () => shown(await reduce(texts[i][0], why)));
+			else await note(why, `seed ${round}, ${texts[i][2]} with ${texts[i][1]}`, async () => {
+				const small = await reduce(texts[i][0], why);
+				return `${why.startsWith("no end") ? await stock(small) : ""}${shown(small)}`;
+			});
 		}
 	}
 	for (let i = 0; i < few && known.length + fixtures.length > 0; i++) {
@@ -284,7 +305,7 @@ for (let round = seed; round < seed + rounds; round++) {
 			for (let k = 1 + below(isMade ? 12 : 3); k > 0; k--) {
 				const f = pick([...now.keys()]);
 				if (now.get(f) === null) continue;
-				const [text, what] = below(8) === 0 ? [null, "gone"] : broken(chance, now.get(f), f.endsWith("x"), () => now.get(pick([...now.keys()])) ?? "");
+				const [text, what] = below(8) === 0 ? [null, "gone"] : broken(chance, now.get(f), f.endsWith("x"), () => now.get(pick([...now.keys()])) ?? "", isTyped);
 				now.set(f, text);
 				files.set(f, text);
 				said.push(`${n + 1}. ${f}: ${what}`);

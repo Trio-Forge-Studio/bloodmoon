@@ -54,6 +54,49 @@ const swapped = (text, [a, b], [c, d]) => text.slice(0, a) + text.slice(c, d) + 
 const SPARE = { type: /(:|=>|=|\bis|\bas|\bsatisfies)\s*$/, initializer: /=\s*$/, constraint: /\b(extends|in)\s*$/, default: /=\s*$/, body: /$/, name: /$/, expression: /$/, questionToken: /$/, exclamationToken: /$/, dotDotDotToken: /$/, asteriskToken: /$/, qualifier: /$/, moduleSpecifier: /$/, propertyName: /$/, elseStatement: /\belse\s*$/, thisArg: /$/ };
 const WORDS = [["const", "let", "var"], ["interface", "class", "enum", "namespace"], ["extends", "implements"], ["get", "set"], ["export", "declare", "import"], ["public", "private", "static", "abstract", "readonly"], ["keyof", "typeof", "unique"], ["string", "number", "never", "any", "undefined", "this"], ["return", "yield", "await", "throw"], ["break", "continue"], ["for", "while", "if"], ["in", "of"], ["true", "null"], ["super", "this"]];
 
+/** The brackets that `text` leaves open, closed: editors write them as soon as one opens. */
+function closers(text) {
+	const open = [];
+	for (const c of text) {
+		if ("([{".includes(c)) open.push(")]}"["([{".indexOf(c)]);
+		else if (c === open.at(-1)) open.pop();
+	}
+	return open.reverse().join("");
+}
+/** What someone makes who types: a letter goes, or a line is there by half. */
+const typing = ({ below, pick }, other) => {
+	/** The start of `line`, with what an editor closes by itself, now and then. */
+	const half = line => {
+		const start = line.slice(0, 1 + below(line.length));
+		return below(2) === 0 ? start : start + closers(start);
+	};
+	const lineOf = text => {
+		const lines = text.split("\n").filter(l => l.trim().length > 1);
+		return lines.length === 0 ? undefined : pick(lines);
+	};
+	const atEnd = (text, line) => (line === undefined ? undefined : `${text.trimEnd()}\n${half(line)}${pick(["", "\n"])}`);
+	return {
+		"a character gone": text => {
+			const at = below(text.length);
+			return cut(text, at, at + 1);
+		},
+		"half a line at the end": text => atEnd(text, lineOf(text)),
+		"half a line of another program at the end": text => (other === undefined ? undefined : atEnd(text, lineOf(other()))),
+		"a line half written": text => {
+			const all = [...text.matchAll(/[^\n]{2,}/g)];
+			if (all.length === 0) return undefined;
+			const m = pick(all);
+			return cut(text, m.index, m.index + m[0].length, half(m[0]));
+		},
+		"half a line before another": text => {
+			const line = lineOf(text);
+			const all = [...text.matchAll(/^/gm)];
+			return line === undefined ? undefined : insert(text, pick(all).index, `${half(line)}\n`);
+		},
+	};
+};
+const insert = (text, at, what) => cut(text, at, at, what);
+
 /** The ways: each makes another text of `text`, or nothing when there is nothing of its kind. */
 const ways = ({ below, pick }, other) => {
 	const ofTokens = change => (text, tree) => {
@@ -126,12 +169,15 @@ const ways = ({ below, pick }, other) => {
 // What does not parse is hardly checked, so those that mostly parse come more often.
 const RARE = new Set(["a token left out", "a token twice", "two tokens swapped", "cut off"]);
 
-/** Breaks `text` in one to four places: `[text, what was done]`. `other` gives the text of another program to take from. */
-export function broken(chance, text, isTsx = false, other = undefined) {
-	const all = ways(chance, other);
+/**
+ * Breaks `text` in one to four places: `[text, what was done]`. `other` gives the text of another program to take
+ * from. With `isTyped`, it is broken in one place or two, and only as someone does who types.
+ */
+export function broken(chance, text, isTsx = false, other = undefined, isTyped = false) {
+	const all = isTyped ? typing(chance, other) : { ...ways(chance, other), ...typing(chance, other) };
 	const names = Object.keys(all).flatMap(n => (RARE.has(n) ? [n] : [n, n, n]));
 	const done = [];
-	for (let n = 1 + chance.below(4), tries = 0; n > 0 && tries < 20; tries++) {
+	for (let n = 1 + chance.below(isTyped ? 2 : 4), tries = 0; n > 0 && tries < 20; tries++) {
 		const name = chance.pick(names);
 		const next = attempt(() => {
 			const tree = parse(text, isTsx);
