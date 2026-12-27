@@ -27,9 +27,14 @@ pub fn is_numeric(name: str) -> bool {
 pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec<u32>, wanted: Option<u32>) -> u32 {
     // TypeScript checks the computed names before anything else.
     let computed: Map<u32, Option<str>> = Map.new()
+    // A name that is not known makes an index over all of the properties, which needs their types at once.
+    let at_once = false
     for p in props {
         let .Prop { key, .. } | .MethodDef { key, .. } = a.nodes[p].data else { continue }
-        if a.nodes[key].data is .Computed(_) { computed.insert(key, c.key_name(a, key)) }
+        if !(a.nodes[key].data is .Computed(_)) { continue }
+        let name = c.key_name(a, key)
+        at_once = at_once || name is .None
+        computed.insert(key, move name)
     }
     let fixed = c.in_const(a, id, wanted)
     let target = c.literal_target(a, props, wanted, false)
@@ -100,7 +105,11 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         c.want_in_funcs(a, value, if name is .Some(n) { c.wanted_prop(a, for_funcs, n) } else { .None })
         if want is .Some(w) { c.node_want.insert(p, w) }
         let ty = c.expr_in(a, value, want)
-        if fixed {
+        let late = c.is_told_by_body(a, p)
+        if late && at_once {
+            ty = c.gotten_type(a, p)
+            late = false
+        } else if fixed {
             ty = c.t.regular(ty)
         } else if !(a.nodes[p].data is .MethodDef { .. }) {
             ty = c.in_place(a, value, ty, want)
@@ -128,7 +137,7 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         named.insert(n.clone(), p)
         if n.starts_with("@@") { run.symbols.push(ty) } else { run.held.push((ty, is_numeric(n))) }
         if is_bracketed(a, p) { run.named.push(RunName { member: p, ty, by: kind_of_name(n), is_known: true }) }
-        put_prop(mut run.shape, Prop { name: n, ty, opt: target is .Some(w) && c.may_lack(a, w, n), decl: p, key: c.written_key(a, p) })
+        put_prop(mut run.shape, Prop { name: n, ty, opt: target is .Some(w) && c.may_lack(a, w, n), decl: p, lazy: late, key: c.written_key(a, p) })
     }
     c.join_run(a, mut forms, run)
     for f in mut forms {

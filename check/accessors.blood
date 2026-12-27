@@ -55,12 +55,66 @@ pub fn accessor_parts(a: syntax.Ast, m: u32) -> Option<(u32, u32, bool)> {
 }
 
 /// What the property holds whose getter or setter is `value`, in an object literal, by the type that is written
-/// there. Without one it is still taken for the function in `kids`: the type a body gives is only known later.
+/// there. Without one it is `any` until someone asks what the body of the getter gives; see `gotten_type`. One
+/// that `asks_early` is still taken for the function in `kids`.
 pub fn Checker.object_accessor(mut c: Checker, a: syntax.Ast, value: u32, kids: Vec<u32>) -> u32 {
     let whole = c.refused(a, kids)
     let m = a.parent(value)
-    let written = c.read_node(a, m) ?? c.setter_type(a, m) ?? value
-    if written == value { whole } else { c.type_node(a, written) }
+    if c.object_accessor_node(a, m) is .Some(written) { return c.type_node(a, written) }
+    if getter_beside(a, m) is .Some(func) && c.asks_early(a, func) { whole } else { ANY }
+}
+
+/// Whether the getter `func` names the variable whose value is still being worked out around its object, as in
+/// `const a = make({ get self() { return a; } })`. TypeScript does not compare a property with `any`, and so never
+/// asks here for what it gives. Bloodmoon does, and would find a circle.
+priv fn Checker.asks_early(c: Checker, a: syntax.Ast, func: u32) -> bool {
+    // Up from what roblox-ts refuses, the entry and its object.
+    let at = a.parent(a.parent(a.parent(a.parent(func))))
+    while a.nodes[at].data is .Paren(_) { at = a.parent(at) }
+    // Nothing is compared with the object when it is the value itself.
+    if a.nodes[at].data is .Decl { .. } { return false }
+    while !(a.nodes[at].data is .Decl { .. }) {
+        if a.parent(at) == at { return false }
+        at = a.parent(at)
+    }
+    let .Decl { name, ty: .None, .. } = a.nodes[at].data else { return false }
+    a.nodes[name].data is .Ident(_) && c.names_within(a, func, c.b.of[name])
+}
+
+/// Whether the name of `sym` stands somewhere in `id`.
+priv fn Checker.names_within(c: Checker, a: syntax.Ast, id: u32, sym: u32) -> bool {
+    if a.nodes[id].data is .Ident(_) { return c.b.of[id] == sym }
+    a.children(id).any({ kid => c.names_within(a, kid, sym) })
+}
+
+/// The type written on the getter or on the setter of the property that the accessor `m` belongs to.
+priv fn Checker.object_accessor_node(mut c: Checker, a: syntax.Ast, m: u32) -> Option<u32> {
+    let read = c.read_node(a, m)
+    if read is .Some(_) { read } else { c.setter_type(a, m) }
+}
+
+/// The getter of the property that the accessor `m` of an object literal belongs to.
+priv fn getter_beside(a: syntax.Ast, m: u32) -> Option<u32> {
+    let .Some(own) = accessor_parts(a, m) else { return .None }
+    if own.2 { return .Some(own.1) }
+    for other in a.children(a.parent(m)) {
+        if accessor_parts(a, other) is .Some(one) && one.2 && a.text(one.0) == a.text(own.0) { return .Some(one.1) }
+    }
+    .None
+}
+
+/// Whether only the body of a getter says what the entry `m` of an object literal holds. TypeScript does not
+/// read it before something asks, as the body may ask for the object itself.
+pub fn Checker.is_told_by_body(mut c: Checker, a: syntax.Ast, m: u32) -> bool {
+    if a.is_getter(m) is .None || c.object_accessor_node(a, m) is .Some(_) { return false }
+    let .Some(func) = getter_beside(a, m) else { return false }
+    !c.asks_early(a, func)
+}
+
+/// What the body of the getter gives that the accessor `m` of an object literal belongs with.
+pub fn Checker.gotten_type(mut c: Checker, a: syntax.Ast, m: u32) -> u32 {
+    let .Some(func) = getter_beside(a, m) else { return ANY }
+    c.ret_of(a, c.f.sigs.lookup(func) ?? c.signature(a, func))
 }
 
 /// Marks what an object literal with the type `shape` has only a getter for as readonly. A spread in it makes
