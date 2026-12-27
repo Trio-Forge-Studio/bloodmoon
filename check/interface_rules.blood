@@ -335,6 +335,29 @@ fn may_join(a: syntax.Ast, old: u32, m: u32) -> bool {
     }
 }
 
+/// Whether the member `decl` of a class stands after the member `m` of an interface of its name, which then is
+/// what tells the type of both.
+priv fn Checker.comes_later(c: Checker, a: syntax.Ast, m: u32, decl: u32) -> bool {
+    decl > m && a.file_of(decl) == a.file_of(m) && a.nodes[decl].data is .CField { .. } | .CMethod { .. } | .Param { .. }
+}
+
+/// The type of slot `i` of what interfaces declare as `sym`, as the first of them writes it.
+priv fn Checker.first_type(mut c: Checker, a: syntax.Ast, sym: u32, i: u64, first: u32) -> u32 {
+    let ty = c.member_slot(a, sym, i)
+    if is_marked(a, first) { c.t.union([ty, c.t.missing]) } else { ty }
+}
+
+/// Reports the field `p` of a class, or a parameter that is one, where an interface of the name of the class has
+/// given it the type `first` before and it is of another.
+priv fn Checker.later_field(mut c: Checker, a: syntax.Ast, p: Prop, first: u32) {
+    let is_param = a.nodes[p.decl].data is .Param { .. }
+    let .CField { key: at, .. } | .Param { name: at, .. } = a.nodes[p.decl].data else { return }
+    let ty = c.read_type(p)
+    if c.identical(a, ty, first) { return }
+    let kind = if is_param { "variable declarations must have the same type.  Variable" } else { "property declarations must have the same type.  Property" }
+    c.report(at, if is_param { 2403 } else { 2717 }, "Subsequent $kind '${a.text(at)}' must be of type '${c.shown(a, first)}', but here has type '${c.shown(a, ty)}'.")
+}
+
 /// Compares each of `members` with what the same name is elsewhere in `sym`.
 priv fn Checker.same_everywhere(mut c: Checker, a: syntax.Ast, sym: u32, members: Vec<u32>) {
     let at = c.list_members(a, sym)
@@ -358,6 +381,10 @@ priv fn Checker.same_everywhere(mut c: Checker, a: syntax.Ast, sym: u32, members
             }
             continue
         }
+        if a.nodes[m].data is .MMethod { .. } && m == decls[0] && model != m && c.prop(a, c.self_type(a, sym), named.0) is .Some(p) && c.comes_later(a, m, p.decl) {
+            let first = c.first_type(a, sym, i, m)
+            c.later_field(a, p, first)
+        }
         let .MField { ty: written, opt, readonly, .. } = a.nodes[m].data else { continue }
         if model == m {
             for d in decls {
@@ -370,10 +397,15 @@ priv fn Checker.same_everywhere(mut c: Checker, a: syntax.Ast, sym: u32, members
         }
         let whole = c.self_type(a, sym)
         let .Some(p) = c.prop(a, whole, named.0) else { continue }
-        let ty = c.read_type(p)
+        // The first of all tells the type.
+        let is_led = c.comes_later(a, decls[0], p.decl)
+        let ty = if is_led { c.first_type(a, sym, i, decls[0]) } else { c.read_type(p) }
         let mine = if written is .Some(t) { c.type_node(a, t) } else { ANY }
         if opt { mine = c.t.union([mine, c.t.missing]) }
-        if !c.identical(a, ty, mine) {
+        if is_led && m == decls[0] {
+            c.later_field(a, p, ty)
+            if a.nodes[p.decl].data is .CMethod { .. } { continue }
+        } else if !c.identical(a, ty, mine) {
             c.report(key, 2717, "Subsequent property declarations must have the same type.  Property '${a.text(key)}' must be of type '${c.shown(a, ty)}', but here has type '${c.shown(a, mine)}'.")
         }
         // Only what `readonly` says counts: a getter alone is none.
