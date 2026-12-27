@@ -41,8 +41,8 @@ maps.get("a");
 maps.set("a", 1);
 { const v: string = answers(); }
 { function f<T extends (() => number) | (() => string)>(y: T) { const v: string = y(); } }
-{ const v: () => boolean | undefined = () => { print(1); }; } // missed: TypeScript 7.1 takes it
+{ const v: () => boolean | undefined = () => { print(1); }; }
 { const v: () => undefined = () => { print(1); }; }
-{ const v: () => number | undefined = () => { return; }; } // missed: TypeScript 7.1 takes it
-{ const v: () => Promise<number | undefined> = async () => {}; } // missed: TypeScript 7.1 takes it
+{ const v: () => number | undefined = () => { return; }; }
+{ const v: () => Promise<number | undefined> = async () => {}; }
 [1].filter(x => { x > 1; }); // wording: as TypeScript 7.1 says it
