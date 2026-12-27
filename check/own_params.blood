@@ -1,0 +1,44 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Where a class does not see its own type parameters: in what it extends, in its static members and in
+// the names of its members. An interface does not see them in such names either.
+
+/// Why the name at `id` cannot mean `sym`, when that is a type parameter of a class or an interface around it:
+/// TypeScript's code and text. Looked for as a value or a namespace, such a name is simply not there.
+pub fn Bound.withheld(b: Bound, a: syntax.Ast, id: u32, sym: u32) -> Option<(u32, str)> {
+    if sym == NO_SYM || !(b.syms[sym].kind is .TypeParam) { return .None }
+    if b.is_own_param(a, sym) { return .Some((2562, "Base class expressions cannot reference class type parameters.")) }
+    if b.keys == 0 && b.fixed == 0 { return .None }
+    let at = id
+    while !(a.nodes[at].data is .File(_)) {
+        let up = a.parent(at)
+        if b.takes_param(a, up, sym) { return if is_static(a, at) { .Some((2302, "Static members cannot reference class type parameters.")) } else { .None } }
+        if a.nodes[at].data is .Computed(_) && b.takes_param(a, a.parent(up), sym) {
+            return .Some((2467, "A computed property name cannot reference a type parameter from its containing type."))
+        }
+        at = up
+    }
+    .None
+}
+
+/// Whether `sym` is a type parameter of the class or interface `id`.
+priv fn Bound.takes_param(b: Bound, a: syntax.Ast, id: u32, sym: u32) -> bool {
+    a.nodes[id].data is .Class { .. } | .Interface { .. } && b.syms[sym].decls.any({ d => a.parent(d) == id })
+}
+
+/// Whether `sym` is a type parameter of the class whose base expression is being read.
+priv fn Bound.is_own_param(b: Bound, a: syntax.Ast, sym: u32) -> bool {
+    let .Some(expr) = b.extending else { return false }
+    b.takes_param(a, a.parent(a.parent(expr)), sym)
+}
+
+/// Resolves the members of a class.
+pub fn Bound.visit_members(mut b: Bound, a: syntax.Ast, members: Vec<u32>) {
+    for m in members {
+        let fixed = is_static(a, m)
+        if fixed { b.fixed += 1 }
+        b.visit(a, m)
+        if fixed { b.fixed -= 1 }
+    }
+}

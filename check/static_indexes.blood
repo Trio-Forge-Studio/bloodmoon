@@ -1,0 +1,52 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// The static index signatures of a class, which hold for all its static side has: its own members, what it
+// inherits, and what a namespace of its name exports. The signatures themselves are not inherited.
+
+/// Reports what the static side of the class at `id` has that does not fit its index signatures.
+pub fn Checker.check_static_indexes(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
+    let all = c.class_indexes(a, sym, true)
+    if all.len() == 0 { return }
+    let .Class { members, .. } = a.nodes[id].data else { return }
+    for p in c.static_props(a, sym) {
+        let by = c.key_type(p)
+        let held = c.own_type(p)
+        let own: Option<u32> = if c.is_own_static(a, id, sym, p) { .Some(if a.nodes[p.decl].data is .Namespace { name, .. } { name } else { p.decl }) } else { .None }
+        for i in all {
+            if !c.key_applies(a, by, i.key) { continue }
+            let at = if own is .Some(_) { own } else { c.static_index(a, members, i.key) }
+            if at is .Some(node) && !c.assignable(a, held, i.ty) { c.no_index_fit(a, node, p, held, i) }
+        }
+    }
+    for x in all {
+        for i in all {
+            if x.key == i.key || !c.key_applies(a, x.key, i.key) || c.assignable(a, x.ty, i.ty) { continue }
+            let at = c.static_index(a, members, x.key)
+            if at is .None { at = c.static_index(a, members, i.key) }
+            if at is .Some(node) { c.no_index_in(a, node, x, i) }
+        }
+    }
+}
+
+/// Reports at `node` the index signature `x`, which does not fit `i`.
+pub fn Checker.no_index_in(mut c: Checker, a: syntax.Ast, node: u32, x: Index, i: Index) {
+    c.report(node, 2413, "'${c.shown(a, x.key)}' index type '${c.shown(a, x.ty)}' is not assignable to '${c.shown(a, i.key)}' index type '${c.shown(a, i.ty)}'.")
+}
+
+/// Whether the class at `id` declares its static property `p` itself, or a namespace of its name does.
+priv fn Checker.is_own_static(c: Checker, a: syntax.Ast, id: u32, sym: u32, p: Prop) -> bool {
+    if a.parent(p.decl) == id { return true }
+    let .Some(held) = c.b.member_of(sym, p.name, .Value) else { return false }
+    // An alias declares no value.
+    c.b.syms[held].decls[0] == p.decl && !(c.b.syms[held].kind is .ImportAlias | .Import)
+}
+
+/// The static index signature by `by` among `members`.
+priv fn Checker.static_index(mut c: Checker, a: syntax.Ast, members: Vec<u32>, by: u32) -> Option<u32> {
+    for m in members {
+        let .MIndex { key, is_static: true, .. } = a.nodes[m].data else { continue }
+        if !a.is_absent_type(key) && c.t.parts(c.type_node(a, key)).contains(by) { return .Some(m) }
+    }
+    .None
+}

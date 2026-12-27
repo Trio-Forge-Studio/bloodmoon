@@ -15,7 +15,8 @@
 // its name to this script without `--check`. A test may get worse when `golden/typescript-known.txt` says why.
 //
 // Several checkouts of one machine can share DIR, by `--store` or by `TYPESCRIPT_TESTS` in the
-// environment: only what none of them has asked roblox-ts yet takes long.
+// environment: only what none of them has asked roblox-ts yet takes long. DIR is new, empty or such a
+// store already; the script stops at any other. An empty value counts as none.
 //
 // A test is left out when it is made of several files, or has a directive or a `using` that
 // roblox-ts has no use for. Its options are not followed: all are read as roblox-ts reads a
@@ -31,7 +32,7 @@ const here = import.meta.dirname;
 const root = path.dirname(here);
 const args = process.argv.slice(2);
 const option = name => args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
-const store = path.resolve(option("store") ?? process.env.TYPESCRIPT_TESTS ?? path.join(root, "oracle/typescript"));
+const store = path.resolve(option("store") || process.env.TYPESCRIPT_TESTS || path.join(root, "oracle/typescript"));
 const exe = option("exe") ?? path.join(root, process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon");
 const wanted = args.filter(a => !a.startsWith("--"));
 const only = wanted.length > 0;
@@ -52,12 +53,25 @@ if (option("theirs")) {
 	process.exit(0);
 }
 
-/// Fetches the tests, once.
+// Fetching deletes in the store, so it must not be a directory of something else. Its own has `.fetched`,
+// from before anything is put there.
 const tests = path.join(store, "tests/cases");
 const done = path.join(store, ".fetched");
+const stop = why => {
+	console.error(`${store} cannot keep TypeScript's tests: ${why}`);
+	process.exit(1);
+};
+if (fs.existsSync(store)) {
+	if (!fs.statSync(store).isDirectory()) stop("it is not a directory");
+	if (fs.realpathSync(store) === fs.realpathSync(root)) stop("it is the root of this repository");
+	if (!fs.existsSync(done) && fs.readdirSync(store).length > 0) stop("it holds something else; name a new or an empty directory");
+}
+
+/// Fetches the tests, once.
 if (!fs.existsSync(done) || fs.readFileSync(done, "utf8") !== TAG) {
-	for (const old of [".git", "tests"]) fs.rmSync(path.join(store, old), { recursive: true, force: true });
 	fs.mkdirSync(store, { recursive: true });
+	fs.writeFileSync(done, "");
+	for (const old of [".git", "tests"]) fs.rmSync(path.join(store, old), { recursive: true, force: true });
 	const git = (...a) => execFileSync("git", ["-c", "core.autocrlf=false", "-c", "core.longpaths=true", ...a], { cwd: store, stdio: ["ignore", "ignore", "inherit"] });
 	git("init", "--quiet");
 	git("sparse-checkout", "set", "tests/cases/compiler", "tests/cases/conformance");
