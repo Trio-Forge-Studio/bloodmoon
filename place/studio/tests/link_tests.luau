@@ -74,9 +74,9 @@ local function start(before: ((world: any) -> ())?)
 
 	studio.ask = function(address)
 		world.asked += 1
-		local port, way = string.match(address, "^http://127%.0%.0%.1:(%d+)/bloodmoon(.*)$")
-		time.wait(world.delay or 0.01)
+		local port, way = string.match(address, "^http://localhost:(%d+)/bloodmoon(.*)$")
 		local p = world.programs[tonumber(port)]
+		time.wait(if p then 0.01 else world.delay or 0.01)
 		if world.ask_error then
 			return false, world.ask_error
 		elseif not p then
@@ -92,7 +92,7 @@ local function start(before: ((world: any) -> ())?)
 		if world.connect_error then
 			error(world.connect_error, 0)
 		end
-		local scheme, port, session, after = string.match(address, "^(%w+)://127%.0%.0%.1:(%d+)/bloodmoon/changes%?session=([^&]+)&after=(%d+)$")
+		local port, session, after = string.match(address, "^ws://localhost:(%d+)/bloodmoon/changes%?session=([^&]+)&after=(%d+)$")
 		assert(port, address)
 		local p = world.programs[tonumber(port)]
 		local socket: any = { on = on }
@@ -106,7 +106,7 @@ local function start(before: ((world: any) -> ())?)
 		end
 		time.spawn(function()
 			time.wait(0.01)
-			if not p or scheme == world.bad_scheme then
+			if not p then
 				on.closed("refused")
 				return
 			elseif p.is_deaf then
@@ -516,9 +516,7 @@ tests["what Studio does not allow is said"] = function()
 	same(w.view().problems, { "Studio cannot open the connection for changes: WebSockets are not enabled" })
 	same(#w.storage:GetChildren(), 0)
 	w.connect_error = nil
-	-- A Studio that wants the address of a WebSocket to begin otherwise.
-	w.bad_scheme = "ws"
-	w.time.pass(10)
+	w.time.pass(5)
 	same(w.state.status, "asking")
 end
 
@@ -532,6 +530,38 @@ tests["the five ports are asked at once, and no round begins before the last is 
 	same(w.asked, 5)
 	w.time.pass(1)
 	same(w.asked, 10)
+end
+
+tests["a program that has answered does not wait for the ports where nobody is"] = function()
+	local w = start(function(world)
+		world.delay = 2
+		with({ a = "1" })(world)
+	end)
+	w.time.pass(1)
+	same(w.state.status, "asking")
+end
+
+tests["undo of a change from the files is said, and connecting again brings it back"] = function()
+	local w = connected({ a = "1" })
+	w.p.edit("b", "2")
+	w.time.pass(1)
+	w.storage.b.Parent = nil
+	w.seen.undo("Move")
+	same(w.state.note, nil)
+	w.seen.undo("Bloodmoon")
+	has(w.view().lines[#w.view().lines], "Undo took back a change that came from your files.")
+	-- What the person has made since is not asked about, and stays.
+	local own = roblox.Instance.new("Folder")
+	own.Parent = w.storage
+	w.press("Disconnect")
+	w.time.pass(1)
+	w.press("Connect")
+	w.time.pass(3)
+	same({ w.state.status, w.storage.b.Source, own.Parent == w.storage, w.state.note == nil }, { "connected", "2", true, true })
+	local trees = w.p.trees
+	w.p.cut()
+	w.time.pass(3)
+	same({ w.state.status, w.p.trees }, { "connected", trees })
 end
 
 tests["nothing happens in a playtest"] = function()

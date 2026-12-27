@@ -393,6 +393,7 @@ not have them, so to silence one in a project that runs ESLint too, write `blood
 | `bloodmoon/no-key-press-while-typing` | warn | yes | |
 | `bloodmoon/no-random-past-end` | warn | yes | |
 | `bloodmoon/no-stale-character` | warn | yes | |
+| `bloodmoon/no-uncleared-player-map` | warn | yes | |
 
 ### `bloodmoon/no-find-abstract-class`
 
@@ -503,6 +504,41 @@ It does not see:
 - in an editor, one that only other files use later: it reads a file and what that imports, not who imports it. `bloodmoon lint` finds these.
 
 In a game where nobody respawns the first character is the only one. Switch the rule off there.
+
+### `bloodmoon/no-uncleared-player-map`
+
+```ts
+const lastShot = new Map<Player, number>(); // reported when this is all
+export function shoot(player: Player) {
+	lastShot.set(player, os.clock());
+}
+
+Players.PlayerRemoving.Connect((player) => lastShot.delete(player));
+```
+
+A `Map` or a `Set` keeps its entry for a player who left, and with it the `Player` itself. A server that runs for days keeps one for each
+visitor, which a short test does not show. The message says to delete the entry in `Players.PlayerRemoving`.
+
+It looks at maps and sets with `Player` as key that live as long as the server: a constant at the top of a file, a static field, and
+a field of a Flamework service. It reports one that gets entries when nothing in the whole program deletes one, clears it, or puts another map in
+its place. `map.set(player, undefined)` deletes, too.
+
+The server must be known to run the file, by the Rojo project: it is in `ServerScriptService` or `ServerStorage`, or a file there imports it. On
+the client the player leaves with the game.
+
+Nothing is said of:
+
+- a map in a field of another class, which may go with a round or a match;
+- a map that is given to a function, returned, or put into an object or a list, since that code may delete from it;
+- a `WeakMap`, whose entries go by themselves;
+- a map with `player.UserId` or a character as key, and a map inside another one.
+
+For a field that is not `private`, `delete()` on any member with the same name counts, also on one of another class.
+
+An editor shows fewer of these than `bloodmoon lint`. It reads a file and what that imports, so it cannot know whether another file deletes from the
+map. There, the rule only speaks of a constant that the file does not export and of a `private` field.
+
+There is no fix, since only you know what else has to happen when a player leaves.
 
 ## General rules
 

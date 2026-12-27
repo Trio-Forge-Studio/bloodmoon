@@ -67,7 +67,8 @@ To make the fixes of `bloodmoon lint --fix` each time you save, add this to your
 With `"explicit"` this happens when you save, but not when VS Code saves by itself after a delay. The fixes come before the formatting. If they would
 break your build, the file stays as it is and the output of the extension says why. The command **Fix All** of VS Code makes the same fixes once.
 
-If your settings already have `"source.fixAll": "explicit"`, that includes Bloodmoon.
+If your settings already have `"source.fixAll": "explicit"`, that includes Bloodmoon. You need a Bloodmoon newer than
+0.1.0-alpha.9 for this.
 
 ## Lint
 

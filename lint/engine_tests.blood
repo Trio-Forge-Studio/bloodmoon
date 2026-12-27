@@ -216,9 +216,11 @@ priv fn on_character_in(library: syntax.Ast, home: str, code: str, other: str, i
     a = read_with(a, "b.ts", "$other\nexport {};\n")
     a.files[at + 1].links.insert("./a", at.to_u32())
     let c = check.check(a)
+    let homes: Map<str, Vec<str>> = Map.new()
+    if home != "" { homes.insert("a.ts", home.split("/")) }
     let config = just(["bloodmoon/no-stale-character"])
-    if home != "" { config.homes.insert("a.ts", home.split("/")) }
     config.is_whole = is_whole
+    config.settle(a, move homes)
     file(a, mut c, at, config).len()
 }
 
@@ -324,5 +326,104 @@ test "where the file is and who imports it decides about an old character" {
         assert on_character(l, "ReplicatedStorage/a", named, "import { first } from \"./a\"; print(first());") == 0
         assert on_character_in(l, "ReplicatedStorage/a", named, "", false) == 0
         assert on_character_in(l, "ReplicatedStorage/a", "$given RunService.Heartbeat.Connect(() => use(character));", "", false) == 1
+    }
+}
+
+/// How often the rule about maps of players speaks of `code`, a file at `home`, when `other` is one at `ServerScriptService/b` that may import
+/// it from `./a`.
+priv fn on_player_map(library: syntax.Ast, home: str, code: str, other: str) -> u64 needs { std.sys.Stdio } { on_player_map_in(library, home, code, other, true) }
+
+/// [[on_player_map]], where `is_whole` says whether all files of the project are there.
+priv fn on_player_map_in(library: syntax.Ast, home: str, code: str, other: str, is_whole: bool) -> u64 needs { std.sys.Stdio } {
+    let start = "declare const Players: Players;\ndeclare function use(...of: Array<unknown>): void;\ndeclare function Service(): (of: object) => void;\ndeclare function Controller(): (of: object) => void;\n"
+    let a = read_with(library, "a.ts", "$start$code\nexport {};\n")
+    let at = a.files.len() - 1
+    a = read_with(a, "b.ts", "$other\nexport {};\n")
+    if other.contains("./a") { a.files[at + 1].links.insert("./a", at.to_u32()) }
+    let c = check.check(a)
+    let homes: Map<str, Vec<str>> = Map.new()
+    if home != "" { homes.insert("a.ts", home.split("/")) }
+    homes.insert("b.ts", "ServerScriptService/b".split("/"))
+    let config = just(["bloodmoon/no-uncleared-player-map"])
+    config.is_whole = is_whole
+    config.settle(a, move homes)
+    file(a, mut c, at, config).len()
+}
+
+test "a map of players that nobody clears is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let last = "const last = new Map<Player, number>(); export function shoot(p: Player) { last.set(p, 1); }"
+        let wrong: Vec<str> = [
+            "$last",
+            "$last export const f = (p: Player) => [last.get(p), last.has(p), last.size(), last.isEmpty()];",
+            "$last export function f() { for (const [p, n] of last) use(p, n); last.forEach((n, p) => use(n, p)); print(last); if (last) return [...last]; }",
+            "const last: Map<Player, number> = new Map(); export function shoot(p: Player) { last.set(p, (last.get(p) ?? 0) + 1); }",
+            "const seen = new Set<Player>(); Players.PlayerAdded.Connect(p => { seen.add(p); });",
+            "const seen = new Set<Player>(); Players.PlayerAdded.Connect(p => seen.add(p));",
+            "export const last = new Map<Player, number>(); export function shoot(p: Player) { last!.set(p, 1); }",
+            "$last const other = new Map<Player, number>(); Players.PlayerRemoving.Connect(p => other.delete(p));",
+            "$last export function f() { const last = new Map<Player, number>(); last.clear(); }",
+            "class A { static last = new Map<Player, number>(); go(p: Player) { A.last.set(p, 1); } } use(new A());",
+            "class A { private static last: Map<Player, number> = new Map(); static go(p: Player) { this.last.set(p, 1); } } use(A);",
+            "@Service() class A { last = new Map<Player, number>(); go(p: Player) { this.last.set(p, 1); } } use(A);",
+            "@Service() class A { private readonly last = new Map<Player, number>(); go(p: Player) { this.last.set(p, 1); } } class B { last = new Map<Player, number>(); go() { this.last.clear(); } } use(A, B);",
+            "@Service() class A { private last: Map<Player, number>; constructor() { this.last = new Map(); } go(p: Player) { this.last.set(p, 1); } } use(A);"
+        ]
+        let right: Vec<str> = [
+            "$last Players.PlayerRemoving.Connect(p => last.delete(p));",
+            "$last Players.PlayerRemoving.Connect(p => { last!.delete(p); });",
+            "$last export function f() { last.clear(); }",
+            "$last export function f(p: Player) { last.set(p, undefined as never); }",
+            "$last use(last);",
+            "$last export const held = { last };",
+            "$last export function f() { return last; }",
+            "$last const all = [last]; Players.PlayerRemoving.Connect(p => all.forEach(m => m.delete(p)));",
+            "$last export default last;",
+            "let last = new Map<Player, number>(); export function shoot(p: Player) { last.set(p, 1); } export function f() { last = new Map(); }",
+            "const last = new Map<Player, number>(); export const f = (p: Player) => last.get(p);",
+            "const last = new WeakMap<Player, number>(); export function shoot(p: Player) { last.set(p, 1); }",
+            "const last = new Map<number, Player>(); export function shoot(p: Player) { last.set(p.UserId, p); }",
+            "const last = new Map<Model, number>(); export function shoot(p: Model) { last.set(p, 1); }",
+            "export function f(p: Player) { const last = new Map<Player, number>(); last.set(p, 1); }",
+            "class A { last = new Map<Player, number>(); go(p: Player) { this.last.set(p, 1); } } use(new A());",
+            "@Controller() class A { last = new Map<Player, number>(); go(p: Player) { this.last.set(p, 1); } } use(A);",
+            "@Service() class A { last = new Map<Player, number>(); go(p: Player) { this.last.set(p, 1); } } declare const a: A; Players.PlayerRemoving.Connect(p => a.last.delete(p));",
+            "@Service() class A { last = new Map<Player, number>(); go(p: Player) { this.last.set(p, 1); } end() { const { last } = this; last.clear(); } } use(A);",
+            "@Service() class A { last = new Map<Player, number>(); go(p: Player) { this.last.set(p, 1); } start() { this.last = new Map(); } } use(A);",
+            "@Service() class A { private last: Map<Player, number>; constructor() { this.last = new Map(); } go(p: Player) { this.last.set(p, 1); } end(p: Player) { this.last.delete(p); } } use(A);"
+        ]
+        let is_right = true
+        for code in wrong {
+            if on_player_map(l, "ServerScriptService/a", code, "") == 1 { continue }
+            is_right = false
+            std.sys.Stdio.eprintln("not one report in $code")
+        }
+        for code in right {
+            if on_player_map(l, "ServerScriptService/a", code, "") == 0 { continue }
+            is_right = false
+            std.sys.Stdio.eprintln("a report in $code")
+        }
+        assert is_right
+        // Only what the server runs, and all of the program.
+        let given = "export const last = new Map<Player, number>(); export function shoot(p: Player) { last.set(p, 1); }"
+        assert on_player_map(l, "", given, "") == 0 && on_player_map(l, "StarterPlayer/StarterPlayerScripts/a", given, "") == 0
+        assert on_player_map(l, "ReplicatedStorage/a", given, "") == 0
+        assert on_player_map(l, "ReplicatedStorage/a", given, "import { shoot } from \"./a\"; print(shoot);") == 1
+        assert on_player_map(l, "ServerScriptService/a", given, "import { last } from \"./a\"; export const f = (p: Player) => last.delete(p);") == 0
+        assert on_player_map(l, "ServerScriptService/a", given, "import * as a from \"./a\"; export const f = (p: Player) => a.last.delete(p);") == 0
+        // An editor may not have the file that deletes, so there only what no other file can reach is said of.
+        let near: Vec<str> = [
+            "const last = new Map<Player, number>(); export function shoot(p: Player) { last.set(p, 1); }",
+            "@Service() class A { private last = new Map<Player, number>(); go(p: Player) { this.last.set(p, 1); } } use(A);"
+        ]
+        let far: Vec<str> = [
+            "$given",
+            "const last = new Map<Player, number>(); export function shoot(p: Player) { last.set(p, 1); } export { last };",
+            "class A { static last = new Map<Player, number>(); go(p: Player) { A.last.set(p, 1); } } use(new A());",
+            "@Service() class A { last = new Map<Player, number>(); go(p: Player) { this.last.set(p, 1); } } use(A);"
+        ]
+        for code in near { assert on_player_map_in(l, "ServerScriptService/a", code, "", false) == 1 }
+        for code in far { assert on_player_map(l, "ServerScriptService/a", code, "") == 1 && on_player_map_in(l, "ServerScriptService/a", code, "", false) == 0 }
     }
 }

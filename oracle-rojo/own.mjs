@@ -73,6 +73,21 @@ function open(bytes) {
 	return { ...json, nodes, model: json.model && part(json.model), size: b.length };
 }
 
+/** The attributes of `text`, each as the bytes it has, by name. Only the kinds that these projects have. */
+function attributes(text = "") {
+	const b = Buffer.from(text, "latin1");
+	const all = {};
+	for (let at = 4; at < b.length; ) {
+		const from = at + 4 + b.readUInt32LE(at);
+		const name = b.toString("latin1", at + 4, from);
+		const size = { 0x02: () => 4 + b.readUInt32LE(from + 1), 0x03: () => 1, 0x06: () => 8, 0x0f: () => 12, 0x11: () => 12 }[b[from]];
+		expect(size, `${name} is an attribute of the kind ${b[from]}`);
+		at = from + 1 + size();
+		all[name] = b.toString("latin1", from, at);
+	}
+	return all;
+}
+
 /** By the id of a node, what the model has of it: `{ class, NAME: text }`, for the properties that are texts. */
 function held(model) {
 	const [types, all] = [new Map(), new Map()];
@@ -193,10 +208,12 @@ class Own extends Served {
 			const n = is ? { parent: e.new ? e.parent : this.known.get(e.id).parent, keepsUnknown: false, source: undefined, properties: {}, refs: {} } : this.known.get(e.id);
 			expect(n, `${e.id} is not there`);
 			for (const key of ["name", "class", "keepsUnknown", "source"]) if (e[key] !== undefined) n[key] = e[key];
-			for (const name of e.cleared ?? []) (delete n.properties[name], delete n.refs[name]);
 			const x = inModel.get(e.id);
 			expect(!e.set || x, `${e.id} is not in the model`);
-			for (const name of e.set ?? []) n.properties[name] = { Attributes: x.AttributesSerialize }[name] ?? x[name] ?? x.values ?? "";
+			const beside = attributes(x?.values);
+			for (const name of e.set ?? []) n.properties[name] = { Attributes: x.AttributesSerialize }[name] ?? x[name] ?? beside[name] ?? "";
+			// With a value too, that is the default: the project says nothing of it.
+			for (const name of e.cleared ?? []) (delete n.properties[name], delete n.refs[name]);
 			Object.assign(n.refs, e.refs);
 			for (const [name, to] of Object.entries(n.refs)) if (to === "") delete n.refs[name];
 			this.known.set(e.id, n);

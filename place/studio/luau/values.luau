@@ -185,7 +185,11 @@ function values.clear(studio: Studio, at: Instance, name: string, ours: Ours): s
 			set_tags(at, {}, ours.tags)
 			ours.tags = {}
 		elseif not pcall(studio.reset, at, name) then
-			(at :: any)[name] = (studio.new(at.ClassName) :: any)[name]
+			local is_made, fresh = pcall(studio.new, at.ClassName)
+			if not is_made then
+				error("Studio does not tell it. Set it in the Properties window", 0)
+			end
+			(at :: any)[name] = (fresh :: any)[name]
 		end
 	end)
 	ours.given[name] = nil

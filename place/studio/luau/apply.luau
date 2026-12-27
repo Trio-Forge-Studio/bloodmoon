@@ -187,12 +187,16 @@ function apply.run(studio: Studio, held: Held, p: plan.Plan, is_whole: boolean, 
 			at.Name = step.name
 		end
 		for _, name in step.cleared do
-			local why = values.clear(studio, at, name, held.ours[at])
+			-- With a value beside it, that is the default.
+			local why = if table.find(node.set, name) then nil else values.clear(studio, at, name, held.ours[at])
 			if why then
 				fail(node.id, `{name} cannot go back to its default: {why}`)
 			end
 		end
 		local refused: { string } = if #step.set > 0 then set_all(at, node, step.set) else {}
+		for _, name in step.cleared do
+			held.ours[at].given[name] = nil
+		end
 		local given = p.given[node.id]
 		if #refused > 0 and is_whole and given.instance.ClassName == at.ClassName then
 			-- No script may set these, but the instance of the model has them.

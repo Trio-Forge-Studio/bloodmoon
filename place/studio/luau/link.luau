@@ -42,8 +42,8 @@ export type Link = {
 local link = {}
 
 local BETWEEN_SEARCHES = 2
--- After an error that is more than nobody being there: Studio may ask the person each time.
-local AFTER_TROUBLE = 10
+-- What the steps for undo are called.
+local STEP_NAME = "Bloodmoon"
 -- How long Studio may stand still in one piece.
 local STEP = 0.03
 -- How many failures are told of one change.
@@ -57,6 +57,8 @@ function link.make(studio: Studio, version: string, show: () -> ()): Link
 	local held: Held? = nil
 	-- The program does not know any more what came after what is held.
 	local is_stale = false
+	-- The person has disconnected, and may have changed anything since.
+	local was_left = false
 	local is_stopped = false
 	local answer: boolean? = nil
 	local picked: string? = nil
@@ -117,7 +119,7 @@ function link.make(studio: Studio, version: string, show: () -> ()): Link
 		if apply.is_nothing(p) then
 			return p.failed
 		end
-		local has_begun, step = pcall(studio.begin_step, "Bloodmoon")
+		local has_begun, step = pcall(studio.begin_step, STEP_NAME)
 		open_step = if has_begun then step else nil
 		local is_done, failed = pcall(apply.run, studio, next_held, p, is_whole, pacer())
 		end_step()
@@ -163,7 +165,7 @@ function link.make(studio: Studio, version: string, show: () -> ()): Link
 
 	-- Stays with one program until that is over. Answers what went wrong, if something did.
 	local function follow(project: Project): string?
-		local address = `127.0.0.1:{project.port}/bloodmoon`
+		local address = `localhost:{project.port}/bloodmoon`
 		local is_alive = true
 		local trouble: string? = nil
 		local wire: line.Line? = nil
@@ -368,11 +370,13 @@ function link.make(studio: Studio, version: string, show: () -> ()): Link
 		set("reading")
 		local is_connected
 		if held and held.session == project.session and not is_stale then
+			has_to_read = was_left
 			listen(held.number)
 			is_connected = true
 		else
 			is_connected = begin()
 		end
+		was_left = was_left and not is_connected
 		if is_connected then
 			is_ready = true
 			settle()
@@ -420,10 +424,18 @@ function link.make(studio: Studio, version: string, show: () -> ()): Link
 			else
 				state.trouble, state.note = found.trouble, found.note
 				set("looking")
-				studio.wait(if found.trouble then AFTER_TROUBLE else BETWEEN_SEARCHES)
+				studio.wait(BETWEEN_SEARCHES)
 			end
 		end
 	end
+
+	-- The code of a script is not in Studio's history, so undo after an edit of a file may take back something older.
+	studio.on_undo(function(name)
+		if name == STEP_NAME and state.status == "connected" then
+			state.note = "Undo took back a change that came from your files. Disconnect and Connect brings it back."
+			show()
+		end
+	end)
 
 	return {
 		state = state,
@@ -443,6 +455,7 @@ function link.make(studio: Studio, version: string, show: () -> ()): Link
 			end
 		end,
 		disconnect = function()
+			was_left = true
 			set("off")
 			if current then
 				current.close()

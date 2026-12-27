@@ -1,0 +1,255 @@
+namespace bloodmoon
+
+// The declarations of packages change between two builds, as an update leaves them. No text of the project's own does, and its Luau can
+// become another all the same: a method is called with `:`. Each build has to leave and say what one from nothing does.
+
+/// How a project gets built again.
+enum Rebuilt {
+    /// By new processes, that go on from the notes of the one before.
+    Apart
+    /// By one that watches.
+    Watched
+}
+
+/// The files that a step writes, by path. One with no text goes.
+struct Update {
+    name: str
+    files: Vec<(str, Option<str>)>
+}
+
+const AGAIN: str = "/work/again"
+const FRESH: str = "/work/fresh"
+const PLUGIN: str = "\"experimentalDecorators\": true, \"plugins\": [{ \"transform\": \"rbxts-transformer-flamework\", \"salt\": \"game\", \"idGenerationMode\": \"full\" }], "
+/// A guard that Flamework makes calls `t`, which it imports itself: no source here does.
+const GUARDS: str = "interface Asked<T> { _flamework_macro_generic: [T, \"guard\"] }\n/** @metadata macro */\nexport function guard<T>(meta?: Asked<T>) { return meta; }\n"
+const CHECKS: str = "interface Check { (value: unknown): boolean }\ninterface Checks { string: Check; number: Check; interface: (parts: object) => Check }\ndeclare const t: Checks;\nexport { t };\n"
+const ONE: str = "export { deep } from \"@rbxts/two\";\nexport declare const tool: { run: (x: number) => void };\n"
+const TWO: str = "export declare const deep: { dig: (x: number) => void };\n"
+const OWN_ONE: str = "export declare const own: { go: (x: number) => void };\n"
+const ADDS: str = "import \"@rbxts/two\";\ndeclare module \"@rbxts/two\" {\n\tconst extra: { go: (x: number) => void };\n}\n"
+const DATA: str = "{ \"a\": 0, \"b\": \"x\" }"
+const MORE: str = "export declare const more: { add: (x: number) => void };\n"
+
+priv fn about(name: str, version: str, types: str) -> str { "{ \"name\": \"@rbxts/$name\", \"version\": \"$version\", \"main\": \"init.lua\", \"types\": \"$types\" }" }
+
+/// Lays a project whose files use a package, what that one has of another, and both through a file of their own.
+priv fn lay_packages(dir: str, more_options: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = "$dir/node_modules/@rbxts"
+    let files: Vec<(str, str)> = [
+        ("$dir/package.json", "{ \"name\": \"game\" }"),
+        ("$dir/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, $more_options\"skipLibCheck\": true, \"resolveJsonModule\": true } }"),
+        ("$dir/default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\", \"node_modules\": { \"$$className\": \"Folder\", \"@rbxts\": { \"$$path\": \"node_modules/@rbxts\" } } }, \"TS\": { \"$$path\": \"out\" } } } }"),
+        ("$dir/node_modules/rbxts-transformer-flamework/package.json", "{ \"name\": \"rbxts-transformer-flamework\", \"version\": \"1.3.2\" }"),
+        ("$at/types/index.d.ts", ""), ("$at/compiler-types/index.d.ts", ""),
+        ("$at/one/package.json", about("one", "1.0.0", "index.d.ts")), ("$at/one/init.lua", "return {}\n"), ("$at/one/more.lua", "return {}\n"),
+        ("$at/one/index.d.ts", ONE), ("$at/one/more.d.ts", MORE), ("$at/one/other.d.ts", ONE.replace("run: (x: number) =>", "run(x: number):")),
+        ("$at/two/package.json", about("two", "1.0.0", "index.d.ts")), ("$at/two/init.lua", "return {}\n"), ("$at/two/index.d.ts", TWO),
+        ("$at/t/package.json", about("t", "1.0.0", "index.d.ts")), ("$at/t/init.lua", "return {}\n"), ("$at/t/index.d.ts", CHECKS),
+        ("$dir/src/a.ts", GUARDS),
+        ("$dir/src/guards.ts", "import { guard } from \"./a\";\nexport const check = guard<{ a: string }>();\n"),
+        ("$dir/src/uses.ts", "import { deep, tool } from \"@rbxts/one\";\nimport { more } from \"@rbxts/one/more\";\ntool.run(1);\ndeep.dig(1);\nmore.add(1);\n"),
+        ("$dir/src/pass.ts", "import { tool } from \"@rbxts/one\";\nexport const pass = tool;\n"),
+        ("$dir/src/far.ts", "import { pass } from \"./pass\";\npass.run(1);\n"),
+        ("$dir/src/own.d.ts", OWN_ONE), ("$dir/src/owner.ts", "import { own } from \"./own\";\nown.go(1);\n"),
+        ("$dir/src/data.json", DATA), ("$dir/src/reads.ts", "import data from \"./data.json\";\nprint(data.a ? 1 : 2, data.b.size());\n")
+    ]
+    for f in files { write_at(f.0, f.1)? }
+}
+
+// Changes, and after each the way back: from right to right, or to wrong and to right again.
+
+/// Declarations of a package, and of one that it leads to.
+priv fn package_updates() -> Vec<Update> {
+    let at = "node_modules/@rbxts"
+    let run = ONE.replace("run: (x: number) =>", "run(x: number):")
+    [
+        Update { name: "a method", files: [("$at/one/index.d.ts", .Some(run.clone()))] },
+        Update { name: "none again", files: [("$at/one/index.d.ts", .Some(ONE.clone()))] },
+        Update { name: "a member less", files: [("$at/one/index.d.ts", .Some(ONE.replace("run:", "ran:")))] },
+        Update { name: "it is back", files: [("$at/one/index.d.ts", .Some(ONE.clone()))] },
+        Update { name: "a method two packages away", files: [("$at/two/index.d.ts", .Some(TWO.replace("dig: (x: number) =>", "dig(x: number):")))] },
+        Update { name: "a member less there", files: [("$at/two/index.d.ts", .Some(TWO.replace("dig:", "dug:")))] },
+        Update { name: "that is back", files: [("$at/two/index.d.ts", .Some(TWO.clone()))] },
+        Update { name: "a declaration goes", files: [("$at/one/more.d.ts", .None)] },
+        Update { name: "it comes with a method", files: [("$at/one/more.d.ts", .Some(MORE.replace("add: (x: number) =>", "add(x: number):")))] }
+    ]
+}
+
+/// Packages of another version, or with other types, and one that comes and goes.
+priv fn exchanged_packages() -> Vec<Update> {
+    let at = "node_modules/@rbxts"
+    let run = ONE.replace("run: (x: number) =>", "run(x: number):")
+    [
+        Update { name: "another version", files: [("$at/one/package.json", .Some(about("one", "2.0.0", "index.d.ts"))), ("$at/one/index.d.ts", .Some(run.clone())), ("$at/one/more.d.ts", .Some(MORE.clone()))] },
+        Update { name: "the first version", files: [("$at/one/package.json", .Some(about("one", "1.0.0", "index.d.ts"))), ("$at/one/index.d.ts", .Some(ONE.clone()))] },
+        Update { name: "other types by package.json", files: [("$at/one/package.json", .Some(about("one", "1.0.0", "other.d.ts")))] },
+        Update { name: "the first ones", files: [("$at/one/package.json", .Some(about("one", "1.0.0", "index.d.ts")))] },
+        Update { name: "a package comes", files: [("$at/late/package.json", .Some(about("late", "1.0.0", "index.d.ts"))), ("$at/late/init.lua", .Some("return {}\n")), ("$at/late/index.d.ts", .Some("export declare const late: { go(x: number): void };\n")), ("src/late.ts", .Some("import { late } from \"@rbxts/late\";\nlate.go(1);\n"))] },
+        Update { name: "it has no method", files: [("$at/late/index.d.ts", .Some("export declare const late: { go: (x: number) => void };\n"))] },
+        Update { name: "it goes", files: [("$at/late/package.json", .None), ("$at/late/init.lua", .None), ("$at/late/index.d.ts", .None)] },
+        Update { name: "nobody asks for it", files: [("src/late.ts", .None)] }
+    ]
+}
+
+/// Declarations of the project's own, and JSON files.
+priv fn own_updates() -> Vec<Update> {
+    [
+        Update { name: "an own declaration has a method", files: [("src/own.d.ts", .Some(OWN_ONE.replace("go: (x: number) =>", "go(x: number):")))] },
+        Update { name: "it has a member less", files: [("src/own.d.ts", .Some(OWN_ONE.replace("go:", "gone:")))] },
+        Update { name: "the own one is back", files: [("src/own.d.ts", .Some(OWN_ONE.clone()))] },
+        Update { name: "a value of a JSON file is a string", files: [("src/data.json", .Some(DATA.replace("0", "\"y\"")))] },
+        Update { name: "it has a key more, and one of another kind", files: [("src/data.json", .Some("{ \"a\": 0, \"b\": 1, \"c\": true }"))] },
+        Update { name: "the JSON file is as it was", files: [("src/data.json", .Some(DATA.clone()))] }
+    ]
+}
+
+/// A declaration that adds to a package.
+priv fn added_updates() -> Vec<Update> {
+    [
+        Update { name: "a declaration adds to a package", files: [("src/adds.d.ts", .Some(ADDS.clone())), ("src/added.ts", .Some("import { extra } from \"@rbxts/two\";\nextra.go(1);\n"))] },
+        Update { name: "it adds a method", files: [("src/adds.d.ts", .Some(ADDS.replace("go: (x: number) =>", "go(x: number):")))] },
+        Update { name: "it adds nothing any more", files: [("src/adds.d.ts", .None)] },
+        Update { name: "nobody asks for that", files: [("src/added.ts", .None)] }
+    ]
+}
+
+/// What only an import that Flamework adds leads to.
+priv fn brought_updates() -> Vec<Update> {
+    let at = "node_modules/@rbxts"
+    [
+        Update { name: "what Flamework asks for is elsewhere", files: [("$at/t/other.d.ts", .Some(CHECKS.replace("interface: (parts: object) =>", "interface(parts: object):"))), ("$at/t/package.json", .Some(about("t", "1.0.0", "other.d.ts")))] },
+        Update { name: "that is where it was", files: [("$at/t/package.json", .Some(about("t", "1.0.0", "index.d.ts")))] },
+        Update { name: "what Flamework asks for has a method", files: [("$at/t/index.d.ts", .Some(CHECKS.replace("interface: (parts: object) =>", "interface(parts: object):")))] },
+        Update { name: "that has a member less", files: [("$at/t/index.d.ts", .Some(CHECKS.replace("string: Check; ", "")))] },
+        Update { name: "that is as it was", files: [("$at/t/index.d.ts", .Some(CHECKS.clone()))] }
+    ]
+}
+
+/// What a build of `dir` says, and the Luau that is there then.
+priv fn built_in(dir: str, mut held: project.Held) -> (str, Map<str, str>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, project.Refused } {
+    let cmd = project.command(["-p", dir.clone()], "/work")?
+    let said = try { project.build_with(cmd, mut held)?.show(.Plain) } catch { why => why.show(.Plain) }
+    let out: Map<str, str> = Map.new()
+    if std.sys.Fs.exists("$dir/out")? {
+        for e in std.sys.Fs.list("$dir/out")? {
+            if e.name.ends_with(".luau") { out.insert(e.name.clone(), std.sys.Fs.read_text("$dir/out/${e.name}")?) }
+        }
+    }
+    (said.replace(dir, "game"), move out)
+}
+
+/// Does `step` in `dir`.
+priv fn update(dir: str, step: Update) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in step.files {
+        if f.1 is .Some(text) { write_at("$dir/${f.0}", text)? } else { std.sys.Fs.remove("$dir/${f.0}")? }
+    }
+}
+
+/// What a build from nothing says and leaves after each of `steps`.
+priv fn from_nothing(shared: syntax.Ast, options: str, steps: Vec<Update>) -> Vec<(str, Map<str, str>)> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, project.Refused } {
+    let out: Vec<(str, Map<str, str>)> = []
+    lay_packages(FRESH, options)?
+    for step in steps {
+        update(FRESH, step)?
+        for f in ["$FRESH/out", "$FRESH/include"] { if std.sys.Fs.exists(f)? { std.sys.Fs.remove_tree(f)? } }
+        if std.sys.Fs.exists("$FRESH/flamework.build")? { std.sys.Fs.remove("$FRESH/flamework.build")? }
+        let nothing = project.Held { given: .Some(shared.clone()) }
+        out.push(built_in(FRESH, mut nothing)?)
+    }
+    out
+}
+
+/// The steps after which a build says or leaves something else than one from nothing, which `meant` has.
+priv fn outdated(shared: syntax.Ast, options: str, way: Rebuilt, steps: Vec<Update>, meant: Vec<(str, Map<str, str>)>) -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, project.Refused } {
+    let wrong: Vec<str> = []
+    lay_packages(AGAIN, options)?
+    let held = project.Held { given: .Some(shared.clone()), is_partial: true, is_kept: way is .Watched }
+    let first = built_in(AGAIN, mut held)?
+    if first.0 != "" { wrong.push("the first build says ${first.0}") }
+    for n in 0..steps.len() {
+        update(AGAIN, steps[n])?
+        if way is .Apart {
+            // Another process knows what this one leaves on disk.
+            let is_saved = held.save("/work/notes", "me")
+            held = project.Held { given: .Some(shared.clone()), is_partial: true }
+            if is_saved { held.load("/work/notes", "me") }
+        }
+        let (said, there) = built_in(AGAIN, mut held)?
+        let name = steps[n].name.clone()
+        if said != meant[n].0 { wrong.push("$name: says \"$said\" for \"${meant[n].0}\"") }
+        // A build that found something wrong leaves the output as it was.
+        if meant[n].0 != "" { continue }
+        for file in meant[n].1.keys_view() { if there.lookup(file) != meant[n].1.lookup(file) { wrong.push("$name: $file is ${there.lookup(file) ?? "not there"}") } }
+        if there.len() != meant[n].1.len() { wrong.push("$name: ${there.len()} files, not ${meant[n].1.len()}") }
+    }
+    wrong
+}
+
+/// The same for each way to go on from a build. With Flamework, a new process does so only with `incremental`.
+priv fn outdated_in_all(shared: syntax.Ast, has_flamework: bool, steps: Vec<Update>) -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, project.Refused } {
+    let plugin = if has_flamework { PLUGIN.clone() } else { "" }
+    let ways: Vec<(str, Rebuilt)> = [("$plugin\"incremental\": true, ", Rebuilt.Apart), (plugin.clone(), Rebuilt.Watched)]
+    if has_flamework { ways.push(("$plugin\"incremental\": true, ", Rebuilt.Watched)) }
+    let meant = from_nothing(shared, plugin, steps)?
+    let all: Vec<str> = []
+    for w in ways {
+        if std.sys.Fs.exists(AGAIN)? { std.sys.Fs.remove_tree(AGAIN)? }
+        for why in outdated(shared, w.0, w.1, steps, meant)? { all.push("${if w.1 is .Apart { "apart" } else { "watched" }}, ${w.0}: $why") }
+    }
+    all
+}
+
+test "declarations of packages that change reach the files that use them" {
+    let shared = provide { std.sys.Host } { installed()? }
+    for has_flamework in [false, true] {
+        let wrong = provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } { outdated_in_all(shared, has_flamework, package_updates())? }
+        provide { std.sys.Host } {
+            for why in wrong { std.sys.Stdio.eprintln(why) }
+        }
+        assert wrong.len() == 0
+    }
+}
+
+test "packages that are exchanged reach the files that use them" {
+    let shared = provide { std.sys.Host } { installed()? }
+    for has_flamework in [false, true] {
+        let wrong = provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } { outdated_in_all(shared, has_flamework, exchanged_packages())? }
+        provide { std.sys.Host } {
+            for why in wrong { std.sys.Stdio.eprintln(why) }
+        }
+        assert wrong.len() == 0
+    }
+}
+
+test "own declarations and JSON files that change reach the files that import them" {
+    let shared = provide { std.sys.Host } { installed()? }
+    for has_flamework in [false, true] {
+        let wrong = provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } { outdated_in_all(shared, has_flamework, own_updates())? }
+        provide { std.sys.Host } {
+            for why in wrong { std.sys.Stdio.eprintln(why) }
+        }
+        assert wrong.len() == 0
+    }
+}
+
+test "a declaration that adds to a package reaches the files that use it" {
+    let shared = provide { std.sys.Host } { installed()? }
+    for has_flamework in [false, true] {
+        let wrong = provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } { outdated_in_all(shared, has_flamework, added_updates())? }
+        provide { std.sys.Host } {
+            for why in wrong { std.sys.Stdio.eprintln(why) }
+        }
+        assert wrong.len() == 0
+    }
+}
+
+test "a package that only Flamework asks for reaches the files it wrote" {
+    let shared = provide { std.sys.Host } { installed()? }
+    for has_flamework in [true] {
+        let wrong = provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } { outdated_in_all(shared, has_flamework, brought_updates())? }
+        provide { std.sys.Host } {
+            for why in wrong { std.sys.Stdio.eprintln(why) }
+        }
+        assert wrong.len() == 0
+    }
+}
