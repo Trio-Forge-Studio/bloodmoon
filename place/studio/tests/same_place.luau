@@ -5,8 +5,8 @@ local database = roblox.getReflectionDatabase()
 
 -- What `pack` leaves out and we send, or that is another way to say what is compared already.
 local COMPUTED = {
-	-- A place has the `CFrame`. The project may say `Position`, which no file has, and Rojo leaves it out of a place too.
-	["BasePart.Position"] = true, ["BasePart.Rotation"] = true, ["BasePart.Orientation"] = true, ["BasePart.CFrame"] = true,
+	-- By the `CFrame`.
+	["BasePart.Position"] = true, ["BasePart.Rotation"] = true, ["BasePart.Orientation"] = true,
 	-- By `different` itself.
 	["Instance.Name"] = true, ["Instance.Parent"] = true, ["Instance.ClassName"] = true, ["Instance.Archivable"] = false,
 }
