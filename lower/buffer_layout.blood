@@ -1,0 +1,365 @@
+namespace lower
+
+// How a value lies in a buffer. "The format of a buffer" in docs/library.md is this in words. A save outlives the
+// compiler that wrote it: what is here can only change together with [[BUFFER_FORMAT]], and then old saves are lost.
+
+/// The version of the format, which stands in the text that the code of a type is made from.
+const BUFFER_FORMAT: str = "1"
+
+/// The enums of Roblox with an item above 65535, whose items take four bytes. The others take two.
+const WIDE_ENUMS: [str; 1] = ["ReservedHighlightId"]
+
+/// Something inside a [[BufferBlock]].
+pub struct BufferPart {
+    /// Its place in the value, as `/'pet'/'kind'`, or "" for the value itself.
+    pub way: str
+    /// The same for people: `pet.kind`.
+    pub told: str
+    /// What a variable for it is called, and one for what it is in. "" for the value itself, and `1` for the first of a tuple that is.
+    pub name: str = ""
+    pub parent: str = ""
+    /// Its shape, without `undefined`.
+    pub of: u32
+    /// The bit that says whether it is there, when it can be missing.
+    pub there: Option<u64> = .None
+    /// The bit of a boolean.
+    pub bit: u64 = 0
+    /// It holds itself, and this is where its own code is written.
+    pub own: bool = false
+}
+
+/// A value with all that is always inside it: first the bits, then what has a fixed size, then the rest.
+pub struct BufferBlock {
+    pub bits: u64 = 0
+    pub booleans: Vec<BufferPart> = []
+    /// Those that can be only one value, so nothing is written.
+    pub same: Vec<BufferPart> = []
+    pub fixed: Vec<BufferPart> = []
+    pub rest: Vec<BufferPart> = []
+}
+
+pub fn BufferBlock.flag_bytes(b: BufferBlock) -> u64 { (b.bits + 7) / 8 }
+
+/// The bytes that the shape takes when they are always as many and nothing else is needed to read it. An
+/// instance takes none, as it goes beside the buffer.
+pub fn Shape.leaf_bytes(shape: Shape) -> Option<u64> {
+    match shape {
+        .Number(n) => .Some(n.kind.bytes())
+        .Choice(values) => .Some(number_bytes(values.len()))
+        .Roblox(name) => {
+            match name {
+                "Vector3" | "Color3" => .Some(12)
+                "Vector2" | "UDim" | "NumberRange" => .Some(8)
+                "UDim2" => .Some(16)
+                "CFrame" => .Some(24)
+                _ => .None
+            }
+        }
+        .Item { kind, .. } => .Some(if WIDE_ENUMS.any({ w => w == kind }) { 4 } else { 2 })
+        .Instance(_) => .Some(0)
+        _ => .None
+    }
+}
+
+/// The bytes of a number from 1 to `most`.
+pub fn number_bytes(most: u64) -> u64 { if most > 255 { 2 } else { 1 } }
+
+/// How it is written: the end of `buffer.writeu8`.
+pub fn number_lane(most: u64) -> str { if most > 255 { "u16" } else { "u8" } }
+
+pub fn NumberKind.bytes(k: NumberKind) -> u64 {
+    match k {
+        .Plain => 8
+        .U8 | .I8 => 1
+        .U16 | .I16 => 2
+        .U32 | .I32 | .F32 => 4
+    }
+}
+
+/// The parts of the shape `of`. `skip` is the tag that says which object it is, and `is_own` is set where the code of a
+/// shape that holds itself is written.
+pub fn Shapes.buffer_block(s: Shapes, of: u32, skip: str, is_own: bool) -> BufferBlock {
+    let block = BufferBlock {}
+    s.add_part(mut block, BufferPart { way: "", told: "", of, own: is_own }, skip)
+    block
+}
+
+priv fn Shapes.add_part(s: Shapes, mut block: BufferBlock, move part: BufferPart, skip: str) {
+    if s.all[part.of] is .Optional(inner) {
+        part.of = inner
+        part.there = .Some(0)
+    }
+    let shape = s.all[part.of].clone()
+    if shape is .Nothing { return }
+    if part.there is .Some(_) {
+        part.there = .Some(block.bits)
+        block.bits += 1
+        if shape is .Boolean {
+            part.bit = block.bits
+            block.bits += 1
+            block.booleans.push(move part)
+        } else {
+            block.rest.push(move part)
+        }
+        return
+    }
+    if !part.own && s.holds_itself(part.of) {
+        block.rest.push(move part)
+        return
+    }
+    match shape {
+        .Boolean => {
+            part.bit = block.bits
+            block.bits += 1
+            block.booleans.push(move part)
+        }
+        .Choice(values) if values.len() == 1 => block.same.push(move part)
+        .Object(fields) => {
+            for f in fields {
+                let key = f.key.line()
+                if key == skip { continue }
+                let inner = BufferPart { way: "${part.way}/$key", told: step_told(part.told, f.key), name: f.key.word(), parent: part.name.clone(), of: f.of }
+                if f.optional { inner.there = .Some(0) }
+                s.add_part(mut block, move inner, "")
+            }
+        }
+        .Tuple { items, .. } => {
+            for i in 0..items.len() {
+                s.add_part(mut block, BufferPart { way: "${part.way}/${i + 1}", told: "${part.told}[$i]", name: "${part.name}${i + 1}", parent: part.name.clone(), of: items[i] }, "")
+            }
+        }
+        _ => if shape.leaf_bytes() is .Some(_) { block.fixed.push(move part) } else { block.rest.push(move part) }
+    }
+}
+
+/// The name that a variable takes from a key.
+pub fn Literal.word(key: Literal) -> str { if key is .Text(text) && luau.is_name(text) { text.clone() } else { "value" } }
+
+/// `pet.kind`, from `pet` and `kind`.
+pub fn step_told(before: str, key: Literal) -> str {
+    if key is .Text(text) && luau.is_name(text) { return if before == "" { text.clone() } else { "$before.$text" } }
+    "$before[${key.line()}]"
+}
+
+/// Whether a value of the shape is written by a function that calls itself. Not a list in between, such as the `files` of
+/// a folder: that stands in the function of the folder. Only when nothing but lists lead back to it, it has its own.
+pub fn Shapes.calls_itself(s: Shapes, at: u32) -> bool {
+    if !s.holds_itself(at) { return false }
+    if !s.is_between(at) { return true }
+    let seen: Set<u32> = Set.new()
+    let left: Vec<u32> = [at]
+    while (try left.pop()).ok() is .Some(one) {
+        if !seen.insert(one) || !s.is_between(one) { continue }
+        for i in s.all[one].inside() {
+            if i == at { return true }
+            left.push(i)
+        }
+    }
+    false
+}
+
+priv fn Shapes.is_between(s: Shapes, at: u32) -> bool { s.all[at] is .List { .. } | .Set { .. } | .Map { .. } | .Optional(_) }
+
+/// What comes before the rest of `block`.
+pub fn Shapes.head_bytes(s: Shapes, block: BufferBlock) -> u64 {
+    let sum = block.flag_bytes()
+    for part in block.fixed { sum += s.all[part.of].leaf_bytes() ?? 0 }
+    sum
+}
+
+/// The bytes of `of`, when they are always as many.
+pub fn Shapes.exact_bytes(s: Shapes, of: u32) -> Option<u64> {
+    let block = s.buffer_block(of, "", false)
+    for part in block.rest {
+        if s.adds_bytes(part) { return .None }
+    }
+    .Some(s.head_bytes(block))
+}
+
+/// Whether one of the rest can take any. Not an instance that may be missing: its bit says all.
+pub fn Shapes.adds_bytes(s: Shapes, part: BufferPart) -> bool { part.there is .None || s.exact_bytes(part.of) != .Some(0) }
+
+/// The fewest bytes that `of` can take.
+pub fn Shapes.fewest_bytes(s: Shapes, of: u32) -> u64 { s.fewest_in(of, "", []) }
+
+priv fn Shapes.fewest_in(s: Shapes, of: u32, skip: str, busy: Vec<u32>) -> u64 {
+    // It takes some, but how many is just what is being asked.
+    if busy.contains(of) { return 0 }
+    let inside = busy.clone()
+    inside.push(of)
+    let block = s.buffer_block(of, skip, true)
+    let sum = s.head_bytes(block)
+    for part in block.rest {
+        if part.there is .Some(_) { continue }
+        sum += if !part.own && s.holds_itself(part.of) { s.fewest_in(part.of, "", inside) } else {
+            match s.all[part.of] {
+                .Tagged { tag, cases } => {
+                    let least = std.u64.MAX
+                    for c in cases { least = std.num.min(least, s.fewest_in(c.of, c.skip(tag), inside)) }
+                    number_bytes(cases.len()) + least
+                }
+                .Either { of: members } => {
+                    let least = std.u64.MAX
+                    for m in members { least = std.num.min(least, s.fewest_in(m, "", inside)) }
+                    1 + least
+                }
+                _ => 1
+            }
+        }
+    }
+    sum
+}
+
+/// The tag, when its number says already which value it has.
+pub fn ShapeCase.skip(c: ShapeCase, tag: Literal) -> str { if c.values.len() == 1 { tag.line() } else { "" } }
+
+/// The members of a union in the order of their numbers: by what `typeof` calls them, which tells them all apart.
+pub fn Shapes.members_in_order(s: Shapes, members: Vec<u32>) -> Vec<u32> {
+    let order = [(s.kind_of(m), m) for m in members]
+    order.sort_by { x, y => x.0.cmp(y.0) }
+    [one.1 for one in order]
+}
+
+// ---- The code of a type ----
+
+/// The code of a type: 32 bits of FNV-1a over [[Shapes.layout]].
+pub fn layout_code(text: str) -> u32 {
+    let hash: u64 = 2166136261
+    for i in 0..text.len() { hash = ((hash ^ text.byte(i).to_u64()) * 16777619) & 0xFFFF_FFFF }
+    hash.to_u32()
+}
+
+/// How a value of the shape `of` lies in a buffer, as a text: the same for two types only when each reads what the
+/// other wrote. So limits are not in it, nor names. `lower/shape.blood` has a text of its own, which may change.
+pub fn Shapes.layout(s: Shapes, of: u32) -> str {
+    let numbers: Map<u32, u64> = Map.new()
+    "$BUFFER_FORMAT;${s.layout_in(mut numbers, of, "", false)}"
+}
+
+/// `numbers` has the shapes that hold themselves and were written already.
+priv fn Shapes.layout_in(s: Shapes, mut numbers: Map<u32, u64>, of: u32, skip: str, is_case: bool) -> str {
+    let mark = ""
+    if !is_case && s.holds_itself(of) {
+        if numbers.lookup(of) is .Some(n) { return "@$n" }
+        let n = numbers.len()
+        numbers.insert(of, n)
+        mark = "#$n="
+    }
+    let text = match s.all[of] {
+        .Number(n) => if n.kind is .Plain { "f64" } else { n.kind.name() }
+        .Text(_) => "string"
+        .Boolean => "boolean"
+        .Choice(values) => std.text.join([v.line() for v in values], "|")
+        .List { of: entry, .. } => "[${s.layout_in(mut numbers, entry, "", false)}]"
+        .Tuple { items, .. } => {
+            let parts: Vec<str> = []
+            for i in items { parts.push(s.layout_in(mut numbers, i, "", false)) }
+            "(${std.text.join(parts, ";")})"
+        }
+        .Map { key, value, .. } => {
+            let first = s.layout_in(mut numbers, key, "", false)
+            "map<$first;${s.layout_in(mut numbers, value, "", false)}>"
+        }
+        .Set { of: entry, .. } => "set<${s.layout_in(mut numbers, entry, "", false)}>"
+        .Object(fields) => {
+            let parts: Vec<str> = []
+            for f in fields {
+                if f.key.line() == skip { continue }
+                let key = if f.key is .Text(name) && luau.is_name(name) { name.clone() } else { f.key.line() }
+                parts.push("$key${if f.optional { "?" } else { "" }}:${s.layout_in(mut numbers, f.of, "", false)}")
+            }
+            "{${std.text.join(parts, ";")}}"
+        }
+        .Tagged { tag, cases } => {
+            let parts: Vec<str> = []
+            for c in cases {
+                let values = std.text.join([v.line() for v in c.values], "|")
+                parts.push("$values=${s.layout_in(mut numbers, c.of, c.skip(tag), true)}")
+            }
+            "by ${tag.line()}<${std.text.join(parts, ";")}>"
+        }
+        .Either { of: members } => {
+            let parts: Vec<str> = []
+            for m in s.members_in_order(members) { parts.push(s.layout_in(mut numbers, m, "", false)) }
+            "either<${std.text.join(parts, ";")}>"
+        }
+        .Optional(inner) => "${s.layout_in(mut numbers, inner, "", false)}?"
+        .Nothing => "undefined"
+        .Buffer => "buffer"
+        .Roblox(name) => name.clone()
+        .Item { kind, .. } => "Enum.$kind"
+        .Instance(_) => "Instance"
+        .Open | .Unknown | .Something => "unknown"
+    }
+    "$mark$text"
+}
+
+// ---- What cannot be packed ----
+
+/// Why a value of the shape `of` cannot be packed, if so. `beside` says that instances have a place.
+pub fn Shapes.unpackable(s: Shapes, of: u32, beside: bool) -> Option<NoShape> {
+    let seen: Set<u32> = Set.new()
+    s.unpackable_in(mut seen, of, "${s.names[of]}", beside)
+}
+
+priv fn Shapes.unpackable_in(s: Shapes, mut seen: Set<u32>, of: u32, path: str, beside: bool) -> Option<NoShape> {
+    if !seen.insert(of) { return .None }
+    let what = match s.all[of] {
+        .Unknown => "`unknown`, which could be anything"
+        .Something => "a type that does not say what is in it"
+        .Instance(_) if !beside => "an Instance, which has no place in a buffer"
+        .Roblox(name) if s.all[of].leaf_bytes() is .None => "a `$name`, which has no place in a buffer"
+        .Tuple { rest: .Some(_), .. } => "a tuple with `...` in it, which Bloodmoon does not support yet"
+        .Set { of: entry, .. } if !s.can_be_key(entry) => "a set of objects: those that are read would be others"
+        .Map { key, .. } if !s.can_be_key(key) => "a map whose keys are objects: those that are read would be others"
+        // Luau takes an `if` with about 1,000 branches, fewer inside of others.
+        .Tagged { cases, .. } if cases.len() > 500 => "a union of more than 500 objects"
+        .Either { of: members } if !s.can_tell_apart(members) => "a union whose members Luau cannot tell apart (give them a tag, such as `kind`)"
+        _ => ""
+    }
+    if what != "" { return .Some(NoShape { what: what.clone(), path: path.clone() }) }
+    match s.all[of] {
+        .Object(fields) => {
+            for f in fields {
+                if s.unpackable_in(mut seen, f.of, step_told(path, f.key), beside) is .Some(why) { return .Some(why.clone()) }
+            }
+        }
+        .Tuple { items, .. } => {
+            for i in 0..items.len() {
+                if s.unpackable_in(mut seen, items[i], "$path[$i]", beside) is .Some(why) { return .Some(why.clone()) }
+            }
+        }
+        .List { of: entry, .. } => { return s.unpackable_in(mut seen, entry, "$path[]", beside) }
+        .Set { of: entry, .. } => { return s.unpackable_in(mut seen, entry, "$path[key]", beside) }
+        .Map { key, value, .. } => {
+            if s.unpackable_in(mut seen, key, "$path[key]", beside) is .Some(why) { return .Some(why.clone()) }
+            return s.unpackable_in(mut seen, value, "$path[]", beside)
+        }
+        _ => {
+            for inner in s.all[of].inside() {
+                if s.unpackable_in(mut seen, inner, path, beside) is .Some(why) { return .Some(why.clone()) }
+            }
+        }
+    }
+    .None
+}
+
+/// Whether a value that was read finds the same entry of a table: tables are only equal to themselves.
+priv fn Shapes.can_be_key(s: Shapes, of: u32) -> bool {
+    match s.all[of] {
+        .Number(_) | .Text(_) | .Boolean | .Choice(_) | .Item { .. } => true
+        .Roblox(name) => name == "Vector3"
+        .Either { of: members } => members.all({ m => s.can_be_key(m) })
+        _ => false
+    }
+}
+
+priv fn Shapes.can_tell_apart(s: Shapes, members: Vec<u32>) -> bool {
+    if members.len() > 255 { return false }
+    let seen: Set<str> = Set.new()
+    for m in members {
+        let kind = s.kind_of(m)
+        if kind == "" || !seen.insert(kind.clone()) { return false }
+    }
+    true
+}

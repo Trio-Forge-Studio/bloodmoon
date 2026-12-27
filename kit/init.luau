@@ -1,0 +1,126 @@
+-- The source of `bloodmoon` itself. It only declares functions, as every module of the library:
+-- a game gets those it uses, and those they call. After a change, run `node kit/write.mjs`.
+
+-- `toBuffer` and `fromBuffer`. The compiler writes `size`, `write` and `read` for each type into the file that packs it;
+-- "The format of a buffer" in docs/library.md says what they write.
+
+-- `size` is the number of bytes, or gives it. It and `write` get the level at which their errors name the line of the author.
+local function toBuffer<T>(value: T, code: number, size: number | (T, number) -> number, write: (buffer, number, T, number) -> number): buffer
+	local bytes = 4 + if type(size) == "number" then size else size(value, 3)
+	if bytes > 1073741824 then
+		error(`toBuffer: this takes {bytes} bytes, and a buffer has room for 1073741824`, 2)
+	end
+	local out = buffer.create(bytes)
+	buffer.writeu32(out, 0, code)
+	write(out, 4, value, 3)
+	return out
+end
+
+local function fromBuffer<T>(data: unknown, code: number, read: (buffer, number, number) -> (number?, T | string)): T?
+	if type(data) ~= "buffer" or buffer.len(data) < 4 or buffer.readu32(data, 0) ~= code then
+		return nil
+	end
+	local at, value = read(data, 4, 1)
+	-- What is left over was not written by `toBuffer`.
+	return if at == buffer.len(data) then value :: T else nil
+end
+
+-- A count takes one byte, and five from 255 on.
+local function writeCount(out: buffer, at: number, count: number): number
+	if count < 255 then
+		buffer.writeu8(out, at, count)
+		return at + 1
+	end
+	buffer.writeu8(out, at, 255)
+	buffer.writeu32(out, at + 1, count)
+	return at + 5
+end
+
+-- Reads how many entries follow, each of `least` bytes or more. Without room for them there is none, so
+-- that nobody makes a table for a count that is not true.
+local function readCount(data: buffer, at: number, least: number): (number?, number | string)
+	local len = buffer.len(data)
+	if at >= len then
+		return nil, "too short"
+	end
+	local count = buffer.readu8(data, at)
+	at += 1
+	if count == 255 then
+		if at + 4 > len then
+			return nil, "too short"
+		end
+		count = buffer.readu32(data, at)
+		at += 4
+	end
+	if at + count * least > len then
+		return nil, "too short"
+	end
+	return at, count
+end
+
+local function writeString(out: buffer, at: number, text: string): number
+	local count = #text
+	at = writeCount(out, at, count)
+	buffer.writestring(out, at, text)
+	return at + count
+end
+
+local function readString(data: buffer, at: number): (number?, string)
+	local from, count = readCount(data, at, 1)
+	if not from then
+		return nil, count :: string
+	end
+	return from + count :: number, buffer.readstring(data, from, count :: number)
+end
+
+local function writeBuffer(out: buffer, at: number, held: buffer): number
+	at = writeCount(out, at, buffer.len(held))
+	buffer.copy(out, at, held)
+	return at + buffer.len(held)
+end
+
+local function readBuffer(data: buffer, at: number): (number?, buffer | string)
+	local from, count = readCount(data, at, 1)
+	if not from then
+		return nil, count :: string
+	end
+	local held = buffer.create(count :: number)
+	buffer.copy(held, 0, data, from, count :: number)
+	return from + count :: number, held
+end
+
+-- 24 bytes: where it is, then the axis it is turned around, as long as the angle.
+local function writeCFrame(out: buffer, at: number, cframe: CFrame): boolean
+	local axis, angle = cframe:ToAxisAngle()
+	if angle > math.pi then
+		-- The same turn, the short way round.
+		angle -= 2 * math.pi
+	end
+	local x, y, z = cframe.X, cframe.Y, cframe.Z
+	local turnX, turnY, turnZ = axis.X * angle, axis.Y * angle, axis.Z * angle
+	if (x + y + z + turnX + turnY + turnZ) * 0 ~= 0 then
+		return false
+	end
+	buffer.writef32(out, at, x)
+	buffer.writef32(out, at + 4, y)
+	buffer.writef32(out, at + 8, z)
+	buffer.writef32(out, at + 12, turnX)
+	buffer.writef32(out, at + 16, turnY)
+	buffer.writef32(out, at + 20, turnZ)
+	return true
+end
+
+-- The caller has looked whether the 24 bytes are there.
+local function readCFrame(data: buffer, at: number): CFrame?
+	local x, y, z = buffer.readf32(data, at), buffer.readf32(data, at + 4), buffer.readf32(data, at + 8)
+	local turnX, turnY, turnZ = buffer.readf32(data, at + 12), buffer.readf32(data, at + 16), buffer.readf32(data, at + 20)
+	local angle = math.sqrt(turnX * turnX + turnY * turnY + turnZ * turnZ)
+	-- No turn is more than half a circle, and NaN is not less than anything.
+	if (x + y + z) * 0 ~= 0 or not (angle < 3.1416) then
+		return nil
+	end
+	if angle == 0 then
+		return CFrame.new(x, y, z)
+	end
+	return CFrame.fromAxisAngle(Vector3.new(turnX / angle, turnY / angle, turnZ / angle), angle) + Vector3.new(x, y, z)
+end

@@ -48,4 +48,20 @@ export type Max<Of extends string | ReadonlyArray<unknown> | ReadonlyMap<unknown
  */
 export declare function is<T = never>(value: unknown): value is T;
 
+/**
+ * Packs `value` into a buffer that {@link fromBuffer} reads back. It takes few bytes: one for a `u8`, two for a `u16`.
+ * A value that does not fit its type, such as `70000` for a `u16`, is an error that names the field.
+ *
+ * What was packed as one type is not read as another one. One more `"axe"` in `item: "sword" | "bow"` makes another type,
+ * and so does a new field: let a save have a `string` for what will grow, or keep the old type too,
+ * `fromBuffer<Save>(data) ?? upgrade(fromBuffer<OldSave>(data))`.
+ */
+export declare function toBuffer<T>(value: T): buffer;
+
+/**
+ * Reads what {@link toBuffer} packed for the same type. Returns `undefined` for anything else: a buffer of another
+ * type, one that was cut or changed, or no buffer at all. It never throws.
+ */
+export declare function fromBuffer<T = never>(data: unknown): T | undefined;
+
 export {};

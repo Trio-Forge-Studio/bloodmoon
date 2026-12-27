@@ -13,7 +13,7 @@ const here = import.meta.dirname;
 const golden = path.join(here, "../golden/kit");
 const only = process.argv[2] ?? "";
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-kit-"));
-const DATATYPES = ["Vector2", "Vector3", "CFrame", "Color3", "UDim", "UDim2", "Enum", "Instance"];
+const DATATYPES = ["Vector2", "Vector3", "CFrame", "Color3", "UDim", "UDim2", "NumberRange", "Enum", "Instance"];
 // In Roblox a `Vector3` is Luau's own vector. Lune's is not, so the functions of `vector` have to be others here.
 const vector = `local vector = {
 	create = Vector3.new,

@@ -414,6 +414,91 @@ A save lives longer than its type. So `toBuffer` writes a short code of the type
 one, never a wrong value. To change a type, keep the old one: `fromBuffer<Save>(data) ?? upgrade(fromBuffer<OldSave>(data))`.
 We have not tried keeping such a buffer in a DataStore yet.
 
+`fromBuffer` takes `unknown`, since what comes out of a store may be nothing at all. A type that may itself be `undefined` is an error
+there: nobody could tell it from a buffer that is no good.
+
+### The format of a buffer
+
+First four bytes for the code of the type, then the value, and nothing after it. All numbers are little-endian, as Luau's `buffer` writes them.
+
+| Type | Bytes | |
+|---|---|---|
+| `u8` `i8`, `u16` `i16`, `u32` `i32`, `f32`, `number` | 1, 2, 4, 4, 8 | `Between` changes what is allowed, not the bytes |
+| A count, for all that has a length | 1, or 5 from 255 on | The byte 255 says that the count follows as a `u32` |
+| `string`, `buffer` | the count and the bytes | |
+| `Array`, `ReadonlyArray`, `Set` | the count and the entries | An entry with nothing to write, such as a `"sword"` that can be nothing else, takes one byte |
+| `Map`, `Record<string, T>` | the count, then each key and its value | In no fixed order, so equal maps may give different buffers |
+| One of several literals, such as `"sword" \| "bow"` | 1, or 2 for more than 255 | Its place in the sorted list, from 1 |
+| A literal alone | 0 | |
+| A union of objects with a tag, or of `string \| number` | 1, or 2 for more than 255, then the member | Its place among the tags in order, or among the names that `typeof` gives, from 1 |
+| `Vector3`, `Vector2`, `Color3` | 12, 8, 12 | As `f32`, which is what Roblox holds: they come back exactly |
+| `UDim`, `UDim2`, `NumberRange` | 8, 16, 8 | A scale as `f32`, an offset as `i32` |
+| `CFrame` | 24 | The position exactly; the rotation as an axis, right to about a ten thousandth of a degree |
+| An item of an enum | 2, or 4 where Roblox has values above 65,535 | Its `Value` |
+| An object or a tuple | see below | |
+
+**An object** has three parts. First the bits, eight to a byte: one for each `boolean`, and one for each field that may be `undefined`, which says whether
+it is there. Then all fields whose size is fixed. Last the others: strings, lists, and what the bits say is there. In each part the fields
+stand by name, so moving a line in an interface changes nothing. An object inside, when it is always there, gives its fields to the
+object around it. So a reader looks once whether the bytes are there, and then reads all that is fixed.
+A `boolean` or an `undefined` with no object around it takes a byte.
+
+**The code** is FNV-1a, 32 bits, over a text of the type that begins with the version of this format: `1;{coins:u16;items:[string];level:u8}`.
+The names of types and the limits (`Between`, `Max`) are not in it, as they do not change the bytes. A save from before a limit became
+smaller is still read, and is `undefined` when it breaks the new one. What does change the code is a field, its type, or
+one more literal in a union. A list that keeps growing, such as the items of a shop, is better a `string` in a save.
+
+**What is checked.** Each value must fit its type, both ways: `toBuffer` gives an error where it is called, with the field
+(`items[3].count: 70000 does not fit in u16`), and `fromBuffer` gives `undefined`. So what one takes, the other takes.
+`NaN` and infinity fit only `AnyNumber`. An `f32` must be no larger than the largest one, about 3.4e38. `fromBuffer` never throws, whatever the bytes are, and
+makes a table for a list only when the bytes for that many entries are there.
+
+**The largest:** a buffer of Roblox holds 1 GB. Unlike networking, `toBuffer` has no limit of 1,000 entries: a save that grew past it would
+be lost. A type that holds itself, such as a folder of folders, may be 1,000 deep.
+
+**What cannot be packed** is an error of the compiler, with the way to it: a function, an `Instance`, a `thread`, `unknown`, and a union whose members
+`typeof` cannot tell apart, such as `{ a: number } | { b: string }`, which a tag repairs. Networking sends instances beside the buffer. `toBuffer({ coins: 3 })`
+without a type is an error too: `coins` would be any `number`, and `fromBuffer<Save>` would not take it. So is, for now, an object with more than about 170 fields,
+as Luau has room for 200 variables in a function, and a tuple with `...` in it.
+
+### The Luau of a type
+
+For each type a file packs, the compiler writes up to three functions into that file. Networking calls the same ones.
+
+```lua
+local function sizeSave(save) … end                   -- how many bytes; only a number when that is fixed
+local function writeSave(out, at, save, level) … end  -- returns where it ended
+local function readSave(data, at) … end               -- returns where it ended and the value, or nil and why
+
+local packed = bloodmoon.toBuffer(save, 0x924551F1, sizeSave, writeSave)
+local again = bloodmoon.fromBuffer(packed, 0x924551F1, readSave)
+```
+
+The size is worked out first. In Lune that took about a third less time than a buffer that grows, for objects with strings, and the
+buffer has the right length at once. `writeSave` for the `Save` above:
+
+```lua
+local function writeSave(out, at, save, level)
+	local coins, items, saveLevel = save.coins, save.items, save.level
+	if coins % 1 ~= 0 or coins < 0 or coins > 65535 then
+		error(`coins: {coins} does not fit in u16`, level)
+	end
+	if saveLevel % 1 ~= 0 or saveLevel < 0 or saveLevel > 255 then
+		error(`level: {saveLevel} does not fit in u8`, level)
+	end
+	buffer.writeu16(out, at, coins)
+	buffer.writeu8(out, at + 2, saveLevel)
+	at = bloodmoon.writeCount(out, at + 3, #items)
+	for i = 1, #items do
+		local item = items[i]
+		at = bloodmoon.writeString(out, at, item)
+	end
+	return at
+end
+```
+
+Several values may lie in one buffer, as the messages of networking do: `write` begins at any place, and `read` says where it ended.
+
 ### What `is` checks
 
 The compiler reads the type and writes the check. A small one stands where the call was; a larger one is a function at the top of the

@@ -1,0 +1,175 @@
+namespace bloodmoon
+
+/// How each `type` of `text` lies in a buffer: `Name 1A2B3C4D its layout`, or why it cannot. The types of `bloodmoon` are there.
+priv fn layouts_of(shared: syntax.Ast, text: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, syntax.Syntax } {
+    let own = std.sys.Fs.read_text("kit/index.d.ts")?
+    let a = syntax.parse_file(shared.clone(), "a.ts", "$own\n$text")?
+    let c = check.check(a)
+    let out: Vec<str> = ["error: ${d.text}" for d in c.diags]
+    let place = lower.Place.standard()
+    place.kit.insert("a.ts", lower.KitModule { name: "init", route: .Wrong { text: "", whole_file: false } })
+    let l = lower.Lower { c: move c, diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), place: move place, uses_runtime: false, class_ids: Map.new() }
+    for s in a.children(a.files[a.files.len() - 1].root) {
+        let .Alias { name, ty, .. } = a.nodes[s].data else { continue }
+        // Those of `bloodmoon` are not asked for.
+        if a.nodes[s].start.to_u64() < own.len() { continue }
+        let found = l.c.type_node(a, ty)
+        out.push(match try l.shape_of(a, found) {
+            .Ok(shape) => match l.shapes.unpackable(shape, false) {
+                .Some(why) => "${a.text(name)}: ${why.told("no")}"
+                .None => {
+                    let layout = l.shapes.layout(shape)
+                    "${a.text(name)} ${lower.hex_of(lower.layout_code(layout))} $layout"
+                }
+            }
+            .Err(why) => "${a.text(name)}: ${why.told("no")}"
+        })
+    }
+    out
+}
+
+/// Whether `text` gives the lines `wanted`. Prints what differs.
+priv fn lies(shared: syntax.Ast, text: str, wanted: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, syntax.Syntax } {
+    let got = std.text.join(layouts_of(shared, text)?, "\n")
+    if got == wanted.trim() { return true }
+    std.sys.Stdio.eprintln("got:\n$got\n")
+    false
+}
+
+// These may never change once they are released: games keep saves, and a save whose type has another code is lost. When
+// this test fails, the change is wrong, not the test. Something new gets a new line.
+test "the code of a type stays as it is" {
+    provide { std.sys.Host } {
+        let shared = installed()?
+        assert lies(shared, "
+type Save = { coins: u16; level: u8; items: Array<string> };
+type Moved = { items: Array<string>; level: u8; coins: u16 };
+type Limited = { coins: Between<u16, 0, 100>; level: u8; items: Max<Array<Max<string, 9>>, 20> };
+type Numbers = [u8, u16, u32, i8, i16, i32, f32, number, AnyNumber];
+type Plain = [string, boolean, buffer, \"only\", 5, Vector3, Vector2, Color3, UDim, UDim2, NumberRange, CFrame];
+type Tables = { set: Set<u8>; map: Map<string, u16>; record: Record<string, u16>; \"odd key\"?: { deep: boolean } };
+", "
+Save 0x924551F1 1;{coins:u16;items:[string];level:u8}
+Moved 0x924551F1 1;{coins:u16;items:[string];level:u8}
+Limited 0x924551F1 1;{coins:u16;items:[string];level:u8}
+Numbers 0x8CE2C90D 1;(u8;u16;u32;i8;i16;i32;f32;f64;f64)
+Plain 0x1E6FD76C 1;(string;boolean;buffer;'only';5;Vector3;Vector2;Color3;UDim;UDim2;NumberRange;CFrame)
+Tables 0xBC6B7F67 1;{map:map<string;u16>;'odd key'?:{deep:boolean};record:map<string;u16>;set:set<u8>}
+")?
+        assert lies(shared, "
+type Rarity = \"rare\" | \"common\" | 3 | \"epic\" | true;
+type Shape = { kind: \"circle\"; r: number } | { kind: \"box\"; w: f32; label?: string } | { kind: \"none\" | \"off\" };
+type Mixed = Array<string | number | { a: u8 } | Vector3 | boolean>;
+type Items = [Enum.Material, Enum.Material.Wood | Enum.Material.Plastic, Enum.ReservedHighlightId];
+type Json = string | number | boolean | Array<Json>;
+type Folder = { name: string; files: Array<File>; parent?: Folder };
+type File = { size: u32; folder?: Folder };
+type Tree = { kind: \"leaf\"; value: f32 } | { kind: \"node\"; left: Tree; right?: Tree };
+", "
+Rarity 0x483566C4 1;'common'|'epic'|'rare'|3|true
+Shape 0x179EAB5F 1;by 'kind'<'box'={label?:string;w:f32};'circle'={r:f64};'none'|'off'={kind:'none'|'off'}>
+Mixed 0x76D04CD9 1;[either<Vector3;boolean;f64;string;{a:u8}>]
+Items 0xB395B79C 1;(Enum.Material;Enum.Material;Enum.ReservedHighlightId)
+Json 0x59DCDA85 1;#0=either<boolean;f64;string;#1=[@0]>
+Folder 0x5DB03247 1;#0={files:#1=[#2={folder?:@0;size:u32}];name:string;parent?:@0}
+File 0xBAEC697C 1;#0={folder?:#1={files:#2=[@0];name:string;parent?:@1};size:u32}
+Tree 0x906DC876 1;#0=by 'kind'<'leaf'={value:f32};'node'={left:@0;right?:@0}>
+")?
+    }
+}
+
+test "what cannot lie in a buffer is told with the way to it" {
+    provide { std.sys.Host } {
+        let shared = installed()?
+        assert lies(shared, "
+type A = { list: Array<{ use: () => void }> };
+type B = { part?: Instance };
+type C = { a: unknown };
+type D = [defined];
+type E = { a: number } | { b: string };
+type F = Set<{ a: number }>;
+type G = Map<string, { tween: TweenInfo }>;
+type H = [string, ...Array<number>];
+type I = { u: u8 } | Array<string>;
+", "
+A: no a function: `list[].use`
+B: no an Instance, which has no place in a buffer: `part`
+C: no `unknown`, which could be anything: `a`
+D: no a type that does not say what is in it: `[0]`
+E: no a union whose members Luau cannot tell apart (give them a tag, such as `kind`)
+F: no a set of objects: those that are read would be others
+G: no a `TweenInfo`, which has no place in a buffer: `[].tween`
+H: no a tuple with `...` in it, which Bloodmoon does not support yet
+I: no a union whose members Luau cannot tell apart (give them a tag, such as `kind`)
+")?
+    }
+}
+
+test "`toBuffer` and `fromBuffer` refuse what they cannot do, where it stands" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    let cases: Vec<(str, str)> = [
+        ("print(fromBuffer(x));", "a.ts:5:7: error"), ("print(fromBuffer(x));", "Write the type that `fromBuffer` reads"),
+        ("print(toBuffer({ coins: 3 }));", "Write the type that `toBuffer` packs"), ("print(toBuffer((3)));", "Write the type that `toBuffer` packs"),
+        ("const f = toBuffer;", "can only be called"), ("print([5].map(toBuffer));", "can only be called"),
+        ("print(toBuffer(maybe));", "`toBuffer` cannot pack a value that may be `undefined`"),
+        ("print(fromBuffer<Save | undefined>(x));", "`fromBuffer` cannot read a value that may be `undefined`"),
+        ("print(toBuffer<{ save: { use: () => void } }>({ save: { use: () => {} } }));", "`toBuffer` cannot pack a function: `save.use`"),
+        ("print(fromBuffer<{ part: BasePart }>(x));", "`fromBuffer` cannot read an Instance, which has no place in a buffer: `part`"),
+        ("print(toBuffer(x));", "`toBuffer` cannot pack `unknown`"), ("print(fromBuffer<any>(x));", "`fromBuffer` cannot read `any`"),
+        ("function f<T>(v: T) { return toBuffer<T>(v); }\nf(x);", "`toBuffer` cannot pack the type parameter `T`"),
+        ("print(fromBuffer<{ a: number } | { b: string }>(x));", "give them a tag, such as `kind`")
+    ]
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let wrong: u64 = 0
+        for (text, wanted) in cases {
+            let head = "import { fromBuffer, toBuffer } from \"bloodmoon\";\ndeclare const x: unknown;\ninterface Save { coins: number }\ndeclare const maybe: Save | undefined;"
+            let said = game_of(shared, declared, "$head\n$text\nexport { x, maybe };\n")?.0
+            if said.contains(wanted) { continue }
+            wrong += 1
+            provide { std.sys.Host } { std.sys.Stdio.eprintln("$text\n$said") }
+        }
+        assert wrong == 0
+    }
+}
+
+test "many types in one file, and many fields in one, stay below the 200 variables of Luau" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    let text = "import { fromBuffer, toBuffer } from \"bloodmoon\";\ndeclare const x: unknown;\n"
+    for i in 0..60 { text.push("print(toBuffer(fromBuffer<{ a$i: string }>(x)!));\n") }
+    let wide = text[0..text.find("print")?].clone()
+    for n in [150u64, 201] {
+        let fields = std.text.join(["f$i: u8" for i in 0..n], "; ")
+        wide.push("print(fromBuffer<{ $fields }>(x));\n")
+    }
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let (said, made) = game_of(shared, declared, text)?
+        assert said == ""
+        // Three functions for each type: the first hundred are locals, and the others fields of one table.
+        assert made.split("\nlocal function ").len() == 101 && made.split("\nfunction _library.").len() == 81
+        assert made.contains("local _library = {}\n") && made.contains(", _library.readValue60)")
+        let refused = game_of(shared, declared, wide.replace("from \"bloodmoon\"", "from \"bloodmoon\"; import type { u8 } from \"bloodmoon\""))?.0
+        assert refused.contains("a.ts:4:7: error") && refused.contains("so many fields in one object") && !refused.contains("a.ts:3:")
+    }
+}
+
+/// A union of `n` objects told apart by their `kind`.
+priv fn union_of(n: u64) -> str {
+    let words = std.text.join(["\"w$i\"" for i in 0..n], " | ")
+    "import { fromBuffer, toBuffer } from \"bloodmoon\";\ntype Word = $words;\ntype Union = { [K in Word]: { kind: K; word: Word } }[Word];\ndeclare const union: Union;\nprint(fromBuffer<Union>(toBuffer(union)));\n"
+}
+
+test "more than 255 choices are counted in two bytes, and more than 500 objects are refused" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let (said, made) = game_of(shared, declared, union_of(500))?
+        assert said == ""
+        assert made.contains("\t\tbuffer.writeu16(out, at, 500)\n") && made.contains("\t\tbuffer.writeu16(out, at + 2, wordNumber)\n")
+        assert made.contains("local kindNumber = buffer.readu16(data, at)\n") && made.contains("wordValues[buffer.readu16(data, at + 2)]\n")
+        assert !made.contains("writeu8(") && !made.contains("readu8(")
+        // Luau takes about 1,000 branches in one `if`.
+        assert game_of(shared, declared, union_of(501))?.0.contains("`fromBuffer` cannot read a union of more than 500 objects: `Union`")
+    }
+}
