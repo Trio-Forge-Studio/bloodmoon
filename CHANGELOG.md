@@ -24,7 +24,8 @@ and the Luau while you type. Tests that need the real Roblox run in Studio.
   [install it from a file](https://bloodmoon-rbx.dev/docs/integrations/editors/#install-the-extension).
 - **`bloodmoon lsp`** is the language server behind it, for other editors too. We have only tried Visual Studio Code.
 - **`bloodmoon studio` installs a Studio plugin of our own**, so that `bloodmoon serve` and `bloodmoon -w --serve` sync without Rojo. This is
-  experimental. If port 34872 is taken, `serve` uses the next free one up to 34876. Rojo's plugin works with it as before.
+  experimental: we have tried it in Studio on Windows, with test projects only. If port 34872 is taken, `serve` uses the next free one
+  up to 34876. Rojo's plugin works with it as before.
 - `bloodmoon lint` has six new rules, all on as warnings, and 139 in all. Five are about Roblox:
   - `bloodmoon/no-random-past-end`: `maps[math.random(0, maps.size())]` is sometimes `undefined`.
   - `bloodmoon/no-find-abstract-class`: `FindFirstChildOfClass("BasePart")` never finds anything.

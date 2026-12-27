@@ -150,7 +150,8 @@ npx bloodmoon sourcemap -o sourcemap.json   # for Luau tools
 
 Both read `default.project.json` and what is in `out/`, so build first. They
 write what `rojo build` and `rojo sourcemap` write. To sync with Studio, use
-`rojo serve`: `bloodmoon serve` is a trial that nobody has used with Studio yet.
+`rojo serve`: `bloodmoon serve` is experimental, and has only been tried with
+test projects.
 
 ## Errors in the running game
 
