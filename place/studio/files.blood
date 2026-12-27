@@ -193,12 +193,16 @@ function apply.run(studio: Studio, held: Held, p: plan.Plan, is_whole: boolean, 
 			at.Name = step.name
 		end
 		for _, name in step.cleared do
-			local why = values.clear(studio, at, name, held.ours[at])
+			-- With a value beside it, that is the default.
+			local why = if table.find(node.set, name) then nil else values.clear(studio, at, name, held.ours[at])
 			if why then
 				fail(node.id, `{name} cannot go back to its default: {why}`)
 			end
 		end
 		local refused: { string } = if #step.set > 0 then set_all(at, node, step.set) else {}
+		for _, name in step.cleared do
+			held.ours[at].given[name] = nil
+		end
 		local given = p.given[node.id]
 		if #refused > 0 and is_whole and given.instance.ClassName == at.ClassName then
 			-- No script may set these, but the instance of the model has them.
@@ -308,9 +312,6 @@ local line = {}
 local BETWEEN_SIGNS = 10
 local SILENCE = 15
 
--- How the address of a WebSocket begins for this Studio: when one way fails, the next try takes the other.
-local scheme = "ws"
-
 -- Asks for all changes after the one with the number `after`. `number` gives the last one that is in the place.
 function line.open(studio: types.Studio, way: string, after: number, number: () -> number, on: Listener): Line
 	local is_alive, is_open = true, false
@@ -336,7 +337,6 @@ function line.open(studio: types.Studio, way: string, after: number, number: () 
 	end
 
 	local function refuse(why: string)
-		scheme = if scheme == "ws" then "http" else "ws"
 		finish(`Studio cannot open the connection for changes: {why}`)
 	end
 
@@ -379,7 +379,7 @@ function line.open(studio: types.Studio, way: string, after: number, number: () 
 		end
 	end
 
-	local is_done, made = pcall(studio.connect, `{scheme}://{way}&after={string.format("%.0f", after)}`, {
+	local is_done, made = pcall(studio.connect, `ws://{way}&after={string.format("%.0f", after)}`, {
 		opened = function()
 			is_open = true
 			asked_at = nil
@@ -481,8 +481,8 @@ export type Link = {
 local link = {}
 
 local BETWEEN_SEARCHES = 2
--- After an error that is more than nobody being there: Studio may ask the person each time.
-local AFTER_TROUBLE = 10
+-- What the steps for undo are called.
+local STEP_NAME = "Bloodmoon"
 -- How long Studio may stand still in one piece.
 local STEP = 0.03
 -- How many failures are told of one change.
@@ -496,6 +496,8 @@ function link.make(studio: Studio, version: string, show: () -> ()): Link
 	local held: Held? = nil
 	-- The program does not know any more what came after what is held.
 	local is_stale = false
+	-- The person has disconnected, and may have changed anything since.
+	local was_left = false
 	local is_stopped = false
 	local answer: boolean? = nil
 	local picked: string? = nil
@@ -556,7 +558,7 @@ function link.make(studio: Studio, version: string, show: () -> ()): Link
 		if apply.is_nothing(p) then
 			return p.failed
 		end
-		local has_begun, step = pcall(studio.begin_step, "Bloodmoon")
+		local has_begun, step = pcall(studio.begin_step, STEP_NAME)
 		open_step = if has_begun then step else nil
 		local is_done, failed = pcall(apply.run, studio, next_held, p, is_whole, pacer())
 		end_step()
@@ -807,11 +809,13 @@ function link.make(studio: Studio, version: string, show: () -> ()): Link
 		set("reading")
 		local is_connected
 		if held and held.session == project.session and not is_stale then
+			has_to_read = was_left
 			listen(held.number)
 			is_connected = true
 		else
 			is_connected = begin()
 		end
+		was_left = was_left and not is_connected
 		if is_connected then
 			is_ready = true
 			settle()
@@ -859,10 +863,18 @@ function link.make(studio: Studio, version: string, show: () -> ()): Link
 			else
 				state.trouble, state.note = found.trouble, found.note
 				set("looking")
-				studio.wait(if found.trouble then AFTER_TROUBLE else BETWEEN_SEARCHES)
+				studio.wait(BETWEEN_SEARCHES)
 			end
 		end
 	end
+
+	-- The code of a script is not in Studio's history, so undo after an edit of a file may take back something older.
+	studio.on_undo(function(name)
+		if name == STEP_NAME and state.status == "connected" then
+			state.note = "Undo took back a change that came from your files. Disconnect and Connect brings it back."
+			show()
+		end
+	end)
 
 	return {
 		state = state,
@@ -882,6 +894,7 @@ function link.make(studio: Studio, version: string, show: () -> ()): Link
 			end
 		end,
 		disconnect = function()
+			was_left = true
 			set("off")
 			if current then
 				current.close()
@@ -932,8 +945,18 @@ end)
 
 local connection: link.Link
 local was_urgent = false
+local told: { [string]: boolean } = {}
+-- The window may be closed, so the Output window has it too, once.
+local function tell(text: string?)
+	if text and not told[text] then
+		told[text] = true
+		warn(`Bloodmoon: {text}`)
+	end
+end
 local function draw()
 	local v = view.of(connection)
+	tell(connection.state.trouble)
+	tell(connection.state.note)
 	if v.is_urgent and not was_urgent then
 		widget.Enabled = true
 	end
@@ -1514,6 +1537,8 @@ local search = {}
 
 local PROTOCOL = 1
 local PORTS = { 34872, 34873, 34874, 34875, 34876 }
+-- How long the other ports have once a program has answered. Those that are there answer nearly at once.
+local AFTER_FIRST = 0.5
 
 local function contains(list: any, id: number): boolean
 	return type(list) == "table" and table.find(list, id) ~= nil
@@ -1545,24 +1570,30 @@ local function is_nobody(why: string): boolean
 	return false
 end
 
--- Asks all ports at once, by the name of this computer: Studio refuses its address, as "private/reserved". All at once, since Windows takes two seconds to say that nobody listens at one, and waits for all answers.
+-- Asks all ports at once, by the name of this computer: Studio refuses its address, as "private/reserved". All at once, since Windows takes two seconds to say that nobody listens at one.
 function search.run(studio: types.Studio, place: number): Found
 	local answers: { { is_done: boolean, text: string } } = {}
 	local open = #PORTS
+	local first_at: number? = nil
 	for i, port in PORTS do
 		studio.spawn(function()
 			local is_done, text = studio.ask(`http://localhost:{port}/bloodmoon`)
 			answers[i] = { is_done = is_done, text = text }
 			open -= 1
+			if is_done then
+				first_at = first_at or studio.clock()
+			end
 		end)
 	end
-	while open > 0 do
+	while open > 0 and not (first_at and studio.clock() - first_at >= AFTER_FIRST) do
 		studio.wait(0.05)
 	end
 	local found: Found = { projects = {} }
 	for i, port in PORTS do
 		local reply = answers[i]
-		if reply.is_done then
+		if not reply then
+			continue
+		elseif reply.is_done then
 			local is_json, info = pcall(studio.decode, reply.text)
 			local project, why = read_project(if is_json then info else nil, port, place)
 			if project then
@@ -1676,6 +1707,9 @@ function studio.make(plugin: Plugin): types.Studio
 		end_step = function(step)
 			ChangeHistoryService:FinishRecording(step, Enum.FinishRecordingOperation.Commit)
 		end,
+		on_undo = function(on)
+			ChangeHistoryService.OnUndo:Connect(on)
+		end,
 		selected = function()
 			return Selection:Get()
 		end,
@@ -1751,6 +1785,8 @@ export type Studio = {
 	-- One step for undo, or nil when none can begin.
 	begin_step: (name: string) -> string?,
 	end_step: (step: string) -> (),
+	-- Calls `on` with the name of each step that the person takes back.
+	on_undo: (on: (name: string) -> ()) -> (),
 	selected: () -> { Instance },
 	select: (instances: { Instance }) -> (),
 
@@ -2031,7 +2067,11 @@ function values.clear(studio: Studio, at: Instance, name: string, ours: Ours): s
 			set_tags(at, {}, ours.tags)
 			ours.tags = {}
 		elseif not pcall(studio.reset, at, name) then
-			(at :: any)[name] = (studio.new(at.ClassName) :: any)[name]
+			local is_made, fresh = pcall(studio.new, at.ClassName)
+			if not is_made then
+				error("Studio does not tell it. Set it in the Properties window", 0)
+			end
+			(at :: any)[name] = (fresh :: any)[name]
 		end
 	end)
 	ours.given[name] = nil

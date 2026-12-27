@@ -241,6 +241,20 @@ tests["a service has its values in a folder"] = function()
 	same(count(w.look(tree)), { 0, 0, 0, 0 })
 end
 
+tests["what a service has by itself comes with the change"] = function()
+	local w = world()
+	local function lighting(loose)
+		return { class = "DataModel", name = "game", { class = "Lighting", as = "Folder", loose = loose } }
+	end
+	w.whole(lighting({ Brightness = 3 }))
+	local at = w.game:GetService("Lighting")
+	w.change({ { id = "2", cleared = { "Brightness" }, as = "Folder", loose = { Brightness = 1 } } })
+	same({ at.Brightness, #w.failed }, { 1, 0 })
+	-- It is not from us any more.
+	same(count(w.whole(lighting(nil), "t")), { 0, 0, 0, 0 })
+	same(w.failed, {})
+end
+
 tests["references are set when all is there"] = function()
 	local w = world()
 	w.whole(game_of({ class = "Model", name = "m", refs = { PrimaryPart = "4" }, { class = "Part", name = "p" }, { class = "Part", name = "q" } }))

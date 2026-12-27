@@ -16,9 +16,9 @@ local function there_and_back(all)
 end
 
 -- How long a request takes to fail, and with which words: the plugin knows by them that only nobody listens.
-local function nobody_at(host: string)
+local function nobody_at_a_port()
 	local from = os.clock()
-	local ok, why = pcall(HttpService.RequestAsync, HttpService, { Url = `http://{host}:34876/bloodmoon` })
+	local ok, why = pcall(HttpService.RequestAsync, HttpService, { Url = "http://localhost:34876/bloodmoon" })
 	assert(not ok, "somebody answers")
 	local took = math.round((os.clock() - from) * 1000)
 	local text = string.lower(why)
@@ -27,8 +27,8 @@ local function nobody_at(host: string)
 end
 
 -- What comes through a WebSocket that sends all 256 bytes.
-local function socket_by(scheme: string)
-	local client = HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, { Url = `{scheme}://localhost:@PORT@/@TOKEN@` })
+local function through_a_socket()
+	local client = HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, { Url = "ws://localhost:@PORT@/@TOKEN@" })
 	local got, wrong
 	client.MessageReceived:Connect(function(message)
 		got = message
@@ -63,15 +63,9 @@ local probes = {
 		end,
 	},
 	{
-		"nobody listens at a port of 127.0.0.1",
-		function()
-			return nobody_at("127.0.0.1")
-		end,
-	},
-	{
 		"nobody listens at a port of localhost",
 		function()
-			return nobody_at("localhost")
+			return nobody_at_a_port()
 		end,
 	},
 	{
@@ -84,15 +78,9 @@ local probes = {
 		end,
 	},
 	{
-		"a binary message of a WebSocket is a string with the same bytes, by ws://",
+		"a binary message of a WebSocket is a string with the same bytes",
 		function()
-			socket_by("ws")
-		end,
-	},
-	{
-		"the same by http://, which has to work only if ws:// does not",
-		function()
-			socket_by("http")
+			through_a_socket()
 		end,
 	},
 	{
@@ -137,11 +125,18 @@ local probes = {
 		end,
 	},
 	{
-		"Source takes 250,000 characters",
+		"a script takes 250,000 characters by UpdateSourceAsync, though Source does not",
 		function()
 			local script = fresh("ModuleScript", "one") :: any
-			script.Source = `return "{string.rep("x", 250000)}"`
-			assert(#script.Source > 250000)
+			local code = `return "{string.rep("x", 250000)}"`
+			local ok, why = pcall(function()
+				script.Source = code
+			end)
+			game:GetService("ScriptEditorService"):UpdateSourceAsync(script, function()
+				return code
+			end)
+			assert(script.Source == code, `{#script.Source} characters`)
+			return if ok then "Source takes them too" else why
 		end,
 	},
 	{

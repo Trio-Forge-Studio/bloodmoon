@@ -37,6 +37,7 @@ local function add_event(class: string, name: string)
 	end)
 end
 add_event("GuiButton", "Activated")
+add_event("ChangeHistoryService", "OnUndo")
 -- Lune takes a method only once, and each test has its own.
 local methods: { [string]: any } = {}
 local function add_method(class: string, name: string, f: (...any) -> ...any)
@@ -51,7 +52,7 @@ end
 
 -- Starts the plugin in the place `game`, and answers what it drew and what it asks for.
 local function start(game: any, is_edit: boolean, reply: (address: string) -> any): any
-	local seen: any = { asked = {}, sent = {}, widgets = 0, steps = 0, themes = event() }
+	local seen: any = { asked = {}, sent = {}, widgets = 0, steps = 0, themes = event(), warned = {} }
 	add_method("RunService", "IsEdit", function()
 		return is_edit
 	end)
@@ -109,6 +110,9 @@ local function start(game: any, is_edit: boolean, reply: (address: string) -> an
 		game = game,
 		Instance = roblox.Instance, Enum = roblox.Enum, UDim2 = roblox.UDim2, UDim = roblox.UDim, Content = roblox.Content,
 		task = task,
+		warn = function(text)
+			table.insert(seen.warned, text)
+		end,
 		DockWidgetPluginGuiInfo = { new = function() end },
 		settings = function()
 			return { Studio = { ThemeChanged = seen.themes, Theme = {
@@ -220,6 +224,12 @@ tests["it starts, asks, applies and stops"] = function()
 		return texts(seen)[1] == "Connected"
 	end)
 	has(texts(seen)[3], "Last change at ")
+	same(seen.warned, {})
+	for _ = 1, 2 do
+		game:GetService("ChangeHistoryService").OnUndo.fire("Bloodmoon")
+	end
+	same(#seen.warned, 1)
+	has(seen.warned[1], "Bloodmoon: Undo took back")
 	seen.themes.fire()
 	seen.plugin.Unloading.fire()
 end

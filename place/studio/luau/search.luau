@@ -11,6 +11,8 @@ local search = {}
 
 local PROTOCOL = 1
 local PORTS = { 34872, 34873, 34874, 34875, 34876 }
+-- How long the other ports have once a program has answered. Those that are there answer nearly at once.
+local AFTER_FIRST = 0.5
 
 local function contains(list: any, id: number): boolean
 	return type(list) == "table" and table.find(list, id) ~= nil
@@ -42,24 +44,30 @@ local function is_nobody(why: string): boolean
 	return false
 end
 
--- Asks all ports at once, by the name of this computer: Studio refuses its address, as "private/reserved". All at once, since Windows takes two seconds to say that nobody listens at one, and waits for all answers.
+-- Asks all ports at once, by the name of this computer: Studio refuses its address, as "private/reserved". All at once, since Windows takes two seconds to say that nobody listens at one.
 function search.run(studio: types.Studio, place: number): Found
 	local answers: { { is_done: boolean, text: string } } = {}
 	local open = #PORTS
+	local first_at: number? = nil
 	for i, port in PORTS do
 		studio.spawn(function()
 			local is_done, text = studio.ask(`http://localhost:{port}/bloodmoon`)
 			answers[i] = { is_done = is_done, text = text }
 			open -= 1
+			if is_done then
+				first_at = first_at or studio.clock()
+			end
 		end)
 	end
-	while open > 0 do
+	while open > 0 and not (first_at and studio.clock() - first_at >= AFTER_FIRST) do
 		studio.wait(0.05)
 	end
 	local found: Found = { projects = {} }
 	for i, port in PORTS do
 		local reply = answers[i]
-		if reply.is_done then
+		if not reply then
+			continue
+		elseif reply.is_done then
 			local is_json, info = pcall(studio.decode, reply.text)
 			local project, why = read_project(if is_json then info else nil, port, place)
 			if project then
