@@ -6,7 +6,7 @@ namespace lower
 
 /// A module of the library.
 pub struct KitModule {
-    /// Its path without `bloodmoon/`: `maths/random`.
+    /// Its path without `bloodmoon/`: `maths/random`, or `maths/init` for `bloodmoon/maths`.
     pub name: str
     /// The arguments that lead `TS.import` to it, or why the project cannot have it.
     pub route: Route
@@ -72,7 +72,25 @@ pub fn Lower.kit_import(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
 pub fn Lower.kit_value(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) -> Option<luau.Expr> {
     if l.kit.names.len() == 0 { return .None }
     let .Some(found) = l.kit.names.lookup(sym) else { return .None }
+    if is_kit_macro("${found.0.name}.${found.1}") {
+        // [[Lower.kit_macro]] writes the call, and asks for nothing of the module that it does not need.
+        let up = a.parent(a.skip_up(id))
+        let is_called = a.nodes[up].data is .Call { callee, .. } && a.skip_down(callee) == id
+        if !is_called { l.report(id, "`${found.1}` of `${kit.import_of(found.0.name)}` can only be called: the compiler writes out each call") }
+        return .Some(.None)
+    }
     .Some(l.kit_function(a, id, found.0, found.1))
+}
+
+/// Writes out the call `id` of `callee`, when that is a function of the library which the compiler writes out itself.
+pub fn Lower.kit_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, callee: u32, args: Vec<u32>) -> Option<luau.Expr> {
+    if l.kit.names.len() == 0 || !(a.nodes[callee].data is .Ident(_)) { return .None }
+    let .Some(sym) = l.c.b.uses.lookup(callee) else { return .None }
+    let .Some(found) = l.kit.names.lookup(sym) else { return .None }
+    let name = "${found.0.name}.${found.1}"
+    if !is_kit_macro(name) { return .None }
+    if !l.kit_reach(callee, found.0) { return .Some(.None) }
+    .Some(l.kit_written(a, mut out, id, name, found.0, args))
 }
 
 /// Whether the project can have the module. If not, that is said once, at `node`.
@@ -89,7 +107,7 @@ priv fn Lower.kit_function(mut l: Lower, a: syntax.Ast, node: u32, module: KitMo
     let at = l.kit.locals.lookup(module.name) ?? luau.Expr.None
     if at is .None {
         let .Parts(parts) = module.route else { return .None }
-        let short = module_temp(module.name)
+        let short = module_temp(kit.import_of(module.name))
         at = if is_taken(short) || has_word(a, a.file_of(node), short) { l.temp(short) } else { luau.name(short) }
         let args: Vec<luau.Expr> = [luau.name("script")]
         args.append_cloned(parts)
@@ -154,7 +172,7 @@ pub fn Lower.kit_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
         _ => false
     }
     if found.is_unclear || !is_plain {
-        l.report(access, "Bloodmoon has to know which method of `bloodmoon/${found.module.name}` this calls")
+        l.report(access, "Bloodmoon has to know which method of `${kit.import_of(found.module.name)}` this calls")
         return .None
     }
     l.check_spreads(a, args)
@@ -181,7 +199,7 @@ pub fn Lower.kit_stays(mut l: Lower, a: syntax.Ast, node: u32, have: u32, want: 
             for to in l.c.t.parts(l.c.non_null(want)) {
                 let .Some(slot) = l.c.prop(a, to, held.name) else { continue }
                 if l.kit_method_in(a, l.c.read_type(slot)) is .Some(_) { continue }
-                l.report(node, "The methods of what `bloodmoon/${module.name}` gives can only be called on the types it declares, and this asks for another type with `${held.name}`")
+                l.report(node, "The methods of what `${kit.import_of(module.name)}` gives can only be called on the types it declares, and this asks for another type with `${held.name}`")
                 return
             }
         }

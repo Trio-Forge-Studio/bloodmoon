@@ -1,24 +1,54 @@
-// node kit/run.mjs
-// Runs the tests of our own library under Lune: each `kit/NAME.spec.luau` is a function that gets all of the
-// module `kit/NAME.luau`, those functions included that no game sees by themselves. LUNE can name another Lune.
+// node kit/run.mjs [TEXT]
+// Runs the tests of our own library under Lune, those whose path has TEXT:
+// - each `kit/NAME.spec.luau`, a function that gets all of the module `kit/NAME.luau`, those functions included that
+//   no game sees by themselves;
+// - each `golden/kit/NAME.luau` that has a NAME.ts beside it: what the compiler made of every call. Its asserts have to hold.
+// Lune's `Vector3` and other datatypes stand for Roblox's. LUNE can name another Lune.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 const here = import.meta.dirname;
+const golden = path.join(here, "../golden/kit");
+const only = process.argv[2] ?? "";
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-kit-"));
+const DATATYPES = ["Vector2", "Vector3", "CFrame", "Color3", "UDim", "UDim2", "Enum", "Instance"];
+const datatypes = `local roblox = require("@lune/roblox")\nlocal ${DATATYPES.join(", ")} = ${DATATYPES.map(d => `roblox.${d}`).join(", ")}\n`;
+const listed = dir => fs.readdirSync(dir, { recursive: true }).map(f => f.replaceAll("\\", "/")).sort();
+const short = name => `module_${name.replaceAll("/", "_")}`;
+
 let failed = 0;
-for (const spec of fs.readdirSync(here, { recursive: true }).filter(f => f.endsWith(".spec.luau")).sort()) {
-	const source = fs.readFileSync(path.join(here, spec.replace(".spec.luau", ".luau")), "utf8");
-	const names = [...source.matchAll(/^local function (\w+)/gm)].map(m => m[1]);
-	fs.writeFileSync(path.join(temp, "module.luau"), `--!strict\n${source}\nreturn { ${names.map(n => `${n} = ${n}`).join(", ")} }\n`);
-	fs.copyFileSync(path.join(here, spec), path.join(temp, "spec.luau"));
-	fs.writeFileSync(path.join(temp, "main.luau"), 'require("./spec")(require("./module"))\n');
+function run(name, main) {
+	if (!name.includes(only)) return;
+	fs.writeFileSync(path.join(temp, "main.luau"), main);
 	const { status, stdout, stderr, error } = spawnSync(process.env.LUNE ?? "lune", ["run", path.join(temp, "main.luau")], { encoding: "utf8" });
 	if (error) throw error;
 	if (status !== 0) failed++;
-	console.log(`${status === 0 ? "ok    " : "FAILED"} ${spec.replaceAll("\\", "/")}${status === 0 ? "" : `\n${stdout}${stderr}`}`);
+	console.log(`${status === 0 ? "ok    " : "FAILED"} ${name}${status === 0 ? "" : `\n${stdout}${stderr}`}`);
+}
+
+const modules = listed(here).filter(f => f.endsWith(".luau") && !f.endsWith(".spec.luau")).map(f => f.slice(0, -".luau".length));
+for (const module of modules) {
+	const source = fs.readFileSync(path.join(here, `${module}.luau`), "utf8");
+	const names = [...source.matchAll(/^local function (\w+)/gm)].map(m => m[1]);
+	fs.writeFileSync(path.join(temp, `${short(module)}.luau`), `--!strict\n${datatypes}\n${source}\nreturn { ${names.map(n => `${n} = ${n}`).join(", ")} }\n`);
+}
+for (const spec of listed(here).filter(f => f.endsWith(".spec.luau"))) {
+	fs.copyFileSync(path.join(here, spec), path.join(temp, "spec.luau"));
+	run(`kit/${spec}`, `require("./spec")(require("./${short(spec.slice(0, -".spec.luau".length))}"))\n`);
+}
+// The compiler's Luau asks for `TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "bloodmoon", "maths", "random")`.
+const loads = `${datatypes}
+local modules = { ${modules.map(m => `["/${m.replace(/(^|\/)init$/, "")}"] = require("./${short(m)}")`).join(", ")} }
+local game = { GetService = function(_, name) return name end }
+local script = nil
+local TS = { import = function(_, _, _, _, ...) return modules["/" .. table.concat({ ... }, "/")] end }
+`;
+for (const f of listed(golden).filter(f => f.endsWith(".luau") && fs.existsSync(path.join(golden, f.replace(/luau$/, "ts"))))) {
+	const text = fs.readFileSync(path.join(golden, f), "utf8").replace(/^local TS = require\(.*\)$/m, "");
+	fs.writeFileSync(path.join(temp, "fixture.luau"), `${loads}\n${text}`);
+	run(`golden/kit/${f}`, 'require("./fixture")\n');
 }
 fs.rmSync(temp, { recursive: true });
 process.exitCode = failed > 0 ? 1 : 0;

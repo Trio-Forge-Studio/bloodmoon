@@ -61,10 +61,15 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 
 `bloodmoon/maths/random` is a file of the package `bloodmoon`, `maths/random.d.ts`, so TypeScript, editors and `project/find.blood`
 find it like any other. Only its declarations are there. The Luau, `kit/maths/random.luau`, is in the program: after a change,
-`node kit/write.mjs` puts it into `kit/written.blood`, and `node kit/run.mjs` runs its tests under Lune.
+`node kit/write.mjs` puts it into `kit/source_maths_random.blood`, and `node kit/run.mjs` runs its tests under Lune. A folder has a module of its
+own: `bloodmoon/maths` is `kit/maths/index.d.ts` with `kit/maths/init.luau`, and `bloodmoon` itself `kit/index.d.ts` with `kit/init.luau`.
+
+`golden/kit/NAME.ts` has the calls as people write them, and `NAME.luau` what becomes of them. `blood test` compares,
+`node kit/golden.mjs EXE` writes them anew, and `node kit/run.mjs` runs them.
 
 - `lower/kit.blood` sees each use, by where a function or a method was declared. `deck.shuffle(cards)` becomes `random.shuffle(deck, cards)`,
   and `Done.takes` says that the file takes `maths/random.shuffle`. What it cannot tell is an error.
+- `lower/kit_macros.blood` has a line for each function whose calls the compiler writes out itself, which then loads nothing for it.
 - `project/kit.blood` keeps this for each file in `Held.takes`, beside the `Past`, since a build may leave most files alone. At the end it writes
   `include/bloodmoon/maths/random.luau` with what all files take, or removes it. The first lines of that file say which
   project takes what, as several can share an `include` folder and be built apart.
