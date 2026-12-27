@@ -12,6 +12,10 @@
   `moduleResolution` (TS5098), an `ignoreDeprecations` other than `"5.0"` (TS5103), and paths without `./` in `paths` where
   there is no `baseUrl` (TS5090). roblox-ts refuses these projects as well.
 - In `tsconfig.json`, `paths` can begin with `${configDir}`, and a text can have a tab in it.
+- A `tsconfig.json` with a comma or a bracket missing is read as far as roblox-ts reads it, and mostly builds. In a file it extends the
+  mistake is an error with its place, as there. A `.json` module that is broken has the type of what can be read of it. All of these
+  stopped with "not a JSON file".
+- A mistake in a Rojo project is told as roblox-ts tells it, with line and column, and one in `bloodmoon.json` with its place and reason.
 - An object literal that a file exports with `export default` or `export =` no longer refuses a value that has more than it. What an
   object spread copied from a class can be written to, also where the class says `readonly`. Both were false type errors.
 - `typeof E.A` of a `const enum` is the error TS2475, as with TypeScript.
