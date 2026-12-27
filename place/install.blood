@@ -22,14 +22,19 @@ priv fn care_for_plugin(asked: Asked) -> str needs { std.sys.Fs, std.sys.Env } f
     }
     let to = asked.output.clone()
     if !to.ends_with(".rbxm") { fail Failed { text: "the plugin is a model: the file should end in .rbxm, not $to" } }
-    put_whole(to, studio.plugin_file(asked.version, mut kit)) catch { std.sys.IoError { kind, .. } => fail Failed { text: "cannot write $to: ${kind.message()}" } }
+    put_whole(to, plugin_of(asked.version, mut kit)?) catch { std.sys.IoError { kind, .. } => fail Failed { text: "cannot write $to: ${kind.message()}" } }
     "Wrote the plugin for Studio, version ${asked.version}, to $to. It belongs in Studio's plugin folder: %LOCALAPPDATA%\\Roblox\\Plugins on Windows, ~/Documents/Roblox/Plugins on macOS."
+}
+
+/// Our plugin as a file.
+priv fn plugin_of(version: str, mut kit: Kit) -> Vec<u8> fails { Failed } {
+    studio.plugin_file(version, mut kit) catch { Wrong { text } => fail Failed { text: "cannot make the plugin: $text" } }
 }
 
 /// Puts our plugin of this version into the folder `dir`, whatever version of it is there.
 priv fn install_plugin(dir: str, version: str, mut kit: Kit) -> str needs { std.sys.Fs } fails { Failed } {
     let path = "$dir/$PLUGIN"
-    let bytes = studio.plugin_file(version, mut kit)
+    let bytes = plugin_of(version, mut kit)?
     let before = ""
     match find_plugin(dir, mut kit)? {
         .Nothing => {}
@@ -77,7 +82,7 @@ priv fn refresh_plugin(dir: str, version: str) -> str needs { std.sys.Fs } {
     }
     // Another project may be served by a later version: that one stays.
     if old != version && !is_before(old, version) { return "" }
-    let new = studio.plugin_file(version, mut kit)
+    let new = plugin_of(version, mut kit) catch { Failed { text } => return "warning bloodmoon: $text" }
     if new == bytes { return "" }
     put_whole(path, new) catch {
         std.sys.IoError { kind, .. } => return "warning bloodmoon: Studio has version $old of Bloodmoon's plugin, and it cannot be replaced: ${kind.message()}. Close Studio, and then: bloodmoon studio"
@@ -99,7 +104,12 @@ priv fn find_plugin(dir: str, mut kit: Kit) -> Found needs { std.sys.Fs } fails 
     let .Some(.Attributes(all)) = roots[0].property("Attributes") else { return .Strange }
     for a in all {
         if a.name != "Version" { continue }
-        if a.value is .BinaryString(text) && (try std.text.from_utf8_slice(text)) is .Ok(version) { return .Ours { version: move version, bytes: move bytes } }
+        let version = match a.value {
+            .String(text) => text.clone()
+            .BinaryString(text) => std.text.from_utf8_slice(text) catch { std.Malformed { .. } => return .Strange }
+            _ => return .Strange
+        }
+        return .Ours { version: move version, bytes: move bytes }
     }
     .Strange
 }

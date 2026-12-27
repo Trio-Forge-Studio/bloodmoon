@@ -94,7 +94,7 @@ local function witness(studio)
 	local held = nil
 	local answers = {
 		hello = function()
-			return { version = studio.version, isEdit = studio.is_edit() }
+			return { version = studio.version, isEdit = studio.is_edit(), playing = studio.playing() }
 		end,
 		probe = function()
 			local out = {}
@@ -181,10 +181,24 @@ local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local ScriptEditorService = game:GetService("ScriptEditorService")
 
+local function post(said)
+	return HttpService:RequestAsync({
+		Url = "http://127.0.0.1:@PORT@/@TOKEN@",
+		Method = "POST",
+		Headers = { ["Content-Type"] = "application/json" },
+		Body = HttpService:JSONEncode(said),
+	})
+end
+
 -- The server and the client of a playtest have plugins of their own.
 if not RunService:IsEdit() then
+	pcall(post, { note = `runs in a playtest too, server: {RunService:IsServer()}, client: {RunService:IsClient()}` })
 	return
 end
+pcall(post, { note = "started, of generation @GENERATION@" })
+plugin.Unloading:Connect(function()
+	pcall(post, { note = "unloading, of generation @GENERATION@" })
+end)
 
 --@PROBES@
 
@@ -195,17 +209,15 @@ witness({
 	is_edit = function()
 		return RunService:IsEdit()
 	end,
+	playing = function()
+		return `IsEdit {RunService:IsEdit()}, IsRunning {RunService:IsRunning()}`
+	end,
 	now = function()
 		return DateTime.now().UnixTimestampMillis
 	end,
 	wait = task.wait,
 	ask = function(said)
-		local reply = HttpService:RequestAsync({
-			Url = "http://127.0.0.1:@PORT@/@TOKEN@",
-			Method = "POST",
-			Headers = { ["Content-Type"] = "application/json" },
-			Body = HttpService:JSONEncode(said),
-		})
+		local reply = post(said)
 		if not reply.Success then
 			error(reply.StatusMessage)
 		end

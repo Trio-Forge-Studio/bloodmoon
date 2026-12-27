@@ -10,7 +10,8 @@ Before each, it says in the terminal that it is time, and it goes on by itself.
 4. Compare the 3D view with what the terminal says should be there, and press Enter there, or type what is wrong.
 5. In the script `hello`, which has been opened, type `-- mine` at the very end.
 6. Click into the empty 3D view and press Ctrl+Z once (Cmd+Z on a Mac).
-7. Press F5 and wait until the game runs, press Enter in the terminal, and when it says so stop the game with Shift+F5.
+7. Press F5 and wait until the game runs, press Enter in the terminal, and when it says so stop the game with Shift+F5. A little
+   later comes one more Ctrl+Z, as before.
 8. Studio is closed and opened again. If it offers to recover a file, refuse. When Bloodmoon asks again, say yes.
 9. The same for the large project, `lanternfall`.
 10. Only if Rojo's own plugin is installed: choose Connect in it, and accept, each of the three times that the terminal asks for it.

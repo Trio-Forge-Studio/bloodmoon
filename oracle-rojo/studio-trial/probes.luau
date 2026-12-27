@@ -1,5 +1,6 @@
 -- What the plugin relies on in Studio, each asked on its own. Put into witness.luau by the script. Each answers what it found, or
--- fails. What they make is in no place: it has no parent.
+-- fails. The list is that of place/studio/README.md, but for what the edits of the trial show. What they make has no parent, so the
+-- place stays as it is.
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local SerializationService = game:GetService("SerializationService")
 
@@ -14,6 +15,40 @@ local function there_and_back(all)
 	return SerializationService:DeserializeInstancesAsync(SerializationService:SerializeInstancesAsync(all))
 end
 
+-- How long a request takes to fail, and with which words: the plugin knows by them that only nobody listens.
+local function nobody_at(host: string)
+	local from = os.clock()
+	local ok, why = pcall(HttpService.RequestAsync, HttpService, { Url = `http://{host}:34876/bloodmoon` })
+	assert(not ok, "somebody answers")
+	local took = math.round((os.clock() - from) * 1000)
+	local text = string.lower(why)
+	assert(string.find(text, "connectfail") or string.find(text, "refused") or string.find(text, "timeout") or string.find(text, "timedout"), `other words, after {took} ms: {why}`)
+	return `after {took} ms: {why}`
+end
+
+-- What comes through a WebSocket that sends all 256 bytes.
+local function socket_by(scheme: string)
+	local client = HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, { Url = `{scheme}://127.0.0.1:@PORT@/@TOKEN@` })
+	local got, wrong
+	client.MessageReceived:Connect(function(message)
+		got = message
+	end)
+	client.Error:Connect(function(status, message)
+		wrong = `status {status}: {message}`
+	end)
+	local from = os.clock()
+	while not got and not wrong and os.clock() - from < 5 do
+		task.wait()
+	end
+	client:Close()
+	assert(got, wrong or "nothing came for 5 seconds")
+	assert(typeof(got) == "string", `a message is a {typeof(got)}`)
+	assert(#got == 256, `{#got} bytes came of 256`)
+	for i = 1, 256 do
+		assert(string.byte(got, i) == i - 1, `byte {i - 1} came as {string.byte(got, i)}`)
+	end
+end
+
 local probes = {
 	{
 		"this is edit mode, and nothing runs",
@@ -22,97 +57,116 @@ local probes = {
 		end,
 	},
 	{
-		"a request to a port where nobody listens fails, and how long that takes",
+		"\"Allow HTTP Requests\" is off, and a plugin may ask all the same",
+		function()
+			return `HttpEnabled is {HttpService.HttpEnabled}`
+		end,
+	},
+	{
+		"nobody listens at a port of 127.0.0.1",
+		function()
+			return nobody_at("127.0.0.1")
+		end,
+	},
+	{
+		"nobody listens at a port of localhost",
+		function()
+			return nobody_at("localhost")
+		end,
+	},
+	{
+		"an answer of 20 MB comes whole",
 		function()
 			local from = os.clock()
-			local ok, why = pcall(HttpService.RequestAsync, HttpService, { Url = "http://127.0.0.1:34876/bloodmoon" })
-			assert(not ok, "somebody answers")
-			return `{math.round((os.clock() - from) * 1000)} ms: {why}`
+			local body = HttpService:RequestAsync({ Url = "http://127.0.0.1:@PORT@/@TOKEN@/big" }).Body
+			assert(#body == 20 * 1024 * 1024 and string.sub(body, -4) == "cdef", `{#body} bytes`)
+			return `in {math.round((os.clock() - from) * 1000)} ms`
 		end,
 	},
 	{
-		"the same by the name localhost",
+		"a binary message of a WebSocket is a string with the same bytes, by ws://",
 		function()
-			local from = os.clock()
-			local ok, why = pcall(HttpService.RequestAsync, HttpService, { Url = "http://localhost:34876/bloodmoon" })
-			assert(not ok, "somebody answers")
-			return `{math.round((os.clock() - from) * 1000)} ms: {why}`
+			socket_by("ws")
 		end,
 	},
 	{
-		"a WebSocket client can be made",
+		"the same by http://, which has to work only if ws:// does not",
 		function()
-			local client = HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, { Url = "ws://127.0.0.1:34876/bloodmoon/changes" })
-			client:Close()
-			return client.ClassName
+			socket_by("http")
 		end,
 	},
 	{
-		"a binary model is written and read, with attributes and tags",
+		"a binary model is read: names, order, attributes and tags",
 		function()
-			local part = fresh("Part", "one")
+			local part = fresh("Part", "17")
 			part:SetAttribute("Price", 12)
 			part:AddTag("Trial")
-			local all = there_and_back({ part, fresh("Folder", "two") })
-			assert(#all == 2 and all[1].Name == "one" and all[2].Name == "two", "not the same instances in the same order")
+			local all = there_and_back({ part, fresh("Folder", "2") })
+			assert(#all == 2 and all[1].Name == "17" and all[2].Name == "2", "not the same instances in the same order")
 			assert(all[1]:GetAttribute("Price") == 12 and all[1]:HasTag("Trial"), "without its attributes or tags")
 		end,
 	},
 	{
-		"a service cannot be in a model",
+		"Enum:FromValue gives the item for a number",
 		function()
-			local ok, why = pcall(there_and_back, { game:GetService("Lighting") })
-			return if ok then "it can" else why
+			assert(Enum.Material:FromValue(288) == Enum.Material.Neon)
 		end,
 	},
 	{
-		"properties can be set back to their default",
+		"MeshId can be read, and gives an error when it is assigned",
 		function()
-			local part = fresh("Part", "one")
+			local part = fresh("MeshPart", "one") :: any
+			assert(part.MeshId == "")
+			local ok, why = pcall(function()
+				part.MeshId = "rbxasset://fonts/sword.mesh"
+			end)
+			assert(not ok, `it could be assigned, and is {part.MeshId}`)
+			return why
+		end,
+	},
+	{
+		"ResetPropertyToDefault, for a number and for a reference",
+		function()
+			local part, value = fresh("Part", "one") :: any, fresh("ObjectValue", "two") :: any
 			part.Transparency = 0.5
 			part:ResetPropertyToDefault("Transparency")
 			assert(part.Transparency == 0)
+			value.Value = part
+			value:ResetPropertyToDefault("Value")
+			assert(value.Value == nil, "the reference stays")
 		end,
 	},
 	{
-		"the source of a script that is not open",
+		"Source takes 250,000 characters",
 		function()
-			local script = fresh("ModuleScript", "one")
-			script.Source = "return 1"
-			assert(script.Source == "return 1")
-		end,
-	},
-	{
-		"a script with more than 200,000 characters",
-		function()
-			local script = fresh("ModuleScript", "one")
+			local script = fresh("ModuleScript", "one") :: any
 			script.Source = `return "{string.rep("x", 250000)}"`
 			assert(#script.Source > 250000)
 		end,
 	},
 	{
-		"ScriptEditorService has what is needed",
+		"steps for undo",
 		function()
-			return `{typeof(ScriptEditorService.UpdateSourceAsync)}, {typeof(ScriptEditorService.FindScriptDocument)}, {typeof(ScriptEditorService.GetEditorSource)}`
-		end,
-	},
-	{
-		"steps for undo can be recorded",
-		function()
-			return `{typeof(ChangeHistoryService.TryBeginRecording)}, recording now: {ChangeHistoryService:IsRecordingInProgress()}`
+			return `TryBeginRecording is a {typeof(ChangeHistoryService.TryBeginRecording)}, one is open: {ChangeHistoryService:IsRecordingInProgress()}`
 		end,
 	},
 	{
 		"what a plugin keeps is there again",
 		function()
-			plugin:SetSetting("BloodmoonTrial", { "one" })
+			plugin:SetSetting("BloodmoonTrial", "one|two")
 			local kept = plugin:GetSetting("BloodmoonTrial")
 			plugin:SetSetting("BloodmoonTrial", nil)
-			assert(kept[1] == "one")
+			assert(kept == "one|two", tostring(kept))
 		end,
 	},
 	{
-		"the numbers of a place that is only a file",
+		"the colors of Studio's theme",
+		function()
+			return tostring((settings() :: any).Studio.Theme:GetColor(Enum.StudioStyleGuideColor.MainBackground))
+		end,
+	},
+	{
+		"the ids of a place that is only a file",
 		function()
 			return `PlaceId {game.PlaceId}, GameId {game.GameId}, name {game.Name}`
 		end,

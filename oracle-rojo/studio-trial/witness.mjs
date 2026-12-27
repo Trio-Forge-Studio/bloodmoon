@@ -5,27 +5,44 @@ import crypto from "node:crypto";
 /** How long the plugin's request is left open when there is nothing to ask. */
 const HELD = 10000;
 
+/** More than any project sends at once. */
+const big = Buffer.alloc(20 << 20, "0123456789abcdef");
+
 export class Witness {
 	token = crypto.randomUUID();
 	queue = [];
 	open = new Map();
 	count = 0;
+	/** What it says without being asked. */
+	notes = [];
 	/** When it was last heard of. */
 	heard = 0;
 
 	async start() {
 		this.server = http.createServer((q, reply) => {
+			if (q.url === `/${this.token}/big`) return reply.end(big);
 			if (q.method !== "POST" || q.url !== `/${this.token}`) return reply.writeHead(404).end();
 			let body = "";
 			q.setEncoding("utf8");
 			q.on("data", d => (body += d));
 			q.on("end", () => this.take(JSON.parse(body), reply));
 		});
+		// A WebSocket that sends every byte there is, for the probes.
+		this.server.on("upgrade", (q, socket) => {
+			const key = crypto.createHash("sha1").update(`${q.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+			socket.on("error", () => socket.destroy());
+			socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`);
+			socket.write(Buffer.concat([Buffer.from([0x82, 126, 1, 0]), Buffer.from(Array.from({ length: 256 }, (_, i) => i))]));
+		});
 		await new Promise(done => this.server.listen(0, "127.0.0.1", done));
 		this.port = this.server.address().port;
 	}
 
 	take(said, reply) {
+		if (said.note) {
+			this.notes.push(said.note);
+			return reply.end("{}");
+		}
 		this.heard = Date.now();
 		// JSON of an empty table is a list.
 		if (said.id) {

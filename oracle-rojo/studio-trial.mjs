@@ -213,10 +213,10 @@ async function startStudio(place) {
 	return await witness.ask("hello", {}, 60000);
 }
 
-function putWitness() {
+function putWitness(generation = 1) {
 	const probes = fs.readFileSync(path.join(here, "studio-trial", "probes.luau"), "utf8");
 	const text = fs.readFileSync(path.join(here, "studio-trial", "witness.luau"), "utf8");
-	plugins.put(WITNESS, text.replace("--@PROBES@", () => probes).replace("@PORT@", witness.port).replace("@TOKEN@", witness.token));
+	plugins.put(WITNESS, text.replace("--@PROBES@", () => probes).replaceAll("@PORT@", witness.port).replaceAll("@TOKEN@", witness.token).replaceAll("@GENERATION@", generation));
 }
 
 function makePlace(name) {
@@ -412,6 +412,10 @@ async function edits(home, door, p) {
 		await witness.until(block, "ClassName", { is: "Part" }, LONG);
 		return "";
 	});
+	await step("each change came through the socket", () => {
+		const trees = door.asked.filter(q => q.url.startsWith("/bloodmoon/tree")).length;
+		expect(trees === 1, `the whole tree was read ${trees} times`);
+	});
 	await step("after all that the place is as the program has it", () => same(door.to));
 }
 
@@ -449,10 +453,22 @@ async function byHand(home, door) {
 	});
 	await step("a playtest: the place in edit mode is changed", async () => {
 		if (!lune) await look("Press F5 to play, wait until your character or the camera stands in the game, and come back here without stopping it. Does it play?");
+		const { playing } = await witness.ask("hello");
 		const t = await edit(door, save("while playing"), HELLO, "Source", { has: '"while playing"' });
 		if (!lune) await look("Stop the playtest with Shift+F5. Is it over?");
 		await witness.until(HELLO, "Source", { has: '"while playing"' });
-		return `${told(t)}; then ${told(await edit(door, save("after playing"), HELLO, "Source", { has: '"after playing"' }))}`;
+		return `${playing} in the place while it plays; ${told(t)}; then ${told(await edit(door, save("after playing"), HELLO, "Source", { has: '"after playing"' }))}`;
+	});
+}
+
+/** The last thing in a place: what undo brings back the program does not know, so the two are not the same any more. */
+async function undoRemoval(home, door) {
+	await step("undo brings back what was removed", async () => {
+		const gone = ["ReplicatedStorage", "Shared", "gone"];
+		await edit(door, () => put(home, { "src/shared/gone.ts": "export {};\n" }), gone, "ClassName", { is: "ModuleScript" });
+		await sleep(1000);
+		await edit(door, () => fs.rmSync(path.join(home, "src/shared/gone.ts")), gone, "ClassName", { gone: true });
+		await person("Once more: click into the empty 3D view, then press Ctrl+Z (Cmd+Z on a Mac) once.", witness.until(gone, "ClassName", { is: "ModuleScript" }, PATIENCE), { do: "undo" });
 	});
 }
 
@@ -530,6 +546,17 @@ async function smallProject() {
 			await edits(home, door, p);
 			await byHand(home, door);
 			p = await breaks(home, door, p, start);
+			await undoRemoval(home, door);
+			if (!lune) {
+				await step("what Studio does when the file of a plugin changes", async () => {
+					const from = witness.notes.length;
+					putWitness(2);
+					await sleep(10000);
+					return witness.notes.slice(from).join("; ") || "nothing for 10 seconds";
+				});
+				putWitness();
+			}
+			facts.push(`What the trial's plugin said by itself: ${witness.notes.join("; ")}`);
 		}
 		const opened = await startStudio(place).then(() => true, e => (record("WRONG", "Studio is closed and opened again", e.message), false));
 		if (opened) {
