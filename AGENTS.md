@@ -105,8 +105,8 @@ you start, and use `blood test -k TEXT` while working.
   `.github/workflows/checks.yml` are green there:
   - "blood check, lint, test", on Linux, with `golden/run.mjs`; the only one that runs for a pull
     request before the queue, at each push.
-  - "same as roblox-ts": `golden/conformance.mjs`, `benchmark/check.mjs`, `golden/fuzz/forms.mjs` on a share of its cases, `oracle/files.mjs`, red when the files of
-    a project are in another order than TypeScript has them, `oracle/order.mjs --strict`, red when
+  - "same as roblox-ts": `golden/conformance.mjs`, `benchmark/check.mjs`, `golden/fuzz/forms.mjs` on a share of its cases,
+    `oracle/order.mjs --strict`, red when
     a union of a fixture is in another order than TypeScript's, `oracle/declarations.mjs --compare` and `oracle-flamework/compare.mjs`,
     red when a fixture is refused or differs, `golden/refresh.mjs` on the fixtures, red when their Luau is not the judge's, and `golden/typescript.mjs --check`, red
     when one of TypeScript's own tests comes out worse than there.
@@ -118,6 +118,8 @@ you start, and use `blood test -k TEXT` while working.
 - What the queue has checked is the commit that gets on `main`, so the push to `main` only runs "same as
   roblox-ts" again. The Windows program of a commit on `main` is in the queue's run:
   `gh run list --workflow checks.yml --event merge_group --commit SHA`.
+- A change to how imports are found or files are read: run `node oracle-7/setup.mjs && node oracle/files.mjs`, which says when the files of a
+  project are in another order than TypeScript has them. No job does.
 - After a new version of Blood is on `main`, run the checks there once by hand, `gh workflow run checks.yml
   --ref main`: only they keep it in GitHub's cache, and until then every Windows job downloads it.
 - To merge your own pull request: `gh pr merge NUMBER --squash --auto`. When its own job is
