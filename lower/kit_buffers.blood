@@ -1,9 +1,9 @@
 namespace lower
 
-// `toBuffer` and `fromBuffer` of `bloodmoon`: `bloodmoon.toBuffer(save, 0x924551F1, sizeSave, writeSave)`. What lies in
-// the buffer is said in `buffer_layout.blood`, and the functions are made in `buffer_code.blood` and those beside it.
+// `toBuffer`, `fromBuffer` and `isBufferOf` of `bloodmoon`: `bloodmoon.toBuffer(save, 0x924551F1, sizeSave, writeSave)`. What
+// lies in the buffer is said in `buffer_layout.blood`, and the functions are made in `buffer_code.blood` and those beside it.
 
-/// The call `id` of `toBuffer` or `fromBuffer`.
+/// The call `id` of one of the three.
 pub fn Lower.kit_buffers(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, name: str, module: KitModule, args: Vec<u32>) -> luau.Expr {
     let short = name["init.".len()..].clone()
     let is_writer = short == "toBuffer"
@@ -12,8 +12,9 @@ pub fn Lower.kit_buffers(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
         l.report(id, "Bloodmoon has to see the one value that `$short` is given")
         return .None
     }
+    let verb = match short { "toBuffer" => "pack", "fromBuffer" => "read", _ => "look for" }
     if type_args.len() != 1 && !is_writer {
-        l.report(id, "Write the type that `fromBuffer` reads, as in `fromBuffer<Save>(data)`")
+        l.report(id, "Write the type that `$short` ${if short == "fromBuffer" { "reads" } else { "looks for" }}, as in `$short<Save>(data)`")
         return .None
     }
     if type_args.len() != 1 && is_written_there(a, args[0]) {
@@ -21,7 +22,7 @@ pub fn Lower.kit_buffers(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
         return .None
     }
     let ty = if type_args.len() == 1 { l.c.type_node(a, type_args[0]) } else { l.type_of(a, args[0]) }
-    let who = "`$short` cannot ${if is_writer { "pack" } else { "read" }}"
+    let who = "`$short` cannot $verb"
     let of = match try l.shape_of(a, ty) {
         .Ok(at) => at
         .Err(why) => {
@@ -30,7 +31,7 @@ pub fn Lower.kit_buffers(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
         }
     }
     let wrong = if l.shapes.all[of] is .Optional(_) | .Nothing {
-        Option<NoShape>.Some(NoShape { what: "a value that may be `undefined`: `fromBuffer` returns that for a buffer that is no good", path: "" })
+        Option<NoShape>.Some(NoShape { what: "a value that may be `undefined`: pack the value only when it is there", path: "" })
     } else { l.shapes.unpackable(of, false) }
     if wrong is .Some(why) {
         l.report(id, why.told(who))
@@ -42,7 +43,7 @@ pub fn Lower.kit_buffers(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
     if is_writer {
         all.push(l.buffer_size(a, ask, of))
         all.push(l.buffer_writer(a, ask, of))
-    } else {
+    } else if short == "fromBuffer" {
         all.push(l.buffer_reader(a, ask, of))
     }
     luau.call(l.kit_function(a, id, module, short), move all)

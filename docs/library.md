@@ -63,7 +63,8 @@ And straight from `bloodmoon`:
 | `is<Save>(value)` | Says whether a value has a type, and narrows it | 91 check types by hand or with `t` |
 | `match(value, cases)` | Gives one value for each case, and wants every case | 38 compare a tag with `===` |
 | `toBuffer<Save>(value)` | Packs a value into a `buffer` | 26 pack data |
-| `fromBuffer<Save>(data)` | Reads it back, or gives `undefined` | |
+| `fromBuffer<Save>(data)` | Reads it back, or gives an error | |
+| `isBufferOf<SaveV1>(data)` | Says whether data was packed as that type | |
 | `u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `f32` | Types: numbers that take fewer bytes when packed | |
 | `Between<u8, 0, 100>`, `Max<Array<T>, 20>`, `AnyNumber` | Types: limits that `is`, `fromBuffer` and networking check | |
 
@@ -394,7 +395,7 @@ A client gets its code from the server it joins, so both normally have the same 
 was synced. The name of the remote therefore holds a short code made from all messages: if it differs, the client
 says so in the output after a few seconds, and never reads one message as another. The same source always gives the same code.
 
-## `is`, `toBuffer` and `fromBuffer`
+## `is`, `toBuffer`, `fromBuffer` and `isBufferOf`
 
 They check and pack from a type. Networking uses the same packing and the same checks underneath; there is no second one.
 
@@ -407,15 +408,69 @@ const data: unknown = HttpService.JSONDecode(answer);
 if (is<Save>(data)) print(data.coins);           // data is a Save here
 
 const packed = toBuffer<Save>(save);
-const again = fromBuffer<Save>(packed);          // Save, or undefined
+const again = fromBuffer<Save>(packed);          // a Save, or an error
 ```
 
-A save lives longer than its type. So `toBuffer` writes a short code of the type in front, and `fromBuffer` gives `undefined` when it is another
-one, never a wrong value. To change a type, keep the old one: `fromBuffer<Save>(data) ?? upgrade(fromBuffer<OldSave>(data))`.
+`fromBuffer` gives a `Save` or an error, never `undefined`. A game that got `undefined` would take the player for a new one, and
+write an empty save over the old one. The error stands at the line of the call and says what is wrong:
+
+| `data` | The error |
+|---|---|
+| `undefined` | `fromBuffer: there is no data` |
+| Something else than a buffer | `fromBuffer: this is a string, not a buffer` |
+| Packed as another type | `fromBuffer: this was packed as another type (0x924551F1, not 0xE54F5B0B)` |
+| Cut, changed, or outside a limit | `fromBuffer: too short`, `fromBuffer: coins: outside its limits` |
+| Longer than its type | `fromBuffer: there are more bytes than the type has` |
+
+A type that may itself be `undefined` is an error of the compiler. Pack the value only when it is there.
 We have not tried keeping such a buffer in a DataStore yet.
 
-`fromBuffer` takes `unknown`, since what comes out of a store may be nothing at all. A type that may itself be `undefined` is an error
-there: nobody could tell it from a buffer that is no good.
+### When the type changes
+
+A save lives longer than its type. So `toBuffer` writes a short code of the type in front, and `isBufferOf<SaveV1>(data)` says whether
+`data` was packed as a `SaveV1`. It looks at that code alone and is never an error; `fromBuffer` checks the rest.
+
+```ts
+import { fromBuffer, isBufferOf, type u16 } from "bloodmoon";
+
+interface SaveV1 { coins: u16 }
+interface Save { coins: u16; gems: u16 }
+
+function load(data: unknown): Save {
+	if (data === undefined) return { coins: 0, gems: 0 };                           // a new player
+	if (isBufferOf<SaveV1>(data)) return { ...fromBuffer<SaveV1>(data), gems: 0 };  // from before gems
+	return fromBuffer<Save>(data);                                                  // an error for anything else
+}
+```
+
+| Makes another type | Does not |
+|---|---|
+| A field more or less, or with another name | Fields in another order |
+| Another type of a field, such as `u16` for `u8` | Another name of the type itself |
+| One more literal: `"sword" \| "bow" \| "axe"` | Another `Between` or `Max` |
+
+- **Before you change a type that players have saves of,** keep the old one under another name, and add its line to `load`. Both stay
+  as long as there may be such saves. Each further version is one more line.
+- **A limit made smaller** refuses the saves that have a value outside it, with an error. The code does not see that, so look at your limits before.
+- **A field that means something else now** needs another name, as the code sees only its type.
+- **A list that keeps growing,** such as the items of a shop, is better a `string` in a save than a union of literals.
+- **While an update rolls out,** an old server may get a save from a new one. That is the same error, and the save stays as it is.
+
+**A player whose save could not be loaded must not be saved when they leave.** So keep the saves that were loaded, and write only those:
+
+```ts
+const saves = new Map<Player, Save>();
+
+Players.PlayerAdded.Connect(player => {
+	const [data] = store.GetAsync(`${player.UserId}`);
+	saves.set(player, load(data));  // after an error, the player is not in the map
+});
+Players.PlayerRemoving.Connect(player => {
+	const save = saves.get(player);
+	if (save) store.SetAsync(`${player.UserId}`, toBuffer<Save>(save));
+	saves.delete(player);
+});
+```
 
 ### The format of a buffer
 
@@ -444,13 +499,11 @@ object around it. So a reader looks once whether the bytes are there, and then r
 A `boolean` or an `undefined` with no object around it takes a byte.
 
 **The code** is FNV-1a, 32 bits, over a text of the type that begins with the version of this format: `1;{coins:u16;items:[string];level:u8}`.
-The names of types and the limits (`Between`, `Max`) are not in it, as they do not change the bytes. A save from before a limit became
-smaller is still read, and is `undefined` when it breaks the new one. What does change the code is a field, its type, or
-one more literal in a union. A list that keeps growing, such as the items of a shop, is better a `string` in a save.
+The names of types and the limits (`Between`, `Max`) are not in it, as they do not change the bytes. See "When the type changes".
 
 **What is checked.** Each value must fit its type, both ways: `toBuffer` gives an error where it is called, with the field
-(`items[3].count: 70000 does not fit in u16`), and `fromBuffer` gives `undefined`. So what one takes, the other takes.
-`NaN` and infinity fit only `AnyNumber`. An `f32` must be no larger than the largest one, about 3.4e38. `fromBuffer` never throws, whatever the bytes are, and
+(`items[3].count: 70000 does not fit in u16`), and so does `fromBuffer`. So what one takes, the other takes.
+`NaN` and infinity fit only `AnyNumber`. An `f32` must be no larger than the largest one, about 3.4e38. Whatever the bytes are, `fromBuffer` gives a value of the type or one of its own errors, and it
 makes a table for a list only when the bytes for that many entries are there.
 
 **The largest:** a buffer of Roblox holds 1 GB. Unlike networking, `toBuffer` has no limit of 1,000 entries: a save that grew past it would
@@ -472,6 +525,7 @@ local function readSave(data, at) … end               -- returns where it ende
 
 local packed = bloodmoon.toBuffer(save, 0x924551F1, sizeSave, writeSave)
 local again = bloodmoon.fromBuffer(packed, 0x924551F1, readSave)
+local isOne = bloodmoon.isBufferOf(packed, 0x924551F1)
 ```
 
 The size is worked out first. In Lune that took about a third less time than a buffer that grows, for objects with strings, and the

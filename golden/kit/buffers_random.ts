@@ -1,4 +1,4 @@
-// Random values of many types go into a buffer and come back, and no bytes whatever make `fromBuffer` throw.
+// Random values of many types go into a buffer and come back, and bytes that are no good give an error of `fromBuffer`, never one of Luau.
 import { fromBuffer, toBuffer } from "bloodmoon";
 import type { AnyNumber, Between, f32, i16, i32, i8, Max, u16, u32, u8 } from "bloodmoon";
 
@@ -46,11 +46,13 @@ function same(a: unknown, b: unknown): boolean {
 	return true;
 }
 
-function goesThrough<T>(name: string, make: () => T, pack: (value: T) => buffer, read: (data: unknown) => T | undefined) {
+function goesThrough<T>(name: string, make: () => T, pack: (value: T) => buffer, read: (data: unknown) => T) {
 	const attempt = (data: buffer, what: string) => {
 		const [ok, got] = pcall(read, data);
-		assert(ok, `${name}, ${what}: ${got}`);
-		if (got === undefined) return false;
+		if (!ok) {
+			assert(string.find(tostring(got), ": fromBuffer: ", 1, true)[0] !== undefined, `${name}, ${what}: ${got}`);
+			return false;
+		}
 		// What can be read can be written.
 		const [fits, why] = pcall(pack, got as T);
 		assert(fits, `${name}, ${what}: ${why}`);

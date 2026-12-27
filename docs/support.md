@@ -154,7 +154,7 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 
 Of our own library, `bloodmoon/maths/random`, in games and models but not yet in packages. A game holds only
 the functions it uses. Its functions are imported by name: no `import *`, `import()` or `export … from`. See [library.md](library.md).
-Straight from `bloodmoon`: `is<T>(value)`, `toBuffer<T>(value)` and `fromBuffer<T>(data)`, and the types `u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `f32`, `AnyNumber`, `Between` and `Max`.
+Straight from `bloodmoon`: `is<T>(value)`, `toBuffer<T>(value)`, `fromBuffer<T>(data)` and `isBufferOf<T>(data)`, and the types `u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `f32`, `AnyNumber`, `Between` and `Max`.
 
 - `bloodmoon/maths`: `roundTo`, `moveTowards` and `damp`, whole. The last two can only be called, as the compiler takes another function for
   another type, and a value of type `any` is an error there.

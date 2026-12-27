@@ -1,7 +1,7 @@
 -- The source of `bloodmoon` itself. It only declares functions, as every module of the library:
 -- a game gets those it uses, and those they call. After a change, run `node kit/write.mjs`.
 
--- `toBuffer` and `fromBuffer`. The compiler writes `size`, `write` and `read` for each type into the file that packs it;
+-- `toBuffer`, `fromBuffer` and `isBufferOf`. The compiler writes `size`, `write` and `read` for each type into the file that packs it;
 -- "The format of a buffer" in docs/library.md says what they write.
 
 -- `size` is the number of bytes, or gives it. It and `write` get the level at which their errors name the line of the author.
@@ -16,13 +16,29 @@ local function toBuffer<T>(value: T, code: number, size: number | (T, number) ->
 	return out
 end
 
-local function fromBuffer<T>(data: unknown, code: number, read: (buffer, number, number) -> (number?, T | string)): T?
-	if type(data) ~= "buffer" or buffer.len(data) < 4 or buffer.readu32(data, 0) ~= code then
-		return nil
+local function fromBuffer<T>(data: unknown, code: number, read: (buffer, number, number) -> (number?, T | string)): T
+	if data == nil then
+		error("fromBuffer: there is no data", 2)
+	elseif type(data) ~= "buffer" then
+		error(`fromBuffer: this is a {typeof(data)}, not a buffer`, 2)
+	elseif buffer.len(data) < 4 then
+		error("fromBuffer: too short", 2)
+	end
+	local packed = buffer.readu32(data, 0)
+	if packed ~= code then
+		error(string.format("fromBuffer: this was packed as another type (0x%08X, not 0x%08X)", packed, code), 2)
 	end
 	local at, value = read(data, 4, 1)
-	-- What is left over was not written by `toBuffer`.
-	return if at == buffer.len(data) then value :: T else nil
+	if not at then
+		error(`fromBuffer: {value}`, 2)
+	elseif at ~= buffer.len(data) then
+		error("fromBuffer: there are more bytes than the type has", 2)
+	end
+	return value :: T
+end
+
+local function isBufferOf(data: unknown, code: number): boolean
+	return type(data) == "buffer" and buffer.len(data) >= 4 and buffer.readu32(data, 0) == code
 end
 
 -- A count takes one byte, and five from 255 on.

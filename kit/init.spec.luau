@@ -5,7 +5,6 @@ local CFrame = roblox.CFrame
 
 return function(bloodmoon: any)
 
--- What is no buffer, too short, of another type, not read to its end or refused by the reader is nothing.
 local function write(out: buffer, at: number, value: number, level: number): number
 	if value > 255 then error(`{value} does not fit in u8`, level) end
 	buffer.writeu8(out, at, value)
@@ -19,15 +18,30 @@ local packed = bloodmoon.toBuffer(7, 0x01020304, 1, write)
 assert(buffer.tostring(packed) == "\4\3\2\1\7")
 assert(buffer.tostring(bloodmoon.toBuffer(7, 0x01020304, function() return 1 end, write)) == "\4\3\2\1\7")
 assert(bloodmoon.fromBuffer(packed, 0x01020304, read) == 7)
-assert(bloodmoon.fromBuffer(packed, 0x01020305, read) == nil)
-for _, other in { nil :: any, 5, "\4\3\2\1\7", {}, buffer.create(0), buffer.create(3), buffer.fromstring("\4\3\2\1"), buffer.fromstring("\4\3\2\1\7\0") } do
-	assert(bloodmoon.fromBuffer(other, 0x01020304, read) == nil)
-end
 
 -- An error is at the line of the author.
 local line = debug.info(1, "l") + 1
 local ok, said = pcall(function() local all = bloodmoon.toBuffer(256, 1, 1, write) return all end)
 assert(not ok and string.find(said, `:{line}: 256 does not fit in u8`, 1, true), said)
+
+-- What `fromBuffer` says of data that is no good, and whether that is a buffer of the type for `isBufferOf`.
+local function refused(data: any, wanted: string, isOne: boolean)
+	assert(bloodmoon.isBufferOf(data, 0x01020304) == isOne, wanted)
+	local line = debug.info(1, "l") + 1
+	local ok, said = pcall(function() local value = bloodmoon.fromBuffer(data, 0x01020304, read) return value end)
+	local whole = `:{line}: fromBuffer: {wanted}`
+	assert(not ok and string.sub(said, -#whole) == whole, `{said}, and not {whole}`)
+end
+refused(nil, "there is no data", false)
+refused("\4\3\2\1\7", "this is a string, not a buffer", false)
+refused(5, "this is a number, not a buffer", false)
+refused({}, "this is a table, not a buffer", false)
+refused(buffer.create(0), "too short", false)
+refused(buffer.fromstring("\4\3\2"), "too short", false)
+refused(buffer.fromstring("\5\3\2\1\7"), "this was packed as another type (0x01020305, not 0x01020304)", false)
+refused(buffer.fromstring("\4\3\2\1"), "too short", true)
+refused(buffer.fromstring("\4\3\2\1\7\0"), "there are more bytes than the type has", true)
+assert(bloodmoon.isBufferOf(packed, 0x01020304))
 
 -- A count that is not true is refused before a table is made for it.
 local lie = buffer.fromstring("\255\255\255\255\255\0\0")

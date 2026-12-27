@@ -105,15 +105,18 @@ I: no a union whose members Luau cannot tell apart (give them a tag, such as `ki
     }
 }
 
-test "`toBuffer` and `fromBuffer` refuse what they cannot do, where it stands" {
+test "`toBuffer`, `fromBuffer` and `isBufferOf` refuse what they cannot do, where it stands" {
     let shared = provide { std.sys.Host } { installed()? }
     let declared = provide { std.sys.Host } { kit_declarations("")? }
     let cases: Vec<(str, str)> = [
         ("print(fromBuffer(x));", "a.ts:5:7: error"), ("print(fromBuffer(x));", "Write the type that `fromBuffer` reads"),
+        ("print(isBufferOf(x));", "Write the type that `isBufferOf` looks for, as in `isBufferOf<Save>(data)`"), ("print([5].filter(isBufferOf));", "can only be called"),
         ("print(toBuffer({ coins: 3 }));", "Write the type that `toBuffer` packs"), ("print(toBuffer((3)));", "Write the type that `toBuffer` packs"),
         ("const f = toBuffer;", "can only be called"), ("print([5].map(toBuffer));", "can only be called"),
         ("print(toBuffer(maybe));", "`toBuffer` cannot pack a value that may be `undefined`"),
-        ("print(fromBuffer<Save | undefined>(x));", "`fromBuffer` cannot read a value that may be `undefined`"),
+        ("print(fromBuffer<Save | undefined>(x));", "`fromBuffer` cannot read a value that may be `undefined`: pack the value only when it is there"),
+        ("print(isBufferOf<Save | undefined>(x));", "`isBufferOf` cannot look for a value that may be `undefined`: pack the value only when it is there"),
+        ("print(isBufferOf<{ use: () => void }>(x));", "a.ts:5:7: error bloodmoon: `isBufferOf` cannot look for a function: `use`"),
         ("print(toBuffer<{ save: { use: () => void } }>({ save: { use: () => {} } }));", "`toBuffer` cannot pack a function: `save.use`"),
         ("print(fromBuffer<{ part: BasePart }>(x));", "`fromBuffer` cannot read an Instance, which has no place in a buffer: `part`"),
         ("print(toBuffer(x));", "`toBuffer` cannot pack `unknown`"), ("print(fromBuffer<any>(x));", "`fromBuffer` cannot read `any`"),
@@ -123,7 +126,7 @@ test "`toBuffer` and `fromBuffer` refuse what they cannot do, where it stands" {
     provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         let wrong: u64 = 0
         for (text, wanted) in cases {
-            let head = "import { fromBuffer, toBuffer } from \"bloodmoon\";\ndeclare const x: unknown;\ninterface Save { coins: number }\ndeclare const maybe: Save | undefined;"
+            let head = "import { fromBuffer, isBufferOf, toBuffer } from \"bloodmoon\";\ndeclare const x: unknown;\ninterface Save { coins: number }\ndeclare const maybe: Save | undefined;"
             let said = game_of(shared, declared, "$head\n$text\nexport { x, maybe };\n")?.0
             if said.contains(wanted) { continue }
             wrong += 1
