@@ -9,6 +9,8 @@ from TypeScript to Luau.
   with Flamework or another transformer, a few of these show only in a build.
 - **Quick fixes.** The light bulb offers the fix of a problem.
 - **Formatting.** What `bloodmoon fmt` writes, with the Prettier settings of your project.
+- **The Luau beside your TypeScript.** The button at the top right of a TypeScript file, or the command **Show Luau Beside**, shows
+  what a build writes for the file. It changes while you type. The lines that belong to the cursor are marked, on either side.
 
 Type errors, hovers and completions still come from VS Code's own TypeScript. If it marks `moduleResolution` in your
 `tsconfig.json` as deprecated, VS Code uses a newer TypeScript than your project: run **TypeScript: Select TypeScript Version**
@@ -69,6 +71,7 @@ Plug'n'Play, where there is no `node_modules`.
 
 ## Commands
 
+- **Bloodmoon: Show Luau Beside**
 - **Bloodmoon: Restart Server**
 - **Bloodmoon: Show Output**
 

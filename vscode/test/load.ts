@@ -13,8 +13,18 @@ interface Status {
 	severity: number;
 }
 
+/** An editor, as far as the tests look at it. Lines count from 1. */
+export interface Editor {
+	document: { uri: { toString(): string }; languageId: string; getText(): string };
+	viewColumn: number;
+	/** The first and last lines that are marked. */
+	marked: [number, number][];
+	/** The line that was brought into sight last. */
+	revealed?: number;
+}
+
 export interface Window {
-	vscode: object;
+	vscode: { window: { visibleTextEditors: Editor[] } };
 	seen: {
 		messages: string[];
 		log: string[];
@@ -26,6 +36,10 @@ export interface Window {
 		diagnostics: Map<string, { message: string; source?: string }[]>;
 		watched: string[];
 		formatters: number;
+		/** What `setContext` was called with. */
+		context: Record<string, unknown>;
+		/** The lines of code lens above the Luau. */
+		notes(): string[];
 	};
 	act: {
 		open(file: string, languageId?: string): { type(text: string): void };
@@ -36,6 +50,8 @@ export interface Window {
 		touch(file: string): void;
 		create(file: string): void;
 		remove(file: string): void;
+		click(column: number, line: number): void;
+		closeBeside(): void;
 	};
 	context: { workspaceState: object };
 }
