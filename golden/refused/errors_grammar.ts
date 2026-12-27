@@ -12,7 +12,7 @@ export {}; using a; using b, c; using { d }; await using e; export using g; if (
 export {}; const using = 1; using; using⏎let i = 1; for (using of [2]) {} for (using = 1; ; ) {}
 export {}; declare const list: string[]; for (using a of list) { a = ""; }
 export {}; type T = { model: 1; [p in P]: void }; interface I { [p in P]: 1; a: 2 } class C { [p in P]: 1 = 1; [p in Q]() {} } type U = { [p in P](): 1; [(p in P)]: 1 };
-export {}; declare const x: Promise<string>; async function f() { class C { [await x] = await x; static [await x] = await x; [await x]() {} } } function* g() { class C { [yield 1] = yield 2; static [yield 3] = yield 4; } } // differs: a class in a generator
+export {}; declare const x: Promise<string>; async function f() { class C { [await x] = await x; static [await x] = await x; [await x]() {} } } function* g() { class C { [yield 1] = yield 2; static [yield 3] = yield 4; } }
 export {}; async function f() { enum E { a = await 1, b = yield 1 } } function* g() { enum E { a = yield 1 } } enum F { a = await 1 }
 export {}; class C { static { let arguments = 1; let eval = 1; const x = arguments; } m() { let arguments = 1; function eval() {} } f(eval: 1, arguments: 2) {} } let arguments = 1;
 declare module `M1` { 1; }⏎declare module `M${2}` { let x: 1; }⏎export {};

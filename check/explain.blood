@@ -529,6 +529,7 @@ priv fn has_text(a: syntax.Ast, key: u32) -> bool { a.nodes[key].data is .Comput
 pub fn Checker.said_name(c: Checker, a: syntax.Ast, p: Prop) -> str {
     let key: Option<u32> = match a.nodes[p.decl].data {
         .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } | .Prop { key, .. } | .MethodDef { key, .. } => .Some(key)
+        .Index { .. } if is_late(a, p.decl) => { return a.text(p.decl) }
         _ => .None
     }
     if key is .Some(k) && (a.nodes[k].data is .Str(_) || (p.key != 0 && a.nodes[k].data is .Computed(_)) || has_text(a, k)) { a.text(k) } else { c.t.prop_name(p) }
@@ -537,11 +538,15 @@ pub fn Checker.said_name(c: Checker, a: syntax.Ast, p: Prop) -> str {
 /// Says which properties are missing. Whether any is.
 priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) -> bool {
     let missing: Vec<str> = []
+    let alone: Option<str> = .None
     let is_class = c.t.kinds[from] is .ClassOf { .. }
     if c.t.kinds[to] is .ClassOf { .. } && !is_class && c.function_prop(a, from, "prototype") is .None { missing.push("prototype") }
     for p in c.all_props(a, to) {
         if is_static(a, p.decl) && is_private_member(a, p.decl) { continue }
-        if !p.opt && c.function_prop(a, from, p.name) is .None { missing.push(c.said_name(a, p)) }
+        if !p.opt && c.function_prop(a, from, p.name) is .None {
+            missing.push(c.said_name(a, p))
+            alone = c.late_key(a, p)
+        }
     }
     if missing.len() == 0 { return false }
     let called = c.calls_of(a, from).len() > 0
@@ -554,7 +559,7 @@ priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     if missing.len() == 1 {
         let shown = (c.shown_bare(a, from), c.shown_bare(a, to))
         if shown.0 == shown.1 { shown = c.shown_pair(a, from, to) }
-        c.add_line(a, mut say, 2741, "Property '${missing[0]}' is missing in type '${shown.0}' but required in type '${shown.1}'.")
+        c.add_line(a, mut say, 2741, "Property '${if alone is .Some(key) { key.clone() } else { missing[0].clone() }}' is missing in type '${shown.0}' but required in type '${shown.1}'.")
     } else if missing.len() > 5 {
         c.add_line(a, mut say, 2740, "Type '$have' is missing the following properties from type '$want': ${std.text.join(missing.slice(0, 4), ", ")}, and ${missing.len() - 4} more.")
     } else {
@@ -737,7 +742,7 @@ priv fn Checker.param_name(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> s
     let at = std.num.min(i, n - 1)
     let name = c.t.sigs[sig].params[at].name.clone()
     // A rest parameter that is a tuple is one for each of its elements.
-    if c.t.sigs[sig].params[at].rest && c.t.kinds[c.param_ty(a, sig, at)] is .Tuple { items, form } && items.len() > 0 {
+    if c.is_rest(sig, at) && c.t.kinds[c.param_ty(a, sig, at)] is .Tuple { items, form } && items.len() > 0 {
         let k = std.num.min(i - at, items.len() - 1)
         let label = c.t.forms[form].names.get_cloned(k) ?? ""
         return if label != "" { label } else if c.t.elem(form, k) is .Rest | .Variadic { name.clone() } else { "${name}_$k" }

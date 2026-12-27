@@ -21,12 +21,12 @@ declare const list: number[];
 { if ("two" in w) w.one; }
 { if (!("two" in w)) w.foo; }
 { if ("one" in v) v.foo; }
-{ if ("other" in w) w.foo; } // wording: the message
+{ if ("other" in w) w.foo; }
 { if ("b" in o) o.foo; }
 { if (!("b" in o)) o.foo; }
 { if (!("a" in o)) o.foo; }
 { if ("x" in e) { const y: string = e.x; } }
-{ if ("x" in e) e.y; } // wording: the message
+{ if ("x" in e) e.y; }
 { if (s in o) o.foo; }
 { if (0 in list) list.foo; }
 { if ("size" in list) list.foo; }

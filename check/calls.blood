@@ -560,6 +560,7 @@ priv fn Checker.choose(mut c: Checker, a: syntax.Ast, mut call: Call, sigs: Vec<
                 }
                 types = move fit
             } else {
+                if c.b.expandos.len() > 0 { let _ = c.i.asking.insert(call.node) }
                 let at = c.open_inference(c.t.sigs[sig].type_params.clone(), sig)
                 k = .Some(at)
                 for ty in c.infer_call(a, call, sig, at, mode | NO_GENERICS) { types.push(c.peek_in(a, at, ty)) }
@@ -723,7 +724,7 @@ priv fn Checker.nearest_sig(mut c: Checker, a: syntax.Ast, call: Call, sigs: Vec
         for i in 0..out.params.len() {
             let types: Vec<u32> = []
             for s in sigs { types.push(c.param_at(a, s, i) ?? c.param_ty(a, longest, i)) }
-            if !out.params[i].rest { out.params[i].held = c.t.union(types) }
+            if !out.params[i].rest || i + 1 < out.params.len() { out.params[i].held = c.t.union(types) }
         }
         out.pending = false
         out.guard = .None
@@ -813,24 +814,26 @@ pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_ar
     let from = c.expr(a, callee, .None)
     if hides { c.end_call(asked) }
     let link = c.link(a, callee, from, opt)
-    let base = c.called(a, callee, link.ty)
+    let base = if is_tagged(a, id) { from } else { c.called(a, callee, link.ty) }
     if base == SILENT { return SILENT }
     if c.t.is_any(base) {
         if type_args.len() > 0 && !is_tagged(a, id) && c.diags.len() == said && !c.is_lost(a, callee) { c.report(id, 2347, "Untyped function calls may not accept type arguments.") }
-        c.untyped_args(a, args)
+        c.unasked_args(a, id, args)
         return c.t.any_like(base)
     }
     let sigs = c.calls_of(a, c.apparent(a, base))
     if sigs.len() == 0 { sigs = c.array_calls(a, callee, base) }
     if sigs.len() == 0 || !c.all_callable(a, base) {
-        if c.news_of(a, base).len() > 0 {
+        if is_tagged(a, id) {
+            c.not_a_tag(a, id, callee, base)
+        } else if c.news_of(a, base).len() > 0 {
             c.report(id, 2348, "Value of type '${c.shown(a, base)}' is not callable. Did you mean to include 'new'?")
         } else if !c.is_untyped_function(a, base) {
             c.not_callable(a, id, callee, base, false)
-        } else if type_args.len() > 0 && !is_tagged(a, id) {
+        } else if type_args.len() > 0 {
             c.report(id, 2347, "Untyped function calls may not accept type arguments.")
         }
-        c.untyped_args(a, args)
+        c.unasked_args(a, id, args)
         return if c.news_of(a, base).len() == 0 && c.is_untyped_function(a, base) { ANY } else { ERROR }
     }
     if c.i.mode & NO_GENERICS != 0 && type_args.len() == 0 {
