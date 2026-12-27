@@ -145,10 +145,15 @@ priv fn Writer.find_path(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Mea
         // Something nearer has the name. A value does not hide a type.
         if w.c.b.member_of(w.spaces[i], name, what) is .Some(_) { return .None }
     }
-    if home == check.NO_SYM && a.file_of(decl) == w.file {
+    let is_own = home == check.NO_SYM && a.file_of(decl) == w.file
+    if is_own {
         if home_of(a, decl) != a.files[w.file].root { return .None }
-        w.need(a, sym)
-        return .Some(name)
+        // What the file exports as it declares it is an export to TypeScript first, which an import that leads back
+        // here can have as well. That comes before the name itself.
+        if !w.c.b.syms[sym].exported || !w.comes_back(a) {
+            w.need(a, sym)
+            return .Some(name)
+        }
     }
     let scope = match what {
         .Value => w.c.b.files[w.file].values.clone()
@@ -176,12 +181,31 @@ priv fn Writer.find_path(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Mea
             w.need(a, near)
             return .Some("$other.$name")
         }
+        let seen: Vec<u32> = []
+        if home == check.NO_SYM && w.deeper(a, whole, sym, holds, mut seen) is .Some(there) {
+            w.need(a, near)
+            return .Some("$other.$there")
+        }
+    }
+    if is_own {
+        w.need(a, sym)
+        return .Some(name)
     }
     if home != check.NO_SYM {
         let .Some(outer) = w.find_path(a, home, .Space, true) else { return .None }
         return .Some("$outer.$name")
     }
     if !scope.contains(name) && w.c.b.globals.look(name, what) == .Some(sym) { .Some(name) } else { .None }
+}
+
+/// Whether a file that this one imports passes on what it got from here.
+priv fn Writer.comes_back(w: Writer, a: syntax.Ast) -> bool {
+    for s in a.children(a.files[w.file].root) {
+        let .Import { spec, .. } = a.nodes[s].data else { continue }
+        let seen: Vec<u32> = []
+        if w.c.b.passes_on(w.c.b.asked(a, spec), w.file.to_u32(), mut seen) { return true }
+    }
+    false
 }
 
 /// What an imported name stands for.

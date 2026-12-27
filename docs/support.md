@@ -263,6 +263,12 @@ does the bare name of a member in a computed initializer. So is one with loops: 
 becomes Luau's own loop, which goes on from its own count, also when the body writes `i` behind a `...` in a
 pattern (`[...[i]] = [2]`), under a `!` (`i! += 1`) or under a cast.
 
+A third one is kept for the same reason. When `a.ts` says `export type * from "./b"` and `b.ts` says `export * from "./a"`, neither
+file exports the values that are its own: who imports them gets `nil`, with no error. TypeScript's types say that they are there.
+Name the types instead, `export type { T } from "./b"`, or name the values, `export { x } from "./a"`, or put what both need into a
+third file. Any of these is enough. Two files that both say `export *` without `type` have the same Luau, but a game with them does not
+start at all: roblox-ts's runtime library stops at "Detected a circular dependency chain".
+
 Not planned: four cases of roblox-ts's own tests (`compiler-transformer-invalidSource/3.tsx` to `6.tsx`)
 hold code that compiles only under `@ts-nocheck`. roblox-ts and Bloodmoon both refuse that comment in a
 project, so Bloodmoon refuses the four with an error at their place, and `golden/conformance.txt` counts them apart.

@@ -21,6 +21,19 @@ pub fn Checker.check_returns(mut c: Checker, a: syntax.Ast, sig: u32, declared: 
     c.report(ret ?? func, 7030, "Not all code paths return a value.")
 }
 
+/// Reports a function that is declared in a block, which only came with ES2015.
+pub fn Checker.check_block_function(mut c: Checker, a: syntax.Ast, id: u32) {
+    if a.files[a.file_of(id)].rules.target >= 2015 { return }
+    let .Func { kind: .Decl, name: .Some(name), .. } = a.nodes[id].data else { return }
+    let block = a.parent(id)
+    let is_own = a.nodes[block].data is .File(_) || (a.nodes[block].data is .Block(_) && a.nodes[a.parent(block)].data is .Func { .. } | .StaticBlock(_) | .Namespace { .. } | .Global(_))
+    if is_own { return }
+    let at = block
+    while !(a.nodes[at].data is .File(_) | .Class { .. }) { at = a.parent(at) }
+    let text = "Function declarations are not allowed inside blocks in strict mode when targeting 'ES5'."
+    if a.nodes[at].data is .Class { .. } { c.report(name, 1251, "$text Class definitions are automatically in strict mode.") } else { c.report(name, 1252, "$text Modules are automatically in strict mode.") }
+}
+
 /// Reports a clause of a `switch` that runs into the next one.
 pub fn Checker.check_falls(mut c: Checker, a: syntax.Ast, id: u32) {
     if !a.files[a.file_of(id)].rules.falls { return }

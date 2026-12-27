@@ -254,7 +254,11 @@ Both must print the same.
 `node golden/fuzz/run.mjs --seed N` compares the two on generated programs, and shrinks each
 difference to a few lines. It needs a built `bloodmoon.exe`; the options are at its top.
 `golden/fuzz/matrix.mjs TABLE` does it for tables of cases, and `golden/fuzz/flamework.mjs` for
-programs with macros of their own, with Flamework's transformer.
+programs with macros of their own, with Flamework's transformer. `golden/fuzz/forms.mjs` goes through every form of
+functions, classes, loops, calls and the like, one at a time. `golden/fuzz/meet.mjs` puts many of them into one program,
+inside each other: alone, with `--files` in projects whose files pass on what they import, and with `--again` in a folder
+that is built again after small edits, which must give what a build from nothing gives. `flamework.mjs --met` does it
+with services, components and guards. Each find names its seed.
 
 `node golden/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
 `golden/projects`, which `projects_tests.blood` compares with. `node oracle/include.mjs` writes

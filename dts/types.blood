@@ -490,6 +490,23 @@ pub fn Writer.key(mut w: Writer, a: syntax.Ast, key: u32) {
     }
 }
 
+/// The key of a part of a pattern, which can be a name of any type: `{ [name]: a }`. TypeScript says what that is where
+/// it goes by the text of a function, and forgets it where it goes by its type.
+priv fn Writer.pattern_key(mut w: Writer, a: syntax.Ast, key: u32) {
+    let .Computed(expr) = a.nodes[key].data else { return w.key(a, key) }
+    if w.copies || !is_entity(a, expr) { return w.key(a, key) }
+    let ty = w.c.expr(a, expr, .None)
+    if w.c.t.kinds[ty] is .UniqueSym { .. } | .StrLit { .. } | .NumLit { .. } | .EnumLit { .. } { return w.key(a, key) }
+    let func = a.parent(key)
+    while !(a.nodes[func].data is .Func { .. } | .File(_)) { func = a.parent(func) }
+    let is_value = a.nodes[func].data is .Func { kind: .Arrow | .Expr, .. } || a.nodes[a.parent(func)].data is .MethodDef { .. }
+    if !is_value { w.need_entity(a, expr) }
+    let own = a.file_of(key) == w.file
+    if own { w.start(a, key) }
+    w.computed(a, expr)
+    if own { w.stop(a, key) }
+}
+
 /// `[expr]`, the name of a member.
 pub fn Writer.computed(mut w: Writer, a: syntax.Ast, expr: u32) {
     let own = a.file_of(expr) == w.file
@@ -771,7 +788,10 @@ priv fn Writer.binding_items(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
         let own = a.file_of(items[i]) == w.file && !w.is_plain && w.kept is .All
         let full = a.nodes[items[i]].full
         if own { w.step(a, items, i, ", ") } else if i > 0 { w.put(", ") }
-        let .PatItem { key, name, rest, .. } = a.nodes[items[i]].data else { continue }
+        let .PatItem { key, name, rest, .. } = a.nodes[items[i]].data else {
+            w.mark_hole(a, items[i])
+            continue
+        }
         let outer = w.around
         if own {
             w.before(full)
@@ -780,7 +800,7 @@ priv fn Writer.binding_items(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
         w.start(a, items[i])
         if rest { let _ = w.piece(own, full, "...") }
         if key is .Some(k) {
-            w.key(a, k)
+            w.pattern_key(a, k)
             if own { w.after(a.nodes[k].end) }
             w.put(": ")
         }

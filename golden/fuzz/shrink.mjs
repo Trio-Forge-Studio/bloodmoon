@@ -2,9 +2,12 @@
 
 const SIMPLE = ["x", "1", "undefined", "\"a\"", "true", "fn()", "mn()", "fs()", "fo()", "mo()", "[]"];
 
+/** The name to read `text` under: elements need another. */
+const called = text => (/\/>|<\//.test(text) ? "x.tsx" : "x.ts");
+
 /** Edits `[from, to, text]` that each make the program simpler, the biggest cut first. */
 export function edits(ts, text) {
-	const file = ts.createSourceFile("x.ts", text, ts.ScriptTarget.ESNext, true);
+	const file = ts.createSourceFile(called(text), text, ts.ScriptTarget.ESNext, true);
 	const out = [];
 	const put = (node, by) => out.push([node.getStart(file), node.end, by]);
 	/** Cuts a list's item with a comma beside it. */
@@ -34,11 +37,13 @@ export function edits(ts, text) {
 			find(node, 2);
 			for (const s of SIMPLE) put(node, s);
 		}
-		for (const items of [node.arguments, node.elements, node.properties, node.parameters, node.declarations, node.declarationList?.declarations]) {
+		for (const items of [node.arguments, node.elements, node.properties, node.parameters, node.members, node.declarations, node.declarationList?.declarations]) {
 			if (items) items.forEach((_, i) => cut(items, i));
 		}
 		if (node.type && node.name) out.push([node.name.end, node.type.end, ""]);
 		if (node.initializer && node.name && !ts.isPropertyAssignment(node)) out.push([(node.type ?? node.name).end, node.end, ""]);
+		for (const m of [...(node.modifiers ?? []), ...(node.asteriskToken ? [node.asteriskToken] : [])]) out.push([m.getStart(file), m.end, ""]);
+		for (const h of node.heritageClauses ?? []) out.push([h.getStart(file), h.end, ""]);
 		node.forEachChild(visit);
 	};
 	visit(file);
@@ -49,7 +54,7 @@ export function edits(ts, text) {
 /** `fails(texts)` says which of several programs still show the problem. */
 export function shrink(ts, text, fails, until) {
 	const width = 40;
-	const all = ts.createSourceFile("x.ts", text, ts.ScriptTarget.ESNext, true).statements.map(s => s.getFullText());
+	const all = ts.createSourceFile(called(text), text, ts.ScriptTarget.ESNext, true).statements.map(s => s.getFullText());
 	// Whole runs of statements go first.
 	for (let size = all.length >> 1; size > 0; size >>= 1) {
 		for (let i = 0; i < all.length;) {
