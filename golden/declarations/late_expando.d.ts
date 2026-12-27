@@ -29,9 +29,9 @@ declare namespace main {
 export default main;
 export declare const arrow: {
     (a: string): string;
-    early: number;
     /** Said of it. */
     count: string;
+    early: number;
     3: number;
     "a b": number;
     inner: /*elided*/ any;
@@ -50,9 +50,9 @@ export declare const typed: {
 export declare const held: {
     arrow: {
         (a: string): string;
-        early: number;
         /** Said of it. */
         count: string;
+        early: number;
         3: number;
         "a b": number;
         inner: /*elided*/ any;
@@ -64,9 +64,9 @@ export declare const held: {
 };
 export declare const copy: {
     (a: string): string;
-    early: number;
     /** Said of it. */
     count: string;
+    early: number;
     3: number;
     "a b": number;
     inner: /*elided*/ any;
