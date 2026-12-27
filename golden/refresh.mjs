@@ -75,6 +75,8 @@ for (const name in cases) {
 		if (!stopped && mark === "unanswered") unmarked.push(`${name} ${i + 1}: it has an answer now, so take \`// unanswered\` out`);
 		if (stopped) return before[i] ?? "";
 		const found = answers[id].map(({ start, length, code, text }) => {
+			// roblox-ts itself crashes on it.
+			if (code === "crash") return `${code} ${text}`;
 			if (start < from) throw new Error(`the declarations of ${name}.ts are refused: ${text}`);
 			return `${start - from + 1}+${length} ${code} ${text.replaceAll("\n", "\\n")}`;
 		});
