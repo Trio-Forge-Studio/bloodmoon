@@ -131,7 +131,7 @@ async function build(name, extra) {
 	const wrong = new Set();
 	const crashed = /^\s+at .*\(?(node:|file:|.*\.js:\d+)/m.test(said);
 	if (crashed) wrong.add("crash");
-	for (const [, at, line, code, why] of said.matchAll(/^(?:([^\s:]+):(\d+):\d+ - )?error (TS[ @/\w-]+): (.*(?:\n- .*|\nhttps.*|\nSuggestion: .*|\nFull path: .*)*)$/gm)) {
+	for (const [, at, line, code, why] of said.matchAll(/^(?:([^\s:]+):(\d+):\d+ - )?error (TS[ @/\w-]+): (.*(?:\n- .*|\nhttps.*|\nSuggestion: .*|\nFull path: .*|\n(?:Check the package main|Packages are expected|Package declarations|roblox-ts thinks|The path from node_modules) .*)*)$/gm)) {
 		const where = at === undefined ? "" : `${at}:${line}: `;
 		// The reason is JavaScript's own.
 		const told = why.replaceAll("\n", " ").replace(/^(Unable to read Rojo project "[^"]*"): .*/, "$1");
