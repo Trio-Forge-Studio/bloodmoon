@@ -11,3 +11,6 @@ export { default as Flow } from "./Flow.astro";
 export { default as SpeedTable } from "./SpeedTable.astro";
 export { default as SpeedNotes } from "./SpeedNotes.astro";
 export { default as Printed } from "./Printed.astro";
+export { default as Options } from "./Options.astro";
+export { default as SettingTable } from "./SettingTable.astro";
+export { default as AllPages } from "./AllPages.astro";

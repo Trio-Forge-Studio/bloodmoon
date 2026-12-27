@@ -4,7 +4,7 @@ import { docs, npm, profiles, repo } from "./site";
 import { version } from "./source";
 
 export const siteName = "Bloodmoon";
-export const siteDescription = "A TypeScript to Luau compiler for Roblox, written in Blood. The same Luau as roblox-ts, Flamework included.";
+export const siteDescription = "A toolchain for making Roblox games in TypeScript. It builds, finds mistakes, formats, tests and packs, in one program.";
 
 export interface Picture {
 	path: string;
@@ -75,7 +75,7 @@ export function graph(site: URL, page: { path?: string; title: string; descripti
 			downloadUrl: npm,
 			installUrl: at(docs.installation),
 			releaseNotes: `${repo}/blob/main/CHANGELOG.md`,
-			softwareHelp: { "@type": "WebPage", url: at(docs.introduction) },
+			softwareHelp: { "@type": "WebPage", url: at(docs.home) },
 			author: id("bloodmoon"),
 			publisher: id("publisher"),
 		},
