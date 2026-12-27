@@ -39,6 +39,8 @@ pub struct Onward {
     ongoing: Ongoing = Ongoing {}
     /// With `--traces`: the files whose source is another one, though Flamework may have made the same text of it.
     edited: Set<str> = Set.new()
+    /// Whether a file that is not compiled is another one, which what Flamework adds may lead to: nothing stays for sure.
+    is_foreign: bool = false
 }
 
 /// Whether builds of `c` go on from each other the way roblox-ts does. With other transformers
@@ -96,7 +98,8 @@ pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router) -> On
     let late = turns_from(p.leads, changed, p.order, false)
     let reached: Set<u32> = Set.new()
     // Files that every file sees something of may show something else through what they import.
-    let is_wide = held.begins_again || is_turned(old.pairs, p) || old.seen != out.now.seen || held.led_of(c.path).is_other() || old.globals.keys_view().any({ path => !out.now.globals.contains(path) })
+    out.is_foreign = has_other_package(p, old, out.now) || held.led_of(c.path).is_other()
+    let is_wide = out.is_foreign || held.begins_again || is_turned(old.pairs, p) || old.seen != out.now.seen || old.globals.keys_view().any({ path => !out.now.globals.contains(path) })
     for i in turns_from(p.leads, changed, [i for i in 0..p.ast.files.len()], false) {
         reached.insert(i.to_u32())
         if !is_wide { is_wide = is_open(p.ast, i) }
@@ -133,6 +136,21 @@ priv fn written_key(config: str) -> str { "flamework of $config" }
 
 priv fn Held.led_of(held: Held, config: str) -> Led { if held.pasts.get_view(written_key(config)) is .Some(old) { old.led.clone() } else { Led {} } }
 
+/// Whether a file that `p` does not compile is not what `old` knew, or something else adds to it with `declare module`. When one is
+/// gone, those that imported it say so.
+priv fn has_other_package(p: Program, old: Past, now: Past) -> bool {
+    let own = set_of(p.order)
+    for i in 0..p.ast.files.len() {
+        if own.contains(i) { continue }
+        let path = p.ast.files[i].path
+        if old.added.lookup(path) != now.added.lookup(path) || old.globals.lookup(path) != now.globals.lookup(path) { return true }
+        let .Some(was) = old.files.get_view(path) else { continue }
+        let .Some(has) = now.files.get_view(path) else { return true }
+        if was.text != has.text || was.links != has.links { return true }
+    }
+    false
+}
+
 /// As [[seen_by_all]], over the whole program. `old` has those that the last build knew, for the files that `p` does not have.
 priv fn seen_by_all_of(p: Program, old: Vec<str>) -> Vec<str> {
     let .Some(whole) = p.whole.clone() else { return seen_by_all(p.ast) }
@@ -157,7 +175,7 @@ pub fn Held.spare(mut held: Held, config: str, mut p: Program, router: Router, m
     o.set_order(mut p, old.led)
     o.written = Past { world: o.now.world.clone(), led: o.led(p, source, old.led), seen: seen_by_all_of(p, old.seen) }
     // The order of what every file sees decides for every file.
-    let is_other = is_turned(old.pairs, p) || o.written.seen != old.seen
+    let is_other = o.is_foreign || is_turned(old.pairs, p) || o.written.seen != old.seen
     if o.stay.len() > 0 {
         if old.world == "" || is_other { return false }
         o.written.pairs = old.pairs.clone()
