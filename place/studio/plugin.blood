@@ -1,0 +1,40 @@
+namespace place.studio
+
+// The plugin that keeps Roblox Studio up to date, as the file that Studio loads.
+
+/// The file for Studio's plugin folder, a binary model. Its one instance has `version`, that of this program, as the
+/// attribute `Version`.
+pub fn plugin_file(version: str, mut kit: place.Kit) -> Vec<u8> fails { place.Wrong } {
+    let root = kit.pool.node("Bloodmoon", "Folder")
+    root.set("Attributes", .Attributes([place.Property { name: "Version", value: .String(version.clone()) }]))
+    for (file, code) in FILES {
+        let name = file[..file.len() - ".luau".len()]
+        let is_main = name.ends_with(".server")
+        let node = if is_main { kit.pool.node(name[..name.len() - ".server".len()], "Script") } else { kit.pool.node(name, "ModuleScript") }
+        node.set("Source", .String(code.clone()))
+        root.children.push(move node)
+    }
+    place.write_model("Bloodmoon.rbxm", [root], mut kit)?
+}
+
+test "the file holds the scripts and the version" {
+    let kit = place.Kit.new()
+    let bytes = plugin_file("1.2.3", mut kit)?
+    let roots = place.binary.read(bytes, mut kit)?
+    assert roots.len() == 1 && roots[0].name == "Bloodmoon" && roots[0].class == "Folder"
+    assert roots[0].property("Attributes") is .Some(.Attributes(all)) && all.len() == 1 && all[0].name == "Version" && all[0].value is .String(v) && v == "1.2.3"
+    assert roots[0].children.len() == FILES.len
+    let mains: u64 = 0
+    for c in roots[0].children {
+        assert c.property("Source") is .Some(.String(code)) && code.len() > 0
+        if c.class == "Script" {
+            mains += 1
+            assert c.name == "main"
+        } else {
+            assert c.class == "ModuleScript" && !c.name.contains(".")
+        }
+    }
+    assert mains == 1
+    let again = place.Kit.new()
+    assert plugin_file("1.2.3", mut again)? == bytes
+}
