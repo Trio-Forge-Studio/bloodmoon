@@ -54,6 +54,7 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.type_args(a, args)
         }
         .TQualified { space, name, args } => {
+            if a.file_of(id) != w.file && w.is_hidden(a, w.c.b.of[id]) { return w.spelled_out(a, id, w.c.b.of[id]) }
             if a.file_of(id) == w.file || w.c.b.of[id] == check.NO_SYM || w.means_same(a, first_name(a, space), .Space) {
                 if a.file_of(id) == w.file { w.need_entity(a, space) }
                 let own = a.file_of(id) == w.file
@@ -115,7 +116,7 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             }
         }
         .TKeyof(ty) => {
-            if w.is_unnamed_query(a, ty) { return w.said_at(a, id, w.c.type_node(a, id)) }
+            if w.is_unnamed_query(a, ty) || w.is_lost_name(a, w.bare_operand(a, ty)) { return w.said_at(a, id, w.c.type_node(a, id)) }
             w.put("keyof ")
             w.written(a, w.bare_operand(a, ty))
         }
@@ -124,6 +125,7 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.written(a, ty)
         }
         .TUnique(ty) => {
+            if !w.copies && !w.is_symbol_at_home(a, id) && w.c.type_node(a, id) != check.SYMBOL { return w.of_type(a, w.c.type_node(a, id)) }
             w.put("unique ")
             w.written(a, ty)
         }
@@ -147,7 +149,7 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
         .TIndex { object, index } => {
             let of = w.bare_operand(a, object)
             // What a part of something hidden is, TypeScript works out.
-            if a.nodes[of].data is .TName { .. } && w.is_hidden(a, w.used_by(of)) || w.is_unnamed_query(a, of) {
+            if a.nodes[of].data is .TName { .. } && w.is_hidden(a, w.used_by(of)) || w.is_lost_name(a, of) || w.is_unnamed_query(a, of) {
                 let ty = w.c.type_node(a, id)
                 return w.of_type(a, ty)
             }
@@ -584,7 +586,9 @@ pub fn Writer.index_member(mut w: Writer, a: syntax.Ast, m: u32) {
     } else {
         let close = text[open..].find(":") ?? 1
         w.put("[${text[open + 1..open + close].trim()}: ")
+        w.depth += 1
         w.written(a, key)
+        w.depth -= 1
         w.put("]: ")
     }
     w.written(a, value)
