@@ -1,6 +1,7 @@
 -- Studio, as far as the plugin asks for it, in Lune: its instances are those of Lune's `roblox` library, the rest is made here.
 local roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
+local task = require("@lune/task")
 
 local stand_in = {}
 
@@ -11,9 +12,24 @@ end, function(part, value)
 	part.CFrame = part.CFrame - part.CFrame.Position + value
 end)
 
+-- Time as it is.
+function stand_in.real_time()
+	return {
+		clock = os.clock,
+		wait = task.wait,
+		spawn = task.spawn,
+		outside = function(work)
+			return work()
+		end,
+	}
+end
+
 -- Time that only goes on when it is told. What waits is resumed in order.
 function stand_in.time()
-	local time = { now = 0 }
+	local time: any = { now = 0 }
+	function time.clock()
+		return time.now
+	end
 	local waiting: { { at: number, order: number, thread: thread, work: (() -> any)? } } = {}
 	local order = 0
 
@@ -175,9 +191,7 @@ function stand_in.make(game: any, time: any): (any, any)
 		remember = function(key, value)
 			seen.settings[key] = value
 		end,
-		clock = function()
-			return time.now
-		end,
+		clock = time.clock,
 		time = function()
 			return "12:00:00"
 		end,
