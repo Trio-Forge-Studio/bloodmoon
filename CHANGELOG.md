@@ -6,9 +6,9 @@ If you use 0.1.0-alpha.6, update: this version fixes two faults that get in the 
 
 ### Fixed
 
-- **`bloodmoon --watch` stopped without a message** when an export was renamed or deleted that another module still passes on, as
-  `export { x } from "./y"` does. A build ended the same way, with exit code 101. Now both tell you the error and where it is, and
-  `--watch` goes on.
+- **`bloodmoon --watch` could stop without a message** when an export was renamed or deleted that another module still passes on, as
+  `export { x } from "./y"` does, and a file uses it from there. A build could end the same way, with exit code 101. Now both tell you
+  the error and where it is, and `--watch` goes on.
 - **A file that could not be written, because another program held it for example, stayed old.** When there was an older file in its
   place, every build after that repeated "error: cannot read or write" without another try, also once the file was free, until
   something in the project changed. The next build tries again now. 0.1.0-alpha.5 and 0.1.0-alpha.6 have this fault; we did not try
@@ -26,21 +26,33 @@ If you use 0.1.0-alpha.6, update: this version fixes two faults that get in the 
   - a class with a `super()` call and a `try … finally` in its constructor (TS17009), when `super()` is called on every way;
   - two classes with the same members put together, `mix(A, B)`: "Base constructors must all have the same return type.";
   - `delete this.x` where `x: T` and `T extends string | undefined`;
-  - a getter and a setter of different types under a computed key in an interface, and a static `prototype` in a declared class.
+  - in a class whose base has the member too, a field under a symbol or an enum member, `[S]`, one that the constructor sets with
+    `(this).a = 1` or to `undefined` (TS2612), and a field over a getter from one half of a mixin whose other half has a setter (TS2610);
+  - two generic conditions that only differ in `a?: string` and `a?: string | undefined`;
+  - an interface with `get "x"(): number` and `set x(v)`, and a static `prototype` in a declared class.
 - With `declaration`, a type may name a whole module of another file, as `typeof import("./x")`, and what an object spread copied
   from a class or a namespace is written as fields. Both were refused.
 - A method that does not use a type parameter of its class or interface is one type for every argument. A union of two such types,
   as `Pair<string, number>["first"]` and `Pair<string, boolean>["first"]`, has one member and no longer two that look alike: in
   declarations, in messages and in the guards that Flamework makes, `t.callback` instead of `t.union(t.callback, t.callback)`.
+- On Linux, errors in several files come in the order that roblox-ts has there, where small and capital letters are not the same. TS1149,
+  for two files whose names only differ in that, is at the import where roblox-ts has it.
+- On Linux and macOS, a project with JavaScript and `allowJs` is refused with the reason, that Bloodmoon does not support it. The message
+  said that two files are written to the same place. A project with `.mts` or `.cts` files is refused so too, where they were left out
+  without a word: roblox-ts compiles them there, Bloodmoon does not yet.
+- Several errors have the words and the place of TypeScript's: those that name members by a symbol, private names in an object
+  literal, getters and setters, and `super` in a class that extends `null`.
 
-### Faster on Windows
+### Faster
 
-- A build that writes 32 files or more writes them on up to four threads, and makes each folder once. Against 0.1.0-alpha.6, a full
-  build takes 15 % less time for a game of 594 files, 560 to 479 ms, and 7 % less for one of 195 files, 298 to 276 ms, with the same
-  peak memory. Smaller rebuilds, `--cores 1` and other systems write one file after the other, as before. A build that fails while it
-  writes tells of the same file as before, but some files after that one can be written already. The next build writes what is missing.
-- A build no longer reads its output back once it is written. A full build of the same two games takes another 34 and 7 ms less for
-  it, 476 to 442 ms and 274 to 267 ms. Builds after an edit take as long as before.
+- On Linux, a full build of a larger project takes 2 to 3 % less time: 3 % for a game of 594 files, 2 % for one of 2,401.
+- On Windows, a build that writes 32 files or more writes them on up to four threads, and makes each folder once. Against
+  0.1.0-alpha.6, a full build takes 15 % less time for a game of 594 files, 560 to 479 ms, and 7 % less for one of 195 files, 298 to
+  276 ms, with the same peak memory. Smaller rebuilds, `--cores 1` and other systems write one file after the other, as before. A
+  build that fails while it writes tells of the same file as before, but some files after that one can be written already. The next
+  build writes what is missing.
+- A build no longer reads its output back once it is written. On Windows, a full build of the same two games takes another 34 and 7 ms
+  less for it, 476 to 442 ms and 274 to 267 ms. Builds after an edit take as long as before.
 
 ### `tsconfig.json`
 
@@ -85,13 +97,14 @@ TypeScript and roblox-ts refuse all of these. Bloodmoon took them until now.
 - A key of a type parameter, as `K extends keyof T`, may be a symbol: using it in a template (TS2731) or with `+`, `<` or `-` (TS2469)
   is an error. `K extends keyof T & string` and `tostring(key)` work.
 - `delete` of a property that can be `null` or `void`, but not `undefined` (TS2790).
+- On Windows, `.mts` and `.cts` files among the sources of a project, and `.mjs` and `.cjs` files with `allowJs`. They were left out
+  without a word.
+- A field of the type `any` or `unknown` that a class declares again without setting it (TS2612), a method in place of what is a method in
+  one half of a mixin and a property in the other (TS2425), and a mixin of a class that leads back to it (TS2345).
 - A class that extends several classes put together, `class C extends mix(A, B)`, when its instances lack members of one of them.
 - Two types that each have a `private` or `protected` member of the same name are no longer taken for the same type.
 - `typeof E.A` of a `const enum` (TS2475), and `globalThis["nope"]` (TS7053).
-- `keyof P extends never ? A : B` waits while `P` is not known, and `a?: string` and `a?: string | undefined` are the same member where
-  two generic conditions are compared. Some errors are told only now because of it.
-- Several errors have the words and the place of TypeScript's: those that name members by a symbol, private names in an object
-  literal, getters and setters, and `super` in a class that extends `null`.
+- `keyof P extends never ? A : B` waits while `P` is not known. Some errors are told only now because of it.
 
 ### Known fault
 
