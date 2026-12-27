@@ -4,7 +4,7 @@ class A { a = 1; private b = 2; protected c = 3; static s = 1; private static t 
 // ---
 class A { a = 1; private b = 2; protected c = 3; static s = 1; private static t = 2; m() {} private n() {} } const b: keyof typeof A = "z";
 // ---
-class A { a = 1; private b = 2; protected c = 3; static s = 1; private static t = 2; m() {} private n() {} } type K<T> = { [P in keyof T as T[P] extends Callback ? never : P]: T[P] }; const c: undefined = undefined! as { [K in keyof A]: 1 }; // wording: shown without its alias
+class A { a = 1; private b = 2; protected c = 3; static s = 1; private static t = 2; m() {} private n() {} } type K<T> = { [P in keyof T as T[P] extends Callback ? never : P]: T[P] }; const c: undefined = undefined! as { [K in keyof A]: 1 };
 // ---
 class A { a = 1; private b = 2; protected c = 3; static s = 1; private static t = 2; m() {} private n() {} } const d: undefined = undefined! as Partial<A>;
 // ---
@@ -216,7 +216,7 @@ function x1<A extends unknown[], B extends unknown[]>(a: [...A], b: [...B]): [..
 // ---
 function x1<A extends unknown[], B extends unknown[]>(a: [...A], b: [...B]): [...A, ...B] { return [...a, ...b]; } const y: undefined = x1([1, "a"], [true]);
 // ---
-type Json = string | number | boolean | undefined | Json[] | { [k: string]: Json }; const z: Json = { a: [1, { b: () => 1 }] }; // wording: shown without its alias
+type Json = string | number | boolean | undefined | Json[] | { [k: string]: Json }; const z: Json = { a: [1, { b: () => 1 }] };
 // ---
 type Inf<T> = { v: Inf<T[]> }; const z1: Inf<1> = { v: { v: 1 } };
 // ---

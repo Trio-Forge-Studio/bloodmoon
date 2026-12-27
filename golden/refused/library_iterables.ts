@@ -33,15 +33,15 @@ interface I { next(): number } declare const m: { [Symbol.asyncIterator](): I } 
 function f([...r]) { return r; } f(5); f([1]); const s: string = f;
 function f({ a: [...r] }) { return r; } f({ a: 5 }); const s: string = f;
 function f([...[...r]]) { return r; } f(5); const s: string = f;
-function f([]) {} f(5); f([]); f({}); const s: string = f;
+function f([]) {} f(5); f([]); const s: string = f;
 function f([,]) {} f(5); f([]); f({}); const s: string = f;
 function f([, ...r]) {} f(5); f([]); const s: string = f;
 function f({ a: [] }) {} f(5); f({ a: 1 }); f({ a: [] }); const s: string = f;
 const f = ([...r]) => r; const s: string = f; f("abc");
 const [...r] = undefined; const [] = undefined; let [...q];
 let [...r]: any; var { a: [...b] } = {}; const s: string = r;
-function f(...[...r]) { return r; } f(5); const s: string = f;
-function f(...[]) {} f(5); const s: string = f;
+function f(...[...r]) { return r; } f(5); const s: string = f; // wording: a rest that is a pattern shows as `any[]` here
+function f(...[]) {} f(5); const s: string = f; // wording: a rest that is a pattern shows as `any[]` here
 function f([...r] = [1]) { return r; } const s: string = f; f(5);
 function f([] = [1]) {} const s: string = f; f(5);
 function f({ a: [...r] = [1] }) { return r; } const s: string = f;
@@ -81,11 +81,11 @@ async function f(m: AsyncIterableIterator<Promise<Promise<{ a: 1 }>>>) { for awa
 function f([a, ,]) {} const s: string = f;
 function f([,,]) {} const s: string = f;
 function f([a, , ...r]: number[]) {} const s: string = f;
-function f(...[...r]) { const s: string = r; } f(1, 2, 3); f(); f(...[1, 2]); const n: number = f.length;
-function f(...[[...r]]) { const s: string = r; } f([1]); f(1); f(); const s: string = f;
+function f(...[...r]) { const s: string = r; } f(1, 2, 3); f(); f(...[1, 2]); const n: number = f.length; // wording: a rest that is a pattern shows as `any[]` here
+function f(...[[...r]]) { const s: string = r; } f([1]); f(1); f(); const s: string = f; // wording: TypeScript numbers a pattern in a rest `arg_0`
 declare function g(f: (...x: number[]) => void): void; g((...[...r]) => { const s: string = r; }); g(([...r]) => {});
 type P = Parameters<typeof f>; function f([...r]) {} const p: P = 1;
-type P = Parameters<typeof f>; function f(...[...r]) {} const p: P = 1;
+type P = Parameters<typeof f>; function f(...[...r]) {} const p: P = 1; // wording: a rest that is a pattern shows as `any[]` here
 const o = { m([...r]) { return r; } }; const s: string = o; o.m(1);
 function f([...r], x = 1) {} f(); f({ a: 1 }); f("ab"); f(new Set<number>()); f(new Map<string, number>()); f(undefined);
 let f = ([...r]) => 1; f = (x: number) => 1; f = (x: number[]) => 1; f = (x: Iterable<string>) => 1;

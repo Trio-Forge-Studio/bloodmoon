@@ -15,7 +15,7 @@ declare function v(): A; const b: B = v(); interface A { v: [A2, 0] } interface 
 declare function v(): E; const b: F = v(); interface E { v: [E2, E] } interface E2 { w: [E3, E, 0] } interface E3 { x: [1, E2] } interface F { v: [F2, F] } interface F2 { w: [F3, F, 0] } interface F3 { x: [2, F2] }
 declare function v(): A<[]>; const b: B<[]> = v(); interface A<L extends unknown[]> { n: A<[...L, 0]> } interface B<L extends unknown[]> { n: B<[...L, 0]> }
 declare function v(): A<[0]>; const b: B<[0]> = v(); interface A<L extends unknown[]> { n: [A<[...L, 0]>, ...L] } interface B<L extends unknown[]> { n: [B<[...L, 0]>, ...L] }
-declare function v(): A<[0]>; const b: B<[0]> = v(); interface A<L extends unknown[]> { n: [A<[...L, 0]>, ...L]; m: 1 } interface B<L extends unknown[]> { n: [B<[...L, 0]>, ...L]; m: 2 }
+declare function v(): A<[0]>; const b: B<[0]> = v(); interface A<L extends unknown[]> { n: [A<[...L, 0]>, ...L]; m: 1 } interface B<L extends unknown[]> { n: [B<[...L, 0]>, ...L]; m: 2 } // wording: TypeScript looks one step further before it calls the pair endless
 declare function v(): A<[0]>; const b: B<[0]> = v(); interface A<L extends unknown[]> { n(x: L): [A<[...L, 0]>, B<[0, ...L]>] } interface B<L extends unknown[]> { n(x: L): [B<[...L, 0]>, A<[0, ...L]>] }
 declare function v(): A<[0]>; const b: B<[0]> = v(); interface A<L extends unknown[]> { n: [...L, A<[...L, ...L]>] } interface B<L extends unknown[]> { n: [...L, B<[...L, ...L]>] }
 declare function v(): A<[0]>; const b: B<[0]> = v(); interface A<L extends unknown[]> { n: [A<[L]>, L] } interface B<L extends unknown[]> { n: [B<[L]>, L] }
@@ -25,7 +25,7 @@ declare function v(): A<[0]>; const b: B<[0]> = v(); type A<L extends unknown[]>
 declare function v(): A<[0]>; const b: B<[0]> = v(); interface A<L extends unknown[]> { n: W<[...L, A<[...L, 0]>]> } interface B<L extends unknown[]> { n: W<[...L, B<[...L, 0]>]> } type W<T extends unknown[]> = { [K in keyof T]: { is: T[K] } };
 declare const a: A<[0], 1>; const b: A<[0], 2> = a; interface A<L extends unknown[], T> { n: [A<[...L, 0], T>, ...L]; l: L }
 declare function v(): A<[]>; const b: B<[]> = v(); interface A<L extends unknown[]> { more<T>(x: T): A<[...L, T]>; end(): L } interface B<L extends unknown[]> { more<T>(x: T): B<[...L, T]>; end(): L }
-declare function v(): A<[]>; const b: B<[]> = v(); interface A<L extends unknown[]> { more<T>(x: T): A<[...L, T]>; end(f: (...a: L) => 1): L } interface B<L extends unknown[]> { more<T>(x: T): B<[...L, T, 0]>; end(f: (...a: L) => 1): L }
+declare function v(): A<[]>; const b: B<[]> = v(); interface A<L extends unknown[]> { more<T>(x: T): A<[...L, T]>; end(f: (...a: L) => 1): L } interface B<L extends unknown[]> { more<T>(x: T): B<[...L, T, 0]>; end(f: (...a: L) => 1): L } // wording: TypeScript looks one step further before it calls the pair endless
 function f<T extends [U, 0], U extends [T]>(x: T): T[0][0][0][0] { const a: [U, 0] = x; const b: [T] = a[0]; return b[0][0][0]; }
 function f<T extends [[V], 0][0][0], U extends [T, 0, 0][0], V extends [U, 0][0]>(x: T) { const n: 1 = x; }
 function f<T extends [U, 0], U extends [V, 0, 0], V extends [T]>(x: T) { const a: [[[T], 0, 0], 0] = x; const n: 1 = x[0][0][0]; }
