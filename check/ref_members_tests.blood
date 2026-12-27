@@ -96,3 +96,34 @@ test "signatures are right when the list of types moves while they are filled in
         assert c.ret_of(a, news[0]) == STR
     }
 }
+
+test "two references are related right when the list of types moves meanwhile" {
+    let row = ""
+    for i in 0..WIDTH { row.push("p$i: Cell<T, $i>; ") }
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", "interface Cell<T, N> { of: T; at: N }
+interface Row<T> { $row }
+interface Sink<T> { put: (row: Row<T>) => void }
+")?
+    for name in ["Row", "Sink"] {
+        let c = start(a)
+        let sym = named(c, name)
+        let narrow = c.t.str_lit("a", false)
+        let few = c.t.reference(sym, name, [narrow])
+        let more = c.t.reference(sym, name, [STR])
+        let other = c.t.reference(sym, name, [NUM])
+        let before = c.t.kinds.len()
+        // What `T` does in it is worked out for the first question, with types made for that alone.
+        assert c.fits(a, few, more) == (name == "Row")
+        assert has_moved(c, before)
+        assert c.fits(a, more, few) == (name == "Sink")
+        assert !c.fits(a, more, other)
+        assert !c.fits(a, other, more)
+        // And as parts of a union and an intersection, whose lists are gone through.
+        let either = c.t.union([few, other])
+        assert c.fits(a, few, either)
+        assert !c.fits(a, either, few)
+        let both = c.t.intersection([few, other])
+        assert c.fits(a, both, few)
+        assert c.fits(a, both, other)
+    }
+}

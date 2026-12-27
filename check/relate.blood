@@ -580,19 +580,27 @@ pub fn Checker.inter_bound(mut c: Checker, a: syntax.Ast, x: u32, for_union: boo
 }
 
 pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, state: u8) -> u8 {
-    let source = c.t.kinds[x].clone()
-    let target = c.t.kinds[y].clone()
-    if rel == Rel.Same { return c.same_inside(a, x, source, y, target) }
-    let from_set = source is .Union(_) | .Inter(_)
-    if from_set || target is .Union(_) | .Inter(_) {
+    if rel == Rel.Same {
+        let source = c.t.kinds[x].clone()
+        let target = c.t.kinds[y].clone()
+        return c.same_inside(a, x, source, y, target)
+    }
+    // What the two are as this begins. Their lists are copied where they are gone through: what is
+    // asked here makes types, and the kinds may move for it.
+    let from_inter = c.t.kinds[x] is .Inter(_)
+    let from_tuple = c.t.kinds[x] is .Tuple { .. }
+    let params = c.t.kinds[x] is .Param { .. } && c.t.kinds[y] is .Param { .. }
+    let to_union = c.t.kinds[y] is .Union(_)
+    let to_ref = c.t.kinds[y] is .Ref { .. }
+    if from_inter || to_union || c.t.kinds[x] is .Union(_) || c.t.kinds[y] is .Inter(_) {
         let out = c.relate_members(a, rel, x, y, state)
         if out != NO { return out }
-        let deeper = c.t.is_waiting(x) || (c.t.is_object(x) && target is .Union(_)) ||
-            (source is .Inter(_) && (c.t.is_object(y) || target is .Union(_) || c.t.is_waiting(y)))
+        let deeper = c.t.is_waiting(x) || (c.t.is_object(x) && to_union) ||
+            (from_inter && (c.t.is_object(y) || to_union || c.t.is_waiting(y)))
         if !deeper { return NO }
     }
     if c.relate_lone(a, rel, x, y) is .Some(out) { return out }
-    if target is .Param { .. } && rel == Rel.Compare && source is .Param { .. } {
+    if params && rel == Rel.Compare {
         let limit = c.limit_of(a, x)
         while limit is .Some(l) && c.any_param(l) {
             let out = c.relate(a, rel, l, y, FROM_SIDE, 0)
@@ -605,17 +613,22 @@ pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y:
     if c.relate_operator(a, x, y, state) is .Some(out) { return out }
     if c.t.is_waiting(x) || c.t.is_waiting(y) { return NO }
     let primitive = c.t.is_primitive(x)
-    let shown = if x == NON_PRIMITIVE { DEFINED } else if source is .Tuple { .. } { x } else { c.apparent(a, x) }
-    if source is .Inter(items) && c.stands_for_nothing(a, items) { return NO }
-    let mine = c.t.kinds[shown].clone()
-    if mine is .Union(items) && c.is_array(y) {
+    let shown = if x == NON_PRIMITIVE { DEFINED } else if from_tuple { x } else { c.apparent(a, x) }
+    if from_inter {
+        let items = c.t.list_of(x)
+        if c.stands_for_nothing(a, items) { return NO }
+    }
+    let shows_inter = c.t.kinds[shown] is .Inter(_)
+    let shows_union = c.t.kinds[shown] is .Union(_)
+    if shows_union && c.is_array(y) {
+        let items = c.t.list_of(shown)
         // A mapped type over a parameter that is one of several tuples.
         if !items.all({ i => c.array_takes(i, y) }) { return NO }
         let out = YES
         for i in items { out = std.num.min(out, c.relate(a, rel, i, y, FROM_SIDE, state)) }
         return out
     }
-    if mine is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && args.len() > 0 {
+    if to_ref && c.t.two_of_one(shown, y) is .Some((sym, args, wanted)) {
         let how = c.variances_of(a, sym)
         // Still being worked out.
         if how.len() != args.len() { return UNSURE }
@@ -637,7 +650,7 @@ pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y:
     } else if (rel == Rel.Sub || rel == Rel.StrictSub) && c.is_fresh(y) && c.is_empty_object(a, y) && !c.is_empty_object(a, shown) {
         return NO
     }
-    if (c.t.is_object(shown) || mine is .Inter(_)) && c.t.is_object(y) {
+    if (c.t.is_object(shown) || shows_inter) && c.t.is_object(y) {
         let out = c.relate_props(a, rel, shown, y, false, [], state)
         if out != NO { out = std.num.min(out, c.relate_sigs(a, rel, shown, y, false, state)) }
         if out != NO { out = std.num.min(out, c.relate_sigs(a, rel, shown, y, true, state)) }
@@ -646,7 +659,7 @@ pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y:
         if out != NO { out = std.num.min(out, c.relate_indexes(a, rel, shown, y, primitive, state)) }
         if out != NO { return out }
     }
-    if (c.t.is_object(shown) || mine is .Inter(_)) && target is .Union(_) { return c.relate_discriminated(a, rel, shown, y) }
+    if (c.t.is_object(shown) || shows_inter) && to_union { return c.relate_discriminated(a, rel, shown, y) }
     NO
 }
 
