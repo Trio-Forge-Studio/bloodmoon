@@ -59,6 +59,8 @@ priv struct Signals {
     once: std.sync.Atomic<u64>
     /// Only one checker can tell what is to be said.
     is_anew: std.sync.Atomic<bool>
+    /// Some text can hang on what was checked before. That matters once an error is said.
+    is_cut: std.sync.Atomic<bool>
 }
 
 /// No file is wrong.
@@ -135,7 +137,7 @@ pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, 
     let c = check.start(p.ast)
     // Every group would have a copy.
     c.b.forget_files()
-    let s = Signals { first: std.sync.Atomic.new(NEVER), once: std.sync.Atomic.new(0), is_anew: std.sync.Atomic.new(false) }
+    let s = Signals { first: std.sync.Atomic.new(NEVER), once: std.sync.Atomic.new(0), is_anew: std.sync.Atomic.new(false), is_cut: std.sync.Atomic.new(false) }
     let job = Job { router: router.clone(), groups: move groups, order: order.clone(), options: options.clone() }
     let out = first_of(p, job, move c, s, w)
     .Some(move out)
@@ -148,6 +150,7 @@ priv fn first_of(p: Program, job: Job, move c: check.Checker, s: Signals, w: Sto
     if s.is_anew.load(.Acquire) { return .Anew }
     let first = s.first.load(.Acquire)
     if first == NEVER { return in_order(job, move all.files) }
+    if s.is_cut.load(.Acquire) { return .Anew }
     // An error that one group found can be what a comment in a file of another waits for.
     if first_wrong(p, job, all.said) != first { return .Anew }
     let made: Set<u64> = Set.new()
@@ -214,6 +217,7 @@ priv fn follow(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals,
     }
     c.complete(p.ast, job.groups[at])
     if c.is_swayed() || c.speaks_ahead(p.ast, own) || c.speaks_once() && s.once.fetch_add(1, .AcqRel) > 0 { s.is_anew.store(true, .Release) }
+    if c.cuts_short() { s.is_cut.store(true, .Release) }
     note_first(p, job, c, at, own, s)
     let said = c.diags.clone()
     Worked { files: lower_all(p, job, own, move c, s, w), said: move said }

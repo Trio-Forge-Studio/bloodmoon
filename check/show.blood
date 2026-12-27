@@ -23,6 +23,14 @@ pub struct Room {
     within: str = ""
     /// The type parameters that the `extends` being written infers.
     infers: Vec<(u32, Option<u32>)> = []
+    /// Whether something was left out as it leads back to itself, or is not worked out.
+    is_cut: bool = false
+}
+
+/// Leaves out a type that leads back to itself, or that is not worked out.
+priv fn Room.cut(mut r: Room, move text: str) -> str {
+    r.is_cut = true
+    text
 }
 
 const ROOM: u64 = 160
@@ -49,26 +57,12 @@ priv enum Inside { List, Union, Inter }
 
 /// A type as TypeScript writes it.
 pub fn Types.show(t: Types, id: u32) -> str {
-    if t.plain { return t.show_whole(id) }
     let room = Room {}
-    let text = t.show_at(id, mut room)
-    if text.len() < 2 * ROOM { return text }
-    "${text[0..text.floor_char_boundary(2 * ROOM - 3)]}..."
+    t.show_told(id, mut room)
 }
 
-/// The same for what an expression made, whose parameters show as they are written, and names as
-/// they have to be in the namespaces `within`.
-pub fn Types.show_near(t: Types, id: u32, within: str) -> str {
-    let room = Room { near: true, placed: true, within: within.clone() }
-    t.show_in(id, mut room)
-}
-
-/// The same with the namespaces that names are in.
-pub fn Types.show_placed(t: Types, id: u32) -> str {
-    if t.plain { return t.show_whole(id) }
-    let room = Room { placed: true }
-    t.show_in(id, mut room)
-}
+/// The same, in a `room` that is new, and tells of it afterwards.
+pub fn Types.show_told(t: Types, id: u32, mut room: Room) -> str { if t.plain { t.show_whole(id) } else { t.show_in(id, mut room) } }
 
 priv fn Types.show_in(t: Types, id: u32, mut room: Room) -> str {
     let text = t.show_at(id, mut room)
@@ -83,8 +77,7 @@ pub fn Types.show_whole(t: Types, id: u32) -> str {
 }
 
 /// A signature on its own: `(x: number): string`.
-pub fn Types.show_sig(t: Types, sig: u32, built: bool) -> str {
-    let room = Room {}
+pub fn Types.show_sig(t: Types, sig: u32, built: bool, mut room: Room) -> str {
     let front = if built { "new " } else { "" }
     "$front${t.sig_text(sig, ": ", mut room)}"
 }
@@ -97,9 +90,9 @@ pub fn Types.show_new(t: Types, sig: u32) -> str {
 
 pub fn Types.show_at(t: Types, id: u32, mut room: Room) -> str {
     // Not read yet: it is past what an error shows.
-    if id == LATE { return "..." }
+    if id == LATE { return room.cut("...") }
     // This stops a type that leads back to itself.
-    if room.depth > (if room.whole { 6 } else { 30 }) { return "..." }
+    if room.depth > (if room.whole { 6 } else { 30 }) { return room.cut("...") }
     room.depth += 1
     let text = t.text_of(id, mut room)
     room.depth -= 1
@@ -223,6 +216,7 @@ priv fn Types.members_text(t: Types, id: u32, shape: u32, mut room: Room) -> str
     }
     let is_undone = t.shapes[shape].props.len() > 0 && t.shapes[shape].props[0].undone != 0 && !t.shapes[shape].props[0].copied
     if room.open.contains(id) && !is_undone {
+        room.is_cut = true
         if t.functions.lookup(id) is .Some(name) && name != "" {
             room.take_name(name)
             return "typeof $name"
@@ -553,7 +547,7 @@ priv fn Types.return_text(t: Types, sig: u32, mut room: Room) -> str {
         let name = if g.param == THIS_PARAM { "this" } else { t.sigs[sig].params[g.param].name.clone() }
         return "$asserts$name is ${t.show_at(g.ty, mut room)}"
     }
-    if t.sigs[sig].pending { return "..." }
+    if t.sigs[sig].pending { return room.cut("...") }
     t.show_at(t.sigs[sig].ret, mut room)
 }
 
