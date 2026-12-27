@@ -1,0 +1,84 @@
+namespace check
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+
+// `{} extends S<infer U> ? X : Y` takes the bound of `U` from what `S` asks for there, once `S<U>` is
+// made. Where making that asks for the bound of `U` itself, `U` has none: `getInferredTypeParameterConstraint`
+// under `getImmediateBaseConstraint`.
+
+/// Whether the type alias `sym`, given `args`, asks for the bound of argument `i` while it is made. `formal`: its
+/// own type parameters.
+pub fn Checker.asks_while_made(mut c: Checker, a: syntax.Ast, sym: u32, formal: Vec<u32>, args: Vec<u32>, i: u64) -> bool {
+    if !(c.b.syms[sym].kind is .Alias) || c.b.syms[sym].decls.len() == 0 { return false }
+    let decl = c.b.syms[sym].decls[0]
+    let .Alias { ty, .. } = a.nodes[decl].data else { return false }
+    if !c.ops.bodies.contains(sym) && c.f.asks.any({ k => k.node == decl }) { return false }
+    let body = c.alias_body(a, decl, sym, ty)
+    let own = formal[i]
+    if !c.t.mentions(body, [own]) { return false }
+    let others: Vec<u32> = []
+    let given: Vec<u32> = []
+    for j in 0..formal.len() {
+        if j == i || j >= args.len() || !c.t.mentions(body, [formal[j]]) { continue }
+        others.push(formal[j])
+        given.push(c.type_node(a, args[j]))
+    }
+    if others.len() > 0 { body = c.subst(a, body, others, given) }
+    c.made_with(a, body, own, 0)
+}
+
+/// Whether making `ty` asks for the bound of `param`: to intersect it with a primitive, or to know whether an
+/// intersection is `never` whose members are mapped or read. What waits until somebody looks inside does not count.
+priv fn Checker.made_with(mut c: Checker, a: syntax.Ast, ty: u32, param: u32, depth: u64) -> bool {
+    if depth > 20 || !c.t.mentions(ty, [param]) { return false }
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) => c.any_made_with(a, items, param, depth)
+        .Inter(items) => {
+            if items.len() == 2 && ((items[0] == param && c.narrows(a, items[1])) || (items[1] == param && c.narrows(a, items[0]))) { return true }
+            c.any_made_with(a, items, param, depth)
+        }
+        .Mapped { node, args } => {
+            let root = c.map_root(a, node)
+            if root.over is .Some(i) && c.is_met_by(args[i], param) { return true }
+            c.any_made_with(a, args, param, depth)
+        }
+        .Access { object, index } => c.is_met_by(object, param) || c.any_made_with(a, [object, index], param, depth)
+        .Cond { node, args } => {
+            if c.any_made_with(a, args, param, depth) { return true }
+            let root = c.cond_root(a, node)
+            let check = c.subst(a, root.check, root.outer, args)
+            let bound = c.subst(a, root.bound, root.outer, args)
+            c.any_made_with(a, [check, bound], param, depth)
+        }
+        _ => false
+    }
+}
+
+priv fn Checker.any_made_with(mut c: Checker, a: syntax.Ast, types: Vec<u32>, param: u32, depth: u64) -> bool {
+    for ty in types {
+        if c.made_with(a, ty, param, depth + 1) { return true }
+    }
+    false
+}
+
+/// Whether a type parameter beside `ty` in an intersection is asked for its bound, which may fit already.
+priv fn Checker.narrows(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    for p in c.t.parts(ty) {
+        if c.t.is_primitive(p) || c.t.is_hollow(p) || c.t.kinds[p] is .NonPrimitive { continue }
+        if !(c.t.kinds[p] is .Tpl { .. }) || c.is_generic(a, p) { return false }
+    }
+    true
+}
+
+/// Whether `ty` is an intersection with `param`: whether it is `never` depends on what `param` has.
+priv fn Checker.is_met_by(c: Checker, ty: u32, param: u32) -> bool {
+    let parts = c.t.inter_parts(ty)
+    parts.len() > 1 && parts.any({ p => c.begins_with(p, param) })
+}
+
+/// Whether `ty` is `param`, or a member of it.
+priv fn Checker.begins_with(c: Checker, ty: u32, param: u32) -> bool {
+    let at = ty
+    while c.t.kinds[at] is .Access { object, .. } { at = object }
+    at == param
+}

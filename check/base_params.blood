@@ -23,15 +23,21 @@ pub fn Checker.base_leads_back(mut c: Checker, a: syntax.Ast, sym: u32, ctor: u3
     if sigs.len() < 2 { return false }
     for s in sigs {
         let open = c.ops.param_reads.find_index({ r => r.sig == s })
-        let last = c.t.sigs[s].params.len()
+        // The last one that has to be given.
+        let last: u64 = 0
+        for i in 0..c.t.sigs[s].params.len() {
+            if !c.t.sigs[s].params[i].opt && !c.t.sigs[s].params[i].rest { last = i + 1 }
+        }
         if open is .Some(i) {
             // It was asked for first, and is what led to the class.
             c.ops.param_reads[i].circular = true
             last = c.ops.param_reads[i].at
         } else {
             let _ = c.min_args(a, s)
-            if !c.is_base_circular(sym) || last == 0 { continue }
+            if last == 0 { continue }
             last -= 1
+            // The type may be known since something else asked for it, which did not need the base here.
+            if !c.is_base_circular(sym) && !c.takes_member(a, c.t.sigs[s].node, last, sym) { continue }
         }
         let decl = c.b.syms[sym].decls[0]
         if param_node(a, c.t.sigs[s].node, last) is .Some(p) && a.nodes[p].data is .Param { name, .. } { c.annotated_by_itself(p, a.text(name)) }
@@ -39,6 +45,23 @@ pub fn Checker.base_leads_back(mut c: Checker, a: syntax.Ast, sym: u32, ctor: u3
         return true
     }
     false
+}
+
+/// Whether the parameter `i` of `func` is written as what the class `sym` holds, whose members are asked for then.
+priv fn Checker.takes_member(c: Checker, a: syntax.Ast, func: u32, i: u64, sym: u32) -> bool {
+    let .Some(p) = param_node(a, func, i) else { return false }
+    let .Param { ty: .Some(ty), .. } = a.nodes[p].data else { return false }
+    c.reads_member(a, ty, sym)
+}
+
+priv fn Checker.reads_member(c: Checker, a: syntax.Ast, ty: u32, sym: u32) -> bool {
+    match a.nodes[ty].data {
+        .TParen(inner) | .TReadonly(inner) | .TArray(inner) => c.reads_member(a, inner, sym)
+        .TUnion(items) | .TInter(items) => items.any({ t => c.reads_member(a, t, sym) })
+        .TKeyof(of) => c.b.of[of] == sym && a.nodes[of].data is .TName { .. }
+        .TIndex { object, index } => (c.b.of[object] == sym && a.nodes[object].data is .TName { .. }) || c.reads_member(a, object, sym) || c.reads_member(a, index, sym)
+        _ => false
+    }
 }
 
 /// The parameter `i` of `func`, `this` not counted.
