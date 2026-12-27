@@ -10,8 +10,10 @@ pub struct Naming {
     pub modules: Map<str, str> = Map.new()
     /// Every module goes by the place of its file, for the same reason.
     pub by_place: bool = false
-    /// `rootDirs` give places other names.
-    pub has_roots: bool = false
+    /// `rootDirs`, which stand for one folder.
+    pub roots: Vec<str> = []
+    /// Its `paths` have something in them that Bloodmoon does not follow to a name.
+    pub has_odd_paths: bool = false
     /// The project's folder.
     pub dir: str = ""
 }
@@ -204,6 +206,12 @@ pub fn Writer.is_private(w: Writer, a: syntax.Ast, sym: u32) -> bool {
 
 /// What the file being written would import `file` as. "" when Bloodmoon does not know.
 priv fn Writer.spec_of(w: Writer, a: syntax.Ast, file: u32) -> str {
+    // What some file adds to by a name that is no place goes by that name in all of them.
+    for one in w.c.b.augmented {
+        if one.1 != file { continue }
+        let .Namespace { name, .. } = a.nodes[one.0].data else { continue }
+        if !syntax.is_place(a.spec_text(name)) { return a.spec_text(name) }
+    }
     for id in a.specs(w.file) {
         let name = a.spec_text(id)
         if a.files[w.file].links.lookup(name) == .Some(file) { return name }
@@ -215,17 +223,54 @@ priv fn Writer.spec_of(w: Writer, a: syntax.Ast, file: u32) -> str {
         let around = path[0..path.find("/node_modules/") ?? 0].clone()
         return if name == "" && !rojo.is_under(a.files[w.file].path, around) { place_of(a.files[w.file].path, path, false) } else { name }
     }
-    if w.naming.has_roots || !rojo.is_under(path, w.naming.dir) { return "" }
-    match ending_in(a, w.file) {
-        .None => place_of(a.files[w.file].path, path, false)
+    let ending = ending_in(a, w.file)
+    if w.naming.by_place && w.is_apart(a, file) {
+        if w.naming.has_odd_paths || !(ending is .None) { return "" }
+        if a.files[file].module_name != "" { return a.files[file].module_name.clone() }
+    }
+    let from = a.files[w.file].path.clone()
+    if in_one_folder(w.naming.roots, from, path) is .Some(near) {
+        from = near.0.clone()
+        path = near.1.clone()
+    }
+    match ending {
+        .None => place_of(from, path, false)
         // A declaration file has no such name.
         .Ts => {
-            let near = place_of(a.files[w.file].path, path, true)
+            let near = place_of(from, path, true)
             if path.ends_with(".d.ts") { near } else if path.ends_with(".tsx") { "$near.tsx" } else { "$near.ts" }
         }
         // What `jsx` says decides the name of the other.
-        .Js => if path.ends_with(".tsx") { "" } else { "${place_of(a.files[w.file].path, path, true)}.js" }
+        .Js => if path.ends_with(".tsx") { "" } else { "${place_of(from, path, true)}.js" }
     }
+}
+
+/// Whether only one of the file being written and `file` is in the project's folder, or they are in two packages.
+/// TypeScript then prefers what `paths` or `baseUrl` call the other.
+priv fn Writer.is_apart(w: Writer, a: syntax.Ast, file: u32) -> bool {
+    let from = rojo.parent(a.files[w.file].path)
+    // It compares the text of the paths, so `game2` counts as in `game`.
+    from.starts_with(w.naming.dir) != a.files[file].path.starts_with(w.naming.dir) || a.files[w.file].package != a.files[file].package
+}
+
+/// Where the files `from` and `to` would be if all of `roots` were one folder, by the shortest way between them.
+/// None when they are not both in one of those.
+priv fn in_one_folder(roots: Vec<str>, from: str, to: str) -> Option<(str, str)> {
+    let best: Option<(str, str)> = .None
+    let least: u64 = 0
+    for s in roots {
+        if !rojo.is_under(rojo.parent(from), s) { continue }
+        for t in roots {
+            if !rojo.is_under(to, t) { continue }
+            let x = "/${rojo.relative(s, from)}"
+            let y = "/${rojo.relative(t, to)}"
+            let far = place_of(x, y, true).split("/").len()
+            if best is .Some(_) && far >= least { continue }
+            least = far
+            best = .Some((x, y))
+        }
+    }
+    best
 }
 
 /// The endings of the module names that TypeScript writes in a file.
