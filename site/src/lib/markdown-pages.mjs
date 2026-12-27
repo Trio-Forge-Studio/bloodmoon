@@ -18,8 +18,8 @@ import { markdownPath } from "./markdown-path.mjs";
 /** @param {Element} e @param {string} name */
 const is = (e, name) => Array.isArray(e.properties.className) && e.properties.className.includes(name);
 
-/** What only a browser needs. @param {Element} e */
-const dropped = (e) => ["button", "link", "script", "style", "svg"].includes(e.tagName) || is(e, "sl-anchor-link") || is(e, "sr-only");
+/** What only a browser needs. Of a picture for each theme, the light one stays. @param {Element} e */
+const dropped = (e) => ["button", "link", "script", "style", "svg"].includes(e.tagName) || is(e, "sl-anchor-link") || is(e, "sr-only") || is(e, "only-dark");
 
 /** @param {Element} pre */
 function code(pre) {
