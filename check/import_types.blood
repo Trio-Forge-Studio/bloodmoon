@@ -13,11 +13,12 @@ priv fn Bound.whole(b: Bound, a: syntax.Ast, spec: u32) -> Meant {
 /// Resolves the type `import("x").N.T`.
 pub fn Bound.visit_import_type(mut b: Bound, a: syntax.Ast, id: u32) {
     let .TImport { path, names, args, is_typeof } = a.nodes[id].data else { return }
+    // The parser reported any other type. TypeScript looks into it, and no further.
+    if !(a.nodes[path].data is .Str(_)) { return b.visit(a, path) }
+    if !b.has_module(a, path) { return }
     b.visit_all(a, args)
-    // The parser reported it, but it is still read as a type.
-    if a.nodes[path].data is .Ident(name) && b.find(name, .Type) is .None { b.unknown(a, path, name, true) }
     // The checker looks for values, which may be properties of one.
-    if !b.has_module(a, path) || is_typeof { return }
+    if is_typeof { return }
     let t = b.whole(a, path)
     if t.lost { return }
     if names.len() == 0 {
@@ -76,7 +77,11 @@ priv fn Bound.name_in(b: Bound, a: syntax.Ast, file: u32, name: str, sym: u32) -
 
 /// The type `import("x")...` stands for. TypeScript never lets it wait, as it does names.
 pub fn Checker.import_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
-    let .TImport { names, args, is_typeof, .. } = a.nodes[id].data else { return ANY }
+    let .TImport { path, names, args, is_typeof } = a.nodes[id].data else { return ANY }
+    if !(a.nodes[path].data is .Str(_)) {
+        let _ = c.type_node(a, path)
+        return ERROR
+    }
     if is_typeof { return c.import_query(a, id) }
     let sym = c.b.of[id]
     if sym == NO_SYM { return ERROR }

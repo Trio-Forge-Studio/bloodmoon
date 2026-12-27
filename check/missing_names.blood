@@ -41,7 +41,7 @@ priv fn Bound.guess(mut b: Bound, a: syntax.Ast, id: u32, name: str, what: Meani
     let asked = b.guesses.lookup(file) ?? 0
     b.guesses.insert(file, asked + 1)
     if lib_of(name) is .Some(_) || asked >= MOST_GUESSES { return .None }
-    b.nearest(name, what)
+    b.nearest(a, id, name, what)
 }
 
 /// Reports with `code` and `text` that the value `name`, which the tag at `place` needs, is not
@@ -73,8 +73,8 @@ priv fn not_found(a: syntax.Ast, id: u32, name: str) -> (u32, str) {
     }
 }
 
-/// The name in reach that `name` is most like, looking outwards.
-priv fn Bound.nearest(b: Bound, name: str, what: Meaning) -> Option<str> {
+/// The name in reach of `id` that `name` is most like, looking outwards.
+priv fn Bound.nearest(b: Bound, a: syntax.Ast, id: u32, name: str, what: Meaning) -> Option<str> {
     let i = b.scopes.len()
     while i > 0 {
         i -= 1
@@ -86,7 +86,11 @@ priv fn Bound.nearest(b: Bound, name: str, what: Meaning) -> Option<str> {
         }
         b.names_like(b.scopes[i], what, mut known)
         if b.scopes[i].owner != NO_SYM && b.contents_of(b.scopes[i].owner) is .Some(held) { b.names_like(held, what, mut known) }
-        if syntax.closest(name, known) is .Some(near) { return .Some(near) }
+        if syntax.closest(name, known) is .Some(near) {
+            // The search ends at a type parameter that cannot be used here.
+            let is_withheld = what == Meaning.Type && b.scopes[i].look(near, .Type) is .Some(sym) && b.withheld(a, id, sym) is .Some(_)
+            return if is_withheld { .None } else { .Some(near) }
+        }
     }
     .None
 }
@@ -130,20 +134,22 @@ priv fn what_names(s: Scope, what: Meaning) -> Vec<str> {
 pub fn Bound.no_space(mut b: Bound, a: syntax.Ast, id: u32, name: str) {
     if name == "" { return }
     let .Some(sym) = b.find(name, .Type) else { return b.no_name(a, id, name, .Space) }
+    if b.withheld(a, id, sym) is .Some(_) { return b.no_name(a, id, name, .Space) }
     let up = a.parent(id)
     let after: Option<str> = match a.nodes[up].data {
         .TQualified { space, name: wanted, .. } if space == id => .Some(wanted.clone())
         .Member { object, name: wanted, .. } if object == id => .Some(wanted.clone())
         _ => .None
     }
-    if after is .Some(wanted) {
+    let in_head = heads_type(a, up)
+    if after is .Some(wanted) && !in_head {
         for d in b.syms[sym].decls {
             if writes_member(a, d, wanted) {
                 return b.report(up, 2713, "Cannot access '$name.$wanted' because '$name' is a type, but not a namespace. Did you mean to retrieve the type of the property '$wanted' in '$name' with '$name[\"$wanted\"]'?")
             }
         }
     }
-    b.typed_spaces.insert(id, sym)
+    if !in_head { b.typed_spaces.insert(id, sym) }
     b.report(id, 2702, "'$name' only refers to a type, but is being used as a namespace here.")
 }
 
@@ -169,6 +175,22 @@ priv fn writes_member(a: syntax.Ast, id: u32, wanted: str) -> bool {
     }
 }
 
+/// Whether the dotted name `id` is, or begins, what an interface extends or a class implements. TypeScript
+/// reads an expression there, and suggests no property.
+priv fn heads_type(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .TQualified { space, .. } if space == at => { at = up }
+            .Member { object, .. } if object == at => { at = up }
+            .Interface { .. } | .Class { .. } => { return true }
+            _ => { return false }
+        }
+    }
+    false
+}
+
 /// Reports a namespace without the export `name`, written after `left`.
 pub fn Bound.no_export(mut b: Bound, a: syntax.Ast, id: u32, left: u32, owner: u32, name: str, what: Meaning) {
     if name == "" { return }
@@ -176,7 +198,7 @@ pub fn Bound.no_export(mut b: Bound, a: syntax.Ast, id: u32, left: u32, owner: u
     let space = b.space_name(owner)
     if b.nearest_export(owner, name) is .Some(near) {
         b.diags.push(Diag { node: id, code: 2724, text: "'$space' has no exported member named '$name'. Did you mean '$near'?", span })
-    } else if what == Meaning.Space && b.member_of(owner, name, .Type) is .Some(_) {
+    } else if what == Meaning.Space && b.member_of(owner, name, .Type) is .Some(_) && !heads_type(a, a.parent(id)) {
         let up = a.parent(id)
         let .TQualified { name: wanted, .. } | .Member { name: wanted, .. } = a.nodes[up].data else { return }
         b.diags.push(Diag { node: up, code: 2713, text: "Cannot access '$name.$wanted' because '$name' is a type, but not a namespace. Did you mean to retrieve the type of the property '$wanted' in '$name' with '$name[\"$wanted\"]'?", span: .Some(a.after_dot(id, wanted)) })

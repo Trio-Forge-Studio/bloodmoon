@@ -1,52 +1,127 @@
 # Changelog
 
+## 0.1.0-alpha.8
+
+- A declaration file whose first `import` or `export` comes right behind a byte order mark, a form feed or a no-break space is a
+  module, as with TypeScript. When no other one began a line, importing the file was the error TS2306, "is not a module".
+
 ## 0.1.0-alpha.7
 
-- On Windows, a build that writes 32 files or more writes them on up to four threads, and makes each folder once. Against
-  0.1.0-alpha.6, a full build takes 15 % less time for a game of 594 files, 560 to 479 ms, and 7 % less for one of 195 files, 298
-  to 276 ms, with the same peak memory. Smaller rebuilds, `--cores 1` and other systems write one file after the other, as before.
-  A build that fails while it writes tells of the same file as before, but some files after that one can be written already. The
-  next build writes what is missing.
-- A build no longer reads its output back once it is written. On Windows, a full build of the same two games takes another 34 and 7 ms
-  less for it, 476 to 442 ms and 274 to 267 ms. Builds after an edit take as long as before.
-- More of `tsconfig.json` is followed as by roblox-ts: `importHelpers` asks for `tslib` where TypeScript does, `isolatedModules`
-  refuses a `const enum` that is used before it is declared, and with `noEmit` names that JavaScript keeps for itself are no errors.
-- `import("./x")` of a module with `export =` has the members of what it exports beside a `default`, and can no longer be called or
-  constructed itself, as with TypeScript. With `esModuleInterop` it was refused, and is taken now.
-- What is wrong in a `tsconfig.json` is told with its line and column, as by roblox-ts, and when a file should not be in the
-  program, what asks for it. Some of it was taken without a word: `lib` beside `noLib` (TS5053), options that TypeScript took away,
-  as `suppressImplicitAnyIndexErrors` (TS5102) and the target `ES3` (TS5108), `resolvePackageJsonExports` and others that ask for another
-  `moduleResolution` (TS5098), an `ignoreDeprecations` other than `"5.0"` (TS5103), and paths without `./` in `paths` where
-  there is no `baseUrl` (TS5090). roblox-ts refuses these projects as well.
-- In `tsconfig.json`, `paths` can begin with `${configDir}`, and a text can have a tab in it.
-- A `tsconfig.json` with a comma or a bracket missing is read as far as roblox-ts reads it, and mostly builds. In a file it extends the
-  mistake is an error with its place, as there. A `.json` module that is broken has the type of what can be read of it. All of these
-  stopped with "not a JSON file".
-- A mistake in a Rojo project is told as roblox-ts tells it, with line and column, and one in `bloodmoon.json` with its place and reason.
-- An object literal that a file exports with `export default` or `export =` no longer refuses a value that has more than it. What an
-  object spread copied from a class can be written to, also where the class says `readonly`. Both were false type errors.
-- `typeof E.A` of a `const enum` is the error TS2475, as with TypeScript.
-- A test that is kept in a `const` no longer narrows an imported name, and a test of one import no longer narrows another of the
-  same variable. TypeScript refuses what follows from that, and it was taken before. `if (part) …` narrows as it did.
-- A `let x: number;` without a value that a file exports by a list is no longer "used before being assigned" where it is imported.
+If you use 0.1.0-alpha.6, update: this version fixes one fault that made wrong Luau and two that
+get in the way while you work, the first three below.
+
+### Fixed
+
+- **`export default async function` and `export default function*` without a name** are an async function and a generator. Both were
+  written as plain functions.
+- **`bloodmoon --watch` could stop without a message** when an export was renamed or deleted that another module still passes on, as
+  `export { x } from "./y"` does, and a file uses it from there. A build could end the same way, with exit code 101. Now both tell you
+  the error and where it is, and `--watch` goes on.
+- **A file that could not be written, because another program held it for example, stayed old.** When there was an older file in its
+  place, every build after that repeated "error: cannot read or write" without another try, also once the file was free, until
+  something in the project changed. The next build tries again now. 0.1.0-alpha.5 and 0.1.0-alpha.6 have this fault; we did not try
+  earlier versions.
+- Some types made Bloodmoon run for minutes or for good. These now take a moment, or are the error TS2589 as in TypeScript:
+  - interfaces that share what they extend over many levels, where each level doubled the time;
+  - a template literal type that doubles its string each time, an indexed access whose bound leads back to itself, and keys of a
+    mapped type that ask for the keys of the same one;
+  - one long union under each of a thousand keys, which takes 2 seconds instead of two minutes.
+- These were false type errors:
+  - an object literal exported with `export default` or `export =`, given to something that has fewer members;
+  - writing to what an object spread copied from a class, where the class says `readonly`;
+  - a variable that begins as `[]` and is then given an array of one kind or another, `more ? [1] : ["a"]`;
+  - an exported `let x: number;` without a value, "used before being assigned" where it is imported;
+  - a class with a `super()` call and a `try … finally` in its constructor (TS17009), when `super()` is called on every way;
+  - two classes with the same members put together, `mix(A, B)`: "Base constructors must all have the same return type.";
+  - `delete this.x` where `x: T` and `T extends string | undefined`;
+  - in a class whose base has the member too, a field under a symbol or an enum member, `[S]`, one that the constructor sets with
+    `(this).a = 1` or to `undefined` (TS2612), and a field over a getter from one half of a mixin whose other half has a setter (TS2610);
+  - two generic conditions that only differ in `a?: string` and `a?: string | undefined`;
+  - an interface with `get "x"(): number` and `set x(v)`, and a static `prototype` in a declared class.
 - With `declaration`, a type may name a whole module of another file, as `typeof import("./x")`, and what an object spread copied
   from a class or a namespace is written as fields. Both were refused.
-- A build that could not write a file, because another program held it for example, is tried again by the next one. When there was
-  an older file in its place, every build after that repeated "error: cannot read or write" without another try, also once
-  the file was free, until something in the project changed. 0.1.0-alpha.5 and 0.1.0-alpha.6 do this; earlier ones were not tried.
-- `bloodmoon lint` has `array-callback-return`, which finds a function given to `map`, `filter`, `sort` and the like that may end
-  without a value. With `checkForEach` it also finds one given to `forEach` that returns a value. It is off until you name it, and
-  has no fix, as in ESLint.
-- `bloodmoon lint` has `@typescript-eslint/strict-boolean-expressions`, which finds conditions that are not booleans, with all its
-  options. It is off until you name it, and has no fix, as in ESLint. The real rule says of a value of the type `{}` that the
-  condition is always true, though it may be `0` or `""`. Where `roblox-ts/lua-truthiness` is on too, only that one speaks there.
-- **A known fault, which 0.1.0-alpha.6 has too:** a build after an edit can leave an old call in a file that you did not edit,
-  `each.onInit()` where a build from nothing writes `each:onInit()`. There is no error, and a method that uses `this` then
-  fails when the game runs. It takes two interfaces that fit each other and write the same member once as a method and once as
-  a property that holds a function, both in one list or one `? :`, and an edit elsewhere that adds or removes an import or
-  uses one of the two for the first time. With `incremental` or `composite`, and in watch mode, roblox-ts leaves the old call
-  too; without them it does not. Write the member the same way in both interfaces, or delete `out/` and build again. The page
-  "What is different, what is missing" has an example. It goes with the fixed order of types that comes with TypeScript 7.1.
+- A method that does not use a type parameter of its class or interface is one type for every argument. A union of two such types,
+  as `Pair<string, number>["first"]` and `Pair<string, boolean>["first"]`, has one member and no longer two that look alike: in
+  declarations, in messages and in the guards that Flamework makes, `t.callback` instead of `t.union(t.callback, t.callback)`.
+- On Linux, errors in several files come in the order that roblox-ts has there, where small and capital letters are not the same. TS1149,
+  for two files whose names only differ in that, is at the import where roblox-ts has it.
+- On Linux and macOS, a project with JavaScript and `allowJs` is refused with the reason, that Bloodmoon does not support it. The message
+  said that two files are written to the same place. A project with `.mts` or `.cts` files is refused so too, where they were left out
+  without a word: roblox-ts compiles them there, Bloodmoon does not yet.
+- Several errors have the words and the place of TypeScript's: those that name members by a symbol, private names in an object
+  literal, getters and setters, and `super` in a class that extends `null`.
+
+### Faster
+
+- On Windows, a full build takes about 20 % less time than with 0.1.0-alpha.6 on a generated game of 594 files (571 to 453 ms), and
+  about 10 % less on one of 195 files (304 to 274 ms). Peak memory is the same, 139 and 109 MB.
+- On Linux, builds take as long as with 0.1.0-alpha.6 and need the same memory.
+- On Windows, a build that writes 32 files or more writes them on up to four threads, and makes each folder once. Smaller rebuilds,
+  `--cores 1` and other systems write one file after the other, as before. A build that fails while it writes tells of the same file
+  as before, but some files after that one can be written already. The next build writes what is missing.
+- A build no longer reads its output back once it is written.
+
+### `tsconfig.json`
+
+- An error in a `tsconfig.json` has its line and column, and when a file should not be in the program, it says what asks for it.
+- A missing comma or bracket no longer stops the build with "not a JSON file". The file is read as far as possible, as TypeScript
+  does it, and the project mostly builds. In a file that it extends, the mistake is an error with its place. A `.json` module that is
+  broken has the type of what can be read of it.
+- An error in a Rojo project has its line and column too, and one in `bloodmoon.json` its place and reason.
+- `paths` can begin with `${configDir}`, and a string can have a tab in it.
+- **Some options that were ignored are errors now**, as with roblox-ts: `lib` beside `noLib` (TS5053), options that TypeScript
+  removed, as `suppressImplicitAnyIndexErrors` (TS5102) and the target `ES3` (TS5108), `resolvePackageJsonExports` and others that ask
+  for another `moduleResolution` (TS5098), an `ignoreDeprecations` other than `"5.0"` (TS5103), and paths without `./` in `paths`
+  where there is no `baseUrl` (TS5090). Remove the option, or write it as the message says.
+- `importHelpers` asks for `tslib` where TypeScript does, `isolatedModules` refuses a `const enum` that is used before it is declared,
+  and with `noEmit` names that JavaScript keeps for itself are no errors.
+
+### Flamework
+
+- A build warns when a macro is given the members of a type in another order than in the output it writes over, as
+  `createBinarySerializer<Save>()` of a serializer that numbers its fields. Data that a game saved by the old numbers would be
+  read wrongly without a word. It compares with whatever is in the output folder, so also with what roblox-ts wrote there.
+
+### Linter
+
+- `array-callback-return` finds a function given to `map`, `filter`, `sort` and the like that may end without a value. With
+  `checkForEach` it also finds one given to `forEach` that returns a value.
+- `@typescript-eslint/strict-boolean-expressions` finds conditions that are not booleans, with all its options. The real rule says of a
+  value of the type `{}` that the condition is always true, though it may be `0` or `""`. Where `roblox-ts/lua-truthiness` is on
+  too, only that one speaks there.
+- Both are off until you name them, and have no fix, as in ESLint.
+- The `no-unsafe-…` rules call what is left of a member, an element or a call that is not there "a type that cannot be resolved", as
+  typescript-eslint does, and no longer `any`.
+
+### Code that is an error now
+
+TypeScript and roblox-ts refuse all of these. Bloodmoon took them until now.
+
+- A test of an imported name that is kept in a `const` no longer narrows it: `const there = part !== undefined; if (there) …`. And
+  a test of one import no longer narrows another of the same variable. `if (part) …` narrows as before.
+- `import("./x")` of a module with `export =` has the members of what it exports beside a `default`, and can no longer be called or
+  constructed itself. With `esModuleInterop` it was refused, and works now.
+- A key of a type parameter, as `K extends keyof T`, may be a symbol: using it in a template (TS2731) or with `+`, `<` or `-` (TS2469)
+  is an error. `K extends keyof T & string` and `tostring(key)` work.
+- `delete` of a property that can be `null` or `void`, but not `undefined` (TS2790).
+- On Windows, `.mts` and `.cts` files among the sources of a project, and `.mjs` and `.cjs` files with `allowJs`. They were left out
+  without a word.
+- A field of the type `any` or `unknown` that a class declares again without setting it (TS2612), a method in place of what is a method in
+  one half of a mixin and a property in the other (TS2425), and a mixin of a class that leads back to it (TS2345).
+- A class that extends several classes put together, `class C extends mix(A, B)`, when its instances lack members of one of them.
+- Two types that each have a `private` or `protected` member of the same name are no longer taken for the same type.
+- `typeof E.A` of a `const enum` (TS2475), and `globalThis["nope"]` (TS7053).
+- `keyof P extends never ? A : B` waits while `P` is not known. Some errors are told only now because of it.
+
+### Known fault
+
+- **A build after an edit can leave an old call in a file that you did not edit**, `each.onInit()` where a build from nothing writes
+  `each:onInit()`. 0.1.0-alpha.6 has this too. There is no error, and a method that uses `this` then fails when the game runs. It takes
+  two interfaces that fit each other and write the same member once as a method and once as a property that holds a function, both in
+  one array or one `? :`, and an edit elsewhere that adds or removes an import or uses one of the two for the first time. With
+  `incremental` or `composite`, and in watch mode, roblox-ts leaves the old call too; without them it does not. Write the member the
+  same way in both interfaces, or delete `out/` and build again. The page "What is different, what is missing" has an example. It
+  goes with the fixed order of types that comes with TypeScript 7.1.
 
 ## 0.1.0-alpha.6
 
