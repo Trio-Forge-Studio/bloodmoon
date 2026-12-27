@@ -333,6 +333,19 @@ writes nothing back: two-way sync has to be off in the plugin. `pack` and `sourc
 `syncRules`, `globIgnorePaths`, `$attributes`, `$id` and the attributes that link instances.
 [`rojo.md`](rojo.md#how-far-it-is) says where they differ from Rojo on purpose.
 
+## The documentation
+
+`docs` prints the documentation of the installed version as Markdown, without network:
+
+```sh
+bloodmoon docs                    # all pages
+bloodmoon docs PAGE               # one page; PAGE#SECTION for a section of it
+bloodmoon docs TS2322             # what it says of an error code, a lint rule or an option
+bloodmoon docs search WORDS       # the sections that contain all the words
+```
+
+It ends with 0 when it found something, 1 when it did not, and 2 for a usage it does not know.
+
 ## Problems
 
 As in roblox-ts, a project's problems go to stdout; those of a single file go to stderr, since its
