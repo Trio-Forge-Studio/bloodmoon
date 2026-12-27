@@ -816,7 +816,10 @@ same, also in its spaces.
 
 ## Adding a rule
 
-For one of our own, which no plugin has, `lint/speed.blood` is the group, and its examples are in `lint/speed_tests.blood`. For the others:
+For one of our own, which no plugin has, `lint/speed.blood` is the group, and its examples are in `lint/speed_tests.blood`. A new place
+where the Luau does something else than the TypeScript says is a case of `bloodmoon/no-miscompiled`: a function in a `lint/miscompiled_*.blood`
+that `lint/no_miscompiled.blood` calls, with its examples in `lint/no_miscompiled_tests.blood` and the proof in a
+`golden/miscompiled_*.ts`, which `node golden/run.mjs miscompiled` runs beside JavaScript. For the others:
 
 1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
    `node oracle-lint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their
