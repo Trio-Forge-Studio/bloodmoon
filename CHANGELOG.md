@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.9
+
+### New
+
+- `bloodmoon lint` has its first two rules about Roblox, as warnings: `bloodmoon/no-random-past-end` for `maps[math.random(0, maps.size())]`,
+  which is sometimes `undefined`, and `bloodmoon/no-find-abstract-class` for `FindFirstChildOfClass("BasePart")`, which never finds
+  anything.
+
 ## 0.1.0-alpha.8
 
 The documentation now comes with the program, for you and for coding agents. Specs that you leave out of the game still run, and
