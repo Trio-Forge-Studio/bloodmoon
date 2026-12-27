@@ -28,7 +28,7 @@ enum E { NaN = 5, B = NaN } print(E.B);
 declare const Infinity: number; enum E { A = Infinity } print(E.A);
 const o = { Infinity: 1, NaN: 2 }; print(o.Infinity, o["NaN"]); const { Infinity: x, NaN: y } = o; print(x, y);
 const o = { [1 / 0]: 1 }; print(o); const n: string = o;
-type T = { [K in "Infinity" | "NaN" | "a"]: K }; const t: 1 = undefined! as T; type K = keyof { Infinity: 1; "-Infinity": 2; "-1": 3; 1: 4 }; const k: 1 = undefined! as K; // wording: the order of the keys
+type T = { [K in "Infinity" | "NaN" | "a"]: K }; const t: 1 = undefined! as T; type K = keyof { Infinity: 1; "-Infinity": 2; "-1": 3; 1: 4 }; const k: 1 = undefined! as K;
 const o: { "-1": number; "-Infinity": 1; "1.50": 1; "1e-7": 2; "0.0000001": 3; Infinity: 4 } = 1;
 type A = Record<number, string>; const a: A = { Infinity: "x", "-Infinity": "y" }; const b: A = { NaN: 1 };
 class C { [n: number]: string; Infinity = 1; "NaN" = 2; "-Infinity"() {} static Infinity = 1; }
@@ -40,7 +40,7 @@ type X = { [n: number]: 1; Infinity: 1 }[number]; type Y = { Infinity: 1; 1: 2 }
 interface L { length: number; [n: number]: string } const l: L = { length: 1, Infinity: "a" }; print(l);
 const t: [number, string] = [1, "a"]; t["Infinity"]; t["0"]; t["NaN"]; t["1.5"]; t["-1"];
 const a = { "1": 1, 2: 2, '3': 3, "-4": 4, [-5]: 5, [6]: 6, ["7"]: 7, 0x8: 8, 1e21: 9, "a": 10 }; const n: string = a; const m: typeof a = {}; m[1]; m["-4"];
-type T = Record<1 | "2" | -3 | "-4", 5>; const t: string = undefined! as T; const p: string = undefined! as Pick<{ "1": 1; "2": 2; "-3": 3; 4: 4 }, "1" | 4>; const q: T = { 1: 5 }; type M = { [K in keyof { "1": 1; 2: 2 }]: K }; const r: string = undefined! as M; // wording: the order of the keys
+type T = Record<1 | "2" | -3 | "-4", 5>; const t: string = undefined! as T; const p: string = undefined! as Pick<{ "1": 1; "2": 2; "-3": 3; 4: 4 }, "1" | 4>; const q: T = { 1: 5 }; type M = { [K in keyof { "1": 1; 2: 2 }]: K }; const r: string = undefined! as M;
 class C { "1" = 1; 2 = 2; "-3"() {} } const c: { 4: 1 } = new C(); const d: string = { ...new C() };
 interface I { "1": 1; 2(): void; "-3"?: 3 } const i: I = {}; const j: { [K in keyof I]: 1 } = {}; const s: string = undefined! as Partial<I>;
 enum E { "1a", A = 1 } const e: string = { [E.A]: 1 }; const f: string = { [E["1a"]]: 1 }; const g: Record<E, 1> = {};

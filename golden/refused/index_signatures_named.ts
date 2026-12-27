@@ -42,3 +42,29 @@ class Base { foo = 1 } class Derived extends Base { bar = 1 } interface A { [x: 
 class Base { foo = 1 } class Derived extends Base { bar = 1; baz = 1 } interface A { [x: number]: Derived } class B implements A { [x: string]: Base }
 const a: 0 = -0; const b: 0 | 1 = -0; type T = -0; const c: 1 = undefined! as T; const d: 1 = -0; enum E { A = -0 } const e: 1 = E.A; const o = { 0: "a" }; const s: string = o[-0]; const t: [string] = ["a"]; print(t[-0]);
 const o: { [k: string]: 0 } = { a: -0 }; let x = -0; const y: 1 = x; const z = -0; const w: 1 = z; print(-0, 1 / -0); function f(n: 0 | -1) { return n; } f(-0); f(-1); f(-2);
+interface P { a: 1; b: 2 } interface Q { a: 1; b: 3 } interface R { a: 1; c: 3 } class A { [k: string]: P; } class B extends A { [k: string]: Q; } class C extends A { [k: string]: R; }
+interface P { a: 1; b: 2 } interface Q { z: 1 } class A { [k: string]: P; } class B extends A { [k: string]: Q; } class C extends A { [k: string]: string; } class D extends A { [k: string]: () => void; }
+class A { [k: string]: string | number; } class B extends A { [k: string]: boolean; } class C extends A { [k: string]: 1 | undefined; } class D extends A { [k: string]: { a: 1 }; }
+class A { [k: string]: { a: string }; } class B extends A { [k: string]: { a: number }; } class C extends A { [k: string]: { b: number }; } class D extends A { [k: string]: { a?: string }; }
+class A { [k: string]: () => string; } class B extends A { [k: string]: () => number; } class C extends A { [k: string]: (a: number) => string; } class D extends A { [k: string]: { a: 1 }; }
+class A { [k: string]: string[]; } class B extends A { [k: string]: number[]; } class C extends A { [k: string]: { a: 1 }; } class D extends A { [k: string]: [number]; }
+class A { [k: string]: "a" | "b"; } class B extends A { [k: string]: "c"; } class C extends A { [k: string]: string; } class D extends A { [k: number]: 5; } class E { [k: number]: "x"; } class F extends E { [k: number]: "y"; } class G extends E { [k: string]: "y"; }
+class A { [k: string]: { b: { c: string } }; } class B extends A { [k: string]: { b: { c: number } }; } class C extends A { [k: string]: { b: {} }; } class D extends A { [k: string]: Record<string, 1>; }
+class A<T> { [k: string]: T; } class B extends A<string> { [k: string]: 1; } class C<U> extends A<U> { [k: string]: 1; } class D<U extends string> extends A<U> { [k: string]: string; } class E<U> extends A<string> { [k: string]: U; }
+class M { private x = 1; } class N { private x = 1; } class A { [k: string]: M; } class B extends A { [k: string]: N; } class C extends A { [k: string]: { y: 1 }; } class A2 { [k: string]: { a: 1, b: 1, c: 1 }; } class B2 extends A2 { [k: string]: { d: 1 }; }
+class A { [k: string]: string; a = ""; } class B extends A { [k: string]: number; a = 1; } class C extends A { b = 1; }
+interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } interface A { [k: string]: P; } class C implements A { [k: string]: R; }
+interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } class A { [k: string]: P; } class C implements A { [k: string]: R; }
+interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } class A { [k: string]: P; } class C extends A { [k: string]: R; }
+interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } interface A { [k: string]: P; } interface C extends A { [k: string]: R; }
+class P { a = 1; b = 2 } class R { a = 1; c = 3 } class A { [k: string]: P; } class C extends A { [k: string]: R; }
+class P { a = 1; b = 2 } class R { a = 1; c = 3 } class A { [k: string]: P; } class C implements A { [k: string]: R; }
+interface A { [k: string]: { a: 1, b: 1, c: 1 }; } class B implements A { [k: string]: { d: 1 }; } class D implements A { [k: string]: string; } class E implements A { [k: string]: 1; }
+interface A { [k: string]: { b: { c: string } }; } class B implements A { [k: string]: { b: { c: number } }; } class C implements A { [k: string]: { b: {} }; } class D implements A { [k: string]: Record<string, 1>; }
+interface A { [k: string]: string[]; } class B implements A { [k: string]: number[]; } class C implements A { [k: string]: { a: 1 }; } class D implements A { [k: string]: [number]; }
+interface A { [k: string]: string | number; } class B implements A { [k: string]: boolean; } class C implements A { [k: string]: 1 | undefined; } class D implements A { [k: string]: { a: 1 }; }
+interface A<T> { [k: string]: T; } class B implements A<string> { [k: string]: 1; } class C<U> implements A<U> { [k: string]: 1; } class E<U> implements A<string> { [k: string]: U; }
+interface P { a: { b: { c: 1 } } } interface R { a: { b: { d: 3 } } } interface A { p: P; q: P; [k: string]: P; } class C implements A { p!: P; q!: P; [k: string]: R; }
+interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } interface A { x: P } class Z { x!: R } class C extends Z implements A { }
+interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } class A { x!: P } class Z { x!: R } class C extends Z implements A { } class Y { static x: P } class X extends Y { static x: R }
+interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } interface A { x: { y: P } } class Z { x!: { y: R } } class C extends Z implements A { } class D implements A { x!: { y: R } }
