@@ -11,10 +11,21 @@ namespace project
 pub enum Grouped {
     /// Every file was lowered. In the order they were asked for.
     Done(Vec<Lowered>)
-    /// Something is wrong. The checker has checked every file.
-    Checked(check.Checker)
-    /// Something is wrong, but it was found too late for a checker to go on.
+    /// Something is wrong: what one checker would say, and the files before the first wrong one, lowered.
+    Wrong(Vec<check.Diag>, Vec<Lowered>)
+    /// Something is wrong, and only one checker can tell what is to be said.
     Anew
+}
+
+/// What the groups from one on made.
+priv struct Worked {
+    files: Vec<Lowered>
+    /// By group: what its checker said.
+    said: Vec<Vec<check.Diag>>
+    /// How many groups said something that is said once for a program.
+    once: u64 = 0
+    /// Whether a checker gave up where another may not, having worked out other things before.
+    gave_up: bool = false
 }
 
 pub struct Lowered {
@@ -46,10 +57,20 @@ pub fn Options.takes_all(o: Options, some: u64, all: u64) -> bool { if o.cores >
 
 /// What the tasks tell each other.
 priv struct Signals {
-    /// Something is wrong with the program.
-    is_wrong: std.sync.Atomic<bool>
-    /// Counts the groups after the first that are not checked yet.
-    others: std.sync.Latch
+    /// Where the first file with an error is, in the order they are lowered, as far as is known.
+    first: std.sync.Atomic<u64>
+}
+
+/// No file is wrong.
+const NEVER: u64 = 1 << 60
+
+priv fn Signals.note_wrong(s: Signals, at: u64) {
+    let known = s.first.load(.Acquire)
+    while at < known {
+        let (was, is_done) = s.first.compare_exchange(known, at, .AcqRel, .Acquire)
+        if is_done { return }
+        known = was
+    }
 }
 
 /// What every task reads.
@@ -114,7 +135,7 @@ pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, 
     let c = check.start(p.ast)
     // Every group would have a copy.
     c.b.forget_files()
-    let s = Signals { is_wrong: std.sync.Atomic.new(false), others: std.sync.Latch.new(groups.len() - 1) }
+    let s = Signals { first: std.sync.Atomic.new(NEVER) }
     let job = Job { router: router.clone(), groups: move groups, order: order.clone(), options: options.clone() }
     let out = first_of(p, job, move c, s, w)
     .Some(move out)
@@ -122,22 +143,43 @@ pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, 
 
 /// Works on the first group, while tasks work on the others.
 priv fn first_of(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwatch) -> Grouped needs { std.tasks.Tasks, std.sys.Clock } {
-    let next = std.sync.Mutex.new(Option.Some(c.twin()))
-    let out = scope {
-        let rest = fork { take_over(p, job, 1, next, s, w) }
-        let own = lead(p, job, move c, s, w)
-        let more = std.tasks.Task.join_ok(move rest)
-        match move own {
-            .Done(files) => if s.is_wrong.load(.Acquire) { Grouped.Anew } else { in_order(job, move files, move more) }
-            other => other
+    let all = follow_all(p, job, 0, move c, s, w)
+    let first = s.first.load(.Acquire)
+    if first == NEVER { return in_order(job, move all.files) }
+    if all.gave_up || all.once > 1 { return .Anew }
+    let said = joined(all.said)
+    // An error of one group can be what a comment in a file of another waits for.
+    if first_wrong(p, job, said) != first { return .Anew }
+    .Wrong(move said, move all.files)
+}
+
+/// What the groups said, each error once.
+priv fn joined(all: Vec<Vec<check.Diag>>) -> Vec<check.Diag> {
+    let out: Vec<check.Diag> = []
+    let seen: Set<str> = Set.new()
+    for said in all {
+        for d in said {
+            let span = d.span ?? (0, 0)
+            if seen.insert("${d.node} ${d.code} ${span.0} ${span.1} ${d.text}") { out.push(d.clone()) }
         }
     }
-    let _ = std.sync.Mutex.into_inner(move next)
+    out.sort_by { x, y => x.node.cmp(y.node) }
     out
 }
 
-priv fn in_order(job: Job, move files: Vec<Lowered>, move more: Vec<Lowered>) -> Grouped {
-    files.append_move(move more)
+/// Where the first wrong file is, now that all is said. What is not lowered comes before all else.
+priv fn first_wrong(p: Program, job: Job, said: Vec<check.Diag>) -> u64 {
+    let place: Map<u64, u64> = Map.new()
+    for n in 0..job.order.len() { place.insert(job.order[n], n) }
+    let first = NEVER
+    for i in 0..p.ast.files.len() {
+        let at = place.lookup(i) ?? 0
+        if at < first && report.before_lowering(p.ast, i, said, job.options.comment_directives || !p.order.contains(i)).len() > 0 { first = at }
+    }
+    first
+}
+
+priv fn in_order(job: Job, move files: Vec<Lowered>) -> Grouped {
     let at: Map<u64, u64> = Map.new()
     for n in 0..files.len() { at.insert(files[n].file, n) }
     let out: Vec<Lowered> = []
@@ -148,85 +190,53 @@ priv fn in_order(job: Job, move files: Vec<Lowered>, move more: Vec<Lowered>) ->
     .Done(move out)
 }
 
-/// Checks and lowers the first group, or checks everything once something is wrong.
-priv fn lead(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwatch) -> Grouped needs { std.sys.Clock } {
-    let own = job.groups[0].clone()
-    let all = checked_in_turn(p.ast, job.order)
-    // How many files of `all` are done.
-    let next: u64 = 0
-    for i in own {
-        let from = w.now()
-        c.check_file(p.ast, i)
-        w.stop(i, from)
-        next += 1
-        if s.is_wrong.load(.Acquire) { break }
-    }
-    if finds(p, c) { s.is_wrong.store(true, .Release) } else if !s.is_wrong.load(.Acquire) { s.others.wait() }
-    if s.is_wrong.load(.Acquire) {
-        for i in all[next..] {
-            let from = w.now()
-            c.check_file(p.ast, i)
-            w.stop(i, from)
-        }
-        c.complete(p.ast, all)
-        return .Checked(move c)
-    }
-    c.complete(p.ast, own)
-    if is_faulty(p, job, c, 0) {
-        s.is_wrong.store(true, .Release)
-        return .Anew
-    }
-    .Done(lower_all(p, job, 0, move c, s, w))
-}
-
 /// Works on the groups from `at` on. A task cannot be given a checker, only find one in `held`.
-priv fn take_over(p: Program, job: Job, at: u64, held: std.sync.Mutex<Option<check.Checker>>, s: Signals, w: Stopwatch) -> Vec<Lowered> needs { std.tasks.Tasks, std.sys.Clock } {
-    let .Some(c) = held.with { mut h => std.mem.replace(mut h, .None) } else { return [] }
+priv fn take_over(p: Program, job: Job, at: u64, held: std.sync.Mutex<Option<check.Checker>>, s: Signals, w: Stopwatch) -> Worked needs { std.tasks.Tasks, std.sys.Clock } {
+    let .Some(c) = held.with { mut h => std.mem.replace(mut h, .None) } else { return Worked { files: [], said: [] } }
     follow_all(p, job, at, move c, s, w)
 }
 
 /// Works on the group at `at` itself, and leaves those after it to other tasks.
-priv fn follow_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Vec<Lowered> needs { std.tasks.Tasks, std.sys.Clock } {
+priv fn follow_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Worked needs { std.tasks.Tasks, std.sys.Clock } {
     if at + 1 == job.groups.len() { return follow(p, job, at, move c, s, w) }
     let next = std.sync.Mutex.new(Option.Some(c.twin()))
     let out = scope {
         let rest = fork { take_over(p, job, at + 1, next, s, w) }
         let out = follow(p, job, at, move c, s, w)
-        out.append_move(std.tasks.Task.join_ok(move rest))
+        let more = std.tasks.Task.join_ok(move rest)
+        out.once += more.once
+        out.gave_up = out.gave_up || more.gave_up
+        out.files.append_move(move more.files)
+        out.said.append_move(move more.said)
         out
     }
     let _ = std.sync.Mutex.into_inner(move next)
     out
 }
 
-/// Checks and lowers the group at `at`, unless something is wrong.
-priv fn follow(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Vec<Lowered> needs { std.sys.Clock } {
-    let stops = for i in job.groups[at] {
-        if s.is_wrong.load(.Acquire) { break true }
+/// Checks the group at `at`, and lowers its files up to the first wrong one of the program.
+priv fn follow(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Worked needs { std.sys.Clock } {
+    for i in job.groups[at] {
         let from = w.now()
         c.check_file(p.ast, i)
         w.stop(i, from)
-    } else {
-        false
     }
-    if !stops {
-        if !finds(p, c) { c.complete(p.ast, job.groups[at]) }
-        if is_faulty(p, job, c, at) {
-            s.is_wrong.store(true, .Release)
-            stops = true
-        }
-    }
-    s.others.count_down()
-    if stops { [] } else { lower_all(p, job, at, move c, s, w) }
+    c.complete(p.ast, job.groups[at])
+    note_first(p, job, c, at, s)
+    let said = c.diags.clone()
+    let once: u64 = if c.f.half_settled.len() + c.f.own_promises.len() > 0 { 1 } else { 0 }
+    let gave_up = c.ops.too_deep > 0
+    Worked { files: lower_all(p, job, at, move c, s, w), said: [move said], once, gave_up }
 }
 
 priv fn lower_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Vec<Lowered> needs { std.sys.Clock } {
     let out: Vec<Lowered> = []
     let own: Set<u64> = Set.new()
     for i in job.groups[at] { let _ = own.insert(i) }
-    for i in job.order {
+    for n in 0..job.order.len() {
+        let i = job.order[n]
         if !own.contains(i) { continue }
-        if s.is_wrong.load(.Acquire) { return [] }
+        if n >= s.first.load(.Acquire) { break }
         let from = w.now()
         let done = lower.file(move c, p.ast, i, job.router.place(p.ast, i, job.options))
         w.stop(i, from)
@@ -236,23 +246,25 @@ priv fn lower_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signa
     out
 }
 
-/// Whether `c` found an error so far that no comment silences.
-priv fn finds(p: Program, c: check.Checker) -> bool { c.diags.any { d => is_heard(p, d) } }
-
 /// Whether an error is one that no comment silences.
 priv fn is_heard(p: Program, d: check.Diag) -> bool {
     // An unused `@ts-expect-error` counts once all errors are known.
     report.before_lowering(p.ast, p.ast.file_of(d.node), [d.clone()], true).any { it => it.code != 2578 }
 }
 
-/// Whether the group at `at` leads to an error, now that `c` is done with it.
-priv fn is_faulty(p: Program, job: Job, c: check.Checker, at: u64) -> bool {
+/// Notes the first file that the group at `at` finds wrong, now that `c` is done with it.
+priv fn note_first(p: Program, job: Job, c: check.Checker, at: u64, s: Signals) {
     let own: Set<u64> = Set.new()
     for i in job.groups[at] { let _ = own.insert(i) }
+    let place: Map<u64, u64> = Map.new()
+    for n in 0..job.order.len() { place.insert(job.order[n], n) }
     // The first group speaks for the files of no group.
     for i in 0..p.ast.files.len() {
         if !own.contains(i) && (at > 0 || p.ast.files[i].origin == syntax.Origin.Module) { continue }
-        if report.before_lowering(p.ast, i, c.diags, job.options.comment_directives || !p.order.contains(i)).len() > 0 { return true }
+        if report.before_lowering(p.ast, i, c.diags, job.options.comment_directives || !p.order.contains(i)).len() > 0 { s.note_wrong(place.lookup(i) ?? 0) }
     }
-    c.diags.any { d => !own.contains(p.ast.file_of(d.node)) && is_heard(p, d) }
+    for d in c.diags {
+        let i = p.ast.file_of(d.node)
+        if !own.contains(i) && is_heard(p, d) { s.note_wrong(place.lookup(i) ?? 0) }
+    }
 }

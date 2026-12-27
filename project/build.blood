@@ -550,7 +550,12 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             notes.join(wrong)
             return made
         }
-        .Some(.Checked(all)) => move all
+        .Some(.Wrong(said, files)) => {
+            say_wrong(p, order, mut before, said, files, site.options, is_part, mut wrong)
+            held.steps.files(notes, p, order, site.here, w)
+            wrong.settle()?
+            fail stop("a program that is wrong was not refused")
+        }
         // Those of a part are in the order roblox-ts compiles them in after this edit, as all are in a full build.
         _ => check_timed(p.ast, if is_part { order.clone() } else { checked_in_turn(p.ast, order) }, c.declares(), w)
     }
@@ -609,6 +614,26 @@ priv fn not_listed(p: Program, c: Config, path: str, mut wrong: Problems) {
     let .Some(spec) = p.asked.lookup(path) else { return wrong.say("error TS6307: $why") }
     let by = p.ast.files[p.ast.file_of(spec)].clone()
     wrong.at(by.path, by.text, p.ast.nodes[spec].start, p.ast.nodes[spec].end, 6307, why)
+}
+
+/// Says what groups found wrong, as the way with one checker does: the errors of every file, and up to the
+/// first wrong one what came of lowering.
+priv fn say_wrong(p: Program, order: Vec<u64>, mut before: Before, said: Vec<check.Diag>, files: Vec<Lowered>, options: Options, is_part: bool, mut wrong: Problems) {
+    let found = placed(said, mut wrong)
+    for i in 0..p.ast.files.len() {
+        if !is_part && !p.order.contains(i) { wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, true))) }
+    }
+    let at: Map<u64, u64> = Map.new()
+    for n in 0..files.len() { at.insert(files[n].file, n) }
+    for i in order {
+        let own = report.sorted(report.before_lowering(p.ast, i, found, options.comment_directives))
+        let is_told = own.len() > 0 && before.tell(p.ast.files[i].path, options, mut wrong)
+        if !is_told { wrong.add(p.ast, own) }
+        if !wrong.is_clear() { continue }
+        let .Some(n) = at.lookup(i) else { continue }
+        wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in files[n].diags]))
+        wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in files[n].warnings]))
+    }
 }
 
 /// Those of `found` that have a place. What every file lacks is said once, without one.
