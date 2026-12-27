@@ -50,11 +50,13 @@ and the Luau while you type. Tests that need the real Roblox run in Studio.
   type 'never'", and a value of type `Key` could be given to anything without an error. The Luau could be wrong too: `if (key)` ran for
   the key `0`, which is not true in TypeScript. In `type Longer = [...Pair, 5]` the elements of `Pair` were `any`. 0.1.0-alpha.2, 4, 6, 7
   and 8 have this fault. We did not try 3 and 5.
-<!-- Open: until #756 is on main. Not final: a changed `.d.ts` or `.json` file of the project itself may do the same. Then it goes to the top of this list. -->
-- **With Flamework, a build after the update of a package leaves no file old any more.** With `"incremental": true` or in watch mode, when the
-  type declarations of a package had changed, files that you did not edit could keep their old Luau, and new errors could go unreported.
-  0.1.0-alpha.4 to 0.1.0-alpha.8 have this fault. The first build with 0.1.0-alpha.9 puts such files right. With those versions, delete the output folder after such an update and build again,
-  and start `--watch` again too. Building a second time is not enough.
+<!-- Open: until #756 is on main, which brings a line of its own: keep one. Then it goes to the top of this list. -->
+- **With Flamework, a build no longer leaves files old after a change in a `.d.ts` or `.json` file.** With `"incremental": true` or in watch
+  mode, when a `.d.ts` file of the project, a `.json` file that the code imports or, after an update, the type declarations of a package had
+  changed, files that import it could keep their old Luau. After an update of a package, new errors could also go unreported.
+  0.1.0-alpha.8 has this fault, for packages every version since 0.1.0-alpha.4. The first build with 0.1.0-alpha.9 puts such files right.
+  With those versions, delete the output folder and build again. Without `incremental`, starting `--watch` again is enough. Building
+  once more is not.
 - A callback that may also be a plain value gets the types of its parameters, as `s` in `either(state, s => s.size())` with
   `either<V, C>(value: V, made: C | ((value: V) => C))`. It was the error TS7006.
 - A type with a name that joins `Uppercase`, `Lowercase`, `Capitalize`, `Uncapitalize` or `NoInfer` with others, as
