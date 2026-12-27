@@ -1,0 +1,137 @@
+namespace editor
+
+// What `bloodmoon lint` has to say of an open document: at once without types, and after a pause with them. Then also what a
+// build refuses in it.
+
+/// The project file whose sources have the file at `path`: the nearest one that names it, below a folder whose packages
+/// have the compiler's types. With its options. Nothing when there is none, as for the pages of a site beside a game.
+fn home_of(path: str) -> Option<(str, project.Ways)> needs { std.sys.Fs } {
+    if library.find_project(path) is .None { return .None }
+    let dir = rojo.parent(path)
+    loop {
+        let place = rojo.join(dir, "tsconfig.json")
+        if rojo.is_file(place) {
+            if (try project.named_files(place)).ok() is .Some(known) && known.0.contains(path) { return .Some((place, known.1.clone())) }
+        }
+        let up = rojo.parent(dir)
+        if up == dir || up == "." || up == "" { return .None }
+        dir = move up
+    }
+}
+
+/// The settings of the linter for the project file `place`.
+fn config_for(place: str) -> (settings.Settings, lint.Config) needs { std.sys.Fs } fails { settings.Bad } {
+    let told = settings.find(rojo.parent(place))?
+    let config = lint.config_of(told)?
+    (told, config)
+}
+
+/// What the rules without types find in `text`, or nothing while it does not parse: the rules would guess at what it
+/// means.
+fn seen_alone(path: str, text: str, ways: project.Ways, config: lint.Config) -> Option<Vec<lint.Finding>> {
+    if config.leaves(path) { return .Some([]) }
+    let origin: syntax.Origin = if path.ends_with(".d.ts") && !library.is_module(text) { .Global } else { .Module }
+    let a = syntax.parse_as(syntax.Ast.new(), path, text, origin) catch { syntax.Syntax { .. } => { return .None } }
+    ways.settle(mut a)
+    if a.problems.any({ p => p.code != lint.STRAY_INFER }) { return .None }
+    let c = check.start(a)
+    .Some(lint.file_alone(a, mut c, 0, config))
+}
+
+/// What was seen with types.
+struct Seen {
+    /// What the rules and the compilers say, or nothing when the file does not parse.
+    found: Option<Vec<lint.Finding>> = .None
+    /// How many errors of types Bloodmoon finds, which hide what a build refuses besides.
+    type_errors: u64 = 0
+    /// The keys of the files the program had, but for those of packages.
+    reached: Set<str> = Set.new()
+    notes: Vec<str> = []
+    /// What the user has to hear: what is wrong with the settings of the linter, and with the project.
+    warnings: Vec<str> = []
+    /// The Luau, when it was asked for.
+    made: Option<Made> = .None
+}
+
+/// What a build refuses in the file at `path`, and with `lints` what `bloodmoon lint` finds there.
+/// With `shows` also its Luau.
+fn seen_whole(mut w: project.Around, path: str, lints: bool, shows: bool) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    let out = Seen {}
+    if shows { out.made = no_luau("This file does not parse.") }
+    let rules: Option<(settings.Settings, lint.Config)> = .None
+    let aside: Vec<(str, str)> = []
+    if lints {
+        match try config_for(w.place) {
+            .Ok(both) => {
+                out.notes = both.1.notes.clone()
+                if !both.1.leaves(path) {
+                    if both.1.types_file(rojo.parent(w.place)) is .Some(one) { aside.push(one.clone()) }
+                    rules = .Some(both)
+                }
+            }
+            .Err(why) => out.warnings.push(why.text.clone())
+        }
+    }
+    let read = w.read(Map.new(), aside, .Some(path.clone()))?
+    if read.stops != "" { out.warnings.push(read.stops.trim_end().clone()) }
+    let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
+    for f in a.files { if !f.path.contains("/node_modules/") { out.reached.insert(rojo.key(f.path)) } }
+    let at = a.files.find_index({ f => f.path == path })
+    if at is .Some(i) && !a.problems.any({ p => p.file == i && p.code != lint.STRAY_INFER && !is_refusal(p.code) }) {
+        let checked: Vec<u64> = [i]
+        let hidden: Option<u64> = if aside.len() > 0 { a.files.find_index({ f => f.path == aside[0].0 }) } else { .None }
+        if hidden is .Some(h) { checked.push(h) }
+        let c = check.check_some(a, checked)
+        // The rules ask for types that nobody has looked at yet, and what they come upon is no error of a build.
+        let wrong = c.diags.clone()
+        let found: Vec<lint.Finding> = []
+        // The rules have no opinion on what does not parse.
+        if rules is .Some(both) && !a.problems.any({ p => p.file == i && is_refusal(p.code) }) {
+            let (told, config) = both.clone()
+            config.take_over(a, read)
+            let is_right = true
+            if hidden is .Some(h) {
+                config.settle_types(told, a, mut c, h) catch { settings.Bad { text } => {
+                    out.warnings.push(text.clone())
+                    is_right = false
+                } }
+            }
+            if is_right { found = lint.file(a, mut c, i, config) }
+        }
+        if read.leading is .Some(leading) {
+            let verdict = verdict_of(a, i, move c, wrong, leading, shows)
+            if shows { out.made = verdict.made.clone() }
+            out.type_errors = verdict.type_errors
+            found = with_refused(move found, verdict.refused)
+        } else if shows {
+            out.made = no_luau("The Rojo project does not say where this file goes.")
+        }
+        out.found = .Some(move found)
+    }
+    read.program.ast = move a
+    w.take_back(move read)
+    out
+}
+
+/// Those of `all` that `some` does not have.
+fn without(all: Vec<lint.Finding>, some: Vec<lint.Finding>) -> Vec<lint.Finding> { [f.clone() for f in all if !some.any({ s => s.start == f.start && s.end == f.end && s.name == f.name && s.text == f.text })] }
+
+/// `one` and `two`, by place.
+fn joined(one: Vec<lint.Finding>, two: Vec<lint.Finding>) -> Vec<lint.Finding> {
+    let all = one.clone()
+    all.append_cloned(two)
+    all.sort_by { x, y => x.start.cmp(y.start) }
+    all
+}
+
+/// The message that shows `found` in the document `uri`.
+fn shown(uri: str, version: i64, text: str, found: Vec<lint.Finding>) -> str {
+    let lines = Lines.of(text)
+    let all = [problem(lines, text, f) for f in found]
+    notice("textDocument/publishDiagnostics", "{\"uri\":${quoted(uri)},\"version\":$version,\"diagnostics\":[${std.text.join(all, ",")}]}")
+}
+
+fn problem(lines: Lines, text: str, f: lint.Finding) -> str {
+    let severity: u64 = if f.level == lint.Level.Warn { 2 } else { 1 }
+    "{\"range\":${lines.range(text, f.start.to_u64(), f.end.to_u64())},\"severity\":$severity,\"code\":${quoted(f.name)},\"source\":\"bloodmoon\",\"message\":${quoted(f.text)}}"
+}

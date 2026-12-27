@@ -1,5 +1,6 @@
 // node npm/release.mjs check VERSION   may this commit of main go out as VERSION? Reads, changes nothing
 // node npm/release.mjs publish DIR     publishes the packages that `pack.mjs --release` made in DIR
+// node npm/release.mjs notes VERSION   prints what CHANGELOG.md says of VERSION, for the release on GitHub
 //
 // `.github/workflows/release.yml` runs both: npm trusts that workflow, so there is no token here, and
 // npm notes with each package which commit and which run it is from. `$npm_config_registry` names another
@@ -40,21 +41,32 @@ async function hasFile(url) {
 	return answer.ok;
 }
 
+/** What CHANGELOG.md says of `version`. GitHub shows a line break in a release as one, so the lines of a paragraph are joined. */
+function notes(version) {
+	const part = fs.readFileSync(path.join(repo, "CHANGELOG.md"), "utf8").split(/^## /m).find(part => part.split(/\r?\n/)[0].trim() === version);
+	const news = part?.split(/\r?\n/).slice(1).join("\n").trim();
+	if (!news) stop(`CHANGELOG.md does not say what is new in ${version}`);
+	if (news.includes("<!--")) stop(`CHANGELOG.md still has an open question under ${version}`);
+	return news.replace(/([^\n])\n +(?![-*] )(?=\S)/g, "$1 ").replace(/([^\n#])\n(?=[^\s#>|*-])/g, "$1 ");
+}
+
 async function check(version) {
 	if (!/^\d+\.\d+\.\d+(-[a-z]+\.\d+)?$/.test(version ?? "")) stop(`${version} is no version such as 0.1.0-alpha.2`);
 	const read = file => fs.readFileSync(path.join(repo, file), "utf8");
 	if (!read("package.blood").includes(`    version: "${version}"\n`)) stop(`package.blood has another version than ${version}`);
 	if (!read("main.blood").includes(`const VERSION: str = "${version} (`)) stop(`main.blood has another version than ${version}`);
-	const news = read("CHANGELOG.md").split(/^## /m).find(part => part.split("\n")[0].trim() === version);
-	if (!news || news.split("\n").slice(1).join("").trim() === "") stop(`CHANGELOG.md does not say what is new in ${version}`);
+	notes(version);
 
-	const { GITHUB_REPOSITORY: on, GITHUB_SHA: commit, GITHUB_REF: ref, GITHUB_TOKEN: token } = process.env;
+	const { GITHUB_REPOSITORY: on, GITHUB_SHA: commit, GITHUB_REF: ref, GITHUB_TOKEN: token, GITHUB_API_URL: api = "https://api.github.com" } = process.env;
 	if (ref !== "refs/heads/main") stop(`a release is made from main, not from ${ref}`);
-	const answer = await fetch(`https://api.github.com/repos/${on}/commits/${commit}/check-runs?per_page=100`, { headers: { authorization: `Bearer ${token}` } });
+	const answer = await fetch(`${api}/repos/${on}/commits/${commit}/check-runs?per_page=100`, { headers: { authorization: `Bearer ${token}` } });
 	if (!answer.ok) stop(`GitHub answers ${answer.status} when asked for the checks of ${commit}`);
 	const runs = (await answer.json()).check_runs.filter(r => r.app.slug === "github-actions");
 	for (const job of JOBS) {
-		const last = runs.filter(r => r.name === job).sort((a, b) => b.id - a.id)[0];
+		const all = runs.filter(r => r.name === job).sort((a, b) => b.id - a.id);
+		// What the merge queue has checked is this very commit. The push to `main` leaves out two of the jobs then,
+		// and GitHub has them as skipped beside the queue's. That says nothing, for or against.
+		const last = all.find(r => r.conclusion !== "skipped") ?? all[0];
 		if (last?.conclusion !== "success") stop(`"${job}" is not green on ${commit}, but ${last ? (last.conclusion ?? last.status) : "missing"}`);
 	}
 
@@ -132,7 +144,8 @@ async function publish(dir) {
 const [what, value] = process.argv.slice(2);
 if (what === "check") await check(value);
 else if (what === "publish" && value) await publish(path.resolve(value));
+else if (what === "notes" && value) console.log(notes(value));
 else {
-	console.error("usage: node npm/release.mjs check VERSION | publish DIR");
+	console.error("usage: node npm/release.mjs check VERSION | publish DIR | notes VERSION");
 	process.exit(2);
 }

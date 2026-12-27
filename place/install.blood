@@ -1,0 +1,157 @@
+namespace place
+
+// Our plugin in the folder where Roblox Studio looks for plugins: `bloodmoon studio`, and what `serve` does about it.
+
+/// The name of our plugin there. Nothing else in that folder is touched.
+const PLUGIN: str = "Bloodmoon.rbxm"
+
+/// What has the name of our plugin.
+priv enum Found {
+    Nothing
+    /// What is not ours, or cannot be read.
+    Strange
+    Ours { version: str, bytes: Vec<u8> }
+}
+
+/// `bloodmoon studio`: installs the plugin, removes it, or writes it to a file. Answers what was done.
+priv fn care_for_plugin(asked: Asked) -> str needs { std.sys.Fs, std.sys.Env } fails { Failed } {
+    let kit = Kit.new()
+    if asked.output == "" {
+        let dir = plugin_folder()?
+        return if asked.is_removal { remove_plugin(dir, mut kit)? } else { install_plugin(dir, asked.version, mut kit)? }
+    }
+    let to = asked.output.clone()
+    if !to.ends_with(".rbxm") { fail Failed { text: "the plugin is a model: the file should end in .rbxm, not $to" } }
+    let bytes = plugin_of(asked.version, mut kit)?
+    put_whole(to, bytes) catch { std.sys.IoError { kind, .. } => fail Failed { text: "cannot write $to: ${kind.message()}" } }
+    "Wrote the plugin for Studio, version ${asked.version}, to $to. It belongs in Studio's plugin folder: %LOCALAPPDATA%\\Roblox\\Plugins on Windows, ~/Documents/Roblox/Plugins on macOS."
+}
+
+/// Our plugin as a file.
+priv fn plugin_of(version: str, mut kit: Kit) -> Vec<u8> fails { Failed } {
+    studio.plugin_file(version, mut kit) catch { Wrong { text } => fail Failed { text: "cannot make the plugin: $text" } }
+}
+
+/// Puts our plugin of this version into the folder `dir`, whatever version of it is there.
+priv fn install_plugin(dir: str, version: str, mut kit: Kit) -> str needs { std.sys.Fs } fails { Failed } {
+    let path = "$dir/$PLUGIN"
+    let bytes = plugin_of(version, mut kit)?
+    let before = ""
+    match find_plugin(dir, mut kit)? {
+        .Nothing => {}
+        .Strange => fail Failed { text: strange(path) }
+        .Ours { version: other, bytes: old } => {
+            if old == bytes { return "The plugin for Studio is installed already, version $version: $path" }
+            before = " in the place of ${other}"
+        }
+    }
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        put_whole(path, bytes)?
+    } catch { std.sys.IoError { kind, .. } => fail Failed { text: "cannot write $path: ${kind.message()}" } }
+    "Installed the plugin for Studio, version $version$before: $path\nIf Studio is open, close it and open it again."
+}
+
+/// Takes our plugin out of the folder `dir`.
+priv fn remove_plugin(dir: str, mut kit: Kit) -> str needs { std.sys.Fs } fails { Failed } {
+    let path = "$dir/$PLUGIN"
+    match find_plugin(dir, mut kit)? {
+        .Nothing => return "The plugin is not installed: there is no $path"
+        .Strange => fail Failed { text: strange(path) }
+        .Ours { .. } => {}
+    }
+    std.sys.Fs.remove(path) catch { std.sys.IoError { kind, .. } => fail Failed { text: "cannot remove $path: ${kind.message()}" } }
+    "Removed the plugin for Studio: $path"
+}
+
+priv fn strange(path: str) -> str { "$path is not Bloodmoon's plugin, so it stays as it is. Remove it or give it another name" }
+
+/// What `serve` says of the plugin, or "". One of an older version is replaced by ours. Where Studio is not
+/// installed nothing is said, and nothing that goes wrong is more than a line.
+pub fn tend_plugin(version: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let dir = plugin_folder() catch { Failed { .. } => return "" }
+    if !rojo.is_dir(rojo.parent(dir)) { return "" }
+    refresh_plugin(dir, version)
+}
+
+priv fn refresh_plugin(dir: str, version: str) -> str needs { std.sys.Fs } {
+    let path = "$dir/$PLUGIN"
+    let kit = Kit.new()
+    let found = find_plugin(dir, mut kit) catch { Failed { text } => return "warning bloodmoon: $text" }
+    let .Ours { version: old, bytes } = found else {
+        return if found is .Nothing { "Studio does not have Bloodmoon's plugin yet. To install it: bloodmoon studio" } else { "warning bloodmoon: ${strange(path)}" }
+    }
+    // Another project may be served by a later version: that one stays.
+    if old != version && !is_before(old, version) { return "" }
+    let new = plugin_of(version, mut kit) catch { Failed { text } => return "warning bloodmoon: $text" }
+    if new == bytes { return "" }
+    put_whole(path, new) catch {
+        std.sys.IoError { kind, .. } => return "warning bloodmoon: Studio has version $old of Bloodmoon's plugin, and it cannot be replaced: ${kind.message()}. Close Studio, and then: bloodmoon studio"
+    }
+    "Replaced Bloodmoon's plugin in Studio, version $old, by version $version. If Studio is open, close it and open it again."
+}
+
+/// What has the name of our plugin in the folder `dir`. Ours has its version as an attribute.
+priv fn find_plugin(dir: str, mut kit: Kit) -> Found needs { std.sys.Fs } fails { Failed } {
+    let path = "$dir/$PLUGIN"
+    let bytes = std.sys.Fs.read(path) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .Nothing }
+            fail Failed { text: "cannot read $path: ${kind.message()}" }
+        }
+    }
+    let roots = binary.read(bytes, mut kit) catch { Wrong { .. } => return .Strange }
+    if roots.len() != 1 { return .Strange }
+    let .Some(.Attributes(all)) = roots[0].property("Attributes") else { return .Strange }
+    for a in all {
+        if a.name != "Version" { continue }
+        let .BinaryString(text) = a.value else { return .Strange }
+        let version = std.text.from_utf8_slice(text) catch { std.Malformed { .. } => return .Strange }
+        return .Ours { version: move version, bytes: move bytes }
+    }
+    .Strange
+}
+
+/// Writes a file that is there with all in it or not at all: Studio may look at its folder at any time. Until then it has a name
+/// that Studio does not take for a plugin.
+priv fn put_whole(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (process, count) = std.sys.Fs.temp_seed(PLUGIN)
+    let part = "$path.$process-$count.part"
+    try {
+        std.sys.Fs.write(part, bytes)?
+        std.sys.Fs.rename(part, path)?
+    } catch {
+        std.sys.IoError { kind, path: at } => {
+            let _ = try std.sys.Fs.remove(part)
+            fail std.sys.IoError { kind, path: at }
+        }
+    }
+}
+
+/// Whether the version `a` is older than `b`, in the order of npm: `0.1.0-alpha.9`, `0.1.0-alpha.10`, `0.1.0`.
+priv fn is_before(a: str, b: str) -> bool {
+    let (x, y) = (cut_version(a), cut_version(b))
+    match compare_parts(x.0, y.0) {
+        .Less => true
+        .Greater => false
+        .Equal => if x.1 == "" || y.1 == "" { x.1 != "" && y.1 == "" } else { compare_parts(x.1, y.1) is .Less }
+    }
+}
+
+/// The numbers of a version, and what follows the first `-`.
+priv fn cut_version(text: str) -> (str, str) {
+    let at = text.find("-") ?? text.len()
+    (text[..at].clone(), if at < text.len() { text[at + 1..].clone() } else { "" })
+}
+
+/// Compares what stands between the dots, numbers as numbers and before words.
+priv fn compare_parts(a: str, b: str) -> Ordering {
+    let (x, y) = (a.split("."), b.split("."))
+    for i in 0..std.num.min(x.len(), y.len()) {
+        let m = (try std.num.parse_u64(x[i])).ok()
+        let n = (try std.num.parse_u64(y[i])).ok()
+        let one = if m is .Some(p) && n is .Some(q) { p.cmp(q) } else if m.is_some() != n.is_some() { if m.is_some() { Ordering.Less } else { Ordering.Greater } } else { x[i].cmp(y[i]) }
+        if !(one is .Equal) { return one }
+    }
+    x.len().cmp(y.len())
+}

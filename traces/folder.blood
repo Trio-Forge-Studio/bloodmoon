@@ -1,0 +1,145 @@
+namespace traces
+
+// What a build with `--traces` writes for the game: a folder with the lines of its scripts, and the scripts that use them
+// (`traces/scripts.blood`).
+
+/// The name of that folder, and of its instance.
+pub const FOLDER: str = "traces"
+
+/// Lines as text: `STEP,CHANGE` for each place where the line of TypeScript is another one, how many lines of Luau after the
+/// last such place, which is left out for 1, and by how much. `count` is how many lines the Luau has: behind them nothing is known.
+pub fn Lines.packed(l: Lines, count: u64) -> str {
+    let out = ""
+    let number: u32 = 0
+    let line: u32 = 0
+    let all = l.from.clone()
+    all.push((count.to_u32() + 1, 0))
+    for one in all {
+        if out != "" { out.push(" ") }
+        if one.0 != number + 1 { out.push("${one.0 - number}") }
+        out.push(",${one.1.to_i64() - line.to_i64()}")
+        number = one.0
+        line = one.1
+    }
+    out
+}
+
+/// Marked Luau without its marks, and what they said, as [[Lines.packed]] has it.
+pub fn taken_out(marked: str) -> (str, str) {
+    let (luau, lines) = unmarked(marked)
+    let packed = lines.packed(luau.lines().len())
+    (move luau, move packed)
+}
+
+/// A script of the game.
+pub struct Script {
+    /// Its full name there.
+    pub name: str
+    /// The TypeScript, from the folder of the project on. "" for a name that several scripts have, as no error says which one it means.
+    pub path: str = ""
+    /// As [[Lines.packed]] has them.
+    pub lines: str = ""
+}
+
+/// How many bytes a module may have. Studio refuses the source of a module from 200,000 characters on.
+const MOST: u64 = 150000
+/// How many of the lines of one script go into one module, which has their names beside them.
+const PART: u64 = 100000
+/// How much a module is to have, more or less: it is sent to Studio whole when a line in it changes.
+const USUAL: u64 = 50000
+
+const HEAD: str = "-- Written by bloodmoon --traces: which line of TypeScript each line of Luau comes from.\nreturn {\n"
+const TAIL: str = "}\n"
+
+/// `text` as Luau writes it.
+priv fn quoted(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\0", "\\0")}\"" }
+
+/// What the modules say of `s`, cut so that each piece has room in one.
+priv fn Script.entries(s: Script) -> Vec<str> {
+    if s.path == "" { return ["\t{ ${quoted(s.name)} },\n"] }
+    let parts: Vec<str> = []
+    let from: u64 = 0
+    while from < s.lines.len() {
+        let to = std.num.min(from + PART, s.lines.len())
+        // Between two places.
+        while to < s.lines.len() && s.lines.byte(to) != ' ' { to -= 1 }
+        parts.push(s.lines[from..to].clone())
+        from = to
+    }
+    ["\t{ ${quoted(s.name)}, ${quoted(s.path)}, ${i + 1}, ${parts.len()}, \"${parts[i]}\" },\n" for i in 0..parts.len()]
+}
+
+/// The modules with the lines of `scripts`: a name for each, and its text. Which module a script is in hangs on its name and on how much
+/// there is in all, up to a power of two. So a build after an edit writes one of them again, seldom more.
+pub fn modules(scripts: Vec<Script>) -> Vec<(str, str)> {
+    let all = [s.clone() for s in scripts]
+    all.sort_by { x, y => x.name.cmp(y.name) }
+    let size: u64 = 0
+    for s in all { size += s.lines.len() + s.name.len() + s.path.len() }
+    let count: u64 = 1
+    while size > count * USUAL { count *= 2 }
+    let texts: Vec<Vec<str>> = [[HEAD.clone()] for _ in 0..count]
+    for s in all {
+        let at = std.hash.xxh64(std.bytes.of_str(s.name), 0) % count
+        for entry in s.entries() {
+            let last = texts[at].len() - 1
+            if texts[at][last].len() + entry.len() + TAIL.len() > MOST { texts[at].push("$HEAD$entry") } else { texts[at][last].push(entry) }
+        }
+    }
+    let out: Vec<(str, str)> = []
+    for i in 0..count {
+        for k in 0..texts[i].len() { out.push((if k == 0 { "${i + 1}" } else { "${i + 1}-${k + 1}" }, "${texts[i][k]}$TAIL")) }
+    }
+    out
+}
+
+/// The files of the folder, by their paths in it. `ext` is that of the project's Luau, and `always` is for `--traces all`.
+pub fn files(scripts: Vec<Script>, ext: str, always: bool) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("lines/${m.0}$ext", m.1.clone()) for m in modules(scripts)]
+    out.push(("back$ext", BACK.clone()))
+    out.push(("client.server$ext", CLIENT.clone()))
+    out.push(("client.meta.json", CLIENT_META.clone()))
+    out.push(("server.server$ext", if always { SERVER.replace("local ALWAYS = false", "local ALWAYS = true") } else { SERVER.clone() }))
+    out
+}
+
+test "lines are packed by how far each is from the last" {
+    let l = Lines { path: "a.ts", from: [(2, 1), (3, 3), (6, 2), (7, 0), (9, 12)] }
+    assert l.packed(9) == "2,1 ,2 3,-1 ,-2 2,12 ,-12"
+    assert (Lines {}).packed(0) == ",0"
+    assert taken_out("-- Compiled\n--@line 3 /a.ts\nlocal x = 1\n") == ("-- Compiled\nlocal x = 1\n", "2,3 ,-3")
+}
+
+/// A script with `count` places.
+priv fn long(name: str, count: u64) -> Script { Script { name: name.clone(), path: "src/$name.ts", lines: std.text.join([",1" for _ in 0..count], " ") } }
+
+test "no module is too large, and an edit changes one" {
+    let scripts = [long("Game.s$i", 900) for i in 0..400]
+    scripts.push(long("Game.large", 120000))
+    let made = modules(scripts)
+    assert made.len() > 16
+    let whole = ""
+    for m in made {
+        assert m.1.len() <= MOST && m.1.starts_with(HEAD) && m.1.ends_with(TAIL)
+        whole.push(m.1)
+    }
+    for s in scripts { assert whole.contains("\"${s.name}\", \"${s.path}\", 1, ") }
+    assert whole.contains("\"Game.large\", \"src/Game.large.ts\", 4, 4, \"")
+    scripts[7].lines.push(" ,2")
+    let after = modules(scripts)
+    assert after.len() == made.len()
+    assert [i for i in 0..made.len() if made[i] != after[i]].len() == 1
+    // The order that files come in does not matter.
+    scripts.reverse()
+    assert modules(scripts) == after
+}
+
+test "names are written as Luau has them" {
+    assert (Script { name: "a.\"b\\" }).entries() == ["\t{ \"a.\\\"b\\\\\" },\n"]
+}
+
+test "there is a script for each side" {
+    let names = [f.0.clone() for f in files([], ".luau", false)]
+    assert names == ["lines/1.luau", "back.luau", "client.server.luau", "client.meta.json", "server.server.luau"]
+    assert files([], ".luau", true)[4].1.contains("ALWAYS = true") && !files([], ".luau", false)[4].1.contains("ALWAYS = true")
+}

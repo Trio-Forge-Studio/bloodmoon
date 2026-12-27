@@ -1,0 +1,83 @@
+---
+title: bloodmoon lsp
+searchTitle: "bloodmoon lsp: the language server"
+description: "bloodmoon lsp is a language server for editors: it shows lint problems and build errors while you type, offers fixes, and formats Roblox TypeScript."
+---
+
+Runs a language server, which an editor starts. In Visual Studio Code, [the extension](/docs/integrations/editors/) does that for you.
+
+```sh
+npx bloodmoon lsp
+```
+
+It speaks the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) over standard input and output.
+
+## Set up your editor
+
+| Setting of the editor | Value |
+|---|---|
+| Command | `npx` |
+| Arguments | `bloodmoon`, `lsp` |
+| Folder | The folder of your project |
+| Languages | `typescript`, `typescriptreact` |
+
+On Windows, many editors cannot start `npx`, because it is a script. Use the program itself, with the argument `lsp`. If you installed Bloodmoon with npm, it is
+`node_modules/@rofoundry/bloodmoon-win32-x64/bloodmoon.exe`.
+
+We have only tried Visual Studio Code. If you use it with another editor, [tell us](/docs/report/) how it went.
+
+## Options
+
+An editor sends these as `initializationOptions`:
+
+| Option | Default | What it does |
+|---|---|---|
+| `lint` | `true` | `false` shows only what a build refuses |
+| `format` | `true` | `false` offers no formatting |
+| `typeErrors` | `false` | `true` tells the editor how many type errors a build would stop at, see [below](#count-the-type-errors) |
+
+## What it does
+
+| | |
+|---|---|
+| Problems while you type | Those of [`bloodmoon lint`](/docs/commands/lint/), and [what a build refuses](/docs/errors/#code-that-cannot-become-luau) |
+| Quick fixes | The fix of a problem, or a comment that disables the rule for that line. What a build refuses cannot be disabled |
+| Formatting | What [`bloodmoon fmt`](/docs/commands/fmt/) writes |
+| Luau | What a build writes for a file, [if the editor asks](#show-the-luau) |
+
+### Count the type errors
+
+With `typeErrors`, the server sends the notification `bloodmoon/typeErrors` each time the number changes for a file:
+
+```json
+{ "uri": "file:///home/ann/moon/src/shared/shop.ts", "count": 2 }
+```
+
+While a file has type errors, the server does not show what else a build refuses in it.
+
+### Show the Luau
+
+This is not part of the protocol, so your editor needs some code for it. Send the notification `bloodmoon/showLuau` with an open document:
+
+```json
+{ "uri": "file:///home/ann/moon/src/shared/shop.ts" }
+```
+
+The server answers with the notification `bloodmoon/luau`, at once and after each change:
+
+| Field | What it contains |
+|---|---|
+| `uri`, `version` | The document |
+| `text` | Its Luau |
+| `lines` | A list of `[line of Luau, line of TypeScript]`. From that line of Luau on, the code comes from that line of TypeScript. Both count from 1, and `0` means unknown |
+| `isChanged` | `true` if a transformer changes the file in a build, so that its Luau is different there |
+| `missing` | Why there is no Luau. Then `text`, `lines` and `isChanged` are not sent |
+
+It shows one document at a time. To stop, send `bloodmoon/showLuau` without `uri`.
+
+## Notes
+
+- **It does not report type errors.** They come from the TypeScript of your editor. With `typeErrors`, it only counts them.
+- **It writes no files.** Fixes and formatting are edits that you can undo.
+- **It ends with the editor.**
+- **It accepts `--stdio`**, which some editors add.

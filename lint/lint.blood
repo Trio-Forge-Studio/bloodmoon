@@ -2,13 +2,18 @@ namespace lint
 
 /// What the rules of `config` find in file `file`, in the order ESLint lists it: by place. What a
 /// comment silences is left out. `c` has checked the file, if it is a module.
-pub fn file(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> Vec<Finding> {
+pub fn file(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> Vec<Finding> { looked_over(a, mut c, file, config, a.files[file].origin == syntax.Origin.Module) }
+
+/// [[file]] without the rules that ask for types. `c` only has to know the names of the file, so that an editor can
+/// ask after each key.
+pub fn file_alone(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> Vec<Finding> { looked_over(a, mut c, file, config, false) }
+
+priv fn looked_over(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config, checked: bool) -> Vec<Finding> {
     let said = directives_of(a, file)
     // Where a comment silences all, ESLint may have something there that is off here, or that is not looked for:
     // those rules look too, and nobody hears of what they find.
     let is_asked = config.unused != Level.Off && said.names_none()
     let rules = config.rules_for(said, is_asked)
-    let checked = a.files[file].origin == syntax.Origin.Module
     let reach = Reach { lacks: config.lacks || said.sets.any({ s => is_elsewhere(s.0) && config.own_index(s.0) is .None }) || (is_asked && hides_from_compiler(a, file)) }
     if !checked {
         reach.skipped = [r.rule.about().name.clone() for r in rules if r.rule.about().typed]
@@ -22,7 +27,7 @@ pub fn file(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> V
     let twice = [r.rule.about().twice for r in rules]
     let narrow = [i for i in 0..rules.len() if rules[i].rule.about().also_narrow]
     let some_late = late.contains(true) || twice.contains(true)
-    let l = Look { file, rules: move rules, scopes: config.scopes.clone() }
+    let l = Look { file, checked, rules: move rules, scopes: config.scopes.clone(), optimized_loops: config.optimized_loops, home: config.homes.lookup(a.files[file].path) ?? [], is_whole: config.is_whole, on_server: config.on_server.contains(a.files[file].path) }
     // Rules look at each node before those inside it, as ESLint walks, and the late ones after them:
     // then the node is here a second time.
     let left: Vec<(u32, bool)> = [(a.files[file].root, false)]

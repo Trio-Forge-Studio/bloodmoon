@@ -40,18 +40,23 @@ Two parts, in `place/serve/`, that know little of each other:
 - **The session** holds the tree of instances as Studio should have it, and a list of changes with a number each.
   It says which change a build of the compiler ended with, and which change each listener has had. It knows
   nothing of HTTP. Whoever has new contents for some files tells it, from the disk or from memory.
-- **A door** speaks to one kind of plugin. The first and only one now is Rojo's protocol, version 5: MessagePack
-  over HTTP, and a WebSocket for the changes. What it hands out is read from the session.
+- **The door** (`door.blood`) has the port and the connections, and two protocols on them. One is Rojo's, version 5: MessagePack
+  over HTTP, and a WebSocket for the changes. The other is that of our own plugin, under `/bloodmoon`, in `place/serve/own/`
+  ([studio.md](studio.md)). What they hand out is read from the session.
 
-A plugin that answers "build 42 is applied" needs a second door, and nothing else. Rojo's plugin says
+Our plugin answers which change is applied, and the session knows by that which build runs in Studio. Rojo's plugin says
 nothing of the kind: with it, a session knows what was sent, not what was applied.
 
 **New contents come in by one function**, `place.serve.changed(paths, handed, shown, door)` in `feed.blood`: these files have
 changed, been made or gone. It reads the smallest parts of the tree that can tell (`spot.blood`), puts them in,
-and wakes the door. Without paths it reads the whole project. It reads through `std.sys.Fs` alone, so the
+and wakes the door. Without paths it reads the whole project, and the door goes on answering meanwhile. What came of
+that is thrown away when something else changed before it was done; after three such times everybody waits for it. It reads through `std.sys.Fs` alone, so the
 compiler can give contents that are not on the disk yet with a layer of it. `serve` calls it when the system tells
-of a change and files have stayed as they are for 10 ms, 50 ms when something is gone or empty; and every 10 seconds
-without one, for places the system cannot tell of.
+of a change and files have stayed as they are for 10 ms, 50 ms when something is gone or empty; and for
+the whole project every 10 seconds, for places the system cannot tell of.
+
+A changed file leaves nothing behind for good: contents that no node and no kept change has any more are forgotten, and the
+changes kept for a plugin that comes back are at most 1,000, holding at most 64 MB.
 
 **`bloodmoon -w --serve`** (`live.blood`, `place/serve/live.blood`) is both programs in one, with `--port`, `--address` and
 `--allowed-hosts`. The compiler runs as it does without `--serve`, but each build over a layer of `std.sys.Fs`, `Passing`,
@@ -176,7 +181,7 @@ A build that asks for none of this does none of it: no thread, no socket, no dat
 | `place/binary/` | `.rbxl` and `.rbxm`, and the attributes in them |
 | `place/xml/` | `.rbxlx` and `.rbxmx` |
 | `place/files/` | From a project file to a tree of instances; the sourcemap |
-| `place/serve/` | The session and Rojo's protocol |
+| `place/serve/` | The session and Rojo's protocol; that of our own plugin in `own/` |
 | `rojo/` | Project files as the compiler needs them: where a module is in Roblox |
 | `golden/place/` | Projects, and what Rojo makes of each |
 | `oracle-rojo/` | Fetches Rojo and runs it, to compare |
@@ -201,7 +206,7 @@ bytes of a binary file are others, as they come from another LZ4.
 Studio yet.
 
 `-w --serve` sends what a build writes. `node oracle-rojo/live.mjs PROGRAM` holds it to `serve`, with edits that come at bad
-moments. Nothing under "Later, or not at all" is there yet.
+moments, and `node oracle-rojo/own.mjs PROGRAM` holds `serve` to what our own plugin needs. Nothing under "Later, or not at all" is there yet.
 
 `node oracle-rojo/compare.mjs PROGRAM FOLDER...` holds a program to Rojo over all the projects in some folders, and
 `node oracle-rojo/models.mjs --tool PROGRAM` over models and places in both formats.

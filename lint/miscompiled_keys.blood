@@ -1,0 +1,170 @@
+namespace lint
+
+// JavaScript takes the keys 16 and "16" for one. A table of Luau has a place for each, and roblox-ts writes a key as it
+// stands. So a key that is written one way and read the other gives nil.
+
+/// Whether the literal `id` is a string that is a number as JavaScript writes one, or that number itself: true for the
+/// string. Nothing for all other keys.
+priv fn is_text_key(a: syntax.Ast, id: u32) -> Option<bool> {
+    match a.nodes[id].data {
+        .Computed(inner) => is_text_key(a, bare(a, inner))
+        .Num(_) => .Some(false)
+        .Str(raw) | .TplText(raw) => {
+            let text = syntax.cooked(raw)
+            if text == "" || text.byte(0) < '0' || text.byte(0) > '9' { return .None }
+            let .Some(value) = syntax.number_value(text) else { return .None }
+            if syntax.number_text(value) == text { .Some(true) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+/// `names[16]` where `names` is the object `{ "16": ... }`, or the other way round.
+pub fn Look.other_key(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let .Index { object, index, .. } = a.nodes[id].data else { return }
+    let at = bare(a, index)
+    let .Some(is_text) = is_text_key(a, at) else { return }
+    if !(write_to(a, id) is .None) { return }
+    let .Some(key) = key_apart(a, c, id, object, at, is_text) else { return }
+    let now = if a.nodes[key].data is .Computed(inner) { a.text(bare(a, inner)) } else { a.text(key) }
+    l.report(a, at, two_keys(now), instead(a, at, now))
+}
+
+priv fn two_keys(now: str) -> str { "Luau does not take a number and the string of it for the same key, so this is nil. The key is written as $now: read it by that." }
+
+/// `const { 16: name } = names`, by the same.
+pub fn Look.other_key_out(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let .Decl { name, init: .Some(init), .. } = a.nodes[id].data else { return }
+    let .ObjPat(items) = a.nodes[name].data else { return }
+    for i in items {
+        let .PatItem { key: .Some(at), .. } = a.nodes[i].data else { continue }
+        let .Some(is_text) = is_text_key(a, at) else { continue }
+        let .Some(literal) = literal_of(a, c, init) else { return }
+        let .Some(key) = key_in(a, literal, at, is_text) else { continue }
+        if !is_changed(a, c, init) { l.report(a, at, two_keys(a.text(key)), .None) }
+    }
+}
+
+/// `{ "16": ... }` where only a number can be asked for: `const names: Record<number, string> = { "16": "a" }`.
+pub fn Look.text_for_number(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let key = match a.nodes[id].data {
+        .Prop { key, .. } | .MethodDef { key, .. } => key
+        _ => { return }
+    }
+    if is_text_key(a, key) != Option<bool>.Some(true) || is_pattern(a, a.parent(id)) { return }
+    let .Some(name) = property_name(a, key) else { return }
+    let .Some(asked) = asked_of(mut c, a, a.parent(id)) else { return }
+    let ty = c.non_null(asked)
+    if c.t.is_union(ty) || c.t.is_any(ty) { return }
+    let by = c.indexes_of(a, ty)
+    if !by.any({ i => i.key == check.NUM }) || by.any({ i => i.key != check.NUM }) || c.prop_names(a, ty).any({ p => p.name == name }) { return }
+    l.report(a, key, "Luau does not find this key by the number $name, since it is a string here. Write it without the quotes.", .None)
+}
+
+/// The key that the read `id` of `object` means, when that is written the other way than `at`.
+priv fn key_apart(a: syntax.Ast, c: check.Checker, id: u32, object: u32, at: u32, is_text: bool) -> Option<u32> {
+    if literal_of(a, c, object) is .Some(literal) {
+        let .Some(key) = key_in(a, literal, at, is_text) else { return .None }
+        return if is_changed(a, c, object) { .None } else { .Some(key) }
+    }
+    let .Some(decl) = c.node_prop.lookup(id) else { return .None }
+    let key = match a.nodes[decl].data {
+        .CField { key, .. } | .CMethod { key, .. } => key
+        _ => { return .None }
+    }
+    if is_text_key(a, key) != Option<bool>.Some(!is_text) || !is_own_object(a, c, object) { return .None }
+    // Something else may set it by the other key.
+    for other in check.first_node(a, a.files[a.file_of(decl)].root)..a.files[a.file_of(decl)].root {
+        if a.nodes[other].data is .Index { .. } && c.node_prop.lookup(other) == .Some(decl) && !(write_to(a, other) is .None) { return .None }
+    }
+    .Some(key)
+}
+
+/// Whether `id` is surely made by its class, and not something else that only has the same members.
+priv fn is_own_object(a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    let at = a.skip_down(id)
+    match a.nodes[at].data {
+        .This | .New { .. } => true
+        .Ident(_) => {
+            let sym = c.b.of[at]
+            if sym == check.NO_SYM { return false }
+            match c.b.syms[sym].kind {
+                .Class => true
+                .Const => a.nodes[c.b.syms[sym].decls[0]].data is .Decl { init: .Some(init), .. } && a.nodes[a.skip_down(init)].data is .New { .. }
+                _ => false
+            }
+        }
+        _ => false
+    }
+}
+
+/// The object `{ ... }` that `id` stands for: what a `const` was made as, or a part of that.
+priv fn literal_of(a: syntax.Ast, c: check.Checker, id: u32) -> Option<u32> {
+    let at = a.skip_down(id)
+    match a.nodes[at].data {
+        .Ident(_) => {
+            let sym = c.b.of[at]
+            if sym == check.NO_SYM || !(c.b.syms[sym].kind is .Const) { return .None }
+            let .Decl { name, init: .Some(init), .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return .None }
+            let value = a.skip_down(init)
+            if a.nodes[name].data is .Ident(_) && a.nodes[value].data is .Object(_) { .Some(value) } else { .None }
+        }
+        .Member { object, name, .. } => {
+            let .Some(outer) = literal_of(a, c, object) else { return .None }
+            let .Object(props) = a.nodes[outer].data else { return .None }
+            let found: Option<u32> = .None
+            for p in props {
+                match a.nodes[p].data {
+                    .Prop { key, value } => { if property_name(a, key) == .Some(name.clone()) { found = .Some(a.skip_down(value)) } }
+                    .Spread(_) => { return .None }
+                    _ => {}
+                }
+            }
+            if found is .Some(value) && a.nodes[value].data is .Object(_) { .Some(value) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+/// The key of `literal` that is `at` to JavaScript, and only that. Nothing when some key may be `at` to Luau too.
+priv fn key_in(a: syntax.Ast, literal: u32, at: u32, is_text: bool) -> Option<u32> {
+    let .Object(props) = a.nodes[literal].data else { return .None }
+    let want = property_name(a, at)
+    let found: Option<u32> = .None
+    for p in props {
+        let key = match a.nodes[p].data {
+            .Prop { key, .. } | .MethodDef { key, .. } => key
+            .Short(_) => { continue }
+            _ => { return .None }
+        }
+        let name = property_name(a, key)
+        if name is .None { return .None }
+        if name != want { continue }
+        if is_text_key(a, key) != Option<bool>.Some(!is_text) { return .None }
+        found = .Some(key)
+    }
+    found
+}
+
+/// Whether something in the files of `object` and of its variable writes to a part of it that may be the key.
+priv fn is_changed(a: syntax.Ast, c: check.Checker, object: u32) -> bool {
+    let root = root_name(a, object)
+    let sym = c.b.of[root]
+    let files: Vec<u64> = [a.file_of(object)]
+    let home = a.file_of(c.b.syms[sym].decls[0])
+    if home != files[0] { files.push(home) }
+    for f in files {
+        for at in check.first_node(a, a.files[f].root)..a.files[f].root {
+            match a.nodes[at].data {
+                .Index { .. } => {}
+                // `names.other = 1` leaves the numbers alone, but `all.names = {}` does not.
+                .Member { object: of, .. } => { if a.skip_down(of) == root_name(a, of) && a.skip_down(object) == root { continue } }
+                _ => { continue }
+            }
+            if write_to(a, at) is .None { continue }
+            let own = root_name(a, at)
+            if a.nodes[own].data is .Ident(_) && c.b.of[own] == sym { return true }
+        }
+    }
+    false
+}

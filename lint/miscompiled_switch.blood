@@ -1,0 +1,40 @@
+namespace lint
+
+/// A function that one `case` declares and another uses. All cases of a `switch` share their names, and a function is there
+/// from the start. roblox-ts makes it a local function of its own case. It finds the variables that others use, but no
+/// function, class or enum. Those last two are only there when the earlier case runs on into the later.
+pub fn Look.kept_in_case(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let .Switch { cases, .. } = a.nodes[id].data else { return }
+    for i in 0..cases.len() {
+        let .Case { stmts, .. } = a.nodes[cases[i]].data else { continue }
+        for s in stmts {
+            let is_function = a.nodes[s].data is .Func { body: .Some(_), .. }
+            if !is_function && !(a.nodes[s].data is .Class { .. } | .Enum { is_const: false, .. }) { continue }
+            let name = declared_name(a, s)
+            if name == s || c.b.of[name] == check.NO_SYM || check.is_ambient(a, s) { continue }
+            let .Some(use_id) = used_in_other(a, c, c.b.of[name], cases, i, is_function) else { continue }
+            let text = a.text(name)
+            l.report(a, name, "Luau only has $text in this `case`, so using it in another one on line ${first_line(a, use_id)} fails. Declare it above the `switch`.", .None)
+        }
+    }
+}
+
+/// The first place in another of `cases` that uses `sym`, which case `own` declares. A function can be used anywhere.
+priv fn used_in_other(a: syntax.Ast, c: check.Checker, sym: u32, cases: Vec<u32>, own: u64, is_function: bool) -> Option<u32> {
+    for i in 0..cases.len() {
+        if !is_function && i <= own { continue }
+        let .Case { cond, stmts } = a.nodes[cases[i]].data else { continue }
+        // Whether the case before runs on into this one.
+        if !is_function && !ways_through(a, statements_of(a, cases[i - 1])).past { return .None }
+        let parts: Vec<u32> = if i == own { [] } else { stmts.clone() }
+        if is_function && cond is .Some(tested) { parts.push(tested) }
+        for part in parts {
+            for at in check.first_node(a, part)..part + 1 {
+                if c.b.of[at] == sym && is_value_use(a, at) { return .Some(at) }
+            }
+        }
+    }
+    .None
+}
+
+priv fn statements_of(a: syntax.Ast, clause: u32) -> Vec<u32> { if a.nodes[clause].data is .Case { stmts, .. } { stmts.clone() } else { [] } }

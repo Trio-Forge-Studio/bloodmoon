@@ -28,7 +28,7 @@ priv fn is_plain(name: str) -> bool {
 }
 
 /// Whether the nearest folder around `path` that was listed says that nothing is there.
-priv fn Disk.is_gone(d: Disk, path: str) -> bool {
+pub fn Disk.is_gone(d: Disk, path: str) -> bool {
     let at = path.clone()
     loop {
         let up = rojo.parent(at)
@@ -42,14 +42,23 @@ priv fn Disk.read_folder(mut d: Disk, dir: str) needs { std.sys.Fs } {
     if d.folders.contains(dir) { return }
     let f = Folder {}
     if !d.is_gone(dir) {
-        try {
-            for e in std.sys.Fs.list(dir)? {
-                f.lower.insert(std.text.ascii_lower_str(e.name))
-                f.names.insert(e.name.clone(), e.kind)
-            }
-        } catch { std.sys.IoError { .. } => { f.is_sure = !rojo.is_dir(dir) } }
+        try { f.fill(std.sys.Fs.list(dir)?) } catch { std.sys.IoError { .. } => { f.is_sure = !rojo.is_dir(dir) } }
     }
     d.folders.insert(dir.clone(), move f)
+}
+
+/// Notes what was in the folder `dir` when somebody else listed it: nothing, if it was not there.
+pub fn Disk.note_folder(mut d: Disk, dir: str, entries: Vec<std.sys.DirEntry>) {
+    let f = Folder {}
+    f.fill(entries)
+    d.folders.insert(dir.clone(), move f)
+}
+
+priv fn Folder.fill(mut f: Folder, entries: Vec<std.sys.DirEntry>) {
+    for e in entries {
+        f.lower.insert(std.text.ascii_lower_str(e.name))
+        f.names.insert(e.name.clone(), e.kind)
+    }
 }
 
 /// Whether nothing in it is called `name`, by any case.
@@ -78,6 +87,11 @@ priv fn Disk.kind(mut d: Disk, path: str) -> std.sys.FileKind needs { std.sys.Fs
 pub fn Disk.is_file(mut d: Disk, path: str) -> bool needs { std.sys.Fs } { d.kind(path) is .File }
 
 pub fn Disk.is_dir(mut d: Disk, path: str) -> bool needs { std.sys.Fs } { d.kind(path) is .Dir }
+
+/// [[real_path]] of `path`, which is `e` in the listing of a folder that is really at `real`.
+pub fn real_entry(real: str, e: std.sys.DirEntry, path: str) -> str needs { std.sys.Fs } {
+    if e.kind is .File | .Dir && is_plain(e.name) { rojo.join(real, e.name) } else { project.real_path(path) }
+}
 
 /// [[real_path]], which goes through every folder above a file only once for them all.
 pub fn Disk.real_path(mut d: Disk, path: str) -> str needs { std.sys.Fs } {

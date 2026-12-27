@@ -16,10 +16,16 @@ pub struct Shown {
     pub project: place.files.Project
     /// Whether the last reading of the whole project failed.
     pub is_behind: bool = false
+    /// How many times something was taken in. Who has read the project without a lock sees by it whether that is still true.
+    pub turn: u64 = 0
     /// The nodes that could not be read again, which the next change does.
     pub failed: Vec<u64> = []
     /// Whether it was said already that nothing is written back.
     priv has_warned: bool = false
+    /// Bloodmoon's own.
+    pub version: str = ""
+    /// What the terminal was told of what does not get to our plugin, not to say it twice.
+    pub said: Set<str>
 }
 
 /// What the project says of itself. It stays as it was at the start, as with Rojo.
@@ -35,7 +41,7 @@ pub fn Shown.new(move kit: place.Kit, move project: place.files.Project) -> Show
     let tree = std.mem.replace(mut project.root, kit.pool.node("", ""))
     let own: view place.files.Settings = project.settings
     let about = About { name: tree.name.clone(), expected_places: own.place_ids.clone(), unexpected_places: own.blocked_place_ids.clone(), game: own.game_id, place: own.place_id }
-    Shown { kit: move kit, session: Session.new(move tree), id: some_uuid()?, about: move about, project: move project }
+    Shown { kit: move kit, session: Session.new(move tree), id: some_uuid()?, about: move about, project: move project, said: Set.new() }
 }
 
 /// A random UUID, version 4.
@@ -56,10 +62,13 @@ pub enum Reply {
     Say(Answer)
     /// The connection becomes a WebSocket that gets the changes after `cursor`.
     Listen { cursor: u64, key: str }
+    /// The same for a plugin of ours. With `.None` it has to begin with the whole tree again.
+    Follow { after: Option<u64>, key: str }
 }
 
 pub fn Shown.reply(mut s: Shown, q: Request) -> Reply needs { std.sys.Stdio } {
     let path = q.path().to_owned()
+    if path == "/bloodmoon" || path.starts_with("/bloodmoon/") { return own.reply(mut s, q) }
     if !path.starts_with("/api") {
         if q.method == "GET" && (path == "/" || path == "/show-instances") { return .Say(Answer { kind: "text/html", body: s.page() }) }
         let body = "{\"kind\":\"NotFound\",\"details\":${std.json.encode("Route not found: $path")}}"

@@ -1,0 +1,264 @@
+namespace editor
+
+priv fn put(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "/work/game/$name"
+    std.sys.Fs.make_dir_all(rojo.parent(path))?
+    std.sys.write_text(path, text)?
+}
+
+/// A game with two rules on: one that needs types, and one that does not and has a fix.
+priv fn set_up() needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("package.json", "{ \"name\": \"game\" }")?
+    put("tsconfig.json", "{ \"compilerOptions\": { \"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\"], \"rootDir\": \"src\", \"outDir\": \"out\" }, \"include\": [\"src\"] }")?
+    put("node_modules/@rbxts/types/index.d.ts", "")?
+    let globals = [if name == "Array" { "interface Array<T> { size(): number }" } else { "interface $name {}" } for name in check.missing_globals(syntax.Ast.new())]
+    put("node_modules/@rbxts/compiler-types/index.d.ts", "${std.text.join(globals, "\n")}\ninterface ReadonlyArray<T> { size(): number }\n")?
+    put("bloodmoon.json", "{ \"lint\": { \"recommended\": false, \"rules\": { \"roblox-ts/lua-truthiness\": \"error\", \"prefer-const\": \"warn\" } } }")?
+    put("default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"TS\": { \"$$path\": \"out\" }, \"include\": { \"$$path\": \"include\" } } } }")?
+    put("src/b.ts", "export const n: number = 1;\n")?
+    // What an editor has open is somewhere, with an older text.
+    put("src/a.ts", "")?
+    put("site/a.ts", "")?
+}
+
+const OPEN_ONE: str = "{\"method\":\"initialize\",\"id\":1,\"params\":{\"workspaceFolders\":[{\"uri\":\"file:///work/game\",\"name\":\"game\"}]}}"
+
+priv fn opens(name: str, version: i64, text: str) -> str {
+    notice("textDocument/didOpen", "{\"textDocument\":{\"uri\":\"file:///work/game/$name\",\"languageId\":\"typescript\",\"version\":$version,\"text\":${quoted(text)}}}")
+}
+
+priv fn changes(name: str, version: i64, text: str) -> str {
+    notice("textDocument/didChange", "{\"textDocument\":{\"uri\":\"file:///work/game/$name\",\"version\":$version},\"contentChanges\":[{\"text\":${quoted(text)}}]}")
+}
+
+/// What the server says to `messages`, one thread after the other: what only takes a moment, then what needs types.
+priv fn talk(messages: Vec<str>) -> Vec<std.json.Value> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.Malformed } {
+    provide { std.sys.Stdio.Capture } {
+        for m in messages { std.sys.Stdio.CaptureControl.feed_text(framed(m)) }
+        let state = std.sync.Shared.new_mutex<Desk>(Desk {})
+        let mouth = std.sync.Mutex.new(Mouth {})
+        let jobs = std.sync.Channel.new<Job>(0)
+        let bell = std.sync.Channel.new<bool>(0)
+        provide { Desked(state.share()) } {
+            let _ = listen(state, mouth, jobs, bell, "9")
+            std.sync.Channel.close(jobs)
+            std.sync.Channel.close(bell)
+            answer_jobs(state, mouth, jobs)
+            look_deep(state, mouth, bell)
+        }
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move bell)
+        let _ = std.sync.Mutex.into_inner(move mouth)
+        std.sync.Shared.release_mutex(move state)
+        let wire = Wire {}
+        wire.held.push_bytes(std.sys.Stdio.CaptureControl.stdout_bytes())
+        let out: Vec<std.json.Value> = []
+        while wire.next() is .Some(one) { out.push(one) }
+        out
+    }
+}
+
+/// The rules in the problems that a message shows, with the line and column where each begins.
+priv fn problems_in(v: std.json.Value) -> str {
+    let .Some(all) = inner(v, ["params", "diagnostics"]) else { return "no problems but ${text_at(v, ["method"])}" }
+    let out: Vec<str> = []
+    for i in 0..all.len() {
+        if all.at_view(i) is .Some(one) {
+            let start = inner(one.to_owned(), ["range", "start"]) ?? .Null
+            out.push("${text_at(one.to_owned(), ["code"])}@${whole_at(start, ["line"])}:${whole_at(start, ["character"])}")
+        }
+    }
+    std.text.join(out, " ")
+}
+
+test "problems come at once, and those with types after a pause" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let said = talk([OPEN_ONE, opens("src/a.ts", 3, "import { n } from \"./b\";\nlet é = 1;\nif (n) {}\nprint(é);\n")])?
+        assert said.len() == 3 && inner(said[0], ["result", "serverInfo", "version"]) == .Some(.Str { value: "9" })
+        assert problems_in(said[1]) == "prefer-const@1:4"
+        assert problems_in(said[2]) == "prefer-const@1:4 roblox-ts/lua-truthiness@2:4"
+        assert whole_at(said[2], ["params", "version"]) == 3
+    }
+}
+
+test "another open document is seen as it is there, not as it was saved" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let said = talk([OPEN_ONE, opens("src/b.ts", 1, "export const n: boolean = true;\n"), opens("src/a.ts", 1, "import { n } from \"./b\";\nif (n) {}\n")])?
+        // Neither has a problem, and nothing is said of that.
+        assert said.len() == 1
+        let closed = talk([OPEN_ONE, opens("src/a.ts", 1, "import { n } from \"./b\";\nif (n) {}\n")])?
+        assert problems_in(closed[1]) == "roblox-ts/lua-truthiness@1:4"
+    }
+}
+
+test "a file that no project names has no problems" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        assert talk([OPEN_ONE, opens("site/a.ts", 1, "let a = 1;\n")])?.len() == 1
+    }
+}
+
+test "settings that are wrong are told once" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        put("bloodmoon.json", "{ \"lint\": { \"rulez\": {} } }")?
+        let said = talk([OPEN_ONE, opens("src/a.ts", 1, "let a = 1;\n"), changes("src/a.ts", 2, "let a = 2;\n")])?
+        assert said.len() == 2 && text_at(said[1], ["params", "message"]).contains("rulez")
+    }
+}
+
+test "a document is formatted, and a problem has offers" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        put(".prettierrc", "{ \"singleQuote\": true }")?
+        let at = "\"textDocument\":{\"uri\":\"file:///work/game/src/a.ts\"}"
+        let said = talk([
+            OPEN_ONE
+            opens("src/a.ts", 1, "let a = \"b\";\n\nprint( a );\n")
+            "{\"id\":2,\"method\":\"textDocument/formatting\",\"params\":{$at,\"options\":{}}}"
+            "{\"id\":\"x\",\"method\":\"textDocument/codeAction\",\"params\":{$at,\"range\":{\"start\":{\"line\":0,\"character\":4},\"end\":{\"line\":0,\"character\":4}},\"context\":{\"diagnostics\":[]}}}"
+            "{\"id\":4,\"method\":\"textDocument/hover\",\"params\":{$at}}"
+        ])?
+        assert inner(said[1], ["error", "code"]) == .Some(std.json.Value.from_i64(-32601))
+        assert problems_in(said[2]) == "prefer-const@0:4"
+        assert (inner(said[3], ["result"]) ?? .Null).encode() == "[{\"range\":{\"start\":{\"line\":0,\"character\":8},\"end\":{\"line\":2,\"character\":9}},\"newText\":\"'b';\\n\\nprint(a\"}]"
+        let offered = inner(said[4], ["result"]) ?? .Null
+        assert text_at(said[4], ["id"]) == "x" && offered.len() == 2
+        assert text_at(offered.at(0)?, ["title"]) == "Fix this prefer-const problem"
+        assert offered.at(1)?.encode().contains("\"newText\":\"// bloodmoon-disable-next-line prefer-const\\n\"")
+    }
+}
+
+test "the first answer knows what the project says" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        put("bloodmoon.json", "{ \"lint\": { \"recommended\": false, \"rules\": { \"roblox-ts/no-undeclared-scope\": \"error\", \"no-extra-boolean-cast\": \"error\" } } }")?
+        let text = "import {} from \"@rbxts/types\";\nimport {} from \"@other/c\";\nfunction f() {}\nif (!!f) {}\n"
+        let said = talk([
+            OPEN_ONE
+            opens("src/a.ts", 1, text)
+            "{\"id\":2,\"method\":\"textDocument/codeAction\",\"params\":{\"textDocument\":{\"uri\":\"file:///work/game/src/a.ts\"},\"range\":{\"start\":{\"line\":3,\"character\":4},\"end\":{\"line\":3,\"character\":4}},\"context\":{\"diagnostics\":[]}}}"
+        ])?
+        assert problems_in(said[1]).starts_with("roblox-ts/no-undeclared-scope@1:") && problems_in(said[1]).ends_with(" no-extra-boolean-cast@3:4")
+        // TypeScript would refuse the function without a call, which only the types tell.
+        assert (inner(said[2], ["result"]) ?? .Null).len() == 1
+        assert problems_in(said[3]) == problems_in(said[1])
+    }
+}
+
+test "what a build refuses comes with the types, also without the rules" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let begin = "{\"method\":\"initialize\",\"id\":1,\"params\":{\"initializationOptions\":{\"lint\":false}}}"
+        let text = "let a = 1;\nexport const b = a == 1;\n"
+        let said = talk([begin, opens("src/a.ts", 1, text), "{\"id\":2,\"method\":\"textDocument/codeAction\",\"params\":{\"textDocument\":{\"uri\":\"file:///work/game/src/a.ts\"},\"range\":{\"start\":{\"line\":1,\"character\":18},\"end\":{\"line\":1,\"character\":18}},\"context\":{\"diagnostics\":[]}}}"])?
+        assert said.len() == 3 && problems_in(said[2]) == "roblox-ts@1:17"
+        let both = talk([OPEN_ONE, opens("src/a.ts", 1, text)])?
+        assert problems_in(both[1]) == "prefer-const@0:4" && problems_in(both[2]) == "prefer-const@0:4 roblox-ts@1:17"
+    }
+}
+
+test "errors of types hide what is refused, and an editor that asks hears how many" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let text = "const a: string = 1;\nexport const b = a == \"\";\n"
+        assert talk([OPEN_ONE, opens("src/a.ts", 1, text)])?.len() == 1
+        let begin = "{\"method\":\"initialize\",\"id\":1,\"params\":{\"initializationOptions\":{\"typeErrors\":true}}}"
+        let said = talk([begin, opens("src/a.ts", 1, text)])?
+        assert said.len() == 2 && text_at(said[1], ["method"]) == "bloodmoon/typeErrors" && whole_at(said[1], ["params", "count"]) == 1
+    }
+}
+
+test "what a transformer may change is left to the build" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let text = "declare function $$say(x: unknown): void;\n/** @metadata macro */\ndeclare function id(x: unknown): void;\n$$say(null);\nid(null);\nexport const a = null;\n"
+        assert problems_in(talk([OPEN_ONE, opens("src/a.ts", 1, text)])?[1]) == "bloodmoon@3:0 roblox-ts@3:5 roblox-ts@4:3 roblox-ts@5:17"
+        put("tsconfig.json", std.sys.Fs.read_text("/work/game/tsconfig.json")?.replace("\"strict\": true", "\"strict\": true, \"plugins\": [{ \"transform\": \"rbxts-transform-debug\" }]"))?
+        assert problems_in(talk([OPEN_ONE, opens("src/a.ts", 1, text)])?[1]) == "roblox-ts@5:17"
+        // The import of the macros goes with them. Another without a scope stays wrong.
+        for name in ["rbxts-transform-debug", "other"] { put("node_modules/$name/index.d.ts", "export const x: number;\n")? }
+        let imports = "import { x } from \"rbxts-transform-debug\";\nimport { x as y } from \"other\";\nexport const a = [x, y];\n"
+        assert problems_in(talk([OPEN_ONE, opens("src/a.ts", 1, imports)])?[1]) == "roblox-ts@1:23"
+    }
+}
+
+test "a file under a wrong name, and a project without Rojo, are told" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        put("src/init.ts", "")?
+        let said = talk([OPEN_ONE, opens("src/init.ts", 1, "export const a = null;\n")])?
+        assert text_at(said[1], ["method"]) == "window/showMessage" && text_at(said[1], ["params", "message"]).contains("index.ts")
+        assert problems_in(said[2]) == "roblox-ts@0:17"
+        std.sys.Fs.remove("/work/game/default.project.json")?
+        let bare = talk([OPEN_ONE, opens("src/a.ts", 1, "export const a = null;\n")])?
+        assert bare.len() == 2 && text_at(bare[1], ["params", "message"]).contains("Rojo project file")
+    }
+}
+
+test "what a rule says is not said again" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        put("bloodmoon.json", "{ \"lint\": { \"recommended\": false, \"rules\": { \"roblox-ts/no-null\": \"warn\" } } }")?
+        let said = talk([OPEN_ONE, opens("src/a.ts", 1, "export const a = null;\n// bloodmoon-disable-next-line roblox-ts/no-null\nexport const b = null;\n")])?
+        assert problems_in(said[1]) == "roblox-ts/no-null@0:17" && problems_in(said[2]) == "roblox-ts/no-null@0:17 roblox-ts@2:17"
+        assert whole_at((inner(said[2], ["params", "diagnostics"]) ?? .Null).at(0)?, ["severity"]) == 1
+    }
+}
+
+test "a file that does not parse hides what is refused only from those that import it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        put("src/half.ts", "const x = ;\n")?
+        assert problems_in(talk([OPEN_ONE, opens("src/a.ts", 1, "export const a = null;\n")])?[1]) == "roblox-ts@0:17"
+        put("src/half.ts", "export const x = ;\n")?
+        assert talk([OPEN_ONE, opens("src/a.ts", 1, "import { x } from \"./half\";\nexport const a = null;\nexport const b = x;\n")])?.len() == 1
+    }
+}
+
+/// What the message `v` says of the Luau of a document: its text, or why there is none.
+priv fn luau_in(v: std.json.Value) -> str { "${text_at(v, ["method"])}: ${text_at(v, ["params", "text"])}${text_at(v, ["params", "missing"])}" }
+
+test "an editor that asks gets the Luau, and which line comes from which" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let asks = notice("bloodmoon/showLuau", "{\"uri\":\"file:///work/game/src/a.ts\"}")
+        let said = talk([OPEN_ONE, asks.clone(), opens("src/b.ts", 1, "export const n = 2;\n"), opens("src/a.ts", 4, "// One.\nexport const a = [\n\t1,\n];\n\nexport const b = 2;\n")])?
+        assert said.len() == 2 && whole_at(said[1], ["params", "version"]) == 4
+        assert luau_in(said[1]) == "bloodmoon/luau: -- Compiled with roblox-ts v3.0.0-dev-d850993\n-- One.\nlocal a = { 1 }\nlocal b = 2\nreturn {\n\ta = a,\n\tb = b,\n}\n"
+        assert (inner(said[1], ["params", "lines"]) ?? .Null).encode() == "[[3,2],[4,6],[5,0]]"
+        assert inner(said[1], ["params", "isChanged"]) == .Some(.Bool { value: false })
+        assert talk([OPEN_ONE, asks.clone(), notice("bloodmoon/showLuau", "{}"), opens("src/a.ts", 1, "export const a = 1;\n")])?.len() == 1
+    }
+}
+
+test "without Luau an editor hears why" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let cases: Vec<(str, str)> = [
+            ("export const a = ;\n", "This file does not parse.")
+            ("export const a: string = 1;\n", "A build stops at a type error in this file.")
+            ("export const a = null;\n", "A build refuses this file.")
+        ]
+        for c in cases {
+            let said = talk([OPEN_ONE, notice("bloodmoon/showLuau", "{\"uri\":\"file:///work/game/src/a.ts\"}"), opens("src/a.ts", 1, c.0)])?
+            assert luau_in(said[said.len() - 1]) == "bloodmoon/luau: ${c.1}"
+        }
+        let apart = talk([OPEN_ONE, notice("bloodmoon/showLuau", "{\"uri\":\"file:///work/game/site/a.ts\"}"), opens("site/a.ts", 1, "let a = 1;\n")])?
+        assert luau_in(apart[1]) == "bloodmoon/luau: No project has this file."
+    }
+}
+
+test "Luau that a transformer changes in a build says so" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        put("tsconfig.json", std.sys.Fs.read_text("/work/game/tsconfig.json")?.replace("\"strict\": true", "\"strict\": true, \"plugins\": [{ \"transform\": \"rbxts-transform-debug\" }]"))?
+        let asks = notice("bloodmoon/showLuau", "{\"uri\":\"file:///work/game/src/a.ts\"}")
+        for (text, is_changed) in [("export const a = 1;\n", false), ("declare function $$say(x: unknown): void;\nif (1 > 2) {\n\t$$say(1);\n}\nexport const a = 1;\n", true)] {
+            let said = talk([OPEN_ONE, asks.clone(), opens("src/a.ts", 1, text)])?
+            assert inner(said[said.len() - 1], ["params", "isChanged"]) == .Some(.Bool { value: is_changed })
+        }
+    }
+}

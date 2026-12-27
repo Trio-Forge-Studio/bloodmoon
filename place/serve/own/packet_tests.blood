@@ -1,0 +1,179 @@
+namespace place.serve.own
+
+/// A packet taken apart: its JSON, its code and model by the ranges.
+priv struct Opened { json: std.json.Value, rest: Vec<u8> }
+
+priv fn open(p: Packet) -> Opened fails { std.json.Bad } {
+    let b = p.bytes.view_of()
+    let n = b[0].to_u64() | b[1].to_u64() << 8 | b[2].to_u64() << 16 | b[3].to_u64() << 24
+    Opened { json: std.json.Value.parse_bytes(b[4..4 + n])?, rest: b[4 + n..].to_vec() }
+}
+
+/// The nodes as they are written.
+priv fn nodes_of(o: Opened) -> str { if o.json.get_view("nodes") is .Some(v) { v.encode() } else { "" } }
+
+/// The model, with the names of its instances, their classes and properties in order.
+priv fn model_of(o: Opened, mut kit: place.Kit) -> str fails { place.Wrong } {
+    let .Some(range) = o.json.get_view("model") else { return "" }
+    let from = if range.at_view(0) is .Some(x) { x.as_u64() ?? 0 } else { 0 }
+    let len = if range.at_view(1) is .Some(x) { x.as_u64() ?? 0 } else { 0 }
+    assert from + len == o.rest.len()
+    std.text.join([shown(n, kit.pool) for n in place.binary.read(o.rest.view_of()[from..from + len], mut kit)?], " ")
+}
+
+priv fn shown(n: place.Node, pool: place.Pool) -> str {
+    let all: Vec<str> = []
+    for q in n.properties {
+        let out = std.bytes.Bytes.new()
+        place.push_json(mut out, q.value, pool)
+        all.push("${q.name}=${out.to_str() ?? "?"}")
+    }
+    all.sort()
+    let below = if n.children.len() > 0 { "(${std.text.join([shown(c, pool) for c in n.children], " ")})" } else { "" }
+    "${n.name}:${n.class}[${std.text.join(all, " ")}]$below"
+}
+
+priv fn script(mut pool: place.Pool, name: str, source: str) -> place.Node {
+    let n = pool.node(name, "ModuleScript")
+    n.set("Source", .String(source.clone()))
+    n
+}
+
+test "a tree of code needs no model" {
+    let kit = place.Kit.new()
+    let root = kit.pool.node("game", "DataModel")
+    root.children.push(script(mut kit.pool, "a\"b", "return 1"))
+    root.children.push(script(mut kit.pool, "é", ""))
+    root.children[1].origin.keeps_unknown = true
+    let o = open(whole(root, 3, 0, mut kit))?
+    assert o.json.encode() == "{\"number\":3,\"removed\":[],\"nodes\":[{\"id\":\"1\",\"new\":true,\"name\":\"game\",\"class\":\"DataModel\"},{\"id\":\"2\",\"new\":true,\"parent\":\"1\",\"name\":\"a\\\"b\",\"class\":\"ModuleScript\",\"source\":[0,8]},{\"id\":\"3\",\"new\":true,\"parent\":\"1\",\"name\":\"é\",\"class\":\"ModuleScript\",\"keepsUnknown\":true,\"source\":[8,0]}]}"
+    assert o.rest.to_str()? == "return 1"
+}
+
+test "what a model holds is in it, and the rest beside it" {
+    let kit = place.Kit.new()
+    let root = kit.pool.node("game", "Folder")
+    let part = kit.pool.node("p", "Part")
+    part.set("Anchored", .Bool(true))
+    part.set("Position", .Vector3(place.Vector3 { x: 1.0, y: 2.0, z: 3.0 }))
+    part.set("BrickColor", .BrickColor(21))
+    let light = kit.pool.node("Lighting", "Lighting")
+    light.set("ClockTime", .Float32(0.5))
+    light.set("Technology", .Enum(3))
+    light.set("Tags", .Tags(["t"]))
+    light.set("Attributes", .Attributes([place.Property { name: "own", value: .Bool(true) }]))
+    let link = kit.pool.node("v", "ObjectValue")
+    link.set("Value", .Ref(part.id))
+    let model = kit.pool.node("m", "Model")
+    model.set("NeedsPivotMigration", .Bool(false))
+    root.children = [move part, move light, move link, move model]
+    let p = whole(root, 0, 9, mut kit)
+    let o = open(p)?
+    let text = nodes_of(o)
+    assert text.contains("\"name\":\"p\",\"class\":\"Part\",\"set\":[\"Anchored\",\"Position\",\"Color\"]}")
+    assert text.contains("\"name\":\"Lighting\",\"class\":\"Lighting\",\"set\":[\"ClockTime\",\"Tags\",\"Attributes\"]}")
+    assert text.contains("\"name\":\"v\",\"class\":\"ObjectValue\",\"refs\":{\"Value\":\"2\"}}")
+    assert text.ends_with("\"name\":\"m\",\"class\":\"Model\"}]")
+    let held = model_of(o, mut kit)?
+    assert held.contains("2:Part[Anchored={\"Bool\":true} Color={\"Color3uint8\":[196,40,28]}](Values:Folder[Attributes={\"Attributes\":{\"Position\":{\"Vector3\":[1,2,3]}}}")
+    assert held.contains("3:Folder[Attributes={\"Attributes\":{\"own\":{\"Bool\":true}}} Tags={\"Tags\":[\"t\"]}](Values:Folder[Attributes={\"Attributes\":{\"ClockTime\":{\"Float64\":0.5}}}")
+    // No script can set it, and so no plugin.
+    assert p.lost.len() == 1 && p.lost[0].id == 3 && p.lost[0].text == "Lighting.Technology: no plugin can set it"
+}
+
+test "one value that cannot be written does not keep the others out" {
+    let kit = place.Kit.new()
+    let root = kit.pool.node("game", "Folder")
+    for i in 0..3 {
+        let part = kit.pool.node("p$i", "Part")
+        part.set("Anchored", if i == 1 { .String("x") } else { .Bool(true) })
+        root.children.push(move part)
+    }
+    let p = whole(root, 0, 0, mut kit)
+    assert p.lost.len() == 1 && p.lost[0].id == 3 && p.lost[0].text.contains("Part.Anchored")
+    let o = open(p)?
+    assert nodes_of(o).contains("\"name\":\"p1\",\"class\":\"Part\"},")
+    assert model_of(o, mut kit)?.contains("4:Part[Anchored={\"Bool\":true}")
+}
+
+/// What a plugin is told when the tree of `kit` that was `old` becomes `new`.
+priv fn told(move old: place.Node, move new: place.Node, mut kit: place.Kit) -> Packet {
+    let s = place.serve.Session.new(move old)
+    assert s.update(move new, 4)
+    let .Some(all) = s.since(0) else { fail_now(); return Packet { number: 0, bytes: [], count: 0, first: 0, lost: [] } }
+    of_change(s.tree, all[0], mut kit)
+}
+
+priv fn fail_now() { assert false }
+
+test "a changed script is its code and nothing else" {
+    let kit = place.Kit.new()
+    let old = kit.pool.node("game", "Folder")
+    old.children.push(script(mut kit.pool, "a", "return 1"))
+    old.children.push(script(mut kit.pool, "gone", ""))
+    let new = old.clone()
+    new.children[0].set("Source", .String("return 22"))
+    new.children.truncate(1)
+    let p = told(move old, move new, mut kit)
+    let o = open(p)?
+    assert o.json.encode() == "{\"number\":1,\"build\":4,\"removed\":[\"3\"],\"nodes\":[{\"id\":\"2\",\"source\":[0,9]}]}"
+    assert o.rest.to_str()? == "return 22" && p.count == 2 && p.first == 2
+}
+
+test "what goes back to the default is said by its name of today" {
+    let kit = place.Kit.new()
+    let old = kit.pool.node("p", "Part")
+    old.set("BrickColor", .BrickColor(21))
+    old.set("Anchored", .Bool(true))
+    old.set("Transparency", .Float32(1.0))
+    let new = kit.pool.node("p", "Part")
+    new.set("Transparency", .Float32(0.5))
+    let o = open(told(move old, move new, mut kit))?
+    assert nodes_of(o) == "[{\"id\":\"1\",\"set\":[\"Transparency\"],\"cleared\":[\"Color\",\"Anchored\"]}]"
+}
+
+test "the default of a service goes along" {
+    let kit = place.Kit.new()
+    let old = kit.pool.node("Workspace", "Workspace")
+    old.set("Gravity", .Float32(50.0))
+    let o = open(told(move old, kit.pool.node("Workspace", "Workspace"), mut kit))?
+    assert nodes_of(o) == "[{\"id\":\"1\",\"set\":[\"Gravity\"],\"cleared\":[\"Gravity\"]}]"
+    assert model_of(o, mut kit)?.contains("\"Gravity\":{\"Float64\":196.19")
+}
+
+test "a default comes before what the project says" {
+    let kit = place.Kit.new()
+    let old = kit.pool.node("Lighting", "Lighting")
+    old.set("TimeOfDay", .String("17:00:00"))
+    let new = kit.pool.node("Lighting", "Lighting")
+    new.set("ClockTime", .Float32(6.0))
+    assert nodes_of(open(told(move old, move new, mut kit))?) == "[{\"id\":\"1\",\"set\":[\"TimeOfDay\",\"ClockTime\"],\"cleared\":[\"TimeOfDay\"]}]"
+}
+
+test "what no script can assign comes as a new instance, and what refers to it follows" {
+    let kit = place.Kit.new()
+    let old = kit.pool.node("game", "Folder")
+    let mesh = kit.pool.node("m", "MeshPart")
+    mesh.set("MeshId", .ContentId("rbxassetid://1"))
+    mesh.set("Anchored", .Bool(true))
+    let link = kit.pool.node("v", "ObjectValue")
+    link.set("Value", .Ref(mesh.id))
+    old.children.push(move mesh)
+    old.children.push(move link)
+    let new = old.clone()
+    new.children[0].set("MeshId", .ContentId("rbxassetid://2"))
+    let o = open(told(move old, move new, mut kit))?
+    assert nodes_of(o) == "[{\"id\":\"2\",\"name\":\"m\",\"class\":\"MeshPart\",\"set\":[\"MeshContent\",\"Anchored\"]},{\"id\":\"3\",\"refs\":{\"Value\":\"2\"}}]"
+    assert model_of(o, mut kit)?.contains("MeshContent={\"Content\":{\"Uri\":\"rbxassetid://2\"}}")
+}
+
+test "blobs and bytes arrive" {
+    let kit = place.Kit.new()
+    let old = kit.pool.node("u", "UnionOperation")
+    let new = old.clone()
+    let blob = kit.pool.blob([1, 2, 3])
+    new.set("MeshData2", .SharedString(blob))
+    new.set("ChildData", .BinaryString([0, 255]))
+    let held = model_of(open(told(move old, move new, mut kit))?, mut kit)?
+    assert held.contains("MeshData2={\"SharedString\":\"AQID\"}") && held.contains("ChildData={\"BinaryString\":\"AP8=\"}")
+}

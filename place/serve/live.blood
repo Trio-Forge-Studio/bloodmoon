@@ -39,6 +39,9 @@ priv fn Handed.drop(mut h: Handed, path: str) {
 /// Whether there is something to read again.
 pub fn Handed.is_ready(h: Handed) -> bool { h.ready.len() > 0 }
 
+/// Whether a build is writing, or has written what nobody has read again.
+pub fn Handed.is_waiting(h: Handed) -> bool { h.row.len() + h.ready.len() > 0 }
+
 /// What is ready, and the number of its build, or 0 when nothing is.
 pub fn Handed.take(mut h: Handed) -> (Vec<str>, u64) {
     let build = if h.ready.len() > 0 { h.build } else { 0 }
@@ -115,7 +118,7 @@ const AGAIN: u64 = 1000000000
 
 /// Serves the project at `path` beside the compiler that writes it. Until all of it can be read, as before the first build,
 /// who comes to `at` waits. Returns when it cannot go on.
-pub fn stand_by(path: str, move poll: std.sys.Poller, bell: std.sys.Waker, at: std.os.Fd, hosts: Hosts, handed: std.sync.Shared<std.sync.Mutex<Handed>>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
+pub fn stand_by(path: str, version: str, move poll: std.sys.Poller, bell: std.sys.Waker, at: std.os.Fd, hosts: Hosts, handed: std.sync.Shared<std.sync.Mutex<Handed>>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
     let ready: Vec<std.sys.PollEvent> = []
     let last = ""
     try {
@@ -124,7 +127,9 @@ pub fn stand_by(path: str, move poll: std.sys.Poller, bell: std.sys.Waker, at: s
             match (try place.files.read(path, mut kit)) {
                 .Ok(project) => {
                     warn(mut project)
-                    tend(mut poll, bell, at, hosts, handed, Shown.new(move kit, move project)?)
+                    let shown = Shown.new(move kit, move project)?
+                    shown.version = version.clone()
+                    tend(mut poll, bell, at, hosts, handed, move shown)
                     return
                 }
                 .Err(why) => {

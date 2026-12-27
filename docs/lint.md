@@ -44,7 +44,7 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 - `own`: [rules of the project's own](#rules-of-your-own).
 - `recommended`: with `false`, only the rules that `rules` names run, and those of `own`. Else the others are as in the
   configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
-  the plugin's `recommended`, one over the other (`lint/presets.blood`). [Our own](#rules-of-bloodmoon) come after them.
+  the plugin's `recommended`, one over the other (`lint/presets.blood`). Our own, [about Luau](#rules-of-bloodmoon) and [about Roblox](#rules-about-roblox), come after them.
 - `reportUnusedDisableDirectives`: `off`, `warn` or `error` for [comments that silence nothing](#comments-that-silence-nothing),
   or `true` for `warn` and `false` for `off`. Without it they are warnings, as in ESLint.
 
@@ -291,14 +291,45 @@ Other differences:
 
 ## Rules of Bloodmoon
 
-These are about code that is right, but slower in Luau than it has to be. ESLint does not have them, so to silence one
-in a project that runs ESLint too, write `bloodmoon-disable-next-line`.
+These are about code that is slower in Luau than it has to be, and about code that goes wrong there. ESLint does not have them, so
+to silence one in a project that runs ESLint too, write `bloodmoon-disable-next-line`.
 
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
+| `bloodmoon/no-miscompiled` | warn | yes | sometimes |
 | `bloodmoon/no-needless-comparator` | warn | yes | yes |
 | `bloodmoon/no-size-in-loop` | warn | yes | |
 | `bloodmoon/no-wasted-filter` | warn | yes | sometimes |
+
+### `bloodmoon/no-miscompiled`
+
+In some places roblox-ts writes Luau that does something else than the TypeScript says, without an error. Bloodmoon writes the same
+Luau as roblox-ts, so it does that too. This rule reports those places. Each was run beside JavaScript, and it is only reported where
+it goes wrong each time that it runs.
+
+| Code | In Luau | Instead |
+|---|---|---|
+| A function that is used above its declaration: called, passed on or put in an object, in code that runs before it | the function is nil there | The declaration above its first use |
+| The same through a function that is called first: `start(); function helper() {}`, where `start` calls `helper` | `helper` is nil in that call | `helper` above the call of `start` |
+| `Fast.Name.upper()`, where `Fast` is a `const enum` | an error: there is no table `Fast` | `(Fast.Name as string).upper()`, which `--fix` writes |
+| `enum Kind { First = f(), Second = First + 1 }` | `First` is nil: a member is only in the table of its enum | `Second = Kind.First + 1`, which `--fix` writes |
+| An exported `namespace A` with only types, before the class, `const` or enum `A` of the same namespace | `A` is exported before its value is made, and is nil | The namespace below the value |
+| `for (let i = 0; i < 9; i++) { i! += 2; }`, also behind a cast or a `...`, where start, limit and step are constant whole numbers | the loop goes on as if nothing was written to `i` | `i += 2` |
+| `export let [first] = [1]`, or from a call that gives a `LuaTuple` | `first` is nil, in the file itself too | `const [value] = [1]; export let first = value;` |
+| `export { count, count as total }`, where `count` is a `let` | only the last name is exported | One name |
+| `import { count } from "./state"; export { count }`, or `export default count`, where `count` is a `let` | `count` is not exported | `export { count } from "./state"` |
+| `export import count = Inner.count`, where `count` is a `let` of the namespace `Inner` | `count` is not exported | `Inner.count` where it is needed |
+| `export type * from "./b"` in `a.ts`, where `b.ts` has `export * from "./a"`. Also over more files | neither file exports the values it declares itself | The names: `export type { T } from "./b"`, or `export { own } from "./a"` |
+| A function that one `case` declares and another uses, also a class or an `enum` where the first case runs on into the other | an error: each case has only its own | The declaration above the `switch` |
+| `names[16]`, where `names` is `{ "16": "a" }`, or `names["16"]` where it is `{ 16: "a" }`. Also in a class, and `{ "16": "a" }` where a `Record<number, string>` is asked for | nil: 16 and `"16"` are two keys | The key as it is written, which `--fix` puts into the read |
+| `thing.run = function () { return this.value; }` | an error: such a function gets no `this` | `return thing.value`, or a method where the object is made |
+| `(typeIs as (v: unknown, name: string) => boolean)(...)`, also `typeOf`, `classIs` and `identity` | an error: there is no function of that name | The call without a cast |
+| `import Id = Types.Id`, where `Types` holds only types or is a `const enum` | the whole file fails to load | `type Id = Types.Id`, which `--fix` writes where the type takes no other types |
+| `const Id = 1; import Id = Types.Id`, where the second is only a type | `Id` is nil below the alias | Another name for the alias |
+
+The rule is quiet where the code may be right. For a function that is used too early, it only looks where the use runs each
+time. So it does not see a function that is called by another one behind an `if`, a `return` or an `await`, in a `try`, as a method,
+or by what it was passed to, as in `task.spawn(start)` and `list.forEach(start)`. Nor does it look into other files.
 
 ### `bloodmoon/no-needless-comparator`
 
@@ -350,6 +381,164 @@ array, takes less than half of the time. This is not on by itself: `filter(...).
 - The function only reads and compares. One that calls something would be called less often, since `find()` stops early.
 - The place takes `undefined`, which the type of `find()` has and that of `[0]` usually has not: `?.`, `??`, a comparison with
   `undefined`, a variable whose type says so, or a project with `noUncheckedIndexedAccess`.
+
+## Rules about Roblox
+
+These are about code that compiles and does something else in Roblox than it says. They need types, and to know Roblox. ESLint does
+not have them, so to silence one in a project that runs ESLint too, write `bloodmoon-disable-next-line`. None has a fix: each says what to write.
+
+| Rule | Usually | Types | Fix |
+|---|---|---|---|
+| `bloodmoon/no-find-abstract-class` | warn | yes | |
+| `bloodmoon/no-key-press-while-typing` | warn | yes | |
+| `bloodmoon/no-random-past-end` | warn | yes | |
+| `bloodmoon/no-stale-character` | warn | yes | |
+| `bloodmoon/no-uncleared-player-map` | warn | yes | |
+
+### `bloodmoon/no-find-abstract-class`
+
+```ts
+character.FindFirstChildOfClass("BasePart");  // reported: always undefined
+character.FindFirstChildWhichIsA("BasePart"); // a Part, a MeshPart, ...
+```
+
+`FindFirstChildOfClass()` and `FindFirstAncestorOfClass()` compare `ClassName`. That of a part is `Part` or `MeshPart`, never `BasePart`,
+which is only what these classes have in common. The types accept it all the same.
+
+Which classes are so follows from the `@rbxts/types` of the project: `new Instance()` does not take them, they are no services, and
+other classes extend them. `StarterPlayerScripts` and `StatsItem` are so too, but Roblox makes instances of them, so the rule leaves them out.
+
+There is no fix, since the code behind such a call never ran, and would from then on.
+
+### `bloodmoon/no-key-press-while-typing`
+
+```ts
+UserInputService.InputBegan.Connect(input => {                    // reported: an E in the chat opens the shop
+	if (input.KeyCode === Enum.KeyCode.E) openShop();
+});
+
+UserInputService.InputBegan.Connect((input, gameProcessed) => {
+	if (gameProcessed) return;
+	if (input.KeyCode === Enum.KeyCode.E) openShop();
+});
+```
+
+`UserInputService.InputBegan` also fires for what the player types in the chat or in another text box. The second parameter, `gameProcessed`, is
+`true` then. The rule reports a handler that compares the key with a letter, a digit, Space or Shift, and does not use that parameter.
+
+The handler can stand in the call, or be a function or a method of the same file. What it calls in the file counts too. It can also be given to a
+function that takes the event and the handler, one behind the other, such as `useEventListener`.
+
+Shift is a smaller mistake: it writes nothing by itself, but somebody who writes a capital letter begins to sprint. There, ask
+`UserInputService.GetFocusedTextBox()`. With Shift Lock on, `gameProcessed` is `true` for Shift also when nobody types, and returning early would switch
+sprinting off.
+
+Nothing is said of:
+
+- a handler that asks `GetFocusedTextBox()` or `IsFocused()`, itself or in a function it calls, and a file that uses `TextBoxFocused`,
+  `TextBoxFocusReleased` or `Focused`;
+- a handler that hands the input to a function of another file or package, which may ask;
+- a handler that looks for Ctrl, Alt or Meta with `IsKeyDown()`, or calls `IsModifierKeyDown()`: a shortcut writes nothing;
+- a key that is not known, such as one from the player's settings, and one for which nothing happens: `if (input.KeyCode === Enum.KeyCode.L) return;`;
+- `InputEnded`. Returning early there would leave a key pressed that was released while the player typed;
+- `ContextActionService` and packages with an input of their own. Roblox does not call an action while the player types.
+
+A variable of the file that says whether somebody types is not understood, unless it is set by one of the events above.
+
+### `bloodmoon/no-random-past-end`
+
+```ts
+const map = maps[math.random(0, maps.size())];     // reported: sometimes undefined
+const map = maps[math.random(1, maps.size())];     // reported: never the first one, and sometimes undefined
+const map = maps[math.random(0, maps.size() - 1)];
+```
+
+`math.random()` and `NextInteger()` of a `Random` can give both of their ends. In Luau a list begins at 1, so the second line is right there.
+In TypeScript an array begins at 0. With ten maps, both lines give `undefined` about one time in ten, which a short test often misses.
+
+It looks at the index of an array or a tuple, and at what `remove()` and `unorderedRemove()` are given. It counts what is added or
+subtracted, so `maps[math.random(1, maps.size()) - 1]` is right. The size can be that of the same array, that of the `Map` or `Set`
+behind `Object.keys(map)`, or a number where the code says how long the array is: `["a", "b"][math.random(0, 2)]`. A `const` of the same function is followed.
+
+Nothing is said of:
+
+- `maps[math.random(1, maps.size() - 1)]`, which leaves out the first element, maybe on purpose;
+- an index in a `const` that the file compares with something, as in `if (index < maps.size())`;
+- an array that may have grown between the `const` and its use: something is added to it, it is given to a function, a function of the
+  program is called, or the code waits;
+- `maps[math.random(0, maps.size())] = map`, which may add an element on purpose;
+- a size that came from a parameter, a `let`, a field or another file, and an array that goes by two names.
+
+There is no fix. `math.random(0, -1)` is an error, so with an empty array the right line fails where the wrong one gave `undefined`.
+Check for an empty array first if there can be one.
+
+### `bloodmoon/no-stale-character`
+
+```ts
+const character = player.Character ?? player.CharacterAdded.Wait()[0]; // reported
+RunService.PreRender.Connect(() => aim(character));
+
+RunService.PreRender.Connect(() => {
+	const character = player.Character;
+	if (character) aim(character);
+});
+```
+
+A player gets a new character at each respawn. A constant at the top of a file keeps the first one, so all works until the player dies
+once. The same goes for what is in a character, such as its `Humanoid`.
+
+It looks at constants at the top of a file that come from `player.Character` or `player.CharacterAdded.Wait()`, and at a `let` that nothing
+assigns again. It reports one, at its name, when the program still uses it after the file has run: in a function, a loop without an
+end, a field of a class, or an object or a property that keeps it. That can be in another file that imports it. A character that is used
+once at the top of a file is fine, as in `setup(character); player.CharacterAdded.Connect(setup);`.
+
+The file must be known to run once for each player, by the Rojo project: in `StarterPlayerScripts`, `ReplicatedStorage` or `ReplicatedFirst`.
+Scripts in `StarterCharacterScripts`, `StarterGui` and `StarterPack` run again for each character, so there it is right.
+Nothing is said in a package, or when the Rojo project does not have the file.
+
+It does not see:
+
+- a character that comes from a function, as in `const character = getCharacter(player)`;
+- one in a field of a class that is filled in once, or in a constant of a function;
+- one that is given to a function or a class at the top of a file, which may keep it;
+- in an editor, one that only other files use later: it reads a file and what that imports, not who imports it. `bloodmoon lint` finds these.
+
+In a game where nobody respawns the first character is the only one. Switch the rule off there.
+
+### `bloodmoon/no-uncleared-player-map`
+
+```ts
+const lastShot = new Map<Player, number>(); // reported when this is all
+export function shoot(player: Player) {
+	lastShot.set(player, os.clock());
+}
+
+Players.PlayerRemoving.Connect((player) => lastShot.delete(player));
+```
+
+A `Map` or a `Set` keeps its entry for a player who left, and with it the `Player` itself. A server that runs for days keeps one for each
+visitor, which a short test does not show. The message says to delete the entry in `Players.PlayerRemoving`.
+
+It looks at maps and sets with `Player` as key that live as long as the server: a constant at the top of a file, a static field, and
+a field of a Flamework service. It reports one that gets entries when nothing in the whole program deletes one, clears it, or puts another map in
+its place. `map.set(player, undefined)` deletes, too.
+
+The server must be known to run the file, by the Rojo project: it is in `ServerScriptService` or `ServerStorage`, or a file there imports it. On
+the client the player leaves with the game.
+
+Nothing is said of:
+
+- a map in a field of another class, which may go with a round or a match;
+- a map that is given to a function, returned, or put into an object or a list, since that code may delete from it;
+- a `WeakMap`, whose entries go by themselves;
+- a map with `player.UserId` or a character as key, and a map inside another one.
+
+For a field that is not `private`, `delete()` on any member with the same name counts, also on one of another class.
+
+An editor shows fewer of these than `bloodmoon lint`. It reads a file and what that imports, so it cannot know whether another file deletes from the
+map. There, the rule only speaks of a constant that the file does not export and of a `private` field.
+
+There is no fix, since only you know what else has to happen when a player leaves.
 
 ## General rules
 
@@ -785,7 +974,14 @@ same, also in its spaces.
 
 ## Adding a rule
 
-For one of our own, which no plugin has, `lint/speed.blood` is the group, and its examples are in `lint/speed_tests.blood`. For the others:
+For one of our own, which no plugin has, the group is `lint/speed.blood` or, about Roblox, `lint/engine.blood`. The examples are in
+`lint/speed_tests.blood` and `lint/engine_tests.blood`. A new place where the Luau does something else than the TypeScript says is a
+case of `bloodmoon/no-miscompiled`: a function in a `lint/miscompiled_*.blood` that `lint/no_miscompiled.blood` calls, with its
+examples in `lint/no_miscompiled_tests.blood` and the proof in a `golden/miscompiled_*.ts`, which `node golden/run.mjs miscompiled` runs
+beside JavaScript. For the others, see the steps below.
+
+Every rule in the tables above also needs its words and an example in `site/src/lib/rule-examples.mjs`: without them the website does not
+build. `node site/check-rules.mjs PROGRAM` lints the examples, and `node manual/copy.mjs` brings them into `bloodmoon docs`.
 
 1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
    `node oracle-lint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their
