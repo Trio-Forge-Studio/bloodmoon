@@ -1,0 +1,29 @@
+namespace lower
+
+// What a module exports when one that it passes on got it from there.
+
+/// Whether an `export *` of `file` gives back its own export `e`. roblox-ts goes by the symbols alone, and takes
+/// it for one that the other module has: the file does not write it, although it is not there yet.
+pub fn Lower.is_given_back(l: Lower, file: u32, e: check.Export) -> bool {
+    if e.name == "default" { return false }
+    for s in l.c.b.exports[file].stars {
+        let seen: Vec<u32> = []
+        if l.c.b.giver(s.file, e.name, mut seen) == .Some(file) { return true }
+    }
+    false
+}
+
+/// Finds the names by which other modules give the exported variables of `file` back to it. The last name of a
+/// variable is the one that is written, whoever gives it.
+pub fn Lower.find_passed_slots(mut l: Lower, a: syntax.Ast, file: u32) {
+    let all = l.c.b.exports[file].clone()
+    // Only what goes out can come back.
+    if l.slots.len() == 0 || (all.stars.len() == 0 && !all.list.any({ e => e.from.is_some() })) { return }
+    for name in l.c.b.names_of(file) {
+        let seen: Vec<(u32, str)> = []
+        let t = l.c.b.exported(file, name, mut seen)
+        if t.type_only != check.TypeOnly.No || !l.slots.contains(t.value) { continue }
+        let place = if all.at(name) is .Some(i) { export_place(a, all.list[i]) } else { luau.prop(luau.name("exports"), name) }
+        l.slots.insert(t.value, place)
+    }
+}
