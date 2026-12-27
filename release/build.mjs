@@ -124,11 +124,17 @@ function train(program, aside, into, games) {
 	for (const f of sources("golden")) lone(f, [0, 1]);
 	// These hold many small programs, which `blood test` compiles one by one. Here they are one
 	// program with every name declared many times. A crash on it, 101 or a signal, is worth a line, but it
-	// is `blood test` that says whether the compiler is right.
+	// is `blood test` that says whether the compiler is right. More than two are no longer the odd program
+	// that nobody writes: then this one was built wrongly.
+	const crashed = [];
 	for (const f of sources("golden/refused")) {
 		const done = lone(f);
-		if (![0, 1].includes(done.status)) console.error(`release: nothing learned from ${f}, taken as one program: ${done.stderr.split("\n")[0]}`);
+		if ([0, 1].includes(done.status)) continue;
+		crashed.push(f);
+		console.error(`release: NOTHING LEARNED from ${f}, taken as one program, as it ended with ${done.status ?? done.signal}: ${done.stderr.split("\n")[0]}`);
 	}
+	if (crashed.length > 0) console.error(`release: ${crashed.length} of the refused files passed over, two at most`);
+	if (crashed.length > 2) throw new Error(`the program with counters crashed on ${crashed.join(", ")}`);
 	const projects = check(program, { ...process.env, LLVM_PROFILE_FILE: path.join(aside, "%p.profraw") }, true);
 	const env = { ...process.env, LLVM_PROFILE_FILE: path.join(games, "%p.profraw") };
 	try {
