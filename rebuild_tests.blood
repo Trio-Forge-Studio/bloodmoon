@@ -175,6 +175,28 @@ test "only what a change reaches is made anew" {
     }
 }
 
+// By the nodes of their trees the two files reached are little of this program, and by their text most of it.
+// Before a build only the text is known, and what it says has to stand.
+test "a build after a change that reads every file makes every file" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        let long = "x".repeat(4000)
+        let many = std.text.join(["export const n$i = [$i, $i, $i];" for i in 0..80], "\n")
+        write_at("$HOME/src/a.ts", "export const a = \"$long\";\n")?
+        write_at("$HOME/src/c.ts", "$many\n")?
+        let cmd = project.command(["-p", HOME.clone(), "--cores", "2"], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        write_at("$HOME/src/a.ts", "export const a = 1;\nexport const b = \"$long\";\n")?
+        let _ = project.build_with(cmd, mut held)?
+        assert held.left == 0 && held.anew == 3
+        write_at("$HOME/src/c.ts", "$many\nprint(1);\n")?
+        let _ = project.build_with(cmd, mut held)?
+        assert held.left > 0 && held.anew == 1
+    }
+}
+
 test "a change to what a global declaration imports reaches every file" {
     let shared = provide { std.sys.Host } { installed()? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
