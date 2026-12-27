@@ -1,0 +1,39 @@
+namespace check
+
+const TYPES: str = "interface A { a: 1 }
+interface B { b: 1 }
+type Several =
+    | A | B | 'x' | 'y' | 1 | 2 | true | string | number | boolean | symbol | undefined | null | void | never | unknown | any | {}
+    | `a$${string}` | (A | B) | (A | undefined) | (A | B | undefined) | ('x' | undefined) | ('x' | 'y' | null) | (string | undefined) | (1 | 2 | undefined) | (A & B) | ((A & B) | null)
+    | (`a$${string}` | 'x' | undefined) | (A | 'x' | undefined) | (A | 1 | null) | (boolean | undefined) | (true | null) | (symbol | null);
+function f<T, K extends 'a', L extends 'a' | 'b'>(
+    one: T, two: T | undefined, three: T & null, four: (T & null) | A, five: K & 'a', six: (K & 'a') | undefined, seven: (L & 'a') | (L & 'b') | undefined, eight: keyof T | null, nine: T | K | undefined
+) {}
+"
+
+test "a type without `undefined` and `null` is what a union of its other parts is" {
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", TYPES)?
+    let c = start(a)
+    let all: Vec<u32> = [ANY, UNKNOWN, NEVER, UNDEFINED, MISSING, NULL, VOID, STR, NUM, BOOL, TRUE, FRESH_TRUE, c.t.str_lit("fresh", true), c.t.union_kept([STR, c.t.str_lit("x", false), UNDEFINED])]
+    for id in 0..a.nodes.len() {
+        if a.is_type(id.to_u32()) && !(a.nodes[id].data is .TypeParam { .. }) { all.push(c.type_node(a, id.to_u32())) }
+    }
+    assert all.len() > 60
+    let one: u64 = 0
+    let several: u64 = 0
+    for ty in all {
+        // As it was asked before each kind had its own way.
+        let kept = [p for p in c.t.parts(ty) if !is_undefined(p) && p != NULL && p != VOID && !c.meets_null(p)]
+        let whole = if ty == UNKNOWN { ty } else { c.t.union(kept) }
+        assert c.non_null(ty) == whole
+        if !c.t.is_union(ty) { continue }
+        if c.t.leaves_several(ty) {
+            several += 1
+            assert c.t.is_union(whole)
+        }
+        let left: Option<u32> = if c.t.is_union(whole) || whole == NEVER || whole == ty { .None } else { .Some(whole) }
+        if left is .Some(_) { one += 1 }
+        assert c.one_left(ty) == left
+    }
+    assert one > 5 && several > 5
+}

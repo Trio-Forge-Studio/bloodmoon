@@ -1,0 +1,61 @@
+namespace check
+
+// A type without `undefined` and `null`. It is asked for each function that is called and for each type that goes into
+// a union, and most of them have neither.
+
+/// `ty` without `undefined` and `null`.
+pub fn Checker.non_null(mut c: Checker, ty: u32) -> u32 {
+    // One type by itself stays, or nothing is left of it. An intersection may still be a type parameter again.
+    if !(c.t.kinds[ty] is .Union(_) | .Inter(_)) { return if is_undefined(ty) || ty == NULL || ty == VOID || c.t.kinds[ty] is .Never { NEVER } else { ty } }
+    let kept: Vec<u32> = []
+    for part in c.t.parts(ty) {
+        if !is_undefined(part) && part != NULL && part != VOID && !c.meets_null(part) { kept.push(part) }
+    }
+    c.t.union(kept)
+}
+
+/// Whether `ty` is something met with `null` or `undefined`, as in `T & null`.
+pub fn Checker.meets_null(c: Checker, ty: u32) -> bool {
+    let .Inter(items) = c.t.kinds[ty] else { return false }
+    items.any({ i => is_undefined(i) || i == NULL })
+}
+
+/// The type that is left of the union `ty` without `undefined` and `null`, when that is one type and no union.
+pub fn Checker.one_left(mut c: Checker, ty: u32) -> Option<u32> {
+    if c.t.leaves_several(ty) { return .None }
+    let there = c.non_null(ty)
+    if c.t.is_union(there) || there == NEVER || there == ty { .None } else { .Some(there) }
+}
+
+/// Whether two members of the union `ty` surely stay apart in any union made of its members. It says no where
+/// `Types.union` may still leave out one for another, or make one of several.
+pub fn Types.leaves_several(t: Types, ty: u32) -> bool {
+    let .Union(items) = t.kinds[ty] else { return false }
+    let sure: u64 = 0
+    // Each stays unless the union has all of its kind.
+    let texts: u64 = 0
+    let numbers: u64 = 0
+    let has_texts = false
+    let has_numbers = false
+    for i in items {
+        if is_undefined(i) || i == NULL || i == VOID { continue }
+        match t.kinds[i] {
+            // One that was put off may have become a union since.
+            .Any | .Unknown | .Union(_) => { return false }
+            // Also one that a pattern has.
+            .Tpl { .. } | .Casing { .. } => has_texts = true
+            .StrLit { fresh, .. } => { if !fresh { texts += 1 } }
+            .NumLit { fresh, .. } => { if !fresh { numbers += 1 } }
+            .BoolLit { fresh, .. } => { if !fresh { sure += 1 } }
+            .Inter(_) | .EnumLit { .. } | .BigLit { .. } | .UniqueSym { .. } | .Never => {}
+            _ => {
+                if i == STR { has_texts = true }
+                if i == NUM { has_numbers = true }
+                sure += 1
+            }
+        }
+    }
+    if !has_texts { sure += texts }
+    if !has_numbers { sure += numbers }
+    sure > 1
+}
