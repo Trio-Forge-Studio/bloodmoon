@@ -177,13 +177,6 @@ export function conformance(): Conformance | undefined {
 	return { files: pick("files"), cases: pick("cases"), snippets: pick("snippets"), nocheck };
 }
 
-/** How many output fixtures there are, Flamework's included. */
-export function fixtureCount(): number {
-	const count = (dir: string) =>
-		fs.readdirSync(path.join(repoRoot, dir)).filter((f) => f.endsWith(".luau")).length;
-	return count("golden") + count("golden/flamework");
-}
-
 /** The one case of `golden/refused/NAME.ts` that contains `text` (with `⏎` read as a line break). */
 export function refusal(name: string, text: string): Refusal {
 	const found = refusals(name).filter((r) => r.program.includes(text.replace(/⏎/g, "\n")));

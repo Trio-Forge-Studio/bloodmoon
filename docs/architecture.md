@@ -267,7 +267,7 @@ which place each part of the declarations is from, by TypeScript or by a `.d.ts.
 
 ## TypeScript 7.1
 
-This is the target from 0.1.0-alpha.8 on. Until the pin moves, stock roblox-ts on TypeScript 5.9.3 decides, and its
+This is the target from a later version on. Until the pin moves, stock roblox-ts on TypeScript 5.9.3 decides, and its
 bytes count. roblox-ts can't run on TypeScript 7, so two are asked from then on:
 
 | Question | Asked of |

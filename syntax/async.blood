@@ -39,26 +39,8 @@ pub fn Parser.enter_function(mut p: Parser, mods: Mods) -> Words {
 /// Whether `async` here marks what follows instead of being a name.
 pub fn Parser.at_async(p: Parser) -> bool { p.at_word("async") && p.pos + 1 < p.toks.len() && !p.toks[p.pos + 1].newline }
 
-/// Whether `await` here is the operator. The formatter takes every file for a module.
-pub fn Parser.at_await(p: Parser) -> bool { p.at_word("await") && (p.words.awaits || p.before_operand() || (!p.words.nested && !p.words.ambient && (p.ast.keeps_tokens || p.in_module()))) }
-
-/// Whether something of this file is imported or exported.
-pub fn Parser.in_module(p: Parser) -> bool {
-    let i: u64 = 0
-    while i < p.toks.len() {
-        if p.toks[i].tok is .LParen | .LBracket | .LBrace {
-            i = p.closes[i].to_u64() + 1
-            continue
-        }
-        if p.toks[i].tok == Tok.Word && (i == 0 || p.toks[i - 1].tok != Tok.Dot) {
-            let next = p.toks[std.num.min(i + 1, p.toks.len() - 1)].tok
-            let word = p.text_at(i)
-            if (word == "import" && next is .Word | .LBrace | .Star | .Str) || (word == "export" && next is .Word | .LBrace | .Star | .Eq) { return true }
-        }
-        i += 1
-    }
-    false
-}
+/// Whether `await` here is the operator. Every file is a module: roblox-ts wants `moduleDetection` to be `force`.
+pub fn Parser.at_await(p: Parser) -> bool { p.at_word("await") && (p.words.awaits || p.before_operand() || (!p.words.nested && (!p.words.ambient || p.ast.keeps_tokens))) }
 
 /// Whether the word here must be an operator, seen from what follows.
 priv fn Parser.before_operand(p: Parser) -> bool { p.peek(1) is .Word | .Str | .Num && !p.toks[p.pos + 1].newline }
@@ -131,7 +113,8 @@ pub fn Parser.yield_expression(mut p: Parser) -> u32 fails { Syntax } {
     if all { p.pos += 1 }
     let expr: Option<u32> = if all || (!p.newline() && p.starts_expression(0)) { .Some(p.assign()?) } else { .None }
     let id = p.finish(from, .Yield { expr, all })
-    if in_params { p.note(id, 2523, "'yield' expressions cannot be used in a parameter initializer.") }
+    // Only the word is marked.
+    if in_params { p.notes.push(Problem { file: p.ast.files.len(), start: p.toks[from].start, end: p.toks[from].end, code: 2523, text: "'yield' expressions cannot be used in a parameter initializer." }) }
     id
 }
 
