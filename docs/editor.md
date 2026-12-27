@@ -30,6 +30,23 @@ program. So the server lowers the source and leaves out what stands where a tran
 (`may_change` in `editor/refusals.blood`): in a macro and its arguments, in the import of the macros, in a decorator, in an `if` on a name with a `$`, and in a write to
 `x.attributes.name`. It shows fewer there than a build rather than one that a build does not have.
 
+## The Luau beside
+
+An editor names one open document in the notice `bloodmoon/showLuau`, and gets its Luau in a notice `bloodmoon/luau`, at once and
+after each change, with the second answer below. It is lowered then in any case, so only printing comes on top. `bloodmoon lsp --help` has the
+fields.
+
+- The Luau is that of a build, byte for byte. Which line comes from which is known as for `bloodmoon trace`: it is lowered with a mark before
+  each statement, and the marks are taken out again (`traces/lines.blood`). A line belongs to a statement, not to a part of one. The
+  list of exports at the end belongs to none.
+- Where a build writes no Luau, for type errors, a refusal or a file that does not parse, the notice says why. The extension leaves the Luau
+  from before in place and says that above it.
+- With a transformer in the project the server shows the Luau of the source as it is written. When anything in the file is what a transformer may
+  change, by the same `may_change` as for refusals, the notice says so, and the extension shows that above the Luau. Running Flamework after each
+  pause would mean reading the whole program.
+- The extension has one such view in a window. It goes with the file at hand, marks the lines that belong to the cursor, and a click in the Luau
+  marks the line of TypeScript. It opens as a preview, as a text without a file, so nobody edits it by mistake.
+
 ## How an answer comes at once
 
 After a key, three things happen, each on its own, and a newer key makes an older answer worthless.
@@ -100,6 +117,7 @@ are not kept between answers. A project with no open file is let go after a few 
 | `editor/server.blood` | What each message asks for; who works on what, on which thread |
 | `editor/problems.blood` | The rules over one document, with and without its program |
 | `editor/refusals.blood` | What a build refuses in one document |
+| `editor/luau.blood` | The Luau of one document, and which line comes from which |
 | `project/around.blood` | The program around one file, over what is kept |
 | `vscode/` | The extension: finds the program, starts it, shows the Luau |
 
@@ -112,5 +130,5 @@ belongs in the server.
 |---|---|
 | 1. Lint while typing, fixes, "disable this rule here", formatting | yes |
 | 2. What roblox-ts refuses, what is not supported | yes |
-| 3. The Luau beside the TypeScript, following the cursor | |
+| 3. The Luau beside the TypeScript, following the cursor | yes |
 | 4. Fix everything on save; the problems of files that are not open | |

@@ -31,8 +31,18 @@ end)
 
 local connection: link.Link
 local was_urgent = false
+local told: { [string]: boolean } = {}
+-- The window may be closed, so the Output window has it too, once.
+local function tell(text: string?)
+	if text and not told[text] then
+		told[text] = true
+		warn(`Bloodmoon: {text}`)
+	end
+end
 local function draw()
 	local v = view.of(connection)
+	tell(connection.state.trouble)
+	tell(connection.state.note)
 	if v.is_urgent and not was_urgent then
 		widget.Enabled = true
 	end

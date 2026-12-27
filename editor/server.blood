@@ -3,7 +3,7 @@ namespace editor
 // `bloodmoon lsp`: a language server for any editor, over what comes in and goes out. One thread reads and keeps the
 // documents, one answers what takes a moment, and one looks at types once nobody types for a while. It writes no file.
 
-const LSP_USAGE: str = "usage: bloodmoon lsp\n\nA language server, for an editor to start: it speaks the Language Server Protocol over\nstandard input and output. While you type it shows the problems of bloodmoon lint and what a\nbuild refuses, offers fixes, and formats documents as bloodmoon fmt does.\n\nOptions the editor can send as it begins (initializationOptions):\n  lint        false for only what a build refuses\n  format      false for no formatting\n  typeErrors  true for a notice bloodmoon/typeErrors, with the uri of a document and the count\n              of the type errors a build would stop at, whenever that count changes\n"
+const LSP_USAGE: str = "usage: bloodmoon lsp\n\nA language server, for an editor to start: it speaks the Language Server Protocol over\nstandard input and output. While you type it shows the problems of bloodmoon lint and what a\nbuild refuses, offers fixes, and formats documents as bloodmoon fmt does.\n\nOptions the editor can send as it begins (initializationOptions):\n  lint        false for only what a build refuses\n  format      false for no formatting\n  typeErrors  true for a notice bloodmoon/typeErrors, with the uri of a document and the count\n              of the type errors a build would stop at, whenever that count changes\n\nThe notice bloodmoon/showLuau with the uri of an open document asks for its Luau, and without one\nno longer. The answers are notices bloodmoon/luau, one after each change: uri, version, and text,\nlines (from which line of the Luau on it comes from which line of TypeScript, both from 1, or 0)\nand isChanged (a transformer writes something else in a build), or missing, which says why there\nis none.\n"
 
 /// How long nobody types before the types are looked at.
 const PAUSE: u64 = 150000000
@@ -151,6 +151,14 @@ priv fn listen(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mut
                     d.folders.retain { f => !gone.contains(f) }
                     d.folders.append_cloned(come)
                 } }
+            }
+            "bloodmoon/showLuau" => {
+                let wanted = text_at(params, ["uri"])
+                state.with_mutex { mut d => {
+                    d.luau_of = wanted.clone()
+                    if d.named(wanted) is .Some(i) { d.papers[i].is_stale = true }
+                } }
+                let _ = bell.send(true)
             }
             "textDocument/formatting" => { let _ = jobs.send(.Format { id, uri }) }
             "textDocument/codeAction" => {
@@ -411,18 +419,24 @@ priv fn look_deep(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.
             } }
             let .Some(p) = next else { break }
             let home = home_for(state, p)
-            if home == "" { continue }
+            let shows = state.with_mutex { mut d => d.luau_of == p.uri }
+            if home == "" {
+                if shows { say_of(state, mouth, p.uri, .Some(p.version), told_luau(p.uri, p.version, Made { lacks: "No project has this file." })) }
+                continue
+            }
             let at = projects.find_index({ w => w.place == home }) ?? projects.len()
             if at == projects.len() { projects.push(project.Around.kept(home)) }
-            let seen = seen_whole(mut projects[at], p.path, lints) catch {
+            let seen = seen_whole(mut projects[at], p.path, lints, shows) catch {
                 project.Refused { text, files, problems, .. } => {
                     tell(state, mouth, if problems.len() == 0 { text.clone() } else { report.write(files, problems, .Plain) })
+                    if shows { say_of(state, mouth, p.uri, .Some(p.version), told_luau(p.uri, p.version, Made { lacks: "The project cannot be read." })) }
                     continue
                 }
             }
             for text in seen.notes { tell(state, mouth, text) }
             for text in seen.warnings { warn(state, mouth, text) }
             settle(state, mouth, p, seen)
+            if seen.made is .Some(made) { say_of(state, mouth, p.uri, .Some(p.version), told_luau(p.uri, p.version, made)) }
         }
         // A project that nothing is open of takes no memory.
         let homes = state.with_mutex { mut d => [(p.home ?? "").clone() for p in d.papers] }

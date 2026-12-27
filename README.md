@@ -26,11 +26,13 @@ No project yet? Start with [Your first game](https://bloodmoon-rbx.dev/docs/firs
 | `bloodmoon -w` | Builds again on every save |
 | `bloodmoon lint` | Finds and fixes mistakes, with rules for Roblox |
 | `bloodmoon fmt` | Formats your code like Prettier |
-| `bloodmoon test` | Runs Jest and TestEZ tests without Studio |
+| `bloodmoon test` | Runs Jest and TestEZ tests without Studio, or in it with `--roblox` |
+| `bloodmoon trace` | Finds the line of TypeScript for an error in Roblox |
 | `bloodmoon pack` | Builds a place or model file, like `rojo build` |
 | `bloodmoon docs` | Opens the documentation in the terminal, offline |
 
-The [documentation](https://bloodmoon-rbx.dev/docs/) has every command, option and lint rule.
+For Visual Studio Code, there is [an extension](https://bloodmoon-rbx.dev/docs/integrations/editors/): problems, formatting and the Luau of a
+file while you type. The [documentation](https://bloodmoon-rbx.dev/docs/) has every command, option and lint rule.
 
 ## Compatible with roblox-ts
 

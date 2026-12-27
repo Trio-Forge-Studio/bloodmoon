@@ -392,6 +392,8 @@ not have them, so to silence one in a project that runs ESLint too, write `blood
 | `bloodmoon/no-find-abstract-class` | warn | yes | |
 | `bloodmoon/no-key-press-while-typing` | warn | yes | |
 | `bloodmoon/no-random-past-end` | warn | yes | |
+| `bloodmoon/no-stale-character` | warn | yes | |
+| `bloodmoon/no-uncleared-player-map` | warn | yes | |
 
 ### `bloodmoon/no-find-abstract-class`
 
@@ -469,6 +471,74 @@ Nothing is said of:
 
 There is no fix. `math.random(0, -1)` is an error, so with an empty array the right line fails where the wrong one gave `undefined`.
 Check for an empty array first if there can be one.
+
+### `bloodmoon/no-stale-character`
+
+```ts
+const character = player.Character ?? player.CharacterAdded.Wait()[0]; // reported
+RunService.PreRender.Connect(() => aim(character));
+
+RunService.PreRender.Connect(() => {
+	const character = player.Character;
+	if (character) aim(character);
+});
+```
+
+A player gets a new character at each respawn. A constant at the top of a file keeps the first one, so all works until the player dies
+once. The same goes for what is in a character, such as its `Humanoid`.
+
+It looks at constants at the top of a file that come from `player.Character` or `player.CharacterAdded.Wait()`, and at a `let` that nothing
+assigns again. It reports one, at its name, when the program still uses it after the file has run: in a function, a loop without an
+end, a field of a class, or an object or a property that keeps it. That can be in another file that imports it. A character that is used
+once at the top of a file is fine, as in `setup(character); player.CharacterAdded.Connect(setup);`.
+
+The file must be known to run once for each player, by the Rojo project: in `StarterPlayerScripts`, `ReplicatedStorage` or `ReplicatedFirst`.
+Scripts in `StarterCharacterScripts`, `StarterGui` and `StarterPack` run again for each character, so there it is right.
+Nothing is said in a package, or when the Rojo project does not have the file.
+
+It does not see:
+
+- a character that comes from a function, as in `const character = getCharacter(player)`;
+- one in a field of a class that is filled in once, or in a constant of a function;
+- one that is given to a function or a class at the top of a file, which may keep it;
+- in an editor, one that only other files use later: it reads a file and what that imports, not who imports it. `bloodmoon lint` finds these.
+
+In a game where nobody respawns the first character is the only one. Switch the rule off there.
+
+### `bloodmoon/no-uncleared-player-map`
+
+```ts
+const lastShot = new Map<Player, number>(); // reported when this is all
+export function shoot(player: Player) {
+	lastShot.set(player, os.clock());
+}
+
+Players.PlayerRemoving.Connect((player) => lastShot.delete(player));
+```
+
+A `Map` or a `Set` keeps its entry for a player who left, and with it the `Player` itself. A server that runs for days keeps one for each
+visitor, which a short test does not show. The message says to delete the entry in `Players.PlayerRemoving`.
+
+It looks at maps and sets with `Player` as key that live as long as the server: a constant at the top of a file, a static field, and
+a field of a Flamework service. It reports one that gets entries when nothing in the whole program deletes one, clears it, or puts another map in
+its place. `map.set(player, undefined)` deletes, too.
+
+The server must be known to run the file, by the Rojo project: it is in `ServerScriptService` or `ServerStorage`, or a file there imports it. On
+the client the player leaves with the game.
+
+Nothing is said of:
+
+- a map in a field of another class, which may go with a round or a match;
+- a map that is given to a function, returned, or put into an object or a list, since that code may delete from it;
+- a `WeakMap`, whose entries go by themselves;
+- a map with `player.UserId` or a character as key, and a map inside another one.
+
+For a field that is not `private`, `delete()` on any member with the same name counts, also on one of another class.
+
+An editor shows fewer of these than `bloodmoon lint`. It reads a file and what that imports, so it cannot know whether another file deletes from the
+map. There, the rule only speaks of a constant that the file does not export and of a `private` field.
+
+There is no fix, since only you know what else has to happen when a player leaves.
 
 ## General rules
 

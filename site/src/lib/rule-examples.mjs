@@ -2,10 +2,11 @@
 // The lint rules in words, each with code that it reports and code that it accepts. Which rules there are, their level
 // and whether they have a fix comes from docs/lint.md. `node site/check-rules.mjs PROGRAM` lints every example.
 
-/** @typedef {{ what: string, bad: string, good: string, setup?: string, options?: object | string, file?: string, roblox?: true }} Example */
+/** @typedef {{ what: string, bad: string, good: string, setup?: string, options?: object | string, home?: string, roblox?: true }} Example */
 
 /** `setup` is what the examples need to be linted, and is not shown. `roblox`: a rule of our own that stands with those on Roblox,
- * and not with those on speed. @type {Record<string, Example>} */
+ * and not with those on speed. `home`: where a Rojo project puts the examples, for a rule that asks, such as `ReplicatedStorage`.
+ * @type {Record<string, Example>} */
 export const examples = {
 	// Roblox
 	"roblox-ts/lua-truthiness": { what: "Conditions on a number or a string, where `0`, `NaN` and `\"\"` are easy to forget", bad: "if (coins) print(coins);", good: "if (coins !== 0) print(coins);", setup: "declare const coins: number;" },
@@ -27,6 +28,8 @@ export const examples = {
 	"bloodmoon/no-key-press-while-typing": { what: "A key such as E in `InputBegan` that also counts when the player types it in the chat", bad: "UserInputService.InputBegan.Connect((input) => {\n\tif (input.KeyCode === Enum.KeyCode.E) openShop();\n});", good: "UserInputService.InputBegan.Connect((input, gameProcessed) => {\n\tif (gameProcessed) return;\n\tif (input.KeyCode === Enum.KeyCode.E) openShop();\n});", setup: "const UserInputService = game.GetService(\"UserInputService\");\ndeclare function openShop(): void;", roblox: true },
 	"bloodmoon/no-miscompiled": { what: "Code whose Luau does something else than the TypeScript says, such as a function used above its declaration, which is nil there", bad: "start();\nfunction start() {\n\tprint(\"started\");\n}", good: "function start() {\n\tprint(\"started\");\n}\nstart();", roblox: true },
 	"bloodmoon/no-random-past-end": { what: "A random index that can be past the end of the array. `math.random()` can return both numbers", bad: "const map = maps[math.random(0, maps.size())];\nprint(map);", good: "const map = maps[math.random(0, maps.size() - 1)];\nprint(map);", setup: "declare const maps: string[];", roblox: true },
+	"bloodmoon/no-stale-character": { what: "A constant that keeps the first character, in a file that runs only once. The player gets a new one at each respawn", bad: "const character = player.Character ?? player.CharacterAdded.Wait()[0];\nRunService.PreRender.Connect(() => aim(character));", good: "RunService.PreRender.Connect(() => {\n\tconst character = player.Character;\n\tif (character) aim(character);\n});", setup: "const RunService = game.GetService(\"RunService\");\nconst player = game.GetService(\"Players\").LocalPlayer;\ndeclare function aim(character: Model): void;", home: "ReplicatedStorage", roblox: true },
+	"bloodmoon/no-uncleared-player-map": { what: "A `Map` or `Set` of players on the server that nothing deletes from. It keeps an entry for everyone who ever joined", bad: "const lastShot = new Map<Player, number>();\nexport function shoot(player: Player) {\n\tlastShot.set(player, os.clock());\n}", good: "const lastShot = new Map<Player, number>();\nexport function shoot(player: Player) {\n\tlastShot.set(player, os.clock());\n}\nPlayers.PlayerRemoving.Connect((player) => lastShot.delete(player));", setup: "const Players = game.GetService(\"Players\");", home: "ServerScriptService", roblox: true },
 
 	// Speed
 	"bloodmoon/no-needless-comparator": { what: "A comparator that sorts as `sort()` does by itself. Sorting is faster without it", bad: "scores.sort((a, b) => a < b);", good: "scores.sort();", setup: "declare const scores: number[];" },

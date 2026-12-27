@@ -56,6 +56,10 @@ serves a new version, in any order, and can list a version before its file is th
 stops halfway, run its failed job again, not a new release: it goes on with the same files. A version on
 npm can never be used again, so after something worse, take the next one.
 
+Then it makes a release on GitHub, `vVERSION`, with what the changelog says and the extension for VS Code, `bloodmoon-vscode.vsix`, which the website
+links to. That part holds up nothing on npm. Under the version, the changelog must have no `<!--`: such a comment marks an open question, and
+`release.mjs check` stops there.
+
 There is no token anywhere: npm trusts `release.yml` of this repository, with the environment `npm`.
 If one of these three names changes, so must the setting of each package on npm.
 

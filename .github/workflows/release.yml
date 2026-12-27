@@ -1,6 +1,6 @@
-# Publishes a version of Bloodmoon on npm. Only a person starts it, on `main`:
+# Publishes a version of Bloodmoon on npm, and then as a release on GitHub, with the extension for VS Code. Only a person starts it, on `main`:
 #
-#   gh workflow run release.yml --ref main -f version=0.1.0-alpha.8
+#   gh workflow run release.yml --ref main -f version=0.1.0-alpha.9
 #
 # There is no token in it: npm trusts this file, by its name, with the environment `npm`.
 # When it stops halfway, run its failed job again ("Re-run failed jobs"): it goes on with the same
@@ -42,6 +42,31 @@ jobs:
           VERSION: ${{ inputs.version }}
           GITHUB_TOKEN: ${{ github.token }}
 
+  # The extension for VS Code, for whoever installs it from a file. It holds up nothing: npm does without it.
+  extension:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - working-directory: vscode
+        run: |
+          npm ci
+          npm test
+          npm run package -- --out bloodmoon-vscode.vsix
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension
+          path: vscode/bloodmoon-vscode.vsix
+          retention-days: 30
+          if-no-files-found: error
+
   build:
     needs: check
     uses: ./.github/workflows/packages.yml
@@ -69,3 +94,29 @@ jobs:
           name: packages
           path: packages
       - run: node npm/release.mjs publish packages
+
+  # The release on GitHub: a tag, what the changelog says, and the extension. Only once npm has the version. The website
+  # links to the file by this name, and to the tag. When it fails, run this job again: it goes on with what is there.
+  github:
+    needs: [publish, extension]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension
+          path: extension
+      - run: |
+          node npm/release.mjs notes "$VERSION" > "$RUNNER_TEMP/notes.md"
+          if ! gh release view "v$VERSION" > /dev/null 2>&1; then
+            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" --prerelease
+          fi
+          gh release upload "v$VERSION" extension/bloodmoon-vscode.vsix --clobber
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}

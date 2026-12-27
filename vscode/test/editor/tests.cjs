@@ -50,6 +50,28 @@ const tests = {
 		await until("no refusal", () => problems("a.ts").length === 0);
 	},
 
+	async "shows the Luau beside, of the document at hand"() {
+		const shown = () => vscode.window.visibleTextEditors.filter(({ document }) => document.uri.scheme === "bloodmoon-luau");
+		const shows = (name, part) =>
+			until(`${part} in ${name}`, () => shown().some(({ document }) => document.uri.path.endsWith(`/${name}`) && /Compiled/.test(document.getText()) && document.getText().includes(part)));
+		const editor = await vscode.window.showTextDocument(uri("b.ts"));
+		await vscode.commands.executeCommand("bloodmoon.showLuau");
+		await shows("b.luau", "b = 1");
+		assert.equal(shown()[0].document.languageId, "lua");
+		assert.equal(vscode.window.activeTextEditor.document, editor.document);
+		await editor.edit(edit => edit.insert(new vscode.Position(0, 0), "export const first = 3;\n"));
+		await shows("b.luau", "first = 3");
+		await editor.edit(edit => edit.delete(new vscode.Range(0, 0, 1, 0)));
+		await vscode.window.showTextDocument(uri("a.ts"));
+		await shows("a.luau", "a = ");
+		const tabs = vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs).filter(({ input }) => input.uri?.scheme === "bloodmoon-luau");
+		assert.equal(tabs.length, 1);
+		await vscode.window.tabGroups.close(tabs);
+		await vscode.window.showTextDocument(uri("b.ts"));
+		await pause(300);
+		assert.equal(shown().length, 0);
+	},
+
 	async "formats on save"() {
 		const settings = vscode.workspace.getConfiguration("editor", { languageId: "typescript" });
 		await settings.update("defaultFormatter", "rofoundry.bloodmoon", vscode.ConfigurationTarget.Global, true);

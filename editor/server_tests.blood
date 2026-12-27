@@ -217,3 +217,48 @@ test "a file that does not parse hides what is refused only from those that impo
         assert talk([OPEN_ONE, opens("src/a.ts", 1, "import { x } from \"./half\";\nexport const a = null;\nexport const b = x;\n")])?.len() == 1
     }
 }
+
+/// What the message `v` says of the Luau of a document: its text, or why there is none.
+priv fn luau_in(v: std.json.Value) -> str { "${text_at(v, ["method"])}: ${text_at(v, ["params", "text"])}${text_at(v, ["params", "missing"])}" }
+
+test "an editor that asks gets the Luau, and which line comes from which" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let asks = notice("bloodmoon/showLuau", "{\"uri\":\"file:///work/game/src/a.ts\"}")
+        let said = talk([OPEN_ONE, asks.clone(), opens("src/b.ts", 1, "export const n = 2;\n"), opens("src/a.ts", 4, "// One.\nexport const a = [\n\t1,\n];\n\nexport const b = 2;\n")])?
+        assert said.len() == 2 && whole_at(said[1], ["params", "version"]) == 4
+        assert luau_in(said[1]) == "bloodmoon/luau: -- Compiled with roblox-ts v3.0.0-dev-d850993\n-- One.\nlocal a = { 1 }\nlocal b = 2\nreturn {\n\ta = a,\n\tb = b,\n}\n"
+        assert (inner(said[1], ["params", "lines"]) ?? .Null).encode() == "[[3,2],[4,6],[5,0]]"
+        assert inner(said[1], ["params", "isChanged"]) == .Some(.Bool { value: false })
+        assert talk([OPEN_ONE, asks.clone(), notice("bloodmoon/showLuau", "{}"), opens("src/a.ts", 1, "export const a = 1;\n")])?.len() == 1
+    }
+}
+
+test "without Luau an editor hears why" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let cases: Vec<(str, str)> = [
+            ("export const a = ;\n", "This file does not parse.")
+            ("export const a: string = 1;\n", "A build stops at a type error in this file.")
+            ("export const a = null;\n", "A build refuses this file.")
+        ]
+        for c in cases {
+            let said = talk([OPEN_ONE, notice("bloodmoon/showLuau", "{\"uri\":\"file:///work/game/src/a.ts\"}"), opens("src/a.ts", 1, c.0)])?
+            assert luau_in(said[said.len() - 1]) == "bloodmoon/luau: ${c.1}"
+        }
+        let apart = talk([OPEN_ONE, notice("bloodmoon/showLuau", "{\"uri\":\"file:///work/game/site/a.ts\"}"), opens("site/a.ts", 1, "let a = 1;\n")])?
+        assert luau_in(apart[1]) == "bloodmoon/luau: No project has this file."
+    }
+}
+
+test "Luau that a transformer changes in a build says so" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        put("tsconfig.json", std.sys.Fs.read_text("/work/game/tsconfig.json")?.replace("\"strict\": true", "\"strict\": true, \"plugins\": [{ \"transform\": \"rbxts-transform-debug\" }]"))?
+        let asks = notice("bloodmoon/showLuau", "{\"uri\":\"file:///work/game/src/a.ts\"}")
+        for (text, is_changed) in [("export const a = 1;\n", false), ("declare function $$say(x: unknown): void;\nif (1 > 2) {\n\t$$say(1);\n}\nexport const a = 1;\n", true)] {
+            let said = talk([OPEN_ONE, asks.clone(), opens("src/a.ts", 1, text)])?
+            assert inner(said[said.len() - 1], ["params", "isChanged"]) == .Some(.Bool { value: is_changed })
+        }
+    }
+}

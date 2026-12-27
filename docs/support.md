@@ -357,8 +357,8 @@ bloodmoon serve                             # keeps Studio up to date, for Rojo'
 bloodmoon studio                            # installs Bloodmoon's own plugin; --remove takes it away, -o FILE.rbxm writes it elsewhere
 ```
 
-`serve` does what `rojo serve` does. It is new and has been held to Rojo's answers, but not been tried with Studio yet. It
-writes nothing back: two-way sync has to be off in the plugin. With no port given it takes 34872, or the next free one up to 34876. `pack` and `sourcemap` go on after each change with `--watch`. All three read all that Rojo 7.8.1 reads: scripts and `init` files, `emitLegacyScripts`,
+`serve` does what `rojo serve` does. It is new. It has been held to Rojo's answers, and tried in Studio 0.751 on Windows with Rojo's plugin 7.7.1 and
+with our own. It writes nothing back: two-way sync has to be off in the plugin. With no port given it takes 34872, or the next free one up to 34876. `pack` and `sourcemap` go on after each change with `--watch`. All three read all that Rojo 7.8.1 reads: scripts and `init` files, `emitLegacyScripts`,
 `.meta.json`, `.model.json`, `.rbxm` and `.rbxmx`, `.json`, `.toml`, `.yaml`, `.csv` and `.txt`, projects within projects,
 `syncRules`, `globIgnorePaths`, `$attributes`, `$id` and the attributes that link instances.
 [`rojo.md`](rojo.md#how-far-it-is) says where they differ from Rojo on purpose.

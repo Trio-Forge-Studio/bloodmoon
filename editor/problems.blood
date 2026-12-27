@@ -49,11 +49,15 @@ struct Seen {
     notes: Vec<str> = []
     /// What the user has to hear: what is wrong with the settings of the linter, and with the project.
     warnings: Vec<str> = []
+    /// The Luau, when it was asked for.
+    made: Option<Made> = .None
 }
 
 /// What a build refuses in the file at `path`, and with `lints` what `bloodmoon lint` finds there.
-fn seen_whole(mut w: project.Around, path: str, lints: bool) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+/// With `shows` also its Luau.
+fn seen_whole(mut w: project.Around, path: str, lints: bool, shows: bool) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
     let out = Seen {}
+    if shows { out.made = no_luau("This file does not parse.") }
     let rules: Option<(settings.Settings, lint.Config)> = .None
     let aside: Vec<(str, str)> = []
     if lints {
@@ -84,7 +88,7 @@ fn seen_whole(mut w: project.Around, path: str, lints: bool) -> Seen needs { std
         // The rules have no opinion on what does not parse.
         if rules is .Some(both) && !a.problems.any({ p => p.file == i && is_refusal(p.code) }) {
             let (told, config) = both.clone()
-            config.take_over(read)
+            config.take_over(a, read)
             let is_right = true
             if hidden is .Some(h) {
                 config.settle_types(told, a, mut c, h) catch { settings.Bad { text } => {
@@ -95,9 +99,12 @@ fn seen_whole(mut w: project.Around, path: str, lints: bool) -> Seen needs { std
             if is_right { found = lint.file(a, mut c, i, config) }
         }
         if read.leading is .Some(leading) {
-            let verdict = verdict_of(a, i, move c, wrong, leading)
+            let verdict = verdict_of(a, i, move c, wrong, leading, shows)
+            if shows { out.made = verdict.made.clone() }
             out.type_errors = verdict.type_errors
             found = with_refused(move found, verdict.refused)
+        } else if shows {
+            out.made = no_luau("The Rojo project does not say where this file goes.")
         }
         out.found = .Some(move found)
     }
