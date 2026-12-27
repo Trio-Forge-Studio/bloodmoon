@@ -1,0 +1,97 @@
+// Translated from TypeScript's moduleNameResolver.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace project
+
+// Packages whose `package.json` has `typesVersions` for our TypeScript. Once a name is in such a mapping,
+// only the places there count: when none of them has a module, there is none.
+
+/// What the `package.json` of the folder `dir` says, which is read once.
+pub fn Finder.about(mut f: Finder, dir: str) -> std.json.Value needs { std.sys.Fs } {
+    if f.abouts.lookup(dir) is .Some(known) { return known }
+    let about = package_json(dir)
+    f.abouts.insert(dir.clone(), about.clone())
+    about
+}
+
+/// The mapping of the package in the folder `root` for our TypeScript.
+priv fn Finder.versions(mut f: Finder, root: str) -> Option<Vec<library.Mapping>> needs { std.sys.Fs } {
+    if f.versioned.lookup(root) is .Some(known) { return known }
+    // Many folders around a file have no packages, and need not be asked about the file.
+    let paths = if f.disk.is_dir(root) { library.version_paths(f.about(root)) } else { Option.None }
+    f.versioned.insert(root.clone(), paths.clone())
+    paths
+}
+
+/// The module `name` in the folder `modules`: a package, or a file or folder of one.
+pub fn Finder.in_package(mut f: Finder, modules: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let whole = rojo.join(modules, name)
+    let (package, rest) = package_of(name)
+    if rest != "" {
+        let root = rojo.join(modules, package)
+        // A folder with a `package.json` of its own does not ask that of the package.
+        if f.versions(root) is .Some(paths) && !f.disk.is_file("$whole/package.json") { return f.part_by_version(root, paths, rest) }
+    }
+    f.relative_module(whole, false)
+}
+
+/// Where the JSON file `name` of a package in the folder `modules` can be.
+pub fn Finder.json_places(mut f: Finder, modules: str, name: str) -> Vec<str> needs { std.sys.Fs } {
+    let (package, rest) = package_of(name)
+    let root = rojo.join(modules, package)
+    if rest != "" && f.versions(root) is .Some(paths) && library.mapped(paths, rest) is .Some(to) { return [rojo.join(root, t) for t in to] }
+    [rojo.join(modules, name)]
+}
+
+/// The module that is `rest` of the package in the folder `root`, by its mapping.
+priv fn Finder.part_by_version(mut f: Finder, root: str, paths: Vec<library.Mapping>, rest: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(to) = library.mapped(paths, rest) else { return f.part_at(rojo.join(root, rest), paths) }
+    for t in to {
+        let at = rojo.join(root, t)
+        if f.disk.is_file(at) {
+            if source_ext(t) != "" { return .Some(at) }
+            if f.is_other_file(t, at) { return .None }
+        }
+        if f.part_at(at, paths) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+/// The module at `whole` in a package. In a folder, the mapping of the package counts for `index` too.
+priv fn Finder.part_at(mut f: Finder, whole: str, paths: Vec<library.Mapping>) -> Option<str> needs { std.sys.Fs } {
+    if f.file_module(whole) is .Some(found) { return .Some(found) }
+    if !f.disk.is_dir(whole) { return .None }
+    if f.by_version(whole, paths, "index", false) is .Some(found) { return found }
+    f.file_module(rojo.join(whole, "index"))
+}
+
+/// The module that the mapping has for `name`, from the folder `dir`. Nothing when `name` is not in it, and
+/// `.Some(.None)` when it is, and leads nowhere. `declared` looks for declarations first, as `typeRoots` does.
+priv fn Finder.by_version(mut f: Finder, dir: str, paths: Vec<library.Mapping>, name: str, declared: bool) -> Option<Option<str>> needs { std.sys.Fs } {
+    let .Some(to) = library.mapped(paths, name) else { return .None }
+    for t in to {
+        let at = rojo.join(dir, t)
+        if f.disk.is_file(at) && f.is_other_file(t, at) { break }
+        if declared && !(source_ext(t) != "" && f.disk.is_file(at)) {
+            let beside = declared_beside(at)
+            if beside != "" && f.disk.is_file(beside) { return .Some(.Some(beside)) }
+        }
+        if f.entry_module(at) is .Some(found) { return .Some(.Some(found)) }
+    }
+    .Some(.None)
+}
+
+/// The same for the folder `whole` itself, whose `package.json` names the module `entry`.
+pub fn Finder.main_by_version(mut f: Finder, whole: str, entry: Option<str>, declared: bool) -> Option<Option<str>> needs { std.sys.Fs } {
+    let .Some(paths) = f.versions(whole) else { return .None }
+    let named = entry ?? rojo.join(whole, "index")
+    if !rojo.is_under(named, whole) { return .None }
+    f.by_version(whole, paths, rojo.relative(whole, named), declared)
+}
+
+/// Whether `place` in a mapping names a file that nothing here reads. TypeScript takes the one at `path` when it is there.
+priv fn Finder.is_other_file(mut f: Finder, place: str, path: str) -> bool {
+    if place.ends_with(".d.mts") || place.ends_with(".d.cts") {
+        if f.apart == "" { f.apart = path.clone() }
+        return true
+    }
+    [".js", ".jsx", ".mjs", ".cjs", ".json", ".mts", ".cts"].any { e => place.ends_with(e) }
+}
