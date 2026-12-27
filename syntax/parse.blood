@@ -57,7 +57,12 @@ pub fn parse_scanned(move ast: Ast, path: str, text: str, origin: Origin, move t
     let tsx = path.ends_with(".tsx")
     let scanned = toks.len() > 0 && !tsx
     let p = Parser { src: text.clone(), toks: if scanned { move toks } else { Vec.with_capacity<Token>(text.len() / 8 + 16) }, pos: 0, ast: move ast, closes: [], no_cond: false, tsx, words: Words { ambient: origin != Origin.Module || path.ends_with(".d.ts") }, escapes_names: text.contains("\\u") }
-    if scanned { close_brackets(p.toks, 0, mut p.closes) } else { p.rescan(0) }
+    if scanned {
+        p.escaped_words()
+        close_brackets(p.toks, 0, mut p.closes)
+    } else {
+        p.rescan(0)
+    }
     let first = p.ast.nodes.len().to_u32()
     let lists = p.ast.lists.len().to_u32()
     // Programs have fewer nodes than tokens. Growing step by step would copy every node again.
@@ -125,6 +130,12 @@ pub fn Parser.inside(p: Parser, i: u64, end: u64) -> str {
     p.src[from..to - end].clone()
 }
 
+/// Which word of the language is `n` tokens ahead.
+@inline
+pub fn Parser.keyword(p: Parser, n: u64) -> Keyword {
+    if p.pos + n < p.toks.len() { p.toks[p.pos + n].word } else { .None }
+}
+
 /// Whether token `i` is the word `w`. The length alone tells most words apart.
 @inline
 priv fn Parser.word_is(p: Parser, i: u64, w: str) -> bool {
@@ -168,21 +179,6 @@ pub fn one_of(words: [str], w: str) -> bool {
         if x == w { return true }
     }
     false
-}
-
-/// Whether TypeScript never accepts `w` as a name.
-pub fn is_reserved(w: str) -> bool {
-    match w.len() {
-        2 => one_of(["do", "if", "in"], w)
-        3 => one_of(["for", "new", "try", "var"], w)
-        4 => one_of(["case", "else", "enum", "null", "this", "true", "void", "with"], w)
-        5 => one_of(["break", "catch", "class", "const", "false", "super", "throw", "while"], w)
-        6 => one_of(["delete", "export", "import", "return", "switch", "typeof"], w)
-        7 => one_of(["default", "extends", "finally"], w)
-        8 => one_of(["continue", "debugger", "function"], w)
-        10 => w == "instanceof"
-        _ => false
-    }
 }
 
 pub fn Parser.refuse(p: Parser, text: str) -> Syntax {
@@ -346,9 +342,9 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
         .Word => {}
         _ => { return p.expression_statement()? }
     }
-    let word = p.text_at(p.pos)
-    if word != "const" && one_of(ALL_MODIFIERS, word) && p.declares() { return p.modified(from, [])? }
-    if word == "if" {
+    let word = p.toks[p.pos].word
+    if word != Keyword.Const && word.is_modifier() && p.declares() { return p.modified(from, [])? }
+    if word is .If {
         p.pos += 1
         p.expect(.LParen, "(")
         let cond = p.expression()?
@@ -357,7 +353,7 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
         let no: Option<u32> = if p.eat_word("else") { .Some(p.statement()?) } else { .None }
         return p.finish(from, .If { cond, yes, no })
     }
-    if word == "while" {
+    if word is .While {
         p.pos += 1
         p.expect(.LParen, "(")
         let cond = p.expression()?
@@ -365,7 +361,7 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
         let body = p.statement()?
         return p.finish(from, .While { cond, body })
     }
-    if word == "do" {
+    if word is .Do {
         p.pos += 1
         let body = p.statement()?
         p.expect_word("while")
@@ -375,17 +371,17 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
         let _ = p.eat(.Semi)
         return p.finish(from, .Do { body, cond })
     }
-    if word == "for" { return p.for_statement()? }
+    if word is .For { return p.for_statement()? }
     if p.at_using(0) { return p.declaration(from, Mods {})? }
-    if word == "switch" { return p.switch_statement()? }
-    if word == "return" {
+    if word is .Switch { return p.switch_statement()? }
+    if word is .Return {
         p.pos += 1
         let expr: Option<u32> = if p.at(.Semi) || p.at(.RBrace) || p.at(.Eof) || p.newline() { .None } else { .Some(p.expression()?) }
         p.end_statement()
         return p.finish(from, .Return(expr))
     }
-    if word == "break" || word == "continue" { return p.leaving() }
-    if word == "throw" {
+    if word is .Break | .Continue { return p.leaving() }
+    if word is .Throw {
         p.pos += 1
         if p.newline() {
             let at = p.behind()
@@ -395,9 +391,9 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
         if p.can_end() { p.end_statement() } else { p.unended(expr) }
         return p.finish(from, .Throw(expr))
     }
-    if word == "with" { return p.with_statement()? }
-    if word == "try" || word == "catch" || word == "finally" { return p.try_statement()? }
-    if word == "debugger" {
+    if word is .With { return p.with_statement()? }
+    if word is .Try | .Catch | .Finally { return p.try_statement()? }
+    if word is .Debugger {
         p.pos += 1
         p.end_statement()
         return p.unported(from, rbxts.NO_DEBUGGER_STATEMENT, [])
@@ -485,11 +481,11 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
 }
 
 pub fn Parser.starts_declaration(p: Parser) -> bool {
-    let word = p.text_at(p.pos)
-    if word == "let" { return p.peek(1) is .LBrace | .LBracket || p.can_name(1) }
-    if one_of(["const", "var", "function", "class", "enum"], word) || p.at_using(0) || p.at_import() || p.at_global() { return true }
-    if word == "type" && !p.newline() && p.pos > 0 && p.text_at(p.pos - 1) == "declare" { return true }
-    one_of(["interface", "type", "namespace", "module", "async", "abstract"], word) && p.declares()
+    let word = p.toks[p.pos].word
+    if word is .Let { return p.peek(1) is .LBrace | .LBracket || p.can_name(1) }
+    if word is .Const | .Var | .Function | .Class | .Enum || p.at_using(0) || p.at_import() || p.at_global() { return true }
+    if word is .Type && !p.newline() && p.pos > 0 && p.toks[p.pos - 1].word is .Declare { return true }
+    word is .Interface | .Type | .Namespace | .Module | .Async | .Abstract && p.declares()
 }
 
 /// A declaration after its modifiers; `from` is where they began.
@@ -502,8 +498,8 @@ pub fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { S
 }
 
 priv fn Parser.bare_declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
-    let word = p.text_at(p.pos)
-    if word == "const" || word == "let" || word == "var" || word == "using" || p.at_using(0) {
+    let word = p.toks[p.pos].word
+    if word is .Const | .Let | .Var | .Using || p.at_using(0) {
         if p.peek_word(1, "enum") { return p.enum_declaration(from, mods)? }
         let list = p.var_list(from, mods, false)?
         p.end_statement()
@@ -511,19 +507,19 @@ priv fn Parser.bare_declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fai
         p.ast.nodes[list].end = p.toks[p.pos - 1].end
         return list
     }
-    if word == "function" {
+    if word is .Function {
         p.pos += 1
         let full = mods
         p.star(mut full)?
         let name = p.new_name(0, "")
         return p.function_rest(from, .Decl, .Some(name), full)?
     }
-    if word == "async" {
+    if word is .Async {
         if mods.declared { p.late(p.toks[p.pos].start, p.toks[p.pos].end, 1040, "'async' modifier cannot be used in an ambient context.") }
         p.pos += 1
         return p.declaration(from, Mods { exported: mods.exported, declared: mods.declared, is_async: true })?
     }
-    if word == "interface" {
+    if word is .Interface {
         p.pos += 1
         let name = p.ident()
         let type_params = p.loose_params()?
@@ -558,8 +554,8 @@ priv fn Parser.bare_declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fai
         let members = p.members(true)?
         return p.finish(from, .Interface { name, type_params, bases: p.ast.add_list(bases), members: move members, mods })
     }
-    if word == "class" || word == "abstract" { return p.class_like(from, [], mods, false)? }
-    if word == "type" {
+    if word is .Class | .Abstract { return p.class_like(from, [], mods, false)? }
+    if word is .Type {
         p.pos += 1
         if p.newline() { p.error(1142, "Line break not permitted here.") }
         let name = p.ident()
@@ -570,11 +566,11 @@ priv fn Parser.bare_declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fai
         return p.finish(from, .Alias { name, type_params, ty, mods })
     }
     if p.at_global() { return p.global_declaration(from)? }
-    if word == "enum" { return p.enum_declaration(from, mods)? }
-    if word == "namespace" || word == "module" { return p.namespace_declaration(from, mods)? }
+    if word is .Enum { return p.enum_declaration(from, mods)? }
+    if word is .Namespace | .Module { return p.namespace_declaration(from, mods)? }
     if p.at_import_alias() { return p.import_alias(from, mods)? }
     if p.at_import() { return p.import_statement(from, mods)? }
-    fail unsupported(p, "`$word` declarations")
+    fail unsupported(p, "`${p.text_at(p.pos)}` declarations")
 }
 
 /// `const a = 1, b = 2`, without its semicolon.
@@ -1341,28 +1337,27 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         .Word => {}
         _ => { return p.name(1109, "Expression expected.") }
     }
-    let word = p.text_at(p.pos)
-    if word == "yield" && p.words.yields { return p.no_name(1109, "Expression expected.") }
-    if !is_reserved(word) && word != "await" && word != "yield" && word != "async" {
-        p.pos += 1
-        let id = p.finish(from, .Ident(move word))
-        p.check_kept(id)
+    let word = p.toks[p.pos].word
+    if word is .Yield && p.words.yields { return p.no_name(1109, "Expression expected.") }
+    if !word.is_reserved() && !(word is .Await | .Yield | .Async) {
+        let id = p.any_word()
+        if word != Keyword.None { p.check_kept(id) }
         return id
     }
-    if word == "true" || word == "false" || word == "null" || word == "this" {
+    if word is .True | .False | .Null | .This {
         p.pos += 1
-        return if word == "true" {
+        return if word is .True {
             p.finish(from, .True)
-        } else if word == "false" {
+        } else if word is .False {
             p.finish(from, .False)
-        } else if word == "null" {
+        } else if word is .Null {
             p.finish(from, .Null)
         } else {
             p.finish(from, .This)
         }
     }
-    if word == "function" || (p.at_async() && p.peek_word(1, "function")) {
-        let mods = Mods { is_async: word == "async" }
+    if word is .Function || (p.at_async() && p.peek_word(1, "function")) {
+        let mods = Mods { is_async: word is .Async }
         p.pos += if mods.is_async { 2 } else { 1 }
         p.star(mut mods)?
         let outer = p.words
@@ -1371,7 +1366,7 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         p.words = outer
         return p.function_rest(from, .Expr, name, mods)?
     }
-    if word == "new" {
+    if word is .New {
         if p.peek(1) == Tok.Dot { return p.new_target() }
         p.pos += 1
         if p.eat(.Dot) {
@@ -1390,9 +1385,9 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         let args = if p.at(.LParen) { p.args()? } else { [] }
         return p.finish(from, .New { callee, type_args: move type_args, args: move args })
     }
-    if word == "class" { return p.class_like(from, [], Mods {}, true)? }
-    if word == "super" { return p.super_word()? }
-    if word == "import" && p.peek(1) is .LParen | .Lt | .Dot { return p.import_call()? }
+    if word is .Class { return p.class_like(from, [], Mods {}, true)? }
+    if word is .Super { return p.super_word()? }
+    if word is .Import && p.peek(1) is .LParen | .Lt | .Dot { return p.import_call()? }
     if p.keeps_await() { p.no_name(1109, "Expression expected.") } else { p.name(1109, "Expression expected.") }
 }
 

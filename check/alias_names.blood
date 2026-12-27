@@ -18,7 +18,7 @@ pub const KEYOF: str = "keyof"
 /// Whether TypeScript keeps an alias with a type like this one. The others have names of their
 /// own, or none.
 priv fn Types.can_be_named(t: Types, id: u32) -> bool {
-    if id == BOOL || id == DEFINED || id == ANY_KEY { return false }
+    if id == BOOL || id == DEFINED || id == LEFT || id == ANY_KEY { return false }
     match t.kinds[id] {
         .Union(_) | .Inter(_) | .Object(_) | .Mapped { .. } | .Cond { .. } | .Access { .. } => true
         .Ref { name, args, .. } => name == "" || args.len() > 0
@@ -110,12 +110,29 @@ pub fn Types.with_names(mut t: Types, base: u32, from: Vec<u32>) -> u32 {
     id
 }
 
+/// The union `ty` with only the members `kept`, in their order. It keeps the names of the unions it was
+/// made of when none of these lost a member, and its own when it lost nothing.
+pub fn Types.kept_of(mut t: Types, ty: u32, kept: Vec<u32>) -> u32 {
+    let count = t.parts(ty).len()
+    if kept.len() == count { return ty }
+    let base = t.union(kept)
+    let .Some(from) = t.origins.lookup(ty) else { return base }
+    let stays: Set<u32> = Set.new()
+    for p in kept { let _ = stays.insert(p) }
+    let left = [p for p in from if t.is_union(p) || stays.contains(p)]
+    if from.len() - left.len() != count - kept.len() { return base }
+    if left.len() == 1 { left[0] } else { t.with_names(base, left) }
+}
+
 /// `ty` under the name of an alias. Two aliases of one name are not the same.
 pub fn Types.named_as(mut t: Types, ty: u32, name: str, args: Vec<u32>, sym: u32) -> u32 {
     let id = ty
     // What another alias gives keeps the name of that one.
     let is_taken = t.names.lookup(ty) is .Some(old) && old.sym != sym
-    if is_taken || t.is_common(ty) { id = t.intern(list_key("A$ty:$sym:$name:", args), t.kinds[ty].clone()) }
+    if is_taken || t.is_common(ty) {
+        id = t.intern(list_key("A$ty:$sym:$name:", args), t.kinds[ty].clone())
+        if t.origins.lookup(ty) is .Some(from) { t.origins.insert(id, from) }
+    }
     t.names.insert(id, AliasName { name: name.clone(), args: args.clone(), sym })
     id
 }

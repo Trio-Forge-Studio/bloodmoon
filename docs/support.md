@@ -108,7 +108,8 @@ loops, `switch` (also over `true` and `typeof`), discriminants, equality, `typeo
 optional chains, conditions kept in a `const` (of an imported name they say nothing, as in TypeScript),
 type predicates, also those a function is without saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
 the types of what is put in them. Uses before assignment and functions that end without a value are
-reported.
+reported, also a getter whose type only its setter says. `==` keeps the types that JavaScript converts, `in` on a type
+that says nothing of a member adds `Record<name, unknown>`, and what a test leaves of a union keeps the names of the unions it was made of.
 
 As in TypeScript, `await` takes anything with a method `then` that calls back. What a type predicate, an assertion function or an
 index signature may say is checked, and so is what can stand before `=`, `++` and `delete`.
@@ -132,8 +133,10 @@ newer ones, and so is `new.target`, on which roblox-ts fails.
 
 `as const` and `satisfies` keep and check what TypeScript does. `bigint` works as a type, without its literals. Symbols work as values and as
 computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. Any expression may name a member of a class or
-an object, with `this`, `super` and `yield` where TypeScript takes them; as in TypeScript, a class has a member to ask for only by a
-variable, a property or a literal in the brackets, not by `[("a")]`. An object
+an object, with `this`, `super` and `yield` where TypeScript takes them, and that name may be one of several symbols, or text or a
+symbol; as in TypeScript, a class has a member to ask for only by a
+variable, a property or a literal in the brackets, not by `[("a")]`. A class has the index signatures that an interface of its name writes, and
+its members must fit them. An object
 literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
 
 Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
@@ -251,10 +254,14 @@ program writes it, and for a library's, only where the program uses it (`check/t
 
 roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter of a generator into
 Luau that does not load; Bloodmoon refuses both. It also refuses a tagged template with a text that Luau
-cannot read, such as `` tag`\u{67` `` or `` tag`a\\` ``, which roblox-ts puts between quotes as it is. Two mistakes of roblox-ts with enums are kept,
+cannot read, such as `` tag`\u{67` `` or `` tag`a\\` ``, which roblox-ts puts between quotes as it is. roblox-ts ends without an
+answer where a program uses a variable that `declare` gives a name Luau has not, such as `$a` or `end`: that is an
+error at its place. Two mistakes of roblox-ts with enums are kept,
 since the output is
 defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
-does the bare name of a member in a computed initializer.
+does the bare name of a member in a computed initializer. So is one with loops: `for (let i = 0; i < 4; i++)`
+becomes Luau's own loop, which goes on from its own count, also when the body writes `i` behind a `...` in a
+pattern (`[...[i]] = [2]`), under a `!` (`i! += 1`) or under a cast.
 
 Not planned: four cases of roblox-ts's own tests (`compiler-transformer-invalidSource/3.tsx` to `6.tsx`)
 hold code that compiles only under `@ts-nocheck`. roblox-ts and Bloodmoon both refuse that comment in a
@@ -331,6 +338,19 @@ writes nothing back: two-way sync has to be off in the plugin. `pack` and `sourc
 `.meta.json`, `.model.json`, `.rbxm` and `.rbxmx`, `.json`, `.toml`, `.yaml`, `.csv` and `.txt`, projects within projects,
 `syncRules`, `globIgnorePaths`, `$attributes`, `$id` and the attributes that link instances.
 [`rojo.md`](rojo.md#how-far-it-is) says where they differ from Rojo on purpose.
+
+## The documentation
+
+`docs` prints the documentation of the installed version as Markdown, without network:
+
+```sh
+bloodmoon docs                    # all pages
+bloodmoon docs PAGE               # one page; PAGE#SECTION for a section of it
+bloodmoon docs TS2322             # what it says of an error code, a lint rule or an option
+bloodmoon docs search WORDS       # the sections that contain all the words
+```
+
+It ends with 0 when it found something, 1 when it did not, and 2 for a usage it does not know.
 
 ## Problems
 

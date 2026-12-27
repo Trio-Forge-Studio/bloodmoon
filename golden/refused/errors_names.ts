@@ -43,7 +43,7 @@ export {}; function f(x = second(1)); function f(x?: number) {}
 export {}; function f({ a = second } = third(1)); function f(x?: unknown) {}
 export {}; type F = (x = second) => void;
 export {}; declare function f(x = second): void;
-export {}; class A { constructor(public x = second); constructor(public x: number) {} } // differs: not that the two `x` have other types
+export {}; class A { constructor(public x = second); constructor(public x: number) {} }
 export {}; class A { m({ x = second } = third); m(x?: unknown) {} n(x = second); }
 export {}; function* g(x = second);
 export {}; function f(x = 1) return x;
