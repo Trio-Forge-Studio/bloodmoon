@@ -1,0 +1,68 @@
+namespace lower
+
+// `toBuffer`, `fromBuffer` and `isBufferOf` of `bloodmoon`: `bloodmoon.toBuffer(save, 0x924551F1, sizeSave, writeSave)`. What
+// lies in the buffer is said in `buffer_layout.blood`, and the functions are made in `buffer_code.blood` and those beside it.
+
+/// The call `id` of one of the three.
+pub fn Lower.kit_buffers(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, name: str, module: KitModule, args: Vec<u32>) -> luau.Expr {
+    let short = name["init.".len()..].clone()
+    let is_writer = short == "toBuffer"
+    let .Call { type_args, .. } = a.nodes[id].data else { return .None }
+    if args.len() != 1 || a.nodes[args[0]].data is .Spread { .. } {
+        l.report(id, "Bloodmoon has to see the one value that `$short` is given")
+        return .None
+    }
+    let verb = match short { "toBuffer" => "pack", "fromBuffer" => "read", _ => "look for" }
+    if type_args.len() != 1 && !is_writer {
+        l.report(id, "Write the type that `$short` ${if short == "fromBuffer" { "reads" } else { "looks for" }}, as in `$short<Save>(data)`")
+        return .None
+    }
+    if type_args.len() != 1 && is_written_there(a, args[0]) {
+        l.report(id, "Write the type that `toBuffer` packs, as in `toBuffer<Save>({ coins: 3 })`: without it `coins` is any `number`, and `fromBuffer<Save>` does not take it")
+        return .None
+    }
+    let ty = if type_args.len() == 1 { l.c.type_node(a, type_args[0]) } else { l.type_of(a, args[0]) }
+    let who = "`$short` cannot $verb"
+    let of = match try l.shape_of(a, ty) {
+        .Ok(at) => at
+        .Err(why) => {
+            l.report(id, why.told(who))
+            return .None
+        }
+    }
+    let wrong = if l.shapes.all[of] is .Optional(_) | .Nothing {
+        Option<NoShape>.Some(NoShape { what: "a value that may be `undefined`: pack the value only when it is there", path: "" })
+    } else { l.shapes.unpackable(of, false) }
+    if wrong is .Some(why) {
+        l.report(id, why.told(who))
+        return .None
+    }
+    let all: Vec<luau.Expr> = l.args_in_order(a, mut out, args).0.clone()
+    let ask = BufferAsk { node: id, module: module.clone() }
+    all.push(.Num(hex_of(layout_code(l.shapes.layout(of)))))
+    if is_writer {
+        all.push(l.buffer_size(a, ask, of))
+        all.push(l.buffer_writer(a, ask, of))
+    } else if short == "fromBuffer" {
+        all.push(l.buffer_reader(a, ask, of))
+    }
+    luau.call(l.kit_function(a, id, module, short), move all)
+}
+
+/// Whether the value is written out in the call, so that nothing says which type it is meant to have.
+priv fn is_written_there(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Paren(inner) | .NonNull(inner) | .Satisfies { expr: inner, .. } => is_written_there(a, inner)
+        .As { .. } => false
+        .Object(_) | .Array(_) | .Num(_) | .Str(_) => true
+        _ => false
+    }
+}
+
+/// `0x924551F1`.
+pub fn hex_of(code: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = "0x"
+    for i in 0..8 { out.push(digits[(code >> (28 - 4 * i.to_u32()) & 15).to_u64()..][0..1]) }
+    out
+}
