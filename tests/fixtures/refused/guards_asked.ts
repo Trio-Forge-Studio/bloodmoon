@@ -57,3 +57,5 @@ interface A { a: string } interface B { b: number }⏎declare function is(x: unk
 interface A { a: string } interface B { b: number }⏎declare function is<T>(x: unknown, y: T): x is A | T;⏎export function f<T>(x: A | T, y: T) { if (is(x, y)) { const one: 0 = x; } else { const two: 0 = x; } }⏎export function g<T extends B>(x: A | (T & { t: 1 }), y: T & { t: 1 }) { if (is(x, y)) { const one: 0 = x; } else { const two: 0 = x; } }
 // ---
 class A { a = 1 } class B { b = 1 } class C extends A { c = 1 }⏎declare const made: typeof A | typeof B;⏎export function f(x: A | B) { if (x instanceof made) { const one: 0 = x; } else { const two: 0 = x; } }⏎export function g(x: C | B) { if (x instanceof made) { const one: 0 = x; } else { const two: 0 = x; } }
+// ---
+// shown where a type has a `?` too many, before anything asks and after it⏎const is = (x: unknown) => typeof x === "string";⏎export let a: (typeof is)?;⏎export const one: 0 = is;⏎export let b: ?(typeof is);
