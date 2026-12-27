@@ -32,3 +32,6 @@ export interface Pong<S extends Ping<S>> extends S {
 export interface Either<S extends Either<S> | Vector3> extends S {
 	either: number;
 }
+export interface Calls<S extends Calls<S>> extends S {
+	(): string;
+}
