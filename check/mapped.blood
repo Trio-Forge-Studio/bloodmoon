@@ -329,8 +329,12 @@ priv fn Checker.slots_of(mut c: Checker, a: syntax.Ast, ty: u32) -> u64 {
         let declared = root.renamed is .None || c.only_leaves_out(a, ty)
         for key in keys {
             let name = c.name_for(a, root, args, key)
-            for n in c.t.parts(name) { c.add_slot(a, root, args, from, key, n, declared, mut out) }
+            for n in c.sorted_parts(a, name) { c.add_slot(a, root, args, from, key, n, declared, mut out) }
         }
+    }
+    if c.props_in_order(a, [p.decl for p in out.props], [p.name.clone() for p in out.props]) is .Some(order) {
+        out.props = [out.props[i].clone() for i in order]
+        for i in 0..out.props.len() { out.at.insert(out.props[i].name.clone(), i) }
     }
     c.ops.slots[at] = move out
     at
@@ -346,11 +350,11 @@ priv fn Checker.apparent_from(mut c: Checker, a: syntax.Ast, from: u32) -> u32 {
 
 /// The parts of `least_keys`. A name beside `string` stays, for it is a member of its own.
 priv fn Checker.least_key_list(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> {
-    let out = c.t.parts(c.least_keys(a, ty))
+    let out = c.sorted_parts(a, c.least_keys(a, ty))
     let kind = c.t.kinds[ty].clone()
     if kind is .Union(items) {
         for i in items {
-            for key in c.t.parts(c.least_keys(a, i)) {
+            for key in c.sorted_parts(a, c.least_keys(a, i)) {
                 if !out.contains(key) { out.push(key) }
             }
         }
@@ -493,9 +497,25 @@ pub fn Checker.mapped_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     let root = c.map_root(a, node)
     let keys = c.map_keys(a, ty)
     let .Some(name) = root.renamed else { return keys }
-    if c.is_generic_mapped(a, ty) && (!c.goes_by_key(a, name, root.key) || !c.only_leaves_out(a, ty)) { return c.t.keyof(ty) }
+    if c.is_generic_mapped(a, ty) {
+        if !c.goes_by_key(a, name, root.key) { return c.t.keyof(ty) }
+        // What the names come to may ask for the keys of the same mapped type, one level further in,
+        // without an end. TypeScript 5.9.3 crashes there, and 7.1.2 always leaves such keys open.
+        let around: u64 = 0
+        for n in c.ops.keying {
+            if n == node { around += 1 }
+        }
+        if around == MAX_KEYING { return c.t.keyof(ty) }
+        c.ops.keying.push(node)
+        let same = c.only_leaves_out(a, ty)
+        c.ops.keying.truncate(c.ops.keying.len() - 1)
+        if !same { return c.t.keyof(ty) }
+    }
     c.mapped_names(a, ty)
 }
+
+/// How often the keys of a mapped type may ask for keys of the same one.
+const MAX_KEYING: u64 = 4
 
 /// Whether the `as` of a mapped type gives several keys the names it gives each: TypeScript's
 /// `hasDistributiveNameType`.

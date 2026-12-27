@@ -34,6 +34,7 @@ pub fn Checker.class_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
         c.check_mixin(a, class_label(a, id), sym)
         c.closed_base(a, id, from ?? id, b)
         if c.compare(a, id, sym, b.instance, 2415) { c.compare_statics(a, id, sym, b) }
+        c.one_made(a, from ?? id, b.instance)
         c.kinds_match(a, id, sym, b)
         if !mods.is_abstract { c.missing_members(a, id, sym, b) }
     } else if from is .Some(f) && a.nodes[f].data is .Extends { expr, .. } && c.node_ty[expr] == NULL && c.listed_bases(a, sym).len() > 0 {
@@ -386,15 +387,11 @@ priv fn Checker.compare_as(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, bas
     let missing: Vec<str> = []
     let why = ""
     let wants = c.gather(a, base, own, true)
-    if c.t.kinds[base] is .ClassOf { .. } && c.prop(a, own, "prototype") is .None {
-        whole = true
-        missing.push("prototype")
-    }
-    for p in wants {
+    for p in c.late_last(a, wants) {
         let .Some(mine) = c.prop(a, own, p.name) else {
             if !p.opt {
                 whole = true
-                missing.push(p.name.clone())
+                missing.push(c.said_name(a, p))
             }
             continue
         }
@@ -407,7 +404,7 @@ priv fn Checker.compare_as(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, bas
                 continue
             }
             c.blame_member(a, id, sym, base, mine, p, mut blamed)
-            if why == "" { why = access_reason(a, p.name, mine.decl, p.decl, short, c.shown(a, base), c.class_name(a, c.home_of(a, p.decl))) }
+            if why == "" { why = access_reason(a, c.said_name(a, p), mine.decl, p.decl, short, c.shown(a, base), c.class_name(a, c.home_of(a, p.decl))) }
             continue
         }
         if hidden { continue }
@@ -416,7 +413,11 @@ priv fn Checker.compare_as(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, bas
         if c.assignable(a, given, wanted) && !(mine.opt && !p.opt) { continue }
         whole = true
         c.blame_member(a, id, sym, base, mine, p, mut blamed)
-        if why == "" { why = c.at_property(a, p.name, given, wanted) }
+        if why == "" { why = c.at_property(a, c.said_name(a, p), given, wanted) }
+    }
+    if c.t.kinds[base] is .ClassOf { .. } && c.prop(a, own, "prototype") is .None {
+        whole = true
+        missing.push("prototype")
     }
     // What an instance is called or built with, which only an interface of the same name gives it.
     let unmet: Option<(u32, bool)> = .None
@@ -491,7 +492,7 @@ priv fn access_reason(a: syntax.Ast, name: str, have: u32, want: u32, mine: str,
 }
 
 priv fn Checker.compare_statics(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: Base) {
-    for p in c.all_props(a, base.ctor) {
+    for p in c.late_last(a, c.all_props(a, base.ctor)) {
         let .Some(mine) = c.static_prop(a, sym, p.name) else { continue }
         if mine.decl == p.decl || is_private_member(a, p.decl) { continue }
         let given = c.own_type(mine)
@@ -500,19 +501,21 @@ priv fn Checker.compare_statics(mut c: Checker, a: syntax.Ast, id: u32, sym: u32
         let theirs = c.shown(a, base.ctor)
         let why = ""
         if !c.access_fits(a, mine.decl, p.decl) {
-            why = access_reason(a, p.name, mine.decl, p.decl, own, theirs, c.class_name(a, c.home_of(a, p.decl)))
+            why = access_reason(a, c.said_name(a, p), mine.decl, p.decl, own, theirs, c.class_name(a, c.home_of(a, p.decl)))
         } else if !c.assignable(a, given, wanted) {
-            why = c.at_property(a, p.name, given, wanted)
+            why = c.at_property(a, c.said_name(a, p), given, wanted)
         } else {
             continue
         }
         c.report(class_label(a, id), 2417, "Class static side '$own' incorrectly extends base class static side '$theirs'.$why")
         return
     }
+    let why = c.prototype_misfit(a, sym, base.ctor, base.instance)
+    if why != "" { c.report(class_label(a, id), 2417, "Class static side 'typeof ${c.b.syms[sym].name}' incorrectly extends base class static side '${c.shown(a, base.ctor)}'.$why") }
 }
 
 /// The lines about a property whose type does not fit.
-priv fn Checker.at_property(mut c: Checker, a: syntax.Ast, name: str, given: u32, wanted: u32) -> str {
+pub fn Checker.at_property(mut c: Checker, a: syntax.Ast, name: str, given: u32, wanted: u32) -> str {
     let text = c.explain_property(a, name, given, wanted)
     "\n  ${text.replace("\n", "\n  ")}"
 }

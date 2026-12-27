@@ -1,0 +1,36 @@
+namespace project
+
+/// What is said of the one call `pack<T>()` whose first argument has a list, when `before` became `now`.
+priv fn told(before: str, now: str) -> Vec<str> { moved_lists("a.ts", "pack<T>()", [flamework.Listed { start: 0, name: "pack", types: "<T>", args: [0] }], before, now) }
+
+test "lists tell of members in other places only" {
+    assert told("pack({ \"a\", \"b\" })", "pack({ \"a\", \"b\" })").len() == 0
+    assert told("pack({ \"a\", \"b\" })", "pack({ \"b\", \"a\" })").len() == 1
+    // Added at the end, renamed in its place, added before others, gone from the end and from the middle.
+    assert told("pack({ \"a\", \"b\" })", "pack({ \"a\", \"b\", \"c\" })").len() == 0
+    assert told("pack({ \"a\", \"b\" })", "pack({ \"a\", \"c\" })").len() == 0
+    assert told("pack({ \"a\", \"b\" })", "pack({ \"0\", \"a\", \"b\" })").len() == 1
+    assert told("pack({ \"a\", \"b\" })", "pack({ \"a\" })").len() == 1
+    assert told("pack({ \"a\", \"b\", \"c\" })", "pack({ \"a\", \"c\" })").len() == 1
+    assert told("pack({ \"a\", \"b\" })", "pack({ \"b\", \"a\" })")[0].contains("a.ts:1:1: `pack<T>` is given a list whose members have moved. It was { \"a\", \"b\" } and is { \"b\", \"a\" }.")
+}
+
+test "lists are found wherever they are in a table" {
+    let fields = "pack({ \"object\", { { \"x\", { \"string\" } }, { \"y\", { \"literal\", { 1, 2 } } } } }, 5)"
+    assert told(fields, fields.replace("1, 2", "2, 1"))[0].contains("It was { 1, 2 } and is { 2, 1 }.")
+    assert told(fields, "pack({ \"object\", { { \"y\", { \"literal\", { 2, 1 } } }, { \"x\", { \"string\" } } } }, 5)").len() == 1
+    // The names of a table have no order, but what they hold may.
+    assert told("pack({\n\ta = { 1, 2 },\n\tb = 3,\n})", "pack({\n\tb = 3,\n\ta = { 1, 2 },\n})").len() == 0
+    assert told("pack({\n\ta = { 1, 2 },\n\tb = 3,\n})", "pack({\n\tb = 3,\n\ta = { 2, 1 },\n})").len() == 1
+    // Neither has a guard, and another argument is not the macro's.
+    assert told("pack({ t.union(t.string, t.number), 1 })", "pack({ t.union(t.number, t.string), 1 })").len() == 0
+    assert told("pack({ 1 }, { 1, 2 })", "pack({ 1 }, { 2, 1 })").len() == 0
+}
+
+test "calls are told from what only looks like them" {
+    let old = "local function pack(names)\n\treturn names\nend\n-- pack({ 1, 2 })\nlocal s = \"pack({ 1, 2 })\"\nunpack({ 1, 2 })\nlib.pack({ \"),\", \"b\" })\n"
+    assert told(old, old.replace("\"),\", \"b\"", "\"b\", \"),\""))[0].contains("It was { \"),\", \"b\" } and is")
+    assert told(old, old.replace("1, 2", "2, 1")).len() == 0
+    // Another number of calls tells nothing.
+    assert told("pack({ 1, 2 })", "pack({ 2, 1 })\npack({ 1 })").len() == 0
+}

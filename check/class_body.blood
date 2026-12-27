@@ -9,10 +9,22 @@ pub fn Checker.class(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     if !is_expr { c.class_decorators(a, id) }
     c.meet(a, sym)
     let ty = c.class_value(a, sym)
+    if is_expr { c.compared_defaults(a, id) }
     if name is .Some(n) { c.node_ty[n] = ty }
     // What is in a class expression may ask for the variable that holds it.
     if !is_expr { c.class_inside(a, id) } else if c.fl.aside == 0 { c.wait(id) } else { c.fl.unread += 1 }
     ty
+}
+
+/// TypeScript compares the defaults of a class expression's type parameters with their bounds as
+/// soon as it reads the class, and works out then how the class a default names changes with its
+/// own parameters. When that class holds this one, some of its members are never compared.
+priv fn Checker.compared_defaults(mut c: Checker, a: syntax.Ast, id: u32) {
+    let .Class { type_params, .. } = a.nodes[id].data else { return }
+    for p in a.list(type_params) {
+        let .TypeParam { fallback: .Some(node), bound: .Some(_), .. } = a.nodes[p].data else { continue }
+        if c.t.kinds[c.type_node(a, node)] is .Ref { sym, args, .. } && args.len() > 0 { let _ = c.variances_of(a, sym) }
+    }
 }
 
 /// Checks what a class is made of.
@@ -226,8 +238,7 @@ priv fn in_ctor_default(a: syntax.Ast, id: u32) -> bool {
 pub fn Checker.super_base(mut c: Checker, a: syntax.Ast, id: u32) -> Option<Base> {
     let home = this_home(a, id)
     let class_node = a.parent(home)
-    // In a method of an object literal it is `any`, which roblox-ts refuses.
-    if a.nodes[class_node].data is .MethodDef { .. } | .Refused { .. } | .Object(_) { return .None }
+    if is_in_object(a, id) { return .None }
     if !(a.nodes[class_node].data is .Class { .. }) {
         if in_member_name(a, id, home) {
             c.report(id, 2466, "'super' cannot be referenced in a computed property name.")
@@ -243,21 +254,26 @@ pub fn Checker.super_base(mut c: Checker, a: syntax.Ast, id: u32) -> Option<Base
     c.class_base(a, c.b.of[class_node])
 }
 
+/// Whether `super` stands in a method of an object literal, where it is `any`, which roblox-ts refuses.
+priv fn is_in_object(a: syntax.Ast, id: u32) -> bool {
+    a.nodes[a.parent(this_home(a, id))].data is .MethodDef { .. } | .Refused { .. } | .Object(_)
+}
+
 /// The type of `super` before `.` or `[`.
 pub fn Checker.super_value(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     c.check_super_ran(a, id)
     if in_ctor_default(a, id) {
         c.report(id, 2336, "'super' cannot be referenced in constructor arguments.")
-        return ANY
+        return ERROR
     }
-    let .Some(base) = c.super_base(a, id) else { return ANY }
+    let .Some(base) = c.super_base(a, id) else { return if is_in_object(a, id) { ANY } else { ERROR } }
     if is_static(a, this_home(a, id)) { base.ctor } else { base.instance }
 }
 
 /// `super.name`, whose methods see the `this` of the deriving class.
 pub fn Checker.super_member(mut c: Checker, a: syntax.Ast, id: u32, base: u32, name: str) -> u32 {
     // The parser has reported a name that is missing.
-    if c.t.is_any(base) || name == "" { return ANY }
+    if c.t.is_any(base) || name == "" { return if name == "" { ERROR } else { c.t.any_like(base) } }
     let kind = c.t.kinds[base].clone()
     let found = if kind is .Ref { sym, args, .. } {
         let own = c.class_this(a, id) ?? c.this_type(a, id)
@@ -268,10 +284,10 @@ pub fn Checker.super_member(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
     let .Some(p) = found else {
         if c.static_owner(a, base, name) is .Some(owner) {
             c.report_name(a, id, 2576, "Property '$name' does not exist on type '${c.shown(a, base)}'. Did you mean to access the static member '$owner.$name' instead?")
-            return ANY
+            return ERROR
         }
         c.report_name(a, id, 2339, "Property '$name' does not exist on type '${c.shown(a, base)}'.")
-        return ANY
+        return ERROR
     }
     c.node_prop.insert(id, p.decl)
     if is_abstract(a, p.decl) {

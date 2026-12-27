@@ -20,6 +20,9 @@ pub struct Ops {
     /// The symbols whose members, or whose index signatures, are being worked out.
     pub listing: Set<u32> = Set.new()
     pub indexing: Set<u32> = Set.new()
+    /// By what a class extends: what its constructors make, beside the first. It is compared with that
+    /// once the bases are known, for it asks for the members.
+    pub also_made: Map<u32, Vec<u32>> = Map.new()
     /// By type node written in place: the symbol standing for it.
     pub anon: Map<u32, u32> = Map.new()
     /// By node: the type parameters around it that it uses.
@@ -99,6 +102,14 @@ pub struct Ops {
     pub again: Set<u32> = Set.new()
     /// By what a delayed reference turned out to be: the node it was written as.
     pub written_as: Map<u32, u32> = Map.new()
+    /// By the same, also with other arguments: that node, and what stands for the type parameters around it.
+    pub came_from: Map<u32, (u32, Vec<u32>)> = Map.new()
+    /// By file: its number in the program.
+    pub file_ranks: Vec<u64> = []
+    /// By what `f<T>` without a call has: where that is written.
+    pub applied_at: Map<u32, u32> = Map.new()
+    /// By method and type parameter: whether it is another method for each argument.
+    pub depends: Map<(u32, u32), bool> = Map.new()
     /// By mapped type: what `nests` takes it for.
     pub mapped_from: Map<u32, u32> = Map.new()
     /// By signature, type parameters and arguments: the signature whose return type waits.
@@ -151,6 +162,12 @@ pub struct Ops {
     pub unrelated: Map<(u32, u32), bool> = Map.new()
     /// By indexed access: what it is without knowing its type parameters.
     pub simpler: Map<u32, Option<u32>> = Map.new()
+    /// Those being worked out.
+    pub simplifying: Set<u32> = Set.new()
+    /// The mapped types whose names are being compared with their keys.
+    pub keying: Vec<u32> = []
+    /// By `typeof f<T>` and the type of `f`: what it is.
+    pub applied: Map<(u32, u32), u32> = Map.new()
     /// How often a member of a union was asked for a property.
     pub asked: u64 = 0
     /// How often an interface was looked at to say where the names of a union come from.
@@ -225,6 +242,9 @@ pub fn Checker.subst(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, a
         if params[i] == id { return args.get_cloned(i) ?? ANY }
     }
     if c.ops.depth >= MAX_DEPTH || c.ops.count >= MAX_COUNT { return c.too_deep() }
+    if params.len() > 1 && c.method_uses(a, id, params) is .Some(used) {
+        return c.subst(a, id, [params[i] for i in used], [args[i] for i in used])
+    }
     let key = put_key(id, params, args)
     if c.ops.made.lookup(key) is .Some(at) {
         let known: view Made = c.ops.mades[at]
@@ -265,9 +285,15 @@ priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u
     match kind {
         .Union(items) => c.t.union(c.subst_all(a, items, params, args))
         .Inter(items) => c.intersect(a, c.subst_all(a, items, params, args))
-        .Tuple { items, form } => c.tuple_type(a, c.subst_all(a, items, params, args), c.t.forms[form].clone())
+        .Tuple { items, form } => {
+            let made = c.tuple_type(a, c.subst_all(a, items, params, args), c.t.forms[form].clone())
+            c.came_along(a, id, made, params, args)
+        }
         .Ref { name: "NoInfer", args: items, .. } if c.is_no_infer(id) => c.no_infer(c.subst(a, items[0], params, args))
-        .Ref { sym, name, args: items } => c.t.reference(sym, name, c.subst_all(a, items, params, args))
+        .Ref { sym, name, args: items } => {
+            let made = c.t.reference(sym, name, c.subst_all(a, items, params, args))
+            c.came_along(a, id, made, params, args)
+        }
         .ClassOf { sym, name, args: items } => c.t.class_of(sym, name, c.subst_all(a, items, params, args))
         .Object(at) => {
             if c.settle_expandos(a, at) { return c.subst(a, id, params, args) }
@@ -742,6 +768,7 @@ priv fn Checker.fill_one(mut c: Checker, a: syntax.Ast, id: u32) {
     if !c.t.names.contains(id) && !c.is_aliased(a, held.0) && c.t.names.lookup(ty) is .Some(name) { c.t.names.insert(id, name.clone()) }
     if !c.ops.again.contains(id) { c.ops.known.insert(id, ty) }
     c.ops.written_as.insert(ty, held.0)
+    c.ops.came_from.insert(ty, held)
 }
 
 /// Works out the delayed reference `id` now, though an alias is open: a member of it is read.

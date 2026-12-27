@@ -164,7 +164,7 @@ const x: number = gen(1n);
 const x: number = id(1n);
 const x: number = lit(1n);
 lit(3n);
-const x: number = b ? 1n : "a"; // wording: looks at another member first
+const x: number = b ? 1n : "a";
 const x: number = b ? 1n : 2n;
 let x = 1n; const y: string = x;
 const x = 1n; const y: string = x;
@@ -287,7 +287,7 @@ function f<T extends bigint>(x: T) { if (x) { const y: string = x; } }
 function f<T extends bigint>(x: T) { x.foo; }
 function f<T extends bigint>(x: T) { +x; }
 function f<T extends bigint | number>(x: T) { let y = x; y++; x < 1; x - x; }
-function f(x: 1n | "a") { return x; } const y: number = f("a"); // wording: looks at another member first
+function f(x: 1n | "a") { return x; } const y: number = f("a");
 function f(x = 1n) { return x; } const y: string = f();
 function f() { return 1n; } const y: string = f();
 const f = () => b ? 1n : 2n; const y: string = f();

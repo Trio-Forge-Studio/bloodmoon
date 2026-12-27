@@ -267,7 +267,7 @@ priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
     if inexact { return c.add_line(a, mut say, 2375, "Type '$given' is not assignable to type '$wanted'$EXACT types of the target's properties.") }
     if c.t.kinds[from] is .StrLit { value, .. } && c.t.is_union(to) {
         let names: Vec<str> = []
-        for p in c.t.parts(to) {
+        for p in c.sorted_parts(a, to) {
             if c.t.kinds[p] is .StrLit { value: other, .. } { names.push(other.clone()) }
         }
         if nearest(value, names) is .Some(near) { return c.add_line(a, mut say, 2820, "Type '$given' is not assignable to type '$wanted'. Did you mean '\"$near\"'?") }
@@ -283,16 +283,16 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
     let target = c.t.kinds[to].clone()
     if source is .Any | .Unknown | .Never || to == UNKNOWN { return }
     c.tell_enums(a, mut say, from, to)
-    if source is .Union(items) {
+    if source is .Union(_) {
         // `boolean` and enums count as one type.
         if from == BOOL || c.is_enum_type(from) { return }
         if c.r.told == Rel.Compare {
             // None of them does, and the last is told of.
-            let all = c.in_order_shown(items)
+            let all = c.sorted_parts(a, from)
             return c.tell(a, mut say, all[all.len() - 1], to, 2322)
         }
         // The first that does not fit is the one to look at.
-        for i in c.in_order_shown(items) {
+        for i in c.sorted_parts(a, from) {
             if !c.fits_told(a, i, to) { return c.tell(a, mut say, i, to, 2322) }
         }
         return
@@ -414,25 +414,6 @@ pub fn Checker.is_enum_type(c: Checker, ty: u32) -> bool {
     c.t.enums.lookup(owner) is .Some(whole) && whole == ty
 }
 
-/// A union's members with `undefined` first and `void` after what is primitive, as TypeScript
-/// keeps them.
-priv fn Checker.in_order_shown(c: Checker, items: Vec<u32>) -> Vec<u32> {
-    let out = [i for i in items if is_undefined(i)]
-    let owed = items.contains(VOID)
-    for i in items {
-        if i == VOID { continue }
-        if owed && i > SYMBOL {
-            out.push(VOID)
-            owed = false
-        }
-        // `false` was made before `true`.
-        if i == TRUE && items.contains(FALSE) { out.push(FALSE) }
-        if !is_undefined(i) && !out.contains(i) { out.push(i) }
-    }
-    if owed { out.push(VOID) }
-    out
-}
-
 priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, source: Kind, to: u32, target: Kind) {
     if source is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && args.len() > 0 {
         let how = c.variances_of(a, sym)
@@ -498,10 +479,10 @@ priv fn Checker.tell_args(mut c: Checker, a: syntax.Ast, mut say: Say, args: Vec
 }
 
 /// Whether `key` is a string in brackets.
-priv fn has_text(a: syntax.Ast, key: u32) -> bool { a.nodes[key].data is .Computed(e) && a.nodes[e].data is .Str(_) }
+priv fn has_text(a: syntax.Ast, key: u32) -> bool { a.nodes[key].data is .Computed(e) && a.nodes[e].data is .Str(_) | .TplText(_) }
 
 /// The name of a property in a message: with its quotes, when its declaration has any.
-priv fn Checker.said_name(c: Checker, a: syntax.Ast, p: Prop) -> str {
+pub fn Checker.said_name(c: Checker, a: syntax.Ast, p: Prop) -> str {
     let key: Option<u32> = match a.nodes[p.decl].data {
         .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } | .Prop { key, .. } | .MethodDef { key, .. } => .Some(key)
         _ => .None
@@ -513,11 +494,12 @@ priv fn Checker.said_name(c: Checker, a: syntax.Ast, p: Prop) -> str {
 priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) -> bool {
     let missing: Vec<str> = []
     let is_class = c.t.kinds[from] is .ClassOf { .. }
-    if c.t.kinds[to] is .ClassOf { .. } && !is_class && c.function_prop(a, from, "prototype") is .None { missing.push("prototype") }
     for p in c.all_props(a, to) {
         if is_static(a, p.decl) && is_private_member(a, p.decl) { continue }
         if !p.opt && c.function_prop(a, from, p.name) is .None { missing.push(c.said_name(a, p)) }
     }
+    // No declaration has it, so it is the last.
+    if c.t.kinds[to] is .ClassOf { .. } && !is_class && c.function_prop(a, from, "prototype") is .None { missing.push("prototype") }
     if missing.len() == 0 { return false }
     let called = c.calls_of(a, from).len() > 0
     let built = c.news_of(a, from).len() > 0
@@ -561,6 +543,9 @@ priv fn Checker.tell_access(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     } else if theirs is .Private {
         c.add_line(a, mut say, 2325, "Property '${c.said_name(a, p)}' is private in type '$want' but not in type '$have'.")
     } else if theirs is .Protected {
+        // It names the class that declares the member.
+        let home = c.home_of(a, decl)
+        if home != NO_SYM { have = c.class_name(a, home) }
         c.add_line(a, mut say, 2443, "Property '${c.said_name(a, p)}' is protected but type '$have' is not a class derived from '${c.class_name(a, c.home_of(a, p.decl))}'.")
     } else {
         c.add_line(a, mut say, 2444, "Property '${c.said_name(a, p)}' is protected in type '$have' but public in type '$want'.")

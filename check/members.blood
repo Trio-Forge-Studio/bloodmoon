@@ -282,6 +282,8 @@ pub fn Checker.placed_member(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, 
         given.push(self_ty)
     }
     if formal == given || !c.t.mentions(ty, formal) || c.t.keeps(ty, formal, given) { return ty }
+    // What it does not use would make another method of it.
+    if c.method_uses(a, ty, formal) is .Some(used) { given = [if used.contains(i) { given[i] } else { UNKNOWN } for i in 0..given.len()] }
     if c.ops.put_off.lookup(ty) is .Some(known) { return c.t.reference(known, "", given) }
     let held = c.b.syms.len().to_u32()
     c.b.syms.push(Symbol { name: "", kind: .Alias, decls: [node], exported: false, home: NO_SYM, assigned: false, lib: c.is_lib(node) })
@@ -734,7 +736,7 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
         .Union(items) => {
             if !typed { return c.heads_of_union(a, ty, items) }
             let out: Vec<Prop> = []
-            for p in c.gather(a, items[0], items[0], false) {
+            for p in c.ops.names.lookup(ty) ?? c.head_props(a, ty) {
                 if c.prop_of_union(a, ty, items, p.name) is .Some(whole) { out.push(whole) }
             }
             out
@@ -846,7 +848,7 @@ pub fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self_
             let held = if news { c.ops.shared_news.lookup(ty) } else { c.ops.shared_calls.lookup(ty) }
             if held is .Some(known) { return known }
             let lists: Vec<Vec<u32>> = []
-            for i in items {
+            for i in c.sorted_parts(a, ty) {
                 lists.push(if !news && c.is_function_type(i) { [c.any_call()] } else { c.kept_sigs(a, i, news) })
                 if lists[lists.len() - 1].len() == 0 { return [] }
             }

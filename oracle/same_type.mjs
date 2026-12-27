@@ -5,6 +5,8 @@ export function typeWriter(ts, checker) {
 	/** A type, written so that two equal types are always written the same. */
 	function sameType(type, depth = 0) {
 		const flags = type.flags;
+		// It acts as `any`, but is none to roblox-ts and to lint rules.
+		if (type.intrinsicName === "error") return "error";
 		if (depth > 4) return "…";
 		if (type.isUnion()) {
 			const parts = type.types.map(t => {
