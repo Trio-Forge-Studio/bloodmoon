@@ -1,0 +1,74 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Interfaces that extend a type parameter of their own: `interface C<S extends A> extends S {}`. TypeScript says that such a
+// one never fits what it extends, and still gives it the members. What the parameter stands for may lead back to the
+// interface, by its bound, `S extends C<S>`, or by what is put in its place, `interface D extends C<D>`. Only there can a
+// type be above itself: all other circles are gone once the bases of an interface are listed.
+
+/// How many types may stand above one another by way of such a base. More are taken for a row without an end, as
+/// `interface D<T> extends C<D<D<T>>>` makes one.
+const MANY_ABOVE: u64 = 500
+
+/// Whether the base `ty`, as it is written, is a type parameter or holds one.
+pub fn Types.is_open_base(t: Types, ty: u32) -> bool {
+    for p in t.members_of(ty) {
+        if t.kinds[p] is .Param { .. } { return true }
+    }
+    false
+}
+
+/// The bases `made` of `sym` with `args`, which were written as `raw`, without those that lead back to it. Of such a base
+/// the parts stay that do not.
+pub fn Checker.without_circles(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>, raw: Vec<u32>, made: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..made.len() {
+        let base = made[i]
+        if !c.t.is_open_base(raw[i]) || !c.climbs_back(a, base, sym, args) {
+            out.push(base)
+            continue
+        }
+        for part in c.solid_parts(a, base) {
+            if part != base && !c.climbs_back(a, part, sym, args) { out.push(part) }
+        }
+    }
+    out
+}
+
+/// What `ty` is put together of, with the bounds of its type parameters in their place.
+priv fn Checker.solid_parts(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let left = c.t.members_of(ty)
+    let seen: Set<u32> = Set.new()
+    while left.len() > 0 {
+        let at = left.pop() ?? { break }
+        if !seen.insert(at) { continue }
+        if c.t.kinds[at] is .Param { .. } {
+            if c.bound(a, at) is .Some(b) { left.append_move(c.t.members_of(b)) }
+        } else {
+            out.push(at)
+        }
+    }
+    out
+}
+
+/// Whether `ty`, or something above it, is `sym` with `args`.
+priv fn Checker.climbs_back(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32, args: Vec<u32>) -> bool {
+    let left: Vec<u32> = [ty]
+    let seen: Set<u32> = Set.new()
+    while left.len() > 0 {
+        let at = left.pop() ?? { break }
+        for part in c.solid_parts(a, at) {
+            let kind = c.t.kinds[part].clone()
+            let .Ref { sym: up, args: given, .. } = kind else { continue }
+            if up == sym && given == args { return true }
+            if !seen.insert(part) { continue }
+            if seen.len() > MANY_ABOVE { return true }
+            // One that is being read is asked by whoever goes up there, who tells of it too.
+            if c.ops.extending.any({ l => l.sym == up }) { continue }
+            let bases = if c.bases.lookup(up) is .Some(known) { known } else { c.listed_bases(a, up) }
+            for b in bases { left.push(c.subst(a, b, c.formal(a, up), given)) }
+        }
+    }
+    false
+}
