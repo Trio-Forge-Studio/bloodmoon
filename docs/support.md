@@ -120,6 +120,8 @@ Namespaces work as roblox-ts has them: nested, dotted, declared, with exports th
 one with a function, class, interface or enum, when at most one of them leaves a value at run time. As in roblox-ts, `import T = N.T` for a type reads `N.T` when the
 program runs, which fails if `N` only holds types, and an exported alias of a `let` is lost.
 `export as namespace X` in a package's declarations gives files that are no modules the name `X`.
+The members of a namespace can be read, written and called by their key too (`N["count"] += 1`), as can those of a value of the type
+`typeof globalThis`. `globalThis` itself is refused, as in roblox-ts, after what TypeScript says of `globalThis["x"]`.
 
 Class fields follow the `target` and `useDefineForClassFields` of the project: before ES2022 a field
 may read a parameter property, may not name what the constructor declares, and `super(…)` comes first.
