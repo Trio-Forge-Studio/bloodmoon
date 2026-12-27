@@ -1,0 +1,54 @@
+namespace place.serve
+
+// What a connection of a plugin of ours does at the door. What is said on it is in `own/`.
+
+/// Makes `c` a WebSocket that gets what came after the change `after`.
+priv fn follow_own(mut c: Caller, after: Option<u64>, key: str, shown: std.sync.Mutex<Shown>) needs { std.sys.Clock, std.sys.Stdio } {
+    push_upgrade(mut c.out, key)
+    let .Some(from) = after else {
+        begin_again(mut c)
+        return
+    }
+    let listener = shown.with { mut s =>
+        let listener = s.session.join(from)
+        s.session.apply(listener, from)
+        listener
+    }
+    c.listener = .Some(listener)
+    c.frames.is_heard = true
+    c.plugin = .Some(own.Plugin.new())
+    tell_own(mut c, listener, shown)
+}
+
+/// Puts the packets that `listener` has not had into the `out` of `c`.
+priv fn tell_own(mut c: Caller, listener: u64, shown: std.sync.Mutex<Shown>) needs { std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    let .Some(packets) = shown.with({ mut s => own.news(mut s, listener) }) else {
+        begin_again(mut c)
+        return
+    }
+    let .Some(plugin) = c.plugin.take() else { return }
+    for packet in packets {
+        push_frame(mut c.out, BINARY, packet.bytes)
+        plugin.is_sent(packet, now)
+    }
+    c.plugin = .Some(move plugin)
+}
+
+/// Has the plugin read the whole tree again.
+priv fn begin_again(mut c: Caller) {
+    push_frame(mut c.out, TEXT, std.bytes.of_str("{\"again\":true}"))
+    push_frame(mut c.out, BYE, [3, 232])
+    c.is_ending = true
+}
+
+/// Takes in what the plugin says, and answers.
+priv fn hear_own(mut c: Caller, text: [u8], shown: std.sync.Mutex<Shown>) needs { std.sys.Clock, std.sys.Stdio } {
+    let .Some(listener) = c.listener else { return }
+    let .Some(plugin) = c.plugin.take() else { return }
+    let now = std.sys.Clock.now()
+    c.at = now
+    let answer = shown.with { mut s => own.hear(mut s, mut plugin, listener, text, now) }
+    c.plugin = .Some(move plugin)
+    if answer is .Some(answer) { push_frame(mut c.out, TEXT, std.bytes.of_str(answer)) }
+}

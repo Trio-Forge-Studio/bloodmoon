@@ -44,11 +44,11 @@ Choose Bloodmoon as the formatter for TypeScript in your `settings.json`:
 ```
 
 The options are those of your Prettier config files, or of the section `format` of `bloodmoon.json`:
-[formatting](https://bloodmoon-rbx.dev/docs/format).
+[formatting](https://bloodmoon-rbx.dev/docs/commands/fmt/).
 
 ## Lint
 
-Rules, options and comments that turn a rule off are described on the page about [linting](https://bloodmoon-rbx.dev/docs/lint).
+Rules, options and comments that turn a rule off are described on the page about [linting](https://bloodmoon-rbx.dev/docs/commands/lint/).
 If you also use the ESLint extension, a problem that both find is shown twice. You can turn either of them off.
 
 ## Settings

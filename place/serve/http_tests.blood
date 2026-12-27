@@ -98,12 +98,50 @@ test "of what a listener says only pings and goodbyes are heard" {
                 match said {
                     .Ping(content) => out.push("ping ${content.to_str() ?? "?"}|")
                     .Bye(content) => out.push("bye ${content.len()}")
+                    .Text(_) => out.push("text|")
                     .Broken => out.push("broken")
                 }
             }
         }
         assert out == "ping ping|bye 2"
     }
+}
+
+/// What is heard of `bytes` that come `step` at a time.
+priv fn heard_text(bytes: [u8], step: u64) -> str {
+    let l = Listener { is_heard: true }
+    let inbox = std.bytes.Bytes.new()
+    let out = ""
+    let at: u64 = 0
+    while at < bytes.len {
+        let to = std.num.min(at + step, bytes.len)
+        inbox.push_bytes(bytes[at..to])
+        at = to
+        while l.next(mut inbox) is .Some(said) {
+            match said {
+                .Text(text) => out.push("${text.len()} ${std.text.from_utf8_lossy(text)[..std.num.min(text.len(), 9)]}|")
+                .Ping(_) => out.push("ping|")
+                .Bye(_) => out.push("bye|")
+                .Broken => return "${out}broken"
+            }
+        }
+    }
+    out
+}
+
+test "a listener that is heard says whole texts, however they are cut" {
+    let all = std.bytes.Bytes.new()
+    for part in [frame(129, "one"), frame(130, "binary"), frame(1, "a pa"), frame(137, "ping"), frame(0, ""), frame(128, "rt"), frame(129, ""), frame(129, std.text.repeat("x", 500))] { all.push_bytes(part) }
+    for step in [1u64, 3, 5, 4096] { assert heard_text(all, step) == "3 one|ping|6 a part|0 |500 xxxxxxxxx|" }
+}
+
+test "a text that is too long ends the connection before it is here" {
+    let long: Vec<u8> = [129, 255, 0, 0, 0, 0, 0, 16, 0, 1, 1, 2, 3, 4]
+    assert heard_text(long, 100) == "broken"
+    let parts = std.bytes.Bytes.new()
+    parts.push_bytes(frame(1, "x"))
+    parts.push_bytes([128, 255, 0, 0, 0, 0, 0, 16, 0, 0, 1, 2, 3, 4])
+    assert heard_text(parts, 100) == "broken"
 }
 
 test "frames that no client may send" {
