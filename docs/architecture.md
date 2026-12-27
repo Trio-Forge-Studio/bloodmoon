@@ -59,10 +59,22 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 
 `project/groups.blood` splits the files of a larger program into groups, and each group is
 checked and lowered on a core of its own, with its own checker over the shared tree. That holds
-only because the Luau of a file does not depend on what was checked before it. The wording of an
-error can: unions list their parts in the order a checker made them. So when anything is wrong,
-the first group's checker goes on alone through every file, in the order one core has. Projects
-with `declaration` are not split, for the same reason.
+only because neither the Luau of a file nor what is wrong with it depends on what was checked before
+it. When something is wrong, every group still checks all of its files, and what they say is put
+together; each lowers its files up to the first wrong one of the program. Projects with
+`declaration` are not split.
+
+A few errors do depend on it. They are in `check/shared_work.blood`, and when a group meets one, one
+checker goes over the whole program instead, and only that is said:
+
+- What goes on forever or gets too large (`Checker.report_swayed`). How much a checker knows already
+  decides where it gives up.
+- What leads back to itself (`Checker.circle`). Which names of a circle have the error, and what the
+  others are, depends on where the circle is entered.
+- What is said once for a program, when two groups met it, or once for a file, when a group met it in
+  a file of another (`speaks_once`, `speaks_ahead`).
+
+A new limit, circle or "said already" in the checker has to be told there too.
 
 The groups follow from the files alone, never from how busy the machine is. `Options.groups` has the
 rule, the same on every system: one to three, by the size of the program in nodes of the tree, but
