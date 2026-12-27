@@ -11,6 +11,9 @@
   `ServerScriptService`. It writes each error of the server once more as a warning, with its places in TypeScript, also for what an
   `async` function raises. In Studio the client does the same, and with `--traces all` that of every player. No other file changes, and
   a build without the option removes the folder.
+- **`bloodmoon test --roblox` runs specs in Roblox Studio**, for what only the real Roblox has: physics, a character, sizes on the screen. Begin
+  such a spec with `// @test-environment roblox`, or `roblox-player` when it needs a player. It is written like any other. This needs
+  Windows, and Studio logged in, and one start for all of them takes about a minute. Without `--roblox` they are skipped.
 - **`bloodmoon lsp`, a language server for editors.** While you type it shows the problems of `bloodmoon lint`, with a fix for those that
   have one and a comment that turns the rule off for a line, and it formats as `bloodmoon fmt` does. Rules that need no types answer
   within some milliseconds of a key, the others after a short pause. Type errors, hovers and completions stay with your editor's own

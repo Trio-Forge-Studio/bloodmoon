@@ -1,0 +1,206 @@
+namespace testing
+
+// Runs the specs that ask for the real Roblox, in Roblox Studio: a place of our own, in a start of Studio of our own, which is
+// ended again. What happens in it is `luau/studio.luau`. A Studio that is open already is not touched.
+
+/// The program to start for these specs. `.None` when there are none, or when nobody asked for it with `--roblox`: then they are
+/// skipped. Who did is told when there is no Studio.
+pub fn studio_for(specs: ForStudio, wish: Wish) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { project.Refused } {
+    let count = specs.all().len()
+    if count == 0 || !wish.is_roblox { return .None }
+    match find_studio() {
+        .Ok(path) => .Some(path.clone())
+        .Err(why) => fail project.Refused { text: "error bloodmoon: $count of the spec files ${if count == 1 { "needs" } else { "need" }} Roblox Studio, but $why" }
+    }
+}
+
+/// The program, or why there is none.
+priv fn find_studio() -> Result<str, str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if std.sys.Env.var("BLOODMOON_STUDIO") is .Some(path) { return if rojo.is_file(path) { .Ok(path.replace("\\", "/")) } else { .Err("BLOODMOON_STUDIO names no file") } }
+    if !std.os.windows() { return .Err("Bloodmoon starts it on Windows only") }
+    // The installer changes this with each version of Studio.
+    let cmd = std.sys.command("reg")
+    for a in ["query", "HKCR\\roblox-studio\\shell\\open\\command", "/ve"] { std.sys.arg(mut cmd, a) }
+    let .Ok(said) = try std.sys.Process.run_status(cmd) else { return .Err("`reg`, which knows where it is, does not start") }
+    match installed(said.stdout, std.sys.Env.var("LOCALAPPDATA") ?? "") {
+        .Some(path) => .Ok(path.clone())
+        .None => .Err("it is not installed here")
+    }
+}
+
+/// The program that the registry names in `said`. `home` is the folder for the programs of this user.
+priv fn installed(said: str, home: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(path) = quoted(said) else { return .None }
+    if rojo.is_file(path) { return .Some(path) }
+    // `reg` does not write all letters as they are, and the name of a person can be in the path.
+    let .Ok(at) = try path.find("/Roblox/Versions/") else { return .None }
+    let other = "${home.replace("\\", "/")}${path[at..]}"
+    if rojo.is_file(other) { .Some(other) } else { .None }
+}
+
+/// The first text between quotes, with `/` in the place of `\`.
+priv fn quoted(said: str) -> Option<str> {
+    let parts = said.split("\"")
+    if parts.len() < 3 { .None } else { .Some(parts[1].replace("\\", "/")) }
+}
+
+/// Runs the specs. Those without a result have failed, and `stray` gets the reason.
+pub fn run_in_studio(d: Derived, studio: str, specs: ForStudio, name: str, mut stray: str) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } fails { project.Refused, std.sys.IoError } {
+    let own = luau_for_studio()?
+    let dir = rojo.join(d.dir, "studio")
+    clear_folder(dir)
+    // An old output would be taken for the new one.
+    if std.sys.Fs.exists(dir)? { fail project.Refused { text: "error bloodmoon: cannot empty $dir. Is a Roblox Studio still open that an earlier run has started?" } }
+    defer clear_folder(dir)
+    project.put_file(rojo.join(dir, "start.luau"), std.bytes.of_str(field(own, "studio_start")))?
+    let c = Course { left: ForStudio { run: specs.run.clone(), play: specs.play.clone() } }
+    while c.goes_on() {
+        let files = files_text(c.left.all().len())
+        std.sys.Stdio.eprintln(if c.starts == 0 { "Starting Roblox Studio for $files, which takes about a minute." } else { "Starting Roblox Studio again for $files: ${c.why}." })
+        let number = c.starts + 1
+        let names = write_place(d, own, job_of(c.left, name), rojo.join(dir, "place$number.rbxl"))?
+        let (l, end) = start_once(studio, dir, number, c.left)?
+        c.take(move l, end, names)
+    }
+    let done = read_results(c.said, mut stray)
+    let lost = c.left.all()
+    if lost.len() > 0 { stray.push("error bloodmoon: no result for ${files_text(lost.len())} after ${c.starts} ${if c.starts == 1 { "start" } else { "starts" }} of Roblox Studio: ${c.why}\n") }
+    for luau in lost { done.push(without_result(luau)) }
+    done
+}
+
+priv fn files_text(count: u64) -> str { "$count ${if count == 1 { "file" } else { "files" }}" }
+
+/// Of a spec that nothing is known of, which is a failure.
+priv fn without_result(luau: str) -> FileDone needs { std.sys.Fs } {
+    FileDone { path: source_of(luau), luau: luau.clone(), failures: [Failure { message: "Roblox Studio gave no result for this file", stack: [] }], has_no_result: true }
+}
+
+/// Our Luau that runs in Studio, by the names it has there.
+priv fn luau_for_studio() -> std.json.Value needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { project.Refused } {
+    let program = luau_program()?
+    let cmd = std.sys.command(program)
+    std.sys.arg(mut cmd, "own/for_studio.luau")
+    try { std.json.Value.parse(std.sys.Process.run_status(cmd)?.stdout)? } catch { _ => fail project.Refused { text: "error bloodmoon: $program does not hand out the Luau for Roblox Studio" } }
+}
+
+/// What the script in the place is to do, for its attribute `BloodmoonJob`.
+priv fn job_of(specs: ForStudio, name: str) -> str {
+    let modes: Vec<(str, str)> = []
+    if specs.run.len() > 0 { modes.push(("run", texts(specs.run))) }
+    if specs.play.len() > 0 { modes.push(("play", texts(specs.play))) }
+    let fields: Vec<(str, str)> = [("specs", object(modes))]
+    if name != "" { fields.push(("name", text(name))) }
+    object(fields)
+}
+
+/// Start `number` of Studio, with the place in `dir`, until its sessions are done or nothing more is to come. Studio is gone when this returns.
+priv fn start_once(studio: str, dir: str, number: u64, specs: ForStudio) -> (Listener, Ending) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { project.Refused } {
+    let output = rojo.join(dir, "output$number.log")
+    let cmd = std.sys.command(studio)
+    for a in ["--task", "RunScript", "--localPlaceFile", rojo.join(dir, "place$number.rbxl"), "--runScriptFile", rojo.join(dir, "start.luau"), "--outputFile", output.clone(), "--quitAfterExecution"] { std.sys.arg(mut cmd, a) }
+    // In a group of its own, which ends with us, however we end.
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false }
+    let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { .. } => fail project.Refused { text: "error bloodmoon: cannot start $studio" } }
+    let l = Listener.new((if specs.run.is_empty() { 0 } else { 1 }) + (if specs.play.is_empty() { 0 } else { 1 }), std.sys.Clock.now())
+    let read: u64 = 0
+    let end: Option<Ending> = .None
+    while end is .None {
+        std.sys.Clock.sleep(std.time.millis(200))
+        // Asked before the file is read: what Studio said last is still heard.
+        let is_gone = try { std.sys.IoChild.try_wait(mut child)? is .Some(_) } catch { std.sys.IoError { .. } => true }
+        let bytes = try { std.sys.Fs.read(output)? } catch { std.sys.IoError { .. } => [] }
+        let now = std.sys.Clock.now()
+        end = l.take_lines(bytes, mut read, now)
+        if end is .None { end = l.overdue(now) }
+        if end is .None && is_gone { end = .Some(Ending.Gone) }
+    }
+    std.sys.IoChild.abort(move child)
+    (move l, end ?? Ending.Gone)
+}
+
+/// Hears the lines of `bytes` from `read` on that are whole, and moves `read` behind them.
+priv fn Listener.take_lines(mut l: Listener, bytes: [u8], mut read: u64, now: u64) -> Option<Ending> {
+    for i in read..bytes.len() {
+        if bytes[i] != '\n' { continue }
+        let line = bytes[read..i]
+        read = i + 1
+        // Others may have letters that are no UTF-8, ours do not.
+        let text = std.text.from_utf8_slice(line) catch { std.Malformed { .. } => continue }
+        if l.hear(text, now) is .Some(end) { return .Some(end) }
+    }
+    .None
+}
+
+/// Windows can hold a file for a moment after the program that had it is gone. What stays all the same goes the next time.
+priv fn clear_folder(dir: str) needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..20 {
+        if !(std.sys.Fs.exists(dir) ?? true) || (try std.sys.Fs.remove_tree(dir)) is .Ok(_) { return }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+}
+
+test "the program is found in what the registry says" {
+    let said = "\r\nHKEY_CLASSES_ROOT\\roblox-studio\\shell\\open\\command\r\n    (Default)    REG_SZ    \"C:\\Roblox\\Versions\\version-1\\RobloxStudioBeta.exe\" %1\r\n\r\n"
+    assert quoted(said) == .Some("C:/Roblox/Versions/version-1/RobloxStudioBeta.exe") && quoted("ERROR") is .None
+}
+
+test "the program is found where the name of a person has letters that `reg` cannot write" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/u/René B/Local/Roblox/Versions/version-1")?
+        std.sys.write_text("/u/René B/Local/Roblox/Versions/version-1/RobloxStudioBeta.exe", "")?
+        let said = "    (Default)    REG_SZ    \"\\u\\Ren\u{FFFD} B\\Local\\Roblox\\Versions\\version-1\\RobloxStudioBeta.exe\" %1\r\n"
+        assert installed(said, "\\u\\René B\\Local") == .Some("/u/René B/Local/Roblox/Versions/version-1/RobloxStudioBeta.exe")
+        assert installed(said, "") is .None && installed(said.replace("version-1", "version-2"), "\\u\\René B\\Local") is .None && installed("", "") is .None
+    }
+}
+
+/// A computer where `BLOODMOON_STUDIO` is this, and nothing else is set.
+priv layer Named(path: str): std.sys.Env needs { std.sys.Env } {
+    fn var(name: str) -> Option<str> { if name == "BLOODMOON_STUDIO" { .Some(path.clone()) } else { .None } }
+    ..
+}
+
+test "Studio is only started when it is asked for" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs, Named("/studio.exe") } {
+            std.sys.write_text("/studio.exe", "")?
+            let specs = ForStudio { run: ["/a"], play: ["/b"] }
+            assert studio_for(specs, Wish {})? is .None && studio_for(specs, Wish { is_watch: true })? is .None
+            assert studio_for(ForStudio {}, Wish { is_roblox: true })? is .None
+            assert studio_for(specs, Wish { is_roblox: true })? == .Some("/studio.exe")
+        }
+    }
+}
+
+test "who asks for Studio is told when it is missing" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs, Named("/studio.exe") } {
+            let why = try { studio_for(ForStudio { play: ["/b"] }, Wish { is_roblox: true })? ?? "none" } catch { project.Refused { text } => text }
+            assert why == "error bloodmoon: 1 of the spec files needs Roblox Studio, but BLOODMOON_STUDIO names no file"
+            assert studio_for(ForStudio {}, Wish { is_roblox: true })? is .None
+        }
+    }
+}
+
+test "each mode is asked for only when a spec needs it" {
+    assert job_of(ForStudio { run: ["/a"] }, "") == "{\"specs\":{\"run\":[\"/a\"]}}"
+    assert job_of(ForStudio { play: ["/b"] }, "adds") == "{\"specs\":{\"play\":[\"/b\"]},\"name\":\"adds\"}"
+}
+
+test "only whole lines are heard" {
+    let l = Listener.new(1, 0)
+    let read: u64 = 0
+    let all = std.bytes.of_str("one\n@bloodmoon {\"kind\":\"file\",\"file\":\"/a\"}\n@bloodmoon {\"kind\":\"e")
+    assert l.take_lines(all, mut read, 1) is .None && l.done == ["/a"] && read == 43
+    all.append_move(std.bytes.of_str("nd\"}\n"))
+    assert l.take_lines(all, mut read, 1) == .Some(Ending.Done)
+}
+
+test "a file without a result has failed" {
+    provide { std.sys.MemFs } {
+        let f = without_result("/o/a.spec.luau")
+        assert !f.is_ok() && f.path == "/o/a.spec.luau"
+        assert summary([move f], 1.0, false).starts_with("Files: 1 failed, 1 total\n")
+    }
+}
