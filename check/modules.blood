@@ -10,13 +10,13 @@ pub fn Checker.module_statement(mut c: Checker, a: syntax.Ast, id: u32) {
             let names_type = a.nodes[expr].data is .Ident(_) && c.b.of[expr] == NO_SYM
             if names_type { return }
             let ty = c.expr(a, expr, .None)
-            if c.b.of[id] != NO_SYM { c.sym_ty.insert(c.b.of[id], ty) }
+            if c.b.of[id] != NO_SYM { c.sym_ty.insert(c.b.of[id], c.widened(a, ty)) }
         }
         .Import { spec, items, space, .. } => {
             for i in items {
                 if a.nodes[i].data is .Specifier { name, from, .. } { c.check_part(a, spec, from ?? name) }
             }
-            if space is .Some(_) { let _ = c.whole_of(a, spec) }
+            if space is .Some(_) { c.check_whole(a, spec) }
         }
         .ExportList { spec: .Some(spec), items, .. } => {
             for i in items {
@@ -80,8 +80,8 @@ pub fn Checker.module_type(mut c: Checker, a: syntax.Ast, sym: u32, decl: u32) -
             let before = c.begin_once()
             let ty = c.expr(a, expr, .None)
             c.end_once(a, decl, before)
-            // Data is no literal written where it is used, whatever more it has than is asked for.
-            if a.files[a.file_of(decl)].path.ends_with(".json") { ty = c.widened(a, ty) }
+            // As with a variable: it is no literal written where it is used, whatever more it has than is asked for.
+            ty = c.widened(a, ty)
             c.sym_ty.insert(sym, if c.answered() { ty } else { ANY })
         }
         _ => { return false }
@@ -90,20 +90,23 @@ pub fn Checker.module_type(mut c: Checker, a: syntax.Ast, sym: u32, decl: u32) -
 }
 
 /// The type of all that the file `spec` names exports.
-///
-/// With `esModuleInterop` a value that can be called loses that, and is under `default` instead.
 priv fn Checker.whole_of(mut c: Checker, a: syntax.Ast, spec: u32) -> Option<u32> {
     let file = c.b.asked(a, spec)
     if file == NO_SYM { return .None }
     let seen: Vec<(u32, str)> = []
     let t = c.b.remote(Remote { file, name: EQUALS.clone(), type_only: false }, mut seen)
-    if t.value == NO_SYM { return .None }
-    if !a.files[a.file_of(spec)].interop || c.b.exports[file].at(EQUALS) is .None { return if a.nodes[a.parent(spec)].data is .Import { .. } { .None } else { .Some(c.symbol_type(a, t.value)) } }
-    let ty = c.symbol_type(a, t.value)
+    if t.value == NO_SYM { .None } else { .Some(c.symbol_type(a, t.value)) }
+}
+
+/// Refuses `import * as x` where `esModuleInterop` makes another value of what the file `spec` names exports:
+/// one that can be called loses that, and is under `default` instead.
+priv fn Checker.check_whole(mut c: Checker, a: syntax.Ast, spec: u32) {
+    let file = c.b.asked(a, spec)
+    if file == NO_SYM || !a.files[a.file_of(spec)].interop || c.b.exports[file].at(EQUALS) is .None { return }
+    let .Some(ty) = c.whole_of(a, spec) else { return }
     if !c.t.is_any(ty) && (c.calls_of(a, ty).len() > 0 || c.news_of(a, ty).len() > 0 || c.prop(a, ty, "default") is .Some(_)) {
         c.report(spec, 0, "Bloodmoon does not support taking all of what this module exports with `esModuleInterop` yet")
     }
-    .Some(ty)
 }
 
 /// The type of `import("x")`: a promise of all the file exports.
@@ -119,6 +122,7 @@ pub fn Checker.import_call(mut c: Checker, a: syntax.Ast, id: u32, args: Vec<u32
     if args.len() > 0 && a.nodes[args[0]].data is .Str(_) {
         if c.b.asked(a, args[0]) == NO_SYM { return ANY }
         given = c.whole_of(a, args[0]) ?? ANY
+        given = c.lending_default(a, args[0], given)
     } else if args.len() > 0 {
         let path = c.node_ty[args[0]]
         if a.nodes[args[0]].data is .Spread(_) { path = c.iterated(a, path) ?? ANY }
