@@ -13,8 +13,9 @@
   - On Linux, a full build of our three benchmark games without Flamework, of 195, 594 and 2,401 files, takes 30 to 44 % less time
     than with alpha.5, and 17 to 33 % more memory. Against `--cores 1` it is 22 to 36 % less time for 33 to 45 % more memory. This
     was measured on a server with several free cores.
-  - On Windows, the game of 195 files peaks at 108 MB, instead of 83 MB with alpha.5. We have no time of the final program for that.
-    In a trial build before the last changes, this game took 337 ms when it was checked on several cores, and 454 ms on one.
+  - On Windows, the game of 195 files builds in 289 instead of 404 ms, and takes 108 instead of 83 MB for it. The other three games that
+    we measured there, one of 594 files and both again with Flamework, take 4 to 8 % less time and 7 to 14 % less memory than with
+    alpha.5.
 
   Smaller projects still take one core, below a hundred files or so. With Flamework most projects gain little or nothing, because
   Flamework's own step has to look at the whole program first, on one core, and that leaves little to share out. The Luau and
@@ -24,7 +25,7 @@
   takes more memory, and none got slower that we could confirm. The times of the point above have this in them already.
   The memory now grows in larger steps there, which helps where Linux gives large pages to every program, as Debian does. If you
   set `malloc` yourself, with `MALLOC_TOP_PAD_` or `GLIBC_TUNABLES` for example, your settings are kept.
-- On Windows, a full build on one core takes 1 to 4 % less time and 2 to 9 % less memory than with alpha.3, in the same four games.
+- On Windows, a full build on one core takes 5 to 8 % less time and 8 to 14 % less memory than with alpha.5, in the same four games.
 - An interface or a class may ask for its own members inside a mapped type in what it extends, as
   `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`. That member was `never`, and for a class there was a false
   error, "Type 'Own' recursively references itself as a base type." `Own[number]` in there is no false error TS2537 any more either.
