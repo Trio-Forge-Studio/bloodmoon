@@ -31,12 +31,17 @@ const DEFAULTS = {
 const JSONS = ["data.json", "deep/more.json"];
 
 /** The path that `from` imports `to` by. */
-function route(from, to) {
-	const [a, b] = [from.split("/").slice(0, -1), to.replace(/\.ts$/, "").split("/")];
+export function route(from, to) {
+	const [a, b] = [from.split("/").slice(0, -1), to.replace(/\.tsx?$/, "").split("/")];
 	if (b.at(-1) === "index") b.pop();
 	while (a.length > 0 && b.length > 0 && a[0] === b[0]) a.shift(), b.shift();
 	return `${a.length === 0 ? "./" : "../".repeat(a.length)}${b.join("/")}`.replace(/(?<=\.)\/$/, "");
 }
+
+/** What a file with elements makes them of, and what declares them for every file. */
+const ELEMENTS = "declare namespace React { function createElement(...xs: unknown[]): JSX.Element; const Fragment: unique symbol; }\ndeclare function Box(props: { a?: number; b?: string; children?: unknown }): JSX.Element;";
+export const JSX = { "elements.d.ts": "declare namespace JSX {\ninterface Element { made: true }\ninterface ElementChildrenAttribute { children: unknown }\ninterface IntrinsicElements { [name: string]: any }\n}\n" };
+const MARKUP = ["use(<Box a={p++} />);", "use(<Box a={p} b=\"x\">{xs.map(x => <Box a={x} />)}</Box>);", "const elN = <frame>{p > 1 ? <Box /> : undefined}{p++}</frame>; use(elN);", "use(<><Box {...{ a: p++ }} b={str} /> text {str}</>);", "fns.push(() => <Box a={p} />);", "use(opt && <Box a={opt.n} />);", "for (const x of xs) use(<Box a={x}><Box /></Box>);"];
 
 /** The files of the project of `seed`. */
 export function project(seed) {
@@ -130,8 +135,9 @@ export function project(seed) {
 	});
 	const out = {};
 	for (const [name, file] of files) {
-		const made = meeting(seed * 13 + name.length, { extra: file.extra, parts: 1 + Math.floor(next() * 2), top: `${[...file.heads, ...file.own].join("\n")}\n`, exports: false });
-		out[name] = `${made.text}${file.tail.join("\n")}\n`;
+		const isMarkup = chance(0.2);
+		const made = meeting(seed * 13 + name.length, { extra: isMarkup ? [...file.extra, ...MARKUP] : file.extra, parts: 1 + Math.floor(next() * 2), top: `${[...file.heads, ...(isMarkup ? [ELEMENTS] : []), ...file.own].join("\n")}\n`, exports: false });
+		out[isMarkup ? name.replace(/\.ts$/, ".tsx") : name] = `${made.text}${file.tail.join("\n")}\n`;
 	}
 	if (json) out[json] = `{ "a": 1, "list": [1, 2], "w": { "b": "s" } }\n`;
 	return out;

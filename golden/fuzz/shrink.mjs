@@ -2,9 +2,12 @@
 
 const SIMPLE = ["x", "1", "undefined", "\"a\"", "true", "fn()", "mn()", "fs()", "fo()", "mo()", "[]"];
 
+/** The name to read `text` under: elements need another. */
+const called = text => (/\/>|<\//.test(text) ? "x.tsx" : "x.ts");
+
 /** Edits `[from, to, text]` that each make the program simpler, the biggest cut first. */
 export function edits(ts, text) {
-	const file = ts.createSourceFile("x.ts", text, ts.ScriptTarget.ESNext, true);
+	const file = ts.createSourceFile(called(text), text, ts.ScriptTarget.ESNext, true);
 	const out = [];
 	const put = (node, by) => out.push([node.getStart(file), node.end, by]);
 	/** Cuts a list's item with a comma beside it. */
@@ -51,7 +54,7 @@ export function edits(ts, text) {
 /** `fails(texts)` says which of several programs still show the problem. */
 export function shrink(ts, text, fails, until) {
 	const width = 40;
-	const all = ts.createSourceFile("x.ts", text, ts.ScriptTarget.ESNext, true).statements.map(s => s.getFullText());
+	const all = ts.createSourceFile(called(text), text, ts.ScriptTarget.ESNext, true).statements.map(s => s.getFullText());
 	// Whole runs of statements go first.
 	for (let size = all.length >> 1; size > 0; size >>= 1) {
 		for (let i = 0; i < all.length;) {

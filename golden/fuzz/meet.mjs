@@ -6,6 +6,7 @@
 //   --files      projects of several files, which import from one another in every way
 //   --again      such projects, many in a folder, and 25 small edits after one another for each seed: what is built
 //                over the last build must be what a build from nothing gives. Asks only Bloodmoon
+//   --flamework  the same with services, components and guards; needs `node oracle-flamework/setup.mjs` once
 //   --seed N     the first program (1); each has a seed of its own, so that a find comes back with it
 //   --count N    how many (3000, 600 projects, or 10 folders), unless --seconds N (60) runs out first
 //   --keep N     how many finds of a kind to cut down (4); the rest are only counted
@@ -14,11 +15,12 @@
 //   --check      exit with 1 when anything is found
 import { parseArgs } from "node:util";
 import { meeting } from "./meetings.mjs";
-import { project } from "./meet_files.mjs";
+import { JSX, project } from "./meet_files.mjs";
 
 const { values } = parseArgs({ options: {
 	files: { type: "boolean", default: false },
 	again: { type: "boolean", default: false },
+	flamework: { type: "boolean", default: false },
 	seed: { type: "string", default: "1" },
 	count: { type: "string" },
 	seconds: { type: "string", default: "60" },
@@ -39,9 +41,11 @@ if (values.show) {
 if (values.again) {
 	const { edited, smaller } = await import("./meet_again.mjs");
 	const until = Date.now() + 1000 * +values.seconds;
-	let [steps, taken, all] = [0, 0, 0];
+	let [steps, taken, all, known] = [0, 0, 0, 0];
 	for (let seed = first; seed < first + count && Date.now() < until; seed++) {
-		const { finds, tally } = await edited(seed, 25);
+		const { finds: met, tally } = await edited(seed, 25, { flamework: values.flamework });
+		const finds = met.filter(({ found }) => !found.known);
+		known += met.length - finds.length;
 		steps += tally.steps;
 		taken += tally.taken;
 		all += finds.length;
@@ -55,7 +59,7 @@ if (values.again) {
 		}
 		process.stderr.write(`\r${steps} edits, ${all} finds`);
 	}
-	console.log(`\n${steps} edits, ${taken} of which leave a project that is taken; ${all} finds`);
+	console.log(`\n${steps} edits, ${taken} of which leave a project that is taken; ${all} finds${known > 0 ? `, and ${known} times the known fault of a call that stays old (#632)` : ""}`);
 	process.exit(values.check && all > 0 ? 1 : 0);
 }
 
@@ -91,8 +95,8 @@ function answers(cases) {
 		return cases.map((_, i) => [{ name: "", theirs: theirs[i], ours: ours[i] }]);
 	}
 	// Each project has a folder in one.
-	const [code, others] = [{}, {}];
-	cases.forEach((files, i) => Object.entries(files).forEach(([name, text]) => ((name.endsWith(".ts") ? code : others)[`p${i}/${name}`] = text)));
+	const [code, others] = [{}, { ...JSX }];
+	cases.forEach((files, i) => Object.entries(files).forEach(([name, text]) => ((/\.tsx?$/.test(name) ? code : others)[`p${i}/${name}`] = text)));
 	const [theirs, ours] = [compileFiles(code, others), eachFile(code, others)];
 	const out = cases.map(() => []);
 	Object.keys(code).forEach((path, n) => {
@@ -120,7 +124,7 @@ const ask = cases => answers(cases).map(disagree);
 function cut(files, fails, end) {
 	if (!values.files) return { "": shrink(ts, files[""], tried => fails(tried.map(text => ({ "": text }))), end) };
 	let left = files;
-	const names = () => Object.keys(left).filter(name => name.endsWith(".ts"));
+	const names = () => Object.keys(left).filter(name => /\.tsx?$/.test(name));
 	for (let round = 0; round < 2; round++) {
 		for (const name of Object.keys(left)) {
 			const { [name]: _, ...rest } = left;

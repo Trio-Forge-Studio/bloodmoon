@@ -1,12 +1,16 @@
 // Building again, for `meet.mjs --again`: a folder with many of the projects of `meet_files.mjs`, and an edit in one
 // of them that keeps every name but changes what stands behind it. What comes out over the last build must be what
-// a build from nothing gives: the same files and the same words. Only Bloodmoon is asked.
+// a build from nothing gives: the same files and the same words. Only Bloodmoon is asked. Files also move, appear before
+// others of their name, and go. With Flamework, the members of a union may stand in another order, as with roblox-ts.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { random } from "./gen.mjs";
-import { project } from "./meet_files.mjs";
+import { JSX, project, route } from "./meet_files.mjs";
+import { met } from "./meet_flamework.mjs";
+import { compilerOptions } from "../../oracle-flamework/options.mjs";
+import { settled } from "../unions.mjs";
 
 const binary = path.resolve(process.env.BLOODMOON ?? path.join(import.meta.dirname, "../../bloodmoon.exe"));
 const oracle = path.join(import.meta.dirname, "../../oracle");
@@ -36,15 +40,96 @@ const EDITS = {
 	others: [[/^export \* from .*$/m, ""], [/^export \* as (\w+) from (.*)$/m, "import * as $1 from $2\nexport { $1 };"], [/^import \{ type /m, "import { "], [/^import "/m, "// import \""], [/^export default (?=function|async function|class)/m, "export default ("], [/"a": 1/, "\"a\": 5"], [/"b": "s"/, "\"b\": 3"], [/declare let opt: Rec \| undefined/, "let opt: Rec | undefined"], [/^use\(/m, "print("]],
 };
 
+/**
+ * Two interfaces that fit each other, one with a method and one with a function, in one list. Which of them is met first
+ * decides how the list is called, and an edit of `early.ts` can change that. The build after it leaves the old call:
+ * a known fault (#632), told apart from the others.
+ */
+const FIT = {
+	"service.ts": "export interface Service { onInit(): void }\n",
+	"screen.ts": "export interface Screen { onInit: () => void }\n",
+	"start.ts": "import { Screen } from \"./screen\";\nimport { Service } from \"./service\";\nexport function start(service: Service, screen: Screen) {\n\tfor (const each of [service, screen]) each.onInit();\n\t(1 > 2 ? screen : service).onInit();\n}\n",
+	"early.ts": "import { Screen } from \"./screen\";\nexport const early = (x: Screen) => x.onInit();\n",
+};
+const FIT_EDITS = [[/import \{ Screen \} from "\.\/screen";(\nexport const early = \(x: )Screen/, "import { Service } from \"./service\";$1Service"], [/import \{ Service \} from "\.\/service";(\nexport const early = \(x: )Service/, "import { Screen } from \"./screen\";$1Screen"]];
+/** Whether two texts differ only in how something is called, and what a list with both kinds is. */
+const isKnown = (x, y) => /\/fit\/start\.luau$/.test(x) && y[0].replace(/:onInit/g, ".onInit") === y[1].replace(/:onInit/g, ".onInit");
+
+/** What Flamework reads of a type or a decorator, made in another way. */
+const FLAMEWORK_EDITS = [
+	[/count: number;/, "count: string;"], [/count: string;/, "count: number | undefined;"], [/part\?: Part;/, "part?: Model;"], [/tags: Set<string>;/, "tags: string[];"], [/inner: \{ deep: boolean \}/, "inner: { deep: number; more?: Item }"], [/x: number \} \|/, "x: Vector3 } |"], [/kind: "b"; y: string/, "kind: \"c\"; y: string"], [/value: T; more\?: T\[\]/, "value: T[]; more?: T"], [/enum Fixed \{ A, B = 4/, "enum Fixed { A, B = 7"], [/enum Listed \{ A, B = 4/, "enum Listed { A, B = 5, C = 6"],
+	[/@Service\(\)\nexport class Shop/, "@Service({ loadOrder: 5 })\nexport class Shop"], [/constructor\(readonly shop: Shop\) \{\}/, "constructor(readonly shop: Shop, readonly other: Shop) {}"], [/export class Shop implements OnStart/, "export class Shop implements OnStart, OnInit"], [/onStart\(\) \{\}\n/, "onStart() {}\n\tonInit() {}\n"], [/sell\(x: number\) \{ return \(this\.price \+= x\); \}/, "sell = (x: number) => (this.price += x);"],
+	[/export interface Item \{/, "export interface Item { added: CFrame;"], [/export const isItem = Flamework\.createGuard<Item>\(\)/, "export const isItem = Flamework.createGuard<Item | string>()"], [/^@Controller\(\)$/m, "@Service()"], [/tag: "T"/, "tag: \"U\""], [/defaults: \{ n: 1 \}/, "defaults: { n: 3 }"], [/n: number; o\?: string \}/, "n: number; o?: string; z?: boolean }"], [/hit\(x: number, y\?: Item\)/, "hit(x: string, y?: Kind)"],
+];
+
+/** Every import of `text`, a file at `from`, as it is when that stands at `to`. `moves` are files that have other places too. */
+function rerouted(files, text, from, to, moves = {}) {
+	return text.replace(/(?<=(?:from|import) ")\.[^"]*(?=")/g, path_ => {
+		const at = path.posix.join(path.posix.dirname(from), path_);
+		const target = [at, `${at}.ts`, `${at}.tsx`, `${at}/index.ts`, `${at}/index.tsx`].find(name => name in files);
+		return target === undefined ? path_ : route(to, moves[target] ?? target);
+	});
+}
+/** `files` with the one at `from` at `to`, and all imports of it. */
+function moved(files, from, to) {
+	const top = from.split("/")[0];
+	return Object.fromEntries(Object.entries(files).map(([name, text]) => {
+		const place = name === from ? to : name;
+		return [place, name.startsWith(`${top}/`) && /\.tsx?$/.test(name) ? rerouted(files, text, name, place, { [from]: to }) : text];
+	}));
+}
+/** Edits of what files there are: each gives all files after it and what it did, or nothing. */
+const PLACES = [
+	(files, name) => (/\/index\.ts$/.test(name) ? [moved(files, name, name.replace(/\/index\.ts$/, ".ts")), "is no folder"] : undefined),
+	(files, name) => (/\/index\.tsx?$/.test(name) || /\.server\./.test(name) ? undefined : [moved(files, name, name.replace(/\.tsx?$/, m => `/index${m}`)), "is a folder"]),
+	(files, name, n) => [moved(files, name, name.replace(/(\w+)(\.tsx?)$/, `$1${n}$2`)), "has another name"],
+	(files, name) => (/\.ts$/.test(name) ? [moved(files, name, name.replace(/\.ts$/, ".tsx")), "is a .tsx"] : undefined),
+	(files, name) => (/main\.tsx?$/.test(name) ? [moved(files, name, name.replace("main.", "main.server.")), "is a script"] : undefined),
+	(files, name) => (/main\.server\.tsx?$/.test(name) ? [moved(files, name, name.replace(".server", "")), "is a module"] : undefined),
+	// One more of the name, which is found before it.
+	(files, name) => {
+		const to = name.replace(/\/index\.ts$/, ".ts");
+		return to === name || to in files ? undefined : [{ ...files, [to]: rerouted(files, files[name], name, to).replace(/ = \d+;/, " = 55;").replace(/^export function (bump\d+)\(by = 1\) \{(.*)\}$/m, "export const $1 = (by = 1) => {$2};").replace(/ m\(x: number\) \{ return this\.n \+ x; \}/, " m: (x: number) => x") }, "has another before it"];
+	},
+	// And such a one goes again.
+	(files, name) => {
+		if (!/^[^/]+\/deep\.ts$/.test(name) || !(name.replace(".ts", "/index.ts") in files)) return undefined;
+		const { [name]: _, ...rest } = files;
+		return [rest, "is gone, and the folder is found"];
+	},
+	(files, name) => {
+		if (!/main/.test(name) || /\.server/.test(name)) return undefined;
+		const { [name]: _, ...rest } = files;
+		return [rest, "is gone"];
+	},
+	// Gone although others want it: both must say so.
+	(files, name) => {
+		const { [name]: _, ...rest } = files;
+		return [rest, "is gone from under others"];
+	},
+	(files, name, n) => [{ ...files, [`${name.split("/")[0]}/added${n}.ts`]: `export * from "${route(`${name.split("/")[0]}/added.ts`, name)}";\nexport const added${n} = ${n};\n` }, "is passed on by a new file"],
+	(files, name, n) => [{ ...files, [`${name.split("/")[0]}/said${n}.d.ts`]: `declare const said${n}: number;\ndeclare function num(): number;\n` }, "has declarations for all beside it"],
+	(files, name, n) => [{ ...files, [`${name.split("/")[0]}/plain${n}.${n % 2 ? "txt" : "luau"}`]: `return ${n}\n` }, "has a file beside it that is copied"],
+];
+
 function lay(name) {
 	const dir = path.join(temp, name);
 	fs.mkdirSync(path.join(dir, "node_modules"), { recursive: true });
+	if (isFlamework) {
+		const from = path.join(import.meta.dirname, "../../oracle-flamework");
+		for (const file of ["package.json", "default.project.json"]) fs.copyFileSync(path.join(from, file), path.join(dir, file));
+		for (const scope of ["@rbxts", "@flamework", "rbxts-transformer-flamework"]) fs.cpSync(path.join(from, "node_modules", scope), path.join(dir, "node_modules", scope), { recursive: true });
+		fs.writeFileSync(path.join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { ...compilerOptions, plugins: [{ transform: "rbxts-transformer-flamework", salt: "bloodmoon" }] }, include: ["src"] }));
+		return dir;
+	}
 	for (const file of ["tsconfig.json", "package.json", "default.project.json"]) fs.copyFileSync(path.join(oracle, file), path.join(dir, file));
 	fs.cpSync(path.join(oracle, "node_modules/@rbxts"), path.join(dir, "node_modules/@rbxts"), { recursive: true });
 	return dir;
 }
 const put = (dir, files, before = {}) => {
 	for (const name in before) if (!(name in files)) fs.rmSync(path.join(dir, "src", name));
+	// A folder without files is none.
+	for (const name in before) for (let at = path.dirname(path.join(dir, "src", name)); at !== path.join(dir, "src") && fs.existsSync(at) && fs.readdirSync(at).length === 0; at = path.dirname(at)) fs.rmdirSync(at);
 	for (const [name, text] of Object.entries(files)) {
 		if (before[name] === text) continue;
 		fs.mkdirSync(path.dirname(path.join(dir, "src", name)), { recursive: true });
@@ -65,9 +150,11 @@ function output(dir) {
 	return out;
 }
 const forget = dir => {
-	for (const part of ["out", "node_modules/.cache"]) fs.rmSync(path.join(dir, part), { recursive: true, force: true });
+	for (const part of ["out", "node_modules/.cache", "flamework.build"]) fs.rmSync(path.join(dir, part), { recursive: true, force: true });
 };
 
+/** Whether the projects use Flamework, for all of a run. */
+let isFlamework = false;
 let sides;
 /** Two empty folders: one that is built again and again, and one that is always built from nothing. */
 function empty() {
@@ -102,29 +189,36 @@ export async function smaller({ before, after, found }) {
 	return { before: x, after: y, found: last };
 }
 
+/** Text of the output as far as it counts. */
+const level = text => (isFlamework && text !== undefined ? settled(text) : text);
 async function compare(again, fresh, files, before) {
 	put(again, files, before);
 	// From nothing: without what the last build left.
 	forget(fresh);
+	fs.rmSync(path.join(fresh, "src"), { recursive: true, force: true });
 	put(fresh, files);
 	const [x, y] = await Promise.all([build(again), build(fresh)]);
 	if (x.said !== y.said || x.code !== y.code) return { what: "other words", again: x.said || "(nothing)", fresh: y.said || "(nothing)" };
 	// What is refused leaves the output as it was.
 	if (y.code !== 0) return undefined;
 	const [a, b] = [output(again), output(fresh)];
-	for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) if (a[name] !== b[name]) return { what: "other output", file: name, again: a[name] ?? "(no file)", fresh: b[name] ?? "(no file)" };
+	for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) if (level(a[name]) !== level(b[name])) return { known: a[name] !== undefined && b[name] !== undefined && isKnown(`/${name}`, [a[name], b[name]]), what: "other output", file: name, again: a[name] ?? "(no file)", fresh: b[name] ?? "(no file)" };
 	return { fine: true };
 }
 
-/** The folder of `seed`: `many` projects that roblox-ts takes as far as Bloodmoon knows. */
+/** The folder of `seed`: `many` projects. */
 function folder(seed, many) {
-	const files = {};
-	for (let i = 0; i < many; i++) for (const [name, text] of Object.entries(project(seed * 1000 + i))) files[`p${i}/${name}`] = text;
+	const files = isFlamework ? {} : { ...JSX, ...Object.fromEntries(Object.entries(FIT).map(([name, text]) => [`fit/${name}`, text])) };
+	for (let i = 0; i < many; i++) {
+		const made = isFlamework ? Object.fromEntries(Object.entries(met(seed * 1000 + i)).map(([name, text]) => [`${name}.ts`, text])) : project(seed * 1000 + i);
+		for (const [name, text] of Object.entries(made)) files[`p${i}/${name}`] = text;
+	}
 	return files;
 }
 
 /** Goes through `steps` edits. Answers the finds, each with the files before and after. */
-export async function edited(seed, steps, many = 14) {
+export async function edited(seed, steps, { many = 14, flamework = false } = {}) {
+	isFlamework = flamework;
 	const next = random(seed * 17 + 3);
 	const pick = list => list[Math.floor(next() * list.length)];
 	const [again, fresh] = empty();
@@ -136,16 +230,21 @@ export async function edited(seed, steps, many = 14) {
 		if (code === 0) break;
 		const wrong = new Set([...said.matchAll(/\bp(\d+)\/[\w./]*:\d+:\d+/g)].map(([, i]) => i));
 		if (wrong.size === 0) throw new Error(`seed ${seed}: ${said.slice(0, 500)}`);
-		const left = Object.fromEntries(Object.entries(files).filter(([name]) => !wrong.has(/^p(\d+)/.exec(name)[1])));
+		const left = Object.fromEntries(Object.entries(files).filter(([name]) => !wrong.has(/^p(\d+)\//.exec(name)?.[1])));
 		put(again, left, files);
 		files = left;
 	}
 	const finds = [];
 	const tally = { steps: 0, taken: 0 };
 	for (let step = 0; step < steps; step++) {
-		const all = Object.values(EDITS).flat();
+		const all = isFlamework ? [...FLAMEWORK_EDITS, ...FLAMEWORK_EDITS, ...EDITS.others] : [...Object.values(EDITS).flat(), ...FIT_EDITS];
 		let after;
 		let about;
+		if (next() < 0.35) {
+			const name = pick(Object.keys(files).filter(f => /^p\d+\/.*(?<!\.d)\.tsx?$/.test(f)));
+			const made = pick(PLACES)(files, name, step + 1);
+			if (made) [after, about] = [made[0], `${name} ${made[1]}`];
+		}
 		for (let i = 0; i < 200 && after === undefined; i++) {
 			const [what, by] = pick(all);
 			const name = pick(Object.keys(files));
