@@ -44,24 +44,18 @@ and the Luau while you type. Tests that need the real Roblox run in Studio.
 
 ### Fixed
 
-- **With Flamework, a change of a declaration file, a JSON file or a package reaches all files that use it.** Since alpha.4, a build that
-  went on from the last one, with `--watch` or with `"incremental": true`, could leave the Luau of such files as it was when a `.d.ts` file
-  of the project changed, an imported `.json` file, or the declarations of a package, as after an update. A call could keep its `.` where it
-  now takes `:`, and an error could go unsaid. After you update Bloodmoon, the first build makes everything anew, and nothing needs doing. With
-  an older version, delete the output folder after such a change, and start `--watch` again.
-- **`keyof` of a list or a tuple, and a spread of one, are right also where the code that uses them is read before the types.** That
-  is so when it stands above them in the file, and can be so when two files import each other, wherever the types stand there. With
-  `type Pair = [number, 4]; type Key = keyof Pair;` below it, `const key: Key = "size"` was refused with TS2322, "not assignable to
-  type 'never'", and a value of type `Key` could be given to anything without an error. The Luau could be wrong too: `if (key)` ran for
-  the key `0`, which is not true in TypeScript. In `type Longer = [...Pair, 5]` the elements of `Pair` were `any`. 0.1.0-alpha.2, 4, 6, 7
-  and 8 have this fault. We did not try 3 and 5.
-<!-- Open: until #756 is on main, which brings a line of its own: keep one. Then it goes to the top of this list. -->
 - **With Flamework, a build no longer leaves files old after a change in a `.d.ts` or `.json` file.** This was so with `"incremental": true` and
   in watch mode, when one of these had changed: a `.d.ts` file of the project, a file with `declare module "…"`, a `.json` file that the code
   imports or, after an update, the type declarations of a package. Files that use it could keep their old Luau. After an update of a package,
   new errors could also go unreported. 0.1.0-alpha.4 to 0.1.0-alpha.8 have this fault. The first build with 0.1.0-alpha.9 puts such files
   right. With those versions, delete the output folder and build again. Without `incremental`, starting `--watch` again is enough. Building
   once more is not.
+- **`keyof` of a list or a tuple, and a spread of one, are right also where the code that uses them is read before the types.** That
+  is so when it stands above them in the file, and can be so when two files import each other, wherever the types stand there. With
+  `type Pair = [number, 4]; type Key = keyof Pair;` below it, `const key: Key = "size"` was refused with TS2322, "not assignable to
+  type 'never'", and a value of type `Key` could be given to anything without an error. The Luau could be wrong too: `if (key)` ran for
+  the key `0`, which is not true in TypeScript. In `type Longer = [...Pair, 5]` the elements of `Pair` were `any`. 0.1.0-alpha.2, 4, 6, 7
+  and 8 have this fault. We did not try 3 and 5.
 - A callback that may also be a plain value gets the types of its parameters, as `s` in `either(state, s => s.size())` with
   `either<V, C>(value: V, made: C | ((value: V) => C))`. It was the error TS7006.
 - A type with a name that joins `Uppercase`, `Lowercase`, `Capitalize`, `Uncapitalize` or `NoInfer` with others, as
