@@ -46,12 +46,12 @@ priv fn Checker.this_class(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32
 }
 
 /// The one of a getter and a setter whose modifiers count: that which is used, if it is there.
-priv fn used_accessor(a: syntax.Ast, decl: u32, writes: bool) -> u32 {
+priv fn Checker.used_accessor(mut c: Checker, a: syntax.Ast, decl: u32, writes: bool) -> u32 {
     if !(a.nodes[decl].data is .Accessor { .. }) { return decl }
     let .Some(own) = accessor_parts(a, decl) else { return decl }
     if own.2 != writes { return decl }
     for m in a.children(a.parent(decl)) {
-        if accessor_parts(a, m) is .Some(other) && other.2 != writes && is_static(a, m) == is_static(a, decl) && a.text(other.0) == a.text(own.0) { return m }
+        if accessor_parts(a, m) is .Some(other) && other.2 != writes && c.is_paired(a, decl, m) { return m }
     }
     decl
 }
@@ -92,7 +92,7 @@ pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
     let closed = false
     for part in c.t.parts(base) {
         for p in c.sources(a, part, name) {
-            let access = access_of(a, used_accessor(a, p.decl, writes))
+            let access = access_of(a, c.used_accessor(a, p.decl, writes))
             open = open || access is .Public
             closed = closed || access is .Private
         }
@@ -101,7 +101,7 @@ pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
         let .Some(p) = c.prop(a, part, name) else { continue }
         c.abstract_early(a, id, name, p.decl)
         if open && !closed { continue }
-        let access = access_of(a, used_accessor(a, p.decl, writes))
+        let access = access_of(a, c.used_accessor(a, p.decl, writes))
         let home = c.home_of(a, p.decl)
         let around = c.classes_around(a, id)
         if name.starts_with("#") {

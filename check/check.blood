@@ -906,7 +906,10 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Object(props) => c.object_literal(a, id, props, wanted)
         .Member { object, name, opt } => {
             let from = c.expr(a, object, .None)
-            if a.nodes[object].data is .Super { return c.property(a, id, c.super_member(a, id, from, name), wanted) }
+            if a.nodes[object].data is .Super {
+                let held = c.receiver(a, object, from)
+                return c.property(a, id, c.super_member(a, id, held, name), wanted)
+            }
             if c.auto_slot(a, id) is .Some(field) { return c.auto_read(a, id, field) }
             let link = c.link(a, object, from, opt)
             let base = c.accessed(a, id, c.receiver(a, object, link.ty))
@@ -1141,8 +1144,8 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
             if known == TRUTHY { FRESH_FALSE } else if known == FALSY { FRESH_TRUE } else { BOOL }
         }
         .Minus => {
-            if c.symbol_operand("-", expr, ty, expr, ty) { return NUM }
             let _ = c.solid(a, expr, ty)
+            if c.symbol_operand(a, "-", expr, ty, expr, ty) { return NUM }
             let kind = c.t.kinds[ty].clone()
             if a.nodes[expr].data is .Num(_) && kind is .NumLit { text, fresh } && text != "0" { return c.t.num_lit("-$text", fresh) }
             if kind is .BigLit { text, fresh } && a.is_bigint(expr) { return c.t.big_lit("-$text", fresh) }
@@ -1150,13 +1153,14 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
         }
         .Plus => {
             let _ = c.solid(a, expr, ty)
+            let _ = c.symbol_operand(a, "+", expr, ty, expr, ty)
             if c.may_be_bigint(a, ty) { c.report(expr, 2736, "Operator '+' cannot be applied to type '${c.shown(a, c.base_literal(ty))}'.") }
             if a.nodes[expr].data is .Num(_) && c.t.kinds[ty] is .NumLit { .. } { return ty }
             NUM
         }
         .BitNot => {
-            if c.symbol_operand("~", expr, ty, expr, ty) { return NUM }
             let _ = c.solid(a, expr, ty)
+            if c.symbol_operand(a, "~", expr, ty, expr, ty) { return NUM }
             c.negated(ty)
         }
         .Typeof => c.typeof_words()
@@ -1186,7 +1190,7 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
             c.kept_private(a, gone)
             if !(a.nodes[gone].data is .Member { .. } | .Index { .. }) {
                 c.report(gone, 2703, "The operand of a 'delete' operator must be a property reference.")
-            } else if c.deletable(a, gone) && c.has_symbol(a, gone) && !(c.t.kinds[ty] is .Any | .Unknown | .Never) && (must_stay || !c.is_nullish(ty)) && (is_named || c.string_index(a, c.node_ty[a.children(gone)[0]]) is .None) {
+            } else if c.deletable(a, gone) && c.has_symbol(a, gone) && !(c.t.kinds[ty] is .Any | .Unknown | .Never) && (must_stay || !c.has_fact(a, ty, ONLY_UNDEFINED)) && (is_named || c.string_index(a, c.node_ty[a.children(gone)[0]]) is .None) {
                 c.report(gone, 2790, "The operand of a 'delete' operator must be optional.")
             }
             BOOL
@@ -1278,7 +1282,7 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
     }
     match op {
         .Add => {
-            if (c.assignable(a, x, STR) || c.assignable(a, y, STR)) && c.symbol_operand("+", left, x, right, y) { return ANY }
+            if (c.assignable(a, x, STR) || c.assignable(a, y, STR)) && c.symbol_operand(a, a.operator_text(id), left, x, right, y) { return ANY }
             if c.sure_of(a, x, NUM) && c.sure_of(a, y, NUM) { return NUM }
             if c.sure_of(a, x, STR) || c.sure_of(a, y, STR) { return STR }
             if c.t.is_any(x) || c.t.is_any(y) { return if c.t.is_lost(x) || c.t.is_lost(y) { ERROR } else { ANY } }
@@ -1314,7 +1318,7 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             BOOL
         }
         .Lt | .Gt | .Le | .Ge => {
-            if c.symbol_operand(a.operator_text(id), left, x, right, y) { return BOOL }
+            if c.symbol_operand(a, a.operator_text(id), left, x, right, y) { return BOOL }
             if c.t.is_any(x) || c.t.is_any(y) { return BOOL }
             let from = c.compared_as(x)
             let to = c.compared_as(y)

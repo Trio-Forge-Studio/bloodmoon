@@ -55,25 +55,99 @@ pub fn accessor_parts(a: syntax.Ast, m: u32) -> Option<(u32, u32, bool)> {
 }
 
 /// What the property holds whose getter or setter is `value`, in an object literal, by the type that is written
-/// there. Without one it is still taken for the function in `kids`: the type a body gives is only known later.
+/// there. Without one it is `any` until someone asks what the body of the getter gives; see `gotten_type`. One
+/// that `asks_early` is still taken for the function in `kids`.
 pub fn Checker.object_accessor(mut c: Checker, a: syntax.Ast, value: u32, kids: Vec<u32>) -> u32 {
     let whole = c.refused(a, kids)
     let m = a.parent(value)
-    let written = c.read_node(a, m) ?? c.setter_type(a, m) ?? value
-    if written == value { whole } else { c.type_node(a, written) }
+    if c.object_accessor_node(a, m) is .Some(written) { return c.type_node(a, written) }
+    if getter_beside(a, m) is .Some(func) && c.asks_early(a, func) { whole } else { ANY }
+}
+
+/// Whether the getter `func` names the variable whose value is still being worked out around its object, as in
+/// `const a = make({ get self() { return a; } })`. TypeScript does not compare a property with `any`, and so never
+/// asks here for what it gives. Bloodmoon does, and would find a circle.
+priv fn Checker.asks_early(c: Checker, a: syntax.Ast, func: u32) -> bool {
+    // Up from what roblox-ts refuses, the entry and its object.
+    let at = a.parent(a.parent(a.parent(a.parent(func))))
+    while a.nodes[at].data is .Paren(_) { at = a.parent(at) }
+    // Nothing is compared with the object when it is the value itself.
+    if a.nodes[at].data is .Decl { .. } { return false }
+    while !(a.nodes[at].data is .Decl { .. }) {
+        if a.parent(at) == at { return false }
+        at = a.parent(at)
+    }
+    let .Decl { name, ty: .None, .. } = a.nodes[at].data else { return false }
+    a.nodes[name].data is .Ident(_) && c.names_within(a, func, c.b.of[name])
+}
+
+/// Whether the name of `sym` stands somewhere in `id`.
+priv fn Checker.names_within(c: Checker, a: syntax.Ast, id: u32, sym: u32) -> bool {
+    if a.nodes[id].data is .Ident(_) { return c.b.of[id] == sym }
+    a.children(id).any({ kid => c.names_within(a, kid, sym) })
+}
+
+/// The type written on the getter or on the setter of the property that the accessor `m` belongs to.
+priv fn Checker.object_accessor_node(mut c: Checker, a: syntax.Ast, m: u32) -> Option<u32> {
+    let read = c.read_node(a, m)
+    if read is .Some(_) { read } else { c.setter_type(a, m) }
+}
+
+/// The getter of the property that the accessor `m` of an object literal belongs to.
+priv fn getter_beside(a: syntax.Ast, m: u32) -> Option<u32> {
+    let .Some(own) = accessor_parts(a, m) else { return .None }
+    if own.2 { return .Some(own.1) }
+    for other in a.children(a.parent(m)) {
+        if accessor_parts(a, other) is .Some(one) && one.2 && a.text(one.0) == a.text(own.0) { return .Some(one.1) }
+    }
+    .None
+}
+
+/// Whether only the body of a getter says what the entry `m` of an object literal holds. TypeScript does not
+/// read it before something asks, as the body may ask for the object itself.
+pub fn Checker.is_told_by_body(mut c: Checker, a: syntax.Ast, m: u32) -> bool {
+    if a.is_getter(m) is .None || c.object_accessor_node(a, m) is .Some(_) { return false }
+    let .Some(func) = getter_beside(a, m) else { return false }
+    !c.asks_early(a, func)
+}
+
+/// What the body of the getter gives that the accessor `m` of an object literal belongs with.
+pub fn Checker.gotten_type(mut c: Checker, a: syntax.Ast, m: u32) -> u32 {
+    let .Some(func) = getter_beside(a, m) else { return ANY }
+    c.ret_of(a, c.f.sigs.lookup(func) ?? c.signature(a, func))
+}
+
+/// The name that puts a getter and a setter under the same key together. `[a + b]` has none, and neither has
+/// `[name]` when that is any string, so that such a getter and setter have nothing to do with each other.
+priv fn Checker.pairing_name(mut c: Checker, a: syntax.Ast, key: u32) -> Option<str> {
+    if a.nodes[key].data is .Computed(expr) && !is_fixed_name(a, expr) && !is_entity(a, expr) { return .None }
+    c.key_name(a, key)
+}
+
+/// Whether the getters or setters `one` and `other`, of the same or of merged declarations, make one property.
+pub fn Checker.is_paired(mut c: Checker, a: syntax.Ast, one: u32, other: u32) -> bool {
+    if one == other { return true }
+    if is_static(a, one) != is_static(a, other) { return false }
+    let .Some(first) = accessor_parts(a, one) else { return false }
+    let .Some(second) = accessor_parts(a, other) else { return false }
+    let .Some(name) = c.pairing_name(a, first.0) else { return false }
+    c.pairing_name(a, second.0) == Option<str>.Some(name)
 }
 
 /// Marks what an object literal with the type `shape` has only a getter for as readonly. A spread in it makes
 /// every property a plain one.
-pub fn Checker.mark_got(c: Checker, a: syntax.Ast, mut shape: Shape) {
+pub fn Checker.mark_got(mut c: Checker, a: syntax.Ast, mut shape: Shape) {
     if shape.spread { return }
     for p in mut shape.props { p.readonly = c.is_only_got(a, p.decl) }
 }
 
 /// Whether the entry `p` of an object literal is a getter that has no setter beside it.
-priv fn Checker.is_only_got(c: Checker, a: syntax.Ast, p: u32) -> bool {
+priv fn Checker.is_only_got(mut c: Checker, a: syntax.Ast, p: u32) -> bool {
     if a.is_getter(p) != Option<bool>.Some(true) { return false }
-    !a.children(a.parent(p)).any({ other => a.is_getter(other) == Option<bool>.Some(false) && accessor_parts(a, other) is .Some(one) && accessor_parts(a, p) is .Some(own) && a.text(one.0) == a.text(own.0) })
+    for other in a.children(a.parent(p)) {
+        if a.is_getter(other) == Option<bool>.Some(false) && c.is_paired(a, p, other) { return false }
+    }
+    true
 }
 
 /// Reports a property when neither its getter nor its setter says what it holds.
@@ -83,9 +157,9 @@ pub fn Checker.untyped_setter(mut c: Checker, a: syntax.Ast, members: Vec<u32>, 
     if setter.2 { return c.untyped_getter(a, members, m, setter.0, setter.1) }
     let .Func { params, .. } = a.nodes[setter.1].data else { return }
     if params.len() > 0 && !(a.nodes[params[0]].data is .Param { ty: .None, .. }) { return }
-    if c.key_name(a, setter.0) is .Some(name) && !is_cut_off(a, m) {
+    if !is_cut_off(a, m) {
         for other in members {
-            if accessor_parts(a, other) is .Some(one) && one.2 && is_static(a, other) == is_static(a, m) && c.key_name(a, one.0) == Option<str>.Some(name.clone()) && !says_nothing(a, one.1) { return }
+            if accessor_parts(a, other) is .Some(one) && one.2 && !says_nothing(a, one.1) && c.is_paired(a, m, other) { return }
         }
     }
     c.report(setter.0, 7032, "Property '${a.text(setter.0)}' implicitly has type 'any', because its set accessor lacks a parameter type annotation.")
@@ -98,33 +172,38 @@ priv fn says_nothing(a: syntax.Ast, func: u32) -> bool { a.nodes[func].data is .
 /// is reported itself.
 priv fn Checker.untyped_getter(mut c: Checker, a: syntax.Ast, members: Vec<u32>, m: u32, key: u32, func: u32) {
     if !says_nothing(a, func) { return }
-    if c.key_name(a, key) is .Some(name) {
-        for other in members {
-            if accessor_parts(a, other) is .Some(one) && !one.2 && is_static(a, other) == is_static(a, m) && c.key_name(a, one.0) == Option<str>.Some(name.clone()) { return }
-        }
+    for other in members {
+        if accessor_parts(a, other) is .Some(one) && !one.2 && c.is_paired(a, m, other) { return }
     }
     c.report(key, 7033, "Property '${a.text(key)}' implicitly has type 'any', because its get accessor lacks a return type annotation.")
 }
 
 /// Whether `func` is a setter beside a getter, whose type is then that of what the setter takes.
-pub fn has_getter(a: syntax.Ast, func: u32) -> bool {
+pub fn Checker.has_getter(mut c: Checker, a: syntax.Ast, func: u32) -> bool {
     let m = a.parent(func)
     if a.nodes[m].data is .Refused { .. } { m = a.parent(m) }
     let .Some(setter) = accessor_parts(a, m) else { return false }
     if setter.2 || is_cut_off(a, m) { return false }
     for other in a.children(a.parent(m)) {
-        if accessor_parts(a, other) is .Some(one) && one.2 && is_static(a, other) == is_static(a, m) && a.text(one.0) == a.text(setter.0) { return true }
+        if accessor_parts(a, other) is .Some(one) && one.2 && c.is_paired(a, m, other) { return true }
     }
     false
 }
 
+/// The same by what is written alone, for the setter `func` of a type.
+pub fn is_beside_getter(a: syntax.Ast, func: u32) -> bool {
+    let .Some(own) = accessor_parts(a, a.parent(func)) else { return false }
+    let name = member_name(a, own.0) ?? a.text(own.0)
+    !own.2 && a.children(a.parent(a.parent(func))).any({ m => accessor_parts(a, m) is .Some(one) && one.2 && (member_name(a, one.0) ?? a.text(one.0)) == name })
+}
+
 /// The type written for what reading the accessor `decl` gives: that of its getter, or of its
 /// setter alone.
-pub fn Checker.read_node(c: Checker, a: syntax.Ast, decl: u32) -> Option<u32> {
-    let .Some(own) = accessor_parts(a, decl) else { return .None }
+pub fn Checker.read_node(mut c: Checker, a: syntax.Ast, decl: u32) -> Option<u32> {
+    if accessor_parts(a, decl) is .None { return .None }
     for m in a.children(a.parent(decl)) {
         let .Some(one) = accessor_parts(a, m) else { continue }
-        if !one.2 || is_static(a, m) != is_static(a, decl) || a.text(one.0) != a.text(own.0) { continue }
+        if !one.2 || !c.is_paired(a, decl, m) { continue }
         return if a.nodes[one.1].data is .Func { ret, .. } { ret } else { .None }
     }
     c.setter_type(a, decl)
@@ -140,8 +219,8 @@ pub fn Checker.setter_takes(mut c: Checker, a: syntax.Ast, func: u32) -> Option<
 }
 
 /// Whether `decl` is a property that a getter reads.
-pub fn is_got(a: syntax.Ast, decl: u32) -> bool {
-    if accessor_parts(a, decl) is .Some(one) { one.2 || has_getter(a, one.1) } else { false }
+pub fn Checker.is_got(mut c: Checker, a: syntax.Ast, decl: u32) -> bool {
+    if accessor_parts(a, decl) is .Some(one) { one.2 || c.has_getter(a, one.1) } else { false }
 }
 
 /// The parameter of a setter that takes the value.

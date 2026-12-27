@@ -134,7 +134,7 @@ pub fn Checker.kinds_match(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, bas
         if access_of(a, old.decl) is .Private { continue }
         let was_method = a.nodes[old.decl].data is .CMethod { .. } | .MMethod { .. }
         let was_accessor = is_accessor(a, old.decl)
-        let label = c.t.prop_name(old)
+        let label = c.said_name(a, old)
         if a.nodes[m].data is .CMethod { .. } {
             if was_accessor {
                 c.report(key, 2426, "Class '$theirs' defines instance member accessor '$label', but extended class '$mine' defines it as instance member function.")
@@ -168,19 +168,61 @@ priv fn Checker.overwrites(mut c: Checker, a: syntax.Ast, members: Vec<u32>, m: 
     true
 }
 
+/// `props` in TypeScript's order. It binds the names in brackets that need a type, those of symbols and of
+/// enum members, only after all others that the same class or interface declares.
+pub fn Checker.late_last(c: Checker, a: syntax.Ast, move props: Vec<Prop>) -> Vec<Prop> {
+    if !props.any({ p => is_bound_late(a, p.decl) }) { return props }
+    let out: Vec<Prop> = []
+    let late: Vec<Prop> = []
+    let home: Option<(u32, u32)> = .None
+    for p in props {
+        let at = a.parent(p.decl)
+        // `constructor(public name)` declares a member of the class.
+        if a.nodes[p.decl].data is .Param { .. } { at = a.parent(a.parent(at)) }
+        // Declarations that merge have one symbol.
+        let sym = match a.nodes[at].data {
+            .Class { .. } => c.b.of[at]
+            .Interface { name, .. } => c.b.of[name]
+            _ => NO_SYM
+        }
+        let now: (u32, u32) = if sym == NO_SYM { (NO_SYM, at) } else { (sym, 0) }
+        if home is .Some(before) && before != now { out.append_cloned(std.mem.take(mut late)) }
+        home = .Some(now)
+        if is_bound_late(a, p.decl) { late.push(p.clone()) } else { out.push(p.clone()) }
+    }
+    out.append_cloned(late)
+    out
+}
+
+/// Whether a class, an interface or a type literal declares `decl` by a name in brackets that is no literal.
+priv fn is_bound_late(a: syntax.Ast, decl: u32) -> bool {
+    if !(a.nodes[a.parent(decl)].data is .Class { .. } | .Interface { .. } | .TObject { .. }) { return false }
+    let key: Option<u32> = match a.nodes[decl].data {
+        .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => .Some(key)
+        _ => .None
+    }
+    let .Some(k) = key else { return false }
+    let .Computed(name) = a.nodes[k].data else { return false }
+    match a.nodes[name].data {
+        .Str(_) | .TplText(_) | .Num(_) => false
+        .Unary { expr, .. } => !(a.nodes[expr].data is .Num(_))
+        _ => true
+    }
+}
+
 /// Reports the abstract members a concrete class leaves out.
 pub fn Checker.missing_members(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: Base) {
     let own = c.instance_of(a, sym)
     let missing: Vec<str> = []
     let others = [b for b in c.bases_of(a, sym, c.formal(a, sym)) if b != base.instance]
-    for p in c.all_props(a, own) {
+    for p in c.late_last(a, c.all_props(a, own)) {
         if !is_abstract(a, p.decl) || a.parent(p.decl) == id { continue }
         // An interface of the same name may declare it.
         let elsewhere = false
         for b in others {
             if c.prop(a, b, p.name) is .Some(q) && q.decl != p.decl { elsewhere = true }
         }
-        if !elsewhere { missing.push(p.name.clone()) }
+        if !elsewhere { missing.push(c.said_name(a, p)) }
     }
     if missing.len() == 0 { return }
     let theirs = c.shown(a, base.instance)

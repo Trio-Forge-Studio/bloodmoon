@@ -2,18 +2,51 @@
 
 ## 0.1.0-alpha.7
 
+- On Windows, a build that writes 32 files or more writes them on up to four threads, and makes each folder once. Against
+  0.1.0-alpha.6, a full build takes 15 % less time for a game of 594 files, 560 to 479 ms, and 7 % less for one of 195 files, 298
+  to 276 ms, with the same peak memory. Smaller rebuilds, `--cores 1` and other systems write one file after the other, as before.
+  A build that fails while it writes tells of the same file as before, but some files after that one can be written already. The
+  next build writes what is missing.
+- A build no longer reads its output back once it is written. On Windows, a full build of the same two games takes another 34 and 7 ms
+  less for it, 476 to 442 ms and 274 to 267 ms. Builds after an edit take as long as before.
 - More of `tsconfig.json` is followed as by roblox-ts: `importHelpers` asks for `tslib` where TypeScript does, `isolatedModules`
   refuses a `const enum` that is used before it is declared, and with `noEmit` names that JavaScript keeps for itself are no errors.
 - `import("./x")` of a module with `export =` has the members of what it exports beside a `default`, and can no longer be called or
   constructed itself, as with TypeScript. With `esModuleInterop` it was refused, and is taken now.
+- What is wrong in a `tsconfig.json` is told with its line and column, as by roblox-ts, and when a file should not be in the
+  program, what asks for it. Some of it was taken without a word: `lib` beside `noLib` (TS5053), options that TypeScript took away,
+  as `suppressImplicitAnyIndexErrors` (TS5102) and the target `ES3` (TS5108), `resolvePackageJsonExports` and others that ask for another
+  `moduleResolution` (TS5098), an `ignoreDeprecations` other than `"5.0"` (TS5103), and paths without `./` in `paths` where
+  there is no `baseUrl` (TS5090). roblox-ts refuses these projects as well.
+- In `tsconfig.json`, `paths` can begin with `${configDir}`, and a text can have a tab in it.
+- A `tsconfig.json` with a comma or a bracket missing is read as far as roblox-ts reads it, and mostly builds. In a file it extends the
+  mistake is an error with its place, as there. A `.json` module that is broken has the type of what can be read of it. All of these
+  stopped with "not a JSON file".
+- A mistake in a Rojo project is told as roblox-ts tells it, with line and column, and one in `bloodmoon.json` with its place and reason.
 - An object literal that a file exports with `export default` or `export =` no longer refuses a value that has more than it. What an
   object spread copied from a class can be written to, also where the class says `readonly`. Both were false type errors.
 - `typeof E.A` of a `const enum` is the error TS2475, as with TypeScript.
+- A test that is kept in a `const` no longer narrows an imported name, and a test of one import no longer narrows another of the
+  same variable. TypeScript refuses what follows from that, and it was taken before. `if (part) …` narrows as it did.
+- A `let x: number;` without a value that a file exports by a list is no longer "used before being assigned" where it is imported.
 - With `declaration`, a type may name a whole module of another file, as `typeof import("./x")`, and what an object spread copied
   from a class or a namespace is written as fields. Both were refused.
 - A build that could not write a file, because another program held it for example, is tried again by the next one. When there was
   an older file in its place, every build after that repeated "error: cannot read or write" without another try, also once
   the file was free, until something in the project changed. 0.1.0-alpha.5 and 0.1.0-alpha.6 do this; earlier ones were not tried.
+- `bloodmoon lint` has `array-callback-return`, which finds a function given to `map`, `filter`, `sort` and the like that may end
+  without a value. With `checkForEach` it also finds one given to `forEach` that returns a value. It is off until you name it, and
+  has no fix, as in ESLint.
+- `bloodmoon lint` has `@typescript-eslint/strict-boolean-expressions`, which finds conditions that are not booleans, with all its
+  options. It is off until you name it, and has no fix, as in ESLint. The real rule says of a value of the type `{}` that the
+  condition is always true, though it may be `0` or `""`. Where `roblox-ts/lua-truthiness` is on too, only that one speaks there.
+- **A known fault, which 0.1.0-alpha.6 has too:** a build after an edit can leave an old call in a file that you did not edit,
+  `each.onInit()` where a build from nothing writes `each:onInit()`. There is no error, and a method that uses `this` then
+  fails when the game runs. It takes two interfaces that fit each other and write the same member once as a method and once as
+  a property that holds a function, both in one list or one `? :`, and an edit elsewhere that adds or removes an import or
+  uses one of the two for the first time. With `incremental` or `composite`, and in watch mode, roblox-ts leaves the old call
+  too; without them it does not. Write the member the same way in both interfaces, or delete `out/` and build again. The page
+  "What is different, what is missing" has an example. It goes with the fixed order of types that comes with TypeScript 7.1.
 
 ## 0.1.0-alpha.6
 
@@ -22,8 +55,9 @@
   - On Linux, a full build of our three benchmark games without Flamework, of 195, 594 and 2,401 files, takes 30 to 44 % less time
     than with alpha.5, and 17 to 33 % more memory. Against `--cores 1` it is 22 to 36 % less time for 33 to 45 % more memory. This
     was measured on a server with several free cores.
-  - On Windows, the game of 195 files peaks at 108 MB, instead of 83 MB with alpha.5. We have no time of the final program for that.
-    In a trial build before the last changes, this game took 337 ms when it was checked on several cores, and 454 ms on one.
+  - On Windows, the game of 195 files builds in 289 instead of 404 ms, and takes 108 instead of 83 MB for it. The other three games that
+    we measured there, one of 594 files and both again with Flamework, take 4 to 8 % less time and 7 to 14 % less memory than with
+    alpha.5.
 
   Smaller projects still take one core, below a hundred files or so. With Flamework most projects gain little or nothing, because
   Flamework's own step has to look at the whole program first, on one core, and that leaves little to share out. The Luau and
@@ -33,7 +67,7 @@
   takes more memory, and none got slower that we could confirm. The times of the point above have this in them already.
   The memory now grows in larger steps there, which helps where Linux gives large pages to every program, as Debian does. If you
   set `malloc` yourself, with `MALLOC_TOP_PAD_` or `GLIBC_TUNABLES` for example, your settings are kept.
-- On Windows, a full build on one core takes 1 to 4 % less time and 2 to 9 % less memory than with alpha.3, in the same four games.
+- On Windows, a full build on one core takes 5 to 8 % less time and 8 to 14 % less memory than with alpha.5, in the same four games.
 - An interface or a class may ask for its own members inside a mapped type in what it extends, as
   `interface Own extends Base<{ [K in "x"]: ReturnType<Own> }>`. That member was `never`, and for a class there was a false
   error, "Type 'Own' recursively references itself as a base type." `Own[number]` in there is no false error TS2537 any more either.

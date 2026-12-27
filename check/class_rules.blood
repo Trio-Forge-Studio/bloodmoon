@@ -138,7 +138,8 @@ priv fn Checker.member_marks(mut c: Checker, a: syntax.Ast, id: u32, m: u32) {
     let _ = name
     if mods.is_static && c.key_name(a, key) is .Some(real) && (real == "prototype" || (keeps_fields(a, m) && real is "name" | "length" | "caller" | "arguments")) {
         if plain && real == "prototype" { c.report(key, 2300, "Duplicate identifier '$text'.") }
-        c.report(key, 2699, "Static property '$real' conflicts with built-in property 'Function.$real' of constructor function '${c.b.syms[sym].name}'.")
+        // Where nothing is run it is only said what `prototype` is.
+        if real != "prototype" || !is_ambient(a, id) { c.report(key, 2699, "Static property '$real' conflicts with built-in property 'Function.$real' of constructor function '${c.b.syms[sym].name}'.") }
     }
     if !plain && a.nodes[key].data is .Str(_) && (text == "\"constructor\"" || text == "'constructor'") { c.report(key, 18006, "Classes may not have a field named 'constructor'.") }
     if a.nodes[m].data is .Accessor { .. } && !mods.is_static && text == "constructor" { c.report(key, 1341, "Class constructor may not be an accessor.") }
@@ -391,11 +392,11 @@ priv fn Checker.compare_as(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, bas
         whole = true
         missing.push("prototype")
     }
-    for p in wants {
+    for p in c.late_last(a, wants) {
         let .Some(mine) = c.prop(a, own, p.name) else {
             if !p.opt {
                 whole = true
-                missing.push(p.name.clone())
+                missing.push(c.said_name(a, p))
             }
             continue
         }
@@ -408,7 +409,7 @@ priv fn Checker.compare_as(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, bas
                 continue
             }
             c.blame_member(a, id, sym, base, mine, p, mut blamed)
-            if why == "" { why = access_reason(a, p.name, mine.decl, p.decl, short, c.shown(a, base), c.class_name(a, c.home_of(a, p.decl))) }
+            if why == "" { why = access_reason(a, c.said_name(a, p), mine.decl, p.decl, short, c.shown(a, base), c.class_name(a, c.home_of(a, p.decl))) }
             continue
         }
         if hidden { continue }
@@ -417,7 +418,7 @@ priv fn Checker.compare_as(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, bas
         if c.assignable(a, given, wanted) && !(mine.opt && !p.opt) { continue }
         whole = true
         c.blame_member(a, id, sym, base, mine, p, mut blamed)
-        if why == "" { why = c.at_property(a, p.name, given, wanted) }
+        if why == "" { why = c.at_property(a, c.said_name(a, p), given, wanted) }
     }
     // What an instance is called or built with, which only an interface of the same name gives it.
     let unmet: Option<(u32, bool)> = .None
@@ -492,7 +493,7 @@ priv fn access_reason(a: syntax.Ast, name: str, have: u32, want: u32, mine: str,
 }
 
 priv fn Checker.compare_statics(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: Base) {
-    for p in c.all_props(a, base.ctor) {
+    for p in c.late_last(a, c.all_props(a, base.ctor)) {
         let .Some(mine) = c.static_prop(a, sym, p.name) else { continue }
         if mine.decl == p.decl || is_private_member(a, p.decl) { continue }
         let given = c.own_type(mine)
@@ -501,9 +502,9 @@ priv fn Checker.compare_statics(mut c: Checker, a: syntax.Ast, id: u32, sym: u32
         let theirs = c.shown(a, base.ctor)
         let why = ""
         if !c.access_fits(a, mine.decl, p.decl) {
-            why = access_reason(a, p.name, mine.decl, p.decl, own, theirs, c.class_name(a, c.home_of(a, p.decl)))
+            why = access_reason(a, c.said_name(a, p), mine.decl, p.decl, own, theirs, c.class_name(a, c.home_of(a, p.decl)))
         } else if !c.assignable(a, given, wanted) {
-            why = c.at_property(a, p.name, given, wanted)
+            why = c.at_property(a, c.said_name(a, p), given, wanted)
         } else {
             continue
         }
