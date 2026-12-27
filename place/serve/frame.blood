@@ -1,34 +1,58 @@
 namespace place.serve
 
-// The frames of a WebSocket. A plugin only listens: what it says is skipped, but for pings and its goodbye.
+// The frames of a WebSocket. Rojo's plugin only listens: what it says is skipped, but for pings and its goodbye. Ours is heard.
 
 const MOST_FRAME: u64 = 16777216
+/// A plugin that says more at once is none of ours.
+const MOST_TEXT: u64 = 1048576
 
 /// What a client said that wants an answer.
 pub enum Said {
     Ping(Vec<u8>)
     /// It goes, with the code it gave.
     Bye(Vec<u8>)
+    /// A whole message of text, from who is heard.
+    Text(Vec<u8>)
     /// No frame that a client may send.
     Broken
 }
 
 /// Reads the frames of a client as they come.
 pub struct Listener {
-    /// How much of a frame's content is still to be skipped.
+    /// Whether what it says in text is of interest.
+    pub is_heard: bool = false
+    /// How much of a frame's content is still to come.
     priv left: u64 = 0
     /// Whether a message goes on in the next frame.
     priv is_open: bool = false
+    /// What is here of a message in text.
+    priv text: Option<Vec<u8>> = .None
+    priv mask: [u8; 4] = [0; 4]
+    /// How much of the frame was read, which tells where in `mask` it goes on.
+    priv at: u64 = 0
+}
+
+/// Moves what is here of a frame's content to the message, or drops it.
+priv fn Listener.take(mut l: Listener, mut inbox: std.bytes.Bytes) {
+    let n = std.num.min(l.left, inbox.len())
+    if l.text.take() is .Some(text) {
+        let b = inbox.view_of()
+        for i in 0..n { text.push(b[i] ^ l.mask[(l.at + i) & 3]) }
+        l.text = .Some(move text)
+    }
+    inbox.consume(n)
+    l.at += n
+    l.left -= n
 }
 
 /// Takes the whole frames out of `inbox`, up to the first that wants an answer.
 pub fn Listener.next(mut l: Listener, mut inbox: std.bytes.Bytes) -> Option<Said> {
     loop {
-        let n = std.num.min(l.left, inbox.len())
-        inbox.consume(n)
-        l.left -= n
+        l.take(mut inbox)
+        if l.left > 0 { return .None }
+        if !l.is_open && l.text.take() is .Some(text) { return .Some(.Text(move text)) }
         let b = inbox.view_of()
-        if l.left > 0 || b.len < 2 { return .None }
+        if b.len < 2 { return .None }
         let kind = b[0] & 15
         let is_last = b[0] & 128 != 0
         let short = (b[1] & 127).to_u64()
@@ -55,12 +79,17 @@ pub fn Listener.next(mut l: Listener, mut inbox: std.bytes.Bytes) -> Option<Said
             }
         }
         if size > MOST_FRAME { return .Some(.Broken) }
+        if l.is_heard && kind == TEXT { l.text = .Some([]) }
+        if l.text is .Some(text) && text.len() + size > MOST_TEXT { return .Some(.Broken) }
         l.is_open = !is_last
         l.left = size
+        l.at = 0
+        for i in 0..4 { l.mask[i] = b[head - 4 + i] }
         inbox.consume(head)
     }
 }
 
+pub const TEXT: u8 = 1
 pub const BINARY: u8 = 2
 pub const BYE: u8 = 8
 pub const PONG: u8 = 10

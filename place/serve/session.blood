@@ -45,10 +45,12 @@ pub struct Session {
     priv build_end: u64 = 0
     /// By listener: the last change it was given.
     priv given: Map<u64, u64>
+    /// By listener that says so: the last change that is in its place.
+    priv applied: Map<u64, u64>
     priv listeners: u64 = 0
 }
 
-pub fn Session.new(move tree: place.Node) -> Session { Session { tree: move tree, given: Map.new() } }
+pub fn Session.new(move tree: place.Node) -> Session { Session { tree: move tree, given: Map.new(), applied: Map.new() } }
 
 /// The number of the last change.
 pub fn Session.last(s: Session) -> u64 { s.forgotten + s.changes.len() }
@@ -193,7 +195,36 @@ pub fn Session.give(mut s: Session, listener: u64) {
     if s.had(listener) < s.last() { s.given.insert(listener, s.last()) }
 }
 
-pub fn Session.leave(mut s: Session, listener: u64) { let _ = s.given.remove(listener) }
+pub fn Session.leave(mut s: Session, listener: u64) {
+    let _ = s.given.remove(listener)
+    let _ = s.applied.remove(listener)
+}
+
+/// Notes that `listener` says it has all changes up to `number` in its place. It cannot have more than it was given.
+pub fn Session.apply(mut s: Session, listener: u64, number: u64) { s.applied.insert(listener, std.num.min(number, s.had(listener))) }
+
+/// Whether somebody listens who says what is applied.
+pub fn Session.has_own(s: Session) -> bool { s.applied.len() > 0 }
+
+/// The build that is in every place whose listener says what it has, 0 when that was before any build. `.None` when
+/// nobody says it.
+pub fn Session.applied_build(s: Session) -> Option<u64> {
+    let least: Option<u64> = .None
+    s.applied.for_each { _, n => if least is .Some(m) && m <= n {} else { least = .Some(n) } }
+    let .Some(number) = least else { return .None }
+    .Some(s.build_in(number))
+}
+
+/// The last build that is in the tree as it was after the change `number`, or 0 when none is known.
+pub fn Session.build_in(s: Session, number: u64) -> u64 {
+    if number >= s.build_end { return s.build }
+    let i = std.num.max(number, s.forgotten) - s.forgotten
+    while i > 0 {
+        i -= 1
+        if s.changes[i].build != 0 { return s.changes[i].build }
+    }
+    0
+}
 
 /// The last change that every listener was given, or none if nobody listens.
 priv fn Session.given_to_all(s: Session) -> Option<u64> {
@@ -258,4 +289,30 @@ test "who listens is given each change once" {
     assert s.given_to_all() == .Some(1)
     s.leave(early)
     assert s.given_to_all() == .Some(2)
+}
+
+test "what is applied is known by build" {
+    let p = place.Pool.new()
+    let s = Session.new(p.node("a", "Folder"))
+    assert s.applied_build() == .None && !s.has_own()
+    let one = s.join(0)
+    let two = s.join(0)
+    for (name, build) in [("b", 3u64), ("c", 0), ("d", 4)] { s.update(p.node(name, "Folder"), build) }
+    for n in [one, two] {
+        s.give(n)
+        s.apply(n, 0)
+    }
+    assert s.applied_build() == .Some(0) && s.has_own()
+    s.apply(one, 3)
+    s.apply(two, 2)
+    assert s.applied_build() == .Some(3)
+    // More than there is.
+    s.apply(two, 99)
+    assert s.applied_build() == .Some(4)
+    // A build that changed nothing.
+    s.update(p.node("d", "Folder"), 5)
+    assert s.applied_build() == .Some(5)
+    s.leave(one)
+    s.leave(two)
+    assert s.applied_build() == .None
 }
