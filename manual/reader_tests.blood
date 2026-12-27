@@ -1,0 +1,145 @@
+namespace manual
+
+priv fn key(code: u32) -> terminal.Event { terminal.Event.Key { code, mods: 0, kind: terminal.KEY_PRESS } }
+
+/// The reader in a window of a size, after `keys`.
+priv fn shown(start: Start, keys: [u32], cols: u64, rows: u64, paint: Paint) -> (Reader, Vec<str>) {
+    let r = Reader.new("1.2.3 (roblox-ts 3)")
+    r.cols = cols
+    r.rows = rows
+    r.paint = paint
+    r.settle()
+    r.begin(start)
+    let g = terminal.new_grid(cols, rows)
+    r.draw(mut g)
+    for k in keys {
+        r.press(key(k))
+        r.draw(mut g)
+    }
+    let lines: Vec<str> = []
+    for y in 0..rows {
+        let line = ""
+        for x in 0..cols { line.push(terminal.cell_text(g, x, y)) }
+        lines.push(line.trim_end())
+    }
+    (r, lines)
+}
+
+const DARK: Paint = Paint { is_dark: true, depth: .Truecolor }
+
+priv fn texts(out: Layout) -> str { std.text.join([l.text.clone() for l in out.lines], "\n") }
+
+priv fn laid(page: str, width: u64) -> Layout {
+    let out = Layout {}
+    out.markdown(page, Room { width, has_grounds: true })
+    out
+}
+
+test "a page is laid out in lines of the window's width" {
+    let out = laid("One **bold** word and [a link](https://example.com/a).\n\n- first\n  more of it\n- second\n\n1. one\n2. two\n", 24)
+    assert texts(out) == "One bold word and a\nlink.\n\n• first more of it\n• second\n\n1. one\n2. two"
+    assert out.links.len() == 1 && out.links[0].to == "https://example.com/a" && out.links[0].line == 0
+}
+
+test "code keeps its lines, and a long one goes on in the next" {
+    let out = laid("```ts title=\"a.ts\"\nconst a = 1;\n\nlet b;\n```\n", 40)
+    assert texts(out) == " a.ts\n\n const a = 1;\n \n let b;"
+    assert !out.lines.any({ l => !l.is_code })
+    assert out.lines[2].marks.any({ m => m.role == Role.Keyword && m.from == 1 && m.to == 6 })
+    let long = laid("```txt\naaaa bbbb cccc dddd\n```\n", 14)
+    assert texts(long) == " aaaa bbbb \n cccc dddd"
+}
+
+test "a table stands in columns, and as a list where it has no room" {
+    let page = "| Name | What it does |\n| - | - |\n| `a \\| b` | one |\n| c | two |\n"
+    assert texts(laid(page, 40)) == "Name    What it does\n────────────────────\na | b   one\nc       two"
+    assert texts(laid(page, 12)) == "a | b\n  What it\n  does: one\n────────────\nc\n  What it\n  does: two"
+}
+
+test "every page fits every width" {
+    for width in [14u64, 20, 37, 60, 92] {
+        for at in 0..PAGES.len() {
+            for has_grounds in [true, false] {
+                for l in page_layout(at, Room { width, has_grounds }).lines {
+                    assert "" == (if l.text.str_width() > std.num.max(width, 16) { "${PAGES[at].name} at $width: ${l.text}" } else { "" })
+                    for m in l.marks { assert m.from <= m.to && m.to <= l.text.len() && l.text.is_char_boundary(m.from) && l.text.is_char_boundary(m.to) }
+                }
+            }
+        }
+    }
+}
+
+test "the headings of a laid out page have the anchors of its sections" {
+    let found = sections(PAGES)
+    for at in 0..PAGES.len() {
+        let anchors = [s.anchor.clone() for s in found if s.page == at && s.anchor != ""]
+        let places = [p.0.clone() for p in page_layout(at, Room { width: 80, has_grounds: true }).places]
+        assert anchors == places
+    }
+}
+
+test "the start lists the pages, and opens the chosen one" {
+    let (home, lines) = shown(.Home, [], 100, 60, DARK)
+    assert home.view == View.Home && lines[0].contains("Bloodmoon") && lines[0].contains("1.2.3")
+    assert lines.any({ l => l.contains(PAGES[0].label) })
+    let (page, _) = shown(.Home, [terminal.KEY_DOWN, terminal.KEY_ENTER], 100, 60, DARK)
+    assert page.view == View.Page { at: 1 }
+    let (back, _) = shown(.Home, [terminal.KEY_DOWN, terminal.KEY_ENTER, terminal.KEY_BACKSPACE], 100, 60, DARK)
+    assert back.view == View.Home && back.link == 2
+}
+
+test "a page opens at its section, and scrolls no further than its end" {
+    let found = sections(PAGES)
+    let long: u64 = 0
+    for i in 0..found.len() { if found[i].anchor != "" && found[i].page == 0 && long == 0 { long = i } }
+    let s = found[long]
+    let (r, lines) = shown(Start.Page { at: 0, anchor: s.anchor.clone() }, [], 80, 12, DARK)
+    assert lines[2].contains(s.heading) || lines[3].contains(s.heading) || r.scroll == r.last_scroll()
+    let (end, _) = shown(Start.Page { at: 0, anchor: "" }, ['G', ' ', terminal.KEY_DOWN], 80, 12, DARK)
+    assert end.scroll == end.last_scroll() && end.scroll > 0
+    let (top, _) = shown(Start.Page { at: 0, anchor: "" }, ['G', 'g', terminal.KEY_UP], 80, 12, DARK)
+    assert top.scroll == 0
+}
+
+test "the search finds while one types, and Enter opens the result" {
+    let word = PAGES[1].label.split_whitespace()[0].clone()
+    let keys: Vec<u32> = ['/']
+    for i in 0..word.len() { keys.push(word.byte(i).to_u32()) }
+    let (r, lines) = shown(.Home, keys, 100, 40, DARK)
+    assert r.view == View.Search && r.query == word && r.hits.len() > 0
+    assert lines.any({ l => l.contains(" result") })
+    keys.push(terminal.KEY_ENTER)
+    let (page, _) = shown(.Home, keys, 100, 40, DARK)
+    assert page.view is .Page { .. }
+    let (none, said) = shown(Start.Search { words: "qqzzxx" }, [], 100, 40, DARK)
+    assert none.hits.len() == 0 && said.any({ l => l.contains("No results") })
+    let (gone, _) = shown(.Home, ['/', 'a', terminal.KEY_ESCAPE], 100, 40, DARK)
+    assert gone.view == View.Home
+}
+
+test "the list of pages opens another page" {
+    for cols in [120u64, 50] {
+        let (r, lines) = shown(Start.Page { at: 0, anchor: "" }, [terminal.KEY_LEFT, terminal.KEY_DOWN], cols, 40, DARK)
+        assert r.on_side && r.side == 1 && lines.any({ l => l.contains(PAGES[1].group) })
+        let (page, _) = shown(Start.Page { at: 0, anchor: "" }, [terminal.KEY_LEFT, terminal.KEY_DOWN, terminal.KEY_ENTER], cols, 40, DARK)
+        assert page.view == View.Page { at: 1 }
+    }
+}
+
+test "q and Ctrl-C quit, but a q in the search is a letter" {
+    assert shown(.Home, ['q'], 80, 24, DARK).0.is_over
+    let (r, _) = shown(.Home, ['/', 'q'], 80, 24, DARK)
+    assert !r.is_over && r.query == "q"
+    r.press(terminal.Event.Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS })
+    assert r.is_over
+}
+
+test "a window of any size, dark or light, with any colors, can be drawn" {
+    let keys: [u32; 10] = [terminal.KEY_ENTER, terminal.KEY_TAB, terminal.KEY_PAGE_DOWN, terminal.KEY_LEFT, terminal.KEY_DOWN, terminal.KEY_ENTER, '/', 'a', terminal.KEY_DOWN, terminal.KEY_ENTER]
+    for paint in [DARK, Paint { is_dark: false, depth: .C256 }, Paint { is_dark: true, depth: .C16 }, Paint { is_dark: false, depth: .Mono }] {
+        for (cols, rows) in [(0u64, 0u64), (1, 1), (15, 5), (16, 6), (17, 7), (31, 9), (60, 20), (89, 3), (90, 6), (300, 80)] {
+            let (r, _) = shown(.Home, keys, cols, rows, paint)
+            assert r.scroll <= r.last_scroll() && !r.is_over
+        }
+    }
+}

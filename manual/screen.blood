@@ -1,0 +1,231 @@
+namespace manual
+
+/// Puts `text` at a place, in at most `room` columns, and says how many it took.
+priv fn put(mut g: terminal.Grid, x: u64, y: u64, room: u64, text: str, style: terminal.Style) -> u64 {
+    let end = terminal.put_str_clipped(mut g, x, y, room, text, style)
+    end - std.num.min(end, x)
+}
+
+priv fn fill(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, style: terminal.Style) { terminal.clear_rect(mut g, terminal.rect(x, y, w, h), style) }
+
+/// Draws all of the reader.
+pub fn Reader.draw(mut r: Reader, mut g: terminal.Grid) {
+    let p = r.paint
+    fill(mut g, 0, 0, r.cols, r.rows, p.style(.Ink, .Page, false, false))
+    terminal.hide_cursor(mut g)
+    if r.cols < 16 || r.rows < 6 {
+        if r.rows > 0 { let _ = put(mut g, 0, 0, r.cols, "Too small", p.style(.Quiet, .Page, false, false)) }
+        return
+    }
+    r.settle()
+    r.draw_top(mut g)
+    let is_list = r.on_side && !r.has_side()
+    if r.has_side() || is_list { r.draw_side(mut g, if is_list { r.cols } else { SIDE_WIDTH }) }
+    if !is_list { if r.view == View.Search { r.draw_search(mut g) } else { r.draw_page(mut g) } }
+    r.draw_keys(mut g)
+}
+
+priv fn Reader.draw_top(r: Reader, mut g: terminal.Grid) {
+    let p = r.paint
+    fill(mut g, 0, 0, r.cols, 1, p.style(.Ink, .Side, false, false))
+    let x = put(mut g, 1, 0, r.cols - 1, "●", p.style(.Red, .Side, false, false)) + 2
+    x += put(mut g, x, 0, r.cols - std.num.min(x, r.cols), "Bloodmoon", p.style(.Title, .Side, true, false))
+    let where = match r.view {
+        .Home => "Documentation"
+        .Search => "Search"
+        .Page { at } => PAGES[at].label.clone()
+    }
+    if r.cols > x + 4 { let _ = put(mut g, x + 2, 0, r.cols - x - 3, where, p.style(.Quiet, .Side, false, false)) }
+    let n = r.version.len()
+    if r.cols > x + 4 + where.str_width() + n + 3 { let _ = put(mut g, r.cols - n - 1, 0, n, r.version, p.style(.Quiet, .Side, false, false)) }
+}
+
+/// The groups with their pages. The page that is open has a red line, and the chosen one a ground.
+priv fn Reader.draw_side(r: Reader, mut g: terminal.Grid, width: u64) {
+    let p = r.paint
+    let high = r.rows - std.num.min(r.rows, 2)
+    fill(mut g, 0, 1, width, high, p.style(.Ink, .Side, false, false))
+    let rows: Vec<Option<u64>> = []
+    let chosen: u64 = 0
+    let group = ""
+    let names: Vec<str> = []
+    for i in 0..PAGES.len() {
+        if PAGES[i].group != group {
+            group = PAGES[i].group.clone()
+            rows.push(.None)
+            names.push("")
+            rows.push(.None)
+            names.push(group.clone())
+        }
+        if i == r.side { chosen = rows.len() }
+        rows.push(.Some(i))
+        names.push(PAGES[i].label.clone())
+    }
+    // The chosen page stays in sight, with the name of its group where that fits.
+    let from: u64 = if rows.len() <= high || chosen + 3 < high { 0 } else { std.num.min(chosen + 3 - high, rows.len() - high) }
+    for y in 0..std.num.min(high, rows.len() - from) {
+        let at = from + y
+        if rows[at] is .Some(page) {
+            let is_open = r.view is .Page { at: open } && open == page
+            let on = if r.on_side && page == r.side { Ground.Selected } else { Ground.Side }
+            if on == Ground.Selected { fill(mut g, 1, 1 + y, width - 2, 1, p.style(.Ink, on, false, false)) }
+            if is_open { let _ = put(mut g, 1, 1 + y, 1, "▌", p.style(.Red, on, false, false)) }
+            let _ = put(mut g, 3, 1 + y, width - 4, ui.tokens.fit(names[at], width - 4, .Right), p.style(if is_open { .Title } else { .Quiet }, on, is_open, false))
+        } else {
+            let _ = put(mut g, 2, 1 + y, width - 3, names[at], p.style(.Red, .Side, true, false))
+        }
+    }
+}
+
+/// Whether a link leads out of the documentation.
+priv fn is_outside(to: str) -> bool { !to.starts_with("#") && !to.starts_with(ADDRESS) }
+
+/// Lets the terminal open the address of a link that leads out of the documentation, where it can.
+priv fn point_to(mut g: terminal.Grid, x: u64, y: u64, width: u64, to: str) {
+    if !is_outside(to) { return }
+    let slot = terminal.link_slot(mut g, to) << ui.tokens.CELL_FLAGS_SHIFT
+    for i in 0..width {
+        let at = y * g.cols + x + i
+        g.next_a.set(at, g.next_a.get(at) | slot)
+    }
+}
+
+/// One line at a place, `chosen` being the link that has a ground.
+priv fn draw_line(mut g: terminal.Grid, p: Paint, links: [Link], l: Line, x: u64, y: u64, width: u64, chosen: u64) {
+    let on = if l.is_code { Ground.Code } else { Ground.Page }
+    if l.is_code { fill(mut g, x, y, width, 1, p.style(.Code, on, false, false)) }
+    let _ = put(mut g, x, y, width, l.text, p.style(if l.is_code { .Code } else { .Ink }, on, false, false))
+    for k in l.marks {
+        let col = l.text[..k.from].str_width()
+        if col >= width { continue }
+        let is_chosen = k.link > 0 && k.link == chosen
+        let wide = put(mut g, x + col, y, width - col, l.text[k.from..k.to], p.style(k.role, if is_chosen { .Selected } else { on }, k.bold, k.italic))
+        if k.link > 0 { point_to(mut g, x + col, y, wide, links[k.link - 1].to) }
+    }
+    if l.moon is .Some(row) { draw_moon(mut g, p, x, y, row) }
+}
+
+/// A line of the moon: each cell has the point above in its text color, and the one below in its ground.
+priv fn draw_moon(mut g: terminal.Grid, p: Paint, x: u64, y: u64, row: u64) {
+    for i in 0..MOON_WIDTH {
+        let above = MOON[row * 2].byte(i)
+        let below = MOON[row * 2 + 1].byte(i)
+        if above == '.' && below == '.' { continue }
+        let page = p.style(.Red, .Page, false, false)
+        let color = moon_color(p, above, page.fg)
+        let under = moon_color(p, below, page.fg)
+        let _ = if above == '.' {
+            put(mut g, x + i, y, 1, "▄", terminal.Style { fg: under, ..page })
+        } else if below == '.' {
+            put(mut g, x + i, y, 1, "▀", terminal.Style { fg: color, ..page })
+        } else if p.has_grounds() {
+            put(mut g, x + i, y, 1, "▀", terminal.Style { fg: color, bg: under, ..page })
+        } else {
+            put(mut g, x + i, y, 1, "█", page)
+        }
+    }
+}
+
+priv fn moon_color(p: Paint, point: u8, other: terminal.Color) -> terminal.Color { if point != '.' && p.has_grounds() { terminal.hex_color(MOON_COLORS[(point - '0').to_u64()]) } else { other } }
+
+priv fn Reader.draw_page(r: Reader, mut g: terminal.Grid) {
+    let (x, width) = r.text_at()
+    for y in 0..r.height() {
+        if r.scroll + y >= r.layout.lines.len() { break }
+        draw_line(mut g, r.paint, r.layout.links, r.layout.lines[r.scroll + y], x, 2 + y, width, r.link)
+    }
+}
+
+/// The piece of a text around the first of `words`, on one line of `width`.
+priv fn glimpse(text: str, words: [str], width: u64) -> str {
+    let flat = std.text.join(plain(text).split_whitespace(), " ")
+    let low = flat.lower()
+    let first = flat.len()
+    for w in words { if low.find_sub_in(0, low.len(), w.lower()) is .Some(at) { first = std.num.min(first, at) } }
+    if first == flat.len() || low.len() != flat.len() || first < width / 2 { return flat }
+    let from = flat.floor_char_boundary(first - width / 3)
+    "…${flat[from..]}"
+}
+
+priv fn Reader.draw_search(r: Reader, mut g: terminal.Grid) {
+    let p = r.paint
+    let (x, width) = r.text_at()
+    fill(mut g, x, 2, width, 1, p.style(.Code, .Code, false, false))
+    let used = 1 + put(mut g, x + 1, 2, width - 2, "Search ", p.style(.Red, .Code, true, false))
+    used += put(mut g, x + used, 2, width - used - 1, r.query, p.style(.Title, .Code, false, false))
+    terminal.set_cursor(mut g, x + used, 2, true)
+    if r.query.trim() == "" {
+        let _ = put(mut g, x, 4, width, "Type words, an error code such as TS2322, or the name of a rule or option.", p.style(.Quiet, .Page, false, false))
+        return
+    }
+    let words: Vec<str> = if error_code(r.query.trim()) is .Some(code) { [code] } else { r.query.split_whitespace() }
+    let count = if r.hits.len() == 0 { "No results" } else if r.hits.len() == 1 { "1 result" } else { "${r.hits.len()} results" }
+    let _ = put(mut g, x, 4, width, count, p.style(.Quiet, .Page, false, false))
+    let room = std.num.max(r.height(), 7) - 4
+    let shown = std.num.max(room / 3, 1)
+    let from = r.hit - std.num.min(r.hit, shown - 1)
+    for i in from..std.num.min(from + shown, r.hits.len()) {
+        let y = 6 + (i - from) * 3
+        if y + 2 > r.rows { break }
+        let hit = r.hits[i]
+        let s = r.sections[hit.section]
+        let on = if i == r.hit { Ground.Selected } else { Ground.Page }
+        if i == r.hit { fill(mut g, x, y, width, 2, p.style(.Ink, on, false, false)) }
+        let title = PAGES[s.page].title
+        let at = 1 + put(mut g, x + 1, y, width - 2, title, p.style(.Title, on, true, false))
+        if s.anchor != "" && at + 3 < width { let _ = put(mut g, x + at, y, width - at - 1, " › ${s.heading}", p.style(.Quiet, on, false, false)) }
+        if hit.blocks.len() == 0 { continue }
+        let b = hit.blocks[0]
+        let said = PAGES[s.page].text[b.start..b.end].clone()
+        // Of a line of a table, its cells.
+        if b.kind == Kind.Row { said = said.trim_matches("|").replace(" | ", " · ") }
+        let text = ui.tokens.fit(glimpse(said, words, width - 2), width - 2, .Right)
+        let _ = put(mut g, x + 1, y + 1, width - 2, text, p.style(.Ink, on, false, false))
+        let low = text.lower()
+        if low.len() != text.len() { continue }
+        for w in words {
+            let word = w.lower()
+            let begin: u64 = 0
+            while low.find_sub_in(begin, low.len(), word) is .Some(found) {
+                let col = text[..found].str_width()
+                let _ = put(mut g, x + 1 + col, y + 1, width - 2 - std.num.min(col, width - 2), text[found..found + word.len()], p.style(.Red, on, true, false))
+                begin = found + word.len()
+            }
+        }
+    }
+}
+
+/// The keys that do something here, as many as there is room for.
+priv fn Reader.draw_keys(r: Reader, mut g: terminal.Grid) {
+    let p = r.paint
+    let y = r.rows - 1
+    fill(mut g, 0, y, r.cols, 1, p.style(.Ink, .Side, false, false))
+    let right = ""
+    if !r.on_side && r.view is .Page { .. } { right = if r.last_scroll() == 0 { "All" } else { "${r.scroll * 100 / r.last_scroll()}%" } }
+    // Where a link leads that no page answers.
+    if !r.on_side && r.link > 0 && r.link <= r.layout.links.len() {
+        let to = r.layout.links[r.link - 1].to
+        if is_outside(to) {
+            let x = 1 + put(mut g, 1, y, r.cols - 2, "Web page: ", p.style(.Quiet, .Side, false, false))
+            let _ = put(mut g, x, y, r.cols - std.num.min(r.cols, x + 1), to, p.style(.Link, .Side, false, false))
+            return
+        }
+    }
+    let keys: Vec<(str, str)> = if r.view == View.Search {
+        [("↑↓", "select"), ("Enter", "open"), ("Esc", "close")]
+    } else if r.on_side {
+        [("↑↓", "select"), ("Enter", "open"), ("→", "back to the page"), ("/", "search"), ("q", "quit")]
+    } else if r.view == View.Home {
+        [("↑↓", "select"), ("Enter", "open"), ("/", "search"), ("q", "quit")]
+    } else {
+        [("↑↓", "scroll"), ("/", "search"), ("←", "pages"), ("q", "quit"), ("Tab", "next link"), ("Enter", "open link"), ("Backspace", "back"), ("n p", "next, previous page")]
+    }
+    let x: u64 = 1
+    let end = r.cols - std.num.min(r.cols, right.len() + 2)
+    for (key, does) in keys {
+        if x + key.str_width() + 1 + does.len() > end { break }
+        x += put(mut g, x, y, end - x, key, p.style(.Title, .Side, true, false)) + 1
+        x += put(mut g, x, y, end - x, does, p.style(.Quiet, .Side, false, false)) + 3
+    }
+    if right != "" { let _ = put(mut g, end + 1, y, right.len(), right, p.style(.Quiet, .Side, false, false)) }
+}
