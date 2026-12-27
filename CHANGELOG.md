@@ -7,6 +7,8 @@
 - `bloodmoon lint` has its first two rules about Roblox, as warnings: `bloodmoon/no-random-past-end` for `maps[math.random(0, maps.size())]`,
   which is sometimes `undefined`, and `bloodmoon/no-find-abstract-class` for `FindFirstChildOfClass("BasePart")`, which never finds
   anything.
+- `bloodmoon/no-key-press-while-typing`, as a warning, for a handler of `UserInputService.InputBegan` that waits for a key such as E and
+  also runs when the player types it in the chat.
 
 ### Fixed
 

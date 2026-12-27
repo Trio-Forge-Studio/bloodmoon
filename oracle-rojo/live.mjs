@@ -4,8 +4,9 @@
 // folder; and where a case says so, there may be no more messages than builds. With NAMEs only those cases.
 // It runs in the merge queue, so nothing here fails because the machine is slow: what has to come is waited for as long as
 // `LONG`, and a fixed wait is only there to see something that must not come.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -20,6 +21,8 @@ const oracle = path.join(import.meta.dirname, "..", "oracle");
 const LONG = 60000;
 /** How long it is looked whether something comes that must not. */
 const QUIET = 500;
+/** For what is removed: Windows keeps what a program that has just ended still has open. */
+const PATIENT = { maxRetries: 20, retryDelay: 50 };
 
 const FILES = {
 	"package.json": '{ "name": "game" }',
@@ -61,7 +64,7 @@ class Live extends Served {
 				s?.process.kill();
 				// The port was free when it was looked for.
 				if (i < 5 && e.message.includes("Another program may have the port")) continue;
-				fs.rmSync(home, { recursive: true, force: true });
+				fs.rmSync(home, { recursive: true, force: true, ...PATIENT });
 				throw e;
 			}
 		}
@@ -81,7 +84,18 @@ class Live extends Served {
 	}
 
 	remove(name) {
-		fs.rmSync(path.join(this.home, name), { recursive: true });
+		fs.rmSync(path.join(this.home, name), { recursive: true, ...PATIENT });
+	}
+
+	/** On Windows nothing can be renamed while somebody reads it, as the compiler may. */
+	async rename(from, to) {
+		for (const until = performance.now() + LONG; ; await sleep(20)) {
+			try {
+				return fs.renameSync(path.join(this.home, from), path.join(this.home, to));
+			} catch (e) {
+				if (!["EPERM", "EBUSY", "EACCES"].includes(e.code) || performance.now() > until) throw e;
+			}
+		}
 	}
 
 	/** How many builds have begun. */
@@ -211,7 +225,7 @@ class Live extends Served {
 
 	stop() {
 		super.stop();
-		if (this.home) fs.rmSync(this.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+		if (this.home) fs.rmSync(this.home, { recursive: true, force: true, ...PATIENT });
 	}
 }
 
@@ -278,7 +292,7 @@ const CASES = {
 	async "a file goes, a folder gets another name"(s) {
 		s.remove("src/shared/deep/d.ts");
 		await s.until(() => !s.find("d"), "it is still there");
-		fs.renameSync(path.join(s.home, "src/shared/deep"), path.join(s.home, "src/shared/far"));
+		await s.rename("src/shared/deep", "src/shared/far");
 		await s.until(() => s.find("far") && !s.find("deep"), "the folder has its old name");
 	},
 	async "files that are not compiled"(s) {
@@ -310,10 +324,28 @@ const CASES = {
 		await s.until(() => s.has("a", "local a = 55\n"), "the output is not back");
 	},
 	async "Ctrl+C"(s) {
+		// There Node can only end a program, not send it this.
+		if (process.platform === "win32") return;
 		const over = new Promise(done => s.process.on("exit", () => done(true)));
 		s.process.kill("SIGINT");
 		expect(await Promise.race([over, sleep(LONG)]), "it goes on");
 		s.isGone = true;
+	},
+	async "a port that is taken, when none was asked for"(s) {
+		const other = net.createServer();
+		// Whoever has it, it is taken then.
+		await new Promise(done => other.on("error", done).listen(34872, "127.0.0.1", done));
+		const p = spawn(program, ["serve", s.home], { stdio: ["ignore", "ignore", "pipe"] });
+		try {
+			let said = "";
+			p.stderr.on("data", d => (said += d));
+			for (const until = performance.now() + LONG; !/ at localhost:\d+|error/.test(said); await sleep(20)) expect(performance.now() < until, "it says nothing");
+			// Others on this machine may have all five.
+			expect(/ at localhost:3487[3-6]\b/.test(said) || said.includes("ports from 34872 on"), said);
+		} finally {
+			p.kill();
+			other.close();
+		}
 	},
 	async "what cannot be done is said before anything is built"(s) {
 		const run = (...args) => spawnSync(program, ["-p", s.home, ...args], { encoding: "utf8", timeout: LONG });
