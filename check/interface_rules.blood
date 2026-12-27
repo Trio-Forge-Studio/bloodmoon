@@ -245,6 +245,10 @@ priv fn Checker.extends_right(mut c: Checker, a: syntax.Ast, sym: u32, name: u32
     let bases = [b for b in c.bases_of(a, sym, args) if !c.t.is_any(b) && c.can_be_base(a, b)]
     if !c.bases_agree(a, sym, name, bases) { return false }
     for base in bases {
+        if c.enum_index(a, base) is .Some(want) && c.index_for(a, own, NUM) is .Some(have) && !c.assignable(a, have.ty, want.ty) {
+            c.report(name, 2430, "Interface '${c.shown(a, own)}' incorrectly extends interface '${c.shown(a, base)}'.\n  ${c.explain_index(a, have, want, false).replace("\n", "\n  ")}")
+            continue
+        }
         if c.fits_as_this(a, this, base) { continue }
         if c.assignable(a, own, base) {
             // What the base says of `this` holds for everything that extends this one too.
@@ -518,12 +522,17 @@ priv fn Checker.check_indexes(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, 
     if all.len() == 0 { return }
     let bases: Vec<u32> = []
     let whole: Option<u32> = .None
+    let props = c.all_props(a, ty)
     // One that is a class too answers only for what it writes.
     if a.nodes[id].data is .Interface { name, .. } && !(c.b.syms[sym].kind is .Class) {
         whole = .Some(name)
         if c.t.kinds[ty].clone() is .Ref { args, .. } { bases = c.bases_of(a, sym, args) }
+        // What a class has as a value beside its members: `interface I extends TypeOfC`.
+        for b in bases {
+            if c.t.kinds[b] is .ClassOf { sym: class, .. } && !props.any({ p => p.name == "prototype" }) && c.prototype_of(a, class, "prototype") is .Some(p) { props.push(p) }
+        }
     }
-    for p in c.all_props(a, ty) {
+    for p in props {
         let key = c.key_type(p)
         let held = c.own_type(p)
         for i in all {

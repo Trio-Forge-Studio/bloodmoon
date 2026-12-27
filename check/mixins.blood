@@ -10,18 +10,19 @@ pub fn Checker.mixed_into(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<u32
     let busy = c.class_bases.lookup(sym) is .Some(found) && found.state is .Ctor
     let made = if busy { c.base_ctor_again(a, sym) } else { c.base_ctor(a, sym) }
     let .Some(ctor) = made else { return .None }
-    if c.t.kinds[ctor] is .Param { .. } { .Some(ctor) } else { .None }
+    // One that nothing can be made with is no class to extend, and the class stays as it is.
+    if c.t.kinds[ctor] is .Param { .. } && c.news_of(a, ctor).len() > 0 { .Some(ctor) } else { .None }
 }
 
 /// Reports a mixin class that cannot stand for any class it extends.
 pub fn Checker.check_mixin(mut c: Checker, a: syntax.Ast, node: u32, sym: u32) {
     let .Some(param) = c.mixed_into(a, sym) else { return }
-    let sigs = c.class_news(a, sym)
+    let sigs = c.news_of(a, c.class_value(a, sym))
     if !c.is_mixin(a, sigs) {
         c.report(node, 2545, "A mixin class must have a constructor with a single rest parameter of type 'any[]'.")
         return
     }
-    if c.t.sigs[sigs[0]].is_abstract { return }
+    if a.nodes[c.b.syms[sym].decls[0]].data is .Class { mods, .. } && mods.is_abstract { return }
     for s in c.news_of(a, param) {
         if c.t.sigs[s].is_abstract {
             c.report(node, 2797, "A mixin class that extends from a type variable containing an abstract construct signature must also be declared 'abstract'.")

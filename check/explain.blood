@@ -24,6 +24,8 @@ struct Say {
     depth: u64 = 0
     /// The next pair is about a member of an intersection, which need not share a property itself.
     part: bool = false
+    /// What a class says of an interface: a pair has its own message also where a property is missing.
+    whole: bool = false
 }
 
 /// The code and the text for `from` where `to` is wanted. It does not fit. `code` is that of
@@ -37,6 +39,21 @@ pub fn Checker.explain(mut c: Checker, a: syntax.Ast, from: u32, to: u32, code: 
     let say = Say {}
     c.tell(a, mut say, from, to, code)
     c.told(a, mut say, from, to)
+}
+
+/// Why the index signature `have` does not fit `want`. With `whole`, as for an interface that a
+/// class implements.
+pub fn Checker.explain_index(mut c: Checker, a: syntax.Ast, have: Index, want: Index, whole: bool) -> str {
+    let say = Say { whole }
+    c.tell(a, mut say, have.ty, want.ty, 2322)
+    c.tell_keys(a, mut say, have.key, want.key)
+    c.told(a, mut say, have.ty, want.ty).1.clone()
+}
+
+/// Names the index signatures by `have` and `want` that do not fit each other.
+priv fn Checker.tell_keys(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32, want: u32) {
+    let key = c.shown_near(a, want)
+    if have == want { c.add_line(a, mut say, 2634, "'$key' index signatures are incompatible.") } else { c.add_line(a, mut say, 2330, "'${c.shown_near(a, have)}' and '$key' index signatures are incompatible.") }
 }
 
 /// The same for a cast (2352) or a case (2678), where either may be a part of the other.
@@ -57,8 +74,8 @@ pub fn Checker.explain_member(mut c: Checker, a: syntax.Ast, from: u32, to: u32,
 }
 
 /// The lines about the property `name` alone, which is `have` and should be `want`.
-pub fn Checker.explain_property(mut c: Checker, a: syntax.Ast, name: str, have: u32, want: u32) -> str {
-    let say = Say {}
+pub fn Checker.explain_property(mut c: Checker, a: syntax.Ast, name: str, have: u32, want: u32, whole: bool) -> str {
+    let say = Say { whole }
     c.tell(a, mut say, have, want, 2322)
     say.step(.Field(name.clone()))
     c.told(a, mut say, have, want).1
@@ -268,6 +285,8 @@ priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
     if code == 2345 && inexact { return c.add_line(a, mut say, 2379, "Argument of type '$given' is not assignable to parameter of type '$wanted'$EXACT types of the target's properties.") }
     if code == 2345 { return c.add_line(a, mut say, 2345, "Argument of type '$given' is not assignable to parameter of type '$wanted'.") }
     if code == 2684 { return c.add_line(a, mut say, 2684, "The 'this' context of type '$given' is not assignable to method's 'this' of type '$wanted'.") }
+    if code == 1270 { return c.add_line(a, mut say, 1270, "Decorator function return type '$given' is not assignable to type '$wanted'.") }
+    if code == 1271 { return c.add_line(a, mut say, 1271, "Decorator function return type is '$given' but is expected to be 'void' or 'any'.") }
     if code == 2418 { return c.add_line(a, mut say, 2418, "Type of computed property's value is '$given', which is not assignable to type '$wanted'.") }
     if code == 2344 { return c.add_line(a, mut say, 2344, "Type '$given' does not satisfy the constraint '$wanted'.") }
     if code == 2684 { return c.add_line(a, mut say, 2684, "The 'this' context of type '$given' is not assignable to method's 'this' of type '$wanted'.") }
@@ -565,7 +584,7 @@ priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     } else {
         c.add_line(a, mut say, 2739, "Type '$have' is missing the following properties from type '$want': ${std.text.join(missing, ", ")}")
     }
-    say.hide += 1
+    if !say.whole { say.hide += 1 }
     true
 }
 
@@ -766,8 +785,7 @@ priv fn Checker.tell_index(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
         if c.index_for(a, from, want.key) is .Some(mine) {
             if c.fits_told(a, mine.ty, want.ty) { continue }
             c.tell(a, mut say, mine.ty, want.ty, 2322)
-            if mine.key != want.key { return c.add_line(a, mut say, 2330, "'${c.shown_near(a, mine.key)}' and '$key' index signatures are incompatible.") }
-            return c.add_line(a, mut say, 2634, "'$key' index signatures are incompatible.")
+            return c.tell_keys(a, mut say, mine.key, want.key)
         }
         if !c.has_open_index(from) { return c.add_line(a, mut say, 2329, "Index signature for type '$key' is missing in type '${c.shown_near(a, from)}'.") }
         for p in c.all_props(a, from) {
@@ -777,10 +795,15 @@ priv fn Checker.tell_index(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
             c.tell(a, mut say, given, want.ty, 2322)
             return c.add_line(a, mut say, 2530, "Property '${c.said_name(a, p)}' is incompatible with index signature.")
         }
+        // `{ [n: number]: T }` where every key counts: its numbers are some of them.
+        for mine in c.indexes_of(a, from) {
+            if !c.key_applies(a, mine.key, want.key) || c.fits_told(a, mine.ty, want.ty) { continue }
+            c.tell(a, mut say, mine.ty, want.ty, 2322)
+            return c.tell_keys(a, mut say, mine.key, want.key)
+        }
         if c.t.kinds[from] is .Space { sym, .. } && c.space_element(a, sym) is .Some(given) && !c.fits_told(a, given, want.ty) {
             c.tell(a, mut say, given, want.ty, 2322)
-            if want.key != NUM { return c.add_line(a, mut say, 2330, "'${c.shown(a, NUM)}' and '$key' index signatures are incompatible.") }
-            return c.add_line(a, mut say, 2634, "'$key' index signatures are incompatible.")
+            return c.tell_keys(a, mut say, NUM, want.key)
         }
     }
 }

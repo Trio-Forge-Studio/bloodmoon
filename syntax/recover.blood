@@ -159,11 +159,11 @@ pub fn Ast.is_bigint(a: Ast, id: u32) -> bool { a.nodes[id].data is .Num(text) &
 pub fn Parser.can_name(p: Parser, n: u64) -> bool { p.peek(n) == Tok.Word && !p.toks[p.pos + n].word.is_reserved() }
 
 /// Whether token `n` ahead is a name. `await` is none where it is the operator.
-pub fn Parser.is_name(p: Parser, n: u64) -> bool { p.can_name(n) && !(p.words.awaits && p.peek_word(n, "await")) }
+pub fn Parser.is_name(p: Parser, n: u64) -> bool { p.can_name(n) && !(p.words.awaits && p.peek_word(n, .Await)) }
 
 /// A name, or an empty one after an error: `text`, or that a name is expected.
 pub fn Parser.name(mut p: Parser, code: u32, text: str) -> u32 {
-    if p.words.awaits && p.at_word("await") { p.no_name(if code >= 18000 { 0 } else { code }, text) } else { p.new_name(code, text) }
+    if p.words.awaits && p.at_word(.Await) { p.no_name(if code >= 18000 { 0 } else { code }, text) } else { p.new_name(code, text) }
 }
 
 /// The same for a name that is declared here, which can be `await` anywhere, though that is an
@@ -357,7 +357,7 @@ pub fn Parser.starts_operand(p: Parser, n: u64) -> bool {
     match p.peek(n) {
         .Num | .Str | .TplWhole | .TplHead | .LParen | .LBracket | .LBrace | .Slash | .SlashEq => true
         .Word => p.can_name(n) || p.keyword(n) is .This | .Super | .Null | .True | .False | .Function | .Class | .New ||
-            (p.peek_word(n, "import") && p.peek(n + 1) is .LParen | .Lt | .Dot)
+            (p.peek_word(n, .Import) && p.peek(n + 1) is .LParen | .Lt | .Dot)
         _ => false
     }
 }
@@ -385,14 +385,14 @@ pub fn Parser.declares(p: Parser) -> bool {
         if word is .Module | .Namespace { return next && (p.is_name(n + 1) || p.peek(n + 1) == Tok.Str) }
         if word is .Abstract | .Accessor | .Async | .Declare | .Private | .Protected | .Public | .Readonly {
             if !next { return false }
-            if word is .Declare && p.peek_word(n + 1, "type") { return true }
+            if word is .Declare && p.peek_word(n + 1, .Type) { return true }
         } else if word is .Global {
-            return p.peek(n + 1) is .LBrace || p.is_name(n + 1) || p.peek_word(n + 1, "export")
+            return p.peek(n + 1) is .LBrace || p.is_name(n + 1) || p.peek_word(n + 1, .Export)
         } else if word is .Import {
             return p.peek(n + 1) is .Str | .Star | .LBrace | .Word
         } else if word is .Export {
-            let after = if p.peek_word(n + 1, "type") { n + 2 } else { n + 1 }
-            if p.peek(after) is .Eq | .Star | .LBrace | .At || p.peek_word(after, "default") || p.peek_word(after, "as") { return true }
+            let after = if p.peek_word(n + 1, .Type) { n + 2 } else { n + 1 }
+            if p.peek(after) is .Eq | .Star | .LBrace | .At || p.peek_word(after, .Default) || p.peek_word(after, .As) { return true }
         } else if word != Keyword.Static {
             return false
         }
@@ -421,7 +421,7 @@ pub fn Parser.starts_type(p: Parser, n: u64, param: bool) -> bool {
         .LBrace | .LBracket | .Lt | .Pipe | .Amp | .Str | .Num | .Star | .Question | .Bang | .Ellipsis | .TplWhole | .TplHead => true
         .Minus => !param && p.peek(n + 1) == Tok.Num
         .LParen => !param && (p.peek(n + 1) == Tok.RParen || p.starts_param(n + 1) || p.starts_type(n + 1, false))
-        .Word => p.is_name(n) || p.keyword(n) is .Void | .Null | .This | .Typeof | .New | .True | .False | .Import || (!param && p.peek_word(n, "function"))
+        .Word => p.is_name(n) || p.keyword(n) is .Void | .Null | .This | .Typeof | .New | .True | .False | .Import || (!param && p.peek_word(n, .Function))
         _ => false
     }
 }
@@ -431,7 +431,7 @@ priv fn Parser.starts_param(p: Parser, n: u64) -> bool {
 }
 
 priv fn Parser.starts_type_member(p: Parser) -> bool {
-    if p.at(.LParen) || p.at(.Lt) || p.at_word("get") || p.at_word("set") { return true }
+    if p.at(.LParen) || p.at(.Lt) || p.at_word(.Get) || p.at_word(.Set) { return true }
     let n: u64 = 0
     while p.keyword(n).is_modifier() { n += 1 }
     if p.peek(n) == Tok.LBracket { return true }
@@ -467,32 +467,32 @@ priv fn Parser.starts_class_member(p: Parser) -> bool {
 }
 
 /// Whether `extends` or `implements` opens a clause here rather than being a name.
-priv fn Parser.opens_clause(p: Parser) -> bool { (p.at_word("extends") || p.at_word("implements")) && p.starts_expression(1) }
+priv fn Parser.opens_clause(p: Parser) -> bool { (p.at_word(.Extends) || p.at_word(.Implements)) && p.starts_expression(1) }
 
 /// Whether an item of `list` starts here. `lost`: reading goes on after an error.
 priv fn Parser.item_here(p: Parser, list: List, lost: bool) -> bool {
     match list {
         .File | .Block | .ClauseBody => !(lost && p.at(.Semi)) && p.starts_statement()
-        .Clauses => p.at_word("case") || p.at_word("default")
+        .Clauses => p.at_word(.Case) || p.at_word(.Default)
         .TypeMembers => p.starts_type_member()
         .ClassMembers => (p.at(.Semi) && !lost) || p.starts_class_member()
         .EnumMembers => p.at(.LBracket) || p.plain_key(0)
         .Props => p.tok() is .LBracket | .Star | .Ellipsis | .Dot || p.plain_key(0)
         .ObjPat => p.tok() is .LBracket | .Ellipsis || p.plain_key(0)
         .Bases => {
-            if p.at(.LBrace) { return p.peek(1) != Tok.RBrace || p.peek(2) is .Comma | .LBrace || p.peek_word(2, "extends") || p.peek_word(2, "implements") }
+            if p.at(.LBrace) { return p.peek(1) != Tok.RBrace || p.peek(2) is .Comma | .LBrace || p.peek_word(2, .Extends) || p.peek_word(2, .Implements) }
             if p.opens_clause() { return false }
             if lost { p.is_name(0) } else { p.starts_operand(0) && !p.keeps_await() }
         }
         .Vars => p.tok() is .LBrace | .LBracket | .Hash || p.can_name(0)
         .ArrPat => p.tok() is .Comma | .Ellipsis | .LBrace | .LBracket | .Hash || p.can_name(0)
-        .TypeParams => p.is_name(0) || p.at_word("in") || p.at_word("const")
+        .TypeParams => p.is_name(0) || p.at_word(.In) || p.at_word(.Const)
         .Items => p.tok() is .Comma | .Dot | .Ellipsis || p.starts_expression(0)
         .Args => p.at(.Ellipsis) || p.starts_expression(0)
         .Params => p.starts_param(0)
         .TypeArgs | .Tuple => p.at(.Comma) || p.starts_type(0, false)
-        .Heritage => p.at_word("extends") || p.at_word("implements")
-        .Specifiers => p.at(.Str) || (p.at(.Word) && !(p.at_word("from") && p.peek(1) == Tok.Str))
+        .Heritage => p.at_word(.Extends) || p.at_word(.Implements)
+        .Specifiers => p.at(.Str) || (p.at(.Word) && !(p.at_word(.From) && p.peek(1) == Tok.Str))
         .JsxAttrs => p.at(.Word) || p.at(.LBrace)
         .JsxChildren => true
         .Attributes => p.tok() is .Word | .Str
@@ -505,10 +505,10 @@ priv fn Parser.ends_here(p: Parser, list: List) -> bool {
     match list {
         .File => false
         .Block | .Clauses | .TypeMembers | .ClassMembers | .EnumMembers | .Props | .ObjPat | .Specifiers | .Attributes => p.at(.RBrace)
-        .ClauseBody => p.at(.RBrace) || p.at_word("case") || p.at_word("default")
-        .Bases => p.at(.LBrace) || p.at_word("extends") || p.at_word("implements")
-        .Vars => p.can_end() || p.at_word("in") || p.at_word("of") || p.at(.Arrow)
-        .TypeParams => p.tok() is .Gt | .LParen | .LBrace || p.at_word("extends") || p.at_word("implements")
+        .ClauseBody => p.at(.RBrace) || p.at_word(.Case) || p.at_word(.Default)
+        .Bases => p.at(.LBrace) || p.at_word(.Extends) || p.at_word(.Implements)
+        .Vars => p.can_end() || p.at_word(.In) || p.at_word(.Of) || p.at(.Arrow)
+        .TypeParams => p.tok() is .Gt | .LParen | .LBrace || p.at_word(.Extends) || p.at_word(.Implements)
         .Args => p.at(.RParen) || p.at(.Semi)
         .Items | .Tuple | .ArrPat => p.at(.RBracket)
         .Params => p.at(.RParen) || p.at(.RBracket)
@@ -523,7 +523,7 @@ priv fn Parser.ends_here(p: Parser, list: List) -> bool {
 priv fn Parser.no_item(mut p: Parser, list: List) {
     let reserved = p.keyword(0).is_reserved()
     match list {
-        .File => if p.at_word("default") { p.lacks("export") } else { p.error(1128, "Declaration or statement expected.") }
+        .File => if p.at_word(.Default) { p.lacks("export") } else { p.error(1128, "Declaration or statement expected.") }
         .Block => p.error(1128, "Declaration or statement expected.")
         .Clauses => p.error(1130, "'case' or 'default' expected.")
         .ClauseBody => p.error(1129, "Statement expected.")
@@ -550,7 +550,7 @@ priv fn Parser.no_item(mut p: Parser, list: List) {
         .TypeArgs => p.error(1140, "Type argument expected.")
         .Tuple => p.error(1110, "Type expected.")
         .Heritage => p.error(1179, "Unexpected token. '{' expected.")
-        .Specifiers => if p.at_word("from") { p.lacks("}") } else { p.error(1003, "Identifier expected.") }
+        .Specifiers => if p.at_word(.From) { p.lacks("}") } else { p.error(1003, "Identifier expected.") }
         .JsxAttrs | .JsxChildren => p.error(1003, "Identifier expected.")
         .Attributes => p.error(1478, "Identifier or string literal expected.")
     }
@@ -620,7 +620,7 @@ pub fn Parser.no_trailing(mut p: Parser, count: u64) {
 
 /// Whether an arrow function's body is statements that lack their `{`.
 pub fn Parser.lacks_brace(p: Parser) -> bool {
-    if p.at(.Semi) || p.at_word("function") || p.at_word("class") || !p.starts_statement() { return false }
+    if p.at(.Semi) || p.at_word(.Function) || p.at_word(.Class) || !p.starts_statement() { return false }
     p.at(.LBrace) || p.at(.At) || !p.starts_expression(0)
 }
 
