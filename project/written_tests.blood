@@ -1,0 +1,92 @@
+namespace project
+
+// What a build leaves behind when it cannot write everything.
+
+/// A disk that is full from the file on that says so: half of it is written.
+layer Full: std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        if !std.bytes.starts_with(bytes, std.bytes.of_str("no room")) {
+            std.sys.Fs.write_all(fd, bytes)?
+            return
+        }
+        std.sys.Fs.write_all(fd, bytes[0..bytes.len / 2])?
+        fail std.sys.IoError { kind: .Other { code: 28 }, path: "" }
+    }
+    ..
+}
+
+/// Everything under `dir`, in the order of its text: files with what they hold, folders with a `/` at the end.
+priv fn left_in(dir: str, under: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        let name = "$under${e.name}"
+        if e.kind == std.sys.FileKind.Dir {
+            out.push("$name/")
+            out.append_move(left_in("$dir/${e.name}", "$name/")?)
+        } else {
+            out.push("$name=${std.sys.Fs.read_text("$dir/${e.name}")?}")
+        }
+    }
+    out.sort()
+    out
+}
+
+/// One way for it to go wrong.
+priv struct Trouble {
+    what: str
+    /// What is there before. A folder ends in `/`.
+    before: Vec<(str, str)> = []
+    files: Vec<(str, str)>
+    /// The path the failure names, from the root, or "-" when all is well. "" is one without a path.
+    names: str
+    /// The one the file system in memory names, where it is another.
+    in_memory: Option<str> = .None
+    left: Vec<str>
+}
+
+priv fn troubles() -> Vec<Trouble> {
+    [
+        Trouble { what: "nothing", files: [("out/a/1", "one"), ("out/a/b/c/2", "two"), ("out/a/3", "three")], names: "-", left: ["out/", "out/a/", "out/a/1=one", "out/a/3=three", "out/a/b/", "out/a/b/c/", "out/a/b/c/2=two"] },
+        Trouble { what: "a file where a folder has to be", before: [("out/b", "in the way")], files: [("out/a/1", "one"), ("out/b/2", "two"), ("out/c/3", "three")], names: "out/b", left: ["out/", "out/a/", "out/a/1=one", "out/b=in the way"] },
+        Trouble { what: "a file further up", before: [("out/b", "in the way")], files: [("out/a/1", "one"), ("out/b/c/d/2", "two"), ("out/c/3", "three")], names: "out/b/c/d", in_memory: .Some("out/b"), left: ["out/", "out/a/", "out/a/1=one", "out/b=in the way"] },
+        Trouble { what: "a folder where the file has to be", before: [("out/b/2/", "")], files: [("out/a/1", "one"), ("out/b/2", "two"), ("out/c/3", "three")], names: "out/b/2", left: ["out/", "out/a/", "out/a/1=one", "out/b/", "out/b/2/"] },
+        Trouble { what: "a full disk", files: [("out/a/1", "one"), ("out/b/c/2", "no room"), ("out/d/3", "three")], names: "", left: ["out/", "out/a/", "out/a/1=one", "out/b/", "out/b/c/", "out/b/c/2=no "] },
+        Trouble { what: "a full disk, in a file that was there", before: [("out/b/2", "what an earlier build wrote")], files: [("out/a/1", "one"), ("out/b/2", "no room"), ("out/b/c/3", "three")], names: "", left: ["out/", "out/a/", "out/a/1=one", "out/b/", "out/b/2=no "] },
+    ]
+}
+
+/// Whether `t` ends in the folder `root` as it has to.
+priv fn ends_well(t: Trouble, root: str, names_of: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    for b in t.before {
+        if b.0.ends_with("/") { std.sys.Fs.make_dir_all("$root/${b.0[0..b.0.len() - 1]}")? } else { put_file("$root/${b.0}", std.bytes.of_str(b.1))? }
+    }
+    let files = [("$root/${f.0}", f.1.clone()) for f in t.files]
+    let names = provide { Full } {
+        try {
+            put_files(files, 4)?
+            "-"
+        } catch { std.sys.IoError { path, .. } => path.clone() }
+    }
+    let wanted = if names_of == "" || names_of == "-" { names_of.clone() } else { "$root/$names_of" }
+    let left = left_in(root, "")?
+    if names == wanted && left == t.left { return true }
+    std.sys.Stdio.eprintln("${t.what}: names \"$names\", not \"$wanted\", and leaves ${std.text.join(left, " ")}, not ${std.text.join(t.left, " ")}")
+    false
+}
+
+test "files that cannot be written leave what came before them, and no folder for what comes after" {
+    let same = true
+    for t in troubles() {
+        provide { std.sys.Host, std.tasks.PoolTasks } {
+            provide { std.sys.MemFs } {
+                std.sys.Fs.make_dir_all("/root")?
+                if !ends_well(t, "/root", t.in_memory ?? t.names)? { same = false }
+            }
+            // The system says other things than a file system in memory.
+            let dir = std.r#test.TempDir.with_prefix("bloodmoon-written")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            if !ends_well(t, dir.path().replace("\\", "/"), t.names)? { same = false }
+        }
+    }
+    assert same
+}
