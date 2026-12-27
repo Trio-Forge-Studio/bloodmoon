@@ -8,6 +8,8 @@
 //
 // Nothing of a project runs and nothing is written into it. One that refers to other projects has to
 // be built: TypeScript reads their declarations. Those of golden/projects are built here, by roblox-ts.
+// TypeScript is 6.0.3 here (`oracle-7/stock.cjs`). Those of golden/projects with `typesVersions` in a package are asked of 7.1.2,
+// which decides where the types come from.
 //
 // The exit code is 1 when the files that both have are in another order, when Bloodmoon has one that TypeScript
 // has not, or when it lacks one for no known reason. These are known, and `-v` lists them:
@@ -16,15 +18,15 @@
 //   script  JavaScript, with `allowJs`, and `.mts` and `.cts`: roblox-ts refuses them on Windows, and Bloodmoon does everywhere.
 //           It does not read `.d.mts` and `.d.cts` either
 //   broken  JSON that is none, behind a package that nobody imports: TypeScript keeps it, and Bloodmoon leaves it out
-// TypeScript is 5.9.3 here, as `typesVersions` in a package is read for that version (`library/versions.blood`). 6.0.3, with
-// `--require ./oracle-7/stock.cjs`, finds the same files but for the cases of `types_versions`.
 // It runs ../bloodmoon.exe, or $BLOODMOON.
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { casesOf, lay, projects } from "../golden/laid.mjs";
+import { translated } from "../oracle-7/settings.mjs";
+import { casesOf, hasVersions, lay, projects } from "../golden/laid.mjs";
 
 const here = import.meta.dirname;
 const exe = path.resolve(process.env.BLOODMOON ?? path.join(here, "../bloodmoon.exe"));
@@ -34,6 +36,7 @@ const asked = args.filter(a => a !== "-v");
 
 const require = createRequire(path.join(here, "node_modules/roblox-ts/package.json"));
 const ts = require("typescript");
+const five = createRequire(path.join(here, "../oracle-7/setup.mjs"))("typescript-5");
 const { ProjectGraph } = require("./out/Project/classes/ProjectGraph.js");
 const { ProjectBuild } = require("./out/Project/classes/ProjectBuild.js");
 
@@ -59,6 +62,21 @@ function theirs(config) {
 	return { want: program.getSourceFiles(), mayDiffer: options.forceConsistentCasingInFileNames === false };
 }
 
+/** The same of TypeScript 7.1.2. */
+function sevenths(config) {
+	const seven = path.join(here, "../oracle-7/node_modules/typescript-7/bin/tsc");
+	if (!fs.existsSync(seven)) throw new Error("run `node oracle-7/setup.mjs` first");
+	const told = path.join(path.dirname(config), "tsconfig.oracle-7.json");
+	const { references } = ts.readConfigFile(config, ts.sys.readFile).config;
+	fs.writeFileSync(told, JSON.stringify({ ...JSON.parse(translated(five, config).json), references }));
+	const run = spawnSync(process.execPath, [seven, "-p", told, "--listFilesOnly"], { encoding: "utf8", maxBuffer: 1 << 28 });
+	fs.rmSync(told);
+	if (run.error) throw run.error;
+	const files = run.stdout.split(/\r?\n/).filter(line => path.isAbsolute(line)).map(slashes);
+	if (files.length === 0) throw new Error(`TypeScript 7.1.2 lists no files of ${config}: ${run.stdout}${run.stderr}`);
+	return { want: files.map(fileName => ({ fileName, text: fs.readFileSync(fileName, "utf8") })), mayDiffer: false };
+}
+
 /** Bloodmoon's: the files of its program in order. */
 function ours(config) {
 	const run = spawnSync(exe, ["--files", config], { encoding: "utf8", maxBuffer: 1 << 28 });
@@ -78,12 +96,13 @@ function isJson(text) {
 }
 
 /** What differs, a line each, and what is only told with `-v`. */
-function compare(config, base) {
+function compare(config, base, isSevenths = false) {
 	let want;
 	let mayDiffer;
 	try {
-		({ want, mayDiffer } = theirs(config));
+		({ want, mayDiffer } = isSevenths ? sevenths(config) : theirs(config));
 	} catch (e) {
+		if (isSevenths) throw e;
 		return { refused: reason(e) };
 	}
 	const have = ours(config);
@@ -163,7 +182,7 @@ if (asked.length === 0) {
 			} catch {
 				// Why it cannot be built is said below, or does not matter.
 			}
-			tell(`${name}${title === "" ? "" : `, ${title.trim()}`}`, compare(config, slashes(dir)));
+			tell(`${name}${title === "" ? "" : `, ${title.trim()}`}`, compare(config, slashes(dir), hasVersions(dir)));
 		}
 	}
 	process.chdir(os.tmpdir());
