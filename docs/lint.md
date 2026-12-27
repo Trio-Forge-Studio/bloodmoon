@@ -44,7 +44,7 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 - `own`: [rules of the project's own](#rules-of-your-own).
 - `recommended`: with `false`, only the rules that `rules` names run, and those of `own`. Else the others are as in the
   configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
-  the plugin's `recommended`, one over the other (`lint/presets.blood`). Our own, [about speed](#rules-of-bloodmoon) and [about Roblox](#rules-about-roblox), come after them.
+  the plugin's `recommended`, one over the other (`lint/presets.blood`). Our own, [about Luau](#rules-of-bloodmoon) and [about Roblox](#rules-about-roblox), come after them.
 - `reportUnusedDisableDirectives`: `off`, `warn` or `error` for [comments that silence nothing](#comments-that-silence-nothing),
   or `true` for `warn` and `false` for `off`. Without it they are warnings, as in ESLint.
 
