@@ -30,6 +30,8 @@
   and 15 % less in one of 195 files, 329 to 281 ms. In watch mode it is 29 and 22 % less. **It takes more memory for that:** 108 to
   150 MB and 80 to 116 MB, as much as a full build. Smaller changes take the same time and memory as before, and `--cores 1` stays on
   one core.
+- On Windows, full builds write their files with up to eight threads instead of four, as many as the processor allows: 2 to 4 % less time
+  on a machine with eight or more. Memory stays the same.
 
 ## 0.1.0-alpha.8
 
