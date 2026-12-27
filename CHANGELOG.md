@@ -2,6 +2,15 @@
 
 ## 0.1.0-alpha.7
 
+- More of `tsconfig.json` is followed as by roblox-ts: `importHelpers` asks for `tslib` where TypeScript does, `isolatedModules`
+  refuses a `const enum` that is used before it is declared, and with `noEmit` names that JavaScript keeps for itself are no errors.
+- `import("./x")` of a module with `export =` has the members of what it exports beside a `default`, and can no longer be called or
+  constructed itself, as with TypeScript. With `esModuleInterop` it was refused, and is taken now.
+- An object literal that a file exports with `export default` or `export =` no longer refuses a value that has more than it. What an
+  object spread copied from a class can be written to, also where the class says `readonly`. Both were false type errors.
+- `typeof E.A` of a `const enum` is the error TS2475, as with TypeScript.
+- With `declaration`, a type may name a whole module of another file, as `typeof import("./x")`, and what an object spread copied
+  from a class or a namespace is written as fields. Both were refused.
 - A build that could not write a file, because another program held it for example, is tried again by the next one. When there was
   an older file in its place, every build after that repeated "error: cannot read or write" without another try, also once
   the file was free, until something in the project changed. 0.1.0-alpha.5 and 0.1.0-alpha.6 do this; earlier ones were not tried.
