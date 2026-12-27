@@ -88,7 +88,7 @@ pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router) -> On
     let late = turns_from(p.leads, changed, p.order, false)
     let reached: Set<u32> = Set.new()
     // Files that every file sees something of may show something else through what they import.
-    let is_wide = held.begins_again || is_turned(old.pairs, p.ast) || old.globals.keys_view().any({ path => !out.now.globals.contains(path) })
+    let is_wide = held.begins_again || is_turned(old.pairs, p) || held.led_of(c.path).is_other() || old.globals.keys_view().any({ path => !out.now.globals.contains(path) })
     for i in turns_from(p.leads, changed, [i for i in 0..p.ast.files.len()], false) {
         reached.insert(i.to_u32())
         if !is_wide { is_wide = is_open(p.ast, i) }
@@ -123,17 +123,20 @@ pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router) -> On
 /// Where [[Held.pasts]] has what a project's files were after Flamework.
 priv fn written_key(config: str) -> str { "flamework of $config" }
 
+priv fn Held.led_of(held: Held, config: str) -> Led { if held.pasts.get_view(written_key(config)) is .Some(old) { old.led.clone() } else { Led {} } }
+
 /// Notes in `o` what Flamework made of the files of `p`, and leaves those alone that become the Luau they
 /// have. That is the rule of [[Held.remake]], with the text that Flamework left for the text of a file:
 /// it holds all of the build information, the settings and other files that Flamework writes down.
 ///
-/// `false` when an import that Flamework added turned round what the files that stay hang on: it left those out, and has to
+/// `source` is where the files led before Flamework. `false` when an import that Flamework added turned round what the files that stay hang on: it left those out, and has to
 /// begin again with all.
-pub fn Held.spare(mut held: Held, config: str, p: Program, router: Router, mut o: Onward) -> bool {
-    o.written = Past { world: o.now.world.clone() }
+pub fn Held.spare(mut held: Held, config: str, mut p: Program, router: Router, mut o: Onward, source: LedBefore) -> bool {
     let old = held.pasts.lookup(written_key(config)) ?? Past { world: "" }
+    o.set_order(mut p, old.led)
+    o.written = Past { world: o.now.world.clone(), led: o.led(p, source, old.led) }
     if o.stay.len() > 0 {
-        if old.world == "" || is_turned(old.pairs, p.ast) { return false }
+        if old.world == "" || is_turned(old.pairs, p) { return false }
         o.written.pairs = old.pairs.clone()
     }
     let more = additions(p.ast)

@@ -182,6 +182,10 @@ checker notes the files it told apart so, two and two (`Checker.file_pairs`), an
 all checkers and of the builds before (`project/pairs.blood`). When one pair stands the other way round, every file is made.
 What sorts by where something is declared has to go through `Orders.compare_places` or `Checker.props_in_order`, or note its pairs itself.
 
+With Flamework the imports it adds have a part in that order too, and bring in files that nothing else leads to. A
+new process has only the source of the files it leaves alone, so `Past.led` keeps where they led, and `Onward.set_order`
+in `project/led.blood` works out the order with it.
+
 What a new pass takes from outside the files it is given has to join `past_of`.
 
 `project/steps.blood` is `--verbose`. The build notes its steps in `Held.steps`, each with how many

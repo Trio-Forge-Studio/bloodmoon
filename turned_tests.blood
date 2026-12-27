@@ -3,6 +3,9 @@ namespace bloodmoon
 // Two interfaces of one name that cover each other, one with a method and one with a function in a property, in one list: the
 // first in order stays, and tells how it is called. Only the places of their files say which is first, and an import that is
 // added to a file before them turns these round. The file with the list does not see that import.
+//
+// The projects with Flamework belong to `golden/projects`, beside `turned`, once the expected files are those of roblox-ts on TypeScript
+// 6.0.3 with the order of 7.1.2: it writes what is asked here, and the one on 5.9.3 does not.
 
 const MINE: str = "export interface OnInit {\n\tonInit: () => void;\n}\n"
 const THEIRS: str = "export interface OnInit {\n\tonInit(): void;\n}\n"
@@ -147,5 +150,53 @@ test "two declarations that change places in one file reach who shows both" {
             write_at("$HOME/src/types.ts", "export * from \"./both\";\n")?
             hold_steps(shared, [("", "", "function"), ("both.ts", "$other$one", "method"), ("both.ts", "$one$other", "function")], "1", going)?
         }
+    }
+}
+
+/// Whatever a guard asks of `t`.
+const ANY_GUARD: str = "interface Part {\n\t(...parts: unknown[]): Part;\n}\ninterface t {\n\t[name: string]: Part;\n}\ndeclare namespace t {\n\texport type check<T> = (value: unknown) => value is T;\n}\ndeclare const t: t;\nexport { t };\n"
+
+test "a new process knows where the files led that it leaves alone, as Flamework left them" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let plain = "export const user = 1;\n"
+    // Flamework imports `@flamework/core` into the first, and into the second a file of it that nothing else leads to.
+    let reflected = "/** @metadata reflect identifier */\nexport class Lamp {\n\tpublic lit = false;\n}\n"
+    let guarded = "interface Named { _flamework_macro_generic: [string, \"guard\"] }\n/** @metadata macro */\ndeclare function guard(meta?: Named): void;\nexport const a = guard();\n"
+    for a in [reflected, guarded] {
+        for going in [Going.Apart, Going.Together] {
+            provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+                lay_turning(a, "\"incremental\": true, ")?
+                let core = "$HOME/node_modules/@flamework/core"
+                write_at("$core/out/prelude.lua", "return {}\n")?
+                write_at("$core/out/prelude.d.ts", "import type { OnInit } from \"./index\";\nexport type First = OnInit;\nexport { t } from \"@rbxts/t\";\n")?
+                write_at("$core/node_modules/@rbxts/t/package.json", "{ \"name\": \"@rbxts/t\", \"version\": \"3.2.1\", \"main\": \"lib/ts.lua\", \"types\": \"lib/t.d.ts\" }")?
+                write_at("$core/node_modules/@rbxts/t/lib/ts.lua", "return {}\n")?
+                write_at("$core/node_modules/@rbxts/t/lib/t.d.ts", ANY_GUARD)?
+                write_at("$HOME/src/user.ts", plain)?
+                let calls = calls_both("./mine", "@flamework/core")
+                hold_steps(shared, [
+                    ("", "", ""), ("user.ts", calls.clone(), "method"), ("b.ts", "export const b = 2;\n", "method"), ("user.ts", "$calls// Again.\n", "method"),
+                    ("a.ts", LEADS_NOWHERE, "function"), ("b.ts", "export const b = 3;\n", "function"), ("a.ts", a.clone(), "method"), ("user.ts", calls.clone(), "method")
+                ], "1", going)?
+            }
+        }
+    }
+}
+
+test "a file that only Flamework brings in reaches everything when it changes" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_turning("interface Named { _flamework_macro_generic: [string, \"guard\"] }\n/** @metadata macro */\ndeclare function guard(meta?: Named): void;\nexport const a = guard();\n", "\"incremental\": true, ")?
+        let core = "$HOME/node_modules/@flamework/core"
+        write_at("$core/out/prelude.lua", "return {}\n")?
+        write_at("$core/out/prelude.d.ts", "export { t } from \"@rbxts/t\";\n")?
+        write_at("$core/node_modules/@rbxts/t/package.json", "{ \"name\": \"@rbxts/t\", \"version\": \"3.2.1\", \"main\": \"lib/ts.lua\", \"types\": \"lib/t.d.ts\" }")?
+        write_at("$core/node_modules/@rbxts/t/lib/ts.lua", "return {}\n")?
+        write_at("$core/node_modules/@rbxts/t/lib/t.d.ts", ANY_GUARD)?
+        assert calls_of(shared, "1")? == "function"
+        // It leads to `index.d.ts` now, which comes before `mine.ts` with it.
+        write_at("$core/out/prelude.d.ts", "import type { OnInit } from \"./index\";\nexport type First = OnInit;\nexport { t } from \"@rbxts/t\";\n")?
+        write_at("$HOME/src/b.ts", "export const b = 2;\n")?
+        assert calls_of(shared, "1")? == "method"
     }
 }
