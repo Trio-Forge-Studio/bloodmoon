@@ -438,6 +438,8 @@ build, then memory.
 - Joining two paths that are plain already without taking them apart (`rojo.join`), 2026-12-27: dropped. Against 8545cbca, one core, `instructions:u`, 3
   turns: small -0.17 %, medium -0.35, small with Flamework -0.11, under the bar of 0.2 % on small. A first form gave -0.20 % and a wrong
   place for `b/a:b.ts`, a name that reads like a drive; asking for that cost what is missing.
+  Whether a path is plain, by three searches instead of byte by byte, counted again in a program of its own, instructions for a path of 30, 60, 80 and 102
+  characters: 331, 663, 879, 1,123 byte by byte; 926, 946, 835, 752 by searching. It wins only from about 80 characters on, so the loop stays.
 - The packages' declarations parsed in two parts at once, 2026-12-27: no gain on Linux. Against 8545cbca, three cores, 40 turns by the clock: small -3.9 %
   (-7.8 to +4.4), medium +1.3 % (-4.5 to +5.0); peak memory +4.3 and +4.7 %, instructions +0.5 and +0.25 %. With one core nothing changes. Same Luau.
   Windows is not measured. The branch is `packages-in-two-parts`.
