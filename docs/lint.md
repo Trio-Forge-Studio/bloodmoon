@@ -310,6 +310,7 @@ it goes wrong each time that it runs.
 | Code | In Luau | Instead |
 |---|---|---|
 | `Fast.Name.upper()`, where `Fast` is a `const enum` | an error: there is no table `Fast` | `(Fast.Name as string).upper()`, which `--fix` writes |
+| `enum Kind { First = f(), Second = First + 1 }` | `First` is nil: a member is only in the table of its enum | `Second = Kind.First + 1`, which `--fix` writes |
 
 ### `bloodmoon/no-needless-comparator`
 

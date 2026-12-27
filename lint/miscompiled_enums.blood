@@ -22,3 +22,32 @@ priv fn Look.called_on_inlined(mut l: Look, a: syntax.Ast, mut c: check.Checker,
     let now = "(${a.text(object)} as $ty)"
     l.report(a, object, "This reads the table of a const enum, which Luau does not have, so the call fails. Write $now.", instead(a, object, now))
 }
+
+/// `enum Kind { First = f(), Second = First + 1 }`: roblox-ts writes `First` as a variable, which nothing sets. Where
+/// TypeScript knows the value of `Second` before the program runs, only that value is written.
+priv fn Look.bare_member(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let sym = c.b.of[id]
+    if sym == check.NO_SYM || !(c.b.syms[sym].kind is .EnumMember) || !is_reference(a, id) { return }
+    let owner = check.enum_of(a, c.b.syms[sym].decls[0])
+    let .Enum { name, members, .. } = a.nodes[owner].data else { return }
+    if a.nodes[a.parent(id)].data is .TTypeof { .. } || check.is_ambient(a, owner) { return }
+    let at = id
+    let is_inside = false
+    while a.parent(at) != owner {
+        if a.parent(at) == at { return }
+        at = a.parent(at)
+        if a.nodes[at].data is .Func { .. } | .Class { .. } { is_inside = true }
+    }
+    if !(c.enum_value(a, at) is .Unknown) { return }
+    let of = a.text(name)
+    // A function may have something else by the name of the enum, and so has the enum with a member of that name.
+    let is_hidden = is_inside || members.any({ m => names_member(a, m, of) })
+    let now = "$of.${a.text(id)}"
+    let fix: Option<Edit> = if is_hidden || a.nodes[a.parent(id)].data is .Short(_) { .None } else { instead(a, id, now) }
+    l.report(a, id, "Luau has no variable ${a.text(id)}: a member of an enum is only in its table, so this is nil. Write $now.", fix)
+}
+
+priv fn names_member(a: syntax.Ast, member: u32, name: str) -> bool {
+    let .EnumMember { key, .. } = a.nodes[member].data else { return false }
+    property_name(a, key) == .Some(name.clone())
+}
