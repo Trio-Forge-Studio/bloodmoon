@@ -402,6 +402,36 @@ A save lives longer than its type. So `toBuffer` writes a short code of the type
 one, never a wrong value. To change a type, keep the old one: `fromBuffer<Save>(data) ?? upgrade(fromBuffer<OldSave>(data))`.
 We have not tried keeping such a buffer in a DataStore yet.
 
+### What `is` checks
+
+The compiler reads the type and writes the check. A small one stands where the call was; a larger one is a function at the top of the
+file, made once for each type.
+Luau allows 200 locals at the top of a file. So the first 100 functions that the compiler writes for the library are a `local function`,
+and the others are in one table: `_library.isSave(value)`. A file that declares more than 80 variables itself gets there sooner.
+
+| Type | Check |
+|---|---|
+| `number` | A number, but neither `NaN` nor infinite. `AnyNumber` allows both |
+| `u8` … `i32` | Also whole, and within the range |
+| `Between<u8, 0, 100>` | Also from 0 to 100, both included |
+| `Max<string, 20>` | At most 20 bytes, as `.size()` counts |
+| An object | Every field that the type has. **More fields than that are allowed**, as in TypeScript |
+| A list | The entries 1, 2, 3 … and no other key. So a table with names is no list, and neither is a list with a hole |
+| A tuple | Each entry that the type has. **Entries after the last are allowed**, as fields are: `is<[string]>(["a", "b"])` says yes. After a `...`, as in `[string, ...Array<number>]`, every entry is checked and no other key may be there |
+| `Map`, `Set`, `Record` | Every key and every value |
+| `Vector3`, `Color3` and the like | What `typeof` says. A `NaN` inside one is not looked for |
+| `Enum.KeyCode` | An item of that enum |
+| `BasePart` | An `Instance` for which `IsA` says yes |
+| `unknown` in a field | Nothing |
+
+- **What it costs:** it goes through the whole value, once, and stops at the first thing that does not fit. For a list from a player, `Max` sets an end to that.
+- **A type may hold itself.** A table that holds itself then ends in Luau's own "stack overflow". Neither JSON nor a remote can give such a table.
+- **Not a value that is a `number` already:** TypeScript takes the `no` of `is<u8>(n)` to mean that `n` is no number at all, so nothing can be done with `n` there. Give it as `unknown`: `is<u8>(n as unknown)`.
+- **An error at its place:** what cannot be checked, with the way to it, as in "`is` cannot check a function: `Save.items[].onUse`". That is functions, `any`,
+  symbols, type parameters, promises, signals, objects of a class, lists with `undefined` in them, and an `Instance` with children of its own.
+  A union of more than 500 types is an error too: Luau gives up on so long a line.
+- **To TypeScript `u8` is a `number` both ways,** without a cast. One thing differs: `Record<u8, string>` takes no `{ 1: "a" }`. Write `Record<number, string>` or a `Map`.
+
 ## `match`, and the other macros
 
 `match` gives one value for each case. The compiler turns it into a plain `if`, and nothing is left to load.
