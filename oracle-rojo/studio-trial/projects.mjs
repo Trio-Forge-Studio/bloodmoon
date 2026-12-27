@@ -10,12 +10,12 @@ export function put(home, files) {
 	}
 }
 
-/** The place before anything is served. `Stray` is where the project has a folder of its own, so it has to go. `Stays` is not. */
+/** The place before anything is served. Studio reads no `Position` from a file, only a `CFrame`. `Stray` is where the project has a folder of its own, so it has to go. `Stays` is not. */
 export const PLACE = {
 	name: "place",
 	tree: {
 		$className: "DataModel",
-		Workspace: { Baseplate: { $className: "Part", $properties: { Anchored: true, Size: [256, 4, 256], Position: [0, -20, 0], Color: [0.4, 0.4, 0.4] } } },
+		Workspace: { Baseplate: { $className: "Part", $properties: { Anchored: true, Size: [256, 4, 256], CFrame: [0, -20, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1], Color: [0.4, 0.4, 0.4] } } },
 		ReplicatedStorage: { Shared: { $className: "Folder", Stray: { $className: "Folder" } }, Stays: { $className: "Folder" } },
 	},
 };

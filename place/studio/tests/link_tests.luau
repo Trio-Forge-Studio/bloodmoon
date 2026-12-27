@@ -507,6 +507,9 @@ tests["what Studio does not allow is said"] = function()
 	w.ask_error = "HttpError: ConnectFail"
 	w.time.pass(5)
 	same(w.view().problems, {})
+	w.ask_error = "HttpError: ConnectionClosed"
+	w.time.pass(5)
+	same(w.view().problems, {})
 	w.ask_error = "The user has denied the permission for this plugin"
 	w.time.pass(5)
 	same(w.view().problems, { "The user has denied the permission for this plugin" })
