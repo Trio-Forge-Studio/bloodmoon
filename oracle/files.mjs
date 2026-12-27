@@ -8,6 +8,7 @@
 //
 // Nothing of a project runs and nothing is written into it. One that refers to other projects has to
 // be built: TypeScript reads their declarations. Those of golden/projects are built here, by roblox-ts.
+// Of golden/projects, those with `typesVersions` in a package are asked of TypeScript 7.1.2, as the types are.
 //
 // The exit code is 1 when the files that both have are in another order, when Bloodmoon has one that TypeScript
 // has not, or when it lacks one for no known reason. These are known, and `-v` lists them:
@@ -22,7 +23,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { casesOf, lay, projects } from "../golden/laid.mjs";
+import { translated } from "../oracle-7/settings.mjs";
+import { casesOf, hasVersions, lay, projects } from "../golden/laid.mjs";
 
 const here = import.meta.dirname;
 const exe = path.resolve(process.env.BLOODMOON ?? path.join(here, "../bloodmoon.exe"));
@@ -57,6 +59,21 @@ function theirs(config) {
 	return { want: program.getSourceFiles(), mayDiffer: options.forceConsistentCasingInFileNames === false };
 }
 
+/** The same of TypeScript 7.1.2. */
+function sevenths(config) {
+	const seven = path.join(here, "../oracle-7/node_modules/typescript-7/bin/tsc");
+	if (!fs.existsSync(seven)) throw new Error("run `node oracle-7/setup.mjs` first");
+	const told = path.join(path.dirname(config), "tsconfig.oracle-7.json");
+	const { references } = ts.readConfigFile(config, ts.sys.readFile).config;
+	fs.writeFileSync(told, JSON.stringify({ ...JSON.parse(translated(ts, config).json), references }));
+	const run = spawnSync(process.execPath, [seven, "-p", told, "--listFilesOnly"], { encoding: "utf8", maxBuffer: 1 << 28 });
+	fs.rmSync(told);
+	if (run.error) throw run.error;
+	const files = run.stdout.split(/\r?\n/).filter(line => path.isAbsolute(line)).map(slashes);
+	if (files.length === 0) throw new Error(`TypeScript 7.1.2 lists no files of ${config}: ${run.stdout}${run.stderr}`);
+	return { want: files.map(fileName => ({ fileName, text: fs.readFileSync(fileName, "utf8") })), mayDiffer: false };
+}
+
 /** Bloodmoon's: the files of its program in order. */
 function ours(config) {
 	const run = spawnSync(exe, ["--files", config], { encoding: "utf8", maxBuffer: 1 << 28 });
@@ -76,12 +93,13 @@ function isJson(text) {
 }
 
 /** What differs, a line each, and what is only told with `-v`. */
-function compare(config, base) {
+function compare(config, base, isSevenths = false) {
 	let want;
 	let mayDiffer;
 	try {
-		({ want, mayDiffer } = theirs(config));
+		({ want, mayDiffer } = isSevenths ? sevenths(config) : theirs(config));
 	} catch (e) {
+		if (isSevenths) throw e;
 		return { refused: reason(e) };
 	}
 	const have = ours(config);
@@ -161,7 +179,7 @@ if (asked.length === 0) {
 			} catch {
 				// Why it cannot be built is said below, or does not matter.
 			}
-			tell(`${name}${title === "" ? "" : `, ${title.trim()}`}`, compare(config, slashes(dir)));
+			tell(`${name}${title === "" ? "" : `, ${title.trim()}`}`, compare(config, slashes(dir), hasVersions(dir)));
 		}
 	}
 	process.chdir(os.tmpdir());

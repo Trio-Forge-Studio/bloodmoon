@@ -1,6 +1,8 @@
 // node golden/projects.mjs [NAME [TEXT]]
 // Rewrites what stock roblox-ts makes of the projects in golden/projects. With TEXT, only what
-// it makes of the cases of NAME whose titles have it, and of new ones.
+// it makes of the cases of NAME whose titles have it, and of new ones. Under `oracle-7/stock.cjs`, which gives it
+// TypeScript 6.0.3, a case with `typesVersions` in a package is first asked of 7.1.2: what that finds wrong is the answer, and
+// what only 6.0.3 finds wrong does not count.
 //
 // NAME/project/        the project. `packages` stands for its `node_modules`.
 // NAME/args.txt        what the command line says besides the folder
@@ -20,7 +22,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Module, { createRequire } from "node:module";
-import { casesOf, lay, projects } from "./laid.mjs";
+import { spawnSync } from "node:child_process";
+import { translated } from "../oracle-7/settings.mjs";
+import { casesOf, hasVersions, lay, projects } from "./laid.mjs";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
@@ -50,6 +54,11 @@ const dir = path.join(temp, "project");
 fs.mkdirSync(dir);
 process.chdir(dir);
 const load = createRequire(cli);
+// `stock.cjs` reads it for every build. The files that are not in it keep all their errors.
+process.env.PAST = path.join(temp, "past.json");
+fs.writeFileSync(process.env.PAST, "{}");
+const isSix = load("typescript").version.startsWith("6.");
+const five = isSix ? createRequire(path.join(import.meta.dirname, "../oracle-7/setup.mjs"))("typescript-5") : undefined;
 const { DiagnosticService } = load("../TSTransformer/classes/DiagnosticService.js");
 let heard = "";
 const crash = why => {
@@ -103,6 +112,54 @@ class Then extends Date {
 	}
 }
 
+const seventh = path.join(import.meta.dirname, "../oracle-7");
+/** The output of a script, which the changes made here to TypeScript and to `process` do not reach. */
+const run = (...args) => spawnSync(process.execPath, args, { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" }, maxBuffer: 1 << 28 }).stdout;
+
+/** The settings files that the one at `config` refers to, and those they do, the first needed first, with itself. */
+function chain(config, seen = new Set()) {
+	if (seen.has(config)) return [];
+	seen.add(config);
+	const at = to => (to.endsWith(".json") ? to : path.join(to, "tsconfig.json"));
+	const others = five.readConfigFile(config, five.sys.readFile).config.references ?? [];
+	return [...others.flatMap(r => chain(at(path.resolve(path.dirname(config), r.path)), seen)), config];
+}
+
+/** What 7.1.2 finds wrong in a project that refers to others. It builds a copy of all of them, as it reads their declarations. */
+function buildSeven(configs) {
+	const copy = path.join(temp, "seven");
+	fs.cpSync(dir, copy, { recursive: true, verbatimSymlinks: true });
+	// On Windows a link is copied as the folder it leads to.
+	for (const l of fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(l => l.isSymbolicLink())) {
+		const at = path.join(l.parentPath, l.name);
+		const to = path.relative(dir, fs.realpathSync(at));
+		if (to.startsWith("..") || path.isAbsolute(to)) continue;
+		const again = path.join(copy, path.relative(dir, at));
+		fs.rmSync(again, { recursive: true, force: true });
+		fs.symlinkSync(path.join(copy, to), again, "junction");
+	}
+	const told = configs.map(config => {
+		const { composite, declaration } = five.getParsedCommandLineOfConfigFile(config, {}, { ...five.sys, onUnRecoverableConfigFileDiagnostic() {} }).options;
+		const json = JSON.parse(translated(five, config).json);
+		const references = five.readConfigFile(config, five.sys.readFile).config.references;
+		return [path.join(copy, path.relative(dir, config)), JSON.stringify({ ...json, compilerOptions: { ...json.compilerOptions, composite, declaration, skipLibCheck: true }, references })];
+	});
+	for (const [file, text] of told) fs.writeFileSync(file, text);
+	const said = run(path.join(seventh, "node_modules/typescript-7/bin/tsc"), "-b", path.join(copy, "tsconfig.json"), "--pretty", "false");
+	fs.rmSync(copy, { recursive: true, force: true });
+	return [...slashes(said).matchAll(/^(\S+)\((\d+),\d+\): error (TS\d+): /gm)].map(([, at, line, code]) => [slashes(path.relative(copy, path.resolve(dir, at))), line, code]);
+}
+
+/** What TypeScript 7.1.2 finds wrong in the project. When that is nothing, no file has an error for 6.0.3 either. */
+function askSeven() {
+	const configs = chain(path.join(dir, "tsconfig.json"));
+	const said = () => [...run(path.join(seventh, "types.mjs"), "--errors", configs[0]).matchAll(/^(\S+):(\d+):\d+ error (TS\d+): /gm)].map(m => m.slice(1));
+	const wrong = configs.length > 1 ? buildSeven(configs) : said();
+	const past = [...files(dir).keys()].filter(f => /\.tsx?$/.test(f) && !f.endsWith(".d.ts"));
+	fs.writeFileSync(process.env.PAST, JSON.stringify(Object.fromEntries(past.map(f => [f, []]))));
+	return new Set(wrong.map(([at, line, code]) => `${at}:${line}: ${code}`));
+}
+
 // Where the declarations of Roblox wait between two projects.
 const own = path.join(temp, "own");
 fs.mkdirSync(own);
@@ -123,6 +180,9 @@ async function build(name, extra) {
 	delete process.env.NODE_ENV;
 	for (const [k, v] of variables) process.env[k] = v;
 	const before = files(dir);
+	fs.writeFileSync(process.env.PAST, "{}");
+	const refused = isSix && hasVersions(dir) ? askSeven() : new Set();
+	if (refused.size > 0) return { wrong: [...refused], warned: [], made: new Map(), removed: [], said: [...refused].join("\n") };
 	const done = await rbxtsc(args);
 	globalThis.Date = realDate;
 	for (const k of Object.keys(process.env)) delete process.env[k];
@@ -131,7 +191,7 @@ async function build(name, extra) {
 	const wrong = new Set();
 	const crashed = /^\s+at .*\(?(node:|file:|.*\.js:\d+)/m.test(said);
 	if (crashed) wrong.add("crash");
-	for (const [, at, line, code, why] of said.matchAll(/^(?:([^\s:]+):(\d+):\d+ - )?error (TS[ @/\w-]+): (.*(?:\n- .*|\nhttps.*|\nSuggestion: .*|\nFull path: .*)*)$/gm)) {
+	for (const [, at, line, code, why] of said.matchAll(/^(?:([^\s:]+):(\d+):\d+ - )?error (TS[ @/\w-]+): (.*(?:\n- .*|\nhttps.*|\nSuggestion: .*|\nFull path: .*|\n(?:Check the package main|Packages are expected|Package declarations|roblox-ts thinks|The path from node_modules) .*)*)$/gm)) {
 		const where = at === undefined ? "" : `${at}:${line}: `;
 		// The reason is JavaScript's own.
 		const told = why.replaceAll("\n", " ").replace(/^(Unable to read Rojo project "[^"]*"): .*/, "$1");
