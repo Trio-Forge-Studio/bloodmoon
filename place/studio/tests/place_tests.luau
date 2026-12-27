@@ -373,6 +373,14 @@ tests["a place that is not as we left it"] = function()
 	-- To remove what is gone already is nothing.
 	local p = w.change({}, { "3" })
 	same({ p.is_lost, #w.failed }, { false, 0 })
+	-- Below what the person took away everything still has its parent.
+	w = world()
+	w.whole(game_of({ class = "Folder", name = "a", { class = "Folder", name = "b", module("m", "1") } }, { class = "ObjectValue", name = "o" }))
+	w.held.of["3"].Parent = nil
+	same(w.held.of["5"].Parent ~= nil, true)
+	same(w.change({ { id = "5", code = "2" } }).is_lost, true)
+	same(w.change({ { id = "9", new = true, parent = "4", class = "Folder", name = "x" } }).is_lost, true)
+	same(w.change({ { id = "6", refs = { Value = "5" } } }).is_lost, true)
 end
 
 tests["something new takes the place of what the person made alike"] = function()

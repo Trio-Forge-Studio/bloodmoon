@@ -156,6 +156,11 @@ function plan.make(studio: Studio, held: Held, packet: types.Packet, whole: Whol
 		return ours ~= nil and ours.parent == instance.Parent
 	end
 
+	-- Below what the person has taken away everything still has its parent, so that alone says nothing.
+	local function is_in_place(at: Instance?): boolean
+		return at ~= nil and (at == studio.game or at:IsDescendantOf(studio.game))
+	end
+
 	local gone: { [Instance]: boolean } = {}
 	local function remove(instance: Instance)
 		local count, foreign = 1, {}
@@ -362,7 +367,7 @@ function plan.make(studio: Studio, held: Held, packet: types.Packet, whole: Whol
 				if not is_new[parent] and not parents[parent] then
 					parents[parent] = true
 					local at = held.of[parent]
-					if at and (at == studio.game or at.Parent) then
+					if at and is_in_place(at) then
 						compare_below(parent, at, true)
 					else
 						p.is_lost = true
@@ -371,7 +376,7 @@ function plan.make(studio: Studio, held: Held, packet: types.Packet, whole: Whol
 				continue
 			end
 			local at = held.of[node.id]
-			if not at or (not at.Parent and at ~= studio.game) then
+			if not at or not is_in_place(at) then
 				p.is_lost = true
 			elseif node.class then
 				table.insert(p.steps, {
@@ -395,6 +400,13 @@ function plan.make(studio: Studio, held: Held, packet: types.Packet, whole: Whol
 	for _, node in packet.nodes do
 		if next(node.refs) ~= nil then
 			table.insert(p.refs, node)
+			if not whole then
+				for _, id in node.refs do
+					if held.of[id] and not is_in_place(held.of[id]) then
+						p.is_lost = true
+					end
+				end
+			end
 			if not has_step[node.id] and next_held.of[node.id] and has_other_refs(next_held, node) then
 				p.changed += 1
 			end
