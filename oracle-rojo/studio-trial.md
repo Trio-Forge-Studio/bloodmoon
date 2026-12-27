@@ -18,4 +18,4 @@ script makes and measures everything; this is what the person does, each when th
 12. In Studio's plugin manager, take back what was allowed to BloodmoonTrial. That is all the script cannot put back.
 
 `--only edits,hand` does these parts alone, and `--minutes 15` ends it after that time: the top of the script says more.
-`node oracle-rojo/studio-place.mjs FILE.rbxl --name NAME --play 1` plays a place and saves what it prints between two marks.
+`node oracle-rojo/studio-place.mjs FILE.rbxl --name NAME --play 1` plays a place and saves what it prints between two marks, without a click.

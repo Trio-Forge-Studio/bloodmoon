@@ -16,6 +16,7 @@ local quick, began = 0, os.clock()
 while (quick < 30 or os.clock() - began < 3) and os.clock() - began < 30 do
 	quick = if task.wait() < 0.05 then quick + 1 else 0
 end
+--@RUN@
 if mode ~= "none" then
 	print("[place] starts", mode)
 	local is_done, why = pcall(function()

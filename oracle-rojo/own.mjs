@@ -2,7 +2,8 @@
 // Holds `PROGRAM serve` to what `docs/studio.md` promises our own plugin: talks to it as that does, saves files, and looks at
 // each packet and at what the terminal says. With NAMEs only those cases. Lune reads the models, if it is on the PATH.
 // It runs in the merge queue, so nothing here fails because the machine is slow: what has to come is waited for as long
-// as `LONG`, and a fixed wait is only there to see something that must not come.
+// as `LONG`, and a fixed wait is only there to see something that must not come. What is saved while the program is stopped
+// for a moment is one change: a case that counts changes waits for each before it saves again, and saves with `put`.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -42,6 +43,15 @@ function put(home, files) {
 		const to = path.join(home, name);
 		fs.mkdirSync(path.dirname(to), { recursive: true });
 		fs.writeFileSync(to, typeof text === "string" ? text : JSON.stringify(text));
+	}
+}
+
+/** Saves `files` in `home` as editors do that write a new file and give it the name: nobody ever finds half of one. */
+function putWhole(home, files) {
+	for (const [name, text] of Object.entries(files)) {
+		put(`${home}.new`, { file: text });
+		fs.mkdirSync(path.dirname(path.join(home, name)), { recursive: true });
+		fs.renameSync(path.join(`${home}.new`, "file"), path.join(home, name));
 	}
 }
 
@@ -109,16 +119,27 @@ class Own extends Served {
 
 	stop() {
 		super.stop();
-		fs.rmSync(this.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+		for (const home of [this.home, `${this.home}.new`]) fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 	}
 
 	put(files) {
-		put(this.home, files);
+		putWhole(this.home, files);
+	}
+
+	/** Saves `files`, and waits until that is change `number`. */
+	async change(number, files) {
+		this.put(files);
+		await this.until(async () => open((await this.ask("GET", "/bloodmoon/tree")).body).number >= number, `change ${number} does not come`);
+	}
+
+	/** An answer may take as long as all else. */
+	raw(bytes) {
+		return super.raw(bytes, LONG);
 	}
 
 	async until(holds, why) {
 		for (const until = performance.now() + LONG; ; await sleep(5)) {
-			const got = holds();
+			const got = await holds();
 			if (got) return got;
 			if (this.isOver) throw new Error("it has ended");
 			if (performance.now() > until) throw new Error(why);
@@ -241,9 +262,10 @@ const CASES = {
 		same(printed.map(line => line.split(/\s+/).join(" ")), ["Folder 0.5 <Color3(1, 0, 0)>", "Folder true true", "Part true <Color3(1, 0, 0)> <Vector3(1, 2, 3)>", "UnionOperation 3 2"]);
 	},
 	async "a change of code, and what Studio says of it"(s) {
-		await sleep(QUIET);
-		const before = s.said;
+		await s.hears("shows what is served.\n");
 		await s.tree();
+		await s.hears("Lighting.Technology");
+		const before = s.said;
 		await s.follow(0);
 		s.put({ "src/a.luau": "return 'é'" });
 		const { nodes, model, removed, number } = await s.next();
@@ -265,10 +287,7 @@ const CASES = {
 		s.put({ "src/a.luau": "return 'x'" });
 		await s.next();
 		s.socket.close();
-		for (const text of ["2", "3", "4"]) {
-			s.put({ "src/a.luau": `return ${text}` });
-			await sleep(QUIET);
-		}
+		for (const text of ["2", "3", "4"]) await s.change(Number(text), { "src/a.luau": `return ${text}` });
 		await s.follow(1);
 		for (const text of ["2", "3", "4"]) same((await s.next()).nodes[0].source, `return ${text}`);
 		await s.follow(s.number);
@@ -293,7 +312,8 @@ const CASES = {
 		same(Object.values(heard[0].body.messages[0].updated)[0].changedProperties, { Source: { String: "return 'both'" } });
 	},
 	async "strangers and noise"(s) {
-		const good = { Upgrade: "websocket", Connection: "Upgrade", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==" };
+		// With `close`, as an answer that leaves the connection open is only known to be over after `LONG`.
+		const good = { Upgrade: "websocket", Connection: "Upgrade, close", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==" };
 		for (const headers of [{ Host: "evil.com" }, { Origin: "http://evil.com" }, { Origin: "null" }, { Host: undefined }]) {
 			for (const at of ["/bloodmoon", "/bloodmoon/tree", `/bloodmoon/changes?session=${s.hello.session}&after=0`]) {
 				const { status, body } = await s.ask("GET", at, { headers: { ...good, ...headers } });
@@ -301,6 +321,7 @@ const CASES = {
 			}
 		}
 		const at = `/bloodmoon/changes?session=${s.hello.session}&after=0`;
+		same((await s.ask("GET", at, { headers: good })).status, 101);
 		for (const query of ["", "?", "?session=", "?after=0", `?session=${s.hello.session}&after=-1`, `?session=${s.hello.session}&after=${"9".repeat(40)}`]) {
 			same((await s.ask("GET", `/bloodmoon/changes${query}`, { headers: good })).status, 400);
 		}
@@ -333,21 +354,23 @@ const CASES = {
 	async "the packets lead to the tree, whatever is saved"(s) {
 		await s.tree();
 		await s.follow(0);
+		// Here files are also saved in place, and read when half of one is there.
+		const save = files => (below(2) ? s.put(files) : put(s.home, files));
 		// The same numbers each time.
 		let seed = 7;
 		const below = n => (seed = (Math.imul(seed, 48271) >>> 0) % 2147483647) % n;
 		const project = FILES["default.project.json"];
 		const steps = [
-			() => s.put({ [`src/${"abc"[below(3)]}.luau`]: `return ${below(1000)}` }),
-			() => s.put({ [`src/deep${below(2)}/${"xy"[below(2)]}.server.luau`]: `print(${below(1000)})` }),
-			() => s.put({ [`src/deep${below(2)}/init.luau`]: `return ${below(1000)}` }),
+			() => save({ [`src/${"abc"[below(3)]}.luau`]: `return ${below(1000)}` }),
+			() => save({ [`src/deep${below(2)}/${"xy"[below(2)]}.server.luau`]: `print(${below(1000)})` }),
+			() => save({ [`src/deep${below(2)}/init.luau`]: `return ${below(1000)}` }),
 			() => fs.rmSync(path.join(s.home, `src/deep${below(2)}`), { recursive: true, force: true }),
 			() => fs.rmSync(path.join(s.home, `src/deep${below(2)}/init.luau`), { force: true }),
-			() => s.put({ "src/box.model.json": { ClassName: "Model", Children: Array.from({ length: below(4) }, (_, i) => ({ Name: `v${below(2) + i}`, ClassName: "StringValue", Properties: below(3) ? { Value: String(below(9)) } : {} })) } }),
-			() => s.put({ "src/a.meta.json": below(2) ? { ignoreUnknownInstances: below(2) === 1, attributes: { n: `x${below(5)}`, Rojo_Id: "a" } } : {} }),
-			() => s.put({ "src/link.model.json": { ClassName: "ObjectValue", Attributes: below(2) ? { Rojo_Target_Value: { String: "a" } } : {} } }),
-			() => s.put({ "src/union.model.json": { ClassName: "UnionOperation", Properties: { ChildData: { BinaryString: Buffer.from(String(below(5))).toString("base64") } }, Children: [{ Name: "in", ClassName: "Folder" }] } }),
-			() => s.put({ "default.project.json": { ...project, tree: { ...project.tree, Lighting: { $properties: below(3) ? { TimeOfDay: `${10 + below(9)}:00:00` } : {} }, ...(below(2) ? { SoundService: {} } : {}) } } }),
+			() => save({ "src/box.model.json": { ClassName: "Model", Children: Array.from({ length: below(4) }, (_, i) => ({ Name: `v${below(2) + i}`, ClassName: "StringValue", Properties: below(3) ? { Value: String(below(9)) } : {} })) } }),
+			() => save({ "src/a.meta.json": below(2) ? { ignoreUnknownInstances: below(2) === 1, attributes: { n: `x${below(5)}`, Rojo_Id: "a" } } : {} }),
+			() => save({ "src/link.model.json": { ClassName: "ObjectValue", Attributes: below(2) ? { Rojo_Target_Value: { String: "a" } } : {} } }),
+			() => save({ "src/union.model.json": { ClassName: "UnionOperation", Properties: { ChildData: { BinaryString: Buffer.from(String(below(5))).toString("base64") } }, Children: [{ Name: "in", ClassName: "Folder" }] } }),
+			() => save({ "default.project.json": { ...project, tree: { ...project.tree, Lighting: { $properties: below(3) ? { TimeOfDay: `${10 + below(9)}:00:00` } : {} }, ...(below(2) ? { SoundService: {} } : {}) } } }),
 		];
 		for (let i = 0; i < 120; i++) {
 			for (let k = below(3); k >= 0; k--) steps[below(steps.length)]();

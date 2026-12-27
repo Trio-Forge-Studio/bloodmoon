@@ -1,6 +1,7 @@
-// node oracle-rojo/studio-place.mjs FILE.rbxl --name NAME [--play run|1|2] [--save FILE] [--minutes 5]
+// node oracle-rojo/studio-place.mjs FILE.rbxl --name NAME [--play run|1|2 | --run LUAU] [--blocks 1] [--save FILE] [--minutes 5]
 // Opens a copy of the place in a Studio of its own, on Windows or macOS, waits until its Output has `=== NAME BEGIN ===` and, on a
-// later line, `=== NAME END ===`, and saves what is between. `--play` starts Run mode, or a playtest with so many players.
+// later line, `=== NAME END ===`, and saves what is between, with the first errors of the Output. `--play` starts Run mode, or a
+// playtest with so many players, and `--run` does what the command bar does. `--blocks 2` waits for two such blocks in one window.
 // Where a script cannot start that, it says to the person what to press. Studio is ended after it, and no other window is touched.
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -14,8 +15,9 @@ const option = (name, otherwise) => (args.includes(`--${name}`) ? args[args.inde
 const [name, play, minutes] = [option("name"), option("play", "none"), Number(option("minutes", "5"))];
 const [from, to] = [`=== ${name} BEGIN ===`, `=== ${name} END ===`];
 if (!args[0] || !name || !/^(none|run|[1-8])$/.test(play) || !(minutes > 0)) {
-	throw new Error("usage: node oracle-rojo/studio-place.mjs FILE.rbxl --name NAME [--play run|1|2] [--save FILE] [--minutes 5]");
+	throw new Error("usage: node oracle-rojo/studio-place.mjs FILE.rbxl --name NAME [--play run|1|2 | --run LUAU] [--blocks 1] [--save FILE] [--minutes 5]");
 }
+const count = Number(option("blocks", "1"));
 const save = path.resolve(option("save", `${path.basename(args[0], path.extname(args[0]))}.txt`));
 const PRESS = {
 	run: "Press F8, which runs the place without a player.",
@@ -49,17 +51,25 @@ function linesOf(file) {
 	return lines.map(line => line.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z,[^[]*\[FLog::\w+\] ?/, "").trimEnd());
 }
 
-/** The lines after the first mark, and whether the second came. */
-function block(lines) {
-	const first = lines.findIndex(line => line.includes(from));
-	if (first < 0) return { lines: [], isWhole: false };
-	const last = lines.findIndex((line, i) => i > first && line.includes(to));
-	return { lines: lines.slice(first + 1, last < 0 ? undefined : last), isWhole: last >= 0 };
+/** The lines between the marks, and whether as many blocks came as are waited for. */
+function between(all) {
+	const lines = [];
+	let [isIn, ended] = [false, 0];
+	for (const line of all) {
+		if (ended === count) break;
+		if (line.includes(from)) isIn = true;
+		else if (isIn && line.includes(to)) [isIn, ended] = [false, ended + 1];
+		else if (isIn && line !== "") lines.push(line);
+	}
+	return { lines, isWhole: ended === count };
 }
+
+/** The first errors that Studio's own logs have, which are red in the Output. */
+const errors = () => logs().flatMap(file => fs.readFileSync(file, "utf8").split(/\r?\n/).filter(line => line.includes("[FLog::Error]")).slice(0, 10)).map(line => line.replace(/^.*?\[FLog::Error\] ?/, ""));
 
 const place = at(`${mark}.rbxl`);
 fs.copyFileSync(args[0], place);
-fs.writeFileSync(at("start.luau"), fs.readFileSync(path.join(import.meta.dirname, "studio-trial", "place.luau"), "utf8").replace("@MODE@", play));
+fs.writeFileSync(at("start.luau"), fs.readFileSync(path.join(import.meta.dirname, "studio-trial", "place.luau"), "utf8").replace("@MODE@", play).replace("--@RUN@", () => option("run", "")));
 const output = at("output.log");
 // Several players have a Studio each.
 await roomForStudio(play > 1 ? 6 : 4);
@@ -75,10 +85,10 @@ while (Date.now() - began < minutes * 60000 && !studio.failed) {
 	const isOver = studio.isOver;
 	const own = linesOf(output);
 	const theirs = logs().map(linesOf);
-	found = block(own);
+	found = between(own);
 	// A log cuts long lines, and the output file is late: so that one gets a moment more.
 	if (found.isWhole) break;
-	const other = theirs.map(block).find(b => b.isWhole);
+	const other = theirs.map(between).find(b => b.isWhole);
 	if (other) {
 		seen ??= Date.now();
 		if (Date.now() - seen > 8000 || isOver) {
@@ -96,7 +106,8 @@ while (Date.now() - began < minutes * 60000 && !studio.failed) {
 	}
 	if (isOver) break;
 }
-if (found?.lines.length) fs.writeFileSync(save, `${found.lines.join("\n")}\n`);
+const red = errors();
+if (found?.lines.length || red.length) fs.writeFileSync(save, `${[...(found?.lines ?? []), ...(red.length ? ["", "Errors:", ...red] : [])].join("\n")}\n`);
 const seconds = Math.round((Date.now() - began) / 1000);
 if (found?.isWhole) console.log(`${found.lines.length} lines are in ${save}, after ${seconds} seconds.`);
 else console.error(`After ${seconds} seconds ${studio.failed ?? (studio.isOver ? "Studio has ended" : "the time is up")}, and ${found?.lines.length ? `only the beginning came, which is in ${save}` : `${from} did not come`}.`);
