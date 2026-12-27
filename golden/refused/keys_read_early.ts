@@ -36,3 +36,11 @@ declare const g: T3; export const h: 0 = g; type T3 = [...T4]; type T4 = [T5, 1]
 declare const g: T3; export const h: 0 = g; type T3 = [...T4]; type T4 = [T3, 1];
 export const ok: T3 = [1, 4, 5]; type T3 = [...T4, 5]; type T4 = [number, 4];
 export const bad: T3 = ["a", "b", 5]; type T3 = [...T4, 5]; type T4 = [number, 4];
+export const k: Key = "size"; export const n: Key = 0; type Pair = [number, 4]; type Key = keyof Pair;
+export const k: Key = "none"; type Pair = [number, 4]; type Key = keyof Pair;
+declare const g: T3; export const h: { x: 1 } = g; type T4 = [number, 4]; type T3 = keyof T4;
+declare const g: T3; export const h: 0 = g; type T4 = string[]; type T3 = keyof T4;
+export function f(k: T3): 0 { if (k) { return k; } return 0; } type T4 = [number, 4]; type T3 = keyof T4;
+export const ok: T3 = [1, 4, 5]; type T4 = [number, 4]; type T3 = [...T4, 5];
+export const bad: T3 = ["a", 4, 5]; type T4 = [number, 4]; type T3 = [...T4, 5];
+declare const g: T3; export const h: 0 = g; type T4 = [a: 1, b?: 2]; type T3 = [0, ...T4];
