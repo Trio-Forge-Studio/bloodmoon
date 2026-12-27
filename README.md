@@ -409,7 +409,7 @@ build, then memory.
   gain either. `past_of` alone was not timed. With several cores #494 runs it beside the check. The branch is `speed-shape-scan`.
   **Taken up again, 2026-12-27, #623**, counted by `instructions:u` on 40f4a876, one core, GitHub's programs: small -0.66 %, small with Flamework
   -0.62, medium -0.83, medium with Flamework -0.78, large -0.94, same Luau. 18 pairs by the clock could not show that.
-  On `main` since 394a9f04. The same random edits by it and by the `main` before it, each over its own last build, gave the same on 9 projects of 40 to
+  On `main` since 394a9f04. The same random edits by it and by the `main` before it, each over its own last build, gave the same on 8 projects of 40 to
   80 steps and the 58 golden ones. Both need a first build of their own for that: over a copy of the other's folder the next build is a whole one, which
   orders the members of a union otherwise in a project with Flamework, as is known.
 - Binding in a full build, large, one core, by samples: 152 ms, of which imports 39. Working out what an import means once instead of
