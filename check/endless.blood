@@ -14,64 +14,59 @@ pub struct Climb {
 
 /// Reports the evaluation that reached the limit, by the types that stand three times among those being evaluated.
 pub fn Checker.endless(mut c: Checker) -> u32 {
-    let names = c.circling_names(c.ops.stack)
+    let names = c.circling_names()
     if names.len() == 0 { return c.too_deep() }
-    c.tell_endless(names)
-    ERROR
-}
-
-priv fn Checker.tell_endless(mut c: Checker, names: Vec<str>) {
     c.ops.too_deep += 1
-    if names.len() == 0 {
-        c.report(c.site, 2589, "Type instantiation is excessively deep and possibly infinite.")
-    } else if names.len() == 1 {
+    if names.len() == 1 {
         c.report(c.site, 5114, "Instantiations of type '${names[0]}' appear infinitely circular.")
     } else {
         let all = std.text.join(["'$n'" for n in names], ", ")
-        c.report(c.site, 5115, "Instantiations of the following types appear infinitely circular: $all")
+        c.report(c.site, 5115, "Instantiations of the following types appear infinitely circular: $all.")
     }
+    ERROR
 }
 
-/// How often the bases of `ty` are being worked out, one inside the other.
-pub fn Checker.climbs_on(c: Checker, ty: u32) -> u64 {
-    let n: u64 = 0
+/// Whether the bases of `ty`, which are being worked out, begin again when all its members are asked for now, as in
+/// `class Person extends Keyed<Person>` with `Keyed<T> extends Model<keyof T>`. Not while they are only read, and not
+/// without a type being evaluated since, of which there can only be so many.
+pub fn Checker.begins_again(c: Checker, ty: u32) -> bool {
+    let from: Option<u64> = .None
     for l in c.ops.climbs {
-        if l.ty == ty { n += 1 }
+        if l.ty == ty { from = l.filling }
     }
-    n
+    let .Some(n) = from else { return false }
+    c.ops.stack.len() > n
 }
 
-/// Whether `ty`, whose bases are being worked out and which is now asked for all its members, needs them to know
-/// what its bases take: `class Person extends Keyed<Person>` with `Keyed<T> extends Model<keyof T>`. TypeScript 7.1
-/// begins again then, until it is too deep, and this says so at once. 5.9.3 went on with the members written in it.
-pub fn Checker.starts_over(mut c: Checker, ty: u32) -> bool {
-    let .Some(first) = c.ops.climbs.find_index({ l => l.ty == ty }) else { return false }
-    let .Some(from) = c.ops.climbs[first].filling else { return false }
-    if c.ops.starters.contains(ty) { return true }
-    // What waited is worked out on a stack of its own.
-    if c.ops.stack.len() <= from { return false }
-    for i in first..c.ops.climbs.len() { let _ = c.ops.starters.insert(c.ops.climbs[i].ty) }
-    // What stands on the stack since then would come again and again.
-    let stack = c.ops.stack.clone()
-    let round = stack.len() - from
-    while stack.len() < MAX_DEPTH { stack.push(stack[stack.len() - round]) }
-    c.tell_endless(c.circling_names(stack))
-    true
+/// Asks `ty` for all its members, if its bases are being worked out: to be compared it needs to know what calls it.
+pub fn Checker.meet_climbing(mut c: Checker, a: syntax.Ast, ty: u32) {
+    if c.ops.climbs.any({ l => l.ty == ty }) { let _ = c.prop_names(a, ty) }
 }
 
-/// The names of the types that stand three times in `stack`, in the order in which each came up for the third time:
-/// TypeScript's `getCircularTypeNames`.
-priv fn Checker.circling_names(c: Checker, stack: Vec<u32>) -> Vec<str> {
+/// Works out what the interface `sym` extends where it is declared, if it is given to a base itself.
+pub fn Checker.meet_given_itself(mut c: Checker, a: syntax.Ast, sym: u32) {
+    let own = c.instance_of(a, sym)
+    for base in c.bases_of(a, sym, c.formal(a, sym)) {
+        let .Ref { args, .. } = c.t.kinds[base] else { continue }
+        if !args.contains(own) { continue }
+        let _ = c.prop_names(a, own)
+        return
+    }
+}
+
+/// The names of the types that stand three times among those being evaluated, in the order in which each came up for
+/// the third time: TypeScript's `getCircularTypeNames`.
+priv fn Checker.circling_names(c: Checker) -> Vec<str> {
     let counts: Map<u32, u64> = Map.new()
     let out: Vec<str> = []
-    for id in stack {
+    for id in c.ops.stack {
         let n = (counts.lookup(id) ?? 0) + 1
         counts.insert(id, n)
         if n != 3 { continue }
         let sym = c.named_by(id)
         if sym == NO_SYM { continue }
         let name = c.b.syms[sym].name.clone()
-        if !out.contains(name) { out.push(name) }
+        if name != "" && !out.contains(name) { out.push(name) }
     }
     out
 }

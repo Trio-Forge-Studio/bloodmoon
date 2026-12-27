@@ -347,11 +347,12 @@ priv fn Checker.read_bases(mut c: Checker, a: syntax.Ast, sym: u32) {
 /// As in TypeScript 7.1, it has only those written in it then, and what needs all of them never ends.
 pub fn Checker.bases_for(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>, self_ty: u32) -> Vec<u32> {
     if c.meets_extending(sym) { return [] }
-    let around = c.climbs_on(self_ty)
-    if around > 0 {
-        c.ops.looped += 1
-        // Its members are put together once more all the same, which is what TypeScript is left with.
-        if around > 1 || !c.starts_over(self_ty) { return [] }
+    let around = c.ops.climbs.any({ l => l.ty == self_ty })
+    if around { c.ops.looped += 1 }
+    if c.ops.refilled.len() > 0 && c.ops.refilled.lookup((self_ty, sym)) is .Some(known) { return known }
+    if around {
+        if !c.begins_again(self_ty) { return [] }
+        let _ = c.ops.starters.insert(self_ty)
     }
     c.ops.climbs.push(Climb { ty: self_ty })
     // What waits for the bases may ask for the members of `self_ty` too.
@@ -360,6 +361,8 @@ pub fn Checker.bases_for(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>
     c.ops.climbs[c.ops.climbs.len() - 1].filling = .Some(c.ops.stack.len())
     let out = c.bases_of(a, sym, args)
     c.ops.climbs.truncate(c.ops.climbs.len() - 1)
+    // Those of the first time around are the last to be kept.
+    if c.ops.starters.len() > 0 && c.ops.starters.contains(self_ty) { c.ops.refilled.insert((self_ty, sym), out.clone()) }
     c.end_basing(a)
     out
 }
