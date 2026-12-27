@@ -317,3 +317,96 @@ test "a let of another file that is exported again is said of" {
         ] { assert project_says([state.clone(), ("a", text)])? == "" }
     }
 }
+
+test "a function that is used above its declaration is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let below = "function helper() { return 1; }"
+        assert tells(l, MISCOMPILED, [
+            "use(helper()); $below",
+            "use(helper); $below",
+            "use({ helper }); $below",
+            "use({ run: helper }); $below",
+            "game.Close.Connect(helper); $below",
+            "numbers.map(helper); $below",
+            "const other = helper; use(other); $below",
+            "export default helper; $below",
+            "if (numbers.size() > 0) { use(helper()); } $below",
+            "for (const n of numbers) { use(n, helper()); } $below",
+            "const all = numbers.size() > 0 && helper(); use(all); $below",
+            "for (const n of numbers) { use(helper(), n); $below }",
+            "function f() { return helper(); $below }",
+            "function f(n: number) { switch (n) { case 1: use(helper()); $below } }",
+            "namespace N { export const one = helper(); $below }",
+            "class Box { static one = helper(); } use(Box); $below",
+            "class Box { static { use(helper()); } } use(Box); $below",
+            "class Box extends made() {} function made() { return class {}; } use(Box);",
+            "const one = (() => helper())(); use(one); $below",
+            "use(helper()); async function helper() { return 1; }",
+            "use(helper()); function* helper() { yield 1; }",
+            "use(helper()); function helper(): number; function helper(n: number): number; function helper(n?: number) { return n ?? 1; }",
+            "use(helper()); export function helper() { return 1; }"
+        ], [
+            "$below use(helper());",
+            "const run = () => helper(); $below run();",
+            "function run() { return helper(); } $below run();",
+            "class Box { one = helper(); two() { return helper(); } constructor() { helper(); } } $below new Box();",
+            "game.Close.Connect(() => helper()); $below",
+            "use({ run: () => helper(), go() { return helper(); } }); $below",
+            "type Made = ReturnType<typeof helper>; const one: Made = 1; use(one); $below",
+            "export { helper }; $below",
+            "interface Own { run: typeof helper } const own: Own | undefined = undefined; use(own); $below",
+            "$below { use(helper()); } function other() {} use(other);",
+            "declare function helper(): number; use(helper());",
+            "async function start() { await Promise.resolve(); helper(); } start(); $below"
+        ])
+        assert said_of(l, MISCOMPILED, "use(helper());\n\n$below").contains("declared on line 10,")
+    }
+}
+
+test "a call that uses a function declared below it is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let below = "function helper() { return 1; }"
+        assert tells(l, MISCOMPILED, [
+            "function start() { return helper(); } start(); $below",
+            "function start() { use(helper); } start(); $below",
+            "const start = () => helper(); start(); $below",
+            "const start = function () { helper(); }; start(); $below",
+            "function start() { next(); } function next() { helper(); } start(); $below",
+            "class Box { one = helper(); } use(new Box()); $below",
+            "class Box { constructor() { helper(); } } use(new Box()); $below",
+            "class Box {} class Other extends Box { one = helper(); } use(new Other()); $below",
+            "function start() { helper(); } if (numbers.size() > 0) { start(); } $below",
+            "function start() { helper(); } for (const n of numbers) { use(n); start(); } $below",
+            "function start() { let n = 1; if (numbers.size() > 0) { n = 2; } return helper() + n; } start(); $below",
+            "function start() { if (helper() > 0) return 1; return 2; } start(); $below",
+            "function start() { return { one: [helper()] }; } start(); $below",
+            "async function start() { helper(); await Promise.resolve(); } start(); $below",
+            // One for each function and place.
+            "function start() { helper(); helper(); } start(); start(); $below",
+            "function start() { helper(); } start(); use(1); start(); $below"
+        ], [
+            "function start() { return helper(); } $below start();",
+            "function start() { if (numbers.size() > 0) { helper(); } } start(); $below",
+            "function start() { if (numbers.size() > 0) return 0; return helper(); } start(); $below",
+            "function start() { return numbers.size() > 0 && helper(); } start(); $below",
+            "function start() { return numbers.size() > 0 ? helper() : 1; } start(); $below",
+            "function start() { for (const n of numbers) { use(n, helper()); } } start(); $below",
+            "function start() { try { helper(); } catch {} } start(); $below",
+            "async function start() { await Promise.resolve(); helper(); } start(); $below",
+            "async function start() { const one = await Promise.resolve(1); use(one, helper()); } start(); $below",
+            "function* start() { yield helper(); } start(); $below",
+            "function start() { helper(); } task.spawn(start); pcall(start); $below",
+            "function start() { game.Close.Connect(() => helper()); } start(); $below",
+            "function start() { numbers.forEach(() => helper()); } start(); $below",
+            "function start(n = helper()) { use(n); } start(1); $below",
+            "class Box { one = () => helper(); two() { helper(); } } use(new Box()); $below",
+            "function later() { start(); } function start() { helper(); } $below later();"
+        ])
+        let said = said_of(l, MISCOMPILED, "function start() {\nhelper(); }\nstart();\n$below")
+        assert said.starts_with("The call on line 10 ") && said.contains("makes helper, which is declared on line 11,")
+        // The first one fails, so that nothing comes to the second.
+        assert counts(l, MISCOMPILED, ["start(); function start() { helper(); } $below"]) == [1]
+    }
+}

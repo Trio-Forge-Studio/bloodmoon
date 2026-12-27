@@ -309,6 +309,8 @@ it goes wrong each time that it runs.
 
 | Code | In Luau | Instead |
 |---|---|---|
+| A function that is used above its declaration: called, passed on or put in an object, in code that runs before it | the function is nil there | The declaration above its first use |
+| The same through a function that is called first: `start(); function helper() {}`, where `start` calls `helper` | `helper` is nil in that call | `helper` above the call of `start` |
 | `Fast.Name.upper()`, where `Fast` is a `const enum` | an error: there is no table `Fast` | `(Fast.Name as string).upper()`, which `--fix` writes |
 | `enum Kind { First = f(), Second = First + 1 }` | `First` is nil: a member is only in the table of its enum | `Second = Kind.First + 1`, which `--fix` writes |
 | An exported `namespace A` with only types, before the class, `const` or enum `A` of the same namespace | `A` is exported before its value is made, and is nil | The namespace below the value |
@@ -320,6 +322,10 @@ it goes wrong each time that it runs.
 | `thing.run = function () { return this.value; }` | an error: such a function gets no `this` | `return thing.value`, or a method where the object is made |
 | `(typeIs as (v: unknown, name: string) => boolean)(...)`, also `typeOf`, `classIs` and `identity` | an error: there is no function of that name | The call without a cast |
 | `import Id = Types.Id`, where `Types` holds only types or is a `const enum` | the whole file fails to load | `type Id = Types.Id`, which `--fix` writes where the type takes no other types |
+
+The rule is quiet where the code may be right. For a function that is used too early, it only looks where the use runs each
+time. So it does not see a function that is called by another one behind an `if`, a `return` or an `await`, in a `try`, as a method,
+or by what it was passed to, as in `task.spawn(start)` and `list.forEach(start)`. Nor does it look into other files.
 
 ### `bloodmoon/no-needless-comparator`
 
