@@ -39,6 +39,7 @@ const FACTS = {
 	'text.find("a", 1, true)[0] !== undefined': 'expect("ba".find("a", 1, true)[0]).toBe(2); expect("b".find("a", 1, true)[0]).toBe(undefined);',
 	'text.match("^%s*(.-)%s*$")[0]': 'expect("  a b ".match("^%s*(.-)%s*$")[0]).toBe("a b");',
 	"text.sub(1, 1)": 'expect("abcd".sub(1, 1)).toBe("a"); expect("abcd".sub(1, 3)).toBe("abc");',
+	'for (const [word] of text.gmatch("%S+")) words.push(tostring(word))': 'const words = new Array<string>(); for (const [word] of "  a b ".gmatch("%S+")) words.push(tostring(word)); expect(words).toEqual(["a", "b"]);',
 	'text.match("a+")[0] !== undefined': 'expect("baa".match("a+")[0]).toBe("aa");',
 	"tonumber(text)": 'expect(tonumber("x")).toBe(undefined); expect(tonumber("4")).toBe(4);',
 	"tostring(x)": 'expect(tostring(3)).toBe("3");',
@@ -77,12 +78,12 @@ const blocks = [...skill.matchAll(/^```(\w+)\n(.*?)^```$/gms)].map(([, language,
 const of = language => blocks.filter(b => b.language === language).map(b => b.text);
 
 try {
-	const [config, lintAndFormat, flamework] = of("json").map(text => JSON.parse(text));
+	const [config, lintAndFormat, rojo, flamework] = of("json").map(text => JSON.parse(text));
 	config.compilerOptions = { ...config.compilerOptions, jsx: "react", jsxFactory: "React.createElement", jsxFragmentFactory: "React.Fragment" };
 	write("tsconfig.json", JSON.stringify(config));
-	write("package.json", JSON.stringify({ name: "moon-game", private: true, devDependencies: { "@rbxts/compiler-types": "3.0.0-types.0", "@rbxts/types": "1.0.965", "@rbxts/jest-globals": "3.21.0-ts.1", "@rbxts/react": "17.3.13-ts.1", "@flamework/core": "1.3.2" } }));
-	const scopes = Object.fromEntries(["@rbxts", "@rbxts-js", "@flamework"].map(s => [s, { $path: `node_modules/${s}` }]));
-	write("default.project.json", JSON.stringify({ name: "moon-game", tree: { $className: "DataModel", ServerScriptService: { TS: { $path: "out/server" } }, ReplicatedStorage: { TS: { $path: "out/shared" }, rbxts_include: { $path: "include", node_modules: { $className: "Folder", ...scopes } } } } }));
+	write("package.json", JSON.stringify({ name: "moon-game", private: true, devDependencies: { "@rbxts/compiler-types": "3.0.0-types.0", "@rbxts/types": "1.0.965", "@rbxts/jest-globals": "3.21.0-ts.1", "@rbxts/react": "17.3.13-ts.1", "@rbxts/react-roblox": "17.3.13-ts.1", "@flamework/core": "1.3.2" } }));
+	write("default.project.json", JSON.stringify(rojo));
+	write("src/client/main.client.tsx", 'import React from "@rbxts/react";\nimport { createRoot } from "@rbxts/react-roblox";\n\nconst player = game.GetService("Players").LocalPlayer;\ncreateRoot(player.WaitForChild("PlayerGui")).render(<screengui />);\n');
 	write("src/shared/moon.ts", 'export function createMoon() {\n  const moon = new Instance("Part");\n  moon.Anchored = true;\n  return moon;\n}\n');
 	write("src/shared/moon.spec.ts", 'import { expect, it } from "@rbxts/jest-globals";\nimport { createMoon } from "./moon";\n\nit("hangs in the air", () => {\n  expect(createMoon().Anchored).toBe(true);\n});\n');
 	write("src/server/main.server.ts", 'import { createMoon } from "../shared/moon";\n\ncreateMoon().Parent = game.GetService("Workspace");\n');
@@ -108,6 +109,13 @@ try {
 	}
 	for (const name of ["game.rbxl", "sourcemap.json"]) assert.ok(fs.statSync(path.join(dir, name)).size > 0, name);
 	console.log(`skill: ${commands.size} commands work`);
+
+	write("release.project.json", JSON.stringify({ ...rojo, globIgnorePaths: ["**/*.spec.luau"] }));
+	run("pack release.project.json -o release.rbxlx");
+	run("pack -o whole.rbxlx");
+	const names = file => fs.readFileSync(path.join(dir, file), "utf8").includes("moon.spec");
+	assert.deepEqual([names("release.rbxlx"), names("whole.rbxlx")], [false, true], "the specs are only left out of the release");
+	fs.rmSync(path.join(dir, "release.project.json"));
 
 	write("bloodmoon.json", JSON.stringify(lintAndFormat));
 	run("lint");
