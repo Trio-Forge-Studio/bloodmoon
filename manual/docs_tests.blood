@@ -1,0 +1,149 @@
+namespace manual
+
+/// Pages of our own, so that a test says nothing of what the site has today.
+priv fn few() -> Vec<Page> {
+    [
+        Page { group: "Start", name: "install", label: "Install it", title: "Install Bloodmoon", about: "How to install.", brief: "", text: "Run `npm install`.\n\n```sh\n# not a heading\nnpm install\n```\n\n## Update\n\nA newer version of the package.\n\n### On Windows\n\nClose the editor first.\n\n## Remove\n\nTake it out again.\n" }
+        Page { group: "Commands", name: "commands/lint", label: "lint", title: "Find mistakes", about: "All about lint.", brief: "Find mistakes", text: "It has rules.\n\n## Rules for Roblox\n\n| Rule | About |\n| - | - |\n| `roblox-ts/lua-truthiness` | `0` as a condition |\n| `roblox-ts/no-null` | `null` |\n\n## Options\n\n- `--fix`: fixes the package\n- `--json`: for other\n  programs\n" }
+        Page { group: "Help", name: "errors", label: "Errors", title: "Error messages", about: "Every error.", brief: "", text: "Such as `TS2322`, `TS2345` or others, one at each line of your code, with the place marked under it. Start with the first one, since the ones after it are often gone with it.\n\n## Type '…' is not assignable\n\n```text\nerror TS2322: Type 'string' is not assignable to type 'number'.\n```\n\n`TS2322` is a wrong type.\n\n## Update\n\nOne.\n\n## Update\n\nTwo.\n" }
+        Page { group: "Help", name: "settings/lint", label: "Settings of lint", title: "Settings of lint", about: "The section lint.", brief: "", text: "Nothing yet.\n" }
+    ]
+}
+
+priv fn ask(args: Vec<str>) -> Answer { answer(few(), args, "1.2.3 (roblox-ts 3)") }
+
+test "docs lists the pages in their groups, with what is short where the site has it" {
+    let said = ask([])
+    assert said.status == 0
+    assert said.text.starts_with("# Documentation for Bloodmoon 1.2.3\n")
+    assert said.text.contains("\n## Start\n\n- `install`: Install it. How to install.\n\n## Commands\n\n- `commands/lint`: lint. Find mistakes\n")
+    assert said.text.count("## Help") == 1
+}
+
+test "a page is found by its name, the end of it, its label, its title and its address" {
+    for name in ["install", "INSTALL", "/docs/install/", "install.md", "Install it", "install bloodmoon", "https://bloodmoon-rbx.dev/docs/install.md"] {
+        let said = ask([name.clone()])
+        assert said.status == 0 && said.text.starts_with("# Install Bloodmoon\n\n> How to install.\n\n")
+        assert said.text.ends_with("Take it out again.\n")
+    }
+    assert ask(["Install", "it"]).text.starts_with("# Install Bloodmoon\n")
+    assert ask(["install", "--md"]).text.starts_with("# Install Bloodmoon\n")
+    // A label is as good as the end of a name, so that both are shown.
+    let several = ask(["lint"])
+    assert several.status == 0 && several.text.contains("`commands/lint`") && several.text.contains("`settings/lint`")
+}
+
+test "a section is found by its anchor, with what is under it" {
+    assert ask(["install#update"]).text == "## Update\n\nA newer version of the package.\n\n### On Windows\n\nClose the editor first.\n"
+    assert ask(["errors#update-1"]).text == "## Update\n\nTwo.\n"
+    let said = ask(["install#updat"])
+    assert said.status == 1 && said.text == "The page `install` has no section `updat`. Did you mean `bloodmoon docs install#update`?"
+}
+
+test "an error code goes to the section that is most about it" {
+    for code in ["TS2322", "ts2322", "2322"] {
+        let said = ask([code.clone()])
+        assert said.status == 0
+        assert said.text.starts_with("## Error messages: Type '…' is not assignable\n\n`bloodmoon docs errors#type--is-not-assignable`\n\n```text\n")
+        assert said.text.contains("`TS2322` is a wrong type.\n")
+        assert said.text.ends_with("Also in:\n\n- `bloodmoon docs errors`: Error messages\n")
+    }
+    let said = ask(["TS7022"])
+    assert said.status == 1 && said.text.starts_with("TS7022 is not in the documentation.")
+    // Part of another number is no mention.
+    assert ask(["TS232"]).status == 1
+}
+
+test "a rule is its line of the table, and an option its item of the list" {
+    let row = "| Rule | About |\n| - | - |\n| `roblox-ts/lua-truthiness` | `0` as a condition |\n"
+    for name in ["lua-truthiness", "roblox-ts/lua-truthiness"] {
+        let said = ask([name.clone()])
+        assert said.status == 0 && said.text == "## Find mistakes: Rules for Roblox\n\n`bloodmoon docs commands/lint#rules-for-roblox`\n\n$row"
+    }
+    assert ask(["--json"]).text.ends_with("\n\n- `--json`: for other\n  programs\n")
+}
+
+test "search finds the sections that have all the words, those with the words in one place first" {
+    let said = ask(["search", "the package"])
+    assert said.status == 0
+    let first = said.text.find("commands/lint#options")?
+    let second = said.text.find("install#update")?
+    assert first > 0 && second > 0
+    assert said.text.contains("\n\n- `--fix`: fixes the package\n") && !said.text.contains("--json")
+    // The name of the page counts for its sections.
+    assert ask(["search", "install", "editor"]).text.starts_with("## Install Bloodmoon: On Windows\n")
+    // Two lines of one table have its top once.
+    assert ask(["search", "ROBLOX-TS"]).text.count("| Rule | About |") == 1
+    // A heading alone brings what is under it.
+    assert ask(["search", "remove"]).text.ends_with("\n\nTake it out again.\n")
+}
+
+test "search puts whole words before parts of others" {
+    let pages = [
+        Page { group: "", name: "a", label: "", title: "A", about: "", brief: "", text: "## Any and many\n\nMany types, many more types, and too many.\n\nThe type any.\n" }
+        Page { group: "", name: "b", label: "", title: "B", about: "", brief: "", text: "## Many types\n\nToo many types of a type, and many more types.\n" }
+        Page { group: "", name: "c", label: "", title: "C", about: "", brief: "", text: "A type.\n\nOr any.\n" }
+    ]
+    let hits = search(pages, sections(pages), ["type", "any"])
+    assert [h.section for h in hits] == [1, 4, 3]
+    let shown = hits[0].blocks
+    assert shown.len() == 1 && pages[0].text[shown[0].start..shown[0].end] == "The type any."
+}
+
+test "a text without its marks keeps what is in code, and its own brackets and stars" {
+    assert plain("`const [a] = value` and `number[]`: **types**") == "const [a] = value and number[]: types"
+    assert plain("`Part \\| undefined`, ``a `b` c``, a list[0], 2 * 3") == "Part | undefined, a `b` c, a list[0], 2 * 3"
+    assert plain("[`names[0]`](/docs/a/) and [two *words*](#b), \\[c\\]") == "names[0] and two words, [c]"
+}
+
+test "nothing found says what is near" {
+    let said = ask(["lua-truthness"])
+    assert said.status == 1 && said.text == "No page, error code, lint rule or option named `lua-truthness`. Did you mean `bloodmoon docs lua-truthiness`?"
+    assert ask(["installation"]).text.ends_with("Did you mean `bloodmoon docs install`?")
+    assert ask(["banana"]).text == "No page, error code, lint rule or option named `banana`."
+    assert nearest("nothing-there", ["not", "lint"]) is .None && nearest("installation", ["install"]) == .Some("install")
+    let search = ask(["search", "pakage"])
+    assert search.status == 1 && search.text.starts_with("No results for `pakage`.")
+    let apart = ask(["search", "marked", "Windows"])
+    assert apart.status == 1 && apart.text.starts_with("No section contains all of these words")
+}
+
+test "what is asked in a wrong way ends with 2, and help with 0" {
+    assert ask(["search"]).status == 2
+    assert ask(["--colour"]).status == 2 && ask(["--colour"]).text.starts_with("Unknown option: --colour\n")
+    let said = ask(["take", "it"])
+    assert said.status == 2 && said.text.ends_with("bloodmoon docs search take it")
+    assert ask(["-h"]).status == 0 && ask(["-h"]).text == USAGE
+    assert ask(["install", "--help"]).text == USAGE
+}
+
+test "a heading's anchor is that of the site" {
+    assert anchor_of("If the computer has little memory") == "if-the-computer-has-little-memory"
+    assert anchor_of("`serve`, a trial") == "serve-a-trial"
+    assert anchor_of("Type ‘…’ is not assignable to type ‘…’") == "type--is-not-assignable-to-type-"
+    assert anchor_of("operator `==` is not supported") == "operator--is-not-supported"
+    assert anchor_of("The [file](https://a.b/c) `on_top`") == "the-file-on_top"
+}
+
+test "every page can be asked for, and the links between the pages lead somewhere" {
+    let found = sections(PAGES)
+    assert PAGES.len() > 0
+    for p in PAGES {
+        assert pages_named(PAGES, p.name).len() == 1
+        let lost: Vec<str> = []
+        for part in p.text.split("]($ADDRESS").slice(1, p.text.split("]($ADDRESS").len()) {
+            let to = part[..std.text.find_byte_in(part, 0, part.len(), ')')].clone()
+            // The site has pages that are no part of the documentation's list, such as its front.
+            if to == "" { continue }
+            if answer(PAGES, [to.clone()], "").status != 0 { lost.push(to) }
+        }
+        assert lost == []
+    }
+    assert found.len() > PAGES.len()
+}
+
+test "each heading of a page, and none of its code, is a section" {
+    let found = sections(few())
+    let names = [s.heading.clone() for s in found if s.page == 0]
+    assert names == ["Install Bloodmoon", "Update", "On Windows", "Remove"]
+}

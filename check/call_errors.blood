@@ -290,11 +290,20 @@ priv fn gives_type(a: syntax.Ast, id: u32) -> bool {
     }
 }
 
+/// What `not_solid` calls `id`, or nothing when it is only an object to TypeScript.
+priv fn solid_name(a: syntax.Ast, id: u32) -> str {
+    if a.nodes[id].data is .This && in_type_query(a, id) { return "this" }
+    // The dots in a type are of another kind.
+    if !is_entity(a, id) || (a.nodes[id].data is .Member { .. } && in_type_query(a, id)) { return "" }
+    // Names are shown without the marks of a chain, and not at all when they are long.
+    let name = a.text(id).replace("?.", ".")
+    if name.len() < 100 { name } else { "" }
+}
+
 /// Reports something that may be `null` or `undefined` where neither will do, or whose type is
 /// `unknown`.
 pub fn Checker.not_solid(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) {
-    // Names are shown without the marks of a chain.
-    let name = if is_entity(a, id) { a.text(id).replace("?.", ".") } else if a.nodes[id].data is .This && in_type_query(a, id) { "this" } else { "" }
+    let name = solid_name(a, id)
     if ty == UNKNOWN { return c.report(id, if name != "" { 18046 } else { 2571 }, "${if name != "" { "'$name'" } else { "Object" }} is of type 'unknown'.") }
     // `void` is only asked about where it counts as missing.
     let has_undefined = c.has_fact(a, ty, ONLY_UNDEFINED) || ty == VOID

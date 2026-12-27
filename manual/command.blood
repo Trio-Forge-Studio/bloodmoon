@@ -1,0 +1,156 @@
+namespace manual
+
+const USAGE: str = "usage: bloodmoon docs                 list all pages\n       bloodmoon docs PAGE[#SECTION]  print a page, or one section of it\n       bloodmoon docs NAME            look up an error code (TS2322), a lint rule or an option\n       bloodmoon docs search WORDS    search all pages\n\nPrints the documentation of the installed version as Markdown. Works offline.\n\n  --md        print Markdown even in a terminal\n  -h, --help  show this help\n\nExit codes: 0 found, 1 nothing found, 2 invalid usage\n"
+
+/// How many passages a search shows, and how many pieces of each.
+const SHOWN: u64 = 10
+const PIECES: u64 = 4
+
+/// What the command has to say, and the status it ends with. What was not found and what was asked in a wrong way go to stderr.
+pub struct Answer {
+    pub text: str
+    pub status: u8 = 0
+}
+
+/// `bloodmoon docs`. `version` is what `bloodmoon --version` prints.
+pub fn command(args: Vec<str>, version: str) -> u8 needs { std.sys.Stdio } {
+    let said = answer(PAGES, args, version)
+    if said.status != 0 {
+        std.sys.Stdio.eprintln(said.text.trim_end())
+        return said.status
+    }
+    std.sys.Stdio.write_out(said.text) catch { std.sys.IoError { .. } => { return 2 } }
+    0
+}
+
+pub fn answer(pages: [Page], args: [str], version: str) -> Answer {
+    let words: Vec<str> = []
+    for a in args {
+        if a == "--help" || a == "-h" { return Answer { text: USAGE } }
+        if a == "--md" { continue }
+        words.push(a.clone())
+    }
+    if words.len() == 0 { return Answer { text: contents(pages, version) } }
+    if words[0] == "search" {
+        let asked = std.text.join(words.slice(1, words.len()), " ").split_whitespace()
+        if asked.len() == 0 { return Answer { text: "Missing search words. Usage: bloodmoon docs search WORDS", status: 2 } }
+        return searched(pages, asked)
+    }
+    let all = std.text.join(words, " ")
+    let (name, anchor) = place_of(all)
+    let named = pages_named(pages, name)
+    if named.len() == 1 { return page_or_part(pages, named[0], anchor) }
+    if named.len() > 1 { return Answer { text: "Several pages match `$name`:\n\n${std.text.join([line_of(pages[i]) for i in named], "")}" } }
+    if words.len() > 1 { return Answer { text: "No page named `$all`. To search all pages: bloodmoon docs search $all", status: 2 } }
+    said_of(pages, all)
+}
+
+priv fn line_of(p: Page) -> str { "- `${p.name}`: ${p.label}. ${if p.brief == "" { p.about } else { p.brief }}\n" }
+
+/// The list of the pages.
+pub fn contents(pages: [Page], version: str) -> str {
+    let out = "# Documentation for Bloodmoon ${version.split(" ")[0]}\n\n- Print a page: `bloodmoon docs PAGE`\n- Look up an error code, a lint rule or an option: `bloodmoon docs TS2322`\n- Search all pages: `bloodmoon docs search WORDS`\n"
+    let group = ""
+    for p in pages {
+        if p.group != group {
+            group = p.group.clone()
+            out.push("\n## $group\n\n")
+        }
+        out.push(line_of(p))
+    }
+    out
+}
+
+/// What stands above the text of a page.
+priv fn page_head(p: Page) -> str {
+    "# ${p.title}\n\n> ${p.about}\n\nOnline: $ADDRESS${p.name}/  \nTo follow a link to ${ADDRESS}PAGE.md offline: `bloodmoon docs PAGE`\n\n"
+}
+
+/// How to ask for a section.
+priv fn call_of(pages: [Page], s: Section) -> str {
+    if s.anchor == "" { "bloodmoon docs ${pages[s.page].name}" } else { "bloodmoon docs ${pages[s.page].name}#${s.anchor}" }
+}
+
+priv fn page_or_part(pages: [Page], at: u64, anchor: str) -> Answer {
+    let p = pages[at]
+    if anchor == "" { return Answer { text: "${page_head(p)}${p.text}" } }
+    let found = sections(pages)
+    let known: Vec<str> = []
+    for i in 0..found.len() {
+        if found[i].page != at || found[i].anchor == "" { continue }
+        if std.text.eq_ignore_ascii_case(found[i].anchor, anchor) { return Answer { text: "${p.text[found[i].start..whole_end(found, i)].trim_end()}\n" } }
+        known.push(found[i].anchor.clone())
+    }
+    let near = if nearest(anchor, known) is .Some(n) { " Did you mean `bloodmoon docs ${p.name}#$n`?" } else { "" }
+    Answer { text: "The page `${p.name}` has no section `$anchor`.$near", status: 1 }
+}
+
+/// The pieces of a passage as they stand in the page, a line of a table with the top of its table.
+priv fn pieces(text: str, shown: [Block]) -> str {
+    let out = ""
+    let last: Option<Block> = .None
+    for i in 0..std.num.min(shown.len(), PIECES) {
+        let b = shown[i]
+        // Lines of one table, and items next to each other, stay together.
+        let is_next = last is .Some(l) && l.kind == b.kind && (if b.kind == Kind.Row { l.top_start == b.top_start } else { b.kind == Kind.Item && b.start == l.end + 1 })
+        if out != "" { out.push(if is_next { "\n" } else { "\n\n" }) }
+        if b.kind == Kind.Row && !is_next { out.push("${text[b.top_start..b.top_end]}\n") }
+        out.push(text[b.start..b.end])
+        last = .Some(b)
+    }
+    if shown.len() > PIECES { out.push("\n\n(${shown.len() - PIECES} more matches in this section)") }
+    out
+}
+
+/// One passage: its page and heading, how to read all of it, and what it says.
+priv fn passage(pages: [Page], s: Section, body: str) -> str {
+    let title = pages[s.page].title
+    let name = if s.anchor == "" { title.clone() } else { "$title: ${s.heading}" }
+    "## $name\n\n`${call_of(pages, s)}`\n\n${body.trim()}\n"
+}
+
+priv fn searched(pages: [Page], words: Vec<str>) -> Answer {
+    let found = sections(pages)
+    let hits = search(pages, found, words)
+    let asked = std.text.join(words, " ")
+    if hits.len() > 0 {
+        let shown = [passage(pages, found[hits[i].section], pieces(pages[found[hits[i].section].page].text, hits[i].blocks)) for i in 0..std.num.min(hits.len(), SHOWN)]
+        let more = if hits.len() > SHOWN { "\n${hits.len() - SHOWN} more results. Add a word to narrow the search.\n" } else { "" }
+        return Answer { text: "${std.text.join(shown, "\n")}$more" }
+    }
+    for w in words {
+        if search(pages, found, [w.clone()]).len() > 0 { continue }
+        return Answer { text: "No results for `$w`.${near_name(pages, w)}", status: 1 }
+    }
+    Answer { text: "No section contains all of these words: $asked. Try fewer words.", status: 1 }
+}
+
+/// The end of an answer that found nothing: what is spelled nearly so.
+priv fn near_name(pages: [Page], asked: str) -> str { if nearest(asked, names(pages)) is .Some(n) { " Did you mean `bloodmoon docs $n`?" } else { "" } }
+
+/// What the pages say of an error, a rule, an option or another name.
+priv fn said_of(pages: [Page], asked: str) -> Answer {
+    let code = error_code(asked)
+    let term = code ?? asked
+    let found = sections(pages)
+    let hits = mentions(pages, found, term)
+    if hits.len() == 0 {
+        if asked.starts_with("-") { return Answer { text: "Unknown option: $asked\n\n$USAGE", status: 2 } }
+        if code is .Some(c) { return Answer { text: "$c is not in the documentation. Search for words from its message instead: bloodmoon docs search WORDS", status: 1 } }
+        return Answer { text: "No page, error code, lint rule or option named `$asked`.${near_name(pages, asked)}", status: 1 }
+    }
+    let first = found[hits[0].section]
+    let text = pages[first.page].text
+    // A line of a table or of a list says it by itself. Anything else is read with what is around it.
+    let is_line = !hits[0].blocks.any({ b => b.kind != .Row && b.kind != .Item })
+    let begins = if first.anchor == "" { first.start } else { line_end(text, first.start) }
+    let out = passage(pages, first, if is_line { pieces(text, hits[0].blocks) } else { text[begins..first.end].clone() })
+    if hits.len() > 1 {
+        out.push("\nAlso in:\n\n")
+        for i in 1..std.num.min(hits.len(), SHOWN) {
+            let s = found[hits[i].section]
+            out.push("- `${call_of(pages, s)}`: ${s.heading}\n")
+        }
+    }
+    Answer { text: out }
+}
