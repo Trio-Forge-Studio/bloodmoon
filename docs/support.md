@@ -152,7 +152,7 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 `@rbxts/compiler-types`, with `GetService`, `Instance` trees, `RBXScriptSignal`, `typeIs` and
 `Enum.X.Y`. A macro is found by the global interface that declares it, as roblox-ts does.
 
-Of our own library, `stream`, `integer` and `shuffle` of `bloodmoon/maths/random`, in games and models but not yet in packages. A game holds only
+Of our own library, `bloodmoon/maths/random`, in games and models but not yet in packages. A game holds only
 the functions it uses. Its functions are imported by name: no `import *`, `import()` or `export … from`. See [library.md](library.md).
 
 ## Known differences

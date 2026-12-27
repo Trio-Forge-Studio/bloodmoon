@@ -1,7 +1,6 @@
 # The library: design
 
-Status: a design that is being built. `stream`, `integer` and `shuffle` of `bloodmoon/maths/random` work, the rest does not yet, and
-nothing is released. The names and paths, and what is said under [Only what is used](#only-what-is-used), are decided; the rest can still
+Status: a design that is being built. `bloodmoon/maths/random` works, the rest does not yet, and nothing is released. The names and paths, and what is said under [Only what is used](#only-what-is-used), are decided; the rest can still
 change.
 
 The library comes in the package `bloodmoon`, with the compiler and always of its version. What is useful everywhere comes
@@ -93,15 +92,18 @@ import { pity, restore, stream } from "bloodmoon/maths/random";
 
 const loot = stream(worldSeed, "loot");
 const trees = stream(worldSeed, "trees", x, z);        // one for each square of a map
+const effects = stream();                              // without a seed: other draws each time
 
 loot.integer(1, 6);
+loot.number();                                         // from 0 up to 1, or number(0.8, 1.2)
 loot.chance(0.25);
-loot.pick(names);
+loot.pick(names);                                      // undefined when the list is empty
 loot.sample(names, 3);                                 // three different ones
 loot.shuffle(deck);
 const prize = loot.weighted({ common: 70, rare: 25, legendary: 5 });
 const enemy = loot.weighted(enemies, e => e.weight);
-const nextPiece = loot.bag(["I", "O", "T", "S", "Z"]); // each once, in a new order, then again
+const pieces = loot.bag(["I", "O", "T", "S", "Z"]);
+pieces.draw();                                         // each once, in a new order, then again
 trees.normal(12, 2);                                   // a height around 12
 trees.inDisk(50);                                      // also onSphere() and inCone(direction, angle)
 
@@ -112,9 +114,13 @@ const again = restore(state);                          // goes on where it stopp
 Weights written in place cost no table. The compiler writes them out:
 
 ```lua
-local n = random.integer(loot, 1, 100)
-local prize = if n <= 70 then "common" elseif n <= 95 then "rare" else "legendary"
+local _drawn = random.integer(loot, 1, 100)
+local prize = if _drawn <= 70 then "common" elseif _drawn <= 95 then "rare" else "legendary"
 ```
+
+A weight can be any expression, `{ common: 70, rare: 25 * luck }`. Then the sums are made while the game runs, by `random.choose(loot, 70, 25 * luck)`,
+which gives the place of the weight that was drawn. The draw is the same one: moving a number into a constant changes no loot.
+A table of weights from a variable is an error, since a table has no order.
 
 ### Bad luck protection
 
@@ -130,9 +136,27 @@ wants the real odds shown for random items that are paid for, so `odds` gives th
 
 ### Noise
 
-`noise(trees, x, z)` builds on Roblox's `math.noise`, which has no seed, and takes its offsets from the stream. `octaves` adds
-finer layers. Our own noise with a seed was 1.5 to 15 times slower, so it waits. `math.noise` repeats every 256 units, and all
+```ts
+const hills = trees.noise({ size: 80, octaves: 4 });
+const height = 20 * hills.at(x, z);                    // at(x, y, z) for three dimensions
+```
+
+`noise` builds on Roblox's `math.noise`, which has no seed, and takes its offsets from the stream. `size` is about how far it is from one
+hill to the next, and `octaves` adds finer layers. The heights stay the same for as long as `math.noise` does, which only Roblox can
+promise. Our own noise with a seed was 1.5 to 15 times slower, so it waits. `math.noise` repeats every 256 units, and all
 seeds look at the same field in different places.
+
+### The same on every machine
+
+| What is drawn | How far it is the same |
+|---|---|
+| `integer`, `number`, `chance`, `pick`, `sample`, `shuffle`, `weighted`, `bag`, a try of `pity`, `save` | To the last digit, everywhere |
+| `normal` | To the last digit too. It uses only `+ - * /` and `math.sqrt`, whose last digit is fixed (IEEE 754), and a logarithm of our own |
+| `inDisk`, `onSphere`, `inCone` | The same way, and then rounded to the single precision of `Vector2` and `Vector3` |
+| `noise` | As long as Roblox's `math.noise` gives the same |
+| `odds` of `pity` | It is only to be shown: its last digit can differ, as it uses `^` |
+
+Weights that your own code works out with `math.log`, `math.sin` or `^` can differ in their last digit too, and in a very rare case the draw with them.
 
 ### Why not Roblox's own
 
@@ -154,7 +178,8 @@ The `math.random` figures come from Luau in Lune 0.11.2. In Roblox itself we mea
 - **What that speed means:** without native code, one number took 0.3 microseconds here, and shuffling 52 cards 24.
 - **A table walked with `pairs` has no fixed order,** so `weighted` takes a list or weights written in place, never a table made
   at run time.
-- **`normal` must not lean on `math.log`,** whose last digit can differ between machines. We would bring our own, which costs 27 % more.
+- **No draw uses `math.log`, `math.sin` or `math.cos`,** whose last digit can differ between machines. The logarithm of our own makes `normal`
+  27 % slower.
 
 ### What a client must not guess
 
