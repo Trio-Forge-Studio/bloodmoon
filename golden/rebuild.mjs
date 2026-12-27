@@ -392,12 +392,14 @@ function edit(dir, first, cases, n, isWrong, given) {
 		},
 	];
 	// An import that brings no name along: it has a part only in the order of the files, by which some types are sorted.
-	const mute = /^import type \{\} from "[^"]+";\n/gm;
+	const mute = /^(import type \{\} from "[^"]+";|\/\/\/ <reference path="[^"]+" \/>)\n/gm;
 	const leads = () => {
 		const f = pick(code);
 		const to = pick([...code, ...declared].filter(t => t !== f && (!t.startsWith("node_modules/") || /\/index\.d\.ts$/.test(t))).concat(f));
 		if (to === f) return ["nothing", () => {}];
 		const way = to.startsWith("node_modules/") ? to.slice("node_modules/".length).replace(/\/index\.d\.ts$/, "") : path.posix.relative(path.posix.dirname(f), to.replace(/(\/index)?(\.d)?\.tsx?$/, ""));
+		// A file that every file sees something of is led to by a reference, which only counts at the top.
+		if (to.endsWith(".d.ts") && !to.startsWith("node_modules/") && below(2) > 0) return [`${f} refers to ${to}`, put(f, `/// <reference path="${path.posix.relative(path.posix.dirname(f), to)}" />\n${all.get(f)}`)];
 		const line = `import type {} from "${way === "" ? "." : to.startsWith("node_modules/") || way.startsWith(".") ? way : `./${way}`}";\n`;
 		// Before the other imports it says most.
 		const text = all.get(f);

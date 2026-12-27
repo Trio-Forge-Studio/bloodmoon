@@ -185,6 +185,8 @@ What sorts by where something is declared has to go through `Orders.compare_plac
 With Flamework the imports it adds have a part in that order too, and bring in files that nothing else leads to. A
 new process has only the source of the files it leaves alone, so `Past.led` keeps where they led, and `Onward.set_order`
 in `project/led.blood` works out the order with it.
+The files that every file sees something of stand in that order as well, and it says which overload comes first. No type is sorted there,
+so no pair is noted: `Past.seen` has them all, and another order of them is a change that every file sees.
 
 What a new pass takes from outside the files it is given has to join `past_of`.
 

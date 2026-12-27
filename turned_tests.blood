@@ -40,7 +40,7 @@ priv fn calls_of(shared: syntax.Ast, cores: str) -> str needs { std.sys.Fs, std.
 }
 
 priv fn way_of(luau: str) -> str {
-    if luau.contains("each:onInit()") && luau.contains("some:onInit()") { "method" } else if luau.contains("each.onInit()") && luau.contains("some.onInit()") { "function" } else { luau.clone() }
+    if luau.contains("each:onInit()") && luau.contains("some:onInit()") { "method" } else if luau.contains("each.onInit()") && luau.contains("some.onInit()") { "function" } else if luau.contains("if r ~= 0 and") { "number" } else if luau.contains("if r ~= \"\" and") { "string" } else { luau.clone() }
 }
 
 test "an import that Flamework adds turns two types round for files it leaves alone too" {
@@ -198,5 +198,44 @@ test "a file that only Flamework brings in reaches everything when it changes" {
         write_at("$core/out/prelude.d.ts", "import type { OnInit } from \"./index\";\nexport type First = OnInit;\nexport { t } from \"@rbxts/t\";\n")?
         write_at("$HOME/src/b.ts", "export const b = 2;\n")?
         assert calls_of(shared, "1")? == "method"
+    }
+}
+
+/// Declares one name in two files, whose order says which overload a call finds: that of the last.
+const BOTH_TEXT: str = "interface Both {\n\tf(x: string): string;\n}\ndeclare const both: Both;\n"
+const BOTH_NUMBER: str = "interface Both {\n\tf(x: string): number;\n}\n"
+const CALLS_BOTH: str = "const r = both.f(\"a\");\nif (r) print(r);\nexport {};\n"
+
+test "files that every file sees and that change places reach all, with Flamework too" {
+    let shared = provide { std.sys.Host } { installed()? }
+    for going in [Going.Apart, Going.Together] {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+            lay_turning(LEADS_NOWHERE, "\"incremental\": true, ")?
+            write_at("$HOME/src/g1.d.ts", BOTH_TEXT)?
+            write_at("$HOME/src/g2.d.ts", BOTH_NUMBER)?
+            write_at("$HOME/src/user.ts", CALLS_BOTH)?
+            hold_steps(shared, [
+                ("", "", "number"), ("a.ts", "/// <reference path=\"./g2.d.ts\" />\n$LEADS_NOWHERE", "string"), ("b.ts", "export const b = 2;\n", "string"), ("a.ts", LEADS_NOWHERE, "number")
+            ], "1", going)?
+        }
+    }
+}
+
+test "an import that Flamework adds turns round what every file sees" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let reflected = "/** @metadata reflect identifier */\nexport class Lamp {\n\tpublic lit = false;\n}\n"
+    for going in [Going.Apart, Going.Together] {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+            lay_turning(LEADS_NOWHERE, "\"incremental\": true, ")?
+            let index = "$HOME/node_modules/@flamework/core/out/index.d.ts"
+            write_at(index, "/// <reference path=\"both.d.ts\" />\n${std.sys.Fs.read_text(index)?}")?
+            write_at("$HOME/node_modules/@flamework/core/out/both.d.ts", BOTH_NUMBER)?
+            write_at("$HOME/src/g1.d.ts", BOTH_TEXT)?
+            write_at("$HOME/src/user.ts", CALLS_BOTH)?
+            // The source of `a.ts` leads nowhere all the time.
+            hold_steps(shared, [
+                ("", "", "number"), ("a.ts", reflected.clone(), "string"), ("b.ts", "export const b = 2;\n", "string"), ("a.ts", LEADS_NOWHERE, "number"), ("b.ts", "export const b = 3;\n", "number")
+            ], "1", going)?
+        }
     }
 }
