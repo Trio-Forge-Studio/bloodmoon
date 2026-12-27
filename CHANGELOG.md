@@ -7,6 +7,8 @@
   to 276 ms, with the same peak memory. Smaller rebuilds, `--cores 1` and other systems write one file after the other, as before.
   A build that fails while it writes tells of the same file as before, but some files after that one can be written already. The
   next build writes what is missing.
+- A build no longer reads its output back once it is written. On Windows, a full build of the same two games takes another 34 and 7 ms
+  less for it, 476 to 442 ms and 274 to 267 ms. Builds after an edit take as long as before.
 - More of `tsconfig.json` is followed as by roblox-ts: `importHelpers` asks for `tslib` where TypeScript does, `isolatedModules`
   refuses a `const enum` that is used before it is declared, and with `noEmit` names that JavaScript keeps for itself are no errors.
 - `import("./x")` of a module with `export =` has the members of what it exports beside a `default`, and can no longer be called or
@@ -25,6 +27,13 @@
 - `bloodmoon lint` has `@typescript-eslint/strict-boolean-expressions`, which finds conditions that are not booleans, with all its
   options. It is off until you name it, and has no fix, as in ESLint. The real rule says of a value of the type `{}` that the
   condition is always true, though it may be `0` or `""`. Where `roblox-ts/lua-truthiness` is on too, only that one speaks there.
+- **A known fault, which 0.1.0-alpha.6 has too:** a build after an edit can leave an old call in a file that you did not edit,
+  `each.onInit()` where a build from nothing writes `each:onInit()`. There is no error, and a method that uses `this` then
+  fails when the game runs. It takes two interfaces that fit each other and write the same member once as a method and once as
+  a property that holds a function, both in one list or one `? :`, and an edit elsewhere that adds or removes an import or
+  uses one of the two for the first time. With `incremental` or `composite`, and in watch mode, roblox-ts leaves the old call
+  too; without them it does not. Write the member the same way in both interfaces, or delete `out/` and build again. The page
+  "What is different, what is missing" has an example. It goes with the fixed order of types that comes with TypeScript 7.1.
 
 ## 0.1.0-alpha.6
 

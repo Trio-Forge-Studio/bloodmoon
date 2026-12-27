@@ -243,12 +243,30 @@ priv fn answers_now(asked: Vec<(Ask, str)>, cores: u64) -> Vec<(str, Vec<str>)> 
 }
 
 /// Brings the answers up to date with what the build itself wrote. Answers whether they hold
-/// for the next one: not when anyone else has written in the same places. Asks on `cores` cores.
+/// for the next one: not when anyone else has put files in the same places. Asks on `cores` cores.
+///
+/// A file that was written is not read back: what it was given is the answer, whatever became of it
+/// since. That is safe, as no answer is believed unasked: the next build asks all of them again. A file
+/// that was written has no stamp to vouch for it, so that build reads it. When it holds something else
+/// by then, the last build does not stand, and the file is written again.
 pub fn Trace.settle(mut t: Trace, cores: u64) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
     if t.is_torn || t.open.len() > 0 { return false }
     if t.wrote.len() == 0 { return true }
     let around = t.around()
-    let near = [i for i in 0..t.asked.len() if t.touches(around, t.asked[i].path)]
+    let near: Vec<u64> = []
+    // The files written that the build asked for as well.
+    let known: Set<str> = Set.new()
+    for i in 0..t.asked.len() {
+        let path = t.asked[i].path.clone()
+        let at = rojo.key(rojo.clean(path))
+        let holds = t.wrote.lookup(at) ?? ""
+        if t.asked[i].ask == Ask.Text && holds != "" {
+            t.now_holds(i, holds)
+            let _ = known.insert(move at)
+        } else if t.touches(around, path) {
+            near.push(i)
+        }
+    }
     let answers = answers_now([(t.asked[i].ask, t.asked[i].path.clone()) for i in near], cores)
     for k in 0..near.len() {
         let i = near[k]
@@ -262,26 +280,28 @@ pub fn Trace.settle(mut t: Trace, cores: u64) -> bool needs { std.sys.Fs, std.ta
                 if !now.1.contains(n) && !around.contains(rojo.key(rojo.join(q.path, n[1..].clone()))) { return false }
             }
         }
-        // What the file showed was of what it held before.
-        if now.0 != q.answer {
-            t.asked[i].stamp = ""
-            if q.ask == Ask.Text && may_be_code(q.path) { t.before.push((i, q.answer.clone())) }
-        }
-        t.asked[i].answer = now.0.clone()
+        t.now_holds(i, now.0)
     }
-    let written: Vec<(Ask, str)> = []
-    for p in t.wrote.keys_view() { written.push((if (t.wrote.lookup(p) ?? "") == "" { Ask.There } else { Ask.Text }, p.clone())) }
-    let there = answers_now(written, cores)
-    for k in 0..written.len() {
-        let ask = written[k].0
-        let p = written[k].1.clone()
+    for p in [p.clone() for p in t.wrote.keys_view()] {
         let holds = t.wrote.lookup(p) ?? ""
-        let now = there[k].clone()
-        if now.0 != (if holds == "" { "n" } else { holds.clone() }) { return false }
-        // Reading it is what tells that it is still there, even when the build did not ask.
-        if !t.at.contains("${ask.letter()}$p") { t.asked.push(Asked { ask, path: p.clone(), answer: now.0.clone() }) }
+        let ask = if holds == "" { Ask.There } else { Ask.Text }
+        if ask == Ask.There && answer_now(ask, p).0 != "n" { return false }
+        // The next build has to find it as this one left it, even when this one did not ask.
+        if known.contains(p) || t.at.contains("${ask.letter()}$p") { continue }
+        t.asked.push(Asked { ask, path: p.clone(), answer: if ask == Ask.There { "n" } else { holds } })
     }
     true
+}
+
+/// Notes `answer` for the question at `i`, once the build has written or removed what it asks about.
+priv fn Trace.now_holds(mut t: Trace, i: u64, answer: str) {
+    let q = t.asked[i].clone()
+    // What the file showed was of what it held before.
+    if t.wrote.contains(rojo.key(rojo.clean(q.path))) { t.asked[i].stamp = "" }
+    if answer == q.answer { return }
+    t.asked[i].stamp = ""
+    if q.ask == Ask.Text && may_be_code(q.path) { t.before.push((i, q.answer.clone())) }
+    t.asked[i].answer = answer.clone()
 }
 
 /// Whether a project can read the file at `path` as a part of it.
