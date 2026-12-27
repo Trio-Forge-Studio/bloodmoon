@@ -291,14 +291,25 @@ Other differences:
 
 ## Rules of Bloodmoon
 
-These are about code that is right, but slower in Luau than it has to be. ESLint does not have them, so to silence one
-in a project that runs ESLint too, write `bloodmoon-disable-next-line`.
+These are about code that is slower in Luau than it has to be, and about code that goes wrong there. ESLint does not have them, so
+to silence one in a project that runs ESLint too, write `bloodmoon-disable-next-line`.
 
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
+| `bloodmoon/no-miscompiled` | warn | yes | sometimes |
 | `bloodmoon/no-needless-comparator` | warn | yes | yes |
 | `bloodmoon/no-size-in-loop` | warn | yes | |
 | `bloodmoon/no-wasted-filter` | warn | yes | sometimes |
+
+### `bloodmoon/no-miscompiled`
+
+In some places roblox-ts writes Luau that does something else than the TypeScript says, without an error. Bloodmoon writes the same
+Luau as roblox-ts, so it does that too. This rule reports those places. Each was run beside JavaScript, and it is only reported where
+it goes wrong each time that it runs.
+
+| Code | In Luau | Instead |
+|---|---|---|
+| `Fast.Name.upper()`, where `Fast` is a `const enum` | an error: there is no table `Fast` | `(Fast.Name as string).upper()`, which `--fix` writes |
 
 ### `bloodmoon/no-needless-comparator`
 

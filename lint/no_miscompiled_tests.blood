@@ -1,0 +1,38 @@
+namespace lint
+
+// What `bloodmoon/no-miscompiled` finds, case by case. That each of the first list goes wrong and none of the second does
+// was seen by running them beside JavaScript, as `golden/miscompiled_*.ts` does for the plain ones.
+
+const MISCOMPILED: str = "bloodmoon/no-miscompiled"
+
+const FAST: str = "const enum Fast { One = 7, Text = \"abc\" }\nnamespace N { export const enum Inner { Text = \"abc\" } }\nenum Slow { Text = \"abc\" }\n"
+
+test "a method called on a member of a const enum is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        assert tells(l, MISCOMPILED, [
+            "$FAST use(Fast.Text.upper());",
+            "$FAST use(Fast[\"Text\"].size());",
+            "$FAST use(N.Inner.Text.upper());",
+            "$FAST use(Fast.Text[\"upper\"]());",
+            "$FAST use(Fast.Text?.upper());",
+            "$FAST use(Fast.One.idiv(2));"
+        ], [
+            "$FAST use((Fast.Text as string).upper());",
+            "$FAST use((Fast.Text).upper());",
+            "$FAST use(Fast.Text!.upper());",
+            "$FAST const text = Fast.Text; use(text.upper());",
+            "$FAST use(Slow.Text.upper());",
+            "$FAST use(Fast.Text, tostring(Fast.One));",
+            "declare const enum Given { Text = \"abc\" } use(Given.Text.upper());"
+        ])
+        // No other rule asks to take the cast out again.
+        assert counts(l, "@typescript-eslint/no-unnecessary-type-assertion", ["$FAST use((Fast.Text as string).upper(), (Fast.One as number).idiv(2));"]) == [0]
+        assert repairs(l, MISCOMPILED, "$HEAD$FAST\nexport function f() {", [
+            pair("use(Fast.Text.upper());", "use((Fast.Text as string).upper());"),
+            pair("use(Fast[\"Text\"]?.upper());", "use((Fast[\"Text\"] as string)?.upper());"),
+            pair("use(1)\nN.Inner.Text.upper()", "use(1)\n;(N.Inner.Text as string).upper()"),
+            pair("use(Fast.One.idiv(2));", "use((Fast.One as number).idiv(2));")
+        ])
+    }
+}

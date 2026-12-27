@@ -1,0 +1,24 @@
+namespace lint
+
+/// `Fast.Name.upper()` where `Fast` is a `const enum`: roblox-ts writes the value of a member where it is read, but not where
+/// a method is called on it. There it reads the table of the enum, which no file has.
+priv fn Look.called_on_inlined(mut l: Look, a: syntax.Ast, mut c: check.Checker, callee: u32) {
+    let object = match a.nodes[bare(a, callee)].data {
+        .Member { object, .. } | .Index { object, .. } => object
+        _ => { return }
+    }
+    if !(a.nodes[object].data is .Member { .. } | .Index { .. }) { return }
+    let .Some(decl) = c.node_prop.lookup(object) else { return }
+    if !(a.nodes[decl].data is .EnumMember { .. }) { return }
+    let owner = check.enum_of(a, decl)
+    // A package may have been built with `preserveConstEnums`, which keeps the table.
+    if !check.is_const_enum(a, owner) || check.is_ambient(a, owner) || a.files[a.file_of(owner)].rules.const_enums { return }
+    let ty = match c.enum_value(a, decl) {
+        .Text(_) => "string"
+        .Number(_) => "number"
+        .Unknown => { return }
+    }
+    // Not only parentheses: a formatter takes those away.
+    let now = "(${a.text(object)} as $ty)"
+    l.report(a, object, "This reads the table of a const enum, which Luau does not have, so the call fails. Write $now.", instead(a, object, now))
+}
