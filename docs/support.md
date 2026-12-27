@@ -351,7 +351,8 @@ writes nothing back: two-way sync has to be off in the plugin. `pack` and `sourc
 
 ## The documentation
 
-`docs` prints the documentation of the installed version as Markdown, without network:
+`docs` opens the documentation of the installed version in the terminal, without network. When the output is not a
+terminal, or with `--md`, it is Markdown:
 
 ```sh
 bloodmoon docs                    # all pages

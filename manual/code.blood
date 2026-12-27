@@ -1,0 +1,136 @@
+namespace manual
+
+const TS_WORDS: [str; 44] = ["abstract", "as", "async", "await", "break", "case", "catch", "class", "const", "continue", "declare", "default", "delete", "do", "else", "enum", "export", "extends", "finally", "for", "from", "function", "if", "implements", "import", "in", "instanceof", "interface", "let", "namespace", "new", "of", "private", "readonly", "return", "static", "switch", "this", "throw", "try", "type", "typeof", "var", "while"]
+const LUAU_WORDS: [str; 22] = ["and", "break", "continue", "do", "else", "elseif", "end", "export", "for", "function", "if", "in", "local", "not", "or", "repeat", "return", "self", "then", "type", "until", "while"]
+const VALUES: [str; 5] = ["true", "false", "nil", "null", "undefined"]
+const TYPES: [str; 8] = ["number", "string", "boolean", "void", "unknown", "never", "any", "object"]
+
+/// The colors of a piece of code in `language`, as the site has them. What it does not know has none.
+pub fn code_marks(language: str, text: str) -> Vec<Mark> {
+    match language {
+        "ts" | "tsx" | "js" | "jsx" => scan(text, TS_WORDS, "//", true)
+        "json" | "jsonc" => scan(text, [], "//", false)
+        "luau" | "lua" => scan(text, LUAU_WORDS, "--", false)
+        "yaml" | "yml" | "toml" => scan(text, [], "#", false)
+        "sh" | "bash" => shell(text)
+        "txt" | "text" => printed(text)
+        _ => []
+    }
+}
+
+priv fn has(words: [str], word: str) -> bool { words.any({ w => w == word }) }
+
+priv fn is_word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b == '$' }
+
+priv fn scan(text: str, keywords: [str], comment: str, has_types: bool) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    let at: u64 = 0
+    let before = ""
+    while at < text.len() {
+        let b = text.byte(at)
+        let from = at
+        if b == ' ' || b == '\n' || b == '\t' {
+            at += 1
+            continue
+        }
+        if std.text.matches_at(text, at, comment) {
+            at = line_end(text, at)
+            out.push(Mark { from, to: at, role: .Comment, italic: true })
+            continue
+        }
+        if comment == "//" && std.text.matches_at(text, at, "/*") {
+            at = if text.find_sub_in(at, text.len(), "*/") is .Some(end) { end + 2 } else { text.len() }
+            out.push(Mark { from, to: at, role: .Comment, italic: true })
+            continue
+        }
+        if b == '"' || b == '`' || (b == '\'' && comment != "#") {
+            at += 1
+            while at < text.len() && text.byte(at) != b && (b == '`' || text.byte(at) != '\n') { at += if text.byte(at) == '\\' { 2 } else { 1 } }
+            at = std.num.min(at + 1, text.len())
+            out.push(Mark { from, to: at, role: .String })
+            continue
+        }
+        if std.text.is_ascii_digit(b) {
+            while at < text.len() && (is_word(text.byte(at)) || text.byte(at) == '.') { at += 1 }
+            out.push(Mark { from, to: at, role: .Number })
+            continue
+        }
+        if is_word(b) {
+            while at < text.len() && is_word(text.byte(at)) { at += 1 }
+            let word = text[from..at].clone()
+            let next = if at < text.len() { text.byte(at) } else { ' ' }
+            let is_member = from > 0 && text.byte(from - 1) == '.'
+            let role = if !is_member && has(keywords, word) {
+                Role.Keyword
+            } else if has(VALUES, word) {
+                Role.Number
+            } else if next == '(' {
+                Role.Call
+            } else if has_types && !is_member && (has(TYPES, word) || (std.text.is_ascii_upper(b) && before != "const")) {
+                Role.Type
+            } else {
+                Role.Code
+            }
+            if role != Role.Code { out.push(Mark { from, to: at, role }) }
+            before = word
+            continue
+        }
+        if b < 128 {
+            at += 1
+            out.push(Mark { from, to: at, role: .Sign })
+        } else {
+            at += text.decode_char(at).len
+        }
+    }
+    out
+}
+
+/// Commands: the comments, the name of each command, its options and its texts.
+priv fn shell(text: str) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    let at: u64 = 0
+    let is_command = true
+    while at < text.len() {
+        let b = text.byte(at)
+        let from = at
+        if b == '\n' {
+            is_command = true
+            at += 1
+        } else if b == ' ' {
+            at += 1
+        } else if b == '#' {
+            at = line_end(text, at)
+            out.push(Mark { from, to: at, role: .Comment, italic: true })
+        } else if b == '"' || b == '\'' {
+            at += 1
+            while at < text.len() && text.byte(at) != b { at += 1 }
+            at = std.num.min(at + 1, text.len())
+            out.push(Mark { from, to: at, role: .String })
+            is_command = false
+        } else {
+            while at < text.len() && text.byte(at) != ' ' && text.byte(at) != '\n' { at += 1 }
+            if is_command { out.push(Mark { from, to: at, role: .Call }) } else if b == '-' { out.push(Mark { from, to: at, role: .Number }) }
+            is_command = false
+        }
+    }
+    out
+}
+
+/// What a program printed: where a problem is, the word `error`, and the marks under a piece of code.
+priv fn printed(text: str) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let end = line_end(text, at)
+        let l = text[at..end].clone()
+        let begins = l.skip_bytes(0, { b => b == ' ' })
+        if begins < l.len() && l.byte(begins) == '~' {
+            out.push(Mark { from: at + begins, to: end, role: .Error, bold: true })
+        } else if l.find_sub_in(0, l.len(), "error ") is .Some(word) && word > 0 && l[..word].contains(":") {
+            out.push(Mark { from: at, to: at + std.text.find_byte_in(l, 0, l.len(), ' '), role: .Call })
+            out.push(Mark { from: at + word, to: at + word + 5, role: .Error, bold: true })
+        }
+        at = end + 1
+    }
+    out
+}

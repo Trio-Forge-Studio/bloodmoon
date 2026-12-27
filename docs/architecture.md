@@ -42,7 +42,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `env/` | The same for `rbxts-transform-env`; see `docs/transformers.md` |
 | `machine/` | A package and a program of its own, `bloodmoon-luau`: Roblox's Luau, which runs the specs of `bloodmoon test`. `machine/README.md` says why it is apart |
 | `format/` | `bloodmoon fmt`: writes TypeScript as Prettier does, from `syntax/`'s tree; see `docs/format.md` |
-| `manual/` | `bloodmoon docs`: the pages of `site/`, which `manual/copy.mjs` writes to `manual/pages.blood`, and what finds things in them |
+| `manual/` | `bloodmoon docs`: the pages of `site/`, which `manual/copy.mjs` writes to `manual/pages.blood`, what finds things in them, and the reader for a terminal (`manual/reader.blood`, drawn by `manual/screen.blood`) |
 | `rbxts/` | What roblox-ts says when it refuses a program |
 | `report/` | Problems for a terminal, one per line, or as JSON |
 | `golden/` | What stock roblox-ts makes of each fixture |
