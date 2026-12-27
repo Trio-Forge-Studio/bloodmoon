@@ -101,6 +101,11 @@ class Program {
 			const own = (this.process = spawn(program, [...args, "--port", String(this.port)], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1" } }));
 			for (const out of [own.stdout, own.stderr]) out.on("data", d => (this.said += d));
 			own.on("exit", () => own === this.process && (this.isOver = true));
+			own.on("error", e => {
+				this.said += e.message;
+				if (own === this.process) this.isOver = true;
+				own.isMissing = true;
+			});
 			for (const until = performance.now() + LONG; !this.isOver && performance.now() < until; await sleep(25)) {
 				try {
 					// The last test of the machine's own: another program may have taken the port meanwhile.
@@ -119,7 +124,7 @@ class Program {
 	/** Ends it at once, as a crash does. */
 	async kill() {
 		const own = this.process;
-		if (!own || own.exitCode !== null || own.signalCode !== null) return;
+		if (!own || own.isMissing || own.exitCode !== null || own.signalCode !== null) return;
 		const over = new Promise(done => own.on("exit", done));
 		own.kill("SIGKILL");
 		await over;
@@ -583,6 +588,7 @@ const COMPILED = {
 const all = { ...CASES, ...(isLuauOnly ? {} : COMPILED) };
 for (const name of names) if (!all[name]) throw new Error(`there is no case "${name}"`);
 if (!isLuauOnly && !fs.existsSync(path.join(oracle, "node_modules"))) throw new Error("run `node oracle/setup.mjs` first, or leave out what is compiled with --luau");
+if (!fs.existsSync(program)) throw new Error(`there is no program ${program}`);
 let wrong = 0;
 for (const [name, run] of Object.entries(all)) {
 	if (names.length > 0 && !names.includes(name)) continue;
