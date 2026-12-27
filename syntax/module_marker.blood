@@ -1,0 +1,28 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace syntax
+
+/// Reports `__esModule` where the statement `id` exports it as a variable: the JavaScript of a module says by
+/// that name what it is. TypeScript's `checkESModuleMarker`, which looks at no more than the first name of a
+/// pattern.
+pub fn Ast.check_marker(a: Ast, text: str, id: u32, mut f: Findings) {
+    let .Var { kind, decls, mods } = a.nodes[id].data else { return }
+    if !mods.exported { return }
+    for d in decls {
+        let .Decl { name, ty, init, definite } = a.nodes[d].data else { continue }
+        // One that is wrong by itself has been told of.
+        if init is .None && (kind == VarKind.Const || a.nodes[name].data is .ObjPat(_) | .ArrPat(_)) || definite && (init is .Some(_) || ty is .None) { continue }
+        let .Some(at) = a.first_name(name) else { continue }
+        if a.nodes[at].data is .Ident("__esModule") && !a.is_declared(text, id) {
+            f.late(a.range(at), 1216, "Identifier expected. '__esModule' is reserved as an exported marker when transforming ECMAScript modules.")
+        }
+    }
+}
+
+/// The first name that `name` declares, which may be a pattern.
+priv fn Ast.first_name(a: Ast, name: u32) -> Option<u32> {
+    let .ObjPat(items) | .ArrPat(items) = a.nodes[name].data else { return .Some(name) }
+    for i in items {
+        if a.nodes[i].data is .PatItem { name: inner, .. } { return a.first_name(inner) }
+    }
+    .None
+}

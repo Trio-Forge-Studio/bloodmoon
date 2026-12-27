@@ -1,0 +1,94 @@
+// Translated from Luau's Lexer.cpp (MIT, (c) Roblox Corporation and Lua.org, PUC-Rio), and changed.
+namespace luau
+
+// roblox-ts puts some texts between quotes as they are, and what they hold can mean something else to Luau, or
+// nothing at all: then it does not load the file.
+
+/// Whether Luau can read what the printer makes of `string(text)`.
+pub fn loads(text: str) -> bool {
+    // To Luau the file ends there.
+    if text.contains("\0") { return false }
+    // Between brackets it reads everything as it is. The printer takes them for these.
+    if text.contains("\n") || (text.contains("\"") && text.contains("'")) { return true }
+    if text.contains("\r") && !breaks_are_escaped(text) { return false }
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) != '\\' {
+            i += 1
+            continue
+        }
+        if i + 1 == text.len() { return false }
+        let .Some(end) = escape_end(text, i + 1) else { return false }
+        i = end
+    }
+    true
+}
+
+/// Whether a `\` stands before each line break of `text`, or a `\z`, which steps over them.
+priv fn breaks_are_escaped(text: str) -> bool {
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '\r' { return false }
+        i += 1
+        if c != '\\' || i == text.len() { continue }
+        let steps_over = text.byte(i) == 'z'
+        i += 1
+        while steps_over && i < text.len() && is_space(text.byte(i)) { i += 1 }
+    }
+    true
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+
+priv fn is_decimal(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn hex_digit(c: u8) -> Option<u32> {
+    if is_decimal(c) { return .Some((c - '0').to_u32()) }
+    let low = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+    if low >= 'a' && low <= 'f' { .Some((low - 'a').to_u32() + 10) } else { .None }
+}
+
+/// Where the escape ends whose first character behind the `\` is at `at`, if Luau knows it.
+priv fn escape_end(text: str, at: u64) -> Option<u64> {
+    let c = text.byte(at)
+    if c == 'x' {
+        for i in at + 1..at + 3 {
+            if i >= text.len() || hex_digit(text.byte(i)) is .None { return .None }
+        }
+        return .Some(at + 3)
+    }
+    if c == 'u' { return braces_end(text, at + 1) }
+    if !is_decimal(c) { return .Some(at + 1) }
+    let i = at
+    let code: u32 = 0
+    while i < text.len() && i < at + 3 && is_decimal(text.byte(i)) {
+        code = code * 10 + (text.byte(i) - '0').to_u32()
+        i += 1
+    }
+    if code < 256 { .Some(i) } else { .None }
+}
+
+/// The same for the `{41}` of `\u{41}`, which has at most 16 digits.
+priv fn braces_end(text: str, open: u64) -> Option<u64> {
+    if open + 2 >= text.len() || text.byte(open) != '{' { return .None }
+    let i = open + 1
+    let code: u64 = 0
+    while i < text.len() && i < open + 17 && text.byte(i) != '}' {
+        let .Some(digit) = hex_digit(text.byte(i)) else { return .None }
+        // Luau counts in 32 bits, and what is over is lost.
+        code = (code * 16 + digit.to_u64()) % 0x100000000
+        i += 1
+    }
+    if i == open + 1 || i == text.len() || text.byte(i) != '}' || code > 0x10FFFF { .None } else { .Some(i + 1) }
+}
+
+test "what Luau cannot read between quotes is known" {
+    // Each was given to Luau itself.
+    for text in ["\\u{67", "\\u12", "\\x4g", "\\x4", "\\u{}", "\\u{110000}", "\\u{00000000000000067}", "\\u{67 }", "\\u", "\\x", "\\256", "\\999", "\\2560", "a\\", "\\\\\\", "a\rb", "a\0b", "\\\0", "a\n\0"] {
+        assert !loads(text)
+    }
+    for text in ["", "a", "\\x41", "\\u{10FFFF}", "\\u{D800}", "\\u{67}", "\\u{0000000000000067}", "\\255", "\\25", "\\1", "\\08", "\\9", "\\012", "\\0129", "\\q", "\\z  a", "\\z \r a", "\\\r", "\\\\", "\\\"", "\\U{67}", "a\n\\u{67", "\"'\\u{67", "a\n\r", "\u{2028}é"] {
+        assert loads(text)
+    }
+}

@@ -50,6 +50,9 @@ and one graph of schema.org whose parts name each other. The build also writes t
 Each page of the documentation is also there as Markdown, for programs that read text: `/docs/lint/` is also
 `/docs/lint.md`. `src/lib/markdown-pages.mjs` makes it from the built page, and `llms.txt` lists them.
 
+`bloodmoon docs` shows a copy of this Markdown. After a change of a page, `node ../manual/copy.mjs` builds the site and
+writes that copy, `manual/pages.blood`: commit it too. `node ../manual/copy.mjs --check` says whether it is old, without a build.
+
 ## The Worker
 
 `worker/index.mjs` does what files cannot. `www.bloodmoon-rbx.dev` leads to the same address without `www`, and a page
