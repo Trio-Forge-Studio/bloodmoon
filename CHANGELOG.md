@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-alpha.8
+
+- A declaration file whose first `import` or `export` comes right behind a byte order mark, a form feed or a no-break space is a
+  module, as with TypeScript. When no other one began a line, importing the file was the error TS2306, "is not a module".
+
 ## 0.1.0-alpha.7
 
 If you use 0.1.0-alpha.6, update: this version fixes one fault that made wrong Luau and two that
