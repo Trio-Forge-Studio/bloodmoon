@@ -305,17 +305,20 @@ pub fn Checker.known_type(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
     let from: Vec<u32> = []
     let to: Vec<u32> = []
     let at = node
+    let taken = false
     loop {
         let up = a.parent(at)
         if up == at { break }
         match a.nodes[up].data {
             .Alias { .. } | .Interface { .. } | .Class { .. } | .Block(_) => { break }
-            .TCond { check, bound, yes, .. } if yes == at => c.found_by(a, check, bound, mut from, mut to)
+            .Param { .. } => { taken = !taken }
+            .TCond { check, bound, yes, .. } if yes == at => c.found_by(a, check, bound, taken, mut from, mut to)
             .TMapped { param, .. } => c.known_key(a, param, at, mut from, mut to)
             _ => {}
         }
         at = up
     }
+    c.drop_any(from, mut to)
     // `"a" extends keyof T ? T["a"] : ...`
     for i in 0..from.len() {
         if from[i] == ty { return to[i] }
@@ -330,7 +333,6 @@ pub fn Checker.found_too(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u
     let from: Vec<u32> = []
     let to: Vec<u32> = []
     let at = node
-    // What a function type takes is not what was compared.
     let taken = false
     loop {
         let up = a.parent(at)
@@ -338,11 +340,12 @@ pub fn Checker.found_too(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u
         match a.nodes[up].data {
             .Alias { .. } | .Interface { .. } | .Class { .. } | .Block(_) => { break }
             .Param { .. } => { taken = !taken }
-            .TCond { check, bound, yes, .. } if yes == at && !taken => c.found_by(a, check, bound, mut from, mut to)
+            .TCond { check, bound, yes, .. } if yes == at => c.found_by(a, check, bound, taken, mut from, mut to)
             _ => {}
         }
         at = up
     }
+    c.drop_any(from, mut to)
     for i in 0..from.len() {
         if from[i] == ty { return to[i] }
     }
@@ -374,19 +377,17 @@ priv fn Checker.known_key(mut c: Checker, a: syntax.Ast, param: u32, at: u32, mu
     to.push(c.intersect(a, [known, key]))
 }
 
-/// Adds what holds once `check` fits `bound`.
-priv fn Checker.found_by(mut c: Checker, a: syntax.Ast, check: u32, bound: u32, mut from: Vec<u32>, mut to: Vec<u32>) {
-    let mine = check
-    while a.nodes[mine].data is .TParen(inner) { mine = inner }
-    let theirs = bound
-    while a.nodes[theirs].data is .TParen(inner) { theirs = inner }
+/// Adds what holds once `check` fits `bound`. What a function type takes, which is `taken`, is not
+/// what was compared, unless it waits for a type parameter.
+priv fn Checker.found_by(mut c: Checker, a: syntax.Ast, check: u32, bound: u32, taken: bool, mut from: Vec<u32>, mut to: Vec<u32>) {
     // `[T] extends [string]` says it of `T`.
-    if a.nodes[mine].data is .TTuple(items) && items.len() == 1 && a.nodes[theirs].data is .TTuple(others) && others.len() == 1 {
-        c.found_by(a, items[0], others[0], mut from, mut to)
+    if a.nodes[check].data is .TTuple(items) && items.len() == 1 && a.nodes[bound].data is .TTuple(others) && others.len() == 1 {
+        c.found_by(a, items[0], others[0], taken, mut from, mut to)
         return
     }
-    let ty = c.type_node(a, mine)
-    let limit = c.type_node(a, theirs)
+    let ty = c.element_node(a, check)
+    if taken && !(c.t.kinds[ty] is .Param { .. } | .Access { .. }) { return }
+    let limit = c.element_node(a, bound)
     for i in 0..from.len() {
         if from[i] == ty {
             let held = to[i]
@@ -396,4 +397,22 @@ priv fn Checker.found_by(mut c: Checker, a: syntax.Ast, check: u32, bound: u32, 
     }
     from.push(ty)
     to.push(c.intersect(a, [limit, ty]))
+}
+
+/// What the type or the element of a tuple at `node` holds: `T | undefined` for `T?`, and `T` for `...T[]`.
+priv fn Checker.element_node(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
+    let .TElem { ty, opt, rest, .. } = a.nodes[node].data else { return c.type_node(a, node) }
+    let held = c.type_node(a, ty)
+    if opt { return c.t.union([held, c.t.missing]) }
+    if !rest { return held }
+    while a.nodes[ty].data is .TParen(inner) { ty = inner }
+    if a.nodes[ty].data is .TArray(item) { c.type_node(a, item) } else { held }
+}
+
+/// Leaves a type as it is when one of the conditions around it asks for `any`, whatever the others say:
+/// to TypeScript, what they ask for together is `any` then.
+priv fn Checker.drop_any(c: Checker, from: Vec<u32>, mut to: Vec<u32>) {
+    for i in 0..from.len() {
+        if c.t.is_any(to[i]) { to[i] = from[i] }
+    }
 }

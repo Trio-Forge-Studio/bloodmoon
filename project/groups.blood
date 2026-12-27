@@ -88,9 +88,14 @@ pub fn checked_in_turn(a: syntax.Ast, order: Vec<u64>) -> Vec<u64> {
 /// Splits `files` of `a` into groups that follow each other. It hangs on the options, the program and
 /// how many cores there are alone, so that a build can be repeated.
 priv fn split(a: syntax.Ast, files: Vec<u64>, options: Options, width: u64) -> Vec<Vec<u64>> {
+    [[files[k] for k in part] for part in shares([a.files[i].text.len() for i in files], groups_for(a, files, options, width))]
+}
+
+/// In how many groups to check `files` of `a`.
+pub fn groups_for(a: syntax.Ast, files: Vec<u64>, options: Options, width: u64) -> u64 {
     let nodes: u64 = 0
     for i in files { nodes += size_of(a, i) }
-    [[files[k] for k in part] for part in shares([a.files[i].text.len() for i in files], options.groups(nodes, width))]
+    options.groups(nodes, width)
 }
 
 /// Which of `sizes`, in characters, go into each of `count` groups. By nodes of the tree, three groups
@@ -237,11 +242,12 @@ priv fn lower_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signa
     let out: Vec<Lowered> = []
     let own: Set<u64> = Set.new()
     for i in job.groups[at] { let _ = own.insert(i) }
+    let targets = Targets {}
     for i in job.order {
         if !own.contains(i) { continue }
         if s.is_wrong.load(.Acquire) { return Worked {} }
         let from = w.now()
-        let done = lower.file(move c, p.ast, i, job.router.place(p.ast, i, job.options))
+        let done = lower.file(move c, p.ast, i, job.router.place(p.ast, i, job.options, mut targets))
         w.stop(i, from)
         out.push(Lowered { file: i, text: done.code.clone(), diags: done.diags.clone(), warnings: done.warnings.clone() })
         c = move done.checker

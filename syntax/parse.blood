@@ -57,7 +57,12 @@ pub fn parse_scanned(move ast: Ast, path: str, text: str, origin: Origin, move t
     let tsx = path.ends_with(".tsx")
     let scanned = toks.len() > 0 && !tsx
     let p = Parser { src: text.clone(), toks: if scanned { move toks } else { Vec.with_capacity<Token>(text.len() / 8 + 16) }, pos: 0, ast: move ast, closes: [], no_cond: false, tsx, words: Words { ambient: origin != Origin.Module || path.ends_with(".d.ts") }, escapes_names: text.contains("\\u") }
-    if scanned { close_brackets(p.toks, 0, mut p.closes) } else { p.rescan(0) }
+    if scanned {
+        p.escaped_words()
+        close_brackets(p.toks, 0, mut p.closes)
+    } else {
+        p.rescan(0)
+    }
     let first = p.ast.nodes.len().to_u32()
     let lists = p.ast.lists.len().to_u32()
     // Programs have fewer nodes than tokens. Growing step by step would copy every node again.
@@ -84,7 +89,10 @@ pub fn parse_scanned(move ast: Ast, path: str, text: str, origin: Origin, move t
     p.ast.link(first, root)
     let syntax_errors = p.problems.len()
     let broken = syntax_errors > 0
-    if origin == Origin.Module { p.ast.check_grammar(p.src, first, root, mut p.later, mut p.notes) }
+    if origin == Origin.Module {
+        let loose = p.ast.check_grammar(p.src, first, root, mut p.later, mut p.notes)
+        for id in loose { p.ast.empty_out(id) }
+    }
     if !broken { p.problems = std.mem.take(mut p.later) }
     p.problems.append_move(std.mem.take(mut p.notes))
     if stopped is .None && p.ast.too_deep(first, root) is .Some(id) { fail Syntax { at: p.ast.nodes[id].start, text: TOO_DEEP.clone() } }
@@ -116,28 +124,23 @@ pub fn Parser.inside(p: Parser, i: u64, end: u64) -> str {
     // One that is never closed can be shorter than its marks.
     if p.toks[i].end.to_u64() < from + end { return "" }
     let to = p.toks[i].end.to_u64()
-    // One that the end of the file cuts off has no quote there.
-    if end == 1 && to == p.src.len() && !(p.src.byte(to - 1) is '`' | '"' | '\'') { return p.src[from..to].clone() }
+    // One that nothing closes has no quote there.
+    let last = p.src.byte(to - 1)
+    if end == 1 && (if p.toks[i].tok is .Str { last != p.src.byte(from - 1) } else { to == p.src.len() && last != '`' }) { return p.src[from..to].clone() }
     p.src[from..to - end].clone()
 }
 
-/// Whether token `i` is the word `w`. The length alone tells most words apart.
+/// Which word of the language is `n` tokens ahead.
 @inline
-priv fn Parser.word_is(p: Parser, i: u64, w: str) -> bool {
-    let t = p.toks[i]
-    if t.tok != Tok.Word { return false }
-    if (t.end - t.start).to_u64() == w.len() && p.src[t.start..t.end] == w { return true }
-    p.escapes_names && p.text_at(i) == w
+pub fn Parser.keyword(p: Parser, n: u64) -> Keyword {
+    if p.pos + n < p.toks.len() { p.toks[p.pos + n].word } else { .None }
 }
 
 @inline
-pub fn Parser.at_word(p: Parser, w: str) -> bool {
-    p.word_is(p.pos, w)
-}
+pub fn Parser.at_word(p: Parser, w: Keyword) -> bool { p.toks[p.pos].word == w }
 
-pub fn Parser.peek_word(p: Parser, n: u64, w: str) -> bool {
-    p.pos + n < p.toks.len() && p.word_is(p.pos + n, w)
-}
+@inline
+pub fn Parser.peek_word(p: Parser, n: u64, w: Keyword) -> bool { p.keyword(n) == w }
 
 pub fn Parser.newline(p: Parser) -> bool { p.toks[p.pos].newline }
 
@@ -150,7 +153,7 @@ pub fn Parser.eat(mut p: Parser, t: Tok) -> bool {
     }
 }
 
-pub fn Parser.eat_word(mut p: Parser, w: str) -> bool {
+pub fn Parser.eat_word(mut p: Parser, w: Keyword) -> bool {
     if p.at_word(w) {
         p.pos += 1
         true
@@ -166,21 +169,6 @@ pub fn one_of(words: [str], w: str) -> bool {
     false
 }
 
-/// Whether TypeScript never accepts `w` as a name.
-pub fn is_reserved(w: str) -> bool {
-    match w.len() {
-        2 => one_of(["do", "if", "in"], w)
-        3 => one_of(["for", "new", "try", "var"], w)
-        4 => one_of(["case", "else", "enum", "null", "this", "true", "void", "with"], w)
-        5 => one_of(["break", "catch", "class", "const", "false", "super", "throw", "while"], w)
-        6 => one_of(["delete", "export", "import", "return", "switch", "typeof"], w)
-        7 => one_of(["default", "extends", "finally"], w)
-        8 => one_of(["continue", "debugger", "function"], w)
-        10 => w == "instanceof"
-        _ => false
-    }
-}
-
 pub fn Parser.refuse(p: Parser, text: str) -> Syntax {
     Syntax { at: p.toks[p.pos].start, text: text.clone() }
 }
@@ -192,8 +180,8 @@ pub fn Parser.expect(mut p: Parser, t: Tok, what: str) {
     if !p.eat(t) { p.lacks(what.replace("`", "")) }
 }
 
-pub fn Parser.expect_word(mut p: Parser, w: str) {
-    if !p.eat_word(w) { p.lacks(w) }
+pub fn Parser.expect_word(mut p: Parser, w: Keyword) {
+    if !p.eat_word(w) { p.lacks(w.text()) }
 }
 
 pub fn Parser.finish_at(mut p: Parser, full: u32, start: u32, move data: Data) -> u32 {
@@ -342,18 +330,18 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
         .Word => {}
         _ => { return p.expression_statement()? }
     }
-    let word = p.text_at(p.pos)
-    if word != "const" && one_of(ALL_MODIFIERS, word) && p.declares() { return p.modified(from, [])? }
-    if word == "if" {
+    let word = p.toks[p.pos].word
+    if word != Keyword.Const && word.is_modifier() && p.declares() { return p.modified(from, [])? }
+    if word is .If {
         p.pos += 1
         p.expect(.LParen, "(")
         let cond = p.expression()?
         p.expect(.RParen, ")")
         let yes = p.statement()?
-        let no: Option<u32> = if p.eat_word("else") { .Some(p.statement()?) } else { .None }
+        let no: Option<u32> = if p.eat_word(.Else) { .Some(p.statement()?) } else { .None }
         return p.finish(from, .If { cond, yes, no })
     }
-    if word == "while" {
+    if word is .While {
         p.pos += 1
         p.expect(.LParen, "(")
         let cond = p.expression()?
@@ -361,27 +349,27 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
         let body = p.statement()?
         return p.finish(from, .While { cond, body })
     }
-    if word == "do" {
+    if word is .Do {
         p.pos += 1
         let body = p.statement()?
-        p.expect_word("while")
+        p.expect_word(.While)
         p.expect(.LParen, "(")
         let cond = p.expression()?
         p.expect(.RParen, ")")
         let _ = p.eat(.Semi)
         return p.finish(from, .Do { body, cond })
     }
-    if word == "for" { return p.for_statement()? }
+    if word is .For { return p.for_statement()? }
     if p.at_using(0) { return p.declaration(from, Mods {})? }
-    if word == "switch" { return p.switch_statement()? }
-    if word == "return" {
+    if word is .Switch { return p.switch_statement()? }
+    if word is .Return {
         p.pos += 1
         let expr: Option<u32> = if p.at(.Semi) || p.at(.RBrace) || p.at(.Eof) || p.newline() { .None } else { .Some(p.expression()?) }
         p.end_statement()
         return p.finish(from, .Return(expr))
     }
-    if word == "break" || word == "continue" { return p.leaving() }
-    if word == "throw" {
+    if word is .Break | .Continue { return p.leaving() }
+    if word is .Throw {
         p.pos += 1
         if p.newline() {
             let at = p.behind()
@@ -391,9 +379,9 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
         if p.can_end() { p.end_statement() } else { p.unended(expr) }
         return p.finish(from, .Throw(expr))
     }
-    if word == "with" { return p.with_statement()? }
-    if word == "try" || word == "catch" || word == "finally" { return p.try_statement()? }
-    if word == "debugger" {
+    if word is .With { return p.with_statement()? }
+    if word is .Try | .Catch | .Finally { return p.try_statement()? }
+    if word is .Debugger {
         p.pos += 1
         p.end_statement()
         return p.unported(from, rbxts.NO_DEBUGGER_STATEMENT, [])
@@ -408,6 +396,12 @@ pub fn Parser.expression_statement(mut p: Parser) -> u32 fails { Syntax } {
     if p.at(.Colon) && p.ast.nodes[expr].data is .Ident(_) && !p.ast.is_missing(expr) { return p.labeled(from)? }
     if p.can_end() { p.end_statement() } else { p.unended(expr) }
     p.finish(from, .Eval(expr))
+}
+
+/// Reports the decorators that stand at `from` before what can have none. Those behind an `export` are told
+/// of where they are read.
+pub fn Parser.decorates_none(mut p: Parser, from: u64, decorators: Vec<u32>) {
+    if decorators.len() > 0 && p.toks[from].tok == Tok.At { p.late(p.toks[from].start, p.toks[from].end, 1206, "Decorators are not valid here.") }
 }
 
 /// A declaration whose modifiers start here. `from` is where it began, maybe with `decorators`.
@@ -427,29 +421,31 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
     }
     if p.at(.At) && marks.len() > 0 {
         p.late_decorators(mut decorators)?
-        if p.eat_word("default") { return p.export_default(from, move decorators)? }
-        if p.at_word("abstract") && p.peek_word(1, "class") { mods.is_abstract = true }
+        if p.eat_word(.Default) { return p.export_default(from, move decorators)? }
+        if p.at_word(.Abstract) && p.peek_word(1, .Class) { mods.is_abstract = true }
         // What they do not fit has been said.
         if !p.at_class() { decorators.clear() }
     }
-    if p.at_word("export") {
+    if p.at_word(.Export) {
         if p.export_form()? is .Some(form) {
+            p.decorates_none(from, decorators)
             p.no_marks_on_export(from, marks, 1120)
             return form
         }
         p.pos += 1
-        if p.eat_word("default") {
+        if p.eat_word(.Default) {
             p.no_marks_on_export(from, marks, 1120)
             return p.export_default(from, move decorators)?
         }
         if p.export_statement(from)? is .Some(done) {
+            p.decorates_none(from, decorators)
             p.no_marks_on_export(from, marks, 1193)
             return done
         }
     }
     let on: Marked = if p.at_class() {
         .Class
-    } else if p.at_word("function") || p.at_word("async") {
+    } else if p.at_word(.Function) || p.at_word(.Async) {
         .Func
     } else if p.at_import() {
         .Import
@@ -459,12 +455,12 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
     if !p.no_marks_in_block(marks, on) { p.check_marks(marks, on, (0, 0), false) }
     if on == Marked.Class { return p.class_like(from, move decorators, mods, false)? }
     // Behind a decorator `using` begins a declaration, whatever comes next.
-    let is_using = decorators.len() > 0 && p.at_word("using")
-    if !p.at_word("let") && !is_using && !p.starts_declaration() {
+    let is_using = decorators.len() > 0 && p.at_word(.Using)
+    if !p.at_word(.Let) && !is_using && !p.starts_declaration() {
         p.error_behind(1146, "Declaration expected.")
         return p.finish(from, .Empty)
     }
-    if decorators.len() > 0 { p.late(p.toks[from].start, p.toks[from].end, 1206, "Decorators are not valid here.") }
+    p.decorates_none(from, decorators)
     let known = p.later.len()
     let id = p.declaration(from, mods)?
     // That there is no variable in `@dec using;` is not said as well.
@@ -473,11 +469,11 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
 }
 
 pub fn Parser.starts_declaration(p: Parser) -> bool {
-    let word = p.text_at(p.pos)
-    if word == "let" { return p.peek(1) is .LBrace | .LBracket || p.can_name(1) }
-    if one_of(["const", "var", "function", "class", "enum"], word) || p.at_using(0) || p.at_import() || p.at_global() { return true }
-    if word == "type" && !p.newline() && p.pos > 0 && p.text_at(p.pos - 1) == "declare" { return true }
-    one_of(["interface", "type", "namespace", "module", "async", "abstract"], word) && p.declares()
+    let word = p.toks[p.pos].word
+    if word is .Let { return p.peek(1) is .LBrace | .LBracket || p.can_name(1) }
+    if word is .Const | .Var | .Function | .Class | .Enum || p.at_using(0) || p.at_import() || p.at_global() { return true }
+    if word is .Type && !p.newline() && p.pos > 0 && p.toks[p.pos - 1].word is .Declare { return true }
+    word is .Interface | .Type | .Namespace | .Module | .Async | .Abstract && p.declares()
 }
 
 /// A declaration after its modifiers; `from` is where they began.
@@ -490,37 +486,37 @@ pub fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { S
 }
 
 priv fn Parser.bare_declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
-    let word = p.text_at(p.pos)
-    if word == "const" || word == "let" || word == "var" || word == "using" || p.at_using(0) {
-        if p.peek_word(1, "enum") { return p.enum_declaration(from, mods)? }
+    let word = p.toks[p.pos].word
+    if word is .Const | .Let | .Var | .Using || p.at_using(0) {
+        if p.peek_word(1, .Enum) { return p.enum_declaration(from, mods)? }
         let list = p.var_list(from, mods, false)?
         p.end_statement()
         // The semicolon belongs to the statement.
         p.ast.nodes[list].end = p.toks[p.pos - 1].end
         return list
     }
-    if word == "function" {
+    if word is .Function {
         p.pos += 1
         let full = mods
         p.star(mut full)?
         let name = p.new_name(0, "")
         return p.function_rest(from, .Decl, .Some(name), full)?
     }
-    if word == "async" {
+    if word is .Async {
         if mods.declared { p.late(p.toks[p.pos].start, p.toks[p.pos].end, 1040, "'async' modifier cannot be used in an ambient context.") }
         p.pos += 1
         return p.declaration(from, Mods { exported: mods.exported, declared: mods.declared, is_async: true })?
     }
-    if word == "interface" {
+    if word is .Interface {
         p.pos += 1
         let name = p.ident()
         let type_params = p.loose_params()?
         let bases: Vec<u32> = []
         let outer = p.open_list(.Heritage)
         let extended = false
-        while (p.at_word("extends") || p.at_word("implements")) && p.more() {
+        while (p.at_word(.Extends) || p.at_word(.Implements)) && p.more() {
             let start = p.toks[p.pos].start
-            let is_base = p.at_word("extends")
+            let is_base = p.at_word(.Extends)
             p.pos += 1
             let named = p.behind()
             let clause = p.open_list(.Bases)
@@ -546,8 +542,8 @@ priv fn Parser.bare_declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fai
         let members = p.members(true)?
         return p.finish(from, .Interface { name, type_params, bases: p.ast.add_list(bases), members: move members, mods })
     }
-    if word == "class" || word == "abstract" { return p.class_like(from, [], mods, false)? }
-    if word == "type" {
+    if word is .Class | .Abstract { return p.class_like(from, [], mods, false)? }
+    if word is .Type {
         p.pos += 1
         if p.newline() { p.error(1142, "Line break not permitted here.") }
         let name = p.ident()
@@ -558,17 +554,17 @@ priv fn Parser.bare_declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fai
         return p.finish(from, .Alias { name, type_params, ty, mods })
     }
     if p.at_global() { return p.global_declaration(from)? }
-    if word == "enum" { return p.enum_declaration(from, mods)? }
-    if word == "namespace" || word == "module" { return p.namespace_declaration(from, mods)? }
+    if word is .Enum { return p.enum_declaration(from, mods)? }
+    if word is .Namespace | .Module { return p.namespace_declaration(from, mods)? }
     if p.at_import_alias() { return p.import_alias(from, mods)? }
     if p.at_import() { return p.import_statement(from, mods)? }
-    fail unsupported(p, "`$word` declarations")
+    fail unsupported(p, "`${p.text_at(p.pos)}` declarations")
 }
 
 /// `const a = 1, b = 2`, without its semicolon.
 pub fn Parser.var_list(mut p: Parser, from: u64, mods: Mods, in_loop: bool) -> u32 fails { Syntax } {
-    let using = !(p.at_word("const") || p.at_word("let") || p.at_word("var"))
-    let kind: VarKind = if using || p.at_word("const") { .Const } else if p.at_word("let") { .Let } else { .Var }
+    let using = !(p.at_word(.Const) || p.at_word(.Let) || p.at_word(.Var))
+    let kind: VarKind = if using || p.at_word(.Const) { .Const } else if p.at_word(.Let) { .Let } else { .Var }
     if using { p.using_words() }
     p.pos += 1
     let decls: Vec<u32> = []
@@ -576,7 +572,7 @@ pub fn Parser.var_list(mut p: Parser, from: u64, mods: Mods, in_loop: bool) -> u
     let was_in = p.no_in
     p.no_in = in_loop
     // In `for (const of list)` the name is what is missing.
-    let nameless = p.at_word("of") && p.can_name(1) && p.peek(2) == Tok.RParen
+    let nameless = p.at_word(.Of) && p.can_name(1) && p.peek(2) == Tok.RParen
     while !nameless && p.more() {
         let at = p.pos
         let name = p.binding_or(18029, "Private identifiers are not allowed in variable declarations.")?
@@ -632,7 +628,7 @@ pub fn Parser.for_statement(mut p: Parser) -> u32 fails { Syntax } {
     let awaited = p.for_await()
     p.expect(.LParen, "(")
     let init: Option<u32> = .None
-    if p.at_word("const") || p.at_word("let") || p.at_word("var") || p.at_loop_using() {
+    if p.at_word(.Const) || p.at_word(.Let) || p.at_word(.Var) || p.at_loop_using() {
         let at = p.pos
         init = .Some(p.var_list(at, Mods {}, true)?)
     } else if !p.at(.Semi) {
@@ -640,9 +636,9 @@ pub fn Parser.for_statement(mut p: Parser) -> u32 fails { Syntax } {
         init = .Some(p.sequence()?)
         p.no_in = false
     }
-    if !awaited && init is .Some(first) && p.at_word("in") { return p.for_in(from, first)? }
-    if init is .Some(first) && (awaited || p.at_word("of")) {
-        p.expect_word("of")
+    if !awaited && init is .Some(first) && p.at_word(.In) { return p.for_in(from, first)? }
+    if init is .Some(first) && (awaited || p.at_word(.Of)) {
+        p.expect_word(.Of)
         let expr = p.whole_assign()?
         p.expect(.RParen, ")")
         let body = p.statement()?
@@ -670,7 +666,7 @@ pub fn Parser.switch_statement(mut p: Parser) -> u32 fails { Syntax } {
     while p.more() {
         let at = p.pos
         let cond: Option<u32> = .None
-        if p.eat_word("case") {
+        if p.eat_word(.Case) {
             cond = .Some(p.expression()?)
         } else {
             p.pos += 1
@@ -743,11 +739,11 @@ pub fn Parser.param_items(mut p: Parser, mut out: Vec<u32>) fails { Syntax } {
     let outer = p.open_list(.Params)
     while p.more() {
         let from = p.pos
-        let decorators = p.decorators()?
+        let decorators = if p.at(.At) { p.param_decorators()? } else { [] }
         let marks = p.modifiers(true, false)
         let made = member_mods_of(marks)
         let is_prop = marks.any { m => m.kind is .Public | .Private | .Protected | .Readonly | .Override }
-        if p.at_word("this") {
+        if p.at_word(.This) {
             out.push(p.this_param(from, decorators, marks)?)
             if !p.comma(from) { break }
             continue
@@ -755,7 +751,7 @@ pub fn Parser.param_items(mut p: Parser, mut out: Vec<u32>) fails { Syntax } {
         let rest = p.eat(.Ellipsis)
         let name = p.binding_or(18009, "Private identifiers cannot be used as parameters.")?
         // A word that cannot be a name is stepped over when it could have been a modifier.
-        if p.ast.is_missing(name) && (marks.len() == 0 || p.at_word("const")) && (p.at_word("const") || p.at_word("default") || p.at_word("export") || p.at_word("in")) { p.pos += 1 }
+        if p.ast.is_missing(name) && (marks.len() == 0 || p.at_word(.Const)) && (p.at_word(.Const) || p.at_word(.Default) || p.at_word(.Export) || p.at_word(.In)) { p.pos += 1 }
         let opt = p.eat(.Question)
         let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
         let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
@@ -928,9 +924,9 @@ pub fn Parser.binary_op(p: Parser) -> Option<(Op, u64, u64)> {
         .Percent => (Op.Mod, 11, 1)
         .StarStar => (Op.Pow, 12, 1)
         .Word => {
-            if !p.no_in && p.at_word("in") {
+            if !p.no_in && p.at_word(.In) {
                 (Op.In, 8, 1)
-            } else if p.at_word("instanceof") {
+            } else if p.at_word(.Instanceof) {
                 (Op.InstanceOf, 8, 1)
             } else {
                 return .None
@@ -943,8 +939,8 @@ pub fn Parser.binary_op(p: Parser) -> Option<(Op, u64, u64)> {
 pub fn Parser.binary(mut p: Parser, min: u64) -> u32 fails { Syntax } {
     let left = p.unary()?
     loop {
-        if min <= 8 && !p.newline() && (p.at_word("as") || p.at_word("satisfies")) {
-            let cast = p.at_word("as")
+        if min <= 8 && !p.newline() && (p.at_word(.As) || p.at_word(.Satisfies)) {
+            let cast = p.at_word(.As)
             p.pos += 1
 
             let ty = if cast { p.cast_type()? } else { p.type_expr()? }
@@ -980,11 +976,11 @@ pub fn Parser.unary(mut p: Parser) -> u32 fails { Syntax } {
         .Plus => .Some(UnaryOp.Plus)
         .Tilde => .Some(UnaryOp.BitNot)
         .Word => {
-            if p.at_word("typeof") {
+            if p.at_word(.Typeof) {
                 .Some(UnaryOp.Typeof)
-            } else if p.at_word("void") {
+            } else if p.at_word(.Void) {
                 .Some(UnaryOp.Void)
-            } else if p.at_word("delete") {
+            } else if p.at_word(.Delete) {
                 .Some(UnaryOp.Delete)
             } else if p.at_await() {
                 return p.await_expression()?
@@ -1058,7 +1054,7 @@ priv fn Parser.assertion(mut p: Parser) -> u32 fails { Syntax } {
 
 /// Whether the `<` here opens the type parameters of an arrow function rather than an assertion.
 pub fn Parser.opens_generic(p: Parser) -> bool {
-    if !p.is_name(1) && !p.peek_word(1, "const") { return false }
+    if !p.is_name(1) && !p.peek_word(1, .Const) { return false }
     let i = p.pos + 1
     let depth: u64 = 1
     while depth > 0 {
@@ -1167,18 +1163,34 @@ pub fn Parser.literal(mut p: Parser) -> u32 {
     let from = p.pos
     p.pos += 1
     if p.toks[from].tok is .Num { return p.finish(from, .Num(p.text_at(from))) }
-    p.escapes(from, 1)
+    p.escapes(from)
     p.finish(from, .Str(p.inside(from, 1)))
 }
 
-/// Reports the escapes in token `i` that mean nothing. `end` is how long the mark at its end is.
-pub fn Parser.escapes(mut p: Parser, i: u64, end: u64) {
+/// Reports the escapes in token `i` that mean nothing.
+pub fn Parser.escapes(mut p: Parser, i: u64) {
     let from = p.toks[i].start.to_u64()
     let to = p.toks[i].end.to_u64()
-    if !p.src[from..to].contains("\\") || to < from + 1 + end { return }
+    if !p.src[from..to].contains("\\") { return }
+    // The scanner has reported those of a string that nothing closes.
+    if p.toks[i].tok is .Str && p.src.byte(to - 1) != p.src.byte(from) { return }
     let found: Vec<Wrong> = []
-    check_escapes(p.src, from + 1, to - end, mut found)
+    check_escapes(p.src, from, to, mut found)
+    if found.len() == 0 { return }
+    p.reach(p.pos)
+    // At the end of a template that nothing closes, TypeScript reads the escapes before it looks for more.
+    let count = p.problems.len()
+    let is_open = p.toks[i].tok is .TplTail && to == p.src.len() && count > 0 && p.problems[count - 1].code == 1160
+    if is_open { p.problems.truncate(count - 1) }
     for w in found { p.error_at(w.start, w.end, w.code, w.text) }
+    if is_open { p.error_at(to.to_u32(), to.to_u32(), 1160, "Unterminated template literal.") }
+}
+
+/// The same for the template that began at token `from` and was just read.
+pub fn Parser.template_escapes(mut p: Parser, from: u64) {
+    for i in from..p.pos {
+        if p.toks[i].tok is .TplHead | .TplMid | .TplTail { p.escapes(i) }
+    }
 }
 
 pub fn Parser.template(mut p: Parser) -> u32 fails { Syntax } {
@@ -1218,7 +1230,7 @@ pub fn Parser.object(mut p: Parser) -> u32 fails { Syntax } {
             props.push(p.finish(at, .Spread(expr)))
         } else {
             let marks = p.modifiers(false)
-            if (p.at_word("get") || p.at_word("set")) && (p.peek(1) is .Word | .Str | .Num | .LBracket | .Hash) {
+            if (p.at_word(.Get) || p.at_word(.Set)) && (p.peek(1) is .Word | .Str | .Num | .LBracket | .Hash) {
                 props.push(p.object_accessor()?)
                 p.no_marks(marks, false)
                 if !p.comma(at) { break }
@@ -1271,14 +1283,12 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         .Num | .Str => { return p.literal() }
         .TplWhole => {
             p.pos += 1
-            p.escapes(from, 1)
+            p.escapes(from)
             return p.finish(from, .TplText(p.inside(from, 1)))
         }
         .TplHead => {
             let id = p.template()?
-            for i in from..p.pos {
-                if p.toks[i].tok is .TplHead | .TplMid { p.escapes(i, 2) } else if p.toks[i].tok is .TplTail { p.escapes(i, 1) }
-            }
+            p.template_escapes(from)
             return id
         }
         .LParen => {
@@ -1315,37 +1325,36 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         .Word => {}
         _ => { return p.name(1109, "Expression expected.") }
     }
-    let word = p.text_at(p.pos)
-    if word == "yield" && p.words.yields { return p.no_name(1109, "Expression expected.") }
-    if !is_reserved(word) && word != "await" && word != "yield" && word != "async" {
-        p.pos += 1
-        let id = p.finish(from, .Ident(move word))
-        p.check_kept(id)
+    let word = p.toks[p.pos].word
+    if word is .Yield && p.words.yields { return p.no_name(1109, "Expression expected.") }
+    if !word.is_reserved() && !(word is .Await | .Yield | .Async) {
+        let id = p.any_word()
+        if word != Keyword.None { p.check_kept(id) }
         return id
     }
-    if word == "true" || word == "false" || word == "null" || word == "this" {
+    if word is .True | .False | .Null | .This {
         p.pos += 1
-        return if word == "true" {
+        return if word is .True {
             p.finish(from, .True)
-        } else if word == "false" {
+        } else if word is .False {
             p.finish(from, .False)
-        } else if word == "null" {
+        } else if word is .Null {
             p.finish(from, .Null)
         } else {
             p.finish(from, .This)
         }
     }
-    if word == "function" || (p.at_async() && p.peek_word(1, "function")) {
-        let mods = Mods { is_async: word == "async" }
+    if word is .Function || (p.at_async() && p.peek_word(1, .Function)) {
+        let mods = Mods { is_async: word is .Async }
         p.pos += if mods.is_async { 2 } else { 1 }
         p.star(mut mods)?
         let outer = p.words
         if mods.is_async { p.words.awaits = true }
-        let name: Option<u32> = if p.at(.Word) { .Some(p.new_name(0, "")) } else { .None }
+        let name: Option<u32> = if p.can_name(0) { .Some(p.new_name(0, "")) } else { .None }
         p.words = outer
         return p.function_rest(from, .Expr, name, mods)?
     }
-    if word == "new" {
+    if word is .New {
         if p.peek(1) == Tok.Dot { return p.new_target() }
         p.pos += 1
         if p.eat(.Dot) {
@@ -1364,10 +1373,10 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         let args = if p.at(.LParen) { p.args()? } else { [] }
         return p.finish(from, .New { callee, type_args: move type_args, args: move args })
     }
-    if word == "class" { return p.class_like(from, [], Mods {}, true)? }
-    if word == "super" { return p.super_word()? }
-    if word == "import" && p.peek(1) is .LParen | .Lt | .Dot { return p.import_call()? }
-    p.name(1109, "Expression expected.")
+    if word is .Class { return p.class_like(from, [], Mods {}, true)? }
+    if word is .Super { return p.super_word()? }
+    if word is .Import && p.peek(1) is .LParen | .Lt | .Dot { return p.import_call()? }
+    if p.keeps_await() { p.no_name(1109, "Expression expected.") } else { p.name(1109, "Expression expected.") }
 }
 
 priv fn shape_of(text: str) -> str fails { Syntax } {
@@ -1426,4 +1435,16 @@ priv fn wrong_in(text: str) -> str fails { Syntax } {
 
 test "a missing semicolon does not end the file" {
     assert wrong_in("let a = 1 let b = 2 let c")? == "10 1005, 14 1005, 20 1005, 24 1005"
+}
+
+test "an escape that the end of the file cuts off is said before the text that is open" {
+    assert wrong_in("let a = \"\\u{67")? == "14 1126"
+    assert wrong_in("let a = \"\\u{110000")? == "12 1198, 18 1126"
+    assert wrong_in("let a = \"\\u12")? == "13 1125"
+    assert wrong_in("let a = \"b\\")? == "11 1126"
+    assert wrong_in("let a = `\\u{67")? == "14 1160"
+    assert wrong_in("let a = `\\")? == "10 1126"
+    assert wrong_in("let a = `$${1}\\u{67")? == "18 1126"
+    assert wrong_in("tag`")? == "4 1160"
+    assert wrong_in("tag`a")? == "5 1160"
 }

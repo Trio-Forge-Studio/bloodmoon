@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { random } from "./random.mjs";
 
 const args = process.argv.slice(2);
 const option = (name, otherwise) => {
@@ -21,13 +22,7 @@ const [given, ...projects] = args;
 if (projects.length === 0) throw new Error("name the compiler and the projects");
 const exe = path.resolve(given);
 
-let state = seed;
-/** The next random number below `n`. */
-const below = n => {
-	state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-	return Math.floor((state / 2 ** 32) * n);
-};
-const pick = list => list[below(list.length)];
+const { below, pick } = random(seed);
 
 /** Puts something else for one match of `what`. */
 const swap = (what, by) => text => {

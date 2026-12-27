@@ -130,7 +130,11 @@ fn Fixture.build_in(f: Fixture, dir: str, extra: Vec<(str, str)>) -> Outcome nee
     try {
         let cmd = project.command(words, dir)?
         let held = project.Held { given: .Some(move shared) }
-        warned = warnings_in(project.build_with(cmd, mut held)?.show(.Plain))
+        // Through its notes, as a build from the command line: they answer what is asked again.
+        let notes = project.blank_trace()
+        defer std.sync.Shared.release_mutex(move notes)
+        let said = provide { project.Traced(notes.share()) } { project.build_with(cmd, mut held)? }
+        warned = warnings_in(said.show(.Plain))
     } catch { why => { wrong = if why.text == "" && why.problems.len() == 0 { "refused" } else { why.show(.Plain) }
         warned = warnings_in(wrong)
     } }
@@ -166,7 +170,7 @@ priv fn has_problem(said: str, wanted: str, mut after: u64) -> bool {
     let what = if cut < wanted.len() { wanted[cut + 2..].clone() } else { wanted.clone() }
     let parts = place.split(":")
     let located = parts.len() == 2 && (std.num.parse_u64(parts[1]) ?? 0) > 0
-    if !located || parts[0].ends_with(".json") { return said.replace("\n", " ").contains(if located { what } else { wanted }) }
+    if !located { return said.replace("\n", " ").contains(wanted) }
     let lines = said.lines()
     for i in after..lines.len() {
         if !lines[i].starts_with("$place:") || !(lines[i].contains("error $what:") || lines[i].contains(what)) { continue }
@@ -189,6 +193,15 @@ priv fn too_many(said: str, verdict: str) -> str {
         if column.len() == 3 && !"\n$verdict\n".contains("\n${place[0..cut]} ${line[at + 8..end]}\n") { return line.clone() }
     }
     ""
+}
+
+/// Whether a case is for another system than this one: what its title ends with, which `golden/projects.mjs`
+/// describes.
+priv fn is_elsewhere(title: str) -> bool {
+    for one in [("Windows", rojo.on_windows()), ("Linux", rojo.tells_case())] {
+        if (title.ends_with(", on ${one.0}") || title.contains(", on ${one.0};")) && !one.1 { return true }
+    }
+    false
 }
 
 /// Compares a fixture of `golden/projects` with what roblox-ts made of it.
@@ -235,7 +248,17 @@ priv fn same_part(name: str, part: u64, parts: u64) -> bool needs { std.sys.Fs, 
         let end = wanted[i].find("\n") ?? wanted[i].len()
         let title = wanted[i][0..end].clone()
         let verdict = wanted[i][std.num.min(end + 1, wanted[i].len())..].trim()
+        if verdict == "" {
+            std.sys.Stdio.eprintln("$name, $title: what roblox-ts says is missing")
+            same = false
+        }
+        if is_elsewhere(title) { continue }
         let one = fixture.build(extra)?
+        if title.contains("; missed: ") {
+            if one.wrong.contains("Bloodmoon does not support") { continue }
+            std.sys.Stdio.eprintln("$name, $title: this is no longer missed")
+            same = false
+        }
         one.warned = std.text.join(["$w\n" for w in one.warned.lines() if !"\n${base.warned}".contains("\n$w\n")], "")
         if !verdict.starts_with("ok") {
             let touched = one.removed.clone()
@@ -366,6 +389,22 @@ test "JSX is made alike for every way of writing it out: the last quarter" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("jsx_ways", 3, 4)? }
 }
 
+test "a name that a module passes on and that is gone is told there, whatever others do with it: 1" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("passed_on", 0, 4)? }
+}
+
+test "a name that a module passes on and that is gone is told there, whatever others do with it: 2" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("passed_on", 1, 4)? }
+}
+
+test "a name that a module passes on and that is gone is told there, whatever others do with it: 3" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("passed_on", 2, 4)? }
+}
+
+test "a name that a module passes on and that is gone is told there, whatever others do with it: 4" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("passed_on", 3, 4)? }
+}
+
 test "options are taken and refused as roblox-ts does: 1" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("options", 0, 3)? }
 }
@@ -376,6 +415,14 @@ test "options are taken and refused as roblox-ts does: 2" {
 
 test "options are taken and refused as roblox-ts does: 3" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("options", 2, 3)? }
+}
+
+test "what is wrong in a tsconfig.json is told where roblox-ts tells it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("config_errors")? }
+}
+
+test "what people write in a tsconfig.json is taken and refused as roblox-ts does" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("config_usual")? }
 }
 
 test "what files add to modules and to all files comes out as roblox-ts does it" {
@@ -457,8 +504,20 @@ test "projects that refer to others come out as roblox-ts builds them, second pa
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("references", 1, 2)? }
 }
 
+test "a test kept in a constant says of an imported name what it says for roblox-ts" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("kept_tests")? }
+}
+
+test "comments before what a file exports are lost where roblox-ts loses them" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("declared_comments")? }
+}
+
 test "declarations name what a file does not import as roblox-ts does" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("reach")? }
+}
+
+test "a project with several roots, and files beside its folder, names them in its declarations as TypeScript does" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("roots")? }
 }
 
 test "declarations repeat types of other files as roblox-ts does" {
@@ -485,6 +544,14 @@ test "modules that global declarations declare stand before files as in roblox-t
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("ambient_modules")? }
 }
 
+test "a package is read from where its typesVersions say: 1" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("types_versions", 0, 2)? }
+}
+
+test "a package is read from where its typesVersions say: 2" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("types_versions", 1, 2)? }
+}
+
 test "packages are found by their bare names in the folders of typeRoots" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("type_roots")? }
 }
@@ -495,6 +562,10 @@ test "what the options of a project ask for beyond strict is checked as TypeScri
 
 test "imports and exports that cannot be are refused as roblox-ts does" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("imports")? }
+}
+
+test "constants of other files name the properties of functions" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("late_expandos")? }
 }
 
 test "what a project never reads is reported as TypeScript does" {
@@ -585,6 +656,10 @@ test "syntax that needs a helper asks for the module of the helpers" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("helpers")? }
 }
 
+test "methods added to interfaces whose methods are all macros" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("added_methods")? }
+}
+
 test "a chain of files compiles as roblox-ts has it" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("chain")? }
 }
@@ -621,6 +696,14 @@ test "two types that only the places of their files tell apart come in the order
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("turned")? && same_on_cores("turned")? }
 }
 
+test "what modules add to a name counts among its definitions" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("merged_across")? }
+}
+
+test "a name with several definitions is refused once on several cores too" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_on_cores("merged_across")? }
+}
+
 test "every project of golden/projects is compared" {
     provide { std.sys.Host } {
         let tests = std.sys.Fs.read_text("projects_tests.blood")?
@@ -636,6 +719,14 @@ test "types name the parts of a union in the order roblox-ts compiles the files"
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("in_turn")? }
 }
 
+test "a module leaves out what one that it passes on gives back" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("given_back")? }
+}
+
 test "what is wrong with declarations is said beside the other errors" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("declared_errors")? }
+}
+
+test "a tsconfig.json that is not JSON is read as far as it goes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("config_syntax")? }
 }

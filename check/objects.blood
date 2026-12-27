@@ -16,13 +16,20 @@ priv struct Run {
     named: Vec<RunName> = []
 }
 
-/// Whether TypeScript takes a property's name for a number: `"1.50"` is not one.
+/// Whether TypeScript takes a property's name for a number: when it is what JavaScript writes for one. `"1.50"`
+/// is not, and `Infinity`, `-Infinity` and `NaN` are.
 pub fn is_numeric(name: str) -> bool {
     if name == "" { return false }
     let first = name.byte(0)
-    if !syntax.is_digit(first) && first != '-' && name != "Infinity" && name != "NaN" { return false }
-    syntax.plain_number(name) == name && syntax.number_value(if first == '-' { name[1..].clone() } else { name.clone() }) is .Some(_)
+    if first == 'I' || first == 'N' { return name == "Infinity" || name == "NaN" }
+    if !syntax.is_digit(first) && first != '-' { return false }
+    if name == "-Infinity" { return true }
+    let value = std.num.parse_f64(name) catch { std.Malformed { .. } => { return false } }
+    syntax.number_text(value) == name
 }
+
+/// The same for a number that has an end.
+pub fn is_finite_name(name: str) -> bool { is_numeric(name) && !name.ends_with("y") && !name.ends_with("N") }
 
 pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec<u32>, wanted: Option<u32>) -> u32 {
     // TypeScript checks the computed names before anything else.
@@ -135,7 +142,7 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         if named.lookup(n) is .Some(before) { c.named_twice(a, before, p) }
         if target is .Some(w) { c.unasked(a, p, .Some(n.clone()), w) }
         named.insert(n.clone(), p)
-        if n.starts_with("@@") { run.symbols.push(ty) } else { run.held.push((ty, is_numeric(n))) }
+        if names_symbol(n) { run.symbols.push(ty) } else { run.held.push((ty, is_numeric(n))) }
         // Outside a class `#x` names nothing, so that the literal has no such property.
         if is_nameless(a, p) { continue }
         if is_bracketed(a, p) { run.named.push(RunName { member: p, ty, by: kind_of_name(n), is_known: true }) }
@@ -226,5 +233,8 @@ priv fn Checker.join_shape(mut c: Checker, a: syntax.Ast, mut shape: Shape, over
 
 test "a numeric name prints as its number does" {
     assert is_numeric("0") && is_numeric("1.5") && is_numeric("-2")
+    assert is_numeric("1e-7") && is_numeric("1e+21") && is_numeric("123456789012345680000") && is_numeric("1.2e-20")
+    assert is_numeric("Infinity") && is_numeric("-Infinity") && is_numeric("NaN") && !is_finite_name("-Infinity") && !is_finite_name("NaN") && is_finite_name("1e+21")
+    assert !is_numeric("0.0000001") && !is_numeric("1e21") && !is_numeric("-0") && !is_numeric("0x10") && !is_numeric("1.") && !is_numeric("-NaN") && !is_numeric("1e400")
     assert !is_numeric("01") && !is_numeric("1.50") && !is_numeric("a") && !is_numeric("") && !is_numeric("-")
 }

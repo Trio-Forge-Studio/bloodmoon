@@ -22,6 +22,7 @@ pub fn Parser.rescan(mut p: Parser, at: u32) {
         }
     }
     scan_from(p.src, at.to_u64(), open, p.jsx_brace is .Some(_), p.tsx, mut p.toks, mut p.wrong)
+    p.escaped_words()
     close_brackets(p.toks, p.pos, mut p.closes)
 }
 
@@ -107,14 +108,11 @@ pub fn Parser.forget(mut p: Parser, at: u32) {
 
 /// Whether the `<` here opens an arrow function's type parameters, in a file with JSX.
 pub fn Parser.generic_arrow(p: Parser) -> bool {
-    let at: u64 = if p.word_ahead(1) == "const" { 2 } else { 1 }
-    if p.word_ahead(at) == "" { return false }
-    if p.word_ahead(at + 1) == "extends" { return !(p.peek(at + 2) is .Eq | .Gt | .Slash) }
+    let at: u64 = if p.keyword(1) is .Const { 2 } else { 1 }
+    if p.peek(at) != Tok.Word { return false }
+    if p.keyword(at + 1) is .Extends { return !(p.peek(at + 2) is .Eq | .Gt | .Slash) }
     p.peek(at + 1) is .Comma | .Eq
 }
-
-/// The word `n` tokens ahead, or "" when it is not a word.
-priv fn Parser.word_ahead(p: Parser, n: u64) -> str { if p.peek(n) is .Word { p.text_at(p.pos + n) } else { "" } }
 
 /// Scans the token after the last one read as part of a tag. What does not belong in one is
 /// read as TypeScript, for the parser to refuse.
@@ -158,6 +156,7 @@ priv fn Parser.tag_token(mut p: Parser) {
         }
     }
     p.toks.push(Token { tok, start: start.to_u32(), end: end.to_u32(), newline })
+    p.read_word(p.pos)
     if open { p.error_at(end.to_u32(), end.to_u32(), 1002, "Unterminated string literal.") }
 }
 
@@ -308,7 +307,8 @@ priv fn Parser.jsx_element(mut p: Parser, parent: Option<str>) -> (u32, Option<s
 /// Steps over the `</` of a closing tag.
 priv fn Parser.closing(mut p: Parser) {
     if !p.at(.Lt) { return p.lacks("</") }
-    p.tag_step()
+    // In one step: `<//* div */div>` holds no comment of a line.
+    p.toks[p.pos].end += 1
     p.tag_step()
 }
 
@@ -358,7 +358,10 @@ priv fn Parser.jsx_tag(mut p: Parser) -> u32 {
     while p.at(.Dot) {
         p.tag_step()
         // A `-` is part of the names of tags alone.
-        if p.at(.Word) { p.toks[p.pos].end = p.toks[p.pos].start + p.text_at(p.pos).split("-")[0].len().to_u32() }
+        if p.at(.Word) {
+            p.toks[p.pos].end = p.toks[p.pos].start + p.text_at(p.pos).split("-")[0].len().to_u32()
+            p.read_word(p.pos)
+        }
         if !p.at(.Word) || p.newline() { p.rescan(p.behind()) }
         let hidden = p.at(.Hash)
         let field = p.member_name()
@@ -409,13 +412,16 @@ priv fn Parser.jsx_attr(mut p: Parser) -> u32 fails { Syntax } {
     }
     let value: Option<u32> = .None
     if p.at(.Eq) {
+        // TypeScript reads a string of JSX, without escapes, only right after the `=`.
+        let plain = byte_at(p.src, p.toks[p.pos].end.to_u64()) is '"' | '\''
         p.tag_step()
+        if p.at(.Str) && !plain { p.rescan(p.behind()) }
         match p.tok() {
             .Str => {
-                value = .Some(p.literal())
+                value = .Some(if plain { p.jsx_literal() } else { p.literal() })
                 p.tag_token()
             }
-            .Lt => {
+            .Lt if !p.at_closing() => {
                 value = .Some(p.jsx()?)
                 p.tag_token()
             }
@@ -431,6 +437,22 @@ priv fn Parser.jsx_attr(mut p: Parser) -> u32 fails { Syntax } {
         }
     }
     p.finish(from, .JsxAttr { name: move name, value })
+}
+
+/// A string of JSX, where a backslash is one. What it holds is kept as TypeScript would write it.
+priv fn Parser.jsx_literal(mut p: Parser) -> u32 {
+    let from = p.pos
+    p.pos += 1
+    let text = p.inside(from, 1)
+    if text.contains("\\") { text = text.replace("\\", "\\\\") }
+    if text.contains("\r") { text = text.replace("\r", "\\r") }
+    p.finish(from, .Str(move text))
+}
+
+/// Whether the `<` at hand begins a closing tag. `</*` is a `<` before a comment.
+priv fn Parser.at_closing(p: Parser) -> bool {
+    let end = p.toks[p.pos].end.to_u64()
+    p.at(.Lt) && byte_at(p.src, end) == '/' && byte_at(p.src, end + 1) != '*'
 }
 
 /// Everything up to the closing tag of `name`, whose `<` becomes the current token. `.1` is
@@ -451,7 +473,7 @@ priv fn Parser.jsx_children(mut p: Parser, name: Option<str>, opening: (u32, u32
             }
             .LBrace => out.push(p.jsx_braces(true)?)
             .Lt => {
-                if byte_at(p.src, p.toks[p.pos].end.to_u64()) == '/' { return (move out, false) }
+                if p.at_closing() { return (move out, false) }
                 let child = p.jsx_element(name)?
                 out.push(child.0)
                 if child.1 is .Some(_) && child.1 == name { return (move out, true) }
@@ -540,7 +562,7 @@ priv fn jsx_sketch(a: Ast, id: u32, mut out: str) {
 }
 
 test "tags, attributes and children" {
-    assert jsx_shape("<frame a-b=\"it's\\\" c d={x} {...y}/>;")? == "<'frame' a-b=\"it's\\\" c= d={x}y>"
+    assert jsx_shape("<frame a-b=\"it's\\\" c d={x} {...y}/>;")? == "<'frame' a-b=\"it's\\\\\" c= d={x}y>"
     assert jsx_shape("<A.B>don't {x} <b/>{/* no */}{...z}</A.B>;")? == "<A.B`don't `{x}` `<'b'>{}{...z}>"
     assert jsx_shape("<>\n\t<a:b c:d='1'></a:b>\n</>;")? == "<_<'a:b' c:d=\"1\">_>"
     assert jsx_shape("<A x=<B/>/>;")? == "<A x=<B>>"

@@ -753,7 +753,9 @@ priv fn Checker.match_mapped(mut c: Checker, a: syntax.Ast, source: u32, target:
             if c.bound(a, keys) is .Some(b) && c.match_mapped(a, source, target, b, mut m) { return true }
             let types: Vec<u32> = []
             for p in c.all_props(a, source) { types.push(c.read_type(p)) }
-            for i in c.indexes_of(a, source) { types.push(i.ty) }
+            for i in c.indexes_of(a, source) {
+                if !i.of_enum { types.push(i.ty) }
+            }
             let whole = c.t.union(types)
             let held = c.map_template(a, target)
             c.match_in(a, whole, held, mut m)
@@ -1111,14 +1113,15 @@ pub fn Checker.rest_from(mut c: Checker, a: syntax.Ast, list: Vec<SigParam>, fro
     let form = Form {}
     for i in from..n {
         types.push(if list[i].opt && i < least { c.t.union([list[i].held, UNDEFINED]) } else { list[i].held })
-        form.flags.push(if list[i].rest { Elem.Variadic } else if i < least { Elem.Req } else { Elem.Opt })
+        form.flags.push(if list[i].rest && i + 1 == n { Elem.Variadic } else if i < least { Elem.Req } else { Elem.Opt })
         // A pattern gives its place no name.
         form.names.push(if list[i].name.starts_with("{") || list[i].name.starts_with("[") { "" } else { list[i].name.clone() })
     }
     c.tuple_type(a, types, form)
 }
 
-priv fn Checker.match_indexes(mut c: Checker, a: syntax.Ast, source: u32, target: u32, mut m: Matching) {
+priv fn Checker.match_indexes(mut c: Checker, a: syntax.Ast, given: u32, target: u32, mut m: Matching) {
+    let source = c.known_object(a, given)
     let saved = m.priority
     if c.t.kinds[source] is .Mapped { .. } && c.t.kinds[target] is .Mapped { .. } { m.priority += HOMOMORPHIC }
     // An enum with numbers gives the name of each, by the number.
@@ -1151,7 +1154,7 @@ priv fn Checker.match_indexes(mut c: Checker, a: syntax.Ast, source: u32, target
 pub fn Checker.has_open_index(c: Checker, ty: u32) -> bool {
     match c.t.kinds[ty] {
         // What can be called or constructed has no such members.
-        .Object(shape) => c.t.shapes[shape].calls.len() + c.t.shapes[shape].news.len() == 0
+        .Object(shape) => ty != LEFT && c.t.shapes[shape].calls.len() + c.t.shapes[shape].news.len() == 0
         .Mapped { .. } | .Space { .. } => true
         .Ref { sym, .. } => {
             if !(c.b.syms[sym].kind is .Alias) { return false }

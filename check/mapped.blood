@@ -302,7 +302,7 @@ priv fn Checker.waits_for_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 
 /// The members of a mapped type: its place in `ops.slots`. A type parameter it lists the keys
 /// of has at least those of its bound.
-priv fn Checker.slots_of(mut c: Checker, a: syntax.Ast, ty: u32) -> u64 {
+pub fn Checker.slots_of(mut c: Checker, a: syntax.Ast, ty: u32) -> u64 {
     if c.ops.mapped.lookup(ty) is .Some(at) { return at }
     // `T extends { [K in keyof T]: F }` leads back here, and finds no members yet.
     let at = c.ops.slots.len()
@@ -320,7 +320,7 @@ priv fn Checker.slots_of(mut c: Checker, a: syntax.Ast, ty: u32) -> u64 {
                 keys.push(STR)
             } else {
                 for p in c.key_names(a, from) { keys.push(c.key_type(p)) }
-                for i in c.indexes_of(a, from) { keys.push(i.key) }
+                for i in c.listed_indexes(a, from) { keys.push(i.key) }
             }
         } else {
             keys = c.least_key_list(a, c.subst(a, root.keys, root.outer, args), root.renamed is .None)
@@ -420,7 +420,11 @@ priv fn Checker.add_slot(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec
     let ty = c.mapped_value(a, root, args, key, false)
     if root.opt is .Add { ty = c.t.union([ty, c.t.missing]) }
     let readonly = root.readonly is .Add
-    if root.readonly is .Keep && has_from && c.index_for(a, from, by) is .Some(i) { readonly = i.readonly }
+    if root.readonly is .Keep && has_from {
+        for i in c.listed_indexes(a, from) {
+            if i.key == by { readonly = i.readonly }
+        }
+    }
     for i in 0..out.indexes.len() {
         if out.indexes[i].key == by {
             out.indexes[i].ty = c.t.union([out.indexes[i].ty, ty])
@@ -558,6 +562,9 @@ pub fn Checker.mapped_names(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     if c.t.parts(names) == c.t.parts(keys) { keys } else { names }
 }
 
+/// The index signatures of what a mapped type goes over: the type of an enum has one too.
+priv fn Checker.listed_indexes(mut c: Checker, a: syntax.Ast, from: u32) -> Vec<Index> { if c.enum_index(a, from) is .Some(i) { [i] } else { c.indexes_of(a, from) } }
+
 /// What a mapped type that waits names the members its keys are known to have by now.
 pub fn Checker.known_names(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     let kind = c.t.kinds[ty].clone()
@@ -568,7 +575,7 @@ pub fn Checker.known_names(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     if c.t.is_any(from) { return c.name_for(a, root, args, STR) }
     let out: Vec<u32> = []
     for p in c.key_names(a, from) { out.push(c.name_for(a, root, args, c.key_type(p))) }
-    for i in c.indexes_of(a, from) { out.push(c.name_for(a, root, args, i.key)) }
+    for i in c.listed_indexes(a, from) { out.push(c.name_for(a, root, args, i.key)) }
     c.t.union(out)
 }
 

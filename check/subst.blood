@@ -7,6 +7,10 @@ namespace check
 pub struct Ops {
     /// What was reported as a union that cannot be iterated.
     pub not_gone_over: Set<u32> = Set.new()
+    /// By an iterator, and whether it is one to wait for: where it was first gone through.
+    pub iterators_told: Map<(u32, bool), u32> = Map.new()
+    /// By a type: what first waited for its items.
+    pub waited_through: Map<u32, u32> = Map.new()
     /// Declarations whose types were made, and whether those have one for `this`.
     pub met: Set<u32> = Set.new()
     pub thisful: Map<u32, bool> = Map.new()
@@ -14,6 +18,10 @@ pub struct Ops {
     pub func_places: Map<u32, u32> = Map.new()
     /// By signature: the types of functions that are given properties.
     pub expando_types: Map<u32, u32> = Map.new()
+    /// By such an assignment `f[key] = x`: what `key` names; see `late_name`.
+    pub late_names: Map<u32, Option<(str, u32)>> = Map.new()
+    /// Those whose `key` is being read for that.
+    pub late_open: Set<u32> = Set.new()
     pub members: Vec<Members> = []
     /// By symbol: its place in `members`.
     pub members_of: Map<u32, u64> = Map.new()
@@ -199,6 +207,11 @@ pub struct Ops {
     pub put_off: Map<u32, u32> = Map.new()
     /// How many times something was asked for while it was being worked out.
     pub looped: u64 = 0
+    /// The classes whose constructors are being made, and those whose `extends` is typed a second time for that.
+    pub making: Vec<u32> = []
+    pub retyped: Vec<u32> = []
+    /// The classes whose `extends` is being typed, each for the one before it.
+    pub based: Vec<u32> = []
     /// The types whose members are being collected, where their bases are worked out.
     pub climbs: Vec<u32> = []
     /// How many members of mapped types needed their own type.
@@ -220,6 +233,7 @@ pub struct Ops {
     pub lost_returns: Set<str> = Set.new()
     pub depth: u64 = 0
     pub count: u64 = 0
+    pub woven: Woven = Woven {}
 }
 
 /// TypeScript's limits on evaluation: how deep, and how much for one statement or expression.
@@ -283,6 +297,7 @@ priv fn put_key(id: u32, params: Vec<u32>, args: Vec<u32>) -> u64 {
 
 priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
     if c.t.delayed.lookup(id) is .Some(held) { return c.delay(a, held.0, c.subst_all(a, held.1, params, args)) }
+    if c.t.known(id) is .Some(known) { return c.subst_known(a, known, params, args) }
     let kind = c.t.kinds[id].clone()
     match kind {
         .Union(items) => c.t.union(c.subst_all(a, items, params, args))
@@ -871,6 +886,14 @@ pub fn Checker.alias_body(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, ty: 
     body
 }
 
+/// Whether the alias `sym` is a circle, which it may be by the use of it at `id`.
+pub fn Checker.is_in_itself(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) -> bool {
+    let .Alias { ty, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return false }
+    if a.nodes[ty].data is .TObject(_) || c.b.syms[sym].lib { return false }
+    let _ = c.alias_body(a, id, sym, ty)
+    c.ops.circles.contains(sym)
+}
+
 /// The default `node` of the type parameter `param`, which may not need itself.
 pub fn Checker.default_type(mut c: Checker, a: syntax.Ast, param: u32, node: u32) -> u32 {
     if !c.ops.defaults.insert(node) {
@@ -951,6 +974,8 @@ pub fn Checker.direct_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 
 /// An array or tuple type, which waits when it may hold the alias being worked out.
 pub fn Checker.listed_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    // `readonly` before anything else is an error, and no list that could wait: `type T = readonly T`.
+    if a.nodes[id].data is .TReadonly(_) && !(a.nodes[bare_list(a, id)].data is .TArray(_) | .TTuple(_)) { return c.direct_type(a, id) }
     if c.must_delay(a, id) { c.delay_here(a, id) } else { c.direct_type(a, id) }
 }
 

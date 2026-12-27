@@ -34,11 +34,13 @@ export function edits(ts, text) {
 			find(node, 2);
 			for (const s of SIMPLE) put(node, s);
 		}
-		for (const items of [node.arguments, node.elements, node.properties, node.parameters, node.declarations, node.declarationList?.declarations]) {
+		for (const items of [node.arguments, node.elements, node.properties, node.parameters, node.members, node.declarations, node.declarationList?.declarations]) {
 			if (items) items.forEach((_, i) => cut(items, i));
 		}
 		if (node.type && node.name) out.push([node.name.end, node.type.end, ""]);
 		if (node.initializer && node.name && !ts.isPropertyAssignment(node)) out.push([(node.type ?? node.name).end, node.end, ""]);
+		for (const m of [...(node.modifiers ?? []), ...(node.asteriskToken ? [node.asteriskToken] : [])]) out.push([m.getStart(file), m.end, ""]);
+		for (const h of node.heritageClauses ?? []) out.push([h.getStart(file), h.end, ""]);
 		node.forEachChild(visit);
 	};
 	visit(file);

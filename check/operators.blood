@@ -89,6 +89,7 @@ pub fn Checker.keyof_now(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
             let keys: Vec<u32> = []
             for p in c.key_names(a, ty) { keys.push(c.key_type(p)) }
             for i in c.indexes_of(a, ty) {
+                if i.of_enum { continue }
                 keys.push(i.key)
                 if i.key == STR { keys.push(NUM) }
             }
@@ -155,6 +156,8 @@ priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u3
     if c.is_key_like(a, index) {
         if object == NEVER { return .Some(NEVER) }
         if c.index_for(a, object, index) is .Some(i) { return .Some(if unsure && !c.is_of_enum(object, index) { c.t.union([i.ty, UNDEFINED]) } else { i.ty }) }
+        // An enum gives a name for any number.
+        if c.enum_index(a, object) is .Some(i) && c.key_applies(a, index, NUM) { return .Some(i.ty) }
         // Nobody may write it, but the bound of a `keyof T` has symbols in it.
         if c.t.is_symbol(index) && c.index_for(a, object, STR) is .Some(i) { return .Some(i.ty) }
         return .None
@@ -221,7 +224,7 @@ pub fn Checker.index_for(mut c: Checker, a: syntax.Ast, object: u32, key: u32) -
 pub fn Checker.key_applies(mut c: Checker, a: syntax.Ast, key: u32, by: u32) -> bool {
     if key == by { return true }
     if by == STR && (c.t.is_stringy(key) || c.t.is_numeric(key)) { return true }
-    if by == NUM && (c.t.is_numeric(key) || (c.t.kinds[key] is .StrLit { value, .. } && is_number_text(value, true))) { return true }
+    if by == NUM && (c.t.is_numeric(key) || (c.t.kinds[key] is .StrLit { value, .. } && is_numeric(value))) { return true }
     // `${number}`
     if by == NUM && c.t.kinds[key] is .Tpl { texts, types } && types.len() == 1 && types[0] == NUM && texts[0] == "" && texts[1] == "" { return true }
     c.assignable(a, key, by) || (by == STR && c.assignable(a, key, NUM))

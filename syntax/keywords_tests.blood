@@ -1,0 +1,60 @@
+namespace syntax
+
+const WORDS: str = "abstract accessor any as assert asserts async await bigint boolean break case catch class const constructor continue debugger declare default defer delete do else enum export extends false finally for from function get global if implements import in infer instanceof interface intrinsic is keyof let module namespace never new null number object of out override package private protected public readonly require return satisfies set static string super switch symbol this throw true try type typeof undefined unique unknown using var void while with yield"
+
+/// What the scanner tells of `text`, which is one name.
+priv fn told(text: str) -> Keyword fails { Syntax } {
+    let toks = scan(text)?
+    assert toks.len() == 2 && toks[0].tok == Tok.Word && toks[1].word == Keyword.None
+    toks[0].word
+}
+
+/// The names in `text`, a file at `path`, with what the parser read them as.
+priv fn read(path: str, text: str) -> str fails { Syntax } {
+    let ast = Ast.new()
+    ast.keeps_tokens = true
+    ast = parse_file(move ast, path, text)?
+    let out: Vec<str> = []
+    for t in ast.tokens {
+        assert t.tok == Tok.Word || t.word == Keyword.None
+        if t.tok == Tok.Word { out.push("${text[t.start..t.end]}:${t.word.text()}") }
+    }
+    std.text.join(out, " ")
+}
+
+test "each word of the language gives its number" {
+    let words = WORDS.split(" ")
+    assert words.len() == 84
+    for w in words {
+        let word = told(w)?
+        assert word != Keyword.None && word.text() == w
+    }
+    for w in KEYWORDS { assert words.contains(w) && told(w)?.is_keyword() }
+}
+
+test "a name that only looks like a word of the language gives none" {
+    let words = WORDS.split(" ")
+    for w in words {
+        for text in ["${w}x", "${w}_", "${w}0", "${w}é", "x$w", "_$w", "$$$w", "$w$w", w[0..w.len() - 1].clone(), w[1..w.len()].clone(), std.text.upper(w), "${std.text.upper(w[0..1])}${w[1..w.len()]}"] {
+            if words.contains(text) { continue }
+            assert told(text)? == Keyword.None
+        }
+    }
+    for text in ["a", "As", "asx", "asS", "constructors", "é", "ås", "\\u0061s", "awai\\u0074"] { assert told(text)? == Keyword.None }
+}
+
+test "only names are words of the language" {
+    for t in scan("'as' \"as\" `as` 1 /* as */ { as } // as")? {
+        assert (t.word == Keyword.As) == (t.tok == Tok.Word)
+    }
+}
+
+test "a word with an escape in it is read as that word" {
+    assert read("a.ts", "l\\u0065t \\u{61}wait2 = 1 \\u0061s number, As = 2, \\u0061sx = 3")? == "l\\u0065t:let \\u{61}wait2: \\u0061s:as number:number As: \\u0061sx:"
+}
+
+test "a name of a tag is a word of the language when all of it is" {
+    assert read("a.tsx", "const a = <as-b in-={1} in={1} x-as={1}><this.as /></as-b>")? == "const:const a: as-b: in-: in:in x-as: this:this as:as as-b:"
+    // Behind a dot the name ends at the `-`.
+    assert read("a.tsx", "const a = <this.as-b />")?.starts_with("const:const a: this:this as:as")
+}

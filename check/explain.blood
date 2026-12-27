@@ -22,17 +22,40 @@ struct Say {
     /// How many of the next pairs leave their own message out.
     hide: u64 = 0
     depth: u64 = 0
+    /// The pairs whose properties are being looked at.
+    around: Vec<(u32, u32)> = []
     /// The next pair is about a member of an intersection, which need not share a property itself.
     part: bool = false
+    /// What a class says of an interface: a pair has its own message also where a property is missing.
+    whole: bool = false
 }
 
 /// The code and the text for `from` where `to` is wanted. It does not fit. `code` is that of
 /// the first line: 2322, 2345 for an argument or 1360 for `satisfies`.
 pub fn Checker.explain(mut c: Checker, a: syntax.Ast, from: u32, to: u32, code: u32) -> (u32, str) {
     if c.is_endless(c.r.told, from, to) { return c.endless_text(a, from, to) }
+    if c.again_too_long(a, from, to) {
+        c.give_up(from, to)
+        return c.endless_text(a, from, to)
+    }
     let say = Say {}
     c.tell(a, mut say, from, to, code)
     c.told(a, mut say, from, to)
+}
+
+/// Why the index signature `have` does not fit `want`. With `whole`, as for an interface that a
+/// class implements.
+pub fn Checker.explain_index(mut c: Checker, a: syntax.Ast, have: Index, want: Index, whole: bool) -> str {
+    let say = Say { whole }
+    c.tell(a, mut say, have.ty, want.ty, 2322)
+    c.tell_keys(a, mut say, have.key, want.key)
+    c.told(a, mut say, have.ty, want.ty).1.clone()
+}
+
+/// Names the index signatures by `have` and `want` that do not fit each other.
+priv fn Checker.tell_keys(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32, want: u32) {
+    let key = c.shown_near(a, want)
+    if have == want { c.add_line(a, mut say, 2634, "'$key' index signatures are incompatible.") } else { c.add_line(a, mut say, 2330, "'${c.shown_near(a, have)}' and '$key' index signatures are incompatible.") }
 }
 
 /// The same for a cast (2352) or a case (2678), where either may be a part of the other.
@@ -41,11 +64,6 @@ pub fn Checker.explain_compared(mut c: Checker, a: syntax.Ast, from: u32, to: u3
     let out = c.explain(a, from, to, code)
     c.r.told = .Assign
     out
-}
-
-/// Whether `from` fits `to` in the sense that is being explained.
-priv fn Checker.fits_told(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
-    if c.r.told == Rel.Compare { c.related(a, .Compare, from, to) } else { c.assignable(a, from, to) }
 }
 
 /// The same where the property `name` is what does not fit: it is `have`, and should be `want`.
@@ -58,14 +76,19 @@ pub fn Checker.explain_member(mut c: Checker, a: syntax.Ast, from: u32, to: u32,
 }
 
 /// The lines about the property `name` alone, which is `have` and should be `want`.
-pub fn Checker.explain_property(mut c: Checker, a: syntax.Ast, name: str, have: u32, want: u32) -> str {
-    let say = Say {}
+pub fn Checker.explain_property(mut c: Checker, a: syntax.Ast, name: str, have: u32, want: u32, whole: bool) -> str {
+    let say = Say { whole }
     c.tell(a, mut say, have, want, 2322)
     say.step(.Field(name.clone()))
     c.told(a, mut say, have, want).1
 }
 
 priv fn Checker.told(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) -> (u32, str) {
+    if c.r.given_up {
+        c.r.given_up = false
+        c.give_up(from, to)
+        return c.endless_text(a, from, to)
+    }
     c.merge_steps(a, mut say)
     let n = say.lines.len()
     if n == 0 { return (2322, "Type '${c.shown_near(a, from)}' is not assignable to type '${c.shown_near(a, to)}'.") }
@@ -168,11 +191,20 @@ priv fn Checker.simplest_place(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
 }
 
 /// Says what is wrong with a pair, after what is wrong inside it.
-priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wanted: u32, code: u32) {
-    let from = c.no_infer_of(given) ?? given
-    let given_to = c.no_infer_of(wanted) ?? wanted
+fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wanted: u32, code: u32) {
+    let from = c.no_infer_of(given) ?? c.t.as_given(given)
+    let given_to = c.no_infer_of(wanted) ?? c.t.as_wanted(wanted)
     if !c.t.is_called(from) { from = c.simplest(a, from) }
     if !c.t.is_called(given_to) { given_to = c.simplest_place(a, given_to) }
+    if c.is_endless(c.r.told, from, given_to) {
+        let said = c.endless_text(a, from, given_to)
+        return c.add_line(a, mut say, said.0, said.1.clone())
+    }
+    if c.r.given_up { return }
+    if c.again_too_long(a, from, given_to) {
+        c.r.given_up = true
+        return
+    }
     let to = c.only_part(from, given_to)
     let told = if c.t.is_called(given_to) { given_to } else { to }
     let part = std.mem.replace(mut say.part, false)
@@ -247,6 +279,7 @@ priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
             c.add_line(a, mut say, 5082, "'$wanted' could be instantiated with an arbitrary type which could be unrelated to '$given'.")
         }
     }
+    if not_sent(code, given, wanted) is .Some(text) { return c.add_line(a, mut say, code, text) }
     if jsx_misfit(code, given) is .Some(text) { return c.add_line(a, mut say, 2786, text) }
     if code == 2352 { return c.add_line(a, mut say, 2352, "Conversion of type '$given' to type '$wanted' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.") }
     if c.r.told == Rel.Compare { return c.add_line(a, mut say, 2678, "Type '$given' is not comparable to type '$wanted'.") }
@@ -255,6 +288,8 @@ priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
     if code == 2345 && inexact { return c.add_line(a, mut say, 2379, "Argument of type '$given' is not assignable to parameter of type '$wanted'$EXACT types of the target's properties.") }
     if code == 2345 { return c.add_line(a, mut say, 2345, "Argument of type '$given' is not assignable to parameter of type '$wanted'.") }
     if code == 2684 { return c.add_line(a, mut say, 2684, "The 'this' context of type '$given' is not assignable to method's 'this' of type '$wanted'.") }
+    if code == 1270 { return c.add_line(a, mut say, 1270, "Decorator function return type '$given' is not assignable to type '$wanted'.") }
+    if code == 1271 { return c.add_line(a, mut say, 1271, "Decorator function return type is '$given' but is expected to be 'void' or 'any'.") }
     if code == 2418 { return c.add_line(a, mut say, 2418, "Type of computed property's value is '$given', which is not assignable to type '$wanted'.") }
     if code == 2344 { return c.add_line(a, mut say, 2344, "Type '$given' does not satisfy the constraint '$wanted'.") }
     if code == 2684 { return c.add_line(a, mut say, 2684, "The 'this' context of type '$given' is not assignable to method's 'this' of type '$wanted'.") }
@@ -292,10 +327,7 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
             return c.tell(a, mut say, all[all.len() - 1], to, 2322)
         }
         // The first that does not fit is the one to look at.
-        for i in c.sorted_parts(a, from) {
-            if !c.fits_told(a, i, to) { return c.tell(a, mut say, i, to, 2322) }
-        }
-        return
+        return c.tell_member(a, mut say, from, c.sorted_parts(a, from), to)
     }
     if target is .Inter(items) && source is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } | .Tpl { .. } | .Casing { .. } {
         // Against the part it does not fit, and then by its bound against all of them.
@@ -352,7 +384,13 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
         return
     }
     if target is .Union(_) {
-        if c.closest(a, from, to) is .Some(part) { return c.tell(a, mut say, from, part, 2322) }
+        if c.closest(a, from, to) is .Some(part) {
+            // What is told of already is not told again.
+            if c.r.telling.contains((from, part)) { return }
+            c.r.telling.push((from, to))
+            c.tell(a, mut say, from, part, 2322)
+            return c.told_pair()
+        }
         if source is .Keyof(_) { return c.tell(a, mut say, ANY_KEY, to, 2322) }
         if !(source is .Access { .. } | .Cond { .. }) { return }
     }
@@ -366,7 +404,7 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
         return
     }
     if from == NON_PRIMITIVE && c.t.is_structured(to) && !c.t.is_waiting(to) {
-        c.tell_structure(a, mut say, DEFINED, c.t.kinds[DEFINED].clone(), to, target)
+        c.tell_structure(a, mut say, LEFT, c.t.kinds[LEFT].clone(), to, target)
         return
     }
     if source is .Cond { .. } && target is .Cond { .. } && c.alias_args(a, from, to) is .Some(pair) {
@@ -400,12 +438,20 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
         return
     }
     if source is .Mapped { .. } && c.t.is_union(c.mapped_least(a, from)) { return }
-    if source is .Inter(_) && c.is_open_part(from) {
+    if source is .Inter(items) {
+        for i in items {
+            // The part fits. What the others hold beside it does not, and it is looked for in the whole as it is written.
+            if c.fits_alone(a, i, to) { return c.tell_structure(a, mut say, from, c.t.kinds[from].clone(), to, target) }
+        }
+    }
+    let known = c.known_object(a, from)
+    if known == from && source is .Inter(_) && c.is_open_part(from) {
         // Its type parameters count as what they are bounded by.
+        if c.is_unknown_inside(a, from) { return }
         let whole = c.base_bound(a, from) ?? from
         if whole != from && c.t.is_structured(whole) { return c.tell_structure(a, mut say, whole, c.t.kinds[whole].clone(), to, target) }
     }
-    c.tell_structure(a, mut say, from, source, to, target)
+    c.tell_structure(a, mut say, known, c.t.kinds[known].clone(), to, target)
 }
 
 /// Whether `ty` is a whole enum.
@@ -414,7 +460,7 @@ pub fn Checker.is_enum_type(c: Checker, ty: u32) -> bool {
     c.t.enums.lookup(owner) is .Some(whole) && whole == ty
 }
 
-priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, source: Kind, to: u32, target: Kind) {
+pub fn Checker.tell_parts(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, source: Kind, to: u32, target: Kind) {
     if source is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && args.len() > 0 {
         let how = c.variances_of(a, sym)
         // TypeScript goes by the members when a parameter goes both ways, or none can tell.
@@ -437,6 +483,10 @@ priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from
     }
     if source is .Ref { name: "ReadonlyArray", .. } && target is .Ref { name: "Array", .. } { return }
     if c.lacks_props(a, mut say, from, to) { return }
+    // A property that leads back to a pair around it counts as fitting while that is being compared,
+    // so it is told of only when nothing else is wrong.
+    let back: Option<(u32, u32, str)> = .None
+    say.around.push((from, to))
     for p in c.all_props(a, to) {
         let .Some(mine) = c.prop(a, from, p.name) else { continue }
         if !c.access_fits(a, mine.decl, p.decl) { return c.tell_access(a, mut say, from, mine.decl, to, p) }
@@ -444,6 +494,10 @@ priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from
         let wanted = c.own_type(p)
         let given = c.own_type(mine)
         if !c.fits_told(a, given, wanted) {
+            if c.is_told_around(a, say, given, wanted) {
+                if back is .None { back = .Some((given, wanted, c.said_name(a, p))) }
+                continue
+            }
             c.tell(a, mut say, given, wanted, 2322)
             return say.step(.Field(c.said_name(a, p)))
         }
@@ -451,14 +505,35 @@ priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from
     }
     if c.tell_calls(a, mut say, from, to, c.calls_of(a, from), c.calls_of(a, to), false) { return }
     if c.tell_calls(a, mut say, from, to, c.news_of(a, from), c.news_of(a, to), true) { return }
+    let lines = say.lines.len() + say.steps.len()
     c.tell_index(a, mut say, from, to)
+    if back is .Some(it) && say.lines.len() + say.steps.len() == lines {
+        c.tell(a, mut say, it.0, it.1, 2322)
+        say.step(.Field(it.2.clone()))
+    }
+}
+
+/// Whether `from` and `to` are a pair whose properties are being looked at, or functions of which only
+/// what they return is wrong, and that is one.
+priv fn Checker.is_told_around(mut c: Checker, a: syntax.Ast, say: Say, from: u32, to: u32) -> bool {
+    if say.around.contains((from, to)) { return true }
+    let haves = c.calls_of(a, from)
+    let wants = c.calls_of(a, to)
+    if haves.len() != 1 || wants.len() != 1 || !say.around.contains((c.ret_of(a, haves[0]), c.ret_of(a, wants[0]))) { return false }
+    for i in 0..c.param_count(haves[0]) {
+        let .Some(taken) = c.param_at(a, haves[0], i) else { continue }
+        let .Some(given) = c.param_at(a, wants[0], i) else { continue }
+        if !c.fits_told(a, given, taken) { return false }
+    }
+    true
 }
 
 /// Says which type argument does not fit.
 priv fn Checker.tell_args(mut c: Checker, a: syntax.Ast, mut say: Say, args: Vec<u32>, wanted: Vec<u32>, how: Vec<u8>) {
     for i in 0..args.len() {
         let there = c.fits_told(a, args[i], wanted[i])
-        let back = c.fits_told(a, wanted[i], args[i])
+        // Of two tries the first tells nothing.
+        let back = if how[i] & 7 == BIVARIANT { c.fits_quietly(a, wanted[i], args[i]) } else { c.fits_told(a, wanted[i], args[i]) }
         match how[i] & 7 {
             COVARIANT => {
                 if !there { return c.tell(a, mut say, args[i], wanted[i], 2322) }
@@ -481,22 +556,32 @@ priv fn Checker.tell_args(mut c: Checker, a: syntax.Ast, mut say: Say, args: Vec
 /// Whether `key` is a string in brackets.
 priv fn has_text(a: syntax.Ast, key: u32) -> bool { a.nodes[key].data is .Computed(e) && a.nodes[e].data is .Str(_) | .TplText(_) }
 
-/// The name of a property in a message: with its quotes, when its declaration has any.
-pub fn Checker.said_name(c: Checker, a: syntax.Ast, p: Prop) -> str {
-    let key: Option<u32> = match a.nodes[p.decl].data {
+/// The key that the declaration of a property writes, of a type, a class or an object.
+pub fn written_key(a: syntax.Ast, decl: u32) -> Option<u32> {
+    match a.nodes[decl].data {
         .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } | .Prop { key, .. } | .MethodDef { key, .. } => .Some(key)
         _ => .None
     }
+}
+
+/// The name of a property in a message: with its quotes, when its declaration has any.
+pub fn Checker.said_name(c: Checker, a: syntax.Ast, p: Prop) -> str {
+    if a.nodes[p.decl].data is .Index { .. } && is_late(a, p.decl) { return a.text(p.decl) }
+    let key = written_key(a, p.decl)
     if key is .Some(k) && (a.nodes[k].data is .Str(_) || (p.key != 0 && a.nodes[k].data is .Computed(_)) || has_text(a, k)) { a.text(k) } else { c.t.prop_name(p) }
 }
 
 /// Says which properties are missing. Whether any is.
 priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) -> bool {
     let missing: Vec<str> = []
+    let last: Option<Prop> = .None
     let is_class = c.t.kinds[from] is .ClassOf { .. }
     for p in c.all_props(a, to) {
         if is_static(a, p.decl) && is_private_member(a, p.decl) { continue }
-        if !p.opt && c.function_prop(a, from, p.name) is .None { missing.push(c.said_name(a, p)) }
+        if !p.opt && c.function_prop(a, from, p.name) is .None {
+            missing.push(c.said_name(a, p))
+            last = .Some(p.clone())
+        }
     }
     // No declaration has it, so it is the last.
     if c.t.kinds[to] is .ClassOf { .. } && !is_class && c.function_prop(a, from, "prototype") is .None { missing.push("prototype") }
@@ -511,13 +596,14 @@ priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     if missing.len() == 1 {
         let shown = (c.shown_bare(a, from), c.shown_bare(a, to))
         if shown.0 == shown.1 { shown = c.shown_pair(a, from, to) }
-        c.add_line(a, mut say, 2741, "Property '${missing[0]}' is missing in type '${shown.0}' but required in type '${shown.1}'.")
+        let lone = if last is .Some(p) { c.late_key(a, p) ?? c.missing_name(a, to, p) } else { missing[0].clone() }
+        c.add_line(a, mut say, 2741, "Property '$lone' is missing in type '${shown.0}' but required in type '${shown.1}'.")
     } else if missing.len() > 5 {
         c.add_line(a, mut say, 2740, "Type '$have' is missing the following properties from type '$want': ${std.text.join(missing.slice(0, 4), ", ")}, and ${missing.len() - 4} more.")
     } else {
         c.add_line(a, mut say, 2739, "Type '$have' is missing the following properties from type '$want': ${std.text.join(missing, ", ")}")
     }
-    say.hide += 1
+    if !say.whole { say.hide += 1 }
     true
 }
 
@@ -627,7 +713,7 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
     if c.is_fitted(mine, want) { mine = c.sig_for(a, mine, want, .None) }
     let strict = !callback && !c.loose_params && !c.is_method_sig(a, want)
     if c.t.sigs[mine].this_ty is .Some(this) && this != VOID && c.t.sigs[want].this_ty is .Some(other) {
-        if !c.fits_told(a, other, this) && (strict || !c.fits_told(a, this, other)) {
+        if !c.fits_told(a, other, this) && (strict || !c.fits_quietly(a, this, other)) {
             c.tell(a, mut say, other, this, 2322)
             return c.add_line(a, mut say, 2685, "The 'this' types of each signature are incompatible.")
         }
@@ -649,7 +735,7 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
             if c.sig_fits(a, q, p, true, !strict) { continue }
             c.tell_sig(a, mut say, q, p, false, true, !strict)
         } else {
-            if c.fits_told(a, t, s) || (!callback && !strict && c.fits_told(a, s, t)) { continue }
+            if c.fits_told(a, t, s) || (!callback && !strict && c.fits_quietly(a, s, t)) { continue }
             c.tell(a, mut say, t, s, 2322)
         }
         return c.add_line(a, mut say, 2328, "Types of parameters '${c.param_name(a, mine, i)}' and '${c.param_name(a, want, i)}' are incompatible.")
@@ -694,7 +780,7 @@ priv fn Checker.param_name(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> s
     let at = std.num.min(i, n - 1)
     let name = c.t.sigs[sig].params[at].name.clone()
     // A rest parameter that is a tuple is one for each of its elements.
-    if c.t.sigs[sig].params[at].rest && c.t.kinds[c.param_ty(a, sig, at)] is .Tuple { items, form } && items.len() > 0 {
+    if c.is_rest(sig, at) && c.t.kinds[c.param_ty(a, sig, at)] is .Tuple { items, form } && items.len() > 0 {
         let k = std.num.min(i - at, items.len() - 1)
         let label = c.t.forms[form].names.get_cloned(k) ?? ""
         return if label != "" { label } else if c.t.elem(form, k) is .Rest | .Variadic { name.clone() } else { "${name}_$k" }
@@ -718,8 +804,7 @@ priv fn Checker.tell_index(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
         if c.index_for(a, from, want.key) is .Some(mine) {
             if c.fits_told(a, mine.ty, want.ty) { continue }
             c.tell(a, mut say, mine.ty, want.ty, 2322)
-            if mine.key != want.key { return c.add_line(a, mut say, 2330, "'${c.shown_near(a, mine.key)}' and '$key' index signatures are incompatible.") }
-            return c.add_line(a, mut say, 2634, "'$key' index signatures are incompatible.")
+            return c.tell_keys(a, mut say, mine.key, want.key)
         }
         if !c.has_open_index(from) { return c.add_line(a, mut say, 2329, "Index signature for type '$key' is missing in type '${c.shown_near(a, from)}'.") }
         for p in c.all_props(a, from) {
@@ -729,10 +814,15 @@ priv fn Checker.tell_index(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
             c.tell(a, mut say, given, want.ty, 2322)
             return c.add_line(a, mut say, 2530, "Property '${c.said_name(a, p)}' is incompatible with index signature.")
         }
+        // `{ [n: number]: T }` where every key counts: its numbers are some of them.
+        for mine in c.indexes_of(a, from) {
+            if !c.key_applies(a, mine.key, want.key) || c.fits_told(a, mine.ty, want.ty) { continue }
+            c.tell(a, mut say, mine.ty, want.ty, 2322)
+            return c.tell_keys(a, mut say, mine.key, want.key)
+        }
         if c.t.kinds[from] is .Space { sym, .. } && c.space_element(a, sym) is .Some(given) && !c.fits_told(a, given, want.ty) {
             c.tell(a, mut say, given, want.ty, 2322)
-            if want.key != NUM { return c.add_line(a, mut say, 2330, "'${c.shown(a, NUM)}' and '$key' index signatures are incompatible.") }
-            return c.add_line(a, mut say, 2634, "'$key' index signatures are incompatible.")
+            return c.tell_keys(a, mut say, NUM, want.key)
         }
     }
 }

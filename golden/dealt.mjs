@@ -17,6 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { refusedCases } from "./refused.mjs";
 
 const args = process.argv.slice(2);
 const option = (name, otherwise) => {
@@ -146,16 +147,8 @@ const makers = {
 	},
 	"the refused cases": async () => {
 		const [typed, lowered] = [[], []];
-		// The format is described in golden_tests.blood.
-		const from = path.join(golden, "refused");
-		for (const f of fs.readdirSync(from).filter(f => /\.tsx?$/.test(f))) {
-			const text = fs.readFileSync(path.join(from, f), "utf8");
-			const said = fs.readFileSync(path.join(from, f.replace(/\.tsx?$/, ".txt")), "utf8").split("\n");
-			const cut = text.indexOf("// ---\n");
-			text.slice(cut + 7).trimEnd().split("\n").forEach((line, i) => {
-				const one = `${text.slice(0, cut)}${line.replace(/ \/\/ (missed|differs|wording): .*$/, "").replaceAll("⏎", "\n")}\n`;
-				(/ roblox-ts /.test(said[i]) ? lowered : typed).push([`${path.parse(f).name}_${i + 1}${path.extname(f)}`, one]);
-			});
+		for (const { file, line, text, isLowered } of refusedCases()) {
+			(isLowered ? lowered : typed).push([`${path.parse(file).name}_${line}${path.extname(file)}`, text]);
 		}
 		const some = list => list.filter((_, i) => whole || i % 10 === 0);
 		const of_these = (name, files) => {
