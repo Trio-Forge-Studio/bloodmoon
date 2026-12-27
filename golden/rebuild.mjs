@@ -12,6 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { random } from "./random.mjs";
 import { settled } from "./unions.mjs";
 
 const here = path.join(import.meta.dirname, "projects");
@@ -39,13 +40,7 @@ let isOther = false;
 let declared = new Set();
 /** The environment variables that the project asks for. */
 let variables = {};
-let state = 0;
-/** The next random number below `n`. */
-const below = n => {
-	state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-	return Math.floor((state / 2 ** 32) * n);
-};
-const pick = list => list[below(list.length)];
+const { below, pick, restart } = random(0);
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-rebuild-")));
 const sides = ["again", "fresh"].map(n => path.join(temp, n));
 const slashes = p => p.replaceAll("\\", "/");
@@ -428,7 +423,7 @@ let wrong = 0;
 for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	isOther = /[\\/]/.test(name);
 	const project = isOther ? path.resolve(name) : path.join(here, name, "project");
-	state = seed;
+	restart(seed);
 	older = undefined;
 	held = new Map();
 	changed = new Map();
