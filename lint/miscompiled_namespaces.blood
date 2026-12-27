@@ -1,0 +1,34 @@
+namespace lint
+
+/// `export namespace A` with only types, before the class, the `const` or the enum of its name: roblox-ts exports a name
+/// where it is declared first, and there the value is not made yet. A function is made before, and a `let` is exported
+/// another way.
+priv fn Look.types_before_value(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let .Namespace { name, mods, .. } = a.nodes[id].data else { return }
+    if !mods.exported || mods.declared || check.has_values(a, id) { return }
+    let outer = a.parent(a.parent(id))
+    let .Namespace { name: own, .. } = a.nodes[outer].data else { return }
+    let sym = c.b.of[own]
+    if sym == check.NO_SYM || check.is_ambient(a, outer) { return }
+    let text = a.text(name)
+    let value: Option<u32> = .None
+    let decls = c.b.syms[sym].decls.clone()
+    decls.sort_by { x, y => a.nodes[x].start.cmp(a.nodes[y].start) }
+    for d in decls {
+        let .Namespace { body, .. } = a.nodes[d].data else { continue }
+        for s in check.space_body(a, body) {
+            let (names, how) = check.declares(a, s)
+            if s == id || how.declared || !names.any({ n => a.text(n) == text }) { continue }
+            match a.nodes[s].data {
+                .Interface { .. } | .Alias { .. } | .Enum { is_const: true, .. } | .Func { body: .None, .. } => { continue }
+                .Class { .. } | .Enum { .. } | .Var { kind: .Const, .. } | .Namespace { .. } => {}
+                _ => { return }
+            }
+            // The first that has the name is the one that counts.
+            if a.nodes[s].start < a.nodes[id].start { return }
+            if value is .None && !(a.nodes[s].data is .Namespace { .. } && !check.has_values(a, s)) { value = .Some(s) }
+        }
+    }
+    if value is .None { return }
+    l.report(a, name, "Luau exports $text here, before its value is made, so ${a.text(own)}.$text is nil. Put this namespace below the value.", .None)
+}

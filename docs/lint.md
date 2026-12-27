@@ -311,6 +311,7 @@ it goes wrong each time that it runs.
 |---|---|---|
 | `Fast.Name.upper()`, where `Fast` is a `const enum` | an error: there is no table `Fast` | `(Fast.Name as string).upper()`, which `--fix` writes |
 | `enum Kind { First = f(), Second = First + 1 }` | `First` is nil: a member is only in the table of its enum | `Second = Kind.First + 1`, which `--fix` writes |
+| An exported `namespace A` with only types, before the class, `const` or enum `A` of the same namespace | `A` is exported before its value is made, and is nil | The namespace below the value |
 
 ### `bloodmoon/no-needless-comparator`
 
