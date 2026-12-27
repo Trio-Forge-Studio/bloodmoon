@@ -393,6 +393,7 @@ says what to write.
 |---|---|---|---|
 | `bloodmoon/no-find-abstract-class` | warn | yes | |
 | `bloodmoon/no-key-press-while-typing` | warn | yes | |
+| `bloodmoon/no-missed-players` | off | yes | |
 | `bloodmoon/no-random-past-end` | warn | yes | |
 | `bloodmoon/no-stale-character` | warn | yes | |
 | `bloodmoon/no-tree-walk-each-frame` | warn | yes | |
@@ -447,6 +448,30 @@ Nothing is said of:
 - `ContextActionService` and packages with an input of their own. Roblox does not call an action while the player types.
 
 A variable of the file that says whether somebody types is not understood, unless it is set by one of the events above.
+
+### `bloodmoon/no-missed-players`
+
+```ts
+Players.PlayerAdded.Connect((player) => setUp(player)); // reported when this is all
+
+for (const player of Players.GetPlayers()) setUp(player);
+```
+
+`PlayerAdded` only fires for players who join after it was connected. On the client, everybody who was in the server before is missed. On the server,
+that happens when something waits before the line that connects, and often in a solo playtest. The message says to do the same for each player in
+`Players.GetPlayers()`.
+
+This rule is off until you turn it on, since no linter can see how long your server takes to start:
+
+```json
+{ "lint": { "rules": { "bloodmoon/no-missed-players": "warn" } } }
+```
+
+Nothing is said when the file asks for `GetPlayers()` anywhere, or when another file does and names a function that the
+handler gives the player to. A handler that makes no use of the player is left alone, and so is `Once`.
+
+An editor shows fewer of these than `bloodmoon lint`: when the handler gives the player to a function that other files can call too, it cannot know
+whether one does.
 
 ### `bloodmoon/no-random-past-end`
 

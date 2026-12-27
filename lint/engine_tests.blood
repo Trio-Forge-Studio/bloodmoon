@@ -570,3 +570,62 @@ test "constants that are made of themselves or of each other end every rule abou
         }
     }
 }
+
+/// How often the rule about missed players speaks of `code`, when `other` is another file of the program. `is_whole` as for old characters.
+priv fn on_missed(library: syntax.Ast, code: str, other: str, is_whole: bool) -> u64 needs { std.sys.Stdio } {
+    let start = "declare const Players: Players;\ndeclare function use(...of: Array<unknown>): void;\n"
+    let a = read_with(library, "a.ts", "$start$code\nexport {};\n")
+    let at = a.files.len() - 1
+    a = read_with(a, "b.ts", "declare const Players: Players;\n$other\nexport {};\n")
+    a.files[at + 1].links.insert("./a", at.to_u32())
+    let c = check.check(a)
+    let config = just(["bloodmoon/no-missed-players"])
+    config.is_whole = is_whole
+    file(a, mut c, at, config).len()
+}
+
+test "a handler of new players that forgets those who are there is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let wrong: Vec<str> = [
+            "Players.PlayerAdded.Connect(p => use(p));",
+            "Players.PlayerAdded.Connect(({ Name }) => use(Name));",
+            "Players.PlayerAdded.ConnectParallel(function (p) { use(p); });",
+            "const added = (p: Player) => use(p); Players.PlayerAdded.Connect(added);",
+            "class A { start() { Players.PlayerAdded.Connect(p => this.add(p)); } private add(p: Player) { use(p); } } use(A);",
+            "declare const added: (p: Player) => void; Players.PlayerAdded.Connect(added);"
+        ]
+        let right: Vec<str> = [
+            "Players.PlayerAdded.Connect(p => use(p)); for (const p of Players.GetPlayers()) use(p);",
+            "const added = (p: Player) => use(p); Players.PlayerAdded.Connect(added); Players.GetPlayers().forEach(added);",
+            "Players.PlayerAdded.Connect(() => use(1));",
+            "Players.PlayerAdded.Connect(p => use(1));",
+            "Players.PlayerAdded.Once(p => use(p));",
+            "Players.PlayerRemoving.Connect(p => use(p));",
+            "declare const mine: { PlayerAdded: RBXScriptSignal<(p: Player) => void> }; mine.PlayerAdded.Connect(p => use(p));"
+        ]
+        let is_right = true
+        for code in wrong {
+            if on_missed(l, code, "", true) == 1 { continue }
+            is_right = false
+            std.sys.Stdio.eprintln("not one report in $code")
+        }
+        for code in right {
+            if on_missed(l, code, "", true) == 0 { continue }
+            is_right = false
+            std.sys.Stdio.eprintln("a report in $code")
+        }
+        assert is_right
+        // Another file may do it for the others. That counts when it has the same function.
+        let shared = "export function setUp(p: Player) { use(p); } Players.PlayerAdded.Connect(p => setUp(p));"
+        assert on_missed(l, shared, "import { setUp } from \"./a\"; for (const p of Players.GetPlayers()) setUp(p);", true) == 0
+        assert on_missed(l, shared, "print(Players.GetPlayers().size());", true) == 1
+        assert on_missed(l, "export class A { start() { Players.PlayerAdded.Connect(p => this.add(p)); } add(p: Player) { use(p); } }", "import { A } from \"./a\"; const a = new A(); Players.GetPlayers().forEach(p => a.add(p));", true) == 0
+        // A function that no other file can have is another one there, whatever its name.
+        assert on_missed(l, "const setUp = (p: Player) => use(p); Players.PlayerAdded.Connect(setUp);", "const setUp = (p: Player) => print(p); Players.GetPlayers().forEach(setUp);", true) == 1
+        assert on_missed(l, "class A { start() { Players.PlayerAdded.Connect(p => this.add(p)); } private add(p: Player) { use(p); } } use(A);", "class B { add(p: Player) { print(p); } } const b = new B(); Players.GetPlayers().forEach(p => b.add(p));", true) == 1
+        assert on_missed(l, "declare const list: { get(name: string): number }; Players.PlayerAdded.Connect(p => use(p, list.get(\"a\")));", "declare const all: { get(at: number): number }; print(all.get(Players.GetPlayers().size()));", true) == 1
+        // An editor may not have that file.
+        assert on_missed(l, shared, "", false) == 0 && on_missed(l, wrong[0], "", false) == 1
+    }
+}
