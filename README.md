@@ -437,11 +437,12 @@ build, then memory.
   small -0.71 %, small with Flamework -0.43, medium -1.27, medium with Flamework -0.95, large -1.72, same Luau. Several cores not measured.
   On `main` since ca89d5a7. The same random edits by it and by the `main` before it, each over its own last build, gave the same on three projects of 30 to 40
   steps and the 58 golden ones; 125 of 126 public projects come out as stock's, as before.
-- **Three small savings in reading a project**, counted 2026-12-27, not on `main` yet. Against c96f36fb, one core, `instructions:u`, 15 turns (large 5), all
+- **Three small savings in reading a project**, (#736), 2026-12-27. Against c96f36fb, one core, `instructions:u`, 15 turns (large 5), all
   built the same way. (1) To tell a module, look only at words that begin a statement: small -0.50 %, medium -0.28, small with Flamework -0.35,
   medium with Flamework -0.21, large -0.09. (2) A set beside the project's list of files, which was searched for each file and so grew
   with the square: -0.02, -0.10, -0.01, -0.07, -0.61. (3) The joining of plain paths, next line: -0.16, -0.33, -0.11, -0.25, -0.46.
-  Together -0.68, -0.71, -0.47, -0.53, -1.16. Same Luau on all five. Time not measured: the machine was busy.
+  Together -0.68, -0.71, -0.47, -0.53, -1.16, and the same again on b7cbb400. Same Luau on all five. Time not measured: the machine was busy.
+  On `main` since 878e0f0. The same random edits by it and by the `main` before it left the same: 2,165 edits in 77 projects.
 - Joining two paths that are plain already without taking them apart (`rojo.join`), 2026-12-27: dropped at first, taken along with the two above. Against 8545cbca, one core, `instructions:u`, 3
   turns: small -0.17 %, medium -0.35, small with Flamework -0.11, under the bar of 0.2 % on small. A first form gave -0.20 % and a wrong
   place for `b/a:b.ts`, a name that reads like a drive; asking for that cost what is missing.
