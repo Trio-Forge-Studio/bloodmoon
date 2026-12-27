@@ -24,6 +24,27 @@ test "a package that comes, changes, goes away and comes back is seen by each bu
     }
 }
 
+test "a package that changes is seen by a project that is built after one it refers to" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_game()?
+        let options = std.sys.Fs.read_text("$HOME/tsconfig.json")?
+        write_at("low/tsconfig.json", options.replace("node_modules/@rbxts", "../node_modules/@rbxts").replace("\"strict\"", "\"composite\": true, \"declaration\": true, \"strict\""))?
+        write_at("low/src/globals.d.ts", std.sys.Fs.read_text("$HOME/src/globals.d.ts")?)?
+        write_at("low/src/c.ts", "export const c = LAMP + LAMP;\n")?
+        write_at("tsconfig.json", "${options[0..options.len() - 1]}, \"references\": [{ \"path\": \"low\" }], \"include\": [\"src\"] }")?
+        write_at("src/a.ts", "export const a = LAMP + LAMP;\n")?
+        write_at("node_modules/@rbxts/lamp/one.d.ts", "declare const LAMP: number;\n")?
+        write_at("node_modules/@rbxts/lamp/two.d.ts", "declare const LAMP: string;\n")?
+        let held = Held { is_kept: true, is_partial: true }
+        for (name, wanted) in [("one", "LAMP + LAMP"), ("two", "LAMP .. LAMP"), ("one", "LAMP + LAMP")] {
+            write_at("node_modules/@rbxts/lamp/package.json", "{ \"types\": \"$name.d.ts\" }")?
+            std.sys.Clock.Test.advance(std.time.millis(5000))
+            assert watched_build(["-p", HOME.clone()], "/work", .Plain, mut held).1 == 0
+            for made in ["low/out/c.luau", "out/a.luau"] { assert std.sys.Fs.read_text("$HOME/$made")?.contains(wanted) }
+        }
+    }
+}
+
 test "what a package says is noted, also when it was read for something else first" {
     provide { std.sys.MemFs, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/p/lamp")?
