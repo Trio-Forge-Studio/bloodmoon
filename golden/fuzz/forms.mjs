@@ -6,6 +6,7 @@
 //   --only TEXT  the cases whose name has TEXT, with their whole difference
 //   --keep N     how many cases to name of a kind of difference (3)
 //   --share N    one case of N, drawn by --seed N (1)
+//   --change HOW changes each case a little first: `blocks` or `lines` (comments), `wraps` or `names`
 //   --part I/N   only that part of all cases
 //   --save FILE  writes each case that differs there, with both answers, as JSON
 //   --all        also those refused in other words
@@ -23,6 +24,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	seed: { type: "string", default: "1" },
 	share: { type: "string", default: "1" },
 	part: { type: "string", default: "1/1" },
+	change: { type: "string" },
 	save: { type: "string" },
 	all: { type: "boolean", default: false },
 	list: { type: "boolean", default: false },
@@ -35,11 +37,12 @@ const cases = [];
 const texts = new Set();
 const draw = random(+values.seed);
 for (const table of tables) {
-	for (const [name, text] of (await import(`./forms/${table}.mjs`)).cases()) {
-		const whole = { name: `${table}: ${name}`, text: `${text}\n` };
+	const { cases: all, ext = ".ts" } = await import(`./forms/${table}.mjs`);
+	for (const [name, text, other] of all()) {
+		const whole = { name: `${table}: ${name}`, text: `${text}\n`, ext, other };
 		if (values.only && !whole.name.includes(values.only)) continue;
-		if (texts.has(text) || draw() * +values.share >= 1) continue;
-		texts.add(text);
+		if (texts.has(`${other}${text}`) || draw() * +values.share >= 1) continue;
+		texts.add(`${other}${text}`);
 		cases.push(whole);
 	}
 }
@@ -52,7 +55,16 @@ if (values.list) {
 }
 
 const { compile } = await import("./oracle.mjs");
-const { run } = await import("./bloodmoon.mjs");
+const { each, run } = await import("./bloodmoon.mjs");
+
+if (values.change) {
+	const { CHANGES } = await import("./forms_changed.mjs");
+	for (const c of chosen) {
+		const [text, how] = CHANGES[values.change](c.text, c.ext, draw) ?? [c.text, "not changed"];
+		c.text = text;
+		c.name += ` [${how}]`;
+	}
+}
 
 const TITLES = {
 	crash: "Bloodmoon ends without an answer",
@@ -61,6 +73,9 @@ const TITLES = {
 	refused: "Bloodmoon refuses it, and roblox-ts does not",
 	place: "both refuse it, for another reason or at another place",
 };
+/** Files that some cases need beside them. */
+const SHARED = { "shared.ts": "export const sent = 1;\n" };
+const ELEMENTS = { "elements.d.ts": "declare namespace JSX {\ninterface Element { made: true }\ninterface ElementChildrenAttribute { children: unknown }\ninterface IntrinsicElements { [name: string]: any }\n}\n" };
 const found = Object.fromEntries(Object.keys(TITLES).map(k => [k, new Map()]));
 const say = (kind, key, c) => found[kind].set(key, [...(found[kind].get(key) ?? []), c]);
 let taken = 0;
@@ -75,7 +90,7 @@ const theirProblems = (text, { problems, crash }) => {
 		return `${before.length}:${before.at(-1).length + 1} ${typeof code === "number" ? `TS${code}` : "roblox-ts"}`;
 	});
 };
-const ourProblems = said => [...said.matchAll(/^p\.ts:(\d+):(\d+): (?:error )?(TS\d+|roblox-ts|bloodmoon)?/gm)].map(([, l, c, code]) => `${l}:${c} ${code ?? "?"}`);
+const ourProblems = said => [...said.matchAll(/^\S*?p\d*\.tsx?:(\d+):(\d+): (?:error )?(TS\d+|roblox-ts|bloodmoon)?/gm)].map(([, l, c, code]) => `${l}:${c} ${code ?? "?"}`);
 const same = (a, b) => [...new Set(a)].sort().join() === [...new Set(b)].sort().join();
 
 /** The first lines that differ, with the names of the case taken out of them. */
@@ -86,11 +101,20 @@ function difference(theirs, ours) {
 	return `\n  roblox-ts ${show(a)}\n  Bloodmoon ${show(b)}`;
 }
 
-for (let i = 0; i < chosen.length; i += GROUP) {
-	const group = chosen.slice(i, i + GROUP);
-	const programs = group.map(c => c.text);
-	const theirs = compile(programs);
-	const ours = run(programs);
+const groups = [];
+for (const c of chosen) {
+	const last = groups.at(-1);
+	if (last && last.length < GROUP && last[0].ext === c.ext && (last[0].other === undefined) === (c.other === undefined)) last.push(c);
+	else groups.push([c]);
+}
+let done = 0;
+for (const group of groups) {
+	const programs = group.map((c, n) => c.text.replaceAll("./other", `./m${n}`));
+	// `run` is faster, but knows no other files, and no `.tsx`.
+	const modules = Object.fromEntries(group.flatMap((c, n) => (c.other ? [[`m${n}.ts`, c.other]] : [])));
+	const needs = { ext: group[0].ext, modules: { ...modules, ...(group[0].other ? SHARED : {}), ...(group[0].ext === ".tsx" ? ELEMENTS : {}) } };
+	const theirs = compile(programs, needs);
+	const ours = Object.keys(needs.modules).length > 0 ? each(programs, needs) : run(programs);
 	group.forEach((c, n) => {
 		const [x, y] = [theirs[n], ours[n]];
 		c.theirs = x.code ?? (x.crash ? `crash: ${x.crash}` : x.problems.map(p => `${p.code} ${flat(p.text)}`).join("\n"));
@@ -99,14 +123,14 @@ for (let i = 0; i < chosen.length; i += GROUP) {
 		if (y.crash !== undefined) return say("crash", y.crash.split("\n")[0].slice(0, 200), c);
 		if (x.code !== undefined && y.code !== undefined) {
 			if (x.code !== y.code) say("luau", difference(x.code, y.code), c);
-		} else if (x.code !== undefined) say("refused", blunt(y.refused.split("\n")[0].replace(/^p\.ts:\d+:\d+: /, "")), c);
+		} else if (x.code !== undefined) say("refused", blunt(y.refused.split("\n")[0].replace(/^\S*?p\d*\.tsx?:\d+:\d+: /, "")), c);
 		else if (y.code !== undefined) say("taken", blunt(c.theirs), c);
 		else {
 			const [a, b] = [theirProblems(c.text, x), ourProblems(y.refused)];
 			if (!x.crash && !same(a, b)) say("place", `${blunt(c.theirs)} | ${blunt(y.refused)}`, c);
 		}
 	});
-	if (chosen.length > GROUP) process.stderr.write(`\r${Math.min(i + GROUP, chosen.length)} of ${chosen.length}`);
+	if (chosen.length > GROUP) process.stderr.write(`\r${(done += group.length)} of ${chosen.length}`);
 }
 if (chosen.length > GROUP) process.stderr.write("\n");
 
