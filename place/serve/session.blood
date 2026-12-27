@@ -12,6 +12,8 @@ pub struct Change {
     /// The topmost ones: what is below them goes with them.
     pub removed: Vec<u64> = []
     pub updated: Vec<Updated> = []
+    /// About how many bytes it holds, once [[Session.lighten]] has looked.
+    priv weight: u64 = 0
 }
 
 pub struct Added { pub parent: u64, pub node: place.Node }
@@ -76,7 +78,8 @@ priv fn Session.note(mut s: Session, move change: Change) -> bool {
             s.forgotten += KEPT
         }
     }
-    if build != 0 {
+    // One that took long to read may come after a later one.
+    if build > s.build {
         s.build = build
         s.build_end = s.last()
     }
@@ -111,6 +114,70 @@ pub fn Session.swap(mut s: Session, move parts: Vec<Part>, build: u64, asked: (p
     if links.len() > 0 { lead(mut s.tree, links, olds, false, mut change) }
     compare_parts(s.tree, olds, mut change)
     s.note(move change)
+}
+
+/// Forgets the oldest changes while all of them hold more than `most` bytes, but never the last. Called after each change.
+pub fn Session.lighten(mut s: Session, pool: place.Pool, most: u64) {
+    let n = s.changes.len()
+    if n == 0 { return }
+    if s.changes[n - 1].weight == 0 { s.changes[n - 1].weight = weight_of(s.changes[n - 1], pool) }
+    let all: u64 = 0
+    for c in s.changes { all += c.weight }
+    let from: u64 = 0
+    while all > most && from + 1 < n {
+        all -= s.changes[from].weight
+        from += 1
+    }
+    if from == 0 { return }
+    s.changes.drop_front(from)
+    s.forgotten += from
+}
+
+priv fn weight_of(c: Change, pool: place.Pool) -> u64 {
+    let n: u64 = 64
+    for a in c.added { n += weight_of_node(a.node, pool) }
+    for u in c.updated {
+        for g in u.properties {
+            if g.value is .Some(v) { n += weight_of_value(v, pool) }
+        }
+    }
+    n
+}
+
+priv fn weight_of_node(n: place.Node, pool: place.Pool) -> u64 {
+    let all: u64 = 256
+    for p in n.properties { all += weight_of_value(p.value, pool) }
+    for c in n.children { all += weight_of_node(c, pool) }
+    all
+}
+
+priv fn weight_of_value(v: place.Value, pool: place.Pool) -> u64 {
+    128 + match v {
+        .String(text) => text.len()
+        .BinaryString(bytes) => bytes.len()
+        .SharedString(i) | .NetAssetRef(i) => pool.blobs[i.to_u64()].len()
+        _ => 0
+    }
+}
+
+/// The numbers of all blobs that the tree and the changes hold.
+pub fn Session.blobs(s: Session) -> Set<u32> {
+    let out: Set<u32> = Set.new()
+    blobs_below(s.tree, mut out)
+    for c in s.changes {
+        for a in c.added { blobs_below(a.node, mut out) }
+        for u in c.updated {
+            for g in u.properties {
+                if g.value is .Some(v) { place.blobs_in(v, mut out) }
+            }
+        }
+    }
+    out
+}
+
+priv fn blobs_below(n: place.Node, mut out: Set<u32>) {
+    for p in n.properties { place.blobs_in(p.value, mut out) }
+    for c in n.children { blobs_below(c, mut out) }
 }
 
 /// The way to the node `id` below `n`: which child, and which child of that. Answers whether there is one.

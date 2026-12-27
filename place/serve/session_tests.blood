@@ -283,3 +283,28 @@ test "references of what was not read again follow" {
     let .Some(more) = s.since(1) else { assert false; return }
     assert more[0].removed.view_of() == [a] && more[0].updated.len() == 1 && more[0].updated[0].properties[0].value is .None
 }
+
+test "changes that hold too much are forgotten, but never the last" {
+    let p = place.Pool.new()
+    let s = Session.new(node(mut p, "game", "Folder", []))
+    for i in 0..10 {
+        let blob = p.blob(std.bytes.of_str("$i${std.text.repeat("x", 1000)}"))
+        let n = node(mut p, "game", "Folder", [])
+        n.set("X", .SharedString(blob))
+        assert s.update(move n, 0)
+        s.lighten(p, 5000)
+    }
+    assert s.since(5) is .None && s.since(6) is .Some(x) && x.len == 4
+    // Those of the changes that are left, one of which the tree has too.
+    assert s.blobs().len() == 4
+    s.lighten(p, 1)
+    assert s.since(8) is .None && s.since(9) is .Some(x) && x.len == 1 && s.last() == 10
+}
+
+test "a build that was read late does not take the place of a later one" {
+    let p = place.Pool.new()
+    let s = Session.new(node(mut p, "game", "Folder", []))
+    s.update(script(mut p, "a", "1"), 5)
+    s.update(script(mut p, "a", "2"), 4)
+    assert s.build_in(2) == 5
+}

@@ -127,3 +127,40 @@ test "the notes that a build writes for the next one are no part of what it hand
         }
     }
 }
+
+test "reading everything again for nothing leaves nothing behind" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("place")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.sys.Fs.resolve(t.path())?.replace("\\", "/")
+        std.sys.Fs.make_dir_all("$dir/src")?
+        put("$dir/default.project.json", "{\"name\": \"g\", \"tree\": {\"$$path\": \"src\"}}")?
+        put("$dir/src/a.luau", "return 1")?
+        put("$dir/src/u.model.json", "{\"ClassName\": \"UnionOperation\", \"Properties\": {\"MeshData2\": {\"SharedString\": \"AQID\"}}}")?
+        let shown = std.sync.Mutex.new(shown_in(dir)?)
+        defer { let _ = std.sync.Mutex.into_inner(move shown) }
+        let poll = std.sys.Poll.open()?
+        let bell = poll.waker(NEWS)?
+        defer std.sys.Waker.release(move bell)
+        let handed = std.sync.Shared.new_mutex<Handed>(Handed {})
+        defer std.sync.Shared.release_mutex(move handed)
+        let (mark, id) = shown.with { mut s => (s.kit.pool.mark(), s.session.tree.children[0].id) }
+        for _ in 0..3 { assert !changed(.None, handed, shown, bell).is_new }
+        shown.with { mut s => assert s.kit.pool.mark() == mark && s.kit.pool.blobs.len() == 1 }
+        // What a build is about to say does not get lost by it, and all waits for that.
+        put("$dir/src/a.luau", "return 2")?
+        handed.with_mutex { mut h => h.row.push("$dir/src/a.luau") }
+        assert changed(.None, handed, shown, bell).is_new
+        end_row(handed, bell)
+        assert !changed(.Some([]), handed, shown, bell).is_new
+        // A project that is wrong keeps what can be read up to date.
+        put("$dir/default.project.json", "{")?
+        put("$dir/src/a.luau", "return 3")?
+        let heard = changed(.Some(["$dir/default.project.json", "$dir/src/a.luau"]), handed, shown, bell)
+        assert heard.is_new && heard.wrong.len() == 1
+        shown.with { mut s =>
+            assert s.session.tree.children[0].id == id && s.session.last() == 2
+            assert s.session.tree.children[0].property("Source") is .Some(.String(text)) && text == "return 3"
+        }
+    }
+}
