@@ -49,7 +49,7 @@ export {}; interface I { #bar(): string; #baz() } class C { #bar(): string; } le
 export {}; interface I { get a() { return 1; } b: 1; set a(v) {}, c: 1 }
 export {}; interface I { get a(): 1 b: 1 }
 class A {} export {}; type S = "a"; interface I { [k: S]; [k: string]; [k: boolean] } class C { [k: S]; [k: string]; static [k: boolean] }
-export {}; declare global { export { globalThis as global } } // differs: names that are not of this module
+export {}; declare global { export { globalThis as global } }
 export {}; declare global { export { print, missing } } // differs: names that are not of this module
 export {}; declare global { interface Zork {} export { Zork }; export default 1; } // differs: what `export default` gives there
 export {}; declare global { const zz: 1; export = zz; }
