@@ -39,6 +39,7 @@ node golden/typescript.mjs NAME   # TypeScript's own tests whose path has NAME, 
 node golden/run.mjs           # run the fixtures: their Luau must print what JavaScript prints
 node golden/dealt.mjs EXE     # several cores, with the files dealt to them at random, give what one gives
 node benchmark/check.mjs      # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte
+node manual/copy.mjs          # after a change of a page of site/: the copy that `bloodmoon docs` shows; with --check, whether it is old
 blood test                    # unit tests and golden comparisons
 blood check && blood lint     # before every pull request
 ```

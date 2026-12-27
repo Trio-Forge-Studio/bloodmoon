@@ -1,0 +1,175 @@
+namespace manual
+
+/// A page of the documentation: the group it stands in at the side of the site, its name in an address, the name it has
+/// at the side, its own title, what it is about in a sentence and, if the site has that, in a few words, and its text as Markdown.
+pub struct Page {
+    pub group: str
+    pub name: str
+    pub label: str
+    pub title: str
+    pub about: str
+    pub brief: str
+    pub text: str
+}
+
+/// A heading of a page with what stands under it, up to the next heading. What comes before the first one has the title of
+/// the page, no anchor, and level 1.
+pub struct Section {
+    pub page: u64
+    pub level: u64
+    pub heading: str
+    pub anchor: str
+    /// Where it begins in the text of the page, the heading included, and where it ends.
+    pub start: u64
+    pub end: u64
+}
+
+@derive(Copy, Eq) pub enum Kind { Heading, Text, Item, Row, Code }
+
+/// A piece of a section that says something by itself: a paragraph, an item of a list, a line of a table, or a piece of code.
+@derive(Copy) pub struct Block {
+    pub kind: Kind
+    pub start: u64
+    pub end: u64
+    /// For a line of a table, where the two lines at the top of the table begin and end.
+    pub top_start: u64 = 0
+    pub top_end: u64 = 0
+}
+
+/// Where the line that begins at `at` ends, without its line break.
+priv fn line_end(text: str, at: u64) -> u64 { std.text.find_byte_in(text, at, text.len(), '\n') }
+
+/// How many `mark`s stand at the beginning of `line`.
+priv fn run_of(line: str, mark: u8) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && line.byte(n) == mark { n += 1 }
+    n
+}
+
+/// Whether `line` begins an item of a list.
+priv fn is_item(line: str) -> bool {
+    if line.starts_with("- ") || line.starts_with("* ") { return true }
+    let digits = line.skip_bytes(0, { b => std.text.is_ascii_digit(b) })
+    digits > 0 && std.text.matches_at(line, digits, ". ")
+}
+
+/// The pieces of `text`, in order.
+pub fn blocks(text: str) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let at: u64 = 0
+    // How many marks close the piece of code that `at` is in.
+    let fence: u64 = 0
+    // Whether the next line goes on with the last piece.
+    let is_open = false
+    let top: Option<(u64, u64)> = .None
+    while at < text.len() {
+        let end = line_end(text, at)
+        let line = text[at..end].trim_start_view()
+        let marks = run_of(line, '`')
+        if fence > 0 {
+            out[out.len() - 1].end = end
+            if marks >= fence && marks == line.trim_end_view().len() { fence = 0 }
+        } else if marks >= 3 {
+            out.push(Block { kind: .Code, start: at, end })
+            fence = marks
+            is_open = false
+            top = .None
+        } else if line.trim_view().is_empty() {
+            is_open = false
+            top = .None
+        } else if line.starts_with("|") {
+            if top is .Some(t) {
+                // The second line only draws the table.
+                if t.1 == t.0 { top = .Some((t.0, end)) } else { out.push(Block { kind: .Row, start: at, end, top_start: t.0, top_end: t.1 }) }
+            } else {
+                top = .Some((at, at))
+            }
+            is_open = false
+        } else if text.byte(at) == '#' && std.text.matches_at(line, run_of(line, '#'), " ") {
+            out.push(Block { kind: .Heading, start: at, end })
+            is_open = false
+        } else if is_open && !is_item(line) {
+            out[out.len() - 1].end = end
+        } else {
+            out.push(Block { kind: if is_item(line) { .Item } else { .Text }, start: at, end })
+            is_open = true
+        }
+        at = end + 1
+    }
+    out
+}
+
+/// `heading` as it reads, without the marks of Markdown.
+pub fn plain(heading: str) -> str {
+    let out = std.text.Builder.new()
+    let at: u64 = 0
+    while at < heading.len() {
+        let b = heading.byte(at)
+        let next = if at + 1 < heading.len() { heading.byte(at + 1) } else { ' ' }
+        if b == '\\' && !std.text.is_ascii_alnum(next) && next < 128 && next != ' ' {
+            out.push_byte(next)
+            at += 2
+            continue
+        }
+        // Of a link, its words.
+        if b == ']' && next == '(' {
+            at = std.text.find_byte_in(heading, at, heading.len(), ')') + 1
+            continue
+        }
+        if b == '`' || b == '*' || b == '[' {
+            at += 1
+            continue
+        }
+        let char = std.text.decode_char(heading, at)
+        out.push_char(char.c)
+        at += char.len
+    }
+    out.finish()
+}
+
+/// What a link to `heading` has after its `#`: the letters and digits in lower case, `-` for a space, and no other sign.
+pub fn anchor_of(heading: str) -> str {
+    let out = std.text.Builder.new()
+    for c in plain(heading).lower().chars() {
+        if c == ' ' {
+            out.push_byte('-')
+        } else if c == '-' || c == '_' || (c < 128 && std.text.is_ascii_alnum(c.to_u8())) || (c >= 0xC0 && c != 0xD7 && c != 0xF7 && !(c >= 0x2000 && c < 0x3000)) {
+            out.push_scalar(c)
+        }
+    }
+    out.finish()
+}
+
+/// The sections of `pages`, in order.
+pub fn sections(pages: [Page]) -> Vec<Section> {
+    let out: Vec<Section> = []
+    for i in 0..pages.len() {
+        let text = pages[i].text
+        let used: Map<str, u64> = Map.new()
+        out.push(Section { page: i, level: 1, heading: pages[i].title.clone(), anchor: "", start: 0, end: text.len() })
+        for b in blocks(text) {
+            if b.kind != Kind.Heading { continue }
+            let level = run_of(text[b.start..b.end], '#')
+            let heading = text[b.start + level..b.end].trim()
+            let anchor = anchor_of(heading)
+            // The second of two with one name has a number.
+            let before = used.get_cloned(anchor) ?? 0
+            used.insert(anchor.clone(), before + 1)
+            if before > 0 { anchor.push("-$before") }
+            out[out.len() - 1].end = b.start
+            out.push(Section { page: i, level, heading: plain(heading), anchor, start: b.start, end: text.len() })
+        }
+    }
+    out
+}
+
+/// Where the section at `at` ends with all that is under it.
+pub fn whole_end(found: [Section], at: u64) -> u64 {
+    let end = found[at].end
+    let i = at + 1
+    while i < found.len() && found[i].page == found[at].page && found[i].level > found[at].level {
+        end = found[i].end
+        i += 1
+    }
+    end
+}

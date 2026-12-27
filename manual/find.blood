@@ -1,0 +1,185 @@
+namespace manual
+
+/// Pieces of a section that say something of what was asked for.
+pub struct Passage {
+    pub section: u64
+    pub blocks: Vec<Block>
+    score: u64
+}
+
+/// `asked` as the name of a page and a place in it: `lint`, `lint#rules`, `/docs/lint/` and the whole address of a page.
+priv fn place_of(asked: str) -> (str, str) {
+    let name = asked.trim()
+    if name.starts_with(ADDRESS) { name = name[ADDRESS.len()..].clone() }
+    let anchor = ""
+    if name.find_sub_in(0, name.len(), "#") is .Some(at) {
+        anchor = name[at + 1..].clone()
+        name = name[..at].clone()
+    }
+    name = name.trim_matches("/")
+    if name.starts_with("docs/") { name = name["docs/".len()..].clone() }
+    if name.ends_with(".md") { name = name[..name.len() - 3].clone() }
+    (name, anchor)
+}
+
+/// The last part of the name of a page.
+priv fn short(name: str) -> str {
+    let at = try name.rfind("/")
+    if at is .Ok(slash) { name[slash + 1..].clone() } else { name.clone() }
+}
+
+/// The pages that `name` can mean: the one with this name, or else those whose name ends so, or that are called so.
+pub fn pages_named(pages: [Page], name: str) -> Vec<u64> {
+    for i in 0..pages.len() {
+        if std.text.eq_ignore_ascii_case(pages[i].name, name) { return [i] }
+    }
+    [i for i in 0..pages.len() if std.text.eq_ignore_ascii_case(short(pages[i].name), name) || std.text.eq_ignore_ascii_case(pages[i].label, name) || std.text.eq_ignore_ascii_case(pages[i].title, name)]
+}
+
+/// Whether `b` can be inside a name, such as that of a rule or an option.
+priv fn in_name(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b == '-' || b == '$' || b >= 128 }
+
+/// How often `word` stands in `text[from..to]`, and how often as a whole word. Both are in lower case.
+priv fn count_in(text: str, from: u64, to: u64, word: str) -> (u64, u64) {
+    let any: u64 = 0
+    let whole: u64 = 0
+    let at = from
+    while text.find_sub_in(at, to, word) is .Some(found) {
+        let end = found + word.len()
+        any += 1
+        if (found == from || !in_name(text.byte(found - 1))) && (end == to || !in_name(text.byte(end))) { whole += 1 }
+        at = end
+    }
+    (any, whole)
+}
+
+/// The passages that name `term` as a whole word, the one that is most about it first.
+pub fn mentions(pages: [Page], found: [Section], term: str) -> Vec<Passage> {
+    let word = term.lower()
+    let out: Vec<Passage> = []
+    if word == "" { return out }
+    let page = pages.len()
+    let text = ""
+    for i in 0..found.len() {
+        let s = found[i]
+        if s.page != page {
+            page = s.page
+            text = pages[page].text.lower()
+        }
+        let heading = s.heading.lower()
+        let in_heading = count_in(heading, 0, heading.len(), word).1 > 0
+        let (_, times) = count_in(text, s.start, s.end, word)
+        if times == 0 && !in_heading { continue }
+        let named = [b_moved(b, s.start) for b in blocks(pages[page].text[s.start..s.end]) if count_in(text, s.start + b.start, s.start + b.end, word).1 > 0]
+        // A short section that says it twice is about it, a long one that says it once is not.
+        out.push(Passage { section: i, blocks: named, score: (if in_heading { 1000000 } else { 0 }) + times * 100000 / (s.end - s.start + 100) })
+    }
+    best_first(mut out)
+    out
+}
+
+/// A piece of a text that begins `by` bytes into a longer one, in that one.
+priv fn b_moved(b: Block, by: u64) -> Block { Block { kind: b.kind, start: b.start + by, end: b.end + by, top_start: b.top_start + by, top_end: b.top_end + by } }
+
+/// Those with the most points first, and of equals the one that comes first in the pages.
+priv fn best_first(mut out: Vec<Passage>) {
+    out.sort_by({ (a: Passage, b: Passage) -> std.Ordering => if a.score == b.score { a.section.cmp(b.section) } else { b.score.cmp(a.score) } })
+}
+
+/// The passages that have all `words`, the best first.
+pub fn search(pages: [Page], found: [Section], words: Vec<str>) -> Vec<Passage> {
+    let wanted = [w.lower() for w in words]
+    let phrase = std.text.join(wanted, " ")
+    let out: Vec<Passage> = []
+    let page = pages.len()
+    let text = ""
+    let names = ""
+    for i in 0..found.len() {
+        let s = found[i]
+        if s.page != page {
+            page = s.page
+            text = pages[page].text.lower()
+            names = "${pages[page].name} ${pages[page].label} ${pages[page].title}".lower()
+        }
+        let heading = s.heading.lower()
+        let score: u64 = 0
+        let is_all = true
+        let in_heading: u64 = 0
+        let in_text: u64 = 0
+        for w in wanted {
+            let of_heading = count_in(heading, 0, heading.len(), w)
+            let of_text = count_in(text, s.start, s.end, w)
+            // The name of the page counts for what is in it, but does not bring a section by itself.
+            if of_heading.0 + of_text.0 == 0 && !names.contains(w) {
+                is_all = false
+                break
+            }
+            if of_heading.0 > 0 { in_heading += 1 }
+            if of_text.0 > 0 { in_text += 1 }
+            score += std.num.min(of_text.0, 4) + (if of_text.1 > 0 { 5 } else { 0 }) + (if of_heading.1 > 0 { 10 } else { 0 })
+        }
+        if !is_all || in_heading + in_text == 0 { continue }
+        // How many of the words each piece has.
+        let had: Vec<(u64, Block)> = []
+        let most: u64 = 0
+        for b in blocks(pages[page].text[s.start..s.end]) {
+            if b.kind == Kind.Heading { continue }
+            let n: u64 = 0
+            for w in wanted { if count_in(text, s.start + b.start, s.start + b.end, w).0 > 0 { n += 1 } }
+            most = std.num.max(most, n)
+            had.push((n, b_moved(b, s.start)))
+        }
+        // Where only the heading has them, the first piece under it says what it is about.
+        let best = [h.1 for h in had if h.0 == most]
+        if most == 0 { best.truncate(1) }
+        if in_heading == wanted.len() { score += 40 }
+        if most == wanted.len() { score += 20 }
+        if wanted.len() > 1 && count_in(text, s.start, s.end, phrase).0 > 0 { score += 25 }
+        out.push(Passage { section: i, blocks: best, score })
+    }
+    best_first(mut out)
+    out
+}
+
+/// The names that the pages have for things: their own, and what stands as code in their text, such as options and rules.
+pub fn names(pages: [Page]) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    for p in pages {
+        seen.insert(p.name.clone())
+        seen.insert(short(p.name))
+    }
+    for p in pages {
+        for b in blocks(p.text) {
+            if b.kind == Kind.Code { continue }
+            // What stands between the marks is every other part.
+            let is_code = false
+            for part in p.text[b.start..b.end].clone().split("`") {
+                if is_code && part.len() >= 3 && part.skip_bytes(0, { c => in_name(c) || c == '/' || c == '@' || c == '.' }) == part.len() {
+                    seen.insert(part.clone())
+                    seen.insert(short(part))
+                }
+                is_code = !is_code
+            }
+        }
+    }
+    [n.clone() for n in seen.items_view() if n != ""]
+}
+
+/// The name of `known` that is nearest to `asked`: spelled nearly so, or with it at its beginning or the other way round.
+pub fn nearest(asked: str, known: [str]) -> Option<str> {
+    if syntax.closest(asked, known) is .Some(near) { return .Some(near) }
+    let word = asked.lower()
+    if word.len() < 3 { return .None }
+    for k in known {
+        let name = k.lower()
+        if name.len() >= 3 && (name.starts_with(word) || word.starts_with(name)) { return .Some(k.clone()) }
+    }
+    .None
+}
+
+/// Whether `asked` is the number of an error of TypeScript, with or without `TS`: then it is given back as `TS` and the number.
+pub fn error_code(asked: str) -> Option<str> {
+    let digits = if asked.len() > 2 && std.text.eq_ignore_ascii_case(asked[..2], "ts") { asked[2..].clone() } else { asked.clone() }
+    if digits.len() < 4 || digits.len() > 6 || digits.skip_bytes(0, { b => std.text.is_ascii_digit(b) }) != digits.len() { return .None }
+    .Some("TS$digits")
+}
