@@ -109,17 +109,19 @@ pub fn trees_after(mut a: syntax.Ast, count: u64, changed: Map<str, str>) -> Map
 const WRITERS: u64 = 4
 const TAKEN: u64 = 16
 
-/// Writes files, by path and text, as `put_file` does. They are compared side by side, and written in
-/// order by one thread. On Windows, where a file takes long to open and to close, several write when
-/// there are many.
-pub fn put_files(files: Vec<(str, str)>, cores: u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
-    put_files_with(files, cores, if std.os.windows() { std.num.min(cores, WRITERS) } else { 1 })?
-}
+/// How many threads write files. Several do on Windows, where a file takes long to open and to close.
+pub fn writers(cores: u64) -> u64 { if std.os.windows() { std.num.min(cores, WRITERS) } else { 1 } }
 
-/// The same, with up to `hands` threads to write. The failure is that of the first file of the list that
-/// cannot be written, and all before that one are written, whoever wrote them.
-pub fn put_files_with(files: Vec<(str, str)>, cores: u64, hands: u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
-    let same = std.tasks.par_map_dynamic(files, share_of(files.len(), cores)) { f => holds(f.0, f.1) }
+/// Writes files, by path and text, as `put_file` does. Those that may have been there before the build
+/// are compared side by side, on `cores` cores. One that was not there is written without a look: a file
+/// that somebody has put there since is written over, whatever it holds. They are written in order by one
+/// thread, or by up to `hands` when there are many ([[writers]]). The failure is that of the first file of
+/// the list that cannot be written, and all before that one are written, whoever wrote them.
+pub fn Outputs.put_files(o: Outputs, files: Vec<(str, str)>, cores: u64, hands: u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let old = [i for i in 0..files.len() if !o.is_new(files[i].0)]
+    let found = std.tasks.par_map_dynamic(old, share_of(old.len(), cores)) { i => holds(files[i].0, files[i].1) }
+    let same = [false for _ in 0..files.len()]
+    for k in 0..old.len() { same[old[k]] = found[k] }
     // A path can be there twice, and then what was found of it no longer holds.
     let written: Set<str> = Set.new()
     let todo: Vec<u64> = []

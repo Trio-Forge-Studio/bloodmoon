@@ -1,0 +1,133 @@
+namespace project
+
+// Files that go where there was nothing before the build.
+
+/// Notes which files are read and which are opened to be written, by the end of their path.
+layer Touched(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(log) { mut l => l.push("read ${rojo.base_name(path)}") }
+        std.sys.Fs.read(path)?
+    }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(log) { mut l => l.push("open ${rojo.base_name(path)}") }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+/// What a build finds that writes to `out`, before it writes.
+priv fn before_writing(out: str) -> Outputs needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    outputs(rojo.Translator { root: "$out/../src", out: out.clone(), ext: ".luau" }, [], Skips { made: [out.clone()], files: [], kept: [], dir: "", declares: false }, [], [out.clone()])?
+}
+
+/// What `o` reads and opens to write `files` to `out`, on one core.
+priv fn files_touched(o: Outputs, out: str, files: Vec<(str, str)>) -> str needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let log = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { Touched(log.share()) } { o.put_files([("$out/${f.0}", f.1.clone()) for f in files], 1, 1)? }
+    let said = std.sync.Shared.with_mutex(log) { mut l => std.text.join(l, ", ") }
+    said
+}
+
+priv fn put_there(dir: str, files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in files { put_file("$dir/${f.0}", std.bytes.of_str(f.1))? }
+}
+
+test "only what surely was not there before a build is new to it" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodmoon-new")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let out = "${dir.path().replace("\\", "/")}/out"
+        assert before_writing(out)?.is_new("$out/a/b.luau")
+        put_there(out, [("there.luau", ""), ("Deep/a.luau", ""), (".git/head", ""), ("file", "")])?
+        let o = before_writing(out)?
+        let names: [(str, bool); 14] = [
+            ("new.luau", true), ("new.d.ts", true), ("Deep/b.luau", true), ("new/x/y.luau", true), ("there.luau.map", true),
+            // Of these a listing says that they are there, or may be, by another name.
+            ("there.luau", false), ("THERE.luau", false), ("deep/b.luau", false), ("deep/new/b.luau", false), (".git/index", false), ("file/a.luau", false),
+            ("THERE~1.LUA", false), ("é.luau", false), ("there.luau.", false)
+        ]
+        for n in names { assert o.is_new("$out/${n.0}") == n.1 }
+        // Nothing is known of what lies elsewhere.
+        assert !o.is_new("$out/../new.luau") && !o.is_new("${out}2/new.luau")
+    }
+}
+
+test "nothing is new behind a link" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/game/out")?
+        put_there("/away", [("a.luau", "")])?
+        std.sys.Fs.symlink("/away", "/game/out/link")?
+        std.sys.Fs.symlink("/away", "/game/other")?
+        let o = before_writing("/game/out")?
+        assert o.is_new("/game/out/a.luau")
+        assert !o.is_new("/game/out/link/a.luau") && !o.is_new("/game/out/link/b.luau") && !o.is_new("/game/out/link/new/b.luau")
+        // One that is the output itself is listed like any folder.
+        let p = before_writing("/game/other")?
+        assert p.is_new("/game/other/b.luau") && !p.is_new("/game/other/a.luau")
+    }
+}
+
+test "a new file is written without a look, and one that was there only when it held something else" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        put_there("/game/out", [("same.luau", "same"), ("other.luau", "old")])?
+        let files: Vec<(str, str)> = [("new.luau", "new"), ("same.luau", "same"), ("other.luau", "other"), ("a/same.luau", "new")]
+        let o = before_writing("/game/out")?
+        // Somebody puts files there while the build runs. They go, as they did.
+        put_there("/game/out", [("new.luau", "theirs"), ("a/same.luau", "theirs, and longer")])?
+        assert files_touched(o, "/game/out", files)? == "read same.luau, read other.luau, open new.luau, open other.luau, open same.luau"
+        for f in files { assert std.sys.Fs.read_text("/game/out/${f.0}")? == f.1 }
+        // To the next build nothing is new.
+        assert files_touched(before_writing("/game/out")?, "/game/out", files)? == "read new.luau, read same.luau, read other.luau, read same.luau"
+    }
+}
+
+test "what one project of a build wrote is not new to the next that writes to the same folder" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/game")?
+        let state = blank_trace()
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Traced(state.share()) } {
+            assert files_touched(before_writing("/game/out")?, "/game/out", [("a.luau", "one"), ("deep/b.luau", "one")])? == "open a.luau, open b.luau"
+            let second = before_writing("/game/out")?
+            assert !second.is_new("/game/out/a.luau") && !second.is_new("/game/out/deep/b.luau") && second.is_new("/game/out/deep/c.luau")
+            assert files_touched(second, "/game/out", [("a.luau", "one"), ("deep/b.luau", "two"), ("deep/c.luau", "two")])? == "read a.luau, read b.luau, open b.luau, open c.luau"
+        }
+    }
+}
+
+test "a new file that cannot be written is told like any other" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("bloodmoon-blocked")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let out = "${dir.path().replace("\\", "/")}/out"
+        put_there(out, [("there.luau", "")])?
+        let o = before_writing(out)?
+        // Since the build looked, there is a folder with that name.
+        std.sys.Fs.make_dir_all("$out/b.luau")?
+        let names = try {
+            o.put_files([("$out/a.luau", "a"), ("$out/b.luau", "b"), ("$out/c.luau", "c")], 4, writers(4))?
+            "-"
+        } catch { std.sys.IoError { path, .. } => path.clone() }
+        assert names == "$out/b.luau"
+        assert std.sys.Fs.read_text("$out/a.luau")? == "a" && !std.sys.Fs.exists("$out/c.luau")?
+    }
+}
+
+test "a file written without a look is one that was not there, in the notes of the build" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/out")?
+        for name in ["New.luau", "New.d.ts"] {
+            let state = blank_trace()
+            defer std.sync.Shared.release_mutex(move state)
+            provide { Traced(state.share()) } { write_file("/out/$name", std.bytes.of_str("new"))? }
+            let t = trace_in(state.share())
+            assert t.settle(1)
+            // Under the name it was written by, which the next build looks for.
+            assert t.asked.len() == 1 && t.asked[0].path == "/out/$name" && t.asked[0].stands()
+            // A name could have meant a file with code, and found nothing.
+            t.doubt_own_code()
+            assert t.asked[0].stands() == (name == "New.luau")
+        }
+    }
+}
