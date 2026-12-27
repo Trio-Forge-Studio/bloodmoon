@@ -2,7 +2,7 @@
 // and what roblox-ts itself refuses are of stock roblox-ts on TypeScript 6.0.3 with the order of 7.1.2 (`stock.cjs`).
 //
 //   await errors({ "a.ts": text }, { each: true })   what 7.1.2 says of each, by name: [{ start, length, code, text }]
-//   onSix(["script.mjs", ...], { past })              runs a script of Node with stock on 6.0.3; `past` has the errors of 7.1.2
+//   onSix(["script.mjs", ...], { seven })             runs a script of Node with stock on 6.0.3; `seven` has the errors of 7.1.2
 //   await verdicts({ "a.ts": text })                  what is said of each file as a program of its own, by whoever has a say
 //
 // `start` and `length` count UTF-16 units. `code` is `TS1234`, `roblox-ts` or `crash`, as in `oracle/diagnose.mjs`.
@@ -32,34 +32,30 @@ if (list) {
 }
 
 /**
- * Runs a script of Node with stock roblox-ts on 6.0.3, in `oracle/` or `cwd`. `past` has the errors of 7.1.2 by the end of a file's path,
- * `{ "src/a.ts": [{ code, start }] }`: what 6.0.3 has besides them doesn't keep these files from being written.
+ * Runs a script of Node with stock roblox-ts on 6.0.3, in `oracle/` or `cwd`. `seven` has the errors of 7.1.2 by the end of a file's path,
+ * `{ "src/a.ts": [error, ...] }`: for these files they are what stock says of the types.
  */
-export function onSix(command, { past, cwd = oracle, ...how } = {}) {
+export function onSix(command, { seven, cwd = oracle, ...how } = {}) {
 	const env = { ...process.env, NO_COLOR: "1" };
-	delete env.PAST;
-	if (past) {
+	delete env.SEVEN;
+	if (seven) {
 		fs.mkdirSync(work, { recursive: true });
-		env.PAST = path.join(work, `past-${process.pid}.json`);
-		fs.writeFileSync(env.PAST, JSON.stringify(Object.fromEntries(Object.entries(past).map(([f, all]) => [f, all.map(e => `${e.code}:${e.start}`)]))));
+		env.SEVEN = path.join(work, `errors-${process.pid}.json`);
+		fs.writeFileSync(env.SEVEN, JSON.stringify(seven));
 	}
 	try {
 		return spawnSync(process.execPath, ["--require", path.join(here, "stock.cjs"), ...command], { cwd, encoding: "utf8", maxBuffer: 1 << 28, env, ...how });
 	} finally {
-		if (past) fs.rmSync(env.PAST, { force: true });
+		if (seven) fs.rmSync(env.SEVEN, { force: true });
 	}
 }
 
-/** What 7.1.2 says of `texts`: of one program with the settings of `oracle/`, or with `each` of a program for each. */
-export async function errors(texts, { each = false, at = `program-${process.pid}` } = {}) {
-	const dir = path.join(work, at);
-	fs.rmSync(dir, { recursive: true, force: true });
-	fs.mkdirSync(dir, { recursive: true });
-	for (const name in texts) fs.writeFileSync(path.join(dir, name), texts[name]);
-	const config = path.join(dir, "tsconfig.json");
-	fs.writeFileSync(config, JSON.stringify({ extends: "../../tsconfig.json", compilerOptions: { rootDir: ".", outDir: "out" }, include: ["."] }));
-	const said = Object.fromEntries(Object.keys(texts).map(n => [n, []]));
-	const run = spawn(process.execPath, [path.join(here, "types.mjs"), "--errors", "--json", ...(each ? ["--each"] : []), config], { stdio: ["ignore", "pipe", "pipe"] });
+/** What 7.1.2 says of the project of `config`, `{ "src/a.ts": [error, ...] }`, or of `files` of it: of one program, or with `each` of a program for each. */
+export async function ofProject(config, { each = false, files = [] } = {}) {
+	const said = {};
+	// It loads TypeScript 6.0.3 by itself, as that is.
+	const env = { ...process.env, NODE_OPTIONS: "" };
+	const run = spawn(process.execPath, [path.join(here, "types.mjs"), "--errors", "--json", ...(each ? ["--each"] : []), config, ...files], { stdio: ["ignore", "pipe", "pipe"], env });
 	let wrong = "";
 	run.stderr.setEncoding("utf8").on("data", text => (wrong += text));
 	const status = new Promise((done, failed) => run.on("error", failed).on("close", done));
@@ -68,35 +64,55 @@ export async function errors(texts, { each = false, at = `program-${process.pid}
 		if (line === "each") ended = true;
 		if (!line.startsWith("{")) continue;
 		const { file, ...error } = JSON.parse(line);
-		if (!said[file]) throw new Error(`oracle-7/types.mjs spoke of ${file}: ${error.text}`);
-		said[file].push(error);
+		(said[file] ??= []).push(error);
 	}
 	if ((await status) !== 0 || !ended) throw new Error(`oracle-7/types.mjs stopped: ${wrong}`);
 	for (const name in said) said[name].sort((a, b) => a.start - b.start || a.length - b.length);
-	fs.rmSync(dir, { recursive: true, force: true });
 	return said;
 }
 
-/** What stock on 6.0.3 says of each of `texts`, which 7.1.2 takes, and with `written` the Luau of those it takes. */
-export function refusals(texts, { written = false } = {}) {
+/** What 7.1.2 says of each of `texts`: of one program with the settings of `oracle/`, or with `each` of a program for each. */
+export async function errors(texts, { each = false, at = `program-${process.pid}` } = {}) {
+	const dir = path.join(work, at);
+	fs.rmSync(dir, { recursive: true, force: true });
+	fs.mkdirSync(dir, { recursive: true });
+	for (const name in texts) fs.writeFileSync(path.join(dir, name), texts[name]);
+	const config = path.join(dir, "tsconfig.json");
+	fs.writeFileSync(config, JSON.stringify({ extends: "../../tsconfig.json", compilerOptions: { rootDir: ".", outDir: "out" }, include: ["."] }));
+	const said = await ofProject(config, { each });
+	for (const name in said) if (texts[name] === undefined) throw new Error(`oracle-7/types.mjs spoke of ${name}: ${said[name][0].text}`);
+	fs.rmSync(dir, { recursive: true, force: true });
+	return Object.fromEntries(Object.keys(texts).map(n => [n, said[n] ?? []]));
+}
+
+/** What stock on 6.0.3 says of each of `texts`, of which 7.1.2 has said `seven`, and with `written` the Luau of those it takes. */
+export function answers(texts, seven, { written = false } = {}) {
 	fs.mkdirSync(work, { recursive: true });
 	const file = path.join(work, `cases-${process.pid}.json`);
 	fs.writeFileSync(file, JSON.stringify(texts));
-	const run = onSix([import.meta.filename, `--stock=${file}`, ...(written ? ["--written"] : [])], { past: Object.fromEntries(Object.keys(texts).map(n => [`src/${n}`, []])) });
+	const run = onSix([import.meta.filename, `--stock=${file}`, ...(written ? ["--written"] : [])], { seven: Object.fromEntries(Object.keys(texts).map(n => [`src/${n}`, seven[n]])) });
 	if (run.status !== 0) throw new Error(`stock roblox-ts stopped: ${run.stderr}`);
 	const answer = json(file);
 	fs.rmSync(file);
 	return answer;
 }
 
+/** A comment that roblox-ts refuses also beside type errors. */
+const DIRECTIVE = /@ts-(ignore|expect-error|nocheck)/;
 /** How many files one process reads: its memory only grows. */
 const PART = 250;
 // What was said is kept, by all that decides it.
 const kept = path.join(work, "judged.json");
+const readers = files => files.map(f => read(path.join(root, f))).join("\0");
 const keyed = files => {
-	const readers = files.map(f => read(path.join(root, f))).join("\0");
-	return (name, text) => createHash("sha1").update(`${readers}\0${path.extname(name)}\0${text}`).digest("hex");
+	const all = readers(files);
+	return (name, text) => createHash("sha1").update(`${all}\0${path.extname(name)}\0${text}`).digest("hex");
 };
+const SEVENTH = ["oracle/package.json", "oracle/tsconfig.json", "oracle-7/package.json", "oracle-7/types.mjs", "oracle-7/settings.mjs", "oracle-7/library.mjs"];
+// It is told what 7.1.2 said.
+const SIXTH = [...SEVENTH, "oracle/diagnose.mjs", "oracle/guesses.mjs", "oracle-7/stock.cjs", "oracle-7/six.cjs"];
+/** A digest of all that decides: what somebody keeps of the answers is of this judge. */
+export const version = createHash("sha1").update(readers(SIXTH)).digest("hex").slice(0, 12);
 
 /**
  * What has to be said of each of `texts` as a program of its own. `jobs` is how many of 7.1.2 at once. With `asking` false nobody is
@@ -104,8 +120,8 @@ const keyed = files => {
  */
 export async function verdicts(texts, { jobs = 4, asking = true } = {}) {
 	const names = Object.keys(texts);
-	const seventh = keyed(["oracle/package.json", "oracle/tsconfig.json", "oracle-7/package.json", "oracle-7/types.mjs", "oracle-7/settings.mjs", "oracle-7/library.mjs"]);
-	const sixth = keyed(["oracle/package.json", "oracle/tsconfig.json", "oracle/diagnose.mjs", "oracle/guesses.mjs", "oracle-7/package.json", "oracle-7/stock.cjs", "oracle-7/six.cjs", "oracle-7/library.mjs"]);
+	const seventh = keyed(SEVENTH);
+	const sixth = keyed(SIXTH);
 	const known = fs.existsSync(kept) ? json(kept) : {};
 	const ask = async (who, names, key, jobs, about) => {
 		const fresh = names.filter(n => !known[key(n, texts[n])]);
@@ -124,14 +140,14 @@ export async function verdicts(texts, { jobs = 4, asking = true } = {}) {
 	};
 	if (asking) {
 		await ask("7.1.2", names, seventh, jobs, (part, job) => errors(part, { each: true, at: `cases-${process.pid}-${job}` }));
-		// What roblox-ts refuses only shows in a program without type errors. Its folder is one, so there is one asker.
-		await ask("roblox-ts", names.filter(n => known[seventh(n, texts[n])].length === 0), sixth, 1, part => refusals(part).said);
+		// What roblox-ts refuses only shows in a program without type errors, but for these comments. Its folder is one, so there is one asker.
+		await ask("roblox-ts", names.filter(n => known[seventh(n, texts[n])].length === 0 || DIRECTIVE.test(texts[n])), sixth, 1, part => answers(part, Object.fromEntries(Object.keys(part).map(n => [n, known[seventh(n, part[n])]]))).said);
 	}
-	const answers = {};
+	const all = {};
 	for (const n of names) {
 		const seven = known[seventh(n, texts[n])];
-		const answer = seven?.length ? seven : seven && known[sixth(n, texts[n])];
-		if (answer) answers[n] = answer;
+		const answer = seven?.length && !DIRECTIVE.test(texts[n]) ? seven : seven && known[sixth(n, texts[n])];
+		if (answer) all[n] = answer;
 	}
-	return answers;
+	return all;
 }

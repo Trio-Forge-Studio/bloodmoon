@@ -1,15 +1,13 @@
 # Working on Bloodmoon
 
 The goal is a complete replacement for roblox-ts written in Blood, then Flamework's
-transformer. The version to match is `roblox-ts@next`, pinned to 3.0.0-dev-d850993 (TypeScript
-5.9.3). Correct means what that stock roblox-ts does: the same Luau byte for byte, and the
-same programs refused. Read `docs/architecture.md` for the layout, and `blood guide` or
+transformer. The version to match is `roblox-ts@next`, pinned to 3.0.0-dev-d850993, with the types of
+TypeScript 7.1.2. Correct means the errors of `tsc` 7.1.2, and the Luau and refusals of that stock
+roblox-ts on TypeScript 6.0.3 in the order of 7.1.2, byte for byte. Read `docs/architecture.md` for the layout, and `blood guide` or
 the `blood` skill, if you have it, before writing Blood.
 
-From 0.1.0-alpha.7 on the target is TypeScript 7.1.2, with roblox-ts on TypeScript 6.0.3 beside it. Until
-the pin moves, 5.9.3 decides and its bytes count: write no code for 7.1 that changes what comes out
-today. "TypeScript 7.1" in `docs/architecture.md` says who will be asked what, and `golden/pending-7.txt`
-which expected files will change.
+`oracle-7/judge.mjs` asks both, and every expected file comes from it. "TypeScript 7.1" in
+`docs/architecture.md` says who is asked what. Up to 0.1.0-alpha.6 TypeScript 5.9.3 decided.
 
 ## Rules
 
@@ -32,6 +30,7 @@ environment.
 ```sh
 blood pkg fetch               # once per machine: the packages of package.lock
 node oracle/setup.mjs         # once per checkout and when the pin moves: stock roblox-ts and its source
+node oracle-7/setup.mjs       # the same: TypeScript 7.1.2 and 6.0.3, for the expected files
 node golden/refresh.mjs       # rewrite the expected files; with NAMEs, only theirs
 node golden/conformance.mjs   # roblox-ts's own tests, 10 s after the build; fails when a file got worse
 node golden/public.mjs NAME   # a public project, by both compilers; without NAME all of them, half an hour and more

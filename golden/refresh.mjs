@@ -5,6 +5,7 @@
 // A fixture that is refused keeps the Luau it had, and is told at the end, which then is 1.
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { errors, onSix, verdicts } from "../oracle-7/judge.mjs";
 
@@ -39,7 +40,7 @@ if (fixtures.length > 0) {
 		fs.copyFileSync(`${here}/${f}`, `${src}/${f}`);
 		fs.rmSync(`${project}/out/${path.parse(f).name}.luau`, { force: true });
 	}
-	const run = onSix([cli], { past: Object.fromEntries(taken.map(f => [`src/${f}`, []])) });
+	const run = onSix([cli], { seven: Object.fromEntries(taken.map(f => [`src/${f}`, []])) });
 	for (const { name } of taken.map(f => path.parse(f))) {
 		const made = `${project}/out/${name}.luau`;
 		if (!fs.existsSync(made)) throw new Error(`stock roblox-ts wrote no ${name}.luau: ${run.stdout}${run.stderr}`);
@@ -77,7 +78,7 @@ for (const name in cases) {
 
 // The declarations TypeScript writes, and their source maps. Then the whole projects, which are built in a folder of their own.
 for (const [script, ...args] of only.length === 0 ? [["oracle/declarations.mjs", "--write"], ["oracle/maps.mjs", "--write"], ["golden/projects.mjs"]] : []) {
-	const written = onSix([path.join(here, "..", script), ...args], { stdio: "inherit" });
+	const written = spawnSync(process.execPath, [path.join(here, "..", script), ...args], { stdio: "inherit" });
 	if (written.status !== 0) throw new Error(`${script} failed`);
 }
 

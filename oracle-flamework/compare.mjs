@@ -4,6 +4,7 @@
 // and the Luau. `blood test` does it without the packages of Flamework, which some fixtures import.
 // Needs `node oracle-flamework/setup.mjs` once, and a built `bloodmoon.exe`. Exits with 1 when
 // something Bloodmoon made is different; what it refuses is only listed.
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";

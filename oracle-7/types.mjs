@@ -50,7 +50,7 @@ const compiled = file => !/\.d\.[cm]?ts$|\.json$/.test(file) && !file.includes("
 
 const libraries = new Map();
 /** `{ program, checker }` of TypeScript 5.9.3 or 6.0.3, with the lines of library.mjs or not. */
-function opened(ts, { fileNames, options }, lines) {
+function opened(ts, { fileNames, options, projectReferences }, lines) {
 	const settings = { ...options, incremental: undefined, tsBuildInfoFile: undefined, composite: undefined };
 	const host = ts.createCompilerHost(settings, true);
 	const { readFile, getSourceFile } = host;
@@ -69,7 +69,7 @@ function opened(ts, { fileNames, options }, lines) {
 		host.getSourceFile = (file, target, ...more) =>
 			isIterable(file) ? ts.createSourceFile(file, iterable(file), target, true) : getSourceFile.call(host, file, target, ...more);
 	}
-	const program = ts.createProgram({ rootNames: fileNames, options: settings, host });
+	const program = ts.createProgram({ rootNames: fileNames, options: settings, projectReferences, host });
 	return { program, checker: program.getTypeChecker() };
 }
 

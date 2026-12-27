@@ -266,8 +266,7 @@ which place each part of the declarations is from, by TypeScript or by a `.d.ts.
 
 ## TypeScript 7.1
 
-This is the target from 0.1.0-alpha.7 on. Until the pin moves, stock roblox-ts on TypeScript 5.9.3 decides, and its
-bytes count. roblox-ts can't run on TypeScript 7, so two are asked from then on:
+This is the target since 0.1.0-alpha.7. roblox-ts can't run on TypeScript 7, so two are asked:
 
 | Question | Asked of |
 |---|---|
@@ -278,11 +277,14 @@ bytes count. roblox-ts can't run on TypeScript 7, so two are asked from then on:
 
 No difference is waved through by hand. Bloodmoon equals stock on 6.0.3, or it has a fault, or it follows one of the
 rules in `docs/support.md`, each with a name and a fixture. The copy of 6.0.3 is held to the order of 7.1.2 itself, by
-`oracle-7/order.mjs`, whenever the pin moves. Where 7.1.2 takes a program that 6.0.3 refuses, stock writes its Luau with
-the errors left out that 7.1.2 doesn't have (`PAST` in `oracle-7/stock.cjs`).
+`oracle-7/order.mjs`, once a day on GitHub. In stock the errors of 7.1.2 stand in the place of those of 6.0.3 (`SEVEN` in
+`oracle-7/stock.cjs`): so it writes the Luau of what only 6.0.3 refuses, and what roblox-ts refuses itself is told in the
+files before the first error, as in a real build.
 
-`node golden/seven.mjs` asks both about every fixture and every refused case, and says which come out otherwise than the
-expected files. `golden/pending-7.txt` keeps the list. With a NAME it shows both answers.
+`oracle-7/judge.mjs` asks both, for `golden/refresh.mjs`, `golden/conformance.mjs`, `golden/typescript.mjs` and
+`golden/public.mjs`. A script that only needs the Luau or the `.d.ts` files of stock begins with
+`import "../oracle-7/on-six.mjs"`; with `ON_SIX=five` in the environment it asks stock on 5.9.3, as it was.
+Lint keeps a judge of its own on 5.9.3 (`oracle-lint/refresh.mjs`), until typescript-eslint itself takes the new version.
 
 ## Moving the pin
 

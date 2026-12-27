@@ -5,9 +5,9 @@
 //   six-this  the order of 7.1.2 alone: against the first, the files that need the receivers of 5.9.3
 //   shipped   6.0.3 with `stableTypeOrdering`, and nothing else
 //   five      5.9.3, of oracle/
-// PAST names a JSON file with the errors of 7.1.2, `{ "src/a.ts": ["TS2322:120", ...] }`: the end of a path, as much of it as tells the file
-// from others, then code and place in the text. An error 6.0.3 has besides them is left out for the files it names, so that their Luau
-// is written where 7.1.2 takes what 6.0.3 refuses.
+// SEVEN names a JSON file with the errors of 7.1.2, `{ "src/a.ts": [{ start, length, code, text }] }`: the end of a path, as much of it as
+// tells the file from others. For the files it names, and with a name `*` for all others too, they stand in the place of what 6.0.3 says: their Luau is written where 7.1.2
+// takes what 6.0.3 refuses, and what roblox-ts refuses in the files before an error is still told beside it.
 const fs = require("node:fs");
 const Module = require("node:module");
 const path = require("node:path");
@@ -19,14 +19,16 @@ if (!["", "six-this", "shipped", "five"].includes(how)) throw new Error(`ON_SIX=
 const it = how === "five" ? path.join(__dirname, "../oracle/node_modules/typescript/lib/typescript.js") : path.join(__dirname, "node_modules/typescript-6/lib/typescript.js");
 if (!fs.existsSync(it)) throw new Error(`${it} is not there: run oracle/setup.mjs and oracle-7/setup.mjs`);
 
+// For on-six.mjs.
+globalThis.stockOnSix = true;
 const find = Module._resolveFilename;
 Module._resolveFilename = function (name, ...rest) {
 	return /^typescript(\/lib\/typescript(\.js)?)?$/.test(name) ? it : find.call(this, name, ...rest);
 };
-const read = Module._extensions[".js"];
-Module._extensions[".js"] = (module, file) => {
-	if (how === "five" || path.resolve(file) !== path.resolve(it)) return read(module, file);
-	let text = fs.readFileSync(file, "utf8");
+// Here, and not where a file is read, as oracle/guesses.mjs reads it by itself to make a change of its own.
+const compile = Module.prototype._compile;
+Module.prototype._compile = function (text, file, ...rest) {
+	if (how === "five" || path.resolve(file) !== path.resolve(it)) return compile.call(this, text, file, ...rest);
 	if (how !== "shipped") text = asSeven(text);
 	if (how === "") text = keepsReceivers(text);
 	const change = (from, to) => {
@@ -44,23 +46,28 @@ Module._extensions[".js"] = (module, file) => {
 	change("var noUncheckedSideEffectImports = compilerOptions.noUncheckedSideEffectImports !== false;", "var noUncheckedSideEffectImports = compilerOptions.noUncheckedSideEffectImports === true;");
 	change("return target ?? 12 /* LatestStandard */;", "return target ?? 1 /* ES5 */;");
 	change("} else if (options.configFilePath) {\n    commonSourceDirectory = getDirectoryPath", "} else if (options.composite && options.configFilePath) {\n    commonSourceDirectory = getDirectoryPath");
-	// Errors that only 6.0.3 has don't keep a file from being written.
-	if (process.env.PAST) {
-		const at = "function getPreEmitDiagnostics(program, sourceFile, cancellationToken) {";
-		change(at, `${at}
-  const known = JSON.parse(require("node:fs").readFileSync(process.env.PAST, "utf8"));
-  return beforePast(program, sourceFile, cancellationToken).filter(d => {
-    const file = d.file && "/" + d.file.fileName.replaceAll("\\\\", "/");
-    const told = file && known[Object.keys(known).filter(k => file.endsWith("/" + k)).sort((a, b) => b.length - a.length)[0]];
-    return !told || d.category !== 1 || told.includes("TS" + d.code + ":" + d.start);
-  });
+	const at = "function getPreEmitDiagnostics(program, sourceFile, cancellationToken) {";
+	change(at, `${at}
+  const own = ofSix(program, sourceFile, cancellationToken);
+  const said = sourceFile && errorsOfSeven(sourceFile.fileName);
+  if (!said) return own;
+  // What a transformer made of a file has other errors than its source, and 7.1.2 doesn't see it. Those of the source go first.
+  if (said.length === 0 && sys.readFile(sourceFile.fileName) !== sourceFile.text) return own;
+  return [...own.filter(d => d.category !== 1), ...said.map(e => ({ file: sourceFile, start: e.start, length: e.length, category: 1, code: +e.code.slice(2), messageText: e.text }))];
 }
-function beforePast(program, sourceFile, cancellationToken) {`);
-	}
-	module._compile(text, file);
-	const ts = module.exports;
+function errorsOfSeven(name) {
+  const from = process.env.SEVEN;
+  if (!from) return;
+  if (errorsOfSeven.from !== from) Object.assign(errorsOfSeven, { from, known: Object.entries(JSON.parse(require("node:fs").readFileSync(from, "utf8"))) });
+  const file = "/" + name.replaceAll("\\\\", "/");
+  return errorsOfSeven.known.filter(([k]) => file.endsWith("/" + k)).sort(([a], [b]) => b.length - a.length)[0]?.[1] ?? errorsOfSeven.known.find(([k]) => k === "*")?.[1];
+}
+function ofSix(program, sourceFile, cancellationToken) {`);
+	const done = compile.call(this, text, file, ...rest);
+	const ts = this.exports;
 	// The library lines of library.mjs, as types.mjs gives them to 6.0.3 and 7.1.2. Without them 6.0.3 says TS2802 of loops over `pairs` and
 	// maps, in projects that build with 5.9.3. Nothing on the disk changes.
 	const readFile = ts.sys.readFile;
 	ts.sys.readFile = (name, encoding) => (isIterable(name) && fs.existsSync(name) ? iterable(name) : readFile.call(ts.sys, name, encoding));
+	return done;
 };

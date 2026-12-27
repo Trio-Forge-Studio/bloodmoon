@@ -4,6 +4,7 @@
 // `refused.tsx`, which are written as in golden/refused. A program that is not the same yet says
 // why in its first line, `// differs: why`. With TEXT, only the programs and cases that contain it. Needs `node oracle-react/setup.mjs` once, and a built `bloodmoon.exe`.
 // Exits with 1 when something differs that is not marked.
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";

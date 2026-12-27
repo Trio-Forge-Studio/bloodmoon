@@ -13,6 +13,7 @@
 // NAME/cases.out.txt   written: for each case what is wrong, or `ok` and the files that differ,
 //                      then `wrote PATH` after what is wrong and `removed PATH` for old files,
 //                      and `warns of WHAT` for each warning the project itself does not give
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
