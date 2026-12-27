@@ -1,72 +1,172 @@
 // Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
-// What a type can be iterated for that has a `[Symbol.iterator]` of its own: classes, object
-// literals and object types, as TypeScript's `getIterationTypesOfIterableSlow`.
+// What a type can be iterated for that has a `[Symbol.iterator]` or a `[Symbol.asyncIterator]` of its
+// own: classes, object literals and object types, as TypeScript's `getIterationTypesOfIterableSlow`.
+
+/// What TypeScript asks of an iterator, and what is wrong with it.
+pub struct Asked {
+    /// Whether it is one to wait for, as `[Symbol.asyncIterator]()` returns.
+    pub waits: bool
+    /// Where to say what is wrong, if it is to be said.
+    pub at: Option<u32>
+    pub wrong: Vec<(u32, str)> = []
+}
+
+pub const ANYTHING: Iteration = Iteration { yields: ANY, returns: ANY, next: ANY }
 
 /// The three types of `ty`, read from what its `[Symbol.iterator]()` returns.
 pub fn Checker.own_iteration(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Iteration> {
-    let .Some(steps) = c.own_iterator(a, ty) else { return .None }
-    if c.t.is_any(steps) { return .Some(Iteration { yields: ANY, returns: ANY, next: ANY }) }
-    let .Some(given) = c.returned_by(a, steps, "next") else { return .None }
-    if c.t.is_any(given) { return .Some(Iteration { yields: ANY, returns: ANY, next: c.first_taken(a, steps) }) }
-    let .Some(of) = c.results(a, given) else { return .None }
-    .Some(Iteration { yields: of.yields, returns: of.returns, next: c.first_taken(a, steps) })
+    let asked = Asked { waits: false, at: .None }
+    c.asked_iteration(a, ty, mut asked)
 }
 
-/// Whether what `next()` returns for `ty` has no `value`, which is an error of its own.
-pub fn Checker.gives_no_value(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
-    let .Some(steps) = c.own_iterator(a, ty) else { return false }
-    let .Some(given) = c.returned_by(a, steps, "next") else { return false }
-    !c.t.is_any(given) && c.results(a, given) is .None
+/// The same for what `asked` says. An iterator that can be gone through all the same is told of once,
+/// where it is first met, as TypeScript remembers its types.
+pub fn Checker.asked_iteration(mut c: Checker, a: syntax.Ast, ty: u32, mut asked: Asked) -> Option<Iteration> {
+    let .Some(steps) = c.own_iterator(a, ty, asked.waits) else { return .None }
+    if asked.at is .Some(at) {
+        let first = c.ops.iterators_told.lookup((steps, asked.waits)) ?? at
+        let quiet = Asked { waits: asked.waits, at: .None }
+        if c.iterator_types(a, steps, mut quiet) is .Some(of) {
+            if first != at { return .Some(of) }
+            c.ops.iterators_told.insert((steps, asked.waits), at)
+        }
+    }
+    c.iterator_types(a, steps, mut asked)
 }
 
-/// The iterator that `ty[Symbol.iterator]()` returns.
-priv fn Checker.own_iterator(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
-    let .Some(p) = c.iterator_of(a, ty) else { return .None }
+/// Reports at `at` what is wrong with the iterator of `ty`, which can be gone through all the same.
+pub fn Checker.check_iterator(mut c: Checker, a: syntax.Ast, at: u32, ty: u32) {
+    for part in c.t.parts(ty).clone() {
+        let from = if c.t.kinds[part] is .Param { .. } { c.base_bound(a, part) ?? part } else { part }
+        if !(c.t.kinds[from] is .Object(_) | .Ref { .. } | .Inter(_)) { continue }
+        if c.t.kinds[from] is .Ref { sym, .. } && c.b.syms[sym].lib { continue }
+        let asked = Asked { waits: false, at: .Some(at) }
+        if c.asked_iteration(a, from, mut asked) is .Some(_) { c.say_wrong(at, asked) }
+    }
+}
+
+pub fn Checker.say_wrong(mut c: Checker, at: u32, asked: Asked) {
+    for one in asked.wrong { c.report(at, one.0, one.1.clone()) }
+}
+
+/// The iterator that `ty[Symbol.iterator]()` returns, or `ty[Symbol.asyncIterator]()`.
+priv fn Checker.own_iterator(mut c: Checker, a: syntax.Ast, ty: u32, waits: bool) -> Option<u32> {
+    let .Some(p) = c.symbol_member(a, ty, if waits { "asyncIterator" } else { "iterator" }) else { return .None }
     if p.opt { return .None }
-    c.call_gives(a, c.read_type(p), true)
-}
-
-priv fn Checker.returned_by(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<u32> {
-    let .Some(p) = c.prop(a, ty, name) else { return .None }
-    if p.opt { return .None }
-    c.call_gives(a, c.read_type(p), false)
-}
-
-/// What a call of `func` returns, by all its overloads. With `bare`, only by those that need
-/// no argument.
-priv fn Checker.call_gives(mut c: Checker, a: syntax.Ast, func: u32, bare: bool) -> Option<u32> {
+    let func = c.read_type(p)
     if c.t.is_any(func) { return .Some(ANY) }
+    // Only those that need no argument.
     let out: Vec<u32> = []
     for sig in c.calls_of(a, func) {
-        if bare && c.min_args(a, sig) > 0 { continue }
-        out.push(c.ret_of(a, sig))
+        if c.min_args(a, sig) == 0 { out.push(c.ret_of(a, sig)) }
     }
     if out.len() == 0 { .None } else { .Some(c.t.intersection(out)) }
 }
 
-/// What the `next` of an iterator takes.
-priv fn Checker.first_taken(mut c: Checker, a: syntax.Ast, steps: u32) -> u32 {
-    let .Some(p) = c.prop(a, steps, "next") else { return UNKNOWN }
-    let out: Vec<u32> = []
-    for sig in c.calls_of(a, c.read_type(p)) {
-        if c.t.sigs[sig].params.len() > 0 { out.push(c.param_at(a, sig, 0) ?? UNKNOWN) }
+/// The three types of the iterator `steps`: TypeScript's `getIterationTypesOfIteratorWorker`.
+pub fn Checker.iterator_types(mut c: Checker, a: syntax.Ast, steps: u32, mut asked: Asked) -> Option<Iteration> {
+    if c.t.is_any(steps) { return .Some(ANYTHING) }
+    if c.t.kinds[steps] is .Ref { sym, name, args } && c.b.syms[sym].lib && args.len() == 3 {
+        let known = if asked.waits { name is "AsyncIterator" | "AsyncGenerator" } else { name is "Iterator" | "Generator" }
+        if known { return .Some(Iteration { yields: args[0], returns: args[1], next: args[2] }) }
     }
-    if out.len() == 0 { UNKNOWN } else { c.t.intersection(out) }
+    let yields: Vec<u32> = []
+    let returns: Vec<u32> = []
+    let nexts: Vec<u32> = []
+    let is_any = false
+    for name in ["next", "return", "throw"] {
+        let .Some(of) = c.method_types(a, steps, name, mut asked) else { continue }
+        if of.yields == ANY && of.returns == ANY && of.next == ANY { is_any = true }
+        yields.push(of.yields)
+        returns.push(of.returns)
+        nexts.push(of.next)
+    }
+    if yields.len() == 0 { return .None }
+    if is_any { return .Some(ANYTHING) }
+    .Some(Iteration { yields: c.t.union(yields), returns: c.t.union(returns), next: c.t.intersection(nexts) })
+}
+
+/// What the method `name` of the iterator `steps` tells: TypeScript's `getIterationTypesOfMethod`.
+priv fn Checker.method_types(mut c: Checker, a: syntax.Ast, steps: u32, name: str, mut asked: Asked) -> Option<Iteration> {
+    let is_next = name == "next"
+    let method: Option<u32> = .None
+    if c.prop(a, steps, name) is .Some(p) {
+        let ty = c.read_type(p)
+        if !is_next { method = .Some(c.non_null(ty)) } else if !p.opt { method = .Some(ty) }
+    } else if !is_next {
+        return .None
+    }
+    let sigs: Vec<u32> = []
+    if method is .Some(func) {
+        if c.t.is_any(func) { return .Some(ANYTHING) }
+        sigs = c.calls_of(a, func)
+    }
+    let who = if asked.waits { "an async iterator" } else { "an iterator" }
+    if sigs.len() == 0 {
+        if asked.at is .Some(_) {
+            asked.wrong.push(match (is_next, asked.waits) {
+                (true, true) => (2519, "An async iterator must have a 'next()' method.")
+                (true, false) => (2489, "An iterator must have a 'next()' method.")
+                (false, true) => (2768, "The '$name' property of $who must be a method.")
+                (false, false) => (2767, "The '$name' property of $who must be a method.")
+            })
+        }
+        return .None
+    }
+    let taken: Vec<u32> = []
+    let given: Vec<u32> = []
+    for sig in sigs {
+        if name != "throw" && c.t.sigs[sig].params.len() > 0 { taken.push(c.param_at(a, sig, 0) ?? ANY) }
+        given.push(c.ret_of(a, sig))
+    }
+    let takes = if taken.len() > 0 { c.t.union(taken) } else { UNKNOWN }
+    let returns: Vec<u32> = []
+    if name == "return" { returns.push(if asked.waits { c.waited_for(a, takes, asked.at, AWAITED) ?? ANY } else { takes }) }
+    let result = c.t.intersection(given)
+    if asked.waits { result = c.waited_for(a, result, asked.at, AWAITED) ?? ANY }
+    let yields: u32 = ANY
+    if c.results(a, result) is .Some(of) {
+        yields = of.yields
+        returns.push(of.returns)
+    } else {
+        if asked.at is .Some(_) {
+            asked.wrong.push(if asked.waits { (2547, "The type returned by the '$name()' method of $who must be a promise for a type with a 'value' property.") } else { (2490, "The type returned by the '$name()' method of $who must have a 'value' property.") })
+        }
+        returns.push(ANY)
+    }
+    .Some(Iteration { yields, returns: c.t.union(returns), next: if is_next { takes } else { UNKNOWN } })
 }
 
 /// The `value` of the results that may not be the last one, and of those that may.
 priv fn Checker.results(mut c: Checker, a: syntax.Ast, given: u32) -> Option<Iteration> {
-    let yields: Vec<u32> = []
-    let returns: Vec<u32> = []
-    for part in c.t.parts(given) {
+    if c.t.is_any(given) { return .Some(ANYTHING) }
+    if c.t.kinds[given] is .Ref { sym, name, args } && c.b.syms[sym].lib && args.len() == 1 {
+        if name == "IteratorYieldResult" { return .Some(Iteration { yields: args[0], returns: NEVER, next: UNKNOWN }) }
+        if name == "IteratorReturnResult" { return .Some(Iteration { yields: NEVER, returns: args[0], next: UNKNOWN }) }
+    }
+    let going: Vec<u32> = []
+    let last: Vec<u32> = []
+    for part in c.t.parts(given).clone() {
         let done = FALSE
         if c.prop(a, part, "done") is .Some(p) { done = c.read_type(p) }
-        let .Some(value) = c.prop(a, part, "value") else { continue }
-        if c.assignable(a, FALSE, done) { yields.push(c.read_type(value)) }
-        if c.assignable(a, TRUE, done) { returns.push(c.read_type(value)) }
+        if c.assignable(a, FALSE, done) { going.push(part) }
+        if c.assignable(a, TRUE, done) { last.push(part) }
     }
-    if yields.len() == 0 && returns.len() == 0 { return .None }
-    .Some(Iteration { yields: c.t.union(yields), returns: if returns.len() == 0 { VOID } else { c.t.union(returns) }, next: UNKNOWN })
+    let yields = c.value_of(a, going)
+    let returns = c.value_of(a, last)
+    if yields is .None && returns is .None { return .None }
+    .Some(Iteration { yields: yields ?? NEVER, returns: returns ?? VOID, next: UNKNOWN })
+}
+
+/// The `value` that all of `parts` have.
+priv fn Checker.value_of(mut c: Checker, a: syntax.Ast, parts: Vec<u32>) -> Option<u32> {
+    if parts.len() == 0 { return .None }
+    let out: Vec<u32> = []
+    for part in parts {
+        let .Some(p) = c.prop(a, part, "value") else { return .None }
+        out.push(c.read_type(p))
+    }
+    .Some(c.t.union(out))
 }

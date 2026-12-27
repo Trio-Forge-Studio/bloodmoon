@@ -15,7 +15,7 @@ class N { next(): IteratorResult<number> { return { value: 1, done: false }; } [
 class N { next(): any { return 1; } [Symbol.iterator]() { return this; } } for (const s of new N()) print(s);
 const y: Iterable<string> = new It();
 const y: Iterable<number> = new It();
-const y: IterableIterator<string> = new It(); // wording: what leads back to itself is told of once
+const y: IterableIterator<string> = new It();
 declare function f<T>(x: Iterable<T>): T; const y: string = f(new It());
 declare function f<T>(x: Iterable<T>): T; const y: number = f(new It());
 let [x] = new It(); x = 1;
