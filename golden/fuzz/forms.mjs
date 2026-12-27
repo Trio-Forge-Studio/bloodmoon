@@ -85,10 +85,11 @@ const TITLES = {
 const KNOWN = [
 	["a rest parameter in a generator, which roblox-ts makes Luau of that does not load", (c, x, y) => x.code !== undefined && /rest parameters in a generator/.test(y.refused ?? "")],
 	["a value nobody asks for in the head of a `for`, where roblox-ts crashes", (c, x, y) => /Cannot render None/.test(x.crash ?? "") && y.code !== undefined && !y.code.includes("= ()")],
-	["everything of a file that is one type, passed on, which Bloodmoon does not refuse", (c, x, y) => /^imports: export = a type; taken: all taken and (passed on|given)/.test(c.name) && y.code !== undefined],
+	["everything of a file that is one type, taken whole, which Bloodmoon does not refuse", (c, x, y) => /^imports: export = a type; taken: all( taken and (passed on|given)|, not used)/.test(c.name) && y.code !== undefined],
 	["a name for a value of a namespace, taken as a type in another file", (c, x) => /^imports: import =; /.test(c.name) && x.problems?.every(p => p.code === 2749)],
 	["`await import()` of a file that is one type, which has no type here", (c, x) => /^imports: export = a type; taken: import\(\) awaited/.test(c.name) && x.code !== undefined],
 	["overloads of a default export without a name, which Bloodmoon takes for several", (c, x, y) => /^functions: overloads, default without a name/.test(c.name) && x.code !== undefined && /TS2528/.test(y.refused ?? "")],
+	["`[super: string]` in a type, which Bloodmoon takes for an index signature", (c, x, y) => /as super$/.test(c.name) && x.problems?.some(p => p.code === 2466) && y.code !== undefined],
 ];
 /** Files that some cases need beside them. */
 const SHARED = { "shared.ts": "export const sent = 1;\n" };
