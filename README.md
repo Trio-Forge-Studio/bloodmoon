@@ -435,7 +435,7 @@ build, then memory.
   questions were repeats: 2,690 imports lead to 601 modules (small 845 to 202, large 11,042 to 2,408), and of `route`'s 76 M only 2 depend on both
   the module and the file that imports it. Each module worked out once for a loop over files, against 40f4a876, GitHub's programs, one core:
   small -0.71 %, small with Flamework -0.43, medium -1.27, medium with Flamework -0.95, large -1.72, same Luau. Several cores not measured.
-  On `main` since ca89d5ac. The same random edits by it and by the `main` before it, each over its own last build, gave the same on three projects of 30 to 40
+  On `main` since ca89d5a7. The same random edits by it and by the `main` before it, each over its own last build, gave the same on three projects of 30 to 40
   steps and the 58 golden ones; 125 of 126 public projects come out as stock's, as before.
 - Joining two paths that are plain already without taking them apart (`rojo.join`), 2026-12-27: dropped. Against 8545cbca, one core, `instructions:u`, 3
   turns: small -0.17 %, medium -0.35, small with Flamework -0.11, under the bar of 0.2 % on small. A first form gave -0.20 % and a wrong
