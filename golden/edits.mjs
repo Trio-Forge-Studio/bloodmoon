@@ -7,15 +7,15 @@
 //
 // Two differences are allowed, by name: after an edit to a global declaration, roblox-ts leaves the
 // files that use it as they were, and after one to what a file adds to a module with
-// `declare module`, the module itself. There EXE has to have what a full build of roblox-ts has, but for
-// the order of a union. An identifier that hangs on the salt counts as the name `flamework.build` has
-// for it, so a wrong one is a difference too: before it begins, the script puts one in and looks.
+// `declare module`, the module itself. There EXE has to have what a full build of roblox-ts has. An identifier that hangs
+// on the salt counts as the name `flamework.build` has for it, so a wrong one is a difference too: before it begins, the script
+// puts one in and looks.
 // Needs `node oracle-flamework/setup.mjs` once. The seed is printed; with it, everything comes again.
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { settled } from "./unions.mjs";
 
 const packages = path.join(import.meta.dirname, "../oracle-flamework/node_modules");
 const cli = path.join(packages, "roblox-ts/out/CLI/cli.js");
@@ -280,13 +280,13 @@ const compare = (a, b, isLate, full, n = 0, isNew = false) => {
 	let late = 0;
 	for (const f of new Set([...a.keys(), ...b.keys()])) {
 		if (a.get(f) === b.get(f)) {
-			if (isNew && (usesGlobal(f) || isAddedTo(f)) && settled(a.get(f)) !== settled(full().get(f) ?? "")) wrong.push([f, "what it sees without an import changed, and EXE left it as roblox-ts does"]);
+			if (isNew && (usesGlobal(f) || isAddedTo(f)) && a.get(f) !== (full().get(f) ?? "")) wrong.push([f, "what it sees without an import changed, and EXE left it as roblox-ts does"]);
 			continue;
 		}
 		if (!a.has(f) || !b.has(f)) { wrong.push([f, a.has(f) ? "only EXE leaves it" : "EXE does not leave it"]); continue; }
 		if ((isLate && usesGlobal(f)) || (n > 0 && isAddedTo(f))) {
-			const whole = settled(full().get(f) ?? "");
-			if (settled(a.get(f)) === whole && settled(b.get(f)) !== whole) { late++; continue; }
+			const whole = full().get(f) ?? "";
+			if (a.get(f) === whole && b.get(f) !== whole) { late++; continue; }
 			wrong.push([f, "it uses a global declaration that changed or is added to, and either is not what a full build has, or roblox-ts has that too"]);
 			continue;
 		}
