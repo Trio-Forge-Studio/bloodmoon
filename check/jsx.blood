@@ -493,7 +493,7 @@ priv fn Checker.jsx_attributes(mut c: Checker, a: syntax.Ast, id: u32, attrs: Ve
                 if want is .Some(w) { c.node_want.insert(at, w) }
                 let ty = TRUE
                 if value is .Some(v) {
-                    ty = c.jsx_value(a, v, want)
+                    ty = c.jsx_value(a, v, want, want)
                     c.add_site(a, v, ty, want)
                 }
                 c.node_ty[at] = ty
@@ -569,8 +569,8 @@ priv fn last_first(props: Vec<Prop>, runs: Vec<Vec<str>>) -> Vec<Prop> {
     out
 }
 
-/// The type of an attribute's value or of a child, widened as its context allows.
-priv fn Checker.jsx_value(mut c: Checker, a: syntax.Ast, id: u32, want: Option<u32>) -> u32 {
+/// The type of an attribute's value or of a child, widened as `kept` allows.
+priv fn Checker.jsx_value(mut c: Checker, a: syntax.Ast, id: u32, want: Option<u32>, kept: Option<u32>) -> u32 {
     let ty: u32 = STR
     match a.nodes[id].data {
         .JsxText { .. } => {}
@@ -580,7 +580,7 @@ priv fn Checker.jsx_value(mut c: Checker, a: syntax.Ast, id: u32, want: Option<u
         }
         _ => { ty = c.expr_in(a, id, want) }
     }
-    ty = c.in_place(a, id, ty, want)
+    ty = c.in_place(a, id, ty, kept)
     c.node_ty[id] = ty
     ty
 }
@@ -603,15 +603,16 @@ priv fn Checker.jsx_children(mut c: Checker, a: syntax.Ast, id: u32, children: V
         if want is .Some(w) && real.len() > 1 {
             let types: Vec<u32> = []
             for part in c.t.parts(w) {
-                if c.tuple_in_part(part) is .Some(items) {
-                    if i < items.len() { types.push(items[i]) }
+                if c.tuple_in_part(part) is .Some(_) {
+                    types.push(c.access(a, part, c.t.num_lit("$i", false)) ?? part)
                 } else {
                     types.push(if c.is_array(part) { c.element_type(a, part) ?? part } else { part })
                 }
             }
             slot = .Some(c.t.union(types))
         }
-        out.push(c.jsx_value(a, real[i], slot))
+        // TypeScript knows no context for the braces around a child: `{"a"}` is a `string`.
+        out.push(c.jsx_value(a, real[i], slot, .None))
     }
     out
 }
@@ -679,7 +680,7 @@ priv fn Checker.jsx_children_fit(mut c: Checker, a: syntax.Ast, tag: u32, made: 
     // TypeScript looks for them by a string, and so finds none under a symbol.
     if c.prop(a, target, made.children) is .Some(p) && p.key != 0 { return false }
     if made.parts.len() == 1 {
-        if single.len() > 0 { return c.jsx_child_fits(a, tag, made, made.parts[0], made.parts[0], want) }
+        if single.len() > 0 { return c.jsx_child_fits(a, tag, made, .Some(made.parts[0]), made.parts[0], want, want) }
         if c.assignable(a, whole, want) { return false }
         c.report(tag, 2745, "This JSX tag's '${made.children}' prop expects type '${c.shown(a, want)}' which requires multiple children, but only a single child was provided.")
         return true
@@ -691,17 +692,14 @@ priv fn Checker.jsx_children_fit(mut c: Checker, a: syntax.Ast, tag: u32, made: 
     }
     let found = false
     let placed = c.jsx_places(a, tag)
-    for i in 0..made.parts.len() {
-        let slots: Vec<u32> = []
-        let open = true
-        for part in lists {
-            if c.tuple_in_part(part) is .Some(items) {
-                if i < items.len() { slots.push(items[i]) } else { open = false }
-            } else {
-                slots.push(c.element_type(a, part) ?? UNKNOWN)
-            }
-        }
-        if open && c.jsx_child_fits(a, tag, made, made.parts[i], placed[i], c.t.union(slots)) { found = true }
+    let types = [c.node_ty[p] for p in made.parts]
+    let given = c.t.tuple(types)
+    let taken = c.t.union(lists)
+    // There can be more places than children. What stands there past the last child is `undefined`.
+    for i in 0..placed.len() {
+        let .Some(slot) = c.best_slot(a, given, taken, c.t.num_lit("$i", false)) else { continue }
+        let child: Option<u32> = if i < made.parts.len() { .Some(made.parts[i]) } else { .None }
+        if c.jsx_child_fits(a, tag, made, child, placed[i], slot, want) { found = true }
     }
     found
 }
@@ -731,16 +729,22 @@ priv fn Checker.tuple_in_part(c: Checker, ty: u32) -> Option<Vec<u32>> {
     .None
 }
 
-/// Reports a child that is not a `want`, and answers whether it did.
-priv fn Checker.jsx_child_fits(mut c: Checker, a: syntax.Ast, tag: u32, made: Given, child: u32, at: u32, want: u32) -> bool {
-    let ty = c.node_ty[child]
+/// Reports at `at` that `child` is not a `want`, and answers whether it did. `all` is what the
+/// children are together.
+priv fn Checker.jsx_child_fits(mut c: Checker, a: syntax.Ast, tag: u32, made: Given, child: Option<u32>, at: u32, want: u32, all: u32) -> bool {
+    let ty = if child is .Some(id) { c.node_ty[id] } else { UNDEFINED }
     if c.assignable(a, ty, want) { return false }
     if a.nodes[at].data is .JsxText { .. } {
-        c.report(at, 2747, "'${a.text(tag)}' components don't accept text as child elements. Text in JSX has the type 'string', but the expected type of '${made.children}' is '${c.shown(a, want)}'.")
+        c.report(at, 2747, "'${a.text(tag)}' components don't accept text as child elements. Text in JSX has the type 'string', but the expected type of '${made.children}' is '${c.shown(a, all)}'.")
         return true
     }
-    if at == child {
-        c.expect_assignable(a, child, child, ty, want, 2322)
+    if child is .Some(id) && id == at {
+        // `boolean` holds the literals, so that they stay what they are.
+        if ty == BOOL && a.nodes[at].data is .JsxExpr { expr: .Some(e), .. } {
+            let own = c.t.regular(c.node_ty[e])
+            if c.t.kinds[own] is .BoolLit { .. } && !c.assignable(a, own, want) { ty = own }
+        }
+        c.expect_assignable(a, at, at, ty, want, 2322)
     } else {
         let empty = a.nodes[at].data is .JsxExpr { expr: .None, .. }
         c.blame(a, at, if empty || c.assignable(a, c.node_ty[at], want) { ty } else { c.node_ty[at] }, want, 2322)
