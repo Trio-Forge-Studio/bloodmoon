@@ -92,9 +92,15 @@ pub enum Printing {
     Never
     /// It puts each member of a tuple on a line of its own.
     Spread
-    /// It had declared the file before. That marks the tuples that are on one line, and they stay there.
+    /// Flamework printed it. It makes the list of statements anew, which has no place in the text any more.
+    /// So comments behind the last statement are lost, and all before the first belong to that.
+    Listed
+    /// So did it, and had declared the file before. That marks the tuples that are on one line, and they stay there.
     Marked
 }
+
+/// Whether comments at either end of the file belong to it, and not to a statement.
+pub fn Printing.keeps_ends(p: Printing) -> bool { p is .Never | .Spread }
 
 /// The declarations of a file, or why there are none, and the checker to go on with.
 pub struct Done {
@@ -193,7 +199,7 @@ priv fn Writer.whole(mut w: Writer, a: syntax.Ast) {
         w.put("export {};")
         w.end_line()
     }
-    if stmts.len() > 0 { w.last_comments(a.nodes[stmts[stmts.len() - 1]].end) }
+    if stmts.len() > 0 && w.printing.keeps_ends() { w.last_comments(a.nodes[stmts[stmts.len() - 1]].end) }
 }
 
 priv fn Writer.statements(mut w: Writer, a: syntax.Ast, stmts: Vec<u32>, first: u32, exports: bool, ambient: bool) {
@@ -627,9 +633,11 @@ pub fn Writer.literal(mut w: Writer, a: syntax.Ast, ty: u32, from: u32, whole: u
         .EnumLit { owner, member, fresh: true, .. } => {
             let space = w.name_of(a, owner, .Value)
             if space.starts_with("import(") { w.refuse("its value is of an enum that this file does not name") }
-            let shown = w.c.t.member_names[member].clone()
-            let dot = shown.find(".") ?? 0
-            "$space${shown[dot..]}"
+            // The name stands there as its enum has it, in quotes where it has them.
+            match w.c.key_in_enum(a, ty) {
+                .Some(key) if a.nodes[key].data is .Str(_) => "$space[${a.text(key)}]"
+                _ => "$space${behind_enum(w.c.t.member_names[member])}"
+            }
         }
         _ => ""
     }

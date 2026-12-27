@@ -245,9 +245,16 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         .EnumLit { owner, member, .. } => {
             let space = w.name_of(a, owner, .Value)
             // An enum of one member is that member.
-            let shown = w.c.t.member_names[member].clone()
-            let dot = shown.find(".") ?? shown.len()
-            w.put(if w.c.t.enums.lookup(owner) is .Some(all) && w.c.t.parts(all).len() == 1 { space.clone() } else { "$space${shown[dot..]}" })
+            let tail = behind_enum(w.c.t.member_names[member])
+            w.put(if w.c.t.enums.lookup(owner) is .Some(all) && w.c.t.parts(all).len() == 1 {
+                space.clone()
+            } else if !tail.starts_with("[") {
+                "$space$tail"
+            } else if space.starts_with("import(") {
+                "typeof $space$tail"
+            } else {
+                "(typeof $space)$tail"
+            })
         }
         .Space { sym, .. } => {
             let name = w.name_of(a, sym, .Value)
@@ -262,6 +269,12 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         .Evolving { .. } => w.refuse("its type grows with what is put in it")
         .Later(why) => w.refuse(why)
     }
+}
+
+/// What stands behind the enum in the name of its member: `.b` of `A.b`, `["a-b"]` of `(typeof A)["a-b"]`.
+pub fn behind_enum(shown: str) -> str {
+    let at = if shown.starts_with("(") { (shown.find(")") ?? 0) + 1 } else { shown.find(".") ?? shown.len() }
+    shown[at..].clone()
 }
 
 /// Whether the place of an `infer` says what it has to be. TypeScript does not trust the type
@@ -349,7 +362,7 @@ pub fn Writer.look_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Look {
         let shape = w.c.t.shapes[at].clone()
         if shape.calls.len() > 0 {
             let func = w.c.t.sigs[shape.calls[0]].node
-            if is_named(a, func) && w.name_of_function(a, func, shape) is .Some(_) { return .Query }
+            if w.is_named(a, shape.calls[0]) && w.name_of_function(a, func, shape) is .Some(_) { return .Query }
         }
         return if !(w.c.t.kinds[ty] is .ClassOf { .. }) && shape.props.len() == 0 && !has_index(shape) && shape.calls.len() + shape.news.len() == 1 { .Func } else { .Word }
     }
@@ -600,8 +613,7 @@ priv fn Writer.object(mut w: Writer, a: syntax.Ast, ty: u32, at: u32) {
     let indexed = has_index(shape)
     if shape.calls.len() > 0 {
         let func = w.c.t.sigs[shape.calls[0]].node
-        if is_named(a, func) {
-            if w.c.f.written.lookup(func) != .Some(shape.calls[0]) { w.refuse("its type is a function given its type arguments") }
+        if w.is_named(a, shape.calls[0]) {
             if w.name_of_function(a, func, shape) is .Some(name) {
                 w.put("typeof $name")
                 return
@@ -667,8 +679,11 @@ priv fn is_written_as(b: check.Bound, a: syntax.Ast, sym: u32) -> bool {
     a.nodes[at].data is .TObject { .. } | .TFunc(_) | .TNew { .. } | .TMapped { .. }
 }
 
-/// Whether `func` is declared by a statement of a file or a namespace.
-priv fn is_named(a: syntax.Ast, func: u32) -> bool {
+/// Whether the function that `sig` belongs to is declared by a statement of a file or a namespace, and
+/// was given no type arguments, as in `f<string>`. Such a one has no name any more.
+priv fn Writer.is_named(w: Writer, a: syntax.Ast, sig: u32) -> bool {
+    let func = w.c.t.sigs[sig].node
+    if w.c.f.written.lookup(func) != .Some(sig) { return false }
     if !(a.nodes[func].data is .Func { kind: .Decl, .. }) { return false }
     let up = a.parent(func)
     a.nodes[up].data is .File(_) || (a.nodes[up].data is .Block(_) && a.nodes[a.parent(up)].data is .Namespace { .. } | .Global(_))
@@ -1067,5 +1082,7 @@ pub fn Writer.made_answer(mut w: Writer, a: syntax.Ast, sig: u32) {
     }
     if a.nodes[made.node].data is .Func { ret: .Some(node), .. } && a.nodes[node].data is .TAsserts { .. } | .TPred { .. } { w.refuse("its type is a type guard with something filled in") }
     let ty = w.c.ret_of(a, sig)
+    // TypeScript repeats what the function says it returns, where that still holds.
+    if a.nodes[made.node].data is .Func { ret: .Some(node), .. } && !w.is_copied(a, node) && w.is_same(a, node, ty) { return w.written(a, node) }
     w.of_type(a, ty)
 }

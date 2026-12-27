@@ -1,0 +1,53 @@
+namespace lint
+
+/// `Fast.Name.upper()` where `Fast` is a `const enum`: roblox-ts writes the value of a member where it is read, but not where
+/// a method is called on it. There it reads the table of the enum, which no file has.
+pub fn Look.called_on_inlined(mut l: Look, a: syntax.Ast, mut c: check.Checker, callee: u32) {
+    let object = match a.nodes[bare(a, callee)].data {
+        .Member { object, .. } | .Index { object, .. } => object
+        _ => { return }
+    }
+    if !(a.nodes[object].data is .Member { .. } | .Index { .. }) { return }
+    let .Some(decl) = c.node_prop.lookup(object) else { return }
+    if !(a.nodes[decl].data is .EnumMember { .. }) { return }
+    let owner = check.enum_of(a, decl)
+    // A package may have been built with `preserveConstEnums`, which keeps the table.
+    if !check.is_const_enum(a, owner) || check.is_ambient(a, owner) || a.files[a.file_of(owner)].rules.const_enums { return }
+    let ty = match c.enum_value(a, decl) {
+        .Text(_) => "string"
+        .Number(_) => "number"
+        .Unknown => { return }
+    }
+    // Not only parentheses: a formatter takes those away.
+    let now = "(${a.text(object)} as $ty)"
+    l.report(a, object, "This reads the table of a const enum, which Luau does not have, so the call fails. Write $now.", instead(a, object, now))
+}
+
+/// `enum Kind { First = f(), Second = First + 1 }`: roblox-ts writes `First` as a variable, which nothing sets. Where
+/// TypeScript knows the value of `Second` before the program runs, only that value is written.
+pub fn Look.bare_member(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let sym = c.b.of[id]
+    if sym == check.NO_SYM || !(c.b.syms[sym].kind is .EnumMember) || !is_reference(a, id) { return }
+    let owner = check.enum_of(a, c.b.syms[sym].decls[0])
+    let .Enum { name, members, .. } = a.nodes[owner].data else { return }
+    if a.nodes[a.parent(id)].data is .TTypeof { .. } || check.is_ambient(a, owner) { return }
+    let at = id
+    let is_inside = false
+    while a.parent(at) != owner {
+        if a.parent(at) == at { return }
+        at = a.parent(at)
+        if a.nodes[at].data is .Func { .. } | .Class { .. } { is_inside = true }
+    }
+    if !(c.enum_value(a, at) is .Unknown) { return }
+    let of = a.text(name)
+    // A function may have something else by the name of the enum, and so has the enum with a member of that name.
+    let is_hidden = is_inside || members.any({ m => names_member(a, m, of) })
+    let now = "$of.${a.text(id)}"
+    let fix: Option<Edit> = if is_hidden || a.nodes[a.parent(id)].data is .Short(_) { .None } else { instead(a, id, now) }
+    l.report(a, id, "Luau has no variable ${a.text(id)}: a member of an enum is only in its table, so this is nil. Write $now.", fix)
+}
+
+priv fn names_member(a: syntax.Ast, member: u32, name: str) -> bool {
+    let .EnumMember { key, .. } = a.nodes[member].data else { return false }
+    property_name(a, key) == .Some(name.clone())
+}
