@@ -126,3 +126,20 @@ test "a document is formatted, and a problem has offers" {
         assert offered.at(1)?.encode().contains("\"newText\":\"// bloodmoon-disable-next-line prefer-const\\n\"")
     }
 }
+
+test "the first answer knows what the project says" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        put("bloodmoon.json", "{ \"lint\": { \"recommended\": false, \"rules\": { \"roblox-ts/no-undeclared-scope\": \"error\", \"no-extra-boolean-cast\": \"error\" } } }")?
+        let text = "import {} from \"@rbxts/types\";\nimport {} from \"@other/c\";\nfunction f() {}\nif (!!f) {}\n"
+        let said = talk([
+            OPEN_ONE
+            opens("src/a.ts", 1, text)
+            "{\"id\":2,\"method\":\"textDocument/codeAction\",\"params\":{\"textDocument\":{\"uri\":\"file:///work/game/src/a.ts\"},\"range\":{\"start\":{\"line\":3,\"character\":4},\"end\":{\"line\":3,\"character\":4}},\"context\":{\"diagnostics\":[]}}}"
+        ])?
+        assert problems_in(said[1]).starts_with("roblox-ts/no-undeclared-scope@1:") && problems_in(said[1]).ends_with(" no-extra-boolean-cast@3:4")
+        // TypeScript would refuse the function without a call, which only the types tell.
+        assert (inner(said[2], ["result"]) ?? .Null).len() == 1
+        assert problems_in(said[3]) == problems_in(said[1])
+    }
+}

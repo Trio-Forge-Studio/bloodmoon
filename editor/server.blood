@@ -77,13 +77,19 @@ priv fn Mouth.say(mut m: Mouth, text: str) needs { std.sys.Stdio } {
     std.sys.Stdio.write_out(framed(text)) catch { std.sys.IoError { .. } => { m.is_over = true } }
 }
 
-/// Tells the user of what is wrong with settings or a project, but only once.
+/// Notes what is wrong with settings or a project, but only once.
 priv fn tell(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, why: str) needs { std.sys.Stdio } {
     let text = why.trim_end().clone()
     if text == "" { return }
     let is_known = state.with_mutex { mut d => !d.said.insert(text.clone()) }
     if is_known { return }
     say(mouth, notice("window/logMessage", "{\"type\":2,\"message\":${quoted(text)}}"))
+}
+
+/// Shows the user, once, what is wrong with settings.
+priv fn warn(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, text: str) needs { std.sys.Stdio } {
+    let is_known = state.with_mutex { mut d => !d.said.insert(text.clone()) }
+    if !is_known { say(mouth, notice("window/showMessage", "{\"type\":2,\"message\":${quoted(text)}}")) }
 }
 
 // ---- What comes in ----
@@ -109,17 +115,17 @@ priv fn listen(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mut
             }
             "exit" => { return if is_ending { 0 } else { 1 } }
             "textDocument/didOpen" => {
-                let version = whole_at(params, ["textDocument", "version"])
+                let edition = whole_at(params, ["textDocument", "version"])
                 if path_of(uri) is .Some(path) && project.source_ext(path) != "" {
-                    open(state, uri, path, text_at(params, ["textDocument", "text"]), version)
+                    open(state, uri, path, text_at(params, ["textDocument", "text"]), edition)
                     let _ = jobs.send(.Look(uri.clone()))
                     let _ = bell.send(true)
                 }
             }
             "textDocument/didChange" => {
-                let version = whole_at(params, ["textDocument", "version"])
+                let edition = whole_at(params, ["textDocument", "version"])
                 if inner(params, ["contentChanges"]) is .Some(all) && all.len() > 0 && all.at_view(all.len() - 1) is .Some(last) {
-                    if write(state, uri, text_at(last.to_owned(), ["text"]), version) {
+                    if write(state, uri, text_at(last.to_owned(), ["text"]), edition) {
                         let _ = jobs.send(.Look(uri.clone()))
                         let _ = bell.send(true)
                     }
@@ -192,7 +198,7 @@ priv fn begin(state: std.sync.Shared<std.sync.Mutex<Desk>>, params: std.json.Val
 }
 
 priv fn abilities(version: str, formats: bool) -> str {
-    "{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1},\"documentFormattingProvider\":$formats,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]},\"workspace\":{\"workspaceFolders\":{\"supported\":true,\"changeNotifications\":true}}},\"serverInfo\":{\"name\":\"bloodmoon\",\"version\":${quoted(version)}}}"
+    "{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1},\"documentFormattingProvider\":$formats,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]},\"workspace\":{\"workspaceFolders\":{\"supported\":true,\"changeNotifications\":true}}},\"serverInfo\":{\"name\":\"bloodmoon\",\"version\":${quoted(version[..version.find(" ") ?? version.len()].clone())}}}"
 }
 
 priv fn open(state: std.sync.Shared<std.sync.Mutex<Desk>>, uri: str, path: str, text: str, version: i64) {
@@ -250,6 +256,8 @@ priv fn hear(state: std.sync.Shared<std.sync.Mutex<Desk>>, all: std.json.Value) 
                 d.forget_text(path)
             } else {
                 d.forget()
+                // It may be the settings, and what is still wrong with them is worth another word.
+                d.said = Set.new()
             }
             is_news = true
         } }
@@ -300,6 +308,7 @@ priv fn alone(state: std.sync.Shared<std.sync.Mutex<Desk>>, p: Paper, home: str)
     let known = state.with_mutex { mut d => d.ways.lookup(home) }
     // Forgotten in between: then the document is looked at again.
     let .Some(ways) = known else { return .None }
+    config.take_project(ways.type_roots, ways.aliases)
     seen_alone(p.path, p.text, ways, config)
 }
 
@@ -311,7 +320,7 @@ priv fn look(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex
     let found: Vec<lint.Finding> = []
     if home != "" {
         let now = try { alone(state, p, home)? } catch { settings.Bad { text } => {
-            tell(state, mouth, text)
+            warn(state, mouth, text)
             Option<Vec<lint.Finding>>.Some([])
         } }
         found = if now is .Some(some) { joined(some, moved(p.late, p.late_text, p.text)) } else { moved(p.shown, p.shown_text, p.text) }
@@ -357,7 +366,7 @@ priv fn reformatted(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.syn
         "[{\"range\":${Lines.of(p.text).range(p.text, c.start, c.end)},\"newText\":${quoted(c.text)}}]"
     } catch {
         format.BadSettings { text } => {
-            tell(state, mouth, text)
+            warn(state, mouth, text)
             "null"
         }
         format.Trouble { line, column, text } => {
@@ -403,7 +412,7 @@ priv fn look_deep(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.
             if at == projects.len() { projects.push(project.Around.kept(home)) }
             let seen = seen_whole(mut projects[at], p.path) catch {
                 settings.Bad { text } => {
-                    tell(state, mouth, text)
+                    warn(state, mouth, text)
                     continue
                 }
                 project.Refused { text, files, problems, .. } => {
