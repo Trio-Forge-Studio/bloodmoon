@@ -63,3 +63,7 @@ print(Enum.KeyCode.ButtonR2.Name, Enum.KeyCode.Q.Name);⏎declare const v: { rea
 declare const v: { [action: string]: "z" | "a"; [place: number]: "z" };⏎const x: number = v;
 declare const v: { all: Enum.KeyCode["Name"]; one: Array<"z" | "a"> };⏎const x: number = v;
 declare const v: [Enum.KeyCode["Name"], { one: "z" | "a" }];⏎const x: number = v;
+async function f() { for await (const n of sent) print(n); }
+declare const slow: AsyncGenerator<number, void, EarlyProps> | AsyncGenerator<string, void, LaterProps>; async function f() { for await (const n of slow) print(n); }
+declare const slow: AsyncGenerator<number, void, EarlyProps> | AsyncGenerator<string, void, LaterProps>; async function* f(): AsyncGenerator<number | string> { yield* slow; }
+async function* f() { yield waits; }
