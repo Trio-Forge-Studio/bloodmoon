@@ -101,8 +101,8 @@ known about a variable that nothing assigns after it.
 
 Types follow control flow through TypeScript's own flow graph (`check/graph.blood`, `check/flow.blood`):
 loops, `switch` (also over `true` and `typeof`), discriminants, equality, `typeof`, `instanceof`,
-optional chains, conditions kept in a `const`, type predicates, also those a function is without
-saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
+optional chains, conditions kept in a `const` (of an imported name they say nothing, as in TypeScript),
+type predicates, also those a function is without saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
 the types of what is put in them. Uses before assignment and functions that end without a value are
 reported.
 
