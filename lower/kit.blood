@@ -1,0 +1,189 @@
+namespace lower
+
+// Bloodmoon's own library, `bloodmoon/...`. Its functions are read from the module, `random.stream(1)`, and a
+// method of what they give is a function of the same module: `deck.shuffle(cards)` becomes
+// `random.shuffle(deck, cards)`. So every use is seen here, and only what is used goes to the game.
+
+/// A module of the library.
+pub struct KitModule {
+    /// Its path without `bloodmoon/`: `maths/random`.
+    pub name: str
+    /// The arguments that lead `TS.import` to it, or why the project cannot have it.
+    pub route: Route
+}
+
+/// What a file uses of the library.
+pub struct KitUse {
+    /// The functions, as `maths/random.stream`.
+    pub takes: Set<str> = Set.new()
+    /// The statements that load its modules.
+    pub imports: Vec<luau.Stmt> = []
+    /// By module: the variable that holds it.
+    locals: Map<str, luau.Expr> = Map.new()
+    /// By name that the file imports: the module, and the function's name there.
+    names: Map<u32, (KitModule, str)> = Map.new()
+    /// The modules that were refused already.
+    refused: Set<str> = Set.new()
+}
+
+/// The functions, with a space between.
+pub fn KitUse.told(k: KitUse) -> str {
+    let all = [t.clone() for t in k.takes.items_view()]
+    all.sort()
+    std.text.join(all, " ")
+}
+
+/// The module whose declarations have the node `at`.
+priv fn Lower.kit_of(l: Lower, a: syntax.Ast, at: u32) -> Option<KitModule> { l.place.kit.lookup(a.files[a.file_of(at)].path) }
+
+/// The module that the string `spec` asks for.
+priv fn Lower.kit_asked(l: Lower, a: syntax.Ast, spec: u32) -> Option<KitModule> {
+    if l.place.kit.len() == 0 { return .None }
+    let file = check.linked(a, spec)
+    if file == check.NO_SYM { return .None }
+    l.place.kit.lookup(a.files[file].path)
+}
+
+/// Finds the functions of the library that the file imports.
+pub fn Lower.find_kit_names(mut l: Lower, a: syntax.Ast, file: u64) {
+    if l.place.kit.len() == 0 { return }
+    for s in a.children(a.files[file].root) {
+        let .Import { spec, items, .. } = a.nodes[s].data else { continue }
+        let .Some(found) = l.kit_asked(a, spec) else { continue }
+        for i in items {
+            if a.nodes[i].data is .Specifier { name, from, .. } { l.kit.names.insert(l.c.b.of[name], (found.clone(), a.text(from ?? name))) }
+        }
+    }
+}
+
+/// Whether the statement `id` imports from the library. Its functions need no variables of their own.
+pub fn Lower.kit_import(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let .Import { spec, name, space, items, .. } = a.nodes[id].data else { return false }
+    let .Some(found) = l.kit_asked(a, spec) else { return false }
+    let is_used = items.any { i => a.nodes[i].data is .Specifier { name: n, .. } && l.keeps_import(a, n) }
+    if is_used { let _ = l.kit_reach(spec, found) }
+    // `import_expr` says what is wrong with these.
+    let is_whole = name is .Some(n) && l.keeps_import(a, n) || space is .Some(s) && l.keeps_import(a, s)
+    if is_whole { let _ = l.import_expr(a, spec, false) }
+    true
+}
+
+/// The function that the imported name `id` stands for, when it is one of the library. `sym` is the name's symbol.
+pub fn Lower.kit_value(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) -> Option<luau.Expr> {
+    if l.kit.names.len() == 0 { return .None }
+    let .Some(found) = l.kit.names.lookup(sym) else { return .None }
+    .Some(l.kit_function(a, id, found.0, found.1))
+}
+
+/// Whether the project can have the module. If not, that is said once, at `node`.
+priv fn Lower.kit_reach(mut l: Lower, node: u32, module: KitModule) -> bool {
+    let .Wrong { text, .. } = module.route else { return true }
+    if l.kit.refused.insert(module.name.clone()) { l.report(node, text) }
+    false
+}
+
+/// `random.name`, for the code at `node`.
+priv fn Lower.kit_function(mut l: Lower, a: syntax.Ast, node: u32, module: KitModule, name: str) -> luau.Expr {
+    if !l.kit_reach(node, module) { return .None }
+    let _ = l.kit.takes.insert("${module.name}.$name")
+    let at = l.kit.locals.lookup(module.name) ?? luau.Expr.None
+    if at is .None {
+        let .Parts(parts) = module.route else { return .None }
+        let short = module_temp(module.name)
+        at = if is_taken(short) || has_word(a, a.file_of(node), short) { l.temp(short) } else { luau.name(short) }
+        let args: Vec<luau.Expr> = [luau.name("script")]
+        args.append_cloned(parts)
+        let from = luau.call(l.ts(node, "import"), move args)
+        l.kit.imports.push(.Local { names: [at.clone()], values: [move from] })
+        l.kit.locals.insert(module.name.clone(), at.clone())
+    }
+    luau.prop(move at, name).with(luau.STABLE)
+}
+
+/// Whether the file at `file` has `name` in it, for whatever.
+priv fn has_word(a: syntax.Ast, file: u64, name: str) -> bool {
+    for id in a.files[file].first..a.files[file].root {
+        if a.nodes[id].data is .Ident(text) && text == name { return true }
+    }
+    false
+}
+
+/// A method of the library, by the function it is there.
+pub struct KitMethod {
+    module: KitModule
+    name: str
+    /// Whether it could be another one, or a function that is none.
+    is_unclear: bool = false
+}
+
+/// The method that a value of type `ty` is.
+pub fn Lower.kit_method_in(mut l: Lower, a: syntax.Ast, ty: u32) -> Option<KitMethod> {
+    if l.place.kit.len() == 0 { return .None }
+    let found: Option<KitMethod> = .None
+    let has_other = false
+    for part in l.c.t.parts(l.c.non_null(ty)) {
+        for sig in l.c.calls_of(a, part) {
+            // The signature has the function in the method.
+            let at = a.parent(l.c.t.sigs[sig].node)
+            let name = if a.nodes[at].data is .MMethod { key, .. } { a.text(key) } else { "" }
+            let own = if name == "" { Option<KitModule>.None } else { l.kit_of(a, at) }
+            let .Some(module) = own else {
+                has_other = true
+                continue
+            }
+            if found is .Some(old) && (old.name != name || old.module.name != module.name) { has_other = true }
+            found = .Some(KitMethod { module, name })
+        }
+    }
+    let .Some(one) = found else { return .None }
+    one.is_unclear = has_other
+    .Some(one)
+}
+
+/// The method of the library that the access names.
+pub fn Lower.kit_method(mut l: Lower, a: syntax.Ast, access: u32) -> Option<KitMethod> {
+    if l.place.kit.len() == 0 { return .None }
+    l.kit_method_in(a, l.type_of(a, access))
+}
+
+/// `random.method(object, args)`, for the call `id` of `object.method`.
+pub fn Lower.kit_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, access: u32, move base: luau.Expr, args: Vec<u32>, found: KitMethod) -> luau.Expr {
+    let is_plain = match a.nodes[access].data {
+        .Member { .. } => true
+        .Index { index, .. } => a.nodes[a.skip_down(index)].data is .Str(_) | .TplText(_)
+        _ => false
+    }
+    if found.is_unclear || !is_plain {
+        l.report(access, "Bloodmoon has to know which method of `bloodmoon/${found.module.name}` this calls")
+        return .None
+    }
+    l.check_spreads(a, args)
+    let before: Vec<luau.Stmt> = []
+    let given = l.args_in_order(a, mut before, args)
+    let from = move base
+    // The object is worked out before the arguments.
+    if !l.commute(l.effects(from), if from.is_late_read() { given.1 } else { l.effects_of(before) }) { from = l.keep(mut out, move from, "self") }
+    out.append_move(move before)
+    let all: Vec<luau.Expr> = [move from]
+    all.append_move(std.mem.take(mut given.0))
+    luau.call(l.kit_function(a, access, found.module, found.name), move all)
+}
+
+/// Reports something of the library given where only the shape of its methods is asked for: code that
+/// calls them there would look for them in the value, which has none.
+pub fn Lower.kit_stays(mut l: Lower, a: syntax.Ast, node: u32, have: u32, want: u32) {
+    if l.place.kit.len() == 0 { return }
+    for part in l.c.t.parts(l.c.non_null(have)) {
+        let .Ref { sym, .. } = l.c.t.kinds[part] else { continue }
+        let .Some(module) = l.kit_of(a, l.c.b.syms[sym].decls[0]) else { continue }
+        for held in l.c.all_props(a, part) {
+            if l.kit_method_in(a, l.c.read_type(held)) is .None { continue }
+            for to in l.c.t.parts(l.c.non_null(want)) {
+                let .Some(slot) = l.c.prop(a, to, held.name) else { continue }
+                if l.kit_method_in(a, l.c.read_type(slot)) is .Some(_) { continue }
+                l.report(node, "The methods of what `bloodmoon/${module.name}` gives can only be called on the types it declares, and this asks for another type with `${held.name}`")
+                return
+            }
+        }
+    }
+}

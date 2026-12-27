@@ -6,9 +6,10 @@ namespace project
 
 /// The Luau of the files of `p` that a transform left alone, with all they reach, by path.
 /// `checker` read `p` for it, and `changed` has what it changed. Empty when one of those files
-/// has something to say, which a whole compile says. `pairs` gets those the Luau hangs on.
-pub fn lower_untouched(p: Program, move checker: check.Checker, changed: Map<str, str>, router: Router, options: Options, w: Stopwatch, mut pairs: Set<(str, str)>) -> Map<str, str> needs { std.sys.Clock } {
-    let out: Map<str, str> = Map.new()
+/// has something to say, which a whole compile says. Beside it is what the file uses of Bloodmoon's library.
+/// `pairs` gets those the Luau hangs on.
+pub fn lower_untouched(p: Program, move checker: check.Checker, changed: Map<str, str>, router: Router, options: Options, w: Stopwatch, mut pairs: Set<(str, str)>) -> Map<str, (str, str)> needs { std.sys.Clock } {
+    let out: Map<str, (str, str)> = Map.new()
     let importers: Vec<Vec<u64>> = [[] for _ in p.ast.files]
     let next: Vec<u64> = []
     for i in 0..p.ast.files.len() {
@@ -32,7 +33,7 @@ pub fn lower_untouched(p: Program, move checker: check.Checker, changed: Map<str
         let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, options, mut targets))
         w.stop(i, from)
         if done.diags.len() + done.warnings.len() > 0 { return Map.new() }
-        out.insert(p.ast.files[i].path.clone(), done.code.clone())
+        out.insert(p.ast.files[i].path.clone(), (done.code.clone(), done.takes.clone()))
         checker = move done.checker
     }
     join_pairs(mut pairs, pairs_of(checker, p.ast))
@@ -70,7 +71,7 @@ priv fn Stood.stands_in(was: Stood, a: syntax.Ast, anew: Set<u64>) -> bool {
 
 /// The Luau of the files of `p` in `order`, of which `early` has some. Nothing when anything is
 /// to be said of the others, or when what `early` hangs on is not as it `stood`. `pairs` are those of the first checker.
-pub fn lower_rest(p: Program, order: Vec<u64>, early: Map<str, str>, stood: Stood, pairs: Set<(str, str)>, router: Router, options: Options, w: Stopwatch, mut held: Held) -> Option<Worked> needs { std.sys.Clock } {
+pub fn lower_rest(p: Program, order: Vec<u64>, early: Map<str, (str, str)>, stood: Stood, pairs: Set<(str, str)>, router: Router, options: Options, w: Stopwatch, mut held: Held) -> Option<Worked> needs { std.sys.Clock } {
     if p.ast.problems.len() > 0 || seen_by_all(p.ast) != stood.seen { return .None }
     let rest: Vec<u64> = []
     for i in order {
@@ -83,8 +84,8 @@ pub fn lower_rest(p: Program, order: Vec<u64>, early: Map<str, str>, stood: Stoo
     let out: Vec<Lowered> = []
     let targets = Targets {}
     for i in order {
-        if early.lookup(p.ast.files[i].path) is .Some(text) {
-            out.push(Lowered { file: i, text: text.clone(), diags: [], warnings: [] })
+        if early.lookup(p.ast.files[i].path) is .Some(made) {
+            out.push(Lowered { file: i, text: made.0.clone(), takes: .Some(made.1.clone()), diags: [], warnings: [] })
             continue
         }
         if report.before_lowering(p.ast, i, [], options.comment_directives).len() > 0 { return .None }
@@ -92,7 +93,7 @@ pub fn lower_rest(p: Program, order: Vec<u64>, early: Map<str, str>, stood: Stoo
         let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, options, mut targets))
         w.stop(i, from)
         if done.diags.len() > 0 { return .None }
-        out.push(Lowered { file: i, text: done.code.clone(), diags: [], warnings: done.warnings.clone() })
+        out.push(Lowered { file: i, text: done.code.clone(), takes: .Some(done.takes.clone()), diags: [], warnings: done.warnings.clone() })
         checker = move done.checker
     }
     // One that turned tells of files that were made again.

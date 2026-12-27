@@ -27,6 +27,10 @@ pub struct Router {
     pub strips: bool = false
     /// Whether the project asks for Luau without comments.
     pub no_comments: bool = false
+    /// The folder of the runtime library.
+    pub include: str = ""
+    /// By declaration file of Bloodmoon's own library: the module, and why the project cannot have it, or "".
+    pub kit: Map<str, (str, str)> = Map.new()
     /// Where the runtime library is, but in a package.
     pub runtime: Vec<str> = []
     /// By file that a transformer changed: its lines in the source, for `--markLines`.
@@ -68,10 +72,10 @@ priv fn Router.behind_link(r: Router, path: str) -> Option<str> {
 }
 
 /// Where the Luau of a file goes, and where that is in Roblox, when the Rojo project says so.
-priv struct Source { out: str, at: Option<Vec<str>>, network: rojo.Network, isolated: Option<str> }
+pub struct Source { out: str, at: Option<Vec<str>>, network: rojo.Network, isolated: Option<str> }
 
 /// A module that files import, as it is for all of them: how it is reached, or where it is when that depends on the file.
-priv struct Target { route: Option<lower.Route> = .None, place: Vec<str> = [], network: rojo.Network = .Unknown, isolated: Option<str> = .None }
+pub struct Target { route: Option<lower.Route> = .None, place: Vec<str> = [], network: rojo.Network = .Unknown, isolated: Option<str> = .None }
 
 /// The modules that the files lowered so far import, by path. Many files import the same ones. It lives no longer than the
 /// loop that asks one [[Router]], which does not change meanwhile.
@@ -82,6 +86,8 @@ priv fn same(text: str) -> Target { Target { route: .Some(wrong(text)) } }
 /// What the module found at `path` is to every file that imports it. This follows from `path` and the router alone, as
 /// [[Targets]] keeps it for the next file: what depends on the file that imports belongs in [[Router.route]].
 priv fn Router.target(r: Router, path: str) -> Target {
+    // An import that takes only names of the library does not ask.
+    if r.kit.len() > 0 && kit_dir(path) != "" { return same("Bloodmoon only supports importing the functions of its own library by name, as in `import { stream } from \"bloodmoon/maths/random\"`.") }
     if r.others.lookup(rojo.key(path)) is .Some(out) {
         let .Some(place) = r.resolver.place(out) else { return same(r.no_data(out, false)) }
         return r.target_at(out, place)
@@ -126,7 +132,7 @@ priv fn Router.target(r: Router, path: str) -> Target {
     r.target_at(out, place)
 }
 
-priv fn Router.target_at(r: Router, out: str, move place: Vec<str>) -> Target {
+pub fn Router.target_at(r: Router, out: str, move place: Vec<str>) -> Target {
     if rojo.script_kind(out) != rojo.Script.Module { return same(rbxts.NO_NON_MODULE_IMPORT) }
     let network = r.resolver.network(place)
     let isolated = r.resolver.isolated(place)
@@ -134,7 +140,7 @@ priv fn Router.target_at(r: Router, out: str, move place: Vec<str>) -> Target {
 }
 
 /// How the file whose Luau is `from` reaches `target`. `lazy` is for `import()`.
-priv fn Router.route(r: Router, from: Source, target: Target, lazy: bool) -> lower.Route {
+pub fn Router.route(r: Router, from: Source, target: Target, lazy: bool) -> lower.Route {
     if target.route is .Some(route) { return route.clone() }
     let place = target.place.clone()
     let .Some(here) = from.at else { return .Wrong { text: r.no_data(from.out, false), whole_file: true } }
@@ -159,7 +165,7 @@ priv fn Router.route(r: Router, from: Source, target: Target, lazy: bool) -> low
     .Parts(move parts)
 }
 
-priv fn Router.no_data(r: Router, path: str, is_package: bool) -> str { rbxts.no_rojo_data(rojo.relative(r.dir, path), is_package) }
+pub fn Router.no_data(r: Router, path: str, is_package: bool) -> str { rbxts.no_rojo_data(rojo.relative(r.dir, path), is_package) }
 
 /// What the lowerer needs to know of the file at `from`, whose imports are `links`.
 pub fn Router.place(r: Router, a: syntax.Ast, at: u64, o: Options, mut targets: Targets) -> lower.Place {
@@ -185,6 +191,7 @@ pub fn Router.place(r: Router, a: syntax.Ast, at: u64, o: Options, mut targets: 
             p.no_runtime = r.no_data(out, false)
         }
     }
+    if r.kit.len() > 0 { p.kit = r.kit_for(source) }
     for name in a.files[at].links.keys_view() {
         let .Some(to) = r.shown.lookup("$from\n$name") else { continue }
         if !targets.by.contains(to) { targets.by.insert(to.clone(), r.target(to)) }

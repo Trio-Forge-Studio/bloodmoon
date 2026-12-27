@@ -34,6 +34,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `luau/` | The Luau tree, temporary names and the printer |
 | `dts/` | Writes the declarations of a file (`.d.ts`), as TypeScript does |
 | `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
+| `kit/` | Our own library, `bloodmoon/...`: its Luau, which is inside the program, and its declarations. `docs/library.md` is its design |
 | `rojo/` | Rojo project files, and where each file ends up in Roblox |
 | `place/` | What Rojo does: places and models, sourcemaps, serving to Studio. `docs/rojo.md` has the plan and what works |
 | `testing/` | `bloodmoon test`, which is still being built: `docs/testing.md` is its design, `testing/README.md` says how the parts meet |
@@ -55,6 +56,22 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `oracle-7/` | TypeScript 7.1.2, and stock roblox-ts on TypeScript 6.0.3 with the order of 7.1.2: what Bloodmoon will be held to. `types.mjs`, `order.mjs` and `output.mjs` compare them with 5.9.3; `DEFAULTS.md` has what a project does not say |
 | `oracle-format/` | The Prettier `bloodmoon fmt` is held to, with its source and its parser's tree; `node golden/format.mjs` compares |
 | `npm/` | The npm packages, which nothing publishes yet; see `npm/README.md` |
+
+### Our own library
+
+`bloodmoon/maths/random` is a file of the package `bloodmoon`, `maths/random.d.ts`, so TypeScript, editors and `project/find.blood`
+find it like any other. Only its declarations are there. The Luau, `kit/maths/random.luau`, is in the program: after a change,
+`node kit/write.mjs` puts it into `kit/written.blood`, and `node kit/run.mjs` runs its tests under Lune.
+
+- `lower/kit.blood` sees each use, by where a function or a method was declared. `deck.shuffle(cards)` becomes `random.shuffle(deck, cards)`,
+  and `Done.takes` says that the file takes `maths/random.shuffle`. What it cannot tell is an error.
+- `project/kit.blood` keeps this for each file in `Held.takes`, beside the `Past`, since a build may leave most files alone. At the end it writes
+  `include/bloodmoon/maths/random.luau` with what all files take, or removes it. The first lines of that file say which
+  project takes what, as several can share an `include` folder and be built apart.
+- `kit/cut.blood` cuts a module into its functions, and finds which of them call which. That works because a module only declares
+  functions, each from `local function` to an `end` at the start of a line. A test holds the modules to it.
+
+A project that imports nothing of it pays for one question to the file system: whether `include/bloodmoon` is there.
 
 ### Several cores
 

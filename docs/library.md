@@ -1,7 +1,8 @@
 # The library: design
 
-Status: a design. Nothing here is built and nothing is released. The names and paths, and what is said under
-[Only what is used](#only-what-is-used), are decided; the rest can still change.
+Status: a design that is being built. `stream`, `integer` and `shuffle` of `bloodmoon/maths/random` work, the rest does not yet, and
+nothing is released. The names and paths, and what is said under [Only what is used](#only-what-is-used), are decided; the rest can still
+change.
 
 The library comes in the package `bloodmoon`, with the compiler and always of its version. What is useful everywhere comes
 straight from `bloodmoon`, and each larger subject has a path. A game holds only the functions it uses. It needs our compiler: stock roblox-ts refuses these imports.
@@ -35,7 +36,14 @@ The Luau goes to `include/bloodmoon/`, beside roblox-ts's `RuntimeLib`. 100 of 1
 - There is no `bloodmoon/std` or `utils`. So there is one place to look.
 - A name in the root must be free: one that roblox-ts accepts, and that public projects do not give to functions of their own.
 
-Still open: a project built as a package has no `include`, so its library code needs another place.
+Still open: a project built as a package has no `include`, so its library code needs another place. Until then such an import is an error there.
+
+**In a project that is compiled with roblox-ts,** the import is an error that we cannot word ourselves:
+
+| The package `bloodmoon` | What roblox-ts says |
+|---|---|
+| Installed | `Cannot import a module without a scope! roblox-ts does not support importing regular npm packages.` |
+| Not installed | `error TS2307: Cannot find module 'bloodmoon/maths/random' or its corresponding type declarations.` Bloodmoon says the same |
 
 ## The map
 
@@ -407,8 +415,12 @@ This is safe for our library because we write it, under three rules:
 
 - A module only declares functions. It does nothing when it is loaded.
 - A method such as `deck.shuffle(cards)` becomes a call of a function, `random.shuffle(deck, cards)`, as
-  roblox-ts does for the methods of arrays. So the compiler sees every use. `deck[name]()` is an error.
+  roblox-ts does for the methods of arrays. So the compiler sees every use. `deck[name]()` is an error, and so is giving `deck` to a
+  function that asks for any object with a `shuffle`.
 - The client and the server share one file, which holds what either of them uses.
+
+The file begins with a line for each project that uses it, since the places of one game often share an `include` folder and are built one after the
+other. What another project uses stays as long as its `tsconfig.json` is there. When nobody uses a module any more, its file goes.
 
 ### In the whole game: a report, never a removal
 

@@ -1,0 +1,38 @@
+namespace kit
+
+test "a game gets the functions it uses and those they call" {
+    let made = luau_for("maths/random", ["integer"])
+    assert made.contains("local function bits(") && made.contains("local function integer(")
+    assert !made.contains("local function mix(") && !made.contains("local function shuffle(")
+    assert made.ends_with("end\n\nreturn { integer = integer }\n")
+    assert made.starts_with("-- One draw: ")
+    assert functions("maths/random") == ["bits", "mix", "stream", "integer", "shuffle"]
+}
+
+test "a module holds nothing but functions and comments" {
+    for module in modules() {
+        let inside = false
+        for line in source_of(module).lines() {
+            if line.starts_with("local function ") { inside = true }
+            assert inside || line == "" || line.starts_with("--")
+            if line == "end" { inside = false }
+        }
+        assert !inside
+    }
+}
+
+test "what is inside the program is what lies beside it" {
+    provide { std.sys.Host } {
+        for module in modules() { assert std.sys.Fs.read_text("kit/$module.luau")? == source_of(module) }
+    }
+}
+
+test "the projects that share a file are written in it" {
+    let users: Vec<User> = [User { config: "../b.json", names: ["stream"] }, User { config: "../a: 1.json", names: ["shuffle", "gone", "stream"] }]
+    let made = file_of("maths/random", users)
+    assert made.starts_with("-- Written by Bloodmoon: what these projects use of bloodmoon/maths/random\n-- ../a: 1.json: stream, shuffle\n-- ../b.json: stream\n\n-- One draw")
+    let read = users_in(made)
+    assert read.len() == 2 && read[0].config == "../a: 1.json" && read[0].names == ["stream", "shuffle"]
+    assert made == file_of("maths/random", read)
+    assert users_in("-- mine\n-- a: b\n").len() == 0
+}
