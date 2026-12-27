@@ -62,9 +62,35 @@ pub fn Parser.import_statement(mut p: Parser, from: u64, mods: Mods) -> u32 fail
 /// The path of a module. Anything else is an error, and stands for no path.
 pub fn Parser.module_path(mut p: Parser) -> u32 fails { Syntax } {
     if p.at(.Str) { return p.literal() }
+    let known = (p.ast.nodes.len(), p.later.len(), p.notes.len())
     let expr = p.expression()?
-    if !p.ast.is_missing(expr) { p.note(expr, 1141, "String literal expected.") }
-    expr
+    if p.ast.is_missing(expr) { return expr }
+    // A template without values is a path all the same.
+    if p.ast.nodes[expr].data is .TplText(raw) {
+        p.note(expr, 1141, "String literal expected.")
+        p.ast.nodes[expr].data = .Str(raw.clone())
+        return expr
+    }
+    // TypeScript looks no further at it, not even at a class: `import a from` above `class { m(): this }`.
+    let full = p.ast.nodes[expr].full
+    let start = p.ast.nodes[expr].start
+    let place = p.ast.path_place(expr)
+    p.ast.nodes.truncate(known.0)
+    p.later.truncate(known.1)
+    p.notes.truncate(known.2)
+    p.notes.push(Problem { file: p.ast.files.len(), start: place.0, end: place.1, code: 1141, text: "String literal expected." })
+    p.finish_at(full, start, .Ident(""))
+}
+
+/// Where TypeScript points when `id` is no path: at the name of a class or function, or else at its word.
+priv fn Ast.path_place(a: Ast, id: u32) -> (u32, u32) {
+    let whole = (a.nodes[id].start, a.nodes[id].end)
+    match a.nodes[id].data {
+        .Class { name: .Some(name), .. } | .Func { name: .Some(name), .. } => (a.nodes[name].start, a.nodes[name].end)
+        .Class { .. } => (whole.0, whole.0 + 5)
+        .Func { kind: .Expr, .. } => (whole.0, whole.0 + 8)
+        _ => whole
+    }
 }
 
 /// `from "x"` and the end of the statement.
