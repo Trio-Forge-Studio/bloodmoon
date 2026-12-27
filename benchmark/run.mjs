@@ -17,6 +17,8 @@
 //   --watch-edits leaf,hub,hubType   the edits timed in watch mode (default: all three)
 //   --watch-rounds N             start the watchers N times, with the leaf edits each time (default: 1)
 //   --watch-also a,b             of the --untimed compilers, those to time in watch mode, leaf only
+//   --afresh                     when every timed turn of a size is there, also compare what each native compiler leaves after an edit with
+//                                what it writes from nothing; told in the log and the results, throws nothing away
 //   --lune                       also run the startup of each build in Lune
 //   --no-install                 do not install or build anything missing
 //   --seed N                     the generator's seed (default: 1)
@@ -177,7 +179,7 @@ try {
 }
 const runner = execFileSync("git", ["describe", "--always", "--dirty"], { cwd: BENCH, encoding: "utf8" }).trim();
 // The kinds of turns of each size, in their order.
-const kinds = [...scenarios, ...(flag("watch") ? variants.map(v => `watch-${v}`) : []), ...(flag("lune") ? ["lune"] : [])];
+const kinds = [...scenarios, ...(flag("watch") ? variants.map(v => `watch-${v}`) : []), ...(flag("afresh") ? ["afresh"] : []), ...(flag("lune") ? ["lune"] : [])];
 // Turns that were not taken, or taken and not to be kept.
 const missing = [];
 
@@ -415,6 +417,36 @@ for (const size of sizes) {
 		const watch = await watchRuns({ watchers, projects, variant, edits, runs, rounds: Number(option("watch-rounds", "1")), originals, slot });
 		series.save(size, `watch-${variant}`, turnOf(`watch-${variant}`, { started, load: { before, after: load() }, watch }));
 	}
+	// What a native compiler leaves after each kind of edit against what it writes for the same source from nothing. Not timed, and only when every
+	// timed turn of the size is there, so that it comes between none. The check with roblox-ts sees that the two agree build by build; here a build that
+	// skipped a file shows. It tells and does not decide: with Flamework roblox-ts itself may write something else after an edit than from nothing.
+	if (open.includes("afresh") && scenarios.every(k => series.has(size, k))) {
+		const [started, before] = [new Date().toISOString(), load()];
+		const found = {};
+		await slot("build", `${size}, builds after an edit against builds from nothing`, async () => {
+			for (const scenario of scenarios.filter(k => k !== "full" && k !== "noop")) {
+				await settle("full");
+				for (const g of games) {
+					for (const c of timedOnes(g).filter(c => c.reference && (!c.scenarios || c.scenarios.includes(scenario)))) {
+						const dir = projects[`${g.variant}/${c.id}`];
+						const codes = [];
+						for (const r of [0, 1]) {
+							Object.assign(g.state, g.stateOf(scenario, r));
+							g.setState(c, g.state.leaf, g.state.hub);
+							codes.push((await g.buildOnce(c, scenario, "afresh")).build.code);
+						}
+						const later = hashes(outputs(dir));
+						codes.push((await g.buildOnce(c, "full", "afresh")).build.code);
+						const fresh = hashes(outputs(dir));
+						const files = [...new Set([...Object.keys(later), ...Object.keys(fresh)])].filter(f => later[f] !== fresh[f]).sort();
+						((found[scenario] ??= {})[g.variant] ??= {})[c.id] = { codes, files: Object.keys(fresh).length, different: files.length, first: files.slice(0, 10) };
+						log(`  ${size} ${g.variant} ${c.id}: after ${scenario} ${files.length} of ${Object.keys(fresh).length} files are not what a build from nothing writes${files.length ? `: ${files.slice(0, 5).join(", ")}` : ""}${codes.some(Boolean) ? `, exit ${codes.join(", ")}` : ""}`);
+					}
+				}
+			}
+		});
+		series.save(size, "afresh", turnOf("afresh", { started, load: { before, after: load() }, found }));
+	}
 	if (open.includes("lune")) {
 		const [started, before] = [new Date().toISOString(), load()];
 		// The watchers leave a project as they last built it, from the original source.
@@ -438,7 +470,8 @@ if (steadyExe) results.steady = { program: programOf(steadyExe), size: "medium" 
 for (const size of sizes) {
 	const turns = kinds.map(k => series.load(size, k));
 	const { generator, edits, files, kept } = turns[0];
-	const sizeResult = (results.sizes[size] = { generator, edits, files, variants: {} });
+	const afresh = turns.find(t => t.kind === "afresh")?.found;
+	const sizeResult = (results.sizes[size] = { generator, edits, files, ...(afresh && { afresh }), variants: {} });
 	for (const variant of variants) {
 		const vr = (sizeResult.variants[variant] = {});
 		for (const c of inVariant(variant)) {

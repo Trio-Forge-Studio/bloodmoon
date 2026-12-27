@@ -7,7 +7,7 @@ const percent = x => `${(x * 100).toFixed(1)}%`;
 const range = (m, f = s) => `${f(m.median)} (${f(m.min)}–${f(m.max)})`;
 
 const WATCH_EDITS = { leaf: "leaf", hub: "hub, body", hubType: "hub, type" };
-const SCENARIOS = { full: "Full build", noop: "No change", leaf: "Leaf edited", hub: "Hub, body", hubType: "Hub, type" };
+const SCENARIOS = { full: "Full build", noop: "No change", leaf: "Leaf edited", hub: "Hub, body", hubType: "Hub, type", afresh: "After an edit against from nothing" };
 
 function verdict(entry, scenario) {
 	const r = entry.scenarios[scenario];
@@ -122,6 +122,21 @@ function madeAgain(results) {
 	return [`Builds that did not count and were made again, as other programs were at work: ${each.join(", ")}.`, ""];
 }
 
+/** What the native compilers left after an edit against what they write from nothing (`--afresh`). */
+function afresh(results) {
+	const each = Object.entries(results.sizes).flatMap(([size, { afresh }]) =>
+		Object.entries(afresh ?? {}).flatMap(([kind, variants]) =>
+			Object.entries(variants).flatMap(([variant, all]) => Object.entries(all).map(([id, r]) => ({ ...r, where: `${size}, ${variant}, ${results.versions[id].label}, ${SCENARIOS[kind].toLowerCase()}` }))),
+		),
+	);
+	if (each.length === 0) return [];
+	const other = each.filter(r => r.different > 0 || r.codes.some(Boolean));
+	return [
+		`After each kind of edit, what each native compiler left was compared with what it writes for the same source from nothing, ${each.length} times${other.length === 0 ? ": every file was the same." : `. Not the same: ${other.map(r => `${r.where}: ${r.different} of ${r.files} files${r.codes.some(Boolean) ? `, exit codes ${r.codes.join(", ")}` : ""}`).join("; ")}.`}`,
+		"",
+	];
+}
+
 /** Whether the machine kept its speed, by the fixed program of `lib/steady.mjs`. */
 function steadiness({ steady }) {
 	if (!steady?.points) return [];
@@ -145,7 +160,7 @@ export function writeReport(results) {
 		`Runs: ${results.settings.runs} of each scenario${results.settings.nativeRuns > results.settings.runs ? `, and ${results.settings.nativeRuns} of the native compilers` : ""}, ${results.turns ? "in rounds of all compilers" : "interleaved across compilers"}. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.${results.settings.slot ? " The warm-ups, each scenario (its rounds, interleaved) and each round of watch mode ran while the machine's queue held back every other build; work outside the queue could still run." : ""}`,
 		"",
 	);
-	lines.push(...madeAgain(results));
+	lines.push(...madeAgain(results), ...afresh(results));
 	if (results.notKept) lines.push(`**Not a series to keep**: ${results.notKept.join("; ")}.`, "");
 	lines.push(...steadiness(results), ...turns(results));
 	lines.push(...summary(results));
