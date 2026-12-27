@@ -120,3 +120,33 @@ pub fn Checker.unlike_overload(mut c: Checker, a: syntax.Ast, m: u32, model: u32
 
 /// Whether a member has a `?` of its own.
 pub fn is_marked(a: syntax.Ast, m: u32) -> bool { a.nodes[m].data is .CMethod { opt: true, .. } | .MMethod { opt: true, .. } | .CField { opt: true, .. } | .MField { opt: true, .. } }
+
+/// The signatures `own` that the class `decl` gives its method `name`, among those that interfaces of the name
+/// of the class write for it, in the order in which all of them stand.
+pub fn Checker.with_interfaces(mut c: Checker, a: syntax.Ast, decl: u32, name: str, move own: Vec<u32>) -> Vec<u32> {
+    let sym = c.b.of[decl]
+    if sym == NO_SYM || !c.is_merged_type(a, sym) { return own }
+    let out: Vec<u32> = []
+    for d in as_written(a, c.b.syms[sym].decls) {
+        if d == decl { out.append_copy(own) }
+        let .Interface { members, .. } = a.nodes[d].data else { continue }
+        for m in members {
+            let .MMethod { key, func, .. } = a.nodes[m].data else { continue }
+            if c.key_name(a, key) == .Some(name.clone()) { out.push(c.signature(a, func)) }
+        }
+    }
+    out
+}
+
+/// The type of the field `p` of a class. Where an interface of its name has declared the same as a method before
+/// it, that is what it is, and what it is called as.
+pub fn Checker.as_method_before(mut c: Checker, a: syntax.Ast, p: Prop) -> u32 {
+    let sym = c.b.of[a.parent(p.decl)]
+    if sym == NO_SYM || is_static(a, p.decl) || !c.is_merged_type(a, sym) { return p.ty }
+    let at = c.list_members(a, sym)
+    let .Some(i) = c.ops.members[at].at.lookup(p.name) else { return p.ty }
+    let first = c.ops.members[at].slots[i].decls[0]
+    if first > p.decl || a.file_of(first) != a.file_of(p.decl) || !(a.nodes[first].data is .MMethod { .. }) { return p.ty }
+    let ty = c.member_slot(a, sym, i)
+    if c.identical(a, ty, p.ty) { ty } else { p.ty }
+}

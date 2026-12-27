@@ -43,6 +43,7 @@ With `declaration`, each file also gets its `.d.ts`: written types as they stand
 TypeScript prints them, by the aliases that made them, with `import("./file").Name` for what the file does not import, only what others can see, and imports by the path of the file they mean. A
 declaration that may come out differently is an error at its place. The `.d.ts` files among the
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
+Files beside the project's folder, `rootDirs`, and modules that a file adds to by name get the names TypeScript gives them.
 `stripInternal` leaves out what is marked `@internal`. With `removeComments` the Luau has only
 the comments roblox-ts adds itself, and a `.d.ts` file only a `/*! */` at its top. With `declarationMap`
 each `.d.ts` file of a source gets its source map, also with a `sourceRoot` or a `mapRoot`. What is
@@ -139,7 +140,7 @@ computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declara
 an object, with `this`, `super` and `yield` where TypeScript takes them, and that name may be one of several symbols, or text or a
 symbol; as in TypeScript, a class has a member to ask for only by a
 variable, a property or a literal in the brackets, not by `[("a")]`. A class has the index signatures that an interface of its name writes, and
-its members must fit them. An object
+its members must fit them. A method that both declare takes the calls of both. An object
 literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
 
 Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
@@ -246,8 +247,7 @@ TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon will do as it 
   `verbatimModuleSyntax` and the other options `project/options.blood` lists. Of those of `strict`,
   only `strictNullChecks` cannot be turned off.
 - Properties of functions whose names a constant or a symbol holds (`f[key] = 1`).
-- Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class
-  after a namespace and an interface of its name.
+- Importing from a module declared without a body (`declare module "x";`) and an exported `let` in a namespace written `module A`.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
   `golden/refused` ends with a comment that says so.
 
@@ -259,12 +259,17 @@ roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter o
 Luau that does not load; Bloodmoon refuses both. It also refuses a tagged template with a text that Luau
 cannot read, such as `` tag`\u{67` `` or `` tag`a\\` ``, which roblox-ts puts between quotes as it is. roblox-ts ends without an
 answer where a program uses a variable that `declare` gives a name Luau has not, such as `$a` or `end`: that is an
-error at its place. Two mistakes of roblox-ts with enums are kept,
-since the output is
-defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
-does the bare name of a member in a computed initializer. So is one with loops: `for (let i = 0; i < 4; i++)`
-becomes Luau's own loop, which goes on from its own count, also when the body writes `i` behind a `...` in a
-pattern (`[...[i]] = [2]`), under a `!` (`i! += 1`) or under a cast.
+error at its place.
+
+These mistakes of roblox-ts are kept, since the output is defined to be its own:
+
+- `CE.A.method()` on a `const enum` reads a table that is not there, and so does the bare name of a member in a computed
+  initializer.
+- `for (let i = 0; i < 4; i++)` becomes Luau's own loop, which goes on from its own count, also when the body writes `i` behind a
+  `...` in a pattern (`[...[i]] = [2]`), under a `!` (`i! += 1`) or under a cast.
+- Where a namespace that only holds types stands before an exported class of its name, in a namespace `M`, `M.A` is `nil` when the
+  program runs: the export is written before there is a class, or not at all when the two stand in different blocks of `M`. Put
+  the namespace behind the class.
 
 Not planned: four cases of roblox-ts's own tests (`compiler-transformer-invalidSource/3.tsx` to `6.tsx`)
 hold code that compiles only under `@ts-nocheck`. roblox-ts and Bloodmoon both refuse that comment in a
