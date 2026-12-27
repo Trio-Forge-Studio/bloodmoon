@@ -45,7 +45,7 @@ priv fn gives_at_once(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
 priv fn names_exported(a: syntax.Ast, c: check.Checker, sym: u32) -> Vec<(str, u32)> {
     let out: Vec<(str, u32)> = []
     if sym == check.NO_SYM { return out }
-    let file = a.file_of(c.b.syms[sym].decls[0]).to_u64()
+    let file = a.file_of(c.b.syms[sym].decls[0])
     for e in c.b.exports[file].list {
         if e.value == sym && e.from is .None && !e.type_only { out.push((e.name.clone(), e.node)) }
     }
@@ -58,4 +58,19 @@ priv fn is_used_before(a: syntax.Ast, c: check.Checker, sym: u32, id: u32) -> bo
         if c.b.of[at] == sym && a.nodes[at].data is .Ident(_) { return true }
     }
     false
+}
+
+/// `export { count, count as total }` of a `let`: such a variable is written as the field that others read, and roblox-ts
+/// keeps one name for each.
+priv fn Look.exported_twice(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let file = a.file_of(id)
+    for e in c.b.exports[file].list {
+        if e.value == check.NO_SYM || !(c.b.syms[e.value].kind is .Let) || e.from is .Some(_) || e.type_only { continue }
+        let names = names_exported(a, c, e.value)
+        let last = names[names.len() - 1].0
+        if last == e.name { continue }
+        let decl = c.b.syms[e.value].decls[0]
+        let at = if a.nodes[e.node].data is .Specifier { .. } { e.node } else if a.nodes[decl].data is .Ident(_) { decl } else { continue }
+        l.report(a, at, "Luau keeps only one exported name of a `let`, here $last, so ${e.name} is nil in other files. Export it once.", .None)
+    }
 }

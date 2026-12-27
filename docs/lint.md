@@ -314,6 +314,7 @@ it goes wrong each time that it runs.
 | An exported `namespace A` with only types, before the class, `const` or enum `A` of the same namespace | `A` is exported before its value is made, and is nil | The namespace below the value |
 | `for (let i = 0; i < 9; i++) { i! += 2; }`, also behind a cast or a `...`, where start, limit and step are constant whole numbers | the loop goes on as if nothing was written to `i` | `i += 2` |
 | `export let [first] = [1]`, or from a call that gives a `LuaTuple` | `first` is nil, in the file itself too | `const [value] = [1]; export let first = value;` |
+| `export { count, count as total }`, where `count` is a `let` | only the last name is exported | One name |
 
 ### `bloodmoon/no-needless-comparator`
 
