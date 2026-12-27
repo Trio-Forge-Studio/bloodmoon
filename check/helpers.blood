@@ -1,0 +1,166 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What `importHelpers` asks of a file: that the module `tslib` has the functions TypeScript calls where the
+// syntax is newer than the project's `target`. roblox-ts calls none of them, but it is an error all the same.
+
+/// Syntax that needs functions of that module.
+@derive(Copy, Eq)
+enum Helper { ExportStar, ImportStar, ImportDefault, Decorate, Extends, Assign, Rest, Spread, Template, Awaiter, AsyncGen, YieldAll }
+
+/// What of a file needs a helper, in the order TypeScript comes by it.
+struct Helped {
+    uses: Vec<(u32, Helper)> = []
+    /// Functions whose bodies it reads after the rest of the file.
+    later: Vec<u32> = []
+    target: u32
+    interop: bool
+}
+
+pub fn Checker.check_helpers(mut c: Checker, a: syntax.Ast, file: u64) {
+    let module = a.files[file].helpers.clone()
+    if module == "" || a.files[file].path.ends_with(".d.ts") { return }
+    let h = Helped { target: a.files[file].rules.target, interop: a.files[file].interop }
+    for s in a.children(a.files[file].root) { h.look(a, s) }
+    let i: u64 = 0
+    while i < h.later.len() {
+        let body = h.later[i]
+        h.look(a, body)
+        i += 1
+    }
+    let found = a.files[file].links.lookup(module)
+    let missing: Set<str> = Set.new()
+    for use_of in h.uses {
+        let place = span_of(a, use_of.0, use_of.1)
+        let .Some(at) = found else {
+            c.report_over(use_of.0, place, 2354, "This syntax requires an imported helper but module '$module' cannot be found.")
+            return
+        }
+        for name in names_of(use_of.1) {
+            if c.b.exports[at].at(name) is .Some(_) || !missing.insert(name.clone()) { continue }
+            c.report_over(use_of.0, place, 2343, "This syntax requires an imported helper named '$name' which does not exist in '$module'. Consider upgrading your version of '$module'.")
+        }
+    }
+}
+
+priv fn names_of(kind: Helper) -> Vec<str> {
+    match kind {
+        .ExportStar => ["__exportStar"]
+        .ImportStar => ["__importStar"]
+        .ImportDefault => ["__importDefault"]
+        .Decorate => ["__decorate"]
+        .Extends => ["__extends"]
+        .Assign => ["__assign"]
+        .Rest => ["__rest"]
+        .Spread => ["__spreadArray"]
+        .Template => ["__makeTemplateObject"]
+        .Awaiter => ["__awaiter"]
+        .AsyncGen => ["__await", "__asyncGenerator"]
+        .YieldAll => ["__await", "__asyncDelegator", "__asyncValues"]
+    }
+}
+
+/// Where TypeScript points for `id`, when that is not where it points otherwise.
+priv fn span_of(a: syntax.Ast, id: u32, kind: Helper) -> Option<(u32, u32)> {
+    if kind == Helper.Decorate { return .Some((a.at_sign(id), a.nodes[id].end)) }
+    if kind != Helper.Extends { return .None }
+    // All of `extends A`.
+    let text = a.files[a.file_of(id)].text
+    let at = a.nodes[id].start.to_u64()
+    while at > 0 && !text[at..].starts_with("extends") { at = text.floor_char_boundary(at - 1) }
+    .Some((at.to_u32(), a.nodes[id].end))
+}
+
+priv fn Helped.needs(mut h: Helped, id: u32, kind: Helper) { h.uses.push((id, kind)) }
+
+/// Whether `name` in a list of names is that of what a module exports as `default`.
+priv fn is_default(a: syntax.Ast, item: u32) -> bool {
+    let .Specifier { name, from, .. } = a.nodes[item].data else { return false }
+    a.outer_name(from ?? name) == "default"
+}
+
+priv fn Helped.look(mut h: Helped, a: syntax.Ast, id: u32) {
+    if is_ambient(a, id) { return }
+    match a.nodes[id].data {
+        .ExportAll { name, .. } => {
+            if name is .None { h.needs(id, .ExportStar) } else if h.interop { h.needs(id, .ImportStar) }
+            return
+        }
+        .Import { space, items, .. } => {
+            if h.interop && space is .Some(_) { h.needs(id, .ImportStar) }
+            h.defaults(a, items)
+            return
+        }
+        .ExportList { spec, items, .. } => {
+            if spec is .Some(_) { h.defaults(a, items) }
+            return
+        }
+        .Class { base, decorators, .. } => {
+            h.decorated(a.list(decorators))
+            if base is .Some(b) && h.target < 2015 { h.needs(b, .Extends) }
+        }
+        .CField { decorators, .. } | .CMethod { decorators, .. } | .Accessor { decorators, .. } | .Param { decorators, .. } => h.decorated(decorators)
+        .PatItem { rest: true, .. } if h.target < 2018 && a.nodes[a.parent(id)].data is .ObjPat(_) => h.needs(id, .Rest)
+        .Spread(_) => {
+            let up = a.parent(id)
+            if a.nodes[up].data is .Object(_) {
+                if takes(a, up) {
+                    if h.target < 2018 { h.needs(id, .Rest) }
+                } else if h.target < 2015 {
+                    h.needs(id, .Assign)
+                }
+            } else if h.target < 2015 && !(a.nodes[up].data is .Jsx { .. }) && !takes(a, up) {
+                h.needs(id, .Spread)
+            }
+        }
+        .Tagged { .. } if h.target < 2015 => h.needs(id, .Template)
+        .Yield { all: true, .. } if h.target < 2018 && in_async(a, id) => h.needs(id, .YieldAll)
+        .Func { kind, mods, body, .. } => {
+            if mods.is_async && mods.is_gen && h.target < 2018 { h.needs(id, .AsyncGen) }
+            if mods.is_async && !mods.is_gen && h.target < 2017 { h.needs(id, .Awaiter) }
+            if kind is .Arrow | .Expr && body is .Some(b) {
+                for k in a.children(id) {
+                    if k != b { h.look(a, k) }
+                }
+                h.later.push(b)
+                return
+            }
+        }
+        _ => {}
+    }
+    for k in a.children(id) { h.look(a, k) }
+}
+
+priv fn Helped.defaults(mut h: Helped, a: syntax.Ast, items: Vec<u32>) {
+    if !h.interop { return }
+    for i in items {
+        if is_default(a, i) { h.needs(i, .ImportDefault) }
+    }
+}
+
+priv fn Helped.decorated(mut h: Helped, decorators: [u32]) {
+    if decorators.len() > 0 { h.needs(decorators[0], .Decorate) }
+}
+
+/// Whether the function around `id` is `async`.
+priv fn in_async(a: syntax.Ast, id: u32) -> bool {
+    let at = a.parent(id)
+    while !(a.nodes[at].data is .Func { .. } | .File(_)) { at = a.parent(at) }
+    a.nodes[at].data is .Func { mods, .. } && mods.is_async
+}
+
+/// Whether the literal `id` takes a value apart: it is what an assignment or a loop writes, or a part of it.
+priv fn takes(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Assign { op, left, .. } => { return left == at && op == syntax.Op.Set }
+            .ForOf { init, .. } => { return init == at }
+            .Paren(_) | .Array(_) | .Object(_) | .Spread(_) => {}
+            .Prop { key, .. } => { if key == at { return false } }
+            _ => { return false }
+        }
+        at = up
+    }
+}

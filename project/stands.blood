@@ -11,6 +11,8 @@ pub struct Said {
     pub text: str
     /// What the next build says when this one still stands, if that is something else.
     pub later: Option<str> = .None
+    /// Whether the next build has to try again, whatever changed.
+    pub may_pass: bool = false
 }
 
 /// Where the last build with the same words is kept, and what tells it from others.
@@ -49,7 +51,7 @@ pub fn build_into(args: Vec<str>, here: str, style: report.Style, own: Option<st
     let t = trace_in(move state)
     held.unread.tell(mut t)
     if said.is_ok && files is .Some(path) && own is .Some(me) { let _ = held.save(path, me) }
-    if began is .Some(from) && t.settle(cores) {
+    if !said.may_pass && began is .Some(from) && t.settle(cores) {
         t.sift_stamps(from, clock)
         t.doubt_own_code()
         let _ = keep(place, t, said)
@@ -59,10 +61,10 @@ pub fn build_into(args: Vec<str>, here: str, style: report.Style, own: Option<st
 
 /// Builds it, whatever was built before.
 priv fn build_said(args: Vec<str>, here: str, style: report.Style, mut held: Held) -> Said needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
-    let said = try { Said { is_ok: true, text: build_with(command(args, here)?, mut held)?.show(style) } } catch { why => Said { is_ok: false, text: why.show(style) } }
+    let said = try { Said { is_ok: true, text: build_with(command(args, here)?, mut held)?.show(style) } } catch { why => Said { is_ok: false, text: why.show(style), may_pass: why.is_of_disk } }
     let steps = std.mem.replace(mut held.steps, Steps {})
     if !steps.is_on || style == report.Style.Json { return said }
-    Said { is_ok: said.is_ok, text: steps.among(said.text), later: .Some("$STANDS\n${said.text}".trim_end().clone()) }
+    Said { is_ok: said.is_ok, text: steps.among(said.text), later: .Some("$STANDS\n${said.text}".trim_end().clone()), may_pass: said.may_pass }
 }
 
 priv fn style_name(style: report.Style) -> str {
