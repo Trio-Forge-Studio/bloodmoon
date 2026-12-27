@@ -54,6 +54,7 @@ npx bloodmoon lint                  # the rules of eslint-plugin-roblox-ts, and 
 npx bloodmoon fmt                   # formats like Prettier 3.10.3
 npx bloodmoon pack -o game.rbxl     # a place or a model, as rojo build makes it
 npx bloodmoon sourcemap -o sourcemap.json
+npx bloodmoon docs                  # the documentation, offline: lists, prints and searches its pages
 ```
 
 None of them needs another program.

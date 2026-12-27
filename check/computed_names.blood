@@ -223,6 +223,35 @@ pub fn is_fixed_name(a: syntax.Ast, expr: u32) -> bool {
     }
 }
 
+/// Whether the member of a class with the key `key` is none that can be asked for by its name: that of
+/// `[f()]` and `["a" + "b"]`, and also of `[("a")]`. Only a variable, a property or a literal binds one.
+pub fn names_no_member(a: syntax.Ast, key: u32) -> bool {
+    let .Computed(expr) = a.nodes[key].data else { return false }
+    a.nodes[a.parent(a.parent(key))].data is .Class { .. } && !is_entity(a, expr) && !is_fixed_name(a, expr)
+}
+
+/// Reads the name in brackets of a class member, and reports one that is no key. The names that give the class
+/// a member are looked at with its other members, before this.
+pub fn Checker.unnamed_key(mut c: Checker, a: syntax.Ast, key: u32) {
+    let .Computed(expr) = a.nodes[key].data else { return }
+    let ty = c.expr(a, expr, .None)
+    if names_no_member(a, key) { c.fits_name(a, key, ty) }
+}
+
+/// Whether `id` stands in a name in brackets, nearer than any function or field around it.
+pub fn is_in_name(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.parent(at) != at {
+        at = a.parent(at)
+        match a.nodes[at].data {
+            .Computed(_) => { return true }
+            .Func { .. } | .CField { .. } | .StaticBlock(_) => { return false }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Reports a `this` in the name of a class member, whose class is not known yet.
 pub fn Checker.this_in_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
     let at = id

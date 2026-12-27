@@ -17,7 +17,7 @@ export {}; a.; a?.; a[; a.1; a..b; a?.[; a!.b; a.b!; new; new a.; new a?.b(); de
 export {}; label: label: for (;;) { break label; continue other; } function f() { break label; } foo: { continue foo; } label2: function g() {} label3: class C {} label4: let x = 1;
 export {}; @a @b export class A {} export @a class B {} @a export @b class C {} @a function f() {} @a let x = 1; class D { @a constructor() {} f(@a x, @a y) {} } @a enum E {} @a interface F {}
 export {}; class A { constructor(x: 1); constructor(x: 1) {} constructor(x: 1) {} m(x: 1): void; m(x: 1) {} m(x: 1) {} } class B { constructor(x: 1); constructor(x: "") {} constructor(y: 2) {} }
-export {}; enum { } enum A { a = , b } namespace { } interface { } type = 1; class { } function () { } let; const; var = 1; let [] = 1; // differs: enums without a name
+export {}; enum { } enum A { a = , b } namespace { } interface { } type = 1; class { } function () { } let; const; var = 1; let [] = 1;
 export {}; function f(x: number { } function g(x: ) { } function h(: number) { } function i(x number) { } function j(x, y: string, ) { } function k(,) { }
 export {}; const { a: } = { a: 1 }; const { : b } = { b: 1 }; const [a b] = [1, 2]; const { ...{ c } } = { c: 1 }; const { ...d, e } = { e: 1 }; const [...f, g] = [1];
 export {}; class A { a: ; b = ; c(); d() ; e(): void { } get f(); set g(v); get h { } i; static j; readonly; k?; l!; m?() { } ; ; }
@@ -39,4 +39,4 @@ export {}; const [...{ length }] = [1]; const { ...[x] } = []; function f({ ...{
 export {}; import { a, ; let y = 1;
 export {}; import { ⏎let y = 1;
 export {}; let a = 1; a#b; a.#b; a #b; let #c = 1; #d; f(a#b); class A { #x; m() { a#x; this #x; } } // differs: an assignment to a missing name
-export {}; enum { a } enum { b } interface { } interface { } class { } class { } function () { } function () { } type = 1; type = 2; namespace { } import a, { ;  // differs: enums without a name
+export {}; enum { a } enum { b } interface { } interface { } class { } class { } function () { } function () { } type = 1; type = 2; namespace { } import a, { ;

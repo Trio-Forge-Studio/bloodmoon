@@ -1,0 +1,108 @@
+namespace project
+
+/// A game with a folder for each side, a package, and files that import the same modules from different places.
+priv fn lay_sides() needs { std.sys.Fs } fails { std.sys.IoError } {
+    lay_game()?
+    std.sys.Fs.remove("$HOME/src/a.ts")?
+    lay_tree("TS")?
+    write_at("node_modules/@rbxts/lamp/package.json", "{ \"main\": \"src/init.lua\", \"types\": \"index.d.ts\" }")?
+    write_at("node_modules/@rbxts/lamp/index.d.ts", "export declare const lamp: number;\n")?
+    write_at("src/shared/deep/m.ts", "export const m = 1;\n")?
+    write_at("src/shared/deep/near.ts", "import { m } from \"./m\";\nimport { lamp } from \"@rbxts/lamp\";\nexport const near = m + lamp;\n")?
+    write_at("src/shared/far.ts", "import { m } from \"./deep/m\";\nimport { lamp } from \"@rbxts/lamp\";\nexport const far = m + lamp;\n")?
+    write_at("src/shared/reaches.ts", "import { view } from \"../client/view\";\nimport { secret } from \"../server/secret\";\nexport const reaches = view + secret;\n")?
+    write_at("src/server/secret.ts", "import { m } from \"../shared/deep/m\";\nexport const secret = m;\n")?
+    write_at("src/server/inner/user.ts", "import { secret } from \"../secret\";\nexport const user = secret;\n")?
+    write_at("src/client/view.ts", "import { m } from \"../shared/deep/m\";\nexport const view = m;\n")?
+    write_at("src/client/inner/first.ts", "import { view } from \"../view\";\nimport { secret } from \"../../server/secret\";\nexport const first = view + secret;\n")?
+    write_at("src/client/second.ts", "import { view } from \"./view\";\nimport { secret } from \"../server/secret\";\nexport const second = view + secret;\n")?
+}
+
+/// The Rojo project of that game, with the shared files in `name`.
+priv fn lay_tree(name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let shared = "\"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\", \"node_modules\": { \"@rbxts\": { \"$$path\": \"node_modules/@rbxts\" } } }, \"$name\": { \"$$path\": \"out/shared\" } }"
+    let sides = "\"ServerScriptService\": { \"TS\": { \"$$path\": \"out/server\" } }, \"StarterPlayer\": { \"StarterPlayerScripts\": { \"TS\": { \"$$path\": \"out/client\" } } }"
+    write_at("default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", $shared, $sides } }")?
+}
+
+/// A route as text.
+priv fn told_route(route: lower.Route) -> str {
+    match route {
+        .Parts(parts) => luau.print([luau.Stmt.Call(luau.call(luau.name("to"), parts.clone()))])
+        .Wrong { text, whole_file } => "$whole_file $text"
+    }
+}
+
+/// Where each import of the file at `i` leads, by its name, and from `import()` where that is not the same.
+priv fn ways(s: Survey, i: u64, mut targets: Targets) -> Map<str, str> {
+    let place = s.router.place(s.program.ast, i, Options {}, mut targets)
+    let out: Map<str, str> = Map.new()
+    for name in place.routes.keys_view() {
+        if place.routes.get_view(name) is .Some(route) { out.insert(name.clone(), told_route(route)) }
+        if place.lazy.get_view(name) is .Some(route) { out.insert("import() $name", told_route(route)) }
+    }
+    out
+}
+
+priv fn way(by: Map<str, Map<str, str>>, file: str, name: str) -> str { (by.lookup(file) ?? Map.new()).lookup(name) ?? "" }
+
+test "a module is reached from each file as if no other file had asked for it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_sides()?
+        let s = survey(HOME, [])?
+        let known = Targets {}
+        let by: Map<str, Map<str, str>> = Map.new()
+        let imports: u64 = 0
+        // Forwards, and then backwards when all are known.
+        let order = s.program.order.clone()
+        for n in 0..s.program.order.len() { order.push(s.program.order[s.program.order.len() - n - 1]) }
+        for i in order {
+            let alone = Targets {}
+            let found = ways(s, i, mut known)
+            assert found == ways(s, i, mut alone)
+            imports += alone.by.len()
+            by.insert(rojo.relative("$HOME/src", s.program.ast.files[i].path), move found)
+        }
+        assert known.by.len() == 4 && imports == 2 * 13
+        let m = "to(game:GetService(\"ReplicatedStorage\"), \"TS\", \"deep\", \"m\")\n"
+        assert way(by, "shared/deep/near.ts", "./m") == m && way(by, "shared/far.ts", "./deep/m") == m && way(by, "client/view.ts", "../shared/deep/m") == m
+        // Within the scripts of a player the way begins at the file.
+        assert way(by, "client/inner/first.ts", "../view") == "to(script.Parent.Parent, \"view\")\n"
+        assert way(by, "client/second.ts", "./view") == "to(script.Parent, \"view\")\n"
+        assert way(by, "shared/reaches.ts", "../client/view").contains(rbxts.NO_ISOLATED_IMPORT)
+        // The same module is refused to each file on another side, and `import()` of it is not.
+        for (file, name) in [("shared/reaches.ts", "../server/secret"), ("client/inner/first.ts", "../../server/secret"), ("client/second.ts", "../server/secret")] {
+            assert way(by, file, name).contains(rbxts.NO_SERVER_IMPORT) && way(by, file, "import() $name").contains("ServerScriptService")
+        }
+        assert way(by, "server/inner/user.ts", "../secret") == "to(game:GetService(\"ServerScriptService\"), \"TS\", \"secret\")\n"
+        let lamp = way(by, "shared/far.ts", "@rbxts/lamp")
+        assert lamp.contains("\"@rbxts\", \"lamp\"") && way(by, "shared/deep/near.ts", "@rbxts/lamp") == lamp
+    }
+}
+
+test "a module that is refused is told of at each import" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        lay_sides()?
+        for name in ["shared/reaches", "client/inner/first"] { std.sys.Fs.remove("$HOME/src/$name.ts")? }
+        write_at("src/client/second.ts", "import { secret } from \"../server/secret\";\nimport * as all from \"../server/secret\";\nexport const second = secret + all.secret;\n")?
+        let held = Held { given: .Some(syntax.Ast.new()), is_kept: true }
+        let args: Vec<str> = ["-p", HOME.clone()]
+        assert watched_build(args, "/work", .Plain, mut held).1 == 2
+        assert std.sys.Stdio.Capture.stdout_text()?.split("Cannot import a server file").len() == 3
+    }
+}
+
+test "a changed Rojo project moves what the next build of a watch imports" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_sides()?
+        for name in ["shared/reaches", "client/inner/first", "client/second"] { std.sys.Fs.remove("$HOME/src/$name.ts")? }
+        let held = Held { is_kept: true, is_partial: true }
+        let args: Vec<str> = ["-p", HOME.clone()]
+        for name in ["TS", "Code", "TS"] {
+            lay_tree(name)?
+            std.sys.Clock.Test.advance(std.time.millis(5000))
+            assert watched_build(args, "/work", .Plain, mut held).1 == 0
+            for file in ["shared/far", "server/secret", "client/view"] { assert std.sys.Fs.read_text("$HOME/out/$file.luau")?.contains("\"$name\", \"deep\", \"m\"") }
+        }
+    }
+}
