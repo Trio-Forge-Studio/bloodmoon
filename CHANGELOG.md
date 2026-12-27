@@ -7,13 +7,28 @@
   to 276 ms, with the same peak memory. Smaller rebuilds, `--cores 1` and other systems write one file after the other, as before.
   A build that fails while it writes tells of the same file as before, but some files after that one can be written already. The
   next build writes what is missing.
+- A build no longer reads its output back once it is written. On Windows, a full build of the same two games takes another 34 and 7 ms
+  less for it, 476 to 442 ms and 274 to 267 ms. Builds after an edit take as long as before.
 - More of `tsconfig.json` is followed as by roblox-ts: `importHelpers` asks for `tslib` where TypeScript does, `isolatedModules`
   refuses a `const enum` that is used before it is declared, and with `noEmit` names that JavaScript keeps for itself are no errors.
 - `import("./x")` of a module with `export =` has the members of what it exports beside a `default`, and can no longer be called or
   constructed itself, as with TypeScript. With `esModuleInterop` it was refused, and is taken now.
+- What is wrong in a `tsconfig.json` is told with its line and column, as by roblox-ts, and when a file should not be in the
+  program, what asks for it. Some of it was taken without a word: `lib` beside `noLib` (TS5053), options that TypeScript took away,
+  as `suppressImplicitAnyIndexErrors` (TS5102) and the target `ES3` (TS5108), `resolvePackageJsonExports` and others that ask for another
+  `moduleResolution` (TS5098), an `ignoreDeprecations` other than `"5.0"` (TS5103), and paths without `./` in `paths` where
+  there is no `baseUrl` (TS5090). roblox-ts refuses these projects as well.
+- In `tsconfig.json`, `paths` can begin with `${configDir}`, and a text can have a tab in it.
+- A `tsconfig.json` with a comma or a bracket missing is read as far as roblox-ts reads it, and mostly builds. In a file it extends the
+  mistake is an error with its place, as there. A `.json` module that is broken has the type of what can be read of it. All of these
+  stopped with "not a JSON file".
+- A mistake in a Rojo project is told as roblox-ts tells it, with line and column, and one in `bloodmoon.json` with its place and reason.
 - An object literal that a file exports with `export default` or `export =` no longer refuses a value that has more than it. What an
   object spread copied from a class can be written to, also where the class says `readonly`. Both were false type errors.
 - `typeof E.A` of a `const enum` is the error TS2475, as with TypeScript.
+- A test that is kept in a `const` no longer narrows an imported name, and a test of one import no longer narrows another of the
+  same variable. TypeScript refuses what follows from that, and it was taken before. `if (part) …` narrows as it did.
+- A `let x: number;` without a value that a file exports by a list is no longer "used before being assigned" where it is imported.
 - With `declaration`, a type may name a whole module of another file, as `typeof import("./x")`, and what an object spread copied
   from a class or a namespace is written as fields. Both were refused.
 - A build that could not write a file, because another program held it for example, is tried again by the next one. When there was
@@ -25,6 +40,13 @@
 - `bloodmoon lint` has `@typescript-eslint/strict-boolean-expressions`, which finds conditions that are not booleans, with all its
   options. It is off until you name it, and has no fix, as in ESLint. The real rule says of a value of the type `{}` that the
   condition is always true, though it may be `0` or `""`. Where `roblox-ts/lua-truthiness` is on too, only that one speaks there.
+- **A known fault, which 0.1.0-alpha.6 has too:** a build after an edit can leave an old call in a file that you did not edit,
+  `each.onInit()` where a build from nothing writes `each:onInit()`. There is no error, and a method that uses `this` then
+  fails when the game runs. It takes two interfaces that fit each other and write the same member once as a method and once as
+  a property that holds a function, both in one list or one `? :`, and an edit elsewhere that adds or removes an import or
+  uses one of the two for the first time. With `incremental` or `composite`, and in watch mode, roblox-ts leaves the old call
+  too; without them it does not. Write the member the same way in both interfaces, or delete `out/` and build again. The page
+  "What is different, what is missing" has an example. It goes with the fixed order of types that comes with TypeScript 7.1.
 
 ## 0.1.0-alpha.6
 

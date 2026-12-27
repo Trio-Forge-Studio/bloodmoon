@@ -10,8 +10,8 @@ Bloodmoon aims to write exactly the Luau of `roblox-ts@next`, and to refuse the 
 true today: what it cannot do yet, and where the two differ.
 
 The rule for what is missing: Bloodmoon stops with an error that says so, at the place in your code. It does
-not guess, and it writes no Luau then. The rule for what is different: we list it here. One difference can matter
-in a game, so it comes first.
+not guess, and it writes no Luau then. The rule for what is different: we list it here. Two differences can matter
+in a game, so they come first.
 
 ## Flamework and the order of lists
 
@@ -43,6 +43,54 @@ need that version to be read.
 
 The checks that Flamework writes for a type can list what they accept in another order too. That changes nothing: they accept
 the same values.
+
+## A call that stays old after an edit
+
+**Does it concern you?** Only if two of your interfaces have the same members, one of them writes a member as a method and the
+other as a property that holds a function, and your code puts both into one list or one `? :`.
+
+```ts
+// service.ts
+export interface Service {
+	onInit(): void; // a method
+}
+
+// screen.ts
+export interface Screen {
+	onInit: () => void; // a property that holds a function
+}
+
+// start.ts
+import { Screen } from "./screen";
+import { Service } from "./service";
+
+export function start(service: Service, screen: Screen) {
+	for (const each of [service, screen]) {
+		each.onInit();
+	}
+}
+```
+
+Luau calls the two in different ways: `each:onInit()` hands over the object, which is `this` in your method, and
+`each.onInit()` does not. For such a list roblox-ts writes one of them, and which one depends on the interface it
+meets first in the whole project. Bloodmoon does the same.
+
+So an edit in another file can change the call in `start.ts`: one that adds or removes an `import`, or uses one of the
+two interfaces for the first time. **The next build does not notice, and leaves the old call in `out/`.** There is no
+error. When it is `each.onInit()` and the method uses `this`, it fails when the game runs.
+
+- **With `incremental` or `composite` in `tsconfig.json`, and in watch mode:** roblox-ts leaves the old call too.
+- **Without them:** roblox-ts compiles every file at each build and gets it right. Bloodmoon does not.
+
+What to do:
+
+- **Write the member the same way in both interfaces**, best as a method: `onInit(): void`. Then this cannot happen.
+- **Or build once from nothing**, for example before you publish: delete the folder `out/`, and build again. That is
+  enough, also with `incremental`. In watch mode, stop it first.
+
+This is a fault that we are going to repair. The next version brings a fixed order, where it no longer matters which
+interface is met first, and a build after an edit writes what a build from nothing writes. 0.1.0-alpha.6 has the
+fault. We did not try earlier versions.
 
 ## What is missing
 
