@@ -2,9 +2,11 @@
 //
 // Publishes a release to a registry on this machine, with files in the place of the programs, and
 // stops it halfway: `release.mjs publish` must go on, and never put out a second file as the same
-// version. With `--hand`, on Windows, it does the first release with `first-release.ps1` too.
+// version. `release.mjs check` must know a commit whose checks are green. With `--hand`, on Windows, it does
+// the first release with `first-release.ps1` too.
 import assert from "node:assert";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -112,6 +114,41 @@ try {
 	assert.equal(went.status, 0, went.said);
 	assert.deepEqual(later.packages.get("bloodmoon")["dist-tags"], { latest: "0.0.1", alpha: version });
 	console.log("release: leaves latest to a stable version");
+
+	// GitHub's list of the checks of a commit, the oldest first. A push to `main` skips what the queue has done.
+	const JOBS = ["blood check, lint, test", "same as roblox-ts", "Windows"];
+	let checked = [];
+	const github = http.createServer((ask, answer) => {
+		const app = { slug: "github-actions" };
+		answer.end(JSON.stringify({ check_runs: checked.map(([name, conclusion], id) => ({ id, name, conclusion, status: conclusion ? "completed" : "in_progress", app })) }));
+	});
+	await new Promise(done => github.listen(0, "127.0.0.1", done));
+	servers.push(github);
+	const before = await registry();
+	for (const name of ORDER) before.packages.set(name, { name, "dist-tags": { latest: "0.0.1" }, versions: { "0.0.1": {} } });
+	const may = checks => {
+		checked = checks;
+		const env = { GITHUB_API_URL: `http://127.0.0.1:${github.address().port}`, GITHUB_REPOSITORY: "some/where", GITHUB_SHA: "abc", GITHUB_REF: "refs/heads/main", GITHUB_TOKEN: "nothing" };
+		return run(process.execPath, [path.join(here, "release.mjs"), "check", version], before, "", env);
+	};
+	const green = JOBS.map(job => [job, "success"]);
+	const skipped = [[JOBS[0], "skipped"], [JOBS[1], "success"], [JOBS[2], "skipped"]];
+	for (const checks of [green, [...green, ...skipped], [...skipped, ...green], [[JOBS[2], "failure"], ...green]]) {
+		went = await may(checks);
+		assert.equal(went.status, 0, went.said);
+	}
+	for (const [checks, says] of [
+		[skipped, /"blood check, lint, test" is not green on abc, but skipped/],
+		[green.slice(0, 2), /"Windows" is not green on abc, but missing/],
+		[[...green, [JOBS[2], "failure"], ...skipped], /"Windows" is not green on abc, but failure/],
+		[[...green, [JOBS[2], "cancelled"]], /"Windows" is not green on abc, but cancelled/],
+		[[...green, [JOBS[1], null]], /"same as roblox-ts" is not green on abc, but in_progress/],
+	]) {
+		went = await may(checks);
+		assert.equal(went.status, 1, went.said);
+		assert.match(went.said, says);
+	}
+	console.log("release: takes a commit whose checks are green, whatever is skipped beside them");
 
 	if (process.argv.includes("--hand")) {
 		for (const shell of ["powershell", "pwsh"]) {

@@ -13,9 +13,10 @@ export const GET: APIRoute = async ({ site }) => {
 
 > ${siteDescription}
 
-Bloodmoon takes a roblox-ts project as it is and writes the same Luau as roblox-ts@next, in a fraction of the time. It is a
-prototype: not ready for production, and free under the MIT license. These pages are about version ${version}. Install it with
-\`npm install --save-dev bloodmoon\`. It is not affiliated with roblox-ts, Flamework or Roblox.
+Bloodmoon is one program, \`bloodmoon\`, that builds, lints, formats, tests and packs Roblox games written in TypeScript. It is compatible
+with roblox-ts projects: it writes the same Luau as roblox-ts@next. It is a prototype: not ready for production, and free under the
+MIT license. These pages are about version ${version}. Install it with \`npm install --save-dev bloodmoon\`. It is not affiliated with
+roblox-ts, Flamework or Roblox.
 
 Each page below is Markdown. Without \`.md\` at the end, and with a slash in its place, it is the same page for a browser.
 
@@ -23,7 +24,7 @@ ${lists.join("\n\n")}
 
 ## Elsewhere
 
-- [Source code](${repo}): the compiler, its tests and its benchmark
+- [Source code](${repo}): the program, its tests and its benchmark
 - [Changelog](${repo}/blob/main/CHANGELOG.md): what is new in each version, and its known limits
 - [npm](${npm}): the package
 `;

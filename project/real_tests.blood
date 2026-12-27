@@ -1,0 +1,49 @@
+namespace project
+
+// Where packages really are, as their folder's listing tells it.
+
+/// Makes `at` lead to the folder `to`: a link, or on Windows a junction, which needs no rights there.
+priv fn lead_to(to: str, at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if !std.os.windows() {
+        std.sys.Fs.symlink(to, at)?
+        return
+    }
+    let cmd = std.sys.command("cmd")
+    for a in ["/c", "mklink", "/J", at.replace("/", "\\"), to.replace("/", "\\")] { std.sys.arg(mut cmd, a) }
+    let _ = std.sys.Process.run_status(cmd)?
+    assert rojo.is_dir(at)
+}
+
+/// Whether each entry of `root` is where asking for it by its own path says.
+priv fn is_told(root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let real = real_path(root)
+    let entries = std.sys.Fs.list(root)?
+    entries.len() > 0 && entries.all({ e => real_entry(real, e, rojo.join(root, e.name)) == real_path(rojo.join(root, e.name)) })
+}
+
+test "a package is where the listing of its folder says, unless that says it may be a link" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("bloodmoon-real")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path().replace("\\", "/")
+        let modules = "$dir/game/node_modules"
+        for name in ["$modules/@rbxts/Plain", "$modules/@rbxts/with.dot", "$modules/@rbxts/é", "$dir/store/lamp", "$dir/scope/deep"] { std.sys.Fs.make_dir_all(name)? }
+        std.sys.write_text("$modules/@rbxts/file", "")?
+        lead_to("$dir/store/lamp", "$modules/@rbxts/lamp")?
+        // The folder of a scope can be a link as well, and so can one further up.
+        lead_to("$dir/scope", "$modules/@linked")?
+        lead_to("$dir/game", "$dir/other")?
+        let roots: Vec<str> = ["$modules/@rbxts", "$modules/@linked", "$dir/other/node_modules/@rbxts", "$dir/other/node_modules/@linked"]
+        if std.os.windows() {
+            // Names may be written in other letters there, and a drive in a small one.
+            roots.push("$modules/@RBXTS")
+            roots.push("${std.text.ascii_lower_str(dir[0..1].clone())}${dir[1..]}/game/node_modules/@rbxts")
+            roots.push("${std.text.ascii_upper_str(dir)}/GAME/NODE_MODULES/@LINKED")
+        }
+        for root in roots { assert is_told(root)? }
+        // Not all of them are where they were asked for.
+        let entries = std.sys.Fs.list("$modules/@rbxts")?
+        let away = [e.name.clone() for e in entries if real_entry(real_path("$modules/@rbxts"), e, "$modules/@rbxts/${e.name}").ends_with("/store/lamp")]
+        assert away == ["lamp"]
+    }
+}
