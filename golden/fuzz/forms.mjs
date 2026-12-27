@@ -85,6 +85,7 @@ const TITLES = {
 const KNOWN = [
 	["a rest parameter in a generator, which roblox-ts makes Luau of that does not load", (c, x, y) => x.code !== undefined && /rest parameters in a generator/.test(y.refused ?? "")],
 	["a value nobody asks for in the head of a `for`, where roblox-ts crashes", (c, x, y) => /Cannot render None/.test(x.crash ?? "") && y.code !== undefined && !y.code.includes("= ()")],
+	["everything of a file that is one type, passed on, which Bloodmoon does not refuse", (c, x, y) => /^imports: export = a type; taken: all taken and (passed on|given)/.test(c.name) && y.code !== undefined],
 	["a name for a value of a namespace, taken as a type in another file", (c, x) => /^imports: import =; /.test(c.name) && x.problems?.every(p => p.code === 2749)],
 	["`await import()` of a file that is one type, which has no type here", (c, x) => /^imports: export = a type; taken: import\(\) awaited/.test(c.name) && x.code !== undefined],
 	["overloads of a default export without a name, which Bloodmoon takes for several", (c, x, y) => /^functions: overloads, default without a name/.test(c.name) && x.code !== undefined && /TS2528/.test(y.refused ?? "")],
@@ -165,5 +166,13 @@ for (const kind of Object.keys(TITLES)) {
 if (values.save) fs.writeFileSync(values.save, JSON.stringify(Object.keys(TITLES).flatMap(kind => [...found[kind]].flatMap(([key, who]) => who.map(c => ({ kind, key, ...c }))))));
 for (const [why, n] of knowns) console.log(`\nknown, ${n}x: ${why}`);
 const count = kind => [...found[kind].values()].reduce((n, who) => n + who.length, 0);
+// The smallest that `--check` fails for, whole.
+const failing = ["crash", "luau", "taken", "refused"].flatMap(kind => [...found[kind].values()].flat().map(c => ({ kind, c })));
+const smallest = failing.sort((a, b) => a.c.text.length - b.c.text.length)[0];
+if (smallest && !values.only) {
+	const { kind, c } = smallest;
+	console.log(`\nThe smallest, ${TITLES[kind]}:\n---- ${c.name}\n${c.text}${c.other ? `---- the other file\n${c.other}\n` : ""}---- roblox-ts\n${c.theirs}\n---- Bloodmoon\n${c.ours}`);
+}
+if (+values.share > 1 || values.change) console.log(`\nSeed ${values.seed}: the same options give the same cases again.`);
 console.log(`\n${chosen.length} cases, ${taken} that roblox-ts takes; ${Object.keys(TITLES).map(k => `${k} ${count(k)}`).join(", ")}`);
-if (values.check && count("crash") + count("luau") + count("taken") + count("refused") > 0) process.exitCode = 1;
+if (values.check && failing.length > 0) process.exitCode = 1;
