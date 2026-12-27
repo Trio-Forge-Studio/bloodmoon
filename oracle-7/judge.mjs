@@ -132,14 +132,20 @@ export function answers(texts, seven, { written = false } = {}) {
 const DIRECTIVE = /@ts-(ignore|expect-error|nocheck)/;
 /** How many files one process reads: its memory only grows. */
 const PART = 250;
-// What was said is kept, by all that decides it.
+// What was said is kept, by all that decides it: the versions that are installed, whatever is pinned, the scripts, and what ON_SIX asks for.
 const kept = path.join(work, "judged.json");
-const readers = files => files.map(f => read(path.join(root, f))).join("\0");
+const INSTALLED = ["oracle/node_modules/roblox-ts", "oracle/node_modules/@rbxts/types", "oracle/node_modules/@rbxts/compiler-types", ...["5", "6", "7"].map(v => `oracle-7/node_modules/typescript-${v}`)];
+const about = file => (fs.existsSync(file) ? json(file).version : "none");
+const readers = files => [
+	...INSTALLED.map(dir => `${dir} ${about(path.join(root, dir, "package.json"))}`),
+	`ON_SIX=${process.env.ON_SIX ?? ""}`,
+	...files.map(f => read(path.join(root, f)).replaceAll("\r\n", "\n")),
+].join("\0");
 const keyed = files => {
 	const all = readers(files);
 	return (name, text) => createHash("sha1").update(`${all}\0${path.extname(name)}\0${text}`).digest("hex");
 };
-const SEVENTH = ["oracle/package.json", "oracle/tsconfig.json", "oracle-7/package.json", "oracle-7/types.mjs", "oracle-7/settings.mjs", "oracle-7/library.mjs"];
+const SEVENTH = ["oracle/tsconfig.json", "oracle-7/judge.mjs", "oracle-7/types.mjs", "oracle-7/settings.mjs", "oracle-7/library.mjs"];
 // It is told what 7.1.2 said.
 const SIXTH = [...SEVENTH, "oracle/diagnose.mjs", "oracle/guesses.mjs", "oracle-7/stock.cjs", "oracle-7/six.cjs"];
 /** A digest of all that decides: what somebody keeps of the answers is of this judge. */
