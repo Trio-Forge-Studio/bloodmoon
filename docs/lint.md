@@ -838,7 +838,11 @@ same, also in its spaces.
 ## Adding a rule
 
 For one of our own, which no plugin has, the group is `lint/speed.blood` or, about Roblox, `lint/engine.blood`. The examples are in
-`lint/speed_tests.blood` and `lint/engine_tests.blood`. For the others:
+`lint/speed_tests.blood` and `lint/engine_tests.blood`. For the others, see the steps below.
+
+Every rule in the tables above also needs its words and an example in `site/src/lib/rule-examples.mjs`: without them the website does not
+build. `node site/check-rules.mjs PROGRAM` lints the examples, and `node manual/copy.mjs` brings them into `bloodmoon docs`.
+
 
 1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
    `node oracle-lint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their
