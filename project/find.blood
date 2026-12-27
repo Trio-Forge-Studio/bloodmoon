@@ -16,6 +16,8 @@ pub struct Finder {
     /// Whether JavaScript is a part of the project, and the first that a name led to.
     pub scripts: bool = false
     pub script: str = ""
+    /// The first `.d.mts` or `.d.cts` file that a package leads to by its `typesVersions`.
+    pub apart: str = ""
     /// The projects this one refers to.
     pub others: Vec<Other> = []
     /// By path: what is in declaration files that are not written.
@@ -27,6 +29,9 @@ pub struct Finder {
     modules: Map<str, Option<str>> = Map.new()
     /// By path without an extension: the module there. Many folders name the same one in their own way.
     places: Map<str, Option<str>> = Map.new()
+    /// By folder: its `package.json`, and what that maps for our TypeScript.
+    abouts: Map<str, std.json.Value> = Map.new()
+    versioned: Map<str, Option<Vec<library.Mapping>>> = Map.new()
 }
 
 /// A project another refers to, which only sees its declarations.
@@ -128,8 +133,9 @@ priv fn Finder.json_file(mut f: Finder, dir: str, name: str) -> Option<Found> ne
     }
     let at = dir.clone()
     loop {
-        let path = rojo.join(at, "node_modules/$name")
-        if f.disk.is_file(path) { return .Some(Found { real: if f.keeps_links { path.clone() } else { f.disk.real_path(path) }, shown: path.clone() }) }
+        for path in f.json_places(rojo.join(at, "node_modules"), name) {
+            if f.disk.is_file(path) { return .Some(Found { real: if f.keeps_links { path.clone() } else { f.disk.real_path(path) }, shown: path.clone() }) }
+        }
         let up = rojo.parent(at)
         if up == at || up == "." { return .None }
         at = up
@@ -209,7 +215,7 @@ priv fn Finder.under_roots(mut f: Finder, whole: str, folder_only: bool) -> Opti
 }
 
 /// A file named without its extension, or a folder.
-priv fn Finder.relative_module(mut f: Finder, whole: str, folder_only: bool) -> Option<str> needs { std.sys.Fs } {
+pub fn Finder.relative_module(mut f: Finder, whole: str, folder_only: bool) -> Option<str> needs { std.sys.Fs } {
     if folder_only { return f.folder_module(whole) }
     if f.places.lookup(whole) is .Some(before) { return before }
     let found = if f.file_module(whole) is .Some(file) { Option.Some(file) } else { f.folder_module(whole) }
@@ -217,7 +223,7 @@ priv fn Finder.relative_module(mut f: Finder, whole: str, folder_only: bool) -> 
     found
 }
 
-priv fn Finder.file_module(mut f: Finder, whole: str) -> Option<str> needs { std.sys.Fs } {
+pub fn Finder.file_module(mut f: Finder, whole: str) -> Option<str> needs { std.sys.Fs } {
     // `./a.js` means the TypeScript it would come from.
     for ext in [".js", ".jsx", ".ts", ".tsx"] {
         if !whole.ends_with(ext) { continue }
@@ -245,21 +251,22 @@ priv fn Finder.folder_module(mut f: Finder, whole: str) -> Option<str> needs { s
 
 /// The module that the folder `whole` is.
 priv fn Finder.main_module(mut f: Finder, whole: str) -> Option<str> needs { std.sys.Fs } {
-    if main_entry(whole) is .Some(to) && f.entry_module(to) is .Some(found) { return .Some(found) }
+    let entry = main_entry(whole, f.about(whole))
+    if f.main_by_version(whole, entry, false) is .Some(found) { return found }
+    if entry is .Some(to) && f.entry_module(to) is .Some(found) { return .Some(found) }
     f.file_module(rojo.join(whole, "index"))
 }
 
 /// What the entry `to` of a `package.json` means.
-priv fn Finder.entry_module(mut f: Finder, to: str) -> Option<str> needs { std.sys.Fs } {
+pub fn Finder.entry_module(mut f: Finder, to: str) -> Option<str> needs { std.sys.Fs } {
     if source_ext(to) != "" && f.disk.is_file(to) { return .Some(to.clone()) }
     if f.file_module(to) is .Some(found) { return .Some(found) }
     f.file_module(rojo.join(to, "index"))
 }
 
-/// Where the `package.json` of the folder `whole` says its module is. Only the first field that
+/// Where `about`, the `package.json` of the folder `whole`, says its module is. Only the first field that
 /// is there counts.
-priv fn main_entry(whole: str) -> Option<str> needs { std.sys.Fs } {
-    let about = package_json(whole)
+priv fn main_entry(whole: str, about: std.json.Value) -> Option<str> {
     for key in ["typings", "types", "main"] {
         let .Some(v) = about.get_view(key) else { continue }
         let .Some(entry) = v.as_str() else { continue }
@@ -280,9 +287,8 @@ priv fn Finder.package(mut f: Finder, dir: str, name: str) -> Option<str> needs 
     loop {
         if rojo.base_name(at) != "node_modules" {
             let modules = rojo.join(at, "node_modules")
-            for path in [rojo.join(modules, name), rojo.join(modules, "@types/${mangled(name)}")] {
-                if f.relative_module(path, false) is .Some(found) { return .Some(found) }
-            }
+            if f.in_package(modules, name) is .Some(found) { return .Some(found) }
+            if f.in_package(rojo.join(modules, "@types"), mangled(name)) is .Some(found) { return .Some(found) }
         }
         let up = rojo.parent(at)
         if up == at || up == "." { return .None }
@@ -301,7 +307,12 @@ priv fn Finder.from_roots(mut f: Finder, name: str) -> Option<str> needs { std.s
             if path != "" && f.disk.is_file(path) { return .Some(path.clone()) }
         }
         if !f.disk.is_dir(whole) { continue }
-        if main_entry(whole) is .Some(to) {
+        let entry = main_entry(whole, f.about(whole))
+        if f.main_by_version(whole, entry, true) is .Some(found) {
+            if found is .Some(_) { return found }
+            continue
+        }
+        if entry is .Some(to) {
             let beside = declared_beside(to)
             if beside != "" && f.disk.is_file(beside) { return .Some(beside) }
             if f.entry_module(to) is .Some(found) { return .Some(found) }
