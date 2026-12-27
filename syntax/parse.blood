@@ -84,7 +84,10 @@ pub fn parse_scanned(move ast: Ast, path: str, text: str, origin: Origin, move t
     p.ast.link(first, root)
     let syntax_errors = p.problems.len()
     let broken = syntax_errors > 0
-    if origin == Origin.Module { p.ast.check_grammar(p.src, first, root, mut p.later, mut p.notes) }
+    if origin == Origin.Module {
+        let loose = p.ast.check_grammar(p.src, first, root, mut p.later, mut p.notes)
+        for id in loose { p.ast.empty_out(id) }
+    }
     if !broken { p.problems = std.mem.take(mut p.later) }
     p.problems.append_move(std.mem.take(mut p.notes))
     if stopped is .None && p.ast.too_deep(first, root) is .Some(id) { fail Syntax { at: p.ast.nodes[id].start, text: TOO_DEEP.clone() } }
@@ -411,6 +414,11 @@ pub fn Parser.expression_statement(mut p: Parser) -> u32 fails { Syntax } {
     p.finish(from, .Eval(expr))
 }
 
+/// Reports the decorators that stand at `from` before what can have none.
+pub fn Parser.decorates_none(mut p: Parser, from: u64, decorators: Vec<u32>) {
+    if decorators.len() > 0 { p.late(p.toks[from].start, p.toks[from].end, 1206, "Decorators are not valid here.") }
+}
+
 /// A declaration whose modifiers start here. `from` is where it began, maybe with `decorators`.
 pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u32 fails { Syntax } {
     let marks = p.modifiers(false)
@@ -435,6 +443,7 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
     }
     if p.at_word("export") {
         if p.export_form()? is .Some(form) {
+            p.decorates_none(from, decorators)
             p.no_marks_on_export(from, marks, 1120)
             return form
         }
@@ -444,6 +453,7 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
             return p.export_default(from, move decorators)?
         }
         if p.export_statement(from)? is .Some(done) {
+            p.decorates_none(from, decorators)
             p.no_marks_on_export(from, marks, 1193)
             return done
         }
@@ -465,7 +475,7 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
         p.error_behind(1146, "Declaration expected.")
         return p.finish(from, .Empty)
     }
-    if decorators.len() > 0 { p.late(p.toks[from].start, p.toks[from].end, 1206, "Decorators are not valid here.") }
+    p.decorates_none(from, decorators)
     let known = p.later.len()
     let id = p.declaration(from, mods)?
     // That there is no variable in `@dec using;` is not said as well.
