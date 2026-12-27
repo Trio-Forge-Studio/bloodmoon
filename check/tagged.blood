@@ -18,3 +18,23 @@ pub fn Checker.tagged(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, type_arg
 /// Whether `id` is a template with a tag, whose type arguments TypeScript lets pass when the tag
 /// is untyped.
 pub fn is_tagged(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Tagged { .. } }
+
+/// Whether `id` is what stands after a tag, and not a template that is a tag itself.
+pub fn is_tagged_text(a: syntax.Ast, id: u32) -> bool { a.nodes[a.parent(id)].data is .Tagged { tpl, .. } && tpl == id }
+
+/// Reports the tag of `id`, of type `ty`, when it cannot be called. TypeScript says it of the tag as it
+/// stands: neither that it may be missing nor that `new` would do.
+pub fn Checker.not_a_tag(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u32) {
+    if c.news_of(a, ty).len() == 0 && c.is_untyped_function(a, ty) { return }
+    if a.nodes[a.parent(id)].data is .Array(_) {
+        c.report(tag, 2796, "It is likely that you are missing a comma to separate these two template expressions. They form a tagged template expression which cannot be invoked.")
+    } else {
+        c.not_callable(a, id, tag, ty, false)
+    }
+}
+
+/// Reads the arguments of the call `id`, which has no signature. A template after a tag is read as one without.
+pub fn Checker.unasked_args(mut c: Checker, a: syntax.Ast, id: u32, args: Vec<u32>) {
+    if !is_tagged(a, id) { return c.untyped_args(a, args) }
+    if a.nodes[args[0]].data is .Tpl { .. } { let _ = c.template_value(a, args[0], .None) }
+}

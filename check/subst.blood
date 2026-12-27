@@ -18,6 +18,10 @@ pub struct Ops {
     pub func_places: Map<u32, u32> = Map.new()
     /// By signature: the types of functions that are given properties.
     pub expando_types: Map<u32, u32> = Map.new()
+    /// By such an assignment `f[key] = x`: what `key` names; see `late_name`.
+    pub late_names: Map<u32, Option<(str, u32)>> = Map.new()
+    /// Those whose `key` is being read for that.
+    pub late_open: Set<u32> = Set.new()
     pub members: Vec<Members> = []
     /// By symbol: its place in `members`.
     pub members_of: Map<u32, u64> = Map.new()
@@ -195,6 +199,9 @@ pub struct Ops {
     pub put_off: Map<u32, u32> = Map.new()
     /// How many times something was asked for while it was being worked out.
     pub looped: u64 = 0
+    /// The classes whose constructors are being made, and those whose `extends` is typed a second time for that.
+    pub making: Vec<u32> = []
+    pub retyped: Vec<u32> = []
     /// The types whose members are being collected, where their bases are worked out.
     pub climbs: Vec<u32> = []
     /// How many members of mapped types needed their own type.
@@ -859,6 +866,14 @@ pub fn Checker.alias_body(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, ty: 
     c.ops.bodies.insert(sym, body)
     if c.ops.open == 0 { c.fill_delayed(a) }
     body
+}
+
+/// Whether the alias `sym` is a circle, which it may be by the use of it at `id`.
+pub fn Checker.is_in_itself(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) -> bool {
+    let .Alias { ty, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return false }
+    if a.nodes[ty].data is .TObject(_) || c.b.syms[sym].lib { return false }
+    let _ = c.alias_body(a, id, sym, ty)
+    c.ops.circles.contains(sym)
 }
 
 /// The default `node` of the type parameter `param`, which may not need itself.

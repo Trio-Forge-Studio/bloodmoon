@@ -366,9 +366,16 @@ priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, tra
 priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator, again: Option<library.Loader>, given: u64, mut p: Program, mut finder: Finder, mut held: Held, mut o: Outputs, mut notes: Problems, mut secrets: Vec<str>) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let c = site.config.clone()
     let wrong = p.problems.clone()
-    // roblox-ts copies such a file to where it would write what it compiles of it.
+    // On Windows roblox-ts has the path of such a file in two spellings, and takes it for two files that go to the
+    // same place. Elsewhere it compiles it, JavaScript by the rules TypeScript has for that, and copies the file
+    // itself over what comes out.
     let script = if c.scripts.len() > 0 { c.scripts[0].clone() } else { finder.script.clone() }
-    if script != "" { fail stop("error: Files \"$script\" and \"$script\" both emit to \"${rojo.join(translator.out, rojo.relative(translator.root, script))}\".") }
+    if script != "" {
+        let to = rojo.join(translator.out, rojo.relative(translator.root, script))
+        if rojo.on_windows() { fail stop("error: Files \"$script\" and \"$script\" both emit to \"$to\".") }
+        let kind = module_ext(script)
+        fail stop(if kind == "" { "$script: error: Bloodmoon does not support JavaScript in a project yet, and \"allowJs\" makes this file a part of it." } else { "$script: error: Bloodmoon does not support `$kind` files yet." })
+    }
     let read: Set<str> = Set.new()
     if c.declares() {
         for f in p.ast.files { read.insert(f.path.clone()) }
@@ -559,6 +566,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     }
     let lowered: Vec<(u64, str)> = []
     let declared = Declared {}
+    let targets = Targets {}
     if c.declares() { name_packages(mut p.ast, site.modules, p.copies) }
     // roblox-ts goes on to a file's Luau until the first file with an error, and reads the types of all.
     for i in order {
@@ -568,7 +576,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         if !is_told { wrong.add(p.ast, own) }
         if c.declares() && !is_told { checker = declared.write(move checker, c, p, router, i, mut wrong) }
         if !wrong.is_clear() { continue }
-        let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, site.options))
+        let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, site.options, mut targets))
         w.stop(i, from)
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.warnings]))
