@@ -34,6 +34,8 @@ pub struct Options {
     pub deal: u64 = 0
     /// Whether the Luau says which line each statement comes from. Only `bloodmoon test` asks.
     pub mark_lines: bool = false
+    /// Whether to write what leads errors of the game back to TypeScript. The Luau is made with `mark_lines` then.
+    pub traces: Traces = .Off
 }
 
 /// What the command line says: the project, and the options given in order.
@@ -120,6 +122,15 @@ pub fn command(args: Vec<str>, here: str) -> Command fails { Refused } {
             }
         }
         name = camel(name)
+        if name == "traces" || name == "noTraces" {
+            let said: str = if name == "noTraces" { "false" } else if value is .Some(v) { v.clone() } else { "true" }
+            if value is .None && name == "traces" && i < args.len() && one_of(["all", "true", "false"], args[i]) {
+                said = args[i].clone()
+                i += 1
+            }
+            c.given.push(("traces", std.json.Value.Str(said.clone())))
+            continue
+        }
         // `--no-luau` turns an option off, except the one whose own name starts that way.
         let off = false
         if name.starts_with("no") && name != "noInclude" && name.len() > 3 {
@@ -179,6 +190,14 @@ priv fn Options.put(mut o: Options, name: str, v: std.json.Value) fails { Refuse
         "writeTransformedFiles" => { o.write_transformed = on }
         "logTruthyChanges" => { o.log_truthy = on }
         "markLines" => { o.mark_lines = on }
+        "traces" => {
+            o.traces = match text {
+                "true" => Traces.Studio
+                "all" => Traces.All
+                "false" => Traces.Off
+                _ => fail Refused { text: "Invalid values:\n  Argument: traces, Given: \"$text\", Choices: \"all\", or nothing" }
+            }
+        }
         "cores" => {
             o.cores = std.num.parse_u64(text) ?? 0
             if o.cores == 0 { fail Refused { text: "Invalid values:\n  Argument: cores, Given: \"$text\", Choices: a number from 1" } }
@@ -219,6 +238,7 @@ pub fn options_of(own: Vec<(str, std.json.Value)>, given: Vec<(str, std.json.Val
     let o = Options {}
     for g in own { o.put(g.0, g.1)? }
     for g in given { o.put(g.0, g.1)? }
+    if o.traces != Traces.Off { o.mark_lines = true }
     o
 }
 

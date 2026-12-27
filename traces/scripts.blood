@@ -1,0 +1,244 @@
+namespace traces
+
+// The Luau that a build with `--traces` puts beside the lines, so that the game itself leads its errors back to TypeScript.
+// `lune run traces/try.luau` runs it with stand-ins for Roblox.
+
+/// Leads a text back, and listens for the errors to do that with. Both scripts use it. It goes by the same rules as
+/// `traces/names.blood`: a change to one is a change to the other.
+pub const BACK: str = r#"-- Written by bloodmoon --traces: finds the lines of TypeScript that an error comes from.
+local LogService = game:GetService("LogService")
+local ScriptContext = game:GetService("ScriptContext")
+
+-- Our own messages begin with this, so that they are not taken for another error.
+local MARK = "In TypeScript: "
+
+-- No name is longer.
+local LONGEST = 300
+
+-- What a name may stand behind.
+local BEFORE = "^[%s'\"`%(%[{<=,;:|>]"
+
+-- What starts there runs as a copy, in a folder of the player.
+local COPIES = {
+	PlayerScripts = "StarterPlayer.StarterPlayerScripts.",
+	PlayerGui = "StarterGui.",
+	Backpack = "StarterPack.",
+}
+
+local back = {}
+
+-- Reads the modules in `folder`: by the name of a script, its lines. One without a path is a name that several files have.
+local function read(folder)
+	-- On a client they may still be on their way.
+	local count = folder:GetAttribute("Count") or 0
+	while #folder:GetChildren() < count do
+		folder.ChildAdded:Wait()
+	end
+	local known = {}
+	for _, module in folder:GetChildren() do
+		for _, entry in require(module) do
+			local name, path, part, parts, text = entry[1], entry[2], entry[3], entry[4], entry[5]
+			local lines = known[name] or { path = path, parts = parts, texts = {} }
+			lines.name = name
+			known[name] = lines
+			if path then
+				lines.texts[part] = text
+			end
+		end
+	end
+	return known
+end
+
+-- Writes out what `texts` holds: `STEP,CHANGE` for each place where the line of TypeScript is another one. STEP says how many
+-- lines of Luau after the last such place, and is left out for 1. The last one stands behind the end of the script.
+local function unpacked(lines)
+	local from, to = {}, {}
+	for part = 1, lines.parts do
+		-- What is not whole says nothing.
+		if not lines.texts[part] then
+			return from, to
+		end
+	end
+	local number, line = 0, 0
+	for step, change in string.gmatch(table.concat(lines.texts), "(%d*),(%-?%d+)") do
+		number += if step == "" then 1 else tonumber(step) :: number
+		line += tonumber(change) :: number
+		table.insert(from, number)
+		table.insert(to, line)
+	end
+	return from, to
+end
+
+-- The place in TypeScript of line `number` of a script, if it is known.
+local function place_of(lines, number)
+	if not lines.path then
+		return nil
+	end
+	if not lines.from then
+		lines.from, lines.to = unpacked(lines)
+	end
+	local first, last = 0, #lines.from
+	while first < last do
+		local middle = (first + last + 1) // 2
+		if lines.from[middle] <= number then
+			first = middle
+		else
+			last = middle - 1
+		end
+	end
+	local line = lines.to[first]
+	return if line and line > 0 then `{lines.path}:{line}` else nil
+end
+
+-- The lines of the script that an error calls `name`.
+local function lines_of(known, name, is_player)
+	if known[name] then
+		return known[name]
+	end
+	local place, player, rest = string.match(name, "^([^%.]+)%.([^%.]+)%.(.+)$")
+	if place == "Workspace" and is_player(player) then
+		-- A tool is there while it is held.
+		return known["StarterPlayer.StarterCharacterScripts." .. rest] or known["StarterPack." .. rest]
+	elseif place == "Players" then
+		local folder, inner = string.match(rest, "^([^%.]+)%.(.+)$")
+		return folder and COPIES[folder] and known[COPIES[folder] .. inner]
+	end
+	return nil
+end
+
+-- Where the name that ends before `stop` begins, not before `from`, and its lines. The longest one counts: names can have spaces.
+local function name_before(known, text, from, stop, is_player)
+	for at = math.max(from, stop - LONGEST), stop - 1 do
+		if at == from or string.find(text, BEFORE, at - 1) then
+			local lines = lines_of(known, string.sub(text, at, stop - 1), is_player)
+			if lines then
+				return at, lines
+			end
+		end
+	end
+	return nil, nil
+end
+
+-- `text` with its places in TypeScript, and how many there are. All else stays as it is.
+function back.lead(known, text, is_player)
+	local out = {}
+	local count = 0
+	-- The last names of the scripts that were found, as Studio writes them once more at the end of a line.
+	local ends = {}
+	-- Before this, the text is in `out`.
+	local from = 1
+	local at = string.find(text, "[:'\",]")
+	while at do
+		-- `NAME:41`, `NAME', Line 41` or `NAME, line 41`.
+		local digits, stop = string.match(text, "^:(%d+)()", at)
+		if not digits then
+			digits, stop = string.match(text, "^['\"]?, [Ll]ine (%d+)()", at)
+		end
+		local begin, lines = nil, nil
+		-- No script is that long, and a number that is would not be exact.
+		if digits and #digits < 10 then
+			begin, lines = name_before(known, text, from, at, is_player)
+		end
+		if lines then
+			local place = place_of(lines, tonumber(digits))
+			if place then
+				if begin - from >= 8 and string.sub(text, begin - 8, begin - 1) == "Script '" then
+					begin -= 8
+				end
+				table.insert(out, string.sub(text, from, begin - 1))
+				table.insert(out, place)
+				from = stop
+				count += 1
+				local file = string.match(place, "[^/]+$")
+				for start in string.gmatch("." .. lines.name, "()%.") do
+					ends[` - {string.sub(lines.name, start)}:{digits}`] = ` - {file}`
+				end
+			end
+			at = stop - 1
+		end
+		at = string.find(text, "[:'\",]", at + 1)
+	end
+	table.insert(out, string.sub(text, from))
+	local led = table.concat(out)
+	local body, short, rest = string.match(led, "^(.*)( %- [^\n]-)(%s*)$")
+	if short and ends[short] then
+		led = body .. ends[short] .. rest
+	end
+	return led, count
+end
+
+-- Writes each error of this side of the game once more, with its places in TypeScript. `folder` has the lines, and nothing is read
+-- from it before the first error. `is_player` says whether a player has that name.
+function back.listen(folder, is_player)
+	local known = nil
+	local function say(text)
+		-- An error in here would be heard here.
+		local is_right, led, count = pcall(function()
+			if not known then
+				known = read(folder)
+			end
+			return back.lead(known, text, is_player)
+		end)
+		if not is_right then
+			known = known or {}
+		elseif count > 0 then
+			warn(MARK .. led)
+		end
+	end
+	ScriptContext.Error:Connect(function(message, trace)
+		local calls = string.match(trace or "", "^%s*(.-)%s*$")
+		say(if calls == "" then message else `{message}\nStack Begin\n{calls}\nStack End`)
+	end)
+	LogService.MessageOut:Connect(function(message, kind)
+		-- What an async function raises comes as a warning of its Promise.
+		if
+			kind == Enum.MessageType.MessageWarning
+			and string.sub(message, 1, #MARK) ~= MARK
+			and string.find(message, "Unhandled Promise rejection", 1, true)
+		then
+			say(message)
+		end
+	end)
+end
+
+return back
+"#
+
+/// The script for the server. `ALWAYS` is true with `--traces all`.
+pub const SERVER: str = r#"-- Written by bloodmoon --traces: writes each error of the server once more, with its places in TypeScript.
+local ALWAYS = false
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local here = script.Parent
+require(here.back).listen(here.lines, function(name)
+	return Players:FindFirstChild(name) ~= nil
+end)
+
+-- On a live server no player gets the lines, as they name the files of the project.
+if ALWAYS or RunService:IsStudio() then
+	local folder = Instance.new("Folder")
+	folder.Name = "BloodmoonTraces"
+	for _, name in { "back", "lines", "client" } do
+		here[name]:Clone().Parent = folder
+	end
+	folder.lines:SetAttribute("Count", #folder.lines:GetChildren())
+	folder.Parent = ReplicatedStorage
+end
+"#
+
+/// The script for the client. Its file ends in `.server.luau`: Rojo makes a `Script` of that whatever `emitLegacyScripts` says, and
+/// [[CLIENT_META]] has it run on the client. A `LocalScript` would not run in `ReplicatedStorage`.
+pub const CLIENT: str = r#"-- Written by bloodmoon --traces: writes each error of the client once more, with its places in TypeScript.
+-- It runs once the script for the server has put it into ReplicatedStorage.
+local Players = game:GetService("Players")
+
+local here = script.Parent
+require(here:WaitForChild("back")).listen(here:WaitForChild("lines"), function(name)
+	return Players:FindFirstChild(name) ~= nil
+end)
+"#
+
+pub const CLIENT_META: str = "{\n\t\"properties\": {\n\t\t\"RunContext\": \"Client\"\n\t}\n}\n"

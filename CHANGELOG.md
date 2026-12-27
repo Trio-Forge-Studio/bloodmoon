@@ -4,6 +4,13 @@
 
 ### New
 
+- **`bloodmoon trace` leads an error of the running game back to TypeScript:** paste what Studio, a log or the Error Report says, and
+  `ServerScriptService.server.shop:41` becomes `src/server/shop.ts:23`, in the whole trace. `--save` keeps the lines of a version that
+  you publish, for later.
+- **`--traces` has the game itself lead its errors back to TypeScript.** The build adds a folder `traces` to the output that goes into
+  `ServerScriptService`. It writes each error of the server once more as a warning, with its places in TypeScript, also for what an
+  `async` function raises. In Studio the client does the same, and with `--traces all` that of every player. No other file changes, and
+  a build without the option removes the folder.
 - **`bloodmoon lsp`, a language server for editors.** While you type it shows the problems of `bloodmoon lint`, with a fix for those that
   have one and a comment that turns the rule off for a line, and it formats as `bloodmoon fmt` does. Rules that need no types answer
   within some milliseconds of a key, the others after a short pause. Type errors, hovers and completions stay with your editor's own
