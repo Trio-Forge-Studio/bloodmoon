@@ -106,9 +106,8 @@ TypeScript and roblox-ts refuse it. Bloodmoon took it until now.
   Bloodmoon's own. Write the type: `export const b: State = …`. 0.1.0-alpha.8 has this too.
 - With `declaration`, `import Id = T.Id` of a namespace `T` in the same file that holds only types and is not exported gives a `.d.ts` file that
   names `T` without having it. Export `T`.
-<!-- Open: only if its repair does not get in. -->
-- A wrong class name in `IsA`, as in `parts.filter((x) => x.IsA("Par"))`, takes about three seconds until the error shows, and more for an
-  `EnumItem`.
+- A wrong name in the `IsA` of an `EnumItem`, as in `item.IsA("KeyCod")`, takes over a minute until the error shows. A later version
+  fixes it.
 
 ## 0.1.0-alpha.8
 
