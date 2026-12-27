@@ -115,3 +115,24 @@ test "files and folders that come and go between two builds are all seen, in new
         }
     }
 }
+
+test "the look at the last build asks for all folders of now, on several cores and when something else changed" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_game()?
+        write_at("src/deep/d.ts", "export const d = 1;\n")?
+        for cores in ["1", "4"] {
+            assert build_anew(cores).is_ok
+            let place = place_of(["-p", HOME.clone(), "--cores", cores.clone()], "/work", .Plain, .Some("me"))
+            assert place is .Some(_)
+            let .Some(at) = place else { continue }
+            write_at("src/deep/d.ts", "export const d = $cores$cores;\n")?
+            write_at("src/deep/new$cores.ts", "export const n = 1;\n")?
+            let (last, unread) = recall(at, std.num.parse_u64(cores)?)
+            assert last is .None
+            // One core would only do now what the build does later.
+            assert (unread.ahead.len() > 0) == (cores == "4")
+            if unread.ahead.lookup("n$HOME/src/deep") is .Some(deep) { assert deep.1.contains("fnew4.ts") && deep.1.contains("fd.ts") }
+            for dir in ["src", "src/deep", "out", "out/deep"] { assert unread.ahead.contains("n$HOME/$dir") == (cores == "4") }
+        }
+    }
+}

@@ -46,7 +46,7 @@ pub fn build_into(args: Vec<str>, here: str, style: report.Style, own: Option<st
     held.unread = move unread
     let files = pasts_path(args, here)
     if files is .Some(path) && own is .Some(me) { held.load(path, me) }
-    let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: true })
+    let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: true, ahead: std.mem.take(mut held.unread.ahead) })
     let said = provide { Traced(state.share()), TracedEnv(state.share()), TracedClock(state.share()) } { build_said(args, here, style, mut held) }
     let t = trace_in(move state)
     held.unread.tell(mut t)
@@ -157,21 +157,30 @@ priv fn recall(place: Place, cores: u64) -> (Option<Said>, Unread) needs { std.s
     let next = std.sync.Atomic.new(0u64)
     let is_over = std.sync.Atomic.new(false)
     let hands = [i for i in 0..cores]
-    let vouched = std.tasks.par_map_dynamic(hands, 1) { _ => ask_again(lines, next, is_over) }
+    let again = std.tasks.par_map_dynamic(hands, 1) { _ => ask_again(lines, next, is_over, cores > 1) }
     if !is_over.load(.Relaxed) { return (.Some(Said { is_ok: head[0] == "ok", text }), move unread) }
-    for part in vouched {
-        for i in part {
+    for part in again {
+        for i in part.vouched {
             if asked_in(lines[i]) is .Some(q) { unread.add(q) }
         }
+        for a in part.ahead { unread.ahead.insert(a.0.clone(), a.1.clone()) }
     }
     (.None, move unread)
 }
 
+/// What one core found when it asked again.
+priv struct Again {
+    /// The lines with files that are as they were.
+    vouched: Vec<u64> = []
+    /// For [[Unread.ahead]].
+    ahead: Vec<(str, (str, Vec<str>))> = []
+}
+
 /// Asks the question in every line again. Several cores take one line after the other. At the
-/// first other answer `is_over` is set, and from then on they only look for the lines with files
-/// that are as they were. Answers which those are.
-priv fn ask_again(lines: Vec<str>, next: std.sync.Atomic<u64>, is_over: std.sync.Atomic<bool>) -> Vec<u64> needs { std.sys.Fs } {
-    let out: Vec<u64> = []
+/// first other answer `is_over` is set, and from then on they only look for files that are as they were,
+/// and with `goes_ahead` for the answers to all but [[Ask.Text]]: the build would ask for them one after the other.
+priv fn ask_again(lines: Vec<str>, next: std.sync.Atomic<u64>, is_over: std.sync.Atomic<bool>, goes_ahead: bool) -> Again needs { std.sys.Fs } {
+    let out = Again {}
     loop {
         let i = next.fetch_add(1, .Relaxed)
         if i >= lines.len() { return move out }
@@ -180,8 +189,13 @@ priv fn ask_again(lines: Vec<str>, next: std.sync.Atomic<u64>, is_over: std.sync
             is_over.store(true, .Relaxed)
             continue
         }
-        if q.is_vouched_for() {
-            out.push(i)
+        if q.ask != Ask.Text {
+            if !goes_ahead && is_over.load(.Relaxed) { continue }
+            let now = answer_now(q.ask, q.path)
+            if now.0 != q.answer { is_over.store(true, .Relaxed) }
+            if goes_ahead { out.ahead.push(("${q.ask.letter()}${q.path}", move now)) }
+        } else if q.is_vouched_for() {
+            out.vouched.push(i)
         } else if !is_over.load(.Relaxed) && answer_now(q.ask, q.path).0 != q.answer {
             is_over.store(true, .Relaxed)
         }
