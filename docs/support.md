@@ -252,7 +252,9 @@ program writes it, and for a library's, only where the program uses it (`check/t
 
 roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter of a generator into
 Luau that does not load; Bloodmoon refuses both. It also refuses a tagged template with a text that Luau
-cannot read, such as `` tag`\u{67` `` or `` tag`a\\` ``, which roblox-ts puts between quotes as it is. Two mistakes of roblox-ts with enums are kept,
+cannot read, such as `` tag`\u{67` `` or `` tag`a\\` ``, which roblox-ts puts between quotes as it is. roblox-ts ends without an
+answer where a program uses a variable that `declare` gives a name Luau has not, such as `$a` or `end`: that is an
+error at its place. Two mistakes of roblox-ts with enums are kept,
 since the output is
 defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
 does the bare name of a member in a computed initializer.
