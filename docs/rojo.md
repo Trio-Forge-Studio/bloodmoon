@@ -50,7 +50,7 @@ nothing of the kind: with it, a session knows what was sent, not what was applie
 **New contents come in by one function**, `place.serve.changed(paths, handed, shown, door)` in `feed.blood`: these files have
 changed, been made or gone. It reads the smallest parts of the tree that can tell (`spot.blood`), puts them in,
 and wakes the door. Without paths it reads the whole project, and the door goes on answering meanwhile. What came of
-that is thrown away when something else changed before it was done; the third time everybody waits for it. It reads through `std.sys.Fs` alone, so the
+that is thrown away when something else changed before it was done; after three such times everybody waits for it. It reads through `std.sys.Fs` alone, so the
 compiler can give contents that are not on the disk yet with a layer of it. `serve` calls it when the system tells
 of a change and files have stayed as they are for 10 ms, 50 ms when something is gone or empty; and for
 the whole project every 10 seconds, for places the system cannot tell of.
