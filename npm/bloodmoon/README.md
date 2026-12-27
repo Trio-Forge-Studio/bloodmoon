@@ -19,12 +19,14 @@ npx bloodmoon -w                    # build again on every save
 npx bloodmoon lint                  # find and fix mistakes
 npx bloodmoon fmt                   # format like Prettier 3.10.3
 npx bloodmoon test                  # run Jest and TestEZ tests without Studio
+npx bloodmoon trace                 # find the TypeScript line of an error in Roblox
 npx bloodmoon pack -o game.rbxl     # build a place or model, like rojo build
 npx bloodmoon sourcemap -o sourcemap.json
 npx bloodmoon docs                  # open the documentation, offline
 ```
 
-No other program is needed. See the [documentation](https://bloodmoon-rbx.dev/docs/).
+No other program is needed. For Visual Studio Code, there is [an extension](https://bloodmoon-rbx.dev/docs/integrations/editors/). See the
+[documentation](https://bloodmoon-rbx.dev/docs/).
 
 ## Compatible with roblox-ts
 
