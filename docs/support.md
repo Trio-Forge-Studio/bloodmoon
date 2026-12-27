@@ -269,12 +269,11 @@ These mistakes of roblox-ts are kept, since the output is defined to be its own:
 - Where a namespace that only holds types stands before an exported class of its name, in a namespace `M`, `M.A` is `nil` when the
   program runs: the export is written before there is a class, or not at all when the two stand in different blocks of `M`. Put
   the namespace behind the class.
-
-A third one is kept for the same reason. When `a.ts` says `export type * from "./b"` and `b.ts` says `export * from "./a"`, neither
-file exports the values that are its own: who imports them gets `nil`, with no error. TypeScript's types say that they are there.
-Name the types instead, `export type { T } from "./b"`, or name the values, `export { x } from "./a"`, or put what both need into a
-third file. Any of these is enough. Two files that both say `export *` without `type` have the same Luau, but a game with them does not
-start at all: roblox-ts's runtime library stops at "Detected a circular dependency chain".
+- When `a.ts` says `export type * from "./b"` and `b.ts` says `export * from "./a"`, neither file exports the values that are its
+  own: who imports them gets `nil`, with no error, though TypeScript's types say that they are there. Name the types instead,
+  `export type { T } from "./b"`, or name the values, `export { x } from "./a"`, or put what both need into a third file: any of
+  these is enough. Two files that both say `export *` without `type` have the same Luau, but a game with them does not start at
+  all: roblox-ts's runtime library stops at "Detected a circular dependency chain".
 
 Not planned: four cases of roblox-ts's own tests (`compiler-transformer-invalidSource/3.tsx` to `6.tsx`)
 hold code that compiles only under `@ts-nocheck`. roblox-ts and Bloodmoon both refuse that comment in a

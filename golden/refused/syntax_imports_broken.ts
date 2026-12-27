@@ -14,7 +14,7 @@ import if (q) b;
 import if = N; namespace N {} import while = N;
 import var x = 1;
 import "./other" while (q) {}
-import class A {} // differs: the class is pointed at as a whole
+import class A {}
 import Foo From './Foo'; export default Foo;
 import Foo = From; export default Foo;
 import Foo = From; export { Foo };
