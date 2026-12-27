@@ -56,14 +56,14 @@ function t46() { return (n || s) ?? 2; }
 function t47() { return (n && s) ?? 2; }
 function t48() { return (n ?? s) ?? 2; }
 function t49() { return n ?? s ?? 2; }
-function t50() { return n ?? 1 ?? 2; } // differs: as TypeScript 7.1 judges it
-function t51() { return n ?? undefined ?? 2; } // missed: TypeScript 7.1 takes it
+function t50() { return n ?? 1 ?? 2; }
+function t51() { return n ?? undefined ?? 2; }
 function t52() { return n ?? (1 ?? 2); }
 function t53() { return n ?? undefined; }
 function t54() { return get() ?? 1; }
 function t55() { return (m = n) ?? 1; }
 function t56() { return (m! += 1) ?? 1; }
-function t57() { return (m ??= 1) ?? 1; } // missed: TypeScript 7.1 refuses it
+function t57() { return (m ??= 1) ?? 1; }
 function t58() { return (b ? n : 1) ?? 1; }
 function t59() { return (b ? 2 : 1) ?? 1; }
 function t60() { return (n as number) ?? 1; }

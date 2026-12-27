@@ -165,31 +165,29 @@ priv fn Checker.truthy_form(c: Checker, a: syntax.Ast, id: u32) -> Often {
     }
 }
 
-/// Reports a `left ?? right` whose form settles it.
-pub fn Checker.check_nullish(mut c: Checker, a: syntax.Ast, id: u32, left: u32, right: u32) {
+/// Reports a `left ?? right` whose left side settles it by its form.
+pub fn Checker.check_nullish(mut c: Checker, a: syntax.Ast, left: u32) {
     let first = a.skip_down(left)
-    match c.nullish_form(a, first) {
+    match c.nullish_form(a, left) {
         .Always => c.report(first, 2871, "This expression is always nullish.")
         .Never => c.report(first, 2869, "Right operand of ?? is unreachable because the left operand is never nullish.")
         .Sometimes => {}
     }
-    if !(a.nodes[a.parent(id)].data is .Binary { op: .Nullish, .. }) { return }
-    let second = a.skip_down(right)
-    match c.nullish_form(a, second) {
-        .Always => c.report(second, 2871, "This expression is always nullish.")
-        .Never => c.report(second, 2881, "This expression is never nullish.")
-        .Sometimes => {}
-    }
 }
 
+/// How often `id` is nullish by its form. `x ?? y` is as `y` once `x` is, and never where `x` is not.
 priv fn Checker.nullish_form(c: Checker, a: syntax.Ast, id: u32) -> Often {
     let at = a.skip_down(id)
     match a.nodes[at].data {
         .Unary { op: .Await, .. } | .Call { .. } | .Tagged { .. } | .Index { .. } | .New { .. } | .Member { .. } | .Yield { .. } | .This | .ImportCall(_) => .Sometimes
         .Refused { why: "new.target", .. } => .Sometimes
-        .Binary { op: .Nullish | .Or | .And, .. } => .Sometimes
-        .Binary { op: .Comma, right, .. } => c.nullish_form(a, right)
-        .Assign { op, .. } => if op is .Set | .Nullish | .Or | .And { .Sometimes } else { .Never }
+        .Binary { op: .Or | .And, .. } | .Assign { op: .Or | .And, .. } => .Sometimes
+        .Binary { op: .Comma, right, .. } | .Assign { op: .Set, right, .. } => c.nullish_form(a, right)
+        .Binary { op: .Nullish, left, right } | .Assign { op: .Nullish, left, right } => match c.nullish_form(a, left) {
+            .Never => .Never
+            .Always => c.nullish_form(a, right)
+            .Sometimes => either_way(.Never, c.nullish_form(a, right))
+        }
         .Cond { yes, no, .. } => either_way(c.nullish_form(a, yes), c.nullish_form(a, no))
         .Applied { expr, .. } => c.nullish_form(a, expr)
         .Null => .Always
