@@ -7,6 +7,8 @@
 - A full build asks the disk less: a question it has asked before is answered from its notes, also after the runtime library was
   copied. On Windows it takes 5 % less time for a game of 594 files, 422 to 402 ms, and 4 % less for one of 195 files, 257 to
   248 ms, with the same peak memory. Builds after an edit take as long as before.
+- **A property whose name begins with `@@`**, as `"@@xstate/typegen"`, is a property like any other. In a class it ended the compiler,
+  also in correct programs.
 
 ## 0.1.0-alpha.7
 
