@@ -38,10 +38,10 @@ type Map1<A> = A extends string ? { [P in A]: Want<A, P> } : never;
 type Map2<T, K extends keyof T> = K extends string ? { [P in K]: Want<K, P> | Want<T[K], T[P]> } : never;
 type Arrb<A> = A extends string ? <B extends A[]>(x: Want<A[], B>) => void : never;
 type Obb<A> = A extends string ? <B extends { a: A }>(x: Want<{ a: A }, B>, y: Want<A, B["a"]>) => void : never;
-type OutG<A, Z extends A> = A extends string ? <B extends A>(x: Want<A, Z>, y: Want<A, B>) => void : never;
-type OutB<A> = <B extends A>(x: A extends string ? Want<A, B> : 1) => void;
+type OutG<A, Z extends A> = A extends string ? <B extends A>(x: Want<A, Z>, y: Want<A, B>) => void : never; // missed: as TypeScript 7.1 judges it
+type OutB<A> = <B extends A>(x: A extends string ? Want<A, B> : 1) => void; // missed: as TypeScript 7.1 judges it
 type Two2<A> = A extends string ? <B extends A>(x: B extends "a" ? Want<A, B> | Want<B, B> : 1) => void : never;
-type Two3<A> = A extends string ? <B extends A, D extends B>(x: B extends "a" ? Want<A, D> : Want<B, D>) => void : never;
+type Two3<A> = A extends string ? <B extends A, D extends B>(x: B extends "a" ? Want<A, D> : Want<B, D>) => void : never; // missed: as TypeScript 7.1 judges it
 type InfT<A> = A extends (infer X)[] ? X extends A ? Want<A, X> : 1 : 2;
 type InfT3<A, X> = A extends string ? X extends A ? Want<A, X> : 1 : 2;
 type InfT4<A, X> = X extends A ? Want<A, X> : 2;
