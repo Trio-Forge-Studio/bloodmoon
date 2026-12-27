@@ -44,6 +44,7 @@
   one core.
 - On Windows, full builds write their files with up to eight threads instead of four, as many as the processor allows: 2 to 4 % less time
   on a machine with eight or more. Memory stays the same.
+- On Windows, a build after a change to one file takes 1 to 2 % less time: it no longer lists the folders of the output twice.
 
 ## 0.1.0-alpha.8
 
