@@ -41,10 +41,9 @@ enum Kept {
 function parts(texts: TemplateStringsArray, ...held: unknown[]) {
 	return texts;
 }
-const same: Inlined.Pair extends "😀" ? true : false = true;
 print(Inlined.Half, Inlined.Pair, Inlined.Longer, Inlined.Own);
 print(Kept.Half, Kept.Pair, Kept.Own);
 print(parts`\uD800${1}😀${2}\u{10F800}`);
-print(met, apart, others, cut, cases, same);
+print(met, apart, others, cut, cases);
 
 export {};

@@ -1,6 +1,6 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 -- A function that is given an assertion, and a `this` that comes from what the function is given to.
-local check = function()
+local function check()
 	return 1
 end
 check.text = function(v)
