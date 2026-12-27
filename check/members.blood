@@ -407,7 +407,12 @@ pub fn Checker.meets_extending(mut c: Checker, sym: u32) -> bool {
 /// before it takes one: `hasBaseType`.
 priv fn Checker.meets_above(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: Set<u32>) {
     for sym in c.t.heads(ty) {
-        if !(c.b.syms[sym].kind is .Interface) || !seen.insert(sym) || c.meets_extending(sym) { continue }
+        if !(c.b.syms[sym].kind is .Interface | .Class) || !seen.insert(sym) { continue }
+        if c.b.syms[sym].kind is .Class {
+            if c.class_base(a, sym) is .Some(base) { c.meets_above(a, base.instance, mut seen) }
+            if c.b.syms[sym].decls.len() == 1 { continue }
+        }
+        if c.meets_extending(sym) { continue }
         for up in c.listed_bases(a, sym) { c.meets_above(a, up, mut seen) }
     }
 }
@@ -436,7 +441,7 @@ pub fn Checker.listed_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32>
             let ty = c.type_node(a, n)
             // TypeScript looks at each whether it can be one, which asks for the keys of a mapped type.
             let _ = c.can_be_base(a, ty)
-            if c.ops.extending.len() > 1 {
+            if c.ops.extending.len() > 1 || c.t.heads(ty).any({ up => c.b.syms[up].kind is .Class }) {
                 let seen: Set<u32> = Set.new()
                 c.meets_above(a, ty, mut seen)
             }
