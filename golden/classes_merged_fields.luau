@@ -1,5 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What a class and an interface of its name both declare is what the first of them says: a method here.
+-- Fields that a class and an interface of its name both declare. TypeScript 7.1 refuses a method in one that is a field in the other.
 local Button
 do
 	Button = setmetatable({}, {
@@ -33,7 +33,7 @@ do
 	end
 end
 local function press(button)
-	button:press(2)
+	button.press(2)
 	print(button.size)
 end
 print(Slider.new(3).at)
