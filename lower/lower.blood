@@ -404,8 +404,10 @@ const TAKEN: [str; 27] = [
 /// Whether `id` is an element, or picks one. Without the types of a JSX library the checker
 /// calls it `any`; TypeScript has a type of its own there, which roblox-ts takes.
 priv fn is_element(a: syntax.Ast, id: u32) -> bool {
-    match a.nodes[a.skip_down(id)].data {
+    match a.nodes[id].data {
         .Jsx { .. } | .JsxFragment(_) => true
+        // A cast to `any` is refused as everywhere.
+        .Paren(inner) | .NonNull(inner) | .Satisfies { expr: inner, .. } => is_element(a, inner)
         .Cond { yes, no, .. } => is_element(a, yes) || is_element(a, no)
         .Binary { op: .And | .Or | .Nullish, left, right } => is_element(a, left) || is_element(a, right)
         _ => false
@@ -542,6 +544,7 @@ pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
         return l.symbol_name(sym, name)
     }
     if l.export_slot(sym) is .Some(slot) { return slot }
+    if !luau.is_name(name) { l.no_such_name(a, id, sym) }
     l.hoist_use(a, id, sym)
     l.declared(a, id)
 }
