@@ -105,10 +105,10 @@ some code that came out as wrong Luau is right.
 
 ### Faster
 
-- A full build asks the disk less: a question it has asked before is answered from its notes, also after the runtime library was
-  copied. On Windows it takes 5 % less time for a game of 594 files, 422 to 402 ms, and 4 % less for one of 195 files, 257 to
-  248 ms, with the same peak memory. Builds after an edit take as long as before.
-- The program that you download is tuned more on whole games. On Linux, a full build does 1.7 % less work, over twelve public projects.
+- **Full builds take less time than with 0.1.0-alpha.7**, measured on our benchmark games. On Windows it is about 9 % less: 237 ms
+  instead of 261 for a small game, 387 ms instead of 425 for a medium one, both without Flamework. After an edit of one file a build takes
+  5 to 6 % less there. On Linux, a full build takes 7 to 9 % less, with Flamework and without. Memory stays the same on Windows, and is
+  about 1 MB more on Linux, where the program itself is 1.5 MB larger.
 
 ### Code that is an error now
 
