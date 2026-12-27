@@ -23,8 +23,9 @@ text, a number, a member of an enum or a `unique symbol`. As with roblox-ts, tha
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, also of what a package exports, `paths`,
 `rootDirs` and `rbxts`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps) and by the
-bare name of a folder of `typeRoots` (`"react"` for `"@rbxts/react"`), what a package has under `typesVersions` for TypeScript 5.9.3
-(but not a `.d.mts` file there: roblox-ts then imports `x.d.mts`, which no Luau module is called), Rojo project
+bare name of a folder of `typeRoots` (`"react"` for `"@rbxts/react"`), what a package has under `typesVersions`: the
+types for TypeScript 7.1.2, and the path that the Luau imports as roblox-ts finds it on 6.0.3 (but not a `.d.mts` file there: roblox-ts then
+imports `x.d.mts`, which no Luau module is called; nor sources for one of the two only), Rojo project
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
 that are copied or removed. Where the types of a package are its source, or lead to it, that is compiled too, and its Luau put
 beside it. Nothing but `include` is written when the code is wrong. As in roblox-ts,

@@ -261,7 +261,8 @@ through the compiler that leaves out what the long one does. A new one belongs i
 The checks compile a share of the cases, and `gh workflow run forms.yml -f run=RUN` all of them.
 
 `node golden/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
-`golden/projects`, which `projects_tests.blood` compares with. `node oracle/include.mjs` writes
+`golden/projects`, which `projects_tests.blood` compares with. With `--two` both are asked that decide from TypeScript 7.1 on.
+`node oracle/include.mjs` writes
 `project/include.blood`, the runtime library that goes into every project.
 `node oracle/declarations.mjs --write` writes what TypeScript declares for the files of
 `golden/declarations`, and `--compare [FILE.ts]` shows where `bloodmoon --declarations` differs from it.
