@@ -64,3 +64,30 @@ test "the projects that share a file are written in it" {
 test "a folder has a module of its own" {
     assert import_of("init") == "bloodmoon" && import_of("maths/init") == "bloodmoon/maths" && import_of("maths/random") == "bloodmoon/maths/random"
 }
+
+/// The first line of `text` that hands the function `name` on where the cut does not see it, as `return name` and `{ name }`
+/// do, or "". `{ number }` is a type.
+priv fn unseen(text: str, name: str) -> str {
+    for line in text.lines() {
+        let code = line[0..line.find("--") ?? line.len()].trim_end()
+        for before in ["return ", "= ", "{ ", ", ", "and ", "or ", "then ", "else "] {
+            for after in [" }", " and ", " or ", " else"] {
+                if (name != "number" || after != " }") && code.contains("$before$name$after") { return line.clone() }
+            }
+            if code.ends_with("$before$name") { return line.clone() }
+        }
+    }
+    ""
+}
+
+test "a module hands its functions on only where the cut sees it" {
+    for wrong in ["\treturn later", "\tlocal all = { later }", "\ton = later -- soon", "\tlocal f = if x then later else sooner", "\tlocal f = given or later"] {
+        assert unseen(wrong, "later") == wrong
+    }
+    for right in ["\tlater(1) -- or later", "\tx.later = 1", "\ttask.spawn(later, 1)", "\treturn latest"] { assert unseen(right, "later") == "" }
+    for module in modules() {
+        for f in functions_of(source_of(module)) {
+            for name in functions(module) { assert unseen(f.text, name) == "" }
+        }
+    }
+}
