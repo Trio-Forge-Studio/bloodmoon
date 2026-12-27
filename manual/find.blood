@@ -86,7 +86,10 @@ priv fn best_first(mut out: Vec<Passage>) {
     out.sort_by({ (a: Passage, b: Passage) -> std.Ordering => if a.score == b.score { a.section.cmp(b.section) } else { b.score.cmp(a.score) } })
 }
 
-/// The passages that have all `words`, the best first.
+/// More than all other points of a passage together, so that one with a whole word more always comes first.
+const WHOLE: u64 = 100000
+
+/// The passages that have all `words`, the best first: `any` finds `many` too, but after every `any`.
 pub fn search(pages: [Page], found: [Section], words: Vec<str>) -> Vec<Passage> {
     let wanted = [w.lower() for w in words]
     let phrase = std.text.join(wanted, " ")
@@ -116,21 +119,33 @@ pub fn search(pages: [Page], found: [Section], words: Vec<str>) -> Vec<Passage> 
             }
             if of_heading.0 > 0 { in_heading += 1 }
             if of_text.0 > 0 { in_text += 1 }
+            if of_heading.1 + of_text.1 > 0 { score += WHOLE }
             score += std.num.min(of_text.0, 4) + (if of_text.1 > 0 { 5 } else { 0 }) + (if of_heading.1 > 0 { 10 } else { 0 })
         }
         if !is_all || in_heading + in_text == 0 { continue }
-        // How many of the words each piece has.
-        let had: Vec<(u64, Block)> = []
+        // How many of the words each piece has, and how many of them whole.
+        let had: Vec<(u64, u64, Block)> = []
         let most: u64 = 0
+        let most_whole: u64 = 0
         for b in blocks(pages[page].text[s.start..s.end]) {
             if b.kind == Kind.Heading { continue }
             let n: u64 = 0
-            for w in wanted { if count_in(text, s.start + b.start, s.start + b.end, w).0 > 0 { n += 1 } }
-            most = std.num.max(most, n)
-            had.push((n, b_moved(b, s.start)))
+            let whole: u64 = 0
+            for w in wanted {
+                let times = count_in(text, s.start + b.start, s.start + b.end, w)
+                if times.0 > 0 { n += 1 }
+                if times.1 > 0 { whole += 1 }
+            }
+            if n > most {
+                most = n
+                most_whole = whole
+            } else if n == most {
+                most_whole = std.num.max(most_whole, whole)
+            }
+            had.push((n, whole, b_moved(b, s.start)))
         }
         // Where only the heading has them, the first piece under it says what it is about.
-        let best = [h.1 for h in had if h.0 == most]
+        let best = [h.2 for h in had if h.0 == most && h.1 == most_whole]
         if most == 0 { best.truncate(1) }
         if in_heading == wanted.len() { score += 40 }
         if most == wanted.len() { score += 20 }
