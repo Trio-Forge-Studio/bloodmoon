@@ -34,6 +34,15 @@
   uses one of the two for the first time. With `incremental` or `composite`, and in watch mode, roblox-ts leaves the old call
   too; without them it does not. Write the member the same way in both interfaces, or delete `out/` and build again. The page
   "What is different, what is missing" has an example. It goes with the fixed order of types that comes with TypeScript 7.1.
+- More programs are refused as by roblox-ts, and some errors say the same as there:
+  - A static index signature of a class also holds for the static members that the class inherits and for what a namespace of its
+    name exports (TS2411).
+  - In a static member or the name of a member, the type parameters of the class are not in reach, also in a class with `declare`
+    (TS2302), as a value (TS2304) and before a dot (TS2503).
+  - `export const { __esModule } = x` is the error TS1216. A `__esModule` that a namespace with `declare` exports is none any more:
+    that was a false error.
+  - `T.length` of a tuple `T` suggests `T["length"]` (TS2713), and `extends T.a` of an interface no longer suggests anything (TS2702).
+  - `b = this["zz"]` in a class without `zz` no longer says as well that `b` refers to itself.
 
 ## 0.1.0-alpha.6
 
