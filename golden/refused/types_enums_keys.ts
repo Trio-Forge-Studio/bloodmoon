@@ -11,7 +11,7 @@ on(Msg.Ask);
 on(0);
 on("plain");
 on(Msg.Join)(1);
-bare(Msg.Join); // missed: TypeScript 7.1 takes it
+bare(Msg.Join);
 const a1: keyof Held = Msg.Ask;
 const a2: keyof Held = 0;
 const a3: keyof Held = 4;
