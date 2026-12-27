@@ -7,7 +7,9 @@
 //   `conformance.mjs` cuts out of them if it has run here;
 // - what does not compile of both, and the cases of `golden/refused`: those TypeScript refuses, and
 //   those roblox-ts does, apart and 20 to a project, as it says these only of a program without type
-//   errors, and only of the first file that has some. It is every tenth of each, or all with `--whole`;
+//   errors, and only of the first file that has some. It is every tenth of each, or all with `--whole`,
+//   and always all of `mixed_*`, which are about this. Files with syntax errors are left out: such a
+//   program is wrong before its files are dealt, and the compiler then says that there was nothing to deal;
 // - each PROJECT.
 // The number of a round is all there is to it: `--seed N --rounds 1` deals as round N did.
 // `--seed new` begins somewhere else every time. `--only` takes the programs with TEXT in their name.
@@ -15,6 +17,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { execFile } from "node:child_process";
 
 const args = process.argv.slice(2);
@@ -33,6 +36,7 @@ if (!given || !(seed > 0) || !(rounds > 0)) throw new Error("name the compiler; 
 const exe = path.resolve(given);
 const golden = import.meta.dirname;
 const oracle = path.join(golden, "../oracle");
+const ts = createRequire(path.join(oracle, "package.json"))("typescript");
 const suite = path.join(oracle, "roblox-ts/tests");
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-dealt-")));
 process.on("exit", () => fs.rmSync(temp, { recursive: true, force: true }));
@@ -89,6 +93,9 @@ const like_suite = dir => {
 	for (const p of fs.readdirSync(packages)) link(path.join(packages, p), path.join(dir, "node_modules/@rbxts", p));
 };
 
+/** Whether TypeScript can read a file without an error of syntax. */
+const is_read = (f, text) => ts.createSourceFile(f, text, ts.ScriptTarget.ESNext, false).parseDiagnostics.length === 0;
+
 /** Moves the file `f` of a project out of it. */
 function set_aside(p, f) {
 	fs.mkdirSync(path.dirname(path.join(p.dir, "aside", f)), { recursive: true });
@@ -116,7 +123,8 @@ async function both(p, settle) {
 	if (!fs.existsSync(path.join(p.dir, "aside"))) return [p];
 	const all = project(`${p.name}, with what is refused`, p.words, settle);
 	fs.cpSync(path.join(p.dir, "src"), path.join(all.dir, "src"), { recursive: true });
-	fs.cpSync(path.join(p.dir, "aside/src"), path.join(all.dir, "src"), { recursive: true });
+	const from = path.join(p.dir, "aside/src");
+	fs.cpSync(from, path.join(all.dir, "src"), { recursive: true, filter: f => !/\.tsx?$/.test(f) || is_read(f, fs.readFileSync(f, "utf8")) });
 	fs.rmSync(path.join(p.dir, "aside"), { recursive: true });
 	return [p, all];
 }
@@ -153,6 +161,7 @@ const makers = {
 			const cut = text.indexOf("// ---\n");
 			text.slice(cut + 7).trimEnd().split("\n").forEach((line, i) => {
 				const one = `${text.slice(0, cut)}${line.replace(/ \/\/ (missed|differs|wording): .*$/, "").replaceAll("⏎", "\n")}\n`;
+				if (!is_read(f, one)) return;
 				(/ roblox-ts /.test(said[i]) ? lowered : typed).push([`${path.parse(f).name}_${i + 1}${path.extname(f)}`, one]);
 			});
 		}
@@ -167,7 +176,7 @@ const makers = {
 		const out = some(parts).map((files, i) => of_these(`the refused cases, of roblox-ts, ${i + 1}`, files));
 		// What one file declares for all makes a type error of another here and there.
 		for (const p of out) await sift(p, " TS\\d");
-		return [of_these("the refused cases, of TypeScript", some(typed)), ...out];
+		return [of_these("the refused cases, of TypeScript", typed.filter(([f], i) => whole || i % 10 === 0 || f.startsWith("mixed_"))), ...out];
 	},
 	...Object.fromEntries(projects.map(from => [from, () => {
 		const p = project(path.basename(path.resolve(from)), [], () => {});

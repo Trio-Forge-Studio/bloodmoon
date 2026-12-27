@@ -1,4 +1,5 @@
 // Each `Later` is made before its `Early`, so what goes by when types were made has them the wrong way round.
+export {};
 declare const later: LaterProps | LaterClass | LaterThen | LaterCall | "z" | -1 | 5 | `z${string}`;
 interface EarlyProps {
 	early: number;
@@ -58,3 +59,7 @@ type X = [1][5 | -1];
 function f<T extends EarlyClass | LaterClass>(x: T["own"]) {}
 called.call();
 function* f(): Generator<number, void, EarlyProps> | Generator<string, void, LaterProps> { const n: string = yield 1; }
+print(Enum.KeyCode.ButtonR2.Name, Enum.KeyCode.Q.Name);⏎declare const v: { readonly [action: string]: Enum.KeyCode["Name"] };⏎const x: number = v;
+declare const v: { [action: string]: "z" | "a"; [place: number]: "z" };⏎const x: number = v;
+declare const v: { all: Enum.KeyCode["Name"]; one: Array<"z" | "a"> };⏎const x: number = v;
+declare const v: [Enum.KeyCode["Name"], { one: "z" | "a" }];⏎const x: number = v;
