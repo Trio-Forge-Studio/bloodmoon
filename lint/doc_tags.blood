@@ -1,0 +1,358 @@
+// Translated from TypeScript's parser.ts, scanner.ts and services/utilities.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace lint
+
+// The tags of documentation comments, such as `@deprecated`, with the text that TypeScript's language service shows of them.
+
+pub struct DocTag {
+    pub name: str
+    pub parts: Vec<DocPart>
+}
+
+/// A piece of the text behind a tag. With a `link`, the word behind its `@`, `target` is what it names and `text` the rest.
+pub struct DocPart {
+    pub text: str
+    pub link: str = ""
+    pub target: str = ""
+}
+
+@derive(Copy, Eq)
+priv enum DocToken { End, Space, Line, Star, At, Open, Close, Dot, Tick, Word, Text, Other }
+
+/// Reads what stands between the marks of a comment, a token at a time.
+priv struct DocScan {
+    text: str
+    /// Where the token starts and ends.
+    from: u64 = 0
+    at: u64 = 0
+    token: DocToken = .End
+}
+
+priv fn DocScan.word(d: DocScan) -> str { d.text[d.from..d.at].clone() }
+
+priv fn DocScan.width(d: DocScan) -> u64 { d.at - d.from }
+
+priv fn is_blank_byte(c: u8) -> bool { c == ' ' || c == '\t' || c == 11 || c == 12 }
+
+priv fn is_line_byte(c: u8) -> bool { c == '\n' || c == '\r' }
+
+/// The next token.
+priv fn DocScan.next(mut d: DocScan) {
+    d.from = d.at
+    if d.at >= d.text.len() {
+        d.token = .End
+        return
+    }
+    let c = d.text.byte(d.at)
+    d.at += 1
+    if is_blank_byte(c) {
+        while d.at < d.text.len() && is_blank_byte(d.text.byte(d.at)) { d.at += 1 }
+        d.token = .Space
+    } else if is_line_byte(c) {
+        if c == '\r' && syntax.byte_at(d.text, d.at) == '\n' { d.at += 1 }
+        d.token = .Line
+    } else if syntax.name_end(d.text, d.from) > d.from {
+        // A full stop or a dash beyond ASCII ends the word, as it ends a name.
+        d.at = syntax.name_end(d.text, d.from)
+        while syntax.byte_at(d.text, d.at) == '-' { d.at = syntax.parts_end(d.text, d.at + 1) }
+        d.token = .Word
+    } else {
+        d.at = d.from + syntax.char_at(d.text, d.from).1
+        d.token = match c {
+            '*' => .Star
+            '@' => .At
+            '{' => .Open
+            '}' => .Close
+            '.' => .Dot
+            '`' => .Tick
+            _ => .Other
+        }
+    }
+}
+
+/// The next token where a text goes on: all up to the end of the line, a backtick, and outside of backticks a brace or a tag.
+priv fn DocScan.next_text(mut d: DocScan, in_ticks: bool) {
+    d.from = d.at
+    while d.at < d.text.len() {
+        let c = d.text.byte(d.at)
+        if is_line_byte(c) || c == '`' || (!in_ticks && c == '{') { break }
+        if !in_ticks && c == '@' && d.at > 0 && is_blank_byte(d.text.byte(d.at - 1)) {
+            let after = syntax.byte_at(d.text, d.at + 1)
+            if d.at + 1 >= d.text.len() || !(is_blank_byte(after) || is_line_byte(after)) { break }
+        }
+        d.at += 1
+    }
+    if d.at == d.from { d.next() } else { d.token = .Text }
+}
+
+/// Whether nothing but white space is left from the token on.
+priv fn DocScan.is_done(d: DocScan) -> bool { d.text[d.from..].trim() == "" }
+
+/// Leaves out white space, also that at the start of the next lines with its star. Gives what the last of these begins with.
+priv fn DocScan.skip_indent(mut d: DocScan) -> str {
+    if d.token is .Space | .Line && d.is_done() { return "" }
+    let after_line = false
+    let is_new = false
+    let out = ""
+    while (after_line && d.token is .Star) || d.token is .Space | .Line {
+        out.push(d.word())
+        if d.token is .Line {
+            after_line = true
+            is_new = true
+            out = ""
+        } else if d.token is .Star {
+            after_line = false
+        }
+        d.next()
+    }
+    if is_new { out } else { "" }
+}
+
+priv fn DocScan.skip_blank(mut d: DocScan) { while d.token is .Space | .Line { d.next() } }
+
+/// Reads `{@link name text}` when the token opens one.
+priv fn DocScan.link(mut d: DocScan) -> Option<DocPart> {
+    let (from, at) = (d.from, d.at)
+    d.next()
+    if d.token is .At { d.next() }
+    let kind = d.word()
+    if !project.one_of(["link", "linkcode", "linkplain"], kind) || !d.text[from..].starts_with("{@") {
+        d.from = from
+        d.at = at
+        d.token = .Open
+        return .None
+    }
+    d.next()
+    if !d.is_done() { d.skip_blank() }
+    let start = d.from
+    let end = start
+    if d.token is .Word {
+        end = d.at
+        d.next()
+        d.skip_blank()
+        while d.token is .Dot {
+            end = d.at
+            d.next()
+            d.skip_blank()
+            if d.token is .Word {
+                end = d.at
+                d.next()
+                d.skip_blank()
+            }
+        }
+    }
+    let rest = d.from
+    while !(d.token is .Close | .Line | .End) { d.next() }
+    .Some(DocPart { text: d.text[rest..d.from].clone(), link: kind, target: d.text[start..end].clone() })
+}
+
+/// The text behind a tag. `initial` stands before the token on its line.
+priv fn DocScan.tag_text(mut d: DocScan, start: u64, initial: str) -> Vec<DocPart> {
+    let out: Vec<DocPart> = []
+    let held: Vec<str> = []
+    let indent = start
+    // How far the first line is in, which the others are held to. 0 while that is not known.
+    let margin: u64 = 0
+    let has_margin = false
+    let is_line_start = false
+    let in_text = false
+    let in_ticks = false
+    if initial != "" {
+        held.push(initial.clone())
+        margin = indent
+        has_margin = true
+        indent += initial.len()
+    }
+    loop {
+        let pushes = false
+        match d.token {
+            .Line => {
+                is_line_start = true
+                in_text = false
+                in_ticks = false
+                held.push(d.word())
+                indent = 0
+            }
+            .At => {
+                d.at = d.from
+                break
+            }
+            .End => { break }
+            .Space => {
+                let size = d.width()
+                if has_margin && indent + size > margin {
+                    let kept = if margin >= indent { size - (margin - indent) } else { std.num.min(size, indent - margin) }
+                    held.push(d.word()[size - kept..].clone())
+                    in_text = true
+                }
+                indent += size
+            }
+            .Open => {
+                in_text = true
+                in_ticks = false
+                if d.link() is .Some(part) {
+                    out.push(DocPart { text: std.text.join(held, "") })
+                    out.push(part)
+                    held = []
+                } else {
+                    pushes = true
+                }
+            }
+            .Tick => {
+                in_ticks = !in_ticks
+                in_text = !in_ticks
+                pushes = true
+            }
+            .Star => {
+                if is_line_start {
+                    is_line_start = false
+                    indent += 1
+                } else {
+                    in_text = !in_ticks
+                    pushes = true
+                }
+            }
+            _ => {
+                in_text = !in_ticks
+                pushes = true
+            }
+        }
+        if pushes {
+            if margin == 0 {
+                margin = indent
+                has_margin = true
+            }
+            held.push(d.word())
+            indent += d.width()
+        }
+        if in_text || in_ticks {
+            is_line_start = false
+            d.next_text(in_ticks)
+        } else {
+            d.next()
+        }
+    }
+    let first: u64 = 0
+    while first < held.len() && (held[first] == "\n" || held[first] == "\r") { first += 1 }
+    let last = std.text.join(held.slice(first, held.len()), "").trim_end().clone()
+    if last != "" { out.push(DocPart { text: last }) }
+    out
+}
+
+/// The tag whose `@` is the token.
+priv fn DocScan.tag(mut d: DocScan, indent: u64) -> DocTag {
+    let from = d.from
+    d.next()
+    let name = ""
+    if d.token is .Word {
+        name = d.word()
+        d.next()
+    }
+    let lead = d.skip_indent()
+    let margin = if lead == "" { indent + d.from - from } else { indent }
+    let initial = if lead.len() > margin { lead[margin..].clone() } else { "" }
+    let parts = d.tag_text(margin, initial)
+    DocTag { name, parts }
+}
+
+/// The tags of the documentation comment of `text` that begins at `start` and ends at `end`, with its marks.
+priv fn doc_tags(text: str, start: u64, end: u64) -> Vec<DocTag> {
+    let out: Vec<DocTag> = []
+    if !text[start..end].contains("@") { return out }
+    let d = DocScan { text: text[start + 3..end - 2].clone() }
+    let line = start
+    while line > 0 && text.byte(line - 1) != '\n' { line -= 1 }
+    let indent = start - line + 4
+    d.next()
+    while d.token is .Space { d.next() }
+    let after_star = true
+    let in_text = false
+    if d.token is .Line {
+        after_star = false
+        indent = 0
+        d.next()
+    }
+    loop {
+        match d.token {
+            .At => {
+                out.push(d.tag(indent))
+                after_star = false
+                in_text = false
+            }
+            .Line => {
+                after_star = false
+                in_text = false
+                indent = 0
+            }
+            .Star => {
+                in_text = after_star
+                after_star = !after_star
+                indent += 1
+            }
+            .Space => { indent += d.width() }
+            .End => { break }
+            .Open => {
+                in_text = true
+                if d.link() is .None { indent += 1 }
+            }
+            _ => {
+                in_text = true
+                indent += d.width()
+            }
+        }
+        if in_text { d.next_text(false) } else { d.next() }
+    }
+    out
+}
+
+/// Where the documentation comment before the node `id` is, with its marks. With `near`, also one on the line of what stands before the node.
+priv fn doc_place(a: syntax.Ast, id: u32, near: bool) -> Option<(u64, u64)> {
+    let text = a.files[a.file_of(id)].text
+    let i = a.nodes[id].full.to_u64()
+    let counts = near || i == 0
+    let out: Option<(u64, u64)> = .None
+    while i < a.nodes[id].start.to_u64() {
+        let c = text.byte(i)
+        if is_line_byte(c) { counts = true }
+        if c != '/' {
+            i += 1
+            continue
+        }
+        let from = i
+        i += 2
+        if text.byte(from + 1) == '/' {
+            while i < text.len() && !is_line_byte(text.byte(i)) { i += 1 }
+            continue
+        }
+        while i < text.len() && !(text.byte(i) == '*' && syntax.byte_at(text, i + 1) == '/') { i += 1 }
+        i += 2
+        if counts && i - from > 4 && text.byte(from + 2) == '*' { out = .Some((from, i)) }
+    }
+    out
+}
+
+test "the text of a tag" {
+    let of = ["/** @deprecated */", "/** Old. @deprecated Use `b` @see c */", "/**\n * One.\n * @deprecated renamed to X\n */", "/**\n * @deprecated Use\n *   two\n *\n * lines\n * @param a@b c\n */",
+        "/** @deprecated Use {@link Other.name the other} now */", "/** @deprecated `@see` {@link https://a.b/c} */", "/** a@deprecated.b */", "/** @deprecated\n * later */",
+        "/** @deprecated。使用 `b` */", "/** @deprecated—use b */", "/** @deprecated，見る @see c */", "/** @deprecatedé Use b */", "/** @deprecated-ish-2 b */", "/** @deprecated {@link 名前。 b} */"]
+    let shown: Vec<str> = []
+    for one in of {
+        let words: Vec<str> = []
+        for t in doc_tags(one, 0, one.len()) { words.push("${t.name}(${std.text.join(["${p.link}[${p.target}]${p.text}" for p in t.parts], "+")})") }
+        shown.push(std.text.join(words, " "))
+    }
+    assert shown[0] == "deprecated()"
+    assert shown[1] == "deprecated([]Use `b`) see([]c)"
+    assert shown[2] == "deprecated([]renamed to X)"
+    assert shown[3] == "deprecated([]Use\ntwo\n\nlines) param([]a@b c)"
+    assert shown[4] == "deprecated([]Use +link[Other.name]the other+[] now)"
+    assert shown[5] == "deprecated([]`@see` +link[https]://a.b/c)"
+    assert shown[6] == ""
+    assert shown[7] == "deprecated([]later)"
+    // What no name can have ends the name of the tag, also beyond ASCII.
+    assert shown[8] == "deprecated([]。使用 `b`)"
+    assert shown[9] == "deprecated([]—use b)"
+    assert shown[10] == "deprecated([]，見る) see([]c)"
+    assert shown[11] == "deprecatedé([]Use b)"
+    assert shown[12] == "deprecated-ish-2([]b)"
+    assert shown[13] == "deprecated([]+link[名前]。 b)"
+}

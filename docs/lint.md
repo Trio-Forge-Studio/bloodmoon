@@ -44,7 +44,8 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 - `own`: [rules of the project's own](#rules-of-your-own).
 - `recommended`: with `false`, only the rules that `rules` names run, and those of `own`. Else the others are as in the
   configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
-  the plugin's `recommended`, one over the other (`lint/presets.blood`). Our own, [about Luau](#rules-of-bloodmoon) and [about Roblox](#rules-about-roblox), come after them.
+  the plugin's `recommended`, one over the other (`lint/presets.blood`). `@typescript-eslint/no-deprecated`, which
+  [is on here](#typescript-eslintno-deprecated) too, and our own, [about Luau](#rules-of-bloodmoon) and [about Roblox](#rules-about-roblox), come after them.
 - `reportUnusedDisableDirectives`: `off`, `warn` or `error` for [comments that silence nothing](#comments-that-silence-nothing),
   or `true` for `warn` and `false` for `off`. Without it they are warnings, as in ESLint.
 
@@ -564,6 +565,7 @@ Rules that need types say nothing of declaration files (`.d.ts`), as the compile
 | `@typescript-eslint/no-array-constructor` | error | | yes | |
 | `@typescript-eslint/no-array-delete` | off | yes | | |
 | `@typescript-eslint/no-confusing-non-null-assertion` | off | | | |
+| `@typescript-eslint/no-deprecated` | warn | yes | renamed items of enums | `allow`, [see below](#typescript-eslintno-deprecated) |
 | `@typescript-eslint/no-duplicate-enum-values` | error | | | |
 | `@typescript-eslint/no-duplicate-type-constituents` | off | yes | yes | `ignoreIntersections`, `ignoreUnions` |
 | `@typescript-eslint/no-empty-function` | off | | | `allow` |
@@ -733,6 +735,45 @@ objects for that one type.
 
 Where a text names a union, such as `1 | "a"`, its members may stand in another order here. TypeScript puts them in the
 order in which it first met them. The compiler reads a whole file, and ESLint asks for one type after another.
+
+### `@typescript-eslint/no-deprecated`
+
+It reports what is marked `@deprecated` where the code uses it, with what the mark says. The types of Roblox mark many
+old names so. The presets do not have the rule, and here it is on as a warning:
+
+```ts
+params.FilterType = Enum.RaycastFilterType.Blacklist; // `Blacklist` is deprecated. renamed to Exclude
+player.LoadCharacter(); // `LoadCharacter` is deprecated. LoadCharacterAsync
+```
+
+`--fix` writes the new name of an item of an enum that Roblox only renamed, as `Exclude` for `Blacklist` and `None` for `KeyCode.Unknown`:
+both are the same item. Everything else is yours to change, as the new way often is not the old one with another name. The real rule
+has no fix at all.
+
+Without options, three names of `RaycastParams` and `OverlapParams` pass: `FilterType`, `FilterDescendantsInstances` and `AddToFilter`.
+Many projects use them, and they work as before. These lines report them too:
+
+```json
+{ "lint": { "rules": { "@typescript-eslint/no-deprecated": ["warn", { "allow": [] }] } } }
+```
+
+`allow` is a list of what may be used, as in the real rule: a name, or an object that also says where the type comes from. A list of
+your own takes the place of ours, so name the three in it if they shall still pass. To have the same in ESLint, give it the
+same list.
+
+```json
+{ "allow": ["FilterType", "FilterDescendantsInstances", "AddToFilter", { "from": "package", "package": "@rbxts/types", "name": "BodyVelocity" }] }
+```
+
+Code that has to go on with an old name of its own, as a class that still calls its old method, is reported too, as there. Silence it with
+a comment, or put the name in `allow`.
+
+A comment for ESLint at one of the three, `// eslint-disable-line @typescript-eslint/no-deprecated`, is not called useless here, as ESLint
+may need it.
+
+A name in brackets, as in `params["FilterType"]`, is only allowed by its type, as there. Nothing is said here of the closing tag
+of an element such as `</Ui.Old>`, whose opening tag is reported, and of a component with overloads, which ESLint reports when the
+one that the element takes is marked.
 
 ## Hooks of React
 
@@ -911,6 +952,7 @@ same, also in its spaces.
 - `@typescript-eslint/no-array-constructor`: none for `new Array(5, 0)`, which in Roblox is a list of five 0 and not
   `[5, 0]`. `new Array()` becomes `[]` only where the place says what the list holds, as in
   `const a: number[] = new Array()`.
+- `@typescript-eslint/no-deprecated`: `Enum.RaycastFilterType.Blacklist` becomes `Enum.RaycastFilterType.Exclude`. The real rule has no fix.
 - `@typescript-eslint/no-explicit-any`: none for `keyof any`, unless the program declares a type `PropertyKey`
   for all files. The real one writes that name, which the declarations of Roblox do not have.
 - `@typescript-eslint/no-inferrable-types`: none for `a: string = String(b)`, nor with `Number`, `Boolean`, `NaN`

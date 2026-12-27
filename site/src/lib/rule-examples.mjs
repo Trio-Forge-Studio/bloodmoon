@@ -49,6 +49,7 @@ export const examples = {
 	"@typescript-eslint/no-array-constructor": { what: "`new Array(…)` with elements", bad: "const list = new Array(1, 2, 3);", good: "const list = [1, 2, 3];" },
 	"@typescript-eslint/no-array-delete": { what: "`delete` on an array element, which leaves a hole", bad: "delete names[0];", good: "names.remove(0);", setup: "declare const names: string[];" },
 	"@typescript-eslint/no-confusing-non-null-assertion": { what: "`!` before `=` or `==`, which looks like `!=`", bad: "const same = a! === b;", good: "const same = (a!) === b;", setup: "declare const a: number | undefined, b: number;" },
+	"@typescript-eslint/no-deprecated": { what: "What is marked `@deprecated`, by Roblox or by you", bad: "player.LoadCharacter();", good: "player.LoadCharacterAsync();", setup: "declare const player: Player;" },
 	"@typescript-eslint/no-duplicate-enum-values": { what: "Enum members with the same value", bad: "enum Rarity {\n\tCommon = 1,\n\tRare = 1,\n}", good: "enum Rarity {\n\tCommon = 1,\n\tRare = 2,\n}" },
 	"@typescript-eslint/no-duplicate-type-constituents": { what: "The same type twice in a union or intersection", bad: "type Id = string | number | string;", good: "type Id = string | number;" },
 	"@typescript-eslint/no-empty-function": { what: "Empty functions", bad: "function onTouch() {}", good: "function onTouch() {\n\tprint(\"touched\");\n}" },
