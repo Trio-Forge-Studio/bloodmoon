@@ -82,7 +82,9 @@ types and guards, `in` and `out` marks, recursive aliases up to TypeScript's lim
 Every alias of `@rbxts/compiler-types/types/typeUtils.d.ts` gives TypeScript's answer. The types a
 program writes are checked whether it uses them or not: the bounds of their arguments, the keys
 they ask for, and the order of a tuple's elements. Interfaces must fit what they extend, their
-declarations must agree, and properties must fit the index signatures beside them. Generic functions
+declarations must agree, and properties must fit the index signatures beside them, also the static ones of a
+class, with what it inherits and what a namespace of its name exports. A class does not see its type parameters in static members
+and in the names of its members. Generic functions
 and classes can be passed on (`compose(identity, list)` is generic itself), and `A extends [unknown, ...unknown[]]` gives a tuple.
 With `skipLibCheck` a declaration file may name types that are not there. Values of such a type can be used for anything, as
 in roblox-ts, which only refuses those of type `any` itself, and declarations keep the name.
