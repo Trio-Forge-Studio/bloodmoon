@@ -8,7 +8,8 @@ pub struct Config {
     pub options: Map<str, Setting>
     /// The root files, in the order TypeScript lists them.
     pub files: Vec<str> = []
-    /// The JavaScript among them, which `allowJs` takes.
+    /// Those among them whose names roblox-ts does not turn into others: JavaScript, which `allowJs` takes, and
+    /// `.mts` and `.cts`.
     pub scripts: Vec<str> = []
     /// roblox-ts's own options, under `rbxts`, those of the file itself last.
     pub rbxts: Vec<(str, std.json.Value)> = []
@@ -529,11 +530,13 @@ priv fn gather(dir: str, wanted: Vec<Vec<str>>, refused: Vec<Vec<str>>, scripts:
     for n in names {
         let kind = source_ext(n)
         if kind == "" && scripts { kind = script_ext(n) }
+        if kind == "" { kind = module_ext(n) }
         if kind == "" { continue }
-        // `a.ts` hides `a.tsx`, and both hide `a.d.ts`.
+        // `a.ts` hides `a.tsx`, and both hide `a.d.ts` and `a.js`, but none whose name says which kind of module it is.
         let stem = n[0..n.len() - kind.len()].clone()
-        if kind != ".ts" && names.contains("$stem.ts") { continue }
-        if kind != ".ts" && kind != ".tsx" && names.contains("$stem.tsx") { continue }
+        let is_apart = kind is ".mjs" | ".cjs" | ".mts" | ".cts"
+        if !is_apart && kind != ".ts" && names.contains("$stem.ts") { continue }
+        if !is_apart && kind != ".ts" && kind != ".tsx" && names.contains("$stem.tsx") { continue }
         let parts = rojo.parts_of(rojo.join(dir, n))
         if is_refused(refused, parts) { continue }
         for i in 0..wanted.len() {
@@ -571,8 +574,21 @@ pub fn source_ext(name: str) -> str {
     ""
 }
 
-/// `.js` or `.jsx`, or "".
-pub fn script_ext(name: str) -> str { if name.ends_with(".js") { ".js" } else if name.ends_with(".jsx") { ".jsx" } else { "" } }
+/// `.js` and the like when the file is JavaScript, or "".
+pub fn script_ext(name: str) -> str {
+    for e in [".js", ".jsx", ".mjs", ".cjs"] {
+        if name.ends_with(e) { return e.clone() }
+    }
+    ""
+}
+
+/// `.mts` or `.cts` when the file is a source of that kind, or "".
+pub fn module_ext(name: str) -> str {
+    for e in [".mts", ".cts"] {
+        if name.ends_with(e) && !name.ends_with(".d$e") { return e.clone() }
+    }
+    ""
+}
 
 /// Whether JavaScript is a part of the project.
 pub fn Config.takes_scripts(c: Config) -> bool { c.is_on("allowJs") || (c.is_on("checkJs") && !c.is_off("allowJs")) }
