@@ -1,0 +1,89 @@
+namespace check
+
+// Whether two types are the very same is asked in TypeScript by comparing two functions:
+//
+//     (<F>() => F extends X ? 1 : 2) extends (<F>() => F extends Y ? 1 : 2)
+//
+// `WritablePropertyNames` asks it of every property of a class. The whole way takes the one function's `F` for the
+// other's, fills in what the first returns and compares two conditional types that wait. These fit when what they
+// compare with is identical, and that is all there is to it for functions like these. So it is asked directly.
+
+/// A function type that takes nothing and only asks whether its type parameter extends something.
+@derive(Copy)
+pub struct Question {
+    /// The node of its conditional type.
+    pub cond: u32
+    /// Its type parameter.
+    pub param: u32
+    /// What it returns where it does extend that, and where not: two literals.
+    pub yes: u32
+    pub no: u32
+}
+
+/// Whether the function `have` fits `want` where both only ask a question, or nothing where the whole way has to tell.
+pub fn Checker.asked_directly(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, want: u32) -> Option<bool> {
+    if rel != Rel.Assign { return .None }
+    // Deep in another comparison it could be cut short for the depth, or for the length of it.
+    if c.r.now.from.len() > 1 || c.r.now.to.len() > 1 || c.r.now.left <= 0 { return .None }
+    let .Some(mine) = c.question_of(a, have) else { return .None }
+    let .Some(theirs) = c.question_of(a, want) else { return .None }
+    // Of one written function there may be two instances, which are compared by what was filled in.
+    if mine.cond == theirs.cond || mine.param == theirs.param { return .None }
+    if mine.yes != theirs.yes || mine.no != theirs.no { return .None }
+    let .Some(x) = c.compared_with(a, have, mine.cond) else { return .None }
+    let .Some(y) = c.compared_with(a, want, theirs.cond) else { return .None }
+    let fits = c.identical(a, x, y)
+    // The whole way takes this much from what one comparison may remember, by count, and a few times up to 20. That is
+    // nothing beside the two million there are: a question is the first thing its comparison asks, so there is one for
+    // each signature that is written. Later comparisons have less by an eighth of all that is remembered.
+    let took: i64 = if fits { 4 } else { 5 }
+    c.r.now.left -= took
+    c.r.spared += took
+    .Some(fits)
+}
+
+/// What the signature `sig` asks, when it only asks a question.
+pub fn Checker.question_of(mut c: Checker, a: syntax.Ast, sig: u32) -> Option<Question> {
+    let node = c.t.sigs[sig].node
+    // Nearly all that come here take something, or have no type parameter.
+    let is_plain = c.t.sigs[sig].params.len() == 0 && c.t.sigs[sig].type_params.len() == 1 && c.t.sigs[sig].this_ty is .None && c.t.sigs[sig].guard is .None
+    if !is_plain || c.t.sigs[sig].parts.len() > 0 { return .None }
+    let asks: Option<Question> = .None
+    if c.ops.questions.lookup(node) is .Some(known) {
+        asks = known
+    } else {
+        asks = c.question_at(a, node)
+        c.ops.questions.insert(node, asks)
+    }
+    let .Some(q) = asks else { return .None }
+    // Another in its place has a bound of its own.
+    if c.t.sigs[sig].type_params[0] == q.param { asks } else { .None }
+}
+
+/// The same by what is written at `node`: `<F>() => F extends X ? 1 : 2`.
+priv fn Checker.question_at(mut c: Checker, a: syntax.Ast, node: u32) -> Option<Question> {
+    let .Func { kind: .Type, type_params, params, ret: .Some(ret), .. } = a.nodes[node].data else { return .None }
+    let formal = a.list(type_params).to_vec()
+    if formal.len() != 1 || params.len() > 0 { return .None }
+    let .TypeParam { bound: .None, fallback: .None, is_const: false, .. } = a.nodes[formal[0]].data else { return .None }
+    let cond = ret
+    while a.nodes[cond].data is .TParen(inner) { cond = inner }
+    let .TCond { bound, yes, no, .. } = a.nodes[cond].data else { return .None }
+    let param = c.type_param(a, formal[0])
+    let root = c.cond_root(a, cond)
+    // What it checks is its type parameter, which is nowhere else.
+    if root.check != param || root.infers.len() > 0 || c.outer_params(a, bound).contains(param) { return .None }
+    let first = c.written(a, yes)
+    let second = c.written(a, no)
+    if first == second || !c.t.is_plain_literal(first) || !c.t.is_plain_literal(second) { return .None }
+    .Some(Question { cond, param, yes: first, no: second })
+}
+
+priv fn Types.is_plain_literal(t: Types, ty: u32) -> bool { t.kinds[ty] is .StrLit { fresh: false, .. } | .NumLit { fresh: false, .. } | .BoolLit { fresh: false, .. } }
+
+/// What the question at `cond`, which `sig` returns, compares with once everything is filled in.
+priv fn Checker.compared_with(mut c: Checker, a: syntax.Ast, sig: u32, cond: u32) -> Option<u32> {
+    let ret = c.ret_or_any(a, sig)
+    if !(c.t.kinds[ret] is .Cond { node, .. } && node == cond) { return .None }
+    .Some(c.compared(a, ret).1)
+}

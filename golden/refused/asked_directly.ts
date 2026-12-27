@@ -1,0 +1,121 @@
+type Same<X, Y> = (<F>() => F extends X ? 1 : 2) extends <F>() => F extends Y ? 1 : 2 ? "same" : "other";
+interface Thing { a: number; readonly b: string; c?: boolean; readonly d?: string; e(): void; readonly f: () => void; readonly on: RBXScriptSignal; g: any; readonly h: any; i: never; readonly j: never; k: "x" | "y"; readonly l: "x" | "y"; m: undefined }
+type Write<T> = { -readonly [K in keyof T]: T[K] };
+type One<T, K extends keyof T> = { [Q in K]: T[K] };
+type Open<T, K extends keyof T> = { -readonly [Q in K]: T[K] };
+type Marks<T> = { [K in keyof T]-?: Same<One<T, K>, Open<T, K>> };
+type Names<T> = { [K in keyof T]-?: T[K] extends Callback ? never : (<F>() => F extends { [Q in K]: T[K] } ? 1 : 2) extends <F>() => F extends { -readonly [Q in K]: T[K] } ? 1 : 2 ? K : never }[keyof T];
+declare class Kept { get only(): number; get both(): number; set both(value: number); set last(value: number); static readonly fixed: number }
+interface ByText { [key: string]: number }
+interface ByTextOnly { readonly [key: string]: number }
+interface Wide { x: number; y: { z: string } }
+interface Alike { x: number; y: { z: string } }
+declare const thing: Thing;
+// ---
+const a: Marks<Thing>["a"] = 0;
+const a: Marks<Thing>["b"] = 0;
+const a: Marks<Thing>["c"] = 0;
+const a: Marks<Thing>["d"] = 0;
+const a: Marks<Thing>["e"] = 0;
+const a: Marks<Thing>["f"] = 0;
+const a: Marks<Thing>["on"] = 0;
+const a: Marks<Thing>["g"] = 0;
+const a: Marks<Thing>["h"] = 0;
+const a: Marks<Thing>["i"] = 0;
+const a: Marks<Thing>["j"] = 0;
+const a: Marks<Thing>["k"] = 0;
+const a: Marks<Thing>["l"] = 0;
+const a: Marks<Thing>["m"] = 0;
+const a: Marks<Kept>["only"] = 0;
+const a: Marks<Kept>["both"] = 0;
+const a: Marks<Kept>["last"] = 0;
+const a: Marks<typeof Kept>["fixed"] = 0;
+const a: Marks<ByText>[string] = 0;
+const a: Marks<ByTextOnly>[string] = 0;
+const a: Names<Thing> = 0;
+const a: Names<Kept> = 0;
+const a: Names<Frame> = 0;
+const a: Names<Readonly<Thing>> = 0;
+const a: Names<Write<Thing>> = 0;
+const a: Names<Partial<Thing>> = 0;
+const a: Names<ByTextOnly> = 0;
+const a: Same<Thing, Write<Thing>> = 0;
+const a: Same<Thing, Thing> = 0;
+const a: Same<Wide, Alike> = 0;
+const a: Same<{ x: 1 }, { readonly x: 1 }> = 0;
+const a: Same<{ x: 1 }, { x?: 1 }> = 0;
+const a: Same<{ x: 1 | undefined }, { x?: 1 }> = 0;
+const a: Same<{ x: 1; y: 2 }, { y: 2; x: 1 }> = 0;
+const a: Same<{ x: 1 } & { y: 2 }, { x: 1; y: 2 }> = 0;
+const a: Same<{ x: any }, { x: unknown }> = 0;
+const a: Same<{ x: any }, { x: number }> = 0;
+const a: Same<{ x: never }, { x: any }> = 0;
+const a: Same<{ x(): void }, { x: () => void }> = 0;
+const a: Same<{ [key: string]: 1 }, { readonly [key: string]: 1 }> = 0;
+const a: Same<{ [key: string]: 1 }, { [key: number]: 1 }> = 0;
+const a: Same<any, unknown> = 0;
+const a: Same<any, any> = 0;
+const a: Same<any, 1> = 0;
+const a: Same<never, any> = 0;
+const a: Same<never, never> = 0;
+const a: Same<unknown, {}> = 0;
+const a: Same<1 | 2, 2 | 1> = 0;
+const a: Same<1 | 2, 1> = 0;
+const a: Same<boolean, true | false> = 0;
+const a: Same<string, "a"> = 0;
+const a: Same<string[], Array<string>> = 0;
+const a: Same<string[], readonly string[]> = 0;
+const a: Same<[1, 2], [1, 2?]> = 0;
+const a: Same<[1, 2], readonly [1, 2]> = 0;
+const a: Same<(x: 1) => 2, (y: 1) => 2> = 0;
+const a: Same<(x: 1) => 2, (x: 1 | 2) => 2> = 0;
+const a: Same<<T>(x: T) => T, <U>(x: U) => U> = 0;
+function f<T>(v: T) { const a: Same<T, T> = 0; }
+function f<T, U>(v: T, u: U) { const a: Same<T, U> = 0; }
+function f<T extends Thing>(v: T) { const a: Same<T["a"], number> = 0; }
+function f<T, K extends keyof T>(v: T, k: K) { const a: Same<{ [Q in K]: T[K] }, { -readonly [Q in K]: T[K] }> = 0; }
+type A = (<F>() => F extends 1 ? "yes" : "no") extends <F>() => F extends 1 ? "yes" : "no" ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F extends 1 ? true : false) extends <F>() => F extends 1 ? true : false ? "same" : "other"; const a: A = 0;
+type A = (<F>() => (F extends (1) ? 1 : 2)) extends <F>() => ((F) extends 1 ? 1 : 2) ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F extends 1 ? 1 : 2) extends <F>() => F extends 1 ? 2 : 1 ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F extends 1 ? 1 : 2) extends <F>() => F extends 1 ? 1 : 3 ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F extends 1 ? 1 : 2) extends <F>() => F extends 2 ? 1 | 2 : 1 | 2 ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F extends 1 ? 1 : 1) extends <F>() => F extends 2 ? 1 : 1 ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F extends 1 ? 1 : 2) extends <F>() => F extends 2 ? number : number ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F extends 1 ? 1 : 2) extends <F>() => F extends 2 ? 1 : number ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F extends 1 ? F : 2) extends <F>() => F extends 1 ? F : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F extends 1 ? 1 : never) extends <F>() => F extends 2 ? 1 : never ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F extends { x: F } ? 1 : 2) extends <F>() => F extends { x: F } ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F extends { x: F } ? 1 : 2) extends <F>() => F extends { x: 1 } ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F extends (infer U)[] ? 1 : 2) extends <F>() => F extends (infer V)[] ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F[] extends 1[] ? 1 : 2) extends <F>() => F[] extends 1[] ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F>() => 1 extends F ? 1 : 2) extends <F>() => 1 extends F ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F>(x: F) => F extends 1 ? 1 : 2) extends <F>(x: F) => F extends 1 ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F>(x: 1) => F extends 1 ? 1 : 2) extends <F>() => F extends 1 ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F>(this: F) => F extends 1 ? 1 : 2) extends <F>() => F extends 1 ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F, G>() => F extends 1 ? 1 : 2) extends <F, G>() => F extends 1 ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F, G>() => F extends 1 ? 1 : 2) extends <F>() => F extends 2 ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F extends string>() => F extends "a" ? 1 : 2) extends <F extends string>() => F extends "a" ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F extends string>() => F extends "a" ? 1 : 2) extends <F>() => F extends "a" ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F>() => F extends "a" ? 1 : 2) extends <F extends string>() => F extends "a" ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F extends string>() => F extends string ? 1 : 2) extends <F>() => F extends string ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<F = 1>() => F extends 1 ? 1 : 2) extends <F = 2>() => F extends 1 ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (<const F>() => F extends 1 ? 1 : 2) extends <const F>() => F extends 1 ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (new <F>() => F extends 1 ? 1 : 2) extends new <F>() => F extends 1 ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (new <F>() => F extends 1 ? 1 : 2) extends new <F>() => F extends 2 ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = { <F>(): F extends 1 ? 1 : 2; x: 1 } extends <F>() => F extends 1 ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = { m<F>(): F extends 1 ? 1 : 2 } extends { m<F>(): F extends 1 ? 1 : 2 } ? "same" : "other"; const a: A = 0;
+type A = { m: <F>() => F extends 1 ? 1 : 2 } extends { m: <F>() => F extends 2 ? 1 : 2 } ? "same" : "other"; const a: A = 0;
+type A = { m: { m: <F>() => F extends 1 ? 1 : 2 } } extends { m: { m: <F>() => F extends 1 ? 1 : 2 } } ? "same" : "other"; const a: A = 0;
+type A = (<F>() => <G>() => G extends 1 ? 1 : 2) extends <F>() => <G>() => G extends 1 ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = (() => <F>() => F extends 1 ? 1 : 2) extends () => <F>() => F extends 2 ? 1 : 2 ? "same" : "other"; const a: A = 0;
+type A = ((x: <F>() => F extends 1 ? 1 : 2) => void) extends (x: <F>() => F extends 2 ? 1 : 2) => void ? "same" : "other"; const a: A = 0;
+type Fn<X> = <F>() => F extends X ? 1 : 2; const a: Fn<1> extends Fn<1> ? "same" : "other" = 0;
+type Fn<X> = <F>() => F extends X ? 1 : 2; const a: Fn<1> extends Fn<2> ? "same" : "other" = 0;
+type Fn<X> = <F>() => F extends X ? 1 : 2; const a: Fn<any> extends Fn<1> ? "same" : "other" = 0;
+type Ask<F, X> = F extends X ? 1 : 2; type A = (<F>() => Ask<F, 1>) extends <F>() => Ask<F, 2> ? "same" : "other"; const a: A = 0;
+type A = (<F>() => 1 extends 1 ? 1 : 2) extends <F>() => F extends 1 ? 1 : 2 ? "same" : "other"; const a: A = 0;
+declare let one: <F>() => F extends 1 ? 1 : 2; declare let two: <F>() => F extends 2 ? 1 : 2; one = two;
+declare let one: <F>() => F extends { a: 1 } ? 1 : 2; declare let two: <F>() => F extends { readonly a: 1 } ? 1 : 2; one = two;
+declare let one: <F>() => F extends 1 ? 1 : 2; declare let two: <F>() => F extends 2 ? 1 : 2; const both = [one, two]; const a: typeof both = 0;
+declare let one: <F>() => F extends 1 ? 1 : 2; declare let two: <F>() => F extends 1 ? 1 : 2; const both = [one, two]; const a: typeof both = 0;

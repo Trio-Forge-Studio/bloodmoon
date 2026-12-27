@@ -1,0 +1,46 @@
+namespace check
+
+/// Whether the function type written as `text` is one that only asks a question.
+priv fn only_asks(text: str) -> bool fails { syntax.Syntax } {
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", "declare let it: $text;\n")?
+    let c = start(a)
+    let sym = c.b.files[0].values.lookup("it") ?? NO_SYM
+    if sym == NO_SYM { return false }
+    let ty = c.symbol_type(a, sym)
+    let calls = c.calls_of(a, ty)
+    calls.len() == 1 && c.question_of(a, calls[0]) is .Some(_)
+}
+
+test "a function that only asks whether its type parameter extends something is known as one" {
+    assert only_asks("<F>() => F extends 1 ? 1 : 2")?
+    assert only_asks("<F>() => ((F) extends (1) ? true : false)")?
+    assert only_asks("<F>() => F extends { readonly a: any } ? 'yes' : 'no'")?
+    assert only_asks("<F>() => F extends <G>(x: G) => G ? 1 : 2")?
+}
+
+test "one that takes something, or says more, is not" {
+    // Its parameters.
+    assert !only_asks("<F>(x: F) => F extends 1 ? 1 : 2")?
+    assert !only_asks("<F>(x?: 1) => F extends 1 ? 1 : 2")?
+    assert !only_asks("<F>(this: 1) => F extends 1 ? 1 : 2")?
+    // Its type parameters.
+    assert !only_asks("<F, G>() => F extends 1 ? 1 : 2")?
+    assert !only_asks("<F extends 1>() => F extends 1 ? 1 : 2")?
+    assert !only_asks("<F = 1>() => F extends 1 ? 1 : 2")?
+    assert !only_asks("<const F>() => F extends 1 ? 1 : 2")?
+    assert !only_asks("() => 1 extends 1 ? 1 : 2")?
+    // What it checks.
+    assert !only_asks("<F>() => 1 extends F ? 1 : 2")?
+    assert !only_asks("<F>() => F[] extends 1[] ? 1 : 2")?
+    // What it compares with.
+    assert !only_asks("<F>() => F extends { a: F } ? 1 : 2")?
+    assert !only_asks("<F>() => F extends (infer G)[] ? 1 : 2")?
+    // What it returns.
+    assert !only_asks("<F>() => F extends 1 ? 1 : 1")?
+    assert !only_asks("<F>() => F extends 1 ? F : 2")?
+    assert !only_asks("<F>() => F extends 1 ? 1 : never")?
+    assert !only_asks("<F>() => F extends 1 ? 1 : number")?
+    assert !only_asks("<F>() => F extends 1 ? 1 : 2 | 3")?
+    assert !only_asks("<F>() => F extends 1 ? 1 : F extends 2 ? 1 : 2")?
+    assert !only_asks("<F>() => 1")?
+}
