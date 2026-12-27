@@ -30,7 +30,42 @@ local function texts(held)
 	end
 	return { held.a, held.b }
 end
+local function more(x, u)
+	if x == nil then
+		x = 1
+	end
+	if x == nil then
+		x = 2
+	end
+	if x == nil then
+		x = 3
+	end
+	x -= 1
+	x -= 1
+	x -= 1
+	x += 1
+	x += 1
+	x += 1
+	x -= 1
+	u += 1
+	u += 1
+	local _original = x
+	x += 1
+	local _original_1 = x
+	x -= 1
+	local _original_2 = x
+	x += 1
+	if x == nil then
+		x = 9
+	end
+	local _exp = x
+	if x ~= 0 and x == x and x then
+		x = 0
+	end
+	return { _original, _original_1, _original_2, _exp, x, x, u }
+end
 return {
 	numbers = numbers,
 	texts = texts,
+	more = more,
 }

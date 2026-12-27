@@ -17,3 +17,19 @@ export function texts(held: { a?: string; b: string }) {
 	held.a! ??= "d";
 	return [held.a, held.b];
 }
+
+export function more(x: number | undefined, u: unknown) {
+	(x satisfies unknown) ??= 1;
+	(x as unknown) ??= 2;
+	x! ??= 3;
+	(x satisfies unknown) -= 1;
+	(x as number) -= 1;
+	x! -= 1;
+	(x satisfies unknown)++;
+	(x as number)++;
+	x!++;
+	--(x! satisfies number);
+	(u as number) += 1;
+	(u as number)++;
+	return [(x satisfies unknown)++, (x as number)--, x!++, ((x satisfies unknown) ??= 9), ((x satisfies unknown) &&= 0), x, u];
+}

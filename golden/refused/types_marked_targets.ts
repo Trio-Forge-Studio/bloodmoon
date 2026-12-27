@@ -22,3 +22,10 @@ for (n! of [undefined]) {}
 (u satisfies unknown) += 1;
 (n satisfies unknown) ??= "a";
 function g<T>(x: T) { x! = undefined; }
+u!++;
+u! -= 1;
+(u satisfies unknown)++;
+(o.b satisfies unknown) += 1;
+(o.b satisfies unknown)! += 1;
+o.b! ??= 1;
+(o.b satisfies unknown)++;
