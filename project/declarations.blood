@@ -46,7 +46,7 @@ priv fn declarations_under(c: Config, root: str, path: str) -> str {
 }
 
 /// How file `at` calls modules in its declarations.
-pub fn naming(c: Config, p: Program, r: Router, at: u64) -> dts.Naming { dts.Naming { modules: other_names(c, p, r, at), by_place: c.text("baseUrl") != "" || c.has("paths"), has_roots: c.has("rootDirs"), dir: c.dir.clone() } }
+pub fn naming(c: Config, p: Program, r: Router, at: u64) -> dts.Naming { dts.Naming { modules: other_names(c, p, r, at), by_place: c.text("baseUrl") != "" || c.has("paths"), roots: c.list("rootDirs"), has_odd_paths: has_odd_paths(c), dir: c.dir.clone() } }
 
 /// What file `at` calls its modules in its declarations. Those who read them do not have the
 /// project's `baseUrl` and `paths`, so with either every module of the project goes by its place. `r` knows where that is.
@@ -121,6 +121,62 @@ pub fn name_packages(mut a: syntax.Ast, modules: str, copies: Map<str, Vec<str>>
     }
 }
 
+/// What a file can end with that a module name may leave out.
+const LEFT_OUT: [str; 6] = [".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json"]
+
+/// Whether `paths` has a name that is a place, or leads to a file by its ending.
+priv fn has_odd_paths(c: Config) -> bool { Finder.new(c).paths.any({ m => m.pattern.starts_with(".") || m.to.any({ t => LEFT_OUT.any({ e => t.ends_with(e) }) }) }) }
+
+/// Notes of each file of the project what its `paths`, or else its `baseUrl`, call it, and the folder of the
+/// nearest `package.json`. Between a file in the project's folder and one outside, TypeScript uses these names.
+pub fn name_sources(mut a: syntax.Ast, c: Config) needs { std.sys.Fs } {
+    if c.text("baseUrl") == "" && !c.has("paths") { return }
+    let paths = Finder.new(c).paths
+    let packages: Map<str, str> = Map.new()
+    for f in mut a.files {
+        if f.path.contains("/node_modules/") || !rojo.is_absolute(f.path) { continue }
+        f.package = nearest_package(rojo.parent(f.path), mut packages)
+        f.module_name = mapped_name(c, paths, f.path)
+    }
+}
+
+/// The folder at or above `dir` that has a `package.json`, or "".
+priv fn nearest_package(dir: str, mut known: Map<str, str>) -> str needs { std.sys.Fs } {
+    if known.lookup(dir) is .Some(before) { return before }
+    let up = rojo.parent(dir)
+    let found = if rojo.is_file(rojo.join(dir, "package.json")) { dir.clone() } else if up == dir { "" } else { nearest_package(up, mut known) }
+    known.insert(dir.clone(), found.clone())
+    found
+}
+
+/// What `paths` call the file at `path`, or else its place from `baseUrl`. "" when neither gives a name that is no place.
+priv fn mapped_name(c: Config, paths: Vec<Mapped>, path: str) -> str needs { std.sys.Fs } {
+    let whole = path[0..path.len() - source_ext(path).len()].clone()
+    let short = if whole.ends_with("/index") { rojo.parent(whole) } else { whole.clone() }
+    // A file with the folder's name is what the short name would mean.
+    let names: Vec<str> = [whole.clone()]
+    if short == whole || !LEFT_OUT.any({ e => rojo.is_file("$short$e") }) { names = [short.clone(), whole.clone()] }
+    for m in paths {
+        for to in m.to {
+            let star = to.find("*") catch { NotFound { .. } => {
+                if names.contains(to) { return m.pattern.clone() }
+                continue
+            } }
+            let before = to[0..star].clone()
+            let after = to[star + 1..].clone()
+            for name in names {
+                if name.len() < before.len() + after.len() || !name.starts_with(before) || !name.ends_with(after) { continue }
+                let middle = name[before.len()..name.len() - after.len()].clone()
+                let at = m.pattern.find("*") ?? m.pattern.len()
+                return "${m.pattern[0..at]}$middle${m.pattern[std.num.min(at + 1, m.pattern.len())..]}"
+            }
+        }
+    }
+    if c.text("baseUrl") == "" { return "" }
+    let near = rojo.relative(c.text("baseUrl"), short)
+    if near.starts_with(".") { "" } else { near }
+}
+
 /// What the project calls the file at `path` of a package. A name that goes through the packages of
 /// another package has `/node_modules/` in it. "" when Bloodmoon does not know.
 priv fn package_name(path: str, modules: str, mut abouts: Map<str, std.json.Value>) -> str needs { std.sys.Fs } {
@@ -145,7 +201,7 @@ priv fn package_name(path: str, modules: str, mut abouts: Map<str, std.json.Valu
     if stem.ends_with("/index") {
         let folder = rojo.parent(stem)
         // A file with the folder's name is what that name would mean.
-        if ![".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json"].any({ e => rojo.is_file("$folder$e") }) { stem = folder }
+        if !LEFT_OUT.any({ e => rojo.is_file("$folder$e") }) { stem = folder }
     }
     rojo.relative(modules, stem)
 }
