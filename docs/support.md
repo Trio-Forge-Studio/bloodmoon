@@ -162,15 +162,10 @@ surprising, Bloodmoon does the same, since its output is defined as roblox-ts's.
 exceptions are a few programs on which roblox-ts crashes or writes Luau that does not load;
 Bloodmoon refuses those.
 
-- To be fixed: in a `.d.ts` file, a union nobody wrote can have its members in another order.
-  TypeScript puts them in the order it first met each type anywhere in the program, and Bloodmoon
-  still meets a few at another moment, mostly those of the `@rbxts/types` library. The members are
-  the same, and so is what the type means. `node oracle/order.mjs --compare` counts such unions and
-  names the first moment where the two part.
-- To be fixed with it: that order can reach the Luau of another project through Flamework, which
-  writes a guard from the members of a union as it meets them: `t.literalList({ "try", "catch" })`
-  or `t.union(...)`. A guard made from the `.d.ts` file of a package that Bloodmoon built can then
-  list them in another order. It accepts the same values.
+- On purpose: the members of a union have the fixed order of TypeScript 7.1, where roblox-ts on TypeScript 5.9.3 has the order in
+  which it met the types. It shows in messages, in `.d.ts` files, and in the lists and guards that Flamework writes. The members are
+  the same, and so is what the type means. For packed data it matters:
+  [`flamework.md`](flamework.md#the-order-of-lists) says how.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
@@ -236,11 +231,10 @@ Bloodmoon refuses those.
   `--watch`. Bloodmoon knows which files settled such an order, and makes every file again when two of them change places. The
   imports that Flamework adds count as well.
 
-## From 0.1.0-alpha.9 on: TypeScript 7.1
+## TypeScript 7.1
 
-Bloodmoon will then judge as TypeScript 7.1.2 does, and write the Luau that roblox-ts writes on TypeScript 6.0.3, the last
-one it can run on. Until then nothing of this holds, and TypeScript 5.9.3 decides. These are the places where Bloodmoon will
-not follow 7.1.2, on purpose:
+Up to 0.1.0-alpha.8 Bloodmoon follows TypeScript 5.9.3. A later version finds the errors of TypeScript 7.1.2, and writes the Luau that
+roblox-ts writes on TypeScript 6.0.3, the last one it can run on. These are the places where it does not follow 7.1.2, on purpose:
 
 - **Settings**: those that roblox-ts needs or its projects use keep their meaning, also where 7.1.2 dropped them, such as
   `baseUrl`, `downlevelIteration` and `"moduleResolution": "Node"`. What a project does not say is what it was in 5.9.3.
@@ -253,7 +247,7 @@ not follow 7.1.2, on purpose:
 - **Silent faults**: any other rule of 7 that would give wrong Luau without a word stays as in 5.9.3.
 - **Flamework's guards**: a guard takes every value it took before. Where that can't be, the build says so.
 
-TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon will do as it does, with its errors. What to write instead:
+TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon does as it does, with its errors. What to write instead:
 
 - A class as the whole body of an `if` or a loop (TS1156): put it in braces, `if (x) { class C {} }`.
 - A property given to a function of a namespace, `N.f.count = 1` (TS2339): use a variable of its own. Luau can't keep a property
