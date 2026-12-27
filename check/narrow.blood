@@ -189,7 +189,7 @@ priv fn Checker.by_equality(mut c: Checker, a: syntax.Ast, ty: u32, value: u32, 
             if c.t.is_object(value) { return NON_PRIMITIVE }
         }
         for p in c.t.parts(ty) {
-            if c.overlaps(a, p, value) { kept.push(p) }
+            if (loose && are_converted(p, value)) || c.overlaps(a, p, value) { kept.push(p) }
         }
         // A union that loses nothing keeps its name.
         return c.with_literals_of(if kept == c.t.parts(ty) { ty } else { c.t.union(kept) }, value)
@@ -200,6 +200,9 @@ priv fn Checker.by_equality(mut c: Checker, a: syntax.Ast, ty: u32, value: u32, 
     }
     if kept == c.t.parts(ty) { ty } else { c.t.union(kept) }
 }
+
+/// Whether `==` converts one of a `ty` and a `value` before it compares them.
+priv fn are_converted(ty: u32, value: u32) -> bool { (ty == STR || ty == NUM || (ty >= FRESH_FALSE && ty <= TRUE)) && (value == STR || value == NUM || value == BOOL) }
 
 /// Whether `ty` is only primitives and `object`.
 priv fn Checker.is_all_plain(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
@@ -334,6 +337,7 @@ priv fn Checker.by_type_name(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
         "number" => c.by_implied(a, ty, NUM, TYPEOF_NUMBER)
         "bigint" => c.by_implied(a, ty, BIGINT, TYPEOF_BIGINT)
         "boolean" => c.by_implied(a, ty, BOOL, TYPEOF_BOOLEAN)
+        "symbol" => c.by_implied(a, ty, SYMBOL, TYPEOF_SYMBOL)
         "undefined" => c.by_implied(a, ty, UNDEFINED, IS_UNDEFINED)
         "object" => {
             if c.t.is_any(ty) { return ty }
@@ -347,7 +351,7 @@ priv fn Checker.by_type_name(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
             if sym == NO_SYM { return c.with_fact(a, ty, TYPEOF_FUNCTION) }
             c.by_implied(a, ty, c.t.reference(sym, "Function", []), TYPEOF_FUNCTION)
         }
-        _ => c.with_fact(a, ty, typeof_fact(name))
+        _ => c.by_implied(a, ty, NON_PRIMITIVE, TYPEOF_HOST)
     }
 }
 
