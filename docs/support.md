@@ -18,7 +18,8 @@ decorators, `instanceof` and `in`, mixins, and classes inside generic functions.
 have to extend another, and fields without a value. A field without a type takes what its
 constructor or a static block leaves in it. Fields and methods whose names are only known at run time
 act as an index signature. A declared class can be a function as well. A function can have properties
-that assignments next to it declare, as `f.count = 0`. As with roblox-ts, that stops when it runs: Luau cannot index a function.
+that assignments next to it declare, as `f.count = 0`, also under a constant key: `f[key] = 0`, where `key` is a name for a
+text, a number, a member of an enum or a `unique symbol`. As with roblox-ts, that stops when it runs: Luau cannot index a function.
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, also of what a package exports, `paths`,
 `rootDirs` and `rbxts`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps) and by the
@@ -82,7 +83,9 @@ types and guards, `in` and `out` marks, recursive aliases up to TypeScript's lim
 Every alias of `@rbxts/compiler-types/types/typeUtils.d.ts` gives TypeScript's answer. The types a
 program writes are checked whether it uses them or not: the bounds of their arguments, the keys
 they ask for, and the order of a tuple's elements. Interfaces must fit what they extend, their
-declarations must agree, and properties must fit the index signatures beside them. Generic functions
+declarations must agree, and properties must fit the index signatures beside them, also the static ones of a
+class, with what it inherits and what a namespace of its name exports. A class does not see its type parameters in static members
+and in the names of its members. Generic functions
 and classes can be passed on (`compose(identity, list)` is generic itself), and `A extends [unknown, ...unknown[]]` gives a tuple.
 With `skipLibCheck` a declaration file may name types that are not there. Values of such a type can be used for anything, as
 in roblox-ts, which only refuses those of type `any` itself, and declarations keep the name.
@@ -128,7 +131,9 @@ Without `experimentalDecorators` a decorator is refused, as Roblox's declaration
 newer ones, and so is `new.target`, on which roblox-ts fails.
 
 `as const` and `satisfies` keep and check what TypeScript does. `bigint` works as a type, without its literals. Symbols work as values and as
-computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. An object
+computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. Any expression may name a member of a class or
+an object, with `this`, `super` and `yield` where TypeScript takes them; as in TypeScript, a class has a member to ask for only by a
+variable, a property or a literal in the brackets, not by `[("a")]`. An object
 literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
 
 Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
@@ -199,7 +204,7 @@ Bloodmoon refuses those.
   gives what roblox-ts gives after the same edit, such as the order of `t.literal("b", "a")`, where
   its full build may have another.
 
-## From 0.1.0-alpha.8 on: TypeScript 7.1
+## From a later version on: TypeScript 7.1
 
 Bloodmoon will then judge as TypeScript 7.1.2 does, and write the Luau that roblox-ts writes on TypeScript 6.0.3, the last
 one it can run on. Until then nothing of this holds, and TypeScript 5.9.3 decides. These are the places where Bloodmoon will

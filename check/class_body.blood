@@ -11,6 +11,7 @@ pub fn Checker.class(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let ty = c.class_value(a, sym)
     if is_expr { c.compared_defaults(a, id) }
     if name is .Some(n) { c.node_ty[n] = ty }
+    if is_expr { c.yields_inside(a, id) }
     // What is in a class expression may ask for the variable that holds it.
     if !is_expr { c.class_inside(a, id) } else if c.fl.aside == 0 { c.wait(id) } else { c.fl.unread += 1 }
     ty
@@ -45,6 +46,7 @@ pub fn Checker.class_inside(mut c: Checker, a: syntax.Ast, id: u32) {
         c.untyped_setter(a, members, m)
         c.check_pair(a, members, m)
         c.closed_member(a, m, ambient)
+        if ambient && key_of(a, m) is .Some(key) { c.unnamed_key(a, key) }
         if ambient { c.untyped_member(a, m) } else { c.class_member(a, m, if is_static(a, m) { statics } else { own }) }
     }
     // What nothing asked for yet.
@@ -85,8 +87,8 @@ priv fn Checker.class_member(mut c: Checker, a: syntax.Ast, m: u32, shape: u32) 
     match a.nodes[m].data {
         .CField { key, ty, init, opt, .. } => {
             c.member_decorators(a, m)
+            c.unnamed_key(a, key)
             if a.nodes[key].data is .Computed(e) {
-                let _ = c.expr(a, e, .None)
                 // The class has no member for what is not even a name.
                 if ty is .None && init is .None && !is_name_taken(a, key) {
                     c.report(m, 7008, "Member '${shown(a, key)}' implicitly has an 'any' type.")
@@ -103,13 +105,13 @@ priv fn Checker.class_member(mut c: Checker, a: syntax.Ast, m: u32, shape: u32) 
         }
         .CMethod { key, func, .. } => {
             c.member_decorators(a, m)
-            if a.nodes[key].data is .Computed(e) { let _ = c.expr(a, e, .None) }
+            c.unnamed_key(a, key)
             c.member_body(a, func)
         }
         .Ctor { func, .. } => c.member_body(a, func)
         .Accessor { key, func, .. } => {
             c.member_decorators(a, m)
-            if a.nodes[key].data is .Computed(e) { let _ = c.expr(a, e, .None) }
+            c.unnamed_key(a, key)
             c.settle_member(a, shape, m)
             c.member_body(a, func)
         }
@@ -314,7 +316,7 @@ pub fn Checker.super_call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, a
     let ready = false
     let nested = a.nodes[home].data is .Ctor { func, .. } && func_of(a, id) != func
     if nested || !(a.nodes[home].data is .Ctor { .. }) {
-        c.report(callee, 2337, "Super calls are not permitted outside constructors or in nested functions inside constructors.")
+        if is_in_name(a, id) { c.report(callee, 2466, "'super' cannot be referenced in a computed property name.") } else { c.report(callee, 2337, "Super calls are not permitted outside constructors or in nested functions inside constructors.") }
     } else if a.nodes[whole].data is .Class { base: .Some(from), .. } {
         if c.class_base(a, c.b.of[whole]) is .Some(base) {
             c.node_ty[callee] = base.ctor

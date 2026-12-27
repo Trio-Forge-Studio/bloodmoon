@@ -503,38 +503,8 @@ priv fn Checker.own_index(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, by: 
     .None
 }
 
-/// Reports the static members of the class at `id` that do not fit its static index signatures.
-priv fn Checker.check_static_indexes(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
-    let all = c.class_indexes(a, sym, true)
-    if all.len() == 0 { return }
-    let .Class { members, .. } = a.nodes[id].data else { return }
-    for m in members {
-        let .Some(key) = key_of(a, m) else { continue }
-        if !is_static(a, m) { continue }
-        let .Some(name) = c.key_name(a, key) else { continue }
-        let .Some(p) = c.static_prop(a, sym, name) else { continue }
-        if p.decl != m { continue }
-        let by = c.key_type(p)
-        let held = c.own_type(p)
-        for i in all {
-            if c.key_applies(a, by, i.key) && !c.assignable(a, held, i.ty) { c.no_index_fit(a, m, p, held, i) }
-        }
-    }
-    for x in all {
-        for i in all {
-            if x.key == i.key || !c.key_applies(a, x.key, i.key) || c.assignable(a, x.ty, i.ty) { continue }
-            let at: Option<u32> = .None
-            for by in [i.key, x.key] {
-                for m in members {
-                    if a.nodes[m].data is .MIndex { key, is_static: true, .. } && c.t.parts(c.type_node(a, key)).contains(by) { at = .Some(m) }
-                }
-            }
-            if at is .Some(node) { c.report(node, 2413, "'${c.shown(a, x.key)}' index type '${c.shown(a, x.ty)}' is not assignable to '${c.shown(a, i.key)}' index type '${c.shown(a, i.ty)}'.") }
-        }
-    }
-}
-
-priv fn Checker.no_index_fit(mut c: Checker, a: syntax.Ast, node: u32, p: Prop, held: u32, i: Index) {
+/// Reports at `node` the property `p`, which holds `held` and does not fit the index signature `i`.
+pub fn Checker.no_index_fit(mut c: Checker, a: syntax.Ast, node: u32, p: Prop, held: u32, i: Index) {
     // A private name is no key.
     if p.name.starts_with("#") { return }
     c.report(node, 2411, "Property '${written_name(a, p)}' of type '${c.shown(a, held)}' is not assignable to '${c.shown(a, i.key)}' index type '${c.shown(a, i.ty)}'.")
@@ -580,7 +550,7 @@ priv fn Checker.check_indexes(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, 
                 }
                 if !known { at = whole }
             }
-            if at is .Some(node) { c.report(node, 2413, "'${c.shown(a, x.key)}' index type '${c.shown(a, x.ty)}' is not assignable to '${c.shown(a, i.key)}' index type '${c.shown(a, i.ty)}'.") }
+            if at is .Some(node) { c.no_index_in(a, node, x, i) }
         }
     }
 }
