@@ -2,57 +2,93 @@
 
 ## 0.1.0-alpha.9
 
+An error in the running game leads to your line of TypeScript. An extension for Visual Studio Code shows problems, what a build refuses
+and the Luau while you type. Tests that need the real Roblox run in Studio.
+
 ### New
 
-- **`bloodmoon trace` leads an error of the running game back to TypeScript:** paste what Studio, a log or the Error Report says, and
-  `ServerScriptService.server.shop:41` becomes `src/server/shop.ts:23`, in the whole trace. `--save` keeps the lines of a version that
-  you publish, for later.
-- **`--traces` has the game itself lead its errors back to TypeScript.** The build adds a folder `traces` to the output that goes into
-  `ServerScriptService`. It writes each error of the server once more as a warning, with its places in TypeScript, also for what an
-  `async` function raises. In Studio the client does the same, and with `--traces all` that of every player. No other file changes, and
-  a build without the option removes the folder.
-- **`bloodmoon test --roblox` runs specs in Roblox Studio**, for what only the real Roblox has: physics, a character, sizes on the screen. Begin
-  such a spec with `// @test-environment roblox`, or `roblox-player` when it needs a player. It is written like any other. This needs
-  Windows, and Studio logged in, and one start for all of them takes about a minute. Without `--roblox` they are skipped.
-- **`bloodmoon lsp`, a language server for editors.** While you type it shows the problems of `bloodmoon lint`, with a fix for those that
-  have one and a comment that turns the rule off for a line, and it formats as `bloodmoon fmt` does. Rules that need no types answer
-  within some milliseconds of a key, the others after a short pause. Type errors, hovers and completions stay with your editor's own
-  TypeScript. It also shows what a build refuses, without a build: what roblox-ts cannot compile, and what Bloodmoon does not support. In
-  a project with a transformer, some of that still shows only in a build. An extension for VS Code comes with it, in `vscode/`; it is not in the
-  Marketplace yet. It also shows the Luau of a file beside it, which changes while you type and follows the cursor.
-- `bloodmoon lint` has its first two rules about Roblox, as warnings: `bloodmoon/no-random-past-end` for `maps[math.random(0, maps.size())]`,
-  which is sometimes `undefined`, and `bloodmoon/no-find-abstract-class` for `FindFirstChildOfClass("BasePart")`, which never finds
-  anything.
-- `bloodmoon/no-key-press-while-typing`, as a warning, for a handler of `UserInputService.InputBegan` that waits for a key such as E and
-  also runs when the player types it in the chat.
-- `bloodmoon/no-stale-character`, as a warning, for a constant at the top of a file that keeps the first character of a player, which is
-  gone after the first respawn.
-- `bloodmoon/no-uncleared-player-map`, as a warning, for a `Map` or a `Set` of players on the server that keeps an entry for everybody who
-  ever joined.
-- **`bloodmoon lint` warns where the Luau does something else than your TypeScript says**, with `bloodmoon/no-miscompiled`. In some
-  places roblox-ts writes such Luau without an error, and Bloodmoon writes the same: a function that is used above its declaration is
-  nil there, `Fast.Name.upper()` fails where `Fast` is a `const enum`, `16` and `"16"` are two keys, and an exported `let` can be lost. Each
-  warning says what to write instead, and `--fix` does it where nothing can go wrong. `docs/lint.md` in the repository has the whole list.
+- **`bloodmoon trace` finds the line of TypeScript for an error in Roblox.** Paste what Studio, the developer console or the Error Report
+  says, and `ServerScriptService.server.shop:41` becomes `src/server/shop.ts:23`, in the whole trace. `--save` keeps the lines of a
+  version that you publish, and `--map` uses them later.
+- **`--traces` has the game show the lines itself.** The build adds a folder `traces` to the output that goes into
+  `ServerScriptService`. The game then prints each error once more as a warning, with its lines in TypeScript, also for what an `async` function
+  throws. It does so on the server, and in Studio also on the client. `--traces all` does it for every player too; that has not been tried
+  on a live server. No other file changes, and a build without the option removes the folder.
+- **`bloodmoon test --roblox` runs tests in Roblox Studio**, for what only the real Roblox has: physics, a character, the size of text.
+  Begin such a file with `// @test-environment roblox`, or `roblox-player` if it needs a player. The rest is written as usual. This needs
+  Windows, and Studio with your account logged in, and takes about a minute for all of them together. Without `--roblox` they are skipped.
+- **An extension for Visual Studio Code.** While you type, it shows the problems of `bloodmoon lint` with their fixes, and what a build
+  refuses: code that roblox-ts cannot compile, or that Bloodmoon does not support yet. In a project with Flamework or another transformer,
+  some of that only shows in a build. It formats like `bloodmoon fmt`, and shows the Luau of a file beside it, which changes while
+  you type and follows your cursor. It is not in the Marketplace yet:
+  [install it from a file](https://bloodmoon-rbx.dev/docs/integrations/editors/#install-the-extension).
+- **`bloodmoon lsp`** is the language server behind it, for other editors too. We have only tried Visual Studio Code.
+- **`bloodmoon studio` installs a Studio plugin of our own**, so that `bloodmoon serve` and `bloodmoon -w --serve` sync without Rojo. This is
+  experimental: we have tried it in Studio on Windows, with test projects only. If port 34872 is taken, `serve` uses the next free one
+  up to 34876. Rojo's plugin works with it as before.
+- `bloodmoon lint` has six new rules, all on as warnings, and 139 in all. Five are about Roblox:
+  - `bloodmoon/no-random-past-end`: `maps[math.random(0, maps.size())]` is sometimes `undefined`.
+  - `bloodmoon/no-find-abstract-class`: `FindFirstChildOfClass("BasePart")` never finds anything.
+  - `bloodmoon/no-key-press-while-typing`: a handler of `UserInputService.InputBegan` that waits for a key such as E also runs when the
+    player types it in the chat.
+  - `bloodmoon/no-stale-character`: a constant at the top of a file keeps the first character of a player, which is gone after the first
+    respawn.
+  - `bloodmoon/no-uncleared-player-map`: a `Map` or a `Set` of players on the server keeps an entry for everybody who ever joined.
+- **The sixth, `bloodmoon/no-miscompiled`, warns where the Luau does something else than your TypeScript says.** In some places roblox-ts
+  writes such Luau without an error, and Bloodmoon writes the same: a function that is used above its declaration is `nil` there,
+  `Fast.Name.upper()` fails where `Fast` is a `const enum`, `16` and `"16"` are two keys, and an exported `let` can be lost. Each warning
+  says what to write instead, and `--fix` does it where that changes nothing else. The
+  [list of rules](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/lint.md) has all cases.
+- **The documentation is new**, on the website and in `bloodmoon docs`: one page for each command, each part of the configuration and each
+  part of the language, and `bloodmoon docs RULE` finds every lint rule.
 
 ### Fixed
 
-- **With Flamework, a change of a declaration file, a JSON file or a package reaches all files that use it.** Since alpha.4, a build that
-  went on from the last one, with `--watch` or with `"incremental": true`, could leave the Luau of such files as it was when a `.d.ts` file
-  of the project changed, an imported `.json` file, or the declarations of a package, as after an update. A call could keep its `.` where it
-  now takes `:`, and an error could go unsaid. After you update Bloodmoon, the first build makes everything anew, and nothing needs doing. With
-  an older version, delete the output folder after such a change, and start `--watch` again.
+- **With Flamework, a build no longer leaves files old after a change in a `.d.ts` or `.json` file.** This was so with `"incremental": true` and
+  in watch mode, when one of these had changed: a `.d.ts` file of the project, a file with `declare module "…"`, a `.json` file that the code
+  imports or, after an update, the type declarations of a package. Files that use it could keep their old Luau. After an update of a package,
+  new errors could also go unreported. 0.1.0-alpha.4 to 0.1.0-alpha.8 have this fault. The first build with 0.1.0-alpha.9 puts such files
+  right. With an older version, delete the output folder and build again. Without `incremental`, starting `--watch` again is enough. Building
+  once more is not. In such a project, the build after an update of a package now makes everything anew, and takes about as long as a full one.
 - **`keyof` of a list or a tuple, and a spread of one, are right also where the code that uses them is read before the types.** That
   is so when it stands above them in the file, and can be so when two files import each other, wherever the types stand there. With
   `type Pair = [number, 4]; type Key = keyof Pair;` below it, `const key: Key = "size"` was refused with TS2322, "not assignable to
   type 'never'", and a value of type `Key` could be given to anything without an error. The Luau could be wrong too: `if (key)` ran for
   the key `0`, which is not true in TypeScript. In `type Longer = [...Pair, 5]` the elements of `Pair` were `any`. 0.1.0-alpha.2, 4, 6, 7
   and 8 have this fault. We did not try 3 and 5.
+- A callback that may also be a plain value gets the types of its parameters, as `s` in `either(state, s => s.size())` with
+  `either<V, C>(value: V, made: C | ((value: V) => C))`. It was the error TS7006.
+- A type with a name that joins `Uppercase`, `Lowercase`, `Capitalize`, `Uncapitalize` or `NoInfer` with others, as
+  `type Loud<S extends string> = number | Uppercase<S>`, was `any`.
+- With Flamework, an identifier of a package has the long name that Flamework gives it when there is a `flamework.build` in a folder around
+  `node_modules`.
+- On Windows and macOS, `bloodmoon serve` notices a change also when the system tells of the folder in other capitals than the Rojo project
+  has. It no longer keeps old contents of files in memory, and goes on answering while it reads the project again.
+
+### Declarations
+
+These come out as with roblox-ts, where they did not:
+
+- A member of an enum whose name is no word, `Kind["a-b"]`. A constant that is one was written as something that is no declaration.
+- Types that a function gives back, names for a part of a type, as `NonNullable<ReturnType<typeof f>>`, types that a namespace passes on, and
+  an alias that does not use its type parameter. `export const g = f<string>` was refused.
+- With Flamework, the comments at the start and the end of a file.
+
+### Code that is an error now
+
+TypeScript and roblox-ts refuse it. Bloodmoon took it until now.
+
+- A literal in the braces of a child, as in `<Mode>{"a"}</Mode>`, is a `string` for the component, also where it wants `"a" | "b"`.
+
+### Errors
+
+- Errors about the children of an element are at the child that TypeScript names, also after a comment and past the end of a tuple.
+- The error for a linked package outside the project's `node_modules` names the link and where it leads.
 
 ### Faster
 
-- **The name of a class that does not exist, as in `x.IsA("Par")` on the way to `"Part"`, is an error at once** where `x` is an
-  `Instance`. It took about 3 seconds to say so, also for `parts.filter((x) => x.IsA("Par"))`, and takes about a tenth of a second
-  now. A name that does not exist in `IsA` of an `EnumItem` still takes over a minute, as before.
+- **A wrong class name in `IsA` of an `Instance`, as in `x.IsA("Par")` while you type `"Part"`, is an error at once.** It took about 3 seconds, also
+  for `parts.filter((x) => x.IsA("Par"))`, and takes about a tenth of a second now.
 - **A build after a change that reaches most of a project** works on several cores already from two thirds of its code on, no longer from
   nine tenths. On Linux, a new export in the file that most others import takes 28 % less time in a game of 594 files, 645 to 469 ms,
   and 15 % less in one of 195 files, 329 to 281 ms. In watch mode it is 29 and 22 % less. **It takes more memory for that:** 108 to
@@ -61,6 +97,21 @@
 - On Windows, full builds write their files with up to eight threads instead of four, as many as the processor allows: 2 to 4 % less time
   on a machine with eight or more. Memory stays the same.
 - On Windows, a build after a change to one file takes 1 to 2 % less time: it no longer lists the folders of the output twice.
+
+### Known faults
+
+- **A build after an edit can leave an old call in a file that you did not edit**, as in 0.1.0-alpha.6, 7 and 8. It takes two interfaces
+  that write the same member once as a method and once as a property that holds a function, both in one array or one `? :`. Write the
+  member the same way in both, or delete `out/` and build again. `bloodmoon docs limits` has an example. A later version fixes it.
+- An interface or a class that extends its own type parameter, and gets itself there, can end the compiler with a stack overflow:
+  `interface C<S extends A> extends S {}` with `interface D extends C<D> {}`, also in the `.d.ts` of a package. No wrong Luau comes of it.
+  0.1.0-alpha.7 and 0.1.0-alpha.8 have this too. A later version fixes it.
+- With `declaration`, `export const b = pick(state, s => print(s))`, where `pick` is generic and `state` has a type of literals, is an error of
+  Bloodmoon's own. Write the type: `export const b: State = …`. 0.1.0-alpha.8 has this too.
+- With `declaration`, `import Id = T.Id` of a namespace `T` in the same file that holds only types and is not exported gives a `.d.ts` file that
+  names `T` without having it. Export `T`.
+- A wrong name in the `IsA` of an `EnumItem`, as in `item.IsA("KeyCod")`, takes over a minute until the error shows. A later version
+  fixes it.
 
 ## 0.1.0-alpha.8
 
