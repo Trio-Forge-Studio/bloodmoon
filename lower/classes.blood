@@ -45,7 +45,7 @@ pub fn Lower.class(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
         if a.nodes[m].data is .CMethod { .. } { l.method(a, mut body, id, m, own, mut keys) }
     }
     let instance = l.c.instance_of(a, sym)
-    if l.c.prop(a, instance, "toString") is .Some(p) && a.nodes[p.decl].data is .CMethod { .. } | .MMethod { .. } {
+    if l.c.prop(a, instance, "toString") is .Some(p) && check.is_one_method(a, p) {
         body.push(.Func { name: own.clone(), method: .Some("__tostring"), is_local: false, params: [], varargs: false, body: [
             .Return([.Method { base: Box.new(luau.name("self")), name: "toString", args: [] }])
         ] })
@@ -234,7 +234,8 @@ priv fn Lower.method(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u
         }
         if mods.is_static {
             if l.c.prop(a, l.c.instance_of(a, sym), name) is .Some(_) { l.refuse(m, rbxts.NO_INSTANCE_METHOD_COLLISIONS) }
-        } else if l.c.static_prop(a, sym, name) is .Some(_) {
+        } else if name == "prototype" || l.c.static_prop(a, sym, name) is .Some(_) {
+            // Every class has a `prototype`.
             l.refuse(m, rbxts.NO_STATIC_METHOD_COLLISIONS)
         }
     }
@@ -276,7 +277,9 @@ pub fn Lower.super_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     let all: Vec<luau.Expr> = []
     let is_member = !(a.nodes[callee].data is .Super)
     if !is_member || l.takes_self(a, callee, l.type_of(a, callee)) { all.push(luau.name("self")) }
-    all.append_move(l.args(a, mut out, args))
+    // roblox-ts keeps fewer of these in variables than for other calls: only what statements go before.
+    l.check_spreads(a, args)
+    all.append_move(l.in_order(a, mut out, args))
     let value = luau.call(move func, move all)
     if is_member { return l.gathered(a, id, move value) }
     let _ = l.check_generic(a, id)

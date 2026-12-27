@@ -55,8 +55,18 @@ pub fn Checker.class_inside(mut c: Checker, a: syntax.Ast, id: u32) {
     let _ = c.class_news(a, sym)
 }
 
-/// Reports the parameters of an ambient class's member that do not say what they take.
+/// Reports the field `m` when it has no type, and in brackets what is not even a name: the class has no member for it.
+priv fn Checker.unnamed_field(mut c: Checker, a: syntax.Ast, m: u32) {
+    let .CField { key, ty: .None, init: .None, mods, .. } = a.nodes[m].data else { return }
+    if is_name_taken(a, key) && !is_mapping(a, key) { return }
+    // Declarations do not say what is private to a class.
+    if mods.access == .Private && (mods.declared || is_ambient(a, m)) { return }
+    c.report(m, 7008, "Member '${shown(a, key)}' implicitly has an 'any' type.")
+}
+
+/// Reports what an ambient class's member does not say: the type of a field without a name, and what parameters take.
 priv fn Checker.untyped_member(mut c: Checker, a: syntax.Ast, m: u32) {
+    c.unnamed_field(a, m)
     let .Ctor { func, mods, .. } | .CMethod { func, mods, .. } | .Accessor { func, mods, .. } = a.nodes[m].data else { return }
     // Declarations do not say what is private to a class.
     if mods.access is .Private { return }
@@ -88,12 +98,7 @@ priv fn Checker.class_member(mut c: Checker, a: syntax.Ast, m: u32, shape: u32) 
         .CField { key, ty, init, opt, .. } => {
             c.member_decorators(a, m)
             c.unnamed_key(a, key)
-            if a.nodes[key].data is .Computed(e) {
-                // The class has no member for what is not even a name.
-                if ty is .None && init is .None && !is_name_taken(a, key) {
-                    c.report(m, 7008, "Member '${shown(a, key)}' implicitly has an 'any' type.")
-                }
-            }
+            c.unnamed_field(a, m)
             c.meet_declared(a, ty)
             c.settle_member(a, shape, m)
             // `accessor x` after a field `x` is not in the shape.

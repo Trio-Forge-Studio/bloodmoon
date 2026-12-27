@@ -36,7 +36,7 @@ priv fn Checker.add_sources(mut c: Checker, a: syntax.Ast, ty: u32, name: str, m
         _ => {}
     }
     let .Some(p) = c.declared_prop(a, whole, name) else { return }
-    if !out.any({ q => q.decl == p.decl }) { out.push(p.clone()) }
+    if !out.any({ q => q.decl == p.decl && q.mapped == p.mapped }) { out.push(p.clone()) }
 }
 
 /// What `prop` finds, without the type of a member of a class or an interface.
@@ -87,7 +87,14 @@ priv fn is_accessor(a: syntax.Ast, decl: u32) -> bool {
     }
 }
 
-priv fn is_method(a: syntax.Ast, decl: u32) -> bool { a.nodes[decl].data is .CMethod { .. } | .MMethod { .. } }
+priv fn is_method(a: syntax.Ast, decl: u32) -> bool { a.nodes[decl].data is .CMethod { .. } | .MMethod { .. } | .MethodDef { .. } }
+
+/// Whether `p` is a method and not a property that a mapped type or a spread made of one.
+priv fn stays_method(a: syntax.Ast, p: Prop) -> bool { is_method(a, p.decl) && !p.mapped && !p.copied }
+
+/// Whether TypeScript takes the property `p` for one method: one of its own for several of an
+/// intersection is none.
+pub fn is_one_method(a: syntax.Ast, p: Prop) -> bool { stays_method(a, p) && !p.joined }
 
 /// Which halves of an accessor the member `name` that `decl` declares has: 1 for `get`, 2 for `set`, 3 for both.
 priv fn Checker.halves(mut c: Checker, a: syntax.Ast, decl: u32, name: str) -> u32 {
@@ -187,7 +194,7 @@ pub fn Checker.kinds_match(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, bas
         let label = if old_key is .Some(k) { a.text(k).clone() } else { c.t.prop_name(old) }
         // Of several types put together: methods of all of them still give a property to override.
         let parts = c.sources(a, base.instance, one.name)
-        let was_method = is_method(a, old.decl) && parts.all({ p => is_method(a, p.decl) })
+        let was_method = is_method(a, old.decl) && !old.mapped && parts.all({ p => stays_method(a, p) })
         let was_accessor = c.has_accessor(a, parts, one.name, old.decl)
         if is_method(a, m) {
             if was_accessor {
