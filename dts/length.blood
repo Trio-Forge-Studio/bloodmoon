@@ -31,6 +31,8 @@ pub struct Size {
     pub is_repeated: bool = false
     /// How many types of each place are around what is being written.
     pub around: Map<u64, u64> = Map.new()
+    /// The functions being written whose type parameters TypeScript made anew.
+    pub remade: Vec<u32> = []
 }
 
 priv fn place(from: From, at: u32) -> u64 {
@@ -62,6 +64,40 @@ pub fn Writer.count(mut w: Writer, more: u64) { if !w.size.is_repeated { w.size.
 pub fn Writer.counted(mut w: Writer, text: str) {
     w.count(units(text))
     w.put(text)
+}
+
+/// Whether TypeScript makes the type parameters of a function anew each time what is around it is filled
+/// in. It leaves a method alone that says what it returns and names nothing from outside.
+pub fn is_remade(a: syntax.Ast, func: u32, own: bool) -> bool {
+    let .Func { kind, type_params, ret, .. } = a.nodes[func].data else { return false }
+    a.list(type_params).len() > 0 && (!own || ret is .None || kind is .Decl | .Expr | .Arrow)
+}
+
+/// Whether a type node uses a type parameter that was made anew. Then it no longer says the type.
+pub fn Writer.names_remade(w: Writer, a: syntax.Ast, id: u32) -> bool {
+    if w.size.remade.len() == 0 { return false }
+    if a.nodes[id].data is .TName { .. } {
+        let sym = w.c.b.of[id]
+        if sym != check.NO_SYM && w.c.b.syms[sym].kind is .TypeParam && w.size.remade.contains(a.parent(w.c.b.syms[sym].decls[0])) { return true }
+    }
+    for i in a.children(id) {
+        if w.names_remade(a, i) { return true }
+    }
+    false
+}
+
+/// What TypeScript counts for the type that a node says, or less where that takes the type to tell.
+pub fn Writer.units_of_type(w: Writer, a: syntax.Ast, id: u32) -> u64 {
+    match a.nodes[id].data {
+        .TParen(ty) | .TReadonly(ty) => w.units_of_type(a, ty)
+        .TArray(elem) => w.units_of_type(a, elem)
+        .TKeyof(ty) => w.units_of_type(a, ty) + 6
+        .TName { name, args } => {
+            let sym = w.c.b.of[id]
+            if args.len() == 0 && (sym == check.NO_SYM || w.c.b.syms[sym].kind is .TypeParam) { units(name) } else { 1 }
+        }
+        _ => 1
+    }
 }
 
 /// The length of a text as JavaScript has it.

@@ -28,10 +28,11 @@ priv fn Writer.indexed(mut w: Writer, a: syntax.Ast, id: u32) {
     if w.is_made && !w.copies && a.nodes[id].data is .TTypeof { .. } | .TKeyof(_) && !w.out[from..].starts_with("typeof import(") { w.wrap(from) }
 }
 
-/// Writes the type node `id`. In a type nobody wrote, it counts as long as it is in the source.
+/// Writes the type node `id`. In a type nobody wrote, it counts as long as it is in the source, when
+/// it still says the type.
 priv fn Writer.repeated(mut w: Writer, a: syntax.Ast, id: u32) {
     if !w.is_made || w.size.is_repeated { return w.written_alone(a, id) }
-    w.count(units(a.files[a.file_of(id)].text[a.nodes[id].full..a.nodes[id].end]))
+    w.count(if w.names_remade(a, id) { w.units_of_type(a, id) } else { units(a.files[a.file_of(id)].text[a.nodes[id].full..a.nodes[id].end]) })
     w.size.is_repeated = true
     w.written_alone(a, id)
     w.size.is_repeated = false
@@ -438,7 +439,14 @@ priv fn Writer.type_param(mut w: Writer, a: syntax.Ast, id: u32) {
     }
     if fallback is .Some(f) {
         w.put(" = ")
+        // In a signature that the checker has, the type of it counts, and not its text.
+        let is_counted = w.is_made && w.kept is .Types && !w.size.is_repeated
+        if is_counted {
+            w.count(w.units_of_type(a, f))
+            w.size.is_repeated = true
+        }
         w.written(a, f)
+        if is_counted { w.size.is_repeated = false }
     }
     w.stop(a, id)
     w.around = outer
