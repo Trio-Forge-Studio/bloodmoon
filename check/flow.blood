@@ -24,8 +24,10 @@ pub struct FlowState {
     /// The point `reaches` was last asked about, and its answer.
     pub last_point: u32
     pub last_reached: bool
-    /// Above zero while the way out of a `finally` stands in for all the ways into it.
-    pub reducing: u64
+    /// The labels that have fewer ways into them, while the way out of a `finally` is followed: those of
+    /// the question that is asked now begin at `reduced_from`.
+    pub reduced: Vec<Fewer> = []
+    pub reduced_from: u64 = 0
     /// By condition: what it made of the variables in it.
     priv tested: Map<u32, Vec<Tested>>
     pub covered: Map<u32, bool>
@@ -53,6 +55,12 @@ pub struct FlowState {
     pub item: u32 = NO_NODE
     priv depth: u64
     priv inlined: u64
+}
+
+/// The ways into the label `at` that count for who left a `finally` one way.
+pub struct Fewer {
+    pub at: u32
+    pub ways: Vec<u32>
 }
 
 priv struct Kept {
@@ -106,9 +114,43 @@ pub struct Query {
 pub fn FlowState.new(move g: Graph, nodes: u64) -> FlowState {
     let points = g.nodes.len()
     FlowState {
-        g: move g, past_calls: Vec.filled(points, NO_FLOW), shared: [], loops: [], loop_start: 0, loop_types: Map.new(), settled: Map.new(), reached: Map.new(), last_point: NO_FLOW, last_reached: false, reducing: 0, tested: Map.new(), covered: Map.new(), past_super: Map.new(),
+        g: move g, past_calls: Vec.filled(points, NO_FLOW), shared: [], loops: [], loop_start: 0, loop_types: Map.new(), settled: Map.new(), reached: Map.new(), last_point: NO_FLOW, last_reached: false, tested: Map.new(), covered: Map.new(), past_super: Map.new(),
         covering: Set.new(), clause_types: Map.new(), effects: Map.new(), implied: Set.new(), listed: Set.new(), aside: 0, seen: Vec.filled(nodes, false), kept: [], depth: 0, inlined: 0
     }
+}
+
+/// Begins a question of its own, which knows nothing of the `finally` that another one is leaving.
+/// Answers what `reduced_from` has to be again after it.
+pub fn FlowState.asks_anew(mut f: FlowState) -> u64 {
+    let from = f.reduced_from
+    f.reduced_from = f.reduced.len()
+    from
+}
+
+/// Whether the question that is asked now is leaving a `finally`.
+pub fn FlowState.is_reducing(f: FlowState) -> bool { f.reduced.len() > f.reduced_from }
+
+/// Leaves a `finally` by the point `at`; `widen` ends that.
+pub fn FlowState.reduce(mut f: FlowState, at: u32) { f.reduced.push(Fewer { at: f.g.nodes[at].from, ways: f.g.nodes[at].before.clone() }) }
+
+pub fn FlowState.widen(mut f: FlowState) { f.reduced.truncate(f.reduced.len() - 1) }
+
+/// The points that lead to the label `at`.
+pub fn FlowState.ways_into(f: FlowState, at: u32) -> Vec<u32> {
+    for i in 0..f.reduced.len() - f.reduced_from {
+        let last = f.reduced.len() - 1 - i
+        if f.reduced[last].at == at { return f.reduced[last].ways.clone() }
+    }
+    f.g.nodes[at].before.clone()
+}
+
+/// The point that leads to the label `at`, when there is one alone.
+pub fn FlowState.only_way(f: FlowState, at: u32) -> Option<u32> {
+    if f.is_reducing() {
+        let ways = f.ways_into(at)
+        return if ways.len() == 1 { .Some(ways[0]) } else { .None }
+    }
+    if f.g.nodes[at].before.len() == 1 { .Some(f.g.nodes[at].before[0]) } else { .None }
 }
 
 /// Whether what is worked out now may still change, because a loop around it is not done or
@@ -136,10 +178,12 @@ pub fn Checker.flow_wanted(mut c: Checker, a: syntax.Ast, reference: u32, declar
         reference, declared: c.reduced(a, declared), initial: c.reduced(a, initial), container, wanted, written, shared_from: c.fl.shared.len()
     }
     let depth = c.fl.depth
+    let from = c.fl.asks_anew()
     // `inlined` goes on counting: what a test calls may ask for the same test again.
     c.fl.depth = 0
     let found = c.type_at(q, a, at)
     c.fl.depth = depth
+    c.fl.reduced_from = from
     c.fl.shared.truncate(q.shared_from)
     let ty = if c.t.kinds[found.ty] is .Evolving(_) && c.grows_array(a, reference) { c.auto_array } else { c.final_array(a, found.ty) }
     if ty == UNREACHED { return declared }
@@ -473,8 +517,8 @@ pub fn Checker.type_at(mut c: Checker, q: Query, a: syntax.Ast, from: u32) -> An
             .No => .Some(c.at_condition(q, a, node, prev, false))
             .Switch => .Some(c.at_clause(q, a, at, node, prev))
             .Branch | .Loop => {
-                if c.fl.g.nodes[at].before.len() == 1 {
-                    prev = c.fl.g.nodes[at].before[0]
+                if c.fl.only_way(at) is .Some(way) {
+                    prev = way
                     .None
                 } else if kind == FlowKind.Branch {
                     .Some(c.at_branch(q, a, at))
@@ -483,13 +527,9 @@ pub fn Checker.type_at(mut c: Checker, q: Query, a: syntax.Ast, from: u32) -> An
                 }
             }
             .Reduce => {
-                let target = c.fl.g.nodes[at].from
-                let ways = c.fl.g.nodes[at].before.clone()
-                let old = std.mem.replace(mut c.fl.g.nodes[target].before, move ways)
-                c.fl.reducing += 1
+                c.fl.reduce(at)
                 let found = c.type_at(q, a, prev)
-                c.fl.reducing -= 1
-                c.fl.g.nodes[target].before = move old
+                c.fl.widen()
                 .Some(found)
             }
             .Start => {
@@ -670,7 +710,7 @@ priv fn Checker.at_branch(mut c: Checker, q: Query, a: syntax.Ast, at: u32) -> A
     let reduce = false
     let partial = false
     let past: Option<u32> = .None
-    for from in c.fl.g.nodes[at].before.clone() {
+    for from in c.fl.ways_into(at) {
         let around = c.fl.g.nodes[from].kind == FlowKind.Switch && c.fl.g.nodes[from].from == c.fl.g.nodes[from].to
         if past is .None && around {
             past = .Some(from)
