@@ -101,7 +101,7 @@ pub fn Writer.units_of_type(mut w: Writer, a: syntax.Ast, id: u32) -> u64 {
         .TUnion(items) => {
             let count: u64 = 0
             // Others may be left out, as `"a"` is beside `string`.
-            for i in items { if a.nodes[i].data is .TName { name, args } && (name == "undefined" || names_param(w.c, a, i)) && args.len() == 0 { count += 2 + units(name) } }
+            for i in items { if a.nodes[i].data is .TName { name, args } && is_kept(w.c, a, i, name) && args.len() == 0 { count += 2 + units(name) } }
             count
         }
         .TFunc(func) => w.units_of_func(a, func)
@@ -109,12 +109,14 @@ pub fn Writer.units_of_type(mut w: Writer, a: syntax.Ast, id: u32) -> u64 {
             let count: u64 = 2
             for m in members {
                 match a.nodes[m].data {
-                    .MField { key, ty: .Some(ty), opt, .. } => {
-                        count += units_of_key(a, key) + w.units_within(a, ty)
+                    .MField { key, ty: .Some(ty), opt, readonly } => {
+                        count += units_of_key(a, key) + w.units_within(a, ty) + if readonly { READONLY } else { 0 }
                         // What is repeated has nothing added.
                         if opt && w.names_remade(a, ty) && !(a.nodes[ty].data is .TUnion(_)) { count += OPTIONAL }
                     }
                     .MMethod { key, func, .. } => { count += units_of_key(a, key) + w.units_of_func(a, func) }
+                    // A `[key: K]` has four marks beside its name.
+                    .MIndex { key, value, .. } => { count += units(check.index_label(a, m)) + 4 + w.units_of_type(a, key) + w.units_of_type(a, value) }
                     _ => {}
                 }
             }
@@ -126,6 +128,11 @@ pub fn Writer.units_of_type(mut w: Writer, a: syntax.Ast, id: u32) -> u64 {
 
 /// What the ` | undefined` of a `?` adds to a type that is none of several: what is between two, twice, and the word.
 const OPTIONAL: u64 = 13
+/// What `readonly ` adds to a member.
+const READONLY: u64 = 9
+
+/// Whether the name `id` in a union is one that nothing beside it takes in.
+priv fn is_kept(c: check.Checker, a: syntax.Ast, id: u32, name: str) -> bool { name == "undefined" || name == "string" || name == "number" || names_param(c, a, id) }
 
 priv fn names_param(c: check.Checker, a: syntax.Ast, id: u32) -> bool { c.b.of[id] != check.NO_SYM && c.b.syms[c.b.of[id]].kind is .TypeParam }
 
