@@ -68,7 +68,7 @@ pub struct Checker {
     pub entered: Map<u32, u32>
     pub busy: Set<u32>
     pub shapes: Map<u32, u32>
-    pub bases: Map<u32, Vec<u32>>
+    pub bases: Bases
     /// By class: the shape of its static side, what it extends and how it is constructed.
     pub statics: Map<u32, u32>
     pub class_bases: Map<u32, Base>
@@ -125,7 +125,7 @@ pub fn start(a: syntax.Ast) -> Checker {
     let c = Checker {
         t: Types.new(), b: move b, diags: [], later: [], site: 0, node_ty: Vec.filled(a.nodes.len(), ANY), node_prop: Map.new(), node_want: Map.new(), ops: Ops {},
         fl: FlowState.new(move graph, a.nodes.len()), sym_ty: Map.new(), declared: Set.new(), done: Set.new(), entered: Map.new(), busy: Set.new(), shapes: Map.new(),
-        bases: Map.new(), statics: Map.new(), class_bases: Map.new(), class_made: Map.new(), this_types: Map.new(), funcs: [],
+        bases: Bases {}, statics: Map.new(), class_bases: Map.new(), class_made: Map.new(), this_types: Map.new(), funcs: [],
         chained: Map.new(), auto_array: ANY,
         array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, promise_sym: NO_SYM, constants: Map.new(), valued: Set.new(), enum_said: Map.new()
     }
@@ -602,11 +602,22 @@ pub fn Checker.read_type(mut c: Checker, p: Prop) -> u32 {
 /// Whether `ty` is an array or a tuple, or an interface built on one. `ArrayLike` is
 /// neither for roblox-ts.
 pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
+    let seen: Set<u32> = Set.new()
+    c.is_array_by(ty, mut seen)
+}
+
+priv fn Checker.is_array_by(c: Checker, ty: u32, mut seen: Set<u32>) -> bool {
     if c.t.kinds[ty] is .Tuple { .. } { return true }
     let .Ref { name, sym, .. } = c.t.kinds[ty] else { return false }
     if c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "TemplateStringsArray" || name == "ReadVoxelsArray") { return true }
-    for base in c.bases.lookup(sym) ?? [] {
-        if c.is_array(base) || (c.t.kinds[base] is .Inter(items) && items.any({ i => c.is_array(i) })) { return true }
+    let bases = c.bases.lookup(sym) ?? []
+    if c.forks(bases) && !seen.insert(ty) { return false }
+    for base in bases {
+        if c.is_array_by(base, mut seen) { return true }
+        let .Inter(items) = c.t.kinds[base] else { continue }
+        for i in items {
+            if c.is_array_by(i, mut seen) { return true }
+        }
     }
     false
 }
