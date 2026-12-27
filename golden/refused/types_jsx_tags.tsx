@@ -80,3 +80,6 @@ print(<Counter start={1}>{1}</Counter>);
 { class C extends React.Component<{ a: number }> { render() { return this.props.b; } } }
 { class C extends React.Component<{ a: number }> { render() { return 1; } } print(<C a={1} />); }
 { class C extends React.Component<1, 2, 3, 4> {} }
+const q: "image" = "image";⏎print(q, <Tag nope={1} />);
+const q: "image" = "image";⏎print(q, <Tag size="a" />);
+const q: "none" = "none";⏎print(q, <Wrong size={1} />);
