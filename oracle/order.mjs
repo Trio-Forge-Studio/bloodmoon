@@ -17,6 +17,8 @@
 // as there are cores and memory for, or `--jobs`. The exit code is 1 when a fixture got worse,
 // and 2 when the comparison could not be made. With `--strict` it is 1 too when a union is in another order, or
 // Bloodmoon fails on a file, and oracle/known.txt does not say so, or says so of a file that is right.
+// A union that Bloodmoon has no equal of is neither right nor wrong there. Only `--against` sees a new one, and not in a
+// fixture that is told apart.
 //
 // The order is that of TypeScript 7.1.2, which does not tell when a type was made: so it is asked of the 6.0.3 of
 // oracle-7/six.cjs, which `oracle-7/order.mjs` holds to 7.1.2 itself. Run oracle-7/setup.mjs first. `--five` compares with the

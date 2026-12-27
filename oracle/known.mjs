@@ -24,7 +24,7 @@ export function unknown(check, wrong, files, all) {
 	for (const [name, how] of wrong) if (known.get(name) !== how) said.push(`${name}: ${how}, and oracle/known.txt does not say so`);
 	const looked = new Set(files);
 	for (const [name, how] of known) {
-		if (looked.has(name) ? !wrong.has(name) : all) said.push(`${name}: it is right now, so take it out of oracle/known.txt`);
+		if (looked.has(name) ? !wrong.has(name) : all) said.push(`${name}: right now, or gone, so take it out of oracle/known.txt`);
 	}
 	if (said.length > 0) console.log(`Wrong:\n${said.map(line => `  ${line}`).join("\n")}`);
 	return said.length;
