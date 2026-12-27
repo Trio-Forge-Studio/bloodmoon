@@ -50,10 +50,11 @@ and the Luau while you type. Tests that need the real Roblox run in Studio.
   type 'never'", and a value of type `Key` could be given to anything without an error. The Luau could be wrong too: `if (key)` ran for
   the key `0`, which is not true in TypeScript. In `type Longer = [...Pair, 5]` the elements of `Pair` were `any`. 0.1.0-alpha.2, 4, 6, 7
   and 8 have this fault. We did not try 3 and 5.
-<!-- Open: Performance's repair; not confirmed: its pull request, the versions that were tried. -->
-- With Flamework, a build with `incremental` or in watch mode after the type declarations of a package changed, as with an update of it,
-  could leave files that you did not edit with their old Luau, or not report a new error. With an older version, delete the output folder after
-  such an update, and start `--watch` again.
+<!-- Open: until this repair is on main. Then it goes to the top of this list. -->
+- **With Flamework, a build after the update of a package leaves no file old any more.** With `"incremental": true` or in watch mode, when the
+  type declarations of a package had changed, files that you did not edit could keep their old Luau, and new errors could go unreported.
+  0.1.0-alpha.4 to 0.1.0-alpha.8 have this fault. With those versions, delete the output folder after such an update and build again,
+  and start `--watch` again too. Building a second time is not enough.
 - A callback that may also be a plain value gets the types of its parameters, as `s` in `either(state, s => s.size())` with
   `either<V, C>(value: V, made: C | ((value: V) => C))`. It was the error TS7006.
 - A type with a name that joins `Uppercase`, `Lowercase`, `Capitalize`, `Uncapitalize` or `NoInfer` with others, as
