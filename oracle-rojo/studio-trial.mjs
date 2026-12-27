@@ -1,10 +1,17 @@
-// node oracle-rojo/studio-trial.mjs PROGRAM [--size large] [--only NAME,...] [--out FILE]
+// node oracle-rojo/studio-trial.mjs PROGRAM [--only NAME,...] [--minutes 30] [--size large] [--out FILE]
 // The trial of `PROGRAM -w --serve` in Roblox Studio itself, on Windows or macOS, through Bloodmoon's own plugin. It takes about half
 // an hour, and somebody beside it, who does what `studio-trial.md` lists when this asks for it. It goes on after what fails, and
 // writes all of it to one file, `studio-trial-result.md`.
 // A second plugin (studio-trial/witness.luau) only reads the place: so each edit is seen where it has to arrive, and the time is
 // that from saving. It opens places of its own in a Studio of its own, and puts back what it found: the plugins, and Studio's folders.
-// `--only` takes the names of the parts below: probes, small, large, rojo.
+// `--only` takes the names of the parts, which go in this order, the most important first:
+//   probes  what the plugin relies on in Studio
+//   edits   the first time, all that a model can hold, and every kind of edit
+//   hand    the editor, undo and a playtest: most of what the person does
+//   breaks  the connection, the program and Studio go away and come back
+//   large   a large project
+//   rojo    the same through Rojo's own plugin, when that is installed
+// After `--minutes` it stops wherever it is, cleans up and writes what it has.
 // `--lune PROGRAM` puts Lune, with the plugin's stand-in for Studio, in Studio's place, to try this script itself. It has to be Lune
 // itself: a tool manager's stand-in for it cannot be stopped.
 import crypto from "node:crypto";
@@ -16,7 +23,7 @@ import readline from "node:readline/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { freePort, sleep } from "./served.mjs";
 import { Door, readPacket } from "./studio-trial/door.mjs";
-import { Plugins, Studio, findStudio, hasRojo, pluginFolder, removeSaves } from "./studio-trial/studio.mjs";
+import { Plugins, Studio, findStudio, hasRojo, pluginFolder, removeSaves, roomForStudio } from "./studio-trial/studio.mjs";
 import { Witness, sumOf } from "./studio-trial/witness.mjs";
 import { PLACE, project, put, small, things } from "./studio-trial/projects.mjs";
 import { LuneStudio } from "./studio-trial/lune.mjs";
@@ -27,10 +34,13 @@ import { generate } from "../benchmark/generator/generate.mjs";
 const here = import.meta.dirname;
 const args = process.argv.slice(2);
 const option = (name, otherwise) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : otherwise);
-if (!args[0] || args[0].startsWith("--")) throw new Error("usage: node oracle-rojo/studio-trial.mjs PROGRAM [--size large] [--only probes,small,large,rojo] [--out FILE]");
+if (!args[0] || args[0].startsWith("--")) throw new Error("usage: node oracle-rojo/studio-trial.mjs PROGRAM [--only NAME,...] [--minutes 30] [--size large] [--out FILE]");
 const program = path.resolve(args[0]);
 const size = option("size", "large");
-const only = option("only", "probes,small,large,rojo").split(",");
+const PARTS = ["probes", "edits", "hand", "breaks", "large", "rojo"];
+const only = option("only", PARTS.join(",")).split(",");
+for (const name of only) if (!PARTS.includes(name)) throw new Error(`no part is called ${name}: they are ${PARTS.join(", ")}`);
+const minutes = Number(option("minutes", "30"));
 const result = path.resolve(option("out", "studio-trial-result.md"));
 const lune = option("lune");
 
@@ -64,7 +74,10 @@ function write() {
 }
 const facts = [];
 
+let isLate = false;
 function record(how, name, said = "") {
+	// What goes on after the end only fails because everything is taken away.
+	if (isLate) return;
 	count[how]++;
 	lines.push(`| ${how} | ${cell(name)} | ${cell(said)} |`);
 	console.log(`${how.padEnd(9)} ${name}${said ? `: ${said}` : ""}`);
@@ -204,9 +217,11 @@ let studio;
 
 async function startStudio(place) {
 	await studio?.stop();
+	expect(!isLate, "the time is up");
 	studio = lune ? new LuneStudio(lune, witness, version.split(" ")[0]) : new Studio(findStudio());
 	witness.heard = 0;
-	studio.start(place);
+	if (!lune) await roomForStudio();
+	studio.open(place);
 	const limit = Date.now() + (lune ? 20000 : 300000);
 	while (witness.heard === 0) {
 		expect(!studio.failed && Date.now() < limit, studio.failed ?? "the trial's plugin does not answer: was it allowed to use the network?");
@@ -425,6 +440,14 @@ async function edits(home, door, p) {
 	await step("after all that the place is as the program has it", () => same(door.to));
 }
 
+/** Does the part `name` if it is asked for, and notes how long it took. */
+async function part(name, run) {
+	if (!only.includes(name) || isLate) return;
+	const from = Date.now();
+	await run();
+	facts.push(`${name}: ${Math.round((Date.now() - from) / 1000)} seconds`);
+}
+
 /** What needs the person: the editor, undo and a playtest. */
 async function byHand(home, door) {
 	const save = text => () => put(home, { "src/shared/hello.ts": `export const hello = "${text}";\n` });
@@ -449,7 +472,7 @@ async function byHand(home, door) {
 		return told(t);
 	});
 	await step("one change is one step for undo", async () => {
-		await edit(door, save("before"), HELLO, "Source", { has: '"before"' });
+		await edit(door, () => put(home, { "src/shared/hello.ts": 'export const hello = "before";\n', "src/shared/other.ts": "export const other = 2;\n" }), HELLO, "Source", { has: '"before"' });
 		await sleep(1000);
 		await edit(door, () => put(home, { "src/shared/hello.ts": 'export const hello = "undo me";\n', "src/shared/other.ts": "export const other = 77;\n" }), HELLO, "Source", { has: '"undo me"' });
 		await person("Click into the empty 3D view, then press Ctrl+Z (Cmd+Z on a Mac) once.", () => witness.until(HELLO, "Source", { has: '"before"' }, PATIENCE), { do: "undo" });
@@ -536,11 +559,18 @@ function unionsModel() {
 	return fs.readFileSync(at("unions.rbxm"));
 }
 
-async function smallProject() {
+function makeSmall() {
 	const home = at("small");
-	installPackages();
-	put(home, small(unionsModel()));
-	linkTree(modules, path.join(home, "node_modules"));
+	if (!fs.existsSync(home)) {
+		installPackages();
+		put(home, small(unionsModel()));
+		linkTree(modules, path.join(home, "node_modules"));
+	}
+	return home;
+}
+
+async function smallProject() {
+	const home = makeSmall();
 	const door = new Door(PORT, await freePort());
 	const start = async () => {
 		const p = new Program(["-w", "--serve", "--port", String(door.to), "-p", home], home);
@@ -554,16 +584,18 @@ async function smallProject() {
 		const { version, isEdit } = await startStudio(place);
 		facts.push(`Studio: ${version}`);
 		expect(isEdit, "the place is not open for editing");
-		if (only.includes("probes")) await probes();
-		if (!only.includes("small")) return;
+		await part("probes", probes);
+		if (!["edits", "hand", "breaks"].some(name => only.includes(name))) return;
 		door.opened = Date.now();
 		if (await firstTime(door)) {
-			await values();
-			await edits(home, door, p);
-			await byHand(home, door);
-			p = await breaks(home, door, p, start);
-			await undoRemoval(home, door);
-			if (!lune) {
+			await part("edits", async () => {
+				await values();
+				await edits(home, door, p);
+			});
+			await part("hand", () => byHand(home, door));
+			await part("breaks", async () => (p = await breaks(home, door, p, start)));
+			await part("hand", () => undoRemoval(home, door));
+			if (!lune && only.includes("breaks")) {
 				await step("what Studio does when the file of a plugin changes", async () => {
 					const from = witness.notes.length;
 					putWitness(2);
@@ -574,6 +606,7 @@ async function smallProject() {
 			}
 			facts.push(`What the trial's plugin said by itself: ${witness.notes.join("; ")}`);
 		}
+		if (!only.includes("breaks")) return;
 		const opened = await startStudio(place).then(() => true, e => (record("WRONG", "Studio is closed and opened again", e.message), false));
 		if (opened) {
 			await step("Studio is closed and opened again", async () => {
@@ -691,8 +724,7 @@ async function throughRojo() {
 		});
 		await step(`Rojo's plugin: ${names[6]}`, async () => {
 			await p.stop();
-			const own = at("small");
-			expect(fs.existsSync(own), "the small project was not made");
+			const own = makeSmall();
 			put(own, { "src/shared/hello.ts": 'export const hello = "rojo";\n', "src/shared/gone.ts": "export {};\n" });
 			p = new Program(["-w", "--serve", "-p", own], own);
 			await p.until(/Found 0 errors/);
@@ -726,7 +758,7 @@ function clean() {
 	if (isClean) return;
 	isClean = true;
 	for (const p of Program.all) p.process.kill("SIGKILL");
-	studio?.process?.kill("SIGKILL");
+	studio?.end();
 	plugins.restore();
 	if (!lune) removeSaves(mark);
 	fs.rmSync(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
@@ -744,19 +776,24 @@ plugins.keep(OURS);
 plugins.remove(OURS);
 if (lune) run("studio", "-o", path.join(plugins.dir, OURS));
 else record("ok", "bloodmoon studio", run("studio"));
-for (const [names, part] of [
-	[["probes", "small"], smallProject],
-	[["large"], largeProject],
-	[["rojo"], throughRojo],
+const late = new Promise(done => setTimeout(done, minutes * 60000, "late"));
+for (const [names, run] of [
+	[["probes", "edits", "hand", "breaks"], smallProject],
+	[["large"], () => part("large", largeProject)],
+	[["rojo"], () => part("rojo", throughRojo)],
 ]) {
-	if (!names.some(name => only.includes(name))) continue;
+	const asked = names.filter(name => only.includes(name));
+	if (asked.length === 0 || isLate) continue;
 	try {
-		await part();
+		if ((await Promise.race([run(), late])) !== "late") continue;
+		record("not tried", "the rest", `the ${minutes} minutes were over`);
+		isLate = true;
 	} catch (e) {
-		record("WRONG", names.at(-1), e.stack);
+		record("WRONG", asked.join(", "), e.stack);
 	}
 }
 await studio?.stop();
+isLate = false;
 if (!lune) {
 	try {
 		const said = [run("studio"), run("studio", "--remove")];

@@ -28,6 +28,9 @@ export function findStudio() {
 
 export const pluginFolder = () => (isWindows ? path.join(process.env.LOCALAPPDATA, "Roblox", "Plugins") : path.join(os.homedir(), "Documents", "Roblox", "Plugins"));
 
+/** Where Studio writes a log of each start. */
+export const logFolder = () => (isWindows ? path.join(process.env.LOCALAPPDATA, "Roblox", "logs") : path.join(os.homedir(), "Library", "Logs", "Roblox"));
+
 /** Where Studio keeps what it saves by itself. */
 const saves = () => (isWindows ? [path.join(process.env.LOCALAPPDATA, "Roblox", "RobloxStudio", "AutoSaves"), path.join(os.homedir(), "Documents", "ROBLOX", "AutoSaves")] : [path.join(os.homedir(), "Documents", "ROBLOX", "AutoSaves"), path.join(os.homedir(), "Documents", "Roblox", "AutoSaves")]);
 
@@ -48,20 +51,57 @@ export function hasRojo() {
 	return fs.readdirSync(store).some(id => /^\d+$/.test(id) && fs.existsSync(path.join(store, id, "InstalledPlugins", "13916111004")));
 }
 
+/** How many Studios are open, whoever opened them. */
+function open() {
+	const said = isWindows ? spawnSync("tasklist", ["/FI", "IMAGENAME eq RobloxStudioBeta.exe", "/FO", "CSV", "/NH"], { encoding: "utf8" }).stdout : spawnSync("ps", ["-axo", "comm="], { encoding: "utf8" }).stdout;
+	return (said ?? "").split("\n").filter(line => (isWindows ? line.startsWith('"RobloxStudioBeta.exe"') : line.trim().endsWith("/MacOS/RobloxStudio"))).length;
+}
+
+/** Waits until no other Studio is open and so many GB of memory are free. macOS does not say how much it could free. */
+export async function roomForStudio(gigabytes = 4) {
+	let why;
+	for (const until = Date.now() + 120000; ; await sleep(2000)) {
+		const free = os.freemem() / 2 ** 30;
+		if (open() > 0) why = "another Roblox Studio is open, and there should be one at a time";
+		else if (isWindows && free < gigabytes) why = `only ${free.toFixed(1)} GB of memory are free, and Studio should have ${gigabytes}`;
+		else return;
+		if (Date.now() > until) throw new Error(why);
+	}
+}
+
+/** The programs that `id` has started, and those that they have. */
+function below(id) {
+	const all = spawnSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8" }).stdout.trim().split("\n").map(line => line.trim().split(/\s+/).map(Number));
+	const of = parent => all.filter(([, p]) => p === parent).flatMap(([child]) => [child, ...of(child)]);
+	return of(id);
+}
+
 export class Studio {
 	constructor(program) {
 		this.program = program;
 	}
 
-	start(place) {
-		this.process = spawn(this.program, [place], { stdio: "ignore" });
+	start(...words) {
+		this.process = spawn(this.program, words, { stdio: "ignore" });
 		this.process.on("error", e => (this.failed = e.message));
 		this.process.on("exit", () => (this.isOver = true));
 	}
 
+	open(place) {
+		this.start("--task", "EditFile", "--localPlaceFile", place);
+	}
+
+	/** Ends it at once, with the programs that it has started, as for the players of a playtest. */
+	end() {
+		if (!this.process?.pid || this.isOver) return;
+		if (isWindows) spawnSync("taskkill", ["/PID", String(this.process.pid), "/T", "/F"]);
+		else spawnSync("kill", ["-9", ...below(this.process.pid).map(String)]);
+		this.process.kill("SIGKILL");
+	}
+
 	async stop() {
 		if (!this.process || this.isOver) return;
-		this.process.kill("SIGKILL");
+		this.end();
 		for (let i = 0; i < 100 && !this.isOver; i++) await sleep(100);
 		// Windows holds its files for a moment longer.
 		await sleep(1000);

@@ -10,7 +10,7 @@ export class LuneStudio {
 		this.witness = witness;
 	}
 
-	start(place) {
+	open(place) {
 		const { port, token } = this.witness;
 		this.said = "";
 		this.process = spawn(this.lune, ["run", path.join(import.meta.dirname, "lune.luau"), place, String(port), token, this.version], { stdio: ["ignore", "pipe", "pipe"] });
@@ -22,9 +22,13 @@ export class LuneStudio {
 		});
 	}
 
+	end() {
+		this.process?.kill("SIGKILL");
+	}
+
 	async stop() {
 		if (!this.process || this.isOver) return;
-		this.process.kill("SIGKILL");
+		this.end();
 		while (!this.isOver) await sleep(20);
 	}
 }
