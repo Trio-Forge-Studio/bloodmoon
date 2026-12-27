@@ -59,12 +59,21 @@ decimal strings where they are keys. A string in JSON is UTF-8; code never is in
 
 - `number` is the change the tree has after it. `build` is the build of the compiler it came from, or absent.
 - `removed` names the topmost nodes, what is below them goes with them.
-- `nodes` has a parent before its children. `new` ones have `parent`, `name` and `class`; others only what is different: `name`,
-  `class`, `keepsUnknown` (`$ignoreUnknownInstances`), `source`, `set`, `cleared`, `refs`.
+- `nodes` has a parent before its children. `new` ones have `parent` (but for the root), `name`, `class`, and `keepsUnknown`
+  (`$ignoreUnknownInstances`) when it is true; others only what is different: `name`, `keepsUnknown`, `source`, `set`, `cleared`, `refs`.
+- `class` in a node that is not `new` means: make this instance anew, with that class. `set`, `source` and `refs` are then all it has, and
+  its children move over. The class is another one, or the same when a property has changed that no script can assign, as
+  `MeshId` of a `MeshPart`. References of other nodes to it are in the same packet again, as their `refs`.
 - `source` is a script's code. A new or changed script with no other property needs nothing else, and no model.
 - `model` is a binary model with one instance for each node that has `set`, all at the top, each with the id as its `Name` and the
-  properties that `set` lists. For a class that a model cannot hold, such as `Lighting`, it is a `Folder` that has the values as
-  attributes. Attributes and tags of the node itself are `set` as `Attributes` and `Tags`.
+  properties that `set` lists. For a class that a model cannot hold, such as `Lighting`, a `Folder` stands in. Attributes and tags of the
+  node are `set` as `Attributes` and `Tags`, and are those of this instance, also of a `Folder` that stands in.
+- What this instance cannot hold itself is an attribute of a child `Folder` of it called `Values`: all other properties of a service, and
+  those a script can assign but no model file has, as `Position` of a `Part`. A number is a double there, an enum its number, a
+  `Content` a string. A name in `set` is read from `Values` if it is there, and else from the instance. `Values` is removed before the
+  instance is used. What is no kind of attribute, or no script may assign, is left out with a warning that names file and property.
+- `set`, `cleared` and `refs` use the names of today, `Color` and not `BrickColor`. A model may hold more than `set` lists: what only
+  Studio itself needs to know of a new instance.
 - `cleared` names properties that go back to the default of the class.
 - `refs` are properties that name another node, by id, or `""` for none.
 
