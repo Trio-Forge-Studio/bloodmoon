@@ -11,11 +11,19 @@ pub struct Declared {
     pub unwritten: Vec<syntax.Problem> = []
 }
 
+/// What the transformers of a project do to the lines of its files. Flamework asks TypeScript what is
+/// wrong with a file before it changes it, unless it is told not to, and that declares the file.
+priv fn Config.printing(c: Config) -> dts.Printing {
+    if c.transformers.len() == 0 { return .Never }
+    let .Some(entry) = c.entry(FLAMEWORK) else { return .Spread }
+    if entry.get_view("noSemanticDiagnostics") is .Some(v) && v is .Bool(true) { .Spread } else { .Marked }
+}
+
 /// Writes the declarations of file `at`, and adds what TypeScript says of them to `wrong`.
 pub fn Declared.write(mut d: Declared, move checker: check.Checker, c: Config, p: Program, r: Router, at: u64, mut wrong: Problems) -> check.Checker {
     // What was not read could hold what its declarations need.
     if report.misses_code(p.ast, at) { return checker }
-    let done = dts.file(move checker, p.ast, at, naming(c, p, r, at), c.is_on("stripInternal"), c.is_on("removeComments"), c.is_on("declarationMap"), c.transformers.len() > 0)
+    let done = dts.file(move checker, p.ast, at, naming(c, p, r, at), c.is_on("stripInternal"), c.is_on("removeComments"), c.is_on("declarationMap"), c.printing())
     let found = report.sorted([it.locate(p.ast) for it in done.diags])
     wrong.add(p.ast, [it.clone() for it in found if it.code != syntax.OWN])
     for it in found {
