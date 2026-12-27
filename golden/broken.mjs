@@ -324,7 +324,7 @@ for (let round = seed; round < seed + rounds; round++) {
 		await note(why, `seed ${round}, project ${name ?? (program.declares ? "of fixtures, with declarations" : "of fixtures")}${title && ` with the case "${title}"`}, build ${at + 1} with ${said.join("; ")}`, async () => {
 			const small = await reduceProject(program, steps.slice(0, at + 1), why);
 			if (small === undefined) return "  but not when it is built again";
-			return small.map((s, n) => `  build ${n + 1}, --cores ${s.cores}\n${s.files.map(([f, t]) => `    --- ${f}${t === null ? " is gone" : `\n${shown(t)}`}`).join("\n")}`).join("\n");
+			return small.map((s, n) => `  build ${n + 1}, --cores ${s.cores}\n${s.files.filter(([, t]) => t !== null || n > 0).map(([f, t]) => `    --- ${f}${t === null ? " is gone" : `\n${shown(t)}`}`).join("\n")}`).join("\n");
 		});
 	}
 }
