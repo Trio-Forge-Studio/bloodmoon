@@ -188,7 +188,9 @@ pub struct Ops {
     /// How many times something was asked for while it was being worked out.
     pub looped: u64 = 0
     /// The types whose members are being collected, where their bases are worked out.
-    pub climbs: Vec<u32> = []
+    pub climbs: Vec<Climb> = []
+    /// Those that needed all their members for that, and of which it has been said.
+    pub starters: Set<u32> = Set.new()
     /// How many members of mapped types needed their own type.
     pub selves: u64 = 0
     /// Whether such a member is being told of.
@@ -206,7 +208,8 @@ pub struct Ops {
     /// they were made of.
     pub self_asked: Vec<u64> = []
     pub lost_returns: Set<str> = Set.new()
-    pub depth: u64 = 0
+    /// The types being evaluated inside one another, and how many were evaluated.
+    pub stack: Vec<u32> = []
     pub count: u64 = 0
 }
 
@@ -231,18 +234,18 @@ pub fn Checker.subst(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, a
         // Declarations that do not agree on their parameters are an error already.
         if params[i] == id { return args.get_cloned(i) ?? ANY }
     }
-    if c.ops.depth >= MAX_DEPTH || c.ops.count >= MAX_COUNT { return c.too_deep() }
+    if c.ops.stack.len() >= MAX_DEPTH || c.ops.count >= MAX_COUNT { return c.endless() }
     let key = put_key(id, params, args)
     if c.ops.made.lookup(key) is .Some(at) {
         let known: view Made = c.ops.mades[at]
         if known.id == id && known.params == params && known.args == args { return known.ty }
     }
     let before = c.stir()
-    c.ops.depth += 1
+    c.ops.stack.push(id)
     c.ops.count += 1
     let out = c.subst_kind(a, id, params, args)
     out = c.keep_alias(a, id, out, params, args)
-    c.ops.depth -= 1
+    c.ops.stack.truncate(c.ops.stack.len() - 1)
     if c.is_calm(before) {
         c.ops.made.insert(key, c.ops.mades.len())
         c.ops.mades.push(Made { id, params: params.clone(), args: args.clone(), ty: out })
@@ -737,13 +740,12 @@ priv fn Checker.fill_one(mut c: Checker, a: syntax.Ast, id: u32) {
         c.t.kinds[id] = .Later("Bloodmoon does not support types nested this deeply")
         return
     }
-    let depth = c.ops.depth
-    c.ops.depth = 0
+    let around = std.mem.take(mut c.ops.stack)
     c.ops.nested += 1
     let raw = c.direct_type(a, held.0)
     let ty = c.subst(a, raw, c.outer_params(a, held.0), held.1)
     c.ops.nested -= 1
-    c.ops.depth = depth
+    c.ops.stack = move around
     c.t.kinds[id] = c.t.kinds[ty].clone()
     // One that an alias is declared as gets the name of that alias.
     if !c.t.names.contains(id) && !c.is_aliased(a, held.0) && c.t.names.lookup(ty) is .Some(name) { c.t.names.insert(id, name.clone()) }
