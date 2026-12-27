@@ -1,7 +1,8 @@
 // node golden/rebuild-check.mjs
 // Holds that golden/rebuild.mjs and golden/edits.mjs notice a Bloodmoon that keeps files it should make anew. Builds
 // one with each mistake below, and expects the random edits to find it. Run it after a change to
-// either. It changes a source file while it builds, and puts it back.
+// either. It changes a source file while it builds, and puts it back. First it holds that golden/rebuild.mjs finds nothing
+// in the edits of its `planned` with Bloodmoon as it is.
 // node golden/rebuild-check.mjs [TEXT]: only the mistakes with TEXT in their title.
 import fs from "node:fs";
 import os from "node:os";
@@ -74,6 +75,14 @@ const mistakes = [
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-mistakes-"));
 let missed = 0;
+if ("nothing is wrong with the planned edits".includes(process.argv[2] ?? "")) {
+	const exe = path.join(temp, "right.exe");
+	const built = spawnSync("blood", ["build", "-o", exe], { cwd: root, encoding: "utf8" });
+	if (built.status !== 0) throw new Error(`it does not build: ${built.stdout}${built.stderr}`);
+	const done = spawnSync(process.execPath, [path.join(import.meta.dirname, "rebuild.mjs"), exe, "--planned"], { encoding: "utf8" });
+	console.log(done.status === 0 ? "nothing is wrong with the planned edits" : `WRONG with the planned edits:\n${done.stdout}${done.stderr}`);
+	if (done.status !== 0) missed++;
+}
 for (const [n, m] of mistakes.entries()) {
 	if (!m.title.includes(process.argv[2] ?? "")) continue;
 	const file = path.join(root, m.file);

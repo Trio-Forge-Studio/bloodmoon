@@ -2,6 +2,14 @@
 
 ## 0.1.0-alpha.9
 
+### New
+
+- `bloodmoon lint` has its first two rules about Roblox, as warnings: `bloodmoon/no-random-past-end` for `maps[math.random(0, maps.size())]`,
+  which is sometimes `undefined`, and `bloodmoon/no-find-abstract-class` for `FindFirstChildOfClass("BasePart")`, which never finds
+  anything.
+
+### Fixed
+
 - **`keyof` of a list or a tuple, and a spread of one, are right also where the code that uses them is read before the types.** That
   is so when it stands above them in the file, and can be so when two files import each other, wherever the types stand there. With
   `type Pair = [number, 4]; type Key = keyof Pair;` below it, `const key: Key = "size"` was refused with TS2322, "not assignable to

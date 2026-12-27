@@ -1,0 +1,62 @@
+namespace lint
+
+/// Classes that others extend and that Roblox makes itself, so that an instance can have just that class.
+const MADE_BY_ROBLOX: [str; 2] = ["StarterPlayerScripts", "StatsItem"]
+
+/// `bloodmoon/no-find-abstract-class`: `FindFirstChildOfClass("BasePart")`. It compares `ClassName`, and that of a part
+/// is `Part` or `MeshPart`, never `BasePart`. The types take any class there.
+///
+/// There is no fix: the code behind it never ran, and would from then on.
+priv fn no_find_abstract_class(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Call { callee, args, .. } = a.nodes[id].data else { return }
+    let .Member { name, .. } = a.nodes[bare(a, callee)].data else { return }
+    let better = match name {
+        "FindFirstChildOfClass" => "FindFirstChildWhichIsA"
+        "FindFirstAncestorOfClass" => "FindFirstAncestorWhichIsA"
+        _ => { return }
+    }
+    if args.len() != 1 || called_on(a, mut c, id, name, ["Instance"]) is .None { return }
+    let .Some(ty) = loose_type_of(mut c, a, args[0]) else { return }
+    let classes: Vec<str> = []
+    for part in c.t.parts(ty) {
+        let .StrLit { value, .. } = c.t.kinds[part] else { return }
+        classes.push(value.clone())
+    }
+    if classes.len() == 0 { return }
+    for class in classes {
+        if !is_abstract_class(a, mut c, class) { return }
+    }
+    l.report(a, id, "No instance has ${std.text.join(classes, " or ")} as its ClassName, only classes built on it, so $name() always gives undefined. Use $better().", .None)
+}
+
+/// Whether the declarations of Roblox say that no instance is just a `class`: it is one that `new Instance` does not take, that is
+/// no service, and that another class extends. The last keeps out `Player` and `Terrain`, which only Roblox makes.
+priv fn is_abstract_class(a: syntax.Ast, mut c: check.Checker, class: str) -> bool {
+    if project.one_of(MADE_BY_ROBLOX, class) { return false }
+    if class_listed(a, mut c, "CreatableInstances", class) is .Some(_) || class_listed(a, mut c, "Services", class) is .Some(_) { return false }
+    let .Some(sym) = class_listed(a, mut c, "Instances", class) else { return false }
+    let heirs: Vec<str> = []
+    for s in c.b.syms {
+        if !(s.kind is .Interface) || s.name == class { continue }
+        for d in s.decls {
+            if !c.is_lib(d) { continue }
+            let .Interface { bases, .. } = a.nodes[d].data else { continue }
+            if a.list(bases).any({ b => c.b.of[b] == sym }) { heirs.push(s.name.clone()) }
+        }
+    }
+    // Another package may extend the type of a class for its own ends. That makes no class.
+    for heir in heirs {
+        if class_listed(a, mut c, "Instances", heir) is .Some(_) { return true }
+    }
+    false
+}
+
+/// The symbol of the class `class` when the global interface `list` has it.
+priv fn class_listed(a: syntax.Ast, mut c: check.Checker, list: str, class: str) -> Option<u32> {
+    let sym = c.b.lib_type(list)
+    if sym == check.NO_SYM { return .None }
+    let all = c.t.reference(sym, list, [])
+    let .Some(p) = c.prop(a, all, class) else { return .None }
+    let .Ref { sym: own, .. } = c.t.kinds[p.ty] else { return .None }
+    .Some(own)
+}
