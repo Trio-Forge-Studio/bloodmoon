@@ -5,7 +5,7 @@
 // of stock roblox-ts, or be refused where that refuses it. The tables are in `forms/`.
 //   --only TEXT  the cases whose name has TEXT, with their whole difference
 //   --keep N     how many cases to name of a kind of difference (3)
-//   --share N    one case of N, drawn by --seed N (1)
+//   --share N    one case of N, drawn by --seed N (1), as are the programs of `orders`
 //   --change HOW changes each case a little first: `blocks` or `lines` (comments), `wraps`, `names`, or
 //                `any`, which draws one of them or none for each case
 //   --part I/N   only that part of all cases
@@ -41,7 +41,7 @@ const texts = new Set();
 const draw = random(+values.seed);
 for (const table of tables) {
 	const { cases: all, ext = ".ts" } = await import(`./forms/${table}.mjs`);
-	for (const [name, text, other] of all()) {
+	for (const [name, text, other] of all(+values.seed)) {
 		const whole = { name: `${table}: ${name}`, text: `${text}\n`, ext, other };
 		if (values.only && !whole.name.includes(values.only)) continue;
 		if (texts.has(`${other}${text}`) || draw() * +values.share >= 1) continue;
