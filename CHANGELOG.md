@@ -27,6 +27,13 @@
 - `bloodmoon lint` has `@typescript-eslint/strict-boolean-expressions`, which finds conditions that are not booleans, with all its
   options. It is off until you name it, and has no fix, as in ESLint. The real rule says of a value of the type `{}` that the
   condition is always true, though it may be `0` or `""`. Where `roblox-ts/lua-truthiness` is on too, only that one speaks there.
+- **A known fault, which 0.1.0-alpha.6 has too:** a build after an edit can leave an old call in a file that you did not edit,
+  `each.onInit()` where a build from nothing writes `each:onInit()`. There is no error, and a method that uses `this` then
+  fails when the game runs. It takes two interfaces that fit each other and write the same member once as a method and once as
+  a property that holds a function, both in one list or one `? :`, and an edit elsewhere that adds or removes an import or
+  uses one of the two for the first time. With `incremental` or `composite`, and in watch mode, roblox-ts leaves the old call
+  too; without them it does not. Write the member the same way in both interfaces, or delete `out/` and build again. The page
+  "What is different, what is missing" has an example. It goes with the fixed order of types that comes with TypeScript 7.1.
 
 ## 0.1.0-alpha.6
 
