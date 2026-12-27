@@ -2,8 +2,8 @@
 
 ## 0.1.0-alpha.9
 
-- **`keyof` of a list or a tuple, and a spread of one, are right also where the code that uses them is read before the types.** It
-  is when it stands above them in the file, and it can be when two files import each other, wherever the types stand there. With
+- **`keyof` of a list or a tuple, and a spread of one, are right also where the code that uses them is read before the types.** That
+  is so when it stands above them in the file, and can be so when two files import each other, wherever the types stand there. With
   `type Pair = [number, 4]; type Key = keyof Pair;` below it, `const key: Key = "size"` was refused with TS2322, "not assignable to
   type 'never'", and a value of type `Key` could be given to anything without an error. The Luau could be wrong too: `if (key)` ran for
   the key `0`, which is not true in TypeScript. In `type Longer = [...Pair, 5]` the elements of `Pair` were `any`. 0.1.0-alpha.2, 4, 6, 7

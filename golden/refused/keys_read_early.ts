@@ -33,7 +33,7 @@ declare const g: T3<number>; export const h: 0 = g; type T3<A> = keyof T4<A>; ty
 declare const g: T3; export const h: 0 = g; type T3 = [0, ...T4]; type T4 = string[];
 declare const g: T3; export const h: 0 = g; type T3 = [...T4, ...T5]; type T4 = [a: 1, b?: 2]; type T5 = readonly [3];
 declare const g: T3; export const h: 0 = g; type T3 = [...T4]; type T4 = [T5, 1]; type T5 = { a: T3 };
-declare const g: T3; export const h: 0 = g; type T3 = [...T4]; type T4 = [T3, 1];
+declare const g: T3; export const h: 0 = g; type T3 = [...T4]; type T4 = [T3, 1]; // differs: that the type arguments themselves go in a circle, TS4110, is not said beside it
 export const ok: T3 = [1, 4, 5]; type T3 = [...T4, 5]; type T4 = [number, 4];
 export const bad: T3 = ["a", "b", 5]; type T3 = [...T4, 5]; type T4 = [number, 4];
 export const k: Key = "size"; export const n: Key = 0; type Pair = [number, 4]; type Key = keyof Pair;
