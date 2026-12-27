@@ -230,6 +230,40 @@ export declare const choice: <T>(v: T) => T extends string ? {
         };
     };
 };
+export declare const value: {
+    value: number;
+    list(): {
+        value: number[];
+        list(): {
+            value: number[][];
+            list(): {
+                value: number[][][];
+                list(): {
+                    value: number[][][][];
+                    list(): {
+                        value: number[][][][][];
+                        list(): {
+                            value: number[][][][][][];
+                            list(): {
+                                value: number[][][][][][][];
+                                list(): {
+                                    value: number[][][][][][][][];
+                                    list(): {
+                                        value: number[][][][][][][][][];
+                                        list(): {
+                                            value: number[][][][][][][][][][];
+                                            list(): /*elided*/ any;
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 export declare const pair: {
     a: {
         second: {

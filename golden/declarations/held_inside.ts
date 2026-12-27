@@ -42,6 +42,16 @@ function choices() {
 	return <T>(v: T) => v as unknown as When<T>;
 }
 export const choice = choices();
+function values() {
+	const Made = class Inner<U> {
+		value!: U;
+		list(): Inner<U[]> {
+			return undefined!;
+		}
+	};
+	return new Made<number>();
+}
+export const value = values();
 // One that comes back to itself is left out at once.
 function pairs() {
 	class First {

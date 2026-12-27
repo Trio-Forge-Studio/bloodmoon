@@ -33,10 +33,15 @@ priv fn Writer.said_by(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bo
             if a.file_of(id) != w.file { w.is_plain = true }
             let kept = std.mem.replace(mut w.kept, .Params)
             w.sigs.push(id)
+            // What it returns counts first.
+            let before = w.size.count
             w.head(a, id)
+            let more = w.size.count - before
+            w.size.count = before
             w.kept = kept
             w.put(" => ")
             w.answer(a, id)
+            w.size.count += more
             w.is_plain = plain
             w.sigs.truncate(w.sigs.len() - 1)
             w.params.truncate(outer)
@@ -166,7 +171,11 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
             w.count_name(name)
             w.put("typeof $name")
         }
-        .StrLit { value, .. } => w.counted(quoted(value, false))
+        .StrLit { value, .. } => {
+            // What is escaped counts as what it stands for.
+            w.count(units(value) + 2)
+            w.put(quoted(value, false))
+        }
         .NumLit { text, .. } => w.counted(text)
         .BigLit { text, .. } => w.counted("${text}n")
         .BoolLit { value, .. } => w.counted("$value")
@@ -750,7 +759,9 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
         }
     }
     let name = w.made_key(a, p)
-    w.count(units(name) + 1)
+    // Quotes around it do not count.
+    let is_quoted = name.starts_with("\"") || name.starts_with("'")
+    w.count(units(if is_quoted { p.name } else { name }) + 1)
     let mark = if p.opt { "?" } else { "" }
     if is_method {
         let sigs = w.c.calls_of(a, p.ty)
@@ -971,7 +982,10 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
         let .Param { sym, name, .. } = w.c.t.kinds[made.type_params[i]].clone() else { continue }
         w.put(if i == 0 { "<" } else { ", " })
         if a.nodes[w.c.b.syms[sym].decls[0]].data is .TypeParam { is_const: true, .. } { w.put("const ") }
+        // Where it is declared, its name does not count.
+        let count = w.size.count
         w.named_param(a, sym, name)
+        w.size.count = count
         if w.c.bound(a, made.type_params[i]) is .Some(b) {
             w.put(" extends ")
             w.of_type(a, b)
