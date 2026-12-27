@@ -37,8 +37,34 @@ priv fn no_miscompiled(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32
         .Call { callee, .. } => l.called_on_inlined(a, mut c, callee)
         .For { .. } => l.lost_counter(a, mut c, id)
         .Var { .. } => l.lost_names(a, mut c, id)
+        .Switch { .. } => l.kept_in_case(a, c, id)
         .File(_) => l.exported_twice(a, c, id)
         .Namespace { .. } => l.types_before_value(a, c, id)
         _ => {}
     }
+}
+
+/// The name that the declaration `decl` gives, or itself.
+priv fn declared_name(a: syntax.Ast, decl: u32) -> u32 {
+    match a.nodes[decl].data {
+        .Decl { name, .. } | .PatItem { name, .. } | .Param { name, .. } | .Enum { name, .. } | .Namespace { name, .. } | .ImportAlias { name, .. } => name
+        .Func { name: .Some(name), .. } | .Class { name: .Some(name), .. } => name
+        .EnumMember { key, .. } => key
+        _ => decl
+    }
+}
+
+/// Whether the name `id` stands for its value where the program runs, and not in a type, in a list of exports or for
+/// what it declares.
+priv fn is_value_use(a: syntax.Ast, id: u32) -> bool {
+    if !(a.nodes[id].data is .Ident(_)) || !is_reference(a, id) { return false }
+    let at = a.parent(id)
+    while a.nodes[at].data is .Member { .. } { at = a.parent(at) }
+    if a.nodes[at].data is .TTypeof { .. } | .TQualified { .. } | .Specifier { .. } | .ImportAlias { .. } { return false }
+    !check.never_runs(a, id)
+}
+
+priv fn first_line(a: syntax.Ast, id: u32) -> u64 {
+    let (line, _) = syntax.line_col(a.files[a.file_of(id)].text, a.nodes[id].start)
+    line
 }

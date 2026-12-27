@@ -179,3 +179,32 @@ test "a let that is exported by two names is said of" {
         assert said_of(l, MISCOMPILED, "let count = 1; export { count, count as total };").contains("here total, so count is nil")
     }
 }
+
+test "what one case declares and another uses is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        assert tells(l, MISCOMPILED, [
+            "function f(n: number) { switch (n) { case 1: function go() { return 1; } case 2: return go(); } }",
+            "function f(n: number) { switch (n) { case 1: return go(); default: function go() { return 1; } } }",
+            "function f(n: number) { switch (n) { case 1: { return go(); } case 2: function go() { return 1; } } }",
+            "function f(n: number) { switch (n) { case 1: return [2].map(go); case 2: function go() { return 1; } } }",
+            "function f(n: number) { switch (n) { case 1: return () => go(); case 2: function go() { return 1; } } }",
+            "function f(n: number) { switch (n) { case 5: function go() { return 1; } case go(): return 2; } }",
+            "function f(n: number) { switch (n) { case 1: class Box { v = 1; } case 2: return new Box().v; } }",
+            "function f(n: number) { switch (n) { case 1: class Box { v = 1; } case 2: use(n); case 3: class Other extends Box {} return new Other(); } }",
+            "function f(n: number) { switch (n) { case 1: enum Kind { One = 1 } case 2: return Kind.One; } }",
+            "function f(n: number) { switch (n) { case 1: go(); break; case 2: go(); break; case 3: function go() { return 1; } } }"
+        ], [
+            "function f(n: number) { function go() { return 1; } switch (n) { case 1: case 2: return go(); } }",
+            "function f(n: number) { switch (n) { case 1: function go() { return 1; } return go(); case 2: return 2; } }",
+            "function f(n: number) { switch (n) { case 1: let value = 1; case 2: value = 2; return value; } }",
+            "function f(n: number) { switch (n) { case 1: { function go() { return 1; } go(); } case 2: return 2; } }",
+            // Only its type.
+            "function f(n: number) { switch (n) { case 1: class Box { v = 1; } case 2: const box: Box | undefined = undefined; return box; } }",
+            "function f(n: number) { switch (n) { case 1: function go() { return 1; } case 2: const other: typeof go | undefined = undefined; return other; } }",
+            // JavaScript fails here, too.
+            "function f(n: number) { switch (n) { case 1: class Box { v = 1; } return 1; case 2: return () => new Box(); } }"
+        ])
+        assert said_of(l, MISCOMPILED, "function f(n: number) { switch (n) {\ncase 1: function go() { return 1; }\ncase 2:\nreturn go(); } }").contains("on line 11 ")
+    }
+}
