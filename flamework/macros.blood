@@ -21,17 +21,19 @@ pub fn Pass.macro_call(mut w: Pass, a: syntax.Ast, id: u32, callee: u32, type_ar
     w.written = type_args.clone()
     let asked: Vec<Option<Wanted>> = []
     let last: u64 = 0
-    let lists: Vec<u64> = []
+    let has_list: Vec<bool> = []
+    let lists: Vec<(u64, str)> = []
     for i in 0..w.parameter_count(sig) {
         if i < args.len() && !(a.nodes[args[i]].data is .Ident("undefined")) {
             asked.push(.None)
+            has_list.push(false)
             continue
         }
         let ty = w.parameter(a, sig, i)
         w.met_list = false
         let found = w.wanted_of_union(a, ty)?
         if found is .Some(_) { last = i + 1 }
-        if found is .Some(_) && w.met_list { lists.push(i) }
+        has_list.push(w.met_list)
         asked.push(move found)
     }
     let added: Vec<str> = []
@@ -48,7 +50,9 @@ pub fn Pass.macro_call(mut w: Pass, a: syntax.Ast, id: u32, callee: u32, type_ar
         }
         // The arguments before this one can hold macros of their own.
         w.written = type_args.clone()
-        let text = "${w.build(a, id, wanted)?} as never"
+        let made = w.build(a, id, wanted)?
+        if has_list[i] { lists.push((i, made.clone())) }
+        let text = "$made as never"
         if i < args.len() { w.edit(a.nodes[args[i]].start, a.nodes[args[i]].end, text.clone()) } else { added.push(text.clone()) }
     }
     for i in last..args.len() { w.join_below(a, args[i]) }
@@ -223,7 +227,7 @@ pub fn Pass.wanted_many(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> f
         }
         .Ref { args, .. } if listed => {
             let items = w.members(args[0])
-            w.met_list = w.met_list || items.len() > 1
+            w.met_list = w.met_list || items.len() > 0
             return w.wanted_list(a, items)?
         }
         .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } => { return .Some(.Value(w.value_of(ty)? ?? "")) }

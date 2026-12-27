@@ -13,16 +13,63 @@ pub struct Listed {
     pub types: str
     /// The places of the arguments with such lists.
     pub args: Vec<u64>
+    /// Those arguments, written as tables of Luau, but not made for its version of anything else.
+    pub given: Vec<str>
 }
 
-/// Notes the call `id` of the macro `sig`, whose arguments at `args` hold lists, counted before the first is taken away with
+/// Notes the call `id` of the macro `sig`, whose arguments `lists` hold lists, by their places, counted before the first is taken away with
 /// `shift`. Networking goes by the names in its lists, and not by their places.
-pub fn Pass.note_lists(mut w: Pass, a: syntax.Ast, id: u32, sig: u32, callee: u32, type_args: Vec<u32>, args: Vec<u64>, shift: bool) {
+pub fn Pass.note_lists(mut w: Pass, a: syntax.Ast, id: u32, sig: u32, callee: u32, type_args: Vec<u32>, lists: Vec<(u64, str)>, shift: bool) {
     let by_name = a.files[a.file_of(w.c.t.sigs[sig].node)].path.contains("/@flamework/networking/")
-    let places: Vec<u64> = if by_name { [] } else if shift { [i - 1 for i in args if i > 0] } else { args.clone() }
+    let held = if by_name { [] } else if shift { [(l.0 - 1, l.1.clone()) for l in lists if l.0 > 0] } else { lists.clone() }
     let called = a.skip_down(callee)
     let name = if a.nodes[called].data is .Member { name: last, .. } { last.clone() } else { a.text(called) }
     if a.nodes[id].data is .New { .. } { name.push(".new") }
     let types = std.text.join([a.text(t) for t in type_args], ", ")
-    w.listed.push(Listed { start: a.nodes[id].start, name: move name, types: if types == "" { "" } else { "<$types>" }, args: move places })
+    w.listed.push(Listed { start: a.nodes[id].start, name: move name, types: if types == "" { "" } else { "<$types>" }, args: [l.0 for l in held], given: [as_table(l.1) for l in held] })
+}
+
+/// What [[Pass.build]] writes after each value.
+const CAST: str = " as never"
+
+/// The TypeScript `source` that [[Pass.build]] made of lists, as a table of Luau.
+priv fn as_table(source: str) -> str {
+    let s: [u8] = source
+    let out = ""
+    let at: u64 = 0
+    // Where what was not taken over yet begins.
+    let from: u64 = 0
+    while at < s.len() {
+        let c = s[at]
+        if c == '"' || c == '\'' || c == '`' {
+            let end = at + 1
+            while end < s.len() && s[end] != c { end += if s[end] == '\\' { 2 } else { 1 } }
+            end = std.num.min(end + 1, s.len())
+            if end < s.len() && s[end] == ':' {
+                out.push(source[from..at])
+                out.push("[${source[at..end]}] =")
+                from = end + 1
+                end += 1
+            }
+            at = end
+        } else if c == '[' || c == ']' {
+            out.push(source[from..at])
+            out.push(if c == '[' { "{" } else { "}" })
+            at += 1
+            from = at
+        } else if c == ' ' && source[at..].starts_with(CAST) {
+            out.push(source[from..at])
+            at += CAST.len()
+            from = at
+        } else {
+            at += 1
+        }
+    }
+    out.push(source[from..])
+    out
+}
+
+test "lists of TypeScript as tables" {
+    assert as_table("[\"a as never\" as never, [1 as never] as never]") == "{\"a as never\", {1}}"
+    assert as_table("{ \"it's\": [\"[\" as never] as never, \"é\": t.string as never }") == "{ [\"it's\"] = {\"[\"}, [\"é\"] = t.string }"
 }

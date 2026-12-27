@@ -1,0 +1,64 @@
+namespace project
+
+priv fn one(name: str, file: str, list: str) -> Numbered { Numbered { name: name.clone(), file: file.clone(), lists: [list.clone()] } }
+
+priv fn met(name: str, file: str, list: str, start: u32) -> Met { Met { at: one(name, file, list), shown: "$file:1:1", path: "/$file", start } }
+
+test "lists come back from their file as they were" {
+    let lists = [
+        "{ \"gold\", \"level\" }", "{}", "{ 1, -2, true, 0.5, 1e21 }", "{ [\"object\"] = { { \"x\", { \"a\\nb\" } } }, [\"it's\"] = \"é\" }",
+        "{ [\"=\"] = 1 }", "{ { \"x\", t.string }, \"\\0\" }"
+    ]
+    for l in lists {
+        let all: Vec<Numbered> = [one("pack<Save>", "src/a.ts", l)]
+        assert read_lists(lists_text(all)) == .Some(all)
+    }
+    assert lists_text([one("pack<Save>", "src/a.ts", lists[0]), one("a<\"b\">", "src/b.ts", lists[1])]) == "{\n  \"version\": 1,\n  \"macros\": [\n    { \"macro\": \"a<\\\"b\\\">\", \"file\": \"src/b.ts\", \"lists\": [[]] },\n    { \"macro\": \"pack<Save>\", \"file\": \"src/a.ts\", \"lists\": [[\"gold\", \"level\"]] }\n  ]\n}\n"
+    assert read_lists(lists_text([])) == .Some([])
+    for text in ["", "{}", "{ \"version\": 2, \"macros\": [] }", "{ \"version\": 1, \"macros\": [{}] }"] { assert read_lists(text) is .None }
+}
+
+test "what moved stays in the file until it is accepted" {
+    let old: Vec<Numbered> = [one("pack<A>", "a.ts", "{ 1, 2 }")]
+    let now: Vec<Met> = [met("pack<A>", "a.ts", "{ 2, 1 }", 0)]
+    let told = weigh(old, [true], now, false)
+    assert told.moved == [(0, "{ 1, 2 }", "{ 2, 1 }")] && told.kept == old && told.known == [0]
+    let taken = weigh(old, [true], now, true)
+    assert taken.kept == [now[0].at.clone()]
+    // One more at the end moves nothing, and a new macro neither.
+    let more = weigh(old, [true], [met("pack<A>", "a.ts", "{ 1, 2, 3 }", 0), met("pack<B>", "a.ts", "{ 2, 1 }", 9)], false)
+    assert more.moved.len() == 0 && more.kept.len() == 2 && more.kept[0].lists == ["{ 1, 2, 3 }"] && more.known == [0]
+    // What is gone goes, unless this build cannot know.
+    assert weigh(old, [true], [], false).kept.len() == 0
+    assert weigh(old, [false], [], false).kept == old
+}
+
+test "a macro is known again in a file of another name" {
+    // Its list changed at the same time.
+    let old: Vec<Numbered> = [one("pack<A>", "a.ts", "{ 1, 2 }"), one("pack<A>", "b.ts", "{ 3, 4 }")]
+    let now: Vec<Met> = [met("pack<A>", "b.ts", "{ 3, 4 }", 0), met("pack<A>", "c.ts", "{ 2, 1 }", 0)]
+    let told = weigh(old, [true, true], now, false)
+    assert told.moved == [(1, "{ 1, 2 }", "{ 2, 1 }")] && told.unsure.len() == 0
+    // `a.ts` may still have it, where this build did not look.
+    assert weigh(old, [false, true], now, false).kept.len() == 3
+    // Several of the same words in one file go by what they hold.
+    let twice: Vec<Numbered> = [one("pack", "a.ts", "{ 1, 2 }"), one("pack", "a.ts", "{ 2, 1 }")]
+    assert weigh(twice, [true, true], [met("pack", "a.ts", "{ 2, 1 }", 0), met("pack", "a.ts", "{ 1, 2 }", 5)], false).moved.len() == 0
+}
+
+test "where several files can be meant, that is said" {
+    let old: Vec<Numbered> = [one("pack<A>", "a.ts", "{ 1, 2 }"), one("pack<A>", "b.ts", "{ 3, 4 }")]
+    let now: Vec<Met> = [met("pack<A>", "c.ts", "{ 2, 1 }", 0), met("pack<A>", "d.ts", "{ 4, 3 }", 0)]
+    let told = weigh(old, [true, true], now, false)
+    assert told.moved.len() == 0 && told.unsure == [(0, ["a.ts", "b.ts"]), (1, ["a.ts", "b.ts"])]
+    // So it is again at the next build.
+    assert told.kept == old
+    let taken = weigh(old, [true, true], now, true)
+    assert taken.unsure.len() == 0 && taken.kept == [now[0].at.clone(), now[1].at.clone()]
+    // A folder of another name, with nothing changed in it.
+    let same = weigh(old, [true, true], [met("pack<A>", "x/a.ts", "{ 1, 2 }", 0), met("pack<A>", "x/b.ts", "{ 3, 4 }", 0)], false)
+    assert same.unsure.len() == 0 && same.moved.len() == 0 && same.kept[0].file == "x/a.ts"
+    // Nothing moved, whichever it was.
+    let more = weigh([old[0].clone()], [true], [met("pack<A>", "c.ts", "{ 1, 2, 3 }", 0), met("pack<A>", "d.ts", "{ 1, 2, 4 }", 0)], false)
+    assert more.unsure.len() == 0 && more.kept.len() == 2
+}

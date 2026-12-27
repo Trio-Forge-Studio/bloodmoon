@@ -73,7 +73,15 @@ function.
 the members in the order the checker has them. Who numbers them and saves by the numbers reads old data wrongly once
 that order is another. So before a build writes a file with such a call, it compares the call with the one in the output there, also
 when roblox-ts wrote that, and warns with the type, the old list and the new one (`project/moved.blood`). Members added after the
-others say nothing. Networking goes by name, guards by value: neither counts. Without an earlier output, nothing is said.
+others say nothing. Networking goes by name, guards by value: neither counts. Without an earlier output, a first
+build in a terminal says once that there is nothing to compare with.
+
+**`bloodmoon.lists.json`** (`project/lists.blood`) is for a project that saves such data. `bloodmoon lists` begins it beside
+`tsconfig.json`, with a line for each such macro: its name with its type arguments, its file, and the lists. Each build then compares with
+it. New macros, macros that are gone and members added after the others are taken over in silence. A list that moved is told of, and stays
+in the file as it was, until `bloodmoon lists --accept`. A macro is known by its name, its type arguments and its file. When
+that file no longer has it, it is known without the file, so one can get another name; where several could be meant, the build says so and
+waits for `--accept`. Where `CI` is set, nothing is written, and `bloodmoon lists` ends with 1 when a list moved.
 
 **Guards.** `t` is imported from `@rbxts/t`, or used as the file already imports it, under
 another name if `t` is taken.
