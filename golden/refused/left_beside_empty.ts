@@ -39,7 +39,7 @@ function f<T>(t: T) { const x: 1 = [t!, v!]; const y: 1 = [t!, {}]; const z: 1 =
 const o = { ...(v || {}) }; take(o);
 const { a } = v || {};
 const x: 1 = [v!, undefined, {}]; const y: 1 = [{}, null, v!];
-take((v || {}) || {}); take((v ?? {}) ?? e);
+take((v || {}) || {}); take((v ?? {}) || e);
 declare const t: (x: {}) => void; t(v || {}); t(v ?? {}); t(v || e); t([v || {}, {}]); t(b ? v! : {});
 declare const t: (x: object) => void; t(v || {});
 declare const t: (x: object) => void; t(v ?? {});
@@ -62,6 +62,7 @@ let x: unknown = v; if (!x) x = {}; const y: {} = x; take(x);
 let x: unknown = v; if (x === undefined || x === null) x = {}; const y: {} = x; take(x);
 const o: Record<string, unknown> = v || {};
 const o = (v || {}) as Record<string, unknown>; const p = (v ?? {}) as { a?: string }; o.a; p.a;
+type G<T> = {}; declare const g: G<1>; take(v || g); take(g || v!); type M = { [K in never]: 1 }; declare const m: M; take(v || m); type I = E; declare const j: I; take(v || j);
 type N = NonNullable<unknown>; declare const n: N; take(n); take(n || {}); take(v || n); take(n || v!); type U = unknown & {}; declare const u: U; take(u); take(v || u);
 function f<T extends {}>(t: T) { const x: 1 = [t, {}]; const y: 1 = [t, v!]; take(b ? t : v!); }
 declare function id<T>(a: T, b: T): T; const x: 1 = id(v!, {}); const y: 1 = id({}, v!); take(id(v!, {}));

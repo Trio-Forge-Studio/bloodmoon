@@ -38,15 +38,18 @@ export function with_field(v: unknown) {
 
 export function read(v: unknown) {
 	const { name = "none", size = 0 } = (v ?? {}) as Settings;
+	return `${name} ${size}`;
+}
+
+export function counted(v: unknown) {
 	let keys = 0;
 	for (const [_] of pairs(v || {})) keys += 1;
-	return `${name} ${size} ${keys}`;
+	return keys;
 }
 
 export function kept(v: unknown) {
 	let x = v;
 	if (x === undefined) x = {};
-	if (typeIs(x, "table")) return "table";
 	const spread = { ...((v ?? {}) as Settings), size: 3 };
-	return `${typeOf(x)} ${spread.size}`;
+	return `${typeIs(x, "table")} ${spread.name ?? "none"} ${spread.size}`;
 }
