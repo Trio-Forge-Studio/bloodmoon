@@ -413,7 +413,8 @@ return { stream = stream, shuffle = shuffle }
 
 This is safe for our library because we write it, under three rules:
 
-- A module only declares functions. It does nothing when it is loaded.
+- A module only declares functions. It does nothing when it is loaded. One that has to remember something as long as the game runs,
+  as networking does, may begin with `local state = {}`, an empty table that its functions fill.
 - A method such as `deck.shuffle(cards)` becomes a call of a function, `random.shuffle(deck, cards)`, as
   roblox-ts does for the methods of arrays. So the compiler sees every use. `deck[name]()` is an error, and so is giving `deck` to a
   function that asks for any object with a `shuffle`.

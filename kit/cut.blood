@@ -2,7 +2,11 @@ namespace kit
 
 // Our own library, `bloodmoon/...`. Its Luau is inside the program, and a game gets the functions it uses
 // with those they call. That needs modules that only declare functions: `local function` at the start of a
-// line, and `end` at the start of the line that closes it.
+// line, and `end` at the start of the line that closes it. One thing more is allowed above them, the line
+// `local state = {}`, for a module that keeps something as long as the game runs.
+
+/// The line of a module for what it keeps.
+const STATE: str = "local state = {}"
 
 /// A function of a module.
 priv struct Function {
@@ -30,14 +34,30 @@ priv fn functions_of(source: str) -> Vec<Function> {
     out
 }
 
-/// Whether `text` calls the function `name`, or declares it.
-priv fn calls(text: str, name: str) -> bool {
+/// Whether `text` needs the function `name`: calls it or declares it, or hands it on, as in `task.spawn(name, x)` and
+/// `event:Connect(name)`. So a module hands a function on only right before `,` or `)`. In `name: number, max: number)`
+/// the last word is a type.
+priv fn needs_function(text: str, name: str) -> bool {
     let at: u64 = 0
-    while (try text.find_from("$name(", at)) is .Ok(found) {
-        if found == 0 { return true }
-        let before = text.byte(found - 1)
-        if !syntax.is_word_part(before) && before != '.' && before != ':' { return true }
+    while (try text.find_from(name, at)) is .Ok(found) {
         at = found + 1
+        let end = found + name.len()
+        if end == text.len() || !(text.byte(end) is '(' | ',' | ')') { continue }
+        if found > 0 && syntax.is_word_part(text.byte(found - 1)) { continue }
+        let before = found
+        while before > 0 && text.byte(before - 1) == ' ' { before -= 1 }
+        if before == 0 || !(text.byte(before - 1) is '.' | ':' | '>' | '|') { return true }
+    }
+    false
+}
+
+/// Whether `text` has the word `state`.
+priv fn has_state(text: str) -> bool {
+    let at: u64 = 0
+    while (try text.find_from("state", at)) is .Ok(found) {
+        at = found + 1
+        let end = found + "state".len()
+        if (found == 0 || !syntax.is_word_part(text.byte(found - 1))) && (end == text.len() || !syntax.is_word_part(text.byte(end))) { return true }
     }
     false
 }
@@ -46,8 +66,10 @@ priv fn calls(text: str, name: str) -> bool {
 pub fn functions(module: str) -> Vec<str> { [f.name.clone() for f in functions_of(source_of(module))] }
 
 /// The Luau of `module` with the functions `asked` and those they call, without what goes above it.
-pub fn luau_for(module: str, asked: Vec<str>) -> str {
-    let all = functions_of(source_of(module))
+pub fn luau_for(module: str, asked: Vec<str>) -> str { cut(source_of(module), asked) }
+
+priv fn cut(source: str, asked: Vec<str>) -> str {
+    let all = functions_of(source)
     let needed: Set<str> = Set.new()
     let next = asked.clone()
     while next.len() > 0 {
@@ -56,13 +78,14 @@ pub fn luau_for(module: str, asked: Vec<str>) -> str {
         for f in all {
             if f.name != name { continue }
             for other in all {
-                if calls(f.text, other.name) { next.push(other.name.clone()) }
+                if needs_function(f.text, other.name) { next.push(other.name.clone()) }
             }
         }
     }
     let parts = [f.text.clone() for f in all if needed.contains(f.name)]
     let given = ["${f.name} = ${f.name}" for f in all if asked.contains(f.name)]
-    "${std.text.join(parts, "\n")}\nreturn { ${std.text.join(given, ", ")} }\n"
+    let keeps = source.lines().any({ l => l == STATE }) && parts.any({ p => has_state(p) })
+    "${if keeps { "$STATE\n\n" } else { "" }}${std.text.join(parts, "\n")}\nreturn { ${std.text.join(given, ", ")} }\n"
 }
 
 /// What an author imports for `module`: `maths/init` is the one of `bloodmoon/maths`, and `init` that of `bloodmoon`.

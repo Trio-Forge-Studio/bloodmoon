@@ -9,11 +9,35 @@ test "a game gets the functions it uses and those they call" {
     assert functions("maths/random") == ["bits", "mix", "stream", "integer", "shuffle"]
 }
 
-test "a module holds nothing but functions and comments" {
+test "a game gets the functions that are handed on, and no function that has the name of a type" {
+    let source = "local function number(x)\n\treturn x\nend\n\nlocal function later()\nend\n\nlocal function arrive()\nend\n\nlocal function all(min: number, max: number): string\n\tlocal a: string | number, b = self.number(1), self:number(2)\nend\n\nlocal function one()\n\ttask.spawn(later, 1)\n\tevent:Connect(arrive)\n\tget( number)\nend\n"
+    assert cut(source, ["all"]) == "local function all(min: number, max: number): string\n\tlocal a: string | number, b = self.number(1), self:number(2)\nend\n\nreturn { all = all }\n"
+    let made = cut(source, ["one"])
+    assert made.contains("function number(") && made.contains("function later(") && made.contains("function arrive(") && !made.contains("function all(")
+    let cards = luau_for("maths/random", ["shuffle"])
+    assert [f.name.clone() for f in functions_of(cards)] == ["bits", "integer", "shuffle"]
+}
+
+test "a game gets the state of a module with a function that has something in it" {
+    let source = "-- What this is.\nlocal state = {}\n\nlocal function set(x)\n\tstate.x = x\nend\n\n-- No stated thing.\nlocal function none()\nend\n"
+    assert cut(source, ["set"]) == "local state = {}\n\nlocal function set(x)\n\tstate.x = x\nend\n\nreturn { set = set }\n"
+    assert cut(source, ["none"]) == "-- No stated thing.\nlocal function none()\nend\n\nreturn { none = none }\n"
+    assert !luau_for("maths/random", ["stream"]).contains("local state")
+}
+
+test "a module holds nothing but functions and comments, and its state above them" {
     for module in modules() {
         let inside = false
+        let may_have = true
         for line in source_of(module).lines() {
-            if line.starts_with("local function ") { inside = true }
+            if line == STATE && may_have {
+                may_have = false
+                continue
+            }
+            if line.starts_with("local function ") {
+                inside = true
+                may_have = false
+            }
             assert inside || line == "" || line.starts_with("--")
             if line == "end" { inside = false }
         }
