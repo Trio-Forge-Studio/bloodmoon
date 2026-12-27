@@ -27,28 +27,26 @@ test "every group knows which interfaces share their name" {
 }
 
 /// Whether `files` come out the same in groups of each number as by one checker, which says `errors`.
-priv fn is_one_word(files: Vec<(str, str)>, errors: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, NotInstalled } {
+priv fn is_one_word(files: Vec<(str, str)>, errors: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, NotInstalled } {
     let shared = installed()?
-    provide { std.tasks.PoolTasks } {
-        let one = made_on("1", shared, files)?
-        for e in errors {
-            if !one[0].1.contains(e) {
-                std.sys.Stdio.eprintln("one checker does not say `$e`:\n${one[0].1}")
-                return false
-            }
-        }
-        for cores in 2..=files.len() {
-            let several = made_on("$cores", shared, files)?
-            if several == one { continue }
-            std.sys.Stdio.eprintln("in $cores groups:\n${several[0].1}\nby one checker:\n${one[0].1}")
+    let one = made_on("1", shared, files)?
+    for e in errors {
+        if !one[0].1.contains(e) {
+            std.sys.Stdio.eprintln("one checker does not say `$e`:\n${one[0].1}")
             return false
         }
+    }
+    for cores in 2..=files.len() {
+        let several = made_on("$cores", shared, files)?
+        if several == one { continue }
+        std.sys.Stdio.eprintln("in $cores groups:\n${several[0].1}\nby one checker:\n${one[0].1}")
+        return false
     }
     true
 }
 
 test "groups say all that is wrong in any of them" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert is_one_word([
             ("a.ts", "export const a = 1;\nconst no: string = a;\n"), ("b.ts", "export const b = 2;\n"),
             ("c.ts", "import { a } from \"./a\";\n// @ts-expect-error\nconst no: string = a;\n// @ts-expect-error\nexport const c: number = a;\n"), ("d.ts", "export var d = missing;\n")
@@ -57,7 +55,7 @@ test "groups say all that is wrong in any of them" {
 }
 
 test "what roblox-ts refuses before the first wrong file is said, and nothing after it" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert is_one_word([("a.ts", "export var a = 1;\n"), ("b.ts", "export const b = 2;\n"), ("c.ts", "export const c: string = 1;\n"), ("d.ts", "export var d = 1;\n")], ["a.ts:1:8: error roblox-ts", "c.ts:1:14: error TS2322"])?
     }
 }
@@ -66,17 +64,17 @@ const HALF: str = "export declare const half: PromiseLike<number> | Promise<stri
 
 test "what is said once for a program is said once by groups" {
     let ask = "import { half } from \"./half\";\nexport async function f() { const n: 1 = await half; }\n"
-    provide { std.sys.Host } { assert is_one_word([("a.ts", ask.clone()), ("b.ts", ask.clone()), ("half.ts", HALF.clone())], ["a.ts:2:42: error TS1320"])? }
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert is_one_word([("a.ts", ask.clone()), ("b.ts", ask.clone()), ("half.ts", HALF.clone())], ["a.ts:2:42: error TS1320"])? }
 }
 
 // The second comment has nothing to silence when one checker reads both.
 test "what is said once and silenced twice leaves a comment unused" {
     let ask = "import { half } from \"./half\";\nexport async function f() {\n\tconst n: string =\n\t\t// @ts-expect-error\n\t\tawait half;\n}\n"
-    provide { std.sys.Host } { assert is_one_word([("a.ts", ask.clone()), ("b.ts", ask.clone()), ("half.ts", HALF.clone())], ["b.ts:4:3: error TS2578"])? }
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert is_one_word([("a.ts", ask.clone()), ("b.ts", ask.clone()), ("half.ts", HALF.clone())], ["b.ts:4:3: error TS2578"])? }
 }
 
 test "what is said once for a file is said once when another group looks into it" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert is_one_word([
             ("a.ts", "import { all } from \"./b\";\nprint(all);\n"),
             ("b.ts", "declare const u: { a: 1 } | { b: 1 };\nexport function first() { return [...u]; }\nexport const all = [...u];\n")
@@ -91,12 +89,12 @@ test "what is said once for a file is said once when another group looks into it
 test "evaluation without an end is said where one checker says it" {
     let ask = "import { D } from \"./m\";\nexport declare const x: D<1>;\n"
     let m = "type Rep<T, N extends number, A extends T[] = []> = N extends 1 ? A : Rep<T, N, [...A, T]>;\ntype W<A extends string[]> = A;\nexport type D<A extends number> = W<Rep<0, A>>;\n"
-    provide { std.sys.Host } { assert is_one_word([("a.ts", ask.clone()), ("b.ts", ask.clone()), ("m.ts", m.clone())], ["TS2589"])? }
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert is_one_word([("a.ts", ask.clone()), ("b.ts", ask.clone()), ("m.ts", m.clone())], ["TS2589"])? }
 }
 
 // Read from `d.ts`, `make` and `v0` are in the circle. One checker comes from `a.ts` and knows them by then.
 test "a circle through several groups is said as it is when entered from the first file" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert is_one_word([
             ("a.ts", "import { v1, make } from \"./b\";\nexport const v0 = make();\nexport type T0 = typeof v1;\n"),
             ("b.ts", "import { C2, give } from \"./c\";\nexport function make() { const y = give(); return y; }\nexport const v1 = C2.s;\n"),
