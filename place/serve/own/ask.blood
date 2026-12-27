@@ -1,0 +1,87 @@
+namespace place.serve.own
+
+// What a plugin of ours may ask. `docs/studio.md` has the whole of it.
+
+/// The version of what is said here. A plugin that speaks another one does not connect.
+const PROTOCOL: u64 = 1
+/// With more than this missed, in bytes, a plugin reads the whole tree instead.
+const MOST_MISSED: u64 = 67108864
+
+/// Answers a request for something under `/bloodmoon`.
+pub fn reply(mut s: place.serve.Shown, q: place.serve.Request) -> place.serve.Reply needs { std.sys.Stdio } {
+    let path = q.path().to_owned()
+    if q.method != "GET" { return problem(404, "only GET is answered here") }
+    match path {
+        "/bloodmoon" => .Say(place.serve.Answer { kind: "application/json", body: hello(s) })
+        "/bloodmoon/tree" => {
+            let number = s.session.last()
+            let packet = whole(s.session.tree, number, s.session.build_in(number), mut s.kit)
+            warn_of(mut s, packet.lost)
+            .Say(place.serve.Answer { kind: "application/octet-stream", body: move packet.bytes })
+        }
+        "/bloodmoon/changes" => changes(s, q)
+        _ => problem(404, "nothing is at $path")
+    }
+}
+
+priv fn problem(status: u16, text: str) -> place.serve.Reply {
+    .Say(place.serve.Answer { status, kind: "application/json", body: std.bytes.of_str("{\"error\":${std.json.encode(text)}}") })
+}
+
+/// Who serves what here, and to which places.
+priv fn hello(s: place.serve.Shown) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"protocol\":$PROTOCOL,\"version\":${std.json.encode(s.version)},\"session\":\"${s.id}\",\"project\":${std.json.encode(s.about.name)}")
+    for (key, ids) in [("placeIds", s.about.expected_places.clone()), ("blockedPlaceIds", s.about.unexpected_places.clone())] {
+        if ids is .Some(ids) { out.push_str(",\"$key\":[${std.text.join(["$id" for id in ids], ",")}]") }
+    }
+    for (key, id) in [("placeId", s.about.place), ("gameId", s.about.game)] {
+        if id is .Some(id) { out.push_str(",\"$key\":$id") }
+    }
+    out.push_str("}")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn changes(s: place.serve.Shown, q: place.serve.Request) -> place.serve.Reply {
+    if !q.has_word("upgrade", "websocket") || !q.has_word("connection", "upgrade") || q.header("sec-websocket-version") != .Some("13") { return problem(400, "this is a WebSocket of version 13") }
+    let .Some(key) = q.header("sec-websocket-key") else { return problem(400, "a WebSocket needs a Sec-WebSocket-Key") }
+    let .Some(session) = asked_for(q.target, "session") else { return problem(400, "session is missing") }
+    let .Some(after) = number_in(asked_for(q.target, "after") ?? "") else { return problem(400, "after should be the number of a change") }
+    let is_known = session == s.id && after <= s.session.last() && s.session.since(after) is .Some(_)
+    .Follow { after: if is_known { .Some(after) } else { .None }, key: key.to_owned() }
+}
+
+/// What a target says of `name` after its `?`, as it is written.
+priv fn asked_for(target: str, name: str) -> Option<str> {
+    let from = target.find("?") ?? return .None
+    for part in target[from + 1..].split("&") {
+        if part.starts_with("$name=") { return .Some(part[name.len() + 1..].clone()) }
+    }
+    .None
+}
+
+/// The number that `text` is in digits alone, if it is one of 64 bits.
+priv fn number_in(text: str) -> Option<u64> {
+    if text == "" || text.len() > 20 { return .None }
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' { return .None }
+    }
+    (try std.num.parse_u64(text)).ok()
+}
+
+/// What `listener` has not had, a packet for each change. `.None` when it has to read the whole tree again.
+pub fn news(mut s: place.serve.Shown, listener: u64) -> Option<Vec<Packet>> needs { std.sys.Stdio } {
+    let from = s.session.had(listener)
+    let packets: Vec<Packet> = []
+    let size: u64 = 0
+    for number in from + 1..s.session.last() + 1 {
+        let .Some(missed) = s.session.since(number - 1) else { return .None }
+        let packet = of_change(s.session.tree, missed[0], mut s.kit)
+        size += packet.bytes.len()
+        if packets.len() > 0 && size > MOST_MISSED { return .None }
+        packets.push(move packet)
+    }
+    s.session.give(listener)
+    for packet in packets { warn_of(mut s, packet.lost) }
+    .Some(packets)
+}
