@@ -32,3 +32,46 @@ priv fn Look.types_before_value(mut l: Look, a: syntax.Ast, c: check.Checker, id
     if value is .None { return }
     l.report(a, name, "Luau exports $text here, before its value is made, so ${a.text(own)}.$text is nil. Put this namespace below the value.", .None)
 }
+
+/// `import Id = Types.Id` where `Types` holds only types: roblox-ts makes no table for such a namespace, nor for a `const enum`,
+/// but reads the alias from it. That fails while the file loads.
+priv fn Look.alias_of_nothing(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let .ImportAlias { name, target, .. } = a.nodes[id].data else { return }
+    let .Member { object, .. } = a.nodes[target].data else { return }
+    if check.is_ambient(a, id) { return }
+    let .Some(empty) = without_table(a, c, object) else { return }
+    let said = "Luau has no table for ${a.text(empty)}, so this file fails to load."
+    let own = c.b.of[name]
+    let to = if own == check.NO_SYM { check.Target {} } else { c.b.aliases.lookup(own) ?? check.Target {} }
+    if to.value is .Some(_) || to.space is .Some(_) { return l.report(a, target, "$said Write ${a.text(target)} where you need it, without this alias.", .None) }
+    let fix: Option<Edit> = .None
+    let start = a.nodes[id].start
+    let lead = a.files[a.file_of(id)].text[start..a.nodes[name].start].clone()
+    if to.ty is .Some(ty) && is_plain_type(a, c, ty) && lead.trim() == "import" { fix = .Some(Edit { start, end: a.nodes[name].start, text: "type " }) }
+    if to.ty is .Some(ty) && is_plain_type(a, c, ty) && lead.trim() == "export import" { fix = .Some(Edit { start, end: a.nodes[name].start, text: "export type " }) }
+    l.report(a, target, "$said Write `type ${a.text(name)} = ${a.text(target)}`.", fix)
+}
+
+/// The first part of `A` or `A.B.C` that is read in Luau and is not there.
+priv fn without_table(a: syntax.Ast, c: check.Checker, id: u32) -> Option<u32> {
+    if a.nodes[id].data is .Member { object, .. } && without_table(a, c, object) is .Some(first) { return .Some(first) }
+    let sym = c.b.entity(a, id)
+    if sym == check.NO_SYM { return .Some(id) }
+    if !c.b.is_const_only(a, sym) { return .None }
+    let decl = c.b.syms[sym].decls[0]
+    // A package may have been built with `preserveConstEnums`, which keeps the table.
+    if c.b.syms[sym].kind is .ConstEnum && (check.is_ambient(a, decl) || a.files[a.file_of(decl)].rules.const_enums) { return .None }
+    .Some(id)
+}
+
+/// Whether `sym` is a type that takes no other types.
+priv fn is_plain_type(a: syntax.Ast, c: check.Checker, sym: u32) -> bool {
+    if !(c.b.syms[sym].kind is .Interface | .Alias) { return false }
+    for d in c.b.syms[sym].decls {
+        match a.nodes[d].data {
+            .Interface { type_params, .. } | .Alias { type_params, .. } => { if a.list(type_params).len() > 0 { return false } }
+            _ => { return false }
+        }
+    }
+    true
+}

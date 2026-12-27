@@ -318,6 +318,7 @@ it goes wrong each time that it runs.
 | A function that one `case` declares and another uses, also a class or an `enum` where the first case runs on into the other | an error: each case has only its own | The declaration above the `switch` |
 | `thing.run = function () { return this.value; }` | an error: such a function gets no `this` | `return thing.value`, or a method where the object is made |
 | `(typeIs as (v: unknown, name: string) => boolean)(...)`, also `typeOf`, `classIs` and `identity` | an error: there is no function of that name | The call without a cast |
+| `import Id = Types.Id`, where `Types` holds only types or is a `const enum` | the whole file fails to load | `type Id = Types.Id`, which `--fix` writes where the type takes no other types |
 
 ### `bloodmoon/no-needless-comparator`
 

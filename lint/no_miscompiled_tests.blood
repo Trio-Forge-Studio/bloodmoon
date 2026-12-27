@@ -254,3 +254,33 @@ test "a function of roblox-ts that is called behind a cast is said of" {
         ])
     }
 }
+
+test "an alias from a namespace of types is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let types = "namespace Types { export type Id = number; export interface Box<T> { of: T } export namespace Inner { export type Id = string } }\nconst enum Fast { One = 1 }\nnamespace Kept { export const one = 1; export type Id = number; export namespace Inner { export type Id = string } }\n"
+        assert tells(l, MISCOMPILED, [
+            "$types import Id = Types.Id; const one: Id = 1; use(one);",
+            "$types import Id = Types.Inner.Id; const one: Id = \"a\"; use(one);",
+            "$types import Id = Kept.Inner.Id; const one: Id = \"a\"; use(one);",
+            "$types import Inner = Types.Inner; const one: Inner.Id = \"a\"; use(one);",
+            "$types import One = Fast.One; use(One);",
+            "$types import Whole = Types; import Id = Whole.Id; const one: Id = 1; use(one);",
+            "$types namespace N { export const one = 1; export import Id = Types.Id; }",
+            "declare namespace Given { type Id = number } import Id = Given.Id; const one: Id = 1; use(one);"
+        ], [
+            "$types type Id = Types.Id; const one: Id = 1; use(one);",
+            "$types import Id = Kept.Id; const one: Id = 1; use(one);",
+            "$types import one = Kept.one; use(one);",
+            "$types import Whole = Types; const one: Whole.Id = 1; use(one);",
+            "enum Slow { One = 1 } import One = Slow.One; use(One);",
+            "import KeyCode = Enum.KeyCode; use(KeyCode.A);"
+        ])
+        assert repairs(l, MISCOMPILED, "$HEAD$types\nnamespace Own { export const one = 1;", [
+            pair("import Id = Types.Id;", "type Id = Types.Id;"),
+            pair("export import Other = Types.Id;", "export type Other = Types.Id;"),
+            left("import Box = Types.Box;"),
+            left("import Inner = Types.Inner;")
+        ])
+    }
+}
