@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { describe, type TestContext, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { type Files, flat, folder, write } from "./folders.ts";
-import { openWindow, type Window } from "./load.ts";
+import { type Editor, openWindow, type Window } from "./load.ts";
 
 const SERVER = fs.readFileSync(path.join(import.meta.dirname, "server.cjs"), "utf8");
 const SYSTEM = `${process.platform}-${process.arch}`;
@@ -323,5 +323,46 @@ describe("the extension", { skip: process.platform === "win32" }, () => {
 		assert.ok(isAlive(server!));
 		host.kill("SIGKILL");
 		await until("the end of the server", () => !isAlive(server!));
+	});
+
+	test("shows the Luau beside, and follows the cursor and the document at hand", async t => {
+		const it = setUp(t, { ...INSTALLED, "a.ts": "one\ntwo\n", "b.ts": "three MACRO\n" });
+		it.start();
+		const document = it.act.open(path.join(it.root, "a.ts"));
+		await ready(it);
+		assert.equal(it.seen.context["bloodmoon.isRunning"], true);
+		const beside = () => it.vscode.window.visibleTextEditors.find(({ viewColumn }) => viewColumn === 2)!;
+		const source = () => it.vscode.window.visibleTextEditors.find(({ viewColumn }) => viewColumn === 1)!;
+		const shows = (text: string) => until(`the Luau ${text}`, () => (beside() as Editor | undefined)?.document.getText() === text);
+
+		await it.act.run("bloodmoon.showLuau");
+		await shows("-- Compiled\none\ntwo\n");
+		assert.match(beside().document.uri.toString(), /^bloodmoon-luau:.*\/a\.luau$/);
+		assert.equal(beside().document.languageId, "lua");
+		assert.deepEqual(it.seen.notes(), []);
+		it.act.click(1, 2);
+		assert.deepEqual([beside().marked, beside().revealed], [[[3, 3]], 3]);
+		it.act.click(2, 2);
+		assert.deepEqual([source().marked, source().revealed, beside().marked], [[[1, 1]], 1, []]);
+
+		document.type("one\nWRONG\n");
+		await until("a note", () => it.seen.notes()[0] === "A build stops. This is the Luau from before.");
+		assert.equal(beside().document.getText(), "-- Compiled\none\ntwo\n");
+		document.type("one\n");
+		await shows("-- Compiled\none\n");
+		assert.deepEqual(it.seen.notes(), []);
+
+		it.act.open(path.join(it.root, "b.ts"));
+		await shows("-- Compiled\nthree MACRO\n");
+		assert.match(it.seen.notes()[0] ?? "", /^A transformer/);
+
+		// Another server is asked again, and nobody asks once the view is closed.
+		await it.act.run("bloodmoon.restart");
+		await ready(it);
+		const [, second] = it.servers();
+		await until("the new server is asked", () => it.heard("bloodmoon/showLuau", second).length === 1);
+		it.act.closeBeside();
+		await until("the server hears of the end", () => it.heard("bloodmoon/showLuau", second).length === 2);
+		assert.deepEqual(it.heard("bloodmoon/showLuau", second).map(({ uri }) => uri), [new URL(`file://${path.join(it.root, "b.ts")}`).href, undefined]);
 	});
 });

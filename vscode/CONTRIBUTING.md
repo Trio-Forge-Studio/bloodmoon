@@ -9,6 +9,7 @@ server: [docs/editor.md](https://github.com/Trio-Forge-Studio/bloodmoon/blob/mai
 | `src/program.ts` | Finds the program |
 | `src/files.ts` | The changes on the disk that the server hears of |
 | `src/server.ts` | One process of the server with its client, from its start to its end |
+| `src/luau.ts`, `src/lines.ts` | The Luau beside the TypeScript, and which line belongs to which |
 | `src/extension.ts` | When a server runs, and what the user sees of it |
 
 ```sh
