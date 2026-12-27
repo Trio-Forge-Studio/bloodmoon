@@ -6,19 +6,38 @@ namespace check
 pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, exported: bool) {
     let .Ident(text) = a.nodes[name].data else { return }
     let called: Option<u32> = .None
-    if b.held(text, .Value) is .Some(old) && b.syms[old].kind is .Func {
+    let value = b.held(text, .Value)
+    // A namespace that only holds types is no value, and yet the class adds to it.
+    if value is .None && b.held(text, .Space) is .Some(space) && b.syms[space].kind is .Namespace {
+        let home = b.home(exported)
+        // One of the two alone may be exported, and then each stands for itself.
+        if b.syms[space].home == home && (home != NO_SYM || b.syms[space].exported == exported) { value = .Some(space) }
+    }
+    if value is .Some(old) && b.syms[old].kind is .Func {
         // Together they are one value, which can be called too.
         if !is_ambient(a, decl) { b.clash(a, name, decl, old) }
         called = .Some(old)
-    } else if b.held(text, .Value) is .Some(old) {
+    } else if value is .Some(old) {
         let merges = b.after_namespace(a, name, decl, old)
-        if merges && b.held(text, .Type) is .None {
+        if merges {
             // Together they are what a namespace after the class makes of them.
+            let types = b.held(text, .Type)
+            b.led_by.insert(old, b.syms[old].decls.clone())
+            if defines(a, decl) { b.stands_beside(old) }
             b.syms[old].kind = .Class
             b.syms[old].decls = [decl]
+            b.syms[old].exported = b.syms[old].exported || exported
+            if types is .Some(known) && b.syms[known].kind is .Interface {
+                for d in b.syms[known].decls.clone() {
+                    b.syms[old].decls.push(d)
+                    if a.nodes[d].data is .Interface { name: again, .. } { b.of[again] = old }
+                }
+            } else if types is .Some(known) {
+                for d in b.led_by.lookup(old) ?? [] { b.report_once(declared_as(a, d, text), 2300, "Duplicate identifier '$text'.") }
+                b.clash(a, name, decl, known)
+            }
             b.put(text, .Type, old)
-        }
-        if merges {
+            b.put(text, .Value, old)
             b.of[name] = old
             b.of[decl] = old
             return
