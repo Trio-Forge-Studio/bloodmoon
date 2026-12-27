@@ -118,9 +118,10 @@ changed through `ScriptEditorService`. One change is one step for undo. What fai
 ## From the compiler, by way of the disk
 
 Files are handed over by their paths and read again from the disk. Holding them in memory instead was measured on Linux: reading them
-again takes 0.5 ms in a game of 600 files and 1.1 to 1.6 ms in one of 2,401, of about 750 from saving to sending. So the detour stays
-as long as that is true on Windows too: Studio has what is on the disk, whoever wrote it, and there is one way in. The plan is to
-measure Windows on GitHub's machines, and to hand over contents if it takes more than 5 ms there.
+again takes 0.5 ms in a game of 600 files and 1.1 to 1.6 ms in one of 2,401, of about 750 from saving to sending. On GitHub's Windows
+machines it takes 1.3 to 3.6 ms, and 9 to 13 ms with Defender looking at each file. The whole way hardly tells the two apart: 82 to
+86 ms in a small project, 406 ms both times in one of 2,401 files. So the detour stays: Studio has what is on the disk, whoever wrote
+it, and there is one way in. It is worth another look once a build of a large project takes less than 100 ms.
 
 ## Trying it without Studio
 
