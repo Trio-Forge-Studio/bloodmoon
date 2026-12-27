@@ -302,10 +302,20 @@ pub fn Checker.solved(mut c: Checker, a: syntax.Ast, k: u64, i: u64) -> u32 {
         let fits = if out is .Some(ty) { c.fits_bound(a, k, ty, wanted) } else { false }
         if !fits {
             let second = if other is .Some(ty) { c.fits_bound(a, k, ty, wanted) } else { false }
-            c.i.open[k].found[i].known = if second { other } else { .Some(wanted) }
+            let part = c.fitting_parts(a, k, f, out, wanted)
+            c.i.open[k].found[i].known = if part is .Some(_) { part } else if second { other } else { .Some(wanted) }
         }
     }
     c.i.open[k].found[i].known ?? UNKNOWN
+}
+
+/// The parts of `out` that fit the bound `wanted`, where only what the result is asked to be says what `f` is:
+/// that is a guess, and `T extends object` is `A` where `A | undefined` is asked for.
+priv fn Checker.fitting_parts(mut c: Checker, a: syntax.Ast, k: u64, f: Found, out: Option<u32>, wanted: u32) -> Option<u32> {
+    if f.priority != RETURN_TYPE || !has_candidates(f) { return .None }
+    let .Some(ty) = out else { return .None }
+    let kept = [t for t in c.t.parts(ty) if c.fits_bound(a, k, t, wanted)]
+    if kept.len() == 0 { .None } else { .Some(c.t.union(kept)) }
 }
 
 priv fn Checker.fits_bound(mut c: Checker, a: syntax.Ast, k: u64, ty: u32, wanted: u32) -> bool {
