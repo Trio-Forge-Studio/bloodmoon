@@ -1,0 +1,29 @@
+// Lune in Studio's place, to try the trial itself: lune.luau runs Bloodmoon's plugin with its stand-in for Studio, and the witness.
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { sleep } from "../served.mjs";
+
+export class LuneStudio {
+	constructor(lune, witness) {
+		this.lune = lune;
+		this.witness = witness;
+	}
+
+	start(place) {
+		const { port, token } = this.witness;
+		this.said = "";
+		this.process = spawn(this.lune, ["run", path.join(import.meta.dirname, "lune.luau"), "--", place, String(port), token], { stdio: ["ignore", "pipe", "pipe"] });
+		for (const out of [this.process.stdout, this.process.stderr]) out.on("data", d => (this.said += d));
+		this.process.on("error", e => (this.failed = e.message));
+		this.process.on("exit", code => {
+			this.isOver = true;
+			if (code) this.failed = this.said;
+		});
+	}
+
+	async stop() {
+		if (!this.process || this.isOver) return;
+		this.process.kill("SIGKILL");
+		while (!this.isOver) await sleep(20);
+	}
+}

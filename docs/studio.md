@@ -120,7 +120,9 @@ and the reading of models are those of Lune's `roblox` library, and the rest is 
 program and compare the place with what `bloodmoon pack` makes of the same folder.
 
 A stand-in cannot tell what Studio itself does. That is what the trial is for: a script that installs the plugin, opens an empty place,
-makes the edits and reads from the plugin's answers whether each arrived.
+makes the edits and reads from the plugin's answers whether each arrived. A second plugin, of the trial's own, only reads the place and
+tells the script what it sees. `node oracle-rojo/studio-trial.mjs PROGRAM` is that script, and
+[studio-trial.md](../oracle-rojo/studio-trial.md) says what the person beside it does.
 
 ## License
 
@@ -129,4 +131,5 @@ from Roblox's documentation of Studio and from our own server.
 
 ## How far it is
 
-Nothing of this is there yet but `serve` and `-w --serve` themselves, through Rojo's plugin.
+`serve` and `-w --serve` work through Rojo's plugin. `bloodmoon studio` installs a plugin, `serve` replaces an older one and takes the
+next port when 34872 is taken. The trial in Studio is written and has not been run.
