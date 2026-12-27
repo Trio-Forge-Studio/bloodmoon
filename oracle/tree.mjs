@@ -7,7 +7,8 @@
 //
 // A line is what a node is, then where it starts and ends, in bytes. The names are those of
 // `syntax/dump.blood`. Nodes that only one side has, such as TypeScript's `HeritageClause`,
-// are left out.
+// are left out. TypeScript is 6.0.3 here (`oracle-7/stock.cjs`).
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";

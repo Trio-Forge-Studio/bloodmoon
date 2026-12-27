@@ -1,4 +1,4 @@
-// node oracle/declarations.mjs FILE.ts...        the declarations TypeScript 5.9.3 writes for each file
+// node oracle/declarations.mjs FILE.ts...        the declarations TypeScript 6.0.3 writes for each file, in the order of 7.1.2
 // node oracle/declarations.mjs --write               golden/declarations/NAME.d.ts of each NAME.ts there
 // node oracle/declarations.mjs --compare [FILE.ts...]
 //
@@ -8,6 +8,7 @@
 // `blood build --dev -o bloodmoon.exe`.
 //
 // Of a FILE.d.ts it is what roblox-ts puts in the output of a project that has declarations.
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";

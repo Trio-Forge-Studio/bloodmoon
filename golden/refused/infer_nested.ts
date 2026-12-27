@@ -1,9 +1,9 @@
 // What a call learns from calls inside its arguments, and what the functions given to a type
 // parameter return: a function that is its own context keeps the literal it returns.
 // ---
-declare function id<T>(x: T): T; const a: never = id(() => 1); const b: never = id({ m() { return 1; }, c: () => "s" }); const c: never = id((x: number) => { return "a"; }); const d: never = id(id(() => 1));
-declare function id<T>(x: T): T; const a: never = id(() => () => 1); const b: never = id(() => ({ f: () => 1, g() { return "a"; } })); const c: never = id(() => { return () => "s"; }); const d: never = id(() => [() => 1]);
-declare function id<T>(x: T): T; const a: never = id((n: number) => (n > 1 ? () => 1 : () => 2)); const b: never = id(async () => 1); const c: never = id(function* () { yield 1; return 2; }); const d: () => () => 1 = id(() => () => 1);
+declare function id<T>(x: T): T; const a: never = id(() => 1); const b: never = id({ m() { return 1; }, c: () => "s" }); const c: never = id((x: number) => { return "a"; }); const d: never = id(id(() => 1)); // differs: as TypeScript 7.1 judges it
+declare function id<T>(x: T): T; const a: never = id(() => () => 1); const b: never = id(() => ({ f: () => 1, g() { return "a"; } })); const c: never = id(() => { return () => "s"; }); const d: never = id(() => [() => 1]); // differs: as TypeScript 7.1 judges it
+declare function id<T>(x: T): T; const a: never = id((n: number) => (n > 1 ? () => 1 : () => 2)); const b: never = id(async () => 1); const c: never = id(function* () { yield 1; return 2; }); const d: () => () => 1 = id(() => () => 1); // differs: as TypeScript 7.1 judges it
 declare function want<T extends () => unknown>(f: T): T; declare function rec<T extends Record<string, () => unknown>>(o: T): T; declare function two<T>(a: T, b: T): T; const a: never = want(() => 1); const b: never = rec({ f: () => 1 }); const c: never = two(() => 1, () => 2);
 declare function box<T>(x: T[]): T; declare function map<K extends string, V>(k: K, v: V): { [P in K]: V }; class Bx<T> { constructor(public v: T) {} } const a: never = box([() => 1]); const b: never = map("k", () => 1); const c: never = new Bx(() => 1).v; const d: never = box([() => 1, () => 2]);
 declare function f<P>(p: P, child: P extends { c: infer C } ? C : never): P; const a: never = f({ c: (a: number) => 1 }, (foo) => foo + 1); f({ c: (a: number) => 1 }, (foo) => "a");

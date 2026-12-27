@@ -18,8 +18,8 @@ class A { f(a: number): void; g() {} f(a: unknown) {} }
 class A { static f(a: number): void; f(a: unknown) {} }
 class A { abstract f(a: number): void; f(a: unknown) {} }
 abstract class A { abstract f(a: number): void; f(a: string): void; f(a: unknown) {} }
-abstract class A { abstract f(a: number): void; g() {} abstract f(a: string): void; }
-class A { "p" = 1; p = 2; } class B { 1 = 1; "1" = 2; }
+abstract class A { abstract f(a: number): void; g() {} abstract f(a: string): void; } // differs: as TypeScript 7.1 judges it
+class A { "p" = 1; p = 2; } class B { 1 = 1; "1" = 2; } // differs: as TypeScript 7.1 judges it
 class A { async abstract f(): void; } abstract class B { async abstract f(): Promise<void>; } // differs: an overload's return type is not asked for a Promise
 class A { #p = 1; get #q() { return 1; } f(o: any) { o.#p = 1; this.#q; } } 
 class A { set #q(v: number) {} f() { return this.#q; } }

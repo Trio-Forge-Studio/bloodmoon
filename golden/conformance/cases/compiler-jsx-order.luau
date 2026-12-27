@@ -2,11 +2,11 @@
 13:25: TS2339: Property 'box' does not exist on type 'JSX.IntrinsicElements'.
 13:26: TS2552: Cannot find name 'Roact'. Did you mean 'React'?
 13:43: TS2339: Property 'box' does not exist on type 'JSX.IntrinsicElements'.
-14:26: TS2786: 'Box' cannot be used as a JSX component.
 14:26: TS2552: Cannot find name 'Roact'. Did you mean 'React'?
+14:26: TS2786: 'Box' cannot be used as a JSX component.
 14:46: TS2322: Type 'number' is not assignable to type 'JsxNode'.
-15:28: TS2786: 'Box' cannot be used as a JSX component.
 15:28: TS2552: Cannot find name 'Roact'. Did you mean 'React'?
+15:28: TS2786: 'Box' cannot be used as a JSX component.
 15:42: TS2322: Type 'number' is not assignable to type 'JsxNode'.
 16:28: TS2339: Property 'box' does not exist on type 'JSX.IntrinsicElements'.
 16:29: TS2552: Cannot find name 'Roact'. Did you mean 'React'?

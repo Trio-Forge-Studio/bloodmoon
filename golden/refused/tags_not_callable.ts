@@ -56,4 +56,4 @@ declare const o: { f?(t: TemplateStringsArray): string };⏎export const r = o.f
 declare const o: { f(t: TemplateStringsArray): string } | undefined;⏎export const r = o?.f `b`;
 interface I { (s: TemplateStringsArray): string; new (s: string): Date }⏎declare const t: I | (new () => void);⏎export const r = t `b`;
 const o = { f(s: TemplateStringsArray, x: number) { return x; }, g: { h(s: TemplateStringsArray, x: number, y: number, z?: number) { return x; } } };⏎o.f `a`; o.g.h `a${1}`; o.g.h`a${1}${2}${3}${4}`;⏎export {};
-declare const o: { f(s: TemplateStringsArray): void; f(s: TemplateStringsArray, a: number, b: number): void; g(s: TemplateStringsArray, a: string): void; g(s: TemplateStringsArray, a: boolean): void };⏎o.f `a${1}`; o.g `a${1}`;⏎export {};
+declare const o: { f(s: TemplateStringsArray): void; f(s: TemplateStringsArray, a: number, b: number): void; g(s: TemplateStringsArray, a: string): void; g(s: TemplateStringsArray, a: boolean): void };⏎o.f `a${1}`; o.g `a${1}`;⏎export {}; // wording: as TypeScript 7.1 says it

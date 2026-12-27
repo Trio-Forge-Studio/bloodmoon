@@ -69,8 +69,8 @@ print(new Instance("BasePart"));
 print(new Vector3(1, 2, 3, 4));
 print(new CFrame("x"));
 print(v.mul(cf));
-print(cf.mul(5));
-print(cf.sub(cf));
+print(cf.mul(5)); // wording: as TypeScript 7.1 says it
+print(cf.sub(cf)); // differs: as TypeScript 7.1 judges it
 v.X += 1;
 part.Touched.Connect((other: number) => print(other));
 part.Touched.Connect((other) => print(other.Size, other.Nme));
@@ -97,11 +97,11 @@ print(material === Enum.KeyCode.A);
 print(model.FindFirstChild("x").Name);
 print(model.WaitForChild("x", 5).Name);
 print(model.GetChildren()[0].Size);
-model.PivotTo(v);
+model.PivotTo(v); // differs: as TypeScript 7.1 judges it
 game.GetService("TweenService").Create(part, new TweenInfo(1), { Sise: 1 });
 game.GetService("TweenService").Create(part, new TweenInfo(1), { Name: "x" });
 print(math.maximum(1));
-task.spawn((n: number) => print(n), "x");
+task.spawn((n: number) => print(n), "x"); // differs: as TypeScript 7.1 judges it
 task.delay(1);
 print(os.date("x").year);
 print(script.Source);

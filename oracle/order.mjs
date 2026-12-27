@@ -1,15 +1,13 @@
 // node oracle/order.mjs FILE.ts...        the unions of each file and where their members come from
-// node oracle/order.mjs --compare [-v] [--moments] [FILE.ts...]
-// node oracle/order.mjs --compare --seven [-v] [FILE.ts...]
+// node oracle/order.mjs --compare [-v] [FILE.ts...]
+// node oracle/order.mjs --compare --five [-v] [--moments] [FILE.ts...]
 // node oracle/order.mjs --compare [--save RESULT.json] [--against RESULT.json] [--jobs N] [FILE.ts...]
 //
-// TypeScript sorts the members of a union by the moment each type was first made. That order is
-// read in `.d.ts` files, in errors and in the guards Flamework writes, so Bloodmoon has to make
-// types at the same moments. The second form checks each file with both compilers and says how
-// many unions have their members in the same order. For a file where some do not, it names the
-// first moment where the two part: most of the others only follow from it. `-v` lists every union
-// that differs; `--moments` the literals, enum members, classes and interfaces that are made at another
-// moment, in a union or not. Without files it takes the fixtures of golden/ and golden/declarations/.
+// TypeScript 7.1.2 sorts the members of a union by what they are. That order is read in `.d.ts` files, in errors and in
+// the guards Flamework writes. The second form checks each file with both compilers and says how many unions have their
+// members in the same order. `-v` lists every union that differs. 5.9.3 sorted them by the moment each type was first
+// made: with `--five`, a file where some differ also gets the first moment where the two part, and `--moments` lists the
+// literals, enum members, classes and interfaces that are made at another moment, in a union or not. Without files it takes the fixtures of golden/ and golden/declarations/.
 //
 // `--save` also writes what was counted, and `--against` compares it with such a file from before,
 // fixture by fixture: worse is one with fewer unions in TypeScript's order, or on which Bloodmoon
@@ -19,8 +17,9 @@
 // as there are cores and memory for, or `--jobs`. The exit code is 1 when a fixture got worse,
 // and 2 when the comparison could not be made.
 //
-// `--seven` compares with the order of TypeScript 7.1.2, which does not tell when a type was made: that of the 6.0.3 of
-// oracle-7/six.cjs, which `oracle-7/order.mjs` holds to 7.1.2 itself. Run oracle-7/setup.mjs first.
+// The order is that of TypeScript 7.1.2, which does not tell when a type was made: so it is asked of the 6.0.3 of
+// oracle-7/six.cjs, which `oracle-7/order.mjs` holds to 7.1.2 itself. Run oracle-7/setup.mjs first. `--five` compares with the
+// order of 5.9.3, by the moment each type was made.
 //
 // A folder in place of a file is a project, all of it: roblox-ts compiles it, with nothing written and
 // without its transformers, and the comparison counts it as one file.
@@ -58,7 +57,7 @@ if (counting && isMainThread)
 	});
 const saving = valueOf("--save");
 const against = valueOf("--against");
-const seven = args.includes("--seven");
+const seven = !args.includes("--five");
 const jobs = valueOf("--jobs");
 if (jobs !== undefined && !(Number(jobs) >= 1)) throw new Error("--jobs needs a number");
 
@@ -90,7 +89,7 @@ const tracing = args.includes("--moments");
 const fixtures = dir => fs.readdirSync(dir).filter(f => /\.tsx?$/.test(f) && !f.endsWith(".d.ts")).map(f => path.join(dir, f));
 if (counting && !comparing) throw new Error("--save and --against need --compare");
 const asked = args.filter(a => !a.startsWith("-"));
-const files = asked.length > 0 ? asked.map(f => path.resolve(f)) : [...fixtures(golden), ...fixtures(path.join(golden, "declarations"))];
+const files = asked.length > 0 ? asked.map(f => path.resolve(f)) : [...fixtures(golden), ...fixtures(path.join(golden, "declarations")), ...(seven ? fixtures(path.join(here, "../oracle-7/order")) : [])];
 
 const config = ts.readConfigFile(path.join(here, "tsconfig.json"), ts.sys.readFile).config;
 const { options } = ts.convertCompilerOptionsFromJson(config.compilerOptions, here);

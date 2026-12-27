@@ -1,4 +1,5 @@
-// What stands between the parts of a tag. A text is one of JSX, without escapes, only right after the `=`.
+// What stands between the parts of a tag. A text is one of JSX, without escapes, only right after the `=`. For the errors
+// of TypeScript 7.1 it is that after a space too, so a quote with a `\` before it ends it.
 
 declare namespace React {
 	function createElement(tag: string, props: unknown, ...children: Array<unknown>): string;
@@ -17,7 +18,7 @@ export function near() {
 }
 
 export function spaced() {
-	return <text a= "C:\\users\x41\new" b = '\u{41}\'"' c= /* why */ "&lt;\n&#10;" d=
+	return <text a= "C:\\users\x41\new" b = '\u{41}"' c= /* why */ "&lt;\n&#10;" d=
 		"\ttab" />;
 }
 

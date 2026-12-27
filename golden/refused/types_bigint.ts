@@ -299,8 +299,8 @@ const { a: q = 1n } = {} as { a?: bigint }; const y: string = q;
 const { a: q = 1n } = {} as { a?: string }; const y: number = q;
 const x: 1n[] = [1n, 2n];
 const x = new Map([[1n, 2n]]); const y: string = x;
-declare const g: { (x: bigint): string; (x: number): number }; const y: number = g(a); const z: string = g(1); g("a");
-declare function o(x: bigint): string; declare function o(x: number): number; o("a");
+declare const g: { (x: bigint): string; (x: number): number }; const y: number = g(a); const z: string = g(1); g("a"); // wording: as TypeScript 7.1 says it
+declare function o(x: bigint): string; declare function o(x: number): number; o("a"); // wording: as TypeScript 7.1 says it
 const x: PropertyKey = a;
 const x: Instance = a;
 const x: string[] = a;

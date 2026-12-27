@@ -13,7 +13,7 @@
 //   --all        also those refused in other words
 //   --list       names the cases, compiles nothing
 //   --check      exit with 1 when one gives other Luau, or only one of the two refuses it, but for
-//                what `KNOWN` below has
+//                what `KNOWN` below and `known.txt` have; also when a form of `known.txt` is right again
 // $BLOODMOON is the binary, or ./bloodmoon.exe. The checks compile a share of the cases. All of them, and as
 // many changed ones, take GitHub half an hour: `gh workflow run forms.yml -f run=RUN`.
 import fs from "node:fs";
@@ -90,6 +90,23 @@ const KNOWN = [
 	["`await import()` of a file that is one type, which has no type here", (c, x) => /^imports: export = a type; taken: import\(\) awaited/.test(c.name) && x.code !== undefined],
 	["`[super: string]` in a type, which Bloodmoon takes for an index signature", (c, x, y) => /as super$/.test(c.name) && x.problems?.some(p => p.code === 2466) && y.code !== undefined],
 ];
+/** The forms of `known.txt`, which a name begins with. `wrong` counts the cases that are wrong as it says, `right` those that no longer are. */
+const LATER = fs.readFileSync(path.join(import.meta.dirname, "known.txt"), "utf8").split(/\r?\n/).filter(l => l && !l.startsWith("#")).map(line => {
+	const [kind, code, form, why] = line.split("\t");
+	if (!["taken", "refused"].includes(kind) || !why) throw new Error(`golden/fuzz/known.txt: not HOW, CODE, FORM and why, with tabs between them: ${line}`);
+	return { kind, code, form, wrong: 0, right: 0 };
+});
+/** Whether `known.txt` has the case, wrong in this way. */
+const isLater = (c, x, y) => {
+	const only = codes => [...new Set(codes)].sort().join();
+	const theirs = only((x.problems ?? []).map(p => (typeof p.code === "number" ? `TS${p.code}` : "roblox-ts")));
+	const ours = only(ourProblems(y.refused ?? "").map(p => p.split(" ")[1]));
+	const entry = LATER.find(l => c.name.startsWith(l.form) && (l.kind === "taken" ? theirs === l.code : x.code !== undefined));
+	if (!entry) return false;
+	if (entry.kind === "taken" ? y.code !== undefined : ours === entry.code) return ++entry.wrong > 0;
+	if (entry.kind === "taken" ? y.refused !== undefined : y.code !== undefined) entry.right++;
+	return false;
+};
 /** Files that some cases need beside them. */
 const SHARED = { "shared.ts": "export const sent = 1;\n" };
 const ELEMENTS = { "elements.d.ts": "declare namespace JSX {\ninterface Element { made: true }\ninterface ElementChildrenAttribute { children: unknown }\ninterface IntrinsicElements { [name: string]: any }\n}\n" };
@@ -140,6 +157,7 @@ for (const group of groups) {
 		if (x.code !== undefined) taken++;
 		const known = KNOWN.find(([, is]) => is(c, x, y));
 		if (known && (x.code === undefined) !== (y.code === undefined)) return knowns.set(known[0], (knowns.get(known[0]) ?? 0) + 1);
+		if (isLater(c, x, y)) return;
 		if (y.crash !== undefined) return say("crash", y.crash.split("\n")[0].slice(0, 200), c);
 		if (x.code !== undefined && y.code !== undefined) {
 			if (x.code !== y.code) say("luau", difference(x.code, y.code), c);
@@ -175,4 +193,8 @@ if (smallest && !values.only) {
 }
 if (+values.share > 1 || values.change) console.log(`\nSeed ${values.seed}: the same options give the same cases again.`);
 console.log(`\n${chosen.length} cases, ${taken} that roblox-ts takes; ${Object.keys(TITLES).map(k => `${k} ${count(k)}`).join(", ")}`);
-if (values.check && failing.length > 0) process.exitCode = 1;
+for (const l of LATER) if (l.wrong > 0) console.log(`known.txt, ${l.wrong}x: ${l.form}…, ${l.code}`);
+// A form is only told right when it was asked, and in no case is wrong.
+const right = LATER.filter(l => l.right > 0 && l.wrong === 0).map(l => l.form);
+if (right.length > 0) console.log(`Right now, so take them out of golden/fuzz/known.txt:\n  ${right.join("\n  ")}`);
+if (values.check && failing.length + right.length > 0) process.exitCode = 1;

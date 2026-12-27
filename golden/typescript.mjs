@@ -25,7 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { diagnose } from "../oracle/diagnose.mjs";
+import { answers, errors, version } from "../oracle-7/judge.mjs";
 
 const TAG = "v5.9.3";
 const here = import.meta.dirname;
@@ -42,16 +42,6 @@ if (!checking && (option("keep") || option("against"))) throw new Error("--keep 
 const pin = JSON.parse(fs.readFileSync(path.join(root, "oracle/package.json"), "utf8")).dependencies["roblox-ts"];
 /// How many files one process reads.
 const PART = 250;
-
-// What roblox-ts makes of a list of tests, in a process of its own: its memory only grows.
-if (option("theirs")) {
-	const list = option("theirs");
-	const files = JSON.parse(fs.readFileSync(list, "utf8"));
-	const written = {};
-	const said = diagnose(files, written);
-	fs.writeFileSync(list, JSON.stringify(Object.fromEntries(Object.keys(files).map(f => [f, { said: said[f], luau: written[f] }]))));
-	process.exit(0);
-}
 
 // Fetching deletes in the store, so it must not be a directory of something else. Its own has `.fetched`,
 // from before anything is put there.
@@ -104,9 +94,9 @@ const refused = said => `refused ${digest(said.map(place).sort().join("\n"))} ${
 // What roblox-ts makes of them, by their text.
 const kept = path.join(store, "theirs");
 fs.mkdirSync(kept, { recursive: true });
-for (const c of cases) c.at = path.join(kept, createHash("sha1").update(`${pin}\n${c.text}`).digest("hex"));
+for (const c of cases) c.at = path.join(kept, createHash("sha1").update(`${version}\n${c.text}`).digest("hex"));
 const digests = path.join(here, "typescript-theirs.txt");
-const TITLE = `What roblox-ts ${pin} makes of TypeScript's own tests (${TAG}): a digest of each test and of the answer. Written by golden/typescript.mjs --save.`;
+const TITLE = `What TypeScript 7.1.2 and roblox-ts ${pin} make of TypeScript's own tests (${TAG}), by the judge ${version}: a digest of each test and of the answer. Written by golden/typescript.mjs --save.`;
 if (checking) {
 	const [title, , ...lines] = fs.readFileSync(digests, "utf8").trimEnd().split(/\r?\n/);
 	const known = new Map(lines.map(l => [l.slice(0, 12), l.slice(13)]));
@@ -114,16 +104,24 @@ if (checking) {
 	const unknown = cases.filter(c => !c.theirs);
 	if (title !== TITLE || unknown.length > 0) throw new Error(`${path.relative(root, digests)} is of another version, or does not have ${unknown.length} of the ${cases.length} tests: write it again with --save`);
 }
+// 7.1.2 is asked for the errors, several at once, and then stock roblox-ts for those it takes: that one has a single folder.
 const fresh = checking ? [] : cases.filter(c => !fs.existsSync(c.at));
-for (let i = 0; i < fresh.length; i += PART) {
-	const part = fresh.slice(i, i + PART);
-	const list = path.join(root, "oracle/typescript-list.json");
-	fs.writeFileSync(list, JSON.stringify(Object.fromEntries(part.map((c, n) => [`h${n}.ts`, c.text]))));
-	const run = spawnSync(process.execPath, [import.meta.filename, `--theirs=${list}`], { stdio: ["ignore", "ignore", "inherit"] });
-	if (run.status !== 0) throw new Error(`roblox-ts stopped among ${part[0].name} to ${part.at(-1).name}`);
-	const made = JSON.parse(fs.readFileSync(list, "utf8"));
-	part.forEach((c, n) => fs.writeFileSync(c.at, JSON.stringify(made[`h${n}.ts`])));
-	console.error(`roblox-ts: ${i + part.length} of ${fresh.length}`);
+const JOBS = 4;
+for (let i = 0; i < fresh.length; i += PART * JOBS) {
+	const part = fresh.slice(i, i + PART * JOBS);
+	const texts = list => Object.fromEntries(list.map(c => [`h${part.indexOf(c)}.ts`, c.text]));
+	const parts = Array.from({ length: JOBS }, (_, n) => part.slice(n * PART, (n + 1) * PART)).filter(p => p.length > 0);
+	const said = Object.assign({}, ...(await Promise.all(parts.map((p, n) => errors(texts(p), { each: true, at: `tests-${process.pid}-${n}` })))));
+	const written = {};
+	for (const p of parts) {
+		const taken = p.filter(c => said[`h${part.indexOf(c)}.ts`].length === 0);
+		if (taken.length === 0) continue;
+		const stock = answers(texts(taken), said, { written: true });
+		Object.assign(said, stock.said);
+		Object.assign(written, stock.written);
+	}
+	part.forEach((c, n) => fs.writeFileSync(c.at, JSON.stringify({ said: said[`h${n}.ts`], luau: written[`h${n}.ts`] })));
+	console.error(`the judge: ${i + part.length} of ${fresh.length}`);
 }
 
 // What Bloodmoon makes of them. A file that stops it takes the others of its batch with it, which is then halved.

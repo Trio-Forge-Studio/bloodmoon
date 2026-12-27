@@ -8,7 +8,7 @@ export {}; try { } let x; try { } catch { } finally { } catch (e) { } try { } ca
 export {}; switch (1) { default: 1; default: 2; case 1: break; case 1: continue; foo: 1; let x = 1; } while (1) { switch (1) { case 2: continue; } }
 export {}; let x = 1 let y = 2; const z = { a: 1 b: 2 }; f(1 2); [1 2]; if 1 { } while (1 { } for (;;;) { } do { } while 1;
 export {}; type A = { a: 1, b; c: 2 d: 3 }; type B = [1 2]; type C = <T>(x: T) =>; type D = new () => 1; type E = keyof; type F = A[; type G = typeof 1; type H = import("x").; 
-export {}; interface A extends { } { } interface B extends A, { } class C extends A, B { } class D extends A extends B { } class E implements A implements B { } class F implements A extends B { } enum G { a, b = , c d } enum { }
+export {}; interface A extends { } { } interface B extends A, { } class C extends A, B { } class D extends A extends B { } class E implements A implements B { } class F implements A extends B { } enum G { a, b = , c d } enum { } // differs: as TypeScript 7.1 judges it
 export {}; let s = 'abc
 export {}; let s = `abc ${1 `; let t = "a\u{110000}b\x1\u12"; let u = 'a\⏎b'; let v = "\08\1";
 export {}; import a, b from "x"; import { a, b c } from "x"; import * from "x"; import a from x; import "x" y; import { default } from "x"; import { "a" } from "x"; export { default }; export * as from "x"; export { a as }; export a;
@@ -30,7 +30,7 @@ export {}; let a = 1 +; let b = * 2; let c = !; let d = a ? 1; let e = a ? : 1; 
 export {}; type A<> = 1; type B<T,> = 1; type C<T U> = 1; type D<T extends> = 1; type E<T = > = 1; type F<1> = 1; type G<T extends 1 = 2> = 1; let a: Array<>; let b: Map<string,>; f<>(); new Set<>(); class H<> { } function g<>() { } interface I<> { }
 export {}; let a = "a" "b"; let b = 1 2; let c = a b; a b; a 1; 1 a; "a" a; f() g(); f()⏎g() h(); let d = f() g();
 export {}; }⏎let a = 1; ) let b = 2; ] let c = 3; > let d = 4; , let e = 5; : let f = 6; = let g = 7; . let h = 8; => let i = 9; ? let j = 10;
-export {}; let a = @; let b = #; let c = \; let d = 1 # 2; let e = a#b; let f = §; let g = 3in; let h = 3.toString(); let i = 0x; let j = 0b2; let k = 0o9; let l = 1e; let m = 1_; let n = 1__2;
+export {}; let a = @; let b = #; let c = \; let d = 1 # 2; let e = a#b; let f = §; let g = 3in; let h = 3.toString(); let i = 0x; let j = 0b2; let k = 0o9; let l = 1e; let m = 1_; let n = 1__2; // differs: as TypeScript 7.1 judges it
 export {}; export { ; export { a, ; import { ; import { a, ; import x, { ; let y = 1; // differs: what follows the last `import`
 export {}; const { ...{ c } } = { c: 1 };
 export {}; const { a: } = { a: 1 }; const { : b } = { b: 1 };

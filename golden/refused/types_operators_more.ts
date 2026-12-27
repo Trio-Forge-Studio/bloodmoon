@@ -170,7 +170,7 @@ class Base { chain(): this { return this; } copy(x: this): this { return x; } se
 // ---
 class Base { chain(): this { return this; } copy(x: this): this { return x; } self = this; list: this[] = []; map?: Map<string, this>; } class Sub extends Base { extra = 1; chain(): this { return super.chain(); } } const b: undefined = new Sub().list;
 // ---
-class Base { chain(): this { return this; } copy(x: this): this { return x; } self = this; list: this[] = []; map?: Map<string, this>; } class Sub extends Base { extra = 1; chain(): this { return super.chain(); } } new Sub().copy(new Base());
+class Base { chain(): this { return this; } copy(x: this): this { return x; } self = this; list: this[] = []; map?: Map<string, this>; } class Sub extends Base { extra = 1; chain(): this { return super.chain(); } } new Sub().copy(new Base()); // differs: as TypeScript 7.1 judges it
 // ---
 class Base { chain(): this { return this; } copy(x: this): this { return x; } self = this; list: this[] = []; map?: Map<string, this>; } class Sub extends Base { extra = 1; chain(): this { return super.chain(); } } const c: undefined = new Sub().map;
 // ---
@@ -184,7 +184,7 @@ interface Shape1 { kind: "c" | "s"; r?: number } interface Shape1 { area(): numb
 // ---
 interface Over { f(x: string): 1 } interface Over { f(x: number): 2 } declare const o: Over; const h: undefined = [o.f("a"), o.f(1)] as const;
 // ---
-interface Over { f(x: string): 1 } interface Over { f(x: number): 2 } declare const o: Over; o.f(true);
+interface Over { f(x: string): 1 } interface Over { f(x: number): 2 } declare const o: Over; o.f(true); // wording: as TypeScript 7.1 says it
 // ---
 declare const u1: unique symbol; declare const u2: unique symbol; type Sy = { [u1]: 1; [u2]?: string }; const i: Sy = { [u1]: 1, [u2]: 2 };
 // ---

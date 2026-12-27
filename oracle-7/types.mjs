@@ -2,6 +2,8 @@
 // node oracle-7/types.mjs --compare CONFIG [FILE.ts...]   where that is another than of 5.9.3
 //   --with 5|6|7       another compiler than 7.1.2
 //   --errors           only the errors
+//   --json             with --errors or --each: a line of JSON for each error of a compiled file, `{ file, start, length, code, text }`, its
+//                      text over as many lines as TypeScript gives it
 //   --each             each file a program of its own, only the errors, by 7.1.2: what one says never hangs on another
 //   --library-as-is    without the lines of library.mjs, which 6.0.3 and 7.1.2 get otherwise
 //
@@ -25,12 +27,13 @@ const args = process.argv.slice(2);
 const flag = name => args.includes(name) && args.splice(args.indexOf(name), 1).length > 0;
 const comparing = flag("--compare");
 const each = flag("--each");
+const inJson = flag("--json");
 const onlyErrors = flag("--errors") || each;
 const asIs = flag("--library-as-is");
 const at = args.indexOf("--with");
 const version = at < 0 ? "7" : args.splice(at, 2)[1];
-if (args.length === 0 || !["5", "6", "7"].includes(version) || (each && (comparing || version !== "7"))) {
-	console.error("node oracle-7/types.mjs [--compare] [--with 5|6|7] [--errors] [--each] [--library-as-is] CONFIG [FILE.ts...]");
+if (args.length === 0 || !["5", "6", "7"].includes(version) || (each && (comparing || version !== "7")) || (inJson && (comparing || !onlyErrors))) {
+	console.error("node oracle-7/types.mjs [--compare] [--with 5|6|7] [--errors] [--each] [--json] [--library-as-is] CONFIG [FILE.ts...]");
 	process.exit(2);
 }
 const slashes = file => file.replaceAll("\\", "/");
@@ -47,7 +50,7 @@ const compiled = file => !/\.d\.[cm]?ts$|\.json$/.test(file) && !file.includes("
 
 const libraries = new Map();
 /** `{ program, checker }` of TypeScript 5.9.3 or 6.0.3, with the lines of library.mjs or not. */
-function opened(ts, { fileNames, options }, lines) {
+function opened(ts, { fileNames, options, projectReferences }, lines) {
 	const settings = { ...options, incremental: undefined, tsBuildInfoFile: undefined, composite: undefined };
 	const host = ts.createCompilerHost(settings, true);
 	const { readFile, getSourceFile } = host;
@@ -66,7 +69,7 @@ function opened(ts, { fileNames, options }, lines) {
 		host.getSourceFile = (file, target, ...more) =>
 			isIterable(file) ? ts.createSourceFile(file, iterable(file), target, true) : getSourceFile.call(host, file, target, ...more);
 	}
-	const program = ts.createProgram({ rootNames: fileNames, options: settings, host });
+	const program = ts.createProgram({ rootNames: fileNames, options: settings, projectReferences, host });
 	return { program, checker: program.getTypeChecker() };
 }
 
@@ -105,14 +108,23 @@ const old = (ts, { program, checker }, all, only) => {
 	};
 	return {
 		types: all.map(p => flat(checker.typeToString(checker.getTypeAtLocation(same(p)), undefined, NO_TRUNCATION))),
-		errors: errors.map(d => ({ file: d.file?.fileName, start: d.start, code: d.code, text: ts.flattenDiagnosticMessageText(d.messageText, " ") })),
+		errors: errors.map(d => ({ file: d.file?.fileName, start: d.start, length: d.length, code: d.code, text: ts.flattenDiagnosticMessageText(d.messageText, "\n") })),
 	};
 };
 
-/** The text of an error of 7 with what explains it, in one line. */
-const whole = d => [d.text, ...(d.messageChain ?? []).map(whole)].join(" ");
+/** The text of an error of 7 with what explains it, laid out as `flattenDiagnosticMessageText` does. */
+const whole = (d, depth = 0) => [`${"  ".repeat(depth)}${d.text}`, ...(d.messageChain ?? []).map(m => whole(m, depth + 1))].join("\n");
 
-const forSeven = version === "7" ? translated(five, config) : undefined;
+/** The settings for 7. When nobody can read those of the project it ends with 3, by which `ofProject` knows this from a stop of 7.1.2. */
+const readable = () => {
+	try {
+		return translated(five, config);
+	} catch (error) {
+		console.error(`settings: ${flat(error.message)}`);
+		process.exit(3);
+	}
+};
+const forSeven = version === "7" ? readable() : undefined;
 for (const n of forSeven?.notes ?? []) console.error(`settings: ${n}`);
 /** The settings with only these files, or all. */
 const having = (json, file) => (file ? JSON.stringify({ ...JSON.parse(json), files: [`./${path.posix.relative(dir, file)}`] }) : json);
@@ -150,7 +162,7 @@ function seven(all, file) {
 			}
 			i = end;
 		}
-		const said = errors.map(d => ({ file: d.fileName, start: d.pos, code: d.code, text: whole(d) }));
+		const said = errors.map(d => ({ file: d.fileName, start: d.pos, length: d.end - d.pos, code: d.code, text: whole(d) }));
 		return { types, errors: said.filter(e => !(e.code === 2441 && e.text.includes("'Object'"))) };
 	} finally {
 		api.close();
@@ -198,6 +210,9 @@ function askSix(more, file) {
 	return old(six, opened(six, { ...told, options: { ...told.options, ...more, ignoreDeprecations: "6.0", stableTypeOrdering: true } }, !asIs), all, file);
 }
 
+/** An error of the file `name`, for `--json`. */
+const told = (name, { start, length, code, text }) => JSON.stringify({ file: name, start, length, code: `TS${code}`, text });
+
 if (each) {
 	for (const file of own.fileNames.map(slashes).filter(compiled)) {
 		const name = path.posix.relative(dir, file);
@@ -207,15 +222,18 @@ if (each) {
 		try {
 			const now = seven([], file);
 			const lines = (asked ? mended(now, file) : now).errors.filter(e => e.file && slashes(e.file) === file).map(e => {
+				if (inJson) return told(name, e);
 				const { line, character } = source.getLineAndCharacterOfPosition(e.start);
 				return `${name}:${line + 1}:${character + 1} error TS${e.code}: ${flat(e.text)}`;
 			});
 			for (const l of new Set(lines)) console.log(l);
 		} catch (error) {
-			console.log(`${name}:1:1 error crash: ${flat(error.message).slice(0, 200)}`);
+			const text = flat(error.message).slice(0, 200);
+			console.log(inJson ? JSON.stringify({ file: name, start: 0, length: 0, code: "stopped", text }) : `${name}:1:1 error stopped: ${text}`);
 		}
 	}
-	console.log("each");
+	// Into a pipe, what is written is not gone yet when the process ends.
+	await new Promise(done => process.stdout.write("each\n", done));
 	process.exit(0);
 }
 
@@ -238,7 +256,10 @@ const place = ({ file, start, node }) => `${where(file.fileName, start)} ${node.
 
 const now = ask();
 const errors = errorsOf(now.errors);
-if (!comparing) {
+if (inJson) {
+	const mine = now.errors.filter(e => e.file && compiled(slashes(e.file)));
+	for (const l of new Set(mine.map(e => told(path.posix.relative(dir, slashes(e.file)), e)))) console.log(l);
+} else if (!comparing) {
 	all.forEach((p, i) => console.log(`${place(p)}: ${now.types[i]}`));
 	for (const l of errors.lines) console.log(l);
 	console.log(`declarations and settings: ${errors.others}`);

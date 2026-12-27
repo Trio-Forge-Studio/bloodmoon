@@ -43,4 +43,4 @@ const a = { "1": 1, 2: 2, '3': 3, "-4": 4, [-5]: 5, [6]: 6, ["7"]: 7, 0x8: 8, 1e
 type T = Record<1 | "2" | -3 | "-4", 5>; const t: string = undefined! as T; const p: string = undefined! as Pick<{ "1": 1; "2": 2; "-3": 3; 4: 4 }, "1" | 4>; const q: T = { 1: 5 }; type M = { [K in keyof { "1": 1; 2: 2 }]: K }; const r: string = undefined! as M;
 class C { "1" = 1; 2 = 2; "-3"() {} } const c: { 4: 1 } = new C(); const d: string = { ...new C() };
 interface I { "1": 1; 2(): void; "-3"?: 3 } const i: I = {}; const j: { [K in keyof I]: 1 } = {}; const s: string = undefined! as Partial<I>;
-enum E { "1a", A = 1 } const e: string = { [E.A]: 1 }; const f: string = { [E["1a"]]: 1 }; const g: Record<E, 1> = {};
+enum E { "1a", A = 1 } const e: string = { [E.A]: 1 }; const f: string = { [E["1a"]]: 1 }; const g: Record<E, 1> = {}; // wording: as TypeScript 7.1 says it

@@ -6,7 +6,7 @@ value instanceof Own;
 value instanceof CFrame;
 value instanceof print;
 value instanceof either;
-function test<T extends CFrameConstructor | typeof Own>(made: T) { return value instanceof made; }
+function test<T extends CFrameConstructor | typeof Own>(made: T) { return value instanceof made; } // differs: as TypeScript 7.1 judges it
 const made = print; value instanceof made;
 class Shaped { static own = 1; x = 1; } print(Shaped.prototype);
 class Shaped { x = 1; } print(Shaped.prototype.x);

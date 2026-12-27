@@ -8,7 +8,8 @@
 //
 // Nothing of a project runs and nothing is written into it. One that refers to other projects has to
 // be built: TypeScript reads their declarations. Those of golden/projects are built here, by roblox-ts.
-// Of golden/projects, those with `typesVersions` in a package are asked of TypeScript 7.1.2, as the types are.
+// TypeScript is 6.0.3 here (`oracle-7/stock.cjs`). Those of golden/projects with `typesVersions` in a package are asked of 7.1.2,
+// which decides where the types come from.
 //
 // The exit code is 1 when the files that both have are in another order, when Bloodmoon has one that TypeScript
 // has not, or when it lacks one for no known reason. These are known, and `-v` lists them:
@@ -18,6 +19,7 @@
 //           It does not read `.d.mts` and `.d.cts` either
 //   broken  JSON that is none, behind a package that nobody imports: TypeScript keeps it, and Bloodmoon leaves it out
 // It runs ../bloodmoon.exe, or $BLOODMOON.
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -34,6 +36,7 @@ const asked = args.filter(a => a !== "-v");
 
 const require = createRequire(path.join(here, "node_modules/roblox-ts/package.json"));
 const ts = require("typescript");
+const five = createRequire(path.join(here, "../oracle-7/setup.mjs"))("typescript-5");
 const { ProjectGraph } = require("./out/Project/classes/ProjectGraph.js");
 const { ProjectBuild } = require("./out/Project/classes/ProjectBuild.js");
 
@@ -65,7 +68,7 @@ function sevenths(config) {
 	if (!fs.existsSync(seven)) throw new Error("run `node oracle-7/setup.mjs` first");
 	const told = path.join(path.dirname(config), "tsconfig.oracle-7.json");
 	const { references } = ts.readConfigFile(config, ts.sys.readFile).config;
-	fs.writeFileSync(told, JSON.stringify({ ...JSON.parse(translated(ts, config).json), references }));
+	fs.writeFileSync(told, JSON.stringify({ ...JSON.parse(translated(five, config).json), references }));
 	const run = spawnSync(process.execPath, [seven, "-p", told, "--listFilesOnly"], { encoding: "utf8", maxBuffer: 1 << 28 });
 	fs.rmSync(told);
 	if (run.error) throw run.error;

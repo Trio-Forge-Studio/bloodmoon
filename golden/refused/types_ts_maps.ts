@@ -40,7 +40,7 @@ type PT = "b" | "c"; export type A = { model: "a"; [P in PT]: void }; export typ
 // ---
 type PT = "b" | "c"; export interface I { [P in PT]: void } export interface J { a: 1; [P in PT]: void; b: 2 }
 // ---
-type PT = "b" | "c"; export class C { [P in PT]: any }
+type PT = "b" | "c"; export class C { [P in PT]: any } // differs: as TypeScript 7.1 judges it
 // ---
 declare const k: "b"; export interface I { [k in "b"]: void; a: string; m(): void }
 // ---
@@ -48,11 +48,11 @@ export function f<K extends string>(a: { [key: string]: number }, b: { [P in K]:
 // ---
 interface S { a: string; b: number } export type A = [S[boolean], S[string | number], S[string | boolean], string[][boolean], { [x: string]: 1 }[boolean], S["c" | "d"], any[boolean]];
 // ---
-type M6<K extends string> = { [P in K as `_${P}`]: P }; export function f6<K extends string>(obj: M6<K>, key: keyof M6<K>, k2: `_${K}`, k3: `_${string}`) { k2 = key; k3 = key; const v: 1 = obj[key]; return v; }
+type M6<K extends string> = { [P in K as `_${P}`]: P }; export function f6<K extends string>(obj: M6<K>, key: keyof M6<K>, k2: `_${K}`, k3: `_${string}`) { k2 = key; k3 = key; const v: 1 = obj[key]; return v; } // differs: as TypeScript 7.1 judges it
 // ---
 export function f<T, U extends T, A extends string, B extends A>(x: { [P in B as `p_${P}`]: T }, y: { [Q in A as `p_${Q}`]: U }, z: { [Q in A as `q_${Q}`]: U }) { x = y; y = x; x = z; return x; }
 // ---
-type Circular<T> = { [P in keyof T]: Circular<T> }; type Four = [number, number, number, number]; export function f(a: Circular<Four>): Four { return a; }
+type Circular<T> = { [P in keyof T]: Circular<T> }; type Four = [number, number, number, number]; export function f(a: Circular<Four>): Four { return a; } // differs: as TypeScript 7.1 judges it
 // ---
 export function f<T extends { [K in keyof T]: string }>(k: keyof T) { k = 42; k = "hello"; }
 // ---

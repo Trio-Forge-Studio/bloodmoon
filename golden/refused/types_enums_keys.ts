@@ -11,7 +11,7 @@ on(Msg.Ask);
 on(0);
 on("plain");
 on(Msg.Join)(1);
-bare(Msg.Join);
+bare(Msg.Join); // missed: TypeScript 7.1 takes it
 const a1: keyof Held = Msg.Ask;
 const a2: keyof Held = 0;
 const a3: keyof Held = 4;
@@ -21,12 +21,12 @@ const a6: keyof Held & Word = "yes";
 const a7: keyof Bare = Msg.Join;
 const a8: keyof Bare = Word.Yes;
 const a9: Bare = held;
-const b1: Held = { plain: "a", [Word.Yes]: true };
+const b1: Held = { plain: "a", [Word.Yes]: true }; // wording: as TypeScript 7.1 says it
 const b2: Held = { plain: "a", [Word.Yes]: 1, [Msg.Join]: () => {} };
 const b3: Held = { plain: "a", yes: true, 0: () => {}, [Msg.Ask]: 1 };
 const b4: keyof { [Msg.Join]: 1 } = "x";
 held[Msg.Ask];
-const b5 = { [Msg.Join]: 1 }; const b6: { [Word.Yes]: 1 } = b5;
+const b5 = { [Msg.Join]: 1 }; const b6: { [Word.Yes]: 1 } = b5; // wording: as TypeScript 7.1 says it
 keyed(Word.Yes);
 const b7: { [K in keyof Held]: K }[Msg.Join] = 0; const b8: { [K in keyof Held]: K }[Word.Yes] = "yes";
 interface C1 extends Held { [Msg.Join]: number }

@@ -18,7 +18,7 @@ interface C<T> { foo: T extends string ? keyof T : number } export function f<A,
 // ---
 interface C<T> { foo: T extends string ? { a: keyof T } : T } export function f<A, B extends A>(a: C<A>, b: C<B>) { a = b; b = a; } // wording: `keyof T` inside an object is written out where a condition says more of `T`
 // ---
-interface Foo { foo: string } interface Bar { bar: string } declare function z(x: { foo: string; bat: string }): void; export function f<T>(y: Extract<T, Foo & Bar>) { z(y); }
+interface Foo { foo: string } interface Bar { bar: string } declare function z(x: { foo: string; bat: string }): void; export function f<T>(y: Extract<T, Foo & Bar>) { z(y); } // wording: as TypeScript 7.1 says it
 // ---
 export function f<T, U extends T, K extends keyof T, J extends K>(tk: T[K], uk: U[K], tj: T[J], uj: U[J]) { tk = uk; uk = tk; tj = uj; uj = tj; tk = tj; tj = tk; tk = uj; uj = tk; }
 // ---

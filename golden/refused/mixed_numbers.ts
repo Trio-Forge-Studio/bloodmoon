@@ -44,8 +44,8 @@ print(both.own);
 print(both.near);
 print(both["own"]);
 const { own } = both;
-async function f() { return await waits; }
-async function f() { return waits; }
+async function f() { return await waits; } // differs: as TypeScript 7.1 judges it
+async function f() { return waits; } // differs: as TypeScript 7.1 judges it
 for (const n of sent) print(n);
 const [n] = sent;
 print([...sent]);
@@ -61,9 +61,9 @@ called.call();
 function* f(): Generator<number, void, EarlyProps> | Generator<string, void, LaterProps> { const n: string = yield 1; }
 print(Enum.KeyCode.ButtonR2.Name, Enum.KeyCode.Q.Name);⏎declare const v: { readonly [action: string]: Enum.KeyCode["Name"] };⏎const x: number = v;
 declare const v: { [action: string]: "z" | "a"; [place: number]: "z" };⏎const x: number = v;
-declare const v: { all: Enum.KeyCode["Name"]; one: Array<"z" | "a"> };⏎const x: number = v;
-declare const v: [Enum.KeyCode["Name"], { one: "z" | "a" }];⏎const x: number = v;
+declare const v: { all: Enum.KeyCode["Name"]; one: Array<"z" | "a"> };⏎const x: number = v; // wording: as TypeScript 7.1 says it
+declare const v: [Enum.KeyCode["Name"], { one: "z" | "a" }];⏎const x: number = v; // wording: as TypeScript 7.1 says it
 async function f() { for await (const n of sent) print(n); }
 declare const slow: AsyncGenerator<number, void, EarlyProps> | AsyncGenerator<string, void, LaterProps>; async function f() { for await (const n of slow) print(n); }
 declare const slow: AsyncGenerator<number, void, EarlyProps> | AsyncGenerator<string, void, LaterProps>; async function* f(): AsyncGenerator<number | string> { yield* slow; }
-async function* f() { yield waits; }
+async function* f() { yield waits; } // differs: as TypeScript 7.1 judges it

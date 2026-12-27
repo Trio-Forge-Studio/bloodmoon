@@ -89,7 +89,7 @@ declare function h<T extends { id: number }>(x: T): T;
 { for (const v of xs) v.size(); }
 { function z() { break; } }
 { xs.sort((a, b) => a - b); }
-{ xs.filter(v => v); }
+{ xs.filter(v => v); } // wording: as TypeScript 7.1 says it
 { xs.reduce((a, b) => a + b, "s"); }
 { xs.find(v => v > 1) + 1; }
 { const a = ms!; a.size(); }
