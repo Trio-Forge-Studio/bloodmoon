@@ -156,6 +156,9 @@ Of our own library, `bloodmoon/maths/random`, in games and models but not yet in
 the functions it uses. Its functions are imported by name: no `import *`, `import()` or `export … from`. See [library.md](library.md).
 Straight from `bloodmoon`: `is<T>(value)`, and the types `u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `f32`, `AnyNumber`, `Between` and `Max`.
 
+- `bloodmoon/maths`: `roundTo`, `moveTowards` and `damp`, whole. The last two can only be called, as the compiler takes another function for
+  another type, and a value of type `any` is an error there.
+
 ## Known differences
 
 Bloodmoon is not a fork, but much of it is translated into Blood from the projects that
