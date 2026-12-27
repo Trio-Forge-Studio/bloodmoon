@@ -23,7 +23,7 @@ pub fn Parser.param_decorators(mut p: Parser) -> Vec<u32> fails { Syntax } {
 }
 
 /// Whether the word here is an `await` that cannot be a name.
-pub fn Parser.keeps_await(p: Parser) -> bool { p.at_word("await") && (p.words.awaits || (!p.words.nested && !p.words.ambient)) }
+pub fn Parser.keeps_await(p: Parser) -> bool { p.at_word(.Await) && (p.words.awaits || (!p.words.nested && !p.words.ambient)) }
 
 /// Steps over what comes before the class behind `extends await`. At the top of a file TypeScript
 /// reads the statement again and ends no list then.
@@ -52,15 +52,15 @@ pub fn Parser.decorated_class(mut p: Parser) -> u32 fails { Syntax } {
 }
 
 /// Whether a class starts here.
-pub fn Parser.at_class(p: Parser) -> bool { p.at_word("class") || (p.at_word("abstract") && p.peek_word(1, "class") && !p.toks[p.pos + 1].newline) }
+pub fn Parser.at_class(p: Parser) -> bool { p.at_word(.Class) || (p.at_word(.Abstract) && p.peek_word(1, .Class) && !p.toks[p.pos + 1].newline) }
 
 /// Adds the decorators after `export` or `export default` to those before it.
 pub fn Parser.late_decorators(mut p: Parser, mut decorators: Vec<u32>) fails { Syntax } {
     let at = p.toks[p.pos].start
     let more = p.decorators()?
     let end = p.ast.nodes[more[0]].end
-    let is_default = p.at_word("default")
-    let is_class = p.at_class() || (is_default && (p.peek_word(1, "class") || p.peek_word(1, "abstract")))
+    let is_default = p.at_word(.Default)
+    let is_class = p.at_class() || (is_default && (p.peek_word(1, .Class) || p.peek_word(1, .Abstract)))
     if !is_class || is_default {
         p.late(at, if is_class { end } else { at + 1 }, 1206, "Decorators are not valid here.")
     } else if decorators.len() > 0 {
@@ -72,13 +72,13 @@ pub fn Parser.late_decorators(mut p: Parser, mut decorators: Vec<u32>) fails { S
 /// Everything from `abstract` or `class` on. `from` is where the declaration began.
 pub fn Parser.class_like(mut p: Parser, from: u64, move decorators: Vec<u32>, given: Mods, is_expr: bool) -> u32 fails { Syntax } {
     let mods = given
-    if p.eat_word("abstract") { mods.is_abstract = true }
-    p.expect_word("class")
+    if p.eat_word(.Abstract) { mods.is_abstract = true }
+    p.expect_word(.Class)
     let words = p.words
     p.words.in_class = true
     if mods.declared { p.words.ambient = true }
     let name: Option<u32> = .None
-    if p.can_name(0) && !(p.at_word("implements") && p.peek(1) == Tok.Word) { name = .Some(p.new_name(0, "")) }
+    if p.can_name(0) && !(p.at_word(.Implements) && p.peek(1) == Tok.Word) { name = .Some(p.new_name(0, "")) }
     if name is .None && !is_expr && !mods.is_default {
         p.late(p.toks[from].start, p.toks[from].end, 1211, "A class declaration without the 'default' modifier must have a name.")
     }
@@ -88,9 +88,9 @@ pub fn Parser.class_like(mut p: Parser, from: u64, move decorators: Vec<u32>, gi
     let extended = false
     let implemented = false
     let outer = p.open_list(.Heritage)
-    while (p.at_word("extends") || p.at_word("implements")) && p.more() {
+    while (p.at_word(.Extends) || p.at_word(.Implements)) && p.more() {
         let start = p.toks[p.pos].start
-        let is_base = p.at_word("extends")
+        let is_base = p.at_word(.Extends)
         let first = if is_base { !extended } else { !implemented }
         p.pos += 1
         let named = p.behind()
@@ -151,7 +151,7 @@ pub fn Parser.class_like(mut p: Parser, from: u64, move decorators: Vec<u32>, gi
 pub fn Parser.decorated_expression(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
     let decorators = p.decorators()?
-    if !p.at_word("class") { 
+    if !p.at_word(.Class) { 
         p.error_behind(1109, "Expression expected.")
         return p.missing()
     }
@@ -168,7 +168,7 @@ priv fn Parser.no_decorators(mut p: Parser, from: u64) {
 pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
     let from = p.pos
     let decorators = p.decorators()?
-    if p.at_word("static") && p.peek(1) == Tok.LBrace {
+    if p.at_word(.Static) && p.peek(1) == Tok.LBrace {
         p.pos += 1
         if decorators.len() > 0 { p.no_decorators(from) }
         let words = p.enter_static()
@@ -177,7 +177,7 @@ pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
         return p.finish(from, .StaticBlock(body))
     }
     let marks = p.modifiers(true)
-    if marks.len() > 0 && p.at_word("static") && p.peek(1) == Tok.LBrace {
+    if marks.len() > 0 && p.at_word(.Static) && p.peek(1) == Tok.LBrace {
         p.late(p.toks[marks[0].at].start, p.toks[marks[0].at].end, 1184, "Modifiers cannot appear here.")
         p.pos += 1
         if decorators.len() > 0 { p.no_decorators(from) }
@@ -203,7 +203,7 @@ pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
         return index
     }
     let quoted = p.at(.Str) && p.peek(1) == Tok.LParen && one_of(["\"constructor\"", "'constructor'"], p.text_at(p.pos))
-    if quoted || p.at_word("constructor") {
+    if quoted || p.at_word(.Constructor) {
         if decorators.len() > 0 { p.no_decorators(from) }
         if made.is_gen { p.late(p.toks[p.pos].start, p.toks[p.pos].end, 1368, "Class constructor may not be a generator.") }
         p.pos += 1
@@ -215,8 +215,8 @@ pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
         if p.ast.nodes[func].data is .Func { ret: .Some(ret), .. } { p.late(p.ast.nodes[ret].start, p.ast.nodes[ret].end, 1093, "Type annotation cannot appear on a constructor declaration.") }
         return p.finish(from, .Ctor { func, mods })
     }
-    if (p.at_word("get") || p.at_word("set")) && (p.peek(1) is .Word | .Str | .Num | .LBracket | .Hash) {
-        let is_get = p.at_word("get")
+    if (p.at_word(.Get) || p.at_word(.Set)) && (p.peek(1) is .Word | .Str | .Num | .LBracket | .Hash) {
+        let is_get = p.at_word(.Get)
         p.pos += 1
         let key = p.prop_key()?
         let func = p.function_rest(from, .Method, .None, Mods {})?
