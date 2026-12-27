@@ -22,7 +22,11 @@ export class LuauView implements Disposable {
 	#note: string | undefined;
 	readonly #changed = new EventEmitter<Uri>();
 	readonly #noted = new EventEmitter<void>();
-	readonly #mark = window.createTextEditorDecorationType({ isWholeLine: true, backgroundColor: new ThemeColor("editor.rangeHighlightBackground") });
+	readonly #mark = window.createTextEditorDecorationType({
+		isWholeLine: true,
+		backgroundColor: new ThemeColor("editor.wordHighlightStrongBackground"),
+		overviewRulerColor: new ThemeColor("editorOverviewRuler.wordHighlightStrongForeground"),
+	});
 	readonly #disposables: Disposable[];
 
 	/** `ask` has the server tell the Luau of a document, now and after each change, or of none. */
