@@ -907,7 +907,10 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Object(props) => c.object_literal(a, id, props, wanted)
         .Member { object, name, opt } => {
             let from = c.expr(a, object, .None)
-            if a.nodes[object].data is .Super { return c.property(a, id, c.super_member(a, id, from, name), wanted) }
+            if a.nodes[object].data is .Super {
+                let held = c.receiver(a, object, from)
+                return c.property(a, id, c.super_member(a, id, held, name), wanted)
+            }
             if c.auto_slot(a, id) is .Some(field) { return c.auto_read(a, id, field) }
             let link = c.link(a, object, from, opt)
             let base = c.accessed(a, id, c.receiver(a, object, link.ty))
@@ -1187,7 +1190,7 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
             c.kept_private(a, gone)
             if !(a.nodes[gone].data is .Member { .. } | .Index { .. }) {
                 c.report(gone, 2703, "The operand of a 'delete' operator must be a property reference.")
-            } else if c.deletable(a, gone) && c.has_symbol(a, gone) && !(c.t.kinds[ty] is .Any | .Unknown | .Never) && (must_stay || !c.is_nullish(ty)) && (is_named || c.string_index(a, c.node_ty[a.children(gone)[0]]) is .None) {
+            } else if c.deletable(a, gone) && c.has_symbol(a, gone) && !(c.t.kinds[ty] is .Any | .Unknown | .Never) && (must_stay || !c.has_fact(a, ty, ONLY_UNDEFINED)) && (is_named || c.string_index(a, c.node_ty[a.children(gone)[0]]) is .None) {
                 c.report(gone, 2790, "The operand of a 'delete' operator must be optional.")
             }
             BOOL
