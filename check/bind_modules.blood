@@ -210,11 +210,11 @@ priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, m
         .ExportDefault(expr) => b.export_value(a, s, expr, "default", mut out)
         .ExportEquals(expr) => b.export_value(a, s, expr, EQUALS, mut out)
         .Func { name: .None, mods, .. } => {
-            let sym = b.unnamed(s, .Func)
+            let sym = b.unnamed(a, s, .Func)
             if mods.exported { b.add_export(a, mut out, Export { name: "default", node: s, value: sym }) }
         }
         .Class { name: .None, mods, .. } => {
-            let sym = b.unnamed(s, .Class)
+            let sym = b.unnamed(a, s, .Class)
             if mods.exported { b.add_export(a, mut out, Export { name: "default", node: s, value: sym, ty: sym }) }
         }
         _ => {
@@ -238,10 +238,13 @@ priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, m
     }
 }
 
-/// A symbol for what `export default` gives without naming it.
-pub fn Bound.unnamed(mut b: Bound, node: u32, kind: SymKind) -> u32 {
+/// A symbol for what `export default` gives without naming it, or for a class whose name is missing.
+pub fn Bound.unnamed(mut b: Bound, a: syntax.Ast, node: u32, kind: SymKind) -> u32 {
     let sym = b.syms.len().to_u32()
-    b.syms.push(Symbol { name: "default", kind, decls: [node], exported: true, home: NO_SYM, assigned: false, lib: false })
+    let is_missing = if a.nodes[node].data is .Class { mods, .. } { !mods.is_default } else { false }
+    // What TypeScript calls it.
+    let name = if is_missing { "__missing" } else { "default" }
+    b.syms.push(Symbol { name: move name, kind, decls: [node], exported: true, home: NO_SYM, assigned: false, lib: false })
     b.of[node] = sym
     sym
 }
@@ -259,7 +262,7 @@ priv fn Bound.export_value(mut b: Bound, a: syntax.Ast, s: u32, expr: u32, name:
         }
         if name == "default" && b.is_hidden_by_type(e) { e.value = NO_SYM }
     }
-    if e.value == NO_SYM && e.ty == NO_SYM && e.space == NO_SYM { e.value = b.unnamed(s, .Const) }
+    if e.value == NO_SYM && e.ty == NO_SYM && e.space == NO_SYM { e.value = b.unnamed(a, s, .Const) }
     b.add_export(a, mut out, move e)
 }
 
