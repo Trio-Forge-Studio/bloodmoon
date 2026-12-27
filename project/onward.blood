@@ -41,6 +41,10 @@ pub struct Onward {
     ongoing: Ongoing = Ongoing {}
     /// With `--traces`: the files whose source is another one, though Flamework may have made the same text of it.
     edited: Set<str> = Set.new()
+    /// Whether a file of a package is another one, which what Flamework adds may lead to: nothing stays for sure.
+    is_foreign: bool = false
+    /// The files of the program before Flamework that are not compiled.
+    others: Set<str> = Set.new()
 }
 
 /// Whether builds of `c` go on from each other the way roblox-ts does. With other transformers
@@ -57,7 +61,7 @@ pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router) -> On
     let is_first = last is .None
     let ongoing = last ?? Ongoing {}
     let is_same_list = ongoing.names == c.files
-    let out = Onward { is_on: true, now: move now, ongoing: Ongoing { names: c.files.clone() } }
+    let out = Onward { is_on: true, now: move now, ongoing: Ongoing { names: c.files.clone() }, others: others_of(p) }
     let is_incremental = c.is_on("incremental") || c.is_on("composite")
     if is_first && !is_incremental || !rojo.is_file(rojo.join(c.dir, "flamework.build")) { return out }
     let .Some(old) = held.pasts.get_view(c.path) else {
@@ -97,7 +101,8 @@ pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router) -> On
     let late = turns_from(p.leads, changed, p.order, false)
     let reached: Set<u32> = Set.new()
     // Files that every file sees something of may show something else through what they import.
-    let is_wide = old.globals.keys_view().any({ path => !out.now.globals.contains(path) })
+    out.is_foreign = has_other_package(p, old, out.now) || held.has_other_brought(c.path)
+    let is_wide = out.is_foreign || old.globals.keys_view().any({ path => !out.now.globals.contains(path) })
     for i in turns_from(p.leads, changed, [i for i in 0..p.ast.files.len()], false) {
         reached.insert(i.to_u32())
         if !is_wide { is_wide = is_open(p.ast, i) }
@@ -131,12 +136,54 @@ pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router) -> On
 /// Where [[Held.pasts]] has what a project's files were after Flamework.
 priv fn written_key(config: str) -> str { "flamework of $config" }
 
+/// The files of `p` that it does not compile.
+priv fn others_of(p: Program) -> Set<str> {
+    let own = set_of(p.order)
+    let out: Set<str> = Set.new()
+    for i in 0..p.ast.files.len() { if !own.contains(i) { let _ = out.insert(p.ast.files[i].path.clone()) } }
+    out
+}
+
+/// Whether a file that `p` does not compile is not what `old` knew, or something else adds to it with `declare module`. When one is
+/// gone, those that imported it say so.
+priv fn has_other_package(p: Program, old: Past, now: Past) -> bool {
+    let own = set_of(p.order)
+    for i in 0..p.ast.files.len() {
+        if own.contains(i) { continue }
+        let path = p.ast.files[i].path
+        if old.added.lookup(path) != now.added.lookup(path) || old.globals.lookup(path) != now.globals.lookup(path) { return true }
+        let .Some(was) = old.files.get_view(path) else { continue }
+        let .Some(has) = now.files.get_view(path) else { return true }
+        if was.text != has.text || was.links != has.links { return true }
+    }
+    false
+}
+
+/// Whether a file that only Flamework brought in is not what it was. See [[Onward.brought]].
+priv fn Held.has_other_brought(held: Held, config: str) -> bool needs { std.sys.Fs } {
+    let .Some(old) = held.pasts.get_view(written_key(config)) else { return false }
+    old.globals.keys_view().any { path => if text_at(path) is .Some(text) { known_digest(text) != (old.globals.lookup(path) ?? "") } else { true } }
+}
+
+/// By file of `p` that was not there before Flamework: what tells its text from another. In a new process, `p` has not what Flamework
+/// added to the files that stay, so `old` tells of those.
+priv fn Onward.brought(o: Onward, p: Program, old: Past) -> Map<str, str> {
+    let out: Map<str, str> = if o.stay.len() > 0 { old.globals.clone() } else { Map.new() }
+    let own = set_of(p.order)
+    for i in 0..p.ast.files.len() {
+        let path = p.ast.files[i].path
+        if !own.contains(i) && !o.others.contains(path) { out.insert(path.clone(), known_digest(p.ast.files[i].text)) }
+    }
+    out
+}
+
 /// Notes in `o` what Flamework made of the files of `p`, and leaves those alone that become the Luau they
 /// have. That is the rule of [[Held.remake]], with the text that Flamework left for the text of a file:
 /// it holds all of the build information, the settings and other files that Flamework writes down.
 pub fn Held.spare(mut held: Held, config: str, p: Program, router: Router, mut o: Onward) {
     o.written = Past { world: o.now.world.clone() }
     let old = held.pasts.lookup(written_key(config)) ?? Past { world: "" }
+    o.written.globals = o.brought(p, old)
     let more = additions(p.ast)
     for i in p.order {
         let path = p.ast.files[i].path.clone()
@@ -153,7 +200,7 @@ pub fn Held.spare(mut held: Held, config: str, p: Program, router: Router, mut o
         o.written.files.insert(move path, Known { text: move text, shape: move shown, links: "${std.hash.xxh64(links_of(router, p, i, more), 0)}" })
     }
     let paths = o.some.clone() ?? []
-    if paths.len() == 0 || old.world == "" || paths.any({ path => !o.written.files.contains(path) }) { return }
+    if paths.len() == 0 || old.world == "" || o.is_foreign || paths.any({ path => !o.written.files.contains(path) }) { return }
     let .Some(reached) = o.written.reached(old, p) else { return }
     let again: Set<str> = Set.new()
     for i in reached.items_view() { let _ = again.insert(p.ast.files[i].path.clone()) }

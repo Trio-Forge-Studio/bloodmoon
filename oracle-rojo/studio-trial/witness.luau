@@ -183,7 +183,7 @@ local ScriptEditorService = game:GetService("ScriptEditorService")
 
 local function post(said)
 	return HttpService:RequestAsync({
-		Url = "http://127.0.0.1:@PORT@/@TOKEN@",
+		Url = "http://localhost:@PORT@/@TOKEN@",
 		Method = "POST",
 		Headers = { ["Content-Type"] = "application/json" },
 		Body = HttpService:JSONEncode(said),

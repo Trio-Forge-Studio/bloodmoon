@@ -15,7 +15,7 @@ export const PLACE = {
 	name: "place",
 	tree: {
 		$className: "DataModel",
-		Workspace: { Baseplate: { $className: "Part", $properties: { Anchored: true, Size: [256, 4, 256], Position: [0, -2, 0], Color: [0.4, 0.4, 0.4] } } },
+		Workspace: { Baseplate: { $className: "Part", $properties: { Anchored: true, Size: [256, 4, 256], Position: [0, -20, 0], Color: [0.4, 0.4, 0.4] } } },
 		ReplicatedStorage: { Shared: { $className: "Folder", Stray: { $className: "Folder" } }, Stays: { $className: "Folder" } },
 	},
 };

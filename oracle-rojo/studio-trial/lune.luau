@@ -109,6 +109,11 @@ local acts: any = {
 		seen.editors[at] ..= q.text
 		at.Source = seen.editors[at]
 	end,
+	reconnect = function()
+		connection.disconnect()
+		task.wait(1)
+		connection.connect()
+	end,
 	undo = function()
 		for instance, was in table.remove(steps) :: any do
 			instance.Parent = was.parent
