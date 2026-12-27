@@ -73,3 +73,39 @@ priv fn Look.exported_twice(mut l: Look, a: syntax.Ast, c: check.Checker, id: u3
         l.report(a, at, "Luau keeps only one exported name of a `let`, here $last, so ${e.name} is nil in other files. Export it once.", .None)
     }
 }
+
+/// `import { count } from "./count"; export { count }`, or `import count = Inner.count; export { count }`, of a `let`: what
+/// can change is exported where it is declared, and roblox-ts leaves out every other export of it. Only
+/// `export { count } from "./count"` is written another way.
+priv fn Look.passed_on(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    for e in c.b.exports[a.file_of(id)].list {
+        if e.value == check.NO_SYM || e.from is .Some(_) || e.type_only || a.nodes[e.node].data is .ImportAlias { .. } { continue }
+        let real: u32 = match c.b.syms[e.value].kind {
+            .ImportAlias => c.b.value_of(e.value)
+            .Import => {
+                let meant = c.b.targets.lookup(e.value) ?? check.Meant {}
+                if meant.type_only is .No { c.b.value_of(meant.value) } else { check.NO_SYM }
+            }
+            _ => check.NO_SYM
+        }
+        if real == check.NO_SYM || !(c.b.syms[real].kind is .Let) { continue }
+        let way = "Export it only where it is declared"
+        if c.b.imports.lookup(e.value) is .Some(from) {
+            // `import count = require("./count")` was not tried.
+            if from.name == check.EQUALS { continue }
+            let named = if from.name == e.name { e.name.clone() } else { "${from.name} as ${e.name}" }
+            if spec_of(a, c.b.syms[e.value].decls[0]) is .Some(spec) { way = "Write `export { $named } from ${a.text(spec)}`" }
+        }
+        l.report(a, e.node, "Luau does not export ${e.name}: it is a `let` from somewhere else, so it is nil in other files. $way.", .None)
+    }
+}
+
+/// The path of the import that `id` is a part of.
+priv fn spec_of(a: syntax.Ast, id: u32) -> Option<u32> {
+    let at = id
+    loop {
+        if a.nodes[at].data is .Import { spec, .. } { return .Some(spec) }
+        if a.parent(at) == at { return .None }
+        at = a.parent(at)
+    }
+}

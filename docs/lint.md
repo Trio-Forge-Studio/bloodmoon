@@ -315,6 +315,7 @@ it goes wrong each time that it runs.
 | `for (let i = 0; i < 9; i++) { i! += 2; }`, also behind a cast or a `...`, where start, limit and step are constant whole numbers | the loop goes on as if nothing was written to `i` | `i += 2` |
 | `export let [first] = [1]`, or from a call that gives a `LuaTuple` | `first` is nil, in the file itself too | `const [value] = [1]; export let first = value;` |
 | `export { count, count as total }`, where `count` is a `let` | only the last name is exported | One name |
+| `import { count } from "./state"; export { count }`, or `export default count`, where `count` is a `let` | `count` is not exported | `export { count } from "./state"` |
 | A function that one `case` declares and another uses, also a class or an `enum` where the first case runs on into the other | an error: each case has only its own | The declaration above the `switch` |
 | `thing.run = function () { return this.value; }` | an error: such a function gets no `this` | `return thing.value`, or a method where the object is made |
 | `(typeIs as (v: unknown, name: string) => boolean)(...)`, also `typeOf`, `classIs` and `identity` | an error: there is no function of that name | The call without a cast |

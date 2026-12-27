@@ -284,3 +284,36 @@ test "an alias from a namespace of types is said of" {
         ])
     }
 }
+
+/// What the rule says of a project of `files`, a line each, as `FILE:LINE text`.
+priv fn project_says(files: Vec<(str, str)>) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, settings.Bad, project.Refused } {
+    set_up("\"recommended\": false, \"rules\": { \"$MISCOMPILED\": \"warn\" }")?
+    for f in files { put("src/${f.0}.ts", f.1)? }
+    let done = run(Asked { dir: "/work/game" })?
+    let lines = ["${rojo.base_name(done.files[f.file].path)}:${syntax.line_col(done.files[f.file].text, f.start).0} ${f.text}" for f in done.found]
+    std.text.join(lines, "\n")
+}
+
+test "a let of another file that is exported again is said of" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        let state = ("state", "export let count = 1;\nexport const fixed = 2;\nexport namespace Inner { export let deep = 3; }\n")
+        for (text, way) in [
+            ("import { count } from \"./state\";\nexport { count };\n", "count } from \"./state\"`."),
+            ("import { count } from \"./state\";\nexport { count as total };\n", "count as total } from \"./state\"`."),
+            ("import { count as own } from \"./state\";\nexport default own;\n", "count as default } from \"./state\"`."),
+            ("import { count } from \"./passed\";\nexport { count };\n", "count } from \"./passed\"`."),
+            ("import { Inner } from \"./state\"; import deep = Inner.deep;\nexport { deep };\n", "where it is declared.")
+        ] {
+            let said = project_says([state.clone(), ("passed", "export * from \"./state\";\n"), ("a", text)])?
+            assert said.lines().len() == 1 && said.starts_with("a.ts:2 Luau does not export ") && said.ends_with(way)
+        }
+        for text in [
+            "export { count } from \"./state\";\n",
+            "export * from \"./state\";\n",
+            "import { fixed } from \"./state\";\nexport { fixed };\n",
+            "import { count } from \"./state\";\nconst total = count;\nexport { total };\n",
+            "import { count } from \"./state\";\nexport default (count);\n",
+            "import type { count } from \"./state\";\nexport { count };\n"
+        ] { assert project_says([state.clone(), ("a", text)])? == "" }
+    }
+}
