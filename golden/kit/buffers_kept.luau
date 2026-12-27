@@ -333,7 +333,11 @@ local function writeValue3(out, at, value, level)
 	return at
 end
 local function writeValue4(out, at, value, level)
-	buffer.writeu16(out, at, value.Value)
+	local valueNumber = value.Value
+	if valueNumber > 65535 then
+		error(`{value} needs a newer version of Bloodmoon, as its number is above 65535`, level)
+	end
+	buffer.writeu16(out, at, valueNumber)
 	return at + 2
 end
 local function sizeValue4(value)

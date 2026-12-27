@@ -122,7 +122,16 @@ priv fn Lower.lanes_for(mut l: Lower, a: syntax.Ast, mut s: Scribe, mut lanes: V
                 let table = l.item_names(kind, names)
                 s.push(when(luau.unary("not", luau.index(move table, member_of(x, "Name"))), [failure(path, x, "is not of the type")]))
             }
-            lanes.push(Lane { kind: if shape.leaf_bytes() == .Some(4) { "u32" } else { "u16" }, by, value: member_of(x, "Value"), path: path.clone() })
+            let is_wide = shape.leaf_bytes() == .Some(4)
+            let number = member_of(x, "Value")
+            // Roblox may give the enum an item that this compiler does not know. Two bytes would hold it as another one.
+            if !is_wide && names.len() == 0 {
+                let local = l.scribe_name(mut s, "${text_of(x)}Number", "")
+                s.local(local, move number)
+                s.push(when(luau.binary(local.clone(), ">", number_from(65535)), [failure(path, x, "needs a newer version of Bloodmoon, as its number is above 65535")]))
+                number = move local
+            }
+            lanes.push(Lane { kind: if is_wide { "u32" } else { "u16" }, by, value: move number, path: path.clone() })
         }
         .Roblox(name) => {
             if name == "CFrame" {

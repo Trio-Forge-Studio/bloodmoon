@@ -100,3 +100,9 @@ assert(part2.parts.size() === 1 && part2.parts[0].tag === 7 && part2.parts[0].pa
 // What does not fit is an error that names the field.
 const [fits, why] = pcall(() => toBuffer<Save>({ coins: 70000, level: 1, items: [] }));
 assert(!fits && string.find(tostring(why), "coins: 70000 does not fit in u16", 1, true)[0] !== undefined);
+// Roblox may add an item that has no room in two bytes. It must not come back as another one.
+const late = (Value: number) => setmetatable({ Value }, { __tostring: () => "Enum.Material.Late" }) as unknown as Enum.Material;
+type Floors = Array<{ material: Enum.Material }>;
+assert(buffer.len(toBuffer<Floors>([{ material: Enum.Material.Wood }, { material: late(65535) }])) === 5 + 1 + 2 * 2);
+const [packs, because] = pcall(() => toBuffer<Floors>([{ material: Enum.Material.Wood }, { material: late(65536) }]));
+assert(!packs && string.find(tostring(because), "[1].material: Enum.Material.Late needs a newer version of Bloodmoon, as its number is above 65535", 1, true)[0] !== undefined);

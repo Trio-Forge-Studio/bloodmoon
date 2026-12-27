@@ -513,10 +513,14 @@ local function sizePart(part, level)
 end
 local function writePart(out, at, part, level)
 	local cframe, material, parts, tag = part.cframe, part.material, part.parts, part.tag
+	local materialNumber = material.Value
+	if materialNumber > 65535 then
+		error(`Part.material: {material} needs a newer version of Bloodmoon, as its number is above 65535`, level)
+	end
 	if not bloodmoon.writeCFrame(out, at, cframe) then
 		error(`Part.cframe: {cframe} is not finite`, level)
 	end
-	buffer.writeu16(out, at + 24, material.Value)
+	buffer.writeu16(out, at + 24, materialNumber)
 	at = bloodmoon.writeCount(out, at + 26, #parts)
 	for i = 1, #parts do
 		local part2 = parts[i]
@@ -595,6 +599,23 @@ local function readPart(data, at, depth)
 		parts = parts,
 		tag = tag,
 	}
+end
+local function sizeFloors(floors)
+	return (if #floors < 255 then 1 else 5) + #floors * 2
+end
+local function writeFloors(out, at, floors, level)
+	at = bloodmoon.writeCount(out, at, #floors)
+	for i = 1, #floors do
+		local floor = floors[i]
+		local material = floor.material
+		local materialNumber = material.Value
+		if materialNumber > 65535 then
+			error(`[{i - 1}].material: {material} needs a newer version of Bloodmoon, as its number is above 65535`, level)
+		end
+		buffer.writeu16(out, at, materialNumber)
+		at += 2
+	end
+	return at
 end
 -- What `toBuffer` and `fromBuffer` become. Each type has its functions once, at the top.
 local save = {
@@ -712,4 +733,27 @@ local fits, why = pcall(function()
 	}, 0x17606A51, sizeSave, writeSave)
 end)
 assert(not fits and (string.find(tostring(why), "coins: 70000 does not fit in u16", 1, true)) ~= nil)
+-- Roblox may add an item that has no room in two bytes. It must not come back as another one.
+local late = function(Value)
+	return setmetatable({
+		Value = Value,
+	}, {
+		__tostring = function()
+			return "Enum.Material.Late"
+		end,
+	})
+end
+assert(buffer.len(bloodmoon.toBuffer({ {
+	material = Enum.Material.Wood,
+}, {
+	material = late(65535),
+} }, 0x6D8B3EA2, sizeFloors, writeFloors)) == 5 + 1 + 2 * 2)
+local packs, because = pcall(function()
+	return bloodmoon.toBuffer({ {
+		material = Enum.Material.Wood,
+	}, {
+		material = late(65536),
+	} }, 0x6D8B3EA2, sizeFloors, writeFloors)
+end)
+assert(not packs and (string.find(tostring(because), "[1].material: Enum.Material.Late needs a newer version of Bloodmoon, as its number is above 65535", 1, true)) ~= nil)
 return nil

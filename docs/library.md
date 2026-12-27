@@ -579,7 +579,8 @@ A `boolean` or an `undefined` with no object around it takes a byte.
 **The code** is FNV-1a, 32 bits, over a text of the type: `{coins:u16;items:[string];level:u8}`. It says nothing of the format, so a type keeps
 its code when the format changes. The names of types and the limits (`Between`, `Max`) are not in it, as they do not change the bytes. See "When the type changes".
 An enum whose items take four bytes stands there as `Enum.ReservedHighlightId:4`. So if Roblox gives another enum values above 65,535,
-old saves with it are refused, and never read wrong.
+old saves with it are refused, and never read wrong. Until a version of Bloodmoon knows that enum, packing such an item is an error:
+`material: Enum.Material.Late needs a newer version of Bloodmoon, as its number is above 65535`.
 
 One exception: a type that holds itself, such as a folder of folders, beside one that is the same but for a limit. A change of that limit can change the code.
 

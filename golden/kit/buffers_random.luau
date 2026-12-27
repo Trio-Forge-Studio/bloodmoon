@@ -490,7 +490,11 @@ local function writeTables(out, at, tables, level)
 	end
 	at = bloodmoon.writeCount(out, at, byItemCount)
 	for key, value in byItem do
-		buffer.writeu16(out, at, key.Value)
+		local keyNumber = key.Value
+		if keyNumber > 65535 then
+			error(`byItem[{key}]: {key} needs a newer version of Bloodmoon, as its number is above 65535`, level)
+		end
+		buffer.writeu16(out, at, keyNumber)
 		at += 2
 		at = bloodmoon.writeCount(out, at, #value)
 		for i = 1, #value do
@@ -723,6 +727,10 @@ local function writeData(out, at, data2, level)
 	if (flatX + flatY) * 0 ~= 0 then
 		error(`flat: {flat} is not finite`, level)
 	end
+	local materialNumber = material.Value
+	if materialNumber > 65535 then
+		error(`material: {material} needs a newer version of Bloodmoon, as its number is above 65535`, level)
+	end
 	if not materialNames[one.Name] then
 		error(`one: {one} is not of the type`, level)
 	end
@@ -746,7 +754,7 @@ local function writeData(out, at, data2, level)
 	buffer.writef32(out, at + 32, colorB)
 	buffer.writef32(out, at + 36, flatX)
 	buffer.writef32(out, at + 40, flatY)
-	buffer.writeu16(out, at + 44, material.Value)
+	buffer.writeu16(out, at + 44, materialNumber)
 	buffer.writeu16(out, at + 46, one.Value)
 	buffer.writef32(out, at + 48, padScale)
 	buffer.writei32(out, at + 52, padOffset)
