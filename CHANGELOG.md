@@ -40,6 +40,9 @@ some code that came out as wrong Luau is right.
   - A counting loop whose body writes its variable behind a `...` in a pattern, `[...[i]] = [2]`, is Luau's own `for`, so that write no
     longer changes how often the loop runs.
   - The arguments of `super(…)` and `super.method(…)` need fewer variables.
+  - Where a namespace that only holds types stands before an exported class of its name, inside another namespace `M`, `M.A` is `nil` when
+    the program runs, without an error: roblox-ts writes the export before there is a class, or leaves it out. Until now it was the class.
+    Put the namespace behind the class. [The list of what roblox-ts gets wrong](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/support.md) has it.
 - Files that pass each other on with `export *` get the same Luau as from roblox-ts. An export that such a circle loses there is lost here
   too, without an error: [the list of what roblox-ts gets wrong](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/support.md) says how to avoid it.
 - A declaration file whose first `import` or `export` comes right behind a byte order mark, a form feed or a no-break space is a
@@ -148,12 +151,14 @@ inside another over the same type parameter takes a union whole.
 - No longer told: a `__esModule` that a namespace with `declare` exports, that `b` refers to itself in `b = this["zz"]`, TS7023 for a
   function whose name an error shows by `typeof`, and an escape that means nothing in a type.
 
-### Known fault
+### Known faults
 
 - **A build after an edit can leave an old call in a file that you did not edit**, as in 0.1.0-alpha.6 and 0.1.0-alpha.7. It takes two
   interfaces that write the same member once as a method and once as a property that holds a function, both in one array or one
   `? :`. Write the member the same way in both, or delete `out/` and build again. The page "What is different, what is missing",
   `bloodmoon docs limits`, has an example. A later version fixes it.
+- `interface C<S extends A> extends S {}` with `interface D extends C<D> {}` ends the compiler with a stack overflow, where TypeScript gives
+  the error TS2430. 0.1.0-alpha.7 has this too. A later version fixes it.
 
 ## 0.1.0-alpha.7
 
