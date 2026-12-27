@@ -19,20 +19,61 @@ pub fn Types.is_open_base(t: Types, ty: u32) -> bool {
 }
 
 /// The bases `made` of `sym` with `args`, which were written as `raw`, without those that lead back to it. Of such a base
-/// the parts stay that do not.
+/// the parts stay that do not, and of the types in the circle what is written in them.
 pub fn Checker.without_circles(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>, raw: Vec<u32>, made: Vec<u32>) -> Vec<u32> {
     let out: Vec<u32> = []
     for i in 0..made.len() {
         let base = made[i]
-        if !c.t.is_open_base(raw[i]) || !c.climbs_back(a, base, sym, args) {
+        if !c.t.is_open_base(raw[i]) || c.way_up(a, base, sym, args) is .Ends {
             out.push(base)
             continue
         }
-        for part in c.solid_parts(a, base) {
-            if part != base && !c.climbs_back(a, part, sym, args) { out.push(part) }
-        }
+        let seen: Set<u32> = Set.new()
+        c.unrolled(a, base, sym, args, mut seen, mut out)
     }
     out
+}
+
+/// Adds what `base` gives to `out`, a base of `sym` with `args` that leads back to it, without going round: in TypeScript each
+/// type in the circle has the members of all the others.
+priv fn Checker.unrolled(mut c: Checker, a: syntax.Ast, base: u32, sym: u32, args: Vec<u32>, mut seen: Set<u32>, mut out: Vec<u32>) {
+    for part in c.solid_parts(a, base) {
+        match c.way_up(a, part, sym, args) {
+            .Ends => {
+                out.push(part)
+                continue
+            }
+            .On => { continue }
+            .Back => {}
+        }
+        let kind = c.t.kinds[part].clone()
+        let .Ref { sym: up, args: given, .. } = kind else { continue }
+        if (up == sym && given == args) || !seen.insert(part) { continue }
+        if !(c.b.syms[up].kind is .Interface) || c.ops.extending.any({ l => l.sym == up }) { continue }
+        out.push(c.t.reference(c.alone(a, up), c.b.syms[up].name.clone(), given.clone()))
+        for above in c.bases_as_read(a, up) { c.unrolled(a, c.subst(a, above, c.formal(a, up), given), sym, args, mut seen, mut out) }
+    }
+}
+
+/// A symbol with the members that are written in the interface `sym`, and no bases.
+priv fn Checker.alone(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
+    if c.ops.alone.lookup(sym) is .Some(known) { return known }
+    let whole = c.b.syms[sym]
+    let held = c.b.syms.len().to_u32()
+    c.b.syms.push(Symbol { name: whole.name.clone(), kind: .Alias, decls: whole.decls.clone(), exported: false, home: NO_SYM, assigned: false, lib: whole.lib })
+    let formal = c.formal(a, sym)
+    let this = c.self_type(a, sym)
+    c.ops.members_of.insert(held, c.list_members(a, sym))
+    c.ops.formal.insert(held, move formal)
+    c.this_types.insert(held, this)
+    c.bases.insert(held, [])
+    c.ops.alone.insert(sym, held)
+    held
+}
+
+/// The bases of `sym` before its arguments are known.
+priv fn Checker.bases_as_read(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
+    if c.bases.lookup(sym) is .Some(known) { known } else { c.listed_bases(a, sym) }
 }
 
 /// What `ty` is put together of, with the bounds of its type parameters in their place.
@@ -52,8 +93,18 @@ priv fn Checker.solid_parts(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> 
     out
 }
 
+/// Where a type leads that is followed up through its bases.
+@derive(Copy)
+priv enum Climb {
+    Ends
+    /// To the type that was asked about.
+    Back
+    /// Up for ever.
+    On
+}
+
 /// Whether `ty`, or something above it, is `sym` with `args`.
-priv fn Checker.climbs_back(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32, args: Vec<u32>) -> bool {
+priv fn Checker.way_up(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32, args: Vec<u32>) -> Climb {
     let left: Vec<u32> = [ty]
     let seen: Set<u32> = Set.new()
     while left.len() > 0 {
@@ -66,14 +117,13 @@ priv fn Checker.climbs_back(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32, ar
                 continue
             }
             let .Ref { sym: up, args: given, .. } = kind else { continue }
-            if up == sym && given == args { return true }
+            if up == sym && given == args { return .Back }
             if !seen.insert(part) { continue }
-            if seen.len() > MANY_ABOVE { return true }
+            if seen.len() > MANY_ABOVE { return .On }
             // One that is being read is asked by whoever goes up there, who tells of it too.
             if c.ops.extending.any({ l => l.sym == up }) { continue }
-            let bases = if c.bases.lookup(up) is .Some(known) { known } else { c.listed_bases(a, up) }
-            for b in bases { left.push(c.subst(a, b, c.formal(a, up), given)) }
+            for b in c.bases_as_read(a, up) { left.push(c.subst(a, b, c.formal(a, up), given)) }
         }
     }
-    false
+    .Ends
 }
