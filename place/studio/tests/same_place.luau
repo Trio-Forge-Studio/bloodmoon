@@ -45,6 +45,9 @@ end
 local function text_of(value: any): string
 	if typeof(value) == "Instance" then
 		return `-> {path_of(value)}`
+	elseif typeof(value) == "Vector3" then
+		-- Lune gives the `Size` of a part back as 1.199997 when it is set to 1.2.
+		return string.format("%.4f, %.4f, %.4f", value.X, value.Y, value.Z)
 	elseif type(value) == "table" then
 		local parts = {}
 		for name, v in value do

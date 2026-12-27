@@ -156,14 +156,16 @@ while true do
 		break
 	end
 	local asked = serde.decode("json", line)
-	local answer: any = {}
+	local answer
 	if asked.port then
 		w.ports[tostring(asked.port)] = asked.to
 	else
 		local is_done, value = pcall(function()
-			return luau.load(asked.code, { debugName = "asked", environment = { w = w, seen = seen, roblox = roblox }, injectGlobals = true })()
+			local got = luau.load(asked.code, { debugName = "asked", environment = { w = w, seen = seen, roblox = roblox }, injectGlobals = true })()
+			-- In here too, so that what is no JSON is an error and not a silence.
+			return serde.encode("json", { value = got })
 		end)
-		answer = if is_done then { value = value } else { error = tostring(value) }
+		answer = if is_done then value else serde.encode("json", { error = tostring(value) })
 	end
-	stdio.write(`= {serde.encode("json", answer)}\n`)
+	stdio.write(`= {answer or "{}"}\n`)
 end

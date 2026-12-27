@@ -50,9 +50,9 @@ const FILES = {
 	"client/main.client.luau": "print(1)\n",
 	"server/car.model.json": JSON.stringify({
 		ClassName: "Model",
-		Attributes: { Rojo_Id: "car", Rojo_Target_PrimaryPart: "body" },
+		attributes: { Rojo_Id: "car", Rojo_Target_PrimaryPart: "body" },
 		Children: [
-			{ Name: "Body", ClassName: "Part", Properties: { Transparency: 0.5 }, Attributes: { Rojo_Id: "body" } },
+			{ Name: "Body", ClassName: "Part", Properties: { Transparency: 0.5 }, attributes: { Rojo_Id: "body" } },
 			{ Name: "Wheel", ClassName: "Part", Properties: { Shape: "Ball" } },
 			{ Name: "Wheel", ClassName: "Part", Properties: { Shape: "Cylinder" } },
 		],
@@ -219,7 +219,7 @@ class Studio {
 
 	/** Until Luau says yes. */
 	sees(code, why = code) {
-		return this.until(() => this.run(`return ${code}`), `never: ${why}`);
+		return this.until(() => this.run(`return if ${code} then true else false`), `never: ${why}`);
 	}
 
 	/** Waits until the place is what `pack` makes of the folder. */
@@ -379,8 +379,8 @@ const CASES = {
 		await connect(s, p);
 		await s.sees('w.at("ServerScriptService.Server.car").PrimaryPart == w.at("ServerScriptService.Server.car.Body")');
 		const car = JSON.parse(FILES["server/car.model.json"]);
-		car.Children[1].Attributes = { Rojo_Id: "wheel" };
-		car.Attributes.Rojo_Target_PrimaryPart = "wheel";
+		car.Children[1].attributes = { Rojo_Id: "wheel" };
+		car.attributes.Rojo_Target_PrimaryPart = "wheel";
 		p.put({ "server/car.model.json": JSON.stringify(car) });
 		await s.sees('w.at("ServerScriptService.Server.car").PrimaryPart.Name == "Wheel"');
 		await s.same(p);
@@ -389,7 +389,7 @@ const CASES = {
 		delete car.Children[1].Properties;
 		p.put({ "server/car.model.json": JSON.stringify(car) });
 		await s.sees('w.at("ServerScriptService.Server.car").PrimaryPart.ClassName == "WedgePart"');
-		delete car.Attributes.Rojo_Target_PrimaryPart;
+		delete car.attributes.Rojo_Target_PrimaryPart;
 		p.put({ "server/car.model.json": JSON.stringify(car) });
 		await s.sees('w.at("ServerScriptService.Server.car").PrimaryPart == nil');
 		await s.same(p);
