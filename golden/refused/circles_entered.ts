@@ -62,9 +62,9 @@ function j({ a = 1 as number | undefined, b = id({ a }) } = {}) { const n: strin
 function k({ a = 1 as number | undefined, b = id([a, 1]) } = {}) { const n: string = b; }
 function l({ a = 1 as number | undefined, b = id([a] as const) } = {}) { const n: string = b; }
 function m({ a = 1 as number | undefined, b = first([(a)]) } = {}) { const n: string = b; }
-const all = scope({ a: type("string").pipe((s) => 1), b: () => all.type("a").pipe((n) => n === 1) }); const q: 1 = all.type("b"); const r: 1 = all.type("a");
-const all = scope({ a: type("string").pipe(function (s) { return 1; }), b: () => all.type("a").pipe(function (n) { return n === 0; }) });
-const all = scope({ a: type("string").pipe(function (s) { return 1; }), b: () => all.type("a").pipe((n: number) => n === 0) });
-const all = scope({ a: () => all.type("b"), b: () => all.type("a") });
-const all = scope({ a: () => 1, b: () => all.type("a") }); const q: "x" = all.type("b"); const r: "x" = all.type("a");
-const all = scope({ b: () => all }); const q: "x" = all.type("b");
+const all = scope({ a: type("string").pipe((s) => 1), b: () => all.type("a").pipe((n) => n === 1) }); const q: 1 = all.type("b"); const r: 1 = all.type("a"); // differs: what `b` returns is asked for once before inference does, where roblox-ts leaves it to inference
+const all = scope({ a: type("string").pipe(function (s) { return 1; }), b: () => all.type("a").pipe(function (n) { return n === 0; }) }); // missed: what `b` returns is asked for once before inference does, where roblox-ts leaves it to inference
+const all = scope({ a: type("string").pipe(function (s) { return 1; }), b: () => all.type("a").pipe((n: number) => n === 0) }); // missed: what `b` returns is asked for once before inference does, where roblox-ts leaves it to inference
+const all = scope({ a: () => all.type("b"), b: () => all.type("a") }); // missed: what `b` returns is asked for once before inference does, where roblox-ts leaves it to inference
+const all = scope({ a: () => 1, b: () => all.type("a") }); const q: "x" = all.type("b"); const r: "x" = all.type("a"); // differs: what `b` returns is asked for once before inference does, where roblox-ts leaves it to inference
+const all = scope({ b: () => all }); const q: "x" = all.type("b"); // differs: what `b` returns is asked for once before inference does, where roblox-ts leaves it to inference
