@@ -3,14 +3,11 @@
 // /docs/, and llms.txt.
 
 /** @typedef {{ label: string, slug: string, about: string }} Page */
-/** @typedef {{ label: string, link: string, about: string }} Planned */
 
 /** `about` says in a few words what one finds there, for the list on /docs/. @param {string} label @param {string} slug @param {string} about @returns {Page} */
 const page = (label, slug, about) => ({ label, slug: `docs/${slug}`, about });
-/** A page that is still to be written: only while the new documentation is being made. @param {string} label @param {string} path @param {string} about @returns {Planned} */
-const soon = (label, path, about) => ({ label, link: `/docs/${path}/`, about });
 
-/** @type {{ label: string, about: string, items: (Page | Planned)[] }[]} */
+/** @type {{ label: string, about: string, items: Page[] }[]} */
 export const pages = [
 	{
 		label: "Get started",
@@ -25,16 +22,16 @@ export const pages = [
 		label: "Commands",
 		about: "What to type, with every option.",
 		items: [
-			soon("All commands", "commands", "One line each, and the exit codes"),
-			soon("build", "commands/build", "Compile TypeScript to Luau"),
-			soon("watch", "commands/watch", "Rebuild on every save"),
+			page("All commands", "commands", "One line each, and the exit codes"),
+			page("build", "commands/build", "Compile TypeScript to Luau"),
+			page("watch", "commands/watch", "Rebuild on every save"),
 			page("lint", "commands/lint", "Find and fix mistakes"),
-			soon("fmt", "commands/fmt", "Format your code"),
-			soon("test", "commands/test", "Run tests without Studio"),
-			soon("pack", "commands/pack", "Build a place or model file"),
-			soon("sourcemap", "commands/sourcemap", "Map files to instances"),
-			soon("serve", "commands/serve", "Sync to Studio (experimental)"),
-			soon("docs", "commands/docs", "Read these pages in the terminal"),
+			page("fmt", "commands/fmt", "Format your code"),
+			page("test", "commands/test", "Run tests without Studio"),
+			page("pack", "commands/pack", "Build a place or model file"),
+			page("sourcemap", "commands/sourcemap", "Map files to instances"),
+			page("serve", "commands/serve", "Sync to Studio (experimental)"),
+			page("docs", "commands/docs", "Read these pages in the terminal"),
 		],
 	},
 	{
@@ -43,19 +40,19 @@ export const pages = [
 		items: [
 			page("Overview", "configuration", "Which file configures what"),
 			page("bloodmoon.json", "configuration/bloodmoon-json", "Lint and format options"),
-			soon("tsconfig.json", "configuration/tsconfig", "Required and supported options"),
-			soon("default.project.json", "configuration/rojo-project", "Where files go in Roblox"),
-			soon("Project types", "configuration/project-types", "Game, model or package"),
+			page("tsconfig.json", "configuration/tsconfig", "Required and supported options"),
+			page("default.project.json", "configuration/rojo-project", "Where files go in Roblox"),
+			page("Project types", "configuration/project-types", "Game, model or package"),
 		],
 	},
 	{
 		label: "Lint rules",
 		about: "What each rule finds, with an example.",
 		items: [
-			soon("All rules", "rules", "Search by name or description"),
-			soon("Disable a rule", "rules/disable", "In the project, a file or a line"),
-			soon("Custom rules", "rules/custom", "Write rules for your own project"),
-			soon("Custom rule examples", "rules/examples", "Ready to copy, for Roblox"),
+			page("All rules", "rules", "Search by name or description"),
+			page("Disable a rule", "rules/disable", "In the project, a file or a line"),
+			page("Custom rules", "rules/custom", "Write rules for your own project"),
+			page("Custom rule examples", "rules/examples", "Ready to copy, for Roblox"),
 		],
 	},
 	{
@@ -63,15 +60,15 @@ export const pages = [
 		about: "How TypeScript compiles to Luau.",
 		items: [
 			page("Overview", "typescript-to-luau", "TypeScript and Luau, side by side"),
-			soon("Conditions", "language/conditions", "Truthiness of `0`, `\"\"` and `undefined`"),
-			soon("Numbers and strings", "language/numbers-and-strings", "Operators, template literals, methods"),
-			soon("Arrays, maps and sets", "language/collections", "`size()`, `push`, `pairs`"),
-			soon("Loops", "language/loops", "`for`, `for of`, ranges"),
-			soon("Functions", "language/functions", "Multiple return values, `LuaTuple`"),
-			soon("Classes and enums", "language/classes", "How they compile"),
-			soon("Promises and errors", "language/promises", "`async`, `await`, `try`"),
-			soon("Files and imports", "language/imports", "Modules, services, packages"),
-			soon("Roblox types", "language/roblox", "Instances, events, `Vector3`"),
+			page("Conditions", "language/conditions", "Truthiness of `0`, `\"\"` and `undefined`"),
+			page("Numbers and strings", "language/numbers-and-strings", "Operators, template literals, methods"),
+			page("Arrays, maps and sets", "language/collections", "`size()`, `push`, `pairs`"),
+			page("Loops", "language/loops", "`for`, `for of`, ranges"),
+			page("Functions", "language/functions", "Multiple return values, `LuaTuple`"),
+			page("Classes and enums", "language/classes", "How they compile"),
+			page("Promises and errors", "language/promises", "`async`, `await`, `try`"),
+			page("Files and imports", "language/imports", "Modules, services, packages"),
+			page("Roblox types", "language/roblox", "Instances, events, `Vector3`"),
 		],
 	},
 	{
@@ -82,10 +79,11 @@ export const pages = [
 			page("Packages from npm", "packages", "Install and import them"),
 			page("Flamework", "flamework", "Built in, and how to enable it"),
 			page("React", "react", "UI with JSX"),
-			soon("Jest and TestEZ", "integrations/tests", "Write tests, and which Roblox APIs work"),
+			page("Jest and TestEZ", "integrations/tests", "Write tests, and which Roblox APIs work"),
 			page("Transformers", "transformers", "The supported ones"),
-			soon("ESLint and Prettier", "integrations/eslint-and-prettier", "Use them together, or switch"),
-			soon("Editors", "integrations/editors", "Set up your editor"),
+			page("ESLint and Prettier", "integrations/eslint-and-prettier", "Use them together, or switch"),
+			page("Editors", "integrations/editors", "Set up your editor"),
+			page("Coding agents", "integrations/coding-agents", "A skill for Claude Code and others"),
 			page("GitHub Actions", "github-actions", "Build, lint and test in CI"),
 		],
 	},
@@ -93,7 +91,7 @@ export const pages = [
 		label: "Compatibility",
 		about: "What is the same, and what is missing.",
 		items: [
-			soon("With roblox-ts", "compatibility", "What matches, and what differs"),
+			page("With roblox-ts", "compatibility", "What matches, and what differs"),
 			page("Limits", "limits", "What does not work yet"),
 			page("Speed", "speed", "Benchmarks and method"),
 		],
@@ -111,4 +109,4 @@ export const pages = [
 ];
 
 /** The same for Starlight, which wants to know no more. */
-export const sidebar = pages.map(({ label, items }) => ({ label, items: items.map((p) => ("slug" in p ? { label: p.label, slug: p.slug } : { label: p.label, link: p.link })) }));
+export const sidebar = pages.map(({ label, items }) => ({ label, items: items.map(({ label, slug }) => ({ label, slug })) }));

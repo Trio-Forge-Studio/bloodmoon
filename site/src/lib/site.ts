@@ -20,7 +20,6 @@ export const docs = {
 	flamework: "/docs/flamework/",
 	errors: "/docs/errors/",
 	luau: "/docs/typescript-to-luau/",
-	commandLine: "/docs/command-line/",
 	commands: "/docs/commands/",
 	lint: "/docs/commands/lint/",
 	fmt: "/docs/commands/fmt/",

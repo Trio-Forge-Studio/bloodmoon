@@ -14,3 +14,5 @@ export { default as Printed } from "./Printed.astro";
 export { default as Options } from "./Options.astro";
 export { default as SettingTable } from "./SettingTable.astro";
 export { default as AllPages } from "./AllPages.astro";
+export { default as Rules } from "./Rules.astro";
+export { default as RuleToCopy } from "./RuleToCopy.astro";
