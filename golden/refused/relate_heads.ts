@@ -47,7 +47,7 @@ const n: { secret: number } = puppy;
 const n: { note: string } = puppy;
 const n: { note?: number } = puppy;
 const n: { kind: string } = puppy;
-const n: Stranger = puppy; // wording: TypeScript names the class that declares the property
+const n: Stranger = puppy;
 const n: Animal = puppy;
 declare const s: Stranger; const n: Animal = s;
 const all = [puppy, dog]; const n: number = all;
