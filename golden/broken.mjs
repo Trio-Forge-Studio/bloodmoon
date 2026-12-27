@@ -1,6 +1,6 @@
 // node golden/broken.mjs EXE [--seed N|new] [--rounds N] [--files N] [--projects N] [--only TEXT] [--memory MB] [--seconds N] [--whole]
 // Looks for broken programs on which the compiler EXE dies. It always has to end by itself, with an answer.
-// Each round breaks programs at random, in one to three places, as `breaks.mjs` says:
+// Each round breaks programs at random, in one to four places, as `breaks.mjs` says:
 // - `--files` of the fixtures of `golden/` and the cases of `golden/refused`, 60 if nothing is said. One start
 //   compiles them all, each on its own, with `--batch`;
 // - `--projects` of `golden/projects`, 2 if nothing is said, or one of its cases, or a program of ten fixtures. A file may
@@ -177,7 +177,7 @@ async function play(program, steps, limit) {
 	const variables = Object.fromEntries([...env.matchAll(/^(\w+)=(.*)$/gm)].map(m => [m[1], m[2]]));
 	for (const [n, step] of steps.entries()) {
 		for (const [f, text] of step.files) put(f, text);
-		const why = await fault([...words, "--cores", `${step.cores}`], site, (status, said) => status === 0 || (status === 1 && /\berror\b/.test(said)), variables, limit);
+		const why = await fault([...words, "--cores", `${step.cores}`], site, (status, said) => status === 0 || (status === 1 && said.trim() !== ""), variables, limit);
 		if (why !== undefined) return [why, n];
 	}
 	return [undefined, -1];
@@ -187,6 +187,8 @@ async function reduceProject(program, steps, why) {
 	settle(program);
 	const all = sources(site);
 	const until = Date.now() + PATIENCE;
+	// Such a find hangs on more than the program, such as the time each core takes.
+	if ((await play(program, steps))[0] !== why) return undefined;
 	const holds = async tried => Date.now() < until && (await play(program, tried, SOON))[0] === why;
 	const now = steps.map(s => ({ cores: s.cores, files: new Map(s.files) }));
 	const flat = list => list.map(s => ({ cores: s.cores, files: [...s.files] }));
@@ -252,7 +254,7 @@ for (let round = seed; round < seed + rounds; round++) {
 	for (let i = 0; i < many && isSmall; i++) {
 		// The cases are many and small, the fixtures few and large.
 		const from = pick((plain.length > 0 && below(6) === 0) || plainCases.length === 0 ? plain : plainCases);
-		texts.push([...broken(chance, from.text), from.name]);
+		texts.push([...broken(chance, from.text, false, () => pick(plainCases.length > 0 ? plainCases : plain).text), from.name]);
 	}
 	programs += texts.length;
 	if (texts.length > 0) {
@@ -277,7 +279,7 @@ for (let round = seed; round < seed + rounds; round++) {
 			for (let k = 1 + below(3); k > 0; k--) {
 				const f = pick([...now.keys()]);
 				if (now.get(f) === null) continue;
-				const [text, what] = below(8) === 0 ? [null, "gone"] : broken(chance, now.get(f), f.endsWith("x"));
+				const [text, what] = below(8) === 0 ? [null, "gone"] : broken(chance, now.get(f), f.endsWith("x"), () => now.get(pick([...now.keys()])) ?? "");
 				now.set(f, text);
 				files.set(f, text);
 				said.push(`${n + 1}. ${f}: ${what}`);
@@ -289,6 +291,7 @@ for (let round = seed; round < seed + rounds; round++) {
 		if (why === undefined) continue;
 		await note(why, `seed ${round}, project ${name ?? "of fixtures"}${title && ` with the case "${title}"`}, build ${at + 1} with ${said.join("; ")}`, async () => {
 			const small = await reduceProject(program, steps.slice(0, at + 1), why);
+			if (small === undefined) return "  but not when it is built again";
 			return small.map((s, n) => `  build ${n + 1}, --cores ${s.cores}\n${s.files.map(([f, t]) => `    --- ${f}${t === null ? " is gone" : `\n${shown(t)}`}`).join("\n")}`).join("\n");
 		});
 	}

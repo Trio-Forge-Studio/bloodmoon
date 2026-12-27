@@ -47,7 +47,7 @@ const SPARE = { type: /(:|=>|=|\bis|\bas|\bsatisfies)\s*$/, initializer: /=\s*$/
 const WORDS = [["const", "let", "var"], ["interface", "class", "enum", "namespace"], ["extends", "implements"], ["get", "set"], ["export", "declare", "import"], ["public", "private", "static", "abstract", "readonly"], ["keyof", "typeof", "unique"], ["string", "number", "never", "any", "undefined", "this"], ["return", "yield", "await", "throw"], ["break", "continue"], ["for", "while", "if"], ["in", "of"], ["true", "null"], ["super", "this"]];
 
 /** The ways: each makes another text of `text`, or nothing when there is nothing of its kind. */
-const ways = ({ below, pick }) => {
+const ways = ({ below, pick }, other) => {
 	const ofTokens = change => (text, tree) => {
 		const all = tokens(tree);
 		return all.length < 3 ? undefined : change(text, all, below(all.length - 1));
@@ -77,6 +77,8 @@ const ways = ({ below, pick }) => {
 			return cut(text, m.index, m.index + m[0].length, pick(WORDS.find(w => w.includes(m[0]))));
 		},
 		"cut off": text => text.slice(0, below(text.length)),
+		// As it is while someone types.
+		"the rest of a line gone": ofTokens((text, all, i) => cut(text, all[i][1], text.indexOf("\n", all[i][1]) < 0 ? text.length : text.indexOf("\n", all[i][1]))),
 		"another name at its declaration": (text, tree, { nodes }) => {
 			const some = nodes.filter(n => ts.isIdentifier(n) && n.parent.name === n && !ts.isPropertyAccessExpression(n.parent));
 			if (some.length === 0) return undefined;
@@ -104,17 +106,24 @@ const ways = ({ below, pick }) => {
 		"another type": another(isType),
 		"another member": another(n => ts.isClassElement(n) || ts.isTypeElement(n)),
 		"another statement": another(n => ts.isStatement(n) && !ts.isBlock(n)),
+		"a statement of another program": (text, tree) => {
+			if (other === undefined) return undefined;
+			const from = parse(other(), true);
+			if (from.statements.length === 0) return undefined;
+			const at = tree.statements.length > 0 ? pick(tree.statements).end : 0;
+			return cut(text, at, at, `\n${pick(from.statements).getText(from)}\n`);
+		},
 	};
 };
 // What does not parse is hardly checked, so those that mostly parse come more often.
 const RARE = new Set(["a token left out", "a token twice", "two tokens swapped", "cut off"]);
 
-/** Breaks `text` in one to three places: `[text, what was done]`. */
-export function broken(chance, text, isTsx = false) {
-	const all = ways(chance);
+/** Breaks `text` in one to four places: `[text, what was done]`. `other` gives the text of another program to take from. */
+export function broken(chance, text, isTsx = false, other = undefined) {
+	const all = ways(chance, other);
 	const names = Object.keys(all).flatMap(n => (RARE.has(n) ? [n] : [n, n, n]));
 	const done = [];
-	for (let n = 1 + chance.below(3), tries = 0; n > 0 && tries < 20; tries++) {
+	for (let n = 1 + chance.below(4), tries = 0; n > 0 && tries < 20; tries++) {
 		const name = chance.pick(names);
 		const tree = parse(text, isTsx);
 		const next = all[name](text, tree, parts(tree));
