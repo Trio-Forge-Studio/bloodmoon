@@ -10,6 +10,8 @@
 //   --variants plain,...         plain, flamework-v1, flamework-v2 (default: every one a compiler builds)
 //   --scenarios full,noop,leaf,hub,hubType   (default: all five; hubType changes the hub's types too)
 //   --runs N                     timed runs of each scenario, in rounds of all compilers in random order (default: 5)
+//   --native-runs N              timed runs of the native compilers (default: 25, or --runs with --trial). They build in a fraction of a second,
+//                                so that five say little of which is ahead. The rounds after those of --runs are theirs alone
 //   --watch                      also time watch mode, for the compilers that have one
 //   --watch-edits leaf,hub,hubType   the edits timed in watch mode (default: all three)
 //   --watch-rounds N             start the watchers N times, with the leaf edits each time (default: 1)
@@ -62,8 +64,11 @@ const untimed = new Set(list("untimed", ""));
 
 const sizes = list("sizes", "small");
 const runs = Number(option("runs", "5"));
+const nativeRuns = Math.max(runs, Number(option("native-runs", flag("trial") || flag("prepare") ? "0" : "25")));
+/** How many builds of a compiler have to count. A native one is one that is compared with a reference. */
+const wanted = c => (c.reference ? nativeRuns : runs);
 // Rounds of a scenario at most, when builds are made again because the machine was not quiet (lib/quiet.mjs).
-const ROUNDS = runs + 10;
+const ROUNDS = nativeRuns + 10;
 // No round begins that would end later than this in a turn, in milliseconds, by the longest before it: others wait for the machine.
 const LONGEST = 9 * 60 * 1000;
 // How often a turn is taken that is not one to keep, before the series goes on without it.
@@ -124,7 +129,7 @@ const results = {
 	machine: machine(),
 	game: gameCommit(),
 	versions,
-	settings: { sizes, runs, scenarios, seed, variants, compilers: chosen.map(c => c.id), slot: Boolean(option("slot")), watch: "together" },
+	settings: { sizes, runs, nativeRuns, scenarios, seed, variants, compilers: chosen.map(c => c.id), slot: Boolean(option("slot")), watch: "together" },
 	sizes: {},
 	turns: [],
 };
@@ -258,7 +263,9 @@ for (const size of sizes) {
 			};
 			// Compared when the round has ended, as the reference may come after it.
 			const compared = () => {
-				const want = c.reference && refSnapshots.get(`${c.reference}|${step}`);
+				// In a round without its reference, what that wrote last for the same edit after the same edit.
+				const [, round] = step.split("|");
+				const want = c.reference && (refSnapshots.get(`${c.reference}|${step}`) ?? refSnapshots.get(`${c.reference}|${scenario}|${lastLike(Number(round))}`));
 				if (want) build.check = compare(all, want.files, { gotTexts: texts, wantTexts: want.texts, divergences: c.divergences });
 			};
 			return { build, compared };
@@ -347,17 +354,15 @@ for (const size of sizes) {
 		for (let attempt = 1; attempt <= TRIES; attempt++) {
 			const timed = Object.fromEntries(games.map(g => [g.variant, Object.fromEntries(all(g).map(c => [c.id, []]))]));
 			const counted = (g, c) => timed[g.variant][c.id].filter(b => !b.disturbed).length;
+			const enough = (g, c) => counted(g, c) >= wanted(c);
 			const turn = await slot("measure", `${size} ${scenario}`, async () => {
 				const began = Date.now();
 				const turn = { ...about, size, kind: scenario, runner, started: new Date().toISOString(), load: { before: load() }, steady: [] };
 				await settle();
 				if (steadyExe) turn.steady.push(await steady({ exe: steadyExe, dir: steadyDir }));
 				for (let r = 0, longest = 0, from = Date.now(); r < ROUNDS && Date.now() - began + longest < LONGEST; r++) {
-					// After the usual rounds only those go on that miss builds of a quiet machine, with their references.
-					const here = games.flatMap(g => {
-						const short = flag("trial") ? [] : all(g).filter(c => counted(g, c) < runs);
-						return (r < runs ? all(g) : all(g).filter(c => short.includes(c) || short.some(m => m.reference === c.id))).map(c => ({ g, c }));
-					});
+					// After the usual rounds only those go on that miss builds. None pauses for a round: an edit would then find its work done.
+					const here = games.flatMap(g => all(g).filter(c => r < runs || !enough(g, c)).map(c => ({ g, c })));
 					if (here.length === 0) break;
 					for (let i = here.length - 1; i > 0; i--) {
 						const j = Math.floor(Math.random() * (i + 1));
@@ -387,7 +392,7 @@ for (const size of sizes) {
 				if (steadyExe) turn.steady.push(await steady({ exe: steadyExe, dir: steadyDir }));
 				return { ...turn, load: { ...turn.load, after: load() }, finished: new Date().toISOString(), timed };
 			});
-			const why = games.flatMap(g => all(g).filter(c => counted(g, c) < runs).map(c => `only ${counted(g, c)} of ${runs} builds of ${g.variant} ${c.id} on a quiet machine`));
+			const why = games.flatMap(g => all(g).filter(c => !enough(g, c)).map(c => `only ${counted(g, c)} of ${wanted(c)} builds of ${g.variant} ${c.id} on a quiet machine`));
 			if (turn.steady.length > 0 && Math.max(drift(turn.steady, "wall"), drift(turn.steady, "cpu")) > TENTH) why.push("the machine did not keep its speed, by the fixed program");
 			const keep = why.length === 0 || flag("trial");
 			if (keep) series.save(size, scenario, turn);
@@ -434,7 +439,7 @@ for (const size of sizes) {
 				const made = timed?.[variant]?.[c.id];
 				if (!made) continue;
 				// The first quiet builds count, as many as asked for; every build has to be right.
-				const list = made.filter(b => !b.disturbed).slice(0, runs);
+				const list = made.filter(b => !b.disturbed).slice(0, wanted(c));
 				const ok = made.every(r => r.code === 0);
 				const checks = made.map(r => r.check).filter(Boolean);
 				const right = c.reference ? checks.length === made.length && checks.every(k => k.unexplained === 0 && k.missing === 0) : ok;

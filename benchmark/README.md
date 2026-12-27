@@ -24,6 +24,10 @@ does not go on with what is there: it says what differs, and stops. The results 
 
 A turn begins with a build of every project from the original source, not timed.
 
+Each kind of build counts 5 times for roblox-ts and 25 times for a native compiler (`--runs`, `--native-runs`). The native ones take a fraction
+of a second, and of 5 such builds the middle one moves by a tenth or more: too much to say which of two is ahead. The rounds after the fifth
+are theirs alone.
+
 With `--slot`, each turn and each round of watch mode waits for its place in the machine's own queue script, alone. What the `--untimed` compilers
 build waits for one beside others. No round begins that would end later than 9 minutes into its turn, and a turn ends after two rounds in which
 no build counted, because another program was at work. The longest is a full build of the medium game by every compiler, roblox-ts too, about 7 minutes.
