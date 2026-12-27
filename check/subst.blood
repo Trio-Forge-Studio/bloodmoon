@@ -109,6 +109,8 @@ pub struct Ops {
     pub written_as: Map<u32, u32> = Map.new()
     /// By the same, also with other arguments: that node, and what stands for the type parameters around it.
     pub came_from: Map<u32, (u32, Vec<u32>)> = Map.new()
+    /// By object that an expression in something generic has: what stands for the type parameters around it, in `Types.fillings`.
+    pub made_with: Map<u32, u32> = Map.new()
     /// By file: its number in the program.
     pub file_ranks: Vec<u64> = []
     /// Two files each, by those numbers, that settled an order, the lower first. See [[Checker.file_pairs]].
@@ -338,7 +340,10 @@ priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u
             for i in mut shape.more_index { i.ty = c.subst(a, i.ty, params, args) }
             if shape.num_index is .Some(ty) { shape.num_index = .Some(c.subst(a, ty, params, args)) }
             if shape.str_index is .Some(ty) { shape.str_index = .Some(c.subst(a, ty, params, args)) }
-            c.t.object(move shape)
+            let is_written = shape.decl != 0
+            let made = c.t.object(move shape)
+            if is_written { c.note_made(a, id, made, params, args) }
+            made
         }
         .Keyof(of) => c.keyof(a, c.subst(a, of, params, args))
         .Access { object, index } => {
@@ -352,6 +357,22 @@ priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u
         .Casing { how, of } => c.casing_type(a, how, c.subst(a, of, params, args))
         _ => id
     }
+}
+
+/// Notes that the object `made` is `id` with `args` for `params`, on top of what was put into `id` before: TypeScript sorts by that.
+priv fn Checker.note_made(mut c: Checker, a: syntax.Ast, id: u32, made: u32, params: Vec<u32>, args: Vec<u32>) {
+    let all = params.clone()
+    let given = args.clone()
+    if c.ops.made_with.lookup(id) is .Some(with) {
+        all = c.t.fillings[with].params.clone()
+        given = c.subst_all(a, c.t.fillings[with].args.clone(), params, args)
+        for i in 0..params.len() {
+            if all.contains(params[i]) { continue }
+            all.push(params[i])
+            given.push(args[i])
+        }
+    }
+    c.ops.made_with.insert(made, c.t.filling(all, given))
 }
 
 pub fn Checker.subst_all(mut c: Checker, a: syntax.Ast, ids: Vec<u32>, params: Vec<u32>, args: Vec<u32>) -> Vec<u32> {
