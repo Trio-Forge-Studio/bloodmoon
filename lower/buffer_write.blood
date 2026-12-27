@@ -1,0 +1,284 @@
+namespace lower
+
+// `writeSave(out, at, save, level)`: puts a value into a buffer that has the room, and returns where it ended. Each
+// value is read once, and checked before it is written.
+
+/// One call of `buffer`: `writeu16(out, at + by, value)`, or `cframe`.
+priv struct Lane {
+    kind: str
+    by: u64
+    value: luau.Expr
+    path: Vec<luau.Part>
+}
+
+/// `` error(`path: {x} text`, level) ``.
+priv fn failure(path: Vec<luau.Part>, x: luau.Expr, text: str) -> luau.Stmt {
+    let parts = path.clone()
+    if parts.len() > 0 { parts.push(.Text(": ")) }
+    parts.push(.Value(x.clone()))
+    parts.push(.Text(" ${quotable(text)}"))
+    .Call(luau.call(luau.name("error"), [.Interp(move parts), luau.name("level")]))
+}
+
+/// The value of the shape `of`: its bits, what has a fixed size, and the rest.
+pub fn Lower.write_block(mut l: Lower, a: syntax.Ast, mut s: Scribe, of: u32, skip: str, is_own: bool, value: luau.Expr, path: Vec<luau.Part>) {
+    let block = l.shapes.buffer_block(of, skip, is_own)
+    let held = l.load(mut s, block, of, skip, value, path, true)
+    for part in block.same {
+        let .Some(found) = held.lookup(part.way) else { continue }
+        let .Choice(values) = l.shapes.all[part.of] else { continue }
+        s.push(when(is_not(found.0, values[0].luau()), [failure(found.1, found.0, "is not of the type")]))
+    }
+    let lanes: Vec<Lane> = []
+    let by = block.flag_bytes()
+    for part in block.fixed {
+        let .Some(found) = held.lookup(part.way) else { continue }
+        l.lanes_for(a, mut s, mut lanes, part.of, by, found.0, found.1)
+        by += l.shapes.all[part.of].leaf_bytes() ?? 0
+    }
+    for i in 0..block.flag_bytes() {
+        let bits = l.flags_in(block, held, i)
+        s.push(.Call(luau.lib_call("buffer", "writeu8", [luau.name("out"), s.place(i), move bits])))
+    }
+    for lane in lanes {
+        if lane.kind == "cframe" {
+            let written = l.tool(a, s, "writeCFrame", [luau.name("out"), s.place(lane.by), lane.value.clone()])
+            s.push(when(luau.unary("not", move written), [failure(lane.path, lane.value, "is not finite")]))
+        } else {
+            s.push(.Call(luau.lib_call("buffer", "write${lane.kind}", [luau.name("out"), s.place(lane.by), lane.value.clone()])))
+        }
+    }
+    s.shift += by
+    for part in block.rest {
+        let .Some(found) = held.lookup(part.way) else { continue }
+        if part.there is .None {
+            l.write_rest(a, mut s, part, found.0, found.1)
+            continue
+        }
+        s.flush()
+        let outer = std.mem.take(mut s.out)
+        let live = s.names.len()
+        l.write_block(a, mut s, part.of, "", false, found.0, found.1)
+        s.flush()
+        s.names.truncate(live)
+        let body = std.mem.replace(mut s.out, move outer)
+        if body.len() > 0 { s.push(when(is_not(found.0, .Nil), move body)) }
+    }
+}
+
+/// The bits of the byte `at`: `(if muted then 1 else 0) + (if pet == nil then 0 else 2)`.
+priv fn Lower.flags_in(l: Lower, block: BufferBlock, held: Map<str, (luau.Expr, Vec<luau.Part>)>, at: u64) -> luau.Expr {
+    // By bit, as booleans and what may be missing are in two lists.
+    let bits: Map<u64, luau.Expr> = Map.new()
+    for part in block.booleans {
+        let .Some(found) = held.lookup(part.way) else { continue }
+        bits.insert(part.bit, if_else(found.0.clone(), number_from(1 << (part.bit % 8)), luau.number(0)))
+        if part.there is .Some(bit) { bits.insert(bit, there_bit(found.0, bit)) }
+    }
+    for part in block.rest {
+        let .Some(found) = held.lookup(part.way) else { continue }
+        if part.there is .Some(bit) { bits.insert(bit, there_bit(found.0, bit)) }
+    }
+    let all: Vec<luau.Expr> = []
+    for bit in at * 8..std.num.min(at * 8 + 8, block.bits) {
+        if bits.lookup(bit) is .Some(term) { all.push(term.clone()) }
+    }
+    if all.len() == 1 { return all[0].clone() }
+    luau.chain([luau.paren(one.clone()) for one in all], "+")
+}
+
+priv fn there_bit(x: luau.Expr, bit: u64) -> luau.Expr {
+    if_else(luau.binary(x.clone(), "==", .Nil), luau.number(0), number_from(1 << (bit % 8)))
+}
+
+/// Checks a value of a fixed size, and says what to write for it.
+priv fn Lower.lanes_for(mut l: Lower, a: syntax.Ast, mut s: Scribe, mut lanes: Vec<Lane>, of: u32, by: u64, x: luau.Expr, path: Vec<luau.Part>) {
+    let shape = l.shapes.all[of].clone()
+    match shape {
+        .Number(n) => {
+            let wrong = n.fault(x, false)
+            if !(wrong is .None) { s.push(when(move wrong, [failure(path, x, n.wanted())])) }
+            lanes.push(Lane { kind: n.kind.lane(), by, value: x.clone(), path: path.clone() })
+        }
+        .Choice(values) => {
+            let number = l.scribe_name(mut s, "${text_of(x)}Number", "")
+            if values.len() > 4 {
+                let tables = l.choice_tables(values, text_of(x))
+                s.local(number, luau.index(tables.1.clone(), x.clone()))
+            } else {
+                let chosen: luau.Expr = .Nil
+                let i = values.len()
+                while i > 0 {
+                    i -= 1
+                    chosen = if_else(luau.binary(x.clone(), "==", values[i].luau()), number_from(i + 1), move chosen)
+                }
+                s.local(number, move chosen)
+            }
+            s.push(when(luau.binary(number.clone(), "==", .Nil), [failure(path, x, "is not of the type")]))
+            lanes.push(Lane { kind: number_lane(values.len()), by, value: number, path: path.clone() })
+        }
+        .Item { kind, names } => {
+            if names.len() > 0 {
+                let table = l.item_names(kind, names)
+                s.push(when(luau.unary("not", luau.index(move table, member_of(x, "Name"))), [failure(path, x, "is not of the type")]))
+            }
+            lanes.push(Lane { kind: if shape.leaf_bytes() == .Some(4) { "u32" } else { "u16" }, by, value: member_of(x, "Value"), path: path.clone() })
+        }
+        .Roblox(name) => {
+            if name == "CFrame" {
+                lanes.push(Lane { kind: "cframe", by, value: x.clone(), path: path.clone() })
+                return
+            }
+            let names: Vec<luau.Expr> = []
+            let values: Vec<luau.Expr> = []
+            let floats: Vec<luau.Expr> = []
+            let next = by
+            for lane in lanes_of(name) {
+                let local = l.scribe_name(mut s, "${text_of(x)}${lane.0.replace(".", "")}", "")
+                let from = x.clone()
+                for step in lane.0.split(".") { from = luau.prop(move from, step) }
+                names.push(local.clone())
+                values.push(move from)
+                if lane.1 == "f32" { floats.push(local.clone()) }
+                lanes.push(Lane { kind: lane.1.clone(), by: next, value: move local, path: path.clone() })
+                next += 4
+            }
+            s.push(.Local { names: move names, values: move values })
+            s.push(when(not_finite(move floats), [failure(path, x, "is not finite")]))
+        }
+        .Instance(_) => s.push(.Call(luau.lib_call("table", "insert", [luau.name("beside"), x.clone()])))
+        _ => {}
+    }
+}
+
+/// Checks that there are no more than `most`, where that is said.
+priv fn check_most(mut s: Scribe, count: luau.Expr, most: u64, path: Vec<luau.Part>, unit: str) {
+    if most == 0 { return }
+    s.push(when(luau.binary(count.clone(), ">", number_from(most)), [failure(path, count, "$unit are more than $most")]))
+}
+
+/// What has no fixed size.
+priv fn Lower.write_rest(mut l: Lower, a: syntax.Ast, mut s: Scribe, part: BufferPart, x: luau.Expr, path: Vec<luau.Part>) {
+    let of = part.of
+    let out = luau.name("out")
+    if !part.own && l.shapes.calls_itself(of) {
+        let ask = s.ask.clone()
+        let write = l.buffer_writer(a, ask, of)
+        let args: Vec<luau.Expr> = [move out, s.place(0), x.clone(), luau.offset(luau.name("level"), 1)]
+        if l.has_beside(of) { args.push(luau.name("beside")) }
+        s.go_to(luau.call(move write, move args))
+        return
+    }
+    let shape = l.shapes.all[of].clone()
+    match shape {
+        .Text(most) => {
+            check_most(mut s, length_of(x), s.most(most), path, "bytes")
+            let written = l.tool(a, s, "writeString", [move out, s.place(0), x.clone()])
+            s.go_to(move written)
+        }
+        .Buffer => {
+            let written = l.tool(a, s, "writeBuffer", [move out, s.place(0), x.clone()])
+            s.go_to(move written)
+        }
+        .List { of: entry, most } => {
+            check_most(mut s, length_of(x), s.most(most), path, "entries")
+            let written = l.tool(a, s, "writeCount", [move out, s.place(0), length_of(x)])
+            s.go_to(move written)
+            let live = s.names.len()
+            let i = l.scribe_name(mut s, "i", "")
+            let one = l.scribe_name(mut s, l.entry_name(entry, text_of(x)), "")
+            let inside = path.clone()
+            inside.push(.Text("["))
+            inside.push(.Value(luau.offset(i, -1)))
+            inside.push(.Text("]"))
+            let outer = std.mem.take(mut s.out)
+            s.local(one, luau.index(x.clone(), i.clone()))
+            l.write_entry(a, mut s, entry, one, inside, l.shapes.exact_bytes(entry) == .Some(0))
+            let body = std.mem.replace(mut s.out, move outer)
+            s.push(each_of(i, length_of(x), move body))
+            s.names.truncate(live)
+        }
+        .Set { of: entry, most } => l.write_table(a, mut s, x, path, entry, .None, s.most(most))
+        .Map { key, value, most } => l.write_table(a, mut s, x, path, key, .Some(value), s.most(most))
+        .Tagged { tag, cases } => {
+            let kind = l.scribe_name(mut s, tag.word(), text_of(x))
+            let live = s.names.len()
+            s.local(kind, keyed(x, tag))
+            let bytes = number_bytes(cases.len())
+            let shift = s.shift
+            let all: Vec<(luau.Expr, Vec<luau.Stmt>)> = []
+            for i in 0..cases.len() {
+                let outer = std.mem.take(mut s.out)
+                let within = s.names.len()
+                s.shift = shift
+                s.push(.Call(luau.lib_call("buffer", "write${number_lane(cases.len())}", [out.clone(), s.place(0), number_from(i + 1)])))
+                s.shift += bytes
+                l.write_block(a, mut s, cases[i].of, cases[i].skip(tag), true, x, path)
+                s.flush()
+                s.names.truncate(within)
+                all.push((is_one_of(kind, cases[i].values), std.mem.replace(mut s.out, move outer)))
+            }
+            let told = path.clone()
+            told.push(.Text(if path.len() == 0 { quotable(step_told("", tag)) } else { ".${quotable(step_told("", tag))}" }))
+            s.push(branches(move all, [failure(told, kind, "is not of the type")]))
+            s.shift = 0
+            s.names.truncate(live)
+        }
+        .Either { of: members } => {
+            let shift = s.shift
+            let all: Vec<(luau.Expr, Vec<luau.Stmt>)> = []
+            let ordered = l.shapes.members_in_order(members)
+            for i in 0..ordered.len() {
+                let outer = std.mem.take(mut s.out)
+                let within = s.names.len()
+                s.shift = shift
+                s.push(.Call(luau.lib_call("buffer", "writeu8", [out.clone(), s.place(0), number_from(i + 1)])))
+                s.shift += 1
+                l.write_block(a, mut s, ordered[i], "", false, x, path)
+                s.flush()
+                s.names.truncate(within)
+                all.push((l.is_kind(x, ordered[i]), std.mem.replace(mut s.out, move outer)))
+            }
+            s.push(branches(move all, [failure(path, x, "is not of the type")]))
+            s.shift = 0
+        }
+        _ => {}
+    }
+}
+
+/// One of many, in a loop: `at` is right again after it.
+priv fn Lower.write_entry(mut l: Lower, a: syntax.Ast, mut s: Scribe, of: u32, x: luau.Expr, path: Vec<luau.Part>, is_empty: bool) {
+    let live = s.names.len()
+    l.write_block(a, mut s, of, "", false, x, path)
+    if is_empty { s.shift += 1 }
+    s.flush()
+    s.names.truncate(live)
+}
+
+/// A map, or a set, which has no `value`. Luau does not know how many there are.
+priv fn Lower.write_table(mut l: Lower, a: syntax.Ast, mut s: Scribe, x: luau.Expr, path: Vec<luau.Part>, key: u32, value: Option<u32>, most: u64) {
+    let count = l.scribe_name(mut s, "count", text_of(x))
+    let live = s.names.len()
+    s.local(count, luau.number(0))
+    s.push(.For { names: [luau.name("_")], expr: x.clone(), body: [.Assign { target: count.clone(), op: "+=", value: luau.number(1) }] })
+    check_most(mut s, count, most, path, "entries")
+    let written = l.tool(a, s, "writeCount", [luau.name("out"), s.place(0), count.clone()])
+    s.go_to(move written)
+    let one = l.scribe_name(mut s, if value is .None { l.entry_name(key, text_of(x)) } else { "key" }, text_of(x))
+    let names: Vec<luau.Expr> = [one.clone()]
+    let inside = path.clone()
+    inside.push(.Text("["))
+    inside.push(.Value(one.clone()))
+    inside.push(.Text("]"))
+    let is_empty = l.shapes.exact_bytes(key) == .Some(0) && (value is .None || l.shapes.exact_bytes(value ?? key) == .Some(0))
+    let outer = std.mem.take(mut s.out)
+    let held = if value is .Some(v) { l.scribe_name(mut s, l.value_name(v), text_of(x)) } else { luau.Expr.None }
+    l.write_entry(a, mut s, key, one, inside, is_empty)
+    if value is .Some(v) {
+        names.push(held.clone())
+        l.write_entry(a, mut s, v, held, inside, false)
+    }
+    let body = std.mem.replace(mut s.out, move outer)
+    s.push(.For { names: move names, expr: x.clone(), body: move body })
+    s.names.truncate(live)
+}
