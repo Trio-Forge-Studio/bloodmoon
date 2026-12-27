@@ -79,8 +79,29 @@ priv fn clean_on(p: str, is_windows: bool) -> str {
 /// `p` seen from the directory `base`.
 pub fn join(base: str, p: str) -> str {
     if is_absolute(p) { return clean(p) }
+    if climbed(base, p) is .Some(path) { return path }
     // `//a/b` would be a network path.
     clean(if base == "/" { "/$p" } else { "$base/$p" })
+}
+
+/// The same for `./a` and `../../a/b` seen from a clean folder, without taking it apart. Nothing where that is not enough.
+priv fn climbed(base: str, p: str) -> Option<str> {
+    let at: u64 = 0
+    let end = base.len()
+    loop {
+        if p[at..].starts_with("./") {
+            at += 2
+        } else if p[at..].starts_with("../") {
+            at += 3
+            while end > 0 && base.byte(end - 1) != '/' { end -= 1 }
+            if end == 0 { return .None }
+            end -= 1
+        } else {
+            break
+        }
+    }
+    if at == 0 || base == "/" || !is_absolute(base) || p[at..].starts_with("/") || !is_clean(p[at..]) || !is_clean(base) { return .None }
+    .Some("${base[0..end]}/${p[at..]}")
 }
 
 /// The last part of a path.
@@ -172,6 +193,16 @@ test "a clean path is told from one to tidy" {
     for p in ["", ".", "..", "./a", "../a", "a/../b", "/a/..", "/a/.", "/a/./b", "a//b", "//", "//a", "/a/", "a/", "C:/", "/a//", "a\\b", "\\", "/a/b\\"] { assert !is_clean(p) }
     // These two stay as they are, but it takes a closer look to tell.
     assert !is_clean(".a") && clean(".a") == ".a" && !is_clean("/a/..b") && clean("/a/..b") == "/a/..b"
+}
+
+test "a relative import is joined to its folder" {
+    for (base, p, whole) in [
+        ("/a/b", "./c", "/a/b/c"), ("/a/b", "../c", "/a/c"), ("/a/b", "../../c", "/c"), ("/a/b", ".././../c/d.e", "/c/d.e"), ("C:/a", "../b", "C:/b"), ("/a/b", "./../c", "/a/c"),
+        // Those that take a closer look.
+        ("/a/b", "../../../c", "/c"), ("/", "./c", "/c"), ("/", "../c", "/c"), ("/a/b", "..", "/a"), ("/a/b", "../", "/a"), ("/a/b", "./", "/a/b"), ("/a/b", ".//c", "/a/b/c"), ("/a/b", "../c/../d", "/a/d"),
+        ("/a/b", "./.c", "/a/b/.c"), ("/a/./b", "../c", "/a/c"), ("/a//b/", "../c", "/a/c"), ("a/b", "../c", "a/c"), ("a", "../../c", "../c"), (".", "./c", "c"), ("C:/a", "../../b", "C:/../b"), ("/a/b", "../c\\d", "/a/c/d"),
+    ] { assert join(base, p) == whole && (climbed(base, p) ?? whole) == whole }
+    assert climbed("/a/b", "../../c") == Option<str>.Some("/c") && climbed("/a/b", "../../../c") is .None && climbed("/a/b", "c") is .None
 }
 
 test "a file is under a folder by its names" {
