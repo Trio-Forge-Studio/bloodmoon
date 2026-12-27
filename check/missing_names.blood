@@ -41,7 +41,7 @@ priv fn Bound.guess(mut b: Bound, a: syntax.Ast, id: u32, name: str, what: Meani
     let asked = b.guesses.lookup(file) ?? 0
     b.guesses.insert(file, asked + 1)
     if lib_of(name) is .Some(_) || asked >= MOST_GUESSES { return .None }
-    b.nearest(name, what)
+    b.nearest(a, id, name, what)
 }
 
 /// Reports with `code` and `text` that the value `name`, which the tag at `place` needs, is not
@@ -73,8 +73,8 @@ priv fn not_found(a: syntax.Ast, id: u32, name: str) -> (u32, str) {
     }
 }
 
-/// The name in reach that `name` is most like, looking outwards.
-priv fn Bound.nearest(b: Bound, name: str, what: Meaning) -> Option<str> {
+/// The name in reach of `id` that `name` is most like, looking outwards.
+priv fn Bound.nearest(b: Bound, a: syntax.Ast, id: u32, name: str, what: Meaning) -> Option<str> {
     let i = b.scopes.len()
     while i > 0 {
         i -= 1
@@ -86,7 +86,11 @@ priv fn Bound.nearest(b: Bound, name: str, what: Meaning) -> Option<str> {
         }
         b.names_like(b.scopes[i], what, mut known)
         if b.scopes[i].owner != NO_SYM && b.contents_of(b.scopes[i].owner) is .Some(held) { b.names_like(held, what, mut known) }
-        if syntax.closest(name, known) is .Some(near) { return .Some(near) }
+        if syntax.closest(name, known) is .Some(near) {
+            // The search ends at a type parameter that cannot be used here.
+            let is_withheld = what == Meaning.Type && b.scopes[i].look(near, .Type) is .Some(sym) && b.withheld(a, id, sym) is .Some(_)
+            return if is_withheld { .None } else { .Some(near) }
+        }
     }
     .None
 }
@@ -130,6 +134,7 @@ priv fn what_names(s: Scope, what: Meaning) -> Vec<str> {
 pub fn Bound.no_space(mut b: Bound, a: syntax.Ast, id: u32, name: str) {
     if name == "" { return }
     let .Some(sym) = b.find(name, .Type) else { return b.no_name(a, id, name, .Space) }
+    if b.withheld(a, id, sym) is .Some(_) { return b.no_name(a, id, name, .Space) }
     let up = a.parent(id)
     let after: Option<str> = match a.nodes[up].data {
         .TQualified { space, name: wanted, .. } if space == id => .Some(wanted.clone())
