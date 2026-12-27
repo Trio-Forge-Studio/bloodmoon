@@ -25,7 +25,7 @@ declare const B: (new (x: C["p"]) => {}) & (new () => {}); declare class C exten
 declare class C extends B { p: number } declare const B: (new (x: C["p"]) => {}) & (new () => {});
 declare const B: (new (x: C["p"], y: string) => {}) & (new () => {}); declare class C extends B { p: number }
 declare const B: new (x: C["p"]) => {}; declare class C extends B { p: number }
-declare function b<U extends A = A>(): U; interface A<T = number> { value: T; child: typeof b<A<T>> }
+declare function b<U extends A = A>(): U; interface A<T = number> { value: T; child: typeof b<A<T>> } // missed: roblox-ts compares the default of U with its bound first, and keeps what it finds of A then
 declare function b<U extends A>(): U; interface A<T = number> { value: T; child: typeof b<A<T>> }
 class A<T = number> { value!: T; child!: InstanceType<typeof A.B<A<T>>>; static B = class B<T extends A> { parent!: T } }
 function f({ a = 1 as number | undefined, b = a } = {}) { const n: string = b; }
