@@ -248,7 +248,9 @@ roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter o
 Luau that does not load; Bloodmoon refuses both. Two mistakes of roblox-ts with enums are kept,
 since the output is
 defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
-does the bare name of a member in a computed initializer.
+does the bare name of a member in a computed initializer. So is one with loops: `for (let i = 0; i < 4; i++)`
+becomes Luau's own loop, which goes on from its own count, also when the body writes `i` behind a `...` in a
+pattern (`[...[i]] = [2]`), under a `!` (`i! += 1`) or under a cast.
 
 Not planned: four cases of roblox-ts's own tests (`compiler-transformer-invalidSource/3.tsx` to `6.tsx`)
 hold code that compiles only under `@ts-nocheck`. roblox-ts and Bloodmoon both refuse that comment in a
