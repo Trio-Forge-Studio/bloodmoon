@@ -261,7 +261,7 @@ build, then memory.
   resident. By itself it is under the 2 % that a change must bring. If the bodies of enums are left out and the room stays as it
   is, the leaf should fit by a small margin, by reckoning and not measured. So: look again after that, and add the room then
   if the copy is still there.
-- **Tried and dropped: reading the packages earlier and on two cores** (#511 and the branch `packages-apart`, a07f7372), 2026-12-25. The
+- **Tried and dropped: reading the packages earlier and on two cores** (#511, b71a4d30, and a second form that parsed them in two parts, a07f7372; both branches are deleted), 2026-12-25. The
   packages were read from the moment `tsconfig.json` is known, and their files parsed in two parts at once. Against 28018e93, programs GitHub
   built, full builds with four cores, 61 rounds in turns beside a second copy of `main`. Two marks inside the program: the packages are ready
   11 to 12 ms earlier on small (80 → 67) and 21 ms on medium (75 → 55), but the last file is checked no earlier: on small 2 and 16 ms later
@@ -407,6 +407,8 @@ build, then memory.
   Programs in turn against 107edb28, one core, wall: large +14 ± 52 ms of 2,928 (12 rounds; the same program again +26 ± 68), medium
   -13 ± 27 of 1,028 (18; again -9 ± 19), small -26 ± 13 of 597 (18; again +1 ± 13), where all of `past_of` is 8 ms, so that is no
   gain either. `past_of` alone was not timed. With several cores #494 runs it beside the check. The branch is `speed-shape-scan`.
+  **Taken up again, 2026-12-27, #623**, counted by `instructions:u` on 40f4a876, one core, GitHub's programs: small -0.66 %, small with Flamework
+  -0.62, medium -0.83, medium with Flamework -0.78, large -0.94, same Luau. 18 pairs by the clock could not show that.
 - Binding in a full build, large, one core, by samples: 152 ms, of which imports 39. Working out what an import means once instead of
   twice would save 6 to 8 ms (estimated), so it was not built.
 - For where imports lead in Roblox (`Router.place`): the place of the importing file worked out once instead of for every import, and
@@ -426,6 +428,10 @@ build, then memory.
   +0.22 and +0.40 %. Of what is left, 1.0 M on small and 3.2 M on medium is one question `Router.route` asks for each import, whether the file
   lies under the sources; the rest is 0.04 % on both. Left as it is. Three other ways to write the loop of `is_clean` (100,000 calls,
   31 characters) took 86.7 to 126.4 M instructions against 68.2 M for today's, so that loop stays too.
+- **Where imports lead in Roblox, asked once for each module** (#624), 2026-12-27. `Router.place` was 91 of 3,858 M instructions of medium. 78 % of its
+  questions were repeats: 2,690 imports lead to 601 modules (small 845 to 202, large 11,042 to 2,408), and of `route`'s 76 M only 2 depend on both
+  the module and the file that imports it. Each module worked out once for a loop over files, against 40f4a876, GitHub's programs, one core:
+  small -0.71 %, small with Flamework -0.43, medium -1.27, medium with Flamework -0.95, large -1.72, same Luau. Several cores not measured.
 - Writing the 2,401 files of large, with a small C program of its own, ext4, 11 runs, medians: 95 ms on one thread, 108 on two, 109 on
   four, with 95, 170 and 231 ms of CPU. So several threads gain nothing. Written to names beside them first and renamed at the end,
   the renames take 36: at best 59 ms less, if a core is free to write while files are still lowered, and 36 more on one core.
