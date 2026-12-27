@@ -1,0 +1,57 @@
+namespace lint
+
+// Rules of our own, about code that is right and slower than it has to be in Luau. ESLint has none of them.
+
+/// To add one: a line in each of the five lists below.
+@derive(Copy, Eq)
+pub enum SpeedRule {
+    NoNeedlessComparator
+    NoSizeInLoop
+    NoWastedFilter
+}
+
+/// The level each has until the settings say otherwise, after those of `lint/presets.blood`.
+const SPEED_PRESETS: [(str, Level); 3] = [
+    ("bloodmoon/no-needless-comparator", .Warn),
+    ("bloodmoon/no-size-in-loop", .Warn),
+    ("bloodmoon/no-wasted-filter", .Warn)
+]
+
+priv fn speed_rules() -> Vec<Rule> { [.Speed(.NoNeedlessComparator), .Speed(.NoSizeInLoop), .Speed(.NoWastedFilter)] }
+
+pub fn SpeedRule.about(r: SpeedRule) -> About {
+    match r {
+        .NoNeedlessComparator => About { name: "bloodmoon/no-needless-comparator", typed: true }
+        .NoSizeInLoop => About { name: "bloodmoon/no-size-in-loop", typed: true }
+        .NoWastedFilter => About { name: "bloodmoon/no-wasted-filter", typed: true, options: ["counts"] }
+    }
+}
+
+pub fn SpeedRule.visit(r: SpeedRule, mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    match r {
+        .NoNeedlessComparator => no_needless_comparator(mut l, a, mut c, id)
+        .NoSizeInLoop => no_size_in_loop(mut l, a, mut c, id)
+        .NoWastedFilter => no_wasted_filter(mut l, a, mut c, id)
+    }
+}
+
+/// What the call `id` is made on, when it is `object.name(...)` and `object` is one of the library types `names`,
+/// also behind `?.`.
+priv fn called_on(a: syntax.Ast, mut c: check.Checker, id: u32, name: str, names: [str]) -> Option<u32> {
+    let .Call { callee, .. } = a.nodes[id].data else { return .None }
+    let .Member { object, name: given, .. } = a.nodes[bare(a, callee)].data else { return .None }
+    if given != name { return .None }
+    let .Some(ty) = loose_type_of(mut c, a, object) else { return .None }
+    let there = c.non_null(ty)
+    if c.t.parts(there).len() > 0 && is_builtin(mut c, a, there, names) { .Some(object) } else { .None }
+}
+
+/// What the function `id` gives, when that is all it does: `x => value`, or one `return`.
+priv fn only_value(a: syntax.Ast, id: u32) -> Option<u32> {
+    let .Func { kind: .Arrow | .Expr, body: .Some(body), mods, .. } = a.nodes[id].data else { return .None }
+    if mods.is_async || mods.is_gen { return .None }
+    let .Block(stmts) = a.nodes[body].data else { return .Some(body) }
+    if stmts.len() != 1 { return .None }
+    let .Return { expr } = a.nodes[stmts[0]].data else { return .None }
+    expr
+}

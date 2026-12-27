@@ -16,7 +16,7 @@ type M<T> = { [Symbol.iterator]: T };
 let let = 1;
 const let = 1;
 let a = 1, let = 2;
-class C<T> { [T]: number = 1; } // differs: the message
+class C<T> { [T]: number = 1; }
 class C<T extends string> { ["a" as T] = 1; }
 interface I<T extends string> { ["a" as T]: number }
 enum E { A = this.B, B = 1 }

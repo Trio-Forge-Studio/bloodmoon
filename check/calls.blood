@@ -36,6 +36,8 @@ pub struct Call {
     pub given: Vec<u32>
     pub given_at: Vec<u32>
     pub wanted: Option<u32>
+    /// What it is called on, where that is not to be read from `node`.
+    pub this_given: Option<u32> = .None
     // What went wrong last.
     pub unfit: Vec<u32> = []
     pub arity: Option<u32> = .None
@@ -472,7 +474,7 @@ priv fn is_super_call(a: syntax.Ast, id: u32) -> bool {
 /// Whether a call fits `sig`. Reports what does not when `report`.
 priv fn Checker.takes_call(mut c: Checker, a: syntax.Ast, call: Call, sig: u32, rel: Rel, mode: u8, k: Option<u64>, report: bool) -> bool {
     if c.t.sigs[sig].this_ty is .Some(wanted) && wanted != VOID && !(a.nodes[call.node].data is .New { .. }) && !is_super_call(a, call.node) {
-        let given = c.this_argument(a, call.node) ?? VOID
+        let given = call.this_given ?? c.this_argument(a, call.node) ?? VOID
         if !c.related(a, rel, given, wanted) {
             if report { c.blame(a, this_place(a, call.node), given, wanted, 2684) }
             return false
@@ -560,6 +562,7 @@ priv fn Checker.choose(mut c: Checker, a: syntax.Ast, mut call: Call, sigs: Vec<
                 }
                 types = move fit
             } else {
+                if c.b.expandos.len() > 0 { let _ = c.i.asking.insert(call.node) }
                 let at = c.open_inference(c.t.sigs[sig].type_params.clone(), sig)
                 k = .Some(at)
                 for ty in c.infer_call(a, call, sig, at, mode | NO_GENERICS) { types.push(c.peek_in(a, at, ty)) }
@@ -598,11 +601,19 @@ priv fn Checker.choose(mut c: Checker, a: syntax.Ast, mut call: Call, sigs: Vec<
     .None
 }
 
-/// `sig` with its type parameters given, when a call of these arguments fits it.
-pub fn Checker.choose_given(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<Arg>, sig: u32, rel: Rel) -> Option<u32> {
-    let call = Call { node, args: args.clone(), given: [], given_at: [], wanted: .None }
+/// `sig` with its type parameters given, when a call of these arguments on `on` fits it. One that
+/// takes as many but does not fit is added to `unfit`.
+pub fn Checker.choose_given(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<Arg>, on: u32, sig: u32, rel: Rel, mut unfit: Vec<u32>) -> Option<u32> {
+    let call = Call { node, args: args.clone(), given: [], given_at: [], wanted: .None, this_given: .Some(on) }
     let mode: u8 = 0
-    c.choose(a, mut call, [sig], rel, mut mode)
+    let found = c.choose(a, mut call, [sig], rel, mut mode)
+    if found is .None { unfit.append_copy(call.unfit) }
+    found
+}
+
+/// The signature that a call of these arguments is taken for when it fits none of `sigs`.
+pub fn Checker.nearest_given(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<Arg>, sigs: Vec<u32>) -> u32 {
+    c.nearest_sig(a, Call { node, args: args.clone(), given: [], given_at: [], wanted: .None }, sigs)
 }
 
 /// The signature a call means, or the one its result has when it fits none.
@@ -723,7 +734,7 @@ priv fn Checker.nearest_sig(mut c: Checker, a: syntax.Ast, call: Call, sigs: Vec
         for i in 0..out.params.len() {
             let types: Vec<u32> = []
             for s in sigs { types.push(c.param_at(a, s, i) ?? c.param_ty(a, longest, i)) }
-            if !out.params[i].rest { out.params[i].held = c.t.union(types) }
+            if !out.params[i].rest || i + 1 < out.params.len() { out.params[i].held = c.t.union(types) }
         }
         out.pending = false
         out.guard = .None
@@ -808,26 +819,31 @@ pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_ar
     if a.nodes[inner].data is .Func { .. } {
         if wanted is .Some(w) { c.f.call_wants.insert(inner, w) } else { let _ = c.f.call_wants.remove(inner) }
     }
+    let hides = !is_quick(a, id)
+    let asked = if hides { c.begin_call(id) } else { 0 }
     let from = c.expr(a, callee, .None)
+    if hides { c.end_call(asked) }
     let link = c.link(a, callee, from, opt)
-    let base = c.called(a, callee, link.ty)
+    let base = if is_tagged(a, id) { from } else { c.called(a, callee, link.ty) }
     if base == SILENT { return SILENT }
     if c.t.is_any(base) {
         if type_args.len() > 0 && !is_tagged(a, id) && c.diags.len() == said && !c.is_lost(a, callee) { c.report(id, 2347, "Untyped function calls may not accept type arguments.") }
-        c.untyped_args(a, args)
+        c.unasked_args(a, id, args)
         return c.t.any_like(base)
     }
     let sigs = c.calls_of(a, c.apparent(a, base))
     if sigs.len() == 0 { sigs = c.array_calls(a, callee, base) }
     if sigs.len() == 0 || !c.all_callable(a, base) {
-        if c.news_of(a, base).len() > 0 {
+        if is_tagged(a, id) {
+            c.not_a_tag(a, id, callee, base)
+        } else if c.news_of(a, base).len() > 0 {
             c.report(id, 2348, "Value of type '${c.shown(a, base)}' is not callable. Did you mean to include 'new'?")
         } else if !c.is_untyped_function(a, base) {
             c.not_callable(a, id, callee, base, false)
-        } else if type_args.len() > 0 && !is_tagged(a, id) {
+        } else if type_args.len() > 0 {
             c.report(id, 2347, "Untyped function calls may not accept type arguments.")
         }
-        c.untyped_args(a, args)
+        c.unasked_args(a, id, args)
         return if c.news_of(a, base).len() == 0 && c.is_untyped_function(a, base) { ANY } else { ERROR }
     }
     if c.i.mode & NO_GENERICS != 0 && type_args.len() == 0 {
@@ -866,10 +882,12 @@ pub fn Checker.call_one_of(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32
     let known = c.i.open.len()
     let unread = c.fl.unread
     c.i.choosing.push(id)
+    let asked = c.begin_call(id)
     let found = c.resolve(a, mut call, sigs)
     let _ = c.i.choosing.pop() ?? id
     c.i.open.truncate(known)
     if !found.1 { c.leftover_args(a, args, found.0) }
+    c.end_call(asked)
     let ret = c.ret_of(a, found.0)
     if !c.unsure() {
         let words: Vec<Diag> = []

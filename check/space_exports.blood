@@ -80,19 +80,32 @@ pub fn Bound.visit_list(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
     }
     let top = b.scopes.len() - 1
     // One in `declare global` has an error of its own.
-    if a.nodes[a.parent(a.parent(id))].data is .Global(_) { return true }
-    if !b.scopes[top].ambient {
+    let is_global = a.nodes[a.parent(a.parent(id))].data is .Global(_)
+    if is_global && spec is .Some(_) { return true }
+    if !is_global && !b.scopes[top].ambient {
         b.report(id, 1194, "Export declarations are not permitted in a namespace.")
         return true
     }
     for i in items {
         let .Specifier { name, from, .. } = a.nodes[i].data else { continue }
         let .Ident(text) = a.nodes[from ?? name].data else { continue }
-        if b.find(text, .Value) is .None && b.find(text, .Type) is .None && b.find(text, .Space) is .None {
-            b.no_name(a, from ?? name, text, .Value)
+        let found = b.find(text, .Value) ?? b.find(text, .Type) ?? b.find(text, .Space) ?? {
+            // In `declare global`, TypeScript takes the name for the one it gives.
+            if !is_global { b.no_name(a, from ?? name, text, .Value) }
+            continue
         }
+        if b.is_everywhere(a, found) { b.report(from ?? name, 2661, "Cannot export '$text'. Only local declarations can be exported from a module.") }
     }
     true
+}
+
+/// Whether `sym` is a name of TypeScript's own, or one that a file without imports and exports declares.
+priv fn Bound.is_everywhere(b: Bound, a: syntax.Ast, sym: u32) -> bool {
+    if sym == b.undefined || sym == b.global_this { return true }
+    let decl = b.syms[sym].decls[0]
+    let at = a.parent(decl)
+    while (a.nodes[at].data is .Var { .. } | .Decl { .. } | .PatItem { .. } | .ObjPat(_) | .ArrPat(_)) { at = a.parent(at) }
+    a.nodes[at].data is .File(_) && !has_own_names(a, a.file_of(decl))
 }
 
 /// Whether `sym` is a name that a list gives, which nothing inside the namespace can use.

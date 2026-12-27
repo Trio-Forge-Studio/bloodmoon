@@ -72,6 +72,32 @@ test "a package that comes or changes between two builds is asked for again" {
     }
 }
 
+test "an export that is renamed and comes back is told in between, where a module passes it on" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_game()?
+        // Whoever imports `a.ts` is compiled right after it, before the module that passes the name on.
+        write_at("src/main.ts", "import { a } from \"./a\";\nimport { made } from \"./passes\";\nexport const b = made(a);\n")?
+        write_at("src/passes.ts", "export { made } from \"./units\";\n")?
+        let right = "export function made(n: number) {\n\treturn n;\n}\n"
+        let gone = right.replace("made", "other")
+        let args: Vec<str> = ["-p", HOME.clone()]
+        for begins_right in [true, false] {
+            let held = Held { given: .Some(syntax.Ast.new()), is_kept: true, is_partial: true }
+            for is_right in [begins_right, !begins_right, begins_right, !begins_right] {
+                write_at("src/units.ts", if is_right { right } else { gone })?
+                std.sys.Clock.Test.advance(std.time.millis(5000))
+                provide { std.sys.Stdio.Capture } {
+                    let failed = watched_build(args, "/work", .Plain, mut held).1 > 0
+                    let said = std.sys.Stdio.Capture.stdout_text()?
+                    assert failed != is_right
+                    assert is_right || (said.contains("src/passes.ts:1:10: error TS2305") && !said.contains("src/main.ts"))
+                }
+                if is_right { assert std.sys.Fs.read_text("$HOME/out/main.luau")?.contains("made(a)") }
+            }
+        }
+    }
+}
+
 test "the words for watching" {
     assert is_watch(["-w"]) && is_watch(["build", "--watch", "--usePolling"])
     assert !is_watch([]) && !is_watch(["--watch=false"])

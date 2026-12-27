@@ -60,6 +60,24 @@ priv fn is_second(a: syntax.Ast, m: u32, is_get: bool) -> bool {
     false
 }
 
+/// The parameter of a constructor before the field `m` that is one property with it, and says what it holds.
+pub fn param_before(a: syntax.Ast, m: u32) -> Option<u32> {
+    if is_static(a, m) || !(a.nodes[a.parent(m)].data is .Class { .. }) { return .None }
+    let .Some(key) = key_of(a, m) else { return .None }
+    let name = member_name(a, key) ?? a.text(key)
+    for other in a.children(a.parent(m)) {
+        if other == m { break }
+        if a.nodes[other].data is .Ctor { func, .. } && a.nodes[func].data is .Func { params, .. } {
+            for p in params {
+                if a.nodes[p].data is .Param { name: own, is_prop: true, .. } && a.text(own) == name { return .Some(p) }
+            }
+        } else if key_of(a, other) is .Some(named) && !is_static(a, other) && (member_name(a, named) ?? a.text(named)) == name {
+            return .None
+        }
+    }
+    .None
+}
+
 priv fn is_field(a: syntax.Ast, m: u32) -> bool { a.nodes[m].data is .CField { .. } | .Param { .. } }
 
 /// Reports the members of a class that share a name and may not, or that do not agree.
@@ -81,6 +99,35 @@ pub fn Checker.repeated(mut c: Checker, a: syntax.Ast, members: Vec<u32>) {
     for name in groups.keys_view().clone() {
         let group = groups.lookup(name) ?? []
         if group.len() > 1 { c.repeated_as(a, group) }
+    }
+    if members.any({ m => key_of(a, m) is .Some(key) && names_no_member(a, key) }) { c.meant_twice(a, members) }
+}
+
+/// Reports the members of a class whose names mean the same as those before them, though the class has none
+/// by such a name: `[("a")]` beside `a`. TypeScript's `checkClassForDuplicateDeclarations`.
+priv fn Checker.meant_twice(mut c: Checker, a: syntax.Ast, members: Vec<u32>) {
+    let used: Map<str, u8> = Map.new()
+    let named: Vec<(u32, u32, str)> = []
+    for m in members {
+        if a.nodes[m].data is .Ctor { func, .. } {
+            let .Func { params, .. } = a.nodes[func].data else { continue }
+            for p in params {
+                if a.nodes[p].data is .Param { name, is_prop: true, .. } { named.push((p, name, a.text(name).clone())) }
+            }
+            continue
+        }
+        let .Some(key) = key_of(a, m) else { continue }
+        let .Some(name) = c.meant_name(a, key) else { continue }
+        named.push((m, key, if is_static(a, m) { "static $name" } else { name }))
+    }
+    for n in named {
+        let mine = use_of(a, n.0)
+        let known = used.lookup(n.2) ?? 0
+        if if known == 0 { false } else if known == CALL || mine == CALL { known != mine } else { known & mine != 0 } {
+            c.report(n.1, 2300, "Duplicate identifier '${a.text(n.1)}'.")
+        } else {
+            used.insert(n.2.clone(), known | mine)
+        }
     }
 }
 
@@ -125,7 +172,8 @@ priv fn Checker.repeated_as(mut c: Checker, a: syntax.Ast, group: Vec<Twin>) {
 priv fn Checker.same_as_first(mut c: Checker, a: syntax.Ast, first: Twin, n: Twin) {
     let whole = c.repeated_type(a, first.at)
     let own = c.repeated_type(a, n.at)
-    if c.identical(a, whole, own) { return }
+    // What could not be worked out clashes with nothing.
+    if whole == ERROR || own == ERROR || c.identical(a, whole, own) { return }
     let name = a.text(n.key)
     let types = "must be of type '${c.shown(a, whole)}', but here has type '${c.shown(a, own)}'."
     if a.nodes[n.at].data is .Param { .. } {

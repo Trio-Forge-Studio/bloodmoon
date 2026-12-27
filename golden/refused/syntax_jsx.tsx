@@ -39,7 +39,7 @@ print(<p>a } b</p>);
 print(<p>{1</p>);
 print(<p>{1 2}</p>);
 print(<p>{1, 2}</p>);
-print(<p>{...}</p>); // differs: the message or its place
+print(<p>{...}</p>);
 print(<p /><b />);
 print(<p /><b /><p />);
 const a = <p /> <b />;

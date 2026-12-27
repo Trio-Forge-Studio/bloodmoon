@@ -189,17 +189,19 @@ priv fn Checker.by_equality(mut c: Checker, a: syntax.Ast, ty: u32, value: u32, 
             if c.t.is_object(value) { return NON_PRIMITIVE }
         }
         for p in c.t.parts(ty) {
-            if c.overlaps(a, p, value) { kept.push(p) }
+            if (loose && are_converted(p, value)) || c.overlaps(a, p, value) { kept.push(p) }
         }
-        // A union that loses nothing keeps its name.
-        return c.with_literals_of(if kept == c.t.parts(ty) { ty } else { c.t.union(kept) }, value)
+        return c.with_literals_of(c.t.kept_of(ty, kept), value)
     }
     if !c.t.is_unit(value) { return ty }
     for p in c.t.parts(ty) {
         if !(c.is_unit_like(a, p) && c.overlaps(a, p, value)) { kept.push(p) }
     }
-    if kept == c.t.parts(ty) { ty } else { c.t.union(kept) }
+    c.t.kept_of(ty, kept)
 }
+
+/// Whether `==` converts one of a `ty` and a `value` before it compares them.
+priv fn are_converted(ty: u32, value: u32) -> bool { (ty == STR || ty == NUM || (ty >= FRESH_FALSE && ty <= TRUE)) && (value == STR || value == NUM || value == BOOL) }
 
 /// Whether `ty` is only primitives and `object`.
 priv fn Checker.is_all_plain(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
@@ -298,12 +300,11 @@ priv fn Checker.by_key(mut c: Checker, a: syntax.Ast, ty: u32, name: u32, holds:
         for p in c.t.parts(ty) {
             if c.may_have(a, p, text, holds) { kept.push(p) }
         }
-        return c.t.union(kept)
+        return c.t.kept_of(ty, kept)
     }
     if !holds { return ty }
-    // Nothing says it has one, so now it does: `T & Record<name, unknown>`.
-    let shape = Shape { props: [Prop { name: text, ty: UNKNOWN, opt: false, decl: 0 }] }
-    let extra = c.t.object(move shape)
+    // Nothing says it has one, so now it does.
+    let .Some(extra) = c.record_of(a, name, UNKNOWN) else { return ty }
     c.common(a, ty, extra)
 }
 
@@ -334,6 +335,7 @@ priv fn Checker.by_type_name(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
         "number" => c.by_implied(a, ty, NUM, TYPEOF_NUMBER)
         "bigint" => c.by_implied(a, ty, BIGINT, TYPEOF_BIGINT)
         "boolean" => c.by_implied(a, ty, BOOL, TYPEOF_BOOLEAN)
+        "symbol" => c.by_implied(a, ty, SYMBOL, TYPEOF_SYMBOL)
         "undefined" => c.by_implied(a, ty, UNDEFINED, IS_UNDEFINED)
         "object" => {
             if c.t.is_any(ty) { return ty }
@@ -347,7 +349,7 @@ priv fn Checker.by_type_name(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
             if sym == NO_SYM { return c.with_fact(a, ty, TYPEOF_FUNCTION) }
             c.by_implied(a, ty, c.t.reference(sym, "Function", []), TYPEOF_FUNCTION)
         }
-        _ => c.with_fact(a, ty, typeof_fact(name))
+        _ => c.by_implied(a, ty, NON_PRIMITIVE, TYPEOF_HOST)
     }
 }
 
@@ -448,7 +450,7 @@ priv fn Checker.keep_holding(mut c: Checker, a: syntax.Ast, ty: u32, access: u32
         }
         if !c.is_never(mine) && (mine == UNKNOWN || c.overlaps(a, held, mine)) { kept.push(p) }
     }
-    c.t.union(kept)
+    c.t.kept_of(ty, kept)
 }
 
 // ---- Type guards ----
@@ -513,14 +515,14 @@ pub fn Checker.narrowed(mut c: Checker, a: syntax.Ast, ty: u32, to: u32, holds: 
             for p in c.t.parts(ty) {
                 if !c.extends_type(a, p, to) { out.push(p) }
             }
-            return c.t.union(out)
+            return c.t.kept_of(ty, out)
         }
-        let whole = if ty == UNKNOWN { c.t.union([DEFINED, UNDEFINED, NULL]) } else { ty }
+        let whole = if ty == UNKNOWN { c.t.union([LEFT, UNDEFINED, NULL]) } else { ty }
         let matched = c.narrowed(a, whole, to, true, false)
         for p in c.t.parts(whole) {
             if !c.is_subset(p, matched) { out.push(p) }
         }
-        return c.rejoin_unknown(c.t.union(out))
+        return c.rejoin_unknown(c.t.kept_of(whole, out))
     }
     // `x instanceof Function` says nothing of an `any`.
     if c.t.is_any(ty) && c.is_least(to) { return ty }
@@ -630,7 +632,7 @@ priv fn Checker.by_clause_value(mut c: Checker, a: syntax.Ast, ty: u32, id: u32,
         for p in c.t.parts(ty) {
             if c.overlaps(a, wanted, p) { kept.push(p) }
         }
-        entered = c.with_literals_of(c.t.union(kept), wanted)
+        entered = c.with_literals_of(c.t.kept_of(ty, kept), wanted)
     }
     if !otherwise { return entered }
     let left: Vec<u32> = []
@@ -638,9 +640,8 @@ priv fn Checker.by_clause_value(mut c: Checker, a: syntax.Ast, ty: u32, id: u32,
         let one = c.t.regular(p)
         if !(c.is_unit_like(a, p) && types.contains(one)) { left.push(p) }
     }
-    if c.is_never(entered) { return c.t.union(left) }
-    left.push(entered)
-    c.t.union(left)
+    let others = c.t.kept_of(ty, left)
+    if c.is_never(entered) { others } else { c.t.union([entered, others]) }
 }
 
 /// `switch (true)`: the clauses before were false, and one of these is true.
@@ -697,7 +698,7 @@ priv fn Checker.by_clause_typeof(mut c: Checker, a: syntax.Ast, ty: u32, id: u32
         for p in c.t.parts(ty) {
             if c.facts(a, p) & facts == facts { out.push(p) }
         }
-        return c.t.union(out)
+        return c.t.kept_of(ty, out)
     }
     for i in from..to {
         if names[i] != "" { out.push(c.by_type_name(a, ty, names[i], true)) }

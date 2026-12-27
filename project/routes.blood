@@ -22,6 +22,9 @@ pub struct Router {
     /// Whether the project runs transformers, and Flamework among them.
     pub is_printed: bool = false
     pub cuts_end: bool = false
+    /// Whether the comments before an export of a value are lost, and whether `stripInternal` is on.
+    pub cuts_exports: bool = false
+    pub strips: bool = false
     /// Whether the project asks for Luau without comments.
     pub no_comments: bool = false
     /// Where the runtime library is, but in a package.
@@ -65,62 +68,81 @@ priv fn Router.behind_link(r: Router, path: str) -> Option<str> {
 }
 
 /// Where the Luau of a file goes, and where that is in Roblox, when the Rojo project says so.
-priv struct Source { out: str, at: Option<Vec<str>> }
+priv struct Source { out: str, at: Option<Vec<str>>, network: rojo.Network, isolated: Option<str> }
 
-/// How the file whose Luau is `from` reaches the module found at `path`. `lazy` is for `import()`.
-priv fn Router.route(r: Router, from: Source, path: str, lazy: bool) -> lower.Route {
+/// A module that files import, as it is for all of them: how it is reached, or where it is when that depends on the file.
+priv struct Target { route: Option<lower.Route> = .None, place: Vec<str> = [], network: rojo.Network = .Unknown, isolated: Option<str> = .None }
+
+/// The modules that the files lowered so far import, by path. Many files import the same ones. It lives no longer than the
+/// loop that asks one [[Router]], which does not change meanwhile.
+pub struct Targets { by: Map<str, Target> = Map.new() }
+
+priv fn same(text: str) -> Target { Target { route: .Some(wrong(text)) } }
+
+/// What the module found at `path` is to every file that imports it. This follows from `path` and the router alone, as
+/// [[Targets]] keeps it for the next file: what depends on the file that imports belongs in [[Router.route]].
+priv fn Router.target(r: Router, path: str) -> Target {
     if r.others.lookup(rojo.key(path)) is .Some(out) {
-        let .Some(place) = r.resolver.place(out) else { return wrong(r.no_data(out, false)) }
-        return r.in_project(from, out, place, lazy)
+        let .Some(place) = r.resolver.place(out) else { return same(r.no_data(out, false)) }
+        return r.target_at(out, place)
     }
     if !path.contains("/node_modules/") {
         let out = r.translator.imported(path, false)
         // roblox-ts crashes there. Only the sources of a package that is a link get this far.
         if !rojo.is_under(path, r.translator.root) && !path.ends_with(".d.ts") && !path.ends_with(".json") {
-            return wrong("Bloodmoon does not support importing a source file that is not under `rootDir`, and neither does roblox-ts.")
+            return same("Bloodmoon does not support importing a source file that is not under `rootDir`, and neither does roblox-ts.")
         }
         // Declarations outside the sources describe a file that Rojo takes from beside them.
         if path.ends_with(".d.ts") && !rojo.is_under(path, r.translator.root) { out = "${path[0..path.len() - 5]}${r.translator.ext}" }
         if path.ends_with(".json") && !rojo.is_under(path, r.translator.root) { out = path.clone() }
-        let .Some(place) = r.resolver.place(out) else { return wrong(r.no_data(out, false)) }
-        return r.in_project(from, out, place, lazy)
+        let .Some(place) = r.resolver.place(out) else { return same(r.no_data(out, false)) }
+        return r.target_at(out, place)
     }
     let out = r.translator.imported(r.mains.lookup(rojo.key(path)) ?? path, true)
     let scope = rojo.relative(r.modules, out).split("/")[0].clone()
     if !rojo.is_under(out, r.modules) {
-        return wrong(rbxts.failed_symlink_resolve(r.modules, path, .None, rojo.relative(r.modules, out)))
+        return same(rbxts.failed_symlink_resolve(r.modules, path, .None, rojo.relative(r.modules, out)))
     }
-    if !scope.starts_with("@") { return wrong(rbxts.NO_UNSCOPED_MODULE) }
-    if !r.type_roots.contains(rojo.join(r.modules, scope)) { return wrong(rbxts.NO_INVALID_SCOPE) }
+    if !scope.starts_with("@") { return same(rbxts.NO_UNSCOPED_MODULE) }
+    if !r.type_roots.contains(rojo.join(r.modules, scope)) { return same(rbxts.NO_INVALID_SCOPE) }
     if r.kind == Kind.Package {
         let place = for p in r.packages {
             if p.place(out) is .Some(at) && at.len() > 0 { break at.clone() }
         } else {
             []
         }
-        if place.len() == 0 { return wrong(r.no_data(out, true)) }
+        if place.len() == 0 { return same(r.no_data(out, true)) }
         let at = luau.call(luau.prop(luau.name("TS"), "getModule"), [luau.name("script"), luau.string(scope), luau.string(place[0])])
         for i in 1..place.len() { at = luau.prop(move at, place[i]) }
-        return .Parts([move at])
+        return Target { route: .Some(.Parts([move at])) }
     }
     let found = r.resolver.place(out)
     // Rojo follows links, so a project can name the place a package really is at.
     if found is .None && r.behind_link(out) is .Some(real) { found = r.resolver.place(real) }
-    let .Some(place) = found else { return wrong(r.no_data(out, true)) }
+    let .Some(place) = found else { return same(r.no_data(out, true)) }
     let i: u64 = 0
     while i < place.len() && place[i] != scope { i += 1 }
-    if i == 0 || i == place.len() || place[i - 1] != "node_modules" { return wrong(rbxts.no_package_import_without_scope(rojo.relative(r.dir, out), place)) }
-    r.in_project(from, out, place, lazy)
+    if i == 0 || i == place.len() || place[i - 1] != "node_modules" { return same(rbxts.no_package_import_without_scope(rojo.relative(r.dir, out), place)) }
+    r.target_at(out, place)
 }
 
-priv fn Router.in_project(r: Router, from: Source, out: str, place: Vec<str>, lazy: bool) -> lower.Route {
-    if rojo.script_kind(out) != rojo.Script.Module { return wrong(rbxts.NO_NON_MODULE_IMPORT) }
+priv fn Router.target_at(r: Router, out: str, move place: Vec<str>) -> Target {
+    if rojo.script_kind(out) != rojo.Script.Module { return same(rbxts.NO_NON_MODULE_IMPORT) }
+    let network = r.resolver.network(place)
+    let isolated = r.resolver.isolated(place)
+    Target { place: move place, network, isolated: move isolated }
+}
+
+/// How the file whose Luau is `from` reaches `target`. `lazy` is for `import()`.
+priv fn Router.route(r: Router, from: Source, target: Target, lazy: bool) -> lower.Route {
+    if target.route is .Some(route) { return route.clone() }
+    let place = target.place.clone()
     let .Some(here) = from.at else { return .Wrong { text: r.no_data(from.out, false), whole_file: true } }
     if r.kind == Kind.Game {
-        if !lazy && r.resolver.network(place) == rojo.Network.Server && r.resolver.network(here) != rojo.Network.Server {
+        if !lazy && target.network == rojo.Network.Server && from.network != rojo.Network.Server {
             return wrong(rbxts.NO_SERVER_IMPORT)
         }
-        match r.resolver.relation(here, place) {
+        match rojo.relation(from.isolated, target.isolated) {
             .OutToOut | .InToOut => {
                 let parts: Vec<luau.Expr> = [lower.get_service(place[0])]
                 for i in 1..place.len() { parts.push(luau.string(place[i])) }
@@ -140,14 +162,15 @@ priv fn Router.in_project(r: Router, from: Source, out: str, place: Vec<str>, la
 priv fn Router.no_data(r: Router, path: str, is_package: bool) -> str { rbxts.no_rojo_data(rojo.relative(r.dir, path), is_package) }
 
 /// What the lowerer needs to know of the file at `from`, whose imports are `links`.
-pub fn Router.place(r: Router, a: syntax.Ast, at: u64, o: Options) -> lower.Place {
+pub fn Router.place(r: Router, a: syntax.Ast, at: u64, o: Options, mut targets: Targets) -> lower.Place {
     let from = a.files[at].path.clone()
     let out = r.translator.output(from)
     // Every import of the file begins there.
-    let source = Source { out: out.clone(), at: r.resolver.place(out) }
+    let here = r.resolver.place(out)
+    let source = Source { out: out.clone(), at: here.clone(), network: r.resolver.network(here ?? []), isolated: r.resolver.isolated(here ?? []) }
     let p = lower.Place {
         runtime: .Package, is_module: rojo.script_kind(out) == rojo.Script.Module, logs_truthy: o.log_truthy,
-        is_printed: r.is_printed, cuts_end: r.cuts_end, no_comments: r.no_comments, optimized_loops: o.optimized_loops,
+        is_printed: r.is_printed, cuts_end: r.cuts_end, cuts_exports: r.cuts_exports, strips: r.strips, no_comments: r.no_comments, optimized_loops: o.optimized_loops,
         marks: if o.mark_lines { r.marks_in(a, at) } else { [] },
     }
     if r.kind == Kind.Game {
@@ -164,9 +187,11 @@ pub fn Router.place(r: Router, a: syntax.Ast, at: u64, o: Options) -> lower.Plac
     }
     for name in a.files[at].links.keys_view() {
         let .Some(to) = r.shown.lookup("$from\n$name") else { continue }
-        let route = r.route(source, to, false)
+        if !targets.by.contains(to) { targets.by.insert(to.clone(), r.target(to)) }
+        let .Some(target) = targets.by.get_view(to) else { continue }
+        let route = r.route(source, target, false)
         // Only what is refused may be allowed to `import()`.
-        if route is .Wrong { .. } { p.lazy.insert(name.clone(), r.route(source, to, true)) }
+        if route is .Wrong { .. } { p.lazy.insert(name.clone(), r.route(source, target, true)) }
         p.routes.insert(name.clone(), move route)
     }
     p

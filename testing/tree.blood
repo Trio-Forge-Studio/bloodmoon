@@ -19,8 +19,12 @@ pub struct Grown {
     pub asked: Vec<project.Asked>
 }
 
-/// Hides these files and folders.
-priv layer Without(paths: Vec<str>): std.sys.Fs needs { std.sys.Fs } {
+/// Hides these files and folders, and has another text for the project file, if there is `other`.
+priv layer Without(paths: Vec<str>, file: str, other: Option<str>): std.sys.Fs needs { std.sys.Fs } {
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } {
+        if other is .Some(text) && rojo.key(rojo.clean(path)) == rojo.key(file) { return text.clone() }
+        std.sys.Fs.read_text(path)?
+    }
     fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
         let all = std.sys.Fs.list(dir)?
         if paths.is_empty() { all } else { [e.clone() for e in all if !paths.contains("$dir/${e.name}")] }
@@ -40,7 +44,7 @@ pub fn read_tree(d: Derived) -> Grown needs { std.sys.Fs } fails { project.Refus
     loop {
         let kit = place.Kit.new()
         let state = project.blank_trace()
-        let read = provide { project.Traced(state.share()) } { read_without(d.rojo, hidden, mut kit) }
+        let read = provide { project.Traced(state.share()) } { read_without(d, hidden, mut kit) }
         let t = project.trace_in(move state)
         match move read {
             .Ok(p) => { return Grown { project: move p, kit: move kit, left_out: move left_out, asked: [q.clone() for q in t.asked if q.ask != project.Ask.Text || !is_luau(q.path)] } }
@@ -56,8 +60,9 @@ pub fn read_tree(d: Derived) -> Grown needs { std.sys.Fs } fails { project.Refus
     }
 }
 
-priv fn read_without(path: str, hidden: Vec<str>, mut kit: place.Kit) -> Result<place.files.Project, place.Problem> needs { std.sys.Fs } {
-    provide { Without(hidden.clone()) } { try place.files.read(path, mut kit) }
+priv fn read_without(d: Derived, hidden: Vec<str>, mut kit: place.Kit) -> Result<place.files.Project, place.Problem> needs { std.sys.Fs } {
+    let other = d.with_specs()
+    provide { Without(hidden.clone(), d.rojo, other) } { try place.files.read(d.rojo, mut kit) }
 }
 
 priv fn is_luau(path: str) -> bool { path.ends_with(".luau") || path.ends_with(".lua") }

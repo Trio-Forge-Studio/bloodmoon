@@ -51,15 +51,22 @@ pub fn Types.names_behind(mut t: Types, names: Vec<RunName>, key: u32) -> u32 {
     (t.run_names.len() - 1).to_u32()
 }
 
+/// Which index signature a name of type `by` goes to: `STR`, `NUM` or `SYMBOL`. One that may be text
+/// too goes to that by string, whatever else it may be. TypeScript first asks for a number, and `any` is one.
+priv fn Checker.side_of_name(mut c: Checker, a: syntax.Ast, by: u32) -> u32 {
+    if c.assignable(a, by, NUM) { NUM } else if c.assignable(a, by, SYMBOL) { SYMBOL } else { STR }
+}
+
 /// Notes a member named by a value of type `by`.
 priv fn Checker.name_member(mut c: Checker, a: syntax.Ast, mut n: Named, by: u32, ty: u32, readonly: bool) {
-    if c.t.is_symbol(by) {
+    let side = c.side_of_name(a, by)
+    if side == SYMBOL {
         n.by_symbol = true
         n.readonly_symbol = n.readonly_symbol && readonly
         n.symbols.push(ty)
         return
     }
-    let numeric = c.assignable(a, by, NUM)
+    let numeric = side == NUM
     if numeric {
         n.by_num = true
         n.readonly_num = n.readonly_num && readonly
@@ -104,7 +111,10 @@ pub fn Checker.class_indexes(mut c: Checker, a: syntax.Ast, sym: u32, statics: b
         let .Some(key) = key_of(a, m) else { continue }
         if is_static(a, m) == statics && is_named_by(a, key) && c.key_name(a, key) is .None { found.push(m) }
     }
-    if found.len() == 0 { return out }
+    // Those that an interface of the same name writes.
+    let merged: Vec<u32> = []
+    if !statics && c.b.syms[sym].decls.len() > 1 { merged = c.ops.members[c.list_members(a, sym)].computed.clone() }
+    if found.len() == 0 && merged.len() == 0 { return out }
     // Whoever asks meanwhile hears only of those that are written.
     c.ops.halfway += 1
     let named = Named {}
@@ -113,8 +123,13 @@ pub fn Checker.class_indexes(mut c: Checker, a: syntax.Ast, sym: u32, statics: b
         let by = c.node_ty[a.children(key)[0]]
         let ty = c.computed_type(a, m)
         let readonly = a.nodes[m].data is .CField { mods, .. } && mods.readonly
-        named.names.push(RunName { member: m, ty, by: if c.t.is_symbol(by) { SYMBOL } else if c.assignable(a, by, NUM) { NUM } else { STR } })
+        named.names.push(RunName { member: m, ty, by: c.side_of_name(a, by) })
         c.name_member(a, mut named, by, ty, readonly)
+    }
+    for m in merged {
+        let by = c.node_ty[a.children(a.children(m)[0])[0]]
+        let held = c.listed_computed(a, m)
+        c.name_member(a, mut named, by, held.0, held.1)
     }
     let others: Vec<Prop> = []
     if statics {
@@ -175,27 +190,8 @@ pub fn Checker.listed_named(mut c: Checker, a: syntax.Ast, sym: u32, nodes: Vec<
     let named = Named {}
     for n in nodes {
         let by = c.node_ty[a.children(a.children(n)[0])[0]]
-        match a.nodes[n].data {
-            .MField { ty, opt, readonly, .. } => {
-                let held = if ty is .Some(t) { c.type_node(a, t) } else { ANY }
-                c.name_member(a, mut named, by, if opt { c.t.union([held, c.t.missing]) } else { held }, readonly)
-            }
-            .MMethod { func, .. } => {
-                let sig = c.signature(a, func)
-                c.name_member(a, mut named, by, c.t.callable([sig]), false)
-            }
-            .MAccessor { func, is_get, .. } => {
-                let ty: u32 = ANY
-                if is_get {
-                    let sig = c.signature(a, func)
-                    ty = c.ret_of(a, sig)
-                } else if a.nodes[func].data is .Func { params, .. } && params.len() > 0 && a.nodes[params[0]].data is .Param { ty: .Some(t), .. } {
-                    ty = c.type_node(a, t)
-                }
-                c.name_member(a, mut named, by, ty, false)
-            }
-            _ => {}
-        }
+        let held = c.listed_computed(a, n)
+        c.name_member(a, mut named, by, held.0, held.1)
     }
     let m = c.list_members(a, sym)
     for i in 0..c.ops.members[m].slots.len() {
@@ -214,6 +210,31 @@ pub fn Checker.listed_named(mut c: Checker, a: syntax.Ast, sym: u32, nodes: Vec<
     c.add_named(a, named, any, mut out)
 }
 
+/// The type of the member `n` of an interface or object type, whose name is only known at run time,
+/// and whether it can only be read.
+priv fn Checker.listed_computed(mut c: Checker, a: syntax.Ast, n: u32) -> (u32, bool) {
+    match a.nodes[n].data {
+        .MField { ty, opt, readonly, .. } => {
+            let held = if ty is .Some(t) { c.type_node(a, t) } else { ANY }
+            (if opt { c.t.union([held, c.t.missing]) } else { held }, readonly)
+        }
+        .MMethod { func, .. } => {
+            let sig = c.signature(a, func)
+            (c.t.callable([sig]), false)
+        }
+        .MAccessor { func, is_get: true, .. } => {
+            let sig = c.signature(a, func)
+            (c.ret_of(a, sig), false)
+        }
+        .MAccessor { func, .. } => {
+            let ty: u32 = ANY
+            if a.nodes[func].data is .Func { params, .. } && params.len() > 0 && a.nodes[params[0]].data is .Param { ty: .Some(t), .. } { ty = c.type_node(a, t) }
+            (ty, false)
+        }
+        _ => (ANY, false)
+    }
+}
+
 /// Whether a name in brackets is as good as one without them.
 pub fn is_fixed_name(a: syntax.Ast, expr: u32) -> bool {
     match a.nodes[expr].data {
@@ -221,6 +242,35 @@ pub fn is_fixed_name(a: syntax.Ast, expr: u32) -> bool {
         .Unary { op: .Minus | .Plus, expr: inner } => a.nodes[inner].data is .Num(_)
         _ => false
     }
+}
+
+/// Whether the member of a class with the key `key` is none that can be asked for by its name: that of
+/// `[f()]` and `["a" + "b"]`, and also of `[("a")]`. Only a variable, a property or a literal binds one.
+pub fn names_no_member(a: syntax.Ast, key: u32) -> bool {
+    let .Computed(expr) = a.nodes[key].data else { return false }
+    a.nodes[a.parent(a.parent(key))].data is .Class { .. } && !is_entity(a, expr) && !is_fixed_name(a, expr)
+}
+
+/// Reads the name in brackets of a class member, and reports one that is no key. The names that give the class
+/// a member are looked at with its other members, before this.
+pub fn Checker.unnamed_key(mut c: Checker, a: syntax.Ast, key: u32) {
+    let .Computed(expr) = a.nodes[key].data else { return }
+    let ty = c.expr(a, expr, .None)
+    if names_no_member(a, key) { c.fits_name(a, key, ty) }
+}
+
+/// Whether `id` stands in a name in brackets, nearer than any function or field around it.
+pub fn is_in_name(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.parent(at) != at {
+        at = a.parent(at)
+        match a.nodes[at].data {
+            .Computed(_) => { return true }
+            .Func { .. } | .CField { .. } | .StaticBlock(_) => { return false }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Reports a `this` in the name of a class member, whose class is not known yet.
@@ -245,10 +295,14 @@ pub fn Checker.this_in_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u3
     }
 }
 
+/// Whether TypeScript has to look up what the name `key` is: in brackets anything but a literal.
+pub fn is_late_name(a: syntax.Ast, key: u32) -> bool { a.nodes[key].data is .Computed(expr) && !is_fixed_name(a, expr) }
+
 /// Whether TypeScript takes `key` as the name of a member of a type: in brackets only a name or a literal.
+/// A field `[key in Keys]` is told of as a mapped type instead.
 pub fn is_name_taken(a: syntax.Ast, key: u32) -> bool {
     let .Computed(expr) = a.nodes[key].data else { return true }
-    is_entity(a, expr) || is_fixed_name(a, expr) || is_mapping(a, key)
+    is_entity(a, expr) || is_fixed_name(a, expr) || (is_mapping(a, key) && a.nodes[a.parent(key)].data is .MField { .. } | .CField { .. })
 }
 
 /// Reports a name in brackets that TypeScript does not take where `key` stands.
@@ -282,6 +336,6 @@ pub fn Checker.closed_member(mut c: Checker, a: syntax.Ast, m: u32, ambient: boo
 /// Reports a name in brackets that is no key.
 pub fn Checker.key_kind(mut c: Checker, a: syntax.Ast, key: u32) {
     let by = c.node_ty[a.children(key)[0]]
-    if is_mapping(a, key) || c.t.is_any(by) || c.t.is_symbol(by) || c.assignable(a, by, c.t.union([STR, NUM])) { return }
+    if is_mapping(a, key) || c.assignable(a, by, ANY_KEY) { return }
     c.report(key, 2464, "A computed property name must be of type 'string', 'number', 'symbol', or 'any'.")
 }
