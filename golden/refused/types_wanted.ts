@@ -15,10 +15,10 @@ const t: string = u || 1;
 const C: { a: "x" | "y" } = class { static a = "x"; };
 const C: { f: (n: number) => void } = class { static f = (n: string) => n; };
 const C: { f: (n: number) => void } = class { f = n => n; };
-same(class { static a = [1]; }); // missed: TypeScript 7.1 takes it
-same(class { static a = 1; static b = { n: 1 }; }); // missed: TypeScript 7.1 takes it
-same(class { static a = () => 1; }); // missed: TypeScript 7.1 takes it
-same(class { static a = b ? [1] : 2; }); // missed: TypeScript 7.1 takes it
+same(class { static a = [1]; });
+same(class { static a = 1; static b = { n: 1 }; });
+same(class { static a = () => 1; });
+same(class { static a = b ? [1] : 2; });
 same(class { static a = same(1); });
 function* g() { const r = { a: yield } as object; }
 o.nope(...o);
