@@ -490,7 +490,8 @@ write an empty save over the old one. The error stands at the line of the call a
 |---|---|
 | `undefined` | `fromBuffer: there is no data` |
 | Something else than a buffer | `fromBuffer: this is a string, not a buffer` |
-| Packed as another type | `fromBuffer: this was packed as another type (0x924551F1, not 0xE54F5B0B)` |
+| Packed as another type | `fromBuffer: this was packed as another type (0x17606A51, not 0xE8CD7D6B)` |
+| Packed by a later version, in another format | `fromBuffer: format 7, which this version of Bloodmoon does not know` |
 | Cut, changed, or outside a limit | `fromBuffer: too short`, `fromBuffer: coins: outside its limits` |
 | Longer than its type | `fromBuffer: there are more bytes than the type has` |
 
@@ -500,7 +501,7 @@ We have not tried keeping such a buffer in a DataStore yet.
 ### When the type changes
 
 A save lives longer than its type. So `toBuffer` writes a short code of the type in front, and `isBufferOf<SaveV1>(data)` says whether
-`data` was packed as a `SaveV1`. It looks at that code alone and is never an error; `fromBuffer` checks the rest.
+`data` was packed as a `SaveV1`. It looks at that code and the format alone and is never an error; `fromBuffer` checks the rest.
 
 ```ts
 import { fromBuffer, isBufferOf, type u16 } from "bloodmoon";
@@ -546,7 +547,12 @@ Players.PlayerRemoving.Connect(player => {
 
 ### The format of a buffer
 
-First four bytes for the code of the type, then the value, and nothing after it. All numbers are little-endian, as Luau's `buffer` writes them.
+First one byte for the version of this format, `1`. Then four bytes for the code of the type, then the value, and nothing after it.
+All numbers are little-endian, as Luau's `buffer` writes them. The `Save` from above, with 500 coins, level 3 and one `"bow"`:
+
+| `01` | `51 6A 60 17` | `F4 01` | `03` | `01` | `03 62 6F 77` |
+|---|---|---|---|---|---|
+| The format | The code, 0x17606A51 | `coins` | `level` | One item | Its length, and `bow` |
 
 | Type | Bytes | |
 |---|---|---|
@@ -570,8 +576,12 @@ stand by name, so moving a line in an interface changes nothing. An object insid
 object around it. So a reader looks once whether the bytes are there, and then reads all that is fixed.
 A `boolean` or an `undefined` with no object around it takes a byte.
 
-**The code** is FNV-1a, 32 bits, over a text of the type that begins with the version of this format: `1;{coins:u16;items:[string];level:u8}`.
-The names of types and the limits (`Between`, `Max`) are not in it, as they do not change the bytes. See "When the type changes".
+**The code** is FNV-1a, 32 bits, over a text of the type: `{coins:u16;items:[string];level:u8}`. It says nothing of the format, so a type keeps
+its code when the format changes. The names of types and the limits (`Between`, `Max`) are not in it, as they do not change the bytes. See "When the type changes".
+An enum whose items take four bytes stands there as `Enum.ReservedHighlightId:4`. So if Roblox gives another enum values above 65,535,
+old saves with it are refused, and never read wrong.
+
+One exception: a type that holds itself, such as a folder of folders, beside one that is the same but for a limit. A change of that limit can change the code.
 
 **What is checked.** Each value must fit its type, both ways: `toBuffer` gives an error where it is called, with the field
 (`items[3].count: 70000 does not fit in u16`), and so does `fromBuffer`. So what one takes, the other takes.
@@ -595,9 +605,9 @@ local function sizeSave(save) … end                   -- how many bytes; only 
 local function writeSave(out, at, save, level) … end  -- returns where it ended
 local function readSave(data, at) … end               -- returns where it ended and the value, or nil and why
 
-local packed = bloodmoon.toBuffer(save, 0x924551F1, sizeSave, writeSave)
-local again = bloodmoon.fromBuffer(packed, 0x924551F1, readSave)
-local isOne = bloodmoon.isBufferOf(packed, 0x924551F1)
+local packed = bloodmoon.toBuffer(save, 0x17606A51, sizeSave, writeSave)
+local again = bloodmoon.fromBuffer(packed, 0x17606A51, readSave)
+local isOne = bloodmoon.isBufferOf(packed, 0x17606A51)
 ```
 
 The size is worked out first. In Lune that took about a third less time than a buffer that grows, for objects with strings, and the

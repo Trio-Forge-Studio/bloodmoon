@@ -15,8 +15,8 @@ local function read(data: buffer, at: number): (number?, any)
 	return at + 1, buffer.readu8(data, at)
 end
 local packed = bloodmoon.toBuffer(7, 0x01020304, 1, write)
-assert(buffer.tostring(packed) == "\4\3\2\1\7")
-assert(buffer.tostring(bloodmoon.toBuffer(7, 0x01020304, function() return 1 end, write)) == "\4\3\2\1\7")
+assert(buffer.tostring(packed) == "\1\4\3\2\1\7")
+assert(buffer.tostring(bloodmoon.toBuffer(7, 0x01020304, function() return 1 end, write)) == "\1\4\3\2\1\7")
 assert(bloodmoon.fromBuffer(packed, 0x01020304, read) == 7)
 
 -- An error is at the line of the author.
@@ -33,14 +33,20 @@ local function refused(data: any, wanted: string, isOne: boolean)
 	assert(not ok and string.sub(said, -#whole) == whole, `{said}, and not {whole}`)
 end
 refused(nil, "there is no data", false)
-refused("\4\3\2\1\7", "this is a string, not a buffer", false)
+refused("\1\4\3\2\1\7", "this is a string, not a buffer", false)
 refused(5, "this is a number, not a buffer", false)
 refused({}, "this is a table, not a buffer", false)
 refused(buffer.create(0), "too short", false)
-refused(buffer.fromstring("\4\3\2"), "too short", false)
-refused(buffer.fromstring("\5\3\2\1\7"), "this was packed as another type (0x01020305, not 0x01020304)", false)
-refused(buffer.fromstring("\4\3\2\1"), "too short", true)
-refused(buffer.fromstring("\4\3\2\1\7\0"), "there are more bytes than the type has", true)
+refused(buffer.fromstring("\1"), "too short", false)
+refused(buffer.fromstring("\1\4\3\2"), "too short", false)
+-- Another format is told first, whatever comes after it.
+for _, format in { 0, 2, 255 } do
+	local wanted = `format {format}, which this version of Bloodmoon does not know`
+	for _, rest in { "", "\4", "\4\3\2\1", "\4\3\2\1\7", "\5\3\2\1\7" } do refused(buffer.fromstring(string.char(format) .. rest), wanted, false) end
+end
+refused(buffer.fromstring("\1\5\3\2\1\7"), "this was packed as another type (0x01020305, not 0x01020304)", false)
+refused(buffer.fromstring("\1\4\3\2\1"), "too short", true)
+refused(buffer.fromstring("\1\4\3\2\1\7\0"), "there are more bytes than the type has", true)
 assert(bloodmoon.isBufferOf(packed, 0x01020304))
 
 -- A count that is not true is refused before a table is made for it.

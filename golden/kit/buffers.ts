@@ -9,7 +9,7 @@ interface Save {
 }
 const save: Save = { coins: 500, level: 3, items: ["sword", "bow"] };
 const packed = toBuffer<Save>(save);
-assert(buffer.len(packed) === 4 + 3 + 1 + 6 + 4);
+assert(buffer.len(packed) === 5 + 3 + 1 + 6 + 4);
 const again = fromBuffer<Save>(packed);
 assert(again.coins === 500 && again.level === 3 && again.items.join() === "sword, bow");
 
@@ -22,7 +22,7 @@ const enemies: Enemies = [
 	{ id: 65535, position: new Vector3(0, 0, 0), health: 0 },
 ];
 const packedEnemies = toBuffer<Enemies>(enemies);
-assert(buffer.len(packedEnemies) === 4 + 1 + 2 * 15);
+assert(buffer.len(packedEnemies) === 5 + 1 + 2 * 15);
 const readEnemies1 = fromBuffer<Enemies>(packedEnemies);
 assert(readEnemies1.size() === 2 && readEnemies1[0].position === new Vector3(1, 2.5, -3) && readEnemies1[1].id === 65535);
 

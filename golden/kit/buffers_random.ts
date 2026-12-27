@@ -73,18 +73,18 @@ function goesThrough<T>(name: string, make: () => T, pack: (value: T) => buffer,
 		assert(!attempt(longer, "longer"), `${name}: a byte too many was taken`);
 		for (let i = 0; i < 30; i++) {
 			const changed = buffer.fromstring(buffer.tostring(data));
-			if (size > 4) buffer.writeu8(changed, 4 + draw(size - 5), chance() ? 255 : draw(255));
+			if (size > 5) buffer.writeu8(changed, 5 + draw(size - 6), chance() ? 255 : draw(255));
 			attempt(changed, "changed");
-			const noise = buffer.create(4 + draw(60));
-			buffer.copy(noise, 0, data, 0, 4);
-			for (let at = 4; at < buffer.len(noise); at++) buffer.writeu8(noise, at, chance() ? draw(3) : draw(255));
+			const noise = buffer.create(5 + draw(60));
+			buffer.copy(noise, 0, data, 0, 5);
+			for (let at = 5; at < buffer.len(noise); at++) buffer.writeu8(noise, at, chance() ? draw(3) : draw(255));
 			attempt(noise, "noise");
 		}
 	}
 	// Counts of 4294967295, with the bytes of a few entries.
 	const lie = buffer.create(200);
 	buffer.fill(lie, 0, 255);
-	buffer.copy(lie, 0, pack(make()), 0, 4);
+	buffer.copy(lie, 0, pack(make()), 0, 5);
 	const before = gcinfo();
 	attempt(lie, "lie");
 	assert(gcinfo() - before < 200, `${name}: a table for entries that are not there`);

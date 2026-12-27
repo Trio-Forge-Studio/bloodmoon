@@ -8,6 +8,7 @@
 //   With a NAME.spec.luau too, that is run instead: a function that gets the paths of NAME.luau and of `kit`;
 // With --game, the compiler EXE makes a game of the fixtures, and they run with the functions that this game got: a function
 // that the compiler forgets to give it is only missing there.
+// A fixture that calls `readsFromText` gets that of `kit/buffer_text.help.luau`, in both ways.
 // Lune's `Vector3` and other datatypes stand for Roblox's. LUNE can name another Lune.
 import fs from "node:fs";
 import os from "node:os";
@@ -89,7 +90,7 @@ for (const f of listed(golden).filter(f => f.endsWith(".ts")).map(f => f.replace
 		run(`golden/kit/${f}`, `require("./spec")(${JSON.stringify(path.join(golden, f).replaceAll("\\", "/"))}, ${JSON.stringify(here.replaceAll("\\", "/"))})\n`);
 		continue;
 	}
-	fs.writeFileSync(path.join(temp, "fixture.luau"), `${loads}\n${text}`);
+	fs.writeFileSync(path.join(temp, "fixture.luau"), `${loads}${text.includes("readsFromText(") ? 'local readsFromText = require("./buffer_text.help")\n' : ""}\n${text}`);
 	run(`golden/kit/${f}`, 'require("./fixture")\n');
 }
 fs.rmSync(temp, { recursive: true });

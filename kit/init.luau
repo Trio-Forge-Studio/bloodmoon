@@ -2,17 +2,19 @@
 -- a game gets those it uses, and those they call. After a change, run `node kit/write.mjs`.
 
 -- `toBuffer`, `fromBuffer` and `isBufferOf`. The compiler writes `size`, `write` and `read` for each type into the file that packs it;
--- "The format of a buffer" in docs/library.md says what they write.
+-- "The format of a buffer" in docs/library.md says what they write. In front stand the version of that format, 1, in one byte, and
+-- the code of the type in four. `BUFFER_FORMAT` in `lower/buffer_layout.blood` is the same version.
 
 -- `size` is the number of bytes, or gives it. It and `write` get the level at which their errors name the line of the author.
 local function toBuffer<T>(value: T, code: number, size: number | (T, number) -> number, write: (buffer, number, T, number) -> number): buffer
-	local bytes = 4 + if type(size) == "number" then size else size(value, 3)
+	local bytes = 5 + if type(size) == "number" then size else size(value, 3)
 	if bytes > 1073741824 then
 		error(`toBuffer: this takes {bytes} bytes, and a buffer has room for 1073741824`, 2)
 	end
 	local out = buffer.create(bytes)
-	buffer.writeu32(out, 0, code)
-	write(out, 4, value, 3)
+	buffer.writeu8(out, 0, 1)
+	buffer.writeu32(out, 1, code)
+	write(out, 5, value, 3)
 	return out
 end
 
@@ -21,14 +23,16 @@ local function fromBuffer<T>(data: unknown, code: number, read: (buffer, number,
 		error("fromBuffer: there is no data", 2)
 	elseif type(data) ~= "buffer" then
 		error(`fromBuffer: this is a {typeof(data)}, not a buffer`, 2)
-	elseif buffer.len(data) < 4 then
+	elseif buffer.len(data) > 0 and buffer.readu8(data, 0) ~= 1 then
+		error(`fromBuffer: format {buffer.readu8(data, 0)}, which this version of Bloodmoon does not know`, 2)
+	elseif buffer.len(data) < 5 then
 		error("fromBuffer: too short", 2)
 	end
-	local packed = buffer.readu32(data, 0)
+	local packed = buffer.readu32(data, 1)
 	if packed ~= code then
 		error(string.format("fromBuffer: this was packed as another type (0x%08X, not 0x%08X)", packed, code), 2)
 	end
-	local at, value = read(data, 4, 1)
+	local at, value = read(data, 5, 1)
 	if not at then
 		error(`fromBuffer: {value}`, 2)
 	elseif at ~= buffer.len(data) then
@@ -38,7 +42,7 @@ local function fromBuffer<T>(data: unknown, code: number, read: (buffer, number,
 end
 
 local function isBufferOf(data: unknown, code: number): boolean
-	return type(data) == "buffer" and buffer.len(data) >= 4 and buffer.readu32(data, 0) == code
+	return type(data) == "buffer" and buffer.len(data) >= 5 and buffer.readu8(data, 0) == 1 and buffer.readu32(data, 1) == code
 end
 
 -- A count takes one byte, and five from 255 on.

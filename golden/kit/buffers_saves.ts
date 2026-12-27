@@ -61,13 +61,21 @@ refuses(() => {
 }, "this is a string, not a buffer");
 refuses(() => {
 	here();
-	fromBuffer<Save>(buffer.create(3));
+	fromBuffer<Save>(buffer.fromstring("\x01"));
 }, "too short");
+// What a later version of Bloodmoon may pack.
+refuses(() => {
+	const later = buffer.fromstring(buffer.tostring(packed));
+	buffer.writeu8(later, 0, 7);
+	assert(!isBufferOf<Save>(later));
+	here();
+	fromBuffer<Save>(later);
+}, "format 7, which this version of Bloodmoon does not know");
 // A server that was not updated yet, with the save of one that was.
 refuses(() => {
 	here();
 	fromBuffer<SaveV2>(packed);
-}, "this was packed as another type (0x6FD29D5C, not 0x3D515230)");
+}, "this was packed as another type (0x21D2A6BC, not 0xF10BCD10)");
 
 function changed(change: (data: buffer) => void, size = buffer.len(packed)) {
 	const data = buffer.create(size);
@@ -87,7 +95,7 @@ refuses(() => {
 	fromBuffer<Save>(longer);
 }, "there are more bytes than the type has");
 refuses(() => {
-	const lie = changed(data => buffer.writeu8(data, 8, 4), 20);
+	const lie = changed(data => buffer.writeu8(data, 9, 4), 21);
 	here();
 	fromBuffer<Save>(lie);
 }, "pets: more than 3");
