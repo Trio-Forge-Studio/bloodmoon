@@ -266,6 +266,7 @@ priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, gi
     // TypeScript takes one of several classes, and then gives the class nothing of any.
     if c.t.is_union(ctor) { return NEVER }
     let made: Option<u32> = .None
+    let others: Vec<u32> = []
     let .Extends { expr, .. } = a.nodes[node].data else { return NEVER }
     for s in sigs {
         let formal = c.t.sigs[s].type_params.clone()
@@ -273,10 +274,7 @@ priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, gi
         let raw = c.ret_of(a, s)
         let ret = c.subst(a, raw, formal, all)
         if made is .Some(first) {
-            if ret != first && !(c.t.kinds[ctor] is .Param { .. }) {
-                c.report(expr, 2510, "Base constructors must all have the same return type.")
-                break
-            }
+            if ret != first && !(c.t.kinds[ctor] is .Param { .. }) { others.push(ret) }
             continue
         }
         let low = c.reduced(a, ret)
@@ -287,7 +285,10 @@ priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, gi
         }
         made = .Some(ret)
     }
-    if made is .Some(ty) { return ty }
+    if made is .Some(ty) {
+        if others.len() > 0 { c.ops.also_made.insert(node, move others) }
+        return ty
+    }
     c.report(node, 2508, "No base constructor has the specified number of type arguments.")
     NEVER
 }
@@ -751,6 +752,14 @@ pub fn Checker.access_fits(mut c: Checker, a: syntax.Ast, have: u32, want: u32) 
     if mine is .Private || theirs is .Private { return false }
     if theirs is .Protected { return c.is_within(a, c.home_of(a, have), c.home_of(a, want)) }
     mine is .Public
+}
+
+/// Whether two properties of types that are the same can be seen alike: a hidden or protected one is
+/// only the same as itself.
+pub fn is_same_access(a: syntax.Ast, x: u32, y: u32) -> bool {
+    if x == y { return true }
+    if is_private_member(a, x) || is_private_member(a, y) { return false }
+    access_of(a, x) is .Public && access_of(a, y) is .Public
 }
 
 /// Whether the class `sym` is `other` or extends it.

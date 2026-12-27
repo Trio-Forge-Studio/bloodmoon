@@ -104,17 +104,112 @@ pub fn trees_after(mut a: syntax.Ast, count: u64, changed: Map<str, str>) -> Map
     out
 }
 
-/// Writes files, by path and text, as `put_file` does. They are compared side by side,
-/// and written one after the other, in order.
+/// How many threads write files, at most, and how many files one of them takes at a time.
+const WRITERS: u64 = 4
+const TAKEN: u64 = 16
+
+/// Writes files, by path and text, as `put_file` does. They are compared side by side, and written in
+/// order by one thread. On Windows, where a file takes long to open and to close, several write when
+/// there are many.
 pub fn put_files(files: Vec<(str, str)>, cores: u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    put_files_with(files, cores, if std.os.windows() { std.num.min(cores, WRITERS) } else { 1 })?
+}
+
+/// The same, with up to `hands` threads to write. The failure is that of the first file of the list that
+/// cannot be written, and all before that one are written, whoever wrote them.
+pub fn put_files_with(files: Vec<(str, str)>, cores: u64, hands: u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let same = std.tasks.par_map_dynamic(files, share_of(files.len(), cores)) { f => holds(f.0, f.1) }
     // A path can be there twice, and then what was found of it no longer holds.
     let written: Set<str> = Set.new()
+    let todo: Vec<u64> = []
+    let clashes = false
     for i in 0..files.len() {
-        if same[i] && (written.len() == 0 || !written.contains(rojo.key(files[i].0))) { continue }
-        let _ = written.insert(rojo.key(files[i].0))
-        write_file(files[i].0, std.bytes.of_str(files[i].1))?
+        let key = rojo.key(files[i].0)
+        if same[i] && (written.len() == 0 || !written.contains(key)) { continue }
+        if !written.insert(move key) { clashes = true }
+        todo.push(i)
     }
+    // Few are written in order, as whoever watches the folder may go by it. So are any that stand in
+    // each other's way.
+    if hands < 2 || todo.len() < 2 * TAKEN || clashes || is_folder_among(written) {
+        let known: Set<str> = Set.new()
+        for i in todo {
+            make_way(rojo.parent(files[i].0), mut known)
+            write_file(files[i].0, std.bytes.of_str(files[i].1))?
+        }
+        return
+    }
+    let next = std.sync.Atomic.new(0u64)
+    let way = std.sync.Mutex.new(Way { end: todo.len() })
+    let threads = [i for i in 0..hands]
+    let _ = std.tasks.par_map_dynamic(threads, 1) { _ => write_some(files, todo, next, way) }
+    let end = std.sync.Mutex.into_inner(move way)
+    if end.wrong is .Some(why) { fail std.sys.IoError { kind: why.0, path: why.1.clone() } }
+}
+
+/// Whether one of `files` is in a folder with the name of another.
+priv fn is_folder_among(files: Set<str>) -> bool {
+    let known: Set<str> = Set.new()
+    for f in files.items_view() {
+        let at = rojo.parent(f)
+        while known.insert(at.clone()) {
+            if files.contains(at) { return true }
+            let up = rojo.parent(at)
+            if up == at || up == "." { break }
+            at = up
+        }
+    }
+    false
+}
+
+/// What the threads that write files share.
+priv struct Way {
+    /// The folders that are made.
+    known: Set<str> = Set.new()
+    /// Where the first file is that could not be written: none after it is begun.
+    end: u64
+    /// Why it could not.
+    wrong: Option<(std.sys.IoKind, str)> = .None
+}
+
+/// Writes those of `files` that `todo` names, some at a time, until none is left. After a failure it
+/// goes on with what comes before that one.
+priv fn write_some(files: Vec<(str, str)>, todo: Vec<u64>, next: std.sync.Atomic<u64>, way: std.sync.Mutex<Way>) -> u64 needs { std.sys.Fs } {
+    let count: u64 = 0
+    loop {
+        let from = next.fetch_add(TAKEN, .Relaxed)
+        if from >= todo.len() { return count }
+        for k in from..std.num.min(from + TAKEN, todo.len()) {
+            let path = files[todo[k]].0.clone()
+            // One thread at a time makes folders, so that each is there for whoever needs it next.
+            let goes = way.with { mut w =>
+                if k < w.end { make_way(rojo.parent(path), mut w.known) }
+                k < w.end
+            }
+            if !goes { return count }
+            write_file(path, std.bytes.of_str(files[todo[k]].1)) catch {
+                std.sys.IoError { kind, path: at } => way.with { mut w =>
+                    if k < w.end {
+                        w.end = k
+                        w.wrong = .Some((kind, at.clone()))
+                    }
+                }
+            }
+            count += 1
+        }
+    }
+}
+
+/// Makes the folder `dir`, and those above it that are missing, unless `known` has it. [[write_file]]
+/// could do so too, but it begins at the root of the drive for every one, which Windows takes long
+/// over. It still does when this fails, and then says why.
+priv fn make_way(dir: str, mut known: Set<str>) needs { std.sys.Fs } {
+    if !known.insert(dir.clone()) { return }
+    let .Err(std.sys.IoError { kind: .NotFound, .. }) = try std.sys.Fs.create_dir(dir) else { return }
+    let up = rojo.parent(dir)
+    if up == dir { return }
+    make_way(up, mut known)
+    let _ = try std.sys.Fs.create_dir(dir)
 }
 
 /// Whether the file at `path` holds `text`.

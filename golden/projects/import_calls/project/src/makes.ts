@@ -1,0 +1,10 @@
+import Box = require("./box");
+import type Shape = require("./shape");
+import call = require("./call");
+import merged = require("./merged");
+import Space = require("./space");
+import * as names from "./names";
+export const boxed = <T>(value: T) => new Box(value);
+export const shaped = (): Shape => ({ sides: 3 });
+export const given = () => ({ call, merged, Space, names });
+export const inner = (): Space.Five => 5;
