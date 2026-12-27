@@ -2,6 +2,11 @@
 
 ## 0.1.0-alpha.7
 
+- On Windows, a build that writes 32 files or more writes them on up to four threads, and makes each folder once. Against
+  0.1.0-alpha.6, a full build takes 15 % less time for a game of 594 files, 560 to 479 ms, and 7 % less for one of 195 files, 298
+  to 276 ms, with the same peak memory. Smaller rebuilds, `--cores 1` and other systems write one file after the other, as before.
+  A build that fails while it writes tells of the same file as before, but some files after that one can be written already. The
+  next build writes what is missing.
 - More of `tsconfig.json` is followed as by roblox-ts: `importHelpers` asks for `tslib` where TypeScript does, `isolatedModules`
   refuses a `const enum` that is used before it is declared, and with `noEmit` names that JavaScript keeps for itself are no errors.
 - `import("./x")` of a module with `export =` has the members of what it exports beside a `default`, and can no longer be called or
@@ -14,6 +19,12 @@
 - A build that could not write a file, because another program held it for example, is tried again by the next one. When there was
   an older file in its place, every build after that repeated "error: cannot read or write" without another try, also once
   the file was free, until something in the project changed. 0.1.0-alpha.5 and 0.1.0-alpha.6 do this; earlier ones were not tried.
+- `bloodmoon lint` has `array-callback-return`, which finds a function given to `map`, `filter`, `sort` and the like that may end
+  without a value. With `checkForEach` it also finds one given to `forEach` that returns a value. It is off until you name it, and
+  has no fix, as in ESLint.
+- `bloodmoon lint` has `@typescript-eslint/strict-boolean-expressions`, which finds conditions that are not booleans, with all its
+  options. It is off until you name it, and has no fix, as in ESLint. The real rule says of a value of the type `{}` that the
+  condition is always true, though it may be `0` or `""`. Where `roblox-ts/lua-truthiness` is on too, only that one speaks there.
 
 ## 0.1.0-alpha.6
 
