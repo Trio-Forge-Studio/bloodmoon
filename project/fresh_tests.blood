@@ -131,3 +131,70 @@ test "a file written without a look is one that was not there, in the notes of t
         }
     }
 }
+
+/// Whether the notes of a build that writes two files and a copy to `out` are good for the next one, when
+/// something is put at `stray` in between: once the build has looked, or once it has written.
+priv fn stands_beside(out: str, stray: str, is_early: bool) -> bool needs { std.sys.Fs, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let state = blank_trace()
+    defer std.sync.Shared.release_mutex(move state)
+    let o = provide { Traced(state.share()) } { before_writing(out)? }
+    o.copies.push(("/from.txt", "$out/copied/from.txt"))
+    // Not under the eyes of the build, which would take it for its own.
+    if is_early && stray != "" { put_past(stray)? }
+    provide { Traced(state.share()) } {
+        o.put_files([("$out/a.luau", "a"), ("$out/new/deep/b.luau", "b")], 1, 1)?
+        o.sync()?
+    }
+    if !is_early && stray != "" { put_past(stray)? }
+    let t = trace_in(state.share())
+    let is_good = t.settle(1)
+    if is_good && stray == "" {
+        // Each folder is asked about once, also the ones on the way.
+        for name in ["", "/new", "/new/deep", "/copied"] { assert [q.path.clone() for q in t.asked if q.ask == Ask.Names && q.path == "$out$name"].len() == 1 }
+        assert t.asked.all({ q => q.stands() })
+        // What comes later is seen by the next build.
+        for name in ["/new/x", "/new/deep/x", "/copied/x"] {
+            std.sys.write_text("$out$name", "")?
+            assert !t.asked.all({ q => q.stands() })
+            std.sys.Fs.remove("$out$name")?
+        }
+    }
+    is_good
+}
+
+/// Puts a file somewhere, or a folder for a name that ends in `/`, as another program does.
+priv fn put_past(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if path.ends_with("/") { std.sys.Fs.make_dir_all(path[0..path.len() - 1].clone())? } else {
+        std.sys.Fs.make_dir_all(rojo.parent(path))?
+        std.sys.write_text(path, "theirs")?
+    }
+}
+
+test "what somebody puts into a new folder is not taken for what the build wrote" {
+    let wrong: Vec<str> = []
+    for out in ["/game/out", "/game/link"] {
+        for is_early in [true, false] {
+            for stray in ["", "new/x.luau", "new/theirs/", "new/deep/x/y.luau", "copied/x.txt", "new/deep/", "new/"] {
+                provide { std.sys.MemFs, std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all("/game")?
+                    std.sys.Fs.make_dir_all("/away")?
+                    std.sys.Fs.symlink("/away", "/game/link")?
+                    std.sys.write_text("/from.txt", "copied")?
+                    // A folder that the build comes to as well is no reason to doubt it.
+                    let is_ours = stray is "" | "new/" | "new/deep/"
+                    if stands_beside(out, if stray == "" { "" } else { "$out/$stray" }, is_early)? != is_ours { wrong.push("$out/$stray ${if is_early { "early" } else { "late" }}") }
+                }
+            }
+        }
+    }
+    assert std.text.join(wrong, ", ") == ""
+}
+
+test "a folder of the output that was there is asked about once" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.write_text("/from.txt", "copied")?
+        std.sys.Fs.make_dir_all("/game/out/new")?
+        std.sys.write_text("/game/out/new/kept.luau", "")?
+        assert stands_beside("/game/out", "", false)?
+    }
+}

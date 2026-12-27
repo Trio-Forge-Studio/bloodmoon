@@ -57,6 +57,9 @@ pub struct Trace {
     wrote: Map<str, str> = Map.new()
     /// The files being written, by the number the system gave each.
     open: Map<i32, str> = Map.new()
+    /// The folders that the build made one by one, or found when it came to that: somebody else can have
+    /// made one since it looked.
+    folders: Set<str> = Set.new()
     /// Something happened that does not fit in here, so it says nothing of the next build.
     pub is_torn: bool = false
     /// Whether to look at what a file shows of itself before each is read.
@@ -311,6 +314,14 @@ priv fn answers_now(asked: Vec<(Ask, str)>, cores: u64) -> Vec<(str, Vec<str>)> 
 pub fn Trace.settle(mut t: Trace, cores: u64) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
     if t.is_torn || t.open.len() > 0 { return false }
     if t.wrote.len() == 0 { return true }
+    // What somebody puts into a new folder has to go with the next build, so that one asks what is in it.
+    // By now that is what this one wrote, or else its notes are no good.
+    for dir in [d.clone() for d in t.folders.items_view()] {
+        let key = "${Ask.Names.letter()}$dir"
+        if t.at.contains(key) { continue }
+        t.at.insert(move key, t.asked.len())
+        t.asked.push(Asked { ask: Ask.Names, path: dir.clone(), answer: "" })
+    }
     let around = t.around()
     let near: Vec<u64> = []
     // The files written that the build asked for as well.
@@ -466,6 +477,7 @@ pub layer Traced(move state: std.sync.Shared<std.sync.Mutex<Trace>>): std.sys.Fs
     }
     fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } {
         changing(state, path, true)
+        std.sync.Shared.with_mutex(state) { mut t => { let _ = t.folders.insert(path.clone()) } }
         std.sys.Fs.create_dir_mode(path, mode)?
     }
     // Nothing here uses the rest.
