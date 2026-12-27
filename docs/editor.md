@@ -47,14 +47,25 @@ So the reading of a project, its packages, its settings and its Rojo files is th
 cannot differ from it.
 
 Goals, on the medium game of `benchmark/` (594 files) and the large one (2,401): the first answer in 20 ms on both,
-the second in 100 and 200 ms after the pause. In watch mode an edited leaf now takes about half a second on the large one, but
-that is a whole build: it looks at every file, checks where everything goes in Roblox and writes. If the goals
-are missed, the next step is to keep the binding of the declarations as well, not to answer less.
+the second in 100 and 200 ms after the pause. In watch mode an edited leaf takes about half a second on the large one, but
+that is a whole build: it looks at every file, checks where everything goes in Roblox and writes.
+
+Measured with the first piece, over 15 files of each game, three keys in each, on a machine that others used too. The second
+answer is counted from the key, with the pause of 150 ms in it.
+
+| Game | First answer | Second answer | Memory |
+|---|---|---|---|
+| Small, 195 files | 3 ms, 13 at most | 201 ms, 240 at most | 85 MiB |
+| Medium, 594 files | 3 ms, 5 at most | 203 ms, 227 at most | 92 MiB |
+| Large, 2,401 files | 2 ms, 3 at most | 211 ms, 230 at most | 107 MiB |
+
+What the server settles on has to be what `bloodmoon lint --json` says of the same texts. It was, for some files of each of
+these games and of 88 public projects, and after random edits to open documents that were not saved.
 
 ## Memory
 
 The server keeps, for each project with an open file, the declarations of its packages and the trees of the files that open
-ones reach. That is a part of what watch mode keeps, so watch mode is the limit: about 260 MiB on the large game. Checkers
+ones reach. That is a part of what watch mode keeps, about 260 MiB on the large game: the server takes 107 there. Checkers
 are not kept between answers. A project with no open file is let go after a few minutes.
 
 ## Safety
@@ -87,7 +98,7 @@ belongs in the server.
 
 | Piece | |
 |---|---|
-| 1. Lint while typing, fixes, "disable this rule here", formatting | in work |
+| 1. Lint while typing, fixes, "disable this rule here", formatting | yes |
 | 2. What roblox-ts refuses, what is not supported | |
 | 3. The Luau beside the TypeScript, following the cursor | |
 | 4. Fix everything on save; the problems of files that are not open | |

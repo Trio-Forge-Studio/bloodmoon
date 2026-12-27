@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-alpha.9
+
+### New
+
+- **`bloodmoon lsp`, a language server for editors.** While you type it shows the problems of `bloodmoon lint`, with a fix for those that
+  have one and a comment that turns the rule off for a line, and it formats as `bloodmoon fmt` does. Rules that need no types answer
+  within some milliseconds of a key, the others after a short pause. Type errors, hovers and completions stay with your editor's own
+  TypeScript. An extension for VS Code comes with it, in `vscode/`; it is not in the Marketplace yet.
+
 ## 0.1.0-alpha.8
 
 The documentation now comes with the program, for you and for coding agents. Specs that you leave out of the game still run, and
