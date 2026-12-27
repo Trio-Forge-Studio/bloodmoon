@@ -7,7 +7,7 @@ interface B<S extends C<S>> extends S { x: 1 } interface C<S extends C<S>> exten
 interface B<S extends { a: 1 }> extends S { x: 1 } declare const b: B<{ a: 1; c: 2 }>; b.x; b.a; b.c;
 interface B<S extends { a: B<S> }> extends S { x: 1 } declare const b: B<never>; b.x; b.a;
 interface B<T, S extends T> extends S { x: 1 } declare const b: B<{ a: 1 }, { a: 1; c: 2 }>; b.x; b.a; b.c;
-interface B<S extends B<S> & { a: 1 }> extends S { x: 1 } function f<S extends B<S> & { a: 1 }>(b: B<S>) { b.x; b.a; } // differs: what else bounds the parameter gives members in TypeScript
+interface B<S extends B<S> & { a: 1 }> extends S { x: 1 } function f<S extends B<S> & { a: 1 }>(b: B<S>) { b.x; b.a; }
 interface A<S extends B<S>> extends S {} interface B<S extends A<S>> extends S {} declare const a: A<never>; a.q;
 interface A<S extends B<S>> extends S { x: 1 } interface B<S extends A<S>> extends S { y: 2 } function f<S extends A<S> & B<S>>(a: A<S>, b: B<S>) { a.x; b.y; a.y; b.x; } // differs: each has the members of the other in TypeScript
 interface A<S extends B<S>> extends S { x: 1 } interface B<S extends A<S>> { y: S } declare const a: A<never>; a.x; a.y;
