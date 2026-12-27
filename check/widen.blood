@@ -52,7 +52,8 @@ pub fn Checker.is_written(c: Checker, ty: u32) -> bool { c.literal_node(ty) != 0
 pub fn Checker.widened(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     if !c.holds_literal(ty) { return ty }
     if c.r.widened.lookup(ty) is .Some(known) { return known }
-    let out = c.widen_beside(a, ty, .None)
+    let near: Vec<Beside> = []
+    let out = c.widen_beside(a, ty, mut near, .None)
     c.r.widened.insert(ty, out)
     out
 }
@@ -69,28 +70,33 @@ pub fn Checker.accessed(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -> u32 
     if called || assignment_of(a, id) is .Some(_) { c.widened(a, ty) } else { ty }
 }
 
-/// `beside` holds the types that stand where `ty` does, `ty` among them.
-priv fn Checker.widen_beside(mut c: Checker, a: syntax.Ast, ty: u32, beside: Option<Vec<u32>>) -> u32 {
+/// What stands beside a type that is widened: the literals of a union, or what they hold under a path of names.
+struct Beside {
+    types: Vec<u32>
+    /// By name: what they hold there.
+    under: Map<str, u64>
+    /// Each property that one of them has.
+    props: Vec<Prop>
+}
+
+/// `at` is the place in `near` of the types that stand where `ty` does, `ty` among them.
+priv fn Checker.widen_beside(mut c: Checker, a: syntax.Ast, ty: u32, mut near: Vec<Beside>, at: Option<u64>) -> u32 {
     if !c.holds_literal(ty) { return ty }
     let kind = c.t.kinds[ty].clone()
     match kind {
-        .Object(at) => {
-            let shape = c.t.shapes[at].clone()
-            for i in 0..shape.props.len() {
-                let near: Option<Vec<u32>> = .None
-                if beside is .Some(others) { near = .Some(c.pooled(others, shape.props[i].name)) }
-                shape.props[i].ty = c.widen_beside(a, shape.props[i].ty, near)
+        .Object(own) => {
+            let shape = c.t.shapes[own].clone()
+            let inside: Vec<Option<u64>> = []
+            for p in shape.props {
+                if at is .Some(here) && c.holds_literal(p.ty) { inside.push(.Some(c.beside_under(mut near, here, p.name))) } else { inside.push(.None) }
             }
+            for i in 0..shape.props.len() { shape.props[i].ty = c.widen_beside(a, shape.props[i].ty, mut near, inside[i]) }
             if shape.str_index is .Some(held) { shape.str_index = .Some(c.widened(a, held)) }
             if shape.num_index is .Some(held) { shape.num_index = .Some(c.widened(a, held)) }
-            if beside is .Some(others) {
-                for other in others {
-                    let .Object(from) = c.t.kinds[other] else { continue }
-                    if c.t.shapes[from].literal == 0 || c.t.shapes[from].spread { continue }
-                    for p in c.t.shapes[from].props.clone() {
-                        if shape.props.any({ mine => mine.name == p.name }) { continue }
-                        shape.props.push(Prop { name: p.name.clone(), ty: if c.t.is_exact() { NEVER } else { UNDEFINED }, opt: true, decl: p.decl })
-                    }
+            if at is .Some(here) {
+                for p in near[here].props {
+                    if shape.props.any({ mine => mine.name == p.name }) { continue }
+                    shape.props.push(Prop { name: p.name.clone(), ty: if c.t.is_exact() { NEVER } else { UNDEFINED }, opt: true, decl: p.decl })
                 }
             }
             // What was passed over in it stays so.
@@ -100,9 +106,13 @@ priv fn Checker.widen_beside(mut c: Checker, a: syntax.Ast, ty: u32, beside: Opt
             c.t.object(move shape)
         }
         .Union(items) => {
-            let near = beside ?? items.clone()
             let out: Vec<u32> = []
-            for i in items { out.push(c.widen_beside(a, i, .Some(near.clone()))) }
+            if at is .Some(_) {
+                for i in items { out.push(c.widen_beside(a, i, mut near, at)) }
+            } else {
+                let own: Vec<Beside> = [c.beside_of(items.clone())]
+                for i in items { out.push(c.widen_beside(a, i, mut own, .Some(0))) }
+            }
             let empty = for i in out {
                 if c.is_empty_object(a, i) { break true }
             } else {
@@ -128,17 +138,39 @@ priv fn Checker.widen_beside(mut c: Checker, a: syntax.Ast, ty: u32, beside: Opt
     }
 }
 
-/// What the object literals among `types` hold under `name`.
-priv fn Checker.pooled(c: Checker, types: Vec<u32>, name: str) -> Vec<u32> {
-    let out: Vec<u32> = []
+priv fn Checker.beside_of(c: Checker, types: Vec<u32>) -> Beside {
+    let props: Vec<Prop> = []
+    let seen: Set<str> = Set.new()
     for ty in types {
-        let .Object(at) = c.t.kinds[ty] else { continue }
-        if c.t.shapes[at].literal == 0 { continue }
-        for p in c.t.shapes[at].props {
-            if p.name == name { out.append_copy(c.t.parts(p.ty)) }
+        let .Object(from) = c.t.kinds[ty] else { continue }
+        if c.t.shapes[from].literal == 0 || c.t.shapes[from].spread { continue }
+        for p in c.t.shapes[from].props {
+            if seen.insert(p.name.clone()) { props.push(p.clone()) }
         }
     }
-    out
+    Beside { types: types.clone(), under: Map.new(), props: move props }
+}
+
+/// What the object literals of `near[at]` hold under `name`. It is the same for each of them, and is
+/// asked for once: a union of unions has very many.
+priv fn Checker.beside_under(c: Checker, mut near: Vec<Beside>, at: u64, name: str) -> u64 {
+    if near[at].under.lookup(name) is .Some(known) { return known }
+    let types: Vec<u32> = []
+    let seen: Set<u32> = Set.new()
+    for ty in near[at].types {
+        let .Object(from) = c.t.kinds[ty] else { continue }
+        if c.t.shapes[from].literal == 0 { continue }
+        for p in c.t.shapes[from].props {
+            if p.name != name { continue }
+            for part in c.t.parts(p.ty) {
+                if seen.insert(part) { types.push(part) }
+            }
+        }
+    }
+    let made = near.len()
+    near.push(c.beside_of(types))
+    near[at].under.insert(name.clone(), made)
+    made
 }
 
 /// Whether `ty` is what a class makes.

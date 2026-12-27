@@ -156,22 +156,23 @@ pub fn Ast.is_bigint(a: Ast, id: u32) -> bool { a.nodes[id].data is .Num(text) &
 // ---- Names ----
 
 /// Whether token `n` ahead can name something that is declared there.
-pub fn Parser.can_name(p: Parser, n: u64) -> bool { p.peek(n) == Tok.Word && !is_reserved(p.text_at(p.pos + n)) }
+pub fn Parser.can_name(p: Parser, n: u64) -> bool { p.peek(n) == Tok.Word && !p.toks[p.pos + n].word.is_reserved() }
 
 /// Whether token `n` ahead is a name. `await` is none where it is the operator.
-pub fn Parser.is_name(p: Parser, n: u64) -> bool { p.can_name(n) && !(p.words.awaits && p.peek_word(n, "await")) }
+pub fn Parser.is_name(p: Parser, n: u64) -> bool { p.can_name(n) && !(p.words.awaits && p.peek_word(n, .Await)) }
 
 /// A name, or an empty one after an error: `text`, or that a name is expected.
 pub fn Parser.name(mut p: Parser, code: u32, text: str) -> u32 {
-    if p.words.awaits && p.at_word("await") { p.no_name(if code >= 18000 { 0 } else { code }, text) } else { p.new_name(code, text) }
+    if p.words.awaits && p.at_word(.Await) { p.no_name(if code >= 18000 { 0 } else { code }, text) } else { p.new_name(code, text) }
 }
 
 /// The same for a name that is declared here, which can be `await` anywhere, though that is an
 /// error of its own.
 pub fn Parser.new_name(mut p: Parser, code: u32, text: str) -> u32 {
     if p.can_name(0) {
+        let word = p.keyword(0)
         let id = p.any_word()
-        p.check_kept(id)
+        if word != Keyword.None { p.check_kept(id) }
         return id
     }
     if p.at(.Hash) {
@@ -193,9 +194,10 @@ pub fn Parser.check_word(mut p: Parser, name: str, start: u32) {
 
 /// What TypeScript says of the name `name` when it is a word this place keeps for itself.
 priv fn Parser.at_kept(p: Parser, name: str) -> Option<(u32, str)> {
-    if !p.keeps(name) { return .None }
-    if name == "await" && (p.words.in_static || p.words.nested || p.words.awaits) { return .Some((1359, "Identifier expected. 'await' is a reserved word that cannot be used here.")) }
-    if name == "await" { return .Some((1262, "Identifier expected. 'await' is a reserved word at the top-level of a module.")) }
+    let word = keyword_of(name)
+    if !p.keeps(word) { return .None }
+    if word is .Await && (p.words.in_static || p.words.nested || p.words.awaits) { return .Some((1359, "Identifier expected. 'await' is a reserved word that cannot be used here.")) }
+    if word is .Await { return .Some((1262, "Identifier expected. 'await' is a reserved word at the top-level of a module.")) }
     if p.words.in_class { return .Some((1213, "Identifier expected. '$name' is a reserved word in strict mode. Class definitions are automatically in strict mode.")) }
     .Some((1214, "Identifier expected. '$name' is a reserved word in strict mode. Modules are automatically in strict mode."))
 }
@@ -217,7 +219,7 @@ pub fn Parser.word(mut p: Parser) -> u32 {
     p.no_name(0, "")
 }
 
-priv fn Parser.any_word(mut p: Parser) -> u32 {
+pub fn Parser.any_word(mut p: Parser) -> u32 {
     let from = p.pos
     let name = p.text_at(from)
     p.pos += 1
@@ -236,7 +238,7 @@ priv fn Parser.private_name(mut p: Parser, code: u32, text: str) -> u32 {
 }
 
 pub fn Parser.no_name(mut p: Parser, code: u32, text: str) -> u32 {
-    let reserved = p.at(.Word) && is_reserved(p.text_at(p.pos))
+    let reserved = p.keyword(0).is_reserved()
     let why = if code != 0 {
         text.clone()
     } else if reserved {
@@ -347,9 +349,6 @@ priv fn Parser.bad_name(mut p: Parser, after: Tok, code: u32, what: str, none: u
 
 // ---- What can start where ----
 
-/// Whether the word `n` tokens ahead is among `words`.
-pub fn Parser.word_in(p: Parser, n: u64, words: [str]) -> bool { p.peek(n) == Tok.Word && one_of(words, p.text_at(p.pos + n)) }
-
 /// Whether a key that is not computed is `n` tokens ahead.
 priv fn Parser.plain_key(p: Parser, n: u64) -> bool { p.peek(n) is .Word | .Str | .Num | .Hash }
 
@@ -357,8 +356,8 @@ priv fn Parser.plain_key(p: Parser, n: u64) -> bool { p.peek(n) is .Word | .Str 
 pub fn Parser.starts_operand(p: Parser, n: u64) -> bool {
     match p.peek(n) {
         .Num | .Str | .TplWhole | .TplHead | .LParen | .LBracket | .LBrace | .Slash | .SlashEq => true
-        .Word => p.can_name(n) || p.word_in(n, ["this", "super", "null", "true", "false", "function", "class", "new"]) ||
-            (p.peek_word(n, "import") && p.peek(n + 1) is .LParen | .Lt | .Dot)
+        .Word => p.can_name(n) || p.keyword(n) is .This | .Super | .Null | .True | .False | .Function | .Class | .New ||
+            (p.peek_word(n, .Import) && p.peek(n + 1) is .LParen | .Lt | .Dot)
         _ => false
     }
 }
@@ -369,35 +368,32 @@ pub fn Parser.starts_expression(p: Parser, n: u64) -> bool {
         .Plus | .Minus | .Tilde | .Bang | .PlusPlus | .MinusMinus | .Lt | .Hash | .At => true
         .QuestionQuestion | .PipePipe | .AmpAmp | .Pipe | .Caret | .Amp | .EqEq | .BangEq | .EqEqEq | .BangEqEq | .LtEq | .Gt | .Star | .Percent |
             .StarStar => true
-        .Word => p.starts_operand(n) || p.word_in(n, ["delete", "typeof", "void", "in", "instanceof"])
+        .Word => p.starts_operand(n) || p.keyword(n) is .Delete | .Typeof | .Void | .In | .Instanceof
         _ => p.starts_operand(n)
     }
 }
-
-const DECLARING: [str; 6] = ["var", "let", "const", "function", "class", "enum"]
-const MODIFYING: [str; 7] = ["abstract", "accessor", "async", "declare", "private", "protected", "public"]
 
 /// Whether a declaration is here, seen from its modifiers.
 pub fn Parser.declares(p: Parser) -> bool {
     let n: u64 = 0
     loop {
         if p.peek(n) != Tok.Word { return false }
-        let word = p.text_at(p.pos + n)
+        let word = p.keyword(n)
         let next = p.pos + n + 1 < p.toks.len() && !p.toks[p.pos + n + 1].newline
-        if one_of(DECLARING, word) || p.at_using(n) { return true }
-        if word == "interface" || word == "type" { return next && p.is_name(n + 1) }
-        if word == "module" || word == "namespace" { return next && (p.is_name(n + 1) || p.peek(n + 1) == Tok.Str) }
-        if one_of(MODIFYING, word) || word == "readonly" {
+        if word is .Var | .Let | .Const | .Function | .Class | .Enum || p.at_using(n) { return true }
+        if word is .Interface | .Type { return next && p.is_name(n + 1) }
+        if word is .Module | .Namespace { return next && (p.is_name(n + 1) || p.peek(n + 1) == Tok.Str) }
+        if word is .Abstract | .Accessor | .Async | .Declare | .Private | .Protected | .Public | .Readonly {
             if !next { return false }
-            if word == "declare" && p.peek_word(n + 1, "type") { return true }
-        } else if word == "global" {
-            return p.peek(n + 1) is .LBrace || p.is_name(n + 1) || p.peek_word(n + 1, "export")
-        } else if word == "import" {
+            if word is .Declare && p.peek_word(n + 1, .Type) { return true }
+        } else if word is .Global {
+            return p.peek(n + 1) is .LBrace || p.is_name(n + 1) || p.peek_word(n + 1, .Export)
+        } else if word is .Import {
             return p.peek(n + 1) is .Str | .Star | .LBrace | .Word
-        } else if word == "export" {
-            let after = if p.peek_word(n + 1, "type") { n + 2 } else { n + 1 }
-            if p.peek(after) is .Eq | .Star | .LBrace | .At || p.peek_word(after, "default") || p.peek_word(after, "as") { return true }
-        } else if word != "static" {
+        } else if word is .Export {
+            let after = if p.peek_word(n + 1, .Type) { n + 2 } else { n + 1 }
+            if p.peek(after) is .Eq | .Star | .LBrace | .At || p.peek_word(after, .Default) || p.peek_word(after, .As) { return true }
+        } else if word != Keyword.Static {
             return false
         }
         n += 1
@@ -409,14 +405,14 @@ pub fn Parser.declares(p: Parser) -> bool {
 priv fn Parser.starts_statement(p: Parser) -> bool {
     if p.at(.At) || p.at(.Semi) || p.at(.LBrace) { return true }
     if !p.at(.Word) { return p.starts_expression(0) }
-    let word = p.text_at(p.pos)
-    if word == "const" || word == "export" { return p.declares() }
-    if word == "import" { return p.declares() || p.starts_operand(0) }
-    if one_of(["accessor", "public", "private", "protected", "static", "readonly"], word) {
+    let word = p.keyword(0)
+    if word is .Const | .Export { return p.declares() }
+    if word is .Import { return p.declares() || p.starts_operand(0) }
+    if word is .Accessor | .Public | .Private | .Protected | .Static | .Readonly {
         return p.declares() || p.peek(1) != Tok.Word || p.toks[p.pos + 1].newline
     }
     // Every other word starts one but those that only go on with something.
-    !one_of(["case", "default", "else", "extends"], word)
+    !(word is .Case | .Default | .Else | .Extends)
 }
 
 /// Whether a type is `n` tokens ahead. `param`: where a parameter could be instead.
@@ -425,26 +421,19 @@ pub fn Parser.starts_type(p: Parser, n: u64, param: bool) -> bool {
         .LBrace | .LBracket | .Lt | .Pipe | .Amp | .Str | .Num | .Star | .Question | .Bang | .Ellipsis | .TplWhole | .TplHead => true
         .Minus => !param && p.peek(n + 1) == Tok.Num
         .LParen => !param && (p.peek(n + 1) == Tok.RParen || p.starts_param(n + 1) || p.starts_type(n + 1, false))
-        .Word => p.is_name(n) || p.word_in(n, ["void", "null", "this", "typeof", "new", "true", "false", "import"]) || (!param && p.peek_word(n, "function"))
+        .Word => p.is_name(n) || p.keyword(n) is .Void | .Null | .This | .Typeof | .New | .True | .False | .Import || (!param && p.peek_word(n, .Function))
         _ => false
     }
 }
 
 priv fn Parser.starts_param(p: Parser, n: u64) -> bool {
-    p.peek(n) is .Ellipsis | .LBrace | .LBracket | .Hash | .At || p.can_name(n) || p.word_in(n, ["const", "export", "default", "in"]) || p.starts_type(n, true)
+    p.peek(n) is .Ellipsis | .LBrace | .LBracket | .Hash | .At || p.can_name(n) || p.keyword(n) is .Const | .Export | .Default | .In || p.starts_type(n, true)
 }
 
-/// Those that say enough for a class member to be here.
-const MEMBER_WORDS: [str; 7] = ["public", "protected", "private", "static", "override", "readonly", "accessor"]
-/// Every modifier TypeScript knows.
-pub const ALL_MODIFIERS: [str; 15] = [
-    "abstract", "accessor", "async", "const", "declare", "default", "export", "in", "public", "private", "protected", "readonly", "static", "out", "override"
-]
-
 priv fn Parser.starts_type_member(p: Parser) -> bool {
-    if p.at(.LParen) || p.at(.Lt) || p.at_word("get") || p.at_word("set") { return true }
+    if p.at(.LParen) || p.at(.Lt) || p.at_word(.Get) || p.at_word(.Set) { return true }
     let n: u64 = 0
-    while p.word_in(n, ALL_MODIFIERS) { n += 1 }
+    while p.keyword(n).is_modifier() { n += 1 }
     if p.peek(n) == Tok.LBracket { return true }
     let named = n > 0
     if p.plain_key(n) {
@@ -457,55 +446,53 @@ priv fn Parser.starts_type_member(p: Parser) -> bool {
 priv fn Parser.starts_class_member(p: Parser) -> bool {
     if p.at(.At) { return true }
     let n: u64 = 0
-    let last = ""
-    while p.word_in(n, ALL_MODIFIERS) {
-        last = p.text_at(p.pos + n)
-        if one_of(MEMBER_WORDS, last) { return true }
+    let last: Keyword = .None
+    while p.keyword(n).is_modifier() {
+        last = p.keyword(n)
+        // Those that say enough.
+        if last is .Public | .Protected | .Private | .Static | .Override | .Readonly | .Accessor { return true }
         n += 1
     }
     if p.peek(n) == Tok.Star || p.peek(n) == Tok.Hash { return true }
     let named = n > 0
     if p.plain_key(n) {
         named = true
-        last = if p.peek(n) == Tok.Word { p.text_at(p.pos + n) } else { "" }
+        last = p.keyword(n)
         n += 1
     }
     if p.peek(n) == Tok.LBracket { return true }
     if !named { return false }
-    if !is_keyword(last) || last == "get" || last == "set" { return true }
+    if !last.is_keyword() || last is .Get | .Set { return true }
     p.peek(n) is .LParen | .Lt | .Bang | .Colon | .Eq | .Question | .Semi | .RBrace | .Eof || p.toks[p.pos + n].newline
 }
 
-/// Whether `w` means something to TypeScript somewhere.
-pub fn is_keyword(w: str) -> bool { one_of(KEYWORDS, w) || one_of(["as", "do", "if", "in", "is", "of"], w) }
-
 /// Whether `extends` or `implements` opens a clause here rather than being a name.
-priv fn Parser.opens_clause(p: Parser) -> bool { (p.at_word("extends") || p.at_word("implements")) && p.starts_expression(1) }
+priv fn Parser.opens_clause(p: Parser) -> bool { (p.at_word(.Extends) || p.at_word(.Implements)) && p.starts_expression(1) }
 
 /// Whether an item of `list` starts here. `lost`: reading goes on after an error.
 priv fn Parser.item_here(p: Parser, list: List, lost: bool) -> bool {
     match list {
         .File | .Block | .ClauseBody => !(lost && p.at(.Semi)) && p.starts_statement()
-        .Clauses => p.at_word("case") || p.at_word("default")
+        .Clauses => p.at_word(.Case) || p.at_word(.Default)
         .TypeMembers => p.starts_type_member()
         .ClassMembers => (p.at(.Semi) && !lost) || p.starts_class_member()
         .EnumMembers => p.at(.LBracket) || p.plain_key(0)
         .Props => p.tok() is .LBracket | .Star | .Ellipsis | .Dot || p.plain_key(0)
         .ObjPat => p.tok() is .LBracket | .Ellipsis || p.plain_key(0)
         .Bases => {
-            if p.at(.LBrace) { return p.peek(1) != Tok.RBrace || p.peek(2) is .Comma | .LBrace || p.peek_word(2, "extends") || p.peek_word(2, "implements") }
+            if p.at(.LBrace) { return p.peek(1) != Tok.RBrace || p.peek(2) is .Comma | .LBrace || p.peek_word(2, .Extends) || p.peek_word(2, .Implements) }
             if p.opens_clause() { return false }
             if lost { p.is_name(0) } else { p.starts_operand(0) && !p.keeps_await() }
         }
         .Vars => p.tok() is .LBrace | .LBracket | .Hash || p.can_name(0)
         .ArrPat => p.tok() is .Comma | .Ellipsis | .LBrace | .LBracket | .Hash || p.can_name(0)
-        .TypeParams => p.is_name(0) || p.at_word("in") || p.at_word("const")
+        .TypeParams => p.is_name(0) || p.at_word(.In) || p.at_word(.Const)
         .Items => p.tok() is .Comma | .Dot | .Ellipsis || p.starts_expression(0)
         .Args => p.at(.Ellipsis) || p.starts_expression(0)
         .Params => p.starts_param(0)
         .TypeArgs | .Tuple => p.at(.Comma) || p.starts_type(0, false)
-        .Heritage => p.at_word("extends") || p.at_word("implements")
-        .Specifiers => p.at(.Str) || (p.at(.Word) && !(p.at_word("from") && p.peek(1) == Tok.Str))
+        .Heritage => p.at_word(.Extends) || p.at_word(.Implements)
+        .Specifiers => p.at(.Str) || (p.at(.Word) && !(p.at_word(.From) && p.peek(1) == Tok.Str))
         .JsxAttrs => p.at(.Word) || p.at(.LBrace)
         .JsxChildren => true
         .Attributes => p.tok() is .Word | .Str
@@ -518,10 +505,10 @@ priv fn Parser.ends_here(p: Parser, list: List) -> bool {
     match list {
         .File => false
         .Block | .Clauses | .TypeMembers | .ClassMembers | .EnumMembers | .Props | .ObjPat | .Specifiers | .Attributes => p.at(.RBrace)
-        .ClauseBody => p.at(.RBrace) || p.at_word("case") || p.at_word("default")
-        .Bases => p.at(.LBrace) || p.at_word("extends") || p.at_word("implements")
-        .Vars => p.can_end() || p.at_word("in") || p.at_word("of") || p.at(.Arrow)
-        .TypeParams => p.tok() is .Gt | .LParen | .LBrace || p.at_word("extends") || p.at_word("implements")
+        .ClauseBody => p.at(.RBrace) || p.at_word(.Case) || p.at_word(.Default)
+        .Bases => p.at(.LBrace) || p.at_word(.Extends) || p.at_word(.Implements)
+        .Vars => p.can_end() || p.at_word(.In) || p.at_word(.Of) || p.at(.Arrow)
+        .TypeParams => p.tok() is .Gt | .LParen | .LBrace || p.at_word(.Extends) || p.at_word(.Implements)
         .Args => p.at(.RParen) || p.at(.Semi)
         .Items | .Tuple | .ArrPat => p.at(.RBracket)
         .Params => p.at(.RParen) || p.at(.RBracket)
@@ -534,9 +521,9 @@ priv fn Parser.ends_here(p: Parser, list: List) -> bool {
 
 /// Reports that no item of `list` can start here.
 priv fn Parser.no_item(mut p: Parser, list: List) {
-    let reserved = p.at(.Word) && is_reserved(p.text_at(p.pos))
+    let reserved = p.keyword(0).is_reserved()
     match list {
-        .File => if p.at_word("default") { p.lacks("export") } else { p.error(1128, "Declaration or statement expected.") }
+        .File => if p.at_word(.Default) { p.lacks("export") } else { p.error(1128, "Declaration or statement expected.") }
         .Block => p.error(1128, "Declaration or statement expected.")
         .Clauses => p.error(1130, "'case' or 'default' expected.")
         .ClauseBody => p.error(1129, "Statement expected.")
@@ -563,7 +550,7 @@ priv fn Parser.no_item(mut p: Parser, list: List) {
         .TypeArgs => p.error(1140, "Type argument expected.")
         .Tuple => p.error(1110, "Type expected.")
         .Heritage => p.error(1179, "Unexpected token. '{' expected.")
-        .Specifiers => if p.at_word("from") { p.lacks("}") } else { p.error(1003, "Identifier expected.") }
+        .Specifiers => if p.at_word(.From) { p.lacks("}") } else { p.error(1003, "Identifier expected.") }
         .JsxAttrs | .JsxChildren => p.error(1003, "Identifier expected.")
         .Attributes => p.error(1478, "Identifier or string literal expected.")
     }
@@ -633,7 +620,7 @@ pub fn Parser.no_trailing(mut p: Parser, count: u64) {
 
 /// Whether an arrow function's body is statements that lack their `{`.
 pub fn Parser.lacks_brace(p: Parser) -> bool {
-    if p.at(.Semi) || p.at_word("function") || p.at_word("class") || !p.starts_statement() { return false }
+    if p.at(.Semi) || p.at_word(.Function) || p.at_word(.Class) || !p.starts_statement() { return false }
     p.at(.LBrace) || p.at(.At) || !p.starts_expression(0)
 }
 

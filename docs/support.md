@@ -23,7 +23,8 @@ text, a number, a member of an enum or a `unique symbol`. As with roblox-ts, tha
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, also of what a package exports, `paths`,
 `rootDirs` and `rbxts`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps) and by the
-bare name of a folder of `typeRoots` (`"react"` for `"@rbxts/react"`), Rojo project
+bare name of a folder of `typeRoots` (`"react"` for `"@rbxts/react"`), what a package has under `typesVersions` for TypeScript 5.9.3
+(but not a `.d.mts` file there: roblox-ts then imports `x.d.mts`, which no Luau module is called), Rojo project
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
 that are copied or removed. Where the types of a package are its source, or lead to it, that is compiled too, and its Luau put
 beside it. Nothing but `include` is written when the code is wrong. As in roblox-ts,
@@ -124,6 +125,8 @@ Namespaces work as roblox-ts has them: nested, dotted, declared, with exports th
 one with a function, class, interface or enum, when at most one of them leaves a value at run time. As in roblox-ts, `import T = N.T` for a type reads `N.T` when the
 program runs, which fails if `N` only holds types, and an exported alias of a `let` is lost.
 `export as namespace X` in a package's declarations gives files that are no modules the name `X`.
+The members of a namespace can be read, written and called by their key too (`N["count"] += 1`), as can those of a value of the type
+`typeof globalThis`. `globalThis` itself is refused, as in roblox-ts, after what TypeScript says of `globalThis["x"]`.
 
 Class fields follow the `target` and `useDefineForClassFields` of the project: before ES2022 a field
 may read a parameter property, may not name what the constructor declares, and `super(…)` comes first.
@@ -259,7 +262,9 @@ answer where a program uses a variable that `declare` gives a name Luau has not,
 error at its place. Two mistakes of roblox-ts with enums are kept,
 since the output is
 defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
-does the bare name of a member in a computed initializer.
+does the bare name of a member in a computed initializer. So is one with loops: `for (let i = 0; i < 4; i++)`
+becomes Luau's own loop, which goes on from its own count, also when the body writes `i` behind a `...` in a
+pattern (`[...[i]] = [2]`), under a `!` (`i! += 1`) or under a cast.
 
 Not planned: four cases of roblox-ts's own tests (`compiler-transformer-invalidSource/3.tsx` to `6.tsx`)
 hold code that compiles only under `@ts-nocheck`. roblox-ts and Bloodmoon both refuse that comment in a

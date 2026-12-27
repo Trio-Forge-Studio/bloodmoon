@@ -68,8 +68,9 @@ pub fn Bound.is_arguments(mut b: Bound, a: syntax.Ast, id: u32, name: str, is_ty
 /// The symbol of the global type called `name`, or `NO_SYM`.
 pub fn Bound.lib_type(b: Bound, name: str) -> u32 { b.globals.types.lookup(name) ?? NO_SYM }
 
-/// Whether `sym`, as a member of `globalThis`, is hidden: a `const`, a `let` or a class.
+/// Whether `sym`, as a member of `globalThis`, is hidden: a `const`, a `let`, a class or an enum.
 pub fn is_hidden_global(b: Bound, a: syntax.Ast, sym: u32) -> bool {
+    if b.syms[sym].kind is .Class | .Enum | .ConstEnum { return true }
     if !(b.syms[sym].kind is .Const | .Let) { return false }
     let at = b.syms[sym].decls[0]
     while !(a.nodes[at].data is .Var { .. } | .File(_)) { at = a.parent(at) }
@@ -81,13 +82,16 @@ pub fn Checker.no_global(mut c: Checker, a: syntax.Ast, node: u32, base: u32, na
     if !(c.t.kinds[base] is .Space { sym, .. } && sym == c.b.global_this) { return false }
     // The name a module gives itself is there, though it is no member to read yet.
     if c.b.scopes[0].values.contains(name) && !c.b.globals.values.contains(name) { return true }
-    if c.b.globals.values.contains(name) {
-        c.report_name(a, node, 2339, "Property '$name' does not exist on type 'typeof globalThis'.")
-    } else if a.nodes[node].data is .Index { .. } {
+    let lost = "Property '$name' does not exist on type 'typeof globalThis'."
+    let is_hidden = c.b.globals.values.contains(name)
+    match a.nodes[node].data {
+        .Member { .. } if is_hidden => c.report_name(a, node, 2339, lost)
+        .Member { .. } => c.report_name(a, node, 7017, "Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.")
+        .Index { .. } if is_hidden => c.report(node, 2339, lost)
         // `globalThis["x"]` is told as of any object.
-        return false
-    } else {
-        c.report_name(a, node, 7017, "Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.")
+        .Index { .. } => { return false }
+        // The key of a pattern.
+        _ => c.report(node, 2339, lost)
     }
     true
 }

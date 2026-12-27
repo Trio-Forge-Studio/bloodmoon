@@ -32,6 +32,9 @@ const kept = new Map();
 let texts = new Map();
 const host = ts.createCompilerHost(options, true);
 const { fileExists, readFile, getSourceFile } = host;
+// The folder of the programs is only in memory, and TypeScript looks for no import in one that is not there.
+const { directoryExists } = host;
+host.directoryExists = at => slashes(at) === slashes(src) || directoryExists(at);
 host.fileExists = file => texts.has(slashes(file)) || fileExists(file);
 host.readFile = file => texts.get(slashes(file)) ?? readFile(file);
 host.getSourceFile = (file, target) => {

@@ -1,0 +1,33 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Which members of a namespace, an enum, a module or `globalThis` can be written from outside.
+
+/// Whether the entry `name` of `space` is only for reading. One that is not there is neither.
+pub fn Checker.is_fixed_entry(mut c: Checker, a: syntax.Ast, space: u32, name: str) -> bool {
+    let .Space { sym, .. } = c.t.kinds[space] else { return false }
+    // Nothing declares `globalThis`, and TypeScript says so of it itself.
+    if sym == c.b.global_this && name == "globalThis" { return true }
+    let .Some(p) = c.space_prop(a, sym, name) else { return false }
+    p.readonly || c.b.syms[sym].kind is .Module | .Enum | .ConstEnum
+}
+
+/// Reports a write to `target`, which is `space[index]`, when what the key names is only for reading.
+/// Answers whether what it is given still has to fit.
+pub fn Checker.entry_writable(mut c: Checker, a: syntax.Ast, target: u32, space: u32, index: u32) -> bool {
+    let .Space { sym, .. } = c.t.kinds[space] else { return true }
+    let free = true
+    for by in c.t.parts(c.node_ty[index]) {
+        let named = c.key_from(by)
+        // `E["0"]` is `E[0]`.
+        let is_number = c.t.is_any(by) || c.t.is_numeric(by) || (named is .Some(key) && is_numeric(key.0))
+        if named is .Some(key) && c.is_fixed_entry(a, space, key.0) {
+            c.report_name(a, target, 2540, "Cannot assign to '${key.0}' because it is a read-only property.")
+            free = false
+        } else if is_number && c.space_element(a, sym) is .Some(_) {
+            // The names an enum has for its numbers.
+            c.report(target, 2542, "Index signature in type '${c.shown(a, space)}' only permits reading.")
+        }
+    }
+    free
+}

@@ -130,7 +130,11 @@ fn Fixture.build_in(f: Fixture, dir: str, extra: Vec<(str, str)>) -> Outcome nee
     try {
         let cmd = project.command(words, dir)?
         let held = project.Held { given: .Some(move shared) }
-        warned = warnings_in(project.build_with(cmd, mut held)?.show(.Plain))
+        // Through its notes, as a build from the command line: they answer what is asked again.
+        let notes = project.blank_trace()
+        defer std.sync.Shared.release_mutex(move notes)
+        let said = provide { project.Traced(notes.share()) } { project.build_with(cmd, mut held)? }
+        warned = warnings_in(said.show(.Plain))
     } catch { why => { wrong = if why.text == "" && why.problems.len() == 0 { "refused" } else { why.show(.Plain) }
         warned = warnings_in(wrong)
     } }
@@ -532,6 +536,14 @@ test "modules that global declarations declare stand before files as in roblox-t
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("ambient_modules")? }
 }
 
+test "a package is read from where its typesVersions say: 1" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("types_versions", 0, 2)? }
+}
+
+test "a package is read from where its typesVersions say: 2" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("types_versions", 1, 2)? }
+}
+
 test "packages are found by their bare names in the folders of typeRoots" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("type_roots")? }
 }
@@ -638,6 +650,10 @@ test "import() gives a module the default it does not have" {
 
 test "syntax that needs a helper asks for the module of the helpers" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("helpers")? }
+}
+
+test "methods added to interfaces whose methods are all macros" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("added_methods")? }
 }
 
 test "a chain of files compiles as roblox-ts has it" {

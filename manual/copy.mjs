@@ -1,5 +1,6 @@
 // node manual/copy.mjs            builds the site and writes `manual/pages.blood` from its pages
 // node manual/copy.mjs --built    the same with the site as it was last built, in `site/dist`
+// node manual/copy.mjs --skill    writes only `manual/skill.blood`, the copy of `skills/bloodmoon/SKILL.md`, which the others write too
 // node manual/copy.mjs --check    fails when a page was changed after the copy was made. It needs no package and does not build the site
 // node manual/copy.mjs --check --built    also fails when what the pages take from the rest of the repository has changed
 //
@@ -22,8 +23,18 @@ function stop(why, status = 1) {
 }
 
 const words = process.argv.slice(2);
-if (words.some(w => w !== "--check" && w !== "--built")) stop("usage: node manual/copy.mjs [--check] [--built]", 2);
-const [isCheck, isBuilt] = ["--check", "--built"].map(w => words.includes(w));
+if (words.some(w => !["--check", "--built", "--skill"].includes(w))) stop("usage: node manual/copy.mjs [--check] [--built] [--skill]", 2);
+const [isCheck, isBuilt, isSkill] = ["--check", "--built", "--skill"].map(w => words.includes(w));
+
+const skill = path.join(import.meta.dirname, "skill.blood");
+const skillMade = `namespace manual
+
+// Written by manual/copy.mjs from skills/bloodmoon/SKILL.md. Change that, not this file.
+pub const SKILL: str = ${lines(read(path.join(root, "skills/bloodmoon/SKILL.md")))}
+`;
+if (isCheck && read(skill) !== skillMade) stop("bloodmoon docs has an old copy of the skill.\nRun `node manual/copy.mjs --skill`, and commit manual/skill.blood.");
+if (!isCheck) fs.writeFileSync(skill, skillMade);
+if (isSkill) process.exit();
 
 /** The first of these that is a file. */
 const existing = files => files.find(f => fs.statSync(f, { throwIfNoEntry: false })?.isFile());

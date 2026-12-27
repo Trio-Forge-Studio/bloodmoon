@@ -57,6 +57,7 @@ pub struct Writer {
     pub stripped: Vec<(u32, u32)> = []
     /// Where the node around what is being written starts and ends. The comments there are its own.
     pub around: (u32, u32) = NOWHERE
+    pub printing: Printing = .Never
     /// It writes types from elsewhere in a type nobody wrote, where TypeScript keeps mapped types
     /// and tuples on one line.
     pub is_made: bool = false
@@ -69,6 +70,8 @@ pub struct Writer {
     /// It notes where in the source things are, for `declarationMap`.
     pub maps: bool = false
     pub marks: Vec<Mark> = []
+    /// How much there is of the type nobody wrote that is being written.
+    pub size: Size = Size {}
     /// What of the function being written stays as it is in the source.
     pub kept: Kept = .All
 }
@@ -82,6 +85,17 @@ pub struct Shown {
     pub of: u32 = check.ANY
 }
 
+/// Whether TypeScript printed the file and read it again before it declares it, as roblox-ts lets it
+/// do after a transformer.
+@derive(Copy)
+pub enum Printing {
+    Never
+    /// It puts each member of a tuple on a line of its own.
+    Spread
+    /// It had declared the file before. That marks the tuples that are on one line, and they stay there.
+    Marked
+}
+
 /// The declarations of a file, or why there are none, and the checker to go on with.
 pub struct Done {
     pub text: str
@@ -92,8 +106,8 @@ pub struct Done {
 
 /// The declarations of file `at` of `a`. `strips` is for `stripInternal`, and `silent` for
 /// `removeComments`. `maps` asks for what a source map needs.
-pub fn file(move c: check.Checker, a: syntax.Ast, at: u64, move naming: Naming, strips: bool, silent: bool, maps: bool) -> Done {
-    let w = Writer { c: move c, file: at, src: a.files[at].text.clone(), naming: move naming, strips, silent, maps }
+pub fn file(move c: check.Checker, a: syntax.Ast, at: u64, move naming: Naming, strips: bool, silent: bool, maps: bool, printing: Printing) -> Done {
+    let w = Writer { c: move c, file: at, src: a.files[at].text.clone(), naming: move naming, strips, silent, maps, printing }
     // What is written can need more, which is then written too.
     loop {
         let before = w.needed.len()
@@ -430,18 +444,26 @@ priv fn Writer.namespace(mut w: Writer, a: syntax.Ast, s: u32) {
     w.named(a, name)
     let at = body
     let spaces: Vec<u32> = [w.c.b.of[name]]
+    // That of `A` in `A.B` is only the `B`, but it has a place as well.
+    let bodies: Vec<u32> = []
     while a.nodes[at].data is .Namespace { name: inner, body: next, .. } {
         w.put(".")
         w.named(a, inner)
         spaces.push(w.c.b.of[inner])
+        bodies.push(at)
         at = next
     }
     w.put(" ")
     w.before(a.nodes[at].full)
     let count = w.spaces.len()
-    for i in 0..spaces.len() - 1 { w.spaces.push(spaces[i]) }
+    let around = w.bodies.len()
+    for i in 0..bodies.len() {
+        w.spaces.push(spaces[i])
+        w.bodies.push(bodies[i])
+    }
     w.space(a, at, spaces[spaces.len() - 1], check.is_ambient(a, s), false)
     w.spaces.truncate(count)
+    w.bodies.truncate(around)
 }
 
 /// The body of a namespace. `ambient` when it only declares.
