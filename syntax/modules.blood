@@ -2,7 +2,7 @@
 namespace syntax
 
 /// Whether `import` here opens a statement rather than `import(...)`.
-pub fn Parser.at_import(p: Parser) -> bool { p.at_word("import") && !(p.peek(1) is .LParen | .Dot | .Lt) }
+pub fn Parser.at_import(p: Parser) -> bool { p.at_word(.Import) && !(p.peek(1) is .LParen | .Dot | .Lt) }
 
 const WITH_TYPES: str = "This use of 'import' is invalid. 'import()' calls can be written, but they must have parentheses and cannot have type arguments."
 
@@ -26,12 +26,12 @@ pub fn Parser.import_statement(mut p: Parser, from: u64, mods: Mods) -> u32 fail
         return p.finish(from, .Import { spec, name: .None, space: .None, items: [], type_only: false, bare: true, deferred: .None })
     }
     // `import type from "x"` and `import type, { a } from "x"` import something called `type`.
-    let type_only = !defers && p.at_word("type") && (p.peek(1) is .LBrace | .Star || (p.is_name(1) && (!p.peek_word(1, "from") || p.peek_word(2, "from"))))
+    let type_only = !defers && p.at_word(.Type) && (p.peek(1) is .LBrace | .Star || (p.is_name(1) && (!p.peek_word(1, .From) || p.peek_word(2, .From))))
     if type_only { p.pos += 1 }
     let name: Option<u32> = if p.at(.Word) { .Some(p.ident()) } else { .None }
-    if name is .Some(n) && !defers && !p.at(.Comma) && !p.at_word("from") {
+    if name is .Some(n) && !defers && !p.at(.Comma) && !p.at_word(.From) {
         p.expect(.Eq, "=")
-        if !(p.at_word("require") && p.peek(1) == Tok.LParen) {
+        if !(p.at_word(.Require) && p.peek(1) == Tok.LParen) {
             let alias = p.alias_target(from, n, mods)?
             if type_only { p.late(p.toks[from].start, p.ast.nodes[alias].end, 1392, "An import alias cannot use 'import type'") }
             return alias
@@ -48,7 +48,7 @@ pub fn Parser.import_statement(mut p: Parser, from: u64, mods: Mods) -> u32 fail
     let items: Vec<u32> = []
     if name is .None || p.eat(.Comma) {
         if p.eat(.Star) {
-            p.expect_word("as")
+            p.expect_word(.As)
             space = .Some(p.ident())
         } else {
             items = p.specifiers(true)?
@@ -69,7 +69,7 @@ pub fn Parser.module_path(mut p: Parser) -> u32 fails { Syntax } {
 
 /// `from "x"` and the end of the statement.
 priv fn Parser.from_clause(mut p: Parser, type_only: bool) -> u32 fails { Syntax } {
-    p.expect_word("from")
+    p.expect_word(.From)
     let spec = p.module_path()?
     p.import_attributes(type_only)
     p.end_statement()
@@ -88,11 +88,11 @@ priv fn Parser.specifiers(mut p: Parser, imports: bool) -> Vec<u32> fails { Synt
     while p.more() {
         let from = p.pos
         // `type` is a modifier when a name that is not `as` follows, or `as as`, or `as x` with more.
-        let type_only = p.at_word("type") && p.peek(1) is .Word | .Str && (!p.peek_word(1, "as") || (p.peek_word(2, "as") && p.peek(3) is .Word | .Str) || !(p.peek(2) is .Word | .Str))
+        let type_only = p.at_word(.Type) && p.peek(1) is .Word | .Str && (!p.peek_word(1, .As) || (p.peek_word(2, .As) && p.peek(3) is .Word | .Str) || !(p.peek(2) is .Word | .Str))
         if type_only { p.pos += 1 }
         let first_at = p.pos
         let first = p.module_name()?
-        if p.at_word("as") {
+        if p.at_word(.As) {
             p.pos += 1
             let at = p.pos
             let name = p.module_name()?
@@ -118,16 +118,16 @@ priv fn Parser.module_name(mut p: Parser) -> u32 fails { Syntax } {
 /// The forms of `export` that declare nothing, from the token after `export`; `from` is where
 /// the statement began.
 pub fn Parser.export_statement(mut p: Parser, from: u64) -> Option<u32> fails { Syntax } {
-    let type_only = p.at_word("type") && p.peek(1) is .LBrace | .Star
+    let type_only = p.at_word(.Type) && p.peek(1) is .LBrace | .Star
     if type_only { p.pos += 1 }
     if p.eat(.Star) {
-        let name: Option<u32> = if p.eat_word("as") { .Some(p.module_name()?) } else { .None }
+        let name: Option<u32> = if p.eat_word(.As) { .Some(p.module_name()?) } else { .None }
         let spec = p.from_clause(type_only)?
         return .Some(p.finish(from, .ExportAll { spec, name, type_only }))
     }
     if p.at(.LBrace) {
         let items = p.specifiers(false)?
-        if p.at_word("from") {
+        if p.at_word(.From) {
             let spec = p.from_clause(type_only)?
             return .Some(p.finish(from, .ExportList { items: move items, spec: .Some(spec), type_only }))
         }
@@ -140,17 +140,17 @@ pub fn Parser.export_statement(mut p: Parser, from: u64) -> Option<u32> fails { 
 /// `export default`, from the token after `default`.
 pub fn Parser.export_default(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u32 fails { Syntax } {
     let mods = Mods { exported: true, is_default: true }
-    if p.at_async() && p.peek_word(1, "function") {
+    if p.at_async() && p.peek_word(1, .Function) {
         p.pos += 1
         mods.is_async = true
     }
     let named: u64 = if p.peek(1) is .Star { 2 } else { 1 }
-    if p.at_word("function") && !p.can_name(named) {
+    if p.at_word(.Function) && !p.can_name(named) {
         p.pos += 1
         p.star(mut mods)?
         return p.function_rest(from, .Decl, .None, mods)?
     }
-    let declares = p.at_word("function") || (p.at_word("interface") && p.peek(1) is .Word && !p.toks[p.pos + 1].newline)
+    let declares = p.at_word(.Function) || (p.at_word(.Interface) && p.peek(1) is .Word && !p.toks[p.pos + 1].newline)
     if declares { return p.declaration(from, mods)? }
     if p.at_class() { return p.class_like(from, move decorators, mods, false)? }
     let expr = p.assign()?

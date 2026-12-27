@@ -55,14 +55,14 @@ pub fn Parser.type_params(mut p: Parser) -> Ids fails { Syntax } {
         let is_out = false
         let is_in = false
         while p.at_param_mark() {
-            is_const = is_const || p.at_word("const")
-            is_out = is_out || p.at_word("out")
-            is_in = is_in || p.at_word("in")
+            is_const = is_const || p.at_word(.Const)
+            is_out = is_out || p.at_word(.Out)
+            is_in = is_in || p.at_word(.In)
             p.pos += 1
         }
         let name = p.ident()
         let bound: Option<u32> = .None
-        if p.eat_word("extends") {
+        if p.eat_word(.Extends) {
             // TypeScript reads what cannot be a type as an expression.
             if p.starts_type(0, false) || !p.starts_expression(0) { bound = .Some(p.type_expr()?) } else { let _ = p.unary()? }
         }
@@ -78,7 +78,7 @@ pub fn Parser.type_params(mut p: Parser) -> Ids fails { Syntax } {
 
 /// The word `n` tokens ahead sits on this line and is not `is`.
 priv fn Parser.names_next(p: Parser) -> bool {
-    p.peek(1) == Tok.Word && !p.toks[p.pos + 1].newline && !p.peek_word(1, "is")
+    p.peek(1) == Tok.Word && !p.toks[p.pos + 1].newline && !p.peek_word(1, .Is)
 }
 
 /// A type, or the `x is T` or `asserts x` a guard returns.
@@ -86,10 +86,10 @@ pub fn Parser.return_type(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
     let outer = p.no_cond
     p.no_cond = false
-    let asserts = p.at_word("asserts") && p.names_next()
+    let asserts = p.at_word(.Asserts) && p.names_next()
     if asserts { p.pos += 1 }
     let out: u32 = 0
-    if p.at(.Word) && p.peek_word(1, "is") && (asserts || !p.toks[p.pos + 1].newline) {
+    if p.at(.Word) && p.peek_word(1, .Is) && (asserts || !p.toks[p.pos + 1].newline) {
         let name = p.text_at(p.pos)
         p.pos += 2
         let ty = p.type_expr()?
@@ -109,7 +109,7 @@ pub fn Parser.return_type(mut p: Parser) -> u32 fails { Syntax } {
 priv fn Parser.names_param(p: Parser) -> u64 {
     let at: u64 = 1
     while p.keyword(at).is_modifier() && p.peek(at + 1) is .Word | .LBrace | .LBracket && !p.toks[p.pos + at + 1].newline { at += 1 }
-    if p.is_name(at) || p.peek_word(at, "this") || (at > 1 && p.peek(at) is .LBrace | .LBracket) { at } else { 0 }
+    if p.is_name(at) || p.peek_word(at, .This) || (at > 1 && p.peek(at) is .LBrace | .LBracket) { at } else { 0 }
 }
 
 /// Whether a function or constructor type starts here.
@@ -120,7 +120,7 @@ priv fn Parser.at_func_type(p: Parser) -> bool {
         .LParen => p.peek(1) is .RParen | .Ellipsis || (named > 0 && p.peek(named + 1) is .Colon | .Comma | .Question | .Eq) ||
             ((p.peek(1) is .LBrace | .LBracket || (named > 0 && (p.peek(named) != Tok.Word || p.peek(named + 1) == Tok.RParen))) &&
                 p.toks[std.num.min(p.closes[p.pos].to_u64() + 1, p.toks.len() - 1)].tok == Tok.Arrow)
-        .Word => p.at_word("new") || (p.at_word("abstract") && p.peek_word(1, "new"))
+        .Word => p.at_word(.New) || (p.at_word(.Abstract) && p.peek_word(1, .New))
         _ => false
     }
 }
@@ -128,8 +128,8 @@ priv fn Parser.at_func_type(p: Parser) -> bool {
 /// `(a: A) => B`, or `new (a: A) => B`.
 priv fn Parser.func_type(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
-    let is_abstract = p.eat_word("abstract")
-    let is_new = p.eat_word("new")
+    let is_abstract = p.eat_word(.Abstract)
+    let is_new = p.eat_word(.New)
     let outer = p.no_cond
     p.no_cond = false
     let type_params = p.type_params()?
@@ -147,7 +147,7 @@ pub fn Parser.type_expr(mut p: Parser) -> u32 fails { Syntax } {
     if p.at_func_type() { return p.func_type()? }
     let from = p.pos
     let check = p.type_union()?
-    if p.no_cond || p.newline() || !p.eat_word("extends") { return check }
+    if p.no_cond || p.newline() || !p.eat_word(.Extends) { return check }
     p.no_cond = true
     let bound = p.type_expr()?
     p.no_cond = false
@@ -190,7 +190,7 @@ priv fn Parser.bare_func_type(mut p: Parser, in_union: bool) -> u32 fails { Synt
 /// Whether the word here stands before a type instead of being one.
 priv fn Parser.is_operator(p: Parser) -> bool {
     match p.peek(1) {
-        .Word => !p.peek_word(1, "extends") && !p.peek_word(1, "is") && !p.peek_word(1, "as")
+        .Word => !p.peek_word(1, .Extends) && !p.peek_word(1, .Is) && !p.peek_word(1, .As)
         .LParen | .LBracket | .LBrace | .Str | .Num | .TplWhole | .TplHead | .Minus => !p.toks[p.pos + 1].newline
         _ => false
     }
@@ -200,22 +200,22 @@ priv fn Parser.type_operator(mut p: Parser) -> u32 fails { Syntax } {
     p.enter()?
     defer p.leave()
     let from = p.pos
-    if p.at_word("keyof") {
+    if p.at_word(.Keyof) {
         p.pos += 1
         let ty = p.type_operator()?
         return p.finish(from, .TKeyof(ty))
     }
-    if p.at_word("readonly") {
+    if p.at_word(.Readonly) {
         p.pos += 1
         let ty = p.type_operator()?
         return p.finish(from, .TReadonly(ty))
     }
-    if p.at_word("unique") && p.is_operator() {
+    if p.at_word(.Unique) && p.is_operator() {
         p.pos += 1
         let ty = p.type_operator()?
         return p.finish(from, .TUnique(ty))
     }
-    if p.at_word("infer") && p.peek(1) == Tok.Word && p.is_operator() {
+    if p.at_word(.Infer) && p.peek(1) == Tok.Word && p.is_operator() {
         p.pos += 1
         let at = p.pos
         let name = p.ident()
@@ -236,7 +236,7 @@ priv fn Parser.infer_bound(mut p: Parser) -> Option<u32> {
     let start = p.pos
     let nodes = p.ast.nodes.len()
     let outer = p.no_cond
-    if !p.eat_word("extends") { return .None }
+    if !p.eat_word(.Extends) { return .None }
     p.no_cond = true
     let bound: Option<u32> = try { .Some(p.type_expr()?) } catch { Syntax { .. } => .None }
     p.no_cond = outer
@@ -371,12 +371,12 @@ pub fn Parser.type_primary(mut p: Parser) -> u32 fails { Syntax } {
     if word is .Asserts && p.names_next() { return p.return_type()? }
     if word is .Function && p.peek(1) == Tok.LParen { return p.jsdoc_function()? }
     if word is .Typeof {
-        if p.peek_word(1, "import") {
+        if p.peek_word(1, .Import) {
             p.pos += 1
             return p.import_type(from, true)?
         }
         p.pos += 1
-        let expr = if p.at_word("this") { p.primary()? } else { p.word() }
+        let expr = if p.at_word(.This) { p.primary()? } else { p.word() }
         p.check_kept(expr)
         while p.eat(.Dot) { expr = p.dotted(expr)? }
         let args = p.name_args()?
@@ -384,10 +384,10 @@ pub fn Parser.type_primary(mut p: Parser) -> u32 fails { Syntax } {
     }
     if word is .Import { return p.import_type(from, false)? }
     // The checker says where a guard may not stand.
-    if word is .This && p.peek_word(1, "is") && !p.toks[p.pos + 1].newline { return p.return_type()? }
+    if word is .This && p.peek_word(1, .Is) && !p.toks[p.pos + 1].newline { return p.return_type()? }
     if word is .This | .Void {
         p.pos += 1
-        if word is .This && p.at_word("is") && !p.newline() {
+        if word is .This && p.at_word(.Is) && !p.newline() {
             p.pos += 1
             let ty = p.type_expr()?
             let id = p.finish(from, .TPred { name: "this", ty })
@@ -441,7 +441,7 @@ priv fn Parser.type_path(mut p: Parser) -> u32 fails { Syntax } {
 
 /// `import("path").a.b<T>`, from its `import`.
 priv fn Parser.import_type(mut p: Parser, from: u64, is_typeof: bool) -> u32 fails { Syntax } {
-    p.expect_word("import")
+    p.expect_word(.Import)
     p.expect(.LParen, "(")
     let path = p.type_path()?
     p.type_attributes()
@@ -487,10 +487,10 @@ priv fn Parser.template_type(mut p: Parser) -> u32 fails { Syntax } {
 priv fn Parser.at_mapped(p: Parser) -> bool {
     let at: u64 = 1
     if p.peek(at) is .Plus | .Minus {
-        return p.peek_word(at + 1, "readonly")
+        return p.peek_word(at + 1, .Readonly)
     }
-    if p.peek_word(at, "readonly") { at += 1 }
-    p.peek(at) == Tok.LBracket && p.peek(at + 1) == Tok.Word && p.peek_word(at + 2, "in")
+    if p.peek_word(at, .Readonly) { at += 1 }
+    p.peek(at) == Tok.LBracket && p.peek(at + 1) == Tok.Word && p.peek_word(at + 2, .In)
 }
 
 /// A `+` or `-`, if any, then `t`.
@@ -498,7 +498,7 @@ priv fn Parser.change(mut p: Parser, t: Tok, what: str) -> Change fails { Syntax
     let sign = p.tok()
     if sign is .Plus | .Minus { p.pos += 1 }
     if t == Tok.Word {
-        if !p.eat_word(what) {
+        if !p.eat_word(.Readonly) {
             if sign is .Plus | .Minus { p.lacks(what) }
             return .Keep
         }
@@ -516,10 +516,10 @@ priv fn Parser.mapped(mut p: Parser) -> u32 fails { Syntax } {
     p.expect(.LBracket, "[")
     let at = p.pos
     let name = p.ident()
-    p.expect_word("in")
+    p.expect_word(.In)
     let bound = p.type_expr()?
     let param = p.finish(at, .TypeParam { name, bound: .Some(bound), fallback: .None, is_const: false, is_out: false, is_in: false })
-    let renamed: Option<u32> = if p.eat_word("as") { .Some(p.type_expr()?) } else { .None }
+    let renamed: Option<u32> = if p.eat_word(.As) { .Some(p.type_expr()?) } else { .None }
     p.expect(.RBracket, "]")
     let opt = p.change(.Question, "?")?
     let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
@@ -594,13 +594,13 @@ pub fn Parser.member(mut p: Parser, named: bool) -> u32 fails { Syntax } {
         let func = p.signature(from, .Type)?
         return p.finish(from, .MCall(func))
     }
-    if p.at_word("new") && (p.peek(1) is .LParen | .Lt) {
+    if p.at_word(.New) && (p.peek(1) is .LParen | .Lt) {
         p.pos += 1
         let func = p.signature(from, .Type)?
         return p.finish(from, .MNew(func))
     }
-    if (p.at_word("get") || p.at_word("set")) && p.modifies() {
-        let is_get = p.at_word("get")
+    if (p.at_word(.Get) || p.at_word(.Set)) && p.modifies() {
+        let is_get = p.at_word(.Get)
         p.pos += 1
         let key = p.prop_key()?
         let func = p.signature(from, .Method)?
