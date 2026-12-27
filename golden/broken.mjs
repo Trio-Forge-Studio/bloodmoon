@@ -28,6 +28,11 @@ import { casesOf, lay, projects } from "./laid.mjs";
 import { random } from "./random.mjs";
 import { refusedCases } from "./refused.mjs";
 
+// The trees of what it breaks are garbage at once. Left to itself, node lets half a gigabyte of them lie, and
+// it only takes a limit when it starts.
+if (process.execArgv.length === 0 && process.execve !== undefined && process.platform !== "win32") {
+	process.execve(process.execPath, [process.execPath, "--no-warnings", "--max-semi-space-size=8", "--max-old-space-size=300", ...process.argv.slice(1)], process.env);
+}
 const args = process.argv.slice(2);
 const option = (name, otherwise) => {
 	const at = args.indexOf(name);
@@ -135,7 +140,7 @@ async function reduce(text, why) {
 		const next = smaller(text);
 		let found;
 		for (let at = 0; at < next.length && found === undefined; at += 150) {
-			const some = next.slice(at, at + 150);
+			const some = next.slice(at, at + 150).map(make => make());
 			const hit = (await culprits(some, w => w === why, SOON, until)).find(([, w]) => w === why);
 			if (hit) found = some[hit[0]];
 		}
@@ -238,8 +243,9 @@ async function reduceProject(program, steps, why) {
 		for (let i = 0; i < now.length; i++) {
 			for (const [f, text] of [...now[i].files]) {
 				if (text === null) continue;
-				for (const t of smaller(text, f.endsWith("x"))) {
+				for (const make of smaller(text, f.endsWith("x"))) {
 					if (Date.now() >= until) break;
+					const t = make();
 					if (await attempt(next => void next[i].files.set(f, t))) {
 						isBetter = true;
 						break;
@@ -251,8 +257,8 @@ async function reduceProject(program, steps, why) {
 	return flat(now);
 }
 
-const fixtures = fs.readdirSync(from ?? golden, { recursive: from !== undefined }).filter(f => /(?<!\.d)\.tsx?$/.test(f) && slashes(f).includes(only)).map(f => ({ name: slashes(f), isTsx: f.endsWith("x"), text: fs.readFileSync(path.join(from ?? golden, f), "utf8") }));
-const cases = from !== undefined ? [] : refusedCases().map(c => ({ name: `${c.file}: ${c.line}`, isTsx: c.file.endsWith("x"), text: c.text })).filter(c => c.name.includes(only));
+const fixtures = fs.readdirSync(from ?? golden, { recursive: from !== undefined }).filter(f => /(?<!\.d)\.tsx?$/.test(f) && slashes(f).includes(only)).map(f => ({ name: slashes(f), isTsx: f.endsWith("x"), get text() { return fs.readFileSync(path.join(from ?? golden, f), "utf8"); } }));
+const cases = from !== undefined ? [] : refusedCases().map(c => ({ name: `${c.file}: ${c.line}`, isTsx: c.file.endsWith("x"), get text() { return c.text; } })).filter(c => c.name.includes(only));
 const [plain, plainCases] = [fixtures, cases].map(list => list.filter(f => !f.isTsx));
 const known = from !== undefined ? [] : projects().filter(p => p.includes(only));
 const shown = text => text.trimEnd().split("\n").map(line => `    ${line}`).join("\n");

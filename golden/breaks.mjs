@@ -40,14 +40,15 @@ function tokens(tree) {
 	visit(tree);
 	return out;
 }
-/** `text` without the node at `i` of a list, and without a comma beside it. */
-function without(text, tree, list, i) {
+/** Where the node at `i` of a list is, from and to, with a comma beside it. */
+function withoutAt(text, tree, list, i) {
 	const start = list[i].getStart(tree);
-	const after = /^\s*,/.exec(text.slice(list[i].end));
-	if (after) return cut(text, start, list[i].end + after[0].length);
-	const before = /,\s*$/.exec(text.slice(0, start));
-	return cut(text, start - (before && i > 0 ? before[0].length : 0), list[i].end);
+	const after = /^\s*,/.exec(text.slice(list[i].end, list[i].end + 40));
+	if (after) return [start, list[i].end + after[0].length];
+	const before = /,\s*$/.exec(text.slice(Math.max(0, start - 40), start));
+	return [start - (before && i > 0 ? before[0].length : 0), list[i].end];
 }
+const without = (text, tree, list, i) => cut(text, ...withoutAt(text, tree, list, i));
 const swapped = (text, [a, b], [c, d]) => text.slice(0, a) + text.slice(c, d) + text.slice(b, c) + text.slice(a, b) + text.slice(d);
 
 /** What a node may do without, with the token before it that goes along. */
@@ -191,35 +192,44 @@ export function broken(chance, text, isTsx = false, other = undefined, isTyped =
 	return [text, done.join(", ")];
 }
 
-/** Smaller texts than `text` that may still go wrong the same way, those that lose the most first. */
+/**
+ * Smaller texts than `text` that may still go wrong the same way, those that lose the most first. Each is a function
+ * that makes it, as there may be thousands.
+ */
 export function smaller(text, isTsx = false) {
-	const out = new Set();
-	const lines = text.split("\n");
+	/** By what is cut: from where, to where, and what comes there. */
+	const cuts = new Map();
+	const add = (from, to, by = "") => void (by.length < to - from && cuts.set(`${from} ${to} ${by}`, [from, to, by]));
+	const lines = [...text.matchAll(/^/gm)].map(m => m.index);
+	lines.push(text.length);
 	for (let size = lines.length >> 1; size >= 1; size >>= 1) {
-		for (let at = 0; at < lines.length; at += size) out.add([...lines.slice(0, at), ...lines.slice(at + size)].join("\n"));
+		for (let at = 0; at + 1 < lines.length; at += size) add(lines[at], lines[Math.min(at + size, lines.length - 1)]);
 	}
-	attempt(() => withoutParts(text, isTsx, out));
-	return [...out].filter(t => t.length < text.length).sort((a, b) => a.length - b.length);
+	const names = new Set();
+	attempt(() => cutParts(text, isTsx, add, names));
+	const all = [...cuts.values()].map(([from, to, by]) => [to - from - by.length, () => cut(text, from, to, by)]);
+	for (const name of names) {
+		const short = "abcdefghijklmnopqrstuvwxyz".split("").find(l => !new RegExp(`\\b${l}\\b`).test(text));
+		if (short) all.push([1, () => text.replaceAll(new RegExp(`\\b${name.replaceAll("$", "\\$")}\\b`, "g"), short)]);
+	}
+	return all.sort((a, b) => b[0] - a[0]).map(([, make]) => make);
 }
 
-/** Puts the texts in `out` that lack a part of the tree of `text`, or have a smaller one for it. */
-function withoutParts(text, isTsx, out) {
+/** Tells `add` of each part of the tree of `text` that can go, or give way to a smaller one, and puts long names in `names`. */
+function cutParts(text, isTsx, add, names) {
 	const tree = parse(text, isTsx);
 	const { nodes, lists } = parts(tree);
-	for (const list of lists) for (let i = 0; i < list.length; i++) out.add(without(text, tree, list, i));
+	for (const list of lists) for (let i = 0; i < list.length; i++) add(...withoutAt(text, tree, list, i));
 	for (const node of nodes) {
 		const start = node.getStart(tree);
-		const before = /(:|=>|=|\bextends|\bin|\belse|\?|!|\.\.\.)\s*$/.exec(text.slice(0, start));
-		out.add(cut(text, start, node.end));
-		if (before) out.add(cut(text, start - before[0].length, node.end));
+		const before = /(:|=>|=|\bextends|\bin|\belse|\?|!|\.\.\.)\s*$/.exec(text.slice(Math.max(0, start - 40), start));
+		add(start, node.end);
+		if (before) add(start - before[0].length, node.end);
 		// A node in the place of the one around it.
-		ts.forEachChild(node, child => void out.add(cut(text, start, node.end, child.getText(tree))));
-		if (ts.isBlock(node)) out.add(cut(text, start, node.end, text.slice(start + 1, node.end - 1)));
-		if (ts.isExpression(node) && node.end - start > 1) out.add(cut(text, start, node.end, "0"));
-		if (ts.isTypeNode(node) && node.end - start > 3) out.add(cut(text, start, node.end, "any"));
-		if (ts.isIdentifier(node) && node.text.length > 2) {
-			const short = "abcdefghijklmnopqrstuvwxyz".split("").find(l => !new RegExp(`\\b${l}\\b`).test(text));
-			if (short) out.add(text.replaceAll(new RegExp(`\\b${node.text.replaceAll("$", "\\$")}\\b`, "g"), short));
-		}
+		ts.forEachChild(node, child => add(start, node.end, child.getText(tree)));
+		if (ts.isBlock(node)) add(start, node.end, text.slice(start + 1, node.end - 1));
+		if (ts.isExpression(node)) add(start, node.end, "0");
+		if (ts.isTypeNode(node)) add(start, node.end, "any");
+		if (ts.isIdentifier(node) && node.text.length > 2) names.add(node.text);
 	}
 }

@@ -13,7 +13,10 @@ export const refusedCases = () => fs.readdirSync(here).filter(f => /\.tsx?$/.tes
 	return text.slice(cut + 7).trimEnd().split("\n").map((line, i) => ({
 		file,
 		line: i + 1,
-		text: `${text.slice(0, cut)}${line.replace(/ \/\/ (missed|differs|wording): .*$/, "").replaceAll("⏎", "\n")}\n`,
+		// Made for who asks: the cases are many, and what they share is long.
+		get text() {
+			return `${text.slice(0, cut)}${line.replace(/ \/\/ (missed|differs|wording): .*$/, "").replaceAll("⏎", "\n")}\n`;
+		},
 		isLowered: / roblox-ts /.test(said[i]),
 	}));
 });
