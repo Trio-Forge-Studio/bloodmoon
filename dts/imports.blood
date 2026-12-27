@@ -195,11 +195,32 @@ pub fn Writer.import_equals(mut w: Writer, a: syntax.Ast, s: u32, name: u32, typ
 /// `import a = b.c;`
 pub fn Writer.import_alias(mut w: Writer, a: syntax.Ast, s: u32, name: u32, target: u32) {
     let at = w.import_equals(a, s, name, false)
-    w.need_entity(a, target)
+    if a.file_of(target) == w.file { w.need_space(a, target) } else { w.need_entity(a, target) }
     w.before(at)
     w.dotted(a, target)
     w.after(a.nodes[target].end)
     w.put(";")
+}
+
+/// Notes the first name of `b.c` behind `import a =`. It names a namespace there, also one that holds only types and is no
+/// value, and whatever else has the name.
+priv fn Writer.need_space(mut w: Writer, a: syntax.Ast, target: u32) {
+    let first = first_name(a, target)
+    let .Ident(name) = a.nodes[first].data else { return }
+    let i = w.bodies.len()
+    while i > 0 {
+        i -= 1
+        for s in a.children(w.bodies[i]) {
+            let near = match a.nodes[s].data {
+                .Namespace { name: n, .. } | .Enum { name: n, .. } | .ImportAlias { name: n, .. } | .ImportRequire { name: n, .. } => n
+                _ => continue
+            }
+            let sym = w.c.b.of[near]
+            if sym != check.NO_SYM && w.c.b.syms[sym].name == name && w.c.b.through(sym, .Space) is .Some(_) { return w.need(a, sym) }
+        }
+        if w.c.b.member_of(w.spaces[i], name, .Space) is .Some(sym) { return w.need(a, sym) }
+    }
+    w.need(a, w.c.b.files[w.file].look(name, .Space) ?? check.NO_SYM)
 }
 
 /// `import a = require("b");`
