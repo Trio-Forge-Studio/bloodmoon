@@ -66,7 +66,8 @@ export async function ofProject(config, { each = false, files = [] } = {}) {
 		const { file, ...error } = JSON.parse(line);
 		(said[file] ??= []).push(error);
 	}
-	if ((await status) !== 0 || !ended) throw new Error(`oracle-7/types.mjs stopped: ${wrong}`);
+	const code = await status;
+	if (code !== 0 || !ended) throw Object.assign(new Error(`oracle-7/types.mjs stopped: ${wrong}`), { unreadable: code === 3 });
 	for (const name in said) said[name].sort((a, b) => a.start - b.start || a.length - b.length);
 	return said;
 }
@@ -78,7 +79,7 @@ export function forStock(config, said) {
 }
 
 /**
- * The file for SEVEN of the project of `config`, or nothing when 7.1.2 cannot read its settings. `about` is all that the project is made
+ * The file for SEVEN of the project of `config`, or nothing when its settings cannot be read. `about` is all that the project is made
  * of besides its own folder: with the files there it tells whether what was said before still holds.
  */
 export async function errorsOf(config, about = "") {
@@ -90,7 +91,10 @@ export async function errorsOf(config, about = "") {
 	}
 	const kept = path.join(work, "projects", `${hash.digest("hex")}.json`);
 	if (!fs.existsSync(kept)) {
-		const said = await ofProject(config).catch(() => undefined);
+		// Any other stop says nothing of the project, and must not be kept as if it did.
+		const said = await ofProject(config).catch(error => {
+			if (!error.unreadable) throw error;
+		});
 		fs.mkdirSync(path.dirname(kept), { recursive: true });
 		fs.writeFileSync(kept, said ? forStock(config, said) : "");
 	}

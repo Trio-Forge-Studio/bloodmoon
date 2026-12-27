@@ -115,7 +115,16 @@ const old = (ts, { program, checker }, all, only) => {
 /** The text of an error of 7 with what explains it, laid out as `flattenDiagnosticMessageText` does. */
 const whole = (d, depth = 0) => [`${"  ".repeat(depth)}${d.text}`, ...(d.messageChain ?? []).map(m => whole(m, depth + 1))].join("\n");
 
-const forSeven = version === "7" ? translated(five, config) : undefined;
+/** The settings for 7. When nobody can read those of the project it ends with 3, by which `ofProject` knows this from a stop of 7.1.2. */
+const readable = () => {
+	try {
+		return translated(five, config);
+	} catch (error) {
+		console.error(`settings: ${flat(error.message)}`);
+		process.exit(3);
+	}
+};
+const forSeven = version === "7" ? readable() : undefined;
 for (const n of forSeven?.notes ?? []) console.error(`settings: ${n}`);
 /** The settings with only these files, or all. */
 const having = (json, file) => (file ? JSON.stringify({ ...JSON.parse(json), files: [`./${path.posix.relative(dir, file)}`] }) : json);
