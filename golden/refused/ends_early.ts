@@ -5,3 +5,6 @@ interface I { [k: n
 interface I { [k: number
 class A { [k: string
 type T = { [k: 0
+const b = (x: TemplateStringsArray) => 1; const a = b`
+const a = 1; const b = (x: TemplateStringsArray, y: number) => 1; const c = b`x${a}
+const a = 1; const b = (x: TemplateStringsArray, y: number) => 1; const c = b`x${

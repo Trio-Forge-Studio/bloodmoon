@@ -5,6 +5,14 @@ import { createRequire } from "node:module";
 const ts = createRequire(path.join(import.meta.dirname, "../oracle/package.json"))("typescript");
 
 const parse = (text, isTsx) => ts.createSourceFile(isTsx ? "a.tsx" : "a.ts", text, ts.ScriptTarget.ESNext, true);
+/** What `make` gives, or nothing for a text that TypeScript itself fails on: nested too deep for it, or too broken. */
+const attempt = make => {
+	try {
+		return make();
+	} catch {
+		return undefined;
+	}
+};
 const cut = (text, from, to, by = "") => text.slice(0, from) + by + text.slice(to);
 
 /** Every node of a tree that says something, and every list of nodes in it, each with its tree. */
@@ -125,8 +133,10 @@ export function broken(chance, text, isTsx = false, other = undefined) {
 	const done = [];
 	for (let n = 1 + chance.below(4), tries = 0; n > 0 && tries < 20; tries++) {
 		const name = chance.pick(names);
-		const tree = parse(text, isTsx);
-		const next = all[name](text, tree, parts(tree));
+		const next = attempt(() => {
+			const tree = parse(text, isTsx);
+			return all[name](text, tree, parts(tree));
+		});
 		if (next === undefined || next === text) continue;
 		text = next;
 		done.push(name);
@@ -142,6 +152,12 @@ export function smaller(text, isTsx = false) {
 	for (let size = lines.length >> 1; size >= 1; size >>= 1) {
 		for (let at = 0; at < lines.length; at += size) out.add([...lines.slice(0, at), ...lines.slice(at + size)].join("\n"));
 	}
+	attempt(() => withoutParts(text, isTsx, out));
+	return [...out].filter(t => t.length < text.length).sort((a, b) => a.length - b.length);
+}
+
+/** Puts the texts in `out` that lack a part of the tree of `text`, or have a smaller one for it. */
+function withoutParts(text, isTsx, out) {
 	const tree = parse(text, isTsx);
 	const { nodes, lists } = parts(tree);
 	for (const list of lists) for (let i = 0; i < list.length; i++) out.add(without(text, tree, list, i));
@@ -160,5 +176,4 @@ export function smaller(text, isTsx = false) {
 			if (short) out.add(text.replaceAll(new RegExp(`\\b${node.text.replaceAll("$", "\\$")}\\b`, "g"), short));
 		}
 	}
-	return [...out].filter(t => t.length < text.length).sort((a, b) => a.length - b.length);
 }

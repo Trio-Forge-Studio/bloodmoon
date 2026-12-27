@@ -1,10 +1,12 @@
-// node golden/broken.mjs EXE [--seed N|new] [--rounds N] [--files N] [--projects N] [--only TEXT] [--memory MB] [--seconds N] [--whole]
+// node golden/broken.mjs EXE [--seed N|new] [--rounds N] [--files N] [--projects N] [--only TEXT] [--from DIR] [--memory MB] [--seconds N] [--whole]
 // Looks for broken programs on which the compiler EXE dies. It always has to end by itself, with an answer.
 // Each round breaks programs at random, in one to four places, as `breaks.mjs` says:
 // - `--files` of the fixtures of `golden/` and the cases of `golden/refused`, 60 if nothing is said. One start
 //   compiles them all, each on its own, with `--batch`;
-// - `--projects` of `golden/projects`, 2 if nothing is said, or one of its cases, or a program of ten fixtures. A file may
-//   go too. Each is built on one to three cores, broken again, and built once more over the same output.
+// - `--projects` of `golden/projects`, 2 if nothing is said, or one of its cases, or a program of thirty fixtures and
+//   cases, which writes declarations as often as not. A file may go too. Each is built on one to three cores, broken again, and built once more over the same output.
+// With `--from`, the files broken are those of a folder of any TypeScript, such as the tests of TypeScript itself
+// that `typescript.mjs` fetches.
 // A find is only an end that is no answer, more than `--seconds` (60), or more than `--memory` (4000), which Windows
 // does not limit. What the errors say is not looked at.
 //
@@ -33,6 +35,7 @@ const rounds = Number(option("--rounds", "10"));
 const many = Number(option("--files", "60"));
 const few = Number(option("--projects", "2"));
 const only = option("--only", "");
+const from = option("--from", undefined);
 const memory = Number(option("--memory", "4000"));
 const seconds = Number(option("--seconds", "60"));
 const whole = args.includes("--whole") && args.splice(args.indexOf("--whole"), 1).length > 0;
@@ -162,6 +165,7 @@ function settle(program) {
 	fs.mkdirSync(path.join(site, "node_modules/@rbxts"), { recursive: true });
 	for (const p of ["types", "compiler-types"]) fs.symlinkSync(fs.realpathSync(path.join(oracle, "node_modules/@rbxts", p)), path.join(site, "node_modules/@rbxts", p), "junction");
 	for (const f of ["tsconfig.json", "default.project.json", "package.json"]) fs.copyFileSync(path.join(oracle, f), path.join(site, f));
+	if (program.declares) put("tsconfig.json", fs.readFileSync(path.join(oracle, "tsconfig.json"), "utf8").replace('"strict": true', '"strict": true,\n\t\t"declaration": true'));
 	for (const [f, text] of program.files) put(f, text);
 	return { args: [], env: "" };
 }
@@ -228,10 +232,10 @@ async function reduceProject(program, steps, why) {
 	return flat(now);
 }
 
-const fixtures = fs.readdirSync(golden).filter(f => /(?<!\.d)\.tsx?$/.test(f)).map(f => ({ name: f, isTsx: f.endsWith("x"), text: fs.readFileSync(path.join(golden, f), "utf8") })).filter(f => f.name.includes(only));
-const cases = refusedCases().map(c => ({ name: `${c.file}: ${c.line}`, isTsx: c.file.endsWith("x"), text: c.text })).filter(c => c.name.includes(only));
+const fixtures = fs.readdirSync(from ?? golden, { recursive: from !== undefined }).filter(f => /(?<!\.d)\.tsx?$/.test(f) && slashes(f).includes(only)).map(f => ({ name: slashes(f), isTsx: f.endsWith("x"), text: fs.readFileSync(path.join(from ?? golden, f), "utf8") }));
+const cases = from !== undefined ? [] : refusedCases().map(c => ({ name: `${c.file}: ${c.line}`, isTsx: c.file.endsWith("x"), text: c.text })).filter(c => c.name.includes(only));
 const [plain, plainCases] = [fixtures, cases].map(list => list.filter(f => !f.isTsx));
-const known = projects().filter(p => p.includes(only));
+const known = from !== undefined ? [] : projects().filter(p => p.includes(only));
 const shown = text => text.trimEnd().split("\n").map(line => `    ${line}`).join("\n");
 
 /** By place: how many finds there were. */
@@ -264,11 +268,11 @@ for (let round = seed; round < seed + rounds; round++) {
 		}
 	}
 	for (let i = 0; i < few && known.length + fixtures.length > 0; i++) {
-		const isMade = known.length === 0 || (fixtures.length > 0 && below(4) === 0);
+		const isMade = known.length === 0 || (fixtures.length > 0 && below(3) > 0);
 		const name = isMade ? undefined : pick(known);
 		const its = isMade ? [] : casesOf(name).filter(([title]) => !title.endsWith(process.platform === "win32" ? ", on Linux" : ", on Windows"));
 		const [title, extra] = its.length > 0 && below(3) > 0 ? pick(its) : ["", []];
-		const program = isMade ? { files: Array.from({ length: 10 }, () => pick(fixtures)).map(f => [`src/${f.name}`, f.text]) } : { name, extra };
+		const program = isMade ? { declares: below(2) === 0, files: Array.from({ length: 30 }, (_, n) => [n, pick(cases.length > 0 && below(3) > 0 ? cases : fixtures)]).map(([n, f]) => [`src/f${n}.${f.isTsx ? "tsx" : "ts"}`, f.text]) } : { name, extra };
 		settle(program);
 		const now = sources(site);
 		if (now.size === 0) continue;
@@ -276,7 +280,7 @@ for (let round = seed; round < seed + rounds; round++) {
 		const said = [];
 		for (let n = 0; n < 2; n++) {
 			const files = new Map();
-			for (let k = 1 + below(3); k > 0; k--) {
+			for (let k = 1 + below(isMade ? 12 : 3); k > 0; k--) {
 				const f = pick([...now.keys()]);
 				if (now.get(f) === null) continue;
 				const [text, what] = below(8) === 0 ? [null, "gone"] : broken(chance, now.get(f), f.endsWith("x"), () => now.get(pick([...now.keys()])) ?? "");
@@ -289,7 +293,7 @@ for (let round = seed; round < seed + rounds; round++) {
 		programs += steps.length;
 		const [why, at] = await play(program, steps);
 		if (why === undefined) continue;
-		await note(why, `seed ${round}, project ${name ?? "of fixtures"}${title && ` with the case "${title}"`}, build ${at + 1} with ${said.join("; ")}`, async () => {
+		await note(why, `seed ${round}, project ${name ?? (program.declares ? "of fixtures, with declarations" : "of fixtures")}${title && ` with the case "${title}"`}, build ${at + 1} with ${said.join("; ")}`, async () => {
 			const small = await reduceProject(program, steps.slice(0, at + 1), why);
 			if (small === undefined) return "  but not when it is built again";
 			return small.map((s, n) => `  build ${n + 1}, --cores ${s.cores}\n${s.files.map(([f, t]) => `    --- ${f}${t === null ? " is gone" : `\n${shown(t)}`}`).join("\n")}`).join("\n");
