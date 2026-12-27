@@ -1,0 +1,43 @@
+// Translated from TypeScript's binder.ts and checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// `export default function` may have overloads without giving a name. To TypeScript all that a module declares
+// as its default is one symbol, whatever it is called there.
+
+/// The function that `out` has as the default already, when it is declared there.
+priv fn Bound.default_func(b: Bound, a: syntax.Ast, out: Exports) -> Option<u32> {
+    let .Some(at) = out.at("default") else { return .None }
+    let e: view Export = out.list[at]
+    if e.from is .Some(_) || e.value == NO_SYM || !(a.nodes[e.node].data is .Func { .. }) { return .None }
+    .Some(e.value)
+}
+
+/// Whether the function `s`, which has no name, is one more declaration of the default in `out`.
+pub fn Bound.joins_default(mut b: Bound, a: syntax.Ast, s: u32, out: Exports) -> bool {
+    let .Some(sym) = b.default_func(a, out) else { return false }
+    let first = b.syms[sym].decls[0]
+    if a.nodes[first].data is .Func { name: .Some(_), .. } {
+        // The name is of that one alone, which then lacks its implementation.
+        if !is_overload(a, first) && !is_overload(a, s) { return false }
+        let _ = b.unnamed(s, .Func)
+        return true
+    }
+    b.syms[sym].decls.push(s)
+    b.of[s] = sym
+    let whole = [d for d in b.syms[sym].decls if !is_overload(a, d)]
+    if whole.len() > 1 {
+        for d in whole { b.report_once(d, 2323, "Cannot redeclare exported variable 'default'.") }
+    }
+    true
+}
+
+/// Whether the function `s`, which has a name, is the implementation of a default in `out` that has none.
+pub fn Bound.names_default(mut b: Bound, a: syntax.Ast, s: u32, out: Exports) -> bool {
+    if !(a.nodes[s].data is .Func { .. }) { return false }
+    let .Some(sym) = b.default_func(a, out) else { return false }
+    let decls = b.syms[sym].decls.clone()
+    if a.nodes[decls[0]].data is .Func { name: .Some(_), .. } || decls.any({ d => !is_overload(a, d) }) { return false }
+    // Its own name goes on meaning it alone.
+    b.syms[sym].decls.push(s)
+    true
+}
