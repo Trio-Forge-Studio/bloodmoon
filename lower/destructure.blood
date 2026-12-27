@@ -3,11 +3,19 @@ namespace lower
 // Taking values apart: `const [a, b] = x`, `[a, b] = x`, `({ a } = x)`, and the same in
 // parameters and loops. The value is always worked out before the places that take it.
 
+/// What `whole` has under the `key` of a declared pattern, before a default stands in for it.
+priv fn Lower.held_member(mut l: Lower, a: syntax.Ast, key: u32, whole: u32) -> Option<u32> {
+    if !(a.nodes[a.parent(key)].data is .PatItem { .. }) { return .None }
+    let .Some(name) = l.c.key_name(a, key) else { return .None }
+    let .Some(p) = l.c.prop(a, whole, name) else { return .None }
+    .Some(l.c.non_null(l.c.read_type(p)))
+}
+
 /// `from.a`, or `from[a]` for a key that is not a plain name. `keys` gets the key.
 priv fn Lower.read_key(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, whole: u32, key: u32, held: u32, from: luau.Expr, mut keys: Vec<luau.Expr>) -> luau.Expr {
     // roblox-ts sees no type at the name before a `:` in a declaration.
     let renamed = a.nodes[a.parent(key)].data is .PatItem { key: .Some(_), .. }
-    if !renamed && l.takes_self(a, key, held) { l.refuse(key, rbxts.NO_INDEX_WITHOUT_CALL) } else { l.check_taken(a, key, held, whole) }
+    if !renamed && l.takes_self(a, key, held) { l.refuse(key, rbxts.NO_INDEX_WITHOUT_CALL) } else { l.check_taken(a, key, l.held_member(a, key, whole) ?? held, whole) }
     l.no_length(a, key, whole)
     if a.is_private_name(key) {
         l.refuse(key, rbxts.NO_PRIVATE_IDENTIFIER)
