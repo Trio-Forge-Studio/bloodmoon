@@ -159,6 +159,9 @@ Straight from `bloodmoon`: `is<T>(value)`, `toBuffer<T>(value)`, `fromBuffer<T>(
 - `bloodmoon/maths`: `roundTo`, `moveTowards` and `damp`, whole. The last two can only be called, as the compiler takes another function for
   another type, and a value of type `any` is an error there.
 - `bloodmoon/maths/spline/catmull-rom`, `…/bezier` and `…/rounded`, and the curves they give, whole.
+- `bloodmoon/networking`: `toServer`, `toClient`, `request`, `onRefused` and all methods of what they give. A message is made in a `const` at the
+  top of a file, or in a field of an object there; elsewhere it is an error. So is a type with something that cannot be sent, such as a function. Not
+  supported, and only said on the server while the game runs: messages in a script of an `Actor`.
 
 ## Known differences
 

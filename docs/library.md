@@ -341,42 +341,75 @@ enemies.on(list => list.forEach(draw));
 // server
 shoot.on((player, { target, aim }) => …);
 buy.answer((player, { item }) => sell(player, item));
-enemies.sendAll(list);     // also send(player, list)
+enemies.sendAll(list);     // also send(player, list), send([one, two], list) and sendExcept(player, list)
+onRefused((player, reason, message) => …);
 ```
 
-The compiler writes how each message is packed, and how it is read and checked. For `shoot`, shortened:
+`on` returns a function that stops listening. A message without a value is `toServer()`, and `ready.send()` sends it.
+
+**Where a message is made:** in a `const` at the top of a file, by itself or in an object written there, as in
+`export const net = { shoot: toServer<Shot>(), … }`. In a function, a loop, a condition or a `let` it is an error: the two sides
+could not know that they mean the same one.
+
+The compiler writes how each message is packed, and how it is read and checked. This is all of `shoot`:
 
 ```lua
-local function write(value)
-	local target, aim = value.target, value.aim
-	if target % 1 ~= 0 or target < 0 or target > 65535 then
-		error(`target: {target} does not fit in u16`, 2)
+local function writeShoot(out, at, shoot, level)
+	local aim, target = shoot.aim, shoot.target
+	local aimX, aimY, aimZ = aim.X, aim.Y, aim.Z
+	if (aimX + aimY + aimZ) * 0 ~= 0 then
+		error(`aim: {aim} is not finite`, level)
 	end
-	local at = room(15)
-	buffer.writeu8(out, at, 1)                 -- which message it is
-	buffer.writeu16(out, at + 1, target)
-	buffer.writef32(out, at + 3, aim.X)        -- then aim.Y and aim.Z
+	if target % 1 ~= 0 or target < 0 or target > 65535 then
+		error(`target: {target} does not fit in u16`, level)
+	end
+	buffer.writef32(out, at, aimX)
+	buffer.writef32(out, at + 4, aimY)
+	buffer.writef32(out, at + 8, aimZ)
+	buffer.writeu16(out, at + 12, target)
+	return at + 14
 end
-
-local function read(b, at, len)
-	if at + 14 > len then bad("too short") end
-	local x, y, z = buffer.readf32(b, at + 2), …
-	if x - x ~= 0 or … then bad("not a finite number") end
-	return { target = buffer.readu16(b, at), aim = Vector3.new(x, y, z) }, at + 14
+local function readShoot(data, at)
+	local len = buffer.len(data)
+	if at + 14 > len then
+		return nil, "too short"
+	end
+	local aimX, aimY, aimZ = buffer.readf32(data, at), buffer.readf32(data, at + 4), buffer.readf32(data, at + 8)
+	if (aimX + aimY + aimZ) * 0 ~= 0 then
+		return nil, "aim: not finite"
+	end
+	local target = buffer.readu16(data, at + 12)
+	return at + 14, {
+		aim = Vector3.new(aimX, aimY, aimZ),
+		target = target,
+	}
 end
+local shoot = networking.toServer("shared/net.shoot", 14, writeShoot, readShoot, {
+	perSecond = 20,
+})
 ```
+
+The calls stay calls: `shoot.send(value)` is `networking.send(shoot, value)`. What puts the messages of a frame together is in the library's file,
+and of that a game gets only the functions it uses.
 
 ### What it does
 
 - **One call for each frame.** All messages of a frame travel in one buffer, in the order they were sent. Roblox
-  limits how often a client may call, so ten calls for ten messages would soon be too many.
+  limits how often a client may call, so ten calls for ten messages would soon be too many. The server makes one call for everybody, or one
+  for each player in a frame where they do not all get the same.
+- **Nothing is lost at the start.** Messages wait until somebody listens, at most 1,000 from each player, and a client keeps its own until it
+  has found the server's remote. Unreliable messages do not wait.
+- **Listeners run apart:** one that fails or yields does not stop the others.
 - **The size is in the type.** `number` takes 8 bytes, `u8` one, `u16` two, `f32` four. To TypeScript they are all
   ordinary numbers. `Between<u8, 0, 100>` also checks the range.
 - **A value that does not fit is an error where it is sent,** and nothing of that message goes out.
-- **Requests** have a time limit, 10 seconds if you say nothing. The promise is rejected with the reason: no answer in
-  time, too many, or an error on the server. Only clients ask: a cheater need never answer a server.
-- **Unreliable messages** are kept under the 1,000 bytes above which Roblox drops them. One that cannot fit is an error.
-- **Instances** go beside the buffer, as Roblox requires, and their class is checked.
+- **Requests** have a time limit, 10 seconds if you say nothing, or what `timeout` says. The promise is rejected with a string, the reason: no
+  answer in time, too many, or an error on the server, which writes the error to its own output. Only clients ask: a cheater need never answer a
+  server. The function that answers may be `async`.
+- **Unreliable messages** are kept under the 1,000 bytes above which Roblox drops them: a call has 980 bytes of ours at most, and an instance counts
+  as 10. What a frame has beyond that goes in further calls. One that cannot fit is an error. We could not measure what Roblox adds.
+- **Instances** go beside the buffer, as Roblox requires, and their class is checked. One that is missing drops only its own message, as an
+  honest server can name a part that a player has not loaded.
 - **Something that cannot be sent,** such as a function, is a compile error.
 
 ### Against a cheater
@@ -387,10 +420,14 @@ end
 | `NaN` or infinity, also inside a `Vector3` | Dropped, unless the type is `AnyNumber` |
 | A list that claims more entries than there are bytes | Dropped before a table is made for it |
 | A text or list longer than 1,000, or than `Max<Array<T>, 20>` says | Dropped |
-| More than `perSecond` | Dropped. Each player is counted alone |
+| Something beside the buffer that is no instance, or one of another class | That message is dropped |
+| More than `perSecond` | What is too many is dropped. Each player is counted alone |
 
-One bad message drops all that came in the same call. Nobody is kicked: `onRefused((player, reason) => …)` tells the game,
-and the game decides.
+One bad message drops all that came in the same call. The last two rows are not bad in that sense: an honest player can cause them, so the rest
+of the call is kept. Nobody is kicked: `onRefused((player, reason, message) => …)` tells the game, and the game decides.
+
+`perSecond: 20` lets 20 come at once, and 20 more in each second after that. So a player whose connection hangs for a second loses nothing.
+A message without `perSecond` has no limit.
 
 No library can check the rules of the game. `{ damage: 255 }` is a good `u8`, so let the client say where it aimed,
 and work out the damage on the server.
@@ -398,17 +435,17 @@ and work out the damage on the server.
 ### Compared with others
 
 Bytes of content, and calls of a remote in brackets. We ran each library in Lune 0.11.2 with stand-ins for Roblox, not in Roblox
-itself. Ours is a trial written by hand, as the compiler would write it.
+itself. Ours is what the compiler writes.
 
 | Message | RemoteEvent, Flamework 1.3.2 | Tether 1.4.21 | ByteNet 0.4.3 | Zap 0.6.29, Blink 0.18.9 | Ours |
 |---|---|---|---|---|---|
 | `shoot` | tables (1) | 15 (1) | 15 (1) | 15 (1) | 15 (1) |
 | `item`, one of three | tables (1) | 2 (1) | 6 (1) | 2 (1) | 2 (1) |
-| 20 `enemies` to everyone | tables (1) | 305 (1) | 303 (1) | 303 (1 for each player) | 303 (1) |
-| An 8-letter name with the note "hey" | tables (1) | 21 (1) | 17 (1) | 17 (1) | 17 (1) |
+| 20 `enemies` to everyone | tables (1) | 305 (1) | 303 (1) | 303 (1 for each player) | 302 (1) |
+| An 8-letter name with the note "hey" | tables (1) | 21 (1) | 17 (1) | 17 (1) | 15 (1) |
 | Ten `shoot` in one frame | tables (10) | 150 (1) | 150 (1) | 150 (1) | 150 (1) |
 
-- **Ours is not smaller than the best of them.** Zap, Blink and ByteNet reach the same sizes. What we would add is that
+- **Ours is hardly smaller than the best of them.** A length below 255 takes us one byte, and them two; the rest is the same. What we add is that
   a message is a plain TypeScript type. Zap and Blink have a language of their own for messages, and a generator to run.
 - **Flamework** has the requests that ours follow. It sends whole tables, one call for each message.
 - **Tether** is the closest in how it reads. It sends one or two buffers for each message, with some text beside them.
@@ -418,7 +455,17 @@ itself. Ours is a trial written by hand, as the compiler would write it.
 
 A client gets its code from the server it joins, so both normally have the same messages. They can differ in Studio, when only a part
 was synced. The name of the remote therefore holds a short code made from all messages: if it differs, the client
-says so in the output after a few seconds, and never reads one message as another. The same source always gives the same code.
+says so in the output after five seconds, and never reads one message as another. The same source always gives the same code.
+
+**How both sides agree.** The end of each build writes the names of all messages into `include/bloodmoon/networking`, sorted, with the code. A name
+is the file and the constant, such as `shared/net.shoot`, and the number of a message is its place in that list. So nothing depends on which file a
+side loads first, or on whether it loads all of them. A message whose file is not loaded yet waits up to ten seconds, and all behind it with it.
+
+The server makes the remote, a `RemoteEvent` in `ReplicatedStorage` with an `UnreliableRemoteEvent` inside, when it loads its first message.
+While the game does not run, as in a story, none is made and nothing is sent.
+
+**Not supported: messages in a script of an `Actor`.** Such a script has a library of its own, beside the one of the game. On the server that is an
+error. On a client the library cannot tell, and both would get every message.
 
 ## `is`, `toBuffer`, `fromBuffer` and `isBufferOf`
 

@@ -1,0 +1,92 @@
+namespace bloodmoon
+
+const NETWORKING: str = "$HOME/include/bloodmoon/networking/init.luau"
+
+/// What a build says of a game whose file `src/net.ts` is `text`, and that file's Luau with the library's file.
+priv fn networked(shared: syntax.Ast, declared: Vec<(str, str)>, text: str) -> (str, str, str) needs { std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.MemFs } {
+        lay()?
+        write_at("$HOME/node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"${kit.VERSION}\" }")?
+        for (path, types) in declared { write_at("$HOME/node_modules/bloodmoon/$path", types)? }
+        write_at("$HOME/src/net.ts", "import { onRefused, request, toClient, toServer } from \"bloodmoon/networking\";\n$text\n")?
+        let said = again(shared).text.replace("$HOME/", "")
+        let made = if std.sys.Fs.exists("$HOME/out/net.luau")? { out_of("net")? } else { "" }
+        (move said, move made, if std.sys.Fs.exists(NETWORKING)? { std.sys.Fs.read_text(NETWORKING)? } else { "" })
+    }
+}
+
+test "a message has the name of its file and constant, and the game's file lists it" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let text = "export const ready = toServer({ perSecond: 1 });\nexport const stop = (toClient());\nconst net = { \"a.b\": { again: request() } } as const;\nexport { net };\n"
+        let (said, made, library) = networked(shared, declared, "${text}ready.send();\nstop.sendAll();\nstop.send([]);\nconst halt = stop.on(() => {});\nhalt();\nonRefused(() => {});")?
+        assert said == ""
+        assert made.contains("local ready = networking.toServer(\"net.ready\", nil, nil, nil, {\n\tperSecond = 1,\n})\nlocal stop = (networking.toClient(\"net.stop\"))\n")
+        assert made.contains("again = networking.request(\"net.net/a%2eb/again\", TS.Promise)")
+        assert made.contains("networking.send(ready)\nnetworking.sendAll(stop)\nnetworking.sendTo(stop, {})\nlocal halt = networking.on(stop, function() end)\nhalt()\n")
+        assert library.contains("\", {\n\t\t\"net.net/a%2eb/again\",\n\t\t\"net.ready\",\n\t\t\"net.stop\",\n\t}\nend\n")
+        assert !library.contains("local function answer(") && library.contains("local function sendTo(")
+    }
+}
+
+test "a message that client and server could not know by one name is refused at its place" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        for (wrong, at) in [
+            ("export let ready = toServer();", "2:20"),
+            ("export function make() { return toServer(); }", "2:33"),
+            ("for (const i of [1, 2]) { const ready = toServer(); print(i, ready); }", "2:41"),
+            ("export const all = [toServer()];", "2:21"),
+            ("export const one = os.clock() > 1 ? toServer() : undefined;", "2:37"),
+            ("const key: string = \"a\";\nexport const net = { [key]: toServer() };", "3:29"),
+            ("export class Net { static readonly ready = toServer(); }", "2:44"),
+            ("toServer();", "2:1"),
+            ("{ const ready = toServer(); print(ready); }", "2:17"),
+        ] {
+            let said = networked(shared, declared, wrong)?.0
+            assert said.contains("src/net.ts:$at") && said.contains("`toServer` can only be called for a `const` at the top of a file")
+        }
+        assert networked(shared, declared, "export const make = toServer;")?.0.contains("`toServer` of `bloodmoon/networking` can only be called")
+    }
+}
+
+test "projects that refer to each other do not have two messages of one name" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        write_at("$HOME/node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"${kit.VERSION}\" }")?
+        for (path, types) in declared { write_at("$HOME/node_modules/bloodmoon/$path", types)? }
+        write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS }, \"include\": [\"src\"], \"references\": [{ \"path\": \"shared\" }] }")?
+        write_at("$HOME/shared/tsconfig.json", "{ \"compilerOptions\": { ${OPTIONS.replace("node_modules", "../node_modules")}, \"composite\": true, \"declaration\": true }, \"include\": [\"src\"] }")?
+        write_at("$HOME/default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" }, \"Shared\": { \"$$path\": \"shared/out\" } } } }")?
+        write_at("$HOME/shared/src/net.ts", "import { toServer } from \"bloodmoon/networking\";\nexport const ready = toServer();\n")?
+        write_at("$HOME/src/net.ts", "import { toServer } from \"bloodmoon/networking\";\nexport const ready = toServer();\n")?
+        let said = again(shared).text.replace("$HOME/", "")
+        assert said.contains("shared/src/net.ts and src/net.ts both make the message `net.ready`")
+        write_at("$HOME/src/net.ts", "import { toServer } from \"bloodmoon/networking\";\nexport const go = toServer();\n")?
+        assert again(shared).text == ""
+        assert std.sys.Fs.read_text(NETWORKING)?.contains("\", {\n\t\t\"net.go\",\n\t\t\"net.ready\",\n\t}\nend\n")
+    }
+}
+
+test "what a message cannot have is refused where its type is written" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        for (wrong, at) in [
+            ("export const bad = toServer<() => void>();", "2:29"),
+            ("export const bad = toClient<{ a: { run: () => void } }>();", "2:29"),
+            ("export const bad = request<string, { t: thread }>();", "2:36"),
+            ("export const bad = toServer<unknown>();", "2:29"),
+        ] {
+            let said = networked(shared, declared, wrong)?.0
+            assert said.contains("src/net.ts:$at") && said.contains("A message cannot have")
+        }
+        // An instance goes beside the buffer, and a list has at most 1,000 entries unless its type says otherwise.
+        let made = networked(shared, declared, "export const good = toServer<{ part: BasePart; ids: Array<number> }>();")?
+        assert made.0 == "" && made.1.contains("table.insert(beside, ") && made.1.contains("1000")
+    }
+}
