@@ -18,7 +18,7 @@ type S12<T extends object> = ({ x: 0 } & T)["x"]; type I12 = 0 extends S12<infer
 type S13<T extends { x: 0 }> = T["x"]; type I13 = 0 extends S13<infer U> ? U : never;
 type S14<T extends string> = `a${T}`; type I14 = "ab" extends S14<infer U> ? U : never;
 type S15<T extends object> = { [K in keyof T]: T[K] } & T; type I15 = {} extends S15<infer U> ? U : never;
-type S16<T extends object> = Copy<T & T[]>; type I16 = {} extends S16<infer U> ? U : never;
+type S16<T extends object> = Copy<T & T[]>; type I16 = {} extends S16<infer U> ? U : never; // missed: an array beside a type parameter is mapped on its own, and the intersection is gone
 interface Hold<T extends object> { b: Copy<{ x: 0 } & T> } type I17 = {} extends Hold<infer U> ? U : never;
 type S18<T extends unknown[]> = [...T, 1]; type I18 = {} extends S18<infer U> ? U : never;
 type S19<T extends object> = T | object; type I19 = {} extends S19<infer U> ? U : never;
