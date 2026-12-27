@@ -162,15 +162,10 @@ surprising, Bloodmoon does the same, since its output is defined as roblox-ts's.
 exceptions are a few programs on which roblox-ts crashes or writes Luau that does not load;
 Bloodmoon refuses those.
 
-- To be fixed: in a `.d.ts` file, a union nobody wrote can have its members in another order.
-  TypeScript puts them in the order it first met each type anywhere in the program, and Bloodmoon
-  still meets a few at another moment, mostly those of the `@rbxts/types` library. The members are
-  the same, and so is what the type means. `node oracle/order.mjs --compare` counts such unions and
-  names the first moment where the two part.
-- To be fixed with it: that order can reach the Luau of another project through Flamework, which
-  writes a guard from the members of a union as it meets them: `t.literalList({ "try", "catch" })`
-  or `t.union(...)`. A guard made from the `.d.ts` file of a package that Bloodmoon built can then
-  list them in another order. It accepts the same values.
+- On purpose: the members of a union have the fixed order of TypeScript 7.1, where roblox-ts on TypeScript 5.9.3 has the order in
+  which it met the types. It shows in messages, in `.d.ts` files, and in the lists and guards that Flamework writes. The members are
+  the same, and so is what the type means. For packed data it matters:
+  [`flamework.md`](flamework.md#the-order-of-lists) says how.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
@@ -236,11 +231,10 @@ Bloodmoon refuses those.
   `--watch`. Bloodmoon knows which files settled such an order, and makes every file again when two of them change places. The
   imports that Flamework adds count as well.
 
-## After 0.1.0-alpha.8: TypeScript 7.1
+## TypeScript 7.1
 
-Bloodmoon will then judge as TypeScript 7.1.2 does, and write the Luau that roblox-ts writes on TypeScript 6.0.3, the last
-one it can run on. Until then nothing of this holds, and TypeScript 5.9.3 decides. These are the places where Bloodmoon will
-not follow 7.1.2, on purpose:
+Up to 0.1.0-alpha.8 Bloodmoon follows TypeScript 5.9.3. A later version finds the errors of TypeScript 7.1.2, and writes the Luau that
+roblox-ts writes on TypeScript 6.0.3, the last one it can run on. These are the places where it does not follow 7.1.2, on purpose:
 
 - **Settings**: those that roblox-ts needs or its projects use keep their meaning, also where 7.1.2 dropped them, such as
   `baseUrl`, `downlevelIteration` and `"moduleResolution": "Node"`. What a project does not say is what it was in 5.9.3.
@@ -253,7 +247,7 @@ not follow 7.1.2, on purpose:
 - **Silent faults**: any other rule of 7 that would give wrong Luau without a word stays as in 5.9.3.
 - **Flamework's guards**: a guard takes every value it took before. Where that can't be, the build says so.
 
-TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon will do as it does, with its errors. What to write instead:
+TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon does as it does, with its errors. What to write instead:
 
 - A class as the whole body of an `if` or a loop (TS1156): put it in braces, `if (x) { class C {} }`.
 - A property given to a function of a namespace, `N.f.count = 1` (TS2339): use a variable of its own. Luau can't keep a property
@@ -328,6 +322,7 @@ bloodmoon -w                   # go on, and build again after each change
 bloodmoon -w --serve           # and serve it to Studio as well, for Rojo's plugin (docs/rojo.md)
 bloodmoon --json               # print problems as JSON
 bloodmoon --cores 1            # use one core: less memory, but longer for a large project
+bloodmoon --traces             # also write what leads errors in the game back to TypeScript
 bloodmoon --version            # its own version, and that of the roblox-ts it matches
 ```
 
@@ -336,6 +331,13 @@ It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tscon
 `--writeOnlyChanged`, `--writeTransformedFiles`, `--logTruthyChanges`, `--optimizedLoops` and
 `--allowCommentDirectives`. As in roblox-ts, `--verbose` is taken on the command line only. A file that
 would not change is never written again, with or without `--writeOnlyChanged`.
+
+`--traces`, also with `-w`, adds the folder `traces` to the first output folder that the Rojo project puts into
+`ServerScriptService`, and changes no other file. In the game it writes each error once more, with its places in TypeScript: on
+the server, and in Studio on the client too. With `--traces all` the clients of a live game do so as well, and their players can then
+read the paths of your sources. The next build without it removes the folder. `docs/traces.md` has the design. It is refused, with the
+reason, for a package, for a project without such a folder, for one with a file called `traces` there, and for projects that refer to
+each other. A place stays as it is when two files have the same name in the game, or when nothing is known of its line.
 
 With `-w` (or `--watch`) it says what `rbxtsc -w` says and sees a save within 0.3 s. As there, a
 change to `node_modules` or to the output does not start a build, but the next one takes it in.
@@ -371,10 +373,11 @@ bloodmoon pack path/to/project -o lib.rbxm  # of another folder or project file
 bloodmoon pack --plugin my-plugin.rbxm      # into Studio's folder of plugins
 bloodmoon sourcemap -o sourcemap.json       # also --include-non-scripts and --absolute
 bloodmoon serve                             # keeps Studio up to date, for Rojo's plugin; also --port, --address, --allowed-hosts
+bloodmoon studio                            # installs Bloodmoon's own plugin; --remove takes it away, -o FILE.rbxm writes it elsewhere
 ```
 
 `serve` does what `rojo serve` does. It is new and has been held to Rojo's answers, but not been tried with Studio yet. It
-writes nothing back: two-way sync has to be off in the plugin. `pack` and `sourcemap` go on after each change with `--watch`. All three read all that Rojo 7.8.1 reads: scripts and `init` files, `emitLegacyScripts`,
+writes nothing back: two-way sync has to be off in the plugin. With no port given it takes 34872, or the next free one up to 34876. `pack` and `sourcemap` go on after each change with `--watch`. All three read all that Rojo 7.8.1 reads: scripts and `init` files, `emitLegacyScripts`,
 `.meta.json`, `.model.json`, `.rbxm` and `.rbxmx`, `.json`, `.toml`, `.yaml`, `.csv` and `.txt`, projects within projects,
 `syncRules`, `globIgnorePaths`, `$attributes`, `$id` and the attributes that link instances.
 [`rojo.md`](rojo.md#how-far-it-is) says where they differ from Rojo on purpose.

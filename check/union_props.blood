@@ -73,19 +73,19 @@ priv fn Checker.is_lasting(mut c: Checker, a: syntax.Ast, ty: u32, items: Vec<u3
     out
 }
 
-/// How many members a union has at most that is sorted to look for one property. In a longer one the order is asked for only where
-/// the members have it from different places.
+/// How many members a union has at most that is sorted once its members have a property from different places. Of a longer one only the
+/// first of those that have it is looked for.
 const SHORT: u64 = 32
 
 /// The members of the union `ty`, and whether they are in order.
-priv fn Checker.parts_to_ask(mut c: Checker, a: syntax.Ast, ty: u32) -> (Vec<u32>, bool) {
-    let parts = c.t.parts(ty)
-    if parts.len() <= SHORT || c.t.lists.contains(ty) { (c.sorted_parts(a, ty), true) } else { (parts, false) }
+priv fn Checker.parts_to_ask(c: Checker, ty: u32) -> (Vec<u32>, bool) {
+    if c.t.lists.lookup(ty) is .Some(known) { (known, true) } else { (c.t.parts(ty), false) }
 }
 
 priv fn Checker.find_in_union(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
-    let (items, is_sorted) = c.parts_to_ask(a, ty)
-    // Those that have it, when they are not in order, and where each has it from.
+    let (items, is_sorted) = c.parts_to_ask(ty)
+    let short = items.len() <= SHORT
+    // Those that have it, when they are many and not in order, and where each has it from.
     let held: Vec<u32> = []
     let decls: Vec<u32> = []
     let types: Vec<u32> = []
@@ -108,12 +108,12 @@ priv fn Checker.find_in_union(mut c: Checker, a: syntax.Ast, ty: u32, name: str)
         hidden = hidden || !(access_of(a, p.decl) is .Public)
         apart = apart || (some && p.decl != out.decl)
         if !is_sorted {
-            // The last in order says these.
-            if some && (p.key != out.key || p.undone != out.undone) {
+            // The last in order says the first two, and the first in order the third.
+            if some && (p.key != out.key || p.undone != out.undone || (short && p.decl != out.decl && p.decl != 0 && out.decl != 0)) {
                 let _ = c.sorted_parts(a, ty)
                 return c.find_in_union(a, ty, name)
             }
-            if p.decl != 0 {
+            if !short && p.decl != 0 {
                 held.push(i)
                 decls.push(p.decl)
             }
@@ -141,7 +141,8 @@ priv fn Checker.find_in_union(mut c: Checker, a: syntax.Ast, ty: u32, name: str)
 }
 
 priv fn Checker.find_head(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
-    let (items, is_sorted) = c.parts_to_ask(a, ty)
+    let (items, is_sorted) = c.parts_to_ask(ty)
+    let short = items.len() <= SHORT
     let held: Vec<u32> = []
     let differs = false
     let whole: Option<Prop> = .None
@@ -152,8 +153,12 @@ priv fn Checker.find_head(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> 
             return .None
         }
         if !is_sorted {
-            held.push(i)
+            if !short { held.push(i) }
             differs = differs || (whole is .Some(w) && (w.decl != p.decl || w.key != p.key || w.undone != p.undone))
+            if differs && short {
+                let _ = c.sorted_parts(a, ty)
+                return c.find_head(a, ty, name)
+            }
         }
         let out = whole ?? p.clone()
         out.opt = out.opt || p.opt

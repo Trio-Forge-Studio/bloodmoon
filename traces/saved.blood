@@ -1,0 +1,68 @@
+namespace traces
+
+// The lines of a version, kept in a file: `{ version, is_model, shared, scripts }`, where a script has its `path` and
+// `from`, one number of Luau and one of TypeScript in turns. Numbers and names, no code.
+
+const VERSION: u64 = 1
+
+/// Sorted by name, so that the file tells two versions apart and nothing else.
+pub fn Known.saved(k: Known) -> str {
+    let names = [name.clone() for name in k.scripts.keys_view()]
+    names.sort()
+    let shared = [name.clone() for name in k.shared.items_view()]
+    shared.sort()
+    let out = "{\"version\":$VERSION,\"is_model\":${k.is_model},\"shared\":[${std.text.join([std.json.encode(s) for s in shared], ",")}],\"scripts\":{"
+    for i in 0..names.len() {
+        let .Some(lines) = k.scripts.get_view(names[i]) else { continue }
+        let numbers = std.text.join(["${f.0},${f.1}" for f in lines.from], ",")
+        out.push("${if i == 0 { "" } else { "," }}\n${std.json.encode(names[i])}:{\"path\":${std.json.encode(lines.path)},\"from\":[$numbers]}")
+    }
+    out.push("\n}}\n")
+    out
+}
+
+/// What [[Known.saved]] wrote, or nothing when `text` is something else.
+pub fn read_saved(text: str) -> Option<Known> {
+    let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => { return .None } }
+    if !(v.get_view("version") is .Some(version)) || version.as_u64() != Option<u64>.Some(VERSION) { return .None }
+    let .Some(.Object { keys, values }) = v.get_view("scripts") else { return .None }
+    let k = Known { is_model: v.get_view("is_model") is .Some(is) && is.as_bool() == Option<bool>.Some(true) }
+    for i in 0..keys.len() {
+        let lines = Lines { path: if values[i].get_view("path") is .Some(path) { path.as_str() ?? "" } else { "" } }
+        let .Some(from) = values[i].get_view("from") else { return .None }
+        if lines.path == "" || !from.is_array() || from.len() % 2 == 1 { return .None }
+        for n in 0..from.len() / 2 {
+            let .Some(luau) = number_in(from, 2 * n) else { return .None }
+            let .Some(line) = number_in(from, 2 * n + 1) else { return .None }
+            lines.from.push((luau, line))
+        }
+        k.scripts.insert(keys[i].clone(), move lines)
+    }
+    if v.get_view("shared") is .Some(shared) && shared.is_array() {
+        for i in 0..shared.len() {
+            if shared.at_view(i) is .Some(name) { let _ = k.shared.insert(name.as_str() ?? "") }
+        }
+    }
+    .Some(k)
+}
+
+priv fn number_in(list: std.json.Value, at: u64) -> Option<u32> {
+    let .Some(v) = list.at_view(at) else { return .None }
+    let .Some(n) = v.as_u64() else { return .None }
+    if n > 4294967295 { .None } else { .Some(n.to_u32()) }
+}
+
+test "the lines of a version are read as they were saved" {
+    let k = Known { is_model: true }
+    k.add("B.\"b\"", Lines { path: "src/b.ts", from: [(3, 1), (41, 0), (42, 7)] })
+    k.add("A", Lines { path: "src/a.ts" })
+    k.add("C", Lines { path: "src/c.ts" })
+    k.add("C", Lines { path: "src/d.ts" })
+    let text = k.saved()
+    assert text == "{\"version\":1,\"is_model\":true,\"shared\":[\"C\"],\"scripts\":{\n\"A\":{\"path\":\"src/a.ts\",\"from\":[]},\n\"B.\\\"b\\\"\":{\"path\":\"src/b.ts\",\"from\":[3,1,41,0,42,7]}\n}}\n"
+    let .Some(again) = read_saved(text) else { fail std.Malformed { at: 0 } }
+    assert again.saved() == text
+    for wrong in ["", "[]", "{}", "{\"version\":2,\"scripts\":{}}", "{\"version\":1,\"scripts\":{\"A\":{\"path\":\"a\",\"from\":[1]}}}", "{\"version\":1,\"scripts\":{\"A\":{\"path\":\"a\",\"from\":[1,-1]}}}"] {
+        assert read_saved(wrong) is .None
+    }
+}

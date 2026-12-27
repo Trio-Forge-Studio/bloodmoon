@@ -60,20 +60,46 @@ function reached(file, seen) {
 	// How a part of a page looks does not show in its text.
 	const text = read(file).replace(/<style[\s\S]*?<\/style>/g, "");
 	seen.set(file, text);
-	for (const [, to] of text.matchAll(/\b(?:from|import)\s+["'](\.[^"']+)["']/g)) {
-		const at = path.resolve(path.dirname(file), to);
-		const found = existing([at, `${at}.ts`, `${at}.mjs`, `${at}/index.ts`]);
-		if (found) reached(found, seen);
+	for (const [, names, to] of text.matchAll(/(?:\{([^{}]*)\}\s*)?\b(?:from|import)\s+["'](\.[^"']+)["']/g)) {
+		const found = imported(file, to);
+		if (!found) continue;
+		const parts = names && partsOf(found);
+		if (!parts) reached(found, seen);
+		else for (const name of names.split(",").map(n => n.trim().split(/\s+as\s+/)[0]).filter(Boolean)) reached(parts.get(name) ?? stop(`${file} imports ${name}, and ${found} has none`), seen);
 	}
 	return seen;
+}
+
+/** The file that `file` names with `to`. */
+function imported(file, to) {
+	const at = path.resolve(path.dirname(file), to);
+	return existing([at, `${at}.ts`, `${at}.mjs`, `${at}/index.ts`]);
+}
+
+/**
+ * The files that `file` passes on, by the names it gives them, when it does nothing else. A page that imports one of them
+ * does not depend on the others: with all of them, a change of any part would change the mark of every page.
+ */
+function partsOf(file) {
+	const parts = new Map();
+	for (const line of read(file).split("\n").filter(l => l.trim())) {
+		const [, name, to] = /^export \{ default as (\w+) \} from "(\.[^"]+)";$/.exec(line) ?? [];
+		if (!name) return undefined;
+		parts.set(name, imported(file, to));
+	}
+	return parts;
 }
 
 /** What tells whether a page was changed: its source, the parts of the site it is made with, and the way it gets here. */
 function digest(page) {
 	const seen = reached(page.source, new Map());
-	for (const f of ["sidebar.mjs", "markdown-pages.mjs"]) reached(path.join(site, "src/lib", f), seen);
+	reached(path.join(site, "src/lib/markdown-pages.mjs"), seen);
 	const hash = createHash("sha256");
-	for (const f of [...seen.keys()].sort()) hash.update(`${path.relative(root, f).split(path.sep).join("/")}\0${seen.get(f)}\0`);
+	// Of the sidebar only what it says of this page, or a new page would change the marks of all others.
+	hash.update(`${JSON.stringify([page.group, page.name, page.label, page.brief])}\0`);
+	// By their names with `/`, or Windows would sort them in another way than Linux.
+	const named = [...seen].map(([f, text]) => [path.relative(root, f).split(path.sep).join("/"), text]).sort(([a], [b]) => (a < b ? -1 : 1));
+	for (const [name, text] of named) hash.update(`${name}\0${text}\0`);
 	return hash.digest("hex").slice(0, 16);
 }
 const mark = page => `// ${path.relative(root, page.source).split(path.sep).join("/")} ${digest(page)}`;

@@ -112,7 +112,8 @@ class Pair {
 			const now = performance.now();
 			if (written === undefined && stamp() !== before) written = now;
 			if (now - saved > 60000) throw new Error(`${this.way}: edit ${n} ${written === undefined ? "was not written" : "did not arrive"}`);
-			await sleep(1);
+			// The shortest sleep on Windows takes 15 ms.
+			await (process.platform === "win32" ? new Promise(setImmediate) : sleep(1));
 		}
 		return { written: written - saved, sent: end - written, whole: end - saved };
 	}

@@ -1,0 +1,332 @@
+namespace bloodmoon
+
+// `--traces`: every other file is that of a usual build, and each line that the game is told of is the right one.
+
+/// The fixtures of `golden/projects`, a part of `parts` from the one at `part` on, built with the option and without.
+priv fn same_with_traces(part: u64, parts: u64) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, NotInstalled } {
+    let same = true
+    let shared = installed()?
+    let names = [e.name.clone() for e in std.sys.Fs.list("golden/projects")?]
+    let count: u64 = 0
+    for n in 0..names.len() {
+        if n % parts != part { continue }
+        let from = "golden/projects/${names[n]}"
+        let args = std.sys.Fs.read_text("$from/args.txt") ?? ""
+        let fixture = Fixture { files: listing("$from/project")?, args: args.clone(), env: std.sys.Fs.read_text("$from/env.txt") ?? "", shared: shared.clone() }
+        let plain = fixture.build([])?
+        if plain.wrong != "" { continue }
+        let traced = fixture.build([("args.txt", "$args --traces")])?
+        // Packages, models and projects that refer to each other.
+        if traced.wrong.contains("\"--traces\"") { continue }
+        count += 1
+        let own = [f.clone() for f in traced.made if f.0.contains("/traces/")]
+        let others = [f.clone() for f in traced.made if !f.0.contains("/traces/")]
+        if traced.wrong == "" && own.len() >= 5 && others == plain.made && traced.removed == plain.removed && traced.warned == plain.warned { continue }
+        std.sys.Stdio.eprintln("${names[n]} is another with --traces: ${traced.wrong}")
+        same = false
+    }
+    same && count > 0
+}
+
+test "a build with --traces makes the same files and a folder: 1" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_with_traces(0, 3)? }
+}
+
+test "a build with --traces makes the same files and a folder: 2" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_with_traces(1, 3)? }
+}
+
+test "a build with --traces makes the same files and a folder: 3" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_with_traces(2, 3)? }
+}
+
+/// The output of the project in `dir`, by path from there.
+priv fn output_of(dir: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError } { [f.clone() for f in listing(dir)? if f.0.starts_with("out/")] }
+
+/// What the modules in `files` say of the script `name`: its source, and the line of that by line of Luau. As
+/// `traces/scripts.blood` reads it. Nothing when they do not say one thing.
+priv fn told_of(files: Vec<(str, str)>, name: str) -> Option<(str, Map<u64, i64>)> {
+    let found: Vec<str> = []
+    for f in files {
+        if !f.0.contains("/traces/lines/") { continue }
+        for line in f.1.lines() {
+            if line.starts_with("\t{ \"$name\"") { found.push(line.clone()) }
+        }
+    }
+    if found.len() != 1 { return .None }
+    let words = found[0].split("\"")
+    if words.len() != 7 || words[4] != ", 1, 1, " { return .None }
+    let out: Map<u64, i64> = Map.new()
+    let number: u64 = 0
+    let line: i64 = 0
+    for one in words[5].split(" ") {
+        let ends = one.split(",")
+        let step = if ends[0] == "" { 1u64 } else { std.num.parse_u64(ends[0]) ?? 0 }
+        for i in 1..step { out.insert(number + i, line) }
+        number += step
+        line += std.num.parse_i64(ends[1]) ?? 0
+        out.insert(number, line)
+    }
+    .Some((words[3].clone(), move out))
+}
+
+/// Whether each line of the Luau at `luau` that has a string "line N" is said to come from the line of the source that has it too.
+priv fn leads_back(dir: str, name: str, luau: str, path: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let .Some(told) = told_of(output_of(dir)?, name) else {
+        std.sys.Stdio.eprintln("nothing is said of $name")
+        return false
+    }
+    if told.0 != path { return false }
+    let source = std.sys.Fs.read_text("$dir/$path")?.lines()
+    let code = std.sys.Fs.read_text("$dir/$luau")?.lines()
+    let count: u64 = 0
+    for i in 0..code.len() {
+        let at = code[i].find("\"line ") catch { NotFound { .. } => { continue } }
+        let label = code[i][at..(code[i].find_from("\"", at + 1) ?? code[i].len() - 1) + 1].clone()
+        let wanted = for k in 0..source.len() { if source[k].contains(label) { break k + 1 } } else { 0 }
+        if told.1.lookup(i + 1) != .Some(wanted.to_i64()) {
+            std.sys.Stdio.eprintln("$luau:${i + 1} is line $wanted, not ${told.1.lookup(i + 1) ?? -1}")
+            return false
+        }
+        count += 1
+    }
+    count > 0
+}
+
+const LINED_NAME: str = "ServerScriptService.TS.lined"
+
+test "the lines are those of the source after Flamework, and after each edit" {
+    let fixture = provide { std.sys.Host } { lined_project()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks, std.sys.Stdio.Null } {
+        let dir = "/work/project"
+        assert fixture.build_in(dir, [("src/server/lined.ts", LINED), ("args.txt", "--traces")])?.wrong == ""
+        assert leads_back(dir, LINED_NAME, "out/server/lined.luau", "src/server/lined.ts")?
+        let cmd = project.command(["--traces"], dir)?
+        let held = project.Held { given: .Some(fixture.shared.clone()), is_partial: true }
+        let steps: [(str, str); 8] = [
+            ("src/server/lined.ts", "\n\n$LINED"), ("src/server/plain.ts", "print(\"line 1\");\n"), ("src/shared/macros.ts", "")
+            // The same text comes out of Flamework, on another line.
+            ("src/server/lined.ts", "import { $$dbg } from \"rbxts-transform-debug\";\n$$dbg(1);\nprint(\"line 3\");\n"), ("src/server/lined.ts", "import { $$dbg } from \"rbxts-transform-debug\";\n$$dbg(\n1);\nprint(\"line 3\");\n")
+            ("src/server/lined.ts", LINED), ("src/server/plain.ts", "\nprint(\"line 1\");\n"), ("src/server/more.ts", "declare global { interface Seen { a: 1 } }\nexport {};\n")
+        ]
+        for n in 0..steps.len() {
+            let text = if steps[n].1 == "" { "// More.\n${std.sys.Fs.read_text("$dir/${steps[n].0}")?}" } else { steps[n].1.clone() }
+            put("$dir/${steps[n].0}", text)?
+            let _ = project.build_with(cmd, mut held)?
+            assert leads_back(dir, LINED_NAME, "out/server/lined.luau", "src/server/lined.ts")?
+            if n > 0 { assert leads_back(dir, "ServerScriptService.TS.plain", "out/server/plain.luau", "src/server/plain.ts")? }
+            // Another process knows what this one wrote down.
+            if n % 2 == 0 { continue }
+            assert held.save("/work/files", "me")
+            held = project.Held { given: .Some(fixture.shared.clone()), is_partial: true }
+            held.load("/work/files", "me")
+        }
+    }
+}
+
+const SHARED: str = "\"ReplicatedStorage\": { \"include\": { \"$$path\": \"include\" }, \"shared\": { \"$$path\": \"out/shared\" } }"
+const TREE: str = "$SHARED, \"ServerScriptService\": { \"server\": { \"$$path\": \"out/server\" } }"
+
+/// A small game in `dir`, with `tree` in its Rojo project.
+priv fn lay_game(dir: str, tree: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("$dir/package.json", "{ \"name\": \"game\" }")?
+    put("$dir/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS } }")?
+    put("$dir/default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", $tree } }")?
+    for p in ["types", "compiler-types"] { put("$dir/node_modules/@rbxts/$p/index.d.ts", "")? }
+    put("$dir/src/shared/a.ts", "export const a = 1;\n")?
+    put("$dir/src/server/shop.ts", "import { a } from \"../shared/a\";\nprint(\"line 2\", a);\n")?
+    put("$dir/src/server/main.server.ts", "import \"./shop\";\nprint(\"line 2\");\n")?
+}
+
+/// What a build of the project in `dir` with `words` says is wrong, or "".
+priv fn refusal(shared: syntax.Ast, dir: str, words: Vec<str>) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let held = project.Held { given: .Some(shared.clone()) }
+    try {
+        let _ = project.build_with(project.command(words, dir)?, mut held)?
+        ""
+    } catch { why => why.show(.Plain).trim().replace("$dir/", "") }
+}
+
+test "after each change the folder is that of a full build, also from another process" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks, std.sys.Stdio.Null } {
+        lay_game("/one", TREE)?
+        lay_game("/two", TREE)?
+        lay_game("/bare", TREE)?
+        let words: Vec<str> = ["--traces", "--cores", "1"]
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(project.command(words, "/one")?, mut held)?
+        let bare = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(project.command(["--cores", "1"], "/bare")?, mut bare)?
+        // By file. Without a text the file goes.
+        let steps: [(str, str); 13] = [
+            ("src/server/shop.ts", "\n\nimport { a } from \"../shared/a\";\nprint(\"line 2\", a);\n"), ("src/server/shop.ts", "\n\nimport { a } from \"../shared/a\";\nprint(\"line 2\", a);\n")
+            ("src/shared/b.ts", "\nprint(\"line 1\");\nexport {};\n"), ("src/shared/a.ts", "\nexport const a = \"x\";\n"), ("src/shared/b.ts", "")
+            ("src/shared/c.ts", "\n\nprint(\"line 1\");\nexport {};\n")
+            // Now two are `shop`, and then one again.
+            ("src/server/shop.server.ts", "print(\"line 1\");\nexport {};\n"), ("src/server/shop.server.ts", "")
+            ("src/server/shop.client.luau", "print(1)\n"), ("src/server/shop.client.luau", "")
+            ("src/server/deep/init.txt", "copied"), ("src/server/deep/index.ts", "print(\"line 1\");\nexport {};\n"), ("out/server/traces/lines/1.luau", "spoiled")
+        ]
+        for n in 0..steps.len() {
+            for dir in ["/one", "/two", "/bare"] {
+                if steps[n].1 == "" { std.sys.Fs.remove("$dir/${steps[n].0}")? } else { put("$dir/${steps[n].0}", steps[n].1)? }
+            }
+            let _ = project.build_with(project.command(words, "/one")?, mut held)?
+            // It takes no more work than without the option.
+            let _ = project.build_with(project.command(["--cores", "1"], "/bare")?, mut bare)?
+            assert held.anew == bare.anew
+            assert refusal(shared, "/two", words) == ""
+            assert output_of("/one")? == output_of("/two")?
+            let shop = told_of(output_of("/one")?, "ServerScriptService.server.shop")
+            assert if n is 6 | 8 { shop is .None } else { shop is .Some(t) && t.0 == "src/server/shop.ts" }
+            if n % 2 == 0 { continue }
+            assert held.save("/work/files", "me")
+            held = project.Held { given: .Some(shared.clone()), is_partial: true }
+            held.load("/work/files", "me")
+            assert bare.save("/work/bare", "me")
+            bare = project.Held { given: .Some(shared.clone()), is_partial: true }
+            bare.load("/work/bare", "me")
+        }
+        assert leads_back("/one", "ServerScriptService.server.deep", "out/server/deep/init.luau", "src/server/deep/index.ts")?
+        // What is wrong changes nothing.
+        let before = output_of("/one")?
+        put("/one/src/shared/a.ts", "\n\n\nexport const a: string = 1;\n")?
+        assert (try project.build_with(project.command(words, "/one")?, mut held)) is .Err(_)
+        assert output_of("/one")? == before
+        put("/one/src/shared/a.ts", "\n\n\nexport const a = 1;\n")?
+        let _ = project.build_with(project.command(words, "/one")?, mut held)?
+        put("/two/src/shared/a.ts", "\n\n\nexport const a = 1;\n")?
+        assert refusal(shared, "/two", words) == ""
+        assert output_of("/one")? == output_of("/two")?
+        // Without the option the folder goes, and comes again with it.
+        let _ = project.build_with(project.command(["--cores", "1"], "/one")?, mut held)?
+        assert !std.sys.Fs.exists("/one/out/server/traces")?
+        assert output_of("/one")? == [f.clone() for f in output_of("/two")? if !f.0.contains("/traces/")]
+        let _ = project.build_with(project.command(["--traces", "all", "--cores", "1"], "/one")?, mut held)?
+        assert std.sys.Fs.read_text("/one/out/server/traces/server.server.luau")?.contains("ALWAYS = true")
+        let _ = project.build_with(project.command(words, "/one")?, mut held)?
+        // Who is in it does not change the lines.
+        assert held.anew == 0
+        assert output_of("/one")? == output_of("/two")?
+    }
+}
+
+test "a build with --traces stands, and one without it takes the folder away" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_game("/work", TREE)?
+        let at = "/work/out/server/traces/lines/1.luau"
+        let plain: Vec<str> = ["-p", "."]
+        let traced: Vec<str> = ["-p", ".", "--traces"]
+        for _ in 0..2 {
+            for words in [plain.clone(), traced.clone()] {
+                for _ in 0..2 {
+                    assert project.build_again(words, "/work", .Plain, .Some("me"), .Some(shared.clone())).is_ok
+                    assert std.sys.Fs.exists(at)? == (words.len() == 3)
+                }
+            }
+        }
+    }
+}
+
+test "the lines stay when a build that reads its own declarations compiles nothing" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_game("/work", TREE)?
+        put("/work/tsconfig.json", "{ \"exclude\": [], \"compilerOptions\": { $OPTIONS, \"incremental\": true, \"declaration\": true } }")?
+        let cmd = project.command(["--traces"], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        let before = output_of("/work")?
+        assert told_of(before, "ServerScriptService.server.shop") is .Some(_)
+        let _ = project.build_with(cmd, mut held)?
+        assert output_of("/work")? == before
+        put("/work/out/server/traces/lines/1.luau", "spoiled")?
+        assert (try project.build_with(cmd, mut held)) is .Err(_)
+    }
+}
+
+test "the folder is in the first output folder of ServerScriptService" {
+    let shared = provide { std.sys.Host } { installed()? }
+    // By tree: where the folder is, and what the game calls `shop`.
+    let cases: [(str, str, str); 5] = [
+        ("$SHARED, \"ServerScriptService\": { \"$$path\": \"out/server\" }", "out/server/traces", "ServerScriptService.shop")
+        ("$SHARED, \"ServerScriptService\": { \"lib\": { \"$$path\": \"lib\" }, \"b\": { \"$$path\": \"out/server\" }, \"a\": { \"$$path\": \"out/shared\" } }", "out/server/traces", "ServerScriptService.b.shop")
+        ("$SHARED, \"ServerScriptService\": { \"$$path\": \"lib\", \"ts\": { \"$$path\": \"out\" } }", "out/traces", "ServerScriptService.ts.server.shop")
+        ("\"$$path\": \"out\", \"ReplicatedStorage\": { \"include\": { \"$$path\": \"include\" } }", "out/ServerScriptService/traces", "")
+        ("$SHARED, \"ServerStorage\": { \"$$path\": \"out/server\" }, \"ServerScriptService\": { \"main\": { \"$$path\": \"out/server/main.server.luau\" }, \"x\": { \"$$path\": \"out/x\" } }", "out/x/traces", "ServerStorage.shop")
+    ]
+    for c in cases {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+            lay_game("/work", c.0)?
+            put("/work/lib/other.luau", "")?
+            assert refusal(shared, "/work", ["--traces"]) == ""
+            let made = output_of("/work")?
+            assert made.any { f => f.0 == "${c.1}/server.server.luau" }
+            if c.2 != "" { assert told_of(made, c.2) is .Some(t) && t.0 == "src/server/shop.ts" }
+        }
+    }
+}
+
+test "a script that another file may be is left out" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let tree = "$SHARED, \"ServerScriptService\": { \"$$path\": \"lib\", \"ts\": { \"$$path\": \"out/server\" } }"
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_game("/work", tree)?
+        put("/work/lib/ts/shop.luau", "")?
+        assert refusal(shared, "/work", ["--traces"]) == ""
+        let made = output_of("/work")?
+        assert told_of(made, "ServerScriptService.ts.shop") is .None
+        assert told_of(made, "ServerScriptService.ts.main") is .Some(_)
+    }
+}
+
+test "what --traces cannot do is said, and where" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_game("/work", TREE)?
+        assert refusal(shared, "/work", ["--traces", "--type", "package"]) == "tsconfig.json: error: \"--traces\" is for a game, and this project is built as a package"
+        assert refusal(shared, "/work", ["--traces=some"]).starts_with("Invalid values:")
+        assert refusal(shared, "/work", ["--traces", "some"]) == "Unknown argument: some"
+        assert refusal(shared, "/work", ["--traces", "--no-traces"]) == "" && !std.sys.Fs.exists("/work/out/server/traces")?
+        for name in ["traces.ts", "traces.server.ts", "traces/x.ts", "traces.luau", "traces/x.json"] {
+            put("/work/src/server/$name", if name.ends_with("ts") { "export {};\n" } else { "{}" })?
+            assert refusal(shared, "/work", ["--traces"]) == "src/server/$name: error: \"--traces\" puts a folder of its own at ServerScriptService.server.traces, where this file would be too. Give it another name"
+            assert refusal(shared, "/work", []) == ""
+            std.sys.Fs.remove("/work/src/server/$name")?
+        }
+        put("/work/src/server/traces.d.ts", "export {};\n")?
+        put("/work/src/server/tracesOf.ts", "export {};\n")?
+        assert refusal(shared, "/work", ["--traces"]) == ""
+        lay_game("/work", "$SHARED, \"ServerScriptService\": { \"server\": { \"$$path\": \"out/server\", \"traces\": { \"$$path\": \"lib\" } } }")?
+        assert refusal(shared, "/work", ["--traces"]).ends_with("where this project already has \"lib\"")
+        let none = "default.project.json: error: \"--traces\" needs a folder of the output in ServerScriptService, such as \"out/server\", and this project puts none there"
+        lay_game("/work", "\"ReplicatedStorage\": { \"$$path\": \"out\", \"include\": { \"$$path\": \"include\" } }")?
+        assert refusal(shared, "/work", ["--traces"]) == none
+        put("/work/default.project.json", "{ \"name\": \"model\", \"tree\": { \"$$path\": \"out\", \"include\": { \"$$path\": \"include\" } } }")?
+        assert refusal(shared, "/work", ["--traces"]) == none
+    }
+}
+
+test "Rojo makes a script for each side of the folder" {
+    let shared = provide { std.sys.Host } { installed()? }
+    for legacy in ["true", "false"] {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+            lay_game("/work", TREE)?
+            put("/work/default.project.json", "{ \"name\": \"game\", \"emitLegacyScripts\": $legacy, \"tree\": { \"$$className\": \"DataModel\", $TREE } }")?
+            assert refusal(shared, "/work", ["--traces"]) == ""
+            let kit = place.Kit.new()
+            let at = place.files.read("/work", mut kit)?.root
+            for name in ["ServerScriptService", "server", "traces"] {
+                let next = [n.clone() for n in at.children if n.name == name]
+                assert next.len() == 1
+                at = next[0].clone()
+            }
+            let found: Vec<str> = ["${n.name} ${n.class} ${if n.property("RunContext") is .Some(.Enum(which)) { which.to_u64() } else { 0u64 }}" for n in at.children]
+            found.sort()
+            let context: u64 = if legacy == "true" { 0 } else { 1 }
+            assert found == ["back ModuleScript 0", "client Script 2", "lines Folder 0", "server Script $context"]
+        }
+    }
+}
