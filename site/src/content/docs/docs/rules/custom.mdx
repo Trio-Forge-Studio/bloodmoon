@@ -1,0 +1,121 @@
+---
+title: Custom rules
+searchTitle: "Write custom lint rules in JSON"
+description: "Add lint rules for your own Roblox project in bloodmoon.json: a code pattern, types, conditions, a fix and examples that test the rule."
+---
+
+Add your own rules in `bloodmoon.json`. A rule is a piece of code with placeholders:
+
+```json title="bloodmoon.json"
+{
+	"lint": {
+		"own": {
+			"moon/no-print": {
+				"find": "print($$$)",
+				"message": "Use the logger."
+			}
+		}
+	}
+}
+```
+
+```txt
+src/shared/guests.ts:2:2: error moon/no-print: Use the logger.
+```
+
+See [ready-made rules](/docs/rules/examples/) for Roblox.
+
+## Options
+
+| Option | What it does |
+|---|---|
+| `find` | The code to find. Required |
+| `message` | The message to print. Required. `$X` is replaced by the code it matched |
+| `types` | The type that a placeholder must have |
+| `text` | A regular expression that the code of a placeholder must match |
+| `fix` | The code that `--fix` writes instead |
+| `inside`, `not inside` | Code that must, or must not, be around it |
+| `has`, `not has` | Code that must, or must not, be in it |
+| `elsewhere`, `not elsewhere` | Code that must, or must not, be anywhere else in the file |
+| `files`, `not files` | Where the rule applies: a glob pattern, or an array of them |
+| `valid`, `invalid` | Examples that [test the rule](#test-a-rule) |
+
+The name has two parts, such as `moon/no-print`. The first part is your choice, but not the name of a plugin or `bloodmoon`.
+
+## Placeholders
+
+| Placeholder | Matches |
+|---|---|
+| `$X`, `$NAME` | One expression, or the name after a dot. Used twice, both must be the same code |
+| `$_` | One expression. Used twice, they can differ |
+| `$$$` | Any number of arguments, elements or statements |
+
+Spaces, comments and the kind of quotes do not matter. End the pattern with `;` to match only a whole statement.
+
+## Examples
+
+### Check the type
+
+`size()` of a `Set` or a `Map` counts every entry, `isEmpty()` does not. An array knows its size, so the rule must skip arrays:
+
+```json title="bloodmoon.json"
+"moon/is-empty": {
+	"find": "$X.size() === 0",
+	"types": { "$X": "ReadonlySet<unknown> | ReadonlyMap<unknown, unknown>" },
+	"message": "size() counts every entry of $X. Use $X.isEmpty().",
+	"fix": "$X.isEmpty()"
+}
+```
+
+### Check the code around it
+
+```json title="bloodmoon.json"
+"moon/no-connect-in-connect": {
+	"find": "$SERVICE.$EVENT.Connect($$$);",
+	"types": { "$SERVICE": "Services[keyof Services]" },
+	"inside": "$_.Connect($$$)",
+	"not files": "src/tests",
+	"message": "This connects to $SERVICE.$EVENT again every time the outer event fires."
+}
+```
+
+### Change the level
+
+A custom rule is an error. Make it a warning like any other rule:
+
+```json title="bloodmoon.json"
+"rules": { "moon/no-print": "warn" }
+```
+
+## Test a rule
+
+Add code that the rule must accept and code that it must report:
+
+```json title="bloodmoon.json"
+"moon/is-empty": {
+	"find": "$X.size() === 0",
+	"types": { "$X": "ReadonlySet<unknown>" },
+	"message": "Use $X.isEmpty().",
+	"fix": "$X.isEmpty()",
+	"valid": ["declare const list: number[]; print(list.size() === 0);"],
+	"invalid": [
+		{
+			"code": "declare const names: Set<string>; print(names.size() === 0);",
+			"fixed": "declare const names: Set<string>; print(names.isEmpty());"
+		}
+	]
+}
+```
+
+```sh
+npx bloodmoon lint --test-rules
+```
+
+It exits with `1` if an example does not behave as expected.
+
+## Notes
+
+- **Names are compared as text.** A rule does not know whether two variables with the same name are the same.
+- **`any` never matches a type.**
+- **A fix that causes a new error is undone.** Whether the new code does the same is up to you.
+- **An error in a rule stops the run**, with the position in `bloodmoon.json`.

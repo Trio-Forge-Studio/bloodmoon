@@ -44,7 +44,7 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 - `own`: [rules of the project's own](#rules-of-your-own).
 - `recommended`: with `false`, only the rules that `rules` names run, and those of `own`. Else the others are as in the
   configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
-  the plugin's `recommended`, one over the other (`lint/presets.blood`). [Our own](#rules-of-bloodmoon) come after them.
+  the plugin's `recommended`, one over the other (`lint/presets.blood`). Our own, [about speed](#rules-of-bloodmoon) and [about Roblox](#rules-about-roblox), come after them.
 - `reportUnusedDisableDirectives`: `off`, `warn` or `error` for [comments that silence nothing](#comments-that-silence-nothing),
   or `true` for `warn` and `false` for `off`. Without it they are warnings, as in ESLint.
 
@@ -350,6 +350,94 @@ array, takes less than half of the time. This is not on by itself: `filter(...).
 - The function only reads and compares. One that calls something would be called less often, since `find()` stops early.
 - The place takes `undefined`, which the type of `find()` has and that of `[0]` usually has not: `?.`, `??`, a comparison with
   `undefined`, a variable whose type says so, or a project with `noUncheckedIndexedAccess`.
+
+## Rules about Roblox
+
+These are about code that compiles and does something else in Roblox than it says. They need types, and to know Roblox. ESLint does
+not have them, so to silence one in a project that runs ESLint too, write `bloodmoon-disable-next-line`. None has a fix: each says what to write.
+
+| Rule | Usually | Types | Fix |
+|---|---|---|---|
+| `bloodmoon/no-find-abstract-class` | warn | yes | |
+| `bloodmoon/no-key-press-while-typing` | warn | yes | |
+| `bloodmoon/no-random-past-end` | warn | yes | |
+
+### `bloodmoon/no-find-abstract-class`
+
+```ts
+character.FindFirstChildOfClass("BasePart");  // reported: always undefined
+character.FindFirstChildWhichIsA("BasePart"); // a Part, a MeshPart, ...
+```
+
+`FindFirstChildOfClass()` and `FindFirstAncestorOfClass()` compare `ClassName`. That of a part is `Part` or `MeshPart`, never `BasePart`,
+which is only what these classes have in common. The types accept it all the same.
+
+Which classes are so follows from the `@rbxts/types` of the project: `new Instance()` does not take them, they are no services, and
+other classes extend them. `StarterPlayerScripts` and `StatsItem` are so too, but Roblox makes instances of them, so the rule leaves them out.
+
+There is no fix, since the code behind such a call never ran, and would from then on.
+
+### `bloodmoon/no-key-press-while-typing`
+
+```ts
+UserInputService.InputBegan.Connect(input => {                    // reported: an E in the chat opens the shop
+	if (input.KeyCode === Enum.KeyCode.E) openShop();
+});
+
+UserInputService.InputBegan.Connect((input, gameProcessed) => {
+	if (gameProcessed) return;
+	if (input.KeyCode === Enum.KeyCode.E) openShop();
+});
+```
+
+`UserInputService.InputBegan` also fires for what the player types in the chat or in another text box. The second parameter, `gameProcessed`, is
+`true` then. The rule reports a handler that compares the key with a letter, a digit, Space or Shift, and does not use that parameter.
+
+The handler can stand in the call, or be a function or a method of the same file. What it calls in the file counts too. It can also be given to a
+function that takes the event and the handler, one behind the other, such as `useEventListener`.
+
+Shift is a smaller mistake: it writes nothing by itself, but somebody who writes a capital letter begins to sprint. There, ask
+`UserInputService.GetFocusedTextBox()`. With Shift Lock on, `gameProcessed` is `true` for Shift also when nobody types, and returning early would switch
+sprinting off.
+
+Nothing is said of:
+
+- a handler that asks `GetFocusedTextBox()` or `IsFocused()`, itself or in a function it calls, and a file that uses `TextBoxFocused`,
+  `TextBoxFocusReleased` or `Focused`;
+- a handler that hands the input to a function of another file or package, which may ask;
+- a handler that looks for Ctrl, Alt or Meta with `IsKeyDown()`, or calls `IsModifierKeyDown()`: a shortcut writes nothing;
+- a key that is not known, such as one from the player's settings, and one for which nothing happens: `if (input.KeyCode === Enum.KeyCode.L) return;`;
+- `InputEnded`. Returning early there would leave a key pressed that was released while the player typed;
+- `ContextActionService` and packages with an input of their own. Roblox does not call an action while the player types.
+
+A variable of the file that says whether somebody types is not understood, unless it is set by one of the events above.
+
+### `bloodmoon/no-random-past-end`
+
+```ts
+const map = maps[math.random(0, maps.size())];     // reported: sometimes undefined
+const map = maps[math.random(1, maps.size())];     // reported: never the first one, and sometimes undefined
+const map = maps[math.random(0, maps.size() - 1)];
+```
+
+`math.random()` and `NextInteger()` of a `Random` can give both of their ends. In Luau a list begins at 1, so the second line is right there.
+In TypeScript an array begins at 0. With ten maps, both lines give `undefined` about one time in ten, which a short test often misses.
+
+It looks at the index of an array or a tuple, and at what `remove()` and `unorderedRemove()` are given. It counts what is added or
+subtracted, so `maps[math.random(1, maps.size()) - 1]` is right. The size can be that of the same array, that of the `Map` or `Set`
+behind `Object.keys(map)`, or a number where the code says how long the array is: `["a", "b"][math.random(0, 2)]`. A `const` of the same function is followed.
+
+Nothing is said of:
+
+- `maps[math.random(1, maps.size() - 1)]`, which leaves out the first element, maybe on purpose;
+- an index in a `const` that the file compares with something, as in `if (index < maps.size())`;
+- an array that may have grown between the `const` and its use: something is added to it, it is given to a function, a function of the
+  program is called, or the code waits;
+- `maps[math.random(0, maps.size())] = map`, which may add an element on purpose;
+- a size that came from a parameter, a `let`, a field or another file, and an array that goes by two names.
+
+There is no fix. `math.random(0, -1)` is an error, so with an empty array the right line fails where the wrong one gave `undefined`.
+Check for an empty array first if there can be one.
 
 ## General rules
 
@@ -785,7 +873,12 @@ same, also in its spaces.
 
 ## Adding a rule
 
-For one of our own, which no plugin has, `lint/speed.blood` is the group, and its examples are in `lint/speed_tests.blood`. For the others:
+For one of our own, which no plugin has, the group is `lint/speed.blood` or, about Roblox, `lint/engine.blood`. The examples are in
+`lint/speed_tests.blood` and `lint/engine_tests.blood`. For the others, see the steps below.
+
+Every rule in the tables above also needs its words and an example in `site/src/lib/rule-examples.mjs`: without them the website does not
+build. `node site/check-rules.mjs PROGRAM` lints the examples, and `node manual/copy.mjs` brings them into `bloodmoon docs`.
+
 
 1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
    `node oracle-lint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their
