@@ -254,6 +254,10 @@ Both must print the same.
 difference to a few lines. It needs a built `bloodmoon.exe`; the options are at its top.
 `golden/fuzz/matrix.mjs TABLE` does it for tables of cases, and `golden/fuzz/flamework.mjs` for
 programs with macros of their own, with Flamework's transformer.
+`golden/fuzz/forms.mjs` takes every form of a thing, a function as a statement, a method, a default export
+without a name, against everything it may have, `async`, a pattern, a rest parameter. That finds a short way
+through the compiler that leaves out what the long one does. A new one belongs in the tables of `golden/fuzz/forms`.
+The checks compile a share of the cases, and `gh workflow run forms.yml -f run=RUN` all of them.
 
 `node golden/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
 `golden/projects`, which `projects_tests.blood` compares with. `node oracle/include.mjs` writes

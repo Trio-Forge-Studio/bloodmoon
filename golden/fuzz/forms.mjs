@@ -6,13 +6,16 @@
 //   --only TEXT  the cases whose name has TEXT, with their whole difference
 //   --keep N     how many cases to name of a kind of difference (3)
 //   --share N    one case of N, drawn by --seed N (1)
-//   --change HOW changes each case a little first: `blocks` or `lines` (comments), `wraps` or `names`
+//   --change HOW changes each case a little first: `blocks` or `lines` (comments), `wraps`, `names`, or
+//                `any`, which draws one of them or none for each case
 //   --part I/N   only that part of all cases
 //   --save FILE  writes each case that differs there, with both answers, as JSON
 //   --all        also those refused in other words
 //   --list       names the cases, compiles nothing
-//   --check      exit with 1 when one gives other Luau, or only one of the two refuses it
-// $BLOODMOON is the binary, or ./bloodmoon.exe.
+//   --check      exit with 1 when one gives other Luau, or only one of the two refuses it, but for
+//                what `KNOWN` below has
+// $BLOODMOON is the binary, or ./bloodmoon.exe. The checks compile a share of the cases. All of them, and as
+// many changed ones, take GitHub half an hour: `gh workflow run forms.yml -f run=RUN`.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -60,7 +63,9 @@ const { each, run } = await import("./bloodmoon.mjs");
 if (values.change) {
 	const { CHANGES } = await import("./forms_changed.mjs");
 	for (const c of chosen) {
-		const [text, how] = CHANGES[values.change](c.text, c.ext, draw) ?? [c.text, "not changed"];
+		const kinds = Object.keys(CHANGES);
+		const kind = values.change === "any" ? kinds[Math.floor(draw() * (kinds.length + 1))] : values.change;
+		const [text, how] = (kind && CHANGES[kind](c.text, c.ext, draw)) ?? [c.text, "not changed"];
 		c.text = text;
 		c.name += ` [${how}]`;
 	}
@@ -81,6 +86,7 @@ const KNOWN = [
 	["a rest parameter in a generator, which roblox-ts makes Luau of that does not load", (c, x, y) => x.code !== undefined && /rest parameters in a generator/.test(y.refused ?? "")],
 	["a value nobody asks for in the head of a `for`, where roblox-ts crashes", (c, x, y) => /Cannot render None/.test(x.crash ?? "") && y.code !== undefined && !y.code.includes("= ()")],
 	["a name for a value of a namespace, taken as a type in another file", (c, x) => /^imports: import =; /.test(c.name) && x.problems?.every(p => p.code === 2749)],
+	["`await import()` of a file that is one type, which has no type here", (c, x) => /^imports: export = a type; taken: import\(\) awaited/.test(c.name) && x.code !== undefined],
 ];
 /** Files that some cases need beside them. */
 const SHARED = { "shared.ts": "export const sent = 1;\n" };
