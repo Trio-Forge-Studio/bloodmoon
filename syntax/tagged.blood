@@ -26,7 +26,8 @@ pub fn Ast.in_chain(a: Ast, id: u32) -> bool {
     }
 }
 
-/// The text `raw` stands for, its escapes replaced. `surrogates.blood` says how it has half characters.
+/// The text `raw` stands for, its escapes replaced. One that means nothing, which only a tagged template
+/// may have, stays as it is written. `surrogates.blood` says how it has half characters.
 pub fn cooked(raw: str) -> str {
     if is_plain(raw) { return raw.clone() }
     let out = ""
@@ -55,37 +56,42 @@ pub fn cooked(raw: str) -> str {
             'b' => push_code(mut out, 8)
             'v' => push_code(mut out, 11)
             'f' => push_code(mut out, 12)
-            '0' => push_code(mut out, 0)
+            '0' if !is_digit(byte_at(raw, i)) => push_code(mut out, 0)
+            '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' => {
+                out.push("\\")
+                push_code(mut out, e)
+            }
             '\n' => {}
             '\r' => {
                 if byte_at(raw, i) == '\n' { i += 1 }
             }
-            'x' => {
-                push_code(mut out, hex_of(raw, i, i + 2))
-                i = whole_from(raw, i + 2)
-            }
-            'u' => {
-                if byte_at(raw, i) == '{' {
-                    let from = i + 1
-                    while i < raw.len() && raw.byte(i) != '}' { i += 1 }
-                    push_code(mut out, hex_of(raw, from, i))
-                    i += 1
-                } else {
-                    push_code(mut out, hex_of(raw, i, i + 4))
-                    i = whole_from(raw, i + 4)
-                }
-            }
+            'x' => i = push_digits(mut out, raw, i, 2)
+            'u' => i = if byte_at(raw, i) == '{' { push_braced(mut out, raw, i) } else { push_digits(mut out, raw, i, 4) }
+            0x2028 | 0x2029 => {}
             _ => push_code(mut out, e)
         }
     }
     with_pairs(out)
 }
 
-/// `at`, or where the character it is inside of ends: fewer digits than asked for are an error, and
-/// what follows them is read on.
-priv fn whole_from(s: str, at: u64) -> u64 {
-    let i = at
-    while i < s.len() && !s.is_char_boundary(i) { i += 1 }
+/// Adds the character of an escape such as `\x41`, whose `count` digits begin at `from`. Where there are fewer,
+/// adds the escape as it is written, up to what is no digit. Returns where it ends.
+priv fn push_digits(mut out: str, raw: str, from: u64, count: u64) -> u64 {
+    let i = from
+    while i < from + count && digit_of(byte_at(raw, i)) < 16 { i += 1 }
+    if i == from + count { push_code(mut out, hex_of(raw, from, i)) } else { out.push(raw[from - 2..i]) }
+    i
+}
+
+/// The same for `\u{41}`, whose `{` is at `open`.
+priv fn push_braced(mut out: str, raw: str, open: u64) -> u64 {
+    let i = open + 1
+    while digit_of(byte_at(raw, i)) < 16 { i += 1 }
+    let code = hex_of(raw, open + 1, i)
+    let is_closed = byte_at(raw, i) == '}'
+    let is_right = is_closed && i > open + 1 && code <= 0x10FFFF
+    if is_closed { i += 1 }
+    if is_right { push_code(mut out, code) } else { out.push(raw[open - 2..i]) }
     i
 }
 
