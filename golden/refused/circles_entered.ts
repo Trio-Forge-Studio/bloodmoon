@@ -46,17 +46,17 @@ declare const B: (new (x: C) => {}) & (new () => {}); declare class C extends B 
 declare const B: (new (x: C["p"][] | string) => {}) & (new () => {}); declare class C extends B { p: number }
 declare const B: (new (y: number, x?: C["p"]) => {}) & (new () => {}); declare class C extends B { p: number }
 declare const B: (new (x: { a: C["p"] }) => {}) & (new () => {}); declare class C extends B { p: number }
-function f({ a = 1 as number | undefined, b = { x: id(a), y: a } } = {}) { const n: string = b; }
+function f({ a = 1 as number | undefined, b = { x: id(a), y: a } } = {}) { const n: string = b; } // wording: the call is read again once the name is told of
 function g({ a = 1 as number | undefined, b = id({ y: a }) } = {}) { const n: string = b; }
 function h({ a = 1 as number | undefined, b = id([[a]]) } = {}) { const n: string = b; }
 function i({ a = 1 as number | undefined, b = id(a!) } = {}) { const n: string = b; }
 function j({ a = 1 as number | undefined, b = id((a)) } = {}) { const n: string = b; }
 function k({ a = 1 as number | undefined, b = id(true ? a : 1) } = {}) { const n: string = b; }
-function l({ a = 1 as number | undefined, b = id(() => a) } = {}) { const n: string = b; }
+function l({ a = 1 as number | undefined, b = id(() => a) } = {}) { const n: string = b; } // wording: what the callback gives is read before the pattern is known
 function m({ a = 1 as number | undefined, b = id(a as number) } = {}) { const n: string = b; }
 function f({ a = 1 as number | undefined, b = first([a]) } = {}) { const n: string = b; }
 function g({ a = 1 as number | undefined, b = pair({ y: a }) } = {}) { const n: string = b; }
-function h({ a = 1 as number | undefined, b = two(a, 1) } = {}) { const n: string = b; }
+function h({ a = 1 as number | undefined, b = two(a, 1) } = {}) { const n: string = b; } // wording: the call is read again once the pattern is known
 function i({ a = 1 as number | undefined, b = first([a, 1]) } = {}) { const n: string = b; }
 function j({ a = 1 as number | undefined, b = id({ a }) } = {}) { const n: string = b; }
 function k({ a = 1 as number | undefined, b = id([a, 1]) } = {}) { const n: string = b; }
