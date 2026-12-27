@@ -94,7 +94,21 @@ pub fn Writer.units_of_type(w: Writer, a: syntax.Ast, id: u32) -> u64 {
         .TKeyof(ty) => w.units_of_type(a, ty) + 6
         .TName { name, args } => {
             let sym = w.c.b.of[id]
-            if args.len() == 0 && (sym == check.NO_SYM || w.c.b.syms[sym].kind is .TypeParam) { units(name) } else { 1 }
+            if sym == check.NO_SYM || w.c.b.syms[sym].kind is .TypeParam { return if args.len() == 0 { units(name) } else { 1 } }
+            if !(w.c.b.syms[sym].kind is .Interface | .Class) { return 1 }
+            // `Array<U>` is written `U[]`.
+            if w.is_list(sym) && args.len() == 1 { return w.units_of_type(a, args[0]) }
+            // The first of a name counts twice.
+            let count = 2 * (units(name) + 1)
+            for i in args { count += 2 + w.units_of_type(a, i) }
+            count
+        }
+        .TObject(members) => {
+            let count: u64 = 2
+            for m in members {
+                if a.nodes[m].data is .MField { key, ty: .Some(ty), .. } && a.nodes[key].data is .Ident(name) { count += units(name) + 1 + w.units_of_type(a, ty) }
+            }
+            count
         }
         _ => 1
     }
