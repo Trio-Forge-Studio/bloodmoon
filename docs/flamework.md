@@ -177,7 +177,7 @@ refused.
 
 ## The order of lists
 
-From 0.1.0-alpha.9 on, the members of a union have the order of TypeScript 7 (`check/compare.blood`), and so has every list that a
+In a later version, the members of a union have the order of TypeScript 7 (`check/compare.blood`), and so has every list that a
 macro makes of one. It goes by what the types are, not by when they were made. Until 0.1.0-alpha.8, and in roblox-ts on
 TypeScript 5.9.3, it was the order in which the compiler met the types, which an edit in another file could change.
 
@@ -203,7 +203,7 @@ program that does something else:
 
 **What it means for a game:**
 
-- **The order of fields in a serializer can change with the update to 0.1.0-alpha.9.** Most such lists change once, then no more
+- **The order of fields in a serializer can change with that update.** Most such lists change once, then no more
   by an edit elsewhere.
 - **Server and players must come from the same build.** One side with another order reads one field for another, often without an error.
 - **Data that a game saved in packed form has the old order.** Read it with the old order first. A tuple describes that order:
@@ -220,8 +220,9 @@ program that does something else:
   }
   ```
 
-  New saves get `version: 2` beside the data.
-- **A build says whether a project is touched**, when it writes over the output of the last version or of roblox-ts: it warns of each
+  New saves get `version: 2` beside the data. The old version of a game reads such a save wrongly, so its servers have to be gone, and
+  nobody can go back to it.
+- **A build says whether a project is affected**, when it writes over the output of the last version or of roblox-ts: it warns of each
   list whose members have moved, with the old order and the new one ("Lists that move" above).
 - **A field added later goes in by its name**, often between two others. So the version goes up then too.
 

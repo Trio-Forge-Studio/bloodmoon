@@ -45,14 +45,14 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `manual/` | `bloodmoon docs`: the pages of `site/`, which `manual/copy.mjs` writes to `manual/pages.blood`, what finds things in them, and the reader for a terminal (`manual/reader.blood`, drawn by `manual/screen.blood`) |
 | `rbxts/` | What roblox-ts says when it refuses a program |
 | `report/` | Problems for a terminal, one per line, or as JSON |
-| `golden/` | What stock roblox-ts makes of each fixture |
+| `golden/` | What the judge makes of each fixture |
 | `bench/` | How long each stage takes, and how that grows |
-| `oracle/` | A project with stock roblox-ts, for writing `golden/` |
+| `oracle/` | A project with stock roblox-ts, which `oracle-7/` runs to write `golden/` |
 | `oracle-flamework/` | The same with Flamework 1.3.2, for writing `golden/flamework/`; see `docs/flamework.md` |
 | `oracle-transformers/` | The transformers besides Flamework's, for writing `golden/projects/`; see `docs/transformers.md` |
 | `oracle-react/` | Stock roblox-ts with the real `@rbxts/react`; `node oracle-react/compare.mjs` holds Bloodmoon to it over `golden/react/` |
 | `oracle-rojo/` | Fetches the released Rojo and rbx-dom, to compare with and to write `golden/place/` and `place/classes.blood` |
-| `oracle-7/` | TypeScript 7.1.2, and stock roblox-ts on TypeScript 6.0.3 with the order of 7.1.2: what Bloodmoon will be held to. `types.mjs`, `order.mjs` and `output.mjs` compare them with 5.9.3; `DEFAULTS.md` has what a project does not say |
+| `oracle-7/` | TypeScript 7.1.2, and stock roblox-ts on TypeScript 6.0.3 with the order of 7.1.2. `judge.mjs` asks both, and every expected file but those of the linter comes from it; see "TypeScript 7.1" below. `DEFAULTS.md` has what a project does not say |
 | `oracle-format/` | The Prettier `bloodmoon fmt` is held to, with its source and its parser's tree; `node golden/format.mjs` compares |
 | `npm/` | The npm packages, which nothing publishes yet; see `npm/README.md` |
 
@@ -61,9 +61,10 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 `project/groups.blood` splits the files of a larger program into groups, and each group is
 checked and lowered on a core of its own, with its own checker over the shared tree. That holds
 only because the Luau of a file does not depend on what was checked before it. The wording of an
-error can: unions list their parts in the order a checker made them. So when anything is wrong,
+error still can. The members of a union come in a fixed order now, but where types lead back to themselves, the
+checker says it where it first came upon that. So when anything is wrong,
 the first group's checker goes on alone through every file, in the order one core has. Projects
-with `declaration` are not split, for the same reason.
+with `declaration` are not split yet.
 
 The groups follow from the files alone, never from how busy the machine is. `Options.groups` has the
 rule, the same on every system: one to three, by the size of the program in nodes of the tree, but
@@ -158,8 +159,8 @@ yet. Transformers always go over the whole project: what Flamework writes for a 
 any other, and rbxts-transform-debug writes the time. Only their output is compiled in part, and it
 is that text which is compared.
 
-Flamework alone is the exception (`project/onward.blood`). It writes down the order types are made in,
-and in roblox-ts an edit makes the changed files and all that import them, in an order of their own.
+Flamework alone is the exception (`project/onward.blood`). What it writes can hang on the order files are made in, as its
+numbered identifiers do, and in roblox-ts an edit makes the changed files and all that import them, in an order of their own.
 So a full build is not what to compare with, but roblox-ts after the same edits. `Held.onward`
 compares the source, makes the same files in the same order (`turns_from` in `project/turns.blood`),
 and leaves the others. Where roblox-ts makes everything, so does Bloodmoon:
@@ -245,9 +246,9 @@ says which come out the same, and what stops the others, by how many projects. `
 shows everything that differs in one.
 
 `node golden/typescript.mjs` does it for TypeScript's own tests, those of one file: it fetches them into
-`oracle/typescript/`, asks roblox-ts once what it makes of each, and counts what differs in
+`oracle/typescript/`, asks the judge once what it makes of each, and counts what differs in
 `golden/typescript.txt`. With a NAME it shows what differs in the tests whose path has it. The merge
-queue runs it with `--check`, which takes a digest of each answer of roblox-ts from
+queue runs it with `--check`, which takes a digest of each answer of the judge from
 `golden/typescript-theirs.txt`, and stops a pull request that makes a test come out worse than on `main`.
 Worse is, from good to bad: the same, refused in other words, refused elsewhere, refused by us alone, taken
 by us alone, different Luau, a crash. Where a change that is right costs a test, a line in
@@ -285,23 +286,50 @@ which place each part of the declarations is from, by TypeScript or by a `.d.ts.
 
 ## TypeScript 7.1
 
-This is the target from 0.1.0-alpha.9 on. Until the pin moves, stock roblox-ts on TypeScript 5.9.3 decides, and its
-bytes count. roblox-ts can't run on TypeScript 7, so two are asked from then on:
+roblox-ts can't run on TypeScript 7, so two are asked, and `oracle-7/judge.mjs` asks them:
 
 | Question | Asked of |
 |---|---|
-| Is it refused, with what code, place and text? | `tsc` 7.1.2, with one checker |
-| What type has this variable? In what order do members and properties stand? | 7.1.2, by its API |
-| What Luau and what `.d.ts` files does roblox-ts write? | stock roblox-ts and Flamework on TypeScript 6.0.3 with `stableTypeOrdering`, byte for byte |
-| What does the move change for users? | stock on 5.9.3 against stock on 6.0.3 |
+| Is it refused by its types, with what code, place and text? | TypeScript 7.1.2, with one checker |
+| In what order do the members of a union and the properties of an object stand? | 7.1.2, by its API |
+| What Luau and what `.d.ts` files does roblox-ts write, and what does it refuse itself? | stock roblox-ts and Flamework on TypeScript 6.0.3 with `stableTypeOrdering`, byte for byte |
 
-No difference is waved through by hand. Bloodmoon equals stock on 6.0.3, or it has a fault, or it follows one of the
-rules in `docs/support.md`, each with a name and a fixture. The copy of 6.0.3 is held to the order of 7.1.2 itself, by
-`oracle-7/order.mjs`, whenever the pin moves. Where 7.1.2 takes a program that 6.0.3 refuses, stock writes its Luau with
-the errors left out that 7.1.2 doesn't have (`PAST` in `oracle-7/stock.cjs`).
+A program that 7.1.2 has errors for gets these and nothing else. Only one without errors goes to stock. There the errors of
+7.1.2 stand in the place of those of 6.0.3 (`SEVEN` in `oracle-7/stock.cjs`): so stock also writes the Luau of what only
+6.0.3 refuses, and in a project it says what roblox-ts refuses in the files before the first error, as in a real build. A refused case with a
+`@ts-` comment always gets stock's answer.
 
-`node golden/seven.mjs` asks both about every fixture and every refused case, and says which come out otherwise than the
-expected files. `golden/pending-7.txt` keeps the list. With a NAME it shows both answers.
+No difference is waved through by hand. Bloodmoon does what these two do, or it has a fault, or it follows one of the
+rules in `docs/support.md`, each with a name and a fixture. Where our copy of 6.0.3 is changed to have the order of 7.1.2,
+`oracle-7/six.cjs` says how, and `.github/workflows/typescript-7.yml` holds it to 7.1.2 itself once a day.
+
+**How an expected file is made:**
+
+| Files | Command |
+|---|---|
+| `golden/NAME.luau`, `golden/refused/NAME.txt` | `node golden/refresh.mjs NAME` |
+| `golden/declarations/*.d.ts` | `node oracle/declarations.mjs --write`, which writes all |
+| `golden/maps/` | `node oracle/maps.mjs --write`, which writes all |
+| `golden/flamework/` | `node oracle-flamework/refresh.mjs NAME` |
+| `golden/projects/NAME/` | `node golden/projects.mjs NAME`, on Windows |
+| `golden/conformance/` | `node golden/conformance.mjs --refresh` |
+| `golden/typescript-theirs.txt` | `node golden/typescript.mjs --save` |
+| `golden/lint/` | `node oracle-lint/refresh.mjs NAME` |
+
+`node golden/refresh.mjs` without a NAME makes the first two and the whole projects anew.
+
+**Which script asks whom:**
+
+- `golden/refresh.mjs`, `golden/conformance.mjs`, `golden/typescript.mjs` and `golden/public.mjs` ask the judge, so both.
+- A script that only needs what stock writes begins with `import "../oracle-7/on-six.mjs"`: `benchmark/check.mjs`, `golden/projects.mjs`,
+  `golden/edits.mjs`, `golden/back.mjs`, those of `golden/fuzz/`, `oracle/declarations.mjs`, `oracle/maps.mjs`, `oracle/types.mjs`, and
+  the scripts of `oracle-flamework/` and `oracle-react/`. The errors they show are those of 6.0.3.
+- `oracle/order.mjs --compare` asks 7.1.2 for the order. `--five` asks 5.9.3, for when each type was first made.
+- `node oracle-7/types.mjs --errors oracle/tsconfig.json FILE.ts` prints the errors of 7.1.2 alone.
+
+**What TypeScript 5.9.3 still does.** It judges the linter (`oracle-lint/refresh.mjs`), until typescript-eslint takes a newer one: on
+6.0.3 its rules crash. It says what the settings of a project mean (`oracle-7/settings.mjs`), as roblox-ts asks for settings that 7
+has no more. And with `ON_SIX=five` in the environment the scripts of the second kind ask stock on 5.9.3, to see what the move changed.
 
 ## Moving the pin
 
@@ -319,6 +347,8 @@ the pin to it: the names of the version, the lock files, the oracles, `oracle/ro
    `node golden/run.mjs`, `node benchmark/check.mjs`, `node golden/public.mjs` and
    `node golden/typescript.mjs --save`, an hour, without which the merge queue stops.
 
-`benchmark/results` keeps the version it was measured with. When TypeScript moves, the checker has to
-follow: read its release notes, and run `node oracle/types.mjs --compare`, `oracle/tree.mjs`,
-`oracle/order.mjs` and `oracle/files.mjs` over every fixture first.
+`benchmark/results` keeps the version it was measured with.
+
+TypeScript moves apart from roblox-ts: its versions are in `oracle-7/package.json`. `move.mjs` does not change them. The checker has to
+follow it: read its release notes, hold `oracle-7/six.cjs` to the new order with `node oracle-7/order.mjs`, and run
+`node oracle/types.mjs --compare`, `oracle/tree.mjs`, `oracle/order.mjs` and `oracle/files.mjs` over every fixture first.

@@ -19,22 +19,22 @@ in a game, so it comes first.
 `@rbxts/flamework-binary-serializer` or `@rbxts/serio`. It matters most when the game **saves** what it packed.
 
 Flamework can turn a type into a list of its fields. Say a save has a `name`, a `level` and some `coins`. Packed, it is
-"Ada, 7, 1500", without the names of the fields. Who reads it has to know the order. The choices of a type can become a
-list too: for `"sword" | "bow" | "shield"` only a number is packed, "the second".
+"Ada, 7, 1500", without the names of the fields. Whoever reads it has to know the order. The choices of a type (a union)
+can become a list too: for `"sword" | "bow" | "shield"` only a number is packed, "the second".
 
-**From 0.1.0-alpha.9 on, such a list has a fixed order**, that of TypeScript 7:
+**In a later version, such a list has a fixed order**, that of TypeScript 7:
 
 | What | Order |
 |---|---|
 | The fields of an object | By name. Capital letters come first, and `b10` before `b9` |
-| Choices that are texts | The same |
+| Choices that are strings | The same |
 | Choices that are numbers | By size |
-| Objects with a field that tells them apart, as `kind: "ape"` | By that field |
-| The items of an `enum` of texts, and the elements of a tuple | As you wrote them |
+| Objects with a field that tells them apart, such as `kind: "ape"` | By that field |
+| The items of an `enum` of strings, and the elements of a tuple | As you wrote them |
 
-Before, and in roblox-ts today, the order is the one in which the compiler met the names. Often it is the order in your
-type, but not always, and an edit in another file could change it. That is over. But most lists change **once**, when you
-update. Two things follow.
+Up to 0.1.0-alpha.8, and in roblox-ts today, the order is the one in which the compiler met the names. Often it is the order in
+your type, but not always, and an edit in another file could change it. With the fixed order it cannot. Most lists change **once**, when you
+update, so do two things: build both sides together, and see whether your saves are affected.
 
 ### Build the server and the players' code together
 
@@ -42,7 +42,7 @@ Both sides of a message need the same order. So build and publish the whole game
 one side comes from an older Bloodmoon or from roblox-ts, it takes the coins for the level, or a sword for a bow. Often
 there is **no error**. Places of one game that send packed data to each other must come from the same version too.
 
-### Is your game touched?
+### Is your game affected?
 
 Keep the `out/` folder of your last build, and build over it with the new version. Bloodmoon compares the two, and warns
 of each list that changed, also when roblox-ts wrote the old one:
@@ -56,10 +56,20 @@ warning bloodmoon: src/server/saves.ts:13:15: `createBinarySerializer<Save>` is 
 - **No warning:** no list changed among those it could compare. It cannot compare a file that you renamed, or one in
   which you added or removed such a call.
 
-The warning is gone after your next edit, because `out/` has the new order then. So write the old order down, or keep a
-copy of the old `out/`.
+**Keep a copy of the old `out/` before you build.** The warning cuts long lists, and the copy has them whole. And after your next
+edit there is no warning any more, because `out/` has the new order then.
 
 ### Read data that was saved in the old order
+
+Three things first, since they can cost a player their save:
+
+- **After you publish, do not go back to the old version of your game.** It does not look at a version number, so it reads a new
+  save in the old order.
+- **Servers with the old version keep running after you publish.** A player who goes from a new server to an old one has the same
+  problem. So restart them when you publish: in the [Creator Dashboard](https://create.roblox.com/dashboard/creations), choose
+  your game, then **Configurations**, **Server management**, **Restart Servers**, and there **Restart only servers with outdated
+  versions**. Do not choose the delay: with it, old and new servers run beside each other.
+- **Try it with a copy of a real save** before you publish.
 
 A tuple keeps the order in which you write it. So describe the old order as a tuple, and read old saves with it:
 
@@ -98,23 +108,32 @@ export function read(stored: Stored): Save {
 `read` looks at the version first. A save without one is old, and is read in the old order. The next `write` saves it in
 the new order, with the version.
 
-- **Take the order from the warning, not from your type.** The two can differ. The warning cuts long lists: the whole
-  list is in the old `out/` folder, at the same call.
+- **Take the order from the warning, not from your type.** The two can differ. If the warning ends a list with `…`, look in your copy
+  of the old `out/`, at the same call: the whole list is there.
+- **If you saved the buffer itself**, and not a table with `data`, `read` can tell the two apart: `if (typeIs(stored, "buffer"))` is an
+  old save. Save a table with the version from now on.
 - **An object inside the save** is a list of its own. Write it as a tuple inside the tuple.
-- **Choices that are texts** were packed as a number. Write `DataType.u8` in their place, and look the text up in a list
+- **Choices that are strings** were packed as a number. Write `DataType.u8` in their place, and look the string up in a list
   in the old order: `(["sword", "bow", "shield"] as const)[weapon]`. This is for up to 256 choices, and not inside
   `DataType.Packed`.
-- **Choices between objects** cannot be read this way. Read those saves with the old version of your game, and save them
-  under names, before you update.
+- **Choices between objects** cannot be read this way. Read all those saves with the old version of your game, and save
+  them under names, before you update.
 - **A new field** goes in by its name, so often between two others. Raise the version then too, and keep a tuple with the
   order from before.
-
-Try it with a copy of a real save before you publish.
 
 ### What does not change
 
 Events and functions of `@flamework/networking` go by name. The checks that Flamework writes can list what they accept in
 another order, and accept the same values.
+
+## A call that stays old after an edit, up to 0.1.0-alpha.8
+
+**0.1.0-alpha.6 to 0.1.0-alpha.8 have this fault. A later version repairs it.** It takes two interfaces with the same
+members, where one writes a member as a method, `onInit(): void`, and the other as a property, `onInit: () => void`. If your code puts
+both into one list or one `? :` and calls that member, an edit in another file can leave the old call in `out/`: `each.onInit()` where
+`each:onInit()` is right. There is no error, and a method that uses `this` fails when the game runs.
+
+If you stay on one of these versions, delete `out/` and build again before you publish.
 
 ## What is missing
 

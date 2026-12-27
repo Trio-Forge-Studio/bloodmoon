@@ -230,11 +230,10 @@ Bloodmoon refuses those.
   `--watch`. Bloodmoon knows which files settled such an order, and makes every file again when two of them change places. The
   imports that Flamework adds count as well.
 
-## From 0.1.0-alpha.9 on: TypeScript 7.1
+## TypeScript 7.1
 
-Bloodmoon will then judge as TypeScript 7.1.2 does, and write the Luau that roblox-ts writes on TypeScript 6.0.3, the last
-one it can run on. Until then nothing of this holds, and TypeScript 5.9.3 decides. These are the places where Bloodmoon will
-not follow 7.1.2, on purpose:
+Up to 0.1.0-alpha.8 Bloodmoon follows TypeScript 5.9.3. A later version finds the errors of TypeScript 7.1.2, and writes the Luau that
+roblox-ts writes on TypeScript 6.0.3, the last one it can run on. These are the places where it does not follow 7.1.2, on purpose:
 
 - **Settings**: those that roblox-ts needs or its projects use keep their meaning, also where 7.1.2 dropped them, such as
   `baseUrl`, `downlevelIteration` and `"moduleResolution": "Node"`. What a project does not say is what it was in 5.9.3.
@@ -247,7 +246,7 @@ not follow 7.1.2, on purpose:
 - **Silent faults**: any other rule of 7 that would give wrong Luau without a word stays as in 5.9.3.
 - **Flamework's guards**: a guard takes every value it took before. Where that can't be, the build says so.
 
-TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon will do as it does, with its errors. What to write instead:
+TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon does as it does, with its errors. What to write instead:
 
 - A class as the whole body of an `if` or a loop (TS1156): put it in braces, `if (x) { class C {} }`.
 - A property given to a function of a namespace, `N.f.count = 1` (TS2339): use a variable of its own. Luau can't keep a property
