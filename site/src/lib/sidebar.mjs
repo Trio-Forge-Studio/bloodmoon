@@ -31,6 +31,7 @@ export const pages = [
 			page("pack", "commands/pack", "Build a place or model file"),
 			page("sourcemap", "commands/sourcemap", "Map files to instances"),
 			page("serve", "commands/serve", "Sync to Studio (experimental)"),
+			page("studio", "commands/studio", "The plugin for Studio (experimental)"),
 			page("docs", "commands/docs", "Read these pages in the terminal"),
 		],
 	},
