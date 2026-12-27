@@ -285,9 +285,22 @@ priv fn answer_jobs(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.syn
 priv fn home_for(state: std.sync.Shared<std.sync.Mutex<Desk>>, p: Paper) -> str needs { std.sys.Fs } {
     if p.home is .Some(known) { return known.clone() }
     let age = state.with_mutex { mut d => d.age }
-    let home = home_of(p.path)
-    state.with_mutex { mut d => { if d.age == age && d.at(p.key) is .Some(i) { d.papers[i].home = .Some(home.clone()) } } }
+    let found = home_of(p.path)
+    let home = if found is .Some(one) { one.0.clone() } else { "" }
+    state.with_mutex { mut d => {
+        if found is .Some(one) { d.ways.insert(home.clone(), one.1.clone()) }
+        if d.age == age && d.at(p.key) is .Some(i) { d.papers[i].home = .Some(home.clone()) }
+    } }
     home
+}
+
+/// What the rules without types find in `p`, a document of the project file `home`. Nothing while it does not parse.
+priv fn alone(state: std.sync.Shared<std.sync.Mutex<Desk>>, p: Paper, home: str) -> Option<Vec<lint.Finding>> needs { std.sys.Fs } fails { settings.Bad } {
+    let (_, config) = config_for(home)?
+    let known = state.with_mutex { mut d => d.ways.lookup(home) }
+    // Forgotten in between: then the document is looked at again.
+    let .Some(ways) = known else { return .None }
+    seen_alone(p.path, p.text, ways, config)
 }
 
 /// Shows what the rules without types find, with what the others found before, as far as that still stands.
@@ -297,10 +310,7 @@ priv fn look(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex
     let home = home_for(state, p)
     let found: Vec<lint.Finding> = []
     if home != "" {
-        let now = try {
-            let (_, config) = config_for(home)?
-            seen_alone(p.path, p.text, config)
-        } catch { settings.Bad { text } => {
+        let now = try { alone(state, p, home)? } catch { settings.Bad { text } => {
             tell(state, mouth, text)
             Option<Vec<lint.Finding>>.Some([])
         } }
@@ -416,11 +426,8 @@ priv fn settle(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mut
     let found: Vec<lint.Finding> = seen.found ?? []
     let late: Vec<lint.Finding> = []
     if seen.found is .Some(_) {
-        let alone = try {
-            let (_, config) = config_for(p.home ?? home_for(state, p))?
-            seen_alone(p.path, p.text, config) ?? []
-        } catch { settings.Bad { .. } => [] }
-        late = without(found, alone)
+        let some = try { alone(state, p, home_for(state, p))? ?? [] } catch { settings.Bad { .. } => [] }
+        late = without(found, some)
     }
     let is_current = state.with_mutex { mut d => {
         let .Some(i) = d.named(p.uri) else { return false }

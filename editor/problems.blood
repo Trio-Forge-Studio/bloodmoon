@@ -3,18 +3,17 @@ namespace editor
 // What `bloodmoon lint` has to say of an open document: at once without types, and after a pause with them.
 
 /// The project file whose sources have the file at `path`: the nearest one that names it, below a folder whose packages
-/// have the compiler's types. "" when there is none, as for the pages of a site beside a game.
-fn home_of(path: str) -> str needs { std.sys.Fs } {
-    if library.find_project(path) is .None { return "" }
+/// have the compiler's types. With its options. Nothing when there is none, as for the pages of a site beside a game.
+fn home_of(path: str) -> Option<(str, project.Ways)> needs { std.sys.Fs } {
+    if library.find_project(path) is .None { return .None }
     let dir = rojo.parent(path)
     loop {
         let place = rojo.join(dir, "tsconfig.json")
         if rojo.is_file(place) {
-            let files = project.named_files(place) catch { project.Refused { .. } => [] }
-            if files.contains(path) { return place }
+            if (try project.named_files(place)).ok() is .Some(known) && known.0.contains(path) { return .Some((place, known.1.clone())) }
         }
         let up = rojo.parent(dir)
-        if up == dir || up == "." || up == "" { return "" }
+        if up == dir || up == "." || up == "" { return .None }
         dir = move up
     }
 }
@@ -28,10 +27,11 @@ fn config_for(place: str) -> (settings.Settings, lint.Config) needs { std.sys.Fs
 
 /// What the rules without types find in `text`, or nothing while it does not parse: the rules would guess at what it
 /// means.
-fn seen_alone(path: str, text: str, config: lint.Config) -> Option<Vec<lint.Finding>> {
+fn seen_alone(path: str, text: str, ways: project.Ways, config: lint.Config) -> Option<Vec<lint.Finding>> {
     if config.leaves(path) { return .Some([]) }
     let origin: syntax.Origin = if path.ends_with(".d.ts") && !library.is_module(text) { .Global } else { .Module }
     let a = syntax.parse_as(syntax.Ast.new(), path, text, origin) catch { syntax.Syntax { .. } => { return .None } }
+    ways.settle(mut a)
     if a.problems.any({ p => p.code != lint.STRAY_INFER }) { return .None }
     let c = check.start(a)
     .Some(lint.file_alone(a, mut c, 0, config))
