@@ -8,3 +8,5 @@ type T = { [k: 0
 const b = (x: TemplateStringsArray) => 1; const a = b`
 const a = 1; const b = (x: TemplateStringsArray, y: number) => 1; const c = b`x${a}
 const a = 1; const b = (x: TemplateStringsArray, y: number) => 1; const c = b`x${
+@f((a) => { const e = 1; })
+@f('x)⏎function f(k) { return () => { const e = k ?? []; }; }
