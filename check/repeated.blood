@@ -60,6 +60,24 @@ priv fn is_second(a: syntax.Ast, m: u32, is_get: bool) -> bool {
     false
 }
 
+/// The parameter of a constructor before the field `m` that is one property with it, and says what it holds.
+pub fn param_before(a: syntax.Ast, m: u32) -> Option<u32> {
+    if is_static(a, m) || !(a.nodes[a.parent(m)].data is .Class { .. }) { return .None }
+    let .Some(key) = key_of(a, m) else { return .None }
+    let name = member_name(a, key) ?? a.text(key)
+    for other in a.children(a.parent(m)) {
+        if other == m { break }
+        if a.nodes[other].data is .Ctor { func, .. } && a.nodes[func].data is .Func { params, .. } {
+            for p in params {
+                if a.nodes[p].data is .Param { name: own, is_prop: true, .. } && a.text(own) == name { return .Some(p) }
+            }
+        } else if key_of(a, other) is .Some(named) && !is_static(a, other) && (member_name(a, named) ?? a.text(named)) == name {
+            return .None
+        }
+    }
+    .None
+}
+
 priv fn is_field(a: syntax.Ast, m: u32) -> bool { a.nodes[m].data is .CField { .. } | .Param { .. } }
 
 /// Reports the members of a class that share a name and may not, or that do not agree.
@@ -154,7 +172,8 @@ priv fn Checker.repeated_as(mut c: Checker, a: syntax.Ast, group: Vec<Twin>) {
 priv fn Checker.same_as_first(mut c: Checker, a: syntax.Ast, first: Twin, n: Twin) {
     let whole = c.repeated_type(a, first.at)
     let own = c.repeated_type(a, n.at)
-    if c.identical(a, whole, own) { return }
+    // What could not be worked out clashes with nothing.
+    if whole == ERROR || own == ERROR || c.identical(a, whole, own) { return }
     let name = a.text(n.key)
     let types = "must be of type '${c.shown(a, whole)}', but here has type '${c.shown(a, own)}'."
     if a.nodes[n.at].data is .Param { .. } {
