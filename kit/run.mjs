@@ -2,9 +2,10 @@
 // node kit/run.mjs --game EXE [TEXT]
 // Runs the tests of our own library under Lune, those whose path has TEXT:
 // - each `kit/NAME.spec.luau`, a function that gets all of the module `kit/NAME.luau`, those functions included that
-//   no game sees by themselves;
+//   no game sees by themselves, and the folder `kit`; it can `require` each `kit/**/NAME.help.luau` as `./NAME.help`;
 // - the `golden/kit/NAME.luau` of each NAME.ts there: what the compiler made of every call. Its asserts have to hold.
 //   One that the compiler did not write yet fails.
+//   With a NAME.spec.luau too, that is run instead: a function that gets the paths of NAME.luau and of `kit`;
 // With --game, the compiler EXE makes a game of the fixtures, and they run with the functions that this game got: a function
 // that the compiler forgets to give it is only missing there.
 // Lune's `Vector3` and other datatypes stand for Roblox's. LUNE can name another Lune.
@@ -46,7 +47,7 @@ function run(name, main) {
 	console.log(`${status === 0 ? "ok    " : "FAILED"} ${name}${status === 0 ? "" : `\n${stdout}${stderr}`}`);
 }
 
-const modules = listed(here).filter(f => f.endsWith(".luau") && !f.endsWith(".spec.luau")).map(f => f.slice(0, -".luau".length));
+const modules = listed(here).filter(f => f.endsWith(".luau") && !/\.(spec|help)\.luau$/.test(f)).map(f => f.slice(0, -".luau".length));
 for (const module of modules) {
 	const source = fs.readFileSync(path.join(here, `${module}.luau`), "utf8");
 	const cut = made && path.join(made.temp, `include/bloodmoon/${module}.luau`);
@@ -57,9 +58,10 @@ for (const module of modules) {
 	const names = [...source.matchAll(/^local function (\w+)/gm)].map(m => m[1]);
 	fs.writeFileSync(path.join(temp, `${short(module)}.luau`), `--!strict\n${datatypes}\n${source}\nreturn { ${names.map(n => `${n} = ${n}`).join(", ")} }\n`);
 }
+for (const f of listed(here).filter(f => f.endsWith(".help.luau"))) fs.copyFileSync(path.join(here, f), path.join(temp, path.basename(f)));
 for (const spec of made ? [] : listed(here).filter(f => f.endsWith(".spec.luau"))) {
 	fs.copyFileSync(path.join(here, spec), path.join(temp, "spec.luau"));
-	run(`kit/${spec}`, `require("./spec")(require("./${short(spec.slice(0, -".spec.luau".length))}"))\n`);
+	run(`kit/${spec}`, `require("./spec")(require("./${short(spec.slice(0, -".spec.luau".length))}"), ${JSON.stringify(here.replaceAll("\\", "/"))})\n`);
 }
 // The compiler's Luau asks for `TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "bloodmoon", "maths", "random")`.
 const loads = `${datatypes}
@@ -79,6 +81,14 @@ for (const f of listed(golden).filter(f => f.endsWith(".ts")).map(f => f.replace
 		continue;
 	}
 	const text = whole.replace(/^local TS = require\(.*\)$/m, "");
+	const spec = path.join(golden, f.replace(/luau$/, "spec.luau"));
+	if (fs.existsSync(spec)) {
+		if (made) continue; // Its world loads the whole module.
+		// It needs more than that around it, or another file that uses it.
+		fs.copyFileSync(spec, path.join(temp, "spec.luau"));
+		run(`golden/kit/${f}`, `require("./spec")(${JSON.stringify(path.join(golden, f).replaceAll("\\", "/"))}, ${JSON.stringify(here.replaceAll("\\", "/"))})\n`);
+		continue;
+	}
 	fs.writeFileSync(path.join(temp, "fixture.luau"), `${loads}\n${text}`);
 	run(`golden/kit/${f}`, 'require("./fixture")\n');
 }

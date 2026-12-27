@@ -8,7 +8,7 @@ const here = import.meta.dirname;
 const modules = fs
 	.readdirSync(here, { recursive: true })
 	.map(f => f.replaceAll("\\", "/"))
-	.filter(f => f.endsWith(".luau") && !f.endsWith(".spec.luau"))
+	.filter(f => f.endsWith(".luau") && !/\.(spec|help)\.luau$/.test(f))
 	.map(f => f.slice(0, -".luau".length))
 	.sort();
 const short = name => name.replaceAll(/\W/g, "_");
