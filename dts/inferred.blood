@@ -242,10 +242,12 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         }
         .Space { sym, .. } => {
             let name = w.name_of(a, sym, .Value)
+            w.count_name(name)
             w.put("typeof $name")
         }
         .ClassOf { sym, .. } => {
             let name = w.name_of(a, sym, .Value)
+            w.count_name(name)
             w.put("typeof $name")
         }
         .Evolving { .. } => w.refuse("its type grows with what is put in it")
@@ -439,6 +441,8 @@ pub fn Writer.optional(mut w: Writer, a: syntax.Ast, ty: u32, wrap: bool) {
         all.push(check.UNDEFINED)
         w.union(a, all)
     } else {
+        // Two types with one more place each, and `undefined`.
+        w.count(13)
         w.constituent(a, given)
         w.put(" | undefined")
     }
@@ -474,24 +478,32 @@ pub fn Writer.union(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
         }
     }
     for text in parts { w.put(if text == parts[0] { text } else { " | $text" }) }
-    for text in parts { w.count(text.len() + 2) }
+    let some = parts.len() > 0
+    let has_null = items.contains(check.NULL)
+    let has_undefined = items.any { i => check.is_undefined(i) }
+    if has_null { parts.push("null") }
+    if has_undefined { parts.push("undefined") }
+    // One alone takes no place in a list.
+    let place: u64 = if parts.len() + others.len() > 1 { 2 } else { 0 }
+    for text in parts { w.count(text.len() + place) }
     let k: u64 = 0
     while k < others.len() {
         k = w.next_of(k, others.len())
         let i = others[k]
-        if parts.len() > 0 || k > 0 { w.put(" | ") }
-        w.count(2)
+        if some || k > 0 { w.put(" | ") }
+        w.count(place)
         k += 1
         if w.c.t.kinds[i] is .EnumLit { owner, .. } && enums.contains(owner) {
             let name = w.name_of(a, owner, .Value)
+            w.count_name(name)
             w.put(name)
             continue
         }
         if items.len() == 1 { w.of_type(a, i) } else { w.constituent(a, i) }
     }
-    let some = parts.len() + others.len() > 0
-    if items.contains(check.NULL) { w.put(if some { " | null" } else { "null" }) }
-    if (items.any { i => check.is_undefined(i) }) { w.put(if some || items.contains(check.NULL) { " | undefined" } else { "undefined" }) }
+    some = some || others.len() > 0
+    if has_null { w.put(if some { " | null" } else { "null" }) }
+    if has_undefined { w.put(if some || has_null { " | undefined" } else { "undefined" }) }
 }
 
 /// Whether a union has every member of the enum `owner`.
@@ -517,9 +529,8 @@ priv fn Writer.reference(mut w: Writer, a: syntax.Ast, sym: u32, args: Vec<u32>)
         return
     }
     let shown = w.name_of(a, sym, .Type)
-    w.count_name(shown)
     w.put(shown)
-    if args.len() == 0 { return }
+    if args.len() == 0 { return w.count_name(shown) }
     if w.is_over() { return w.put("<$ELIDED>") }
     let deeper: u64 = if shown.starts_with("import(") { 1 } else { 0 }
     w.inside += deeper
@@ -533,6 +544,8 @@ priv fn Writer.reference(mut w: Writer, a: syntax.Ast, sym: u32, args: Vec<u32>)
     }
     w.inside -= deeper
     w.put(">")
+    // TypeScript makes the name last.
+    w.count_name(shown)
 }
 
 /// Puts parentheses around the first type argument, which was written at `from`, when it is a
@@ -914,6 +927,9 @@ priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
         w.head_for(a, func, if says_this(a, func) { .None } else { w.c.t.sigs[sig].this_ty })
         w.kept = kept
         w.is_plain = plain
+        if a.nodes[func].data is .Func { params, .. } {
+            for p in params { if a.nodes[p].data is .Param { name, .. } { w.count(a.text(name).len() + 3) } }
+        }
     } else {
         w.c.read_params(a, sig)
         w.fill(a, sig)
@@ -985,7 +1001,6 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
         if !first { w.put(", ") }
         first = false
         if p.rest { w.put("...") }
-        w.count(p.name.len() + 3)
         if own.len() == made.params.len() && a.nodes[own[i]].data is .Param { name, .. } {
             let maps = std.mem.replace(mut w.maps, false)
             w.binding(a, name)
@@ -999,6 +1014,7 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
         if own.len() == made.params.len() && w.param_said(a, own[i], p, must) { continue }
         if must || p.opt && !p.filled { w.optional(a, p.held, false) } else { w.of_type(a, p.held) }
     }
+    for p in made.params { w.count(p.name.len() + 3) }
     w.put(")")
 }
 
