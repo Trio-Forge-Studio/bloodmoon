@@ -34,8 +34,16 @@ pub struct Members {
     pub at: Map<str, u64> = Map.new()
 }
 
+/// What the name of a property begins with whose key is a symbol. No program has it at the start of a name: a plain `@@`
+/// some do, as `"@@xstate/typegen"`.
+pub const SYMBOL_MARK: str = "\u{1}@@"
+
 /// The name a property has when its key is the unique symbol declared at `decl`.
-pub fn symbol_key(decl: u32) -> str { "@@$decl" }
+pub fn symbol_key(decl: u32) -> str { "$SYMBOL_MARK$decl" }
+
+/// Whether a property of this name has a symbol for its key.
+@inline
+pub fn names_symbol(name: str) -> bool { name.starts_with(SYMBOL_MARK) }
 
 /// The name of a property key and the type of the key itself, when both are known before
 /// the program runs. For a number that is written there it is `NUM`, as its own type is only made
@@ -325,7 +333,10 @@ priv fn Checker.bases_with(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u3
     for i in 0..raw.len() { closed = closed && c.t.is_closed(raw[i]) }
     let held = raw.to_owned()
     if closed { return held }
-    c.subst_all(a, held, c.formal(a, sym), args)
+    let made = c.subst_all(a, held, c.formal(a, sym), args)
+    // One that is still a parameter may be bound by this very interface, and would lead back here for ever.
+    if made.any({ b => c.t.kinds[b] is .Param { .. } }) { made = [b for b in made if !c.is_bound_by(a, b, sym)] }
+    made
 }
 
 priv fn Checker.read_bases(mut c: Checker, a: syntax.Ast, sym: u32) {

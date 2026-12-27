@@ -1,0 +1,51 @@
+namespace manual
+
+/// How long to wait for the terminal to say whether it is dark or light, in nanoseconds.
+const PATIENCE: u64 = 150_000_000
+
+/// Shows the reader until one quits it. False when this is no terminal for it, and nothing was shown.
+pub fn Reader.run(mut r: Reader) -> bool needs { std.sys.Env, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let caps = terminal.caps_from_env()
+    // The mouse stays with the terminal, so that text can be selected and copied.
+    let h = terminal.Host.open_options(terminal.HostOptions { mouse: false })
+    if !h.is_tty() {
+        let _ = terminal.Host.close(move h)
+        return false
+    }
+    let size = h.size()
+    let u = terminal.Screen.from_caps(caps, .Dark, size.ws_col, size.ws_row)
+    u.look.ground = terminal.Ground { follow: true }
+    u.modes.mouse = false
+    let bytes: [u8; 4096] = [0; 4096]
+    let begins = h.now()
+    let is_known = false
+    let rev: u64 = 0
+    while h.is_tty() && !r.is_over {
+        let deadline: u64 = 0
+        if is_known {
+            r.cols = u.cols.to_u64()
+            r.rows = u.rows.to_u64()
+            r.paint = Paint { is_dark: u.look.theme is .Dark, depth: u.look.depth }
+            r.draw(mut u.grid)
+            rev += 1
+            let n = u.present(rev)
+            if !h.show(mut u, n) { break }
+        } else {
+            deadline = begins + PATIENCE
+        }
+        let got = h.read(u.wait_deadline(deadline), mut bytes)
+        if got < 0 { break }
+        if !is_known && h.now() >= begins + PATIENCE { is_known = true }
+        u.keys_from_host(h)
+        loop {
+            let ev = u.read_event(bytes[0..got.to_u64()])
+            if ev is .None { break }
+            // Every terminal answers the last question, and by then has said what it says of its ground.
+            if ev is .Background { .. } | .DeviceAttrs { is_known = true }
+            r.press(ev)
+        }
+        h.sync_input_deadline(u.wait_deadline(0))
+    }
+    let _ = terminal.Host.close(move h)
+    true
+}

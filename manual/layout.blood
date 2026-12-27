@@ -1,0 +1,381 @@
+namespace manual
+
+/// What a piece of a line is, which gives it its color.
+@derive(Copy, Eq) pub enum Role { Ink, Quiet, Red, Title, Link, Word, Line, Code, Comment, Keyword, String, Number, Call, Type, Sign, Error }
+
+/// Says of a part of a text what it is. `link` is a number in `Layout.links`, from 1, or 0.
+@derive(Copy) pub struct Mark {
+    pub from: u64
+    pub to: u64
+    pub role: Role
+    pub bold: bool = false
+    pub italic: bool = false
+    pub link: u64 = 0
+}
+
+pub struct Line {
+    pub text: str
+    pub marks: Vec<Mark>
+    /// Whether it is part of a piece of code, which stands on a ground of its own.
+    pub is_code: bool = false
+    /// The line of the moon that stands at its left.
+    pub moon: Option<u64> = .None
+}
+
+pub struct Link { pub to: str, pub line: u64 }
+
+/// A page as lines of a width.
+pub struct Layout {
+    pub lines: Vec<Line> = []
+    pub links: Vec<Link> = []
+    /// The anchor of each heading, and its line.
+    pub places: Vec<(str, u64)> = []
+}
+
+/// A text with its marks, before it is cut into lines.
+pub struct Rich {
+    pub text: str = ""
+    pub marks: Vec<Mark> = []
+}
+
+pub fn Rich.add(mut r: Rich, text: str, role: Role, bold: bool, italic: bool, link: u64) {
+    let from = r.text.len()
+    r.text.push(text)
+    if text != "" { r.marks.push(Mark { from, to: r.text.len(), role, bold, italic, link }) }
+}
+
+/// One line of one kind.
+pub fn line(text: str, role: Role, bold: bool) -> Line { Line { text: text.clone(), marks: [Mark { from: 0, to: text.len(), role, bold }] } }
+
+/// The marks of `marks` in `from..to`, for a line that has `before` bytes in front of it.
+priv fn marks_in(marks: [Mark], from: u64, to: u64, before: u64) -> Vec<Mark> {
+    [Mark { from: std.num.max(m.from, from) - from + before, to: std.num.min(m.to, to) - from + before, ..m } for m in marks if m.from < to && m.to > from]
+}
+
+/// What stands before the lines of a block: the marks of the lists around it, and spaces.
+pub struct Margin {
+    rest: str = ""
+    /// Before the first line only, when the block begins an item.
+    first: Option<str> = .None
+    /// The number of the next item, for each list around it.
+    counts: Vec<u64> = []
+    /// How long `rest` was before each item around it.
+    lengths: Vec<u64> = []
+    is_joined: bool = false
+}
+
+/// How a page is laid out.
+@derive(Copy) pub struct Room {
+    pub width: u64
+    /// Whether code can have a ground of its own. Without colors it has a line at its left.
+    pub has_grounds: bool
+}
+
+pub fn Layout.gap(mut out: Layout) { if out.lines.len() > 0 && out.lines[out.lines.len() - 1].text != "" { out.lines.push(Line { text: "", marks: [] }) } }
+
+/// The space before a block, but for one that begins an item after another.
+priv fn Layout.begin(mut out: Layout, mut m: Margin) {
+    if !m.is_joined { out.gap() }
+    m.is_joined = false
+}
+
+/// Puts `r` in lines of `width`, each with what `m` says before it.
+pub fn Layout.flow(mut out: Layout, r: Rich, mut m: Margin, width: u64) {
+    let before = std.mem.replace(mut m.first, .None) ?? m.rest.clone()
+    let is_item = before != m.rest
+    let room = std.num.max(width, before.str_width() + 8) - before.str_width()
+    let at: u64 = 0
+    let is_first = true
+    let head = before
+    while at < r.text.len() || is_first {
+        let hard = std.text.find_byte_in(r.text, at, r.text.len(), '\n')
+        let cut = ui.tokens.wrap_break(r.text, at, hard, room)
+        let marks = marks_in(r.marks, at, cut.end, head.len())
+        if is_first && is_item { marks.push(Mark { from: 0, to: head.len(), role: .Red }) }
+        for k in marks { if k.link > 0 && out.links[k.link - 1].line == NOWHERE { out.links[k.link - 1].line = out.lines.len() } }
+        out.lines.push(Line { text: "$head${r.text[at..cut.end]}", marks })
+        at = if cut.next >= hard && hard < r.text.len() { hard + 1 } else { std.num.max(cut.next, at + 1) }
+        if is_first { head = m.rest.clone() }
+        is_first = false
+    }
+}
+
+const NOWHERE: u64 = 0xffff_ffff
+
+/// Reads the marks inside a line of Markdown.
+priv fn rich(mut inlines: md.Inlines, bytes: [u8], role: Role, bold: bool, mut links: Vec<Link>) -> Rich {
+    let r = Rich {}
+    let strong: u64 = if bold { 1 } else { 0 }
+    let slanted: u64 = 0
+    let link: u64 = 0
+    inlines.parse(bytes) { ev =>
+        match ev {
+            .Text { text } | .Html { text } => r.add(std.text.from_utf8_lossy(text), if link > 0 { Role.Link } else { role }, strong > 0, slanted > 0, link)
+            .Code { text } => r.add(std.text.from_utf8_lossy(text), if link > 0 { Role.Link } else { Role.Word }, strong > 0, false, link)
+            .Open { tag } => { if tag is .Strong { strong += 1 } else if tag is .Em { slanted += 1 } }
+            .Close { tag } => { if tag is .Strong { strong -= 1 } else if tag is .Em { slanted -= 1 } }
+            .Link { dest, .. } => {
+                links.push(Link { to: std.text.from_utf8_lossy(dest), line: NOWHERE })
+                link = links.len()
+            }
+            .EndLink => { link = 0 }
+            .Autolink { text, .. } => {
+                links.push(Link { to: std.text.from_utf8_lossy(text), line: NOWHERE })
+                r.add(std.text.from_utf8_lossy(text), .Link, strong > 0, slanted > 0, links.len())
+            }
+            .Image { .. } | .EndImage => {}
+            .Break { kind } => r.add(if kind is .Hard { "\n" } else { " " }, role, false, false, 0)
+        }
+    }
+    r
+}
+
+/// The widest line of `text`, and its widest word.
+priv fn widths(text: str) -> (u64, u64) {
+    let most: u64 = 0
+    let word: u64 = 0
+    for l in text.split("\n") {
+        most = std.num.max(most, l.str_width())
+        for w in l.split_whitespace() { word = std.num.max(word, w.str_width()) }
+    }
+    (most, word)
+}
+
+/// How wide each column of a table is in `room`, or nothing when they do not fit beside each other.
+priv fn columns(rows: [Vec<Rich>], count: u64, room: u64) -> Option<Vec<u64>> {
+    let wanted: Vec<u64> = [0 for _ in 0..count]
+    let least: Vec<u64> = [0 for _ in 0..count]
+    for row in rows {
+        for i in 0..row.len() {
+            let (all, word) = widths(row[i].text)
+            wanted[i] = std.num.max(wanted[i], all)
+            // Nobody reads a column of one word a line.
+            least[i] = std.num.max(least[i], std.num.max(word, std.num.min(all, 14)))
+        }
+    }
+    let gaps = 3 * (count - 1)
+    if room <= gaps { return .None }
+    let free = room - gaps
+    let sum = wanted.fold(0u64, { a, b => a + b })
+    if sum <= free { return .Some(wanted) }
+    let floor = least.fold(0u64, { a, b => a + b })
+    if floor > free { return .None }
+    // What is left goes to those that want more, by how much more.
+    let spare = free - floor
+    let more = sum - floor
+    .Some([least[i] + (wanted[i] - least[i]) * spare / more for i in 0..count])
+}
+
+/// `r` in lines of `width`.
+priv fn cell(r: Rich, width: u64) -> Vec<Line> {
+    let out = Layout {}
+    let at: u64 = 0
+    while at < r.text.len() {
+        let hard = std.text.find_byte_in(r.text, at, r.text.len(), '\n')
+        let cut = ui.tokens.wrap_break(r.text, at, hard, width)
+        out.lines.push(Line { text: r.text[at..cut.end].clone(), marks: marks_in(r.marks, at, cut.end, 0) })
+        at = if cut.next >= hard { hard + 1 } else { std.num.max(cut.next, at + 1) }
+    }
+    out.lines
+}
+
+priv fn Layout.note_links(mut out: Layout, marks: [Mark]) {
+    for k in marks { if k.link > 0 && out.links[k.link - 1].line == NOWHERE { out.links[k.link - 1].line = out.lines.len() } }
+}
+
+priv fn Layout.table(mut out: Layout, rows: [Vec<Rich>], m: Margin, room: Room) {
+    if rows.len() == 0 { return }
+    let count = rows[0].len()
+    let width = std.num.max(room.width, m.rest.str_width() + 8) - m.rest.str_width()
+    let .Some(wide) = columns(rows, count, width) else {
+        out.stacked(rows, m, width)
+        return
+    }
+    let total = wide.fold(3 * (count - 1), { a, b => a + b })
+    let is_open = false
+    for row in rows { for i in 0..std.num.min(count, row.len()) { if widths(row[i].text).0 > wide[i] { is_open = true } } }
+    for n in 0..rows.len() {
+        let cells = [cell(rows[n][i], wide[i]) for i in 0..std.num.min(count, rows[n].len())]
+        let high = cells.fold(1u64, { a, c => std.num.max(a, c.len()) })
+        for y in 0..high {
+            let l = Line { text: m.rest.clone(), marks: [] }
+            let col: u64 = 0
+            for i in 0..cells.len() {
+                if y < cells[i].len() {
+                    let before = l.text.len()
+                    let one = cells[i][y]
+                    l.text.push(one.text)
+                    for k in one.marks { l.marks.push(Mark { from: k.from + before, to: k.to + before, ..k }) }
+                    col = one.text.str_width()
+                } else {
+                    col = 0
+                }
+                if i + 1 < cells.len() { l.text.push(" ".repeat(wide[i] + 3 - col)) }
+            }
+            out.note_links(l.marks)
+            out.lines.push(l)
+        }
+        if n == 0 || (is_open && n + 1 < rows.len()) { out.rule(m.rest, total) }
+    }
+}
+
+pub fn Layout.rule(mut out: Layout, before: str, width: u64) {
+    let text = "$before${"─".repeat(width)}"
+    let to = text.len()
+    out.lines.push(Line { text, marks: [Mark { from: 0, to, role: .Line }] })
+}
+
+/// A table that is too wide: each of its lines as a small list, with the names of the columns.
+priv fn Layout.stacked(mut out: Layout, rows: [Vec<Rich>], m: Margin, width: u64) {
+    for n in 1..rows.len() {
+        if n > 1 { out.rule(m.rest, width) }
+        for i in 0..rows[n].len() {
+            if rows[n][i].text == "" { continue }
+            let r = Rich {}
+            if i > 0 && rows[0][i].text != "" { r.add("${rows[0][i].text}: ", .Quiet, false, false, 0) }
+            let before = r.text.len()
+            r.text.push(rows[n][i].text)
+            for k in rows[n][i].marks { r.marks.push(Mark { from: k.from + before, to: k.to + before, ..k }) }
+            let own = Margin { rest: if i == 0 { m.rest.clone() } else { "${m.rest}  " } }
+            out.flow(r, mut own, width + m.rest.str_width())
+        }
+    }
+}
+
+/// Where a line of code is cut that begins at `at`, when only `cols` have room: behind a space, if there is one near the end.
+priv fn cut_at(text: str, at: u64, end: u64, cols: u64) -> u64 {
+    let i = at
+    let used: u64 = 0
+    while i < end {
+        let c = text.decode_char(i)
+        let wide = ui.tokens.scalar_width(c.c)
+        if used + wide > cols && i > at {
+            for back in 0..std.num.min(20, i - at) { if text.byte(i - 1 - back) == ' ' { return i - back } }
+            return i
+        }
+        used += wide
+        i += c.len
+    }
+    end
+}
+
+priv fn Layout.code(mut out: Layout, info: str, text: str, m: Margin, room: Room) {
+    let words = info.trim().split(" ")
+    let marks = code_marks(words[0], text)
+    let before = if room.has_grounds { "${m.rest} " } else { "${m.rest}│ " }
+    let side: Vec<Mark> = if room.has_grounds { [] } else { [Mark { from: 0, to: before.len(), role: .Line }] }
+    let width = std.num.max(room.width, before.str_width() + 9) - before.str_width() - 1
+    if info.find_sub_in(0, info.len(), "title=\"") is .Some(at) {
+        let name = info[at + 7..std.text.find_byte_in(info, at + 7, info.len(), '"')].clone()
+        let l = Line { text: "$before${ui.tokens.fit(name, width, .Right)}", marks: side.clone(), is_code: true }
+        l.marks.push(Mark { from: before.len(), to: l.text.len(), role: .Quiet, italic: true })
+        out.lines.push(l)
+        if room.has_grounds { out.lines.push(Line { text: "", marks: [], is_code: true }) }
+    }
+    let at: u64 = 0
+    let last = text.trim_end_view().len()
+    while at < last {
+        let end = std.num.min(line_end(text, at), last)
+        let from = at
+        loop {
+            let to = cut_at(text, from, end, width)
+            let own = side.clone()
+            for k in marks_in(marks, from, to, before.len()) { own.push(k) }
+            out.lines.push(Line { text: "$before${text[from..to]}", marks: own, is_code: true })
+            from = to
+            if from >= end { break }
+        }
+        at = end + 1
+    }
+}
+
+priv fn end_item(mut m: Margin) {
+    let before = m.lengths.pop() ?? 0
+    m.rest = m.rest[..before].clone()
+}
+
+/// Puts the Markdown of `page` under what `out` has.
+pub fn Layout.markdown(mut out: Layout, page: str, room: Room) {
+    let m = Margin {}
+    let used: Map<str, u64> = Map.new()
+    md.parse_events(page, .Gfm) { batch, inlines =>
+        for ev in batch.events {
+            match ev {
+                .Quote { count } => { for _ in 0..count { m.rest.push("│ ") } }
+                .EndQuote { count } => { for _ in 0..count { m.rest = m.rest[..m.rest.len() - "│ ".len()].clone() } }
+                .Item { kind, position, .. } => {
+                    if position is .First { .. } {
+                        m.counts.push(if kind is .Ordered { start } { start } else { 0 })
+                    } else {
+                        m.is_joined = true
+                    }
+                    let last = m.counts.len() - 1
+                    let mark = if kind is .Ordered { .. } { "${m.counts[last]}. " } else { "• " }
+                    m.counts[last] += 1
+                    m.lengths.push(m.rest.len())
+                    m.first = .Some("${m.first ?? m.rest}$mark")
+                    m.rest.push(" ".repeat(mark.str_width()))
+                }
+                .EndItem => end_item(mut m)
+                // The end of a list is that of its last item too.
+                .EndList { count, .. } => {
+                    for _ in 0..count {
+                        end_item(mut m)
+                        let _ = m.counts.pop() ?? 0
+                    }
+                }
+                .Heading { level, text } => {
+                    let r = rich(mut inlines, text.slice(batch.text), if level == 2 { .Red } else { .Title }, true, mut out.links)
+                    out.begin(mut m)
+                    if level == 2 && out.lines.len() > 1 { out.lines.push(Line { text: "", marks: [] }) }
+                    let anchor = anchor_of(std.text.from_utf8_lossy(text.slice(batch.text)))
+                    let before = used.get_cloned(anchor) ?? 0
+                    used.insert(anchor.clone(), before + 1)
+                    if before > 0 { anchor.push("-$before") }
+                    out.places.push((anchor, out.lines.len()))
+                    out.flow(r, mut m, room.width)
+                }
+                .Para { text, .. } => {
+                    let r = rich(mut inlines, text.slice(batch.text), .Ink, false, mut out.links)
+                    out.begin(mut m)
+                    out.flow(r, mut m, room.width)
+                }
+                .Rule => {
+                    out.begin(mut m)
+                    out.rule(m.rest, room.width - std.num.min(room.width, m.rest.str_width()))
+                }
+                .Code { info, text } => {
+                    out.begin(mut m)
+                    out.code(std.text.from_utf8_lossy(info.slice(batch.text)), std.text.from_utf8_lossy(text.slice(batch.text)), m, room)
+                }
+                .Raw { text } => {
+                    out.begin(mut m)
+                    out.flow(Rich { text: std.text.from_utf8_lossy(text.slice(batch.text)).trim() }, mut m, room.width)
+                }
+                .Table { text, .. } => {
+                    out.begin(mut m)
+                    let rows: Vec<Vec<Rich>> = []
+                    let n: u64 = 0
+                    let spans: Vec<md.Span> = []
+                    for l in std.text.from_utf8_lossy(text.slice(batch.text)).lines() {
+                        // The second line only draws the table.
+                        if n != 1 && l.trim() != "" {
+                            spans.clear()
+                            md.split_table_row(std.bytes.of_str(l), mut spans)
+                            let row: Vec<Rich> = []
+                            for s in spans { row.push(rich_cell(mut inlines, l[s.start..s.end], n == 0, mut out.links)) }
+                            rows.push(row)
+                        }
+                        n += 1
+                    }
+                    out.table(rows, m, room)
+                }
+            }
+        }
+    }
+}
+
+/// A cell of a table, in which a `|` has a `\` before it, also inside code.
+priv fn rich_cell(mut inlines: md.Inlines, text: str, is_top: bool, mut links: Vec<Link>) -> Rich {
+    rich(mut inlines, std.bytes.of_str(text.trim().replace("\\|", "|")), if is_top { .Quiet } else { .Ink }, is_top, mut links)
+}
