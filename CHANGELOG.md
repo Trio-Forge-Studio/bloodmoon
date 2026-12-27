@@ -11,6 +11,7 @@
 - `typeof E.A` of a `const enum` is the error TS2475, as with TypeScript.
 - A test that is kept in a `const` no longer narrows an imported name, and a test of one import no longer narrows another of the
   same variable. TypeScript refuses what follows from that, and it was taken before. `if (part) …` narrows as it did.
+- A `let x: number;` without a value that a file exports by a list is no longer "used before being assigned" where it is imported.
 - With `declaration`, a type may name a whole module of another file, as `typeof import("./x")`, and what an object spread copied
   from a class or a namespace is written as fields. Both were refused.
 - A build that could not write a file, because another program held it for example, is tried again by the next one. When there was
