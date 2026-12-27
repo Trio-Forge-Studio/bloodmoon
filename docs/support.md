@@ -43,6 +43,7 @@ With `declaration`, each file also gets its `.d.ts`: written types as they stand
 TypeScript prints them, by the aliases that made them, with `import("./file").Name` for what the file does not import, only what others can see, and imports by the path of the file they mean. A
 declaration that may come out differently is an error at its place. The `.d.ts` files among the
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
+Files beside the project's folder, `rootDirs`, and modules that a file adds to by name get the names TypeScript gives them.
 `stripInternal` leaves out what is marked `@internal`. With `removeComments` the Luau has only
 the comments roblox-ts adds itself, and a `.d.ts` file only a `/*! */` at its top. With `declarationMap`
 each `.d.ts` file of a source gets its source map, also with a `sourceRoot` or a `mapRoot`. What is
@@ -143,7 +144,9 @@ its members must fit them. A method that both declare takes the calls of both. A
 literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
 
 Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
-`Promise.all`, and generator functions with `yield` and `yield*`.
+`Promise.all`, and generator functions with `yield` and `yield*`. roblox-ts has no Luau for `for await` and `async`
+generators, and Bloodmoon refuses them as it does. Their types are checked all the same, with TypeScript's own errors: what
+cannot be waited for or gone through, what is wrong with an iterator of your own, and what `yield` and `return` give and take.
 
 The library is the real one: every global, class, enum and service of `@rbxts/types` and
 `@rbxts/compiler-types`, with `GetService`, `Instance` trees, `RBXScriptSignal`, `typeIs` and
