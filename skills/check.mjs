@@ -110,12 +110,13 @@ try {
 	for (const name of ["game.rbxl", "sourcemap.json"]) assert.ok(fs.statSync(path.join(dir, name)).size > 0, name);
 	console.log(`skill: ${commands.size} commands work`);
 
-	write("release.project.json", JSON.stringify({ ...rojo, globIgnorePaths: ["**/*.spec.luau"] }));
-	run("pack release.project.json -o release.rbxlx");
 	run("pack -o whole.rbxlx");
+	write("default.project.json", JSON.stringify({ ...rojo, globIgnorePaths: ["**/*.spec.luau"] }));
+	run("pack -o release.rbxlx");
 	const names = file => fs.readFileSync(path.join(dir, file), "utf8").includes("moon.spec");
-	assert.deepEqual([names("release.rbxlx"), names("whole.rbxlx")], [false, true], "the specs are only left out of the release");
-	fs.rmSync(path.join(dir, "release.project.json"));
+	assert.deepEqual([names("release.rbxlx"), names("whole.rbxlx")], [false, true], "globIgnorePaths leaves the specs out of the place");
+	run("test moon");
+	write("default.project.json", JSON.stringify(rojo));
 
 	write("bloodmoon.json", JSON.stringify(lintAndFormat));
 	run("lint");
