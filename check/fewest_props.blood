@@ -9,7 +9,12 @@ priv struct Fewest {
     count: u64 = std.u64.MAX
     /// By type: how many properties it has, or some number above `count`, which only falls.
     counts: Map<u32, u64> = Map.new()
+    /// Whether one led back to itself.
+    looped: bool = false
 }
+
+/// In `Fewest.counts`: being counted.
+const OPEN: u64 = std.u64.MAX
 
 /// The first of `items` in TypeScript 7's order that has no index signature and no more properties than any other such one.
 pub fn Checker.with_fewest_props(mut c: Checker, a: syntax.Ast, items: Vec<u32>) -> Option<u32> {
@@ -38,9 +43,13 @@ pub fn Checker.with_fewest_props(mut c: Checker, a: syntax.Ast, items: Vec<u32>)
 /// How many properties `ty` has, or some number above `f.count` when it has more than that.
 priv fn Checker.count_props(mut c: Checker, a: syntax.Ast, ty: u32, mut f: Fewest) -> u64 {
     if c.t.kinds[ty] is .Object(shape) { return c.t.shapes[shape].props.len() }
-    if f.counts.lookup(ty) is .Some(known) { return known }
-    // What leads back to itself adds nothing.
-    f.counts.insert(ty, 0)
+    if f.counts.lookup(ty) is .Some(known) {
+        if known != OPEN { return known }
+        // What leads back to itself adds nothing.
+        f.looped = true
+        return 0
+    }
+    f.counts.insert(ty, OPEN)
     let n = c.count_written(a, ty, mut f) ?? c.prop_names(a, ty).len()
     f.counts.insert(ty, n)
     n
@@ -50,9 +59,18 @@ priv fn Checker.count_props(mut c: Checker, a: syntax.Ast, ty: u32, mut f: Fewes
 priv fn Checker.count_written(mut c: Checker, a: syntax.Ast, ty: u32, mut f: Fewest) -> Option<u64> {
     if !c.has_members(a, ty) || c.is_no_infer(ty) || c.ops.climbs.contains(ty) { return .None }
     if c.ops.names.get_view(ty) is .Some(known) { return .Some(known.len()) }
+    if c.ops.counted.lookup(ty) is .Some(known) && (known.1 || known.0 > f.count) { return .Some(known.0) }
     let kind = c.t.kinds[ty].clone()
     let .Ref { sym, args, .. } = kind else { return .None }
     if c.b.syms[sym].kind is .Class { return .None }
+    let before = c.stir()
+    let .Some(n) = c.count_declared(a, sym, args, mut f) else { return .None }
+    // Another union asks for the same: eight hundred classes are in more than one. It stays by the rule of `prop_names`.
+    if !f.looped && c.is_whole() && c.is_calm(before) { c.ops.counted.insert(ty, (n, n <= f.count)) }
+    .Some(n)
+}
+
+priv fn Checker.count_declared(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>, mut f: Fewest) -> Option<u64> {
     let n: u64 = 0
     let bases = c.bases_of(a, sym, args)
     for base in bases {

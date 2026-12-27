@@ -201,12 +201,8 @@ pub fn Checker.widest_of(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
         if c.t.is_structured(p) { structured += 1 }
         empty = empty || c.t.is_object(p) && c.is_empty_object(a, p)
     }
-    // Of two that cover each other, the first in TypeScript 7's order stays.
-    if structured > 1 {
-        let left = parts.len()
-        parts = c.sorted_parts(a, whole)
-        if parts.len() != left { parts = [p for p in parts if !is_undefined(p)] }
-    }
+    // Of two that cover each other, the first in TypeScript 7's order stays. Mostly none covers another, and then no order is needed.
+    let in_order = structured < 2
     // By member: its value for the property `named`, when that is one value.
     let values: Map<u32, u32> = Map.new()
     let named = ""
@@ -217,7 +213,11 @@ pub fn Checker.widest_of(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
         if !empty && !c.t.is_structured(source) { continue }
         if c.t.kinds[source] is .Param { .. } && c.t.is_union(c.base_bound(a, source) ?? source) {
             let others = c.t.union([p for p in parts if p != source])
-            if c.related(a, .StrictSub, source, others) { parts = [p for p in parts if p != source] }
+            if c.related(a, .StrictSub, source, others) {
+                parts = if in_order { [p for p in parts if p != source] } else { c.ordered_like(a, whole, parts) }
+                if !in_order { at = parts.len() }
+                in_order = true
+            }
             continue
         }
         let own: u32 = NEVER
@@ -234,15 +234,37 @@ pub fn Checker.widest_of(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
         let covered = for target in parts {
             if target == source { continue }
             if own != NEVER && values.lookup(target) is .Some(value) && value != own { continue }
+            // What a test left of an `unknown` stays beside a `{}`, which then goes.
+            if source == LEFT && c.is_written_empty(a, target) { continue }
             // A class covers another only when that extends it.
             if c.is_class_type(source) && c.is_class_type(target) && !c.extends_type(a, source, target) { continue }
             if c.related(a, .StrictSub, source, target) { break true }
         } else {
             false
         }
-        if covered { parts = [p for p in parts if p != source] }
+        if covered {
+            // Nothing was left out so far, so it begins again.
+            parts = if in_order { [p for p in parts if p != source] } else { c.ordered_like(a, whole, parts) }
+            if !in_order { at = parts.len() }
+            in_order = true
+        }
     }
     c.t.with_names(c.t.union(parts), ids)
+}
+
+/// `parts`, some or all members of the union `whole`, in TypeScript 7's order.
+priv fn Checker.ordered_like(mut c: Checker, a: syntax.Ast, whole: u32, parts: Vec<u32>) -> Vec<u32> {
+    [p for p in c.sorted_parts(a, whole) if parts.contains(p)]
+}
+
+/// Whether `ty` is a `{}` that somebody wrote, as a type, under the name of an alias or as a value. An empty interface or class is none.
+priv fn Checker.is_written_empty(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let written = match c.t.kinds[ty] {
+        .Object(_) => ty != LEFT
+        .Ref { sym, .. } => c.is_type_alias(a, sym)
+        _ => false
+    }
+    written && c.is_empty_object(a, ty)
 }
 
 /// The first property of `ty` that is always there with one value: what may tell it from others.
