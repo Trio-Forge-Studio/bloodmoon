@@ -9,11 +9,11 @@ guard(t.interface({
 	axis = t.optional(t.literalList({ Enum.Axis.X, Enum.Axis.Y, Enum.Axis.Z })),
 	one = t.literal(Enum.Axis.X),
 	some = t.literal(Enum.Axis.X, Enum.Axis.Z),
-	two = t.literalList({ Enum.Axis.X, Enum.Axis.Y, Enum.Axis.Z, Enum.NormalId.Right, Enum.NormalId.Top, Enum.NormalId.Back, Enum.NormalId.Left, Enum.NormalId.Bottom, Enum.NormalId.Front }),
+	two = t.literalList({ Enum.NormalId.Back, Enum.NormalId.Bottom, Enum.NormalId.Front, Enum.NormalId.Left, Enum.NormalId.Right, Enum.NormalId.Top, Enum.Axis.X, Enum.Axis.Y, Enum.Axis.Z }),
 	mixed = t.optional(t.union(t.Vector3, t.literal("left", Enum.Axis.Y))),
 }))
 guard(t.enum(Enum.Axis))
-guard(t.literalList({ Enum.Axis.X, Enum.Axis.Y, Enum.Axis.Z, Enum.NormalId.Top, Enum.NormalId.Left }))
+guard(t.literalList({ Enum.NormalId.Left, Enum.NormalId.Top, Enum.Axis.X, Enum.Axis.Y, Enum.Axis.Z }))
 guard(t.EnumItem)
 id("@rbxts/types:include/generated/enums@Enum.Axis.X")
 return nil

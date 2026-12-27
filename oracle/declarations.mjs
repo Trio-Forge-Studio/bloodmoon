@@ -29,6 +29,8 @@ const files = args.length > 0 ? args.map(f => path.resolve(f)) : writing ? sourc
 const config = ts.readConfigFile(path.join(here, "tsconfig.json"), ts.sys.readFile).config;
 const { options } = ts.convertCompilerOptionsFromJson(config.compilerOptions, here);
 Object.assign(options, { rootDir: undefined, outDir: undefined, noEmit: false, declaration: true });
+// Under `oracle-7/stock.cjs`, which gives 6.0.3 with the order of 7.1.2.
+if (ts.version.startsWith("6.")) Object.assign(options, { stableTypeOrdering: true, ignoreDeprecations: "6.0" });
 const host = ts.createCompilerHost(options);
 host.getCurrentDirectory = () => here;
 const read = host.getSourceFile;

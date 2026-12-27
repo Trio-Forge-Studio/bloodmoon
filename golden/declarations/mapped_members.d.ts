@@ -167,16 +167,16 @@ export declare const names1: {
     f: number;
 };
 export declare const names2: {
-    "a-b": number;
-    "geta-b": number;
-    "c-d": number;
-    "getc-d": number;
-    e: number;
-    gete: number;
     4: number;
     6: number;
-    get6: number;
+    "a-b": number;
+    "c-d": number;
+    e: number;
     f: number;
+    get6: number;
+    "geta-b": number;
+    "getc-d": number;
+    gete: number;
     getf: number;
 };
 export declare const names3: {
@@ -186,17 +186,17 @@ export declare const names3: {
     4: number;
     "6": number;
     f: number;
+    get6: number;
     "geta-b": number;
     "getc-d": number;
     gete: number;
-    get6: number;
     getf: number;
 };
 export declare const names4: {
+    get6: number;
     "geta-b": number;
     "getc-d": number;
     gete: number;
-    get6: number;
     getf: number;
 };
 export declare const names5: {
@@ -235,15 +235,15 @@ export declare const k1: {
 };
 export declare const k2: {
     "": number;
-    x: number;
-    "it's": number;
-    "a b": number;
     3: number;
+    "a b": number;
+    "it's": number;
+    x: number;
 };
 export declare const k3: {
+    [-1]?: string | undefined;
     3?: string | undefined;
     4?: string | undefined;
-    [-1]?: string | undefined;
 };
 export declare const k4: {
     readonly a: "a";
@@ -261,11 +261,11 @@ export declare const k7: {
     x: number;
 };
 export declare const k8: {
-    default: boolean;
-    class: boolean;
-    é: boolean;
     "a\nb": boolean;
+    class: boolean;
+    default: boolean;
     "q\"": boolean;
+    é: boolean;
 };
 type Lim<S extends string> = {
     s: S;
@@ -332,24 +332,24 @@ export declare const s4: {
     a: number;
     b?: string | 2 | undefined;
     m: () => void;
-    c?: string | 3 | undefined;
-    d: 4;
     o?(): void;
     r: number;
     q?: 1 | 2;
+    c?: string | 3 | undefined;
     x: Array<string>;
     n: () => void;
+    d: 4;
 };
 export declare const s5: {
     a: number;
-    b?: string | 2 | undefined;
     m(): void;
     o?(): void;
     r: number;
     q?: 1 | 2;
-    c?: string | 3 | undefined;
     x: Array<string>;
     n: () => void;
+    b?: string | 2 | undefined;
+    c?: string | 3 | undefined;
     d: 4 | {
         z: 1;
     };
@@ -369,7 +369,6 @@ export declare const s6: {
     } | undefined;
 };
 export declare const s7: {
-    k: number;
     a?: number | undefined;
     b?: string;
     m?: (() => void) | undefined;
@@ -382,6 +381,7 @@ export declare const s7: {
     d?: {
         z: 1;
     } | undefined;
+    k: number;
 };
 export declare namespace Empty {
 }

@@ -3,9 +3,7 @@
 // Holds that a build which may lean on the last one leaves what a full build does. Two copies of
 // each project of golden/projects get the same random edits; EXE builds both after each, one of
 // them having forgotten the last build. Their files and what is said have to stay the same.
-// With Flamework, a build after an edit follows roblox-ts, which does not meet the members of a union
-// in the order of a full build then; golden/edits.mjs holds that. Here that order is left out, and
-// of flamework.build, which keeps what is no more, only what both have counts.
+// Of flamework.build, which keeps what is no more, only what both have counts.
 // With --watch, one EXE that goes on watching builds the first copy instead. With --cases, the edits
 // are the cases of `cases.txt`, one after the other, with the project as it was in between.
 import fs from "node:fs";
@@ -13,7 +11,6 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { random } from "./random.mjs";
-import { settled } from "./unions.mjs";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
@@ -84,7 +81,7 @@ function alike(f, a, b) {
 		const [old, all] = [x, y].map(t => JSON.parse(t));
 		return ["identifiers", "stringHashes"].every(k => Object.entries(all[k] ?? {}).every(([name, id]) => (watches ? old[k]?.[name] !== undefined : (old[k]?.[name] ?? id) === id)));
 	}
-	return /\.luau?$/.test(f) && settled(named(x, known[0])) === settled(named(y, known[1]));
+	return /\.luau?$/.test(f) && named(x, known[0]) === named(y, known[1]);
 }
 const plain = (dir, said) => slashes(said.replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
 const run = (dir, words) => {
@@ -389,6 +386,21 @@ function edit(dir, first, cases, n, isWrong, given) {
 			return the(one);
 		},
 	];
+	// An import that brings no name along: it has a part only in the order of the files, by which some types are sorted.
+	const mute = /^(import type \{\} from "[^"]+";|\/\/\/ <reference path="[^"]+" \/>)\n/gm;
+	const leads = () => {
+		const f = pick(code);
+		const to = pick([...code, ...declared].filter(t => t !== f && (!t.startsWith("node_modules/") || /\/index\.d\.ts$/.test(t))).concat(f));
+		if (to === f) return ["nothing", () => {}];
+		const way = to.startsWith("node_modules/") ? to.slice("node_modules/".length).replace(/\/index\.d\.ts$/, "") : path.posix.relative(path.posix.dirname(f), to.replace(/(\/index)?(\.d)?\.tsx?$/, ""));
+		// A file that every file sees something of is led to by a reference, which only counts at the top.
+		if (to.endsWith(".d.ts") && !to.startsWith("node_modules/") && below(2) > 0) return [`${f} refers to ${to}`, put(f, `/// <reference path="${path.posix.relative(path.posix.dirname(f), to)}" />\n${all.get(f)}`)];
+		const line = `import type {} from "${way === "" ? "." : to.startsWith("node_modules/") || way.startsWith(".") ? way : `./${way}`}";\n`;
+		// Before the other imports it says most.
+		const text = all.get(f);
+		return below(3) > 0 ? [`${f} leads to ${to} first`, put(f, line + text)] : [`${f} leads to ${to} last`, put(f, `${text}\n${line}`)];
+	};
+	const leadsNoMore = () => (code.some(f => all.get(f).match(mute)) ? swap("no such import", mute, () => "") : leads());
 	// What other files see of one: a type, a name, or what a function gives.
 	const seen = [
 		() => swap("another type", /\b(number|string|boolean)\b/g, () => pick(["number", "string", "boolean", "unknown"])),
@@ -416,7 +428,8 @@ function edit(dir, first, cases, n, isWrong, given) {
 			for (const f of texts) if (f.startsWith("node_modules/") && !first.has(f)) gone(f)(side);
 		}];
 	}
-	return pick(below(2) === 0 ? seen : kinds)();
+	const which = below(5);
+	return pick(which < 2 ? seen : which < 4 ? kinds : [leads, leads, leadsNoMore])();
 }
 
 let wrong = 0;

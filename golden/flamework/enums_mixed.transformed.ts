@@ -58,28 +58,28 @@ enum Seventh {
     K = "k"
 }
 guard<Early>(t["literalList"]([
-    7,
-    8,
     "early",
-    7
+    7,
+    7,
+    8
 ]) as never);
 guard<Both>(t["literalList"]([
     "x",
-    4,
+    "y",
     "x",
-    "y"
+    4
 ]) as never);
 guard<Holder>(t["interface"]({
     "state": t["literalList"]([
+        "none",
         0,
-        1,
-        "none"
+        1
     ]),
     "other": t["optional"](t["literalList"]([
+        3,
         "y",
         5,
-        6,
-        3
+        6
     ]))
 }) as never);
 guard<Third | Fourth>(t["literalList"]([
@@ -95,11 +95,11 @@ guard<Fourth | Third>(t["literalList"]([
     6
 ]) as never);
 guard<Fifth | "z" | First>(t["literalList"]([
+    "z",
     "x",
     "y",
     "a",
-    "b",
-    "z"
+    "b"
 ]) as never);
 guard<Tagged>(t["union"](t["interface"]({
     "kind": t["literal"](0),
@@ -115,8 +115,8 @@ guard<Sixth | Seventh | undefined>(t["optional"](t["literalList"]([
     "k"
 ])) as never);
 guard<Seventh.J | Sixth.B | "j" | boolean>(t["union"](t["boolean"], t["literalList"]([
-    1,
     "j",
+    1,
     "j"
 ])) as never);
 guard<"x" | First | Second.Z | 4>(t["literalList"]([

@@ -210,11 +210,33 @@ Bloodmoon refuses those.
   file adds to with `declare module`. When such an edit makes a file wrong that
   nobody saved, roblox-ts finds 0 errors and goes on, and Bloodmoon says the error. With
   `assumeChangesOnlyAffectDirectDependencies`, roblox-ts leaves also the files that import the edited
-  one through another; Bloodmoon makes them again. In everything else, a build after an edit
-  gives what roblox-ts gives after the same edit, such as the order of `t.literal("b", "a")`, where
-  its full build may have another.
+  one through another; Bloodmoon makes them again.
+- On purpose: a build after an edit writes what a build from nothing writes, with `incremental` and `--watch` too.
+  roblox-ts can leave a file there as it was, though a build from nothing gives it another text. Which of two
+  types comes first can hang on nothing but the order of their files in the program, and an import that you add or
+  take out can turn these round for files that import neither:
 
-## From a later version on: TypeScript 7.1
+  ```ts
+  // mine.ts
+  export interface OnInit { onInit: () => void }
+
+  // theirs.ts
+  export interface OnInit { onInit(): void }
+
+  // user.ts: the first of the two stays in the list, so this is each.onInit() with mine.ts first, and each:onInit() with theirs.ts
+  import type { OnInit as Mine } from "./mine";
+  import type { OnInit as Theirs } from "./theirs";
+  export function run(mine: Mine, theirs: Theirs) { for (const each of [mine, theirs]) each.onInit(); }
+
+  // a.ts: the first file of the program. With this import, theirs.ts comes before mine.ts
+  import type { OnInit } from "./theirs";
+  ```
+
+  After the edit to `a.ts`, roblox-ts writes `user.ts` again without `incremental`, and leaves it as it was with it and under
+  `--watch`. Bloodmoon knows which files settled such an order, and makes every file again when two of them change places. The
+  imports that Flamework adds count as well.
+
+## From 0.1.0-alpha.9 on: TypeScript 7.1
 
 Bloodmoon will then judge as TypeScript 7.1.2 does, and write the Luau that roblox-ts writes on TypeScript 6.0.3, the last
 one it can run on. Until then nothing of this holds, and TypeScript 5.9.3 decides. These are the places where Bloodmoon will
@@ -225,7 +247,9 @@ not follow 7.1.2, on purpose:
 - **Iterable**: a library whose `Iterable` has one type parameter is taken, as `@rbxts/compiler-types` has it.
 - **JavaScript's guards**: no error that only guards the JavaScript TypeScript would write and that 5.9.3 does not give: TS2441 for
   a file's own `Object`, and TS2354 without `esModuleInterop`. `esModuleInterop` keeps its meaning when it is off, by 6.0.3.
-- **Receivers**: a function expression takes the `this` it is expected to have, in its type too.
+- **Receivers**: a function expression takes the `this` it is expected to have, in its type too. TypeScript 6 and 7 leave it out
+  where the body has no `this`; then `make(function (by: string) {})`, where a `(this: Button, by: string) => void` is wanted, would
+  have no `self` in Luau and still be called with `:`. `golden/receivers_wanted.ts` holds it, and its namesake among the declarations.
 - **Silent faults**: any other rule of 7 that would give wrong Luau without a word stays as in 5.9.3.
 - **Flamework's guards**: a guard takes every value it took before. Where that can't be, the build says so.
 

@@ -496,13 +496,42 @@ test "a file that Flamework rewrites is known by what it wrote" {
     }
 }
 
+test "a guard whose union an edit turned round is written anew, as a build from nothing writes it" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"incremental\": true, \"experimentalDecorators\": true, \"plugins\": [{ \"transform\": \"rbxts-transformer-flamework\", \"salt\": \"game\" }] } }")?
+        write_at("$HOME/node_modules/rbxts-transformer-flamework/package.json", "{ \"name\": \"rbxts-transformer-flamework\", \"version\": \"1.3.2\" }")?
+        write_at("$HOME/default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\", \"node_modules\": { \"@rbxts\": { \"$$path\": \"node_modules/@rbxts\" } } }, \"TS\": { \"$$path\": \"out\" } } } }")?
+        write_at("$HOME/node_modules/@rbxts/t/package.json", "{ \"name\": \"@rbxts/t\", \"types\": \"index.d.ts\" }")?
+        write_at("$HOME/node_modules/@rbxts/t/index.d.ts", "interface Check { (value: unknown): boolean }\ninterface Checks { string: Check; number: Check; interface: (parts: object) => Check; union: (...parts: Check[]) => Check }\ndeclare const t: Checks;\nexport { t };\n")?
+        write_at("$HOME/src/a.ts", "interface Asked<T> { _flamework_macro_generic: [T, \"guard\"] }\n/** @metadata macro */\nexport function guard<T>(meta?: Asked<T>) { return meta; }\n")?
+        // `b.ts` sees the kinds without an import, so roblox-ts would leave its output as it was.
+        write_at("$HOME/src/b.ts", "import { guard } from \"./a\";\nexport const check = guard<Kinds[keyof Kinds]>();\n")?
+        let cmd = project.command(["-p", HOME.clone()], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let made: Vec<str> = []
+        for text in ["x: { one: string };\n\ty: { two: number };", "y: { two: number };\n\tx: { one: string };"] {
+            write_at("$HOME/src/kinds.d.ts", "interface Kinds {\n\t$text\n}\n")?
+            let _ = project.build_with(cmd, mut held)?
+            made.push(std.sys.Fs.read_text("$HOME/out/b.luau")?)
+        }
+        assert made[0].contains("t.union(") && made[0] != made[1]
+        assert project.settled_guards(made[0]) == project.settled_guards(made[1])
+        std.sys.Fs.remove_tree("$HOME/out")?
+        let fresh = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut fresh)?
+        assert std.sys.Fs.read_text("$HOME/out/b.luau")? == made[1]
+    }
+}
+
 test "guards that differ only in the order of a union are alike" {
     let a = "f(t.union(t.literalList({ \"b)\", \"a\" }), t.number), t.interface({ x: t.literal(\"zebra\", \"apple\") }))"
     let b = "f(t.union(t.number, t.literalList({ \"a\", \"b)\" })), t.interface({ x: t.literal(\"apple\", \"zebra\") }))"
-    assert project.is_alike(a, b)
+    assert project.settled_guards(a) == project.settled_guards(b)
     // The same words, and another meaning.
-    assert !project.is_alike("t.interface({ a: t.number, b: t.string })", "t.interface({ a: t.string, b: t.number })")
-    assert !project.is_alike("f(t.literal(\"a\", \"b\"), t.literal(\"c\"))", "f(t.literal(\"a\", \"c\"), t.literal(\"b\"))")
-    assert !project.is_alike("f(at.union(a, b))", "f(at.union(b, a))")
-    assert !project.is_alike("t.union(a, b)", "t.union(a, c)")
+    assert project.settled_guards("t.interface({ a: t.number, b: t.string })") != project.settled_guards("t.interface({ a: t.string, b: t.number })")
+    assert project.settled_guards("f(t.literal(\"a\", \"b\"), t.literal(\"c\"))") != project.settled_guards("f(t.literal(\"a\", \"c\"), t.literal(\"b\"))")
+    assert project.settled_guards("f(at.union(a, b))") != project.settled_guards("f(at.union(b, a))")
+    assert project.settled_guards("t.union(a, b)") != project.settled_guards("t.union(a, c)")
 }

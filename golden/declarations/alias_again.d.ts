@@ -26,12 +26,12 @@ type Third = Second<number>;
 export declare function boxes(x: Two, y: Box<number>): {
     x: Two;
     y: Box<number>;
-    z: Two;
+    z: Box<number>;
 };
 export declare function given(x: Three<string>, y: Box<string>): {
     x: Three<string>;
     y: Box<string>;
-    z: Three<string>;
+    z: Box<string>;
 };
 export declare function first(y: Box<symbol>, x: Three<symbol>): {
     x: Three<symbol>;
@@ -41,7 +41,7 @@ export declare function first(y: Box<symbol>, x: Three<symbol>): {
 export declare function calls(x: Seven, y: Fn<number>): {
     x: Seven;
     y: Fn<number>;
-    z: Seven;
+    z: Fn<number>;
 };
 export declare function again(x: Again<string>, y: Fn<string>): {
     x: Again<string>;
@@ -51,12 +51,12 @@ export declare function again(x: Again<string>, y: Fn<string>): {
 export declare function before(y: Fn<symbol>, x: Again<symbol>): {
     x: Again<symbol>;
     y: Fn<symbol>;
-    z: Fn<symbol>;
+    z: Again<symbol>;
 };
 export declare function makes(x: Make, y: Ctor<number>): {
     x: Make;
     y: Ctor<number>;
-    z: Make;
+    z: Ctor<number>;
 };
 export declare function maps(x: Kept<number>, y: Rec<"a", number>): {
     x: Kept<number>;

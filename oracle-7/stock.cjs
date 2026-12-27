@@ -11,6 +11,7 @@
 const fs = require("node:fs");
 const Module = require("node:module");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { isIterable, iterable } = require("./library.mjs");
 const { asSeven, keepsReceivers } = require("./six.cjs");
 
@@ -21,18 +22,24 @@ if (!fs.existsSync(it)) throw new Error(`${it} is not there: run oracle/setup.mj
 
 const find = Module._resolveFilename;
 Module._resolveFilename = function (name, ...rest) {
-	return /^typescript(\/lib\/typescript(\.js)?)?$/.test(name) ? it : find.call(this, name, ...rest);
+	return /^typescript(\/lib\/(typescript|tsserverlibrary)(\.js)?)?$/.test(name) ? it : find.call(this, name, ...rest);
 };
-const read = Module._extensions[".js"];
-Module._extensions[".js"] = (module, file) => {
-	if (how === "five" || path.resolve(file) !== path.resolve(it)) return read(module, file);
-	let text = fs.readFileSync(file, "utf8");
+// `import` does not come by there: eslint-plugin-roblox-ts would compare the flags of 5.9.3 with those of 6.0.3.
+Module.registerHooks({
+	resolve: (name, context, next) => (name === "typescript" ? { url: pathToFileURL(it).href, format: "commonjs", shortCircuit: true } : next(name, context)),
+});
+// Here, and not where a file is read, as oracle/guesses.mjs reads it by itself to make a change of its own.
+const compile = Module.prototype._compile;
+Module.prototype._compile = function (text, file, ...rest) {
+	if (how === "five" || path.resolve(file) !== path.resolve(it)) return compile.call(this, text, file, ...rest);
 	if (how !== "shipped") text = asSeven(text);
 	if (how === "") text = keepsReceivers(text);
 	const change = (from, to) => {
 		if (text.split(from).length !== 2) throw new Error(`typescript.js 6.0.3 has this not once: ${from}`);
 		text = text.replace(from, () => to);
 	};
+	// Also for who makes a program from settings of its own, as the project service of typescript-eslint does.
+	change("var stableTypeOrdering = !!compilerOptions.stableTypeOrdering;", "var stableTypeOrdering = true;");
 	const head = "function getParsedCommandLineOfConfigFile(configFileName, optionsToExtend, host, extendedConfigCache, watchOptionsToExtend, extraFileExtensions) {";
 	// roblox-ts asks for settings that 6 wants to be told to overlook.
 	change(head, `${head}\n  optionsToExtend = { ...optionsToExtend, stableTypeOrdering: true, ignoreDeprecations: "6.0" };`);
@@ -44,6 +51,8 @@ Module._extensions[".js"] = (module, file) => {
 	change("var noUncheckedSideEffectImports = compilerOptions.noUncheckedSideEffectImports !== false;", "var noUncheckedSideEffectImports = compilerOptions.noUncheckedSideEffectImports === true;");
 	change("return target ?? 12 /* LatestStandard */;", "return target ?? 1 /* ES5 */;");
 	change("} else if (options.configFilePath) {\n    commonSourceDirectory = getDirectoryPath", "} else if (options.composite && options.configFilePath) {\n    commonSourceDirectory = getDirectoryPath");
+	// 6 no longer reads `no-default-lib`, by which rules of ESLint know the types of Roblox from those of a project.
+	change("return libFiles.has(file.path);", "return libFiles.has(file.path) || file.isDeclarationFile && /^\\/\\/\\/ *<reference no-default-lib=.true./m.test(file.text);");
 	// Errors that only 6.0.3 has don't keep a file from being written.
 	if (process.env.PAST) {
 		const at = "function getPreEmitDiagnostics(program, sourceFile, cancellationToken) {";
@@ -57,10 +66,11 @@ Module._extensions[".js"] = (module, file) => {
 }
 function beforePast(program, sourceFile, cancellationToken) {`);
 	}
-	module._compile(text, file);
-	const ts = module.exports;
+	const done = compile.call(this, text, file, ...rest);
+	const ts = this.exports;
 	// The library lines of library.mjs, as types.mjs gives them to 6.0.3 and 7.1.2. Without them 6.0.3 says TS2802 of loops over `pairs` and
 	// maps, in projects that build with 5.9.3. Nothing on the disk changes.
 	const readFile = ts.sys.readFile;
 	ts.sys.readFile = (name, encoding) => (isIterable(name) && fs.existsSync(name) ? iterable(name) : readFile.call(ts.sys, name, encoding));
+	return done;
 };

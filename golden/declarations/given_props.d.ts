@@ -30,7 +30,7 @@ export declare namespace words {
 export declare function over(a: string): string;
 export declare function over(a: number): number;
 export declare namespace over {
-    var x: 2 | 1;
+    var x: 1 | 2;
 }
 declare function hidden(): number;
 declare namespace hidden {

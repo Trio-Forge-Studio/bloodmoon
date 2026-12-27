@@ -178,6 +178,17 @@ checker that read the source for Flamework lowers those files before the program
 and only the others are checked anew (`project/first.blood`). Anything to say, or another set of
 files that every file sees, and the whole program is checked again instead.
 
+Two types that nothing else tells apart come in the order of their files, which any import can change. The
+checker notes the files it told apart so, two and two (`Checker.file_pairs`), and `Past.pairs` keeps them, those of
+all checkers and of the builds before (`project/pairs.blood`). When one pair stands the other way round, every file is made.
+What sorts by where something is declared has to go through `Orders.compare_places` or `Checker.props_in_order`, or note its pairs itself.
+
+With Flamework the imports it adds have a part in that order too, and bring in files that nothing else leads to. A
+new process has only the source of the files it leaves alone, so `Past.led` keeps where they led, and `Onward.set_order`
+in `project/led.blood` works out the order with it.
+The files that every file sees something of stand in that order as well, and it says which overload comes first. No type is sorted there,
+so no pair is noted: `Past.seen` has them all, and another order of them is a change that every file sees.
+
 What a new pass takes from outside the files it is given has to join `past_of`.
 
 `project/steps.blood` is `--verbose`. The build notes its steps in `Held.steps`, each with how many
@@ -191,9 +202,8 @@ do for the next one, and to say the same.
 
 `node golden/rebuild.mjs ./bloodmoon.exe` holds that such a build leaves what a full one does, after
 random edits to the projects of `golden/projects`. Run it when you change `project/`.
-With Flamework, it leaves out the order of a union, and `node golden/edits.mjs ./bloodmoon.exe` holds
-the rest: it edits a made-up project at random and compares with what stock roblox-ts leaves after
-the same edits, byte for byte. Both take `--watch`, `--seed` and `--steps`.
+`node golden/edits.mjs ./bloodmoon.exe` edits a made-up project with Flamework at random and compares
+with what stock roblox-ts leaves after the same edits. Both take `--watch`, `--seed` and `--steps`.
 
 `node golden/back.mjs ./bloodmoon.exe` holds that one can go from roblox-ts to Bloodmoon and back in the
 same folder: `project/info.blood` has roblox-ts forget the build it noted in its `.rbxtsc.tsbuildinfo`
@@ -275,7 +285,7 @@ which place each part of the declarations is from, by TypeScript or by a `.d.ts.
 
 ## TypeScript 7.1
 
-This is the target from a later version on. Until the pin moves, stock roblox-ts on TypeScript 5.9.3 decides, and its
+This is the target from 0.1.0-alpha.9 on. Until the pin moves, stock roblox-ts on TypeScript 5.9.3 decides, and its
 bytes count. roblox-ts can't run on TypeScript 7, so two are asked from then on:
 
 | Question | Asked of |

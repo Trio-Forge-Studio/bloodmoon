@@ -16,57 +16,57 @@ interface A {
 }
 const early: "third" = "third";
 guard<A | B>(t["union"](t["interface"]({
-    "b": t["literal"]("second", "first")
-}), t["interface"]({
     "a": t["literalList"]([
-        "second",
         "first",
+        "second",
         "third"
     ])
+}), t["interface"]({
+    "b": t["literal"]("first", "second")
 })) as never);
 guard<B | A>(t["union"](t["interface"]({
-    "b": t["literal"]("second", "first")
-}), t["interface"]({
     "a": t["literalList"]([
-        "second",
         "first",
+        "second",
         "third"
     ])
+}), t["interface"]({
+    "b": t["literal"]("first", "second")
 })) as never);
 guard<A>(t["interface"]({
     "a": t["literalList"]([
-        "second",
         "first",
+        "second",
         "third"
     ])
 }) as never);
 guard<B>(t["interface"]({
-    "b": t["literal"]("second", "first")
+    "b": t["literal"]("first", "second")
 }) as never);
 guard<"fourth" | "third" | "second">(t["literalList"]([
+    "fourth",
     "second",
-    "third",
-    "fourth"
+    "third"
 ]) as never);
 guard<number | string>(t["union"](t["string"], t["number"]) as never);
 guard<undefined | boolean | number>(t["optional"](t["union"](t["boolean"], t["number"])) as never);
 guard<true | "z" | "y">(t["literalList"]([
-    true,
+    "y",
     "z",
-    "y"
+    true
 ]) as never);
 guard<3 | 2 | 1 | "y">(t["literalList"]([
-    2,
     "y",
-    3,
-    1
+    1,
+    2,
+    3
 ]) as never);
 guard<(() => void) | string | A>(t["unionList"]([
     t["string"],
     t["interface"]({
         "a": t["literalList"]([
-            "second",
             "first",
+            "second",
             "third"
         ])
     }),
@@ -75,8 +75,8 @@ guard<(() => void) | string | A>(t["unionList"]([
 guard<A | undefined | string[] | number[]>(t["optional"](t["unionList"]([
     t["interface"]({
         "a": t["literalList"]([
-            "second",
             "first",
+            "second",
             "third"
         ])
     }),

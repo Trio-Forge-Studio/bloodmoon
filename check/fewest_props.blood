@@ -1,0 +1,80 @@
+namespace check
+
+// Which member of a union has the fewest properties: among those TypeScript 7 looks for what all members have. Eight hundred classes
+// are members of `Instances[keyof Instances]`, so they are counted by what is written in them, and hardly any is listed.
+
+/// The members with the fewest so far.
+priv struct Fewest {
+    ids: Vec<u32> = []
+    count: u64 = std.u64.MAX
+    /// By type: how many properties it has, or some number above `count`, which only falls.
+    counts: Map<u32, u64> = Map.new()
+}
+
+/// The first of `items` in TypeScript 7's order that has no index signature and no more properties than any other such one.
+pub fn Checker.with_fewest_props(mut c: Checker, a: syntax.Ast, items: Vec<u32>) -> Option<u32> {
+    let f = Fewest {}
+    for m in items {
+        // Each has the index signature of an array.
+        if c.t.kinds[m] is .Tuple { .. } { continue }
+        let n = c.count_props(a, m, mut f)
+        if n > f.count { continue }
+        if n < f.count {
+            if c.indexes_of(a, m).len() > 0 { continue }
+            f.ids.clear()
+            f.count = n
+        }
+        f.ids.push(m)
+    }
+    // Those with as many as another were not asked for index signatures yet. The one they were compared with has none, and stays.
+    while f.ids.len() > 1 {
+        let first = c.first_in_order(a, f.ids)
+        if c.indexes_of(a, first).len() == 0 { return .Some(first) }
+        f.ids = [i for i in f.ids if i != first]
+    }
+    if f.ids.len() == 0 { .None } else { .Some(f.ids[0]) }
+}
+
+/// How many properties `ty` has, or some number above `f.count` when it has more than that.
+priv fn Checker.count_props(mut c: Checker, a: syntax.Ast, ty: u32, mut f: Fewest) -> u64 {
+    if c.t.kinds[ty] is .Object(shape) { return c.t.shapes[shape].props.len() }
+    if f.counts.lookup(ty) is .Some(known) { return known }
+    // What leads back to itself adds nothing.
+    f.counts.insert(ty, 0)
+    let n = c.count_written(a, ty, mut f) ?? c.prop_names(a, ty).len()
+    f.counts.insert(ty, n)
+    n
+}
+
+/// The same for an interface, by the names written in it and in what it extends. Nothing when those do not tell.
+priv fn Checker.count_written(mut c: Checker, a: syntax.Ast, ty: u32, mut f: Fewest) -> Option<u64> {
+    if !c.has_members(a, ty) || c.is_no_infer(ty) || c.ops.climbs.contains(ty) { return .None }
+    if c.ops.names.get_view(ty) is .Some(known) { return .Some(known.len()) }
+    let kind = c.t.kinds[ty].clone()
+    let .Ref { sym, args, .. } = kind else { return .None }
+    if c.b.syms[sym].kind is .Class { return .None }
+    let n: u64 = 0
+    let bases = c.bases_of(a, sym, args)
+    for base in bases {
+        n = std.num.max(n, c.count_props(a, base, mut f))
+        if n > f.count { return .Some(n) }
+    }
+    if bases.len() > 1 { return .None }
+    let own: Set<str> = Set.new()
+    for d in c.b.syms[sym].decls.clone() {
+        let .Interface { members, .. } = a.nodes[d].data else { continue }
+        for m in members {
+            let key: u32 = match a.nodes[m].data {
+                .MField { key: k, .. } => k
+                .MMethod { key: k, .. } => k
+                .MAccessor { key: k, .. } => k
+                _ => { continue }
+            }
+            let .Ident(name) = a.nodes[key].data else { return .None }
+            if !own.insert(name.clone()) || (bases.len() == 1 && c.has_prop(a, bases[0], name) is .Some(_)) { continue }
+            n += 1
+            if n > f.count { return .Some(n) }
+        }
+    }
+    .Some(n)
+}
