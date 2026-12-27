@@ -212,6 +212,7 @@ priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, m
         .ExportDefault(expr) => b.export_value(a, s, expr, "default", mut out)
         .ExportEquals(expr) => b.export_value(a, s, expr, EQUALS, mut out)
         .Func { name: .None, mods, .. } => {
+            if b.joins_default(a, s, out) { return }
             let sym = b.unnamed(s, .Func)
             if mods.exported { b.add_export(a, mut out, Export { name: "default", node: s, value: sym }) }
         }
@@ -222,6 +223,7 @@ priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, m
         _ => {
             let found = declares(a, s)
             if !found.1.exported && !implicit { return }
+            if found.1.is_default && b.names_default(a, s, out) { return }
             for n in found.0 {
                 let .Ident(text) = a.nodes[n].data else { continue }
                 let top = b.scopes.len() - 1
@@ -297,7 +299,7 @@ pub fn Bound.add_export(mut b: Bound, a: syntax.Ast, mut out: Exports, move e: E
     let old = out.list[at].clone()
     if b.clash_exports(a, old, e) { return }
     if e.name == "default" || e.name == EQUALS {
-        b.clash_default(a, old.node, e.node)
+        b.clash_default(a, if old.value != NO_SYM && b.syms[old.value].kind is .Func { b.syms[old.value].decls.clone() } else { [old.node] }, e.node)
     } else {
         for node in [old.node, e.node] { b.report(node, 2300, "Duplicate identifier '${e.name}'.") }
     }

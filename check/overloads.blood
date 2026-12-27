@@ -63,18 +63,6 @@ pub fn Checker.check_overloads(mut c: Checker, a: syntax.Ast, id: u32, sym: u32)
     }
 }
 
-/// The same for what `export default` gives no name.
-pub fn Checker.check_unnamed(mut c: Checker, a: syntax.Ast, id: u32) {
-    let .Func { body: .None, .. } = a.nodes[id].data else { return }
-    if is_ambient(a, id) { return }
-    if next_of(a, id) is .Some(next) && a.nodes[next].data is .Func { name, body, .. } {
-        // The next one is asked instead.
-        let .Some(other) = name else { return }
-        if body is .Some(b) && !a.is_absent(b) { return c.report(other, 2389, "Function implementation name must be '$NAMELESS'.") }
-    }
-    c.report(id, 2391, "Function implementation is missing or not immediately following the declaration.")
-}
-
 /// The statement after `id`, when nothing the parser left out stands between.
 priv fn next_of(a: syntax.Ast, id: u32) -> Option<u32> {
     let found = false
@@ -90,12 +78,13 @@ priv fn name_of(a: syntax.Ast, func: u32) -> u32 { if a.nodes[func].data is .Fun
 /// Reports a declaration that no implementation follows.
 priv fn Checker.expect_implementation(mut c: Checker, a: syntax.Ast, id: u32) {
     if is_ambient(a, id) || a.is_missing(name_of(a, id)) { return }
-    let mine = a.text(name_of(a, id))
-    if next_of(a, id) is .Some(next) && a.nodes[next].data is .Func { name: .Some(name), body, .. } {
+    let own = a.nodes[id].data is .Func { name: .Some(_), .. }
+    let mine = if own { a.text(name_of(a, id)) } else { NAMELESS.clone() }
+    if next_of(a, id) is .Some(next) && a.nodes[next].data is .Func { name, body, .. } {
         // The next one is asked instead.
-        if a.text(name) == mine { return }
+        if own && name is .Some(other) && a.text(other) == mine { return }
         if body is .Some(b) && !a.is_absent(b) {
-            c.report(name, 2389, "Function implementation name must be '$mine'.")
+            c.report(name_of(a, next), 2389, "Function implementation name must be '$mine'.")
             return
         }
     }
