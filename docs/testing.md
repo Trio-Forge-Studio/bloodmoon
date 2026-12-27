@@ -135,9 +135,10 @@ computer. A spec says so in its first line, and is written with the same `descri
 - A file that ends Studio is tried once more, after the others, and has failed when it does so again. Studio is started four times at most,
   one after the other. A file that has no result then has failed too, and the last line says why.
 
-It is slow: 41 to 54 s for one start with both parts, measured ten times. Studio forgets a run that is asked for while it is still opening
+It is slow: on 27 December 2026 the 11 files of `testing/example` took 49 s on a laptop, in one start with both parts, 20 s of it for two tests
+that never end. About 2.6 GB of memory were taken meanwhile. In a trial of the same method on 24 December, one start took 41 to 54 s, measured ten times. Studio forgets a run that is asked for while it is still opening
 the place: 6 of 20 were lost that way. We wait until it is ready, and then lost 0 of 20. If one is lost all the same, the command starts
-Studio again by itself. These figures are of 24 December 2026, from a trial of the same method before the command had it.
+Studio again by itself. Those counts are of the trial too.
 
 Open Cloud, Roblox's own servers, is not used: it has no physics, allows a few runs a minute, and wants an account's key and an upload.
 

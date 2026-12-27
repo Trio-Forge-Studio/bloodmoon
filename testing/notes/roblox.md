@@ -140,13 +140,17 @@ older code**, before `spec.luau` was shared with the ordinary tests and before t
 
 On the same day and computer, through `bloodmoon test`: the 11 files of `testing/example` gave what its `README.md` says, in 84 s, and 2 files of
 another project took 58 s, one start each. No Studio was left open. That was before Studio was only started with `--roblox`, before the place
-was made of the tree that the ordinary tests read, and before a start was judged as `session.blood` does it now. **What is there
-now has not run in Studio.**
+was made of the tree that the ordinary tests read, and before a start was judged as `session.blood` does it now.
+
+**On 27 December 2026, as it is now:** the 11 files gave what the `README.md` says, in 49 s and one start. When the command was ended while its
+Studio ran, that Studio went with it. No Studio and no folder was left. 7.0 GB of memory were free before, 4.4 GB at the least. Not tried in Studio:
+that another one which is open stays open, a message for a missing login, a second start after a lost session, `--watch --roblox`, and a package.
 
 ### More about Studio
 
-- In Run mode the place, which was never published, has `PlaceId` 0, `GameId` 0 and an empty `JobId`. We did not read them in Play mode.
+- In Run mode the place, which was never published, has `PlaceId` 0, `GameId` 0 and an empty `JobId`. In Play mode too.
 - The plugins that somebody has installed load in our start of Studio too.
+- The source of a module may have 199,999 characters. Setting 200,000 or more is an error.
 - Studio stays open when only the program that started it is ended. So the command starts it in a group that Windows ends with the command.
 - roblox-ts refuses an exported function that is called `next`, so a helper of a spec needs another name.
 
