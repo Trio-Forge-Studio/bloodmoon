@@ -218,6 +218,7 @@ pub fn Checker.base_ctor(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<u32>
     // TypeScript asks for the base of what it found as well. That matters where the way back here is not
     // plain, as when a function makes a class that extends this one.
     if !around && c.may_turn(a, sym) && c.t.kinds[ctor] is .ClassOf { sym: other, .. } { let _ = c.base_ctor(a, other) }
+    ctor = c.unmade_apart(sym, ctor)
     let _ = c.ops.based.pop() ?? sym
     if c.class_bases.lookup(sym) is .Some(found) && found.state is .Known | .Args | .Done {
         // It was typed again meanwhile, and what came out then counts.
@@ -241,12 +242,34 @@ pub fn Checker.base_ctor_again(mut c: Checker, a: syntax.Ast, sym: u32) -> Optio
     let .Extends { expr, .. } = a.nodes[from].data else { return .None }
     c.ops.retyped.push(sym)
     let before = c.begin_once()
-    let ctor = c.expr(a, expr, .None)
+    let given = c.expr(a, expr, .None)
+    let ctor = c.unmade_apart(sym, given)
     c.end_once(a, from, before)
     let _ = c.ops.retyped.pop() ?? sym
     if !(c.state_of_base(sym) is .Ctor) { return .None }
     c.class_bases.insert(sym, Base { ctor, instance: NEVER, state: if c.t.is_any(ctor) { .Done } else { .Known } })
     if c.t.is_any(ctor) { .None } else { .Some(ctor) }
+}
+
+/// `ctor`, which the class `sym` extends, or `any` when it is a class whose constructors wait for `sym`: nothing
+/// makes that one yet, which `class_base` reports.
+priv fn Checker.unmade_apart(mut c: Checker, sym: u32, ctor: u32) -> u32 {
+    let .ClassOf { sym: other, .. } = c.t.kinds[ctor] else { return ctor }
+    if !c.ops.making.contains(other) { return ctor }
+    c.ops.unmade.insert(sym, ctor)
+    ANY
+}
+
+/// Whether the base of the class `sym`, whose type arguments are being read, is asked for by a call that was met
+/// there and that another class extends. TypeScript begins anew in such a call: what waits outside of it is no circle.
+priv fn Checker.asked_in_call(c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    let .Some(from) = c.ops.args_from.lookup(sym) else { return false }
+    for i in from..c.ops.based.len() {
+        let .Class { base: .Some(node), .. } = a.nodes[c.b.syms[c.ops.based[i]].decls[0]].data else { continue }
+        let .Extends { expr, .. } = a.nodes[node].data else { continue }
+        if a.nodes[a.skip_down(expr)].data is .Call { .. } { return true }
+    }
+    false
 }
 
 /// Marks the class `sym`, whose base is asked for while it is being typed, and all whose bases are
@@ -270,22 +293,31 @@ priv fn Checker.state_of_base(c: Checker, sym: u32) -> BaseState { if c.class_ba
 
 /// What the class `sym` extends, if anything.
 pub fn Checker.class_base(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<Base> {
-    let .Some(ctor) = c.base_ctor(a, sym) else { return .None }
+    let based = c.base_ctor(a, sym)
+    let decl = c.b.syms[sym].decls[0]
+    let .Class { base: .Some(from), .. } = a.nodes[decl].data else { return .None }
+    let .Extends { expr, type_args } = a.nodes[from].data else { return .None }
+    if c.ops.unmade.lookup(sym) is .Some(kept) {
+        c.report(expr, 2507, "Type '${c.shown(a, kept)}' is not a constructor function type.")
+        return .None
+    }
+    let .Some(ctor) = based else { return .None }
     let .Some(found) = c.class_bases.lookup(sym) else { return .None }
-    if found.state is .Args | .Circular {
+    let anew = found.state is .Args && c.asked_in_call(a, sym)
+    if !anew && found.state is .Args | .Circular {
         c.class_bases.insert(sym, Base { ctor, instance: NEVER, state: .Circular })
         // Nothing that is told of the class now is kept.
         c.ops.looped += 1
     }
-    if !(found.state is .Known) { return if found.instance == NEVER { .None } else { .Some(found) } }
-    let decl = c.b.syms[sym].decls[0]
-    let .Class { base: .Some(from), .. } = a.nodes[decl].data else { return .None }
-    let .Extends { type_args, .. } = a.nodes[from].data else { return .None }
+    if !anew && !(found.state is .Known) { return if found.instance == NEVER { .None } else { .Some(found) } }
     c.class_bases.insert(sym, Base { ctor, instance: NEVER, state: .Args })
     let before = c.begin_once()
     c.ops.basing += 1
     let given: Vec<u32> = []
+    // Asked for a second time in a call, it is a circle.
+    if anew { let _ = c.ops.args_from.remove(sym) } else { c.ops.args_from.insert(sym, c.ops.based.len()) }
     for x in type_args { given.push(c.type_node(a, x)) }
+    let _ = c.ops.args_from.remove(sym)
     let instance = c.extended(a, from, ctor, given)
     let same = c.t.kinds[instance] is .Ref { sym: other, .. } && other == sym
     if same || c.state_of_base(sym) is .Circular {
