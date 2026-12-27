@@ -77,8 +77,8 @@ own: `bloodmoon/maths` is `kit/maths/index.d.ts` with `kit/maths/init.luau`, and
 - `kit/cut.blood` cuts a module into its functions, and finds which of them call which. That works because a module only declares
   functions, each from `local function` to an `end` at the start of a line. Above them may stand the line `local state = {}`, once, for what a
   module keeps while the game runs; a game gets it with a function that has the word `state`. A function is handed on only right before `,`
-  or `)`, as in `task.spawn(deliver, value)`, since that is how the cut sees it; `return deliver` and `{ deliver }` it would miss. Tests hold
-  the modules to all of this.
+  or `)`, as in `task.spawn(deliver, value)`, since that is how the cut sees it; `return deliver` and `{ deliver }` it would miss. A parameter
+  or a local of the same name is not taken for the function. Tests hold the modules to all of this.
 
 A project that imports nothing of it pays for one question to the file system: whether `include/bloodmoon` is there.
 

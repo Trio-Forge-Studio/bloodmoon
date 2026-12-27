@@ -14,6 +14,9 @@ test "a game gets the functions that are handed on, and no function that has the
     assert cut(source, ["all"]) == "local function all(min: number, max: number): string\n\tlocal a: string | number, b = self.number(1), self:number(2)\nend\n\nreturn { all = all }\n"
     let made = cut(source, ["one"])
     assert made.contains("function number(") && made.contains("function later(") && made.contains("function arrive(") && !made.contains("function all(")
+    // `at` is a function too, and here a parameter and a local.
+    let own = "local function at()\nend\n\nlocal function one(at: number)\n\tget(at)\nend\n\nlocal function two()\n\tlocal i, at = 1, 2\n\tget(at, i)\nend\n\nlocal function three()\n\terror(\"at: no\")\n\tget(at)\nend\n"
+    assert !cut(own, ["one"]).contains("function at(") && !cut(own, ["two"]).contains("function at(") && cut(own, ["three"]).contains("function at(")
     let cards = luau_for("maths/random", ["shuffle"])
     assert [f.name.clone() for f in functions_of(cards)] == ["bits", "integer", "shuffle"]
 }
@@ -70,7 +73,7 @@ test "a folder has a module of its own" {
 priv fn unseen(text: str, name: str) -> str {
     for line in text.lines() {
         let code = line[0..line.find("--") ?? line.len()].trim_end()
-        for before in ["return ", "= ", "{ ", ", ", "and ", "or ", "then ", "else "] {
+        for before in ["return ", " = ", "{ ", ", ", "and ", "or ", "then ", "else "] {
             for after in [" }", " and ", " or ", " else"] {
                 if (name != "number" || after != " }") && code.contains("$before$name$after") { return line.clone() }
             }
@@ -84,7 +87,7 @@ test "a module hands its functions on only where the cut sees it" {
     for wrong in ["\treturn later", "\tlocal all = { later }", "\ton = later -- soon", "\tlocal f = if x then later else sooner", "\tlocal f = given or later"] {
         assert unseen(wrong, "later") == wrong
     }
-    for right in ["\tlater(1) -- or later", "\tx.later = 1", "\ttask.spawn(later, 1)", "\treturn latest"] { assert unseen(right, "later") == "" }
+    for right in ["\tlater(1) -- or later", "\tx.later = 1", "\tif x ~= later or y then", "\ttask.spawn(later, 1)", "\treturn latest"] { assert unseen(right, "later") == "" }
     for module in modules() {
         for f in functions_of(source_of(module)) {
             for name in functions(module) { assert unseen(f.text, name) == "" }

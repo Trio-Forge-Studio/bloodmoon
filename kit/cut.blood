@@ -36,13 +36,15 @@ priv fn functions_of(source: str) -> Vec<Function> {
 
 /// Whether `text` needs the function `name`: calls it or declares it, or hands it on, as in `task.spawn(name, x)` and
 /// `event:Connect(name)`. So a module hands a function on only right before `,` or `)`. In `name: number, max: number)`
-/// the last word is a type.
+/// the last word is a type, and a function with a `name` of its own hands that on.
 priv fn needs_function(text: str, name: str) -> bool {
+    let is_own = has_own(text, name)
     let at: u64 = 0
     while (try text.find_from(name, at)) is .Ok(found) {
         at = found + 1
         let end = found + name.len()
         if end == text.len() || !(text.byte(end) is '(' | ',' | ')') { continue }
+        if is_own && text.byte(end) != '(' { continue }
         if found > 0 && syntax.is_word_part(text.byte(found - 1)) { continue }
         let before = found
         while before > 0 && text.byte(before - 1) == ' ' { before -= 1 }
@@ -51,12 +53,30 @@ priv fn needs_function(text: str, name: str) -> bool {
     false
 }
 
-/// Whether `text` has the word `state`.
-priv fn has_state(text: str) -> bool {
+/// Whether `text` has a parameter or a local called `name`.
+priv fn has_own(text: str, name: str) -> bool {
+    for line in text.lines() {
+        let code = line.trim().clone()
+        let from = code.find("function") ?? code.len()
+        let given = code[from + (code[from..].find("(") ?? code.len() - from)..].clone()
+        for before in ["(", ", "] {
+            for after in [":", ",", ")"] {
+                if given.contains("$before$name$after") { return true }
+            }
+        }
+        if code.starts_with("local function ") || !(code.starts_with("local ") || code.starts_with("for ")) { continue }
+        let end = code.find(" = ") ?? code.find(" in ") ?? code.len()
+        if has_word(code[0..end].clone(), name) { return true }
+    }
+    false
+}
+
+/// Whether `text` has the word `word`.
+priv fn has_word(text: str, word: str) -> bool {
     let at: u64 = 0
-    while (try text.find_from("state", at)) is .Ok(found) {
+    while (try text.find_from(word, at)) is .Ok(found) {
         at = found + 1
-        let end = found + "state".len()
+        let end = found + word.len()
         if (found == 0 || !syntax.is_word_part(text.byte(found - 1))) && (end == text.len() || !syntax.is_word_part(text.byte(end))) { return true }
     }
     false
@@ -84,7 +104,7 @@ priv fn cut(source: str, asked: Vec<str>) -> str {
     }
     let parts = [f.text.clone() for f in all if needed.contains(f.name)]
     let given = ["${f.name} = ${f.name}" for f in all if asked.contains(f.name)]
-    let keeps = source.lines().any({ l => l == STATE }) && parts.any({ p => has_state(p) })
+    let keeps = source.lines().any({ l => l == STATE }) && parts.any({ p => has_word(p, "state") })
     "${if keeps { "$STATE\n\n" } else { "" }}${std.text.join(parts, "\n")}\nreturn { ${std.text.join(given, ", ")} }\n"
 }
 
