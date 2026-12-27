@@ -238,7 +238,7 @@ const CASES = {
 			print(model["${union}"].ClassName, #model["${union}"].MeshData2, #model["${union}"].ChildData)`,
 		);
 		if (!printed) return console.log("       without Lune: the model is not read");
-		same(printed.map(line => line.split(/\s+/).join(" ")), ["Folder 0.5 1, 0, 0", "Folder true true", "Part true 1, 0, 0 1, 2, 3", "UnionOperation 3 2"]);
+		same(printed.map(line => line.split(/\s+/).join(" ")), ["Folder 0.5 <Color3(1, 0, 0)>", "Folder true true", "Part true <Color3(1, 0, 0)> <Vector3(1, 2, 3)>", "UnionOperation 3 2"]);
 	},
 	async "a change of code, and what Studio says of it"(s) {
 		await sleep(QUIET);
