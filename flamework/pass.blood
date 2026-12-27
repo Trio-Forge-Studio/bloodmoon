@@ -62,34 +62,15 @@ pub struct Rewritten {
 /// Checks the modules of `a`, and gives what Flamework makes of them. `modules` has them in
 /// TypeScript's order, which identifiers can count, and `turns` in the order they are compiled.
 ///
-/// Like the original, it rewrites each file as soon as that one is checked: what it asks makes
-/// types, and unions follow the order types are made in. It stops at the first problem of the
-/// checker, unless `stubborn`: comments can silence them all. With `is_part`, files that are not
-/// in `turns` were right before, and nothing they lead to has changed.
+/// It rewrites nothing when the checker finds a problem, unless `stubborn`: comments can silence them all. With `is_part`, files
+/// that are not in `turns` were right before, and nothing they lead to has changed.
 pub fn rewrite(a: syntax.Ast, move p: Project, modules: Vec<u64>, turns: Vec<u64>, stubborn: bool, is_part: bool) -> Rewritten {
     let w = Pass { c: check.start(a), p: move p, busy: Set.new(), names: Set.new() }
     // Declarations are written by a checker of what this makes.
     w.c.b.forget_files()
-    let texts: Vec<Option<str>> = []
-    for _ in a.files { texts.push(.None) }
-    let edits: Map<u64, Vec<Edit>> = Map.new()
-    let listed: Map<u64, Vec<Listed>> = Map.new()
-    let sound = stubborn || (a.problems.len() == 0 && !(w.c.b.diags.any { d => !w.c.is_lib(d.node) }))
-    let viewed = false
     for i in turns {
         w.c.check_file(a, i)
         let _ = w.checked.insert(i)
-        if !stubborn && w.c.has_problems() { sound = false }
-        if !sound { continue }
-        let before = w.c.said()
-        if !viewed {
-            for m in modules { w.view(a, a.files[m].root) }
-        }
-        viewed = true
-        texts[i] = w.file(a, i)
-        if w.p.keeps_edits && texts[i] is .Some(_) { edits.insert(i, w.all_edits(a, i)) }
-        if w.listed.any({ l => l.args.len() > 0 }) { listed.insert(i, w.listed.clone()) }
-        w.forget(a, before)
     }
     if !is_part {
         for i in 0..a.files.len() {
@@ -97,6 +78,21 @@ pub fn rewrite(a: syntax.Ast, move p: Project, modules: Vec<u64>, turns: Vec<u64
         }
     }
     w.c.complete(a, if is_part { turns.clone() } else { [i for i in 0..a.files.len()] })
+    let texts: Vec<Option<str>> = []
+    for _ in a.files { texts.push(.None) }
+    let edits: Map<u64, Vec<Edit>> = Map.new()
+    let listed: Map<u64, Vec<Listed>> = Map.new()
+    if turns.len() > 0 && (stubborn || (a.problems.len() == 0 && w.c.diags.len() == 0)) {
+        let told = w.c.diags.len()
+        for m in modules { w.view(a, a.files[m].root) }
+        for i in turns {
+            texts[i] = w.file(a, i)
+            if w.p.keeps_edits && texts[i] is .Some(_) { edits.insert(i, w.all_edits(a, i)) }
+            if w.listed.any({ l => l.args.len() > 0 }) { listed.insert(i, w.listed.clone()) }
+        }
+        // All files are checked, so what Flamework's questions lead to is said already.
+        w.c.diags.truncate(told)
+    }
     // A macro in the arguments of a decorator is read twice, and its problem said once.
     let diags: Vec<check.Diag> = []
     for d in w.diags {
@@ -107,16 +103,6 @@ pub fn rewrite(a: syntax.Ast, move p: Project, modules: Vec<u64>, turns: Vec<u64
         if !known { diags.push(d.clone()) }
     }
     Rewritten { checker: move w.c, project: move w.p, texts: move texts, edits: move edits, listed: move listed, diags: move diags }
-}
-
-/// Takes back what the checker said of files it is done with, when only Flamework asked. In the
-/// others it says what it finds once.
-priv fn Pass.forget(mut w: Pass, a: syntax.Ast, before: check.Said) {
-    let done = w.checked.clone()
-    w.c.unsay(before, { node =>
-        let at = a.file_of(node)
-        a.files[at].origin != syntax.Origin.Module || done.contains(at)
-    })
 }
 
 pub fn Pass.file(mut w: Pass, a: syntax.Ast, at: u64) -> Option<str> {
