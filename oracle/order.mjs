@@ -1,15 +1,13 @@
 // node oracle/order.mjs FILE.ts...        the unions of each file and where their members come from
-// node oracle/order.mjs --compare [-v] [--moments] [FILE.ts...]
-// node oracle/order.mjs --compare --five [-v] [FILE.ts...]
+// node oracle/order.mjs --compare [-v] [FILE.ts...]
+// node oracle/order.mjs --compare --five [-v] [--moments] [FILE.ts...]
 // node oracle/order.mjs --compare [--save RESULT.json] [--against RESULT.json] [--jobs N] [FILE.ts...]
 //
-// TypeScript sorts the members of a union by the moment each type was first made. That order is
-// read in `.d.ts` files, in errors and in the guards Flamework writes, so Bloodmoon has to make
-// types at the same moments. The second form checks each file with both compilers and says how
-// many unions have their members in the same order. For a file where some do not, it names the
-// first moment where the two part: most of the others only follow from it. `-v` lists every union
-// that differs; `--moments` the literals, enum members, classes and interfaces that are made at another
-// moment, in a union or not. Without files it takes the fixtures of golden/ and golden/declarations/.
+// TypeScript 7.1.2 sorts the members of a union by what they are. That order is read in `.d.ts` files, in errors and in
+// the guards Flamework writes. The second form checks each file with both compilers and says how many unions have their
+// members in the same order. `-v` lists every union that differs. 5.9.3 sorted them by the moment each type was first
+// made: with `--five`, a file where some differ also gets the first moment where the two part, and `--moments` lists the
+// literals, enum members, classes and interfaces that are made at another moment, in a union or not. Without files it takes the fixtures of golden/ and golden/declarations/.
 //
 // `--save` also writes what was counted, and `--against` compares it with such a file from before,
 // fixture by fixture: worse is one with fewer unions in TypeScript's order, or on which Bloodmoon

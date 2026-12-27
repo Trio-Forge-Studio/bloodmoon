@@ -223,7 +223,8 @@ if (each) {
 			console.log(inJson ? JSON.stringify({ file: name, start: 0, length: 0, code: "crash", text }) : `${name}:1:1 error crash: ${text}`);
 		}
 	}
-	console.log("each");
+	// Into a pipe, what is written is not gone yet when the process ends.
+	await new Promise(done => process.stdout.write("each\n", done));
 	process.exit(0);
 }
 
