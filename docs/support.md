@@ -161,15 +161,10 @@ surprising, Bloodmoon does the same, since its output is defined as roblox-ts's.
 exceptions are a few programs on which roblox-ts crashes or writes Luau that does not load;
 Bloodmoon refuses those.
 
-- To be fixed: in a `.d.ts` file, a union nobody wrote can have its members in another order.
-  TypeScript puts them in the order it first met each type anywhere in the program, and Bloodmoon
-  still meets a few at another moment, mostly those of the `@rbxts/types` library. The members are
-  the same, and so is what the type means. `node oracle/order.mjs --compare` counts such unions and
-  names the first moment where the two part.
-- To be fixed with it: that order can reach the Luau of another project through Flamework, which
-  writes a guard from the members of a union as it meets them: `t.literalList({ "try", "catch" })`
-  or `t.union(...)`. A guard made from the `.d.ts` file of a package that Bloodmoon built can then
-  list them in another order. It accepts the same values.
+- On purpose: the members of a union have the fixed order of TypeScript 7.1, where roblox-ts on TypeScript 5.9.3 has the order in
+  which it met the types. It shows in messages, in `.d.ts` files, and in the lists and guards that Flamework writes. The members are
+  the same, and so is what the type means. For packed data it matters:
+  [`flamework.md`](flamework.md#the-order-of-lists) says how.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
