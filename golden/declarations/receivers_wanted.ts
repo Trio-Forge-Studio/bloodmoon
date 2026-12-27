@@ -11,7 +11,7 @@ function plain<F extends (this: void, by: string) => void>(f: F) {
 export const free = plain(function (by: string) {
 	print("called by", by);
 });
-export const own = make(function (this: { a: 1 }, by) {
+export const own = make(function (this: defined, by) {
 	print("own", by);
 });
 export const arrow = make((by: string) => print(by));

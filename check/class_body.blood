@@ -62,7 +62,7 @@ priv fn Checker.untyped_member(mut c: Checker, a: syntax.Ast, m: u32) {
     if is_hidden_member(a, m) { return }
     for p in params {
         if !(a.nodes[p].data is .Param { ty: .None, init: .None, .. }) { continue }
-        for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
+        c.report_untyped(a, p)
     }
 }
 
@@ -129,7 +129,7 @@ pub fn Checker.member_body(mut c: Checker, a: syntax.Ast, func: u32) {
         let .Param { name, ty, init, .. } = a.nodes[p].data else { continue }
         c.param_decorators(a, p, i)
         if ty is .Some(_) || init is .Some(_) { continue }
-        for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
+        c.report_untyped(a, p)
     }
     if body is .None { return }
     let around = c.entered.lookup(whole_func(a, func)) ?? 0
@@ -259,14 +259,21 @@ priv fn is_in_object(a: syntax.Ast, id: u32) -> bool {
     a.nodes[a.parent(this_home(a, id))].data is .MethodDef { .. } | .Refused { .. } | .Object(_)
 }
 
+/// Whether `node` is a class that extends `null`.
+priv fn Checker.extends_null(mut c: Checker, a: syntax.Ast, node: u32) -> bool {
+    a.nodes[node].data is .Class { base: .Some(_), .. } && c.base_ctor(a, c.b.of[node]) == Option<u32>.Some(NULL)
+}
+
 /// The type of `super` before `.` or `[`.
 pub fn Checker.super_value(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     c.check_super_ran(a, id)
+    let .Some(base) = c.super_base(a, id) else {
+        return if c.extends_null(a, a.parent(this_home(a, id))) { NULL } else if is_in_object(a, id) { ANY } else { ERROR }
+    }
     if in_ctor_default(a, id) {
         c.report(id, 2336, "'super' cannot be referenced in constructor arguments.")
         return ERROR
     }
-    let .Some(base) = c.super_base(a, id) else { return if is_in_object(a, id) { ANY } else { ERROR } }
     if is_static(a, this_home(a, id)) { base.ctor } else { base.instance }
 }
 

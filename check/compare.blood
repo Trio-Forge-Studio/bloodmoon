@@ -40,8 +40,6 @@ priv fn Types.rank(t: Types, id: u32) -> u64 {
 }
 
 priv struct Orders {
-    /// By file: its number in the program.
-    files: Vec<u64>
     /// By union: its members in order.
     lists: Map<u32, Vec<u32>> = Map.new()
     /// How many functions are being compared: one can give itself back.
@@ -83,8 +81,19 @@ pub fn Checker.arranged(mut c: Checker, a: syntax.Ast, id: u32) -> Vec<u32> {
 /// `ids` in the order of TypeScript 7.
 pub fn Checker.as_seven(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> Vec<u32> {
     c.rank_files(a)
-    let o = Orders { files: c.ops.file_ranks.clone() }
+    let o = Orders {}
     c.sorted_by_kind(a, ids, mut o)
+}
+
+/// The first of `ids` in that order, without sorting them.
+pub fn Checker.first_in_order(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
+    c.rank_files(a)
+    let o = Orders {}
+    let first = ids[0]
+    for id in ids {
+        if c.sort_two(a, id, first, mut o) == .Less { first = id }
+    }
+    first
 }
 
 /// Notes where each file stands in the program.
@@ -103,9 +112,7 @@ pub fn Checker.props_in_order(mut c: Checker, a: syntax.Ast, decls: Vec<u32>, na
     let keys: Vec<(u64, u32)> = []
     for i in 0..decls.len() {
         let d = decls[i]
-        // The `prototype` of a class is written nowhere.
-        let is_made = d == 0 || a.nodes[d].data is .PatItem { .. } | .Jsx { .. } | .JsxFragment(_) || (names[i] == "prototype" && a.nodes[d].data is .Class { .. })
-        keys.push(if is_made { (std.u64.MAX, 0) } else { (c.ops.file_ranks[a.file_of(d)], a.nodes[d].start) })
+        keys.push(if is_made(a, d, names[i]) { (std.u64.MAX, 0) } else { (c.ops.file_ranks[a.file_of(d)], a.nodes[d].start) })
     }
     let ordered = true
     for i in 1..std.num.max(keys.len(), 1) { ordered = ordered && !(after(keys, names, i - 1, i) == .Greater) }
@@ -117,10 +124,37 @@ pub fn Checker.props_in_order(mut c: Checker, a: syntax.Ast, decls: Vec<u32>, na
 
 /// The type of an object that an expression or a pattern makes, whose properties TypeScript 7 sorts.
 pub fn Checker.object_in_order(mut c: Checker, a: syntax.Ast, move shape: Shape) -> u32 {
-    if c.props_in_order(a, [p.decl for p in shape.props], [p.name.clone() for p in shape.props]) is .Some(order) {
+    if shape.props.len() > 1 && !c.stands_in_order(a, shape.props) && c.props_in_order(a, [p.decl for p in shape.props], [p.name.clone() for p in shape.props]) is .Some(order) {
         shape.props = [shape.props[i].clone() for i in order]
     }
     c.t.object(move shape)
+}
+
+/// Whether `props` surely stand in that order already, as nearly all do: each is declared behind the one before it, in one file.
+priv fn Checker.stands_in_order(c: Checker, a: syntax.Ast, props: Vec<Prop>) -> bool {
+    let file = a.file_of(props[0].decl)
+    for i in 0..props.len() { if !follows(a, file, if i == 0 { 0 } else { props[i - 1].decl }, props[i].decl, props[i].name) { return false } }
+    true
+}
+
+/// The same of what a mapped type made.
+pub fn Checker.slots_in_order(c: Checker, a: syntax.Ast, slots: Vec<MapSlot>) -> bool {
+    if slots.len() < 2 { return true }
+    let file = a.file_of(slots[0].decl)
+    for i in 0..slots.len() { if !follows(a, file, if i == 0 { 0 } else { slots[i - 1].decl }, slots[i].decl, slots[i].name) { return false } }
+    true
+}
+
+/// Whether the property `name` is declared at `d` in `file`, and behind `before` unless that is 0.
+priv fn follows(a: syntax.Ast, file: u64, before: u32, d: u32, name: str) -> bool {
+    if d < a.files[file].first || d > a.files[file].root || is_made(a, d, name) { return false }
+    before == 0 || a.nodes[before].start < a.nodes[d].start
+}
+
+/// Whether the property `name`, declared at `d`, counts as declared nowhere.
+priv fn is_made(a: syntax.Ast, d: u32, name: str) -> bool {
+    // The `prototype` of a class is written nowhere.
+    d == 0 || a.nodes[d].data is .PatItem { .. } | .Jsx { .. } | .JsxFragment(_) || (name == "prototype" && a.nodes[d].data is .Class { .. })
 }
 
 priv fn after(keys: Vec<(u64, u32)>, names: Vec<str>, x: u64, y: u64) -> Ordering {
@@ -130,16 +164,100 @@ priv fn after(keys: Vec<(u64, u32)>, names: Vec<str>, x: u64, y: u64) -> Orderin
 
 priv fn Checker.sorted_by_kind(c: Checker, a: syntax.Ast, ids: Vec<u32>, mut o: Orders) -> Vec<u32> {
     let out: Vec<u32> = []
+    if ids.len() < 2 { return ids.clone() }
+    // By kind first, which is all that `T | undefined` needs.
+    let ranks: Vec<u64> = []
     for id in ids {
+        let rank = c.t.rank(id)
         let at = out.len()
         out.push(id)
-        while at > 0 && c.sort_two(a, id, out[at - 1], mut o) == .Less {
+        ranks.push(rank)
+        while at > 0 && rank < ranks[at - 1] {
             out[at] = out[at - 1]
+            ranks[at] = ranks[at - 1]
             at -= 1
         }
         out[at] = id
+        ranks[at] = rank
+    }
+    let from: u64 = 0
+    while from < out.len() {
+        let to = from + 1
+        while to < out.len() && ranks[to] == ranks[from] { to += 1 }
+        if to - from > 1 { c.sort_alike(a, mut out, from, to, mut o) }
+        from = to
     }
     out
+}
+
+/// Sorts the types of one kind that stand from `from` to `to`.
+priv fn Checker.sort_alike(c: Checker, a: syntax.Ast, mut ids: Vec<u32>, from: u64, to: u64, mut o: Orders) {
+    if to - from > WORTH_HALVING && c.t.kinds[ids[from]] is .StrLit { .. } && !ids[from..to].any({ id => c.t.names.contains(id) }) {
+        let some = ids.slice(from, to)
+        some.sort_by { x, y => c.compare_texts(x, y) }
+        for i in 0..some.len() { ids[from + i] = some[i] }
+        return
+    }
+    if to - from > WORTH_HALVING {
+        let some = ids.slice(from, to)
+        // Looked up once for each and not for each comparison, as nearly all are told apart by them: the classes and enums of Roblox.
+        let names: Vec<str> = []
+        for id in some { names.push("${c.name_text(id)}") }
+        let places = [i for i in 0..some.len()]
+        c.merge_alike(a, some, names, mut places, 0, some.len(), mut o)
+        for i in 0..some.len() { ids[from + i] = some[places[i]] }
+        return
+    }
+    for i in from + 1..to {
+        let id = ids[i]
+        let at = i
+        while at > from && c.sort_two_alike(a, id, ids[at - 1], mut o) == .Less {
+            ids[at] = ids[at - 1]
+            at -= 1
+        }
+        ids[at] = id
+    }
+}
+
+/// Sorts from `from` to `to` the `places` that `ids`, called `names`, have, with far fewer comparisons: each half, and then the two together.
+priv fn Checker.merge_alike(c: Checker, a: syntax.Ast, ids: Vec<u32>, names: Vec<str>, mut places: Vec<u64>, from: u64, to: u64, mut o: Orders) {
+    if to - from < 2 { return }
+    let middle = (from + to) / 2
+    c.merge_alike(a, ids, names, mut places, from, middle, mut o)
+    c.merge_alike(a, ids, names, mut places, middle, to, mut o)
+    if !c.is_before(a, ids, names, places[middle], places[middle - 1], mut o) { return }
+    let left = places.slice(from, middle)
+    let i: u64 = 0
+    let next = middle
+    let at = from
+    while i < left.len() {
+        if next < to && c.is_before(a, ids, names, places[next], left[i], mut o) {
+            places[at] = places[next]
+            next += 1
+        } else {
+            places[at] = left[i]
+            i += 1
+        }
+        at += 1
+    }
+}
+
+/// Whether the type at `x` comes before the one of its kind at `y`.
+priv fn Checker.is_before(c: Checker, a: syntax.Ast, ids: Vec<u32>, names: Vec<str>, x: u64, y: u64, mut o: Orders) -> bool {
+    if names[x] != "" && names[y] != "" {
+        let by = names[x].cmp(names[y])
+        if by != .Equal { return by == .Less }
+    }
+    c.sort_two_alike(a, ids[x], ids[y], mut o) == .Less
+}
+
+/// From how many types of one kind on a sort that halves is worth its copies.
+const WORTH_HALVING: u64 = 8
+
+priv fn Checker.compare_texts(c: Checker, x: u32, y: u32) -> Ordering {
+    let by: Ordering = .Equal
+    if c.t.kinds[x] is .StrLit { value, .. } && c.t.kinds[y] is .StrLit { value: text, .. } { by = value.cmp(text) }
+    if by == .Equal { x.cmp(y) } else { by }
 }
 
 /// The members of the union `id` in order.
@@ -151,26 +269,26 @@ priv fn Checker.members_in_order(c: Checker, a: syntax.Ast, id: u32, items: Vec<
 }
 
 /// Where a node stands: the number of its file in the program, and the place in it.
-priv fn Checker.place_of(c: Checker, a: syntax.Ast, node: u32, o: Orders) -> Option<(u64, u32)> { .Some((o.files[a.file_of(node)], a.nodes[node].start)) }
+priv fn Checker.place_of(c: Checker, a: syntax.Ast, node: u32) -> Option<(u64, u32)> { .Some((c.ops.file_ranks[a.file_of(node)], a.nodes[node].start)) }
 
-priv fn Checker.symbol_place(c: Checker, a: syntax.Ast, sym: u32, o: Orders) -> Option<(u64, u32)> {
+priv fn Checker.symbol_place(c: Checker, a: syntax.Ast, sym: u32) -> Option<(u64, u32)> {
     if sym.to_u64() >= c.b.syms.len() || c.b.syms[sym].decls.len() == 0 { return .None }
-    c.place_of(a, c.b.syms[sym].decls[0], o)
+    c.place_of(a, c.b.syms[sym].decls[0])
 }
 
 /// Where the symbol of an object type is declared.
-priv fn Checker.object_place(c: Checker, a: syntax.Ast, id: u32, o: Orders) -> Option<(u64, u32)> {
+priv fn Checker.object_place(c: Checker, a: syntax.Ast, id: u32) -> Option<(u64, u32)> {
     match c.t.kinds[id] {
         .Ref { sym, .. } => {
-            if sym.to_u64() < c.b.syms.len() && c.b.syms[sym].decls.len() > 0 && a.nodes[c.b.syms[sym].decls[0]].data is .Alias { ty, .. } { return c.place_of(a, ty, o) }
-            c.symbol_place(a, sym, o)
+            if sym.to_u64() < c.b.syms.len() && c.b.syms[sym].decls.len() > 0 && a.nodes[c.b.syms[sym].decls[0]].data is .Alias { ty, .. } { return c.place_of(a, ty) }
+            c.symbol_place(a, sym)
         }
-        .Space { sym, .. } | .ClassOf { sym, .. } => c.symbol_place(a, sym, o)
-        .Mapped { node, .. } => c.place_of(a, node, o)
+        .Space { sym, .. } | .ClassOf { sym, .. } => c.symbol_place(a, sym)
+        .Mapped { node, .. } => c.place_of(a, node)
         .Object(at) => {
             let s: view Shape = c.t.shapes[at]
             let node = if s.decl != 0 { s.decl } else if s.calls.len() > 0 { c.t.sigs[s.calls[0]].node } else if s.news.len() > 0 { c.t.sigs[s.news[0]].node } else { 0 }
-            if node == 0 { .None } else { c.place_of(a, node, o) }
+            if node == 0 { .None } else { c.place_of(a, node) }
         }
         _ => .None
     }
@@ -183,18 +301,28 @@ priv fn compare_places(x: Option<(u64, u32)>, y: Option<(u64, u32)>) -> Ordering
     if p.0 == q.0 { p.1.cmp(q.1) } else { p.0.cmp(q.0) }
 }
 
-/// The name a type is sorted by, and the symbol that has it: the alias, or else that of an interface, class or type parameter.
-priv fn Checker.sort_name(c: Checker, a: syntax.Ast, id: u32) -> Option<(str, u32)> {
-    if c.t.names.get_view(id) is .Some(n) { return .Some((n.name.clone(), n.sym)) }
+/// The symbol whose name a type is sorted by: the alias, or else an interface, class or type parameter. `.None` when it has no name.
+priv fn Checker.name_owner(c: Checker, id: u32) -> Option<u32> {
+    if c.t.names.get_view(id) is .Some(n) { return .Some(n.sym) }
     match c.t.kinds[id] {
-        .Param { sym, name, .. } | .Ref { sym, name, .. } if name != "" => .Some((name.clone(), sym))
-        .Casing { how, .. } => .Some((match how {
+        .Param { sym, name, .. } | .Ref { sym, name, .. } if name != "" => .Some(sym)
+        .Casing { .. } => .Some(NO_SYM)
+        _ => .None
+    }
+}
+
+/// That name.
+priv fn Checker.name_text(c: Checker, id: u32) -> view str {
+    if c.t.names.get_view(id) is .Some(n) { return n.name }
+    match c.t.kinds[id] {
+        .Param { name, .. } | .Ref { name, .. } => name
+        .Casing { how, .. } => match how {
             .Upper => "Uppercase"
             .Lower => "Lowercase"
             .Capital => "Capitalize"
             .Uncapital => "Uncapitalize"
-        }, NO_SYM))
-        _ => .None
+        }
+        _ => ""
     }
 }
 
@@ -210,14 +338,13 @@ priv fn Checker.is_type_alias(c: Checker, a: syntax.Ast, sym: u32) -> bool {
 }
 
 priv fn Checker.compare_names(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orders) -> Ordering {
-    let one = c.sort_name(a, x)
-    let other = c.sort_name(a, y)
+    let one = c.name_owner(x)
+    let other = c.name_owner(y)
     let .Some(p) = one else { return if other is .None { .Equal } else { .Greater } }
     let .Some(q) = other else { return .Less }
-    if p.1 == q.1 && p.0 == q.0 { return c.compare_lists(a, c.sort_args(a, x), c.sort_args(a, y), mut o) }
-    let by = p.0.cmp(q.0)
+    let by = c.name_text(x).cmp(c.name_text(y))
     if by != .Equal { return by }
-    compare_places(c.symbol_place(a, p.1, o), c.symbol_place(a, q.1, o))
+    if p == q { c.compare_lists(a, c.sort_args(a, x), c.sort_args(a, y), mut o) } else { compare_places(c.symbol_place(a, p), c.symbol_place(a, q)) }
 }
 
 /// A shorter list first, then what differs first.
@@ -233,8 +360,13 @@ priv fn Checker.compare_lists(c: Checker, a: syntax.Ast, x: Vec<u32>, y: Vec<u32
 priv fn Checker.sort_two(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orders) -> Ordering {
     if x == y { return .Equal }
     let by = c.t.rank(x).cmp(c.t.rank(y))
-    if by != .Equal { return by }
-    by = c.compare_names(a, x, y, mut o)
+    if by == .Equal { c.sort_two_alike(a, x, y, mut o) } else { by }
+}
+
+/// The same for two types of one rank.
+priv fn Checker.sort_two_alike(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orders) -> Ordering {
+    if x == y { return .Equal }
+    let by = c.compare_names(a, x, y, mut o)
     if by != .Equal { return by }
     by = c.compare_parts(a, x, y, mut o)
     // What nothing else tells apart, such as `any` and an error: by when they were made.
@@ -243,16 +375,16 @@ priv fn Checker.sort_two(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Order
 
 /// Compares two types of one kind and name.
 priv fn Checker.compare_parts(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orders) -> Ordering {
-    let one = c.t.kinds[x].clone()
-    let other = c.t.kinds[y].clone()
-    if one is .UniqueSym { decl, .. } && other is .UniqueSym { decl: from, .. } { return compare_places(c.place_of(a, decl, o), c.place_of(a, from, o)) }
+    let one: view Kind = c.t.kinds[x]
+    let other: view Kind = c.t.kinds[y]
+    if one is .UniqueSym { decl, .. } && other is .UniqueSym { decl: from, .. } { return compare_places(c.place_of(a, decl), c.place_of(a, from)) }
     if one is .StrLit { value, .. } && other is .StrLit { value: text, .. } { return value.cmp(text) }
     if one is .NumLit { text, .. } && other is .NumLit { text: digits, .. } { return compare_numbers(text, digits) }
     if one is .BigLit { text, .. } && other is .BigLit { text: digits, .. } { return compare_bigs(text, digits) }
     if one is .BoolLit { value, .. } && other is .BoolLit { value: is, .. } { return if value == is { .Equal } else if value { .Greater } else { .Less } }
     if one is .EnumLit { owner, member, .. } && other is .EnumLit { owner: from, member: name, .. } {
-        if owner != from { return compare_places(c.symbol_place(a, owner, o), c.symbol_place(a, from, o)) }
-        let all = c.t.enum_parts.lookup(owner) ?? []
+        if owner != from { return compare_places(c.symbol_place(a, owner), c.symbol_place(a, from)) }
+        let .Some(all) = c.t.enum_parts.get_view(owner) else { return .Equal }
         return at_name(all, c.t.member_names[member]).cmp(at_name(all, c.t.member_names[name]))
     }
     if one is .Keyof(of) && other is .Keyof(from) { return c.sort_two(a, of, from, mut o) }
@@ -269,7 +401,7 @@ priv fn Checker.compare_parts(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: 
         return if texts.len() == words.len() { c.compare_lists(a, types, held, mut o) } else { texts.len().cmp(words.len()) }
     }
     if one is .Cond { node, args } && other is .Cond { node: from, args: held } {
-        let first = compare_places(c.place_of(a, node, o), c.place_of(a, from, o))
+        let first = compare_places(c.place_of(a, node), c.place_of(a, from))
         return if first == .Equal { c.compare_lists(a, c.outermost_first(a, node, args), c.outermost_first(a, node, held), mut o) } else { first }
     }
     if one is .Inter(items) && other is .Inter(held) { return c.compare_lists(a, items, held, mut o) }
@@ -282,15 +414,15 @@ priv fn Checker.compare_parts(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: 
         let right = c.members_in_order(a, y, by ?? held, mut o)
         return c.compare_lists(a, left, right, mut o)
     }
-    let at = compare_places(c.object_place(a, x, o), c.object_place(a, y, o))
+    let at = compare_places(c.object_place(a, x), c.object_place(a, y))
     if at != .Equal { return at }
     c.compare_objects(a, x, y, mut o)
 }
 
 /// Compares two object types with one symbol, or none.
 priv fn Checker.compare_objects(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orders) -> Ordering {
-    let one = c.t.kinds[x].clone()
-    let other = c.t.kinds[y].clone()
+    let one: view Kind = c.t.kinds[x]
+    let other: view Kind = c.t.kinds[y]
     if one is .Tuple { items, form } && other is .Tuple { items: held, form: way } {
         let by = compare_forms(c.t.forms[form], c.t.forms[way], items.len(), held.len())
         if by != .Equal { return by }
@@ -310,7 +442,7 @@ priv fn Checker.compare_objects(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o
     }
     if one is .Object(at) && other is .Object(from) && c.t.shapes[at].decl == 0 && c.t.shapes[from].decl == 0 {
         // `f<string>` without a call goes by where it is written.
-        if c.ops.applied_at.lookup(x) is .Some(p) && c.ops.applied_at.lookup(y) is .Some(q) { return compare_places(c.place_of(a, p, o), c.place_of(a, q, o)) }
+        if c.ops.applied_at.lookup(x) is .Some(p) && c.ops.applied_at.lookup(y) is .Some(q) { return compare_places(c.place_of(a, p), c.place_of(a, q)) }
         let left = if c.t.shapes[at].calls.len() > 0 { c.t.shapes[at].calls.clone() } else { c.t.shapes[at].news.clone() }
         let right = if c.t.shapes[from].calls.len() > 0 { c.t.shapes[from].calls.clone() } else { c.t.shapes[from].news.clone() }
         if left.len() > 0 && right.len() > 0 {
@@ -456,7 +588,7 @@ priv fn Checker.compare_delayed(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o
     let other = c.delayed_as(a, y)
     let .Some(p) = one else { return if other is .None { .None } else { .Some(.Greater) } }
     let .Some(q) = other else { return .Some(.Less) }
-    let by = compare_places(c.place_of(a, p.0, o), c.place_of(a, q.0, o))
+    let by = compare_places(c.place_of(a, p.0), c.place_of(a, q.0))
     .Some(if by == .Equal { c.compare_lists(a, p.1, q.1, mut o) } else { by })
 }
 
