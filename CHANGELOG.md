@@ -13,9 +13,10 @@
 ### Faster
 
 - **A build after a change that reaches most of a project** works on several cores already from two thirds of its code on, no longer from
-  nine tenths. On Linux, a new member in a type that most files import takes 28 % less time in a game of 594 files, 645 to 469 ms, and 15 % less
-  in one of 195 files, 329 to 281 ms. In watch mode it is 29 and 22 % less. **It takes more memory for that:** 108 to 150 MB and 80 to
-  116 MB, as much as a full build. Smaller changes take the same time and memory as before, and `--cores 1` stays on one core.
+  nine tenths. On Linux, a new export in the file that most others import takes 28 % less time in a game of 594 files, 645 to 469 ms,
+  and 15 % less in one of 195 files, 329 to 281 ms. In watch mode it is 29 and 22 % less. **It takes more memory for that:** 108 to
+  150 MB and 80 to 116 MB, as much as a full build. Smaller changes take the same time and memory as before, and `--cores 1` stays on
+  one core.
 
 ## 0.1.0-alpha.8
 
