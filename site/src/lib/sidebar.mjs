@@ -28,6 +28,7 @@ export const pages = [
 			page("lint", "commands/lint", "Find and fix mistakes"),
 			page("fmt", "commands/fmt", "Format your code"),
 			page("test", "commands/test", "Run tests without Studio"),
+			page("trace", "commands/trace", "Find the line of an error"),
 			page("pack", "commands/pack", "Build a place or model file"),
 			page("sourcemap", "commands/sourcemap", "Map files to instances"),
 			page("serve", "commands/serve", "Sync to Studio (experimental)"),
