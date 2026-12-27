@@ -29,7 +29,8 @@ export function diagnose(files, written) {
 	const src = path.join(here, "src");
 	fs.rmSync(src, { recursive: true, force: true });
 	fs.mkdirSync(src, { recursive: true });
-	const first = path.join(src, "first.ts").replaceAll("\\", "/");
+	// No program may find it: one of TypeScript's tests imports "./first".
+	const first = path.join(src, "only-the-library.ts").replaceAll("\\", "/");
 	fs.writeFileSync(first, "");
 	const before = process.cwd();
 	process.chdir(here);
