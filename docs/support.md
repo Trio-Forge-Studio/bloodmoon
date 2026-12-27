@@ -134,8 +134,10 @@ newer ones, and so is `new.target`, on which roblox-ts fails.
 
 `as const` and `satisfies` keep and check what TypeScript does. `bigint` works as a type, without its literals. Symbols work as values and as
 computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. Any expression may name a member of a class or
-an object, with `this`, `super` and `yield` where TypeScript takes them; as in TypeScript, a class has a member to ask for only by a
-variable, a property or a literal in the brackets, not by `[("a")]`. An object
+an object, with `this`, `super` and `yield` where TypeScript takes them, and that name may be one of several symbols, or text or a
+symbol; as in TypeScript, a class has a member to ask for only by a
+variable, a property or a literal in the brackets, not by `[("a")]`. A class has the index signatures that an interface of its name writes, and
+its members must fit them. An object
 literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
 
 Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
@@ -253,7 +255,9 @@ program writes it, and for a library's, only where the program uses it (`check/t
 
 roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter of a generator into
 Luau that does not load; Bloodmoon refuses both. It also refuses a tagged template with a text that Luau
-cannot read, such as `` tag`\u{67` `` or `` tag`a\\` ``, which roblox-ts puts between quotes as it is. Two mistakes of roblox-ts with enums are kept,
+cannot read, such as `` tag`\u{67` `` or `` tag`a\\` ``, which roblox-ts puts between quotes as it is. roblox-ts ends without an
+answer where a program uses a variable that `declare` gives a name Luau has not, such as `$a` or `end`: that is an
+error at its place. Two mistakes of roblox-ts with enums are kept,
 since the output is
 defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
 does the bare name of a member in a computed initializer.
