@@ -23,6 +23,7 @@ pub fn Bound.untyped_function(mut b: Bound, a: syntax.Ast, id: u32) {
                     continue
                 }
             }
+            if is_beside_getter(a, id) { continue }
             for d in untyped_param(a, p) { b.report(d.node, d.code, d.text.clone()) }
         }
     }
@@ -37,6 +38,7 @@ pub fn Bound.untyped_function(mut b: Bound, a: syntax.Ast, id: u32) {
         }
         _ => {
             if kind is .Decl && name is .Some(n) { b.untyped_return(a, n, n) }
+            if kind is .Decl && name is .None { b.report(id, 7011, "Function expression, which lacks return-type annotation, implicitly has an 'any' return type.") }
         }
     }
 }
@@ -45,10 +47,15 @@ priv fn Bound.untyped_return(mut b: Bound, a: syntax.Ast, at: u32, name: u32) {
     b.report(at, 7010, "'${shown(a, name)}', which lacks return-type annotation, implicitly has an 'any' return type.")
 }
 
+/// Reports what the parameter `p` leaves unsaid. That of a setter is what the getter beside it gives.
+pub fn Checker.report_untyped(mut c: Checker, a: syntax.Ast, p: u32) {
+    if c.has_getter(a, a.parent(p)) { return }
+    for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
+}
+
 /// What a parameter without a type leaves unsaid.
-pub fn untyped_param(a: syntax.Ast, p: u32) -> Vec<Diag> {
+priv fn untyped_param(a: syntax.Ast, p: u32) -> Vec<Diag> {
     let .Param { name, rest, .. } = a.nodes[p].data else { return [] }
-    if has_getter(a, a.parent(p)) { return [] }
     let out: Vec<Diag> = []
     if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
         untyped_items(a, name, mut out)
@@ -210,7 +217,9 @@ pub fn Checker.named_twice(mut c: Checker, a: syntax.Ast, before: u32, now: u32)
     let is_method = a.nodes[now].data is .MethodDef { .. }
     if first is .None && second is .None && was_method == is_method {
         if told { return }
-        return if is_method {
+        // Of methods too it is a rule of grammar, which TypeScript asks only when a file can be read.
+        return if is_method && a.files[a.file_of(now)].broken {
+        } else if is_method {
             c.report(key, 2300, "Duplicate identifier '${a.text(key)}'.")
         } else {
             c.report(key, 1117, "An object literal cannot have multiple properties with the same name.")

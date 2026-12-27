@@ -339,7 +339,9 @@ pub fn Parser.type_primary(mut p: Parser) -> u32 fails { Syntax } {
             return p.finish(from, .TLit(expr))
         }
         .TplWhole => {
-            let expr = p.primary()?
+            // TypeScript says nothing of an escape in it that means nothing.
+            p.pos += 1
+            let expr = p.finish(from, .TplText(p.inside(from, 1)))
             return p.finish(from, .TLit(expr))
         }
         .TplHead => { return p.template_type()? }
@@ -424,11 +426,24 @@ priv fn Parser.dotted(mut p: Parser, object: u32) -> u32 fails { Syntax } {
     p.extend(object, .Member { object, name: move name, opt: false })
 }
 
+/// The path of `import("path")` in a type. TypeScript reads any type here, and then wants a text.
+priv fn Parser.type_path(mut p: Parser) -> u32 fails { Syntax } {
+    if p.at(.Str) && p.peek(1) is .RParen | .Comma { return p.literal() }
+    let ty = p.type_expr()?
+    if p.ast.nodes[ty].data is .TLit(text) && p.ast.nodes[text].data is .Str(_) {
+        // What stands for the type itself is the last node.
+        p.ast.nodes.truncate(ty.to_u64())
+        return text
+    }
+    p.note(ty, 1141, "String literal expected.")
+    ty
+}
+
 /// `import("path").a.b<T>`, from its `import`.
 priv fn Parser.import_type(mut p: Parser, from: u64, is_typeof: bool) -> u32 fails { Syntax } {
     p.expect_word("import")
     p.expect(.LParen, "(")
-    let path = p.module_path()?
+    let path = p.type_path()?
     p.type_attributes()
     p.expect(.RParen, ")")
     let names: Vec<u32> = []
@@ -464,6 +479,7 @@ priv fn Parser.template_type(mut p: Parser) -> u32 fails { Syntax } {
             break
         }
     }
+    p.template_escapes(from)
     p.finish(from, .TTpl { texts: move texts, items: move items })
 }
 

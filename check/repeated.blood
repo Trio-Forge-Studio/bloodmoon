@@ -35,13 +35,27 @@ priv fn excludes(a: syntax.Ast, m: u32, before: u32) -> bool {
     if mine == CALL { use_of(a, before) != CALL } else { use_of(a, before) & (mine | CALL) != 0 }
 }
 
-/// Whether the getter or setter `m` stands alone, as its name is first that of a field or a method.
+/// Whether the getter or setter `m` stands alone, as what has its name before it cannot be one with it.
 pub fn is_cut_off(a: syntax.Ast, m: u32) -> bool {
+    if a.is_getter(m) is .Some(is_get) { return is_second(a, m, is_get) }
     if !(a.nodes[m].data is .Accessor { .. }) { return false }
     let .Some(key) = key_of(a, m) else { return false }
+    let joined: Vec<u32> = []
     for other in a.children(a.parent(m)) {
-        if other == m { return false }
-        if key_of(a, other) is .Some(named) && is_static(a, other) == is_static(a, m) && a.text(named) == a.text(key) { return !(a.nodes[other].data is .Accessor { .. }) && excludes(a, m, other) }
+        if other == m { break }
+        let .Some(named) = key_of(a, other) else { continue }
+        if is_static(a, other) != is_static(a, m) || a.text(named) != a.text(key) { continue }
+        if !joined.any({ o => excludes(a, other, o) }) { joined.push(other) }
+    }
+    joined.any({ o => excludes(a, m, o) })
+}
+
+/// Whether the getter or setter `m` of an object literal is not the first with its name.
+priv fn is_second(a: syntax.Ast, m: u32, is_get: bool) -> bool {
+    let name = a.text(a.children(m)[0])
+    for other in a.children(a.parent(m)) {
+        if other == m { break }
+        if a.is_getter(other) == .Some(is_get) && a.text(a.children(other)[0]) == name { return true }
     }
     false
 }
@@ -67,6 +81,35 @@ pub fn Checker.repeated(mut c: Checker, a: syntax.Ast, members: Vec<u32>) {
     for name in groups.keys_view().clone() {
         let group = groups.lookup(name) ?? []
         if group.len() > 1 { c.repeated_as(a, group) }
+    }
+    if members.any({ m => key_of(a, m) is .Some(key) && names_no_member(a, key) }) { c.meant_twice(a, members) }
+}
+
+/// Reports the members of a class whose names mean the same as those before them, though the class has none
+/// by such a name: `[("a")]` beside `a`. TypeScript's `checkClassForDuplicateDeclarations`.
+priv fn Checker.meant_twice(mut c: Checker, a: syntax.Ast, members: Vec<u32>) {
+    let used: Map<str, u8> = Map.new()
+    let named: Vec<(u32, u32, str)> = []
+    for m in members {
+        if a.nodes[m].data is .Ctor { func, .. } {
+            let .Func { params, .. } = a.nodes[func].data else { continue }
+            for p in params {
+                if a.nodes[p].data is .Param { name, is_prop: true, .. } { named.push((p, name, a.text(name).clone())) }
+            }
+            continue
+        }
+        let .Some(key) = key_of(a, m) else { continue }
+        let .Some(name) = c.meant_name(a, key) else { continue }
+        named.push((m, key, if is_static(a, m) { "static $name" } else { name }))
+    }
+    for n in named {
+        let mine = use_of(a, n.0)
+        let known = used.lookup(n.2) ?? 0
+        if if known == 0 { false } else if known == CALL || mine == CALL { known != mine } else { known & mine != 0 } {
+            c.report(n.1, 2300, "Duplicate identifier '${a.text(n.1)}'.")
+        } else {
+            used.insert(n.2.clone(), known | mine)
+        }
     }
 }
 

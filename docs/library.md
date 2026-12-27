@@ -374,6 +374,8 @@ whole library:
 4. A macro has a plain twin: the same program in ordinary TypeScript, which compiles to the same Luau. That
    defines the macro and tests it. What TypeScript cannot say, such as the packing of a message, is tested by running it.
 5. What it does not support is an error at its place, never a guess.
+6. What a macro writes is fast from the start: plain loops and no closures, each value read once, constants written inline, and no
+   table that nobody needs. This needs no setting, since roblox-ts has no output of its own to match there.
 
 | From the older design | Now | Why |
 |---|---|---|
@@ -449,14 +451,13 @@ houses that way: without those files it would start, and have none.
 **Set aside:** removing a game's own modules, which would save next to nothing in a finished game, and leaving out Flamework
 services. `Flamework.ignite()` starts every service whose file was loaded, and in these games all of them were.
 
-## Questions for the owner
+## Decided
 
-Decided: the name `bloodmoon`; what is general straight from it, without a `std`; `maths`, with an s; only the functions a game uses; a
+The name `bloodmoon`; what is general straight from it, without a `std`; `maths`, with an s; only the functions a game uses; a
 report on unused packages, and no removal.
 
-1. **Should the same seed give the same draws for good?** We recommend yes. A better method later gets a new name, and worlds made from a
-   seed stay as they are.
-2. **A random stream that nobody can guess ahead, now or later?** We recommend later. It costs about four times as much, and drawing on
-   the server is enough for most games.
-3. **What to build first,** once compatibility and speed allow it? We recommend random: it is the smallest, and it proves that
-   only the used functions end up in a game. Then networking with `is`, `toBuffer` and `fromBuffer`, then splines, then `match`.
+- **The same seed gives the same draws for good.** A better method later gets a new name, and worlds made from a seed stay as they are.
+- **A random stream that nobody can guess ahead comes later.** It costs about four times as much, and drawing on the server is enough for
+  most games.
+- **Random is built first:** it is the smallest, and it proves that only the used functions end up in a game. Then networking with `is`,
+  `toBuffer` and `fromBuffer`, then splines, then `match`.

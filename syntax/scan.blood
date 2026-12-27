@@ -203,6 +203,7 @@ priv fn template_end(s: [u8], from: u64, open: u64, mut wrong: Vec<Wrong>) -> (b
             i += 1
         }
     }
+    if i > s.len() { wrong.push(wrong_at(open, s.len(), s.len(), 1126, "Unexpected end of text.")) }
     wrong.push(wrong_at(open, s.len(), s.len(), 1160, "Unterminated template literal."))
     (true, s.len())
 }
@@ -218,6 +219,8 @@ priv fn string_end(s: [u8], open: u64, mut wrong: Vec<Wrong>) -> u64 {
         i += if c != '\\' { 1 } else if byte_at(s, i + 1) == '\r' && byte_at(s, i + 2) == '\n' { 3 } else { 2 }
     }
     i = std.num.min(i, s.len())
+    // An escape that the end cuts off is said before the end is.
+    check_escapes(s, open, i, mut wrong)
     wrong.push(wrong_at(open, i, i, 1002, "Unterminated string literal."))
     i
 }
@@ -316,7 +319,7 @@ priv fn number_end(s: [u8], start: u64, negated: bool, mut wrong: Vec<Wrong>) ->
     i
 }
 
-/// Reports the escapes in `s[from..to]`, the inside of a string or a template, that mean nothing.
+/// Reports the escapes in `s[from..to]`, a string or a part of a template with its marks, that mean nothing.
 pub fn check_escapes(s: [u8], from: u64, to: u64, mut wrong: Vec<Wrong>) {
     let i = from
     while i < to {
@@ -325,6 +328,7 @@ pub fn check_escapes(s: [u8], from: u64, to: u64, mut wrong: Vec<Wrong>) {
             continue
         }
         let open = i
+        if open + 1 == s.len() { return wrong.push(wrong_at(from, open + 1, open + 1, 1126, "Unexpected end of text.")) }
         let c = byte_at(s, i + 1)
         i += 2
         if c == '0' && !is_digit(byte_at(s, i)) { continue }
@@ -352,16 +356,14 @@ pub fn check_escapes(s: [u8], from: u64, to: u64, mut wrong: Vec<Wrong>) {
                 if value < 0x1000000 { value = value * 16 + digit_of(s[i]) }
                 i += 1
             }
-            let bad = true
+            // Of two at one place only the first is reported.
             if i == first {
                 wrong.push(wrong_at(from, i, i, 1125, "Hexadecimal digit expected."))
             } else if value > 0x10FFFF {
                 wrong.push(wrong_at(from, first, i, 1198, "An extended Unicode escape value must be between 0x0 and 0x10FFFF inclusive."))
-            } else {
-                bad = false
             }
-            if i >= to {
-                if !bad { wrong.push(wrong_at(from, i, i, 1126, "Unexpected end of text.")) }
+            if i >= s.len() {
+                wrong.push(wrong_at(from, i, i, 1126, "Unexpected end of text."))
             } else if s[i] == '}' {
                 i += 1
             } else {
