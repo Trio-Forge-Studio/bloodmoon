@@ -1270,14 +1270,14 @@ local function goesThrough(name, make, pack, read)
 		assert(not attempt(longer, "longer"), `{name}: a byte too many was taken`)
 		for i = 0, 29 do
 			local changed = buffer.fromstring(buffer.tostring(data))
-			if size > 4 then
-				buffer.writeu8(changed, 4 + draw(size - 5), if chance() then 255 else draw(255))
+			if size > 5 then
+				buffer.writeu8(changed, 5 + draw(size - 6), if chance() then 255 else draw(255))
 			end
 			attempt(changed, "changed")
-			local noise = buffer.create(4 + draw(60))
-			buffer.copy(noise, 0, data, 0, 4)
+			local noise = buffer.create(5 + draw(60))
+			buffer.copy(noise, 0, data, 0, 5)
 			do
-				local at = 4
+				local at = 5
 				local _shouldIncrement = false
 				while true do
 					if _shouldIncrement then
@@ -1297,7 +1297,7 @@ local function goesThrough(name, make, pack, read)
 	-- Counts of 4294967295, with the bytes of a few entries.
 	local lie = buffer.create(200)
 	buffer.fill(lie, 0, 255)
-	buffer.copy(lie, 0, pack(make()), 0, 4)
+	buffer.copy(lie, 0, pack(make()), 0, 5)
 	local before = gcinfo()
 	attempt(lie, "lie")
 	assert(gcinfo() - before < 200, `{name}: a table for entries that are not there`)
@@ -1317,9 +1317,9 @@ goesThrough("Numbers", function()
 		k = draw(10) - 5,
 	}
 end, function(v)
-	return bloodmoon.toBuffer(v, 0x5E24C862, 39, writeNumbers)
+	return bloodmoon.toBuffer(v, 0x2559C442, 39, writeNumbers)
 end, function(d)
-	return bloodmoon.fromBuffer(d, 0x5E24C862, readNumbers)
+	return bloodmoon.fromBuffer(d, 0x2559C442, readNumbers)
 end)
 -- More than eight bits, and names that Luau or the functions have a use for.
 goesThrough("Bits", function()
@@ -1353,9 +1353,9 @@ goesThrough("Bits", function()
 		},
 	}
 end, function(v)
-	return bloodmoon.toBuffer(v, 0x75867D6C, sizeBits, writeBits)
+	return bloodmoon.toBuffer(v, 0x62085206, sizeBits, writeBits)
 end, function(d)
-	return bloodmoon.fromBuffer(d, 0x75867D6C, readBits)
+	return bloodmoon.fromBuffer(d, 0x62085206, readBits)
 end)
 local words = { "a", "b\"'`{\\\n", "c", "d", "e", "f" }
 goesThrough("Lists", function()
@@ -1376,9 +1376,9 @@ goesThrough("Lists", function()
 		return { draw(255), maybe(text) }
 	end) }
 end, function(v)
-	return bloodmoon.toBuffer(v, 0xB3B7A395, sizeLists, writeLists)
+	return bloodmoon.toBuffer(v, 0xCD0454F5, sizeLists, writeLists)
 end, function(d)
-	return bloodmoon.fromBuffer(d, 0xB3B7A395, readLists)
+	return bloodmoon.fromBuffer(d, 0xCD0454F5, readLists)
 end)
 local materials = Enum.Material:GetEnumItems()
 goesThrough("Tables", function()
@@ -1409,9 +1409,9 @@ goesThrough("Tables", function()
 		},
 	}
 end, function(v)
-	return bloodmoon.toBuffer(v, 0x6CAD3B56, sizeTables, writeTables)
+	return bloodmoon.toBuffer(v, 0x2DC5E2F6, sizeTables, writeTables)
 end, function(d)
-	return bloodmoon.fromBuffer(d, 0x6CAD3B56, readTables)
+	return bloodmoon.fromBuffer(d, 0x2DC5E2F6, readTables)
 end)
 goesThrough("Data", function()
 	return {
@@ -1426,9 +1426,9 @@ goesThrough("Data", function()
 		raw = buffer.fromstring(text()),
 	}
 end, function(v)
-	return bloodmoon.toBuffer(v, 0x1204AE17, sizeData, writeData)
+	return bloodmoon.toBuffer(v, 0x4C1F2B77, sizeData, writeData)
 end, function(d)
-	return bloodmoon.fromBuffer(d, 0x1204AE17, readData)
+	return bloodmoon.fromBuffer(d, 0x4C1F2B77, readData)
 end)
 -- Types that hold themselves, or each other.
 local json
@@ -1440,9 +1440,9 @@ end
 goesThrough("Json", function()
 	return json(0)
 end, function(v)
-	return bloodmoon.toBuffer(v, 0x59DCDA85, sizeJson, writeJson)
+	return bloodmoon.toBuffer(v, 0xBF16FAA5, sizeJson, writeJson)
 end, function(d)
-	return bloodmoon.fromBuffer(d, 0x59DCDA85, readJson)
+	return bloodmoon.fromBuffer(d, 0xBF16FAA5, readJson)
 end)
 local folder
 folder = function(depth)
@@ -1462,9 +1462,9 @@ end
 goesThrough("Folder", function()
 	return folder(0)
 end, function(v)
-	return bloodmoon.toBuffer(v, 0x5DB03247, sizeFolder, writeFolder)
+	return bloodmoon.toBuffer(v, 0xC45DECA7, sizeFolder, writeFolder)
 end, function(d)
-	return bloodmoon.fromBuffer(d, 0x5DB03247, readFolder)
+	return bloodmoon.fromBuffer(d, 0xC45DECA7, readFolder)
 end)
 local tree
 tree = function(depth)
@@ -1484,9 +1484,9 @@ end
 goesThrough("Tree", function()
 	return tree(0)
 end, function(v)
-	return bloodmoon.toBuffer(v, 0xEE4C3990, sizeTree, writeTree)
+	return bloodmoon.toBuffer(v, 0x9750D870, sizeTree, writeTree)
 end, function(d)
-	return bloodmoon.fromBuffer(d, 0xEE4C3990, readTree)
+	return bloodmoon.fromBuffer(d, 0x9750D870, readTree)
 end)
 -- A value that holds itself ends in an error.
 local ring = {
@@ -1495,7 +1495,7 @@ local ring = {
 }
 ring.parent = ring
 local ended, why = pcall(function()
-	return bloodmoon.toBuffer(ring, 0x5DB03247, sizeFolder, writeFolder)
+	return bloodmoon.toBuffer(ring, 0xC45DECA7, sizeFolder, writeFolder)
 end)
 assert(not ended and (string.find(tostring(why), "Folder: more than 1000 inside each other", 1, true)) ~= nil, `{why}`)
 return nil

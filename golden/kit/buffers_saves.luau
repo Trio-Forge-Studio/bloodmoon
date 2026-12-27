@@ -124,52 +124,52 @@ local function load(data)
 			pets = {},
 		}
 	end
-	if bloodmoon.isBufferOf(data, 0xDAB0CE3D) then
-		local _object = table.clone(bloodmoon.fromBuffer(data, 0xDAB0CE3D, readSaveV1))
+	if bloodmoon.isBufferOf(data, 0x24E1EC1D) then
+		local _object = table.clone(bloodmoon.fromBuffer(data, 0x24E1EC1D, readSaveV1))
 		setmetatable(_object, nil)
 		_object.gems = 0
 		_object.pets = {}
 		return _object
 	end
-	if bloodmoon.isBufferOf(data, 0x3D515230) then
-		local _object = table.clone(bloodmoon.fromBuffer(data, 0x3D515230, readSaveV2))
+	if bloodmoon.isBufferOf(data, 0xF10BCD10) then
+		local _object = table.clone(bloodmoon.fromBuffer(data, 0xF10BCD10, readSaveV2))
 		setmetatable(_object, nil)
 		_object.pets = {}
 		return _object
 	end
-	return bloodmoon.fromBuffer(data, 0x6FD29D5C, readSave)
+	return bloodmoon.fromBuffer(data, 0x21D2A6BC, readSave)
 end
 local fresh = load(nil)
 assert(fresh.coins == 0 and #fresh.pets == 0)
 local first = load(bloodmoon.toBuffer({
 	coins = 500,
-}, 0xDAB0CE3D, 2, writeSaveV1))
+}, 0x24E1EC1D, 2, writeSaveV1))
 assert(first.coins == 500 and first.gems == 0 and #first.pets == 0)
 local second = load(bloodmoon.toBuffer({
 	coins = 500,
 	gems = 7,
-}, 0x3D515230, 4, writeSaveV2))
+}, 0xF10BCD10, 4, writeSaveV2))
 assert(second.coins == 500 and second.gems == 7 and #second.pets == 0)
 local packed = bloodmoon.toBuffer({
 	coins = 500,
 	gems = 7,
 	pets = { "cat" },
-}, 0x6FD29D5C, sizeSave, writeSave)
+}, 0x21D2A6BC, sizeSave, writeSave)
 local now = load(packed)
 assert(now.coins == 500 and now.gems == 7 and table.concat(now.pets, ", ") == "cat")
 -- It looks at the type alone.
-assert(bloodmoon.isBufferOf(packed, 0x6FD29D5C) and not bloodmoon.isBufferOf(packed, 0x3D515230))
-assert(not bloodmoon.isBufferOf("a string", 0x6FD29D5C) and not bloodmoon.isBufferOf(nil, 0x6FD29D5C) and not bloodmoon.isBufferOf(buffer.create(3), 0x6FD29D5C))
+assert(bloodmoon.isBufferOf(packed, 0x21D2A6BC) and not bloodmoon.isBufferOf(packed, 0xF10BCD10))
+assert(not bloodmoon.isBufferOf("a string", 0x21D2A6BC) and not bloodmoon.isBufferOf(nil, 0x21D2A6BC) and not bloodmoon.isBufferOf(buffer.create(3), 0x21D2A6BC))
 -- What was packed as another type is still a buffer.
 local function bytesOfOthers(data)
-	if bloodmoon.isBufferOf(data, 0xDAB0CE3D) then
+	if bloodmoon.isBufferOf(data, 0x24E1EC1D) then
 		return 0
 	end
 	return if data then buffer.len(data) else 0
 end
 assert(bytesOfOthers(packed) == buffer.len(packed) and bytesOfOthers(bloodmoon.toBuffer({
 	coins = 1,
-}, 0xDAB0CE3D, 2, writeSaveV1)) == 0 and bytesOfOthers(nil) == 0)
+}, 0x24E1EC1D, 2, writeSaveV1)) == 0 and bytesOfOthers(nil) == 0)
 -- Each error, at the line of the call.
 local line = 0
 local function here()
@@ -182,21 +182,29 @@ local function refuses(run, why)
 end
 refuses(function()
 	here()
-	bloodmoon.fromBuffer(nil, 0x6FD29D5C, readSave)
+	bloodmoon.fromBuffer(nil, 0x21D2A6BC, readSave)
 end, "there is no data")
 refuses(function()
 	here()
-	bloodmoon.fromBuffer("a string", 0x6FD29D5C, readSave)
+	bloodmoon.fromBuffer("a string", 0x21D2A6BC, readSave)
 end, "this is a string, not a buffer")
 refuses(function()
 	here()
-	bloodmoon.fromBuffer(buffer.create(3), 0x6FD29D5C, readSave)
+	bloodmoon.fromBuffer(buffer.fromstring("\x01"), 0x21D2A6BC, readSave)
 end, "too short")
+-- What a later version of Bloodmoon may pack.
+refuses(function()
+	local later = buffer.fromstring(buffer.tostring(packed))
+	buffer.writeu8(later, 0, 7)
+	assert(not bloodmoon.isBufferOf(later, 0x21D2A6BC))
+	here()
+	bloodmoon.fromBuffer(later, 0x21D2A6BC, readSave)
+end, "format 7, which this version of Bloodmoon does not know")
 -- A server that was not updated yet, with the save of one that was.
 refuses(function()
 	here()
-	bloodmoon.fromBuffer(packed, 0x3D515230, readSaveV2)
-end, "this was packed as another type (0x6FD29D5C, not 0x3D515230)")
+	bloodmoon.fromBuffer(packed, 0xF10BCD10, readSaveV2)
+end, "this was packed as another type (0x21D2A6BC, not 0xF10BCD10)")
 local function changed(change, size)
 	if size == nil then
 		size = buffer.len(packed)
@@ -204,33 +212,33 @@ local function changed(change, size)
 	local data = buffer.create(size)
 	buffer.copy(data, 0, packed, 0, math.min(size, buffer.len(packed)))
 	change(data)
-	assert(bloodmoon.isBufferOf(data, 0x6FD29D5C))
+	assert(bloodmoon.isBufferOf(data, 0x21D2A6BC))
 	return data
 end
 refuses(function()
 	local cut = changed(function() end, buffer.len(packed) - 1)
 	here()
-	bloodmoon.fromBuffer(cut, 0x6FD29D5C, readSave)
+	bloodmoon.fromBuffer(cut, 0x21D2A6BC, readSave)
 end, "too short")
 refuses(function()
 	local longer = changed(function() end, buffer.len(packed) + 1)
 	here()
-	bloodmoon.fromBuffer(longer, 0x6FD29D5C, readSave)
+	bloodmoon.fromBuffer(longer, 0x21D2A6BC, readSave)
 end, "there are more bytes than the type has")
 refuses(function()
 	local lie = changed(function(data)
-		return buffer.writeu8(data, 8, 4)
-	end, 20)
+		return buffer.writeu8(data, 9, 4)
+	end, 21)
 	here()
-	bloodmoon.fromBuffer(lie, 0x6FD29D5C, readSave)
+	bloodmoon.fromBuffer(lie, 0x21D2A6BC, readSave)
 end, "pets: more than 3")
 -- A limit is not in the type that stands in front, so what was packed before it is looked at, and refused.
 refuses(function()
 	local rich = bloodmoon.toBuffer({
 		coins = 500,
-	}, 0xDAB0CE3D, 2, writeSaveV1)
-	assert(bloodmoon.isBufferOf(rich, 0xDAB0CE3D))
+	}, 0x24E1EC1D, 2, writeSaveV1)
+	assert(bloodmoon.isBufferOf(rich, 0x24E1EC1D))
 	here()
-	bloodmoon.fromBuffer(rich, 0xDAB0CE3D, readValue)
+	bloodmoon.fromBuffer(rich, 0x24E1EC1D, readValue)
 end, "coins: outside its limits")
 return nil

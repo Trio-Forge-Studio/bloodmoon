@@ -602,12 +602,12 @@ local save = {
 	level = 3,
 	items = { "sword", "bow" },
 }
-local packed = bloodmoon.toBuffer(save, 0x924551F1, sizeSave, writeSave)
-assert(buffer.len(packed) == 4 + 3 + 1 + 6 + 4)
-local again = bloodmoon.fromBuffer(packed, 0x924551F1, readSave)
+local packed = bloodmoon.toBuffer(save, 0x17606A51, sizeSave, writeSave)
+assert(buffer.len(packed) == 5 + 3 + 1 + 6 + 4)
+local again = bloodmoon.fromBuffer(packed, 0x17606A51, readSave)
 assert(again.coins == 500 and again.level == 3 and table.concat(again.items, ", ") == "sword, bow")
 -- The same type packed twice.
-assert(buffer.tostring(bloodmoon.toBuffer(save, 0x924551F1, sizeSave, writeSave)) == buffer.tostring(packed))
+assert(buffer.tostring(bloodmoon.toBuffer(save, 0x17606A51, sizeSave, writeSave)) == buffer.tostring(packed))
 local enemies = { {
 	id = 1,
 	position = Vector3.new(1, 2.5, -3),
@@ -617,9 +617,9 @@ local enemies = { {
 	position = Vector3.new(0, 0, 0),
 	health = 0,
 } }
-local packedEnemies = bloodmoon.toBuffer(enemies, 0x3B208D34, sizeEnemies, writeEnemies)
-assert(buffer.len(packedEnemies) == 4 + 1 + 2 * 15)
-local readEnemies1 = bloodmoon.fromBuffer(packedEnemies, 0x3B208D34, readEnemies)
+local packedEnemies = bloodmoon.toBuffer(enemies, 0x1C6288D4, sizeEnemies, writeEnemies)
+assert(buffer.len(packedEnemies) == 5 + 1 + 2 * 15)
+local readEnemies1 = bloodmoon.fromBuffer(packedEnemies, 0x1C6288D4, readEnemies)
 assert(#readEnemies1 == 2 and readEnemies1[1].position == Vector3.new(1, 2.5, -3) and readEnemies1[2].id == 65535)
 local shapes = { {
 	kind = "circle",
@@ -635,7 +635,7 @@ local shapes = { {
 	h = 2,
 } }
 for _, shape in shapes do
-	local back = bloodmoon.fromBuffer(bloodmoon.toBuffer(shape, 0x3C9E2023, sizeShape, writeShape), 0x3C9E2023, readShape)
+	local back = bloodmoon.fromBuffer(bloodmoon.toBuffer(shape, 0x2D807B03, sizeShape, writeShape), 0x2D807B03, readShape)
 	assert(back.kind == shape.kind)
 	if back.kind == "circle" then
 		assert(back.r == 0.1)
@@ -658,7 +658,7 @@ local profile = {
 	},
 	range = { -5, 5 },
 }
-local profile2 = bloodmoon.fromBuffer(bloodmoon.toBuffer(profile, 0xA4FF7740, sizeProfile, writeProfile), 0xA4FF7740, readProfile)
+local profile2 = bloodmoon.fromBuffer(bloodmoon.toBuffer(profile, 0x9C8793A0, sizeProfile, writeProfile), 0x9C8793A0, readProfile)
 assert(profile2.name == "Ada" and profile2.muted and profile2.seen == false and profile2.title == nil)
 assert(profile2.pet and profile2.pet.kind == "fox" and profile2.pet.age == nil and profile2.pet.hungry)
 assert(profile2.home.tint == profile.home.tint and profile2.home.offset == profile.home.offset and profile2.range[1] == -5)
@@ -676,7 +676,7 @@ local bag = {
 	},
 	picture = buffer.fromstring("abc"),
 }
-local bag2 = bloodmoon.fromBuffer(bloodmoon.toBuffer(bag, 0xA5806F15, sizeBag, writeBag), 0xA5806F15, readBag)
+local bag2 = bloodmoon.fromBuffer(bloodmoon.toBuffer(bag, 0x18CB8E75, sizeBag, writeBag), 0x18CB8E75, readBag)
 local _condition = bag2.counts.apple == 3 and bag2.counts.pear == 0
 if _condition then
 	-- ▼ ReadonlyMap.size ▼
@@ -700,7 +700,7 @@ local part = {
 		parts = {},
 	} },
 }
-local part2 = bloodmoon.fromBuffer(bloodmoon.toBuffer(part, 0x75E2E36D, sizePart, writePart), 0x75E2E36D, readPart)
+local part2 = bloodmoon.fromBuffer(bloodmoon.toBuffer(part, 0x23DB8C8D, sizePart, writePart), 0x23DB8C8D, readPart)
 assert(part2.cframe == part.cframe and part2.material == Enum.Material.Wood and part2.tag == "root")
 assert(#part2.parts == 1 and part2.parts[1].tag == 7 and #part2.parts[1].parts == 0)
 -- What does not fit is an error that names the field.
@@ -709,7 +709,7 @@ local fits, why = pcall(function()
 		coins = 70000,
 		level = 1,
 		items = {},
-	}, 0x924551F1, sizeSave, writeSave)
+	}, 0x17606A51, sizeSave, writeSave)
 end)
 assert(not fits and (string.find(tostring(why), "coins: 70000 does not fit in u16", 1, true)) ~= nil)
 return nil

@@ -1,6 +1,8 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local bloodmoon = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "bloodmoon")
+local writeDir
+local sizeDir
 local function sizeSave(save)
 	local size = 3
 	local items = save.items
@@ -363,26 +365,482 @@ local function writeFolder(out, at, folder, level)
 	at = bloodmoon.writeString(out, at, name)
 	return at
 end
+local function writeValue6(out, at, value, level)
+	if not bloodmoon.writeCFrame(out, at, value) then
+		error(`{value} is not finite`, level)
+	end
+	return at + 24
+end
+local function sizeValue5(value)
+	return (if #value < 255 then 1 else 5) + #value
+end
+local function writeValue7(out, at, value, level)
+	at = bloodmoon.writeCount(out, at, #value)
+	for i = 1, #value do
+		local entry = value[i]
+		if entry ~= "sword" then
+			error(`[{i - 1}]: {entry} is not of the type`, level)
+		end
+		at += 1
+	end
+	return at
+end
+local function sizeValue6(value)
+	local count = 0
+	for _ in value do
+		count += 1
+	end
+	return (if count < 255 then 1 else 5) + count
+end
+local function writeValue8(out, at, value, level)
+	local count = 0
+	for _ in value do
+		count += 1
+	end
+	at = bloodmoon.writeCount(out, at, count)
+	for key, valueValue in value do
+		if key ~= "only" then
+			error(`[{key}]: {key} is not of the type`, level)
+		end
+		at += 1
+		if valueValue ~= true then
+			error(`[{key}]: {valueValue} is not of the type`, level)
+		end
+	end
+	return at
+end
+local function sizeValue7(value)
+	return (if #value < 255 then 1 else 5) + #value
+end
+local function writeValue9(out, at, value, level)
+	at = bloodmoon.writeCount(out, at, #value)
+	for i = 1, #value do
+		local entry = value[i]
+		buffer.writeu8(out, at, if entry then 1 else 0)
+		at += 1
+	end
+	return at
+end
+local function sizeValue8(value)
+	local size = 0
+	for i = 1, #value do
+		local entry = value[i]
+		local entry1, entry2 = entry[1], entry[2]
+		size += 1 + (if #entry1 < 255 then 1 else 5) + #entry1 + (if entry2 == nil then 0 else 1)
+	end
+	return size + (if #value < 255 then 1 else 5)
+end
+local function writeValue10(out, at, value, level)
+	at = bloodmoon.writeCount(out, at, #value)
+	for i = 1, #value do
+		local entry = value[i]
+		local entry1, entry2, entry3 = entry[1], entry[2], entry[3]
+		buffer.writeu8(out, at, (if entry2 == nil then 0 else 1) + (if entry3 == nil then 0 else 2) + (if entry3 then 4 else 0))
+		at = bloodmoon.writeString(out, at + 1, entry1)
+		if entry2 ~= nil then
+			if entry2 % 1 ~= 0 or entry2 < 0 or entry2 > 255 then
+				error(`[{i - 1}][1]: {entry2} does not fit in u8`, level)
+			end
+			buffer.writeu8(out, at, entry2)
+			at += 1
+		end
+	end
+	return at
+end
+local function writeValue11(out, at, value, level)
+	local value1, value2, value3, value4, value5, value6, value7, value8, value9 = value[1], value[2], value[3], value[4], value[5], value[6], value[7], value[8], value[9]
+	buffer.writeu8(out, at, (if value1 then 1 else 0) + (if value2 then 2 else 0) + (if value3 then 4 else 0) + (if value4 then 8 else 0) + (if value5 then 16 else 0) + (if value6 then 32 else 0) + (if value7 then 64 else 0) + (if value8 then 128 else 0))
+	buffer.writeu8(out, at + 1, if value9 then 1 else 0)
+	return at + 2
+end
+local function sizeValue9(value)
+	local size = 0
+	local count = 0
+	for key, valueValue in value do
+		count += 1
+		size += (if #key < 255 then 1 else 5) + #key
+		local b = valueValue.b
+		size += 2 + (if b == nil then 0 else (if #b < 255 then 1 else 5) + #b)
+	end
+	return size + (if count < 255 then 1 else 5)
+end
+local function writeValue12(out, at, value, level)
+	local count = 0
+	for _ in value do
+		count += 1
+	end
+	at = bloodmoon.writeCount(out, at, count)
+	for key, valueValue in value do
+		at = bloodmoon.writeString(out, at, key)
+		local a, b = valueValue.a, valueValue.b
+		if a % 1 ~= 0 or a < 0 or a > 255 then
+			error(`[{key}].a: {a} does not fit in u8`, level)
+		end
+		buffer.writeu8(out, at, if b == nil then 0 else 1)
+		buffer.writeu8(out, at + 1, a)
+		at += 2
+		if b ~= nil then
+			at = bloodmoon.writeString(out, at, b)
+		end
+	end
+	return at
+end
+local function sizeValue10(value)
+	local size = 0
+	local count = 0
+	for entry in value do
+		count += 1
+		if type(entry) == "number" then
+			size += 8
+		elseif type(entry) == "string" then
+			size += (if #entry < 255 then 1 else 5) + #entry
+		end
+		size += 1
+	end
+	return size + (if count < 255 then 1 else 5)
+end
+local function writeValue13(out, at, value, level)
+	local count = 0
+	for _ in value do
+		count += 1
+	end
+	at = bloodmoon.writeCount(out, at, count)
+	for entry in value do
+		if type(entry) == "number" then
+			buffer.writeu8(out, at, 1)
+			if entry - entry ~= 0 then
+				error(`[{entry}]: {entry} is not a finite number`, level)
+			end
+			buffer.writef64(out, at + 1, entry)
+			at += 9
+		elseif type(entry) == "string" then
+			buffer.writeu8(out, at, 2)
+			at = bloodmoon.writeString(out, at + 1, entry)
+		else
+			error(`[{entry}]: {entry} is not of the type`, level)
+		end
+	end
+	return at
+end
+local function sizeValue11(value)
+	local size = 0
+	for i = 1, #value do
+		local odd = value[i]
+		local oddValue = odd["odd key"]
+		if oddValue == "a;b" then
+			size += 1
+		elseif oddValue == "it's" then
+			local y = odd.y
+			size += (if #y < 255 then 1 else 5) + #y
+		end
+		size += 1
+	end
+	return size + (if #value < 255 then 1 else 5)
+end
+local function writeValue14(out, at, value, level)
+	at = bloodmoon.writeCount(out, at, #value)
+	for i = 1, #value do
+		local odd = value[i]
+		local oddValue = odd["odd key"]
+		if oddValue == "a;b" then
+			buffer.writeu8(out, at, 1)
+			local x = odd.x
+			if x % 1 ~= 0 or x < 0 or x > 255 then
+				error(`[{i - 1}].x: {x} does not fit in u8`, level)
+			end
+			buffer.writeu8(out, at + 1, x)
+			at += 2
+		elseif oddValue == "it's" then
+			buffer.writeu8(out, at, 2)
+			local y = odd.y
+			at = bloodmoon.writeString(out, at + 1, y)
+		else
+			error(`[{i - 1}].['odd key']: {oddValue} is not of the type`, level)
+		end
+	end
+	return at
+end
+local function sizeValue12(value)
+	return (if #value < 255 then 1 else 5) + #value
+end
+local signsValues = { "a|b", "back\\slash", "c;d", "it's", "}", "é" }
+local signsNumbers = {
+	["a|b"] = 1,
+	["back\\slash"] = 2,
+	["c;d"] = 3,
+	["it's"] = 4,
+	["}"] = 5,
+	["é"] = 6,
+}
+local function writeValue15(out, at, value, level)
+	at = bloodmoon.writeCount(out, at, #value)
+	for i = 1, #value do
+		local signs = value[i]
+		local signsNumber = signsNumbers[signs]
+		if signsNumber == nil then
+			error(`[{i - 1}]: {signs} is not of the type`, level)
+		end
+		buffer.writeu8(out, at, signsNumber)
+		at += 1
+	end
+	return at
+end
+local function sizeValue13(value)
+	return (if #value < 255 then 1 else 5) + #value
+end
+local stepsValues = { -1, -2.25, 0.5, 10, 1e+21 }
+local stepsNumbers = {
+	[-1] = 1,
+	[-2.25] = 2,
+	[0.5] = 3,
+	[10] = 4,
+	[1e+21] = 5,
+}
+local function writeValue16(out, at, value, level)
+	at = bloodmoon.writeCount(out, at, #value)
+	for i = 1, #value do
+		local steps = value[i]
+		local stepsNumber = stepsNumbers[steps]
+		if stepsNumber == nil then
+			error(`[{i - 1}]: {steps} is not of the type`, level)
+		end
+		buffer.writeu8(out, at, stepsNumber)
+		at += 1
+	end
+	return at
+end
+local function sizeNames(names)
+	local value, namesValue = names["1a"], names["odd;key"]
+	return 3 + (if #value < 255 then 1 else 5) + #value + (if namesValue == nil then 0 else 1)
+end
+local function writeNames(out, at, names, level)
+	local value, namesValue, value2, value3 = names["1a"], names["end"], names["odd;key"], names["}"]
+	if namesValue % 1 ~= 0 or namesValue < 0 or namesValue > 255 then
+		error(`['end']: {namesValue} does not fit in u8`, level)
+	end
+	if value3 % 1 ~= 0 or value3 < 0 or value3 > 255 then
+		error(`['\}']: {value3} does not fit in u8`, level)
+	end
+	buffer.writeu8(out, at, if value2 == nil then 0 else 1)
+	buffer.writeu8(out, at + 1, namesValue)
+	buffer.writeu8(out, at + 2, value3)
+	at = bloodmoon.writeString(out, at + 3, value)
+	if value2 ~= nil then
+		if value2 % 1 ~= 0 or value2 < 0 or value2 > 255 then
+			error(`['odd;key']: {value2} does not fit in u8`, level)
+		end
+		buffer.writeu8(out, at, value2)
+		at += 1
+	end
+	return at
+end
+local function writeValue17(out, at, value, level)
+	local valueValue, two = value[1], value.two
+	if valueValue % 1 ~= 0 or valueValue < 0 or valueValue > 255 then
+		error(`[1]: {valueValue} does not fit in u8`, level)
+	end
+	if two % 1 ~= 0 or two < 0 or two > 255 then
+		error(`two: {two} does not fit in u8`, level)
+	end
+	buffer.writeu8(out, at, valueValue)
+	buffer.writeu8(out, at + 1, two)
+	return at + 2
+end
+local function writeValue18(out, at, value, level)
+	buffer.writeu32(out, at, value.Value)
+	return at + 4
+end
+local function sizeEntry(entry, level)
+	if level > 1000 then
+		error("Entry: more than 1000 inside each other", level)
+	end
+	local within = entry.within
+	return 2 + (if within == nil then 0 else sizeDir(within, level + 1))
+end
+function sizeDir(dir, level)
+	if level > 1000 then
+		error("Dir: more than 1000 inside each other", level)
+	end
+	local size = 0
+	local files, name = dir.files, dir.name
+	for i = 1, #files do
+		local entry = files[i]
+		size += sizeEntry(entry, level + 1)
+	end
+	return size + (if #files < 255 then 1 else 5) + (if #name < 255 then 1 else 5) + #name
+end
+local function writeEntry(out, at, entry, level)
+	local entrySize, within = entry.size, entry.within
+	if entrySize % 1 ~= 0 or entrySize < 0 or entrySize > 255 then
+		error(`Entry.size: {entrySize} does not fit in u8`, level)
+	end
+	buffer.writeu8(out, at, if within == nil then 0 else 1)
+	buffer.writeu8(out, at + 1, entrySize)
+	at += 2
+	if within ~= nil then
+		at = writeDir(out, at, within, level + 1)
+	end
+	return at
+end
+function writeDir(out, at, dir, level)
+	local files, name = dir.files, dir.name
+	at = bloodmoon.writeCount(out, at, #files)
+	for i = 1, #files do
+		local entry = files[i]
+		at = writeEntry(out, at, entry, level + 1)
+	end
+	at = bloodmoon.writeString(out, at, name)
+	return at
+end
+local function sizeChain(chain, level)
+	if level > 1000 then
+		error("Chain: more than 1000 inside each other", level)
+	end
+	local chain2 = chain[2]
+	return 2 + (if chain2 == nil then 0 else sizeChain(chain2, level + 1))
+end
+local function writeChain(out, at, chain, level)
+	local chain1, chain2 = chain[1], chain[2]
+	if chain1 % 1 ~= 0 or chain1 < 0 or chain1 > 255 then
+		error(`Chain[0]: {chain1} does not fit in u8`, level)
+	end
+	buffer.writeu8(out, at, if chain2 == nil then 0 else 1)
+	buffer.writeu8(out, at + 1, chain1)
+	at += 2
+	if chain2 ~= nil then
+		at = writeChain(out, at, chain2, level + 1)
+	end
+	return at
+end
+local function sizeTree(tree, level)
+	if level > 1000 then
+		error("Tree: more than 1000 inside each other", level)
+	end
+	local size = 1
+	local kind = tree.kind
+	if kind == "leaf" then
+		size += 4
+	elseif kind == "node" then
+		local left, right = tree.left, tree.right
+		size += 1 + sizeTree(left, level + 1) + (if right == nil then 0 else sizeTree(right, level + 1))
+	end
+	return size
+end
+local function writeTree(out, at, tree, level)
+	local kind = tree.kind
+	if kind == "leaf" then
+		buffer.writeu8(out, at, 1)
+		local value = tree.value
+		if not (math.abs(value) <= 3.4028234663852886e+38) then
+			error(`Tree.value: {value} does not fit in f32`, level)
+		end
+		buffer.writef32(out, at + 1, value)
+		at += 5
+	elseif kind == "node" then
+		buffer.writeu8(out, at, 2)
+		local left, right = tree.left, tree.right
+		buffer.writeu8(out, at + 1, if right == nil then 0 else 1)
+		at = writeTree(out, at + 2, left, level + 1)
+		if right ~= nil then
+			at = writeTree(out, at, right, level + 1)
+		end
+	else
+		error(`Tree.kind: {kind} is not of the type`, level)
+	end
+	return at
+end
+local function sizeInner(inner, level)
+	if level > 1000 then
+		error("Inner: more than 1000 inside each other", level)
+	end
+	local n, next = inner.n, inner.next
+	return 1 + (if #n < 255 then 1 else 5) + #n + (if next == nil then 0 else sizeInner(next, level + 1))
+end
+local function sizeValue14(value, level)
+	local a = value.a
+	local n, next = a.n, a.next
+	return 3 + #n + (if next == nil then 0 else sizeInner(next, level + 1))
+end
+local function writeInner(out, at, inner, level)
+	local n, next = inner.n, inner.next
+	buffer.writeu8(out, at, if next == nil then 0 else 1)
+	at = bloodmoon.writeString(out, at + 1, n)
+	if next ~= nil then
+		at = writeInner(out, at, next, level + 1)
+	end
+	return at
+end
+local function writeValue19(out, at, value, level)
+	local a, z = value.a, value.z
+	local n, next = a.n, a.next
+	if z % 1 ~= 0 or z < 0 or z > 255 then
+		error(`z: {z} does not fit in u8`, level)
+	end
+	buffer.writeu8(out, at, if next == nil then 0 else 1)
+	buffer.writeu8(out, at + 1, z)
+	if #n > 5 then
+		error(`a.n: {#n} bytes are more than 5`, level)
+	end
+	at = bloodmoon.writeString(out, at + 2, n)
+	if next ~= nil then
+		at = writeInner(out, at, next, level + 1)
+	end
+	return at
+end
+local function sizeValue15(value, level)
+	local a = value.a
+	return 1 + sizeInner(a, level + 1)
+end
+local function writeValue20(out, at, value, level)
+	local a, z = value.a, value.z
+	if z % 1 ~= 0 or z < 0 or z > 255 then
+		error(`z: {z} does not fit in u8`, level)
+	end
+	buffer.writeu8(out, at, z)
+	at = writeInner(out, at + 1, a, level + 1)
+	return at
+end
+local function sizeValue16(value)
+	return (if #value < 255 then 1 else 5) + #value
+end
+local function writeValue21(out, at, value, level)
+	at = bloodmoon.writeCount(out, at, #value)
+	for i = 1, #value do
+		local entry = value[i]
+		if entry % 1 ~= 0 or entry < 0 or entry > 255 then
+			error(`[{i - 1}]: {entry} does not fit in u8`, level)
+		end
+		buffer.writeu8(out, at, entry)
+		at += 1
+	end
+	return at
+end
 -- The bytes that these values have may never change once `toBuffer` is released: games keep them. When this fails, the
 -- change is wrong, not the file. Something new gets a new line.
+-- Each value is also read back from the text of its type alone: `kit/buffer_text.help.luau` says why.
+-- Of `kit/buffer_text.help.luau`: reads `data` from the text of its type, and compares it with `value`.
 local function hex(data)
 	return (string.gsub(buffer.tostring(data), ".", function(c)
 		return string.format("%02x", (string.byte(c)))
 	end))
 end
-local function kept(data, wanted)
+local function kept(value, data, text, wanted)
 	assert(hex(data) == wanted, hex(data))
+	readsFromText(data, text, value)
 end
-kept(bloodmoon.toBuffer({
+local value1 = {
 	coins = 500,
 	level = 3,
 	items = { "sword", "bow" },
-}, 0x924551F1, sizeSave, writeSave), "f1514592" .. "f401" .. "03" .. "02" .. "0573776f7264" .. "03626f77")
-kept(bloodmoon.toBuffer({ 1, 2, 3, -1, -2, -3, 0.5, 0.1, math.huge }, 0x8CE2C90D, 34, writeNumbers), "0dc9e28c" .. "01" .. "0200" .. "03000000" .. "ff" .. "feff" .. "fdffffff" .. "0000003f" .. "9a9999999999b93f" .. "000000000000f07f")
+}
+kept(value1, bloodmoon.toBuffer(value1, 0x17606A51, sizeSave, writeSave), "{coins:u16;items:[string];level:u8}", "01516a6017" .. "f401" .. "03" .. "02" .. "0573776f7264" .. "03626f77")
+local value2 = { 1, 2, 3, -1, -2, -3, 0.5, 0.1, math.huge }
+kept(value2, bloodmoon.toBuffer(value2, 0x996645ED, 34, writeNumbers), "(u8;u16;u32;i8;i16;i32;f32;f64;f64)", "01ed456699" .. "01" .. "0200" .. "03000000" .. "ff" .. "feff" .. "fdffffff" .. "0000003f" .. "9a9999999999b93f" .. "000000000000f07f")
 local place = CFrame.new(1, 2, 3)
-kept(bloodmoon.toBuffer({ "a", true, buffer.fromstring("b"), "only", 5, Vector3.new(1, 2, 3), Vector2.new(4, 5), Color3.new(0, 0.5, 1), UDim.new(1, -2), UDim2.new(1, 2, 3, 4), NumberRange.new(1, 2), place }, 0x1E6FD76C, sizePlain, writePlain), "6cd76f1e" .. "01" .. "0000803f0000004000004040" .. "000080400000a040" .. "000000000000003f0000803f" .. "0000803ffeffffff" .. "0000803f020000000000404004000000" .. "0000803f00000040" .. "0000803f0000004000004040" .. "000000000000000000000000" .. "0161" .. "0162")
+local value3 = { "a", true, buffer.fromstring("b"), "only", 5, Vector3.new(1, 2, 3), Vector2.new(4, 5), Color3.new(0, 0.5, 1), UDim.new(1, -2), UDim2.new(1, 2, 3, 4), NumberRange.new(1, 2), place }
+kept(value3, bloodmoon.toBuffer(value3, 0xA88E078C, sizePlain, writePlain), "(string;boolean;buffer;'only';5;Vector3;Vector2;Color3;UDim;UDim2;NumberRange;CFrame)", "018c078ea8" .. "01" .. "0000803f0000004000004040" .. "000080400000a040" .. "000000000000003f0000803f" .. "0000803ffeffffff" .. "0000803f020000000000404004000000" .. "0000803f00000040" .. "0000803f0000004000004040" .. "000000000000000000000000" .. "0161" .. "0162")
 -- The bits, eight to a byte, from the lowest: `a` is there, `b`, `c` is there, `c`, `d` is there. Then `e.f`, then `a` and `d`.
-kept(bloodmoon.toBuffer({
+local value4 = {
 	a = 7,
 	b = false,
 	c = true,
@@ -390,47 +848,181 @@ kept(bloodmoon.toBuffer({
 	e = {
 		f = 258,
 	},
-}, 0x15AAF44F, sizeBits, writeBits), "4ff4aa15" .. "1d" .. "0201" .. "07" .. "0178")
-kept(bloodmoon.toBuffer({
+}
+kept(value4, bloodmoon.toBuffer(value4, 0x33C3C5AF, sizeBits, writeBits), "{a?:u8;b:boolean;c?:boolean;d?:string;e:{f:u16}}", "01afc5c333" .. "1d" .. "0201" .. "07" .. "0178")
+local value5 = {
 	b = true,
 	c = false,
 	e = {
 		f = 1,
 	},
-}, 0x15AAF44F, sizeBits, writeBits), "4ff4aa15" .. "06" .. "0100")
+}
+kept(value5, bloodmoon.toBuffer(value5, 0x33C3C5AF, sizeBits, writeBits), "{a?:u8;b:boolean;c?:boolean;d?:string;e:{f:u16}}", "01afc5c333" .. "06" .. "0100")
 -- The place of each among the others in order, from 1.
-kept(bloodmoon.toBuffer({ "common", "epic", "rare", 3, true }, 0x6B843B28, sizeValue, writeValue), "283b846b" .. "05" .. "01" .. "02" .. "03" .. "04" .. "05")
-kept(bloodmoon.toBuffer({
+local value6 = { "common", "epic", "rare", 3, true }
+kept(value6, bloodmoon.toBuffer(value6, 0x66058888, sizeValue, writeValue), "['common'|'epic'|'rare'|3|true]", "0188880566" .. "05" .. "01" .. "02" .. "03" .. "04" .. "05")
+local value7 = {
 	kind = "box",
 	w = 1,
 	label = "x",
-}, 0x179EAB5F, sizeShape, writeShape), "5fab9e17" .. "01" .. "01" .. "0000803f" .. "0178")
-kept(bloodmoon.toBuffer({
+}
+kept(value7, bloodmoon.toBuffer(value7, 0x2C2593BF, sizeShape, writeShape), "by 'kind'<'box'={label?:string;w:f32};'circle'={r:f64};'none'|'off'={kind:'none'|'off'}>", "01bf93252c" .. "01" .. "01" .. "0000803f" .. "0178")
+local value8 = {
 	kind = "circle",
 	r = 1,
-}, 0x179EAB5F, sizeShape, writeShape), "5fab9e17" .. "02" .. "000000000000f03f")
-kept(bloodmoon.toBuffer({
+}
+kept(value8, bloodmoon.toBuffer(value8, 0x2C2593BF, sizeShape, writeShape), "by 'kind'<'box'={label?:string;w:f32};'circle'={r:f64};'none'|'off'={kind:'none'|'off'}>", "01bf93252c" .. "02" .. "000000000000f03f")
+local value9 = {
 	kind = "off",
-}, 0x179EAB5F, sizeShape, writeShape), "5fab9e17" .. "03" .. "02")
-kept(bloodmoon.toBuffer({ "x", 1, {
+}
+kept(value9, bloodmoon.toBuffer(value9, 0x2C2593BF, sizeShape, writeShape), "by 'kind'<'box'={label?:string;w:f32};'circle'={r:f64};'none'|'off'={kind:'none'|'off'}>", "01bf93252c" .. "03" .. "02")
+local value10 = { "x", 1, {
 	a = 9,
-}, Vector3.new(1, 2, 3), true }, 0x76D04CD9, sizeMixed, writeMixed), "d94cd076" .. "05" .. "040178" .. "03000000000000f03f" .. "0509" .. "010000803f0000004000004040" .. "0201")
-kept(bloodmoon.toBuffer({
+}, Vector3.new(1, 2, 3), true }
+kept(value10, bloodmoon.toBuffer(value10, 0x4077BAF9, sizeMixed, writeMixed), "[either<Vector3;boolean;f64;string;{a:u8}>]", "01f9ba7740" .. "05" .. "040178" .. "03000000000000f03f" .. "0509" .. "010000803f0000004000004040" .. "0201")
+local value11 = {
 	a = 1,
-}, 0xDF00F751, sizeValue2, writeValue2), "51f700df" .. "01" .. "0161" .. "0100")
-kept(bloodmoon.toBuffer({
+}
+kept(value11, bloodmoon.toBuffer(value11, 0x76F3D6B1, sizeValue2, writeValue2), "map<string;u16>", "01b1d6f376" .. "01" .. "0161" .. "0100")
+local value12 = {
 	a = 1,
-}, 0xDF00F751, sizeValue2, writeValue2), "51f700df" .. "01" .. "0161" .. "0100")
-kept(bloodmoon.toBuffer({
+}
+kept(value12, bloodmoon.toBuffer(value12, 0x76F3D6B1, sizeValue2, writeValue2), "map<string;u16>", "01b1d6f376" .. "01" .. "0161" .. "0100")
+local value13 = {
 	[5] = true,
-}, 0x999A2E8A, sizeValue3, writeValue3), "8a2e9a99" .. "01" .. "05")
-kept(bloodmoon.toBuffer(Enum.Material.Wood, 0x94E457AF, 2, writeValue4), "af57e494" .. "0002")
-kept(bloodmoon.toBuffer(string.rep("x", 255), 0x5685A8D8, sizeValue4, writeValue5), "d8a88556" .. "ffff000000" .. string.rep("78", 255))
-kept(bloodmoon.toBuffer({
+}
+kept(value13, bloodmoon.toBuffer(value13, 0x5157696A, sizeValue3, writeValue3), "set<u8>", "016a695751" .. "01" .. "05")
+local value14 = Enum.Material.Wood
+kept(value14, bloodmoon.toBuffer(value14, 0xEA85F00F, 2, writeValue4), "Enum.Material", "010ff085ea" .. "0002")
+local value15 = string.rep("x", 255)
+kept(value15, bloodmoon.toBuffer(value15, 0x17C16538, sizeValue4, writeValue5), "string", "013865c117" .. "ffff000000" .. string.rep("78", 255))
+local value16 = {
 	name = "a",
 	files = { {
 		name = "b",
 		files = {},
 	} },
-}, 0x720659A0, sizeFolder, writeFolder), "a0590672" .. "01" .. "00" .. "0162" .. "0161")
+}
+kept(value16, bloodmoon.toBuffer(value16, 0x554CA7C0, sizeFolder, writeFolder), "#0={files:#1=[@0];name:string}", "01c0a74c55" .. "01" .. "00" .. "0162" .. "0161")
+-- A rotation, and half a turn: the axis, as long as the angle.
+local value17 = CFrame.new(1, 2, 3) * CFrame.Angles(1, 2, 3)
+kept(value17, bloodmoon.toBuffer(value17, 0x09079BC3, 24, writeValue6), "CFrame", "01c39b0709" .. "0000803f0000004000004040" .. "560ef8bf1279073f27c9a4bf")
+local value18 = CFrame.new(4, 5, 6) * CFrame.Angles(0, math.pi, 0)
+kept(value18, bloodmoon.toBuffer(value18, 0x09079BC3, 24, writeValue6), "CFrame", "01c39b0709" .. "000080400000a0400000c040" .. "00000080da0f49c000000080")
+-- Entries with nothing to write take a byte each, so do those that are only bits.
+local value19 = { "sword", "sword" }
+kept(value19, bloodmoon.toBuffer(value19, 0x55CC82FC, sizeValue5, writeValue7), "['sword']", "01fc82cc55" .. "02" .. "00" .. "00")
+local value20 = {
+	only = true,
+}
+kept(value20, bloodmoon.toBuffer(value20, 0xEC904736, sizeValue6, writeValue8), "map<'only';true>", "01364790ec" .. "01" .. "00")
+local value21 = { true, false }
+kept(value21, bloodmoon.toBuffer(value21, 0x7C054EED, sizeValue7, writeValue9), "[boolean]", "01ed4e057c" .. "02" .. "01" .. "00")
+-- What may be missing inside a list, and more than eight bits.
+local value22 = { { "a" }, { "b", 7, false }, { "c", nil, true } }
+kept(value22, bloodmoon.toBuffer(value22, 0x687236BC, sizeValue8, writeValue10), "[(string;u8?;boolean?)]", "01bc367268" .. "03" .. "000161" .. "03016207" .. "060163")
+local value23 = { true, false, true, false, false, false, false, false, true }
+kept(value23, bloodmoon.toBuffer(value23, 0xDE8F5834, 2, writeValue11), "(boolean;boolean;boolean;boolean;boolean;boolean;boolean;boolean;boolean)", "0134588fde" .. "0501")
+local value24 = {
+	k = {
+		a = 1,
+		b = "x",
+	},
+}
+kept(value24, bloodmoon.toBuffer(value24, 0xE981DD08, sizeValue9, writeValue12), "map<string;{a:u8;b?:string}>", "0108dd81e9" .. "01" .. "016b" .. "01010178")
+local value25 = {
+	x = true,
+}
+kept(value25, bloodmoon.toBuffer(value25, 0x5F065430, sizeValue10, writeValue13), "set<either<f64;string>>", "013054065f" .. "01" .. "020178")
+-- Names and values with the signs of the text itself in them.
+local value26 = { {
+	["odd key"] = "it's",
+	y = "z",
+}, {
+	["odd key"] = "a;b",
+	x = 9,
+} }
+kept(value26, bloodmoon.toBuffer(value26, 0x11663265, sizeValue11, writeValue14), "[by 'odd key'<'a;b'={x:u8};'it\\'s'={y:string}>]", "0165326611" .. "02" .. "02017a" .. "0109")
+local value27 = { "a|b", "back\\slash", "c;d", "it's", "}", "é" }
+kept(value27, bloodmoon.toBuffer(value27, 0xF7CDBE54, sizeValue12, writeValue15), "['a|b'|'back\\\\slash'|'c;d'|'it\\'s'|'}'|'é']", "0154becdf7" .. "06" .. "010203040506")
+local value28 = { -1, -2.25, 0.5, 10, 1e21 }
+kept(value28, bloodmoon.toBuffer(value28, 0x29E84785, sizeValue13, writeValue16), "[-1|-2.25|0.5|10|1e+21]", "018547e829" .. "05" .. "0102030405")
+local value29 = {
+	["odd;key"] = 1,
+	["}"] = 2,
+	["end"] = 3,
+	["1a"] = "x",
+}
+kept(value29, bloodmoon.toBuffer(value29, 0x2AEFA406, sizeNames, writeNames), "{'1a':string;end:u8;'odd;key'?:u8;'}':u8}", "0106a4ef2a" .. "01" .. "03" .. "02" .. "0178" .. "01")
+local value30 = {
+	[1] = 5,
+	two = 6,
+}
+kept(value30, bloodmoon.toBuffer(value30, 0x6792193B, 2, writeValue17), "{1:u8;two:u8}", "013b199267" .. "05" .. "06")
+local value31 = Enum.ReservedHighlightId.Active
+kept(value31, bloodmoon.toBuffer(value31, 0x7A1E5BA9, 4, writeValue18), "Enum.ReservedHighlightId:4", "01a95b1e7a" .. "00000200")
+-- Types that hold each other, and themselves.
+local value32 = {
+	name = "a",
+	files = { {
+		size = 1,
+		within = {
+			name = "b",
+			files = {},
+		},
+	}, {
+		size = 2,
+	} },
+}
+kept(value32, bloodmoon.toBuffer(value32, 0x7F8C7FB7, sizeDir, writeDir), "#0={files:#1=[#2={size:u8;within?:@0}];name:string}", "01b77f8c7f" .. "02" .. "0101000162" .. "0002" .. "0161")
+local value33 = { 1, { 2 } }
+kept(value33, bloodmoon.toBuffer(value33, 0xCBE7CA3B, sizeChain, writeChain), "#0=(u8;@0?)", "013bcae7cb" .. "0101" .. "0002")
+local value34 = {
+	kind = "node",
+	left = {
+		kind = "leaf",
+		value = 1,
+	},
+	right = {
+		kind = "leaf",
+		value = 2,
+	},
+}
+kept(value34, bloodmoon.toBuffer(value34, 0x004A95D6, sizeTree, writeTree), "#0=by 'kind'<'leaf'={value:f32};'node'={left:@0;right?:@0}>", "01d6954a00" .. "0201" .. "010000803f" .. "0100000040")
+-- One that leads to itself has bits of its own, and one that only leads to that gives its fields to the object around it.
+local value35 = {
+	a = {
+		n = "x",
+		next = {
+			n = "y",
+		},
+	},
+	z = 9,
+}
+kept(value35, bloodmoon.toBuffer(value35, 0xA2E3CD32, sizeValue14, writeValue19), "{a:{n:string;next?:#0={n:string;next?:@0}};z:u8}", "0132cde3a2" .. "0109" .. "0178" .. "000179")
+local value36 = {
+	a = {
+		n = "x",
+		next = {
+			n = "y",
+		},
+	},
+	z = 9,
+}
+kept(value36, bloodmoon.toBuffer(value36, 0xC9E7D8F0, sizeValue15, writeValue20), "{a:#0={n:string;next?:@0};z:u8}", "01f0d8e7c9" .. "09" .. "010178" .. "000179")
+local many = {}
+for i = 0, 299 do
+	table.insert(many, i % 256)
+end
+local _exp = bloodmoon.toBuffer(many, 0x10D84F86, sizeValue16, writeValue21)
+local _arg0 = function(x)
+	return string.format("%02x", x)
+end
+-- ▼ ReadonlyArray.map ▼
+local _newValue = table.create(#many)
+for _k, _v in many do
+	_newValue[_k] = _arg0(_v, _k - 1, many)
+end
+-- ▲ ReadonlyArray.map ▲
+kept(many, _exp, "[u8]", "01864fd810" .. "ff2c010000" .. table.concat(_newValue, ""))
 return nil
