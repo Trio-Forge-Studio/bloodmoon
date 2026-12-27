@@ -1,0 +1,128 @@
+// Translated from TypeScript's checker.ts and utilities.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// A `yield` in the name of a method or in the field of a class. Its name is part of a method, so that to
+// TypeScript such a `yield` is one of that method and not of the generator around it: `any`, without a word,
+// when the method is no generator. One in a field belongs to the generator around the class, where the parser
+// has refused it. The generator around gives what either of them yields all the same.
+
+/// Whose `yield` it is.
+@derive(Copy)
+priv struct Yielder {
+    /// The function it belongs to, or the file.
+    func: u32
+    /// The generator whose body gives what it yields, if any.
+    gives: Option<u32>
+}
+
+/// The function of the member `m` of a class or an object literal: a method, a getter or a setter.
+priv fn member_func(a: syntax.Ast, m: u32) -> Option<u32> {
+    match a.nodes[m].data {
+        .CMethod { func, .. } | .MethodDef { func, .. } | .Accessor { func, .. } | .Ctor { func, .. } => .Some(func)
+        .Prop { .. } => if accessor_parts(a, m) is .Some(parts) { .Some(parts.1) } else { .None }
+        _ => .None
+    }
+}
+
+/// Whose the `yield` at `id` is, when it is in the name or a decorator of a method or in the field of a class.
+priv fn yielder(a: syntax.Ast, id: u32) -> Option<Yielder> {
+    let func: Option<u32> = .None
+    let is_odd = false
+    let is_given = true
+    let from = id
+    let at = a.parent(id)
+    while !(a.nodes[at].data is .Func { .. } | .File(_)) {
+        if is_field_value(a, at, from) { is_odd = true }
+        if member_func(a, at) is .Some(own) {
+            is_odd = true
+            if func is .None { func = .Some(own) }
+            // What a decorator yields nobody gives.
+            if !(a.nodes[from].data is .Computed(_)) { is_given = false }
+        }
+        from = at
+        at = a.parent(at)
+    }
+    if !is_odd { return .None }
+    .Some(Yielder { func: func ?? at, gives: if is_given && is_generator(a, at) { .Some(at) } else { .None } })
+}
+
+/// Types `yield expr` and `yield* expr`, wherever they stand.
+pub fn Checker.yield_at(mut c: Checker, a: syntax.Ast, id: u32, expr: Option<u32>, all: bool, wanted: Option<u32>) -> u32 {
+    let .Some(whose) = yielder(a, id) else { return c.yield_expression(a, id, expr, all, wanted) }
+    let own = is_generator(a, whose.func)
+    // The parser has reported one outside of any generator.
+    if !own && whose.gives is .None && !is_generator(a, whole_func(a, id)) { return ANY }
+    let written: Option<u32> = if own && a.nodes[whose.func].data is .Func { ret: .Some(ret), .. } { .Some(c.type_node(a, ret)) } else { .None }
+    let asked: Option<Iteration> = if written is .Some(to) { c.iteration(a, to) } else { .None }
+    let given: u32 = UNDEFINED
+    if expr is .Some(e) { given = c.expr(a, e, if asked is .Some(of) && !all { .Some(of.yields) } else { .None }) }
+    let at = expr ?? id
+    let next = if wanted is .None { c.field_want(a, id) } else { wanted }
+    let returns: u32 = ANY
+    if all {
+        next = .None
+        if c.iteration(a, given) is .Some(of) {
+            given = of.yields
+            returns = of.returns
+            next = .Some(of.next)
+        } else {
+            c.no_iterator(a, at, given)
+            given = ANY
+        }
+    }
+    if whose.gives is .Some(g) { c.also_yields(g, given, next) }
+    if !own { return ANY }
+    if written is .Some(_) {
+        let .Some(of) = asked else {
+            c.report(id, 0, "Bloodmoon does not support `yield` here in a generator with such a return type yet")
+            return ANY
+        }
+        if all { if !c.assignable(a, given, of.yields) { c.misfit(a, at, .None, given, of.yields, 2322) } } else { c.expect_assignable(a, at, at, given, of.yields, 2322) }
+        return if all { returns } else { of.next }
+    }
+    if all { return returns }
+    if c.t.is_any(next ?? ANY) && !is_left_of_comma(a, id) && !c.may_be_told(a, whose.func) {
+        c.report(id, 7057, "'yield' expression implicitly results in an 'any' type because its containing generator lacks a return-type annotation.")
+    }
+    ANY
+}
+
+/// What a class field with a type asks of its value `id`. `read_yields` reads that without it.
+priv fn Checker.field_want(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    let at = a.parent(id)
+    while a.nodes[at].data is .Paren(_) | .NonNull(_) { at = a.parent(at) }
+    if a.nodes[at].data is .CField { ty: .Some(ty), .. } { .Some(c.type_node(a, ty)) } else { .None }
+}
+
+/// Reads the `yield`s in the class expression `id` when the generator around it is read for what it yields: the
+/// class itself is only looked into later.
+pub fn Checker.yields_inside(mut c: Checker, a: syntax.Ast, id: u32) {
+    if c.f.yielded.contains(whole_func(a, id)) { c.read_yields(a, id) }
+}
+
+/// Adds to what the generator `func`, while its body is read for that, gives and takes.
+priv fn Checker.also_yields(mut c: Checker, func: u32, given: u32, next: Option<u32>) {
+    let .Some(had) = c.f.yielded.remove(func) else { return }
+    let all = move had
+    all.yields.push(given)
+    if next is .Some(n) { all.nexts.push(n) }
+    c.f.yielded.insert(func, move all)
+}
+
+/// Whether the place the generator `func` is written in may say what it is sent.
+priv fn Checker.may_be_told(c: Checker, a: syntax.Ast, func: u32) -> bool {
+    let m = a.parent(func)
+    if a.nodes[m].data is .MethodDef { .. } { return c.f.literal_want.contains(a.parent(m)) }
+    c.f.sigs.lookup(func) is .Some(sig) && c.f.made.get_view(sig) is .Some(made) && made.wanted is .Some(_)
+}
+
+/// Whether `yield` is there for what it does only, in `(yield 1, x)`.
+priv fn is_left_of_comma(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[a.parent(at)].data is .Paren(_) { at = a.parent(at) }
+    match a.nodes[a.parent(at)].data {
+        .Unary { op: .Void, .. } => true
+        .Binary { op: .Comma, left, .. } => left == at || is_left_of_comma(a, a.parent(at))
+        _ => false
+    }
+}
