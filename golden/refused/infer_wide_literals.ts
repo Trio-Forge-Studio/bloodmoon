@@ -21,3 +21,5 @@ const x = [{ a: { b: 1, ...step } }, { a: { c: 2 } }]; const n: number = x[0].a.
 const x = [{ a: {} }, { a: { c: 2 } }, {}]; const n: never = x; const m: string = x[2].a!.c;
 const x = made([{ a: 1, b: { c: 1 } }, { a: "", b: { d: 1 } }]); const n: never = x; x[0].b.d; x[0].b.e;
 let x = yes ? { a: { b: 1 } } : { a: { c: { d: 1 } } }; x = { a: { b: 1 } }; x = { a: { c: { d: 1 } } }; x = { a: { c: { e: 1 } } };
+const x = [{ a: 1, b: 2 }, { a: "abc" }, {}]; const n: never = x;
+const x = [{ p: { a: 1, b: 2 } }, { p: { a: "x" } }, { p: {} }, { q: 1 }]; const n: never = x;

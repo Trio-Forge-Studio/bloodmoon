@@ -58,3 +58,4 @@ function f<T extends string & {}>(t: T & { a: string }) { take(t); const x: { b:
 function f(t: "a" | (string & {})) { take(t); const x: { b: 1 } = t; const y: string = t; const z = t as { b: 1 }; }
 function f(t: (string & {}) & { a: string }) { take(t); const x: { b: 1 } = t; const y: string & {} = t; const z: { a: 1 } = t; }
 function f(v: unknown, s: string & {}) { const x: { b: 1 } = v || s; if (v) { const y: string & {} = v; const z: 1 & {} = v; } }
+interface One { a: number } interface Two { b: number } declare const u: unknown; const x: One & Two = u; const y: { p: Two & One } = { p: u }; const z: (One & Two) | string = u;

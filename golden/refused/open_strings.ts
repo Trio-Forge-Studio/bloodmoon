@@ -15,13 +15,13 @@ interface I { [key: number & {}]: number; a: string } declare const i: I; const 
 if (name === "a") { const a: "a" = name; } else { const a: "a" = name; }
 if (name !== "a") { const a: "b" = name; } if (name === "b") { const a: "b" = name; } if (name === text) { const a: "b" = name; }
 if (text === name) { const a: "b" = text; } if (open === "a") { const a: "b" = open; } if (size === 1) { const a: 2 = size; } if (size === 2) { const a: 3 = size; }
-switch (name) { case "a": { const a: "b" = name; break; } case "c": { const a: "b" = name; break; } default: { const a: "b" = name; } } // wording: a union that narrowing gives back loses its name
-switch (size) { case 1: { const a: 2 = size; break; } default: { const a: 2 = size; } } // wording: a union that narrowing gives back loses its name
+switch (name) { case "a": { const a: "b" = name; break; } case "c": { const a: "b" = name; break; } default: { const a: "b" = name; } }
+switch (size) { case 1: { const a: 2 = size; break; } default: { const a: 2 = size; } }
 if (name) { const a: 1 = name; } else { const a: 1 = name; } if (size) { const a: 1 = size; } else { const a: 1 = size; } if (!open) { const a: 1 = open; }
 if (typeIs(name, "string")) { const a: 1 = name; } else { const a: 1 = name; } if (typeIs(name, "number")) { const a: 1 = name; } // wording: a union that narrowing gives back loses its name
 if (typeOf(name) === "string") { const a: 1 = name; } else { const a: 1 = name; }
 declare const mixed: Name | Size | undefined; if (typeIs(mixed, "string")) { const a: 1 = mixed; } else { const a: 1 = mixed; } // wording: a union that narrowing gives back loses its name
-declare const mixed: Name | Size | undefined; if (mixed) { const a: false = mixed; } else { const a: false = mixed; } const a: false = mixed ?? true; const b: false = mixed!; // wording: a union that narrowing gives back loses its name
+declare const mixed: Name | Size | undefined; if (mixed) { const a: false = mixed; } else { const a: false = mixed; } const a: false = mixed ?? true; const b: false = mixed!;
 const a: Open = text; const b: string = open; const c: Name = text; const d: string = name; const e: Open = "a"; const f: Open = 1;
 const a: Name = 1; const b: Size = "a"; const c: Open = undefined; const d: Name = {}; const e: Open = {}; const f: "a" = open; const g: Brand = open;
 const a: Name[] = [1]; const b: { n: Name } = { n: 1 }; const c: () => Name = () => 1; const d: Name | undefined = 1; const e: Name | false = 1; 
@@ -57,7 +57,7 @@ for (const c of name) { const x: 1 = c; } for (const i of $range(1, size)) { con
 const list: Name[] = ["a", "q", 1]; const a: 1 = list.map((n) => n); const b: 1 = list[0]; list.push(1); list.includes(1); const set = new Set<Name>(["a", 1]); set.add(1); const map = new Map([[open, size]]); const c: 1 = map; map.set(1, 1);
 const o = { [open]: 1, a: 2 }; const a: 1 = o; const p = { [name]: 1 }; const b: 1 = p; const q = { [size]: 1 }; const c: 1 = q; const l = { a: 1, b: 2 }; l[open]; l[name]; const t = [1, 2] as [number, number]; t[size]; t[num]; const d: 1 = [1][size]; // wording: the keys as they are written
 type P = Pick<{ a: 1; b: 2 }, Name>; type Q = Partial<Record<Name, 1>>; const a: 1 = undefined! as Q; const b: Q = { a: 2, c: 3 }; type O = Omit<{ a: 1; b: 2 }, Name>; const c: 1 = undefined! as O; const d: 1 = undefined! as Record<Open, 1>; const e: 1 = undefined! as keyof Record<Name, 1>; const f: 1 = undefined! as keyof Record<Open, 1>;
-function f(n: Name | undefined, s?: Open) { const a: 1 = n; const b: 1 = s; if (n === undefined) return; const c: 1 = n; const d: 1 = s!; const e: Open = s; } f(1); f("b", 1); f(undefined, undefined); // wording: a union that narrowing gives back loses its name
+function f(n: Name | undefined, s?: Open) { const a: 1 = n; const b: 1 = s; if (n === undefined) return; const c: 1 = n; const d: 1 = s!; const e: Open = s; } f(1); f("b", 1); f(undefined, undefined);
 function isA(n: string): n is "a" { return n === "a"; } if (isA(name)) { const x: 1 = name; } else { const x: 1 = name; } if (isA(open)) { const x: 1 = open; } else { const x: 1 = open; } function isOpen(n: unknown): n is Open { return true; } if (isOpen(text)) { const x: 1 = text; } if (isOpen(name)) { const x: 1 = name; } else { const x: 1 = name; } if (isOpen(undefined! as string | number)) {} // wording: a union that narrowing gives back loses its name
 declare const u: { kind: "a"; a: 1 } | { kind: Open; b: 2 }; if (u.kind === "a") { const x: 1 = u; } else { const x: 1 = u; } switch (u.kind) { case "b": { const x: 1 = u; } }
 type D = "a" | (string & {}) | undefined; const a: 1 = undefined! as D; const b: 1 = undefined! as { d?: D }; const c: 1 = undefined! as D[]; const d: 1 = undefined! as [D, Open]; const e: 1 = undefined! as (d: D) => Open; const f: 1 = undefined! as "b" | Name; const g: 1 = undefined! as Exclude<D, undefined>;
@@ -66,4 +66,4 @@ declare const b: bigint & {};
 print(name as Open as "z"); const n: never = open; const m: never = name; const o: unknown = open; const p: {} = name; const q: object = name; const r: defined = open; const s: Hollow = open; const t: { size(): number } = open; const v: { size: 1 } = open; const w: { x?: 1 } = open;
 declare function over(n: "a"): 1; declare function over(n: Open): 2; const a: 3 = over("a"); const b: 3 = over("b"); const c: 3 = over(name); const d: 3 = over(open); const e: 3 = over(text); over(1);
 declare function f(s: string): 1; declare const g: (s: Open) => 1; const a: typeof f = g; const b: typeof g = f; declare const h: (s: Name) => 1; const c: typeof f = h; const d: (s: "a") => 1 = h; const e: 5 = h;
-let x: string = open; const a: 1 = x; let y: string | number = open; const b: 1 = y; let z: Name | undefined = open; const c: 1 = z; z = "a"; const d: 1 = z; z = "b"; const e: 1 = z; z = text; const f: 1 = z; let w: Open | "a" = "a"; const g: 1 = w; // wording: a union that narrowing gives back loses its name
+let x: string = open; const a: 1 = x; let y: string | number = open; const b: 1 = y; let z: Name | undefined = open; const c: 1 = z; z = "a"; const d: 1 = z; z = "b"; const e: 1 = z; z = text; const f: 1 = z; let w: Open | "a" = "a"; const g: 1 = w;
