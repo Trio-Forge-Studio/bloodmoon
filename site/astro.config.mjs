@@ -28,7 +28,7 @@ export default defineConfig({
 			logo: {
 				light: "./src/assets/brand/lockup.svg",
 				dark: "./src/assets/brand/lockup-dark.svg",
-				alt: "Bloodmoon",
+				// Without an `alt`: the title stands beside it, for those who listen to the page.
 				replacesTitle: true,
 			},
 			favicon: "/favicon.svg",
