@@ -18,7 +18,8 @@ Read `docs/architecture.md` for the layout, and `blood guide` or the `blood` ski
 - The judge decides, not what seems right. Read roblox-ts's code in `oracle/roblox-ts/src/TSTransformer` and TypeScript's
   behavior through the judge. Never edit an expected file by hand; regenerate it.
 - Never emit Luau that may be wrong. What is not supported yet is a located error.
-- Everything is Blood, except the scripts in `oracle/`, `oracle-7/` and the like, and in `golden/`, that drive the judge.
+- Everything is Blood, except the scripts in `oracle/`, `oracle-7/` and the like, and in `golden/`, that drive the judge,
+  and the extension for VS Code in `vscode/`, which `vscode/CONTRIBUTING.md` tells of.
 - Put a feature in files of its own (`check/classes.blood`, `lower/classes.blood`), with one
   line in the shared `match` that calls it. Others are editing the shared files too.
 - Do not reformat, rename or move code outside your area.
@@ -112,6 +113,11 @@ you start, and use `blood test -k TEXT` while working.
   done, not after each commit. To see all three before the queue, for a change that may touch what they
   check: `gh workflow run checks.yml --ref BRANCH`, about six minutes. That run keeps its programs for
   a day, which saves you a build: `gh run download RUN -n bloodmoon-linux` or `-n bloodmoon-windows`.
+- What the queue has checked is the commit that gets on `main`, so the push to `main` only runs "same as
+  roblox-ts" again. The Windows program of a commit on `main` is in the queue's run:
+  `gh run list --workflow checks.yml --event merge_group --commit SHA`.
+- After a new version of Blood is on `main`, run the checks there once by hand, `gh workflow run checks.yml
+  --ref main`: only they keep it in GitHub's cache, and until then every Windows job downloads it.
 - To merge your own pull request: `gh pr merge NUMBER --squash --auto`. When its own job is
   green, GitHub puts it in the queue, runs all three on top of `main` and of those before it, and merges it. You need no rebase but for
   a conflict. When the queue throws it out, repair it, or rebase it on `origin/main`, and put it in again.

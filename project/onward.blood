@@ -37,6 +37,8 @@ pub struct Onward {
     /// As `now`, of the files as Flamework left them.
     written: Past = Past { world: "" }
     ongoing: Ongoing = Ongoing {}
+    /// With `--traces`: the files whose source is another one, though Flamework may have made the same text of it.
+    edited: Set<str> = Set.new()
 }
 
 /// Whether builds of `c` go on from each other the way roblox-ts does. With other transformers
@@ -68,6 +70,11 @@ pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router) -> On
     // Without `incremental`, roblox-ts begins again with another list of files.
     if old.globals.lookup("") != out.now.globals.lookup("") || p.ast.problems.len() > 0 || !is_same_list && !is_incremental { return out }
     if is_same_list { out.ongoing.texts = ongoing.texts.clone() }
+    if site.options.traces != Traces.Off {
+        for i in p.order {
+            if !out.now.has_source_of(old, p.ast.files[i].path) { let _ = out.edited.insert(p.ast.files[i].path.clone()) }
+        }
+    }
     let changed: Vec<u32> = []
     for at in p.listed {
         let path = p.ast.files[at].path
@@ -181,7 +188,7 @@ pub fn Held.spare(mut held: Held, config: str, mut p: Program, router: Router, m
             some.push(path.clone())
             continue
         }
-        if again.contains(path) {
+        if again.contains(path) || o.edited.contains(path) {
             some.push(path.clone())
             continue
         }
@@ -248,22 +255,13 @@ priv fn Held.outputs_kept(held: Held, old: Past, p: Program, router: Router, opt
     (move out, any)
 }
 
-/// Tells the packages' Flamework builds from others, whose identifiers any file may have, and
+/// Tells the Flamework builds of others apart, whose identifiers any file may have, and
 /// the name of the project itself.
 priv fn package_builds(p: Program, site: Site) -> str needs { std.sys.Fs } {
     let h = std.hash.Xxh64.new(0)
-    let dirs: Set<str> = Set.new()
-    for f in p.ast.files {
-        let parts = f.path.split("/node_modules/")
-        if parts.len() < 2 { continue }
-        let names = parts[parts.len() - 1].split("/")
-        let name = if names[0].starts_with("@") && names.len() > 1 { "${names[0]}/${names[1]}" } else { names[0].clone() }
-        let dir = f.path[0..f.path.len() - parts[parts.len() - 1].len()].clone()
-        let _ = dirs.insert("$dir$name")
-    }
-    for dir in dirs.items_view() {
+    for dir in flamework.build_folders([f.path.clone() for f in p.ast.files], site.config.dir) {
         let at = rojo.join(dir, "flamework.build")
-        if rojo.is_file(at) && text_at(at) is .Some(text) { h.update(std.bytes.of_str("$at\n${text.len()}\n$text")) }
+        if text_at(at) is .Some(text) { h.update(std.bytes.of_str("$at\n${text.len()}\n$text")) }
     }
     if text_at(rojo.join(rojo.parent(site.modules), "package.json")) is .Some(text) {
         let about = std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Null }

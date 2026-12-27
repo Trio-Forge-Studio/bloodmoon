@@ -87,6 +87,19 @@ pub struct Link {
     pub to: Found
 }
 
+/// Gives the files `own` of `a` what the options of their project ask of them.
+fn ways_of(c: Config, mut a: syntax.Ast, own: Vec<u64>) {
+    // Where elements are left as they are, or are none, a name of two parts is any name.
+    if !(c.text("jsx") is "react" | "react-jsx" | "react-jsxdev") { a.problems = a.problems.filter { p => p.code != 2639 } }
+    // Before ES2016, parameters that are more than names could stand beside "use strict".
+    if c.target_year() < 2016 { a.problems = a.problems.filter { p => !(p.code is 1346 | 1347) } }
+    for i in own {
+        a.files[i].json_modules = c.is_on("resolveJsonModule")
+        a.files[i].interop = c.is_on("esModuleInterop")
+        a.files[i].rules = rules_of(c)
+    }
+}
+
 /// Reads the files of `c` over `shared`, the declarations every file sees, which `loader` read.
 /// `changed` has what stands for the text of some. `lenient` leaves out those that do not parse.
 /// `ahead` has the trees of files that were parsed already, `leaving` what is known of those
@@ -174,15 +187,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
         // Without a path the import is refused.
         if path != "" { shown.insert("${l.from}\n${l.name}", move path) }
     }
-    // Where elements are left as they are, or are none, a name of two parts is any name.
-    if !(c.text("jsx") is "react" | "react-jsx" | "react-jsxdev") { r.ast.problems = r.ast.problems.filter { p => p.code != 2639 } }
-    // Before ES2016, parameters that are more than names could stand beside "use strict".
-    if c.target_year() < 2016 { r.ast.problems = r.ast.problems.filter { p => !(p.code is 1346 | 1347) } }
-    for i in r.order {
-        r.ast.files[i].json_modules = c.is_on("resolveJsonModule")
-        r.ast.files[i].interop = c.is_on("esModuleInterop")
-        r.ast.files[i].rules = rules_of(c)
-    }
+    ways_of(c, mut r.ast, r.order)
     let (listed, above, ways) = in_program(mut r.ast, r.order, c.files, c.text("jsx") != "", mut r.loader)
     if r.changed.len() > 0 {
         listed = []
@@ -383,7 +388,7 @@ pub fn Reader.open(mut r: Reader, path: str, text: str, own: bool) needs { std.s
 }
 
 /// Whether a module may declare something that files see without importing it.
-priv fn says_to_all(text: str) -> bool { text.contains("declare global") || text.contains("declare module") || text.contains("export as namespace") }
+pub fn says_to_all(text: str) -> bool { text.contains("declare global") || text.contains("declare module") || text.contains("export as namespace") }
 
 /// Whether a declaration file can lead to others. One without imports of its own may still name
 /// the type `import("./a").T`, or declare a module that exports from elsewhere.

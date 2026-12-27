@@ -12,7 +12,7 @@ export const profiles = {
 /** Our site in Cloudflare's Web Analytics. Not a secret: it stands in every page. */
 export const analyticsToken = "e9f276c0135a4cb6b55945a29fe2eba0";
 export const docs = {
-	introduction: "/docs/introduction/",
+	home: "/docs/",
 	installation: "/docs/installation/",
 	firstGame: "/docs/first-game/",
 	fromRobloxTs: "/docs/from-roblox-ts/",
@@ -20,7 +20,12 @@ export const docs = {
 	flamework: "/docs/flamework/",
 	errors: "/docs/errors/",
 	luau: "/docs/typescript-to-luau/",
-	commandLine: "/docs/command-line/",
+	commands: "/docs/commands/",
+	lint: "/docs/commands/lint/",
+	fmt: "/docs/commands/fmt/",
+	test: "/docs/commands/test/",
+	pack: "/docs/commands/pack/",
+	watch: "/docs/commands/watch/",
 	problems: "/docs/problems/",
 	report: "/docs/report/",
 };

@@ -1,20 +1,23 @@
 namespace place.serve
 
-/// The port that Rojo's plugin looks at first.
+/// The port that Rojo's plugin looks at first. Ours asks this one and those up to `LAST_PORT`.
 const PORT: u16 = 34872
+const LAST_PORT: u16 = 34876
 
 const UNLUCKY: str = "the system gives no random numbers"
 
 /// `bloodmoon serve`: serves the project until it is stopped. Answers the exit status.
-pub fn serve(asked: place.Asked) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
+pub fn serve(asked: place.Asked) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
     let why = try {
         let kit = place.Kit.new()
         let project = place.files.read(asked.project, mut kit)?
         warn(mut project)
         let hosts = hosts_of(asked, project.settings)?
         let shown = Shown.new(move kit, move project)?
-        let at = listen(hosts)?
+        shown.version = asked.version.clone()
+        let at = listen(mut hosts)?
         defer std.sys.Net.close_quiet(move at)
+        tell_of_plugin(asked.version)
         let poll = std.sys.Poll.open()?
         let bell = poll.waker(NEWS)?
         defer std.sys.Waker.release(move bell)
@@ -40,7 +43,9 @@ priv fn warn(mut p: place.files.Project) needs { std.sys.Stdio } {
 pub fn hosts_of(asked: place.Asked, own: place.files.Settings) -> Hosts fails { place.Wrong } {
     let address = address_of_door(if asked.address != "" { asked.address } else { own.serve_address ?? "" })?
     let allowed = [std.text.ascii_lower_str(h.trim()) for h in (if asked.hosts.len() > 0 { asked.hosts } else { own.allowed_hosts })]
-    Hosts { address, port: asked.port ?? own.serve_port ?? PORT, allowed: move allowed }
+    let port = asked.port ?? own.serve_port ?? PORT
+    let is_chosen = asked.port is .Some(_) || own.serve_port is .Some(_)
+    Hosts { address, port, last_port: if is_chosen { port } else { LAST_PORT }, allowed: move allowed }
 }
 
 priv fn address_of_door(text: str) -> std.sys.IpAddr fails { place.Wrong } {
@@ -50,17 +55,36 @@ priv fn address_of_door(text: str) -> std.sys.IpAddr fails { place.Wrong } {
 
 priv fn name_of_door(h: Hosts) -> str { if is_local(h.address) { "localhost:${h.port}" } else { std.sys.SocketAddr.from_ip(h.address, h.port).text() } }
 
-/// Opens the door. Who comes waits until somebody keeps it.
-pub fn listen(hosts: Hosts) -> std.os.Fd needs { std.sys.Net } fails { place.Wrong } {
-    std.sys.Net.listen(std.sys.SocketAddr.from_ip(hosts.address, hosts.port), std.sys.ListenOptions {}) catch {
-        std.sys.IoError { kind, .. } => fail place.Wrong { text: "cannot serve at ${name_of_door(hosts)}: ${kind.message()}. Another program may have the port: choose one with --port." }
+/// Opens the door, at the first port that is free of those that may be tried, which `hosts` has then. Who comes waits until
+/// somebody keeps it.
+pub fn listen(mut hosts: Hosts) -> std.os.Fd needs { std.sys.Net, std.sys.Stdio } fails { place.Wrong } {
+    let first = hosts.port
+    loop {
+        let at = std.sys.Net.listen(std.sys.SocketAddr.from_ip(hosts.address, hosts.port), std.sys.ListenOptions {}) catch {
+            std.sys.IoError { kind, .. } => {
+                if hosts.port < hosts.last_port {
+                    hosts.port += 1
+                    continue
+                }
+                let ports = if hosts.port == first { "" } else { " nor at the ports from $first on" }
+                fail place.Wrong { text: "cannot serve at ${name_of_door(hosts)}$ports: ${kind.message()}. Another program may have the port: choose one with --port." }
+            }
+        }
+        if hosts.port != first { std.sys.Stdio.eprintln("Port $first is taken, so this uses ${hosts.port}. Bloodmoon's plugin finds it by itself, Rojo's has to be told.") }
+        return at
     }
+}
+
+/// Says how to install the plugin, or that it was replaced, if there is something to say.
+pub fn tell_of_plugin(version: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let said = place.tend_plugin(version)
+    if said != "" { std.sys.Stdio.eprintln(said) }
 }
 
 /// Serves what is `shown` to all who come to `at`, and keeps it as the files are. Returns when it cannot go on, and says why.
 priv fn tend(mut poll: std.sys.Poller, bell: std.sys.Waker, at: std.os.Fd, hosts: Hosts, handed: std.sync.Shared<std.sync.Mutex<Handed>>, move shown: Shown) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
     let where = name_of_door(hosts)
-    std.sys.Stdio.eprintln("Serving ${shown.about.name} to Studio at $where. Connect with the Rojo plugin; http://$where/ shows what is served.")
+    std.sys.Stdio.eprintln("Serving ${shown.about.name} to Studio at $where, for Bloodmoon's plugin or Rojo's; http://$where/ shows what is served.")
     if !is_local(hosts.address) {
         std.sys.Stdio.eprintln("warning bloodmoon: others on the network can reach $where, and nothing asks them who they are: they can read the whole project. Serve on localhost, and let others in through a tunnel (SSH, Tailscale, WireGuard).")
     }

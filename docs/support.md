@@ -322,6 +322,7 @@ bloodmoon -w                   # go on, and build again after each change
 bloodmoon -w --serve           # and serve it to Studio as well, for Rojo's plugin (docs/rojo.md)
 bloodmoon --json               # print problems as JSON
 bloodmoon --cores 1            # use one core: less memory, but longer for a large project
+bloodmoon --traces             # also write what leads errors in the game back to TypeScript
 bloodmoon --version            # its own version, and that of the roblox-ts it matches
 ```
 
@@ -330,6 +331,13 @@ It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tscon
 `--writeOnlyChanged`, `--writeTransformedFiles`, `--logTruthyChanges`, `--optimizedLoops` and
 `--allowCommentDirectives`. As in roblox-ts, `--verbose` is taken on the command line only. A file that
 would not change is never written again, with or without `--writeOnlyChanged`.
+
+`--traces`, also with `-w`, adds the folder `traces` to the first output folder that the Rojo project puts into
+`ServerScriptService`, and changes no other file. In the game it writes each error once more, with its places in TypeScript: on
+the server, and in Studio on the client too. With `--traces all` the clients of a live game do so as well, and their players can then
+read the paths of your sources. The next build without it removes the folder. `docs/traces.md` has the design. It is refused, with the
+reason, for a package, for a project without such a folder, for one with a file called `traces` there, and for projects that refer to
+each other. A place stays as it is when two files have the same name in the game, or when nothing is known of its line.
 
 With `-w` (or `--watch`) it says what `rbxtsc -w` says and sees a save within 0.3 s. As there, a
 change to `node_modules` or to the output does not start a build, but the next one takes it in.
@@ -365,10 +373,11 @@ bloodmoon pack path/to/project -o lib.rbxm  # of another folder or project file
 bloodmoon pack --plugin my-plugin.rbxm      # into Studio's folder of plugins
 bloodmoon sourcemap -o sourcemap.json       # also --include-non-scripts and --absolute
 bloodmoon serve                             # keeps Studio up to date, for Rojo's plugin; also --port, --address, --allowed-hosts
+bloodmoon studio                            # installs Bloodmoon's own plugin; --remove takes it away, -o FILE.rbxm writes it elsewhere
 ```
 
 `serve` does what `rojo serve` does. It is new and has been held to Rojo's answers, but not been tried with Studio yet. It
-writes nothing back: two-way sync has to be off in the plugin. `pack` and `sourcemap` go on after each change with `--watch`. All three read all that Rojo 7.8.1 reads: scripts and `init` files, `emitLegacyScripts`,
+writes nothing back: two-way sync has to be off in the plugin. With no port given it takes 34872, or the next free one up to 34876. `pack` and `sourcemap` go on after each change with `--watch`. All three read all that Rojo 7.8.1 reads: scripts and `init` files, `emitLegacyScripts`,
 `.meta.json`, `.model.json`, `.rbxm` and `.rbxmx`, `.json`, `.toml`, `.yaml`, `.csv` and `.txt`, projects within projects,
 `syncRules`, `globIgnorePaths`, `$attributes`, `$id` and the attributes that link instances.
 [`rojo.md`](rojo.md#how-far-it-is) says where they differ from Rojo on purpose.

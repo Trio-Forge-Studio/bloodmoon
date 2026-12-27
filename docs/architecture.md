@@ -37,11 +37,13 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `rojo/` | Rojo project files, and where each file ends up in Roblox |
 | `place/` | What Rojo does: places and models, sourcemaps, serving to Studio. `docs/rojo.md` has the plan and what works |
 | `testing/` | `bloodmoon test`, which is still being built: `docs/testing.md` is its design, `testing/README.md` says how the parts meet |
+| `traces/` | `bloodmoon trace`: leads an error of the running game back to its line of TypeScript. And what `--traces` puts into the game to do that there. `docs/traces.md` is the design of both |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
 | `debug/` | The same for `rbxts-transform-debug`; see `docs/transformers.md` |
 | `env/` | The same for `rbxts-transform-env`; see `docs/transformers.md` |
 | `machine/` | A package and a program of its own, `bloodmoon-luau`: Roblox's Luau, which runs the specs of `bloodmoon test`. `machine/README.md` says why it is apart |
 | `format/` | `bloodmoon fmt`: writes TypeScript as Prettier does, from `syntax/`'s tree; see `docs/format.md` |
+| `editor/` | `bloodmoon lsp`, the language server; see `docs/editor.md`. The extension for VS Code is in `vscode/` |
 | `manual/` | `bloodmoon docs`: the pages of `site/`, which `manual/copy.mjs` writes to `manual/pages.blood`, what finds things in them, and the reader for a terminal (`manual/reader.blood`, drawn by `manual/screen.blood`) |
 | `rbxts/` | What roblox-ts says when it refuses a program |
 | `report/` | Problems for a terminal, one per line, or as JSON |
@@ -69,7 +71,7 @@ with `declaration` are not split yet.
 The groups follow from the files alone, never from how busy the machine is. `Options.groups` has the
 rule, the same on every system: one to three, by the size of the program in nodes of the tree, but
 no more than the cores the process may use (`Tasks.width`, which knows of affinity and quotas).
-`--cores N` makes N groups of any program. A change that reaches less than nine tenths of a
+`--cores N` makes N groups of any program. A change that reaches less than two thirds of a
 program is checked by one checker, which only reads those files (`Options.takes_all`).
 `node golden/cores.mjs EXE PROJECT...` holds that a project comes out the same with 1 to 4, also
 with random mistakes in it. `node golden/cores-refused.mjs EXE` holds that the refused cases are

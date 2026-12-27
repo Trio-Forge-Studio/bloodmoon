@@ -245,9 +245,16 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         .EnumLit { owner, member, .. } => {
             let space = w.name_of(a, owner, .Value)
             // An enum of one member is that member.
-            let shown = w.c.t.member_names[member].clone()
-            let dot = shown.find(".") ?? shown.len()
-            w.put(if w.c.t.enums.lookup(owner) is .Some(all) && w.c.t.parts(all).len() == 1 { space.clone() } else { "$space${shown[dot..]}" })
+            let tail = behind_enum(w.c.t.member_names[member])
+            w.put(if w.c.t.enums.lookup(owner) is .Some(all) && w.c.t.parts(all).len() == 1 {
+                space.clone()
+            } else if !tail.starts_with("[") {
+                "$space$tail"
+            } else if space.starts_with("import(") {
+                "typeof $space$tail"
+            } else {
+                "(typeof $space)$tail"
+            })
         }
         .Space { sym, .. } => {
             let name = w.name_of(a, sym, .Value)
@@ -262,6 +269,12 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         .Evolving { .. } => w.refuse("its type grows with what is put in it")
         .Later(why) => w.refuse(why)
     }
+}
+
+/// What stands behind the enum in the name of its member: `.b` of `A.b`, `["a-b"]` of `(typeof A)["a-b"]`.
+pub fn behind_enum(shown: str) -> str {
+    let at = if shown.starts_with("(") { (shown.find(")") ?? 0) + 1 } else { shown.find(".") ?? shown.len() }
+    shown[at..].clone()
 }
 
 /// Whether the place of an `infer` says what it has to be. TypeScript does not trust the type

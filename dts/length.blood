@@ -87,17 +87,92 @@ pub fn Writer.names_remade(w: Writer, a: syntax.Ast, id: u32) -> bool {
 }
 
 /// What TypeScript counts for the type that a node says, or less where that takes the type to tell.
-pub fn Writer.units_of_type(w: Writer, a: syntax.Ast, id: u32) -> u64 {
+pub fn Writer.units_of_type(mut w: Writer, a: syntax.Ast, id: u32) -> u64 {
     match a.nodes[id].data {
         .TParen(ty) | .TReadonly(ty) => w.units_of_type(a, ty)
         .TArray(elem) => w.units_of_type(a, elem)
         .TKeyof(ty) => w.units_of_type(a, ty) + 6
-        .TName { name, args } => {
-            let sym = w.c.b.of[id]
-            if args.len() == 0 && (sym == check.NO_SYM || w.c.b.syms[sym].kind is .TypeParam) { units(name) } else { 1 }
+        .TName { name, args } => w.units_of_name(a, id, name, args)
+        .TTuple(items) => {
+            let count: u64 = 0
+            for i in items { count += 2 + if a.nodes[i].data is .TElem { .. } { 0 } else { w.units_of_type(a, i) } }
+            count
+        }
+        .TUnion(items) => {
+            let count: u64 = 0
+            // Others may be left out, as `"a"` is beside `string`.
+            for i in items { if a.nodes[i].data is .TName { name, args } && is_kept(w.c, a, i, name) && args.len() == 0 { count += 2 + units(name) } }
+            count
+        }
+        .TFunc(func) => w.units_of_func(a, func)
+        .TObject(members) => {
+            let count: u64 = 2
+            for m in members {
+                match a.nodes[m].data {
+                    .MField { key, ty: .Some(ty), opt, readonly } => {
+                        count += units_of_key(a, key) + w.units_within(a, ty) + if readonly { READONLY } else { 0 }
+                        // What is repeated has nothing added.
+                        if opt && w.names_remade(a, ty) && !(a.nodes[ty].data is .TUnion(_)) { count += OPTIONAL }
+                    }
+                    .MMethod { key, func, .. } => { count += units_of_key(a, key) + w.units_of_func(a, func) }
+                    // A `[key: K]` has four marks beside its name.
+                    .MIndex { key, value, .. } => { count += units(check.index_label(a, m)) + 4 + w.units_of_type(a, key) + w.units_of_type(a, value) }
+                    _ => {}
+                }
+            }
+            count
         }
         _ => 1
     }
+}
+
+/// What the ` | undefined` of a `?` adds to a type that is none of several: what is between two, twice, and the word.
+const OPTIONAL: u64 = 13
+/// What `readonly ` adds to a member.
+const READONLY: u64 = 9
+
+/// Whether the name `id` in a union is one that nothing beside it takes in.
+priv fn is_kept(c: check.Checker, a: syntax.Ast, id: u32, name: str) -> bool { name == "undefined" || name == "string" || name == "number" || names_param(c, a, id) }
+
+priv fn names_param(c: check.Checker, a: syntax.Ast, id: u32) -> bool { c.b.of[id] != check.NO_SYM && c.b.syms[c.b.of[id]].kind is .TypeParam }
+
+/// The same for `name<args>` at `id`.
+priv fn Writer.units_of_name(mut w: Writer, a: syntax.Ast, id: u32, name: str, args: Vec<u32>) -> u64 {
+    let sym = w.c.b.of[id]
+    if sym == check.NO_SYM || names_param(w.c, a, id) { return if args.len() == 0 { units(name) } else { 1 } }
+    // `Array<U>` is written `U[]`.
+    if w.is_list(sym) && args.len() == 1 { return w.units_of_type(a, args[0]) }
+    let ty = w.c.type_node(a, id)
+    // An alias may stand for something that does not have its name.
+    let is_named = if w.c.b.syms[sym].kind is .Alias { w.c.t.names.lookup(ty) is .Some(own) && own.sym == sym } else { w.c.b.syms[sym].kind is .Interface | .Class }
+    if !is_named { return 1 }
+    // The first of a name counts twice.
+    let count = 2 * (units(name) + 1)
+    for i in args { count += 2 + w.units_of_type(a, i) }
+    count
+}
+
+/// The same for a type in a member or a function. TypeScript repeats its text where that still says it.
+pub fn Writer.units_within(mut w: Writer, a: syntax.Ast, id: u32) -> u64 { if w.names_remade(a, id) { w.units_of_type(a, id) } else { units(a.files[a.file_of(id)].text[a.nodes[id].full..a.nodes[id].end]) } }
+
+priv fn units_of_key(a: syntax.Ast, key: u32) -> u64 {
+    match a.nodes[key].data {
+        .Ident(name) | .Str(name) => units(name) + 1
+        _ => 1
+    }
+}
+
+/// The same for the parameters of a function and what it returns.
+priv fn Writer.units_of_func(mut w: Writer, a: syntax.Ast, func: u32) -> u64 {
+    let .Func { params, ret, .. } = a.nodes[func].data else { return 1 }
+    let count: u64 = 3
+    for p in params {
+        let .Param { name, ty, .. } = a.nodes[p].data else { continue }
+        if a.nodes[name].data is .Ident(text) { count += units(text) + 3 }
+        if ty is .Some(t) { count += w.units_within(a, t) }
+    }
+    if ret is .Some(r) { count += w.units_within(a, r) }
+    count
 }
 
 /// The length of a text as JavaScript has it.

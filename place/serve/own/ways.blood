@@ -1,0 +1,82 @@
+namespace place.serve.own
+
+// How a property gets to Studio: as code, in the model, beside it as an attribute, or as an id.
+
+/// Rojo gives every model this one, and so does `place.files`: only a file has it, no script can read it.
+const PIVOT: str = "NeedsPivotMigration"
+
+/// Whole numbers up to here are doubles too.
+const MOST_WHOLE: i64 = 9007199254740992
+
+/// What Roblox knows of a property that a node has.
+priv struct Facts {
+    /// What it is called today. More than one when it became several.
+    names: Vec<str>
+    /// How its value became one of today, or "" when it is of today.
+    by: str = ""
+    /// Whether a script can assign it. `Attributes`, `Tags` and `Source` have ways of their own.
+    is_assignable: bool = true
+    /// Whether a model file has it.
+    is_stored: bool = true
+}
+
+priv fn facts_of(class: str, name: str, mut data: place.Database) -> Facts {
+    let .Some(known) = data.known(class, name) else { return Facts { names: [name.clone()] } }
+    let f = Facts { names: [known.name.clone()], is_stored: known.moved is .Some(_) || known.written != "" }
+    if known.moved is .Some(how) {
+        f.names = how.to.clone()
+        f.by = how.by.clone()
+    }
+    let first = f.names[0].clone()
+    if first == "Attributes" || first == "Tags" || first == "Source" { return f }
+    if data.described(class, first) is .Some(d) { f.is_assignable = d.access == .ReadWrite || d.access == .Write }
+    f
+}
+
+/// Whether a model cannot hold an instance of `class`, so that a `Folder` stands in for it.
+priv fn needs_stand_in(class: str, mut data: place.Database) -> bool { data.class(class) is .Some(c) && (c.is_service || !c.can_be_created) }
+
+priv enum Way {
+    /// The code of a script.
+    Code
+    /// As it is, in the instance of the model.
+    Model
+    /// As this attribute of `Values`.
+    Value(place.Value)
+    /// A reference to this node, or to none with 0.
+    Ref(u64)
+    /// In the model if there is one, and never spoken of.
+    Unsaid
+    /// Not at all, and why.
+    Lost(str)
+}
+
+priv fn way_of(v: place.Value, f: Facts, stands_in: bool) -> Way {
+    if f.names[0] == "Source" && (v is .String(_) || v is .BinaryString(_)) { return .Code }
+    if v is .Ref(id) { return .Ref(id) }
+    if v is .Content(.Object(id)) { return .Ref(id) }
+    if f.names[0] == PIVOT { return .Unsaid }
+    if f.names[0] == "Attributes" || f.names[0] == "Tags" || (f.is_stored && !stands_in) { return .Model }
+    if !f.is_assignable { return .Lost("no plugin can set it") }
+    let now = if f.by == "" { v.clone() } else { place.migrated(f.by, v) ?? v.clone() }
+    if as_attribute(now) is .Some(a) { .Value(a) } else { .Lost("a ${place.kind_of(v)} cannot get to Studio on its own") }
+}
+
+/// The attribute that a property takes the value of, or none when no attribute can be it.
+priv fn as_attribute(v: place.Value) -> Option<place.Value> {
+    match v {
+        .String(_) | .BinaryString(_) | .Bool(_) | .Float64(_) | .UDim(_) | .UDim2(_) | .BrickColor(_) | .Color3(_) | .Vector2(_) | .Vector3(_)
+        | .CFrame(_) | .NumberSequence(_) | .ColorSequence(_) | .NumberRange(_) | .Rect(_) | .Font(_) => .Some(v.clone())
+        .Float32(x) => .Some(.Float64(x.to_f64()))
+        .Int32(n) => .Some(.Float64(n.to_f64()))
+        .Int64(n) if n <= MOST_WHOLE && n >= -MOST_WHOLE => .Some(.Float64(n.to_f64()))
+        .Enum(n) => .Some(.Float64(n.to_f64()))
+        .EnumItem(e) => .Some(.Float64(e.value.to_f64()))
+        .Color3uint8(c) => .Some(.Color3(place.Vector3 { x: c.r.to_f32() / 255.0, y: c.g.to_f32() / 255.0, z: c.b.to_f32() / 255.0 }))
+        .OptionalCFrame(.Some(c)) => .Some(.CFrame(c))
+        .ContentId(text) => .Some(.String(text.clone()))
+        .Content(.Uri(text)) => .Some(.String(text.clone()))
+        .Content(.None) => .Some(.String(""))
+        _ => .None
+    }
+}
