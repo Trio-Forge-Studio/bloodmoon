@@ -1,0 +1,20 @@
+namespace lint
+
+/// The functions of `@rbxts/compiler-types` that roblox-ts writes itself where they are called. Luau has none by these
+/// names. `assert` is there.
+const WRITTEN_OUT: [str; 4] = ["typeIs", "typeOf", "classIs", "identity"]
+
+/// `(typeIs as (v: unknown, name: string) => boolean)(...)`: roblox-ts knows such a function by its type, and a cast to
+/// another one leaves a call of something that Luau does not have.
+priv fn Look.hidden_macro(mut l: Look, a: syntax.Ast, c: check.Checker, callee: u32) {
+    let cast = bare(a, callee)
+    if !(a.nodes[cast].data is .As { .. }) { return }
+    let at = a.skip_down(cast)
+    let .Ident(name) = a.nodes[at].data else { return }
+    let sym = c.b.of[at]
+    if !WRITTEN_OUT.contains(name) || sym == check.NO_SYM || !is_the_librarys(c, sym) { return }
+    let .Some(own) = type_at(c, a, at) else { return }
+    let .Some(given) = type_at(c, a, cast) else { return }
+    if own == given { return }
+    l.report(a, cast, "Luau has no function $name: roblox-ts only writes one out when it is called without a cast to another type. Take the cast off.", .None)
+}
