@@ -15,7 +15,14 @@ priv struct Blamed {
 /// whether that is why it cannot be named.
 pub fn Writer.report_unnamed(mut w: Writer, a: syntax.Ast, sym: u32) -> bool {
     let s = w.c.b.syms[sym].clone()
-    if s.kind is .TypeParam || s.home != check.NO_SYM || !(w.is_in_function(a, sym) || w.is_private(a, sym)) { return false }
+    if s.kind is .TypeParam { return false }
+    // What is in a namespace is as far away as that.
+    let top = sym
+    while w.c.b.syms[top].home != check.NO_SYM {
+        top = w.c.b.syms[top].home
+        s.name = "${w.c.b.syms[top].name}.${s.name}"
+    }
+    if w.c.b.syms[top].kind is .Module || !(w.is_in_function(a, top) || w.is_private(a, top)) { return false }
     let home = a.file_of(s.decls[0])
     if a.nodes[w.at].data is .ExportDefault(_) | .ExportEquals(_) {
         w.tell(a, w.at, 4082, "Default export of the module has or is using private name '${s.name}'.")
@@ -68,14 +75,25 @@ pub fn Writer.report_local(mut w: Writer, a: syntax.Ast, id: u32) -> bool {
 
 /// Reports that a type is only reached through the packages of another one, by the name `spec`.
 pub fn Writer.report_distant(mut w: Writer, a: syntax.Ast, spec: str) {
-    let name = match a.nodes[w.at].data {
-        .Decl { name, .. } | .PatItem { name, .. } | .Param { name, .. } | .Func { name: .Some(name), .. } => a.text(name).clone()
-        .CField { key, .. } | .CMethod { key, .. } => a.text(key).clone()
-        .ExportDefault(_) => "default"
-        .ExportEquals(_) => "export="
-        _ => { return w.refuse("its type is in a package of another package") }
-    }
+    let .Some(name) = w.inferred_for(a) else { return w.refuse("its type is in a package of another package") }
     w.tell(a, w.at, 2742, "The inferred type of '$name' cannot be named without a reference to '$spec'. This is likely not portable. A type annotation is necessary.")
+}
+
+/// Reports that a type has a `unique symbol` that nothing here can name.
+pub fn Writer.report_symbol(mut w: Writer, a: syntax.Ast) {
+    let .Some(name) = w.inferred_for(a) else { return w.refuse("its type is a symbol of its own") }
+    w.tell(a, w.at, 2527, "The inferred type of '$name' references an inaccessible 'unique symbol' type. A type annotation is necessary.")
+}
+
+/// What the errors about an inferred type call the declaration being written.
+priv fn Writer.inferred_for(w: Writer, a: syntax.Ast) -> Option<str> {
+    match a.nodes[w.at].data {
+        .Decl { name, .. } | .PatItem { name, .. } | .Param { name, .. } | .Func { name: .Some(name), .. } => .Some(a.text(name).clone())
+        .CField { key, .. } | .CMethod { key, .. } => .Some(a.text(key).clone())
+        .ExportDefault(_) => .Some("default")
+        .ExportEquals(_) => .Some("export=")
+        _ => .None
+    }
 }
 
 /// What the errors about the declaration being written say.
