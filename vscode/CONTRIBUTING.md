@@ -28,3 +28,6 @@ A run of the checks by hand tries that on Windows too, and keeps the package bes
 bloodmoon-vscode`.
 
 The build stops when `THIRD_PARTY_NOTICES.md` lacks a package that goes into the bundle.
+
+`README.md` is also the page in the Marketplace. Its pictures are in `images/`, 960 by 600 points at double density, and the page loads them from `main` by
+their whole address, so the package does not carry them. The icon comes from `brand/`.
