@@ -123,6 +123,8 @@ That of an object made with a spread is refused for now. A package's identifiers
 own `flamework.build`. As in the original, what it does not name gets the
 prefix of the first build found above it, going through the files of the program in order and up to four
 folders above each: one around `node_modules` can come before the package's.
+A game still starts all its services then, but `Modding.getDecorators<typeof Service>()` misses those that packages
+bring, such as `Components` of `@flamework/components`. To avoid it, leave no `flamework.build` in a folder above the project.
 
 **Classes.** One that has a Flamework decorator (its type has `_flamework_Decorator`), or
 `@metadata reflect`, on itself or through an interface it implements, gets a static block of
