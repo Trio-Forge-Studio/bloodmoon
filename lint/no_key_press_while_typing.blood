@@ -219,17 +219,25 @@ priv fn Heard.read(mut h: Heard, a: syntax.Ast, mut c: check.Checker, func: u32,
 }
 
 /// Whether the comparison `id` only says for which key nothing happens: `if (key === E) return;` before what other keys do, or
-/// `if (key !== E) act();`.
+/// `if (key !== E) act();`. `KEYS.includes(key)` is one, too.
 priv fn is_left_out(a: syntax.Ast, id: u32) -> bool {
     let at = id
-    while a.nodes[a.parent(at)].data is .Paren(_) | .Binary { op: .And | .Or, .. } { at = a.parent(at) }
+    let is_same = !(a.nodes[id].data is .Binary { op: .Ne, .. })
+    loop {
+        match a.nodes[a.parent(at)].data {
+            .Paren(_) | .Binary { op: .And | .Or, .. } => {}
+            .Unary { op: .Not, .. } => { is_same = !is_same }
+            _ => { break }
+        }
+        at = a.parent(at)
+    }
     let .If { cond, yes, .. } = a.nodes[a.parent(at)].data else { return false }
     if cond != at { return false }
     let only_leaves = match a.nodes[yes].data {
         .Block(stmts) => stmts.all { s => is_bare_return(a, s) }
         _ => is_bare_return(a, yes)
     }
-    if a.nodes[id].data is .Binary { op: .Eq, .. } { only_leaves } else { !only_leaves }
+    is_same == only_leaves
 }
 
 priv fn is_bare_return(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Return { expr: .None } }
@@ -281,7 +289,7 @@ priv fn Heard.follow(mut h: Heard, a: syntax.Ast, mut c: check.Checker, id: u32,
     if a.nodes[bare(a, callee)].data is .Member { object, name, .. } {
         if name == "GetFocusedTextBox" || name == "IsFocused" || name == "IsModifierKeyDown" { h.knows = true }
         if name == "IsKeyDown" && args.len() == 1 && is_here && keys_named(a, mut c, args[0]).any({ n => project.one_of(SHORTCUT_KEYS, n) }) { h.knows = true }
-        if (name == "includes" || name == "indexOf") && args.len() > 0 && is_here && h.is_key(a, c, args[0]) {
+        if (name == "includes" || name == "indexOf") && args.len() > 0 && is_here && h.is_key(a, c, args[0]) && !(name == "includes" && is_left_out(a, id)) {
             for one in listed_in(a, c, object) { h.compare(a, mut c, one) }
         }
     }
