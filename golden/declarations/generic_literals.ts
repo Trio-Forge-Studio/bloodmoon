@@ -48,6 +48,9 @@ declare function met<V>(value: V): V & {};
 export const kept = there(1);
 export let stays = there(true);
 export const maybe = met(flag ? 1 : undefined);
+declare function all<V>(value: V): NonNullable<V>[];
+export const wholes = [all(Side.Left), all(flag ? Side.Left : Side.Right)];
+export const halves = all(state);
 
 // The first branch says more of the type parameter than that it is one, and the other one does not.
 declare function text<V>(value: V): V extends string ? V : 0;

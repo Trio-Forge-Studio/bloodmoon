@@ -34,6 +34,8 @@ export declare function gives(): string;
 export declare const kept: 1;
 export declare let stays: true;
 export declare const maybe: 1;
+export declare const wholes: Side[][];
+export declare const halves: NonNullable<"idle" | "walk">[];
 export declare const texts: readonly [string, 1];
 export declare const first: string;
 export declare const second = 1;
