@@ -275,8 +275,16 @@ jobs:
           done
           NODE_OPTIONS=$HOOK node oracle-flamework/refresh.mjs 2>&1 | tee seven/flamework-refresh.log
           (cd oracle-lint && npm ci && NODE_OPTIONS=$HOOK node refresh.mjs) 2>&1 | tee seven/lint-refresh.log
-          # The rule no-redundant-type-constituents of typescript-eslint ends with an error on 6.0.3, and the rest is not asked then.
-          (cd oracle-lint && NODE_OPTIONS=$HOOK node refresh.mjs $(ls ../golden/lint | grep -E '\.tsx?$' | grep -v fixed | sed -E 's/\.tsx?$//' | awk '$0 > "no-redundant-type-constituents~"')) 2>&1 | tee -a seven/lint-refresh.log
+          # Some rules of typescript-eslint end with an error on 6.0.3, and nothing after them is asked: go on behind each.
+          (cd oracle-lint && for round in 1 2 3 4 5 6 7 8; do
+            at=$(sed -nE 's#^Occurred while linting .*/src/(.*)\.tsx?:.*#\1#p' ../seven/lint-refresh.log | tail -n 1)
+            [ -n "$at" ] || break
+            rest=$(ls ../golden/lint | grep -E '\.tsx?$' | grep -vE '\.fixed\.' | sed -E 's/\.tsx?$//' | LC_ALL=C awk -v at="$at" '$0 > at')
+            [ -n "$rest" ] || break
+            NODE_OPTIONS=$HOOK node refresh.mjs $rest > ../seven/lint-round.log 2>&1 && done=1 || done=0
+            cat ../seven/lint-round.log >> ../seven/lint-refresh.log
+            [ $done = 0 ] || break
+          done)
           git add --intent-to-add golden
           git diff --binary -- golden > seven/golden.patch
           git diff --stat -- golden | tail -n 3
