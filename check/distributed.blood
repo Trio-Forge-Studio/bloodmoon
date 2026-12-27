@@ -1,0 +1,53 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Inside `A extends string ? X : Y`, also in its check and its `extends`, `A` is one member of what was given. Since
+// TypeScript 7.1 it is a type parameter of its own there, with the `A` outside as its bound, so that in
+// `Two<A, B extends A> = A extends string ? Want<A, B> : never` with `Want<X, Y extends X>` nothing says that `B` fits.
+// Only the bounds of type arguments can tell, so the other `A` is made for them alone.
+
+/// The arguments of the reference around `at` that do not fit its bounds once the type parameters distributed there are
+/// types of their own: what is given for the parameter `i`, whose bound is `limit`, and what is wanted.
+pub fn Checker.misfits_distributed(mut c: Checker, a: syntax.Ast, at: u32, formal: Vec<u32>, actual: Vec<u32>, known: Vec<u32>, i: u64, limit: u32) -> Option<(u32, u32)> {
+    // A bound that goes by no other argument has none of them in it.
+    if !c.t.mentions(limit, formal) { return .None }
+    let from = c.distributed_at(a, at)
+    if from.len() == 0 { return .None }
+    let to = [c.one_member(p) for p in from]
+    let given = c.subst(a, known[i], from, to)
+    let wanted = c.subst(a, limit, formal, c.subst_all(a, actual, from, to))
+    if c.assignable(a, given, wanted) { .None } else { .Some((c.subst(a, actual[i], from, to), wanted)) }
+}
+
+/// The type parameters that a conditional type around `at` distributes over: TypeScript's `isInDistributiveContext`.
+priv fn Checker.distributed_at(mut c: Checker, a: syntax.Ast, at: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let up = at
+    while up != 0 {
+        if a.nodes[up].data is .TCond { check, .. } && c.is_bare_param(a, check) {
+            let ty = c.cond_root(a, up).check
+            if c.t.kinds[ty] is .Param { .. } && !out.contains(ty) { out.push(ty) }
+        }
+        up = a.parent(up)
+    }
+    out
+}
+
+/// Whether a type node is nothing but the name of a type parameter.
+priv fn Checker.is_bare_param(c: Checker, a: syntax.Ast, node: u32) -> bool {
+    let .TName { args, .. } = a.nodes[node].data else { return false }
+    let sym = c.b.of[node]
+    args.len() == 0 && sym != NO_SYM && c.b.syms[sym].kind is .TypeParam
+}
+
+/// The type parameter that stands for one member of what `param` was given.
+priv fn Checker.one_member(mut c: Checker, param: u32) -> u32 {
+    let .Param { sym, name, .. } = c.t.kinds[param].clone() else { return param }
+    c.t.twin_param(sym, name, "^$param", param)
+}
+
+/// The type parameter that `ty` is one member of.
+pub fn Checker.member_of_param(c: Checker, ty: u32) -> Option<u32> {
+    let .Param { sym, bound: .By(b), .. } = c.t.kinds[ty] else { return .None }
+    if c.t.kinds[b] is .Param { sym: whole, .. } && whole == sym { .Some(b) } else { .None }
+}
