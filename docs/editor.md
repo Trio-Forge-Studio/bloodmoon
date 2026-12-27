@@ -61,14 +61,14 @@ Goals, on the medium game of `benchmark/` (594 files) and the large one (2,401):
 the second in 100 and 200 ms after the pause. In watch mode an edited leaf takes about half a second on the large one, but
 that is a whole build: it looks at every file, checks where everything goes in Roblox and writes.
 
-Measured with the first piece, over 15 files of each game, three keys in each, on a machine that others used too. The second
+Measured with the first two pieces, over 13 files of each game, three keys in each, on a machine that others used too. The second
 answer is counted from the key, with the pause of 150 ms in it.
 
 | Game | First answer | Second answer | Memory |
 |---|---|---|---|
-| Small, 195 files | 3 ms, 13 at most | 201 ms, 240 at most | 85 MiB |
-| Medium, 594 files | 3 ms, 5 at most | 203 ms, 227 at most | 92 MiB |
-| Large, 2,401 files | 2 ms, 3 at most | 211 ms, 230 at most | 107 MiB |
+| Small, 195 files | 3 ms, 34 at most | 210 ms, 211 at most | 77 MiB |
+| Medium, 594 files | 2 ms, 9 at most | 192 ms, 261 at most | 73 MiB |
+| Large, 2,401 files | 4 ms, 5 at most | 200 ms, 201 at most | 119 MiB |
 
 What the server settles on has to be what `bloodmoon lint --json` says of the same texts. It was, for some files of each of
 these games and of 88 public projects, and after random edits to open documents that were not saved.
@@ -76,7 +76,7 @@ these games and of 88 public projects, and after random edits to open documents 
 ## Memory
 
 The server keeps, for each project with an open file, the declarations of its packages and the trees of the files that open
-ones reach. That is a part of what watch mode keeps, about 260 MiB on the large game: the server takes 107 there. Checkers
+ones reach. That is a part of what watch mode keeps, about 260 MiB on the large game: the server takes 119 there. Checkers
 are not kept between answers. A project with no open file is let go after a few minutes.
 
 ## Safety
