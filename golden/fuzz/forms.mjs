@@ -11,7 +11,7 @@
 //   --save FILE  writes each case that differs there, with both answers, as JSON
 //   --all        also those refused in other words
 //   --list       names the cases, compiles nothing
-//   --check      exit with 1 when any gives other Luau, or is taken and should not be
+//   --check      exit with 1 when one gives other Luau, or only one of the two refuses it
 // $BLOODMOON is the binary, or ./bloodmoon.exe.
 import fs from "node:fs";
 import path from "node:path";
@@ -73,11 +73,21 @@ const TITLES = {
 	refused: "Bloodmoon refuses it, and roblox-ts does not",
 	place: "both refuse it, for another reason or at another place",
 };
+/**
+ * What is known to differ, and stays so. `c` is the case, `x` the answer of roblox-ts, `y` that of
+ * Bloodmoon.
+ */
+const KNOWN = [
+	["a rest parameter in a generator, which roblox-ts makes Luau of that does not load", (c, x, y) => x.code !== undefined && /rest parameters in a generator/.test(y.refused ?? "")],
+	["a value nobody asks for in the head of a `for`, where roblox-ts crashes", (c, x, y) => /Cannot render None/.test(x.crash ?? "") && y.code !== undefined && !y.code.includes("= ()")],
+	["a name for a value of a namespace, taken as a type in another file", (c, x) => /^imports: import =; /.test(c.name) && x.problems?.every(p => p.code === 2749)],
+];
 /** Files that some cases need beside them. */
 const SHARED = { "shared.ts": "export const sent = 1;\n" };
 const ELEMENTS = { "elements.d.ts": "declare namespace JSX {\ninterface Element { made: true }\ninterface ElementChildrenAttribute { children: unknown }\ninterface IntrinsicElements { [name: string]: any }\n}\n" };
 const found = Object.fromEntries(Object.keys(TITLES).map(k => [k, new Map()]));
 const say = (kind, key, c) => found[kind].set(key, [...(found[kind].get(key) ?? []), c]);
+const knowns = new Map();
 let taken = 0;
 const flat = text => text.replace(/\s+/g, " ").trim();
 const blunt = text => flat(text).replace(/'[^']*'/g, "'…'").slice(0, 200);
@@ -120,6 +130,8 @@ for (const group of groups) {
 		c.theirs = x.code ?? (x.crash ? `crash: ${x.crash}` : x.problems.map(p => `${p.code} ${flat(p.text)}`).join("\n"));
 		c.ours = y.code ?? y.refused ?? y.crash;
 		if (x.code !== undefined) taken++;
+		const known = KNOWN.find(([, is]) => is(c, x, y));
+		if (known && (x.code === undefined) !== (y.code === undefined)) return knowns.set(known[0], (knowns.get(known[0]) ?? 0) + 1);
 		if (y.crash !== undefined) return say("crash", y.crash.split("\n")[0].slice(0, 200), c);
 		if (x.code !== undefined && y.code !== undefined) {
 			if (x.code !== y.code) say("luau", difference(x.code, y.code), c);
@@ -144,6 +156,7 @@ for (const kind of Object.keys(TITLES)) {
 	}
 }
 if (values.save) fs.writeFileSync(values.save, JSON.stringify(Object.keys(TITLES).flatMap(kind => [...found[kind]].flatMap(([key, who]) => who.map(c => ({ kind, key, ...c }))))));
+for (const [why, n] of knowns) console.log(`\nknown, ${n}x: ${why}`);
 const count = kind => [...found[kind].values()].reduce((n, who) => n + who.length, 0);
 console.log(`\n${chosen.length} cases, ${taken} that roblox-ts takes; ${Object.keys(TITLES).map(k => `${k} ${count(k)}`).join(", ")}`);
-if (values.check && count("crash") + count("luau") + count("taken") > 0) process.exitCode = 1;
+if (values.check && count("crash") + count("luau") + count("taken") + count("refused") > 0) process.exitCode = 1;
