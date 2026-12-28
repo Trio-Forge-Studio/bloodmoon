@@ -1,0 +1,186 @@
+namespace lower
+
+// `continue` in a `switch`, which is a loop of its own in Luau: `continue` there would only leave the `switch`, as roblox-ts
+// has it. It does where nothing comes after the `switch`. Else the `switch` is written without a loop, or a flag says after
+// it that the loop around goes on.
+
+/// Goes on with the loop around `id`, a `continue` or a statement that has one in it.
+pub fn Lower.go_on(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
+    let at = a.parent(id)
+    loop {
+        match a.nodes[at].data {
+            .Try { .. } => {
+                l.mark(TryUses { continues: true })
+                return [.Return([l.ts(id, "TRY_CONTINUE")])]
+            }
+            .Switch { .. } => {
+                if !l.chains.contains(at) {
+                    if ends_turn(a, at) { return [.Continue] }
+                    let flag = l.leaving.lookup(at) ?? l.temp("continue")
+                    l.leaving.insert(at, flag.clone())
+                    return [.Assign { target: move flag, op: "=", value: .True }, .Break]
+                }
+            }
+            .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } | .File(_) => {
+                // What the loop does before each turn.
+                let out = l.finishers.lookup(at) ?? []
+                out.push(.Continue)
+                return out
+            }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+}
+
+/// Puts the loop that `switch` `id` has become into `done`, and after it what the flag of a `continue` in it asks for.
+pub fn Lower.close_switch(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.Stmt>, id: u32, move body: Vec<luau.Stmt>) {
+    let flag = l.leaving.lookup(id)
+    if flag is .Some(f) { done.push(.Local { names: [f.clone()], values: [.False] }) }
+    done.push(.Repeat { body: move body, cond: .True })
+    if flag is .Some(f) { done.push(.If { cond: f.clone(), yes: l.go_on(a, id), no: [], chained: false }) }
+}
+
+/// Whether the turn of the loop around `id` is over once `id` is.
+priv fn ends_turn(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        let next: Option<u32> = .None
+        match a.nodes[up].data {
+            .Block(stmts) => { next = after(a, stmts, at) }
+            .Case { stmts, .. } => { next = after(a, stmts, at) }
+            .If { .. } | .Catch { .. } => {}
+            // An error that waits for the end of a `finally` goes on after it, but not after a `continue` in it.
+            .Try { last, .. } => { if last == .Some(at) { return false } }
+            .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } => { return true }
+            _ => { return false }
+        }
+        if next is .Some(n) {
+            if a.nodes[n].data is .Continue { return true }
+            if !(a.nodes[n].data is .Break) { return false }
+            at = a.parent(n)
+            while !(a.nodes[at].data is .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } | .Switch { .. } | .File(_)) { at = a.parent(at) }
+            if !(a.nodes[at].data is .Switch { .. }) { return false }
+        } else if a.nodes[up].data is .Case { .. } {
+            at = a.parent(up)
+            let .Switch { cases, .. } = a.nodes[at].data else { return false }
+            if cases[cases.len() - 1] != up { return false }
+        } else {
+            at = up
+        }
+    }
+}
+
+/// The statement of `stmts` that comes after `id`.
+priv fn after(a: syntax.Ast, stmts: Vec<u32>, id: u32) -> Option<u32> {
+    let is_past = false
+    for s in stmts {
+        if is_past && !(a.nodes[s].data is .Empty) { return .Some(s) }
+        if s == id { is_past = true }
+    }
+    .None
+}
+
+// ---- Without a loop ----
+
+/// Whether `label` is written out: nothing it needs, and nothing changes it.
+pub fn is_plain_label(a: syntax.Ast, label: u32) -> bool { a.nodes[a.skip_down(label)].data is .Str(_) | .TplText(_) | .Num(_) | .True | .False }
+
+/// Whether `id` has a `break` for a `switch` around it or, without `is_break`, a `continue` for a loop around it.
+pub fn jumps(a: syntax.Ast, id: u32, is_break: bool) -> bool {
+    match a.nodes[id].data {
+        .Break => { return is_break }
+        .Continue => { return !is_break }
+        .Switch { .. } => { if is_break { return false } }
+        .Block(_) | .Case { .. } | .If { .. } | .Try { .. } | .Catch { .. } => {}
+        _ => { return false }
+    }
+    for kid in a.children(id) {
+        if jumps(a, kid, is_break) { return true }
+    }
+    false
+}
+
+/// The statements of a clause, and the node they stand in.
+priv fn clause_body(a: syntax.Ast, clause: u32) -> (u32, Vec<u32>) {
+    let .Case { stmts, .. } = a.nodes[clause].data else { return (clause, []) }
+    let real: Vec<u32> = []
+    for s in stmts {
+        if !(a.nodes[s].data is .Empty) { real.push(s) }
+    }
+    if real.len() != 1 { return (clause, real) }
+    let .Block(inner) = a.nodes[real[0]].data else { return (clause, real) }
+    let own: Vec<u32> = []
+    for s in inner {
+        if !(a.nodes[s].data is .Empty) { own.push(s) }
+    }
+    (real[0], own)
+}
+
+/// Whether `switch` `id` has a `continue` that a loop would keep, and can be an `if` with an `elseif` for each case: no clause
+/// falls into another but an empty one, and none has a `break` before its end.
+pub fn Lower.is_chain(l: Lower, a: syntax.Ast, id: u32, cases: Vec<u32>) -> bool {
+    if !jumps(a, id, false) || ends_turn(a, id) { return false }
+    let has_label = false
+    for i in 0..cases.len() {
+        let .Case { cond, .. } = a.nodes[cases[i]].data else { return false }
+        let is_last = i + 1 == cases.len()
+        if cond is .Some(label) {
+            has_label = true
+            let bare = a.skip_down(label)
+            if a.nodes[bare].data is .Unary { op: .Minus, expr } { bare = expr }
+            if !is_plain_label(a, bare) && !l.is_const_name(a, bare) && !l.is_enum_read(a, bare) { return false }
+        } else if !is_last {
+            return false
+        }
+        let own = clause_body(a, cases[i]).1
+        for n in 0..own.len() {
+            let is_end = n + 1 == own.len()
+            if is_end && !is_last && !(a.nodes[own[n]].data is .Break | .Continue | .Return(_) | .Throw(_)) { return false }
+            if !(is_end && a.nodes[own[n]].data is .Break) && jumps(a, own[n], true) { return false }
+        }
+    }
+    has_label
+}
+
+/// The `switch` `id`, which `is_chain`, as an `if`.
+pub fn Lower.chain_of_cases(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut done: Vec<luau.Stmt>, id: u32, subject: luau.Expr, cases: Vec<u32>) {
+    let _ = l.chains.insert(id)
+    let shared: Vec<luau.Stmt> = []
+    let tests: Vec<luau.Expr> = []
+    let bodies: Vec<Vec<luau.Stmt>> = []
+    let rest: Vec<luau.Stmt> = []
+    // The labels of the empty clauses before this one.
+    let asked: Vec<luau.Expr> = []
+    for i in 0..cases.len() {
+        let .Case { cond, .. } = a.nodes[cases[i]].data else { continue }
+        if cond is .Some(label) {
+            let wanted = l.expr(a, mut out, label)
+            asked.push(luau.binary(subject.clone(), "==", move wanted))
+        }
+        let (block, own) = clause_body(a, cases[i])
+        if own.len() == 0 { continue }
+        if a.nodes[own[own.len() - 1]].data is .Break { own.truncate(own.len() - 1) }
+        let body = l.statements(a, block, own)
+        l.push_hoists(mut shared, cases[i])
+        if cond is .None {
+            rest = move body
+        } else {
+            tests.push(luau.chain(std.mem.take(mut asked), "or"))
+            bodies.push(move body)
+        }
+    }
+    let i = tests.len()
+    while i > 0 {
+        i -= 1
+        let is_alone = i + 1 == tests.len()
+        rest = [.If { cond: tests[i].clone(), yes: bodies[i].clone(), no: move rest, chained: !is_alone }]
+    }
+    if shared.len() == 0 {
+        done.append_move(move rest)
+        return
+    }
+    shared.append_move(move rest)
+    done.push(.Do(move shared))
+}

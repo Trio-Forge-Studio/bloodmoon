@@ -26,6 +26,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { diagnose } from "../oracle/diagnose.mjs";
+import { reasons } from "./ours.mjs";
 
 const TAG = "v5.9.3";
 const here = import.meta.dirname;
@@ -270,9 +271,10 @@ if (checking) {
 	const known = new Map();
 	for (const line of fs.readFileSync(path.join(here, "typescript-known.txt"), "utf8").split(/\r?\n/)) {
 		if (line.trim() === "" || line.startsWith("#")) continue;
-		const [, name, was, is] = /^(\S+) +(\w+) -> (\w+) +\S/.exec(line) ?? [];
+		const [, name, was, is, why] = /^(\S+) +(\w+) -> (\w+) +(\S+)/.exec(line) ?? [];
 		if (!name || rank(was) < 0 || rank(is) <= rank(was)) wrong.push(`${line}\n    is not NAME  WAS -> IS  WHY, with IS worse than WAS`);
-		else if (rank(is) >= rank("luau")) wrong.push(`${line}\n    different Luau and a crash have no excuse`);
+		else if (is === "luau" && !reasons().has(why.replace(/:$/, ""))) wrong.push(`${line}\n    different Luau needs a reason that begins with a fixture of golden/ours.txt: \`NAME.ts: WHY\``);
+		else if (rank(is) > rank("luau")) wrong.push(`${line}\n    a crash has no excuse`);
 		else if (!now[name]) wrong.push(`${line}\n    there is no such test`);
 		else if (known.has(name)) wrong.push(`${line}\n    has a line already`);
 		else if (rank(now[name]) <= rank(was)) wrong.push(`${line}\n    is ${now[name]} again: take the line out`);

@@ -12,7 +12,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import zlib from "node:zlib";
 import { execFileSync } from "node:child_process";
-import { BENCH, STACKS } from "./assemble.mjs";
+import { BENCH, STACKS, stackDir } from "./assemble.mjs";
 
 const WINDOWS = process.platform === "win32";
 
@@ -30,8 +30,9 @@ export function referenceName(c, dir) {
 	const h = crypto.createHash("sha256");
 	const add = (name, bytes) => h.update(`${name}\0${bytes.length}\0`).update(bytes);
 	const { args } = c.build(dir);
-	add("made by", Buffer.from(JSON.stringify([1, c.id, c.version(), args.map(a => a.replaceAll(dir, "PROJECT").replaceAll(BENCH, "BENCH"))])));
-	for (const lock of ["package-lock.json", "node_modules/.package-lock.json"]) add(lock, fs.readFileSync(path.join(STACKS, c.stack, lock)));
+	// A stack has the same name wherever it lies.
+	add("made by", Buffer.from(JSON.stringify([1, c.id, c.version(), args.map(a => a.replaceAll(dir, "PROJECT").replaceAll(stackDir(c.stack), path.join(STACKS, c.stack)).replaceAll(BENCH, "BENCH"))])));
+	for (const lock of ["package-lock.json", "node_modules/.package-lock.json"]) add(lock, fs.readFileSync(path.join(stackDir(c.stack), lock)));
 	const walk = (at, rel) => {
 		for (const entry of fs.readdirSync(at, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
 			const r = rel ? `${rel}/${entry.name}` : entry.name;

@@ -7,6 +7,15 @@ export const BENCH = path.resolve(import.meta.dirname, "..");
 export const GAME = path.join(BENCH, "game");
 export const STACKS = path.join(BENCH, "stacks");
 
+/** The stacks that compilers from a file bring (`addCompilers` in lib/compilers.mjs): `{ dir, tsconfig }` by name. */
+const brought = new Map();
+export const addStack = (name, stack) => {
+	if (brought.has(name) || fs.existsSync(path.join(STACKS, name))) throw new Error(`the stack ${name} is there already`);
+	brought.set(name, stack);
+};
+/** The folder of a stack: its package.json, its lockfile and its node_modules. */
+export const stackDir = name => brought.get(name)?.dir ?? path.join(STACKS, name);
+
 /**
  * The variants of the game. Each is `game/src` with layers over it:
  *
@@ -76,15 +85,14 @@ export function toFlameworkV2(text) {
 
 export function tsconfig(stack, variant) {
 	const flamework = VARIANTS[variant].flamework;
-	const ts7 = stack === "ts7";
 	const options = {
 		allowSyntheticDefaultImports: true,
-		downlevelIteration: ts7 ? undefined : true,
+		downlevelIteration: true,
 		jsx: "react",
 		jsxFactory: "React.createElement",
 		jsxFragmentFactory: "React.Fragment",
-		module: ts7 ? "preserve" : "commonjs",
-		moduleResolution: ts7 ? "bundler" : "Node",
+		module: "commonjs",
+		moduleResolution: "Node",
 		noLib: true,
 		resolveJsonModule: true,
 		experimentalDecorators: true,
@@ -93,7 +101,6 @@ export function tsconfig(stack, variant) {
 		strict: true,
 		target: "ESNext",
 		typeRoots: ["node_modules/@rbxts", ...(flamework === "v1" ? ["node_modules/@flamework"] : []), ...(flamework === "v2" ? ["node_modules/@flamework-experimental"] : [])],
-		types: ts7 ? ["types", "compiler-types"] : undefined,
 		rootDir: "src",
 		outDir: "out",
 		incremental: true,
@@ -104,6 +111,8 @@ export function tsconfig(stack, variant) {
 				: flamework === "v2"
 					? [{ transform: "@flamework-experimental/transformer" }]
 					: undefined,
+		// What a stack that was brought wants otherwise. An option it sets to undefined is left out.
+		...brought.get(stack)?.tsconfig,
 	};
 	for (const key of Object.keys(options)) if (options[key] === undefined) delete options[key];
 	return { compilerOptions: options, include: ["src"] };
@@ -201,7 +210,7 @@ export function linkTree(from, to) {
  * A project folder: `dir/src`, `tsconfig.json`, `default.project.json`, `package.json` and
  * `node_modules`, hard-linked from the stack's (or from `modules`) so that nothing is copied twice.
  */
-export function assemble({ dir, stack, variant, generated, modules: from = path.join(STACKS, stack, "node_modules") }) {
+export function assemble({ dir, stack, variant, generated, modules: from = path.join(stackDir(stack), "node_modules") }) {
 	fs.mkdirSync(dir, { recursive: true });
 	writeSource(dir, variant, generated);
 	const project = rojoProject(variant);
@@ -209,7 +218,7 @@ export function assemble({ dir, stack, variant, generated, modules: from = path.
 	fs.writeFileSync(path.join(dir, "default.project.json"), JSON.stringify(project, null, "\t") + "\n");
 	fs.writeFileSync(path.join(dir, "tsconfig.json"), JSON.stringify(tsconfig(stack, variant), null, "\t") + "\n");
 	// One package name for every stack: Flamework puts it in its identifiers.
-	const pkg = JSON.parse(fs.readFileSync(path.join(STACKS, stack, "package.json"), "utf8"));
+	const pkg = JSON.parse(fs.readFileSync(path.join(stackDir(stack), "package.json"), "utf8"));
 	fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ ...pkg, name: "benchmark-game", description: undefined }, null, "\t") + "\n");
 	writeFlameworkBuild(dir, stack, variant, from);
 	const modules = path.join(dir, "node_modules");
@@ -226,12 +235,12 @@ const FLAMEWORK_SALT = "b1oodm00n".repeat(15).slice(0, 128);
  * Flamework keeps a random salt in `flamework.build` and makes one when the file is missing. Every
  * project starts from the same file instead, so that ids compare across compilers and builds.
  */
-export function writeFlameworkBuild(dir, stack, variant, modules = path.join(STACKS, stack, "node_modules")) {
+export function writeFlameworkBuild(dir, stack, variant, modules = path.join(stackDir(stack), "node_modules")) {
 	const at = path.join(dir, "flamework.build");
 	const transformer = { "flamework-v1": "rbxts-transformer-flamework", "flamework-v2": "@flamework-experimental/transformer" }[variant];
 	if (!transformer) return fs.rmSync(at, { force: true });
 	const manifest = path.join(modules, transformer, "package.json");
-	// flamework-rs has the transformer compiled in, of the same version as the runtime it pairs with.
+	// A stack without the transformer: the version is that of the runtime.
 	const runtime = path.join(modules, "@flamework-experimental/core/package.json");
 	const version = JSON.parse(fs.readFileSync(fs.existsSync(manifest) ? manifest : runtime, "utf8")).version;
 	fs.writeFileSync(at, JSON.stringify({ version: 1, flameworkVersion: version, identifiers: {}, salt: FLAMEWORK_SALT }, null, "\t"));
