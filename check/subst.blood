@@ -236,6 +236,8 @@ pub struct Ops {
     /// they were made of.
     pub self_asked: Vec<u64> = []
     pub lost_returns: Set<str> = Set.new()
+    /// What is being put into arrays, tuples and references of an alias, by the keys of [[Ops.made]].
+    pub rounds: Vec<u64> = []
     pub depth: u64 = 0
     pub count: u64 = 0
     pub woven: Woven = Woven {}
@@ -274,7 +276,7 @@ pub fn Checker.subst(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, a
     let before = c.stir()
     c.ops.depth += 1
     c.ops.count += 1
-    let out = c.subst_kind(a, id, params, args)
+    let out = c.subst_round(a, id, params, args, key)
     out = c.keep_alias(a, id, out, params, args)
     c.ops.depth -= 1
     if c.is_calm(before) {
@@ -311,7 +313,7 @@ test "types and parameters with numbers near each other have keys of their own" 
     }
 }
 
-priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
+pub fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
     if c.t.delayed.lookup(id) is .Some(held) { return c.delay(a, held.0, c.subst_all(a, held.1, params, args)) }
     if c.t.known(id) is .Some(known) { return c.subst_known(a, known, params, args) }
     let kind = c.t.kinds[id].clone()
@@ -811,8 +813,11 @@ priv fn Checker.fill_one(mut c: Checker, a: syntax.Ast, id: u32) {
     let depth = c.ops.depth
     c.ops.depth = 0
     c.ops.nested += 1
+    // What is being made already asked for this one, whose elements are to be made now.
+    let rounds = std.mem.replace(mut c.ops.rounds, [])
     let raw = c.direct_type(a, held.0)
     let ty = c.subst(a, raw, c.outer_params(a, held.0), held.1)
+    c.ops.rounds = move rounds
     c.ops.nested -= 1
     c.ops.depth = depth
     c.t.kinds[id] = c.t.kinds[ty].clone()
