@@ -72,6 +72,7 @@ export const pages = [
 			page("Promises and errors", "language/promises", "`async`, `await`, `try`"),
 			page("Files and imports", "language/imports", "Modules, services, packages"),
 			page("Roblox types", "language/roblox", "Instances, events, `Vector3`"),
+			page("Differences from JavaScript", "language/differences", "What does something else in Roblox"),
 		],
 	},
 	{
@@ -91,10 +92,10 @@ export const pages = [
 		],
 	},
 	{
-		label: "Compatibility",
-		about: "What is the same, and what is missing.",
+		label: "What works",
+		about: "What to rely on, and what is missing.",
 		items: [
-			page("With roblox-ts", "compatibility", "What matches, and what differs"),
+			page("What you can rely on", "compatibility", "Packages, Flamework, and how we test"),
 			page("Limits", "limits", "What does not work yet"),
 			page("Speed", "speed", "Benchmarks and method"),
 		],
