@@ -394,6 +394,7 @@ says what to write.
 | `bloodmoon/no-key-press-while-typing` | warn | yes | |
 | `bloodmoon/no-missed-players` | off | yes | |
 | `bloodmoon/no-random-past-end` | warn | yes | |
+| `bloodmoon/no-server-only` | warn | yes | |
 | `bloodmoon/no-stale-character` | warn | yes | |
 | `bloodmoon/no-tree-walk-each-frame` | warn | yes | |
 | `bloodmoon/no-uncleared-player-map` | warn | yes | |
@@ -498,6 +499,31 @@ Nothing is said of:
 
 There is no fix. `math.random(0, -1)` is an error, so with an empty array the right line fails where the wrong one gave `undefined`.
 Check for an empty array first if there can be one.
+
+### `bloodmoon/no-server-only`
+
+```ts
+// In StarterPlayerScripts
+import { ServerStorage } from "@rbxts/services"; // reported
+
+const maps = ServerStorage.WaitForChild("Maps"); // waits forever
+```
+
+What is in `ServerStorage` and `ServerScriptService` never gets to a player: Roblox does not
+[replicate](https://create.roblox.com/docs/reference/engine/classes/ServerStorage) it. A script of the player can ask for the service, but finds nothing in it.
+What both sides need belongs in `ReplicatedStorage`.
+
+The rule looks at files that only players run, going by your Rojo project:
+
+- those in `StarterPlayerScripts`, `StarterGui` and `ReplicatedFirst`;
+- in `StarterPack` and `StarterCharacterScripts`, each `.client.ts`. The server runs scripts there, too, and they may load the modules beside them;
+- any other module that these files import and no other file does. This is only known when you run `bloodmoon lint`: an editor does not see
+  every file that imports the one you have open.
+
+A `.server.ts` runs on the server wherever it is, so nothing is said of it or of what it imports. An import that only takes types does not count.
+
+It reports each `game.GetService("ServerStorage")`, `game.ServerStorage` and import from `@rbxts/services` once, and not each use. It is quiet where the
+code asks for the side first: inside `if (RunService.IsServer())`, after `if (!RunService.IsServer()) return;` or after an `assert` of it.
 
 ### `bloodmoon/no-stale-character`
 
