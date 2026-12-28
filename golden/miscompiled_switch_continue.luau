@@ -8,14 +8,11 @@ local tell = function(shape)
 	said = {}
 end
 for _, n in { 0, 1 } do
-	repeat
-		if n == 0 then
-			continue
-		end
-		if n == 1 then
-			table.insert(said, "one")
-		end
-	until true
+	if n == 0 then
+		continue
+	elseif n == 1 then
+		table.insert(said, "one")
+	end
 	table.insert(said, `after {n}`)
 end
 tell("for of")
@@ -32,12 +29,11 @@ do
 		if not (i < 4) then
 			break
 		end
-		repeat
-			if i == 1 then
-				i += 1
-				continue
-			end
-		until true
+		if i == 1 then
+			i += 1
+			_i = i
+			continue
+		end
 		table.insert(said, `after {i}`)
 		_i = i
 	end
@@ -46,48 +42,48 @@ tell("for")
 local left = 3
 while left > 0 do
 	left -= 1
-	repeat
-		if left == 1 then
-			continue
-		end
-	until true
+	if left == 1 then
+		continue
+	end
 	table.insert(said, `after {left}`)
 end
 tell("while")
 repeat
 	do
 		left += 1
-		repeat
-			if left == 1 then
-				continue
-			end
+		if left == 1 then
+			continue
+		else
 			table.insert(said, "other")
-		until true
+		end
 		table.insert(said, `after {left}`)
 	end
 until not (left < 3)
 tell("do")
 for _, n in { 0, 1, 2 } do
+	local _continue = false
 	repeat
 		if n == 0 then
 			table.insert(said, "zero")
 		end
 		local _exp = n + 1
-		repeat
-			if _exp == 1 then
-				continue
-			end
-			if _exp == 2 then
-				break
-			end
+		if _exp == 1 then
+			_continue = true
+			break
+		elseif _exp == 2 then
+		else
 			table.insert(said, "inner")
-		until true
+		end
 		table.insert(said, `between {n}`)
 	until true
+	if _continue then
+		continue
+	end
 	table.insert(said, `after {n}`)
 end
 tell("switch in a switch")
 for _, n in { 0, 1, 2 } do
+	local _continue = false
 	repeat
 		local _fallthrough = false
 		if n == 0 then
@@ -97,7 +93,8 @@ for _, n in { 0, 1, 2 } do
 				table.insert(said, "finally")
 			end)
 			if _exitType then
-				continue
+				_continue = true
+				break
 			end
 			_fallthrough = true
 		end
@@ -110,40 +107,38 @@ for _, n in { 0, 1, 2 } do
 				return TS.TRY_CONTINUE
 			end)
 			if _exitType then
-				continue
+				_continue = true
+				break
 			end
 		end
 	until true
+	if _continue then
+		continue
+	end
 	table.insert(said, `after {n}`)
 end
 tell("behind try")
 for _, n in { 0, 1, 2 } do
-	repeat
-		if n == 0 then
-			for _1, m in { 0, 1 } do
-				if m == 0 then
-					continue
-				end
-				table.insert(said, `inner {m}`)
-			end
-			break
-		end
-		if n == 1 then
-			if left > 0 then
+	if n == 0 then
+		for _1, m in { 0, 1 } do
+			if m == 0 then
 				continue
 			end
+			table.insert(said, `inner {m}`)
 		end
-	until true
+	elseif n == 1 then
+		if left > 0 then
+			continue
+		end
+	end
 	table.insert(said, `after {n}`)
 end
 tell("in an if, beside a loop of its own")
 for _, n in { 0, 1 } do
 	for _1, m in { 0, 1 } do
-		repeat
-			if m == 0 then
-				continue
-			end
-		until true
+		if m == 0 then
+			continue
+		end
 		table.insert(said, `{n}{m}`)
 	end
 end

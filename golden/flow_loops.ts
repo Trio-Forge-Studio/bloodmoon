@@ -72,7 +72,7 @@ export function i(s: string | undefined, o: { a?: string; b: { c?: number } }) {
 	s = "x";
 	o.a = "y";
 	o.b.c = 1;
-	for (const x of [1, 2]) {
+	for (const x of [1, 2, 8]) {
 		if (x > 1) { switch (x) { case 8: s = undefined; continue; case 9: break; } }
 		if (o.a) print(o.a.size());
 		(() => { o.b.c = undefined; })();
