@@ -44,7 +44,6 @@ Without an error in the game:
 | `lost-exports` | An export is missing or keeps an old value, such as an exported `let` under two names | `miscompiled_exports`, `exports_let`, `tuples_order`, `namespaces_exports_lost`, `import_alias_rivals`, `upstream_exports`, `namespaces_exports` |
 | `component-as-text` | `<_Host />` and `<é />` are taken for elements of Roblox | `jsx_elements`, `jsx_letters` |
 | `generator-not-closed` | A generator that is not gone through to its end stays where it was: what its `finally` holds never runs. So it is after a `break`, a `return` or an error in a loop, and after an array pattern | `generator_not_closed` |
-| `lost-try-return` | A function that a `try` or its `catch` returns as it stands, `return () => n`, doesn't come back: the caller gets nothing. With anything around it, `return { f: () => n }`, it does | `miscompiled_try_return`, `fuzz_places`, `upstream_try` |
 | `default-not-last` | No clause below a `default` is reached, and the `default` doesn't fall into the next one | `miscompiled_default`, `upstream_switch` |
 | `case-scope` | A `case` doesn't see what another `case` declares. A function, a class or an enum stops with an error. A variable that a function reads before its line, or that has the name of what is switched over or of one outside, is taken for another one, without a word | `miscompiled_switch_variables`, `miscompiled_switch`, `upstream_switch` |
 | `loop-head-closure` | A function in the head of a `for` reads a variable that the head declares after it, and finds nothing | `miscompiled_loop_heads` |
