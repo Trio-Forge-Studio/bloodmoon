@@ -22,6 +22,7 @@
 - **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
   `Position` or an `Orientation` in the project stood at the origin, as it does with `rojo build`. Now it gets the `CFrame` that they
   mean, and so does an attachment. With a `CFrame` in the project nothing changes, and `serve` was right before.
+- The same in `bloodmoon test`: a test can read the `CFrame` or the `Position` of a part whose `Position` the project sets. It was an error.
 - The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
 
 ## 0.1.0-alpha.9
