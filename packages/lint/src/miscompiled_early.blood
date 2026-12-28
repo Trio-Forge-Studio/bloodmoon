@@ -47,17 +47,40 @@ priv fn body_of(a: syntax.Ast, c: check.Checker, sym: u32) -> Option<u32> {
 /// list, and in no function in there.
 priv fn runs_before(a: syntax.Ast, c: check.Checker, id: u32, decl: u32) -> bool {
     let list = a.parent(decl)
-    if !a.within(id, list) || a.nodes[id].start >= a.nodes[decl].start || serves_others(a, c, decl) { return false }
+    if !a.within(id, list) || a.nodes[id].start >= a.nodes[decl].start { return false }
     let at = id
     while a.parent(at) != list {
         if a.parent(at) == at || is_put_off(a, at) { return false }
         at = a.parent(at)
     }
-    a.nodes[at].start < a.nodes[decl].start
+    a.nodes[at].start < a.nodes[decl].start && !stands_above(a, c, decl)
 }
 
-/// Whether `decl` is a function of a `case` that another one uses: such a function stands above them all.
-priv fn serves_others(a: syntax.Ast, c: check.Checker, decl: u32) -> bool {
+/// Whether the function `decl` stands above all the cases of its `switch`: another `case` uses it, or a function that
+/// stands there does.
+priv fn stands_above(a: syntax.Ast, c: check.Checker, decl: u32) -> bool {
+    let whole = a.parent(a.parent(decl))
+    let .Switch { cases, .. } = a.nodes[whole].data else { return false }
+    let funcs: Vec<u32> = []
+    for clause in cases {
+        let .Case { stmts, .. } = a.nodes[clause].data else { continue }
+        for s in stmts {
+            if a.nodes[s].data is .Func { name: .Some(_), body: .Some(_), .. } { funcs.push(s) }
+        }
+    }
+    let above: Vec<u32> = []
+    loop {
+        let before = above.len()
+        for f in funcs {
+            if !above.contains(f) && serves_others(a, c, f, above) { above.push(f) }
+        }
+        if above.contains(decl) { return true }
+        if above.len() == before { return false }
+    }
+}
+
+/// Whether something outside the `case` of the function `decl`, or in one of the functions `above`, uses it.
+priv fn serves_others(a: syntax.Ast, c: check.Checker, decl: u32, above: Vec<u32>) -> bool {
     let clause = a.parent(decl)
     let .Case { cond, .. } = a.nodes[clause].data else { return false }
     let whole = a.parent(clause)
@@ -65,7 +88,7 @@ priv fn serves_others(a: syntax.Ast, c: check.Checker, decl: u32) -> bool {
     let .Func { name: .Some(name), .. } = a.nodes[decl].data else { return false }
     for at in expr + 1..whole {
         if c.b.of[at] != c.b.of[name] || !is_value_use(a, at) { continue }
-        if !a.within(at, clause) { return true }
+        if !a.within(at, clause) || above.any({ f => a.within(at, f) }) { return true }
         if cond is .Some(label) && a.within(at, label) { return true }
     }
     false
