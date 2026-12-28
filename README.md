@@ -8,8 +8,8 @@
 Write TypeScript. Ship Roblox games. Bloodmoon is one fast program that builds, lints, formats, tests and packs your game.
 
 > [!WARNING]
-> Bloodmoon is a prototype and is not ready for production. If your game is live, keep roblox-ts in your project, and compare
-> what the two write before you publish.
+> Bloodmoon is a prototype and is not ready for production. If your game is live, keep the compiler that you
+> build it with today, and try Bloodmoon on a copy.
 
 ```sh
 npm install --save-dev bloodmoon
@@ -34,15 +34,15 @@ No project yet? Start with [Your first game](https://bloodmoon-rbx.dev/docs/firs
 For Visual Studio Code, there is [an extension](https://bloodmoon-rbx.dev/docs/integrations/editors/): problems, formatting and the Luau of a
 file while you type. The [documentation](https://bloodmoon-rbx.dev/docs/) has every command, option and lint rule.
 
-## Compatible with roblox-ts
+## What works
 
-- **The same Luau.** Bloodmoon writes what `roblox-ts@next` writes, byte for byte, and reports the same errors.
-- **Nothing to change.** Your code, `tsconfig.json`, packages and Rojo project stay as they are.
-- **Flamework 1 built in**, and so are `rbxts-transform-debug` and `rbxts-transform-env`.
+- **Packages, Rojo projects, and tests with Jest or TestEZ.**
+- **Projects made for roblox-ts**, without changes. See [Migrate a game](https://bloodmoon-rbx.dev/docs/from-roblox-ts/).
+- **Flamework 1**, until one large version that will no longer support it. `rbxts-transform-debug` and `rbxts-transform-env` are built in too.
 - **No guessing.** If Bloodmoon cannot build something yet, it reports an error at that place.
 
-To switch, see [Migrate a game](https://bloodmoon-rbx.dev/docs/from-roblox-ts/). The [speed page](https://bloodmoon-rbx.dev/docs/speed/)
-compares the build times.
+See [what you can rely on](https://bloodmoon-rbx.dev/docs/compatibility/). The [speed page](https://bloodmoon-rbx.dev/docs/speed/) has the build
+times.
 
 ## An example
 
@@ -115,7 +115,6 @@ take `heap.blood` out, with its call in `main.blood` and its name in `package.bl
 - Flamework in projects that refer to each other.
 - Some TypeScript options. Bloodmoon names each one it does not follow.
 - Importing from a module declared without a body, `declare module "x";`.
-- Some errors have another message or place than in roblox-ts.
 
 The full lists: [what works](docs/support.md), [Flamework](docs/flamework.md) and
 [the other transformers](docs/transformers.md).

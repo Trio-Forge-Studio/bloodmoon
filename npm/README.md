@@ -60,8 +60,13 @@ Then it makes a release on GitHub, `vVERSION`, with what the changelog says and 
 links to. That part holds up nothing on npm. Under the version, the changelog must have no `<!--`: such a comment marks an open question, and
 `release.mjs check` stops there.
 
-There is no token anywhere: npm trusts `release.yml` of this repository, with the environment `npm`.
-If one of these three names changes, so must the setting of each package on npm.
+The same file goes to the Marketplace of VS Code, as `Rofoundry.bloodmoon`, also only once npm has the version. The extension has a version
+of its own, in `vscode/package.json`: raise it with each change that people should get. The Marketplace takes a version once, and when it
+has it already, that job ends green and publishes nothing. When the job fails, run it again: npm is not touched.
+
+There is no token anywhere: npm trusts `release.yml` of this repository, with the environment `npm`, and so does the Marketplace, by a
+policy of the publisher `Rofoundry` under "Trusted Publishing". If one of these three names changes, so must the setting of each package on
+npm, and that policy.
 
 npm gives the first version of a package the tag `latest`, and `npm install bloodmoon` takes that
 tag. So while there is no stable version, each new one gets `latest`, or newcomers would get the

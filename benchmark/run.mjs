@@ -7,24 +7,26 @@
 //
 //   --sizes small,medium,large   which sizes of the game (default: small)
 //   --compilers a,b              ids from lib/compilers.mjs (default: all but the optional); their references are added
+//   --compilers-from FILE        further compilers, from a file of your own: `addCompilers` in lib/compilers.mjs
 //   --variants plain,...         plain, flamework-v1, flamework-v2 (default: every one a compiler builds)
 //   --scenarios full,noop,leaf,hub,hubType   (default: all five; hubType changes the hub's types too)
 //   --now full,...               of the --scenarios, those to take now. The series is of all of them, and written when the last is there
 //   --runs N                     timed runs of each scenario, in rounds of all compilers in random order (default: 5)
-//   --native-runs N              timed runs of the native compilers (default: 25, or --runs with --trial). They build in a fraction of a second,
+//   --native-runs N              timed runs of every compiler but roblox-ts (default: 25, or --runs with --trial). They build in a fraction of a second,
 //                                so that five say little of which is ahead. The rounds after those of --runs are theirs alone
 //   --watch                      also time watch mode, for the compilers that have one
 //   --watch-edits leaf,hub,hubType   the edits timed in watch mode (default: all three)
 //   --watch-rounds N             start the watchers N times, with the leaf edits each time (default: 1)
 //   --watch-also a,b             of the --untimed compilers, those to time in watch mode, leaf only
-//   --afresh                     when every timed turn of a size is there, also compare what each native compiler leaves after an edit with
+//   --afresh                     when every timed turn of a size is there, also compare what each compiler but roblox-ts leaves after an edit with
 //                                what it writes from nothing; told in the log and the results, throws nothing away
 //   --lune                       also run the startup of each build in Lune
 //   --no-install                 do not install or build anything missing
 //   --seed N                     the generator's seed (default: 1)
 //   --out NAME                   name of the result files (default: the date and sizes)
+//   --results DIR                the folder for them (default: benchmark/results, or benchmark/work/results with a compiler from a file)
 //   --large-pages                let the programs have large pages where the system gives them. Without it none has any, as most
-//                                systems have it: some compilers take them and others refuse them, so they favour one
+//                                systems have it: they do not help every program alike
 //   --trial                      not for benchmark/results: on a machine that need not be quiet (lib/quiet.mjs) or
 //                                keep its speed (lib/steady.mjs). The files go to benchmark/work/not-kept
 //   --untimed a,b                compilers built only for the output others are compared with, never
@@ -38,8 +40,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { BENCH, STACKS, VARIANTS, assemble, sourceFiles, writeFlameworkBuild } from "./lib/assemble.mjs";
-import { BLOODMOON_EXE, COMPILERS, byId } from "./lib/compilers.mjs";
+import { BENCH, VARIANTS, assemble, sourceFiles, stackDir, writeFlameworkBuild } from "./lib/assemble.mjs";
+import { BLOODMOON_EXE, COMPILERS, addCompilers, byId } from "./lib/compilers.mjs";
 import { measure } from "./lib/measure.mjs";
 import { hashes, outputs, compare, luauOnly } from "./lib/compare.mjs";
 import { importGraph, pickEdits, applyEdit } from "./lib/graph.mjs";
@@ -68,7 +70,7 @@ const untimed = new Set(list("untimed", ""));
 const sizes = list("sizes", "small");
 const runs = Number(option("runs", "5"));
 const nativeRuns = Math.max(runs, Number(option("native-runs", flag("trial") || flag("prepare") ? "0" : "25")));
-/** How many builds of a compiler have to count. A native one is one that is compared with a reference. */
+/** How many builds of a compiler have to count. `nativeRuns` is for those that are compared with a reference: all but roblox-ts. */
 const wanted = c => (c.reference ? nativeRuns : runs);
 // Rounds of a scenario at most, when builds are made again because the machine was not quiet (lib/quiet.mjs).
 const ROUNDS = nativeRuns + 10;
@@ -84,6 +86,7 @@ const seed = Number(option("seed", "1"));
 const lastLike = r => runs - 1 - ((r - runs + 1) % 2);
 // BENCHMARK_WORK: another folder for the projects and the turns, so that two runs of this script do not share one.
 const WORK = path.resolve(process.env.BENCHMARK_WORK ?? path.join(BENCH, "work"));
+if (option("compilers-from")) await addCompilers(option("compilers-from"));
 const STEADY_STACK = byId("bloodmoon").stack;
 
 let chosen = option("compilers") ? list("compilers").map(id => byId(id) ?? fail(`No compiler ${id}`)) : COMPILERS.filter(c => !c.optional);
@@ -113,9 +116,9 @@ const slot = slots(option("slot"), log);
 // 1. What is pinned.
 if (!flag("no-install")) {
 	for (const stack of new Set([...chosen.map(c => c.stack), STEADY_STACK])) {
-		if (!fs.existsSync(path.join(STACKS, stack, "node_modules"))) {
+		if (!fs.existsSync(path.join(stackDir(stack), "node_modules"))) {
 			log(`installing the ${stack} stack`);
-			execFileSync("npm", ["ci", "--no-audit", "--no-fund", "--ignore-scripts"], { cwd: path.join(STACKS, stack), stdio: "inherit" });
+			execFileSync("npm", ["ci", "--no-audit", "--no-fund", "--ignore-scripts"], { cwd: stackDir(stack), stdio: "inherit" });
 		}
 	}
 	for (const c of chosen) {
@@ -336,7 +339,7 @@ for (const size of sizes) {
 	const about = { ...sizeResult, kept: Object.fromEntries(games.map(g => [g.variant, g.kept])) };
 	const timedOnes = g => g.compilers.filter(c => !untimed.has(c.id));
 	// What a turn begins with: every project built from the original source. Not timed, so four at a time. A full build
-	// begins from nothing, so there it only brings what the native compilers read into memory: roblox-ts would take minutes.
+	// begins from nothing, so there it only brings what the others read into memory: roblox-ts would take minutes.
 	const settle = async scenario => {
 		const todo = games.flatMap(g => {
 			Object.assign(g.state, g.stateOf("full", 0));
@@ -420,7 +423,7 @@ for (const size of sizes) {
 		const watch = await watchRuns({ watchers, projects, variant, edits, runs, rounds: Number(option("watch-rounds", "1")), originals, slot });
 		series.save(size, `watch-${variant}`, turnOf(`watch-${variant}`, { started, load: { before, after: load() }, watch }));
 	}
-	// What a native compiler leaves after each kind of edit against what it writes for the same source from nothing. Not timed, and only when every
+	// What a compiler with a reference leaves after each kind of edit against what it writes for the same source from nothing. Not timed, and only when every
 	// timed turn of the size is there, so that it comes between none. The check with roblox-ts sees that the two agree build by build; here a build that
 	// skipped a file shows. It tells and does not decide: with Flamework roblox-ts itself may write something else after an edit than from nothing.
 	if (open.includes("afresh") && scenarios.every(k => series.has(size, k))) {
@@ -520,9 +523,9 @@ results.machine.others = { limit: LIMIT, during: Math.max(0, ...results.turns.ma
 results.machine.note = quietness(results.machine);
 const why = flag("trial") ? ["a trial"] : [];
 if (why.length > 0) results.notKept = why;
-const dir = why.length > 0 ? path.join(WORK, "not-kept") : path.join(BENCH, "results");
+const dir = path.resolve(why.length > 0 ? path.join(WORK, "not-kept") : (option("results") ?? (chosen.some(c => c.brought) ? path.join(WORK, "results") : path.join(BENCH, "results"))));
 fs.mkdirSync(dir, { recursive: true });
 const slim = JSON.parse(JSON.stringify(results, (k, v) => (k === "runs" && Array.isArray(v) ? v.map(({ check, ...rest }) => ({ ...rest, check: check && { identical: check.identical, different: check.different, documented: check.documented, unexplained: check.unexplained, missing: check.missing, extra: check.extra } })) : v)));
 fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify(slim, null, "\t") + "\n");
 fs.writeFileSync(path.join(dir, `${name}.md`), writeReport(results));
-log(`wrote ${path.relative(BENCH, dir)}/${name}.json and ${name}.md`);
+log(`wrote ${path.relative(process.cwd(), dir) || "."}/${name}.json and ${name}.md`);
