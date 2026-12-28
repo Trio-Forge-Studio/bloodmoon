@@ -1,23 +1,16 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Classes, enums and functions as the whole body of a branch or a loop.
+-- Enums and functions as the whole body of a branch or a loop. TypeScript 7.1 refuses a class there.
 local function run(on)
 	local out = {}
 	if on then
 		local C
 		do
+			local _inverse = {}
 			C = setmetatable({}, {
-				__tostring = function()
-					return "C"
-				end,
+				__index = _inverse,
 			})
-			C.__index = C
-			function C.new(...)
-				local self = setmetatable({}, C)
-				return self:constructor(...) or self
-			end
-			function C:constructor()
-				self.a = 1
-			end
+			C.A = 1
+			_inverse[1] = "A"
 		end
 	else
 		local E
@@ -38,57 +31,22 @@ local function run(on)
 	for _, i in { 1, 2 } do
 		local D
 		do
+			local _inverse = {}
 			D = setmetatable({}, {
-				__tostring = function()
-					return "D"
-				end,
+				__index = _inverse,
 			})
-			D.__index = D
-			function D.new(...)
-				local self = setmetatable({}, D)
-				return self:constructor(...) or self
-			end
-			function D:constructor()
-				self.b = i
-			end
+			D.B = 0
+			_inverse[0] = "B"
 		end
 	end
 	repeat
 		do
-			local F
-			do
-				F = setmetatable({}, {
-					__tostring = function()
-						return "F"
-					end,
-				})
-				F.__index = F
-				function F.new(...)
-					local self = setmetatable({}, F)
-					return self:constructor(...) or self
-				end
-				function F:constructor()
-				end
-			end
+			local F = {}
 		end
 	until not (#out > 0)
 	if not on then
 		if on then
-			local G
-			do
-				G = setmetatable({}, {
-					__tostring = function()
-						return "G"
-					end,
-				})
-				G.__index = G
-				function G.new(...)
-					local self = setmetatable({}, G)
-					return self:constructor(...) or self
-				end
-				function G:constructor()
-				end
-			end
+			local G = {}
 		end
 	end
 	table.insert(out, "done")

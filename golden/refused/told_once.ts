@@ -27,7 +27,7 @@ type A = { next: A; x: string }; type B = { next: B; x: number }; declare const 
 type A = { next: A; x: string } | undefined; type B = { next: B; x: number } | undefined; declare const a: A; const b: B = a;
 interface L<T> { next: L<T>; x: T } interface M<T> { next: M<T>; x: T } declare const a: L<string>; const b: M<number> = a;
 interface L<T> { next: L<T>; x: T } declare const a: L<string>; const b: L<number> = a;
-interface L<T> { next: L<T[]>; x: T } interface M<T> { next: M<T[]>; x: T } declare const a: L<string>; const b: M<number> = a;
+interface L<T> { next: L<T[]>; x: T } interface M<T> { next: M<T[]>; x: T } declare const a: L<string>; const b: M<number> = a; // wording: as TypeScript 7.1 says it
 interface A { next: A; x: string } interface B { next: B; x: number } function f(b: B) {} declare const a: A; f(a);
 interface A { next: A; x: string } interface B { next: B; x: number } declare const a: A; const b = a as B;
 interface A { next: A; x: string } interface B { next: B; x: number } declare const a: A; const b = { b: a } satisfies { b: B };

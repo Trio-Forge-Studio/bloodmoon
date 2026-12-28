@@ -66,38 +66,38 @@ type Cond<T> = T extends A8 ? "cond" | A9 : 12 | A7;
 guard<A1 | A2 | A3 | A4>(t["literalList"]([
     0,
     4,
-    "p3",
-    9,
     "p",
     "q",
+    "p3",
+    9,
     4,
     77
 ]) as never);
 guard<A5 | A6 | A7 | A8 | A9 | "zzz" | "cond" | 12 | 77 | 4 | "s6">(t["literalList"]([
+    "cond",
+    "s6",
+    "zzz",
     4,
+    12,
     77,
-    "s6",
-    "s6",
-    "t6",
     "s5",
     "t5",
+    "s6",
+    "t6",
     "s7",
     "t7",
-    "s9",
-    "t9",
     "s8",
     "t8",
-    "zzz",
-    "cond",
-    12
+    "s9",
+    "t9"
 ]) as never);
 guard<Cond<A8> | Cond<string>>(t["literalList"]([
+    "cond",
+    12,
     "s7",
     "t7",
     "s9",
-    "t9",
-    "cond",
-    12
+    "t9"
 ]) as never);
 guard<{
     a?: A9 | A8.S | "p";
@@ -105,9 +105,9 @@ guard<{
 }>(t["interface"]({
     "a": t["optional"](t["literalList"]([
         "p",
+        "s8",
         "s9",
-        "t9",
-        "s8"
+        "t9"
     ])),
     "b": t["array"](t["literalList"]([
         0,
@@ -119,9 +119,9 @@ guard<{
 guard<ReturnType<Box["get"]> | A2>(t["literalList"]([
     "p",
     "q",
-    "s6",
-    "t6",
     "s5",
-    "t5"
+    "t5",
+    "s6",
+    "t6"
 ]) as never);
 print(lot, new Box(), make);

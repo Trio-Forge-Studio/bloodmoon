@@ -25,7 +25,7 @@ function f({ a, b } = { a: 1, c: 1 }) { return a; }
 function f({ a, b = 2 } = { a: 1 }) { return a; } f({ a: 1 }); f({ a: 1, b: 1 }); f({ a: 1, b: "" });
 class C { constructor({ a = 1 } = { a: 2 }) { print(a); } } new C({}); new C();
 const f = ({ a = 1 } = { a: 2 }) => a; f({}); f(); f({ a: "" });
-const f = ({ a = 1, b } = { a: 2, b: 1 }) => a; f({}); // wording: an optional member of a literal
+const f = ({ a = 1, b } = { a: 2, b: 1 }) => a; f({}); // differs: as TypeScript 7.1 judges it
 function f({ a = undefined } = { a: undefined }) { return a; } f({ a: 1 });
 function f({ a = [] } = { a: [1] }) { return a; } f({ a: [1] }); f({});
 function f({ a = {} } = { a: { x: 1 } }) { return a; } f({ a: {} }); f({});

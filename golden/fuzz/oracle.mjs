@@ -1,5 +1,7 @@
 // Stock roblox-ts 3.0.0-dev-d850993 as a function: many programs through one start, all in memory.
-// It repeats `compileFiles`, but keeps each file's problems apart and writes nothing.
+// It repeats `compileFiles`, but keeps each file's problems apart and writes nothing. It runs on TypeScript 6.0.3 with the order
+// of 7.1.2, and so do its errors: where one differs, `oracle-7/judge.mjs` says what 7.1.2 has.
+import "../../oracle-7/on-six.mjs";
 import path from "node:path";
 import { createRequire } from "node:module";
 
@@ -22,6 +24,7 @@ const { createTransformServices } = load("TSTransformer/util/createTransformServ
 const data = createProjectData(path.join(project, "tsconfig.json"), { ...DEFAULT_PROJECT_OPTIONS });
 const config = path.join(project, "tsconfig.json");
 const options = ts.parseJsonConfigFileContent(ts.readConfigFile(config, ts.sys.readFile).config, ts.sys, project).options;
+if (ts.version.startsWith("6.")) options.ignoreDeprecations = "6.0";
 void getParsedCommandLine;
 const src = path.join(project, "src");
 const rojo = RojoResolver.fromPath(data.rojoConfigPath);

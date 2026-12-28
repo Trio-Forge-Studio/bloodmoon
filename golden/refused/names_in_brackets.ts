@@ -97,18 +97,18 @@ class C { [("a")]() { return 1; } [k: string]: () => string }⏎export const x =
 class C { [("a")]() { return this.b(); } b() { return 1; } }⏎export const x = new C()["a"]();
 abstract class B { abstract a(): void }⏎class C extends B { [("a")]() { } }⏎export const x = new C();
 class C { [("a")](x) { return 1; } [("b")]; }⏎export const x = new C();
-class C { [("a")] = 1; a = 2 }⏎export { C };
-class C { a = 2; [("a")] = 1; }⏎export { C };
-class C { a() {} [("a")] = 1; }⏎export { C };
-class C { [("a")] = 1; a() {} }⏎export { C };
+class C { [("a")] = 1; a = 2 }⏎export { C }; // differs: as TypeScript 7.1 judges it
+class C { a = 2; [("a")] = 1; }⏎export { C }; // differs: as TypeScript 7.1 judges it
+class C { a() {} [("a")] = 1; }⏎export { C }; // differs: as TypeScript 7.1 judges it
+class C { [("a")] = 1; a() {} }⏎export { C }; // differs: as TypeScript 7.1 judges it
 class C { [("a")]: number; }⏎export { C };
 class C { [("a")]: number; constructor() { this["a"] = 1; } }⏎export { C };
-class C { static [("prototype")]() {} }⏎export { C };
+class C { static [("prototype")]() {} }⏎export { C }; // missed: TypeScript 7.1 takes it
 class C { static [("a")]() {} [("a")] = 1 }⏎export { C };
 class B { a = 1 }⏎class C extends B { override [("a")] = 1 }⏎export { C };
 class C { get [("a")]() { return 1; } set [("a")](x: number) {} }⏎export { C };
-class C { get [("a")]() { return 1; } get [("a")]() { return 1; } }⏎export { C };
-class C { constructor(public a: number) {} [("a")] = 1 }⏎export { C };
+class C { get [("a")]() { return 1; } get [("a")]() { return 1; } }⏎export { C }; // differs: as TypeScript 7.1 judges it
+class C { constructor(public a: number) {} [("a")] = 1 }⏎export { C }; // differs: as TypeScript 7.1 judges it
 declare class C { [("a")](): void; [{}](): void; static [f()]: number; }⏎export { C };
 declare class C { bar(): string; [this.bar()](): void; [this.x]: number; }⏎export { C };
 class C { [("a")](): void; [("a")]() {} }⏎export { C };

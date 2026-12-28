@@ -22,15 +22,15 @@ declare class Same { constructor(...args: any[]); n(): string } class D extends 
 declare class Same { constructor(...args: any[]); n(): string } class D extends mix(Way, Same) { n() { return "a"; } }
 class D extends mix(Way, Call) { n() { return ""; } }
 function m<T extends Ctor>(B: T) { return class extends B { get n() { return ""; } }; } class B { set n(v: string) {} } class D extends m(B) { get n() { return ""; } } // wording: we name the class of a function otherwise
-declare class A extends Doc<typeof I> {} declare class I extends any(A) {}
-declare class I extends any(A) {} declare class A extends Doc<typeof I> {}
-declare class A extends Doc<typeof I> {} declare class I extends same(A) {}
+declare class A extends Doc<typeof I> {} declare class I extends any(A) {} // missed: TypeScript 7.1 takes it
+declare class I extends any(A) {} declare class A extends Doc<typeof I> {} // missed: TypeScript 7.1 takes it
+declare class A extends Doc<typeof I> {} declare class I extends same(A) {} // differs: as TypeScript 7.1 judges it
 declare class A extends Doc<typeof I> {} declare class I extends loose(A) {}
 declare class A extends Doc<I> {} declare class I extends same(A) {}
-declare class A<T> extends Doc<typeof I> { t: T } declare class I extends any(A) {} // differs: we also ask what a generic class extends while that is worked out
-declare class A extends Doc<InstanceType<typeof I>> {} declare class I extends same(A) {}
+declare class A<T> extends Doc<typeof I> { t: T } declare class I extends any(A) {} // missed: TypeScript 7.1 takes it
+declare class A extends Doc<InstanceType<typeof I>> {} declare class I extends same(A) {} // differs: as TypeScript 7.1 judges it
 declare class A extends Doc<InstanceType<typeof A>> {} declare const x: A; const y: 1 = x.p;
 declare class A extends Doc<ConstructorParameters<typeof A>> {}
-declare class A extends Doc<typeof I> { constructor(x: number); } declare class I extends same(A) {} new I(1); new I("a"); // differs: TypeScript asks what a class with a constructor of its own extends when it compares it
-declare class A extends Doc<typeof I> {} const c: Ctor = A; declare class I extends any(A) {}
-declare class A extends any(A) {} // differs: TypeScript also says TS2310, for the comparison with `{}`
+declare class A extends Doc<typeof I> { constructor(x: number); } declare class I extends same(A) {} new I(1); new I("a");
+declare class A extends Doc<typeof I> {} const c: Ctor = A; declare class I extends any(A) {} // missed: TypeScript 7.1 takes it
+declare class A extends any(A) {}

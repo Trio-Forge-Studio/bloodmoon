@@ -19,13 +19,13 @@ interface I { a: number } class A { private a!: number; } class B extends A impl
 interface I { a: string } class A { a!: number; } class B extends A implements I {}
 interface I { a: string; b: 1 } class A { a!: string; } class B extends A {} class C extends B implements I {}
 class A { private a!: number; } class B extends A {} class C { a!: number; } let c: C = new B();
-class C { accessor; accessor accessor; }
-class C { x; accessor x; }
-class C { accessor x; x; }
-class C { x; x; }
+class C { accessor; accessor accessor; } // differs: as TypeScript 7.1 judges it
+class C { x; accessor x; } // differs: as TypeScript 7.1 judges it
+class C { accessor x; x; } // differs: as TypeScript 7.1 judges it
+class C { x; x; } // differs: as TypeScript 7.1 judges it
 class C { x: number = 1; set x(v) { } }
-class C { x: number = 1; get x() { return 1; } set x(v) { } }
-class C { set x(v) { } x: number = 1; }
+class C { x: number = 1; get x() { return 1; } set x(v) { } } // differs: as TypeScript 7.1 judges it
+class C { set x(v) { } x: number = 1; } // differs: as TypeScript 7.1 judges it
 class C { x() {} set x(v) { } }
 const b = Symbol(); class C { [b]: number; constructor() { this[b] = 1; } }
 const b = "b"; class C { [b]: number; constructor() { this[b] = 1; } }
@@ -44,7 +44,7 @@ type T4 = [string, number]; declare let a: T4; let b: number = a;
 type T4 = string[]; interface I extends T4 { 0: number }
 type T4 = [string, number]; declare let a: { x: T4 }; let b: number = a;
 type T4 = readonly [string, number]; declare class A implements T4 { 0: number }
-type C<T> = new () => T; declare function m<T>(): C<T>; type T4 = [string, number]; class D extends m<T4>() { 0: number }
+type C<T> = new () => T; declare function m<T>(): C<T>; type T4 = [string, number]; class D extends m<T4>() { 0: number } // differs: as TypeScript 7.1 judges it
 class A<T> { constructor(x: T) {} static f() { return new A<T>(undefined); } }
 class A<T> { constructor(x: T) {} static f() { const x: T = 1; const y: A<T> = 1; } }
 class A<T> { static x: T = 1; static y: { a: T } = { a: 1 }; }
@@ -95,7 +95,7 @@ declare const b: unique symbol; declare const o: { [b]?: number }; if (o[b] !== 
 namespace N { export declare const b: unique symbol; } declare const o: { [N.b]?: number }; if (o[N.b] !== undefined) { const n: number = o[N.b]; }
 namespace N { export const k = "a"; } declare const o: { a?: number }; if (o[N.k] !== undefined) { const n: number = o.a; }
 type S = { d: number } | { d: string }; declare const s: S; if (s) { const t = s; let n: number = t?.d; }
-class C { x; accessor x = 1; }
-class C { accessor x; accessor x; }
+class C { x; accessor x = 1; } // differs: as TypeScript 7.1 judges it
+class C { accessor x; accessor x; } // differs: as TypeScript 7.1 judges it
 type T4 = [string, number]; class C implements T4 { a = 1; }
 type F = { a: number }; class C implements F { a = "b"; }

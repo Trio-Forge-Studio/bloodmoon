@@ -22,7 +22,7 @@ export declare const b2: {
 };
 export declare const b3: {
     a: never;
-    b: typeof Symbol.iterator | "byte" | "find" | "format" | "gmatch" | "gsub" | "lower" | "match" | "rep" | "reverse" | "split" | "sub" | "upper" | "_nominal_String" | "size";
+    b: "_nominal_String" | "byte" | "find" | "format" | "gmatch" | "gsub" | "lower" | "match" | "rep" | "reverse" | "size" | "split" | "sub" | "upper" | typeof Symbol.iterator;
 };
 export declare const b4: {
     a: G<string>["a"];

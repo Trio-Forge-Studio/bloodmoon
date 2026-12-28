@@ -27,6 +27,9 @@ export function casesOf(name) {
 	});
 }
 
+/** Whether a package in the project at `dir` has declarations for some versions of TypeScript only. */
+export const hasVersions = dir => fs.globSync("**/package.json", { cwd: dir }).some(f => fs.readFileSync(path.join(dir, f), "utf8").includes('"typesVersions"'));
+
 /**
  * Lays the project `name` in `dir`, in place of what is there, with the files `extra` over it. The declarations of
  * Roblox have to be in the project itself, since roblox-ts knows them by their path: they wait in `own`

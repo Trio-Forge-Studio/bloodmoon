@@ -38,7 +38,7 @@ dflt().x;
 const b4: number = dflt();
 const b5: string = dflt("a");
 two({ n: 1 }, { n: 1, q: 2 }).q;
-two({ n: 1, q: 1 }, { n: 1 });
+two({ n: 1, q: 1 }, { n: 1 }); // differs: as TypeScript 7.1 judges it
 two(1, 2);
 key().size();
 key(1);

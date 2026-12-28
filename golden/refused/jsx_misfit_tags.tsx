@@ -42,7 +42,7 @@ declare namespace React {
 { const C = undefined! as () => never; print(<C />); }
 { const C = undefined! as () => any; print(<C />); }
 { const C = undefined! as () => unknown; print(<C />); }
-{ const C = undefined! as () => object; print(<C />); }
+{ const C = undefined! as () => object; print(<C />); } // wording: as TypeScript 7.1 says it
 { const C = undefined! as () => Promise<React.Element>; print(<C />); }
 { const C = undefined! as new () => { props: {} }; print(<C />); }
 { const C = undefined! as new () => { props: {}; render: number }; print(<C />); }

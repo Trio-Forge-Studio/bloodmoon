@@ -95,22 +95,23 @@ export function keep(file, stock, all = reasons()) {
 	if (all.has(file)) {
 		fs.mkdirSync(path.dirname(stockOf(name)), { recursive: true });
 		fs.copyFileSync(stock, stockOf(name));
-		fs.writeFileSync(path.join(here, `${name}.luau`), made(file));
+		// A job that only asks what stock makes has no program of ours: the file stays then.
+		if (process.env.BLOODMOON !== "none") fs.writeFileSync(path.join(here, `${name}.luau`), made(file));
 	} else {
 		fs.copyFileSync(stock, path.join(here, `${name}.luau`));
 		fs.rmSync(stockOf(name), { force: true });
 	}
 }
 
-/** Ends the script with 1 when a fixture has Luau that is not stock's and the list does not say so. Writes nothing. */
-export function check(files, stock) {
+/** Ends the script with 1 when a fixture has Luau that is not stock's and the list does not say so, or `more` is wrong. Writes nothing. */
+export function check(files, stock, more = []) {
 	const all = reasons();
 	const other = files.filter(f => {
 		const { name } = path.parse(f);
 		const kept = all.has(f) ? stockOf(name) : path.join(here, `${name}.luau`);
 		return !fs.existsSync(kept) || fs.readFileSync(kept, "utf8") !== fs.readFileSync(stock(name), "utf8");
 	});
-	const wrong = [...listed(all), ...other.map(f => `golden/${all.has(f) ? "stock/" : ""}${path.parse(f).name}.luau is not what stock roblox-ts makes of ${f}`)];
+	const wrong = [...more, ...listed(all), ...other.map(f => `golden/${all.has(f) ? "stock/" : ""}${path.parse(f).name}.luau is not what stock roblox-ts makes of ${f}`)];
 	for (const line of wrong) console.log(line);
 	console.log(`${files.length - other.length} of ${files.length} fixtures have stock's Luau as it is, ${all.size} of them beside Bloodmoon's own`);
 	process.exit(wrong.length > 0 ? 1 : 0);

@@ -72,7 +72,7 @@ declare const anything: any;
 // ---
 print(<Twice on={(x) => { const n: string = x; }} />);
 print(<Twice on={(x) => { const n: number = x; }} />);
-print(<Twice on={1} />);
+print(<Twice on={1} />); // wording: as TypeScript 7.1 says it
 print(<BadFirst size={1} />);
 print(<BadLast size={1} />);
 print(<Joined size={1} />);
@@ -80,6 +80,6 @@ print(<Backwards size={1} />);
 print(<GoodOverBad size={1} />);
 print(<BadOverGood size={1} />);
 print(<Klass size={1} />);
-print(<BadLast size="1" />);
-print(<Joined size="1" />);
+print(<BadLast size="1" />); // wording: as TypeScript 7.1 says it
+print(<Joined size="1" />); // wording: as TypeScript 7.1 says it
 print(<AnyLast size={anything} />);

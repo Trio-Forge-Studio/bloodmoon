@@ -28,25 +28,25 @@ guard<Look>(t["interface"]({
     "one": t["literal"](Enum["Axis"]["X"]),
     "some": t["literal"](Enum["Axis"]["X"], Enum["Axis"]["Z"]),
     "two": t["literalList"]([
-        Enum["Axis"]["X"],
-        Enum["Axis"]["Y"],
-        Enum["Axis"]["Z"],
+        Enum["NormalId"]["Back"],
+        Enum["NormalId"]["Bottom"],
+        Enum["NormalId"]["Front"],
+        Enum["NormalId"]["Left"],
         Enum["NormalId"]["Right"],
         Enum["NormalId"]["Top"],
-        Enum["NormalId"]["Back"],
-        Enum["NormalId"]["Left"],
-        Enum["NormalId"]["Bottom"],
-        Enum["NormalId"]["Front"]
+        Enum["Axis"]["X"],
+        Enum["Axis"]["Y"],
+        Enum["Axis"]["Z"]
     ]),
     "mixed": t["optional"](t["union"](t["Vector3"], t["literal"]("left", Enum["Axis"]["Y"])))
 }) as never);
 guard<Enum.Axis>(t["enum"](Enum["Axis"]) as never);
 guard<Enum.NormalId.Top | Enum.NormalId.Left | Enum.Axis>(t["literalList"]([
+    Enum["NormalId"]["Left"],
+    Enum["NormalId"]["Top"],
     Enum["Axis"]["X"],
     Enum["Axis"]["Y"],
-    Enum["Axis"]["Z"],
-    Enum["NormalId"]["Top"],
-    Enum["NormalId"]["Left"]
+    Enum["Axis"]["Z"]
 ]) as never);
 guard<EnumItem>(t["EnumItem"] as never);
 id<Enum.Axis.X>("@rbxts/types:include/generated/enums@Enum.Axis.X" as never);

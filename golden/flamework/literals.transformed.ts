@@ -31,7 +31,7 @@ guard<"" | 0 | 1.25>(t["literalList"]([
     1.25
 ]) as never);
 id<'say "hi"'>("$ps:say \"hi\"" as never);
-guard<"é☃😀" | "\u00e9t">(t["literal"]("\u00E9\u2603\uD83D\uDE00", "\u00E9t") as never);
+guard<"é☃😀" | "\u00e9t">(t["literal"]("\u00E9t", "\u00E9\u2603\uD83D\uDE00") as never);
 source("é", "source(\"\u00E9\")" as never, 1 as never);
 source("a\n\"b\"", "source(\"a\\n\\\"b\\\"\")" as never, 1 as never);
 source('single', "source('single')" as never, 1 as never);

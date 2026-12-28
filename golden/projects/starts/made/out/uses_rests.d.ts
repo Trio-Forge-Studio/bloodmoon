@@ -15,7 +15,7 @@ export declare const k: {
     c: typeof R.c;
     m(this: string, x_0: 1[], x_1?: 2 | undefined): void;
 };
-export declare const l: (...x: [1, 2] | [3]) => [1, 2] | [3];
+export declare const l: (...x: [1, 2] | [3]) => [3] | [1, 2];
 export declare const m: {
     m(x_0: 1, k: 2): void;
     f: (...x: [1, k: 2]) => void;

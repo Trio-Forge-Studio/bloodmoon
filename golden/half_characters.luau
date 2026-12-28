@@ -14,9 +14,8 @@ local function parts(texts, ...)
 	local held = { ... }
 	return texts
 end
-local same = true
 print("a�b", "😀", "a�b�", "􏠽")
 print(Kept.Half, Kept.Pair, Kept.Own)
 print(parts({ "�", "😀", "􏠀" }, 1, 2))
-print(met, apart, others, cut, cases, same)
+print(met, apart, others, cut, cases)
 return nil

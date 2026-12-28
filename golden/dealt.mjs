@@ -7,7 +7,8 @@
 //   `conformance.mjs` cuts out of them if it has run here;
 // - what does not compile of both, and the cases of `golden/refused`: those TypeScript refuses, and
 //   those roblox-ts does, apart and 20 to a project, as it says these only of a program without type
-//   errors, and only of the first file that has some. It is every tenth of each, or all with `--whole`;
+//   errors, and only of the first file that has some. It is every tenth of each, or all with `--whole`,
+//   and always all of `mixed_*`, which are about this;
 // - each PROJECT.
 // The number of a round is all there is to it: `--seed N --rounds 1` deals as round N did.
 // `--seed new` begins somewhere else every time. `--only` takes the programs with TEXT in their name.
@@ -160,7 +161,7 @@ const makers = {
 		const out = some(parts).map((files, i) => of_these(`the refused cases, of roblox-ts, ${i + 1}`, files));
 		// What one file declares for all makes a type error of another here and there.
 		for (const p of out) await sift(p, " TS\\d");
-		return [of_these("the refused cases, of TypeScript", some(typed)), ...out];
+		return [of_these("the refused cases, of TypeScript", typed.filter(([f], i) => whole || i % 10 === 0 || f.startsWith("mixed_"))), ...out];
 	},
 	...Object.fromEntries(projects.map(from => [from, () => {
 		const p = project(path.basename(path.resolve(from)), [], () => {});

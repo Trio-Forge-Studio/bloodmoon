@@ -47,6 +47,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { forStock, ofProject } from "../oracle-7/judge.mjs";
 
 const here = import.meta.dirname;
 const root = path.dirname(here);
@@ -67,6 +68,8 @@ const flamework = json(path.join(root, "oracle-flamework/package.json")).depende
 /// Packages are installed as they were on this day, so that every checkout has the same.
 const DAY = "2026-12-24";
 const stock = path.join(root, "oracle/node_modules/roblox-ts/out/CLI/cli.js");
+/// Stock roblox-ts on TypeScript 6.0.3 with the order of 7.1.2. With SEVEN in the environment, its type errors are those of 7.1.2.
+const byStockCli = ["node", "--require", path.join(root, "oracle-7/stock.cjs"), stock, "build"];
 // On Windows `npm` is a script, which only a shell can start.
 const NPM = process.platform === "win32" ? [process.execPath, path.join(path.dirname(process.execPath), "node_modules/npm/bin/npm-cli.js")] : ["npm"];
 
@@ -120,7 +123,7 @@ const fetchProject = p => {
 	for (const sub of p.before ?? []) {
 		install({ dir: sub }, dir, listed, local);
 		onlyKnown(path.join(dir, sub, "tsconfig.json"));
-		const made = spawnSync("node", [stock, "build", "-p", path.join(dir, sub)], { cwd: path.join(dir, sub), encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
+		const made = spawnSync(byStockCli[0], [...byStockCli.slice(1), "-p", path.join(dir, sub)], { cwd: path.join(dir, sub), encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
 		if (made.status !== 0) throw new Error(`roblox-ts refuses its package ${sub}: ${plain(`${made.stdout}${made.stderr}`).trim().split("\n")[0].slice(0, 300)}`);
 	}
 	install(p, dir, listed, local);
@@ -291,13 +294,13 @@ const empty = (dir, config, top, hides) => {
 };
 
 /// Runs a compiler on a project, and keeps what it writes in `dir/.NAME`.
-const compile = (name, command, dir, config, top, hides) => {
+const compile = (name, command, dir, config, top, hides, more = {}) => {
 	const kept = path.join(dir, `.${name}`);
 	const outs = [config.outDir, "include"].map(o => path.join(dir, o));
 	fs.rmSync(kept, { recursive: true, force: true });
 	empty(dir, config, top, hides);
 	const start = Date.now();
-	const done = spawnSync(command[0], [...command.slice(1), "-p", path.join(dir, config.name)], { cwd: top, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
+	const done = spawnSync(command[0], [...command.slice(1), "-p", path.join(dir, config.name)], { cwd: top, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28, env: { ...process.env, ...more } });
 	const took = Date.now() - start;
 	const noted = infos(dir).length > 0;
 	fs.mkdirSync(kept, { recursive: true });
@@ -521,7 +524,8 @@ const odd = (ours, right) => {
 
 /// What is wrong with builds over an earlier one, with one core and with four, and with watching with four.
 const again = async (dir, config, top, hides) => {
-	const theirs = ["node", stock, "build"];
+	// After an edit, the type errors are 6.0.3's own: 7.1.2 was asked about what was there before.
+	const theirs = byStockCli;
 	let right;
 	const found = [];
 	for (const cores of args.includes("--one-core") ? [1] : [1, 4]) {
@@ -601,20 +605,32 @@ const judge = async p => {
 	const out = text.match(/"outDir"\s*:\s*"([^"]+)"/);
 	if (out) config.outDir = path.posix.normalize(out[1]).replace(/\/$/, "");
 	const hides = salted(file);
-	const byStock = () => compile("stock", ["node", stock, "build"], dir, config, home, hides);
+	// Settings that nobody can read are for roblox-ts to refuse, and it is held to that below.
+	let unread;
+	const seven = await ofProject(file).catch(error => ((unread = error), {}));
+	const known = path.join(store, ".errors.json");
+	fs.writeFileSync(known, forStock(file, seven));
+	const byStock = () => compile("stock", byStockCli, dir, config, home, hides, { SEVEN: known });
 	let right = byStock();
 	const inTransformer = s => /isDiagnosticWithLocation|transformers?[\\/.]/.test(s.said);
 	// One that names nothing wrong may have broken off for want of memory, so it is asked again.
 	if (!right.ok && !right.found.length && !inTransformer(right)) right = byStock();
+	if (unread && (right.ok || right.found.length > 0)) throw unread;
 	if (right.signal) throw new Error(`roblox-ts broke off: ${right.signal}`);
 	// Without a transformer that the project names, what stock makes is no reference.
 	const unrun = plain(right.said).match(/Transformer `?([^`\n]+?)`? was not found!/);
 	if (unrun) throw new Error(`roblox-ts did not run the transformer ${unrun[1]}: ${plain(right.said).slice(unrun.index).split("\n").slice(1, 4).join(" ").trim().slice(0, 200)}`);
 	const crashed = !right.ok && right.found.length === 0 && inTransformer(right);
 	if (crashed) {
-		// Flamework's transformer fails on any type error, with this TypeScript. Its own list stands.
-		const tsc = spawnSync("node", [path.join(path.dirname(createRequire(stock).resolve("typescript")), "tsc.js"), "-p", file, "--noEmit", "--skipLibCheck", "--pretty", "false"], { cwd: home, encoding: "utf8", maxBuffer: 1 << 28 });
-		right.found = [...plain(tsc.stdout).matchAll(/^(\S.*?)\((\d+),(\d+)\): error (TS\d+): (.*)$/gm)].map(m => ({ file: m[1], line: +m[2], col: +m[3], code: m[4], text: m[5] }));
+		// Flamework's transformer fails on any type error, with this TypeScript. Then the list of 7.1.2 stands.
+		right.found = Object.entries(seven).flatMap(([f, all]) => {
+			const at = path.resolve(path.dirname(file), f);
+			const text = fs.readFileSync(at, "utf8");
+			return all.map(e => {
+				const before = text.slice(0, e.start).split(/\r\n|[\n\r\u2028\u2029]/);
+				return { file: path.relative(home, at).replaceAll("\\", "/"), line: before.length, col: before.at(-1).length + 1, code: e.code, text: e.text.split("\n")[0] };
+			});
+		});
 		// Nor is it one where a transformer stopped for another reason than the project's errors.
 		if (!right.found.length) throw new Error(`a transformer stopped roblox-ts: ${plain(right.said).trim().split("\n")[0].slice(0, 200)}`);
 	}
@@ -626,7 +642,7 @@ const judge = async p => {
 	const split = args.includes("--one-core") || ours.timeout ? [] : unlike(ours, compile("cores", withCores(4), dir, config, home, hides), hides);
 	const now = { ours: ours.took, stock: right.took };
 	for (let n = 0; n < 2 && !ours.timeout && slowness(p.repo, now); n++) {
-		now.stock = Math.min(now.stock, compile("again", ["node", stock, "build"], dir, config, home, hides).took);
+		now.stock = Math.min(now.stock, compile("again", byStockCli, dir, config, home, hides, { SEVEN: known }).took);
 		now.ours = Math.min(now.ours, compile("again", withCores(1), dir, config, home, hides).took);
 	}
 	const r = { now, stale, split, slower: ours.timeout ? undefined : slowness(p.repo, now), p, right, ours, causes: new Map(), detail: [] };

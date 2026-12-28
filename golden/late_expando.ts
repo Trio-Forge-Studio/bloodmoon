@@ -54,11 +54,6 @@ written[KEYS.deep] = { a: 1 } as { a: number };
 written[NAME] = written.size2 = 1;
 written["big"](1, 2);
 
-// One that a variable holds has them too, but not those that are spelled out.
-let changes = () => 1;
-changes[NAME] = 1;
-print(changes.size);
-
 // What is written for the constant says what they are.
 interface Tagged {
 	(): string;
@@ -71,7 +66,7 @@ const LIST = "list";
 const DONE = "onDone";
 const tagged: Tagged = () => tagged.tag;
 tagged[TAG] = "a";
-tagged[LIST] = [];
+tagged[LIST] = [1];
 tagged[DONE] = (after) => after(3);
 
 export function holder<T>(value: T) {

@@ -9,7 +9,7 @@
 //   --save      write the numbers to `conformance.txt`
 //   --keep      write what Bloodmoon makes of the files in `ours/conformance.txt`, which are not stock's on purpose
 //   --no-build  use the `bloodmoon.exe` that is there
-//   --refresh   compile the roblox-ts side again; it is otherwise done only when its input changed
+//   --refresh   have the judge (`oracle-7/judge.mjs`) compile its side again; it is otherwise done only when its input changed
 //   --one-core  leave out the builds as a project
 //   TEXT        only the files and cases whose path contains TEXT, with the first difference of each
 import crypto from "node:crypto";
@@ -19,6 +19,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { casesOf } from "./cases.mjs";
 import { snippetsOf } from "./snippets.mjs";
+import { ofProject, onSix, version as judgeVersion } from "../oracle-7/judge.mjs";
 import { suite as ownOf } from "./ours.mjs";
 
 const here = import.meta.dirname;
@@ -33,7 +34,7 @@ const flag = name => args.includes(name);
 const only = args.find(a => !a.startsWith("--"));
 
 // Quick when the version that is pinned is there already.
-execFileSync("node", [path.join(root, "oracle/setup.mjs")], { stdio: "inherit" });
+for (const oracle of ["oracle", "oracle-7"]) execFileSync("node", [path.join(root, oracle, "setup.mjs")], { stdio: "inherit" });
 
 const caseDir = path.join(suite, "src/tests/cases");
 const walk = dir =>
@@ -89,13 +90,15 @@ const inputs = () => {
 	return [
 		`suite ${hash.digest("hex")}`,
 		`roblox-ts ${version(path.join(root, "oracle/node_modules/roblox-ts"))}`,
+		`judge ${judgeVersion}`,
 		...packages.map(p => `@rbxts/${p} ${version(path.join(suite, "node_modules/@rbxts", p))}`),
 		"",
 	].join("\n");
 };
 
-/// What `tests/compiler/compile.test.ts` of roblox-ts does, keeping what each file gave.
-const refresh = () => {
+/// What `tests/compiler/compile.test.ts` of roblox-ts does, keeping what each file gave. It runs with `oracle-7/stock.cjs`, and
+/// what is wrong with the types is what 7.1.2 says.
+const refresh = async () => {
 	const require = createRequire(import.meta.url);
 	const out = path.join(root, "oracle/node_modules/roblox-ts/out");
 	const load = name => require(path.join(out, name));
@@ -118,10 +121,20 @@ const refresh = () => {
 		return `${at.line + 1}:${at.character + 1}: ${tag}${text}\n`;
 	};
 
+	const file = f => program.getSourceFile(slashes(path.join(suite, "src", f)));
+	const config = path.join(suite, "tsconfig.json");
+	const typed = await ofProject(config);
+	// TypeScript stops suggesting names after ten that are not there, in whatever file. Bloodmoon
+	// is asked about each file on its own, and so are those.
+	const guessed = Object.keys(typed).filter(f => typed[f].some(e => /^TS(2304|2552|2874|2879)$/.test(e.code)));
+	if (guessed.length > 0) Object.assign(typed, await ofProject(config, { each: true, files: guessed.map(f => path.join(suite, f)) }));
+	process.env.SEVEN = path.join(root, "oracle/seven/suite.json");
+	fs.mkdirSync(path.dirname(process.env.SEVEN), { recursive: true });
+	fs.writeFileSync(process.env.SEVEN, JSON.stringify(Object.fromEntries([...sources, ...cases].map(f => [`tests/src/${f}`, typed[`src/${f}`] ?? []]))));
+
 	fs.rmSync(wantedDir, { recursive: true, force: true });
 	// All go together, which is much quicker. The first file that cannot be lowered ends a round:
 	// those before it are right, and those after it go into the next one.
-	const file = f => program.getSourceFile(slashes(path.join(suite, "src", f)));
 	const refusals = new Map();
 	const right = [];
 	let left = [...sources, ...cases].map(file);
@@ -134,18 +147,6 @@ const refresh = () => {
 		const first = left.findIndex(f => refusals.has(f));
 		right.push(...left.slice(0, first < 0 ? left.length : first));
 		left = first < 0 ? [] : left.slice(first).filter(f => !refusals.has(f));
-	}
-	// TypeScript stops suggesting names after ten that are not there, in whatever file. Bloodmoon
-	// is asked about each file on its own, and so are those.
-	const host = ts.createCompilerHost(program.getCompilerOptions());
-	for (const [f, said] of refusals) {
-		if (!/ TS(2304|2552|2874|2879): /.test(said)) continue;
-		const alone = ts.createProgram({
-			rootNames: [f.fileName],
-			options: program.getCompilerOptions(),
-			host: { ...host, getSourceFile: name => program.getSourceFile(name) },
-		});
-		refusals.set(f, compileFiles(alone, data, translator, [f]).diagnostics.map(shown).join(""));
 	}
 	const { diagnostics } = compileFiles(program.getProgram(), data, translator, right);
 	if (diagnostics.length > 0) throw new Error(diagnostics.map(shown).join(""));
@@ -168,10 +169,15 @@ const refresh = () => {
 	build.close();
 	fs.writeFileSync(path.join(wantedDir, "inputs.txt"), inputs());
 };
+if (flag("--judging")) {
+	await refresh();
+	process.exit(0);
+}
 const stamp = path.join(wantedDir, "inputs.txt");
 if (flag("--refresh") || !fs.existsSync(stamp) || fs.readFileSync(stamp, "utf8") !== inputs()) {
 	console.log("compiling the suite with roblox-ts..");
-	refresh();
+	const done = onSix([import.meta.filename, "--judging"], { stdio: "inherit" });
+	if (done.status !== 0) throw new Error("the judge stopped");
 }
 
 const wantedCases = new Map();

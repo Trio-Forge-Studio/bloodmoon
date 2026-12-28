@@ -75,10 +75,10 @@ deep({ a: { b: {} as OverPlain } });
 { const n: string = guess(point); }
 { const n: number = guess(point); }
 { const n: string = guess({ x: 1, y: 2 } as Point); }
-{ const f: (x: Tight) => void = (x: FromPoint) => {}; }
+{ const f: (x: Tight) => void = (x: FromPoint) => {}; } // wording: as TypeScript 7.1 says it
 { const f: (x: FromPoint) => Tight = (x) => x; }
 { const f: { [name: string]: string } = point; }
-{ const f: FromPoint = {} as Tight; }
+{ const f: FromPoint = {} as Tight; } // differs: as TypeScript 7.1 judges it
 { const l: Tight[] = [point]; }
 { const x = point as Tight; }
 { const x = ({} as Plain) as Tight; }
@@ -93,9 +93,9 @@ loose({} as FromPoint | Plain);
 { const f: Weak = {} as OverPlain; }
 { const f: Weak = point; }
 { const f: FromWeak = point; }
-{ const f: FromPoint = { x: 1 }; }
+{ const f: FromPoint = { x: 1 }; } // differs: as TypeScript 7.1 judges it
 { const f: FromPoint = { x: 1, y: "2" }; }
-{ const f: { p: string } = {} as FromPoint; }
+{ const f: { p: string } = {} as FromPoint; } // differs: as TypeScript 7.1 judges it
 { const f: { x: string } = {} as OverPlain; }
 { class C { [name: string]: number; x = 1; } const f: C = point; }
 { function g<T>(t: T) { interface In extends Point {} tight({} as In); } }

@@ -12,27 +12,16 @@ local s = e:createServer({
 		},
 	},
 }, {
-	incomingIds = { "m2", "m1" },
+	incomingIds = { "m1", "m2" },
 	incoming = {
-		m2 = { { t.string }, nil },
 		m1 = { {}, nil },
+		m2 = { { t.string }, nil },
 	},
 	incomingUnreliable = {},
 	outgoingIds = { "m2", "m3" },
 	outgoingUnreliable = {},
-	namespaceIds = { "nc", "both", "nd", "na", "nb" },
+	namespaceIds = { "both", "na", "nb", "nc", "nd" },
 	namespaces = {
-		both = {
-			incomingIds = { "p" },
-			incoming = {
-				p = { {}, nil },
-			},
-			incomingUnreliable = {},
-			outgoingIds = { "p", "r" },
-			outgoingUnreliable = {},
-			namespaceIds = {},
-			namespaces = {},
-		},
 		na = {
 			incomingIds = { "x", "y" },
 			incoming = {
@@ -41,6 +30,17 @@ local s = e:createServer({
 			},
 			incomingUnreliable = {},
 			outgoingIds = {},
+			outgoingUnreliable = {},
+			namespaceIds = {},
+			namespaces = {},
+		},
+		both = {
+			incomingIds = { "p" },
+			incoming = {
+				p = { {}, nil },
+			},
+			incomingUnreliable = {},
+			outgoingIds = { "p", "r" },
 			outgoingUnreliable = {},
 			namespaceIds = {},
 			namespaces = {},

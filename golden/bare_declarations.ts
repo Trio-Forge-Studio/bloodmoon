@@ -1,9 +1,9 @@
-// Classes, enums and functions as the whole body of a branch or a loop.
+// Enums and functions as the whole body of a branch or a loop. TypeScript 7.1 refuses a class there.
 export function run(on: boolean) {
 	const out = new Array<string>();
 	if (on)
-		class C {
-			a = 1;
+		enum C {
+			A = 1,
 		}
 	else
 		enum E {
@@ -14,13 +14,14 @@ export function run(on: boolean) {
 			return 1;
 		}
 	for (const i of [1, 2])
-		class D {
-			b = i;
+		enum D {
+			B,
 		}
-	do class F {}
+	do enum F {}
 	while (out.size() > 0);
 	if (!on)
-		if (on) class G {}
+		if (on) enum G {}
 	out.push("done");
 	return out.join(",");
 }
+export {};

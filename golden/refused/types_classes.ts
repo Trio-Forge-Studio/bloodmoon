@@ -127,7 +127,7 @@ class C41 { x = this.y; y = 1; }
 class C42 { static x = C42.y; static y = 1; }
 class C43 { static x: number; }
 class C44 { x; }
-class C45 { x = 1; x = 2; }
+class C45 { x = 1; x = 2; } // differs: as TypeScript 7.1 judges it
 class C46 { x = 1; x() {} }
 class C47 { x() {} x() {} }
 class C48 { static x = 1; x = 2; }

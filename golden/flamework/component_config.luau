@@ -36,7 +36,7 @@ Reflect.decorate(Enemy, "component_config@Component", Component, { {
 	},
 	attributes = {
 		health = t.number,
-		team = t.optional(t.literal("red", "blue")),
+		team = t.optional(t.literal("blue", "red")),
 		["with space"] = t.string,
 	},
 } })
@@ -95,7 +95,7 @@ Reflect.decorate(Checked, "component_config@Component", Component, { {
 		health = check,
 		speed = check,
 		extra = t.union(t.any, t.none),
-		team = t.optional(t.literal("red", "blue")),
+		team = t.optional(t.literal("blue", "red")),
 		["with space"] = t.string,
 	},
 } })

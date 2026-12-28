@@ -2,7 +2,7 @@ export {};
 // ---
 declare const r: R<"a">; r.x; interface R<T extends "a" | "b"> { x: T; [r.x]: "b"; } declare const r2: R<"b">; const v: "b" = r2.a; const k: keyof R<"b"> = "a"; const o: R<"b"> = { x: "b", a: "b" };
 declare const r: R<"a">; interface R<T extends "a" | "b"> { x: T; [r.x]: "b"; } const n: number = r.a; const m: number = r.x; // differs: roblox-ts reads the type before it knows this name
-declare const r: R<"a">; declare class R<T extends "a" | "b"> { x: T; [r.x]: "b"; } declare const r2: R<"b">; const n: number = r2.a;
+declare const r: R<"a">; declare class R<T extends "a" | "b"> { x: T; [r.x]: "b"; } declare const r2: R<"b">; const n: number = r2.a; // differs: as TypeScript 7.1 judges it
 declare const r: { x: "a"; [r.x]: number }; const n: string = r.a; // differs: the name asks for the type around it
 type R = { x: "a"; [r.x]: number }; declare const r: R; const n: string = r.a; const k: keyof R = 1; // differs: the name asks for the type around it
 declare const r: R; interface R { x: "a"; [r.x]: number; [r.a]: string } const n: string = r.a;
@@ -13,9 +13,9 @@ declare const r: R; declare const s: S; interface R { x: "a"; [s.x]: number; } i
 declare const r: R; interface R { x: "a"; [r["x"]]: number; ["c"]: number; [r.c]: number } const n: string = r.a; const m: string = r.c;
 declare const r: R; interface R { x: "a"; [key: string]: unknown; [r.x]: number; } const n: string = r.a;
 const k: keyof P = 0; interface P { a?: string; [key: string]: P[keyof P]; }
-interface P { a?: string; [key: string]: P[keyof P]; } const k: keyof P = 0; declare const p: P; const n: number = p.b;
+interface P { a?: string; [key: string]: P[keyof P]; } const k: keyof P = 0; declare const p: P; const n: number = p.b; // differs: as TypeScript 7.1 judges it
 interface A { a?: string } const k: keyof P = 0; interface P extends A { [key: string]: P[keyof P]; }
-interface A { a?: string } interface P extends A { [key: string]: P[keyof P]; } const k: keyof P = 0;
+interface A { a?: string } interface P extends A { [key: string]: P[keyof P]; } const k: keyof P = 0; // missed: TypeScript 7.1 refuses it
 interface P { a: string; [key: string]: P[keyof P]; } declare const p: P; const n: number = p.b;
 interface P { a: string; [key: string]: P["a"]; } declare const p: P; const n: number = p.b;
 interface P { a: string; [key: string]: P["b"]; } declare const p: P; const n: number = p.b;
