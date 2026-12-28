@@ -37,6 +37,9 @@
   stayed as it was.
 - `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
   each new connection.
+- Texts of tagged templates and of enums arrive as they are, which they did not with roblox-ts either. A line break at the start was lost, as
+  in `` tag`\n…` `` or `A = "\n…"`. A `\` counted as an escape of Luau, so that `` tag`\\65` `` was `A`. With a carriage return, a zero or a
+  `\` at the end the Luau did not load, or Bloodmoon refused the template.
 
 ### Faster
 

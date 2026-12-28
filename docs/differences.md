@@ -23,6 +23,7 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 | `decorator-gets-class` | The decorator of a member | Is given the prototype | Is given the class | A class is one table | `classes_decorated_exports` |
 | `short-descriptor` | The descriptor it is given | Has four fields | Has `value` | Luau's tables have no such settings | `fuzz_loops` |
 | `field-declared-again` | A field declared again in a subclass, without a value | Is `undefined` | Keeps the value of the base class | A field without a value writes nothing | `declared_again` |
+| `tagged-escapes` | An escape that means nothing in a tagged template, `` tag`\8` `` | Makes the whole text `undefined`, and the tag reads it from `raw` | Is in the text as it is written | There is no `raw`, so the text would be lost, and the list would have a hole | `templates_tagged_escapes` |
 | `range-is-a-loop` | `$range` in a loop | - | Is a loop of numbers, never a call | It is a macro | `fuzz_loops` |
 
 ## Faults that we know
@@ -59,5 +60,3 @@ With an error in the game:
 | `optional-join` | `list?.join()` where the list holds neither text nor numbers | `miscompiled_optional_join`, `fuzz_values` |
 | `declared-below` | What is used above its `declare function` | `miscompiled_declared_below` |
 | `called-above` | A function called above its line | `miscompiled_early`, `async_functions`, `exports_function`, `more`, `tuple_checks` |
-
-Rare, and later: `tagged-escapes`, `\65` and `\8` in a tagged template (`templates_tagged_escapes`).
