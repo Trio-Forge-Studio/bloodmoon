@@ -35,26 +35,26 @@ local function number()
 		local _i = 0
 		local _shouldIncrement = false
 		while true do
-			local i_2 = _i
+			local i_3 = _i
 			if _shouldIncrement then
-				i_2 += 1
+				i_3 += 1
 			else
 				_shouldIncrement = true
 			end
-			if not (i_2 < 3) then
+			if not (i_3 < 3) then
 				break
 			end
-			local _exp = i_2
+			local _exp = i_3
 			if _exp == 0 then
 				local i = 1
 				print(i)
-				_i = i_2
+				_i = i_3
 				continue
 			end
-			local _original = i_2
-			i_2 += 1
+			local _original = i_3
+			i_3 += 1
 			print(_original)
-			_i = i_2
+			_i = i_3
 		end
 	end
 end
@@ -63,24 +63,24 @@ local function branch()
 		local _i = 0
 		local _shouldIncrement = false
 		while true do
-			local i_2 = _i
+			local i_4 = _i
 			if _shouldIncrement then
-				i_2 += 1
+				i_4 += 1
 			else
 				_shouldIncrement = true
 			end
-			if not (i_2 < 6) then
+			if not (i_4 < 6) then
 				break
 			end
-			if i_2 == 2 then
+			if i_4 == 2 then
 				local i = "one"
 				print(i)
-				_i = i_2
+				_i = i_4
 				continue
 			end
-			i_2 += 1
-			print(i_2)
-			_i = i_2
+			i_4 += 1
+			print(i_4)
+			_i = i_4
 		end
 	end
 end
@@ -199,24 +199,24 @@ local function taken(i_1)
 		local _i = 0
 		local _shouldIncrement = false
 		while true do
-			local i_2 = _i
+			local i_5 = _i
 			if _shouldIncrement then
-				i_2 += 1
+				i_5 += 1
 			else
 				_shouldIncrement = true
 			end
-			if not (i_2 < 4) then
+			if not (i_5 < 4) then
 				break
 			end
-			i_2 += i_1
-			if i_2 > 1 then
+			i_5 += i_1
+			if i_5 > 1 then
 				local i = "text"
 				print(i)
-				_i = i_2
+				_i = i_5
 				continue
 			end
-			print(i_2)
-			_i = i_2
+			print(i_5)
+			_i = i_5
 		end
 	end
 end
@@ -249,6 +249,64 @@ local function plain()
 		end
 	end
 end
+-- A name counts as it is meant, not as it is written.
+local function escaped()
+	local n_1 = 9
+	do
+		local _n = 0
+		while true do
+			local n_2 = _n
+			local _original = n_2
+			n_2 += 1
+			if not (_original < 1) then
+				break
+			end
+			local n = 1
+			print(n, n_1)
+			_n = n_2
+		end
+	end
+	do
+		local _i = 0
+		while true do
+			local i_6 = _i
+			if not (i_6 < 2) then
+				break
+			end
+			i_6 += 1
+			print(i_6)
+			if i_6 == 1 then
+				local i = 9
+				_i = i_6
+				continue
+			end
+			_i = i_6
+		end
+	end
+	do
+		local _i = 0
+		while true do
+			local i_7 = _i
+			if not (i_7 < 2) then
+				break
+			end
+			i_7 += 1
+			print(i_7)
+			local _exitType, _returns = TS.try(function()
+				if i_7 == 1 then
+					error("text")
+				end
+			end, function(i)
+				return TS.TRY_CONTINUE
+			end)
+			if _exitType then
+				_i = i_7
+				continue
+			end
+			_i = i_7
+		end
+	end
+end
 return {
 	clause = clause,
 	number = number,
@@ -258,4 +316,5 @@ return {
 	caught = caught,
 	taken = taken,
 	plain = plain,
+	escaped = escaped,
 }
