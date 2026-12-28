@@ -38,15 +38,20 @@ const counts = args.includes("--count");
 if (counts) args.splice(args.indexOf("--count"), 1);
 const hits = { same: 0, unknown: {} };
 const STEPS = /^(Building project: .*|compiling as .*|copy include files .*|writing compiled files .*|running transformers.*|nothing has changed since the last build|\s*\d+\/\d+ compile .*|what its bodies show is not known: .*|shows the types that it did: .*)$/;
-function runCounted(dir, words) {
-	if (!counts || words.includes("--json")) return run(dir, words);
-	const lines = run(dir, [...words, "--verbose"]).split("\n");
+/** Counts what the steps of a build say. */
+function count(lines) {
 	for (const line of lines) {
 		if (line.startsWith("shows the types")) hits.same++;
 		const why = /^what its bodies show is not known: .*?: (.*)$/.exec(line)?.[1];
 		if (why !== undefined) hits.unknown[why] = (hits.unknown[why] ?? 0) + 1;
 	}
-	return lines.filter(line => !STEPS.test(line)).join("\n");
+}
+const withoutSteps = said => said.split("\n").filter(line => !STEPS.test(line)).join("\n");
+function runCounted(dir, words) {
+	if (!counts || words.includes("--json")) return run(dir, words);
+	const said = run(dir, [...words, "--verbose"]);
+	count(said.split("\n"));
+	return withoutSteps(said);
 }
 const steps = option("--steps", 60);
 const seed = option("--seed", 1);
@@ -141,7 +146,7 @@ class Watcher {
 		this.path = log;
 		// One file for both streams keeps their order.
 		this.log = fs.openSync(log, "w+");
-		this.process = spawn(exe, [...words, "-w", ...(polls ? ["--usePolling"] : [])], { cwd: dir, stdio: ["ignore", this.log, this.log], env: { ...process.env, ...variables } });
+		this.process = spawn(exe, [...words, ...(counts ? ["--verbose"] : []), "-w", ...(polls ? ["--usePolling"] : [])], { cwd: dir, stdio: ["ignore", this.log, this.log], env: { ...process.env, ...variables } });
 	}
 	#read() {
 		const [, ...parts] = fs.readFileSync(this.path, "utf8").split(/^\[[\d:]+ [AP]M\] /m);
@@ -159,9 +164,11 @@ class Watcher {
 			await pause(10);
 		}
 		if (this.process.exitCode !== null) return `ended with ${this.process.exitCode}\n${this.#said}`;
-		return `${this.found === 0 ? 0 : 1}\n${plain(this.dir, this.#said)}`;
+		const said = plain(this.dir, this.#said);
+		return `${this.found === 0 ? 0 : 1}\n${counts ? withoutSteps(said) : said}`;
 	}
 	async end() {
+		if (counts) count(fs.readFileSync(this.path, "utf8").split(/\r?\n/));
 		if (this.process.exitCode !== null) return fs.closeSync(this.log);
 		const ended = new Promise(done => this.process.on("exit", done));
 		this.process.kill();
