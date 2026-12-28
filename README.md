@@ -3,49 +3,10 @@
 What was measured, what was tried, what it gave and what did not work, so that nothing is tried twice. This branch is
 never merged. A figure here is what one commit gave on one day: the official figures are in `benchmark/results/` on `main`.
 
-## The figures to beat
+## The figures that count
 
-From the official series of 2026-12-24 (`medium-plain.md`, `medium-flamework.md` and `large-plain.md` in
-`benchmark/results/`): `benchmark/run.mjs` on a shared Linux server (5 cores of an AMD EPYC), medians of 5 runs of each line,
-the compilers in turn on the same game, every output compared with that of roblox-ts. Seconds of wall time; in brackets, for
-a full build, the processor time and the peak memory. Bloodmoon runs on one core, rbxts-rs 0.1.7 on several. The files have
-the ranges, the versions, the load of the server and what differs in the outputs. Times move with that load.
-
-Medium game without Flamework (594 files):
-
-| | roblox-ts | Bloodmoon | rbxts-rs |
-|---|---|---|---|
-| full build | 24.6 (44.8, 488 MiB) | 1.61 (1.69, 114 MiB) | 2.47 (5.84, 111 MiB) |
-| nothing changed | 5.91 | 0.04 | 0.37 |
-| one leaf edited | 6.30 | 0.57 | 0.57 |
-| one file many import, body edited | 19.6 | 0.52 | 1.43 |
-| the same, an exported type edited | 21.4 | 1.47 | 1.30 |
-| watch, leaf | 1.41 | 0.42 | 0.43 |
-| watch, hub, body | 12.6 | 0.44 | 1.49 |
-| watch, hub, type | 12.3 | 1.37 | 1.36 |
-
-Large game without Flamework (2,403 files):
-
-| | Bloodmoon | rbxts-rs |
-|---|---|---|
-| full build | 5.40 (5.60, 230 MiB) | 3.40 (10.1, 236 MiB) |
-| nothing changed | 0.10 | 1.39 |
-| one leaf edited | 1.74 | 1.27 |
-| one file many import, body edited | 1.32 | 3.07 |
-| the same, an exported type edited | 5.40 | 3.27 |
-| watch, leaf | 1.23 | 0.56 |
-| watch, hub, body | 1.25 | 2.60 |
-| watch, hub, type | 4.87 | 3.34 |
-
-Medium game with Flamework. Bloodmoon builds the game for Flamework 1, flamework-rs 0.1.5 the same game for Flamework 2, so
-the two columns are not the same work:
-
-| | roblox-ts, Flamework 1 | Bloodmoon, Flamework 1 | flamework-rs, Flamework 2 |
-|---|---|---|---|
-| full build | 37.0 (68.8, 806 MiB) | 2.94 (2.97, 124 MiB) | 1.28 (3.14, 117 MiB) |
-| nothing changed | 10.3 | 0.04 | 0.54 |
-| one leaf edited | 10.3 | 2.74 | 0.42 |
-| watch, leaf | 1.95 | 3.08 | 0.34 |
+The official ones are in `benchmark/results/` on `main`, with the machine, the versions and the ranges, and nowhere else. A table of
+24 December that stood here is gone: it was measured on a loaded server, and newer series have taken its place.
 
 What a person with a real game feels comes first: an edit in watch mode, then an edit in a new process, then a full
 build, then memory.
