@@ -9,6 +9,8 @@ return function(parts: any)
 	local service: any = nil
 	-- For each tag, those in the game that have it, in the order they came.
 	local tagged: { [string]: { any } } = {}
+	-- The same, to ask for one.
+	local has: { [string]: { [any]: boolean? } } = {}
 	local added: { [string]: any } = {}
 	local removed: { [string]: any } = {}
 	local collection = {}
@@ -37,6 +39,12 @@ return function(parts: any)
 		end
 		local list = tagged[tag] or {}
 		tagged[tag] = list
+		has[tag] = has[tag] or {}
+		-- A handler that hears that something came, and gives it a tag, is faster than those who tell of its tags.
+		if (has[tag][object] == true) == is_in then
+			return
+		end
+		has[tag][object] = if is_in then true else nil
 		if is_quiet then
 			table.insert(list, object)
 			return

@@ -411,15 +411,34 @@ return function(parts: any)
 	local function tell_tags(moved: { any }, is_in: boolean)
 		for _, one in moved do
 			for _, tag in table.clone(state_of(one).tags) do
-				parts.tagged(one, tag, is_in)
+				-- A handler may have moved it back.
+				if in_game(one) == is_in then
+					parts.tagged(one, tag, is_in)
+				end
 			end
 		end
 	end
 
-	local function set_parent(object: any, parent: any)
+	-- The first of `above` and of what it is in that has `parent` in it too, or is it.
+	local function common(above: any, parent: any): any
+		while above do
+			local at = parent
+			while at do
+				if at == above then
+					return above
+				end
+				at = state_of(at).parent
+			end
+			above = state_of(above).parent
+		end
+		return nil
+	end
+
+	-- `is_last`: it is destroyed, and locked already.
+	local function set_parent(object: any, parent: any, is_last: boolean?)
 		local state = state_of(object)
 		local old = state.parent
-		if state.locked then
+		if state.locked and not is_last then
 			local before = if old then state_of(old).name else "NULL"
 			local after = if parent then state_of(parent).name else "NULL"
 			error(
@@ -448,13 +467,15 @@ return function(parts: any)
 			return false
 		end)
 		local was_in = old ~= nil and in_game(old)
+		-- For this one and those above it nothing is removed or added.
+		local shared = common(old, parent)
 		if old then
 			local behavior = behaviors[state_of(old).class]
 			if behavior and behavior.leaves then
 				behavior.leaves(old, object)
 			end
 			above = old
-			while above do
+			while above and above ~= shared do
 				if state_of(above).signals.DescendantRemoving then
 					for _, one in moved do
 						fire(above, "DescendantRemoving", one)
@@ -489,7 +510,7 @@ return function(parts: any)
 				behavior.arrived(parent, object)
 			end
 			above = parent
-			while above do
+			while above and above ~= shared do
 				if state_of(above).signals.DescendantAdded then
 					for _, one in moved do
 						fire(above, "DescendantAdded", one)
@@ -580,8 +601,9 @@ return function(parts: any)
 		end
 		fire(object, "Destroying")
 		if not state.locked then
-			set_parent(object, nil)
+			-- First, as those who hear of it may not put it anywhere any more.
 			state.locked = true
+			set_parent(object, nil, true)
 		end
 		state.destroyed = true
 		-- Nobody has seen these.
@@ -687,12 +709,9 @@ return function(parts: any)
 		end)
 	end
 
-	function base.FindFirstDescendant(self: any, name: any): any
-		local state = self_of(self, "FindFirstDescendant")
-		local text = text_of(name, "FindFirstDescendant")
-		return search(state, true, function(child)
-			return child.name == text
-		end)
+	function base.FindFirstDescendant(self: any): never
+		self_of(self, "FindFirstDescendant")
+		error("FindFirstDescendant is disabled in Roblox. Use FindFirstChild with true as its second argument.", 0)
 	end
 
 	function base.FindFirstChildOfClass(self: any, name: any): any
@@ -920,9 +939,8 @@ return function(parts: any)
 		local at = table.find(state.tags, tag)
 		if at then
 			table.remove(own(state, "tags"), at)
-			if in_game(self) then
-				parts.tagged(self, tag, false)
-			end
+			-- One that is on its way out of the game counts as in it until all have heard.
+			parts.tagged(self, tag, false)
 		end
 	end
 

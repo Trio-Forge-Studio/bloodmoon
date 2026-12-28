@@ -23,7 +23,29 @@ function copy.key(key: any): string
 	error("Invalid table key type used", 0)
 end
 
-local function one(value: any, far: boolean, open: { [any]: boolean }): any
+-- What is in these, a client does not have.
+local HIDDEN = { "ServerStorage", "ServerScriptService" }
+
+local function is_hidden(object: any): boolean
+	for _, class in HIDDEN do
+		if object:FindFirstAncestorOfClass(class) then
+			return true
+		end
+	end
+	return false
+end
+
+-- The documentation says that these become texts, and not which.
+local function key_of(key: any): string
+	local found = kind.typeof(key)
+	return if found == "function" or found == "userdata" then tostring(key) else copy.key(key)
+end
+
+-- How far the values go: to another thread, to another computer, or to one of a player.
+export type Way = "near" | "far" | "client"
+
+local function one(value: any, way: Way, open: { [any]: boolean }): any
+	local far = way ~= "near"
 	local found = kind.typeof(value)
 	if found == "function" or found == "thread" then
 		-- Another computer cannot call it.
@@ -33,6 +55,8 @@ local function one(value: any, far: boolean, open: { [any]: boolean }): any
 		local made = buffer.create(size)
 		buffer.copy(made, 0, value)
 		return made
+	elseif found == "Instance" and way == "client" and is_hidden(value) then
+		return nil
 	elseif found ~= "table" then
 		return value
 	elseif open[value] then
@@ -44,24 +68,40 @@ local function one(value: any, far: boolean, open: { [any]: boolean }): any
 	if count > 0 then
 		-- A list keeps nothing but its list.
 		for at = 1, count do
-			made[at] = one(rawget(value, at), far, open)
+			made[at] = one(rawget(value, at), way, open)
 		end
 	else
 		for key, held in next, value do
-			made[copy.key(key)] = one(held, far, open)
+			made[key_of(key)] = one(held, way, open)
 		end
 	end
 	open[value] = nil
 	return made
 end
 
--- `far`: to another computer, as a remote does.
-function copy.values(far: boolean, ...: any): ...any
+function copy.values(way: Way, ...: any): ...any
 	local values = table.pack(...)
 	for at = 1, values.n do
-		values[at] = one(values[at], far, {})
+		values[at] = one(values[at], way, {})
 	end
 	return table.unpack(values, 1, values.n)
+end
+
+-- The bytes that are in the texts and the buffers. How Roblox writes the rest is not documented.
+function copy.least_size(value: any): number
+	local found = kind.typeof(value)
+	if found == "string" then
+		return #value
+	elseif found == "buffer" then
+		return buffer.len(value)
+	elseif found ~= "table" then
+		return 0
+	end
+	local sum = 0
+	for key, held in value do
+		sum += copy.least_size(key) + copy.least_size(held)
+	end
+	return sum
 end
 
 return copy

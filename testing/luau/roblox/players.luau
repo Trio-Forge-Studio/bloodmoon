@@ -1,5 +1,6 @@
 -- Players, Player and Humanoid. Nobody is there until the world is told that a player joins; a client has itself.
 
+local enum = require("./enum")
 local kind = require("./kind")
 local missing = require("./missing")
 
@@ -84,7 +85,9 @@ return function(parts: any)
 				if character then
 					character.Parent = nil
 				end
-				instances.fire(self, "PlayerRemoving", child)
+				local reasons = enum.library.PlayerExitReason
+				local reason = if instances.kept(child).is_kicked then reasons.CreatorKick else reasons.Unknown
+				instances.fire(self, "PlayerRemoving", child, reason)
 			end
 		end,
 	})
@@ -96,6 +99,7 @@ return function(parts: any)
 				if not parts.is_server then
 					missing.raise("Player:Kick on the client", "it would end the game", 2)
 				end
+				instances.kept(self).is_kicked = true
 				self:Destroy()
 			end,
 		},
@@ -153,12 +157,12 @@ return function(parts: any)
 	local dying: { any } = {}
 
 	local function health(self: any): number
-		return instances.get(self, "Health") or 100
+		return instances.get(self, "Health") or math.min(100, self.MaxHealth)
 	end
 
 	local function set_health(self: any, given: number)
 		local before = health(self)
-		local now = math.clamp(given, 0, self.MaxHealth)
+		local now = math.clamp(given, 0, math.max(self.MaxHealth, 0))
 		if now == before then
 			return
 		end
@@ -166,6 +170,17 @@ return function(parts: any)
 		instances.fire(self, "HealthChanged", now)
 		if now == 0 and not instances.kept(self).dead and not table.find(dying, self) then
 			table.insert(dying, self)
+		end
+	end
+
+	-- Its health may not stay above it.
+	local function set_most(self: any, most: number)
+		local before = health(self)
+		instances.set(self, "MaxHealth", most)
+		if before > most then
+			-- The default counts as a value now.
+			instances.set_quiet(self, "Health", before)
+			set_health(self, before)
 		end
 	end
 
@@ -215,7 +230,7 @@ return function(parts: any)
 			end,
 		},
 		get = { Health = health },
-		set = { Health = set_health },
+		set = { Health = set_health, MaxHealth = set_most },
 	})
 
 	return players

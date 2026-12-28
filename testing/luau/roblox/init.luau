@@ -166,7 +166,7 @@ return function(options: Options): World
 		is_client = is_client,
 		local_player = players.local_player,
 	})
-	make_spatial({ instances = instances })
+	make_spatial({ instances = instances, on_frame = on_frame })
 	make_lighting({ instances = instances })
 	make_scripts({ instances = instances })
 	make_debris({ instances = instances, clock = clock })
