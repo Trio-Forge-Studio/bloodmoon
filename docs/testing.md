@@ -106,7 +106,7 @@ outside Studio, about 158 (91 %) name only parts of Roblox that can be imitated.
 
 Properties, attributes and tags are those of your project: of `$properties`, `.meta.json` and `.txt` files, and models. One of a type
 that is not there, such as `PhysicalProperties`, stops only the test that reads it. So does one that `rojo serve` sets and `rojo build`
-leaves out, such as the `Position` of a part: write its `CFrame`.
+leaves out, such as the `Rotation` of a part. `Position` and `Orientation` work: a part stands where they say, as in a place that `bloodmoon pack` makes.
 
 What is not there stops the test with a sentence that says so: replace it with a mock, or run that spec in Roblox. The class database from the Rojo work says which
 classes, properties and values exist.
