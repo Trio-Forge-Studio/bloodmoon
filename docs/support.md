@@ -269,8 +269,6 @@ These mistakes of roblox-ts are kept, since the output is defined to be its own:
 
 - `CE.A.method()` on a `const enum` reads a table that is not there, and so does the bare name of a member in a computed
   initializer.
-- `for (let i = 0; i < 4; i++)` becomes Luau's own loop, which goes on from its own count, also when the body writes `i` behind a
-  `...` in a pattern (`[...[i]] = [2]`), under a `!` (`i! += 1`) or under a cast.
 - Where a namespace that only holds types stands before an exported class of its name, in a namespace `M`, `M.A` is `nil` when the
   program runs: the export is written before there is a class, or not at all when the two stand in different blocks of `M`. Put
   the namespace behind the class.
