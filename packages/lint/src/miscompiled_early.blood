@@ -9,7 +9,7 @@ pub fn Look.used_early(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
     if sym == check.NO_SYM || !(c.b.syms[sym].kind is .Func) { return }
     let .Some(decl) = body_of(a, c, sym) else { return }
     // A name that stands alone does nothing.
-    if !runs_before(a, id, decl) || !is_value_use(a, id) || a.nodes[around(a, id)].data is .Eval(_) { return }
+    if !runs_before(a, c, id, decl) || !is_value_use(a, id) || a.nodes[around(a, id)].data is .Eval(_) { return }
     let name = a.text(id)
     l.report(a, id, "Luau runs this before it makes $name, which is declared on line ${first_line(a, decl)}, so $name is nil here. Declare the function above.", .None)
 }
@@ -45,15 +45,30 @@ priv fn body_of(a: syntax.Ast, c: check.Checker, sym: u32) -> Option<u32> {
 
 /// Whether `id` runs before the statement `decl`, each time that it runs: it stands in an earlier statement of the same
 /// list, and in no function in there.
-priv fn runs_before(a: syntax.Ast, id: u32, decl: u32) -> bool {
+priv fn runs_before(a: syntax.Ast, c: check.Checker, id: u32, decl: u32) -> bool {
     let list = a.parent(decl)
-    if !a.within(id, list) || a.nodes[id].start >= a.nodes[decl].start { return false }
+    if !a.within(id, list) || a.nodes[id].start >= a.nodes[decl].start || serves_others(a, c, decl) { return false }
     let at = id
     while a.parent(at) != list {
         if a.parent(at) == at || is_put_off(a, at) { return false }
         at = a.parent(at)
     }
     a.nodes[at].start < a.nodes[decl].start
+}
+
+/// Whether `decl` is a function of a `case` that another one uses: such a function stands above them all.
+priv fn serves_others(a: syntax.Ast, c: check.Checker, decl: u32) -> bool {
+    let clause = a.parent(decl)
+    let .Case { cond, .. } = a.nodes[clause].data else { return false }
+    let whole = a.parent(clause)
+    let .Switch { expr, .. } = a.nodes[whole].data else { return false }
+    let .Func { name: .Some(name), .. } = a.nodes[decl].data else { return false }
+    for at in expr + 1..whole {
+        if c.b.of[at] != c.b.of[name] || !is_value_use(a, at) { continue }
+        if !a.within(at, clause) { return true }
+        if cond is .Some(label) && a.within(at, label) { return true }
+    }
+    false
 }
 
 /// Whether the node around `id` keeps it for later: a function, unless it is called where it stands, or a field that each
@@ -119,7 +134,7 @@ priv fn Run.enter(mut r: Run, a: syntax.Ast, c: check.Checker, id: u32) {
             .Func => {
                 let .Some(decl) = body_of(a, c, sym) else { return }
                 // That one is nil itself.
-                if runs_before(a, r.from, decl) { return }
+                if runs_before(a, c, r.from, decl) { return }
                 func = decl
             }
             .Const => {
@@ -237,7 +252,7 @@ priv fn Run.see(mut r: Run, a: syntax.Ast, c: check.Checker, id: u32) {
     let sym = c.b.of[id]
     if sym == check.NO_SYM || !(c.b.syms[sym].kind is .Func) || !is_value_use(a, id) { return }
     let .Some(decl) = body_of(a, c, sym) else { return }
-    if !runs_before(a, r.from, decl) || r.uses.any({ u => c.b.of[u] == sym }) { return }
+    if !runs_before(a, c, r.from, decl) || r.uses.any({ u => c.b.of[u] == sym }) { return }
     r.uses.push(id)
 }
 
