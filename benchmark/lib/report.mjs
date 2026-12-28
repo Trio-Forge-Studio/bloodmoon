@@ -122,7 +122,7 @@ function madeAgain(results) {
 	return [`Builds that did not count and were made again, as other programs were at work: ${each.join(", ")}.`, ""];
 }
 
-/** What the native compilers left after an edit against what they write from nothing (`--afresh`). */
+/** What the compilers with a reference left after an edit against what they write from nothing (`--afresh`). */
 function afresh(results) {
 	const each = Object.entries(results.sizes).flatMap(([size, { afresh }]) =>
 		Object.entries(afresh ?? {}).flatMap(([kind, variants]) =>
@@ -215,7 +215,7 @@ export function writeReport(results) {
 					const ref = results.versions[entry.reference].label;
 					if (k.unexplained > 0) lines.push(`${label}: files that differ from ${ref} in ways it does not document: ${list(k.unexplainedFiles)}`, "");
 					const documented = k.differentFiles.filter(f => !k.unexplainedFiles.includes(f));
-					if (documented.length > 0) lines.push(`${label}: files that differ from ${ref} only in ways it documents (lib/divergences.mjs): ${list(documented)}`, "");
+					if (documented.length > 0) lines.push(`${label}: files that differ from ${ref} only in ways it documents: ${list(documented)}`, "");
 				}
 				if (entry.lune) lines.push(`${results.versions[id].label} in Lune: server ${entry.lune.server.ok ? "started" : `failed (${entry.lune.server.error})`}, client ${entry.lune.client.ok ? "started" : `failed (${entry.lune.client.error})`}.`, "");
 			}
