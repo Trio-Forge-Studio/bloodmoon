@@ -46,21 +46,29 @@ pub fn Checker.clash_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Confli
     // Its members may be made of this very type.
     if c.ops.clashing.contains(ty) { return .None }
     let _ = c.ops.clashing.insert(ty)
-    let out = c.find_clash(a, ty)
+    let out = c.find_clash(a, ty, true)
+    if out is .Some(_) { out = c.find_clash(a, ty, false) }
     let _ = c.ops.clashing.remove(ty)
     if c.ops.clashing.len() == 0 || out is .Some(_) { c.ops.clashes.insert(ty, out.clone()) }
     if out is .Some(_) { let _ = c.t.clashed.insert(ty) }
     out
 }
 
-priv fn Checker.find_clash(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Conflict> {
+/// The same, asking a mapped type only for what others have as well when `by_name`. Each of its members is optional and
+/// declared nowhere, so what only two of those have is no conflict.
+priv fn Checker.find_clash(mut c: Checker, a: syntax.Ast, ty: u32, by_name: bool) -> Option<Conflict> {
     let .Inter(items) = c.t.kinds[ty].clone() else { return .None }
     // By name: the members that have it, and whether each of them may leave it out.
     let homes: Map<str, Vec<u32>> = Map.new()
     let asked: Set<str> = Set.new()
+    let late: Vec<u32> = []
     for i in items {
         if c.t.is_primitive(i) || c.t.kinds[i] is .NonPrimitive { continue }
         let from = c.apparent(a, i)
+        if by_name && c.goes_by_name(a, from) is .Some(_) {
+            late.push(from)
+            continue
+        }
         for p in c.prop_names(a, from) {
             if !p.opt { let _ = asked.insert(p.name.clone()) }
             let there = homes.lookup(p.name) ?? []
@@ -70,6 +78,9 @@ priv fn Checker.find_clash(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Con
     }
     for name in homes.keys_view() {
         let there = homes.lookup(name) ?? []
+        for i in late {
+            if c.mapped_head(a, i, name) is .Some(_) { there.push(i) }
+        }
         if there.len() < 2 { continue }
         let held: Vec<Prop> = []
         for i in there {

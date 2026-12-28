@@ -1,0 +1,199 @@
+namespace check
+
+// Members of a mapped type, asked for by name. `React.InstanceAttributes<Frame>` passes on those members of `Frame`
+// that can be written to, each of them optional. To list them, each member of `Frame` is held against several
+// conditions, and an element writes a few of them. So where the declarations of a package say nothing else than which
+// members of an interface are passed on, one name is held against the conditions alone. What asks for all of them, as an
+// error does, still gets the whole list, and from then on that one is asked.
+
+/// The mapped type at `slots` of `Ops.slots`, of which some members were asked for.
+pub struct ByName {
+    pub slots: u64
+    /// The interface whose members it passes on.
+    of: u32
+    lacks: Set<str> = Set.new()
+    /// Whether one of its names is being held against the conditions.
+    is_busy: bool = false
+}
+
+/// Whether what the mapped type `ty` has can be asked for by name: its place in `Ops.by_name`.
+pub fn Checker.goes_by_name(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u64> {
+    if c.ops.mapped.contains(ty) { return .None }
+    if c.ops.named_at.lookup(ty) is .Some(known) { return known }
+    let .Mapped { node, .. } = c.t.kinds[ty] else { return .None }
+    if !c.is_lib(node) || c.ops.open > 0 || c.ops.held.len() > 0 || c.ops.rooting.len() > 0 { return .None }
+    let .Mapped { node: at, args } = c.t.kinds[ty].clone() else { return .None }
+    let root = c.map_root(a, at)
+    let found: Option<u64> = .None
+    if root.opt is .Add && root.renamed is .None && root.from is .None && !root.lists && c.passed_on(a, root.keys, root.outer, args) is .Some(of) {
+        found = .Some(c.ops.by_name.len())
+        c.ops.by_name.push(ByName { slots: c.ops.slots.len(), of })
+        c.ops.slots.push(Slots {})
+    }
+    c.ops.named_at.insert(ty, found)
+    found
+}
+
+/// The interface of whose members `keys` only names some, with `to` for the type parameters `from`.
+priv fn Checker.passed_on(mut c: Checker, a: syntax.Ast, keys: u32, from: Vec<u32>, to: Vec<u32>) -> Option<u32> {
+    match c.t.kinds[keys].clone() {
+        // `K extends U ? never : K`, for each of the keys.
+        .Cond { node, args } => {
+            let root = c.cond_root(a, node)
+            let .Some(i) = root.spread else { return .None }
+            if !c.gives_only(a, node, root.outer[i]) { return .None }
+            c.passed_on(a, args[i], from, to)
+        }
+        // `{ [K in keyof T]: … ? K : never }[keyof T]`.
+        .Access { object, index } => {
+            let .Mapped { node, args } = c.t.kinds[object].clone() else { return .None }
+            let .Keyof(of) = c.t.kinds[index] else { return .None }
+            let root = c.map_root(a, node)
+            let .Some(listed) = root.from else { return .None }
+            if !root.lists || root.renamed is .Some(_) || root.opt is .Add || c.subst(a, listed, root.outer, args) != of { return .None }
+            let .Cond { node: body, args: held } = c.t.kinds[c.map_body(a, root)].clone() else { return .None }
+            if held != c.cond_root(a, body).outer || !c.gives_only(a, body, root.key) { return .None }
+            let whole = c.subst(a, of, from, to)
+            let .Ref { sym, .. } = c.t.kinds[whole] else { return .None }
+            if !(c.b.syms[sym].kind is .Interface) || c.is_list(whole) || c.indexes_of(a, whole).len() > 0 { return .None }
+            .Some(whole)
+        }
+        _ => .None
+    }
+}
+
+/// Whether the conditional type at `node` can only be `key` or `never`.
+priv fn Checker.gives_only(mut c: Checker, a: syntax.Ast, node: u32, key: u32) -> bool {
+    let .TCond { yes, no, .. } = a.nodes[node].data else { return false }
+    let root = c.cond_root(a, node)
+    if root.infers.len() > 0 || root.tuples { return false }
+    for side in [yes, no] {
+        let ty = c.written(a, side)
+        if ty == NEVER || ty == key { continue }
+        let .Cond { node: next, args } = c.t.kinds[ty].clone() else { return false }
+        if args != c.cond_root(a, next).outer || !c.gives_only(a, next, key) { return false }
+    }
+    true
+}
+
+/// Whether `keys`, for which `passed_on` found the interface `of`, names the member `name`. Nothing when only the list can say.
+priv fn Checker.names_it(mut c: Checker, a: syntax.Ast, keys: u32, from: Vec<u32>, to: Vec<u32>, of: u32, name: str) -> Option<bool> {
+    let key = c.t.str_lit(name, false)
+    let made: u32 = NEVER
+    match c.t.kinds[keys].clone() {
+        .Cond { node, args } => {
+            let .Some(i) = c.cond_root(a, node).spread else { return .None }
+            let inner = c.names_it(a, args[i], from, to, of, name)
+            if inner != Option<bool>.Some(true) { return inner }
+            let given: Vec<u32> = []
+            for n in 0..args.len() { given.push(if n == i { key } else { c.subst(a, args[n], from, to) }) }
+            made = c.cond_type(a, node, given)
+        }
+        .Access { object, .. } => {
+            let .Some(p) = c.has_prop(a, of, name) else { return .Some(false) }
+            if !is_open(a, p.decl) { return .Some(false) }
+            if p.opt || p.key != 0 { return .None }
+            let .Mapped { node, args } = c.t.kinds[object].clone() else { return .None }
+            made = c.mapped_value(a, c.map_root(a, node), c.subst_all(a, args, from, to), key, false)
+        }
+        _ => { return .None }
+    }
+    if made == NEVER { .Some(false) } else if made == key { .Some(true) } else { .None }
+}
+
+/// Where the member `name` of the mapped type `ty` is: its place in `Ops.slots` and in there.
+pub fn Checker.slot_named(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<(u64, u64)> {
+    if c.goes_by_name(a, ty) is .Some(at) && !c.ops.by_name[at].is_busy {
+        let slots = c.ops.by_name[at].slots
+        if c.ops.slots[slots].at.lookup(name) is .Some(i) { return .Some((slots, i)) }
+        if c.ops.by_name[at].lacks.contains(name) { return .None }
+        let .Mapped { node, args } = c.t.kinds[ty].clone() else { return .None }
+        let root = c.map_root(a, node)
+        c.ops.by_name[at].is_busy = true
+        let has = c.names_it(a, root.keys, root.outer, args, c.ops.by_name[at].of, name)
+        c.ops.by_name[at].is_busy = false
+        if has == Option<bool>.Some(false) {
+            let _ = c.ops.by_name[at].lacks.insert(name.clone())
+            return .None
+        }
+        if has == Option<bool>.Some(true) {
+            let key = c.t.str_lit(name, false)
+            let out = std.mem.replace(mut c.ops.slots[slots], Slots {})
+            c.add_slot(a, root, args, UNKNOWN, key, key, true, mut out)
+            c.ops.slots[slots] = move out
+            if c.ops.slots[slots].at.lookup(name) is .Some(i) { return .Some((slots, i)) }
+        }
+        c.ops.named_at.insert(ty, .None)
+    }
+    let at = c.slots_of(a, ty)
+    let .Some(i) = c.ops.slots[at].at.lookup(name) else { return .None }
+    .Some((at, i))
+}
+
+/// Whether `ty`, whose members are asked for by name, has any. It holds them against the conditions until one passes.
+pub fn Checker.passes_some(mut c: Checker, a: syntax.Ast, ty: u32, at: u64) -> bool {
+    if c.ops.slots[c.ops.by_name[at].slots].props.len() > 0 { return true }
+    for p in c.prop_names(a, c.ops.by_name[at].of) {
+        if c.slot_named(a, ty, p.name) is .Some(_) { return true }
+    }
+    false
+}
+
+/// What the literal `x` has of what `y` asks for, as `y` has it, where that is all a comparison needs to know of `y`: a mapped
+/// type whose members are asked for by name, each of them optional, or an intersection with one. Nothing when `x` lacks a
+/// member that must be there.
+pub fn Checker.shared_by_name(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> Option<Vec<Prop>> {
+    if !(rel is .Assign | .Compare) || !(c.t.kinds[x] is .Object(_)) || !(c.t.kinds[y] is .Mapped { .. } | .Inter(_)) { return .None }
+    let rest: Vec<u32> = []
+    let found = false
+    for part in c.t.inter_parts(y) {
+        if c.goes_by_name(a, part) is .Some(_) { found = true } else { rest.push(part) }
+    }
+    if !found || c.can_call(a, x) || c.news_of(a, x).len() > 0 { return .None }
+    let out: Vec<Prop> = []
+    let seen: Set<str> = Set.new()
+    for part in rest {
+        for p in c.prop_names(a, part) {
+            if !seen.insert(p.name.clone()) { continue }
+            let .Some(q) = c.has_prop(a, y, p.name) else { return .None }
+            if c.has_prop(a, x, p.name) is .Some(_) { out.push(q) } else if !q.opt { return .None }
+        }
+    }
+    for p in c.prop_names(a, x) {
+        if seen.contains(p.name) { continue }
+        if c.has_prop(a, y, p.name) is .Some(q) { out.push(q) }
+    }
+    .Some(out)
+}
+
+/// Whether the plain function `x` lacks something that each member of `y` asks for, whatever the type parameters in `y` are.
+/// `C extends React.MemoExoticComponent<infer T>` is then settled without a `T`.
+pub fn Checker.lacks_needed(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
+    let .Object(shape) = c.t.kinds[x] else { return false }
+    if c.t.shapes[shape].calls.len() == 0 || c.t.shapes[shape].news.len() > 0 { return false }
+    for part in c.t.parts(y) {
+        let lacks = for i in c.t.inter_parts(part) {
+            if c.needs_other(a, x, i) { break true }
+        } else {
+            false
+        }
+        if !lacks { return false }
+    }
+    true
+}
+
+/// Whether `y` itself, not what it extends, has a member that must be there and that `x` lacks.
+priv fn Checker.needs_other(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
+    let names: Vec<str> = []
+    if c.t.kinds[y] is .Object(shape) {
+        for p in c.t.shapes[shape].props {
+            if !p.opt { names.push(p.name.clone()) }
+        }
+    } else if c.t.kinds[y] is .Ref { sym, .. } && (c.b.syms[sym].kind is .Interface || a.is_type(c.b.syms[sym].decls[0])) {
+        let m = c.list_members(a, sym)
+        for s in c.ops.members[m].slots {
+            if !s.opt { names.push(s.name.clone()) }
+        }
+    }
+    names.any { name => c.function_prop(a, x, name) is .None }
+}

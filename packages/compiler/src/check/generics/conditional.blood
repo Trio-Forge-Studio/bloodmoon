@@ -162,7 +162,8 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
         let waits = c.must_wait(a, check, root.tuples)
         let params = root.outer.clone()
         let actual = args.clone()
-        if root.infers.len() > 0 {
+        let apart = root.infers.len() > 0 && !waits && !for_bound && c.lacks_needed(a, check, bound)
+        if root.infers.len() > 0 && !apart {
             let found: Vec<u32> = root.infers.clone()
             if !waits {
                 let aside = c.begin_compare()
@@ -176,15 +177,15 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
                 c.fill_early(a, bound)
             }
         }
-        if waits || c.must_wait(a, bound, root.tuples) {
+        if !apart && (waits || c.must_wait(a, bound, root.tuples)) {
             extra.push(c.waiting_cond(a, node, args))
             return c.t.union(extra)
         }
         let next: u32 = NEVER
         let aside = c.begin_compare()
-        let open_check = c.opened(a, check, true)
-        let open_bound = c.opened(a, bound, true)
-        let goes_no = !c.t.is_any(bound) && bound != UNKNOWN && (c.t.is_any(check) || !c.assignable(a, open_check, open_bound))
+        let open_check = if apart { check } else { c.opened(a, check, true) }
+        let open_bound = if apart { bound } else { c.opened(a, bound, true) }
+        let goes_no = apart || !c.t.is_any(bound) && bound != UNKNOWN && (c.t.is_any(check) || !c.assignable(a, open_check, open_bound))
         let either_way = goes_no && c.t.is_any(check)
         if goes_no && for_bound && !either_way && bound != NEVER {
             for p in c.t.parts(open_bound) {

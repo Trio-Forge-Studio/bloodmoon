@@ -292,6 +292,7 @@ pub fn Checker.is_generic_mapped(mut c: Checker, a: syntax.Ast, ty: u32) -> bool
 priv fn Checker.waits_for_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     let kind = c.t.kinds[ty].clone()
     let .Mapped { node, args } = kind else { return false }
+    if c.goes_by_name(a, ty) is .Some(_) { return false }
     let keys = c.map_keys(a, ty)
     if c.is_generic_index(a, keys) { return true }
     let root = c.map_root(a, node)
@@ -392,7 +393,7 @@ priv fn Checker.least_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     }
 }
 
-priv fn Checker.add_slot(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, from: u32, key: u32, name: u32, declared: bool, mut out: Slots) {
+pub fn Checker.add_slot(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, from: u32, key: u32, name: u32, declared: bool, mut out: Slots) {
     let has_from = from != UNKNOWN && !c.t.is_any(from)
     if c.key_from(name) is .Some(named) {
         if out.at.lookup(named.0) is .Some(i) {
@@ -473,15 +474,13 @@ priv fn Checker.map_prop(mut c: Checker, a: syntax.Ast, ty: u32, at: u64, i: u64
 }
 
 pub fn Checker.mapped_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
-    let at = c.slots_of(a, ty)
-    let .Some(i) = c.ops.slots[at].at.lookup(name) else { return .None }
+    let .Some((at, i)) = c.slot_named(a, ty, name) else { return .None }
     .Some(c.map_prop(a, ty, at, i, true))
 }
 
 /// The same without its type.
 pub fn Checker.mapped_head(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
-    let at = c.slots_of(a, ty)
-    let .Some(i) = c.ops.slots[at].at.lookup(name) else { return .None }
+    let .Some((at, i)) = c.slot_named(a, ty, name) else { return .None }
     .Some(c.map_prop(a, ty, at, i, false))
 }
 
@@ -501,6 +500,8 @@ pub fn Checker.mapped_from(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
 }
 
 pub fn Checker.mapped_indexes(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Index> {
+    // Only members of an interface that has none.
+    if c.goes_by_name(a, ty) is .Some(_) { return [] }
     let at = c.slots_of(a, ty)
     c.ops.slots[at].indexes.clone()
 }

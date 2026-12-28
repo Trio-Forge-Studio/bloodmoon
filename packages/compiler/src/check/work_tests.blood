@@ -174,3 +174,25 @@ test "what one type covers is held against that one, not against all the others 
     assert few >= 20
     assert covered(40)? < 3 * few
 }
+
+/// How many conditions are settled where `used` uses a type of a package that passes on members of an interface with `count`
+/// of them, as `React.InstanceProps` does with those of a Roblox class. `make` takes such a value, and `held` is one.
+fn passed_on(count: u64, used: str) -> u64 fails { syntax.Syntax } {
+    let held = ""
+    for i in 0..count { held.push("p$i: number; ") }
+    let globals = "interface ReadonlyArray<T> {}\ninterface Array<T> extends ReadonlyArray<T> {}\ninterface Shown { ${held}hide(): void }\ntype Exclude<T, U> = T extends U ? never : T;\ntype Kept<T> = Exclude<{ [K in keyof T]-?: T[K] extends (...args: never[]) => unknown ? never : K }[keyof T], \"p1\">;\ntype Passed<T> = { [K in Kept<T>]?: T[K] };\ndeclare function make(props: Passed<Shown>): void;\ndeclare const held: Passed<Shown>;\ndeclare const given: { p0: number };"
+    let library = syntax.parse_as(syntax.Ast.new(), "globals.d.ts", globals, .Global)?
+    let c = check(syntax.parse_file(library, "t.ts", used)?)
+    assert c.diags.len() == 0
+    c.ops.settled.len()
+}
+
+test "only the members that are used are held against the conditions of a mapped type" {
+    // An object written for the type has all of them listed.
+    assert passed_on(40, "make({ p0: 1 });\n")? >= 40
+    // A value that is compared with it, as the attributes of an element are, and a property that is read, do not.
+    for used in ["make(given);\n", "held.p0;\n"] {
+        assert passed_on(40, used)? < 20
+        assert passed_on(80, used)? == passed_on(40, used)?
+    }
+}
