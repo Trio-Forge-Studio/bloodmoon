@@ -51,9 +51,9 @@ tests["what the stand-ins lack raises when it is read, and only then"] = functio
 	local from = storage({
 		{
 			name = "part",
-			class = "Part",
+			class = "MeshPart",
 			properties = {
-				CustomPhysicalProperties = { PhysicalProperties = "Default" },
+				TextureContent = { Content = "None" },
 				Material = { Enum = 99999 },
 				NewOne = { Unknown = true },
 				PrimaryAxis = { Unknown = true },
@@ -65,16 +65,16 @@ tests["what the stand-ins lack raises when it is read, and only then"] = functio
 	same(part.Name, "part")
 	same(#from:GetDescendants(), 2)
 	raises(function()
-		return part.CustomPhysicalProperties
-	end, "The value of Part.CustomPhysicalProperties does not exist in bloodmoon test (it is a PhysicalProperties)")
+		return part.TextureContent
+	end, "The value of MeshPart.TextureContent does not exist in bloodmoon test (it is a Content)")
 	for _ = 1, 2 do
 		raises(function()
 			return part.Material
-		end, "The value of Part.Material does not exist in bloodmoon test (the enum Material has no item 99999 here)")
+		end, "The value of MeshPart.Material does not exist in bloodmoon test (the enum Material has no item 99999 here)")
 	end
 	raises(function()
 		return part.NewOne
-	end, "The value of Part.NewOne")
+	end, "The value of MeshPart.NewOne")
 	raises(function()
 		return part.odd.Size
 	end, "The value of NewClass.Size")
@@ -82,8 +82,8 @@ tests["what the stand-ins lack raises when it is read, and only then"] = functio
 	same(part.Material.Name, "Wood")
 	same(part:Clone().Material.Name, "Wood")
 	raises(function()
-		return part:Clone().CustomPhysicalProperties
-	end, "it is a PhysicalProperties")
+		return part:Clone().TextureContent
+	end, "it is a Content")
 end
 
 tests["what a place file does not hold, and what follows from it, raises until it is set"] = function()
@@ -159,6 +159,7 @@ tests["attributes and tags are there from the beginning"] = function()
 						home = { Vector3 = { 1, 2, 3 } },
 						key = { EnumItem = { type = "Material", value = 512 } },
 						paint = { BrickColor = 21 },
+						later = { NewKind = 21 },
 					},
 				},
 				Tags = { Tags = { "Lava", "Hot" } },
@@ -181,13 +182,14 @@ tests["attributes and tags are there from the beginning"] = function()
 	same(a:GetAttribute("home"), w.env.Vector3.new(1, 2, 3))
 	same(a:GetAttribute("key"), w.env.Enum.Material.Wood)
 	same(a:GetAttribute("none"), nil)
+	same(a:GetAttribute("paint"), w.env.BrickColor.new("Bright red"))
 	raises(function()
-		a:GetAttribute("paint")
-	end, 'The value of the attribute "paint" of a does not exist in bloodmoon test (it is a BrickColor)')
+		a:GetAttribute("later")
+	end, 'The value of the attribute "later" of a does not exist in bloodmoon test (it is a NewKind)')
 	raises(function()
 		a:GetAttributes()
-	end, 'attribute "paint"')
-	a:SetAttribute("paint", nil)
+	end, 'attribute "later"')
+	a:SetAttribute("later", nil)
 	same(a:GetAttributes().speed, 0.5)
 	same(a:Clone():GetAttribute("speed"), 0.5)
 	a:RemoveTag("Hot")

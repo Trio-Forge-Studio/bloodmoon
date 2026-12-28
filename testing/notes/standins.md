@@ -41,7 +41,8 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `Vector2`, `UDim`, `UDim2`, `Color3`, `Rect`, `NumberRange`, sequences, `TweenInfo` | real | Components are float32, as Roblox has them |
 | `Vector3`, `vector` | nearly real | Same numbers; see "Vector3" |
 | `CFrame` | real | Roblox's digits in all that was compared: 22 results of `Lerp`, `lookAt`, products, angles and quaternions |
-| `BrickColor` | absent, later | 2 specs use it |
+| `Vector2int16`, `Vector3int16`, `Region3`, `Region3int16`, `Ray`, `Faces`, `Axes`, `PhysicalProperties`, `BrickColor` | as documented | Never compared with Roblox. See "The other values" |
+| `RaycastParams`, `OverlapParams` | stand-in | They hold what is put in, with Roblox's defaults. The queries are absent |
 | `Random` | real | The numbers of Roblox, compared with five seeds. |
 | `DateTime` | stand-in | UTC is right; local time is UTC |
 | `Enum` | real | The enums of the excerpt of the database, old names of items too; another one raises |
@@ -86,6 +87,19 @@ In Roblox it is Luau's own `vector` value, so two equal ones are the same key of
 keeps one object per value. One difference stays: `0` and `-0` are one key in Roblox; here the sign of a zero is dropped, so
 `tostring(-Vector3.xAxis)` has no `-0`. **If the machine is one day our own build of Luau, give its `vector` type a
 metatable instead**: then `Vector3` is exact and fast. Luau code cannot do that by itself. Our build can now: `host.vector(metatable)` in `machine/`.
+
+## The other values
+
+`grid.luau`, `volume.luau`, `physical.luau`, `brickcolor.luau` and `params.luau` follow Roblox's documentation; nobody asked Studio yet.
+
+**As documented**: parts of 16 bits round down and go around, 32768 to -32768; two such vectors round down when divided, one and a number round to
+zero. `ClosestPoint` and `Distance` are right only for a `Ray` of length 1. `PhysicalProperties` keeps within its limits without a word. A
+`BrickColor` that does not exist is "Medium stone grey", and a color gives the one whose red, green and blue are together the least away.
+
+**Guessed**: that a product with a fraction rounds to zero as well; that the weights of `PhysicalProperties` are 1 when left out; how these types look as
+text; the words of most errors; that a new `Color` of a part fires `Changed` with "Color", then "BrickColor".
+
+**Raises**: dividing by 0, and `AcousticAbsorption` when it was not given, as the documentation says neither.
 
 ## Tried with real libraries
 

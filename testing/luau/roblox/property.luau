@@ -1,14 +1,18 @@
 -- The values of properties: what Roblox takes for each kind, and its defaults, which the database has as JSON.
 
+local brickcolor = require("./brickcolor")
 local cframe = require("./cframe")
 local colors = require("./color")
 local enum = require("./enum")
 local font = require("./font")
+local grid = require("./grid")
 local kind = require("./kind")
+local physical = require("./physical")
 local ranges = require("./range")
 local udims = require("./udim")
 local value = require("./value")
 local vectors = require("./vector")
+local volumes = require("./volume")
 
 local property = {}
 
@@ -18,9 +22,18 @@ local UDim, UDim2 = udims.UDim, udims.UDim2
 -- The kinds whose name is what `typeof` gives.
 local SAME = {}
 for name in
-	string.gmatch("CFrame Color3 ColorSequence Font NumberRange NumberSequence Rect UDim UDim2 Vector2 Vector3", "%S+")
+	string.gmatch(
+		"Axes BrickColor CFrame Color3 ColorSequence Faces Font NumberRange NumberSequence PhysicalProperties Ray Rect"
+			.. " Region3 Region3int16 UDim UDim2 Vector2 Vector2int16 Vector3 Vector3int16",
+		"%S+"
+	)
 do
 	SAME[name] = true
+end
+
+-- Whether nil is a value of this kind: no instance, and the physical properties of the material.
+function property.may_be_nil(of: string): boolean
+	return of == "Ref" or of == "PhysicalProperties"
 end
 
 -- What a property of this kind keeps of `given`. nil and what is wrong when it does not take it: the type it expects, or a
@@ -71,6 +84,8 @@ function property.convert(of: string, stored: string, given: any): (any, string?
 			return math.clamp(math.round(part * 255), 0, 255)
 		end
 		return Color3.fromRGB(byte(given.R), byte(given.G), byte(given.B)), nil
+	elseif given == nil and property.may_be_nil(of) then
+		return nil, nil
 	elseif SAME[of] then
 		return given, if found == of then nil elseif of == "CFrame" then "CoordinateFrame" else of
 	end
@@ -79,6 +94,19 @@ end
 
 local function vector3(v: { number }): any
 	return Vector3.new(v[1], v[2], v[3])
+end
+
+local function vector3int16(v: { number }): any
+	return grid.Vector3int16.new(v[1], v[2], v[3])
+end
+
+-- A list of names, such as `{ "Top", "Left" }`, as the items of an enum.
+local function items(list: string, names: { string }): ...any
+	local found = {}
+	for at, name in names do
+		found[at] = enum.library[list][name]
+	end
+	return table.unpack(found)
 end
 
 local MAKE: { [string]: (any) -> any } = {
@@ -130,6 +158,39 @@ local MAKE: { [string]: (any) -> any } = {
 		end
 		return ranges.ColorSequence.new(points)
 	end,
+	BrickColor = brickcolor.new,
+	Vector2int16 = function(v)
+		return grid.Vector2int16.new(v[1], v[2])
+	end,
+	Vector3int16 = vector3int16,
+	Region3int16 = function(v)
+		return grid.Region3int16.new(vector3int16(v[1]), vector3int16(v[2]))
+	end,
+	Region3 = function(v)
+		return volumes.Region3.new(vector3(v[1]), vector3(v[2]))
+	end,
+	Ray = function(v)
+		return volumes.Ray.new(vector3(v.origin), vector3(v.direction))
+	end,
+	Faces = function(v)
+		return volumes.Faces.new(items("NormalId", v))
+	end,
+	Axes = function(v)
+		return volumes.Axes.new(items("Axis", v))
+	end,
+	PhysicalProperties = function(v)
+		-- "Default": those of the material, which reading gives as nil.
+		return if type(v) == "table"
+			then physical.new(
+				v.density,
+				v.friction,
+				v.elasticity,
+				v.frictionWeight,
+				v.elasticityWeight,
+				v.acousticAbsorption
+			)
+			else nil
+	end,
 }
 for _, name in { "String", "ContentId", "Float64", "Int32", "Int64" } do
 	MAKE[name] = MAKE.Bool
@@ -165,7 +226,7 @@ function property.told(of: string, stored: string, given: any): (any, string?)
 		return nil, why
 	end
 	local kept, wanted = property.convert(of, stored, made)
-	if wanted or kept == nil then
+	if wanted or kept == nil and not property.may_be_nil(of) then
 		return nil, `{next(given)} where Roblox has {wanted or of}`
 	end
 	return kept, nil

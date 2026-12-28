@@ -228,7 +228,7 @@ return function(parts: any)
 		end
 		if value ~= nil then
 			return value
-		elseif found.kind == "Ref" and found.access == "rw" then
+		elseif property.may_be_nil(found.kind) and found.access == "rw" then
 			return nil
 		end
 		value = default_of(state.class, found)

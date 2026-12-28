@@ -99,7 +99,7 @@ The command speaks to the machine through a few functions, so another one could 
 |---|---|
 | **The same results** | `Vector3`, `CFrame`, `Color3`, `UDim2` and the other values; `Enum`; the tree of instances with `FindFirstChild`, `Clone`, `Destroy`, attributes and tags; signals; bindables; JSON. The last digits of a `CFrame` can differ |
 | **Imitated** | `task` and the clock, `RunService`, remotes, `Players`, keyboard and mouse, `TweenService`, the properties of instances, data stores and memory stores |
-| **Not there** | Physics, ray casts, path finding, text and interface sizes, the network |
+| **Not there** | Physics, ray casts (a `RaycastParams` can be made and filled, so you can mock `Raycast` alone), path finding, text and interface sizes, the network |
 
 The stand-ins go as far as the tests of real projects need, and no further: of 174 spec files in public projects that could run
 outside Studio, about 158 (91 %) name only parts of Roblox that can be imitated.
@@ -109,7 +109,7 @@ cannot be stored is an error, `GetAsync` answers from a cache for 4 seconds, and
 them with Roblox's own, which need a published place.
 
 Properties, attributes and tags are those of your project: of `$properties`, `.meta.json` and `.txt` files, and models. One of a type
-that is not there, such as `PhysicalProperties`, stops only the test that reads it. So does one that `rojo serve` sets and `rojo build`
+that is not there, such as `Content`, stops only the test that reads it. So does one that `rojo serve` sets and `rojo build`
 leaves out, such as the `Rotation` of a part. `Position` and `Orientation` work: a part stands where they say, as in a place that `bloodmoon pack` makes.
 
 What is not there stops the test with a sentence that says so: replace it with a mock, or run that spec in Roblox. The class database from the Rojo work says which
