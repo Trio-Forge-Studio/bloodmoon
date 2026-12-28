@@ -10,9 +10,9 @@ export function label([x]: number[]) {
 }
 export const field = ({ x }: { x: number }) => {
 	switch (x) {
-		case x++:
+		case ++x:
 			return x;
-		case x++:
+		case --x:
 			return 10 * x;
 	}
 	return 0;
