@@ -401,6 +401,8 @@ for (const size of sizes) {
 			if (turn.steady.length > 0 && Math.max(drift(turn.steady, "wall"), drift(turn.steady, "cpu")) > TENTH) why.push("the machine did not keep its speed, by the fixed program");
 			const keep = why.length === 0 || flag("trial");
 			if (keep) series.save(size, scenario, turn);
+			else series.discard(size, scenario, { ...turn, why });
+			if (turn.steady.length > 0) log(`  ${size} ${scenario}: the fixed program took ${turn.steady.map(p => `${p.wall.toFixed(3)} s (CPU ${p.cpu.toFixed(3)} s)`).join(", then ")}`);
 			log(`  ${size} ${scenario}: ${keep ? "kept" : `not kept: ${why.join("; ")}`}, ${((new Date(turn.finished) - new Date(turn.started)) / 60000).toFixed(1)} minutes`);
 			if (keep) break;
 			if (attempt === TRIES) missing.push(`${size} ${scenario}: ${why.join("; ")}`);

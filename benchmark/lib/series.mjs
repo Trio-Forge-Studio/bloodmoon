@@ -50,5 +50,10 @@ export function openSeries(dir, of) {
 		has: (size, kind) => fs.existsSync(file(size, kind)),
 		load: (size, kind) => JSON.parse(fs.readFileSync(file(size, kind), "utf8")),
 		save: (size, kind, turn) => write(file(size, kind), turn),
+		/** Keeps a turn that does not count, with the reason, so that anybody can see what was thrown away. Nothing reads it again. */
+		discard: (size, kind, turn) => {
+			fs.mkdirSync(path.join(dir, "thrown-away"), { recursive: true });
+			write(path.join(dir, "thrown-away", `${size}.${kind}.${turn.started.replace(/[:.]/g, "-")}.json`), turn);
+		},
 	};
 }
