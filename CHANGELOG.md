@@ -22,6 +22,9 @@
 
 #### Types and errors
 
+- An object to the right of `??` or `||` may hold more than you take out of it, where you assign to variables that exist:
+  `({ n } = load() ?? { n: 1, more: 2 })`. It was refused with TS2353, and a function in it could be refused with TS7006.
+
 #### Builds, `--watch` and the command line
 
 #### The linter and the editor
