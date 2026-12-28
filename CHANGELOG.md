@@ -27,6 +27,8 @@
   `Region3int16`, `Vector2int16`, `Vector3int16`, `Faces` and `Axes`. A test that made one failed. `Raycast` itself is still not there: mock it.
 - Also in `bloodmoon test`: `Debris:AddItem`, `Instance.new("Accessory")`, `Enum.AnimationPriority`, and `Lighting.ClockTime` together with `TimeOfDay`.
   `game:BindToClose` takes your function and never calls it, so a module that saves when the server closes can be loaded.
+- A test can read `Enabled` of a script, `InputSink` of an interface element, `Style` of a `TrussPart`, `FluidFidelity` of a `MeshPart` and `Value` of an
+  `IntConstrainedValue`: the default, or what your project sets. Each of them stopped the test.
 
 ### Fixed
 

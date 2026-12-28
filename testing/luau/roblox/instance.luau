@@ -14,6 +14,15 @@ local LONG_WAIT = 5
 -- Stands for every empty table of an instance until something is written to it: most never have any.
 local NOTHING = table.freeze({})
 
+-- Properties that files, and the database, keep under a name that scripts do not see.
+local STORED = {
+	FluidFidelity = "FluidFidelityInternal",
+	InputSink = "Sink",
+	MaxFrictionTorque = "MaxFrictionTorqueXml",
+	Style = "style",
+	Value = "value",
+}
+
 -- The types an attribute can have.
 local ATTRIBUTES = {}
 for name in
@@ -150,6 +159,9 @@ return function(parts: any)
 
 	local function default_of(class: string, found: any): any
 		local given = written_default(class, found.name)
+		if not given and STORED[found.name] then
+			given = written_default(class, STORED[found.name])
+		end
 		return if given then (property.make(found.kind, given)) else nil
 	end
 
