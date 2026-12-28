@@ -1,7 +1,7 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local i = 0
 print(tagged[1], named[1], tagged[i + 1], named[i + 1], #tagged, table.concat(named, ", "))
-print(like[0], like[i], #like)
+print(like[1], like[i + 1], #like)
 for _, x in tagged do
 	print(x)
 end
