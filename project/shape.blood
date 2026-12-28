@@ -15,7 +15,7 @@ priv struct Piece {
 }
 
 /// Tells what file `i` shows from anything else it might. Two shapes may differ although the
-/// files show the same, but never the other way round.
+/// files show the same, but never the other way round. `jsx_makers` has to come before it.
 pub fn shape(a: syntax.Ast, i: u64) -> str {
     let text = a.files[i].text.clone()
     // An escape can hide a name.
@@ -37,6 +37,18 @@ pub fn shape(a: syntax.Ast, i: u64) -> str {
         }
         if pieces[n].is_shown { next.push(n) }
     }
+    let h = std.hash.Xxh64.new(0)
+    // No element says what makes it, and that gives it its type.
+    if a.files[i].path.ends_with(".tsx") {
+        h.update(std.bytes.of_str("${a.files[i].jsx_module}\n"))
+        for path in [a.files[i].jsx_factory, a.files[i].jsx_fragment, a.files[i].jsx_space] {
+            let name = path[0..path.find(".") ?? path.len()].clone()
+            h.update(std.bytes.of_str("$path\n"))
+            for n in by.lookup(name) ?? [] {
+                if brought(a, pieces[n].root, name) is .Some(from) { h.update(std.bytes.of_str("$from\n")) } else { next.push(n) }
+            }
+        }
+    }
     let shown: Vec<Option<str>> = [.None for _ in pieces]
     let cuts: Vec<Vec<(u32, u32)>> = [[] for _ in pieces]
     while next.len() > 0 {
@@ -47,7 +59,6 @@ pub fn shape(a: syntax.Ast, i: u64) -> str {
         add_named(seen, by, mut next)
         shown[n] = .Some(move seen)
     }
-    let h = std.hash.Xxh64.new(0)
     for one in shown {
         let .Some(seen) = one else { continue }
         h.update(std.bytes.of_str("${seen.len()}\n"))
@@ -108,6 +119,16 @@ priv fn stands_among(places: Vec<(u32, u32)>, at: u32) -> bool {
         if places[middle].1 <= at { low = middle + 1 } else { high = middle }
     }
     low < places.len() && places[low].0 <= at
+}
+
+/// What the import `s` has `name` for. `.None` for another statement.
+priv fn brought(a: syntax.Ast, s: u32, name: str) -> Option<str> {
+    let .Import { spec, name: whole, space, items, .. } = a.nodes[s].data else { return .None }
+    let what = if whole is .Some(id) && a.text(id) == name { "default" } else if space is .Some(id) && a.text(id) == name { "*" } else { "" }
+    for item in items {
+        if a.nodes[item].data is .Specifier { name: id, from, .. } && a.text(id) == name { what = "{ ${a.text(from ?? id)} }" }
+    }
+    .Some("$what ${a.text(spec)}")
 }
 
 priv fn piece(a: syntax.Ast, first: u32, s: u32) -> Piece {

@@ -251,6 +251,34 @@ test "a body that assigns a variable another file hangs on reaches that file" {
     }
 }
 
+test "another maker of elements under the same name reaches who imports one" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"jsx\": \"react\", \"jsxFactory\": \"Made.make\" } }")?
+        let makers = [
+            "export declare namespace ${m.0} { function make(...args: unknown[]): ${m.1}; namespace JSX { type Element = ${m.1}; interface IntrinsicElements { frame: {} } } }"
+            for m in [("One", "string"), ("Two", "number")]
+        ]
+        write_at("$HOME/src/m.ts", std.text.join(makers, "\n"))?
+        std.sys.Fs.remove("$HOME/src/a.ts")?
+        write_at("$HOME/src/a.tsx", "import { One as Made } from \"./m\";\nexport const el = <frame />;\n")?
+        write_at("$HOME/src/b.ts", "import { el } from \"./a\";\nif (el) print(1);\n")?
+        write_at("$HOME/src/c.ts", "export const c = 1;\n")?
+        let cmd = project.command(["-p", HOME.clone(), "--cores", "1"], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        assert std.sys.Fs.read_text("$HOME/out/b.luau")?.contains("el ~= \"\"")
+        write_at("$HOME/src/a.tsx", "import { Two as Made } from \"./m\";\nexport const el = <frame />;\n")?
+        let _ = project.build_with(cmd, mut held)?
+        assert std.sys.Fs.read_text("$HOME/out/b.luau")?.contains("el ~= 0")
+        // What the settings say of it is no change.
+        write_at("$HOME/src/a.tsx", "import { Two as Made } from \"./m\";\nexport const el = <frame />;\nconst own = 1;\n")?
+        let _ = project.build_with(cmd, mut held)?
+        assert held.anew == 1 && held.left > 0
+    }
+}
+
 test "a file that changes the order of the declarations reaches every file" {
     let shared = provide { std.sys.Host } { installed()? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {

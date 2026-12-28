@@ -73,7 +73,9 @@ editor.
   0.1.0-alpha.6 to 0.1.0-alpha.9 have this fault.
 - **A build after an edit could leave old Luau in a file that you did not edit**, so that a test such as `if (g())` went wrong there. It took a
   variable at the top of a file whose type `g` tests, and an edit that added or changed an assignment to it in another function, such as
-  `y = 2` in `set(): void`. 0.1.0-alpha.5 to 0.1.0-alpha.9 have this fault. A build from nothing was always right.
+  `y = 2` in `set(): void`. 0.1.0-alpha.5 to 0.1.0-alpha.9 have this fault. The same happened to files
+  that import an element from a `.tsx` file, after an edit there that gives `React`, or what `jsxFactory` names, another meaning.
+  A build from nothing was always right.
 - `x++` on the variable of a `for…of`, in a function inside the loop, is no longer refused with TS2454.
 - **A method without a written return type, in a generic class** such as `Held<T>`, could get the wrong type where a type is made from the methods
   of `Held<string>` and `Held<number>` together. A correct call was refused, or `if (x)` did not see that `x` was `0`. It hung on which file came first.
