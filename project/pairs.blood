@@ -4,12 +4,29 @@ namespace project
 // one that is added or taken out can turn it round for files that it does not reach. The checker notes which
 // files it told apart so (`Checker.file_pairs`). A build keeps them for the next one, which makes
 // every file when one of them turned. Such pairs are the paths of two files each, the one that stands first and the other.
+//
+// Among them stand the private members that a file reads of another one (`Checker.reads_beyond`), which goes by `c["p"]` alone. With
+// `noUnusedLocals`, that other file is wrong once nobody reads them, and no import leads from the reader to it. Such a pair
+// is the path of the file that reads, and which member of which file it is.
+
+/// Stands before the file and before the member in the second part of such a pair. No path has it.
+const READS: str = "\u{1}"
 
 /// Those that `checker` noted, which read `a`.
 pub fn pairs_of(checker: check.Checker, a: syntax.Ast) -> Set<(str, str)> {
     let out: Set<(str, str)> = Set.new()
     for pair in checker.file_pairs(a) { let _ = out.insert((a.files[pair.0].path.clone(), a.files[pair.1].path.clone())) }
+    for read in checker.reads_beyond(a) { let _ = out.insert((a.files[read.0].path.clone(), "$READS${a.files[read.1].path}$READS${read.2}")) }
     out
+}
+
+/// Whether a private member that one of the files at `anew` read is not among what they read `now`, so that a file that is not made
+/// again may be wrong. `old` and `now` are as [[pairs_of]] gives them.
+pub fn has_lost(old: Set<(str, str)>, now: Set<(str, str)>, a: syntax.Ast, anew: Set<u64>) -> bool {
+    if !old.items_view().any({ pair => pair.1.starts_with(READS) }) { return false }
+    let paths: Set<str> = Set.new()
+    for i in anew.items_view() { let _ = paths.insert(a.files[i].path.clone()) }
+    old.items_view().any { pair => pair.1.starts_with(READS) && paths.contains(pair.0) && !now.contains(pair) && !paths.contains(pair.1.split(READS)[1]) }
 }
 
 pub fn join_pairs(mut to: Set<(str, str)>, from: Set<(str, str)>) {
@@ -36,6 +53,7 @@ pub fn standing(pairs: Set<(str, str)>, p: Program) -> Set<(str, str)> {
 
 priv fn stands(places: Map<str, u64>, pair: (str, str)) -> bool {
     let .Some(one) = places.lookup(pair.0) else { return false }
+    if pair.1.starts_with(READS) { return true }
     let .Some(other) = places.lookup(pair.1) else { return false }
     one < other
 }
