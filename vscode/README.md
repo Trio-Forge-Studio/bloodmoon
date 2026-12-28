@@ -1,7 +1,7 @@
 # Bloodmoon for VS Code
 
-Write TypeScript for Roblox, and see what is wrong before you build. This extension lints and formats
-[roblox-ts](https://roblox-ts.com) projects with [Bloodmoon](https://bloodmoon-rbx.dev), a compiler from TypeScript to Luau.
+Write TypeScript for Roblox, and see what is wrong before you build. This extension brings the linter, the formatter and the Luau of
+[Bloodmoon](https://bloodmoon-rbx.dev), a toolchain for making Roblox games in TypeScript, into your editor. It works in roblox-ts projects too.
 
 ![VS Code underlines a variable, and the light bulb offers to fix the problem or to disable the rule for this line](https://raw.githubusercontent.com/Trio-Forge-Studio/bloodmoon/HEAD/vscode/images/fix.webp)
 
