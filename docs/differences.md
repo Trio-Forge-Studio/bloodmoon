@@ -94,7 +94,6 @@ The file does not load:
 
 | Name | What | Test |
 |---|---|---|
-| `ambiguous-parenthesis` | A statement that begins with `(` behind a `do … while` | `miscompiled_ambiguous_parenthesis` |
 | `brace-in-text` | A value in a template that begins with a table, `${new Set<number>() !== undefined}` | `miscompiled_brace_in_text` |
 
 Rare, and later: `tagged-escapes`, `\65` and `\8` in a tagged template (`templates_tagged_escapes`).
