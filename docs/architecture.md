@@ -328,7 +328,8 @@ purpose have a rule in `docs/support.md`. Where our copy of 6.0.3 is changed to 
 | `golden/typescript-theirs.txt` | `node golden/typescript.mjs --save` |
 | `golden/lint/` | `node oracle-lint/refresh.mjs NAME` |
 
-`node golden/refresh.mjs` without a NAME makes the first two and the whole projects anew.
+`node golden/refresh.mjs` without a NAME makes the first two and the whole projects anew. The projects take more than three hours:
+`node golden/parts.mjs 1 3` makes one of three parts, and GitHub does all three once a day (`typescript-7.yml`).
 
 **Which script asks whom:**
 

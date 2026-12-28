@@ -27,6 +27,7 @@ import path from "node:path";
 import Module, { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { errorsOf } from "../oracle-7/judge.mjs";
+import { isIterable, iterable } from "../oracle-7/library.mjs";
 import { translated } from "../oracle-7/settings.mjs";
 import { casesOf, hasVersions, lay, projects } from "./laid.mjs";
 
@@ -129,7 +130,10 @@ function chain(config, seen = new Set()) {
 	return [...others.flatMap(r => chain(at(path.resolve(path.dirname(config), r.path)), seen)), config];
 }
 
-/** What 7.1.2 finds wrong in a project that refers to others. It builds a copy of all of them, as it reads their declarations. */
+/**
+ * What 7.1.2 finds wrong in a project that refers to others, `{ "src/a.ts": [error, ...] }`. It builds a copy of all of them, each with
+ * its own settings, as it reads their declarations.
+ */
 function buildSeven(configs) {
 	const copy = path.join(temp, "seven");
 	fs.cpSync(dir, copy, { recursive: true, verbatimSymlinks: true });
@@ -149,17 +153,50 @@ function buildSeven(configs) {
 		return [path.join(copy, path.relative(dir, config)), JSON.stringify({ ...json, compilerOptions: { ...json.compilerOptions, composite, declaration, skipLibCheck: true }, references })];
 	});
 	for (const [file, text] of told) fs.writeFileSync(file, text);
-	const said = run(path.join(seventh, "node_modules/typescript-7/bin/tsc"), "-b", path.join(copy, "tsconfig.json"), "--pretty", "false");
+	const library = path.join(copy, "node_modules/@rbxts/compiler-types/types/Iterable.d.ts");
+	if (isIterable(library) && fs.existsSync(library)) fs.writeFileSync(library, iterable(library));
+	const said = run(path.join(seventh, "node_modules/typescript-7/bin/tsc"), "-b", path.join(copy, path.relative(dir, configs.at(-1))), "--pretty", "false");
+	const wrong = {};
+	// The lines under the first tell why.
+	for (const [, at, line, column, code, text] of said.replaceAll("\r\n", "\n").matchAll(/^(\S+)\((\d+),(\d+)\): error (TS\d+): (.*(?:\n +.*)*)/gm)) {
+		const file = path.resolve(dir, at);
+		const before = fs.readFileSync(file, "utf8").split("\n").slice(0, line - 1);
+		const start = before.reduce((n, l) => n + l.length + 1, 0) + +column - 1;
+		const all = (wrong[slashes(path.relative(copy, file))] ??= []);
+		// A file that two of them have is told of twice.
+		if (!all.some(e => e.start === start && e.code === code)) all.push({ start, length: 1, code, text, line });
+	}
 	fs.rmSync(copy, { recursive: true, force: true });
-	return [...slashes(said).matchAll(/^(\S+)\((\d+),\d+\): error (TS\d+): /gm)].map(([, at, line, code]) => [slashes(path.relative(copy, path.resolve(dir, at))), line, code]);
+	return wrong;
 }
 
 /** What TypeScript 7.1.2 finds wrong in a project with `typesVersions` in a package, and in those it refers to. */
 function askSeven() {
 	const configs = chain(path.join(dir, "tsconfig.json"));
-	const said = () => [...run(path.join(seventh, "types.mjs"), "--errors", configs[0]).matchAll(/^(\S+):(\d+):\d+ error (TS\d+): /gm)].map(m => m.slice(1));
-	const wrong = configs.length > 1 ? buildSeven(configs) : said();
+	if (configs.length > 1) return new Set(Object.entries(buildSeven(configs)).flatMap(([at, all]) => all.map(e => `${at}:${e.line}: ${e.code}`)));
+	const wrong = [...run(path.join(seventh, "types.mjs"), "--errors", configs[0]).matchAll(/^(\S+):(\d+):\d+ error (TS\d+): /gm)].map(m => m.slice(1));
 	return new Set(wrong.map(([at, line, code]) => `${at}:${line}: ${code}`));
+}
+
+/** Whether the settings at `config` can be read. */
+function isReadable(config) {
+	try {
+		return fs.existsSync(config) && translated(five, config) !== undefined;
+	} catch {
+		return false;
+	}
+}
+
+let asked = 0;
+/** The file for SEVEN of the project of `config` and of those it refers to, or nothing when the settings cannot be read. */
+async function knownOf(config, about) {
+	const configs = isReadable(config) ? chain(config) : [];
+	// Where one of them is not there, or has no settings that can be read, stock says so.
+	if (configs.length < 2 || !configs.every(isReadable)) return errorsOf(config, about);
+	// stock.cjs remembers what is in a file by its name.
+	const file = path.join(temp, `errors-${asked++}.json`);
+	fs.writeFileSync(file, JSON.stringify({ "*": [], ...buildSeven(configs) }));
+	return file;
 }
 
 // Where the declarations of Roblox wait between two projects.
@@ -191,7 +228,7 @@ async function build(name, extra) {
 	// What is wrong with the types is what 7.1.2 says. Where it cannot read the settings, 6.0.3 is left to say so.
 	const named = args.findIndex(a => /^(-p|--project)$/.test(a));
 	const config = path.resolve(dir, named < 0 ? "" : args[named + 1]);
-	const known = !isSix ? undefined : isVersioned ? NONE : await errorsOf(config.endsWith(".json") ? config : path.join(config, "tsconfig.json"), `${name}\0${JSON.stringify(extra)}`);
+	const known = !isSix ? undefined : isVersioned ? NONE : await knownOf(config.endsWith(".json") ? config : path.join(config, "tsconfig.json"), `${name}\0${JSON.stringify(extra)}`);
 	if (known) process.env.SEVEN = known;
 	const done = await rbxtsc(args);
 	delete process.env.SEVEN;

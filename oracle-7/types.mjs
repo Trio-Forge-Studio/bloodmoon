@@ -3,7 +3,7 @@
 //   --with 5|6|7       another compiler than 7.1.2
 //   --errors           only the errors
 //   --json             with --errors or --each: a line of JSON for each error of a compiled file, `{ file, start, length, code, text }`, its
-//                      text over as many lines as TypeScript gives it
+//                      text over as many lines as TypeScript gives it. Without --each also for sources of packages, which are compiled with them
 //   --each             each file a program of its own, only the errors, by 7.1.2: what one says never hangs on another
 //   --library-as-is    without the lines of library.mjs, which 6.0.3 and 7.1.2 get otherwise
 //
@@ -257,7 +257,7 @@ const place = ({ file, start, node }) => `${where(file.fileName, start)} ${node.
 const now = ask();
 const errors = errorsOf(now.errors);
 if (inJson) {
-	const mine = now.errors.filter(e => e.file && compiled(slashes(e.file)));
+	const mine = now.errors.filter(e => e.file && (compiled(slashes(e.file)) || (only.length === 0 && /\/node_modules\/.*(?<!\.d)\.[cm]?tsx?$/.test(slashes(e.file)))));
 	for (const l of new Set(mine.map(e => told(path.posix.relative(dir, slashes(e.file)), e)))) console.log(l);
 } else if (!comparing) {
 	all.forEach((p, i) => console.log(`${place(p)}: ${now.types[i]}`));
