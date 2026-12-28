@@ -136,6 +136,93 @@ local function passed_over(list, names)
 	end
 	return table.concat(seen, " ")
 end
+-- What carries a loop's variable to the next turn.
+local function carried(list)
+	do
+		local _i_1 = 0
+		local n = 0
+		local _shouldIncrement = false
+		while true do
+			local i = _i_1
+			if _shouldIncrement then
+				n += 1
+			else
+				_shouldIncrement = true
+			end
+			if not (n < 2) then
+				break
+			end
+			i += 1
+			print(i)
+			local _i = list[n + 1]
+			print(_i)
+			_i_1 = i
+		end
+	end
+	local _i = 0
+	do
+		local _i_1 = 0
+		local __i = 3
+		while true do
+			local i = _i_1
+			local _i = __i
+			if not (_i > 1) then
+				break
+			end
+			i += 1
+			print(i)
+			_i -= 1
+			if _i == 1 then
+				local _i = 1
+				print(_i)
+				_i_1 = i
+				__i = _i
+				continue
+			end
+			_i_1 = i
+			__i = _i
+		end
+	end
+	return _i
+end
+-- In what a `for` goes over.
+local function gone_over()
+	local _0 = 7
+	local i = 0
+	for _, x in (function()
+		local _0 = i
+		i += 1
+		print(_0, _0)
+		return { "a" }
+	end)() do
+		print(x)
+	end
+end
+-- A default does not see what the body declares.
+local function in_default()
+	local function _arg0()
+		return 7
+	end
+	local _exp = { 1 }
+	local _arg0 = function()
+		return _arg0()
+	end
+	-- ▼ ReadonlyArray.map ▼
+	local _newValue = table.create(#_exp)
+	for _k, _v in _exp do
+		_newValue[_k] = _arg0(_v, _k - 1, _exp)
+	end
+	-- ▲ ReadonlyArray.map ▲
+	local all = _newValue
+	local function read(x)
+		if x == nil then
+			x = _arg0_1()
+		end
+		local _arg0_1 = x
+		return _arg0_1
+	end
+	return { read(), #all }
+end
 return {
 	clauses = clauses,
 	called = called,
@@ -144,4 +231,7 @@ return {
 	inside = inside,
 	free = free,
 	passed_over = passed_over,
+	carried = carried,
+	gone_over = gone_over,
+	in_default = in_default,
 }
