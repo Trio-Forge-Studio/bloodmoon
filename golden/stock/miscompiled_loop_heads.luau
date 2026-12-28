@@ -138,7 +138,7 @@ do
 			break
 		end
 		held = i
-		print((f()), held)
+		print(f(), held)
 		_held = held
 	end
 end
@@ -176,6 +176,47 @@ do
 	end
 end
 for _, f in kept do
+	print(f())
+end
+-- The same where the turn ends inside of a `switch`.
+local turns = {}
+do
+	local _f = function()
+		return _iCopy
+	end
+	local _iCopy = 0
+	local _i = _iCopy
+	local _shouldIncrement = false
+	while true do
+		local f = _f
+		local i = _i
+		if _shouldIncrement then
+			i += 1
+		else
+			_shouldIncrement = true
+		end
+		if not (i < 4) then
+			break
+		end
+		table.insert(turns, function()
+			return i * 10 + f()
+		end)
+		repeat
+			if i == 1 then
+				continue
+			end
+			if i == 2 then
+				i += 0
+				break
+			end
+			print("turn", i)
+		until true
+		print("after", i)
+		_f = f
+		_i = i
+	end
+end
+for _, f in turns do
 	print(f())
 end
 -- Declared before it, the variable is found.
