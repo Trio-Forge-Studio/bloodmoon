@@ -781,6 +781,21 @@ pub fn is_called_there(a: syntax.Ast, id: u32) -> bool {
     a.nodes[a.parent(at)].data is .Call { callee, .. } && callee == at
 }
 
+/// Whether `id`, which is no statement, by itself changes what is known after it. Every place above that notes such a change is one of these:
+/// - an assignment of any kind, a step, a loop over a name that stands there already, and `delete`;
+/// - `push` and `unshift`;
+/// - each side of a comma, where a call is a statement;
+/// - the call of `super`, which only a constructor can have, and that a function around it holds;
+/// - a declaration, for what it declares, and a call that is a statement: `project.shape` sees both by the statement.
+pub fn changes_known(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Assign { .. } | .Step { .. } | .Unary { op: .Delete, .. } | .Binary { op: .Comma, .. } => true
+        .ForOf { init, .. } => !(a.nodes[init].data is .Var { .. })
+        .Call { callee, .. } => a.nodes[a.skip_down(callee)].data is .Member { name, .. } && (name == "push" || name == "unshift")
+        _ => false
+    }
+}
+
 /// The assignment, step or loop that writes `id`, if one does.
 pub fn assignment_of(a: syntax.Ast, id: u32) -> Option<u32> {
     let at = id
