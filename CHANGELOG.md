@@ -102,6 +102,10 @@ editor.
 - **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
   `Position` or an `Orientation` in the project stood at the origin, as it does with `rojo build`. Now it gets the `CFrame` that they
   mean, and so does an attachment. `serve` was right before.
+- **In a `switch`, the cases after `default` are reached.** With `default: return 2; case "y": return 3;`, `"y"` gave 2, without an error, as with
+  roblox-ts: whatever stood after a `default` was dropped. Falling through into or out of such a `default` is right now too.
+- `switch (x)` over a variable that a parameter's pattern makes, as in `([x]) => …`, keeps the value it began with when a `case` changes the variable,
+  such as `case x++:`. It compared the new one, as with roblox-ts. So does a `switch` over what `catch (e)` is given.
 - **The same for every other property that a script can set and no file has.** `"Enabled": false` on a script in the project still
   let it run in a place from `bloodmoon pack`: now it is `Disabled`. `ClockTime` is written as the `TimeOfDay`. Also `Rotation`, the axes of an attachment,
   `WorldPivot`, `AssemblyLinearVelocity`, `Health`, `InputSink`, the `ColorMap` of a decal, and old names such as `TextColor`. For one
