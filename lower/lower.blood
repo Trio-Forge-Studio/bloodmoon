@@ -66,7 +66,7 @@ pub struct Uses {
 
 /// What a type is tested for. A test of a union asks about all of it, or any of it.
 @derive(Copy, Eq)
-pub enum Is { Zero, NaN, EmptyStr, Str, Num, Array, False, Undefined }
+pub enum Is { Zero, NaN, EmptyStr, Str, Num, Array, List, False, Undefined }
 
 const HEADER: str = " Compiled with roblox-ts v3.0.0-dev-d850993"
 
@@ -226,6 +226,8 @@ pub fn Lower.part_is(l: Lower, part: u32, what: Is) -> bool {
         .Str => l.c.t.is_stringy(part)
         .Num => l.c.t.is_numeric(part)
         .Array => l.c.is_array(part) || l.c.ops.lists.contains(part)
+        // An `ArrayLike` too, which roblox-ts takes for no array.
+        .List => l.part_is(part, .Array) || l.c.is_array_like(part)
         .False => l.c.t.kinds[part] is .BoolLit { value: false, .. }
         .Undefined => check.is_undefined(part) || part == check.VOID
     }
@@ -245,7 +247,7 @@ priv fn is_zero(text: str) -> bool { (std.num.parse_f64(text) ?? 1.0) == 0.0 }
 
 /// Whether every member of `ty` is `what`, or `or`.
 pub fn Lower.always(l: Lower, ty: u32, what: Is, or: Option<Is>) -> bool {
-    if l.bound(ty) == check.NEVER { return what == Is.Array || or == Option<Is>.Some(Is.Array) }
+    if l.bound(ty) == check.NEVER { return what is .Array | .List || or == Option<Is>.Some(Is.Array) }
     for part in l.bounded_parts(ty) {
         if l.c.t.kinds[part] is .Inter(items) {
             let some = false
@@ -366,9 +368,9 @@ pub fn is_statement(a: syntax.Ast, id: u32) -> bool {
     }
 }
 
-/// `expr + 1` when `ty` is an array, whose Luau indexes start at 1.
+/// `expr + 1` when `ty` is a list, whose Luau indexes start at 1.
 pub fn Lower.array_index(l: Lower, ty: u32, move expr: luau.Expr) -> luau.Expr {
-    if l.always(ty, .Array, .Some(Is.Undefined)) { luau.offset(expr, 1) } else { expr }
+    if l.always(ty, .List, .Some(Is.Undefined)) { luau.offset(expr, 1) } else { expr }
 }
 
 /// The test that `e`, the value of `node`, is truthy in JavaScript.

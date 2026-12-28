@@ -44,6 +44,8 @@
 - With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
   `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
   is not there. Build such a package again to get the right file.
+- `list[0]` of an `ArrayLike` is its first element, and `list[1]` the second. It was nothing, and the first, as with roblox-ts. If your code
+  adds 1 to make up for that, take it out: `list[i + 1]` reads one too far now.
 
 ### Faster
 

@@ -610,20 +610,27 @@ pub fn Checker.read_type(mut c: Checker, p: Prop) -> u32 {
 /// neither for roblox-ts.
 pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
     let seen: Set<u32> = Set.new()
-    c.is_array_by(ty, mut seen)
+    c.is_array_by(ty, false, mut seen)
 }
 
-priv fn Checker.is_array_by(c: Checker, ty: u32, mut seen: Set<u32>) -> bool {
+/// Whether `ty` is an `ArrayLike`, or made from one. Only an array has the member that marks it, so its value is one.
+pub fn Checker.is_array_like(c: Checker, ty: u32) -> bool {
+    if c.t.kinds[ty] is .Object(shape) { return c.t.shapes[shape].props.any { p => p.name == "_nominal_Array" } }
+    let seen: Set<u32> = Set.new()
+    c.is_array_by(ty, true, mut seen)
+}
+
+priv fn Checker.is_array_by(c: Checker, ty: u32, like: bool, mut seen: Set<u32>) -> bool {
     if c.t.kinds[ty] is .Tuple { .. } { return true }
     let .Ref { name, sym, .. } = c.t.kinds[ty] else { return false }
-    if c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "TemplateStringsArray" || name == "ReadVoxelsArray") { return true }
+    if c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "TemplateStringsArray" || name == "ReadVoxelsArray" || like && name == "ArrayLike") { return true }
     let bases = c.bases.lookup(sym) ?? []
     if c.forks(bases) && !seen.insert(ty) { return false }
     for base in bases {
-        if c.is_array_by(base, mut seen) { return true }
+        if c.is_array_by(base, like, mut seen) { return true }
         let .Inter(items) = c.t.kinds[base] else { continue }
         for i in items {
-            if c.is_array_by(i, mut seen) { return true }
+            if c.is_array_by(i, like, mut seen) { return true }
         }
     }
     false
