@@ -21,7 +21,7 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 | `unsigned-bits` | The bits of a number, with a negative result | `~0` is `-1` | `4294967295` | They are the functions of `bit32` | `differs_unsigned_bits` |
 | `bit-range` | Bits of a number beyond 32 bits, and shifts by less than 0 or more than 31 | Cuts both to what fits: `1 << 32` is `1` | `1 << 32` is `0`, `2 << -1` is `1` | They are the functions of `bit32` | `differs_bit_range` |
 | `no-nan-from-undefined` | Arithmetic with `undefined`, `list[9] + 1`, and joining it to a text, `texts[9] + "b"` | `NaN`, and `"undefinedb"` | An error | Luau has no such sum | `differs_no_nan_from_undefined`, `order`, `effects_other` |
-| `undefined-is-absent` | A field or a key of a `Map` whose value is `undefined` | Is there: `"a" in { a: undefined }`, `map.has(key)` | Is not there | A table of Luau can't hold `nil` | `classes_hoist`, `collections_maps`, `compared_types` |
+| `undefined-is-absent` | A field or a key of a `Map` whose value is `undefined` | Is there: `"a" in { a: undefined }`, `map.has(key)`, `map.size()`. In `{ hp: 7, ...patch }` it takes the place of `7` | Is not there, and `7` stays | A table of Luau can't hold `nil` | `differs_undefined_is_absent`, `classes_hoist`, `collections_maps`, `compared_types` |
 | `no-undefined-key` | `undefined` as a key: `map.set(undefined, 1)`, `set.add`, `new Map`, `{ [undefined]: 1 }`, and to delete it from any of them | Is a key like others | An error. `get` and `has` give nothing | A table of Luau takes no `nil` as a key, and says so | `differs_no_undefined_key` |
 | `several-values` | `LuaTuple` | An array | Several values | It is there for the functions of Luau that give several | `differs_several_values`, `tuples_open`, `tuples_order`, `roblox_tree_run` |
 | `promises-at-once` | What waits for a promise that has its value | Runs after the code that is running | Runs at once | The promises are those of roblox-lua-promise, which can also be cancelled | `differs_promises_at_once` |
@@ -32,10 +32,14 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 | `tables-as-text` | A list, an object or a function in a text, `` `${list}` `` | `1,2`, `[object Object]`, its code | `table: 0x…`, `function: 0x…` | It is Luau's own `tostring` | `differs_tables_as_text`, `collections_new` |
 | `spread-of-text` | A text that the types only know as `unknown` or `{}`, spread into an object, `{ ...value }` | Gives a field for each letter | Gives nothing | TypeScript refuses it for what it knows as a text, and to look for one at each spread costs time | `spread_no_table` |
 | `in-on-maps` | `key in map` and `value in set`, and the name of a method, `"push" in list` | Entries are no properties, so `false`. Methods are, so `true` | Whether the map has the key or the set the value. `false` for a method | Luau keeps the entries of a map as the fields of its table, and writes a method where it is called. Code relies on the first. `map.has(key)` says the same in both | `differs_in_on_maps` |
+| `nil-as-text` | `undefined` in a text, `` `x${n}y` `` | `xundefinedy` | `xnily` | It is Luau's own `tostring` | `differs_nil_as_text` |
+| `numbers-as-text` | Some numbers in a text: `1 / 0`, `0 / 0`, `-0`, `1e-7` | `Infinity`, `NaN`, `0`, `1e-7` | `inf`, `nan`, `-0`, `1e-07` | It is Luau's own `tostring` | `differs_numbers_as_text` |
 | `error-as-text` | What a `catch` gets when the language itself stops, as for a field of `undefined` | A `TypeError`, an object | A text | Luau gives a text | `differs_error_as_text` |
 | `shared-functions` | A function that uses nothing from around it, made twice: `make() === make()`, two of them in a `Set` or as keys | Are two | Are one | Luau makes it once and gives it again, and to stop that costs memory and time | `differs_shared_functions` |
 | `sort-by-value` | `sort()` without a function | By the text of each value: `[10, 9, 1]` gives `1, 10, 9` | By `<`: `1, 9, 10` | The types say so, and nobody wants numbers in the order of their text | `differs_sort_by_value` |
 | `sort-asks` | How often `sort` calls its function, and with which two | As the engine likes | As `table.sort` likes | Nobody promises it, in JavaScript neither. The order that comes out is the same | `differs_sort_asks` |
+| `changed-while-visited` | What the function of a `forEach` over a `Set` or a `Map` takes out and puts in again | Is visited once more, since it stands at the end then | Need not be visited again | They are plain Luau tables, which have no order and so no end | `differs_changed_while_visited` |
+| `template-made-anew` | The list of texts that the function of a tagged template is given | Is the same list each time that line runs | Is a new list each time | To keep one costs memory for as long as the game runs | `differs_template_made_anew` |
 | `empty-pattern` | A pattern without names, `const {} = box.inner!`, where there is nothing | An error | Goes on | It reads nothing, so nothing stops it | `differs_empty_pattern` |
 | `short-descriptor` | The descriptor it is given | Has four fields | Has `value` | Luau's tables have no such settings | `fuzz_loops` |
 | `field-declared-again` | A field declared again in a subclass, without a value | Is `undefined` | Keeps the value of the base class | A field without a value writes nothing | `declared_again` |
@@ -66,6 +70,10 @@ Without an error in the game:
 | `fields-see-parameters` | The value of a field, `top = speed`, reads the parameter `speed` of the constructor in place of the `speed` outside the class. `constructor(readonly speed: number)` hides it too | `miscompiled_fields_see_parameters` |
 | `list-with-fields` | A list with a named field, `number[] & { tag?: number }`: `for … of` goes through that field too, and `forEach`, `map`, `filter` and their like stop with an error at it | `miscompiled_list_with_fields` |
 | `list-grows` | `forEach`, `map`, `filter`, `some`, `every`, `find` and their like go on to what their function puts at the end of the list | `miscompiled_list_grows` |
+| `statics-in-instances` | `"score" in new Team()` is true where `score` is a static member of `Team` | `miscompiled_static_in_instance` |
+| `enum-spread` | A spread of an enum, `{ ...Color }`, has no names by number: `{ ...Color }[1]` is nothing | `miscompiled_enum_spread` |
+| `text-too-late` | An object with a `toString` of its own in a text, `` `${score}:${score.n++}` ``, is made a text after what follows has run | `miscompiled_text_too_late` |
+| `generator-default-late` | The default of a generator's parameter, `function* loot(id = ++rolls)`, is worked out at the first `next()` and not at the call | `miscompiled_generator_default` |
 | `own-then` | `await` of an object with a `then` of its own gives the object, and does not wait for what its `then` gives. So does `Promise.all` | `miscompiled_own_then` |
 | `any-of-none` | `Promise.any([])` gives `undefined`, and does not fail | `miscompiled_promise_library` |
 | `race-hook-throws` | `Promise.race` and `Promise.all` never end where one fails and the `onCancel` of another one throws | `miscompiled_promise_hook` |
@@ -85,6 +93,8 @@ With an error in the game:
 | `declared-below` | What is used above its `declare function` | `miscompiled_declared_below` |
 | `called-above` | A function called above its line | `miscompiled_early`, `async_functions`, `exports_function`, `more`, `tuple_checks` |
 | `search-from` | `indexOf` and `includes` from a negative place, one beyond all numbers of a list such as `1e21`, or `NaN` | |
+| `nan-key` | `NaN` as a key: `map.set(0 / 0, 7)`, `set.add` | `miscompiled_nan_key` |
+| `static-super` | A method that uses `this`, called through `super` in the value of a static field, `static start = super.read()` | `miscompiled_static_super` |
 | `made-list-size` | `size()` of an interface that is made from a list's type and declares it anew, `interface List extends Omit<number[], "push"> { size(): number }` | `miscompiled_size_of_made_list` |
 
 The file does not load:
