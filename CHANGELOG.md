@@ -23,6 +23,8 @@
 - **Tests can use data stores.** `DataStoreService` and `MemoryStoreService` now work in `bloodmoon test`, in memory and empty for each
   file, so you can test code that saves without Studio. They keep to Roblox's documentation: what cannot be stored is an error, `GetAsync` has
   its cache, requests have their limits. We could not compare them with Roblox's own.
+- **More of Roblox's types work in `bloodmoon test`**: `RaycastParams`, `OverlapParams`, `BrickColor`, `PhysicalProperties`, `Ray`, `Region3`,
+  `Region3int16`, `Vector2int16`, `Vector3int16`, `Faces` and `Axes`. A test that made one failed. `Raycast` itself is still not there: mock it.
 
 ### Fixed
 

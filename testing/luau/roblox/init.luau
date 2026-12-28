@@ -22,6 +22,11 @@ local vectors = require("@self/vector")
 local udims = require("@self/udim")
 local colors = require("@self/color")
 local ranges = require("@self/range")
+local brickcolors = require("@self/brickcolor")
+local grid = require("@self/grid")
+local params = require("@self/params")
+local physical = require("@self/physical")
+local volumes = require("@self/volume")
 local cframe = require("@self/cframe")
 local tweeninfo = require("@self/tweeninfo")
 local font = require("@self/font")
@@ -67,26 +72,15 @@ export type World = {
 
 -- Globals Roblox has and we do not, yet or ever. Naming one is harmless, using one raises.
 local ABSENT = {
-	"Axes",
-	"BrickColor",
 	"CatalogSearchParams",
 	"Content",
 	"DockWidgetPluginGuiInfo",
-	"Faces",
 	"FloatCurveKey",
-	"OverlapParams",
 	"PathWaypoint",
-	"PhysicalProperties",
 	"PluginManager",
-	"Ray",
-	"RaycastParams",
-	"Region3",
-	"Region3int16",
 	"RotationCurveKey",
 	"SharedTable",
 	"UserSettings",
-	"Vector2int16",
-	"Vector3int16",
 	"settings",
 	"stats",
 	"version",
@@ -208,8 +202,13 @@ return function(options: Options): World
 	env.Font = font
 	env.Random = new_random
 	env.DateTime = make_datetime(clock.date)
-	for name, library in ranges do
-		env[name] = library
+	-- Its own numbers too.
+	env.BrickColor = brickcolors.library(new_random.new(2))
+	env.PhysicalProperties = physical
+	for _, libraries in { ranges, grid, volumes, params } :: { any } do
+		for name, library in libraries do
+			env[name] = library
+		end
 	end
 	env._G = {}
 	env.shared = {}

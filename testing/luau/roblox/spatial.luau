@@ -1,5 +1,7 @@
--- Where parts and models are: `CFrame` and what follows from it. Nothing moves by itself, and nothing touches.
+-- Where parts and models are: `CFrame` and what follows from it. Nothing moves by itself, and nothing touches. And the
+-- color of a part, which has two names as well.
 
+local brickcolor = require("./brickcolor")
 local cframe = require("./cframe")
 local kind = require("./kind")
 local missing = require("./missing")
@@ -33,14 +35,36 @@ return function(parts: any)
 		place(object, turned + object.CFrame.Position)
 	end
 
+	-- `BrickColor` is the named color closest to `Color`.
+	local function paint(object: any, color: any)
+		if object.Color ~= color then
+			instances.set_quiet(object, "Color", color)
+			instances.changed(object, "Color")
+			instances.changed(object, "BrickColor")
+		end
+	end
+
+	local function named(object: any): any
+		return brickcolor.new(object.Color)
+	end
+
+	local function paint_named(object: any, named_color: any)
+		paint(object, named_color.Color)
+	end
+
 	instances.define("BasePart", {
 		get = {
+			BrickColor = named,
+			brickColor = named,
 			Position = function(object: any): any
 				return object.CFrame.Position
 			end,
 			Orientation = angles,
 		},
 		set = {
+			Color = paint,
+			BrickColor = paint_named,
+			brickColor = paint_named,
 			CFrame = place,
 			Position = function(object: any, at: any)
 				place(object, object.CFrame.Rotation + at)

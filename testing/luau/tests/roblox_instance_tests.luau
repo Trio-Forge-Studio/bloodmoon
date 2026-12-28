@@ -117,8 +117,8 @@ tests["errors have Roblox's words"] = function()
 		return folder:QueryDescendants("Part")
 	end, "Instance:QueryDescendants does not exist in bloodmoon test. Mock it, or run this spec in Roblox.")
 	raises(function()
-		return env.Region3.new()
-	end, "Region3.new does not exist in bloodmoon test")
+		return env.PathWaypoint.new()
+	end, "PathWaypoint.new does not exist in bloodmoon test")
 end
 
 tests["Destroy takes it out for good"] = function()
