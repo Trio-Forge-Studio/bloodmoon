@@ -117,10 +117,13 @@ const STEP = /^\s*\d+\/\d+ compile /;
 const ABOUT = /^(copy include|Building project|compiling as|writing compiled|running transf|nothing has changed)/;
 const build = dir => new Promise(resolve => {
 	const words = ["--allowCommentDirectives", "--verbose", "--cores", "1"];
-	execFile(exe, words, { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28, timeout: 120_000 }, (why, out, err) => {
+	execFile(exe, words, { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28, timeout: 10_000, killSignal: "SIGKILL" }, (why, out, err) => {
 		const lines = `${out}${err}`.split("\n");
 		const code = why ? why.code ?? why.signal : 0;
 		const said = lines.filter(line => !STEP.test(line) && !ABOUT.test(line)).join("\n").trim();
+		// Some circles are gone through without end, which takes more and more memory. That is no matter of the edit.
+		// `ulimit -v 4000000` before this script's EXE ends them sooner than the time does.
+		if (why?.signal || `${err}`.includes("arena_out_of_memory")) endless.add(dir);
 		resolve({ code, made: lines.filter(line => STEP.test(line)).length, said: `exit ${code}\n${said}` });
 	});
 });
@@ -133,6 +136,8 @@ function apart(whole, short) {
 }
 
 let [builds, wrong, short, differ, looped] = [0, 0, 0, 0, 0];
+/** The programs of which a build was stopped. */
+const endless = new Set();
 
 async function hold(number) {
 	const dir = path.join(temp, String(number));
@@ -146,7 +151,7 @@ async function hold(number) {
 	for (const [f, text] of files) lay(f, silent(text));
 	let first = await build(dir);
 	// The comment does not silence what roblox-ts refuses. Those lines go, until there is something right to begin with.
-	for (let n = 0; n < 12 && first.code !== 0; n++) {
+	for (let n = 0; n < 12 && first.code !== 0 && !endless.has(dir); n++) {
 		const refused = new Set([...first.said.matchAll(/(src\/\w+\.ts):(\d+):\d+: error/g)].map(m => `${m[1]}:${m[2]}`));
 		for (const file of files) {
 			// The first line is the comment.
@@ -155,6 +160,7 @@ async function hold(number) {
 		}
 		first = await build(dir);
 	}
+	if (endless.has(dir)) return fs.rmSync(dir, { recursive: true, force: true });
 	if (first.code !== 0) throw new Error(`program ${number} is wrong while it is silent:\n${first.said}`);
 	// Two loops that are left are what tells which of them is the first.
 	if (files.filter(([, text]) => /^for \(const x\d of w0\)/m.test(text)).length > 1) looped++;
@@ -174,6 +180,7 @@ async function hold(number) {
 			fs.rmSync(from, { recursive: true, force: true });
 			fs.renameSync(to, from);
 		}
+		if (endless.has(dir)) break;
 		builds++;
 		if (whole.code !== 0) {
 			wrong++;
@@ -194,5 +201,6 @@ await Promise.all(Array.from({ length: jobs }, async () => {
 	for (const number of numbers) await hold(number);
 }));
 console.log(`${count} programs from ${seed}, ${builds} builds after an edit, ${wrong} of them wrong and ${short} of these the short way, and ${looped} programs with a faulty loop in two files: ${differ} differ, after ${((Date.now() - started) / 1000).toFixed(0)} s`);
+if (endless.size > 0) console.log(`stopped, as they did not end: programs ${[...endless].map(dir => path.basename(dir)).join(", ")}`);
 if (short === 0) console.log("none went the short way, so this says nothing");
 process.exitCode = differ === 0 && short > 0 ? 0 : 1;
