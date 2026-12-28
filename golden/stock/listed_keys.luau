@@ -25,12 +25,12 @@ print(_exp, _exp_1, _result)
 local function named(of, k)
 	return of[k + 1]
 end
-print(named(tagged, "tag"))
+print((named(tagged, "tag")))
 -- A key that can be either is asked when the program runs.
 local function either(of, k)
 	return of[k + 1]
 end
-print(either(tagged, 1), either(tagged, "tag"))
+print((either(tagged, 1)), (either(tagged, "tag")))
 local turns = 0
 local function turn()
 	turns += 1
