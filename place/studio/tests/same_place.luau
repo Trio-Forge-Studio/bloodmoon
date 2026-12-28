@@ -5,7 +5,7 @@ local database = roblox.getReflectionDatabase()
 
 -- What `pack` leaves out and we send, or that is another way to say what is compared already.
 local COMPUTED = {
-	-- By the `CFrame`.
+	-- By `frame_of`.
 	["BasePart.Position"] = true, ["BasePart.Rotation"] = true, ["BasePart.Orientation"] = true,
 	-- By `different` itself.
 	["Instance.Name"] = true, ["Instance.Parent"] = true, ["Instance.ClassName"] = true, ["Instance.Archivable"] = false,
@@ -48,6 +48,13 @@ local function text_of(value: any): string
 	elseif typeof(value) == "Vector3" then
 		-- Lune gives the `Size` of a part back as 1.199997 when it is set to 1.2.
 		return string.format("%.4f, %.4f, %.4f", value.X, value.Y, value.Z)
+	elseif typeof(value) == "CFrame" then
+		local parts = { value:GetComponents() }
+		for i, x in parts do
+			-- Without a zero below zero.
+			parts[i] = string.format("%.4f", math.round(x * 10000) / 10000 + 0)
+		end
+		return table.concat(parts, ", ")
 	elseif type(value) == "table" then
 		local parts = {}
 		for name, v in value do
@@ -59,9 +66,27 @@ local function text_of(value: any): string
 	return tostring(value)
 end
 
+-- Where a part stands. Lune keeps `Position` and `Orientation` beside the `CFrame`, where Studio turns them into it; a part that was
+-- not given them has none.
+local function frame_of(part: any): any
+	local function given(name: string): any
+		local is_there, value = pcall(function()
+			return part[name]
+		end)
+		return if is_there and typeof(value) == "Vector3" then value else nil
+	end
+	local position, turned = given("Position"), given("Orientation")
+	local frame = part.CFrame
+	if turned then
+		local at = frame.Position
+		frame = roblox.CFrame.fromOrientation(math.rad(turned.X), math.rad(turned.Y), math.rad(turned.Z)) + at
+	end
+	return if position then frame - frame.Position + position else frame
+end
+
 local function read(instance: any, name: string): string?
 	local can_read, value = pcall(function()
-		return instance[name]
+		return if name == "CFrame" and instance:IsA("BasePart") then frame_of(instance) else instance[name]
 	end)
 	return if can_read then text_of(value) else nil
 end
