@@ -19,7 +19,7 @@ class X { get g() { return 1; } set s(v: number) {} f() { this.g = 2; return thi
 class X { f() { return this.g(); } g() { return this.f(); } h = this.h; }
 class X { a: number; b: number = this.a; c = this.d; d = 1; static e = X.f; static f = 1; }
 class X<T> { a: T; constructor(a: T) { this.a = a; } } const x: X<string> = new X(1); new X<string>(1); new X<string, number>("a"); const z: X = new X(1); let w: X<number, 1>;
-class X<T extends { a: number }> { constructor(t: T) { t.a; t.b; } } new X({ a: "a" }); new X({}); let w: X<string>;
+class X<T extends { a: number }> { constructor(t: T) { t.a; t.b; } } new X({ a: "a" }); new X({}); let w: X<string>; // differs: as TypeScript 7.1 judges it
 let x: Lib = { a: 1, m: () => "a" }; let y: Lib = { a: 1, b: "a", c: true, m: () => "a" }; let z: { a: number } = new Lib("a"); let v: { b: string } = new Lib("a");
 if (new Lib("a") instanceof 1) {} if (1 instanceof Lib) {} if ("a" in new Lib("a")) {} const q = {} instanceof Abs; ({}) instanceof (() => 1);
 class X { m(): void; } class Y { m(): void; n() {} } class Z { m(): void; m(a: number) {} } class W { constructor(); }

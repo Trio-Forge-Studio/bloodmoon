@@ -31,9 +31,9 @@ interface Inside {
 }
 export const isPainted = guard<Painted>(t["interface"]({
     "inside": t["interface"]({
-        "color": t["literal"]("red", "blue")
+        "color": t["literal"]("blue", "red")
     }),
-    "outside": t["literal"]("red", "blue")
+    "outside": t["literal"]("blue", "red")
 }) as never);
 // Holding the members against an index signature looks into them as well.
 interface Listed {
@@ -47,9 +47,9 @@ interface Listed {
 }
 export const isListed = guard<Listed>(t["intersection"](t["interface"]({
     "first": t["interface"]({
-        "size": t["literal"]("tiny", "huge")
+        "size": t["literal"]("huge", "tiny")
     }),
-    "second": t["literal"]("tiny", "huge")
+    "second": t["literal"]("huge", "tiny")
 }), t["map"](t["string"], t["union"](t["string"], t["interface"]({
     "size": t["string"]
 })))) as never);

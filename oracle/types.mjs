@@ -1,4 +1,4 @@
-// node oracle/types.mjs FILE.ts...        what TypeScript 5.9.3 makes of each file
+// node oracle/types.mjs FILE.ts...        what TypeScript makes of each file: 6.0.3, with the order of 7.1.2
 // node oracle/types.mjs --compare [FILE.ts...]
 //
 // The first form prints the type of every variable, property access, element access and
@@ -8,7 +8,8 @@
 //
 // Both sides write types their own way rather than as `typeToString`, so that the order in
 // which TypeScript happens to meet types does not count: members of unions are sorted, and
-// only the aliases of object types are kept. `same_type.mjs` does it, and must match `check/dump.blood`.
+// only the aliases of object types are kept. An error is that of 6.0.3: `oracle-7/types.mjs --errors` has those of 7.1.2. `same_type.mjs` does it, and must match `check/dump.blood`.
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -29,6 +30,7 @@ const files = args.length > 0 ? args.map(f => path.resolve(f)) : [...fixtures(go
 const config = ts.readConfigFile(path.join(here, "tsconfig.json"), ts.sys.readFile).config;
 const { options } = ts.convertCompilerOptionsFromJson(config.compilerOptions, here);
 Object.assign(options, { rootDir: undefined, noEmit: true });
+if (ts.version.startsWith("6.")) options.ignoreDeprecations = "6.0";
 const host = ts.createCompilerHost(options);
 host.getCurrentDirectory = () => here;
 const program = ts.createProgram(files, options, host);

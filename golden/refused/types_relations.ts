@@ -57,10 +57,10 @@ declare const methodAny: Method<string | number>;
 { const a: Weak = {}; print(a); }
 { const a: Weak = () => ({ a: 1 }); print(a); }
 { takeWeak(point); }
-{ take({ x: 1 }); }
+{ take({ x: 1 }); } // differs: as TypeScript 7.1 judges it
 { take({ x: 1, y: 2, z: 3 }); }
 { take({ x: 1, y: "a" }); }
-{ take(named); }
+{ take(named); } // differs: as TypeScript 7.1 judges it
 { takeText(count); }
 { takeText(1); }
 { takeText(maybe); }
@@ -194,7 +194,7 @@ declare const methodAny: Method<string | number>;
 { print(numbers as string[]); }
 { print(shape as { kind: "circle"; radius: number }); }
 { print(shape as { kind: "oval" }); } // wording: the lines under the message
-{ print({ x: 1 } satisfies Point); }
+{ print({ x: 1 } satisfies Point); } // differs: as TypeScript 7.1 judges it
 { print({ x: 1, y: 2, z: 1 } satisfies Point); }
 { print(1 satisfies string); }
 { print(text === 1); }
@@ -223,4 +223,4 @@ declare const methodAny: Method<string | number>;
 { class Dog { bark() { return 1; } } class Cat { meow() { return 2; } } function f<T extends Dog | Cat>(p: [T]): ["a" | 2 | true] { return p; } }
 { class Dog { bark() { return 1; } } class Cat { meow() { return 2; } } function f<T extends Dog | Cat>(p: [T]): [1 | 2] { return p; } }
 { const f = (o: object, d: defined): undefined => { const x: defined = o; const y: {} = o; const z: object = d; print(x, y, z); return o; }; }
-{ const f = (o: object): undefined => { const x: Weak = o; const y: { a: number } = o; const z: Dict = o; print(x, y, z); return o; }; }
+{ const f = (o: object): undefined => { const x: Weak = o; const y: { a: number } = o; const z: Dict = o; print(x, y, z); return o; }; } // differs: as TypeScript 7.1 judges it

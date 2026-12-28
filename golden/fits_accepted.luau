@@ -214,7 +214,6 @@ do
 			return self:constructor(...) or self
 		end
 		function Bar:constructor()
-			self.Value = callme(Foo.new(self)).bar.num
 			self.Field = callme(Foo.new(self)).bar.num
 		end
 	end

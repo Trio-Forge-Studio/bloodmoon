@@ -9,12 +9,12 @@ declare function chain<A, B>(from: () => A, to: (a: A) => B, last: (b: B) => Sha
 declare const kind: Shape["kind"];
 // ---
 over((k) => ({ kind: k, use: (v) => { const x: 0 = v; } }), "x");
-over((k) => ({ kind: k, use: (v) => { const x: 0 = v; } }), 1); over((k) => ({ kind: k, use: (v) => { const x: 0 = v; } }), true);
+over((k) => ({ kind: k, use: (v) => { const x: 0 = v; } }), 1); over((k) => ({ kind: k, use: (v) => { const x: 0 = v; } }), true); // differs: as TypeScript 7.1 judges it
 over((k) => ({ kind: "b", use: (v) => { const x: 0 = v; } }), 1);
 made(4, { one: { on: true, held: 5, tell: (it) => { const x: "" = it; } }, two: { tell: (it) => { const x: "" = it; } } });
 made("t", { one: { on: true, held: 5, tell: (it) => { const x: 0 = it; } }, two: { on: true, tell: (it) => { const x: 0 = it; } } });
-build({ one: { kind: "a", use: (v) => { const x: "" = v; } }, two: { kind: "b", use: (v) => { const x: 0 = v; } } });
-build({ one: { kind: "a", use: (v) => {}, more: 1 }, two: { on: true, held: 1, tell: (it) => { const x: "" = it; } } }); // wording: the type asked for is shown by the names of its parts
+build({ one: { kind: "a", use: (v) => { const x: "" = v; } }, two: { kind: "b", use: (v) => { const x: 0 = v; } } }); // differs: as TypeScript 7.1 judges it
+build({ one: { kind: "a", use: (v) => {}, more: 1 }, two: { on: true, held: 1, tell: (it) => { const x: "" = it; } } }); // differs: as TypeScript 7.1 judges it
 chain(() => "a" as const, (a) => a, (b) => ({ kind: b, use: (v) => { const x: "" = v; } }));
 chain(() => "b" as const, (a) => ({ a }), (b) => ({ kind: b.a, use: (v) => { const x: 0 = v; } }));
 const one: Shape = { kind, use: (v) => { const x: 0 = v; } };

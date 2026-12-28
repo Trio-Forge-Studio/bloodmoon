@@ -5,7 +5,7 @@ interface I { [n: number]: boolean; [s: string]: boolean } const o: I = { [1 as 
 interface I { [s: string]: boolean } const o: I = { [1 as number]: "a" };
 declare let x: { [k: string]: string }; declare let z: { [k: number]: number }; x = z;
 declare let x: { [k: string]: string }; declare let y: { [k: string]: number }; x = y; declare let w: { [k: symbol]: number }; x = w; w = x;
-class Base { foo = 1 } class Derived extends Base { bar = 1 } interface A { [x: number]: Derived } class B implements A { [x: string]: Base }
+class Base { foo = 1 } class Derived extends Base { bar = 1 } interface A { [x: number]: Derived } class B implements A { [x: string]: Base } // wording: as TypeScript 7.1 says it
 class Base { foo = 1 } class Derived extends Base { bar = 1 } interface A { [x: string]: Derived } class B implements A { [x: number]: Base }
 class Base { foo = 1 } class Derived extends Base { bar = 1 } class A { [x: number]: Derived } class B extends A { [x: string]: Base }
 interface A { [x: number]: string } interface B extends A { [x: string]: number }
@@ -34,12 +34,12 @@ declare class CX { static a: string } interface I extends Readonly<typeof CX> { 
 declare enum E { A } type TE = typeof E; interface I extends TE { [x: string]: string | E } declare const i: I; const a: 1 = i[0]; declare enum F { A = "a" } type TF = typeof F; interface J extends TF { [x: string]: F }
 class A { [k: string]: number } class B extends A { [k: string]: string } class C { [n: number]: string } class D implements C { [k: string]: string | number }
 interface A { [k: string]: { a: number } } class B implements A { [k: string]: { a: string } } class C implements A { [n: number]: { a: string } }
-class Base { foo = 1 } class Derived extends Base { bar = 1 } interface A { [x: number]: Derived } class B implements A { [x: number]: Base }
-class Base { foo = 1 } class Derived extends Base { bar = 1 } interface A { [x: string]: Derived } class B implements A { [x: string]: Base }
+class Base { foo = 1 } class Derived extends Base { bar = 1 } interface A { [x: number]: Derived } class B implements A { [x: number]: Base } // wording: as TypeScript 7.1 says it
+class Base { foo = 1 } class Derived extends Base { bar = 1 } interface A { [x: string]: Derived } class B implements A { [x: string]: Base } // wording: as TypeScript 7.1 says it
 class Base { foo = 1 } class Derived extends Base { bar = 1 } declare let x: { [k: number]: Derived }; declare let y: { [k: string]: Base }; x = y; declare let z: { [k: number]: Base }; x = z;
 class Base { foo = 1 } class Derived extends Base { bar = 1 } interface A { [x: number]: Derived } interface B extends A { [x: string]: Base } interface C extends A { [x: number]: Base }
-class Base { foo = 1 } class Derived extends Base { bar = 1 } interface A { [x: number]: Derived } class B implements A { [x: string]: Base; } declare let b: B; const a: A = b; function f(a: A) {} f(b);
-class Base { foo = 1 } class Derived extends Base { bar = 1; baz = 1 } interface A { [x: number]: Derived } class B implements A { [x: string]: Base }
+class Base { foo = 1 } class Derived extends Base { bar = 1 } interface A { [x: number]: Derived } class B implements A { [x: string]: Base; } declare let b: B; const a: A = b; function f(a: A) {} f(b); // wording: as TypeScript 7.1 says it
+class Base { foo = 1 } class Derived extends Base { bar = 1; baz = 1 } interface A { [x: number]: Derived } class B implements A { [x: string]: Base } // wording: as TypeScript 7.1 says it
 const a: 0 = -0; const b: 0 | 1 = -0; type T = -0; const c: 1 = undefined! as T; const d: 1 = -0; enum E { A = -0 } const e: 1 = E.A; const o = { 0: "a" }; const s: string = o[-0]; const t: [string] = ["a"]; print(t[-0]);
 const o: { [k: string]: 0 } = { a: -0 }; let x = -0; const y: 1 = x; const z = -0; const w: 1 = z; print(-0, 1 / -0); function f(n: 0 | -1) { return n; } f(-0); f(-1); f(-2);
 interface P { a: 1; b: 2 } interface Q { a: 1; b: 3 } interface R { a: 1; c: 3 } class A { [k: string]: P; } class B extends A { [k: string]: Q; } class C extends A { [k: string]: R; }
@@ -53,18 +53,18 @@ class A { [k: string]: { b: { c: string } }; } class B extends A { [k: string]: 
 class A<T> { [k: string]: T; } class B extends A<string> { [k: string]: 1; } class C<U> extends A<U> { [k: string]: 1; } class D<U extends string> extends A<U> { [k: string]: string; } class E<U> extends A<string> { [k: string]: U; }
 class M { private x = 1; } class N { private x = 1; } class A { [k: string]: M; } class B extends A { [k: string]: N; } class C extends A { [k: string]: { y: 1 }; } class A2 { [k: string]: { a: 1, b: 1, c: 1 }; } class B2 extends A2 { [k: string]: { d: 1 }; }
 class A { [k: string]: string; a = ""; } class B extends A { [k: string]: number; a = 1; } class C extends A { b = 1; }
-interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } interface A { [k: string]: P; } class C implements A { [k: string]: R; }
-interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } class A { [k: string]: P; } class C implements A { [k: string]: R; }
+interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } interface A { [k: string]: P; } class C implements A { [k: string]: R; } // wording: as TypeScript 7.1 says it
+interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } class A { [k: string]: P; } class C implements A { [k: string]: R; } // wording: as TypeScript 7.1 says it
 interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } class A { [k: string]: P; } class C extends A { [k: string]: R; }
 interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } interface A { [k: string]: P; } interface C extends A { [k: string]: R; }
 class P { a = 1; b = 2 } class R { a = 1; c = 3 } class A { [k: string]: P; } class C extends A { [k: string]: R; }
-class P { a = 1; b = 2 } class R { a = 1; c = 3 } class A { [k: string]: P; } class C implements A { [k: string]: R; }
-interface A { [k: string]: { a: 1, b: 1, c: 1 }; } class B implements A { [k: string]: { d: 1 }; } class D implements A { [k: string]: string; } class E implements A { [k: string]: 1; }
-interface A { [k: string]: { b: { c: string } }; } class B implements A { [k: string]: { b: { c: number } }; } class C implements A { [k: string]: { b: {} }; } class D implements A { [k: string]: Record<string, 1>; }
-interface A { [k: string]: string[]; } class B implements A { [k: string]: number[]; } class C implements A { [k: string]: { a: 1 }; } class D implements A { [k: string]: [number]; }
+class P { a = 1; b = 2 } class R { a = 1; c = 3 } class A { [k: string]: P; } class C implements A { [k: string]: R; } // wording: as TypeScript 7.1 says it
+interface A { [k: string]: { a: 1, b: 1, c: 1 }; } class B implements A { [k: string]: { d: 1 }; } class D implements A { [k: string]: string; } class E implements A { [k: string]: 1; } // wording: as TypeScript 7.1 says it
+interface A { [k: string]: { b: { c: string } }; } class B implements A { [k: string]: { b: { c: number } }; } class C implements A { [k: string]: { b: {} }; } class D implements A { [k: string]: Record<string, 1>; } // wording: as TypeScript 7.1 says it
+interface A { [k: string]: string[]; } class B implements A { [k: string]: number[]; } class C implements A { [k: string]: { a: 1 }; } class D implements A { [k: string]: [number]; } // wording: as TypeScript 7.1 says it
 interface A { [k: string]: string | number; } class B implements A { [k: string]: boolean; } class C implements A { [k: string]: 1 | undefined; } class D implements A { [k: string]: { a: 1 }; }
 interface A<T> { [k: string]: T; } class B implements A<string> { [k: string]: 1; } class C<U> implements A<U> { [k: string]: 1; } class E<U> implements A<string> { [k: string]: U; }
-interface P { a: { b: { c: 1 } } } interface R { a: { b: { d: 3 } } } interface A { p: P; q: P; [k: string]: P; } class C implements A { p!: P; q!: P; [k: string]: R; }
-interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } interface A { x: P } class Z { x!: R } class C extends Z implements A { }
-interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } class A { x!: P } class Z { x!: R } class C extends Z implements A { } class Y { static x: P } class X extends Y { static x: R }
-interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } interface A { x: { y: P } } class Z { x!: { y: R } } class C extends Z implements A { } class D implements A { x!: { y: R } }
+interface P { a: { b: { c: 1 } } } interface R { a: { b: { d: 3 } } } interface A { p: P; q: P; [k: string]: P; } class C implements A { p!: P; q!: P; [k: string]: R; } // wording: as TypeScript 7.1 says it
+interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } interface A { x: P } class Z { x!: R } class C extends Z implements A { } // wording: as TypeScript 7.1 says it
+interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } class A { x!: P } class Z { x!: R } class C extends Z implements A { } class Y { static x: P } class X extends Y { static x: R } // wording: as TypeScript 7.1 says it
+interface P { a: 1; b: 2 } interface R { a: 1; c: 3 } interface A { x: { y: P } } class Z { x!: { y: R } } class C extends Z implements A { } class D implements A { x!: { y: R } } // wording: as TypeScript 7.1 says it

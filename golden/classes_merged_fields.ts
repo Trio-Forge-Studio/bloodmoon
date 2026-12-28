@@ -1,6 +1,6 @@
-// What a class and an interface of its name both declare is what the first of them says: a method here.
+// Fields that a class and an interface of its name both declare. TypeScript 7.1 refuses a method in one that is a field in the other.
 interface Button {
-	press(times: number): void;
+	press: (times: number) => void;
 	size?: number;
 }
 class Button {

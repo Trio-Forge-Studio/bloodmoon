@@ -1,7 +1,9 @@
 // A function that is given an assertion, and a `this` that comes from what the function is given to.
 type Text = string;
 
-const check = () => 1;
+function check() {
+	return 1;
+}
 check.text = (v: unknown): asserts v is Text => {
 	if (v === 0) throw "no text";
 };

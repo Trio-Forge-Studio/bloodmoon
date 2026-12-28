@@ -1,12 +1,14 @@
 // node oracle-react/compare.mjs [TEXT]
-// Compiles golden/react with stock roblox-ts and with Bloodmoon, against the real @rbxts/react,
+// Compiles golden/react with stock roblox-ts, to which TypeScript 7.1.2 says the errors, and with Bloodmoon, against the real @rbxts/react,
 // and compares: the Luau of each program there, and what is wrong with each case of
 // `refused.tsx`, which are written as in golden/refused. A program that is not the same yet says
 // why in its first line, `// differs: why`. With TEXT, only the programs and cases that contain it. Needs `node oracle-react/setup.mjs` once, and a built `bloodmoon.exe`.
 // Exits with 1 when something differs that is not marked.
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { forStock, ofProject } from "../oracle-7/judge.mjs";
 
 const here = import.meta.dirname;
 const golden = path.join(here, "../golden/react");
@@ -19,14 +21,20 @@ const clean = dir => fs.rmSync(`${here}/${dir}`, { recursive: true, force: true 
 const read = file => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined);
 
 /** Writes `files` as the project's sources, and answers what each compiler says and makes. */
-const compile = files => {
+const compile = async files => {
 	clean("src");
 	fs.mkdirSync(`${here}/src`);
 	for (const name in files) fs.writeFileSync(`${here}/src/${name}.tsx`, files[name]);
+	const env = { ...process.env };
+	if (globalThis.stockOnSix !== "five") {
+		const config = path.join(here, "tsconfig.json");
+		env.SEVEN = path.join(here, "seven.json");
+		fs.writeFileSync(env.SEVEN, forStock(config, await ofProject(config)));
+	}
 	return [["node", [cli]], [exe, ["build", "-p", here]]].map(([command, args]) => {
 		clean("out");
 		const start = Date.now();
-		const done = spawnSync(command, args, { cwd: here, encoding: "utf8", maxBuffer: 1 << 28 });
+		const done = spawnSync(command, args, { cwd: here, encoding: "utf8", maxBuffer: 1 << 28, env });
 		if (done.error) throw done.error;
 		const said = (done.stdout + done.stderr).replace(/\x1b\[[0-9;]*m/g, "").replaceAll("\r", "");
 		const problems = {};
@@ -51,7 +59,7 @@ for (const f of fs.readdirSync(golden).filter(f => f.endsWith(".tsx") && f !== "
 // One refused file leaves a project without output, so each marked program is one of its own.
 for (const files of [programs, ...Object.entries(marked).map(([name, text]) => ({ [name]: text }))]) {
 	if (Object.keys(files).length === 0) continue;
-	const [stock, ours] = compile(files);
+	const [stock, ours] = await compile(files);
 	if (Object.keys(stock.problems).length > 0) throw new Error(`roblox-ts refuses ${JSON.stringify(stock.problems, undefined, 2)}`);
 	for (const name in files) {
 		const same = ours.made[name] === stock.made[name] && !ours.problems[name];
@@ -75,7 +83,7 @@ const cases = listed.trimEnd().split("\n").filter(line => line.includes(only)).m
 	return { code, mark };
 });
 if (cases.length > 0) {
-	const [stock, ours] = compile(Object.fromEntries(cases.map(({ code }, i) => [`c${i}`, `${top}${code.replaceAll("⏎", "\n")}\n`])));
+	const [stock, ours] = await compile(Object.fromEntries(cases.map(({ code }, i) => [`c${i}`, `${top}${code.replaceAll("⏎", "\n")}\n`])));
 	cases.forEach(({ code, mark }, i) => {
 		const want = (stock.problems[`c${i}`] ?? ["ok"]).join("\n         ");
 		const have = (ours.problems[`c${i}`] ?? ["ok"]).join("\n         ");
@@ -87,4 +95,5 @@ if (cases.length > 0) {
 }
 clean("src");
 clean("out");
+clean("seven.json");
 process.exit(wrong ? 1 : 0);

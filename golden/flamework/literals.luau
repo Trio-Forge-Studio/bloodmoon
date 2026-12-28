@@ -12,7 +12,7 @@ guard(t.interface({
 }))
 guard(t.literalList({ "", 0, 1.25 }))
 id("$ps:say \"hi\"")
-guard(t.literal("\u{00E9}\u{2603}\u{1f600}", "\u{00E9}t"))
+guard(t.literal("\u{00E9}t", "\u{00E9}\u{2603}\u{1f600}"))
 source("é", "source(\"\u{00E9}\")", 1)
 source("a\n\"b\"", "source(\"a\\n\\\"b\\\"\")", 1)
 source('single', "source('single')", 1)

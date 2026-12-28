@@ -33,34 +33,26 @@ const e = Networking.createEvent<A, B>("networking_config@e" as never);
 export const s = e.createServer({
     middleware: { ["m1" as "m1"]: [], ["nb" as "nb"]: { ["q" as "q"]: [] } }
 }, { "incomingIds": [
-        "m2" as never,
-        "m1" as never
-    ] as never as never, "incoming": { "m2": [
+        "m1" as never,
+        "m2" as never
+    ] as never as never, "incoming": { "m1": [
+            [],
+            undefined
+        ] as never, "m2": [
             [
                 t["string"]
             ],
-            undefined
-        ] as never, "m1": [
-            [],
             undefined
         ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
         "m2" as never,
         "m3" as never
     ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [
-        "nc" as never,
         "both" as never,
-        "nd" as never,
         "na" as never,
-        "nb" as never
-    ] as never as never, "namespaces": { "both": { "incomingIds": [
-                "p" as never
-            ] as never as never, "incoming": { "p": [
-                    [],
-                    undefined
-                ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
-                "p" as never,
-                "r" as never
-            ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "na": { "incomingIds": [
+        "nb" as never,
+        "nc" as never,
+        "nd" as never
+    ] as never as never, "namespaces": { "na": { "incomingIds": [
                 "x" as never,
                 "y" as never
             ] as never as never, "incoming": { "x": [
@@ -69,7 +61,15 @@ export const s = e.createServer({
                 ] as never, "y": [
                     [],
                     undefined
-                ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "nb": { "incomingIds": [
+                ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "both": { "incomingIds": [
+                "p" as never
+            ] as never as never, "incoming": { "p": [
+                    [],
+                    undefined
+                ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
+                "p" as never,
+                "r" as never
+            ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [] as never as never, "namespaces": {} as never as never } as never, "nb": { "incomingIds": [
                 "q" as never
             ] as never as never, "incoming": { "q": [
                     [],

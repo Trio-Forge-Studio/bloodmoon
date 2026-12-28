@@ -92,8 +92,10 @@ const tests = {
 		const document = await vscode.workspace.openTextDocument(uri("b.ts"));
 		const editor = await vscode.window.showTextDocument(document);
 		const save = async name => {
-			await editor.edit(edit => edit.insert(new vscode.Position(0, 0), `export const ${name} = null ;\n`));
-			await document.save();
+			assert.ok(await editor.edit(edit => edit.insert(new vscode.Position(0, 0), `export const ${name} = null ;\n`)));
+			// VS Code gives up on a save that asks for fixes, and says `false`, when any extension registers code actions meanwhile. Its own
+			// one for TypeScript does that some time after the start. A save without our fix gives `true`, and is not tried again.
+			await until("a save", () => document.save());
 			return fs.readFileSync(document.uri.fsPath, "utf8").split("\n")[0];
 		};
 		assert.equal(await save("off"), "export const off = null;");

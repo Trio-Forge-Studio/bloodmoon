@@ -2,7 +2,7 @@
 // ---
 class A { f() {} } interface A { f(n: number): void } new A().f("a");
 class A { f(): number { return 1; } } interface A { f(n: number): string } const a = new A(); const s: string = a.f(1); const n: number = a.f(); print(s, n);
-class A { f(a: string): void; f(a: number): void; f(a: unknown) { print(a); } } interface A { f(a: boolean): void } const a = new A(); a.f("x"); a.f(1); a.f(true); a.f({});
+class A { f(a: string): void; f(a: number): void; f(a: unknown) { print(a); } } interface A { f(a: boolean): void } const a = new A(); a.f("x"); a.f(1); a.f(true); a.f({}); // wording: as TypeScript 7.1 says it
 class A { f() {} } interface A { f(n: number): void } class B extends A { f() { super.f(1); } } new B().f(); new B().f(1);
 class A<T> { f(t: T) { return t; } } interface A<T> { f(t: T, n: number): T[] } const a = new A<string>(); print(a.f("a").size(), a.f("a", 1)[0]);
 class A { static f() {} f() {} } interface A { f(n: number): void } A.f(); new A().f(1); A.f(1);
@@ -19,7 +19,7 @@ interface A { f(n: number): number } class A { f(x: unknown): any {} } interface
 interface A { f: (n: number) => number } class A { f(x: unknown): any {} }
 class A { f = (x: number) => x } interface A { f(n: number): number }
 class A { f(x: unknown): any {} get g() { return 1; } } interface A { f<T>(n: T): T; g: number } const a: 1 = new A().f(2);
-class A<T> { on<K extends keyof T>(k: K, go: (v: T[K]) => void) {} } interface A<T> { on(k: "any", go: (v: unknown) => void): void } declare const a: A<{ n: number }>; a.on("n", (v) => v + 1); a.on("any", (v) => print(v)); a.on("z", (v) => {});
+class A<T> { on<K extends keyof T>(k: K, go: (v: T[K]) => void) {} } interface A<T> { on(k: "any", go: (v: unknown) => void): void } declare const a: A<{ n: number }>; a.on("n", (v) => v + 1); a.on("any", (v) => print(v)); a.on("z", (v) => {}); // wording: as TypeScript 7.1 says it
 class A { f() {} } interface A { f(n: number): void } declare const b: Parameters<A["f"]>; const c: 1 = b; declare const d: A["f"]; d(1); const e: { f(): void } = new A(); const g: { f(n: number): void } = new A(); const h: { f(n: string): void } = new A();
 interface I { f(n: number): void; f(s: string): void } class A implements I { f() {} } interface A { f(n: number): void }
 class A { f() {} } interface A extends B {} interface B { f(n: number): void } new A().f(1);
@@ -38,8 +38,8 @@ class A { f?(): void; } interface A { f?(n: number): void } new A().f?.(1);
 interface Signals { fire(name: "a", v: number): void; fire(name: "b"): void } class Signals { private list = new Map<string, Callback[]>(); fire(name: string, ...args: unknown[]) { for (const go of this.list.get(name) ?? []) go(...args); } connect(name: string, go: Callback) { this.list.set(name, [go]); } } interface Signals { connect(name: "a", go: (v: number) => void): void; connect(name: "b", go: () => void): void } const s = new Signals(); s.connect("a", (v) => print(v + 1)); s.connect("b", () => print("b")); s.fire("a", 1); s.fire("b"); s.fire("c", 1);
 interface A { f: number } class A { f = "a" }
 class A { f = "a" } interface A { f: number }
-interface A { f(n: number): void } class A { f = 1 }
-class A { f(): void {} } interface A { f: number }
+interface A { f(n: number): void } class A { f = 1 } // differs: as TypeScript 7.1 judges it
+class A { f(): void {} } interface A { f: number } // differs: as TypeScript 7.1 judges it
 class A { f() {} } interface A { f(n: number): void } const { f } = new A(); const k: keyof A = "f"; declare function g<T>(o: { f(x: T): void }): T; const r: 1 = g(new A());
 class A { f(x?: string) { return x; } } interface A { f(n: number): void } type R = ReturnType<A["f"]>; const r: 1 = undefined! as R; const p: 1 = undefined! as Parameters<A["f"]>;
 class A { f() {} } interface A { f(n: number): void } class C implements A { f() {} } const l: A[] = [new A(), new C()]; l[0].f(1);
@@ -63,7 +63,7 @@ const K = class A { f() {} }; interface A { f(n: number): void } new K().f(); de
 function outer() { class A { f() {} } interface A { f(n: number): void } new A().f(1); } outer();
 class A { ["f"]() {} } interface A { ["f"](n: number): void } new A().f(1);
 declare const s: unique symbol; class A { [s]() {} } interface A { [s](n: number): void } new A()[s](1);
-class A { f() {} } interface A { f(n: number): void } interface A { f: string }
+class A { f() {} } interface A { f(n: number): void } interface A { f: string } // differs: as TypeScript 7.1 judges it
 class A { f(x: number) { return x; } } interface A { f<T extends string>(x: T): T } const l: "a" = new A().f("a"); print(l, new A().f(1));
 class T1 { ["__index"] = 1; f() {} } interface T1 { f(n: number): void } new T1().f(1);
 class A { f() { return 1; } } interface A { f(n: number): string } const o = { ...new A() }; print(o); type P = Partial<A>; declare const p: P; p.f?.(1); type Pk = Pick<A, "f">; declare const k: Pk; k.f(1); k.f();

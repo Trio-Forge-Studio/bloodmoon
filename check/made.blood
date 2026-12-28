@@ -6,6 +6,8 @@ namespace check
 /// When and where types were made, for `Checker.dump_order`. Nothing is noted otherwise.
 pub struct Moments {
     pub on: bool = false
+    /// Shows the members of unions in the order of TypeScript 7 (`Checker.as_seven`), not in the one they are made in.
+    pub sorted: bool = false
     /// The number of types there were when the checker went to a node.
     at: Vec<(u32, u32)> = []
 }
@@ -109,6 +111,7 @@ priv fn Checker.dump_unions(mut c: Checker, a: syntax.Ast, id: u32, last: u32, m
             let from = syntax.line_col(own, n.start)
             let to = syntax.line_col(own, n.end)
             text.push("U\t$kind\t${from.0}:${from.1}-${to.0}:${to.1}")
+            if c.making.sorted { members = c.as_seven(a, members) }
             for m in members {
                 if !labels.contains(m) { labels.insert(m, same_type(mut c, a, m, 0)) }
                 text.push("\t$m ${labels.lookup(m) ?? ""}")
@@ -125,16 +128,15 @@ priv fn returned(src: str, name: str) -> str fails { syntax.Syntax } {
     let c = check(a)
     for i in 0..a.nodes.len() {
         let .Func { name: .Some(n), .. } = a.nodes[i].data else { continue }
-        if a.text(n) == name && c.f.sigs.lookup(i.to_u32()) is .Some(sig) { return c.t.show(c.ret_of(a, sig)) }
+        if a.text(n) == name && c.f.sigs.lookup(i.to_u32()) is .Some(sig) { return c.shown(a, c.ret_of(a, sig)) }
     }
     "no such function"
 }
 
-test "the members of a union stand in the order TypeScript makes them" {
-    // A class before what its fields hold.
-    assert returned("class First { one = 1; }\nfunction pick(x: number) { if (x > 3) return new First(); if (x > 2) return 'text'; return 1; }", "pick")? == "First | 1 | \"text\""
-    // A body where it stands, and a function expression after the file.
-    assert returned("function early() { return ['b']; }\nconst late = () => { return ['c']; };\nfunction pick(x: number) { if (x > 3) return 'a'; if (x > 2) return 'c'; return 'b'; }", "pick")? == "\"b\" | \"a\" | \"c\""
-    // What there is before any file.
-    assert returned("function pick(x: number) { const a = 7 as 7 | 0 | 'string' | true | false; return a; }", "pick")? == "boolean | 0 | \"string\" | 7"
+test "the members of a union stand in the order of TypeScript 7, whenever each was made" {
+    // By kind, and not by where they are returned.
+    assert returned("class First { one = 1; }\nfunction pick(x: number) { if (x > 3) return new First(); if (x > 2) return 'text'; return 1; }", "pick")? == "\"text\" | 1 | First"
+    // By what they say, though another function asks for `'b'` first.
+    assert returned("function early() { return ['b']; }\nconst late = () => { return ['c']; };\nfunction pick(x: number) { if (x > 3) return 'a'; if (x > 2) return 'c'; return 'b'; }", "pick")? == "\"a\" | \"b\" | \"c\""
+    assert returned("function pick(x: number) { const a = 7 as 7 | 0 | 'string' | true | false; return a; }", "pick")? == "\"string\" | 0 | 7 | boolean"
 }

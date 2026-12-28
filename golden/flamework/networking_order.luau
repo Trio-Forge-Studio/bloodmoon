@@ -7,27 +7,50 @@ local first = "zeta"
 print(first, "sold")
 local events = Networking.createEvent("networking_order@events")
 local server = events:createServer({}, {
-	incomingIds = { "zeta", "sold", "alpha" },
+	incomingIds = { "alpha", "sold", "zeta" },
 	incoming = {
-		zeta = { {}, nil },
 		sold = { {}, nil },
-		alpha = { { t.literalList({ "bought", "x", "alpha" }) }, nil },
+		zeta = { {}, nil },
+		alpha = { { t.literalList({ "alpha", "bought", "x" }) }, nil },
 	},
 	incomingUnreliable = {},
 	outgoingIds = { "alpha", "bought", "kept" },
 	outgoingUnreliable = {},
-	namespaceIds = { "yours", "middle", "shared", "mine" },
+	namespaceIds = { "middle", "mine", "shared", "yours" },
 	namespaces = {
+		shared = {
+			incomingIds = { "one", "sold" },
+			incoming = {
+				one = { {}, nil },
+				sold = { {}, nil },
+			},
+			incomingUnreliable = {},
+			outgoingIds = { "one", "sold", "zero" },
+			outgoingUnreliable = {},
+			namespaceIds = {},
+			namespaces = {},
+		},
+		mine = {
+			incomingIds = { "two" },
+			incoming = {
+				two = { {}, nil },
+			},
+			incomingUnreliable = {},
+			outgoingIds = {},
+			outgoingUnreliable = {},
+			namespaceIds = {},
+			namespaces = {},
+		},
 		middle = {
 			incomingIds = {},
 			incoming = {},
 			incomingUnreliable = {},
 			outgoingIds = {},
 			outgoingUnreliable = {},
-			namespaceIds = { "deep", "other", "last" },
+			namespaceIds = { "deep", "last", "other" },
 			namespaces = {
 				deep = {
-					incomingIds = { "b", "a" },
+					incomingIds = { "a", "b" },
 					incoming = {
 						b = { {}, nil },
 						a = { {}, nil },
@@ -60,29 +83,6 @@ local server = events:createServer({}, {
 				},
 			},
 		},
-		shared = {
-			incomingIds = { "sold", "one" },
-			incoming = {
-				sold = { {}, nil },
-				one = { {}, nil },
-			},
-			incomingUnreliable = {},
-			outgoingIds = { "sold", "one", "zero" },
-			outgoingUnreliable = {},
-			namespaceIds = {},
-			namespaces = {},
-		},
-		mine = {
-			incomingIds = { "two" },
-			incoming = {
-				two = { {}, nil },
-			},
-			incomingUnreliable = {},
-			outgoingIds = {},
-			outgoingUnreliable = {},
-			namespaceIds = {},
-			namespaces = {},
-		},
 		yours = {
 			incomingIds = {},
 			incoming = {},
@@ -97,14 +97,14 @@ local server = events:createServer({}, {
 local client = events:createClient({}, {
 	incomingIds = { "alpha", "bought", "kept" },
 	incoming = {
-		bought = { {}, nil },
 		kept = { {}, nil },
 		alpha = { {}, nil },
+		bought = { {}, nil },
 	},
 	incomingUnreliable = {},
-	outgoingIds = { "zeta", "sold", "alpha" },
+	outgoingIds = { "alpha", "sold", "zeta" },
 	outgoingUnreliable = {},
-	namespaceIds = { "yours", "middle", "shared", "mine" },
+	namespaceIds = { "middle", "mine", "shared", "yours" },
 	namespaces = {
 		yours = {
 			incomingIds = { "three" },
@@ -123,7 +123,7 @@ local client = events:createClient({}, {
 			incomingUnreliable = {},
 			outgoingIds = {},
 			outgoingUnreliable = {},
-			namespaceIds = { "deep", "other", "last" },
+			namespaceIds = { "deep", "last", "other" },
 			namespaces = {
 				other = {
 					incomingIds = { "d" },
@@ -151,7 +151,7 @@ local client = events:createClient({}, {
 					incomingIds = {},
 					incoming = {},
 					incomingUnreliable = {},
-					outgoingIds = { "b", "a" },
+					outgoingIds = { "a", "b" },
 					outgoingUnreliable = {},
 					namespaceIds = {},
 					namespaces = {},
@@ -159,14 +159,14 @@ local client = events:createClient({}, {
 			},
 		},
 		shared = {
-			incomingIds = { "sold", "one", "zero" },
+			incomingIds = { "one", "sold", "zero" },
 			incoming = {
 				sold = { {}, nil },
 				one = { {}, nil },
 				zero = { {}, nil },
 			},
 			incomingUnreliable = {},
-			outgoingIds = { "sold", "one" },
+			outgoingIds = { "one", "sold" },
 			outgoingUnreliable = {},
 			namespaceIds = {},
 			namespaces = {},
@@ -183,28 +183,51 @@ local client = events:createClient({}, {
 	},
 })
 local extended = Networking.createEvent("networking_order@extended.createServer"):createServer({}, {
-	incomingIds = { "zeta", "sold", "alpha", "more" },
+	incomingIds = { "alpha", "more", "sold", "zeta" },
 	incoming = {
-		zeta = { {}, nil },
 		sold = { {}, nil },
-		alpha = { { t.literalList({ "bought", "x", "alpha" }) }, nil },
+		zeta = { {}, nil },
+		alpha = { { t.literalList({ "alpha", "bought", "x" }) }, nil },
 		more = { {}, nil },
 	},
 	incomingUnreliable = {},
 	outgoingIds = { "alpha", "bought", "kept" },
 	outgoingUnreliable = {},
-	namespaceIds = { "yours", "middle", "shared", "mine", "earlier" },
+	namespaceIds = { "earlier", "middle", "mine", "shared", "yours" },
 	namespaces = {
+		shared = {
+			incomingIds = { "one", "sold" },
+			incoming = {
+				one = { {}, nil },
+				sold = { {}, nil },
+			},
+			incomingUnreliable = {},
+			outgoingIds = { "one", "sold", "zero" },
+			outgoingUnreliable = {},
+			namespaceIds = {},
+			namespaces = {},
+		},
+		mine = {
+			incomingIds = { "two" },
+			incoming = {
+				two = { {}, nil },
+			},
+			incomingUnreliable = {},
+			outgoingIds = {},
+			outgoingUnreliable = {},
+			namespaceIds = {},
+			namespaces = {},
+		},
 		middle = {
 			incomingIds = {},
 			incoming = {},
 			incomingUnreliable = {},
 			outgoingIds = {},
 			outgoingUnreliable = {},
-			namespaceIds = { "deep", "other", "last" },
+			namespaceIds = { "deep", "last", "other" },
 			namespaces = {
 				deep = {
-					incomingIds = { "b", "a" },
+					incomingIds = { "a", "b" },
 					incoming = {
 						b = { {}, nil },
 						a = { {}, nil },
@@ -236,29 +259,6 @@ local extended = Networking.createEvent("networking_order@extended.createServer"
 					namespaces = {},
 				},
 			},
-		},
-		shared = {
-			incomingIds = { "sold", "one" },
-			incoming = {
-				sold = { {}, nil },
-				one = { {}, nil },
-			},
-			incomingUnreliable = {},
-			outgoingIds = { "sold", "one", "zero" },
-			outgoingUnreliable = {},
-			namespaceIds = {},
-			namespaces = {},
-		},
-		mine = {
-			incomingIds = { "two" },
-			incoming = {
-				two = { {}, nil },
-			},
-			incomingUnreliable = {},
-			outgoingIds = {},
-			outgoingUnreliable = {},
-			namespaceIds = {},
-			namespaces = {},
 		},
 		earlier = {
 			incomingIds = { "f" },
@@ -285,14 +285,14 @@ local extended = Networking.createEvent("networking_order@extended.createServer"
 local swapped = Networking.createEvent("networking_order@swapped.createServer"):createServer({}, {
 	incomingIds = { "alpha", "bought", "kept" },
 	incoming = {
-		bought = { {}, nil },
 		kept = { {}, nil },
 		alpha = { {}, nil },
+		bought = { {}, nil },
 	},
 	incomingUnreliable = {},
-	outgoingIds = { "zeta", "sold", "alpha" },
+	outgoingIds = { "alpha", "sold", "zeta" },
 	outgoingUnreliable = {},
-	namespaceIds = { "yours", "middle", "shared", "mine" },
+	namespaceIds = { "middle", "mine", "shared", "yours" },
 	namespaces = {
 		yours = {
 			incomingIds = { "three" },
@@ -311,7 +311,7 @@ local swapped = Networking.createEvent("networking_order@swapped.createServer"):
 			incomingUnreliable = {},
 			outgoingIds = {},
 			outgoingUnreliable = {},
-			namespaceIds = { "deep", "other", "last" },
+			namespaceIds = { "deep", "last", "other" },
 			namespaces = {
 				other = {
 					incomingIds = { "d" },
@@ -339,7 +339,7 @@ local swapped = Networking.createEvent("networking_order@swapped.createServer"):
 					incomingIds = {},
 					incoming = {},
 					incomingUnreliable = {},
-					outgoingIds = { "b", "a" },
+					outgoingIds = { "a", "b" },
 					outgoingUnreliable = {},
 					namespaceIds = {},
 					namespaces = {},
@@ -347,14 +347,14 @@ local swapped = Networking.createEvent("networking_order@swapped.createServer"):
 			},
 		},
 		shared = {
-			incomingIds = { "sold", "one", "zero" },
+			incomingIds = { "one", "sold", "zero" },
 			incoming = {
 				sold = { {}, nil },
 				one = { {}, nil },
 				zero = { {}, nil },
 			},
 			incomingUnreliable = {},
-			outgoingIds = { "sold", "one" },
+			outgoingIds = { "one", "sold" },
 			outgoingUnreliable = {},
 			namespaceIds = {},
 			namespaces = {},

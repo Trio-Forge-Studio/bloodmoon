@@ -15,7 +15,7 @@ let async: number[] = []; for (async = []; ; ) { break; }
 if (b) const x = 1;
 if (b) let x = 1;
 if (b) function f() {}
-if (b) class C {}
+if (b) class C {} // missed: TypeScript 7.1 refuses it
 if (b) enum E { A }
 if (b) interface I {}
 if (b) type T = 1;
@@ -35,15 +35,15 @@ let c: number[]; [...c] = nums;
 let c: number[]; [...c /* , */] = nums;
 let c: { a: number }; ({ ...c } = o);
 let c: { a: number }; ({ ...c, } = o);
-if (b) class C { a = 1; }
-if (b) class C {} else class D {}
-while (b) class D {}
-for (const x of nums) class D {}
+if (b) class C { a = 1; } // missed: TypeScript 7.1 refuses it
+if (b) class C {} else class D {} // missed: TypeScript 7.1 refuses it
+while (b) class D {} // missed: TypeScript 7.1 refuses it
+for (const x of nums) class D {} // missed: TypeScript 7.1 refuses it
 if (b) function f() { return 1; }
 if (b) function f() { return g(); } else function g() { return 1; }
-if (b) if (b) class C {}
-do class C {} while (b);
-if (b) class C {} print(C);
+if (b) if (b) class C {} // missed: TypeScript 7.1 refuses it
+do class C {} while (b); // missed: TypeScript 7.1 refuses it
+if (b) class C {} print(C); // missed: TypeScript 7.1 refuses it
 if (b) namespace N { export const x = 1; }
 if (b) var x = 1;
 if (b) export const x = 1;

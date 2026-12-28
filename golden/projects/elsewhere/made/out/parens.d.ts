@@ -77,7 +77,7 @@ export declare function f(): {
 };
 export declare const q4: {
     a: never;
-    b: typeof Symbol.iterator | "byte" | "find" | "format" | "gmatch" | "gsub" | "lower" | "match" | "rep" | "reverse" | "split" | "sub" | "upper" | "_nominal_String" | "size";
+    b: "_nominal_String" | "byte" | "find" | "format" | "gmatch" | "gsub" | "lower" | "match" | "rep" | "reverse" | "size" | "split" | "sub" | "upper" | typeof Symbol.iterator;
 };
 export declare const q5: (x: Al["p"], y: keyof Al) => Hid["p"];
 export {};

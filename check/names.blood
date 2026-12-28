@@ -30,7 +30,10 @@ pub fn Checker.is_auto_target(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
 
 /// Whether `sym` is a variable of this file that nothing ever gives a value.
 priv fn Checker.stays_empty(c: Checker, a: syntax.Ast, sym: u32) -> bool {
-    a.nodes[c.b.syms[sym].decls[0]].data is .Decl { init: .None, definite: false, .. } && c.is_mutable(a, sym) && !c.fl.g.given.contains(sym)
+    let decl = c.b.syms[sym].decls[0]
+    if !(a.nodes[decl].data is .Decl { init: .None, definite: false, .. }) || !c.is_mutable(a, sym) || c.fl.g.given.contains(sym) { return false }
+    // The loop gives it one. TypeScript 5.9 had it empty there, until something else gave it a value.
+    !(a.nodes[a.parent(a.parent(decl))].data is .ForOf { .. })
 }
 
 /// The name in the declaration of the variable that `id` names, or in the import it comes by.
@@ -98,7 +101,8 @@ pub fn Checker.identifier(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
     if auto && !grows {
         if found == AUTO || found == c.auto_array {
             let whole = c.t.show(found)
-            if !c.unsure() {
+            // A loop that is not worked out yet may find another array in the end, but TypeScript has said it by then.
+            if !c.unsure() || (found == c.auto_array && c.i.patterns.len() == 0) {
                 if c.declared_name(a, id) is .Some(declared) { c.report(declared, 7034, "Variable '$name' implicitly has type '$whole' in some locations where its type cannot be determined.") }
                 c.report(id, 7005, "Variable '$name' implicitly has an '$whole' type.")
             }

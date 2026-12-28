@@ -54,7 +54,7 @@ const e: InstanceEventNames<Part> = "Touched";
 // ---
 const f: InstanceEventNames<Part> = "Size";
 // ---
-const u = new Map<string, { a: number }>(); const v = new ReadonlyMap([["a", 1]]); function g<T extends Instance>(o: T, k: InstancePropertyNames<T>) { const v = o[k]; const u: undefined = v; } // wording: shown without its alias
+const u = new Map<string, { a: number }>(); const v = new ReadonlyMap([["a", 1]]); function g<T extends Instance>(o: T, k: InstancePropertyNames<T>) { const v = o[k]; const u: undefined = v; }
 // ---
 const v = new ReadonlyMap([["a", 1]]); function g1<T extends Instance, K extends InstancePropertyNames<T>>(o: T, k: K, v: T[K]) { o[k] = v; }
 // ---

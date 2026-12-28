@@ -11,6 +11,9 @@ pub struct Program {
     /// that lead to it. Empty once a transformer changed them.
     pub listed: Vec<u32> = []
     pub leads: Vec<Vec<u32>> = []
+    pub ways: Trails = Trails {}
+    /// Every file in that order, with those that are not here as only Flamework's imports in files that stay lead to them. See [[Onward.set_order]].
+    pub whole: Option<Vec<str>> = .None
     /// What is wrong already.
     pub problems: Problems = Problems {}
     /// By file and module name, with a line break between: the path the module was found at. It is only here until
@@ -173,24 +176,26 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     let shown: Map<str, str> = Map.new()
     let behind: Map<str, str> = Map.new()
     for l in r.links {
-        if l.to.real != l.to.shown && !behind.contains(l.to.shown) {
-            let real = r.finder.disk.real_path(l.to.shown)
+        let path = l.to.import_path()
+        if path != "" && (l.to.real != l.to.shown || l.to.imported is .Some(_)) && !behind.contains(path) {
+            let real = r.finder.disk.real_path(path)
             // It can also be a copy that another one stands for, or a name in other letters.
-            if std.text.ascii_lower_str(real) != std.text.ascii_lower_str(l.to.shown) { behind.insert(l.to.shown.clone(), move real) }
+            if std.text.ascii_lower_str(real) != std.text.ascii_lower_str(path) { behind.insert(path.clone(), move real) }
         }
         let at = r.index.lookup(l.from) ?? 0
         if r.index.lookup(l.to.real) is .Some(to) { r.ast.files[at].links.insert(l.name.clone(), to) }
-        shown.insert("${l.from}\n${l.name}", l.to.shown.clone())
+        // Without a path the import is refused.
+        if path != "" { shown.insert("${l.from}\n${l.name}", move path) }
     }
     ways_of(c, mut r.ast, r.order)
-    let (listed, above) = in_program(mut r.ast, r.order, c.files, c.text("jsx") != "", mut r.loader)
+    let (listed, above, ways) = in_program(mut r.ast, r.order, c.files, c.text("jsx") != "", mut r.loader)
     if r.changed.len() > 0 {
         listed = []
         above = []
     }
     let turns = turns_from(above, listed, r.order, c.is_direct())
     finder = move r.finder
-    Program { ast: move r.ast, order: move r.order, turns: move turns, listed: move listed, leads: move above, problems: move r.problems, shown: .Some(move shown), outside: move outside, behind: move behind, unread: move r.unread, leaving: move r.leaving, copies: move r.copies.others, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
+    Program { ast: move r.ast, order: move r.order, turns: move turns, listed: move listed, leads: move above, ways: move ways, problems: move r.problems, shown: .Some(move shown), outside: move outside, behind: move behind, unread: move r.unread, leaving: move r.leaving, copies: move r.copies.others, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
 }
 
 priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {

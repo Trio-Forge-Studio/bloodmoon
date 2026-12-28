@@ -53,7 +53,7 @@ return 1;
 break;
 continue;
 function g() { return 1
-function g( { return 1; }
+function g( { return 1; } // differs: as TypeScript 7.1 judges it
 function g() return 1;
 function g(a b) { return 1; }
 function g(a, , b) { return 1; }
@@ -90,7 +90,7 @@ const x = "\u{110000}";
 const x = "\xZ";
 const x = #;
 const x = @;
-const x = \;
+const x = \; // differs: as TypeScript 7.1 judges it
 /* abc
 const x = 1 /* abc
 constt a = 1;

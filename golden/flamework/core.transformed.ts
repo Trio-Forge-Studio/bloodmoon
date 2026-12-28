@@ -36,7 +36,7 @@ export const check = Flamework.createGuard<Item>(t["interface"]({
         "Head": t["instanceIsA"]("Part")
     })),
     "material": t["enum"](Enum["Material"]),
-    "some": t["literal"](Enum["Material"]["Wood"], Enum["Material"]["Air"]),
+    "some": t["literal"](Enum["Material"]["Air"], Enum["Material"]["Wood"]),
     "color": t["Color3"],
     "raw": t["typeof"]("buffer")
 }) as never);
