@@ -44,6 +44,8 @@
 - With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
   `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
   is not there. Build such a package again to get the right file.
+- A counting loop sees every write to its variable: behind a `!`, as in `for (let i = 0; i < 9; i++) { i! += 2; }`, a cast or a `...`. The loop
+  went on as if nothing had been written, as with roblox-ts. `bloodmoon/no-miscompiled` no longer warns of it.
 
 ### Faster
 
