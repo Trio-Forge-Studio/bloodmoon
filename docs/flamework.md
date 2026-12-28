@@ -191,6 +191,7 @@ TypeScript 5.9.3, it was the order in which the compiler met the types, which an
 | Numbers | By size |
 | Pairs that begin with a text, as `["coins", ["u32"]]` for a field of a serializer | By that text |
 | The items of one `enum` | As written |
+| Interfaces, classes, and other objects with an alias | By that name: `Ape` before `Zebra` |
 | Types that nothing but their place tells apart | By file, in the order of the program, then by place in it |
 
 The elements of a tuple are no union. They stay as written, so a tuple is how to write an order down.
