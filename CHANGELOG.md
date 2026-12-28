@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+<!-- Put a line under the heading it belongs to. Before the release, take out the headings with nothing under them, and this. -->
+
+### New
+
+### Changed
+
+### Fixed
+
+#### Loops and `switch`
+
+#### Functions and classes
+
+#### `try`, promises and generators
+
+#### Lists, maps, sets and texts
+
+#### Names
+
+#### Types and errors
+
+#### Builds, `--watch` and the command line
+
+#### The linter and the editor
+
+### Faster
+
 ## 0.1.0-alpha.10
 
 Many places where the game did something else than your TypeScript says are fixed. The lists that Flamework makes from types now have a
