@@ -36,7 +36,7 @@ return function(options: any, print: (...any) -> (), say: (string) -> ())
 		end,
 	})
 	world.on_error = function(thrown)
-		print("error in a thread:", if type(thrown) == "string" then (string.gsub(thrown, "^%[string .-%]:%d+: ", "")) else thrown)
+		print("error in a thread:", thrown)
 	end
 	world.build({ name = "Game", class = "DataModel", children = {} })
 	local env = table.clone(world.env)
