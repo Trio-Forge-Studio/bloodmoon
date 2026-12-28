@@ -90,6 +90,8 @@ editor.
   own, or another file began to hold the types of `@rbxts/t`. Now it makes the files again. With an older version, delete `out/` once.
 - A `ClockTime` that you remove from the project while `bloodmoon serve` runs goes back to 14 in Studio, its default. It
   stayed as it was.
+- **`{ ...value }` copies nothing when `value` has the type `unknown`, `any`, `object` or `{}` and is no object**, as in `{ ...(settings || {}) }` with
+  `settings: unknown`. A number or `true` there stopped the game with an error, as with roblox-ts. The same in JSX, `<frame {...value} />`.
 - `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
   each new connection.
 - With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with

@@ -26,6 +26,7 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 | `cast-to-method` | A function that only a cast makes a method, `{ buy: (n: number) => n } as unknown as Shop`, where `Shop` declares `buy(n: number): number` | Is given `n` | Is given the object first | The declared type decides between `:` and `.`, since the tables of Luau and Roblox need both. Without the cast it doesn't build. Declare it as a property: `buy: (n: number) => number` | `differs_cast_to_method`, `roblox_contracts` |
 | `filled-array` | `new Array(3, 0)` | `[3, 0]` | `[0, 0, 0]` | The types say so: a length and a value, as `table.create` has it | `differs_no_holes` |
 | `tables-as-text` | A list, an object or a function in a text, `` `${list}` `` | `1,2`, `[object Object]`, its code | `table: 0x…`, `function: 0x…` | It is Luau's own `tostring` | `differs_tables_as_text`, `collections_new` |
+| `spread-of-text` | A text that the types only know as `unknown` or `{}`, spread into an object, `{ ...value }` | Gives a field for each letter | Gives nothing | TypeScript refuses it for what it knows as a text, and to look for one at each spread costs time | `spread_no_table` |
 | `short-descriptor` | The descriptor it is given | Has four fields | Has `value` | Luau's tables have no such settings | `fuzz_loops` |
 | `field-declared-again` | A field declared again in a subclass, without a value | Is `undefined` | Keeps the value of the base class | A field without a value writes nothing | `declared_again` |
 | `range-is-a-loop` | `$range` in a loop | - | Is a loop of numbers, never a call | It is a macro | `fuzz_loops` |
@@ -60,7 +61,7 @@ With an error in the game:
 | `exported-too-early` | A name that is exported before it has a value | `miscompiled_namespaces` |
 | `type-only-namespace` | `import T = N.T`, where `N` has only types | `miscompiled_type_alias` |
 | `function-properties` | A function with properties, `f.held = 1` | `miscompiled_function_properties`, `added_assertions`, `classes_and_functions`, `expando`, `late_expando`, `namespaces_function_props` |
-| `spread-of-no-table` | `{ ...(a \|\| b) }` where the value is a number, a text or `true` | `miscompiled_spread`, `fuzz_wanted` |
+| `spread-of-no-table` | `{ ...value }` of a function, of a value whose type is empty but has a name, `type Blank = {}`, and `{ ...(x && { a: 1 }) }` where `x` is of type `{}` and is `0`. A function in the middle, `{ a: 1, ...f }`, is called, without an error | `spread_no_table_left` |
 | `spread-of-pairs` | `[...pairs(map)]`, a list of what `pairs` gives | `miscompiled_spread_iterator`, `collections_roblox` |
 | `promise-all-values` | `Promise.all` of a list in which something is no promise | `miscompiled_promise_all`, `async_all` |
 | `optional-join` | `list?.join()` where the list holds neither text nor numbers | `miscompiled_optional_join`, `fuzz_values` |
