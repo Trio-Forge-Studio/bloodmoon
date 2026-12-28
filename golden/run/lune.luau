@@ -1,4 +1,4 @@
--- Run by `../run.mjs`: runs each job's Luau with roblox-ts's RuntimeLib and writes what it printed.
+-- Run by `../run.mjs`: runs each job's Luau with the runtime library and writes what it printed.
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local process = require("@lune/process")
