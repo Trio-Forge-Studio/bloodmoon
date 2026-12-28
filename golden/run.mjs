@@ -40,6 +40,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { listed, marked, places, reasons, stockOf } from "./ours.mjs";
 import { give } from "./run/library.mjs";
+import { lune } from "./run/lune.mjs";
 
 const here = import.meta.dirname;
 const root = path.join(here, "..");
@@ -49,15 +50,6 @@ const settings = name => {
 	const file = path.join(here, "run", `${name}.json`);
 	return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [{}];
 };
-
-/** Rokit only offers a tool where a manifest names it, so look for the newest it holds. */
-function lune() {
-	if (process.env.LUNE) return process.env.LUNE;
-	const store = path.join(os.homedir(), ".rokit/tool-storage/lune-org/lune");
-	if (!fs.existsSync(store)) return "lune";
-	const newest = fs.readdirSync(store).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1);
-	return path.join(store, newest, process.platform === "win32" ? "lune.exe" : "lune");
-}
 
 const sourceOf = name => (fs.existsSync(path.join(here, `${name}.tsx`)) ? `${name}.tsx` : `${name}.ts`);
 const read = name => fs.readFileSync(path.join(here, sourceOf(name)), "utf8");

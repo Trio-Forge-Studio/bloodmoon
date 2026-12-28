@@ -163,40 +163,96 @@ pub fn is_ambient(a: syntax.Ast, id: u32) -> bool {
     }
 }
 
-/// What the program knows of a member before it runs.
+/// What the program knows of a member before it runs. Each is worked out when it is asked for, whatever else is
+/// being worked out: only one that leads back to itself stays unknown, and what needs that one. So it does not
+/// matter which member, enum or file is asked for first.
 pub fn Checker.enum_value(mut c: Checker, a: syntax.Ast, member: u32) -> Const {
-    c.enum_values(a, enum_of(a, member))
+    if !c.constants.contains(member) { c.work_out(a, member) }
     c.constants.lookup(member) ?? Const.Unknown
 }
 
-/// Works out the members of one enum declaration, each from the one before it. What is wrong
-/// with them is kept for `check_enum`: this may first be asked for while trying something out.
-priv fn Checker.enum_values(mut c: Checker, a: syntax.Ast, id: u32) {
-    if !c.valued.insert(id) { return }
-    let .Enum { members, is_const, .. } = a.nodes[id].data else { return }
-    let before = c.diags.len()
-    let next: Option<f64> = .Some(0.0)
-    let last: Option<u32> = .None
-    for m in members {
-        let .EnumMember { key, init } = a.nodes[m].data else { continue }
-        let value: Const = .Unknown
-        if init is .Some(e) {
-            value = c.member_value(a, m, e, is_const)
-            c.check_isolated_member(a, m, e, value)
-        } else if is_ambient(a, id) && !is_const {
-            value = .Unknown
-        } else if next is .Some(n) {
-            value = .Number(n)
-            if last is .Some(before) { c.check_isolated_next(a, m, before) }
-        } else {
-            c.report(key, 1061, "Enum member must have initializer.")
+/// Works out `member`, and before it the members it needs. They wait in a list, and not on the stack: each may need
+/// the one before it, through thousands.
+priv fn Checker.work_out(mut c: Checker, a: syntax.Ast, member: u32) {
+    let waits: Vec<(u32, bool)> = [(member, false)]
+    while waits.len() > 0 {
+        let (m, ready) = waits.pop() ?? (0, false)
+        if ready {
+            c.value_member(a, m)
+            continue
         }
-        next = if value is .Number(n) { .Some(n + 1.0) } else { .None }
-        c.constants.insert(m, move value)
-        last = .Some(m)
+        if c.constants.contains(m) { continue }
+        // What it needs finds this when it leads back here.
+        c.constants.insert(m, .Unknown)
+        waits.push((m, true))
+        let .EnumMember { init, .. } = a.nodes[m].data else { continue }
+        if init is .Some(e) {
+            c.add_needed(a, e, m, mut waits)
+        } else if member_before(a, m) is .Some(last) {
+            waits.push((last, false))
+        }
     }
-    c.enum_said.insert(id, c.diags.slice(before, c.diags.len()))
-    c.diags.truncate(before)
+}
+
+/// Adds the members that the initializer `id` of `site` names. Those it only comes to through a `const` are worked
+/// out when that is read.
+priv fn Checker.add_needed(c: Checker, a: syntax.Ast, id: u32, site: u32, mut waits: Vec<(u32, bool)>) {
+    match a.nodes[id].data {
+        .Paren(expr) => c.add_needed(a, expr, site, mut waits)
+        .Unary { expr, .. } => c.add_needed(a, expr, site, mut waits)
+        .Binary { left, right, .. } => {
+            c.add_needed(a, left, site, mut waits)
+            c.add_needed(a, right, site, mut waits)
+        }
+        .Tpl { exprs, .. } => { for e in exprs { c.add_needed(a, e, site, mut waits) } }
+        .Ident(_) | .Member { .. } | .Index { .. } => {
+            let sym = c.constant_name(a, id)
+            if sym == NO_SYM || !(c.b.syms[sym].kind is .EnumMember) { return }
+            let decl = c.b.syms[sym].decls[0]
+            if decl != site && declared_before(a, decl, site) { waits.push((decl, false)) }
+        }
+        _ => {}
+    }
+}
+
+/// The member that stands before `member` in its enum.
+priv fn member_before(a: syntax.Ast, member: u32) -> Option<u32> {
+    let .Enum { members, .. } = a.nodes[enum_of(a, member)].data else { return .None }
+    let low: u64 = 0
+    let high = members.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if a.nodes[members[middle]].full < a.nodes[member].full { low = middle + 1 } else { high = middle }
+    }
+    if low == 0 { .None } else { .Some(members[low - 1]) }
+}
+
+/// Works out one member when those it needs are there. What is wrong with it is kept for `check_enum`: this may
+/// first be asked for while trying something out, or from another enum.
+priv fn Checker.value_member(mut c: Checker, a: syntax.Ast, m: u32) {
+    let .EnumMember { key, init } = a.nodes[m].data else { return }
+    let is_const = is_const_enum(a, enum_of(a, m))
+    let held = std.mem.take(mut c.diags)
+    let value: Const = .Unknown
+    if init is .Some(e) {
+        value = c.member_value(a, m, e, is_const)
+        c.check_isolated_member(a, m, e, value)
+    } else if is_const || !is_ambient(a, m) {
+        match member_before(a, m) {
+            .None => { value = .Number(0.0) }
+            .Some(last) => {
+                if c.enum_value(a, last) is .Number(n) {
+                    value = .Number(n + 1.0)
+                    c.check_isolated_next(a, m, last)
+                } else {
+                    c.report(key, 1061, "Enum member must have initializer.")
+                }
+            }
+        }
+    }
+    c.constants.insert(m, move value)
+    let said = std.mem.replace(mut c.diags, move held)
+    if said.len() > 0 { c.enum_said.insert(m, move said) }
 }
 
 priv fn Checker.member_value(mut c: Checker, a: syntax.Ast, member: u32, init: u32, is_const: bool) -> Const {
@@ -255,17 +311,19 @@ pub fn Checker.constant(mut c: Checker, a: syntax.Ast, id: u32, site: Option<u32
             }
             .Text(syntax.with_pairs(out))
         }
-        .Ident(_) | .Member { .. } => c.named_constant(a, id, c.b.entity(a, id), site)
-        .Index { object, index, .. } => {
-            let owner = c.b.entity(a, object)
-            if owner == NO_SYM || !(c.b.syms[owner].kind is .Enum | .ConstEnum) { return .Unknown }
-            if !(a.nodes[index].data is .Str(_) | .TplText(_)) { return .Unknown }
-            let .Some(name) = member_name(a, index) else { return .Unknown }
-            let sym = c.b.member_of(owner, name, .Value) ?? NO_SYM
-            c.named_constant(a, id, sym, site)
-        }
+        .Ident(_) | .Member { .. } | .Index { .. } => c.named_constant(a, id, c.constant_name(a, id), site)
         _ => .Unknown
     }
+}
+
+/// What `A`, `A.B` or `E["B"]` names where a constant is read, or `NO_SYM`.
+priv fn Checker.constant_name(c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    let .Index { object, index, .. } = a.nodes[id].data else { return c.b.entity(a, id) }
+    let owner = c.b.entity(a, object)
+    if owner == NO_SYM || !(c.b.syms[owner].kind is .Enum | .ConstEnum) { return NO_SYM }
+    if !(a.nodes[index].data is .Str(_) | .TplText(_)) { return NO_SYM }
+    let .Some(name) = member_name(a, index) else { return NO_SYM }
+    c.b.member_of(owner, name, .Value) ?? NO_SYM
 }
 
 pub fn const_text(value: Const) -> str {
@@ -296,7 +354,12 @@ priv fn Checker.named_constant(mut c: Checker, a: syntax.Ast, id: u32, sym: u32,
     if !(c.b.syms[sym].kind is .Const) { return .Unknown }
     let .Decl { ty: .None, init: .Some(init), .. } = a.nodes[decl].data else { return .Unknown }
     if site is .Some(from) && !declared_before(a, decl, from) { return .Unknown }
-    c.constant(a, init, .Some(decl))
+    // Two files can give each other their `const`s. While one is read it is unknown, as a member is.
+    if c.constants.contains(decl) { return .Unknown }
+    c.constants.insert(decl, .Unknown)
+    let value = c.constant(a, init, .Some(decl))
+    let _ = c.constants.remove(decl)
+    value
 }
 
 // ---- Types ----
@@ -309,14 +372,13 @@ pub fn Checker.enum_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     let types: Vec<u32> = []
     let named: Vec<(u32, u32)> = []
     let listed: Vec<(str, EnumValue)> = []
-    for d in decls { c.enum_values(a, d) }
     for d in decls {
         let .Enum { members, .. } = a.nodes[d].data else { continue }
         for m in members {
             let .EnumMember { key, .. } = a.nodes[m].data else { continue }
             let member = c.b.of[key]
             if member == NO_SYM { continue }
-            let value: EnumValue = match c.constants.lookup(m) ?? Const.Unknown {
+            let value: EnumValue = match c.enum_value(a, m) {
                 .Text(value) => .Text(value.clone())
                 .Number(n) => .Number(js_number(n))
                 .Unknown => .Computed(m)
@@ -477,8 +539,13 @@ pub fn Checker.rules_out(mut c: Checker, a: syntax.Ast, part: u32, ty: u32) -> b
 
 pub fn Checker.check_enum(mut c: Checker, a: syntax.Ast, id: u32) {
     let .Enum { name, members, .. } = a.nodes[id].data else { return }
-    c.enum_values(a, id)
-    for d in c.enum_said.lookup(id) ?? [] { c.diags.push(d.clone()) }
+    for m in members {
+        let value = c.enum_value(a, m)
+        for d in c.enum_said.lookup(m) ?? [] { c.report_over(d.node, d.span, d.code, d.text.clone()) }
+        // An import that is read for this alone was not kept, since most such members are known.
+        let .EnumMember { init: .Some(init), .. } = a.nodes[m].data else { continue }
+        if value is .Unknown && !is_const_enum(a, id) && !is_ambient(a, id) { c.b.keep_read(a, init) }
+    }
     let sym = c.b.of[name]
     if sym == NO_SYM || !(c.b.syms[sym].kind is .Enum | .ConstEnum) { return }
     let text = c.b.syms[sym].name.clone()
