@@ -106,3 +106,13 @@ export function carried(list: number[]) {
 	}
 	return _i;
 }
+// In what a `for` goes over.
+export function gone_over() {
+	const _0 = 7;
+	let i = 0;
+	for (const x of (() => {
+		print(i++, _0);
+		return ["a"];
+	})())
+		print(x);
+}
