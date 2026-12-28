@@ -35,10 +35,32 @@ const [given, ...only] = args;
 if (given === undefined) throw new Error("name the compiler to run");
 const exe = path.resolve(given);
 
+/**
+ * Files that narrow by `isText`, which is a guard without saying so: one that imports it, and one that only imports the file that
+ * passes it on. What its body tests shows in how they ask whether `value` is truthy.
+ */
+const testing = (...tests) => tests.map(test => [`isText tests ${test}`, side => {
+	const src = path.join(side, "src");
+	fs.rmSync(src, { recursive: true, force: true });
+	fs.mkdirSync(src);
+	const uses = "(value: string | number) => (isText(value) ? (value ? 1 : 2) : 3);\n";
+	const put = (name, text) => fs.writeFileSync(path.join(src, name), text);
+	put("tests.ts", `export function isText(value: unknown) {\n\treturn ${test};\n}\nexport const has = (value: unknown) => isText(value);\n`);
+	put("near.ts", `import { isText } from "./tests";\nexport const near = ${uses}`);
+	put("passes.ts", `export { has as isText } from "./tests";\n`);
+	put("far.ts", `import { isText } from "./passes";\nexport const far = ${uses}`);
+	put("says.ts", `import { isText } from "./passes";\nexport const says = { isText };\n`);
+}]);
+const TEXT = 'typeIs(value, "string")';
+const NUMBER = 'typeIs(value, "number")';
+const NEITHER = 'typeIs(value, "string") && value !== ""';
+
 /** By project: edits, what they do to either copy, and with which words the build after them comes. */
 const planned = {
 	// A build of nothing writes nothing, but takes the old output away.
 	declaration_order: [["remove the only source", side => fs.rmSync(path.join(side, "src/index.ts")), "--noInclude"]],
+	// The return type is `boolean` in all of them.
+	unwritten_guards: testing(TEXT, NUMBER, NEITHER, TEXT, NEITHER, NUMBER, TEXT),
 	// No build writes this file, whatever it says.
 	linked_sources: [["add to a declaration beside output", side => fs.appendFileSync(path.join(side, "libs/hidden/out/index.d.ts"), "\n")]],
 };
