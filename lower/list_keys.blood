@@ -56,6 +56,7 @@ pub fn Lower.array_index(l: Lower, ty: u32, key: u32, move by: luau.Expr) -> lua
 }
 
 const BESIDE_LIST: str = "Bloodmoon does not support a number as key beside a spread list yet"
+const AS_LIST: str = "Bloodmoon does not support a number as key of an object that is taken for a list yet"
 
 /// Refuses `{ ...list, 0: x }` and `{ ...list, ...{ 0: x } }`: the list counts from 1 in the new table, and the object from 0.
 /// `props` are those of the object.
@@ -64,9 +65,11 @@ pub fn Lower.check_places(mut l: Lower, a: syntax.Ast, props: Vec<u32>) {
     for p in props {
         if a.nodes[p].data is .Spread(expr) && l.maybe_list(l.type_of(a, expr)) { holds_list = true }
     }
-    if !holds_list { return }
+    let as_list = props.len() > 0 && l.is_taken_for_list(a.parent(props[0]))
+    if !holds_list && !as_list { return }
+    let why = if holds_list { BESIDE_LIST } else { AS_LIST }
     for p in props {
-        if a.nodes[p].data is .Spread(expr) && l.brings_places(a, l.type_of(a, expr)) { l.report(p, BESIDE_LIST) }
+        if a.nodes[p].data is .Spread(expr) && l.brings_places(a, l.type_of(a, expr)) { l.report(p, why) }
         let key = match a.nodes[p].data {
             .Prop { key, .. } | .MethodDef { key, .. } => key
             _ => { continue }
@@ -77,8 +80,14 @@ pub fn Lower.check_places(mut l: Lower, a: syntax.Ast, props: Vec<u32>) {
             .Computed(expr) => l.list_key(l.type_of(a, expr)) != ListKey.Name
             _ => false
         }
-        if is_place { l.report(key, BESIDE_LIST) }
+        if is_place { l.report(key, why) }
     }
+}
+
+/// Whether the object literal `id` goes where a list is wanted that has no member left to tell it by: `Pick<number[], number>`.
+priv fn Lower.is_taken_for_list(l: Lower, id: u32) -> bool {
+    let .Some(want) = l.c.f.literal_want.lookup(id) else { return false }
+    want != check.NEVER && l.always(want, .Array, .Some(Is.Undefined))
 }
 
 /// Whether a value of type `ty` can be something else than a list, with a number for a key.

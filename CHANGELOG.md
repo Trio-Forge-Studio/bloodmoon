@@ -18,6 +18,11 @@
 
 #### Lists, maps, sets and texts
 
+- **`list[i]` is right for every type that is made from that of an array**, whichever members it leaves out. 0.1.0-alpha.10 repaired `Omit<number[], "push">`,
+  but not `Omit<number[], "join">`, `Pick<number[], number>` or another type that lacks a member of `ReadonlyArray`: there `list[0]` was still
+  `undefined`, without an error. **If you wrote `list[i + 1]` for such a list, take the `+ 1` out.** `for (const x of list)` and `[...list]` over one
+  were refused, and now compile. `{ 3: x }` for a `Pick<number[], number>` is an error now, since it is no list: use `Record<number, X>` as the type.
+
 #### Names
 
 #### Types and errors
