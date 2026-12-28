@@ -44,14 +44,14 @@ local keys = {
 	k = "1",
 }
 local _index_2 = keys.k
-print(tagged[if tonumber(_index_2) ~= nil then _index_2 + 1 else _index_2])
+print(tagged[if type(_index_2) == "number" or _index_2 == "0" or string.match(tostring(_index_2), "^[1-9]%d*$") ~= nil then _index_2 + 1 else _index_2])
 keys.k = "tag"
 print(tagged[keys.k])
 local spelled = {
 	k = "0",
 }
 local _index_3 = spelled.k
-print(tagged[if tonumber(_index_3) ~= nil then _index_3 + 1 else _index_3])
+print(tagged[if type(_index_3) == "number" or _index_3 == "0" or string.match(tostring(_index_3), "^[1-9]%d*$") ~= nil then _index_3 + 1 else _index_3])
 local function place(of, k)
 	return of[k + 1]
 end
