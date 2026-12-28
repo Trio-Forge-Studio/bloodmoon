@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { random } from "./random.mjs";
+import { another, SHOWN } from "./shown.mjs";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
@@ -29,6 +30,24 @@ const goesByCase = args.includes("--cases");
 if (goesByCase) args.splice(args.indexOf("--cases"), 1);
 const goesByPlan = args.includes("--planned");
 if (goesByPlan) args.splice(args.indexOf("--planned"), 1);
+// With --bodies, most edits put another statement into a body that says nothing of what it returns, often in the same file as the last one.
+const goesIntoBodies = args.includes("--bodies");
+if (goesIntoBodies) args.splice(args.indexOf("--bodies"), 1);
+// How often a build found that an edited file shows the types it did, which it says with --verbose.
+const counts = args.includes("--count");
+if (counts) args.splice(args.indexOf("--count"), 1);
+const hits = { same: 0, unknown: {} };
+const STEPS = /^(Building project: .*|compiling as .*|copy include files .*|writing compiled files .*|running transformers.*|nothing has changed since the last build|\s*\d+\/\d+ compile .*|what its bodies show is not known: .*|shows the types that it did: .*)$/;
+function runCounted(dir, words) {
+	if (!counts || words.includes("--json")) return run(dir, words);
+	const lines = run(dir, [...words, "--verbose"]).split("\n");
+	for (const line of lines) {
+		if (line.startsWith("shows the types")) hits.same++;
+		const why = /^what its bodies show is not known: .*?: (.*)$/.exec(line)?.[1];
+		if (why !== undefined) hits.unknown[why] = (hits.unknown[why] ?? 0) + 1;
+	}
+	return lines.filter(line => !STEPS.test(line)).join("\n");
+}
 const steps = option("--steps", 60);
 const seed = option("--seed", 1);
 const [given, ...only] = args;
@@ -362,7 +381,26 @@ function edit(dir, first, cases, n, isWrong, given) {
 			put("src/asks_held.ts", 'import { g } from "./held";\nexport const it = g() ? 1 : 2;\n')(side);
 		}];
 	};
-	if (!goesByCase && n % 7 !== 0 && all.has(HELD) && below(2) === 0) return assigns();
+	/** Another statement at the start of a body whose type nobody wrote, which leaves that type alone. */
+	const within = () => {
+		const marked = code.filter(f => /print\("in \d+"\);/.test(all.get(f)));
+		if (marked.length > 0 && below(4) !== 0) {
+			const f = pick(marked);
+			return [`the statement in a body of ${f}`, put(f, all.get(f).replace(/print\("in \d+"\);/, `print("in ${n}");`))];
+		}
+		const start = /(?:\bfunction\b[^(){}\n]*\([^(){}\n]*\)|\([^(){}\n]*\)\s*=>|^\s*(?!if\b|for\b|while\b|switch\b|catch\b|constructor\b)[\w ]+\([^(){}\n]*\))\s*\{/gm;
+		const places = code.filter(f => !f.endsWith(".d.ts")).flatMap(f => [...all.get(f).matchAll(start)].map(m => [f, m.index + m[0].length]));
+		if (places.length === 0) return ["nothing", () => {}];
+		const [f, at] = pick(places);
+		return [`a statement in the body at ${at} of ${f}`, put(f, `${all.get(f).slice(0, at)} print("in ${n}");${all.get(f).slice(at)}`)];
+	};
+	/** Other bodies, or the first of them, where the types that others see come from a body. */
+	const shows = isNew => {
+		const [title, made] = another(all, pick, isNew);
+		return [title, side => made.forEach(([f, t]) => put(f, t)(side))];
+	};
+	if (goesIntoBodies && n % 6 !== 0) return within();
+	if (!goesByCase && n % 7 !== 0 && (all.has(HELD) || all.has(SHOWN)) && below(2) === 0) return all.has(HELD) && (!all.has(SHOWN) || below(2) === 0) ? assigns() : shows(false);
 	const the = one => [`the case ${one.title}`, side => one.files.forEach(([f, t]) => (f === "env.txt" ? (variables = watches ? variables : inLines(t)) : put(f, t)(side)))];
 	/** Another variable of the environment, which one that watches never sees. */
 	const variable = () => {
@@ -486,8 +524,8 @@ function edit(dir, first, cases, n, isWrong, given) {
 			for (const f of texts) if (f.startsWith("node_modules/") && !first.has(f)) gone(f)(side);
 		}];
 	}
-	const which = below(6);
-	return pick(which < 2 ? seen : which < 4 ? kinds : which < 5 ? [leads, leads, leadsNoMore] : [assigns])();
+	const which = below(7);
+	return pick(which < 2 ? seen : which < 4 ? kinds : which < 5 ? [leads, leads, leadsNoMore] : which < 6 ? [assigns] : [() => shows(true)])();
 }
 
 let wrong = 0;
@@ -572,7 +610,7 @@ for (const name of only.length > 0 ? only : goesByPlan ? Object.keys(planned) : 
 		const stamps = () => (fs.existsSync(kept) ? fs.readdirSync(kept).map(f => (fs.readFileSync(path.join(kept, f), "utf8") === "building\n" ? "" : fs.statSync(path.join(kept, f)).mtimeMs)).join() : "");
 		const before = stamps();
 		const builds = watcher?.builds;
-		const said = watches ? [await watcher.rest(), runClean(fresh, words)] : [run(again, words), runClean(fresh, words)];
+		const said = watches ? [await watcher.rest(), runClean(fresh, words)] : [runCounted(again, words), runClean(fresh, words)];
 		const compare = () => {
 			const [a, b] = sides.map(files);
 			if (name === "flamework") [a, b].forEach((side, n) => learn(n, side));
@@ -602,5 +640,6 @@ for (const name of only.length > 0 ? only : goesByPlan ? Object.keys(planned) : 
 		console.log(`${name}: no step was right, so this says nothing`);
 	}
 }
+if (counts) console.log(`${hits.same} edited files showed the types they did; not known: ${JSON.stringify(hits.unknown)}`);
 fs.rmSync(temp, { recursive: true, force: true });
 process.exitCode = wrong === 0 ? 0 : 1;
