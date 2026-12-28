@@ -1,0 +1,81 @@
+namespace lower
+
+// The keys of a list. Its places count from 1 in Luau and from 0 in JavaScript, but it can have named fields too, as a
+// `number[] & { tag?: number }` has, and a name stays as it is. roblox-ts adds 1 to those as well.
+
+/// What a key of a list can be, by its type.
+@derive(Copy, Eq)
+priv enum ListKey { Place, Name, Either }
+
+priv fn Lower.list_key(l: Lower, key: u32) -> ListKey {
+    let place = false
+    let name = false
+    for part in l.bounded_parts(key) {
+        if l.part_is(part, .Undefined) { continue }
+        if l.c.t.is_any(part) || l.always(part, .Num, .None) || l.spells_place(part) {
+            place = true
+        } else if l.always(part, .Str, .None) {
+            name = true
+        } else {
+            place = true
+            name = true
+        }
+    }
+    if !name { .Place } else if place { .Either } else { .Name }
+}
+
+/// Whether `part` is a text such as `"0"`, which names a place.
+priv fn Lower.spells_place(l: Lower, part: u32) -> bool { l.c.t.plain(part) is .StrLit { value, .. } && check.is_number_text(value, true) }
+
+/// Whether the place that `key` names in the list `ty` is only known when the program runs, and `by`, the value of
+/// `key`, has to be in a variable for that.
+pub fn Lower.waits_for_key(l: Lower, ty: u32, key: u32, by: luau.Expr) -> bool {
+    !by.is_simple() && l.always(ty, .Array, .Some(Is.Undefined)) && l.list_key(key) == ListKey.Either
+}
+
+/// `by`, a value of type `key`, as an index of a `ty`: one more when that is a list and `by` one of its places.
+pub fn Lower.array_index(l: Lower, ty: u32, key: u32, move by: luau.Expr) -> luau.Expr {
+    if !l.always(ty, .Array, .Some(Is.Undefined)) { return by }
+    match l.list_key(key) {
+        .Place => luau.offset(by, 1)
+        .Name => by
+        .Either => {
+            // `"0"` is a place too, where the type can be that.
+            let is_place = if l.bounded_parts(key).any({ p => l.spells_place(p) }) {
+                luau.binary(luau.call(luau.name("tonumber"), [by.clone()]), "~=", .Nil)
+            } else {
+                luau.binary(luau.call(luau.name("type"), [by.clone()]), "==", luau.string("number"))
+            }
+            .If { cond: Box.new(move is_place), yes: Box.new(luau.offset(by, 1)), no: Box.new(by.clone()) }
+        }
+    }
+}
+
+/// Refuses `{ ...list, 0: x }`: the list counts from 1 in the new table, and the object from 0. `props` are those of the object.
+pub fn Lower.check_places(mut l: Lower, a: syntax.Ast, props: Vec<u32>) {
+    let holds_list = false
+    for p in props {
+        if a.nodes[p].data is .Spread(expr) && l.maybe_list(l.type_of(a, expr)) { holds_list = true }
+    }
+    if !holds_list { return }
+    for p in props {
+        let key = match a.nodes[p].data {
+            .Prop { key, .. } | .MethodDef { key, .. } => key
+            _ => { continue }
+        }
+        let is_place = match a.nodes[key].data {
+            .Num(_) => true
+            .Str(raw) => check.is_number_text(syntax.cooked(raw), true)
+            .Computed(expr) => l.list_key(l.type_of(a, expr)) != ListKey.Name
+            _ => false
+        }
+        if is_place { l.report(key, "Bloodmoon does not support a number as key beside a spread list yet") }
+    }
+}
+
+priv fn Lower.maybe_list(l: Lower, ty: u32) -> bool {
+    for part in l.bounded_parts(ty) {
+        if l.always(part, .Array, .None) { return true }
+    }
+    false
+}

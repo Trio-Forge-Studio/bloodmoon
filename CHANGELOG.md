@@ -99,7 +99,10 @@ editor.
   with `as` over an array or a tuple, such as `Omit<number[], "push">`, and an interface that extends one. It read and wrote one place too
   low, without an error: `list[0]` was `undefined`. All versions since 0.1.0-alpha.1 have this. **If you wrote `list[i + 1]` to get the
   right one, take the `+ 1` out.** A list that such code wrote to and that your game saved can have its values one place too low.
-  `for (const x of list)` and `[...list]` over such a list were refused, and now compile.
+  `for (const x of list)` and `[...list]` over such a list were refused, and now compile. `{ ...list, 0: x }` is an error now: it put the
+  `x` in the wrong place.
+- `list["tag"]`, a name in brackets, is right for a list that has named fields too, such as a `number[] & { tag?: number }`. It stopped with
+  `attempt to perform arithmetic (add) on string and number`, as with roblox-ts. `list.tag` was right.
 
 ### Faster
 
