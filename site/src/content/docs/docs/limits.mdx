@@ -1,7 +1,7 @@
 ---
 title: Limits
 searchTitle: "Limits and known issues of Bloodmoon"
-description: "What Bloodmoon does not support yet and what to do instead, and the known issues: the order of Flamework's lists, a call that stays old, and what is fixed."
+description: "What Bloodmoon does not support yet and what to do instead, and the known issues: continue in a switch, the order of Flamework's lists, and what is fixed."
 ---
 
 Bloodmoon is a prototype. If it cannot build something, it stops with an error at that place in your code. It does not
@@ -35,10 +35,35 @@ With `"declaration": true`, some types that you did not write down cannot be des
 
 | Command | Not supported |
 |---|---|
-| [`test`](/docs/integrations/tests/#which-roblox-apis-work) | Data stores and requests. Physics, raycasts, pathfinding and text sizes [need Studio](/docs/integrations/tests/#run-a-test-in-roblox-studio) |
+| [`test`](/docs/integrations/tests/#which-roblox-apis-work) | Requests and `MessagingService`. Physics, raycasts, pathfinding and text sizes [need Studio](/docs/integrations/tests/#run-a-test-in-roblox-studio) |
 | [`lint`](/docs/integrations/eslint-and-prettier/#eslint) | ESLint's plugins and config files |
 | [`fmt`](/docs/integrations/eslint-and-prettier/#prettier) | Prettier's plugins, and configs that are programs |
 | [`serve`](/docs/commands/serve/) | Experimental. Only tried with test projects |
+
+## `continue` in a `switch`
+
+**This concerns you if** a loop contains a `switch`, a `case` in it uses `continue`, and there is code after the `switch`. That code still runs. **The build gives no error.**
+
+```ts
+for (const item of items) {
+	switch (item.kind) {
+		case "hidden":
+			continue;
+	}
+	show(item); // also runs for a hidden item
+}
+```
+
+To avoid it, use an `if` before the `switch`:
+
+```ts
+for (const item of items) {
+	if (item.kind === "hidden") continue;
+	show(item);
+}
+```
+
+It is right if nothing comes after the `switch` in the loop. This affects all versions up to 0.1.0-alpha.9, and roblox-ts too. We will fix it in a later version.
 
 ## Flamework and the order of lists
 
@@ -106,6 +131,44 @@ To avoid it:
 
 This affects 0.1.0-alpha.6 to 0.1.0-alpha.9. Earlier versions were not tested. Later versions do not have this problem.
 
+## Another version of `@rbxts/t`, with Flamework
+
+**This concerns you if** you use Flamework, build with `"incremental": true` or in watch mode, and an install changes `@rbxts/t` or gives Flamework a copy of its own.
+
+Files that were built before can keep using the version of `@rbxts/t` they had. **The build gives no error.** After such an install, stop `bloodmoon -w`, delete `out/` and build
+again.
+
+This affects 0.1.0-alpha.4 to 0.1.0-alpha.9. We will fix it in a later version.
+
+## A conditional type that asks about an inner function
+
+**This concerns you if** a generic function declares another function inside it, does not write its return type, and asks about that function in a conditional type, such as
+`typeof get extends () => string ? A : B`.
+
+Bloodmoon can then take the wrong branch of the type. For example, an `if` can take an empty string for true. **The build gives no error.** To avoid it, write the
+return type of the inner function:
+
+```ts
+const get = (): T => value;
+```
+
+We found this in 0.1.0-alpha.9. Earlier versions were not tested.
+
+## Properties that `bloodmoon pack` leaves out
+
+**This concerns you if** your Rojo project sets one of these properties, and you build a place or model with `bloodmoon pack`. A script can set them, but Roblox's files
+keep the value under another name. A `.rbxl` or `.rbxm` file then misses them, and in a `.rbxlx` or `.rbxmx` file Studio may not read them. **You get no warning.** `rojo build`
+does the same. Use the other name:
+
+| In your project | Write instead |
+|---|---|
+| `"Enabled": false` on a script | `"Disabled": true`. Otherwise the script runs |
+| `Position`, `Orientation` of a part or an attachment | `CFrame`. Otherwise it stands at the origin |
+| `TextColor`, `BackgroundColor` | `TextColor3`, `BackgroundColor3` |
+| `FontSize` | `TextSize` |
+
+`bloodmoon serve` sets the ones in this table. This affects 0.1.0-alpha.9 and earlier versions with `pack`. We will fix it in a later version.
+
 ## A `.d.ts` file that names a missing namespace
 
 **This concerns you if** you use `"declaration": true`, and a file has `import Id = T.Id` for a namespace `T` of the same file that contains only types and is not exported.
@@ -125,6 +188,6 @@ If you use an older version, update. These problems can give you wrong Luau with
 - **Files that stay old, with Flamework.** This happens with `"incremental": true` or in watch mode, if you change a `.d.ts` file, a file with `declare module`, or a `.json` file that
   your code imports, or update a package. Files that use it can keep their old Luau. After you update a package, new errors can also go unreported. 0.1.0-alpha.4 to 0.1.0-alpha.8 have
   this problem. The first build after you update Bloodmoon corrects such files. With an older version, delete `out/` and build again. Without `incremental`, it is enough to start
-  `bloodmoon -w` again.
+  `bloodmoon -w` again. One rare case is left: [another version of `@rbxts/t`](#another-version-of-rbxtst-with-flamework).
 - **`keyof` of an array or tuple.** If the code that uses such a type is above it in the file, or in a file that imports each other with it, a condition could lose its check for
   `0`, and correct code was refused with `type 'never'`. 0.1.0-alpha.2, 4, 6, 7 and 8 have this problem. 3 and 5 were not tested.

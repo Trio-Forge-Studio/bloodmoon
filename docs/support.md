@@ -166,6 +166,9 @@ Bloodmoon refuses those.
   which it met the types. It shows in messages, in `.d.ts` files, and in the lists and guards that Flamework writes. The members are
   the same, and so is what the type means. For packed data it matters:
   [`flamework.md`](flamework.md#the-order-of-lists) says how.
+- On purpose: in a `.d.ts` file, the `infer T extends X` of a condition nobody wrote gets parentheses where the text
+  would otherwise read as something else, as in `() => (infer T extends string) ? T : never`, and `X` names the type
+  parameters that are there. TypeScript 6.0.3 writes some of these so that the file does not parse, or says another type.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.

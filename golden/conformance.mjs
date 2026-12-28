@@ -1,12 +1,13 @@
-// node golden/conformance.mjs [--save] [--no-build] [--refresh] [--one-core] [TEXT]
+// node golden/conformance.mjs [--save] [--keep] [--no-build] [--refresh] [--one-core] [TEXT]
 // Compiles every file of roblox-ts's own test suite with Bloodmoon, as one program over the real
 // @rbxts declarations, and says how many come out as stock roblox-ts has them.
 // Exits with 1 when a file that `conformance.txt` counts as
-// the same no longer is. The cases are the `it(...)` of the tests, each compiled on its own, and
+// the same no longer is, but for those that `ours/conformance.txt` lists, which have to be what is kept for them. The cases are the `it(...)` of the tests, each compiled on its own, and
 // the snippets are the programs inside roblox-ts's tests of its compiler.
 // The suite is then built as a project too, with one core and with four, for which Bloodmoon splits it into groups:
 // both have to give the same files, messages, order of messages and exit code.
 //   --save      write the numbers to `conformance.txt`
+//   --keep      write what Bloodmoon makes of the files in `ours/conformance.txt`, which are not stock's on purpose
 //   --no-build  use the `bloodmoon.exe` that is there
 //   --refresh   have the judge (`oracle-7/judge.mjs`) compile its side again; it is otherwise done only when its input changed
 //   --one-core  leave out the builds as a project
@@ -19,6 +20,7 @@ import { createRequire } from "node:module";
 import { casesOf } from "./cases.mjs";
 import { snippetsOf } from "./snippets.mjs";
 import { ofProject, onSix, version as judgeVersion } from "../oracle-7/judge.mjs";
+import { suite as ownOf } from "./ours.mjs";
 
 const here = import.meta.dirname;
 const root = path.dirname(here);
@@ -247,8 +249,14 @@ const wantedOf = f => {
 const ON_PURPOSE = [
 	[/compiler-transformer-invalidSource\/[3-6]\.tsx$/, "not planned: it only compiles under `@ts-nocheck`, which roblox-ts and Bloodmoon refuse in a project"],
 ];
+const own = ownOf("conformance");
 const judge = f => {
 	const found = compare(f);
+	if (own.all.has(f)) {
+		if (found.is === "same") return { ...found, is: "not our own", why: "golden/ours/conformance.txt lists it, and it is what roblox-ts makes of it: take it out" };
+		if (found.is === "different" && own.own(f, answers.get(f).text)) return { ...found, is: "our own", why: own.all.get(f) };
+		return found.is === "different" ? { ...found, why: `neither roblox-ts's nor what golden/ours/conformance has, ${found.why}` } : found;
+	}
 	const why = found.is !== "same" && ON_PURPOSE.find(([p]) => p.test(f))?.[1];
 	return why ? { ...found, is: "on purpose", why } : found;
 };
@@ -283,6 +291,10 @@ const compare = f => {
 
 const everything = [...sources, ...wantedCases.keys()];
 compile(everything);
+if (flag("--keep")) {
+	own.keep(f => (answers.get(f)?.ok ? answers.get(f).text : undefined));
+	own.wrong = ownOf("conformance").wrong;
+}
 const results = everything.filter(f => !only || f.includes(only)).map(judge);
 
 if (only) {
@@ -316,6 +328,7 @@ const summary = [
 	`refused, or for another reason        ${count(files, "refused")}    ${count(parts, "refused")}`,
 	`accepted, though it must be refused   ${count(files, "accepted")}    ${count(parts, "accepted")}`,
 	`different on purpose                  ${count(files, "on purpose")}    ${count(parts, "on purpose")}`,
+	`our own, shown right by a fixture     ${count(files, "our own")}    ${count(parts, "our own")}`,
 	"",
 	"What stops the refused files first",
 	...grouped(files, "refused"),
@@ -336,14 +349,19 @@ console.log(summary.slice(0, summary.indexOf("\nFiles\n")));
 const before = fs.existsSync(board) ? fs.readFileSync(board, "utf8") : "";
 const knownCases = before.includes("\nCases and snippets that are not the same\n");
 const had = r => (wantedCases.has(r.f) ? knownCases : before.includes(` ${r.f}`));
-const listed = new Set(before.split("\n").map(l => l.match(/^(on purpose|\w+) +(\S+\.tsx?)/)).filter(m => m && m[1] !== "same").map(m => m[2]));
+const listed = new Set(before.split("\n").map(l => l.match(/^(on purpose|our own|\w+) +(\S+\.tsx?)/)).filter(m => m && m[1] !== "same").map(m => m[2]));
 const was = r => had(r) && !listed.has(r.f.replace("tests/cases/", ""));
-const lost = results.filter(r => r.is !== "same" && r.is !== "on purpose" && was(r));
+const lost = results.filter(r => !["same", "on purpose", "our own"].includes(r.is) && (was(r) || own.all.has(r.f)));
 const won = results.filter(r => r.is === "same" && !was(r));
 if (won.length) console.log(`New: ${won.length > 20 ? won.length : won.map(r => r.f).join(", ")}`);
 if (lost.length) {
-	console.log(`\nLOST ${lost.length} that conformance.txt has as the same:`);
+	console.log(`\nLOST ${lost.length} that conformance.txt has as the same, or that is our own:`);
 	for (const r of lost) console.log(`  ${r.f}: ${r.is}, ${r.why}`);
+	process.exitCode = 1;
+}
+for (const p of own.all.keys()) if (!everything.includes(p)) own.wrong.push(`golden/ours/conformance.txt: there is no ${p}`);
+if (own.wrong.length) {
+	console.log(`\n${own.wrong.join("\n")}`);
 	process.exitCode = 1;
 }
 if (flag("--save")) fs.writeFileSync(board, summary);

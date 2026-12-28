@@ -44,7 +44,8 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 - `own`: [rules of the project's own](#rules-of-your-own).
 - `recommended`: with `false`, only the rules that `rules` names run, and those of `own`. Else the others are as in the
   configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
-  the plugin's `recommended`, one over the other (`lint/presets.blood`). Our own, [about Luau](#rules-of-bloodmoon) and [about Roblox](#rules-about-roblox), come after them.
+  the plugin's `recommended`, one over the other (`lint/presets.blood`). `@typescript-eslint/no-deprecated`, which
+  [is on here](#typescript-eslintno-deprecated) too, and our own, [about Luau](#rules-of-bloodmoon) and [about Roblox](#rules-about-roblox), come after them.
 - `reportUnusedDisableDirectives`: `off`, `warn` or `error` for [comments that silence nothing](#comments-that-silence-nothing),
   or `true` for `warn` and `false` for `off`. Without it they are warnings, as in ESLint.
 
@@ -384,15 +385,18 @@ array, takes less than half of the time. This is not on by itself: `filter(...).
 
 ## Rules about Roblox
 
-These are about code that compiles and does something else in Roblox than it says. They need types, and to know Roblox. ESLint does
-not have them, so to silence one in a project that runs ESLint too, write `bloodmoon-disable-next-line`. None has a fix: each says what to write.
+These are about code that compiles and, in Roblox, does something else than it says, or far more work. They need types, and to know Roblox.
+ESLint does not have them, so to silence one in a project that runs ESLint too, write `bloodmoon-disable-next-line`. None has a fix: each
+says what to write.
 
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
 | `bloodmoon/no-find-abstract-class` | warn | yes | |
 | `bloodmoon/no-key-press-while-typing` | warn | yes | |
+| `bloodmoon/no-missed-players` | off | yes | |
 | `bloodmoon/no-random-past-end` | warn | yes | |
 | `bloodmoon/no-stale-character` | warn | yes | |
+| `bloodmoon/no-tree-walk-each-frame` | warn | yes | |
 | `bloodmoon/no-uncleared-player-map` | warn | yes | |
 
 ### `bloodmoon/no-find-abstract-class`
@@ -444,6 +448,30 @@ Nothing is said of:
 - `ContextActionService` and packages with an input of their own. Roblox does not call an action while the player types.
 
 A variable of the file that says whether somebody types is not understood, unless it is set by one of the events above.
+
+### `bloodmoon/no-missed-players`
+
+```ts
+Players.PlayerAdded.Connect((player) => setUp(player)); // reported when this is all
+
+for (const player of Players.GetPlayers()) setUp(player);
+```
+
+`PlayerAdded` only fires for players who join after it was connected. On the client, everybody who was in the server before is missed. On the server,
+that happens when something waits before the line that connects, and often in a solo playtest. The message says to do the same for each player in
+`Players.GetPlayers()`.
+
+This rule is off until you turn it on, since no linter can see how long your server takes to start:
+
+```json
+{ "lint": { "rules": { "bloodmoon/no-missed-players": "warn" } } }
+```
+
+Nothing is said when the file asks for `GetPlayers()` anywhere, or when another file does and names a function that the
+handler gives the player to. A handler that makes no use of the player is left alone, and so is `Once`.
+
+An editor shows fewer of these than `bloodmoon lint`: when the handler gives the player to a function that other files can call too, it cannot know
+whether one does.
 
 ### `bloodmoon/no-random-past-end`
 
@@ -505,6 +533,40 @@ It does not see:
 
 In a game where nobody respawns the first character is the only one. Switch the rule off there.
 
+### `bloodmoon/no-tree-walk-each-frame`
+
+```ts
+RunService.Heartbeat.Connect(() => {
+	for (const part of car.GetDescendants()) paint(part); // reported
+});
+
+const parts = car.GetDescendants();
+RunService.Heartbeat.Connect(() => {
+	for (const part of parts) paint(part);
+});
+```
+
+`GetDescendants()` goes through everything below an instance, and `FindFirstChild(name, true)` searches it. The bigger the tree, the longer that takes,
+and here it runs in every frame. The message says to do it once, outside. When the tree changes, `DescendantAdded` and `DescendantRemoving` keep the
+list right, and `CollectionService` finds instances by a tag. Roblox has more on this under
+[High frequency events](https://create.roblox.com/docs/performance-optimization/improve).
+
+What runs in every frame is a function connected to an event of `RunService` such as `Heartbeat` or `PreRender`, one given to `BindToRenderStep`, and
+the methods `onTick`, `onRender` and `onPhysics` of a Flamework class that implements their interface. The functions and methods that these call count
+as well. When the walk is in another file, the call that leads there is reported.
+
+Nothing is said of a walk that does not run in most frames:
+
+- one with a condition around it, such as `if`, `&&`, `??` or a `switch`;
+- one behind an early `return` or `continue` that compares with a clock or a counter, looks into a `Set` or a `Map`, or checks something that the
+  function itself changes, as in `if (target === last) return; last = target;`;
+- one for each element of a list that the function filters, fills from nothing or clears, since that list is mostly empty;
+- one in a handler that disconnects itself.
+
+An early `return` for something that is missing or switched off does not count, since the walk then runs in all the other frames.
+
+`GetChildren()` and `GetTagged()` are never reported.
+
 ### `bloodmoon/no-uncleared-player-map`
 
 ```ts
@@ -564,6 +626,7 @@ Rules that need types say nothing of declaration files (`.d.ts`), as the compile
 | `@typescript-eslint/no-array-constructor` | error | | yes | |
 | `@typescript-eslint/no-array-delete` | off | yes | | |
 | `@typescript-eslint/no-confusing-non-null-assertion` | off | | | |
+| `@typescript-eslint/no-deprecated` | warn | yes | renamed items of enums | `allow`, [see below](#typescript-eslintno-deprecated) |
 | `@typescript-eslint/no-duplicate-enum-values` | error | | | |
 | `@typescript-eslint/no-duplicate-type-constituents` | off | yes | yes | `ignoreIntersections`, `ignoreUnions` |
 | `@typescript-eslint/no-empty-function` | off | | | `allow` |
@@ -733,6 +796,45 @@ objects for that one type.
 
 Where a text names a union, such as `1 | "a"`, its members may stand in another order here. TypeScript puts them in the
 order in which it first met them. The compiler reads a whole file, and ESLint asks for one type after another.
+
+### `@typescript-eslint/no-deprecated`
+
+It reports what is marked `@deprecated` where the code uses it, with what the mark says. The types of Roblox mark many
+old names so. The presets do not have the rule, and here it is on as a warning:
+
+```ts
+params.FilterType = Enum.RaycastFilterType.Blacklist; // `Blacklist` is deprecated. renamed to Exclude
+player.LoadCharacter(); // `LoadCharacter` is deprecated. LoadCharacterAsync
+```
+
+`--fix` writes the new name of an item of an enum that Roblox only renamed, as `Exclude` for `Blacklist` and `None` for `KeyCode.Unknown`:
+both are the same item. Everything else is yours to change, as the new way often is not the old one with another name. The real rule
+has no fix at all.
+
+Without options, three names of `RaycastParams` and `OverlapParams` pass: `FilterType`, `FilterDescendantsInstances` and `AddToFilter`.
+Many projects use them, and they work as before. These lines report them too:
+
+```json
+{ "lint": { "rules": { "@typescript-eslint/no-deprecated": ["warn", { "allow": [] }] } } }
+```
+
+`allow` is a list of what may be used, as in the real rule: a name, or an object that also says where the type comes from. A list of
+your own takes the place of ours, so name the three in it if they shall still pass. To have the same in ESLint, give it the
+same list.
+
+```json
+{ "allow": ["FilterType", "FilterDescendantsInstances", "AddToFilter", { "from": "package", "package": "@rbxts/types", "name": "BodyVelocity" }] }
+```
+
+Code that has to go on with an old name of its own, as a class that still calls its old method, is reported too, as there. Silence it with
+a comment, or put the name in `allow`.
+
+A comment for ESLint at one of the three, `// eslint-disable-line @typescript-eslint/no-deprecated`, is not called useless here, as ESLint
+may need it.
+
+A name in brackets, as in `params["FilterType"]`, is only allowed by its type, as there. Nothing is said here of the closing tag
+of an element such as `</Ui.Old>`, whose opening tag is reported, and of a component with overloads, which ESLint reports when the
+one that the element takes is marked.
 
 ## Hooks of React
 
@@ -911,6 +1013,7 @@ same, also in its spaces.
 - `@typescript-eslint/no-array-constructor`: none for `new Array(5, 0)`, which in Roblox is a list of five 0 and not
   `[5, 0]`. `new Array()` becomes `[]` only where the place says what the list holds, as in
   `const a: number[] = new Array()`.
+- `@typescript-eslint/no-deprecated`: `Enum.RaycastFilterType.Blacklist` becomes `Enum.RaycastFilterType.Exclude`. The real rule has no fix.
 - `@typescript-eslint/no-explicit-any`: none for `keyof any`, unless the program declares a type `PropertyKey`
   for all files. The real one writes that name, which the declarations of Roblox do not have.
 - `@typescript-eslint/no-inferrable-types`: none for `a: string = String(b)`, nor with `Number`, `Boolean`, `NaN`

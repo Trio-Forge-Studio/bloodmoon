@@ -368,6 +368,23 @@ const CASES = {
 		s.say({ here: 0 });
 		same(await s.until(() => s.texts.shift(), "it does not answer any more"), { here: 0 });
 	},
+	async "localhost by both of its addresses"(s) {
+		if (!Object.values(os.networkInterfaces()).flat().some(i => i.address === "::1")) return console.log("       this machine has no ::1");
+		const hello = Buffer.from(`GET /bloodmoon HTTP/1.1\r\nHost: localhost:${s.port}\r\nConnection: close\r\n\r\n`);
+		const { status, body } = await s.raw(hello, LONG, "::1");
+		same([status, JSON.parse(body)], [200, s.hello]);
+		// Another program has the port there: that is none of the person's business.
+		const other = net.createServer(socket => socket.end());
+		await new Promise(done => other.listen(0, "::1", done));
+		const { port } = other.address();
+		const beside = await Own.start(program, ["serve", s.home, "--port", `${port}`], undefined, port).catch(e => (other.close(), Promise.reject(e)));
+		try {
+			expect(!/error|warning.*(address|port)|taken/i.test(beside.said), beside.said);
+		} finally {
+			beside.process.kill();
+			other.close();
+		}
+	},
 	async "the packets lead to the tree, whatever is saved"(s) {
 		await s.tree();
 		await s.follow(0);

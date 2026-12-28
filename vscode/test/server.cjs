@@ -36,6 +36,7 @@ const send = message => {
 	const text = JSON.stringify({ jsonrpc: "2.0", ...message });
 	process.stdout.write(`Content-Length: ${Buffer.byteLength(text)}\r\n\r\n${text}`);
 };
+const FIX_ALL = "source.fixAll.bloodmoon";
 const documents = new Map();
 let options = {};
 let luauOf;
@@ -60,6 +61,14 @@ function places(text, wanted) {
 }
 const found = text => places(text, "null").map(range => ({ range, severity: 1, source: "bloodmoon", code: "roblox-ts/no-null", message: "Don't use null" }));
 
+/** The fix of each problem, or all in one for whoever asks for that by name. */
+function actions(uri, only) {
+	const problems = found(documents.get(uri));
+	const edit = some => ({ changes: { [uri]: some.map(({ range }) => ({ range, newText: "undefined" })) } });
+	if (only.some(kind => "quickfix".startsWith(kind))) return problems.map(problem => ({ title: "Use undefined", kind: "quickfix", diagnostics: [problem], edit: edit([problem]) }));
+	return problems.length > 0 && only.some(kind => FIX_ALL.startsWith(kind)) ? [{ title: "Fix all", kind: FIX_ALL, edit: edit(problems) }] : [];
+}
+
 function answer({ id, method, params }) {
 	if (how === "dumb") return;
 	switch (method) {
@@ -68,7 +77,7 @@ function answer({ id, method, params }) {
 			return send({
 				id,
 				result: {
-					capabilities: { textDocumentSync: { openClose: true, change: 1, save: true }, codeActionProvider: options.lint, documentFormattingProvider: options.format },
+					capabilities: { textDocumentSync: { openClose: true, change: 1, save: true }, codeActionProvider: options.lint && { codeActionKinds: ["quickfix", FIX_ALL] }, documentFormattingProvider: options.format },
 					serverInfo: { name: "bloodmoon", version: "0.9.0" },
 				},
 			});
@@ -80,15 +89,7 @@ function answer({ id, method, params }) {
 			luauOf = params.uri;
 			return documents.has(luauOf) ? tellLuau(luauOf, 1, documents.get(luauOf)) : undefined;
 		case "textDocument/codeAction":
-			return send({
-				id,
-				result: found(documents.get(params.textDocument.uri)).map(problem => ({
-					title: "Use undefined",
-					kind: "quickfix",
-					diagnostics: [problem],
-					edit: { changes: { [params.textDocument.uri]: [{ range: problem.range, newText: "undefined" }] } },
-				})),
-			});
+			return send({ id, result: actions(params.textDocument.uri, params.context.only ?? [""]) });
 		case "textDocument/formatting":
 			return send({ id, result: places(documents.get(params.textDocument.uri), " ;").map(range => ({ range, newText: ";" })) });
 		case "shutdown":

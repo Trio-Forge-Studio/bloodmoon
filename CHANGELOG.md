@@ -1,9 +1,35 @@
 # Changelog
 
-## Not released yet
+## Unreleased
 
 The order of lists and of the members of a union is that of TypeScript 7.1. You change nothing in your project, and `typescript@5.9` stays installed for the
 editor.
+
+### New
+
+- **The extension for Visual Studio Code can fix a file when you save it**, with the fixes of `bloodmoon lint --fix` and before the formatting.
+  It is off until you add `"source.fixAll.bloodmoon": "explicit"` to `editor.codeActionsOnSave` in your settings. If the fixes would break
+  your build, the file stays as it is. For other editors, `bloodmoon lsp` has it as the code action `source.fixAll.bloodmoon`.
+- `bloodmoon lint` has three new rules, 142 in all:
+  - `@typescript-eslint/no-deprecated`, on as a warning: `player.LoadCharacter()`, or a function that you marked `@deprecated` yourself.
+    `--fix` writes the new name of an enum item that Roblox renamed, such as `Exclude` for `Enum.RaycastFilterType.Blacklist`. `FilterType`,
+    `FilterDescendantsInstances` and `AddToFilter` pass
+    [until you say otherwise](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/lint.md#typescript-eslintno-deprecated).
+  - `bloodmoon/no-tree-walk-each-frame`, on as a warning: `GetDescendants()` or `FindFirstChild(name, true)` in every frame, also in the
+    functions that the handler calls.
+  - `bloodmoon/no-missed-players`, off until you name it: a handler of `Players.PlayerAdded`, where nothing does the same for the players who
+    are there already.
+- **`bloodmoon test --json`** prints the results as one JSON object, in the shape of Jest's, for tools that read those. The usual report then
+  goes to stderr.
+- **In GitHub Actions, failed tests show beside your code.** `bloodmoon test` marks the line of each failure in the pull request, by itself:
+  there is no option to set. GitHub shows the first ten.
+- **Tests can use data stores.** `DataStoreService` and `MemoryStoreService` now work in `bloodmoon test`, in memory and empty for each
+  file, so you can test code that saves without Studio. They keep to Roblox's documentation: what cannot be stored is an error, `GetAsync` has
+  its cache, requests have their limits. We could not compare them with Roblox's own.
+- **More of Roblox's types work in `bloodmoon test`**: `RaycastParams`, `OverlapParams`, `BrickColor`, `PhysicalProperties`, `Ray`, `Region3`,
+  `Region3int16`, `Vector2int16`, `Vector3int16`, `Faces` and `Axes`. A test that made one failed. `Raycast` itself is still not there: mock it.
+- Also in `bloodmoon test`: `Debris:AddItem`, `Instance.new("Accessory")`, `Enum.AnimationPriority`, and `Lighting.ClockTime` together with `TimeOfDay`.
+  `game:BindToClose` takes your function and never calls it, so a module that saves when the server closes can be loaded.
 
 ### Changed
 
@@ -43,6 +69,31 @@ editor.
 - `x++` on the variable of a `for…of`, in a function inside the loop, is no longer refused with TS2454.
 - With `"declaration": true`, an `import Id = T.Id` for a namespace that contains only types and is not exported no longer leaves a name in
   the `.d.ts` file that it does not declare.
+- **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
+  `Position` or an `Orientation` in the project stood at the origin, as it does with `rojo build`. Now it gets the `CFrame` that they
+  mean, and so does an attachment. `serve` was right before.
+- **The same for every other property that a script can set and no file has.** `"Enabled": false` on a script in the project still
+  let it run in a place from `bloodmoon pack`: now it is `Disabled`. `ClockTime` is written as the `TimeOfDay`. Also `Rotation`, the axes of an attachment,
+  `WorldPivot`, `AssemblyLinearVelocity`, `Health`, `InputSink`, the `ColorMap` of a decal, and old names such as `TextColor`. For one
+  that no file keeps, such as the `CameraOffset` of a `Humanoid`, `pack` prints a warning.
+- A `.meta.json` beside a model can change its `Position`, `BrickColor` and others that a model has under another name. The model's own value stayed.
+- The same in `bloodmoon test`: a test can read the `CFrame` or the `Position` of a part whose `Position` the project sets. It was an error.
+- The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
+- With Flamework, a build could keep guards that no longer fit after an update of the packages: when npm gave Flamework an `@rbxts/t` of its
+  own, or another file began to hold the types of `@rbxts/t`. Now it makes the files again. With an older version, delete `out/` once.
+- A `ClockTime` that you remove from the project while `bloodmoon serve` runs goes back to 14 in Studio, its default. It
+  stayed as it was.
+- `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
+  each new connection.
+- With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
+  `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
+  is not there. Build such a package again to get the right file.
+
+### Faster
+
+- On Windows, a build after a change to one file takes 5 to 6 % less time in our two test games without Flamework: it asks for the folders
+  of the project on several cores. It takes 0.4 MB more memory for that.
+- Every build does a little less work, with Flamework and without. What it writes is the same.
 
 ## 0.1.0-alpha.9
 

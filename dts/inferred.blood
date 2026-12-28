@@ -182,10 +182,13 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         .Param { sym, name, .. } => {
             if !w.infers.contains(ty) { return w.named_param(a, sym, name) }
             if w.shown_param(sym) == "" { w.enter_param(name, sym) }
+            w.put("")
+            let from = w.out.len()
             w.put("infer ${w.shown_param(sym)}")
             if w.c.bound(a, ty) is .Some(b) && !w.is_implied(a, sym, b) {
                 w.put(" extends ")
-                w.of_type(a, b)
+                w.infer_limit(a, b)
+                w.leave_loose(from)
             }
         }
         .Union(_) => w.union(a, w.c.arranged(a, ty))
@@ -200,7 +203,10 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
             let i: u64 = 0
             while i < items.len() {
                 i = w.next_of(i, items.len())
-                if i > 0 { w.put(" & ") }
+                if i > 0 {
+                    w.close_infer()
+                    w.put(" & ")
+                }
                 w.count(2)
                 w.constituent(a, items[i])
                 i += 1
@@ -466,6 +472,7 @@ pub fn Writer.optional(mut w: Writer, a: syntax.Ast, ty: u32, wrap: bool) {
         // Two types with one more place each, and `undefined`.
         w.count(13)
         w.constituent(a, given)
+        w.close_infer()
         w.put(" | undefined")
     }
     if wrap { w.put(")") }
@@ -498,7 +505,10 @@ pub fn Writer.union(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
     while k < shown.len() {
         k = w.next_of(k, shown.len())
         let i = shown[k]
-        if k > 0 { w.put(" | ") }
+        if k > 0 {
+            w.close_infer()
+            w.put(" | ")
+        }
         w.count(place)
         k += 1
         if both && w.c.t.kinds[i] is .BoolLit { .. } {
@@ -970,6 +980,7 @@ priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
         if own { w.answer(a, func) } else { w.made_answer(a, sig) }
         w.open.truncate(w.open.len() - 1)
     }
+    if mark == " => " { w.end_function() }
     if remade { w.size.remade.truncate(w.size.remade.len() - 1) }
     w.filled = filled
     w.filled_for = move filled_for

@@ -42,6 +42,10 @@ FAIL src/shared/units.spec.ts (1 test, 12 ms)
 - `bloodmoon test` finds every `*.spec.ts` and `*.test.ts`. `bloodmoon test units` takes only those with `units`
   in their path, and `-t "converts"` only the tests with that name.
 - A failure shows your TypeScript, never the Luau made from it.
+- `bloodmoon test --json` prints one object on stdout, in the shape of `jest --json`, and all else on stderr. It leaves out what we do not
+  know, such as the column of a test. When the project does not compile, stdout stays empty. It does not go with `--watch`.
+- In GitHub Actions (`GITHUB_ACTIONS` is `true`) a line `::error file=…,line=…` for each of the first ten failures has GitHub show them in
+  the pull request.
 - `bloodmoon test --watch` stays open. After a save it runs only the specs that use what changed. It does not
   guess: each run says which files each spec has loaded.
 - Nothing new to learn and nothing to install: the tests people already have for `@rbxts/jest-globals` and TestEZ are to run as
@@ -94,15 +98,19 @@ The command speaks to the machine through a few functions, so another one could 
 | | |
 |---|---|
 | **The same results** | `Vector3`, `CFrame`, `Color3`, `UDim2` and the other values; `Enum`; the tree of instances with `FindFirstChild`, `Clone`, `Destroy`, attributes and tags; signals; bindables; JSON. The last digits of a `CFrame` can differ |
-| **Imitated** | `task` and the clock, `RunService`, remotes, `Players`, keyboard and mouse, `TweenService`, the properties of instances |
-| **Not there** | Physics, ray casts, path finding, text and interface sizes, data stores, the network |
+| **Imitated** | `task` and the clock, `RunService`, remotes, `Players`, keyboard and mouse, `TweenService`, the properties of instances, data stores and memory stores |
+| **Not there** | Physics, ray casts (a `RaycastParams` can be made and filled, so you can mock `Raycast` alone), path finding, text and interface sizes, the network |
 
 The stand-ins go as far as the tests of real projects need, and no further: of 174 spec files in public projects that could run
 outside Studio, about 158 (91 %) name only parts of Roblox that can be imitated.
 
+Data stores are kept in memory, and are empty at the start of each spec file. They keep to what Roblox's documentation says: values are copied, what
+cannot be stored is an error, `GetAsync` answers from a cache for 4 seconds, and requests take time and have a limit. We could not compare
+them with Roblox's own, which need a published place.
+
 Properties, attributes and tags are those of your project: of `$properties`, `.meta.json` and `.txt` files, and models. One of a type
-that is not there, such as `PhysicalProperties`, stops only the test that reads it. So does one that `rojo serve` sets and `rojo build`
-leaves out, such as the `Position` of a part: write its `CFrame`.
+that is not there, such as `Content`, stops only the test that reads it. So does one that `rojo serve` sets and `rojo build`
+leaves out, such as the `CameraOffset` of a `Humanoid`. `Position` and `Orientation` work: a part stands where they say, as in a place that `bloodmoon pack` makes.
 
 What is not there stops the test with a sentence that says so: replace it with a mock, or run that spec in Roblox. The class database from the Rojo work says which
 classes, properties and values exist.

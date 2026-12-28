@@ -34,6 +34,9 @@ older version of ours is there, `serve` replaces it with its own.
 With no port given, by option or project, and 34872 taken, the next free one up to 34876 is used. The plugin asks all five, so two
 projects can be served at once. A port that was given is used or is an error, as now.
 
+Where `127.0.0.1` is served, which is so with no `--address`, `::1` is too: `localhost` is both, and Studio on Windows tries `::1` first. Without
+it each new connection took about 200 ms longer. If the machine has no `::1`, or another program has the port there, nothing is said.
+
 ## The protocol
 
 Everything is under `/bloodmoon` on the port of `serve`, for the same hosts as Rojo's part. Ids are the numbers of the nodes, as

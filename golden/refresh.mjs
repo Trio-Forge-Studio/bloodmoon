@@ -1,14 +1,18 @@
 // node golden/refresh.mjs [NAME...]
 // node golden/refresh.mjs --luau          only the Luau of the fixtures, golden/*.luau, and golden/library.txt
+// node golden/refresh.mjs --check         only whether those are what the judge makes, where `ours.txt` does not say otherwise. Writes nothing
 // Rewrites the expected files with what the judge says (`oracle-7/judge.mjs`): the errors of TypeScript 7.1.2, and the Luau, the
 // `.d.ts` files and the refusals of stock roblox-ts 3.0.0-dev-d850993 on TypeScript 6.0.3 with the order of 7.1.2.
 // Run `node oracle/setup.mjs` and `node oracle-7/setup.mjs` once before. NAMEs leave the rest, and the whole projects, as they are.
+// A fixture that `ours.txt` lists gets the Luau of Bloodmoon, from `$BLOODMOON` or the build at the top of the
+// checkout, and stock's goes to `stock/NAME.luau`.
 // A fixture that is refused keeps the Luau it had, and is told at the end, which then is 1.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { errors, onSix, verdicts } from "../oracle-7/judge.mjs";
+import { check, keep } from "./ours.mjs";
 
 const project = path.join(import.meta.dirname, "../oracle");
 const here = import.meta.dirname;
@@ -16,7 +20,8 @@ const src = path.join(project, "src");
 const cli = path.join(project, "node_modules/roblox-ts/out/CLI/cli.js");
 if (!fs.existsSync(cli)) throw new Error("run `node oracle/setup.mjs` first");
 const luau = process.argv.includes("--luau");
-const only = process.argv.slice(2).filter(a => a !== "--luau");
+const checking = process.argv.includes("--check");
+const only = process.argv.slice(2).filter(a => !["--luau", "--check"].includes(a));
 const isSource = f => /(?<!\.d)\.tsx?$/.test(f) && (only.length === 0 || only.includes(path.parse(f).name));
 
 // The declaration files of the packages alone, in TypeScript's order. This process has 6.0.3 for `typescript` too.
@@ -28,12 +33,16 @@ fs.mkdirSync(src, { recursive: true });
 fs.writeFileSync(`${src}/empty.ts`, "");
 const config = ts.getParsedCommandLineOfConfigFile(`${project}/tsconfig.json`, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: d => { throw new Error(d.messageText); } });
 const library = ts.createProgram(config.fileNames, config.options).getSourceFiles().map(f => f.fileName).filter(f => f.includes("/@rbxts/"));
-fs.writeFileSync(`${here}/library.txt`, `${library.map(f => f.split("/@rbxts/")[1]).join("\n")}\n`);
+const listing = `${library.map(f => f.split("/@rbxts/")[1]).join("\n")}\n`;
+const wrong = [];
+if (!checking) fs.writeFileSync(`${here}/library.txt`, listing);
+else if (fs.readFileSync(`${here}/library.txt`, "utf8").replaceAll("\r\n", "\n") !== listing) wrong.push("golden/library.txt is not the list of the library's files: run `node golden/refresh.mjs --luau`");
 fs.unlinkSync(`${src}/empty.ts`);
 
 // The fixtures, which are one project.
 const fixtures = fs.readdirSync(here).filter(isSource);
 const refused = [];
+if (checking && fixtures.length === 0) check([], undefined, wrong);
 if (fixtures.length > 0) {
 	const said = await errors(Object.fromEntries(fixtures.map(f => [f, fs.readFileSync(`${here}/${f}`, "utf8")])));
 	const taken = fixtures.filter(f => said[f].length === 0);
@@ -43,12 +52,11 @@ if (fixtures.length > 0) {
 		fs.rmSync(`${project}/out/${path.parse(f).name}.luau`, { force: true });
 	}
 	const run = onSix([cli], { seven: Object.fromEntries(taken.map(f => [`src/${f}`, []])) });
-	for (const { name } of taken.map(f => path.parse(f))) {
-		const made = `${project}/out/${name}.luau`;
-		if (!fs.existsSync(made)) throw new Error(`stock roblox-ts wrote no ${name}.luau: ${run.stdout}${run.stderr}`);
-		fs.copyFileSync(made, `${here}/${name}.luau`);
-	}
+	const stock = name => `${project}/out/${name}.luau`;
+	for (const { name } of taken.map(f => path.parse(f))) if (!fs.existsSync(stock(name))) throw new Error(`stock roblox-ts wrote no ${name}.luau: ${run.stdout}${run.stderr}`);
 	fs.rmSync(src, { recursive: true, force: true });
+	if (checking) check(taken, stock, [...wrong, ...refused.map(line => `TypeScript 7.1.2 refuses ${line}`)]);
+	for (const f of taken) keep(f, stock(path.parse(f).name));
 }
 
 // The format is described in golden_tests.blood.

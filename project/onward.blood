@@ -41,6 +41,8 @@ pub struct Onward {
     edited: Set<str> = Set.new()
     /// Whether a file that is not compiled is another one, which what Flamework adds may lead to: nothing stays for sure.
     is_foreign: bool = false
+    /// The files of the program before Flamework that are not compiled.
+    others: Set<str> = Set.new()
 }
 
 /// Whether builds of `c` go on from each other the way roblox-ts does. With other transformers
@@ -48,7 +50,7 @@ pub struct Onward {
 priv fn Held.goes_onward(held: Held, c: Config) -> bool { held.is_partial && !c.declares() && c.transformers.len() == 1 && c.entry(FLAMEWORK) is .Some(_) }
 
 /// Compares `p`, the source, with what the last build knew, for a project that goes onward.
-pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router) -> Onward needs { std.sys.Fs, std.tasks.Tasks } {
+pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router, mut finder: Finder) -> Onward needs { std.sys.Fs, std.tasks.Tasks } {
     let c = site.config.clone()
     if !held.goes_onward(c) { return Onward {} }
     let now = past_of(site, router, p)
@@ -58,7 +60,7 @@ pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router) -> On
     let is_first = last is .None
     let ongoing = last ?? Ongoing {}
     let is_same_list = ongoing.names == c.files
-    let out = Onward { is_on: true, now: move now, ongoing: Ongoing { names: c.files.clone() } }
+    let out = Onward { is_on: true, now: move now, ongoing: Ongoing { names: c.files.clone() }, others: others_of(p) }
     let is_incremental = c.is_on("incremental") || c.is_on("composite")
     if is_first && !is_incremental || !rojo.is_file(rojo.join(c.dir, "flamework.build")) { return out }
     let .Some(old) = held.pasts.get_view(c.path) else {
@@ -98,7 +100,7 @@ pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router) -> On
     let late = turns_from(p.leads, changed, p.order, false)
     let reached: Set<u32> = Set.new()
     // Files that every file sees something of may show something else through what they import.
-    out.is_foreign = has_other_package(p, old, out.now) || held.led_of(c.path).is_other()
+    out.is_foreign = has_other_package(p, old, out.now) || held.has_other_brought(c.path, mut finder)
     let is_wide = out.is_foreign || held.begins_again || is_turned(old.pairs, p) || old.seen != out.now.seen || old.globals.keys_view().any({ path => !out.now.globals.contains(path) })
     for i in turns_from(p.leads, changed, [i for i in 0..p.ast.files.len()], false) {
         reached.insert(i.to_u32())
@@ -134,7 +136,13 @@ pub fn Held.onward(mut held: Held, site: Site, p: Program, router: Router) -> On
 /// Where [[Held.pasts]] has what a project's files were after Flamework.
 priv fn written_key(config: str) -> str { "flamework of $config" }
 
-priv fn Held.led_of(held: Held, config: str) -> Led { if held.pasts.get_view(written_key(config)) is .Some(old) { old.led.clone() } else { Led {} } }
+/// The files of `p` that it does not compile.
+priv fn others_of(p: Program) -> Set<str> {
+    let own = set_of(p.order)
+    let out: Set<str> = Set.new()
+    for i in 0..p.ast.files.len() { if !own.contains(i) { let _ = out.insert(p.ast.files[i].path.clone()) } }
+    out
+}
 
 /// Whether a file that `p` does not compile is not what `old` knew, or something else adds to it with `declare module`. When one is
 /// gone, those that imported it say so.
@@ -149,6 +157,58 @@ priv fn has_other_package(p: Program, old: Past, now: Past) -> bool {
         if was.text != has.text || was.links != has.links { return true }
     }
     false
+}
+
+/// Between a file and the module it asks for, in the names of [[Onward.brought]]. No path has it.
+const ASKS_FOR: str = "\u{1}"
+
+/// Whether a file that only Flamework brought in is not what it was, or an import it added means another one now. See [[Onward.brought]].
+priv fn Held.has_other_brought(held: Held, config: str, mut finder: Finder) -> bool needs { std.sys.Fs } {
+    let .Some(old) = held.pasts.get_view(written_key(config)) else { return false }
+    for name in old.globals.keys_view() {
+        let was = old.globals.lookup(name) ?? ""
+        let parts = name.split(ASKS_FOR)
+        if parts.len() == 2 {
+            if told_place(parts[0], parts[1], mut finder) != was { return true }
+            continue
+        }
+        let .Some(text) = text_at(name) else { return true }
+        if known_digest(text) != was { return true }
+    }
+    false
+}
+
+/// What tells the file that `name` means in the one at `path` from another.
+priv fn told_place(path: str, name: str, mut finder: Finder) -> str needs { std.sys.Fs } {
+    let .Some(to) = finder.find_in(path, name) else { return "" }
+    // Flamework asks for its guards by one of two names, as the packages stand.
+    let guards = if name == "@rbxts/t" || name == "@flamework/core/out/prelude" { guard_library(mut finder, rojo.parent(path)) } else { "" }
+    known_digest("${to.real}\n${to.shown}\n$guards")
+}
+
+/// What Flamework added to what `p` depends on: by file that was not there before it, what tells its text from another; and by file and a
+/// module that it asks for and its source does not, which file that was. One file tells it for its folder. In a new process, `p` has not what
+/// Flamework added to the files that stay, so `old` tells of those.
+priv fn Onward.brought(o: Onward, p: Program, old: Past, mut finder: Finder) -> Map<str, str> needs { std.sys.Fs } {
+    let out: Map<str, str> = if o.stay.len() > 0 { old.globals.clone() } else { Map.new() }
+    let told: Set<str> = Set.new()
+    for one in out.keys_view() {
+        let parts = one.split(ASKS_FOR)
+        if parts.len() == 2 { let _ = told.insert("${rojo.parent(parts[0])}\n${parts[1]}") }
+    }
+    let own = set_of(p.order)
+    for i in 0..p.ast.files.len() {
+        let path = p.ast.files[i].path
+        let is_own = own.contains(i)
+        // What a package asks for is compared where the source has that package.
+        if !is_own && o.others.contains(path) { continue }
+        if !is_own { out.insert(path.clone(), known_digest(p.ast.files[i].text)) }
+        for name in p.ast.files[i].links.keys_view() {
+            if is_own && o.now.files.get_view(path) is .Some(source) && source.names.contains(name) { continue }
+            if told.insert("${rojo.parent(path)}\n$name") { out.insert("$path$ASKS_FOR$name", told_place(path, name, mut finder)) }
+        }
+    }
+    out
 }
 
 /// As [[seen_by_all]], over the whole program. `old` has those that the last build knew, for the files that `p` does not have.
@@ -170,10 +230,11 @@ priv fn seen_by_all_of(p: Program, old: Vec<str>) -> Vec<str> {
 ///
 /// `source` is where the files led before Flamework. `false` when an import that Flamework added turned round what the files that stay hang on: it left those out, and has to
 /// begin again with all.
-pub fn Held.spare(mut held: Held, config: str, mut p: Program, router: Router, mut o: Onward, source: LedBefore) -> bool {
+pub fn Held.spare(mut held: Held, config: str, mut p: Program, router: Router, mut o: Onward, source: LedBefore, mut finder: Finder) -> bool needs { std.sys.Fs } {
     let old = held.pasts.lookup(written_key(config)) ?? Past { world: "" }
     o.set_order(mut p, old.led)
     o.written = Past { world: o.now.world.clone(), led: o.led(p, source, old.led), seen: seen_by_all_of(p, old.seen) }
+    o.written.globals = o.brought(p, old, mut finder)
     // The order of what every file sees decides for every file.
     let is_other = o.is_foreign || is_turned(old.pairs, p) || o.written.seen != old.seen
     if o.stay.len() > 0 {

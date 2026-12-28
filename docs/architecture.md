@@ -1,13 +1,14 @@
 # How Bloodmoon works
 
-Notes for those who work on the compiler. [AGENTS.md](../AGENTS.md) has the rules, and
-[support.md](support.md) says what works.
+Notes for those who work on the compiler. [AGENTS.md](../AGENTS.md) has the rules and says what is right,
+[support.md](support.md) says what works, and [differences.md](differences.md) where the Luau does otherwise than JavaScript.
 
 ## Building and running
 
-A TypeScript to Luau compiler written in [Blood](https://github.com/anomalyco/blood). It
-follows [roblox-ts](https://github.com/roblox-ts/roblox-ts) `@next`, pinned to
-3.0.0-dev-d850993: the same Luau, byte for byte, and the same programs refused. The name is Blood plus the moon Lua is named after.
+A TypeScript to Luau compiler written in [Blood](https://github.com/anomalyco/blood). It began as a copy of
+[roblox-ts](https://github.com/roblox-ts/roblox-ts) `@next`, pinned to 3.0.0-dev-d850993, and still writes the same Luau, byte for
+byte, and refuses the same programs. That is no goal any more: where roblox-ts is wrong or slow, Bloodmoon will do otherwise, one
+change at a time. The name is Blood plus the moon Lua is named after.
 
 ```sh
 blood pkg fetch                          # once per machine
@@ -234,7 +235,17 @@ the trees that `Held` still has. With `mallopt`, called first in `main`, `heap.b
 `node golden/rebuild.mjs ./bloodmoon.exe --watch` does the random edits with a compiler that goes on
 watching, and with `--polling` one that was given `--usePolling`.
 
-## How far it is
+## What decides
+
+`node golden/run.mjs` runs the fixtures: their Luau in Lune, their TypeScript as JavaScript, made by TypeScript's own emitter. Both
+must print the same, but for the lines that `golden/run/NAME.json` names, which [differences.md](differences.md) explains. It is the
+judge of the Luau. What no such run reaches, only the comparisons below guard, and they know nothing of right and wrong: they show
+that something changed. So a change of the Luau first needs a run that shows what it does.
+
+What a run can't show has judges of its own: TypeScript for types and errors, values that must pass or fail for the guards of
+Flamework, and Roblox itself, through `bloodmoon test --roblox`, for events, instances and the order in which things run.
+
+## Compared with roblox-ts
 
 `node golden/conformance.mjs` compiles roblox-ts's own test suite and counts the files that
 come out as roblox-ts has them. It also compiles each `it(...)` of the tests on its own, a case,
@@ -260,9 +271,6 @@ All that differs GitHub tells by hand, for the programs of two runs of the check
 
 `node bench/run.mjs` times every stage next to stock roblox-ts, and `node bench/run.mjs grow`
 finds what costs more than its share as a program grows.
-
-`node golden/run.mjs` runs the fixtures: their Luau in Lune, their TypeScript as JavaScript.
-Both must print the same.
 
 `node golden/fuzz/run.mjs --seed N` compares the two on generated programs, and shrinks each
 difference to a few lines. It needs a built `bloodmoon.exe`; the options are at its top.
@@ -301,8 +309,9 @@ A program that 7.1.2 has errors for gets these and nothing else. Only one withou
 6.0.3 refuses, and in a project it says what roblox-ts refuses in the files before the first error, as in a real build. A refused case with a
 `@ts-` comment always gets stock's answer.
 
-No difference is waved through by hand. Bloodmoon does what these two do, or it has a fault, or it follows one of the
-rules in `docs/support.md`, each with a name and a fixture. Where our copy of 6.0.3 is changed to have the order of 7.1.2,
+The two say what an expected file holds, and "What is right" in [AGENTS.md](../AGENTS.md) what Bloodmoon has to do. Where its Luau
+is its own on purpose, `golden/ours.txt` names the fixture and says why, and `golden/stock/` keeps stock's; other differences on
+purpose have a rule in `docs/support.md`. Where our copy of 6.0.3 is changed to have the order of 7.1.2,
 `oracle-7/six.cjs` says how, and `.github/workflows/typescript-7.yml` holds it to 7.1.2 itself once a day.
 
 **How an expected file is made:**

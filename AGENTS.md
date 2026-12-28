@@ -1,22 +1,58 @@
 # Working on Bloodmoon
 
-The goal is a complete replacement for roblox-ts written in Blood, then Flamework's
-transformer. Two decide what is correct, and `oracle-7/judge.mjs` asks both:
+Bloodmoon compiles TypeScript to Luau for Roblox, and has the tools around it. It is written in Blood. Read
+`docs/architecture.md` for the layout, and `blood guide` or the `blood` skill, if you have it, before writing Blood.
 
-- **TypeScript 7.1.2** says which programs have type errors, with what code, place and text.
-- **Stock roblox-ts** writes the Luau and the `.d.ts` files, and says what it refuses itself. That is `roblox-ts@next`,
-  pinned to 3.0.0-dev-d850993. It cannot run on TypeScript 7, so it runs on 6.0.3, set to the order of types that 7.1.2 has.
+## What is right
 
-Correct means the same Luau byte for byte, and the same programs refused. The few places where Bloodmoon does otherwise
-on purpose have a rule in `docs/support.md`, under "TypeScript 7.1". Until 0.1.0-alpha.9 TypeScript 5.9.3 decided. Now it only
-does for the linter. "TypeScript 7.1" in `docs/architecture.md` says which script asks whom.
+Bloodmoon began as a copy of roblox-ts, and its bytes were the law. They no longer are.
 
-Read `docs/architecture.md` for the layout, and `blood guide` or the `blood` skill, if you have it, before writing Blood.
+- **The Luau does what the TypeScript does as JavaScript**, but for a written list of differences: `docs/differences.md`. What
+  comes out otherwise and is not on that list is a fault, also where roblox-ts has it too.
+- **TypeScript says which programs have errors.** Beyond those, Bloodmoon refuses only what it can't write rightly in Luau, or
+  not yet. A type that is wrong is a fault wherever the Luau, or whether the program is taken, hangs on it. That a text, a code, a
+  place or the order of errors differs is no reason for work of its own.
+- **No crash, and no build that doesn't end**, whatever the program. The same program gives the same Luau, on one core and on
+  many, from nothing and after an edit.
+
+**What may change now, and what waits for a later version that may break code:**
+
+| Now | Waits |
+|---|---|
+| A repair: a program does what it says, and did not | A change for which people have to edit their code, their packages or their settings |
+| The same behavior, but faster or shorter, with times before and after | Other names, types or imports in what a program is written with |
+| A program that is right and was refused | A program refused that was taken, unless TypeScript refuses it or its Luau was wrong |
+
+- **A change of the Luau comes alone:** one cause for each pull request, a fixture that `golden/run.mjs` runs, the line in
+  `docs/differences.md`, and a line in `CHANGELOG.md`. If it is there for speed, also the times.
+- **Not before the fixtures can say so.** They still hold every byte to stock roblox-ts, and so do the checks. A fixture will be able to
+  have a Luau of our own, with its reason, once `golden/run.mjs` shows that it does what JavaScript does. Until that is on `main`,
+  only a repair of what roblox-ts has right can go in.
+- **Code that other people's games depend on goes on compiling as today:** Flamework's transformer, `@rbxts/react`, the packages of
+  `@rbxts`. Repair what comes out wrong there. Matching them more closely is no work any more.
+- What games save must stay readable. Where an order or a number ends up in saved data, say so in the pull request and the changelog.
+
+**What the comparisons with roblox-ts are for from now on:**
+
+| Check | What it says |
+|---|---|
+| `golden/run.mjs` | Whether the Luau is right. This one decides |
+| `blood test` over `golden/` | What a change changes. Each line that moves must be one you meant |
+| `golden/conformance.mjs` | roblox-ts's own tests hold their own expected values: they stay a test of what the Luau does |
+| `golden/typescript.mjs`, `golden/refused/` | Which programs are allowed. "Refused by us alone", "taken by us alone" and "a crash" count; other words do not |
+| `golden/public.mjs`, `benchmark/check.mjs` | A watch over real code: which files a change touches. Someone has to be able to say why |
+| `golden/dealt.mjs`, the builds after an edit | The same program, the same Luau. As strict as ever |
+| Where our Luau and stock's differ, and also print something else | One of the two is wrong. Look there first |
+
+TypeScript 7.1.2 says which programs have type errors. Stock roblox-ts, on TypeScript 6.0.3 set to the order of types of 7.1.2,
+still writes the expected Luau and `.d.ts` files, where `golden/ours.txt` does not say otherwise. `oracle-7/judge.mjs` asks both.
+5.9.3 only decides for the linter. "TypeScript 7.1" in `docs/architecture.md` says which script asks whom.
 
 ## Rules
 
-- The judge decides, not what seems right. Read roblox-ts's code in `oracle/roblox-ts/src/TSTransformer` and TypeScript's
-  behavior through the judge. Never edit an expected file by hand; regenerate it.
+- What JavaScript does decides, and for types TypeScript. Ask them, do not go by what seems right. roblox-ts's code in
+  `oracle/roblox-ts/src/TSTransformer` says how it solved a thing, and often why.
+- Never edit an expected file by hand; regenerate it.
 - Never emit Luau that may be wrong. What is not supported yet is a located error.
 - Everything is Blood, except the scripts in `oracle/`, `oracle-7/` and the like, and in `golden/`, that drive the judge,
   and the extension for VS Code in `vscode/`, which `vscode/CONTRIBUTING.md` tells of.
@@ -91,9 +127,13 @@ the places that forget it.
   request, so a new fixture that needs names or calls only gets in with that file: try
   `node golden/run.mjs NAME`, which needs Lune. Where roblox-ts itself does something else
   than JavaScript, the file says `"differs"` and why; where a run cannot tell, `"skip"` and why.
+  `node golden/calls.mjs NAME` makes the calls for you: read and correct them. `"roblox": {}` in a run gives it a small Roblox.
 - Leave `golden/conformance.txt` out of your commits: the conformance agent writes it after
   each batch of merges, and in every pull request it would conflict with the others.
   `golden/conformance/` is what roblox-ts makes of its tests.
+- A repair that makes Luau other than stock's: list the fixture that shows it in `golden/ours.txt`, and the files of
+  roblox-ts's tests that change with it in `golden/ours/conformance.txt`, each with the name of that fixture. Then
+  `node golden/refresh.mjs NAME` and `node golden/conformance.mjs --keep` write what we make of them.
 
 Many agents share this machine and its memory. Run one `blood` command at a time, stop what
 you start, and use `blood test -k TEXT` while working.

@@ -5,13 +5,6 @@ local task = require("@lune/task")
 
 local stand_in = {}
 
--- A property that Roblox computes from another, and Lune does not know.
-pcall(roblox.implementProperty, "BasePart", "Position", function(part)
-	return part.CFrame.Position
-end, function(part, value)
-	part.CFrame = part.CFrame - part.CFrame.Position + value
-end)
-
 -- Time as it is.
 function stand_in.real_time()
 	return {

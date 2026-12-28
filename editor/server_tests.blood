@@ -262,3 +262,46 @@ test "Luau that a transformer changes in a build says so" {
         }
     }
 }
+
+/// What an editor hears that opens `text` as `src/a.ts` and asks at once for the actions of `kinds`: the answer, and what is logged.
+priv fn acted(text: str, kinds: str) -> (std.json.Value, str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.Malformed } {
+    let asks = "{\"id\":\"fix\",\"method\":\"textDocument/codeAction\",\"params\":{\"textDocument\":{\"uri\":\"file:///work/game/src/a.ts\"},\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":9,\"character\":0}},\"context\":{\"diagnostics\":[],\"only\":[$kinds]}}}"
+    let logged = ""
+    let result: std.json.Value = .Null
+    for v in talk([OPEN_ONE, opens("src/a.ts", 7, text), asks])? {
+        if text_at(v, ["id"]) == "fix" { result = inner(v, ["result"]) ?? .Null }
+        if text_at(v, ["method"]) == "window/logMessage" { logged.push(text_at(v, ["params", "message"])) }
+    }
+    (result, logged)
+}
+
+test "all fixes of a document come as one action, when asked for by name" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let text = "let a = 1;\nprint(a);\nlet b = 2;\nprint(b);\n"
+        for kind in ["source", "source.fixAll", "source.fixAll.bloodmoon"] {
+            let all = acted(text, quoted(kind))?.0
+            assert all.len() == 1 && text_at(all.at(0)?, ["kind"]) == "source.fixAll.bloodmoon"
+            let edits = (inner(all.at(0)?, ["edit", "changes", "file:///work/game/src/a.ts"]) ?? .Null).encode()
+            assert edits == "[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"cons\"},{\"range\":{\"start\":{\"line\":2,\"character\":0},\"end\":{\"line\":2,\"character\":2}},\"newText\":\"cons\"}]"
+        }
+        assert acted(text, "\"refactor\"")?.0.encode() == "[]" && acted(text, "\"source.organizeImports\"")?.0.encode() == "[]"
+        assert acted(text, "\"quickfix\"")?.0.len() == 4 && acted(text, "")?.0.len() == 4
+        // Nothing to fix, and one that does not parse.
+        assert acted("const a = 1;\n", "\"source.fixAll\"")?.0.encode() == "[]" && acted("let a = ;\n", "\"source.fixAll\"")?.0.encode() == "[]"
+    }
+}
+
+test "no fix on save brings an error, here or where the file is imported" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up()?
+        let (none, why) = acted("let a = 1;\nexport const b = a === 2;\n", "\"source.fixAll\"")?
+        assert none.encode() == "[]" && why.contains("src/a.ts: nothing was fixed on save") && why.contains("TS2367")
+        // Here the type of `a` changes for others, and only what they do with it tells.
+        put("src/b.ts", "import { a } from \"./a\";\nexport const n = a === 2;\n")?
+        let (kept, other) = acted("export let a = 1;\n", "\"source.fixAll\"")?
+        assert kept.encode() == "[]" && other.contains("in /work/game/src/b.ts: TS2367")
+        put("src/b.ts", "import { a } from \"./a\";\nexport const n = a;\n")?
+        assert acted("export let a = 1;\n", "\"source.fixAll\"")?.0.len() == 1
+    }
+}

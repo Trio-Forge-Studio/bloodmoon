@@ -13,11 +13,11 @@ pub fn Writer.made_choice(mut w: Writer, a: syntax.Ast, ty: u32) {
     w.checked(a, sides.0)
     let .Some(i) = root.spread else {
         let ways = w.c.branches(a, ty)
-        return w.choice(a, root.infers, sides.1, ways)
+        return w.choice(a, root, args, sides.1, ways)
     }
     if w.c.t.kinds[sides.0] is .Param { .. } {
         let ways = w.c.branches(a, ty)
-        return w.choice(a, root.infers, sides.1, ways)
+        return w.choice(a, root, args, sides.1, ways)
     }
     let .TCond { yes, no, .. } = a.nodes[node].data else { return }
     let new = w.new_param()
@@ -29,18 +29,23 @@ pub fn Writer.made_choice(mut w: Writer, a: syntax.Ast, ty: u32) {
     // TypeScript writes this before what comes in front of it, which numbers the names.
     let before = w.set_aside()
     w.put(new.1)
-    w.choice(a, root.infers, bound, (first, second))
+    w.choice(a, root, args, bound, (first, second))
     let inner = w.take_back(move before)
     w.limit(a, sides.0)
     w.put(" ? $inner : never : never")
 }
 
-/// Writes a condition behind what it asks about.
-priv fn Writer.choice(mut w: Writer, a: syntax.Ast, infers: Vec<u32>, bound: u32, ways: (u32, u32)) {
+/// Writes a condition behind what it asks about. `args` stand for the type parameters around it.
+priv fn Writer.choice(mut w: Writer, a: syntax.Ast, root: check.CondRoot, args: Vec<u32>, bound: u32, ways: (u32, u32)) {
     w.put(" extends ")
-    let outer = std.mem.replace(mut w.infers, infers.clone())
+    let outer = std.mem.replace(mut w.infers, root.infers.clone())
+    let given_for = std.mem.replace(mut w.given_for, root.outer.clone())
+    let given = std.mem.replace(mut w.given, args.clone())
     w.limit(a, bound)
+    w.close_given_infer()
     w.infers = move outer
+    w.given_for = move given_for
+    w.given = move given
     w.put(" ? ")
     w.of_type(a, ways.0)
     w.put(" : ")
@@ -196,8 +201,12 @@ priv fn Writer.new_param(mut w: Writer) -> (u32, str) {
 /// Starts to write something that goes elsewhere. Answers what was written so far.
 priv fn Writer.set_aside(mut w: Writer) -> str {
     w.put("")
+    w.loose = Loose {}
     std.mem.take(mut w.out)
 }
 
 /// Goes on behind `before`. Answers what was written since.
-priv fn Writer.take_back(mut w: Writer, move before: str) -> str { std.mem.replace(mut w.out, move before) }
+priv fn Writer.take_back(mut w: Writer, move before: str) -> str {
+    w.loose = Loose {}
+    std.mem.replace(mut w.out, move before)
+}
