@@ -12,6 +12,104 @@ tests["the place was never published"] = function()
 	same(game.JobId, "")
 end
 
+tests["BindToClose takes a function and never calls it"] = function()
+	local w = world()
+	local game, called = w.env.game, false
+	game:BindToClose(function()
+		called = true
+	end)
+	run(w, function()
+		w.env.task.wait(60)
+	end)
+	same(called, false)
+	raises(function()
+		game:BindToClose(1)
+	end, "function expected, got number")
+end
+
+-- Debris and Lighting ---------------------------------------------------------------------------------------------
+
+tests["Debris destroys after a time"] = function()
+	local w = world()
+	local env = w.env
+	local debris = env.game:GetService("Debris")
+	local short, usual = env.Instance.new("Part"), env.Instance.new("Part")
+	short.Parent, usual.Parent = env.workspace, env.workspace
+	debris:AddItem(short, 2)
+	debris:AddItem(usual)
+	run(w, function()
+		env.task.wait(1)
+		same(short.Parent, env.workspace)
+		env.task.wait(1.5)
+		same(short.Parent, nil)
+		same(usual.Parent, env.workspace)
+		env.task.wait(8)
+		same(usual.Parent, nil)
+	end)
+	raises(function()
+		debris:AddItem(nil, 1)
+	end, "Argument 1 missing or nil")
+end
+
+tests["Debris holds a thousand, then the oldest goes at once"] = function()
+	local env = world().env
+	local debris = env.game:GetService("Debris")
+	local folder = env.Instance.new("Folder")
+	for at = 1, 1001 do
+		local one = env.Instance.new("Folder", folder)
+		one.Name = tostring(at)
+		debris:AddItem(one, 60)
+	end
+	same(#folder:GetChildren(), 1000)
+	same(folder:FindFirstChild("1"), nil)
+	assert(folder:FindFirstChild("2"))
+end
+
+tests["the time of day has three names"] = function()
+	local w = world()
+	local lighting = w.env.game:GetService("Lighting")
+	same(lighting.ClockTime, 14)
+	same(lighting.TimeOfDay, "14:00:00")
+	same(lighting:GetMinutesAfterMidnight(), 840)
+	local seen = {}
+	lighting.Changed:Connect(function(name)
+		table.insert(seen, name)
+	end)
+	lighting.ClockTime = 6.5
+	same(lighting.TimeOfDay, "06:30:00")
+	list(seen, "ClockTime TimeOfDay")
+	lighting.TimeOfDay = "18:15"
+	same(lighting.ClockTime, 18.25)
+	lighting:SetMinutesAfterMidnight(25 * 60)
+	same(lighting.ClockTime, 1)
+	raises(function()
+		lighting.TimeOfDay = "noon"
+	end, "Unable to assign property TimeOfDay")
+end
+
+tests["a tween of the time of day"] = function()
+	local w = world()
+	local env = w.env
+	local lighting = env.game:GetService("Lighting")
+	run(w, function()
+		local info = env.TweenInfo.new(2, env.Enum.EasingStyle.Linear)
+		env.game:GetService("TweenService"):Create(lighting, info, { ClockTime = 20 }):Play()
+		env.task.wait(1)
+		near(lighting.ClockTime, 17, 0.2)
+		env.task.wait(1.5)
+	end)
+	same(lighting.ClockTime, 20)
+	same(lighting.TimeOfDay, "20:00:00")
+end
+
+tests["an Accessory can be made"] = function()
+	local env = world().env
+	local hat = env.Instance.new("Accessory")
+	same(hat.AccessoryType, env.Enum.AccessoryType.Unknown)
+	same(hat:IsA("Accoutrement"), true)
+	same(hat.Name, "Accessory")
+end
+
 -- ReflectionService -----------------------------------------------------------------------------------------------
 
 -- As React does it for the names of its tags.
