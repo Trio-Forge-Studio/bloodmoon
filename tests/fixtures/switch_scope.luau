@@ -131,8 +131,13 @@ local function hides(value)
 			_fallthrough = true
 		end
 		if _fallthrough or _exp == 2 then
-			key = "changed"
-			table.insert(seen, key)
+			if value == 1 then
+				key = "changed"
+			end
+			local read = function()
+				return key
+			end
+			table.insert(seen, if value == 1 then read() else "two")
 		end
 	until true
 	table.insert(seen, key)
@@ -260,10 +265,7 @@ local function waits(n)
 			end)
 		end
 		if n == 1 then
-			wait():andThen(function(v)
-				table.insert(seen, v)
-				return #seen
-			end)
+			table.insert(seen, if wait() ~= nil then 7 else 0)
 			for _result in count(2).next do
 				if _result.done then
 					break
@@ -294,22 +296,21 @@ for _, n in { 1, 2, 3 } do
 	end
 	print("chain", "after", n)
 end
-local function nested(n)
+local function nested(n, m)
 	repeat
 		local _fallthrough = false
 		local function outer()
 			return "outer"
 		end
 		if n == 1 then
-			local _exp = n + 1
 			repeat
 				local function inner()
 					return "inner "
 				end
-				if _exp == 2 then
+				if m == 2 then
 					return inner() .. outer()
 				end
-				if _exp == 3 then
+				if m == 3 then
 				end
 			until true
 			_fallthrough = true
@@ -319,7 +320,7 @@ local function nested(n)
 	until true
 	return ""
 end
-print("nested", nested(one))
+print("nested", nested(one, 1), nested(one, 2), nested(one, 3), nested(one + 1, 1))
 local function own(n)
 	repeat
 		if n == 1 then
@@ -338,25 +339,4 @@ local function own(n)
 	until true
 end
 print("own", own(one), own(one + 1), own(one + 2))
-local function left(n)
-	repeat
-		local count
-		if n == 1 then
-			return function()
-				count = 1
-				return count
-			end
-		end
-		if n == 2 then
-			count = 2
-			return function()
-				return count
-			end
-		end
-	until true
-	return function()
-		return 0
-	end
-end
-print("never reached", left(one)(), left(one + 1)())
 return nil

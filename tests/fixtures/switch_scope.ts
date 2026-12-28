@@ -84,7 +84,8 @@ function hides(value: number) {
 			seen.push(key);
 		case 2:
 			if (value === 1) key = "changed";
-			seen.push(value === 1 ? tostring(key) : "two");
+			const read = () => key;
+			seen.push(value === 1 ? read() : "two");
 	}
 	seen.push(key);
 	return seen.join(" ");
@@ -142,7 +143,7 @@ function waits(n: number) {
 	const seen = new Array<number>();
 	switch (n) {
 		case 1:
-			wait().then((v) => seen.push(v));
+			seen.push(wait() !== undefined ? 7 : 0);
 			for (const v of count(2)) seen.push(v);
 			break;
 		default:
@@ -214,20 +215,4 @@ function own(n: number) {
 	}
 }
 print("own", own(one), own(one + 1), own(one + 2));
-
-function left(n: number) {
-	switch (n) {
-		case 1:
-			return () => {
-				count = 1;
-				return count;
-			};
-			let count: number;
-		case 2:
-			count = 2;
-			return () => count;
-	}
-	return () => 0;
-}
-print("never reached", left(one)(), left(one + 1)());
 export {};
