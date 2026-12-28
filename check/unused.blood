@@ -499,6 +499,26 @@ pub fn Checker.touch(mut c: Checker, a: syntax.Ast, id: u32, decl: u32) {
         }
     }
     let _ = c.touched.insert(decl)
+    let from = a.file_of(id)
+    let home = a.file_of(decl)
+    if from != home && a.files[home].rules.locals { let _ = c.beyond.insert((from, decl)) }
+}
+
+/// The private members that a file reads of another one, by `c["p"]`, where the other file is wrong once nobody reads them: the file that
+/// reads, the one with the member, and what tells the member from the others there. An edit of a body does not change that, but for
+/// a class that is not a statement of its file.
+pub fn Checker.reads_beyond(c: Checker, a: syntax.Ast) -> Vec<(u64, u64, str)> {
+    [(read.0, a.file_of(read.1), told_member(a, read.1)) for read in c.beyond.items_view()]
+}
+
+priv fn told_member(a: syntax.Ast, decl: u32) -> str {
+    let at = decl
+    while !(a.nodes[at].data is .Class { .. } | .File(_)) { at = a.parent(at) }
+    if a.nodes[at].data is .Class { name: .Some(name), .. } && a.nodes[a.parent(at)].data is .File(_) {
+        let key = if a.nodes[decl].data is .Param { name: own, .. } { own } else { key_of(a, decl) ?? decl }
+        return "${a.text(name)} ${is_static(a, decl)} ${a.text(key)}"
+    }
+    "${std.hash.xxh64(std.bytes.of_str(a.files[a.file_of(decl)].text), 0)} ${a.nodes[decl].start}"
 }
 
 /// Whether two nodes declare the same member of a class.

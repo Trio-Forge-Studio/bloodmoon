@@ -74,13 +74,12 @@ pub enum Is { Zero, NaN, EmptyStr, Str, Num, Array, False, Undefined }
 
 const HEADER: str = " Compiled with roblox-ts v3.0.0-dev-d850993"
 
-/// One file's Luau, the problems roblox-ts reports while lowering, and the checker back.
+/// One file's Luau, and the problems roblox-ts reports while lowering.
 pub struct Done {
     pub code: str
     pub diags: Vec<check.Diag>
     /// What roblox-ts warns of, without refusing the file.
     pub warnings: Vec<check.Diag>
-    pub checker: check.Checker
 }
 
 /// `Done` before it is printed.
@@ -89,18 +88,55 @@ pub struct Tree {
     pub diags: Vec<check.Diag>
     /// What roblox-ts warns of, without refusing the file.
     pub warnings: Vec<check.Diag>
-    pub checker: check.Checker
+}
+
+/// What lowers the files that `c` has checked, one after the other. The checker is 32 KB by itself, without what it
+/// points to, so it stays in here from file to file and is not handed on for each.
+pub fn begin(move c: check.Checker) -> Lower {
+    Lower { c: move c, diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), place: Place.standard(), uses_runtime: false, class_ids: Map.new() }
+}
+
+/// Forgets the last file. Every field but the checker is about one file, so each one is set here:
+/// `turn_tests.blood` holds this against the struct.
+priv fn Lower.turn_to(mut l: Lower, move place: Place, move usage: Usage) {
+    l.diags = []
+    l.warnings = []
+    l.next_temp = 1
+    l.renamed = Map.new()
+    l.finishers = Map.new()
+    l.leaving = Map.new()
+    l.chains = Set.new()
+    l.hoisted = Set.new()
+    l.hoists = Map.new()
+    l.any_seen = Set.new()
+    l.place = move place
+    l.uses_runtime = false
+    l.slots = Map.new()
+    l.exports_early = false
+    l.exports_whole = false
+    l.tries = []
+    l.class_ids = Map.new()
+    l.uses_of = .None
+    l.mixed_seen = Set.new()
+    l.containers = Map.new()
+    l.merged = Set.new()
+    l.exporting = Map.new()
+    l.usage = move usage
+    l.factory_use = .None
+    l.called = first_called()
+    l.calls_of_sym = Map.new()
+    l.primitive_types = Map.new()
 }
 
 /// The Luau for file `at` of `a`.
-pub fn file(move c: check.Checker, a: syntax.Ast, at: u64, move place: Place) -> Done {
-    let t = tree(move c, a, at, move place)
-    Done { code: luau.print(t.body), diags: std.mem.take(mut t.diags), warnings: std.mem.take(mut t.warnings), checker: move t.checker }
+pub fn Lower.file(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Done {
+    let t = l.tree(a, at, move place)
+    Done { code: luau.print(t.body), diags: std.mem.take(mut t.diags), warnings: std.mem.take(mut t.warnings) }
 }
 
-pub fn tree(move c: check.Checker, a: syntax.Ast, at: u64, move place: Place) -> Tree {
-    let used = usage(c.b, a, at)
-    let l = Lower { c: move c, diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), place: move place, uses_runtime: false, class_ids: Map.new(), usage: used }
+pub fn Lower.tree(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Tree {
+    let used = usage(l.c.b, a, at)
+    l.turn_to(move place, move used)
     let root = a.files[at].root
     l.find_slots(a, at)
     let body = l.statements(a, root, a.children(root))
@@ -117,7 +153,7 @@ pub fn tree(move c: check.Checker, a: syntax.Ast, at: u64, move place: Place) ->
         i += 1
     }
     if i == first { l.header(mut out) }
-    Tree { body: move out, diags: std.mem.take(mut l.diags), warnings: std.mem.take(mut l.warnings), checker: move l.c }
+    Tree { body: move out, diags: std.mem.take(mut l.diags), warnings: std.mem.take(mut l.warnings) }
 }
 
 priv fn Lower.header(l: Lower, mut out: Vec<luau.Stmt>) {
