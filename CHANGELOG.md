@@ -16,6 +16,9 @@
 
 #### `try`, promises and generators
 
+- **The defaults and patterns of a generator's parameters run at the call.** With `function* loot(id = ++rolls)`, `loot()` counted only at the first
+  `next()`, without an error and as with roblox-ts, so what had changed until then went into it.
+
 #### Lists, maps, sets and texts
 
 #### Names
