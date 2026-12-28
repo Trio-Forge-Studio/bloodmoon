@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+<!-- Put a line under the heading it belongs to. Before the release, take out the headings with nothing under them, and this. -->
+
+### New
+
+### Changed
+
+### Fixed
+
+#### Loops and `switch`
+
+#### Functions and classes
+
+#### `try`, promises and generators
+
+#### Lists, maps, sets and texts
+
+- **`{ ...value }` copies nothing when `value` has the type `unknown`, `any`, `object` or `{}` and is no object**, as in `{ ...(settings || {}) }` with
+  `settings: unknown`. A number or `true` there stopped the game with an error, as with roblox-ts. The same in JSX, `<frame {...value} />`.
+
+#### Names
+
+#### Types and errors
+
+#### Builds, `--watch` and the command line
+
+#### The linter and the editor
+
+### Faster
+
 ## 0.1.0-alpha.10
 
 Many places where the game did something else than your TypeScript says are fixed. The lists that Flamework makes from types now have a
@@ -191,8 +222,6 @@ build tells you where: `return await` of something that cannot be awaited, and `
 - The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
 - A `ClockTime` that you remove from the project while `bloodmoon serve` runs goes back to 14 in Studio, its default. It
   stayed as it was.
-- **`{ ...value }` copies nothing when `value` has the type `unknown`, `any`, `object` or `{}` and is no object**, as in `{ ...(settings || {}) }` with
-  `settings: unknown`. A number or `true` there stopped the game with an error, as with roblox-ts. The same in JSX, `<frame {...value} />`.
 - `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
   each new connection.
 
