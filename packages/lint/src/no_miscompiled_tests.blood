@@ -165,6 +165,77 @@ test "what one case declares and another uses is said of" {
     }
 }
 
+test "a place in an ArrayLike is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        assert tells(l, MISCOMPILED, [
+            "function f(l: ArrayLike<number>) { return l[0]; }",
+            "function f(l?: ArrayLike<number>) { return l?.[0]; }",
+            "function f(l?: ArrayLike<number>) { return l![0]; }",
+            "function f<T extends ArrayLike<number>>(l: T) { return l[0]; }",
+            "function f<T extends ArrayLike<number> | undefined>(l: T) { return l![0]; }",
+            "function f(l: ArrayLike<number> & { readonly brand: \"own\" }) { return l[0]; }",
+            "interface Own extends ArrayLike<number> {} function f(l: Own) { return l[0]; }",
+            "function f(l: ArrayLike<number> | number[]) { return l[0]; }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < l.size(); i++) use(l[i]); }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < 5; i += 2) { if (i !== 2) use(l[i]!); } }",
+            "const FIRST = 0; function f(l: ArrayLike<number>) { for (let i = FIRST; i < l.size(); i++) use(l[i]); }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; l[i] !== undefined; i++) use(i); }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < l.size(); i++) { for (let j = 1; j < 3; j++) use(() => l[i], j); } }"
+        ], [
+            "function f(l: ReadonlyArray<number>) { return l[0]; }",
+            "function f(l: number[]) { return l[0]; }",
+            "function f(l: [number, string]) { return l[0]; }",
+            "function f(l: number[] | readonly string[]) { return l[0]; }",
+            "interface Own extends Array<number> {} function f(l: Own) { return l[0]; }",
+            "function f(l: number[] & { readonly brand: \"own\" }) { return l[0]; }",
+            "function f(l?: readonly number[] & { readonly brand: \"own\" }) { return l?.[0]; }",
+            "function f(l: (number[] & { readonly brand: \"own\" }) | string[]) { return l[0]; }",
+            "function f<T extends unknown[]>(l: T) { return l[0]; }",
+            "function f<T extends readonly string[]>(l: T) { return l[0]; }",
+            "function f<T extends number[] | undefined>(l: T) { return l![0]; }",
+            "function f<T extends number[] | undefined>(l: T) { return l?.[0]; }",
+            "function f<T extends [number, string]>(l: T) { return l[0]; }",
+            "function f<U extends number[], T extends U>(l: T) { return l[0]; }",
+            "function f<T extends { list: number[] }>(l: T[\"list\"]) { return l[0]; }",
+            "function f<T extends Callback>(...l: Parameters<T>) { return l[0]; }",
+            "function f(l: ArrayLike<number>) { return l.size(); }",
+            "function f(l: ArrayLike<number>) { return l[\"size\"](); }",
+            "function f(l: { [n: number]: string }) { return l[0]; }",
+            "function f(l: Omit<number[], \"push\">) { return l[0]; }",
+            "function f(l: ArrayLike<number> & Omit<number[], \"push\">) { return l[0]; }",
+            "function f(l: (ArrayLike<number> & Omit<number[], \"push\">) | string[]) { return l[0]; }",
+            "function f<T extends ArrayLike<number> & Omit<number[], \"push\">>(l: T) { return l[0]; }",
+            "interface Own extends ArrayLike<number>, Omit<number[], \"push\"> {} function f(l: Own) { return l[0]; }",
+            "function f(l: any) { return l[0]; }",
+            "function f(l: number[]) { for (let i = 0; i < l.size(); i++) use(l[i]); }",
+            // These may count from 1 already.
+            "const l: ArrayLike<number> = [1, 2]; use(l[1]);",
+            "function f(l: ArrayLike<number>, at: number) { return l[at]; }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < l.size(); i++) use(l[i + 1]); }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < l.size(); i++) use(l[i - 1]); }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < l.size(); i++) { const at = i; use(l[at]); } }",
+            "function f(l: ArrayLike<number>) { for (let i = 1; i <= l.size(); i++) use(l[i]); }",
+            "function f(l: ArrayLike<number>, i: number) { for (i = 0; i < l.size(); i++) use(l[i]); }",
+            // The variable is another one before the place is read.
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < l.size();) { i++; use(l[i]); } }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i++ < l.size();) use(l[i]); }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < 5; i++, use(l[i])) use(i); }"
+        ])
+        assert said_of(l, MISCOMPILED, "function f(l: ArrayLike<number>) { return l[0]; }").contains("so it gives nil.")
+        // Only a loop that ends at the size of the same list surely leaves its last element out.
+        for (head, is_known) in [
+            ("let i = 0; i < l.size(); i++", true), ("let i = 0; l.size() > i; i += 1", true), ("let i = 0; i <= l.size(); i++", false), ("let i = 0; i < other.size(); i++", false),
+            ("let i = 0; i < l.size(); i += 2", false), ("let i = 0; i < 5; i++", false)
+        ] {
+            let said = said_of(l, MISCOMPILED, "function f(l: ArrayLike<number>, other: ArrayLike<number>) { for ($head) use(l[i]); }")
+            assert said.contains("so the first turn of the loop gives nil") && said.contains(", and the last element is never read.") == is_known
+        }
+        let changed = said_of(l, MISCOMPILED, "function f(l: ArrayLike<number>, other: ArrayLike<number>) { for (let i = 0; i < l.size(); i++) { use(l[i]); l = other; } }")
+        assert changed.contains("so the first turn of the loop gives nil. ")
+    }
+}
+
 test "a function that is assigned and reads this is said of" {
     provide { std.sys.Host } {
         let l = bloodmoon.installed()?
