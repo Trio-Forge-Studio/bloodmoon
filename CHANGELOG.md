@@ -13,6 +13,10 @@
 
 ### Changed
 
+- **A file with too many local variables is an error at the build.** Luau allows 200 at once in a function, and in a file outside its
+  functions. With more, the file was built without a word and did not load in the game: `Out of local registers`. Now the error stands at the
+  variable that is one too many. Move a part of the code into a function, a block `{ }` or another file. A file that loads builds as before.
+
 ### Fixed
 
 #### Loops and `switch`

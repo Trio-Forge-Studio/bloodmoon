@@ -8,6 +8,8 @@ pub struct Names {
     pub numbered: u64 = 0
     /// The names of the program that begin as such a number does.
     pub own: Set<str> = Set.new()
+    /// How many local variables the whole file declares. No function has more at once; see `places.blood`.
+    pub declared: u64 = 0
 }
 
 /// The name of temporary `id`, when it is written.
@@ -50,6 +52,7 @@ priv struct Solver {
     before_own: Set<u32>
     /// In what a `for` goes over, no temporary is found: see `Names.of`.
     in_head: bool = false
+    declared: u64 = 0
 }
 
 /// `home` is the scope that declares it above that place, if any does.
@@ -69,7 +72,7 @@ pub fn solve(body: Vec<Stmt>) -> Names {
     let s = Solver { scopes: [Scope { names: Set.new(), late: Set.new(), parent: .None }], at: 0, found: [], seen: [], bases: Map.new(), next: Map.new(), own: Set.new(), mentions: [], uses: [], before_own: Set.new() }
     // The file's own statements stay in the outermost scope.
     for stmt in body { s.stmt(stmt) }
-    let names = Names { of: Vec.filled(s.seen.len(), "") }
+    let names = Names { of: Vec.filled(s.seen.len(), ""), declared: s.declared }
     for f in s.found {
         let base = "_${f.name}"
         let text = base.clone()
@@ -211,6 +214,8 @@ priv fn Solver.all(mut s: Solver, items: Vec<Expr>) {
 
 priv fn Solver.function(mut s: Solver, params: Vec<Expr>, body: Vec<Stmt>) {
     let old = s.push()
+    // Two more, as it can have a `self`, and a name of its own that is local.
+    s.declared += params.len() + 2
     for p in params { s.declare(p) }
     s.all(params)
     s.block(body)
@@ -221,6 +226,7 @@ priv fn Solver.stmt(mut s: Solver, stmt: Stmt) {
     match stmt {
         .Local { names, values } => {
             s.new_names(names)
+            s.declared += names.len()
             // They are there after it: `local x = x` reads another one.
             s.all(values)
             for n in names { s.declare(n) }
@@ -262,6 +268,7 @@ priv fn Solver.stmt(mut s: Solver, stmt: Stmt) {
             s.expr(r.to)
             if r.step is .Some(e) { s.expr(e) }
             s.declare_late(r.name)
+            s.declared += 1
             s.block(body)
             s.at = old
         }
@@ -274,6 +281,7 @@ priv fn Solver.stmt(mut s: Solver, stmt: Stmt) {
             for n in names { s.declare_late(n) }
             if names.len() == 2 && names[0] is .Temp { id, name: "", .. } && names[1] is .Name { name: "_", .. } { let _ = s.before_own.insert(id) }
             s.all(names)
+            s.declared += names.len()
             s.block(body)
             s.at = old
         }

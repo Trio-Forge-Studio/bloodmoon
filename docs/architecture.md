@@ -338,6 +338,10 @@ inside each other: alone, with `--files` in projects whose files pass on what th
 that is built again after small edits, which must give what a build from nothing gives. `flamework.mjs --met` does it
 with services, components and guards. Each find names its seed.
 
+`node tests/scripts/locals.mjs` asks Luau's own compiler where its limit of 200 local variables lies in many shapes of program, and
+whether `packages/compiler/src/luau/places.blood` puts it at the same variable. Run it after a change of either, and after
+`apps/bloodmoon-luau/luau` moved: the limit is counted by the rules of one version.
+
 `node tests/scripts/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
 `tests/fixtures/projects`, which `projects_tests.blood` compares with. `node tests/reference/roblox-ts/include.mjs` writes
 `packages/compiler/src/project/include.blood` from `packages/compiler/runtime/`, the runtime library that goes into every project. It began as roblox-ts's: what is
