@@ -212,15 +212,20 @@ priv fn tell_moved(site: Site, made: Made, mut notes: Problems) needs { std.sys.
     }
 }
 
-/// Where each source goes.
-pub fn Site.translator(s: Site) -> rojo.Translator {
-    let holders = s.config.root_dirs()
-    if s.config.text("rootDir") == "" {
-        for f in s.config.files {
+/// The folder that the output has the form of. The project has sources, or an option that names their folder.
+pub fn source_root(c: Config) -> str {
+    let holders = c.root_dirs()
+    if c.text("rootDir") == "" {
+        for f in c.files {
             if source_ext(f) != ".d.ts" { holders.push(rojo.parent(f)) }
         }
     }
-    rojo.Translator { root: ancestor(holders), out: s.out.clone(), ext: if s.options.luau { ".luau" } else { ".lua" } }
+    if holders.is_empty() { c.dir.clone() } else { ancestor(holders) }
+}
+
+/// Where each source goes.
+pub fn Site.translator(s: Site) -> rojo.Translator {
+    rojo.Translator { root: source_root(s.config), out: s.out.clone(), ext: if s.options.luau { ".luau" } else { ".lua" } }
 }
 
 /// The declarations of the project's packages, and what reads more.
@@ -271,6 +276,7 @@ priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> (
         (move known, move found)
     }
     let trees = own.trees(move found)
+    trees.deal = site.options.deal
     match move known {
         .Ok(all) => {
             for path in [p.clone() for p in read.keys_view()] {

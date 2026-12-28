@@ -47,10 +47,37 @@ With `"declaration": true`, some types that you did not write down cannot be des
 Most lists that Flamework makes of a type have another order than with roblox-ts, or with Bloodmoon up to 0.1.0-alpha.9. Build the server and the client with the same
 version. If your game saves packed data, read [Order of Flamework lists](/docs/flamework-order/) before you publish.
 
+## Wrong results without an error
+
+The build gives no error for these. We will fix them in a later version.
+
+- **An inner variable with the name of the loop variable.** In a `for (let i = 0; …)`, a block or a `case` declares another `i` and then uses `continue`. If the loop also changes its own `i` in the
+  body, or uses it in a function there, it goes on with the value of the inner `i`. Give the inner variable another name.
+- **`Omit` or `Pick` of an array, without a method that `ReadonlyArray` has**, such as `Omit<number[], "join">`. `list[0]` reads and writes one place too low. Use `ReadonlyArray<number>`. If you
+  wrote `list[i + 1]` for such a list, keep the `+ 1` until you change its type. Without methods that only `Array` has, such as `Omit<number[], "push">`, `list[0]` is right since 0.1.0-alpha.10.
+- **A string as the key of a list, in a generic function.** With `T extends ReadonlyArray<string>` and `key: keyof T`, `list[key]` is `undefined` if `key` is the string `"0"`. Write
+  `list[tonumber(key) as number]`, or use `key: number`. 0.1.0-alpha.9 does not have this problem.
+- **A variable of your own with the name `tonumber`.** If the type of a key holds both `"0"` and a name, such as `0 | "0" | "tag"`, `list[key]` calls your variable. Give it another name.
+
 ## A slow error for `IsA` of an enum item
 
 If you write a wrong name in the `IsA` of an `EnumItem`, such as `item.IsA("KeyCod")`, the error can take over a minute. Bloodmoon does not hang: write the right name, or wait
 for the error. We will fix it in a later version.
+
+## A build that does not end
+
+A build can run without end and fill the memory. This happens if a function gets a property, and a line above that one calls `map`, `filter`, `find` or `reduce` on a list of that function:
+
+```ts
+function Button() {
+	return new Instance("TextButton");
+}
+export const buttons = [Button].map(create => create());
+Button.displayName = "Button";
+```
+
+Stop the build, and remove the property. Use an object or a constant instead, such as `const NAMES = { button: "Button" }`. A function [cannot have properties](/docs/language/functions/)
+in Luau, so the game would stop at that line in any case. We will fix the build in a later version.
 
 ## Files that stay old after an edit
 
@@ -78,7 +105,7 @@ Older versions have these problems, and their build gives no error. If you canno
 - **A function that is returned inside a `try` or its `catch`**, `return () => n`. The caller gets `undefined`. roblox-ts does the same. Put the function into a variable, and return it
   after the `try`.
 - **`Omit` or `Pick` of an array.** If the type of a list is made from that of an array or a tuple with `Omit`, `Pick` or a mapped type with `as`, `list[0]` reads and writes one place too
-  low. Use `string[]` or `ReadonlyArray<string>`. If you wrote `list[i + 1]` instead, take the `+ 1` out when you update.
+  low. Use `string[]` or `ReadonlyArray<string>`. If you wrote `list[i + 1]` instead, take the `+ 1` out when you update, but not for [these lists](#wrong-results-without-an-error).
 - **A conditional type that asks about an inner function**, such as `typeof get extends () => string ? A : B` in a generic function. It can take the wrong branch. Write the return
   type: `const get = (): T => value`. 0.1.0-alpha.3 to 0.1.0-alpha.9 have this problem.
 - **A line that begins with a parenthesis**, such as `(part as Door).open = true`, after a line such as `const full = !list.isEmpty()` or a `do … while (…)`. The file may not load in Roblox.
