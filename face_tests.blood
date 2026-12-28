@@ -1,0 +1,59 @@
+namespace bloodmoon
+
+// Edits in bodies that give a file the types it shows: who imports the file is left alone while these stay the same.
+
+const SHOWS_HOME: str = "/work/game"
+
+/// What `src/b.ts` and `src/c.ts` ask of the first file.
+const SHOWS_ASKS: str = "import { find } from \"./a\";\nexport const found = find(1);\nif (found) print(1);\n"
+
+/// Lays a project out whose `src/a.ts` is `text`.
+priv fn lay_shows(text: str, asks: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_at("$SHOWS_HOME/package.json", "{ \"name\": \"game\" }")?
+    write_at("$SHOWS_HOME/tsconfig.json", "{ \"compilerOptions\": { \"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\"], \"rootDir\": \"src\", \"outDir\": \"out\" } }")?
+    write_at("$SHOWS_HOME/default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" } } } }")?
+    write_at("$SHOWS_HOME/src/a.ts", text)?
+    write_at("$SHOWS_HOME/src/b.ts", asks)?
+    write_at("$SHOWS_HOME/src/c.ts", "import { found } from \"./b\";\nexport const again = found ? 1 : 2;\n")?
+}
+
+/// One way to write a file whose types come from bodies: its text around `BODY`, what stands there first, then two that show the
+/// same, and one that shows something else.
+struct Shows {
+    text: str
+    asks: str
+    first: str
+    same: [str; 2]
+    other: str
+}
+
+test "an edit in a body reaches nobody while the types that the file shows stay the same" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let service = "interface Item { id: number; name: string }\ndeclare function service<T extends object>(run: () => T): T;\nexport const s0 = service(() => {\n\tconst items = new Map<number, Item>();\n\tlet last = 0;\n\tfunction all() { const list = new Array<Item>(); items.forEach(item => list.push(item)); return list; }\n\tfunction find(id: number) { BODY }\n\treturn { all, find };\n});\nexport const find = s0.find;\n"
+    let based = "interface Item { id: number; name: string }\ntype Made<S, A> = new () => { readonly self: S; readonly shape: A };\ndeclare function Service<Self>(): <const Id extends string, A>(id: Id, body: () => A) => Made<Self, A>;\nexport class S0 extends Service<S0>()(\"S0\", function () {\n\tconst items = new Map<number, Item>();\n\tlet last = 0;\n\tconst find = (id: number) => { BODY };\n\treturn { find };\n}) {}\nexport const find = (id: number) => new S0().shape.find(id);\n"
+    let ways = [
+        Shows { text: "export function find(id: number) { BODY }\n", asks: SHOWS_ASKS.clone(), first: "return id;", same: ["const twice = id; return twice;", "print(id); return id;"], other: "return \"\";" },
+        Shows { text: "export const find = (id: number) => { BODY };\n", asks: SHOWS_ASKS.clone(), first: "return { id };", same: ["print(1); return { id };", "const other = id; return { id: other };"], other: "return undefined;" },
+        Shows { text: move service, asks: SHOWS_ASKS.clone(), first: "return items.get(id);", same: ["last += 1; return items.get(id);", "const item = items.get(id); if (!item) return undefined; return item;"], other: "return last;" },
+        Shows { text: move based, asks: SHOWS_ASKS.clone(), first: "return items.get(id);", same: ["last += 1; return items.get(id);", "print(last); return items.get(id);"], other: "return last;" }
+    ]
+    for way in ways {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+            lay_shows(way.text.replace("BODY", way.first), way.asks)?
+            let cmd = project.command(["-p", SHOWS_HOME.clone(), "--cores", "1"], "/work")?
+            let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+            let _ = project.build_with(cmd, mut held)?
+            // Nobody knew the types before the first of these.
+            for step in [(way.same[0].clone(), 3), (way.same[1].clone(), 1), (way.first.clone(), 1), (way.other.clone(), 3), (way.first.clone(), 3)] {
+                write_at("$SHOWS_HOME/src/a.ts", way.text.replace("BODY", step.0))?
+                let _ = project.build_with(cmd, mut held)?
+                assert std.text.join(held.faceless, "\n") == ""
+                assert held.anew == step.1
+                let left = [std.sys.Fs.read_text("$SHOWS_HOME/out/$name.luau")? for name in ["a", "b", "c"]]
+                let anew = project.Held { given: .Some(shared.clone()) }
+                let _ = project.build_with(cmd, mut anew)?
+                assert [std.sys.Fs.read_text("$SHOWS_HOME/out/$name.luau")? for name in ["a", "b", "c"]] == left
+            }
+        }
+    }
+}

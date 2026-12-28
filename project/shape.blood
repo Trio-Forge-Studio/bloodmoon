@@ -14,69 +14,121 @@ priv struct Piece {
     is_shown: bool
 }
 
-/// Tells what file `i` shows from anything else it might. Two shapes may differ although the
-/// files show the same, but never the other way round. `jsx_makers` has to come before it.
-pub fn shape(a: syntax.Ast, i: u64) -> str {
-    let text = a.files[i].text.clone()
-    // An escape can hide a name.
-    if text.contains("\\u") { return known_digest(text) }
-    let pieces: Vec<Piece> = []
+/// The statements of a file, and which of them show.
+priv struct Outline {
+    pieces: Vec<Piece> = []
+    /// By name: the pieces that declare it.
+    by: Map<str, Vec<u64>> = Map.new()
+    /// Those that show whatever names them.
+    first: Vec<u64> = []
+    /// What says what its elements are, for a `.tsx` file.
+    makers: str = ""
+}
+
+/// What of an [[Outline]] shows.
+priv struct Cutout {
+    /// By piece that shows: its text, without what is cut out of it.
+    shown: Vec<Option<str>> = []
+    /// By piece: the bodies cut out of it.
+    cuts: Vec<Vec<(u32, u32)>> = []
+}
+
+/// The outline of file `i`. `jsx_makers` has to come before it.
+priv fn outline(a: syntax.Ast, i: u64) -> Outline {
+    let o = Outline {}
     let first = a.files[i].first
     for s in a.children(a.files[i].root) {
-        pieces.push(piece(a, first, s))
+        o.pieces.push(piece(a, first, s))
         first = s + 1
     }
-    // By name: the pieces that declare it.
-    let by: Map<str, Vec<u64>> = Map.new()
-    let next: Vec<u64> = []
-    for n in 0..pieces.len() {
-        for name in pieces[n].names {
-            let all = by.lookup(name) ?? []
+    for n in 0..o.pieces.len() {
+        for name in o.pieces[n].names {
+            let all = o.by.lookup(name) ?? []
             all.push(n)
-            by.insert(name.clone(), move all)
+            o.by.insert(name.clone(), move all)
         }
-        if pieces[n].is_shown { next.push(n) }
+        if o.pieces[n].is_shown { o.first.push(n) }
     }
-    let h = std.hash.Xxh64.new(0)
     // No element says what makes it, and that gives it its type.
     if a.files[i].path.ends_with(".tsx") {
-        h.update(std.bytes.of_str("${a.files[i].jsx_module}\n"))
+        o.makers.push("${a.files[i].jsx_module}\n")
         for path in [a.files[i].jsx_factory.clone(), a.files[i].jsx_fragment.clone(), a.files[i].jsx_space.clone()] {
             let name = path[0..path.find(".") ?? path.len()].clone()
-            h.update(std.bytes.of_str("$path\n"))
-            for n in by.lookup(name) ?? [] {
-                if brought(a, pieces[n].root, name) is .Some(from) { h.update(std.bytes.of_str("$from\n")) } else { next.push(n) }
+            o.makers.push("$path\n")
+            for n in o.by.lookup(name) ?? [] {
+                if brought(a, o.pieces[n].root, name) is .Some(from) { o.makers.push("$from\n") } else { o.first.push(n) }
             }
         }
     }
-    let shown: Vec<Option<str>> = [.None for _ in pieces]
-    let cuts: Vec<Vec<(u32, u32)>> = [[] for _ in pieces]
+    o
+}
+
+/// What shows of file `i`, whose outline is `o`, and of the pieces `also`. With `opens`, the bodies that give a function its type
+/// do not show either.
+priv fn Outline.cut(o: Outline, a: syntax.Ast, i: u64, opens: bool, also: Vec<u64>) -> Cutout {
+    let out = Cutout { shown: [.None for _ in o.pieces], cuts: [[] for _ in o.pieces] }
+    let next = o.first.clone()
+    next.append_copy(also)
     while next.len() > 0 {
         let n = next.pop() ?? 0
-        if shown[n] is .Some(_) { continue }
-        cuts[n] = hidden_in(a, pieces[n].first, pieces[n].root)
-        let seen = visible(a, text, cuts[n], pieces[n].root)
-        add_named(seen, by, mut next)
-        shown[n] = .Some(move seen)
+        if out.shown[n] is .Some(_) { continue }
+        out.cuts[n] = cut_from(a, o.pieces[n].first, o.pieces[n].root, opens && can_open(a, o.pieces[n].root))
+        let seen = visible(a, a.files[i].text, out.cuts[n], o.pieces[n].root)
+        add_named(seen, o.by, mut next)
+        out.shown[n] = .Some(move seen)
     }
-    for one in shown {
+    out
+}
+
+/// Tells `v` from what else could show of file `i`.
+priv fn Outline.digest(o: Outline, a: syntax.Ast, i: u64, v: Cutout) -> str {
+    let h = std.hash.Xxh64.new(0)
+    h.update(std.bytes.of_str(o.makers))
+    for one in v.shown {
         let .Some(seen) = one else { continue }
         h.update(std.bytes.of_str("${seen.len()}\n"))
         h.update(std.bytes.of_str(seen))
     }
     let hidden: Vec<(u32, u32)> = []
     let bodies: Vec<(u32, u32)> = []
-    for n in 0..pieces.len() {
-        let s = pieces[n].root
-        if shown[n] is .Some(_) {
-            hidden.append_copy(cuts[n])
-            bodies.append_copy(cuts[n])
+    for n in 0..o.pieces.len() {
+        let s = o.pieces[n].root
+        if v.shown[n] is .Some(_) {
+            hidden.append_copy(v.cuts[n])
+            bodies.append_copy(v.cuts[n])
         } else { hidden.push((a.nodes[s].full, a.nodes[s].end)) }
     }
     for name in assigned_in(a, i, hidden) { h.update(std.bytes.of_str("$name\n")) }
     for said in types_in(a, i, bodies) { h.update(std.bytes.of_str("$said\n")) }
     "${h.finish()}"
 }
+
+/// Tells what file `i` shows from anything else it might. Two shapes may differ although the
+/// files show the same, but never the other way round. `jsx_makers` has to come before it.
+pub fn shape(a: syntax.Ast, i: u64) -> str { shape_and_rim(a, i).0 }
+
+/// The [[shape]] of file `i`, and what is left of that without the bodies that functions have their types from. While that stays, only
+/// such a type can tell what the file shows from what it showed: see [[face]].
+pub fn shape_and_rim(a: syntax.Ast, i: u64) -> (str, str) {
+    // An escape can hide a name.
+    if a.files[i].text.contains("\\u") {
+        let whole = known_digest(a.files[i].text)
+        return (whole.clone(), whole)
+    }
+    let o = outline(a, i)
+    let v = o.cut(a, i, false, [])
+    let whole = o.digest(a, i, v)
+    if !o.has_open(a) { return (whole.clone(), whole) }
+    let w = o.cut(a, i, true, [])
+    (move whole, o.digest(a, i, w))
+}
+
+/// Whether a function that can be open has no type written down.
+priv fn Outline.has_open(o: Outline, a: syntax.Ast) -> bool { o.pieces.any { p => can_open(a, p.root) && cut_from(a, p.first, p.root, true).len() > 0 } }
+
+/// Whether the types of all that the statement `s` declares can be told, those of functions, variables and classes, and all it does to
+/// others is in them.
+priv fn can_open(a: syntax.Ast, s: u32) -> bool { a.nodes[s].data is .Func { .. } | .Var { .. } | .Class { .. } && !changes(a, s, false) }
 
 /// The variables that something in `hidden`, places of the file at `i` in order, assigns, and that are declared
 /// outside of these. What the checker makes of the rest hangs on it wherever that stands: see `check.Graph.last_write`. One that is
@@ -229,7 +281,7 @@ priv fn piece(a: syntax.Ast, first: u32, s: u32) -> Piece {
         _ => true
     }
     // What runs can change the type of a variable that something else shows.
-    Piece { names: move names, root: s, first, is_shown: is_shown || changes(a, s) }
+    Piece { names: move names, root: s, first, is_shown: is_shown || changes(a, s, true) }
 }
 
 /// Every name in a pattern, those of properties too.
@@ -253,12 +305,16 @@ priv fn visible(a: syntax.Ast, text: str, cuts: Vec<(u32, u32)>, s: u32) -> str 
 
 /// Where the bodies in the statement `s` that do not show start and end, in order. None of its nodes
 /// comes before `first`.
-pub fn hidden_in(a: syntax.Ast, first: u32, s: u32) -> Vec<(u32, u32)> {
+pub fn hidden_in(a: syntax.Ast, first: u32, s: u32) -> Vec<(u32, u32)> { cut_from(a, first, s, false) }
+
+/// The same, with `opens` also of functions that say nothing of what they return.
+priv fn cut_from(a: syntax.Ast, first: u32, s: u32, opens: bool) -> Vec<(u32, u32)> {
     let all: Vec<(u32, u32)> = []
     // Nodes stand behind their children, so a statement and all in it follow each other.
     for id in first..=s {
         // A constructor can give the fields their types, and a function that is called where it is written runs with what is around it.
-        let .Func { kind, ret: .Some(_), body: .Some(body), .. } = a.nodes[id].data else { continue }
+        let .Func { kind, ret, body: .Some(body), .. } = a.nodes[id].data else { continue }
+        if ret is .None && !opens { continue }
         if kind != syntax.FuncKind.Ctor && !check.called_at_once(a, id) && stands_in(a, id, s) { all.push((a.nodes[body].start, a.nodes[body].end)) }
     }
     all.sort_by { x, y => x.0.cmp(y.0) }
@@ -285,8 +341,8 @@ priv fn stands_in(a: syntax.Ast, id: u32, s: u32) -> bool {
 }
 
 /// Whether `id` can change what is known of a variable when the module runs: it assigns, or puts
-/// something in an array.
-priv fn changes(a: syntax.Ast, id: u32) -> bool {
+/// something in an array. With `deep`, also in a function that another one gets.
+priv fn changes(a: syntax.Ast, id: u32, deep: bool) -> bool {
     match a.nodes[id].data {
         .Assign { .. } | .Step { .. } | .StaticBlock(_) => { return true }
         .ForOf { init, .. } if !(a.nodes[init].data is .Var { .. }) => { return true }
@@ -298,11 +354,11 @@ priv fn changes(a: syntax.Ast, id: u32) -> bool {
         .Func { .. } => {
             // One that is called where it is written runs with the module, and a test in it can hold after it.
             if check.called_at_once(a, id) { return true }
-            if !(a.nodes[a.parent(id)].data is .Paren(_) | .Call { .. }) { return false }
+            if !deep || !(a.nodes[a.parent(id)].data is .Paren(_) | .Call { .. }) { return false }
         }
         _ => {}
     }
-    a.children(id).any { k => changes(a, k) }
+    a.children(id).any { k => changes(a, k, deep) }
 }
 
 /// Adds to `out` what `by` has for everything in `text` that could be a name.
