@@ -22,12 +22,17 @@
   but not `Omit<number[], "join">`, `Pick<number[], number>` or another type that lacks a member of `ReadonlyArray`: there `list[0]` was still
   `undefined`, without an error. **If you wrote `list[i + 1]` for such a list, take the `+ 1` out.** `for (const x of list)` and `[...list]` over one
   were refused, and now compile. `{ 3: x }` for a `Pick<number[], number>` is an error now, since it is no list: use `Record<number, X>` as the type.
+- `list[key]` finds the place that a text such as `"0"` names where the type of `key` hangs on a type parameter, as `keyof T` does, or is any text. For
+  `keyof T` it gave `undefined` in 0.1.0-alpha.10 alone, without an error. It is right as well in a function that has a variable called `tonumber`.
 
 #### Names
 
 #### Types and errors
 
 #### Builds, `--watch` and the command line
+
+- **A build after an edit could leave old Luau in a file that you did not edit** when a `delete` whose value is kept, `const gone = delete object.key;`, came,
+  went or changed and `object.key` was exported below it. With 0.1.0-alpha.10 and before, delete `out/` once after such an edit.
 
 #### The linter and the editor
 
