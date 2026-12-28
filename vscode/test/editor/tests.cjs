@@ -74,7 +74,7 @@ const tests = {
 
 	async "formats on save"() {
 		const settings = vscode.workspace.getConfiguration("editor", { languageId: "typescript" });
-		await settings.update("defaultFormatter", "rofoundry.bloodmoon", vscode.ConfigurationTarget.Global, true);
+		await settings.update("defaultFormatter", "Rofoundry.bloodmoon", vscode.ConfigurationTarget.Global, true);
 		await settings.update("formatOnSave", true, vscode.ConfigurationTarget.Global, true);
 		const document = await vscode.workspace.openTextDocument(uri("b.ts"));
 		const editor = await vscode.window.showTextDocument(document);

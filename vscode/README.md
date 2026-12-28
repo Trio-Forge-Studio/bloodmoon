@@ -41,11 +41,11 @@ Choose Bloodmoon as the formatter for TypeScript in your `settings.json`:
 ```json
 {
 	"[typescript]": {
-		"editor.defaultFormatter": "rofoundry.bloodmoon",
+		"editor.defaultFormatter": "Rofoundry.bloodmoon",
 		"editor.formatOnSave": true
 	},
 	"[typescriptreact]": {
-		"editor.defaultFormatter": "rofoundry.bloodmoon",
+		"editor.defaultFormatter": "Rofoundry.bloodmoon",
 		"editor.formatOnSave": true
 	}
 }
