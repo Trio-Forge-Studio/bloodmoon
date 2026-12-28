@@ -88,3 +88,21 @@ export function passed_over(list: number[], names: Set<string>) {
 	}
 	return seen.join(" ");
 }
+// What carries a loop's variable to the next turn.
+export function carried(list: number[]) {
+	for (let i = 0, n = 0; n < 2; n++) {
+		print(++i);
+		const _i = list[n];
+		print(_i);
+	}
+	const _i = 0;
+	for (let i = 0, _i = 3; _i > 1; ) {
+		print(++i);
+		if (--_i === 1) {
+			const _i = 1;
+			print(_i);
+			continue;
+		}
+	}
+	return _i;
+}
