@@ -6,7 +6,7 @@
 (() => {
 	let roblox;
 	const show = (v, open = []) => {
-		if (roblox && (v?.$type || (Number.isFinite(v) && !Number.isInteger(v)))) return roblox.show(v);
+		if (roblox && v?.$type) return roblox.show(v);
 		if (v === undefined || v === null) return "nil";
 		if (typeof v === "number") {
 			if (Number.isNaN(v)) return "nan";
@@ -121,8 +121,9 @@
 		log: (x, base) => (base === undefined ? Math.log(x) : Math.log(x) / Math.log(base)),
 		random: (a, b) => (a === undefined ? Math.random() : Math.floor(Math.random() * ((b ?? a) - (b === undefined ? 1 : a) + 1)) + (b === undefined ? 1 : a)),
 		round: x => Math.sign(x) * Math.round(Math.abs(x)),
-		rad: x => (x * Math.PI) / 180,
-		deg: x => (x * 180) / Math.PI,
+		// By one number, as Luau has it: with two steps the last digit differs.
+		rad: x => x * (Math.PI / 180),
+		deg: x => x / (Math.PI / 180),
 	});
 	/** A pattern of Lua's as one of JavaScript's; without `%b` and `%f`. */
 	const pattern = (text, flags = "d") => {

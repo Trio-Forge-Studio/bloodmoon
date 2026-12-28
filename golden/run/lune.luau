@@ -92,10 +92,13 @@ local function run(job: any): { string }
 	local function print(...: any)
 		say(written(...))
 	end
+	local function warn(...: any)
+		say("warn: " .. written(...))
+	end
 
 	local modules, later = {}, {}
 	local make: (v: any, name: string) -> any
-	local roblox = if job.run.roblox then require("./roblox")(job.run.roblox, print, say) else nil
+	local roblox = if job.run.roblox then require("./roblox")(job.run.roblox, print, warn, say) else nil
 	show_roblox = if roblox then function(v)
 		return roblox.show(v, show)
 	end else nil
@@ -267,9 +270,7 @@ local function run(job: any): { string }
 	end
 	local env = setmetatable({
 		print = print,
-		warn = function(...: any)
-			say("warn: " .. written(...))
-		end,
+		warn = warn,
 		game = instance("game"),
 		script = instance("script"),
 		task = task,
