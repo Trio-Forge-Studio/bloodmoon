@@ -108,7 +108,7 @@ pub fn member_mods_of(marks: Vec<ModAt>) -> MemberMods {
     mods
 }
 
-pub fn has_mark(marks: Vec<ModAt>, kind: Modifier) -> bool {
+pub fn has_mark(marks: [ModAt], kind: Modifier) -> bool {
     for m in marks {
         if m.kind == kind { return true }
     }
@@ -119,8 +119,9 @@ pub fn has_mark(marks: Vec<ModAt>, kind: Modifier) -> bool {
 /// `checkGrammarModifiers`. `name` is where what they modify is named, and `open` whether
 /// they belong to a member of an abstract class.
 pub fn Parser.check_marks(mut p: Parser, marks: Vec<ModAt>, on: Marked, name: (u32, u32), open: bool) {
-    let seen: Vec<ModAt> = []
-    for m in marks {
+    for i in 0..marks.len() {
+        let m = marks[i]
+        let seen = marks[0..i]
         let wrong = p.wrong_mark(m, seen, on, open)
         if wrong is .None { wrong = p.wrong_private(m, on, name.0) }
         if wrong is .Some(why) {
@@ -136,7 +137,6 @@ pub fn Parser.check_marks(mut p: Parser, marks: Vec<ModAt>, on: Marked, name: (u
         }
         // In something declared, `declare` is what is wrong, which is reported with the declaration.
         if m.kind == Modifier.Declare && p.words.ambient && p.lists.len() > 1 && on is .Class | .Func | .Import | .Enum | .Other { return }
-        seen.push(m)
     }
     if on == Marked.Ctor {
         for kind in [Modifier.Static, .Override, .Async] {
@@ -195,11 +195,10 @@ priv fn Parser.wrong_private(p: Parser, m: ModAt, on: Marked, name: u32) -> Opti
 }
 
 /// What is wrong with the modifier `m` behind those in `seen`.
-priv fn Parser.wrong_mark(p: Parser, m: ModAt, seen: Vec<ModAt>, on: Marked, open: bool) -> Option<(u32, str)> {
-    let word = p.text_at(m.at)
+priv fn Parser.wrong_mark(p: Parser, m: ModAt, seen: [ModAt], on: Marked, open: bool) -> Option<(u32, str)> {
+    let word = spelled(m.kind)
     let member = on is .Field | .Method | .Accessor | .Ctor | .Index
     let loose = on is .Class | .Func | .Import | .Enum | .Other
-    let again: (u32, str) = (1030, "'$word' modifier already seen.")
     if m.kind != Modifier.Readonly {
         if on is .Signature | .MethodSignature { return .Some((1070, "'$word' modifier cannot appear on a type member.")) }
         if on == Marked.IndexSignature || (on == Marked.Index && m.kind != Modifier.Static) { return .Some((1071, "'$word' modifier cannot appear on an index signature.")) }
@@ -208,7 +207,7 @@ priv fn Parser.wrong_mark(p: Parser, m: ModAt, seen: Vec<ModAt>, on: Marked, ope
         .In | .Out => return .Some((1274, "'$word' modifier can only appear on a type parameter of a class, interface or type alias"))
         .Const => return .Some((1248, "A class member cannot have the 'const' keyword."))
         .Override => {
-            if has_mark(seen, .Override) { return .Some(again) }
+            if has_mark(seen, .Override) { return .Some(again(word)) }
             if has_mark(seen, .Declare) { return .Some(clash(word, "declare")) }
             for other in [Modifier.Readonly, .Accessor, .Async] {
                 if has_mark(seen, other) { return .Some(before(word, spelled(other))) }
@@ -223,7 +222,7 @@ priv fn Parser.wrong_mark(p: Parser, m: ModAt, seen: Vec<ModAt>, on: Marked, ope
             if has_mark(seen, .Abstract) { return .Some(if m.kind == Modifier.Private { clash(word, "abstract") } else { before(word, "abstract") }) }
         }
         .Static => {
-            if has_mark(seen, .Static) { return .Some(again) }
+            if has_mark(seen, .Static) { return .Some(again(word)) }
             for other in [Modifier.Readonly, .Async, .Accessor] {
                 if has_mark(seen, other) { return .Some(before(word, spelled(other))) }
             }
@@ -233,20 +232,20 @@ priv fn Parser.wrong_mark(p: Parser, m: ModAt, seen: Vec<ModAt>, on: Marked, ope
             if has_mark(seen, .Override) { return .Some(before(word, "override")) }
         }
         .Accessor => {
-            if has_mark(seen, .Accessor) { return .Some(again) }
+            if has_mark(seen, .Accessor) { return .Some(again(word)) }
             if has_mark(seen, .Readonly) { return .Some(clash(word, "readonly")) }
             if has_mark(seen, .Declare) { return .Some(clash(word, "declare")) }
             if on != Marked.Field { return .Some((1275, "'accessor' modifier can only appear on a property declaration.")) }
         }
         .Readonly => {
-            if has_mark(seen, .Readonly) { return .Some(again) }
+            if has_mark(seen, .Readonly) { return .Some(again(word)) }
             if !(on is .Field | .Signature | .Index | .IndexSignature | .Param) {
                 return .Some((1024, "'readonly' modifier can only appear on a property declaration or index signature."))
             }
             if has_mark(seen, .Accessor) { return .Some(clash(word, "accessor")) }
         }
         .Export => {
-            if has_mark(seen, .Export) { return .Some(again) }
+            if has_mark(seen, .Export) { return .Some(again(word)) }
             for other in [Modifier.Declare, .Abstract, .Async] {
                 if has_mark(seen, other) { return .Some(before(word, spelled(other))) }
             }
@@ -255,7 +254,7 @@ priv fn Parser.wrong_mark(p: Parser, m: ModAt, seen: Vec<ModAt>, on: Marked, ope
         }
         .Default => if !has_mark(seen, .Export) { return .Some(before("export", "default")) }
         .Declare => {
-            if has_mark(seen, .Declare) { return .Some(again) }
+            if has_mark(seen, .Declare) { return .Some(again(word)) }
             if has_mark(seen, .Async) { return .Some((1040, "'async' modifier cannot be used in an ambient context.")) }
             if has_mark(seen, .Override) { return .Some((1040, "'override' modifier cannot be used in an ambient context.")) }
             if member && on != Marked.Field { return .Some((1031, "'$word' modifier cannot appear on class elements of this kind.")) }
@@ -263,7 +262,7 @@ priv fn Parser.wrong_mark(p: Parser, m: ModAt, seen: Vec<ModAt>, on: Marked, ope
             if has_mark(seen, .Accessor) { return .Some(clash(word, "accessor")) }
         }
         .Abstract => {
-            if has_mark(seen, .Abstract) { return .Some(again) }
+            if has_mark(seen, .Abstract) { return .Some(again(word)) }
             if on == Marked.Class { return .None }
             if !(on is .Field | .Method | .Accessor) { return .Some((1242, "'abstract' modifier can only appear on a class, method, or property declaration.")) }
             if !open {
@@ -276,7 +275,7 @@ priv fn Parser.wrong_mark(p: Parser, m: ModAt, seen: Vec<ModAt>, on: Marked, ope
             if has_mark(seen, .Accessor) { return .Some(before(word, "accessor")) }
         }
         .Async => {
-            if has_mark(seen, .Async) { return .Some(again) }
+            if has_mark(seen, .Async) { return .Some(again(word)) }
             if has_mark(seen, .Declare) || p.words.ambient { return .Some((1040, "'$word' modifier cannot be used in an ambient context.")) }
             if on == Marked.Param { return .Some((1090, "'$word' modifier cannot appear on a parameter.")) }
             if has_mark(seen, .Abstract) { return .Some(clash(word, "abstract")) }
@@ -284,6 +283,8 @@ priv fn Parser.wrong_mark(p: Parser, m: ModAt, seen: Vec<ModAt>, on: Marked, ope
     }
     .None
 }
+
+priv fn again(word: str) -> (u32, str) { (1030, "'$word' modifier already seen.") }
 
 priv fn before(first: str, second: str) -> (u32, str) { (1029, "'$first' modifier must precede '$second' modifier.") }
 

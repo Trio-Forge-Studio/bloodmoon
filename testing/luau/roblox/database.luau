@@ -6,6 +6,8 @@
 return {
 	usual = "Archivable\t{\"Bool\":true}\nAttributes\t{\"Attributes\":{}}\nCapabilities\t{\"SecurityCapabilities\":0}\nHistoryId\t{\"UniqueId\":\"00000000000000000000000000000000\"}\nSandboxed\t{\"Bool\":false}\nSerializedOverrides\t{\"BinaryString\":\"\"}\nSourceAssetId\t{\"Int64\":-1}\nTags\t{\"Tags\":[]}\nUniqueId\t{\"UniqueId\":\"00000000000000000000000000000000\"}",
 	classes = {
+		"Accessory\tAccoutrement\nAccessoryType\tEnum.AccessoryType\trw\t=\n\n*\nAccessoryType\t{\"Enum\":0}\nAttachmentPoint\t{\"CFrame\":{\"position\":[0,0,0],\"orientation\":[[1,0,0],[0,1,0],[0,0,1]]}}",
+		"Accoutrement\tInstance\nAttachmentForward\tVector3\trw\t-\nAttachmentPoint\tCFrame\trw\t=\nAttachmentPos\tVector3\trw\t-\nAttachmentRight\tVector3\trw\t-\nAttachmentUp\tVector3\trw\t-\nBackendAccoutrementState\tInt32\t-\t-\n\n*\nAttachmentPoint\t{\"CFrame\":{\"position\":[0,0,0],\"orientation\":[[1,0,0],[0,1,0],[0,0,1]]}}",
 		"Actor\tModel\n\n*\nExplorerIconContent\t{\"Content\":\"None\"}\nLevelOfDetail\t{\"Enum\":0}\nModelMeshCFrame\t{\"CFrame\":{\"position\":[0,0,0],\"orientation\":[[1,0,0],[0,1,0],[0,0,1]]}}\nModelMeshData\t{\"SharedString\":\"\"}\nModelMeshSize\t{\"Vector3\":[0,0,0]}\nModelStreamingMode\t{\"Enum\":0}\nNeedsPivotMigration\t{\"Bool\":false}\nScale\t{\"Float32\":1}\nSlimHash\t{\"SharedString\":\"\"}\nSlimNormalizationData\t{\"SharedString\":\"\"}\nWorldPivotData\t{\"OptionalCFrame\":null}",
 		"AnalyticsService\tInstance\tNotCreatable\tNotReplicated\tService\nApiKey\tString\t-\t=\n\nArchivable\t{\"Bool\":true}\nHistoryId\t{\"UniqueId\":\"00000000000000000000000000000000\"}\nUniqueId\t{\"UniqueId\":\"00000000000000000000000000000000\"}",
 		"Animation\tInstance\nAnimationContent\tContent\trw\t=\nAnimationId\tContentId\trw\t!ContentIdToContent:AnimationContent\n\n*\nAnimationContent\t{\"Content\":\"None\"}",
@@ -227,9 +229,11 @@ return {
 		"WorldRoot\tModel\tNotCreatable\nAutoSimulate\tBool\t-\t=\nCollisionGroupData\tBinaryString\t-\t=\nGravityDirection\tVector3\t-\t=\nPhysicsStepTime\tFloat32\t-\t-\nSimulationRate\tFloat32\t-\t=\nWind\tFloat32\t-\t=\nWindDirection\tVector3\t-\t=\n\nArchivable\t{\"Bool\":true}\nHistoryId\t{\"UniqueId\":\"00000000000000000000000000000000\"}\nUniqueId\t{\"UniqueId\":\"00000000000000000000000000000000\"}\nWorldPivotData\t{\"OptionalCFrame\":null}",
 	},
 	enums = {
+		"AccessoryType\nUnknown\t0\nHat\t1\nHair\t2\nFace\t3\nNeck\t4\nShoulder\t5\nFront\t6\nBack\t7\nWaist\t8\nTShirt\t9\nShirt\t10\nPants\t11\nJacket\t12\nSweater\t13\nShorts\t14\nLeftShoe\t15\nRightShoe\t16\nDressSkirt\t17\nEyebrow\t18\nEyelash\t19",
 		"AdornCullingMode\nAutomatic\t0\nNever\t1",
 		"AdornShading\nDefault\t0\nShaded\t1\nXRay\t2\nXRayShaded\t3\nAlwaysOnTop\t4",
 		"AgeCheckStatus\nUnchecked\t0\nChecked\t1",
+		"AnimationPriority\nIdle\t0\nMovement\t1\nAction\t2\nAction2\t3\nAction3\t4\nAction4\t5\nCore\t1000",
 		"AnimatorRetargetingMode\nDefault\t0\nDisabled\t1\nEnabled\t2",
 		"ApplyShadowMode\nShape\t0\nText\t1",
 		"ApplyStrokeMode\nContextual\t0\nBorder\t1",

@@ -23,6 +23,10 @@
 - **Tests can use data stores.** `DataStoreService` and `MemoryStoreService` now work in `bloodmoon test`, in memory and empty for each
   file, so you can test code that saves without Studio. They keep to Roblox's documentation: what cannot be stored is an error, `GetAsync` has
   its cache, requests have their limits. We could not compare them with Roblox's own.
+- **More of Roblox's types work in `bloodmoon test`**: `RaycastParams`, `OverlapParams`, `BrickColor`, `PhysicalProperties`, `Ray`, `Region3`,
+  `Region3int16`, `Vector2int16`, `Vector3int16`, `Faces` and `Axes`. A test that made one failed. `Raycast` itself is still not there: mock it.
+- Also in `bloodmoon test`: `Debris:AddItem`, `Instance.new("Accessory")`, `Enum.AnimationPriority`, and `Lighting.ClockTime` together with `TimeOfDay`.
+  `game:BindToClose` takes your function and never calls it, so a module that saves when the server closes can be loaded.
 - **`bloodmoon test --coverage`** says which lines your tests reach, and writes `coverage/lcov.info` for editors and services such as Codecov.
   A file that no test loads counts as 0 %.
 
@@ -39,11 +43,15 @@
   stayed as it was.
 - `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
   each new connection.
+- With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
+  `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
+  is not there. Build such a package again to get the right file.
 
 ### Faster
 
 - On Windows, a build after a change to one file takes 5 to 6 % less time in our two test games without Flamework: it asks for the folders
   of the project on several cores. It takes 0.4 MB more memory for that.
+- Every build does a little less work, with Flamework and without. What it writes is the same.
 
 ## 0.1.0-alpha.9
 

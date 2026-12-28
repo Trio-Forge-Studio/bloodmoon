@@ -37,8 +37,8 @@ function stockRobloxTs({ id, stack, variants, label }) {
 	};
 }
 
-const RBXTS_RS = { version: "0.1.7", repo: "https://github.com/rbxts-rs/rbxts-rs", toolchain: "1.100.0" };
-const FLAMEWORK_RS = { version: "0.1.5", repo: "https://github.com/rbxts-rs/flamework-rs", toolchain: "1.100.0" };
+const RBXTS_RS = { version: "0.1.8", repo: "https://github.com/rbxts-rs/rbxts-rs", toolchain: "1.100.0" };
+const FLAMEWORK_RS = { version: "0.1.6", repo: "https://github.com/rbxts-rs/flamework-rs", toolchain: "1.100.0" };
 
 function cargoTool({ id, label, pin, crate, binary, variants, reference, divergences }) {
 	const root = path.join(TOOLS, `${binary}-${pin.version}`);
@@ -121,7 +121,7 @@ export const COMPILERS = [
 	},
 	cargoTool({
 		id: "rbxts-rs",
-		label: "rbxts-rs 0.1.7",
+		label: "rbxts-rs 0.1.8",
 		pin: RBXTS_RS,
 		crate: "rbxts_cli",
 		binary: "rbxtsc",
@@ -131,7 +131,7 @@ export const COMPILERS = [
 	}),
 	cargoTool({
 		id: "flamework-rs",
-		label: "flamework-rs 0.1.5 (rbxtsc-fw)",
+		label: "flamework-rs 0.1.6 (rbxtsc-fw)",
 		pin: FLAMEWORK_RS,
 		crate: "rbxtsc_fw",
 		binary: "rbxtsc-fw",
@@ -141,7 +141,7 @@ export const COMPILERS = [
 	}),
 ];
 
-// Bloodmoon on one core (`--cores 1`; it takes up to three by default), for the full build only.
+// Bloodmoon on one core (`--cores 1`; since 0.1.0-alpha.6 it takes one to three by itself, by the size of the program), for the full build only.
 {
 	const bloodmoon = COMPILERS.find(c => c.id === "bloodmoon");
 	COMPILERS.splice(COMPILERS.indexOf(bloodmoon) + 1, 0, {
@@ -172,6 +172,20 @@ export const COMPILERS = [
 			version: () => (fs.existsSync(`${alt}.json`) ? JSON.parse(fs.readFileSync(`${alt}.json`, "utf8")) : { commit: "unknown: no stamp beside BLOODMOON_ALT" }),
 			build: dir => ({ file: alt, args: ["-p", dir] }),
 			watch: dir => ({ file: alt, args: ["-w", "-p", dir] }),
+		});
+	}
+	// BLOODMOON_ALSO: any number of Bloodmoon binaries in the same turns (against.mjs), as JSON: [{ "id", "label", "file", "args" }]. `args` are
+	// further options, such as ["--cores", "1"]. The same file may be there twice, which shows what the machine makes up.
+	for (const { id, label, file, args = [] } of JSON.parse(process.env.BLOODMOON_ALSO ?? "[]")) {
+		if (COMPILERS.some(c => c.id === id)) throw new Error(`BLOODMOON_ALSO: ${id} is there already`);
+		COMPILERS.push({
+			...bloodmoon,
+			id,
+			label,
+			install() {},
+			version: () => ({ label, ...(args.length > 0 && { args: args.join(" ") }) }),
+			build: dir => ({ file, args: [...args, "-p", dir] }),
+			watch: undefined,
 		});
 	}
 }

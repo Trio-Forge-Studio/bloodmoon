@@ -124,8 +124,8 @@ the page changes with it. When the lines can no longer be found, the build fails
 so the documentation cannot show output that is out of date.
 
 `<Mistake>` does it for the first game, `golden/projects/moon`: it puts a mistake into a file and shows
-what Bloodmoon then prints. `<RepoFile>` shows a file of the repository as it is. `<SpeedTable>` and
-`<SpeedNotes>` read `benchmark/results`, and `<Flow>` draws the way of a file from the editor to Studio.
+what Bloodmoon then prints. `<RepoFile>` shows a file of the repository as it is. `<SpeedTable>`,
+`<SpeedFull>` and `<SpeedNotes>` read `benchmark/results`, and `<Flow>` draws the way of a file from the editor to Studio.
 
 `as` is required: it names the files as a game would have them. A reader sees game code, never
 the tests. For Flamework, keep the file name the identifiers were made from (`services@Shop`

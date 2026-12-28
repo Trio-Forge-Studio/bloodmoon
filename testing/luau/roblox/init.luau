@@ -8,6 +8,8 @@ local members = require("@self/members")
 local make_clock = require("@self/clock")
 local make_instances = require("@self/instance")
 local make_datamodel = require("@self/datamodel")
+local make_debris = require("@self/debris")
+local make_lighting = require("@self/lighting")
 local make_runservice = require("@self/runservice")
 local make_collection = require("@self/collection")
 local make_bindables = require("@self/bindable")
@@ -22,6 +24,11 @@ local vectors = require("@self/vector")
 local udims = require("@self/udim")
 local colors = require("@self/color")
 local ranges = require("@self/range")
+local brickcolors = require("@self/brickcolor")
+local grid = require("@self/grid")
+local params = require("@self/params")
+local physical = require("@self/physical")
+local volumes = require("@self/volume")
 local cframe = require("@self/cframe")
 local tweeninfo = require("@self/tweeninfo")
 local font = require("@self/font")
@@ -67,26 +74,15 @@ export type World = {
 
 -- Globals Roblox has and we do not, yet or ever. Naming one is harmless, using one raises.
 local ABSENT = {
-	"Axes",
-	"BrickColor",
 	"CatalogSearchParams",
 	"Content",
 	"DockWidgetPluginGuiInfo",
-	"Faces",
 	"FloatCurveKey",
-	"OverlapParams",
 	"PathWaypoint",
-	"PhysicalProperties",
 	"PluginManager",
-	"Ray",
-	"RaycastParams",
-	"Region3",
-	"Region3int16",
 	"RotationCurveKey",
 	"SharedTable",
 	"UserSettings",
-	"Vector2int16",
-	"Vector3int16",
 	"settings",
 	"stats",
 	"version",
@@ -170,6 +166,8 @@ return function(options: Options): World
 		local_player = players.local_player,
 	})
 	make_spatial({ instances = instances })
+	make_lighting({ instances = instances })
+	make_debris({ instances = instances, clock = clock })
 	make_reflection({ instances = instances })
 	local stores = {
 		instances = instances,
@@ -208,8 +206,13 @@ return function(options: Options): World
 	env.Font = font
 	env.Random = new_random
 	env.DateTime = make_datetime(clock.date)
-	for name, library in ranges do
-		env[name] = library
+	-- Its own numbers too.
+	env.BrickColor = brickcolors.library(new_random.new(2))
+	env.PhysicalProperties = physical
+	for _, libraries in { ranges, grid, volumes, params } :: { any } do
+		for name, library in libraries do
+			env[name] = library
+		end
 	end
 	env._G = {}
 	env.shared = {}

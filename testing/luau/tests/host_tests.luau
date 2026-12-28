@@ -119,7 +119,7 @@ jest.it("reads", function()
 	jest.expect(part.Size).toEqual(Vector3.new(4, 1, 2))
 end)
 jest.it("raises", function()
-	print(game.ReplicatedStorage.part.CustomPhysicalProperties)
+	print(game.ReplicatedStorage.part.TextureContent)
 end)
 return nil]]
 	local done = run(files, { "out/a.spec.luau" }, {
@@ -128,10 +128,10 @@ return nil]]
 			{ name = "text", class = "StringValue", properties = { Value = { String = { at = 0, size = 11 } } } },
 			{
 				name = "part",
-				class = "Part",
+				class = "MeshPart",
 				properties = {
 					Size = { Vector3 = { 4, 1, 2 } },
-					CustomPhysicalProperties = { PhysicalProperties = "Default" },
+					TextureContent = { Content = "None" },
 				},
 			},
 		},
@@ -140,7 +140,7 @@ return nil]]
 	help.same(#done.tests[1].failures, 0)
 	help.raises(function()
 		error(done.tests[2].failures[1].message, 0)
-	end, "The value of Part.CustomPhysicalProperties does not exist in bloodmoon test")
+	end, "The value of MeshPart.TextureContent does not exist in bloodmoon test")
 end
 
 tests["a spec that does not load does not hide the others"] = function()

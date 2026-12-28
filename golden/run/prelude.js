@@ -15,6 +15,8 @@
 		// A class is a function here and a table in Luau.
 		if (typeof v === "function") return /^class\b/.test(Function.prototype.toString.call(v)) ? "class" : "function";
 		if (typeof v !== "object") return String(v);
+		// In Luau a generator is a table with a `next`.
+		if (Object.prototype.toString.call(v) === "[object Generator]") return `{"next": function}`;
 		if (open.includes(v)) return "(again)";
 		const inside = [...open, v];
 		let entries;
@@ -34,13 +36,29 @@
 		if (v.$nil) return undefined;
 		if (v.$iter || v.$gen) {
 			const values = make(v.$iter ?? v.$gen, name);
+			// What TypeScript writes for `export const [a, ...b]` takes places and a slice.
+			if (v.$iter) return values;
 			return { [Symbol.iterator]: () => values[Symbol.iterator]() };
 		}
 		if ("$promise" in v) return Promise.resolve(make(v.$promise, name));
 		if (v.$later) return f => void later.push(f);
 		if (v.$throws) return () => fail(v.$throws);
 		if (v.$method) return make({ $fn: v.$method }, name);
-		if (v.$fn) {
+		if (v.$class) {
+			const called = v.$fn && make({ $fn: v.$fn }, name);
+			let made = 0;
+			const Made = class {
+				constructor(...args) {
+					print(`new ${name}(${args.map(x => show(x)).join(", ")})`);
+					const answer = v.$class.length > 0 ? make(v.$class[made++ % v.$class.length], name) : {};
+					if (Array.isArray(answer)) return answer;
+					Object.assign(this, answer);
+				}
+			};
+			Object.assign(Made, v.with && make(v.with, name));
+			// One that can be called as well, which no class of JavaScript's own can.
+			return v.$fn ? new Proxy(Made, { apply: (_, self, args) => called(...args) }) : Made;
+		}		if (v.$fn) {
 			let calls = 0;
 			const answer = (...args) => {
 				while (args.length > 0 && (args.at(-1) ?? undefined) === undefined) args.pop();
@@ -49,6 +67,8 @@
 			};
 			return Object.assign(answer, v.with && make(v.with, name));
 		}
+
+		if (v.$keys) return Object.fromEntries(v.$keys.map(([k, x]) => [k, make(x, `${name}.${k}`)]));
 		if (v.$map) return new Map(v.$map.map(([k, x]) => [make(k, name), make(x, name)]));
 		if (v.$several) return make(v.$several, name);
 		if (v.$set) return new Set(v.$set.map(x => make(x, name)));
@@ -62,6 +82,13 @@
 	};
 	const fail = message => {
 		throw message;
+	};
+	// The members of a table, as `pairs` and `next` give them. Number keys of an object are text here.
+	const members = v => {
+		if (Array.isArray(v)) return v.map((x, i) => [i + 1, x]).filter(([, x]) => x !== undefined);
+		if (v instanceof Map) return [...v];
+		if (v instanceof Set) return [...v].map(x => [x, true]);
+		return Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [String(Number(k)) === k ? Number(k) : k, x]);
 	};
 	const math = {};
 	for (const f of ["abs", "ceil", "cos", "exp", "floor", "max", "min", "pow", "sign", "sin", "sqrt", "tan"]) math[f] = Math[f];
@@ -93,6 +120,22 @@
 				return [false, e];
 			}
 		},
+		pairs: v => members(v).values(),
+		*ipairs(v) {
+			for (let i = 0; v[i] !== undefined; i++) yield [i + 1, v[i]];
+		},
+		next: (v, after) => {
+			const all = members(v);
+			return all[after === undefined ? 0 : all.findIndex(([k]) => k === after) + 1] ?? [];
+		},
+		xpcall: (f, failed, ...args) => {
+			try {
+				return [true, f(...args)];
+			} catch (e) {
+				return [false, failed(e)];
+			}
+		},
+		select: (from, ...values) => (from === "#" ? values.length : values.slice(from - 1)),
 		$tuple: (...values) => values,
 		$range: function* (from, to, step = 1) {
 			for (let i = from; step > 0 ? i <= to : i >= to; i += step) yield i;
@@ -147,6 +190,10 @@
 		size() {
 			return this.length;
 		},
+		find(text) {
+			const at = this.indexOf(text);
+			return at < 0 ? [undefined] : [at + 1, at + text.length];
+		},
 		lower() {
 			return this.toLowerCase();
 		},
@@ -193,20 +240,25 @@
 
 	// What a call or an export of a promise says is what it gives.
 	return async code => {
-		const { given = {}, calls = [], differs = {}, whole } = JSON.parse(__run);
+		const { given = {}, calls = [], differs = {}, exports: listed = true, whole } = JSON.parse(__run);
 		for (const [name, v] of Object.entries(given)) globalThis[name] = make(v, name);
 		const module = { exports: {} };
 		try {
-			code(module.exports, module);
+			const waits = code(module.exports, module);
+			// A file with an `await` at its top.
+			if (waits) await waits;
 			const { exports } = module;
 			for (const f of later) f();
 			for (const [name, ...args] of calls) {
 				try {
-					__print(`${name}: ${show(await exports[name](...args.map(v => make(v, "given"))))}`);
+					const self = args[0]?.$this;
+					const values = (self === undefined ? args : args.slice(1)).map(v => make(v, "given"));
+					__print(`${name}: ${show(await exports[name].apply(make(self, "given"), values))}`);
 				} catch (e) {
 					__print(`${name} threw ${show(e?.message ?? e)}`);
 				}
 			}
+			if (!listed) return;
 			if (whole) return __print(`export =: ${show(exports)}`);
 			for (const name of Object.keys(exports).sort()) {
 				if (exports[name] !== undefined && !(name in differs)) __print(`export ${name}: ${show(exports[name])}`);
