@@ -17,6 +17,7 @@ pub struct Covered {
 priv fn how_many_ran(lines: Vec<(u64, u64)>) -> u64 { lines.filter({ l => l.1 > 0 }).len() }
 
 /// A mark that a line of Luau is below.
+@derive(Copy)
 priv struct Mark {
     depth: u64
     /// The line of TypeScript.
@@ -138,7 +139,12 @@ pub fn coverage_text(files: Vec<Covered>, home: str, is_part: bool, is_color: bo
     for f in files {
         all += f.lines.len()
         ran += how_many_ran(f.lines)
-        if how_many_ran(f.lines) == f.lines.len() { full += 1 } else { wide = std.num.max(wide, p.path(f.path).len()) }
+        if how_many_ran(f.lines) == f.lines.len() {
+            full += 1
+            continue
+        }
+        let path = p.path(f.path)
+        wide = std.num.max(wide, path.len())
     }
     p.put("Coverage: ", BOLD)
     p.out.push("${percent(ran, all)} % of the lines with code, $ran of $all, in ${files.len()} ${if files.len() == 1 { "file" } else { "files" }}${if is_part { " (by the tests you asked for)" } else { "" }}\n")
@@ -157,7 +163,7 @@ pub fn coverage_text(files: Vec<Covered>, home: str, is_part: bool, is_color: bo
         p.put(if here == 0 { "  no test loads it" } else { "  not reached: $shown${if gaps.len() > MOST_MISSING { ", …" } else { "" }}" }, GREY)
         p.out.push("\n")
     }
-    if full > 0 { p.out.push(" 100 %  ${if full == files.len() { "each of them" } else if full == 1 { "1 other file" } else { "$full other files" }}\n") }
+    if full > 0 && full < files.len() { p.out.push(" 100 %  ${if full == 1 { "1 other file" } else { "$full other files" }}\n") }
     p.put("Written to $LCOV\n", GREY)
     move p.out
 }
@@ -179,7 +185,7 @@ test "a report of the lines that no test reaches" {
     let c = Covered { path: "/p/src/ok.ts", lines: [(1, 8388607)] }
     let all: Vec<Covered> = [b.clone(), a.clone(), c.clone()]
     assert coverage_text(all, "/p", false, false) == "Coverage: 37 % of the lines with code, 3 of 8, in 3 files\n   0 %  src/main.server.ts  no test loads it\n  40 %  src/shop.ts         not reached: 3-5, 9\n 100 %  1 other file\nWritten to coverage/lcov.info\n"
-    assert coverage_text([c.clone()], "/p", true, false) == "Coverage: 100 % of the lines with code, 1 of 1, in 1 file (by the tests you asked for)\n 100 %  each of them\nWritten to coverage/lcov.info\n"
+    assert coverage_text([c.clone()], "/p", true, false) == "Coverage: 100 % of the lines with code, 1 of 1, in 1 file (by the tests you asked for)\nWritten to coverage/lcov.info\n"
     assert lcov([a.clone(), b.clone()], "/p") == "TN:\nSF:src/shop.ts\nDA:1,1\nDA:3,0\nDA:5,0\nDA:6,2\nDA:9,0\nLF:5\nLH:2\nend_of_record\nTN:\nSF:src/main.server.ts\nDA:1,0\nDA:2,0\nLF:2\nLH:0\nend_of_record\n"
     assert percent(999, 1000) == 99 && percent(1, 1000) == 1 && percent(0, 5) == 0
     assert missing([(n * 2, 0) for n in 1..4]) == ["2-6"]
