@@ -1,0 +1,103 @@
+// The body has a variable with the name of the loop's own, where the turn ends.
+declare const list: number[];
+export function clause() {
+	for (let i = 0; i < 4; i++) {
+		switch (i) {
+			case 0:
+				const i = "text";
+				print(i);
+				continue;
+		}
+		if (i === 2) i++;
+		print(i);
+	}
+}
+export function number() {
+	for (let i = 0; i < 3; i++) {
+		switch (i) {
+			case 0:
+				let i = 1;
+				print(i);
+				continue;
+		}
+		print(i++);
+	}
+}
+export function branch() {
+	for (let i = 0; i < 6; i++) {
+		if (i === 1) {
+			const i = "one";
+			print(i);
+			continue;
+		}
+		i++;
+		print(i);
+	}
+}
+export function whole() {
+	for (let i = 0; i < 3; i++) {
+		const change = () => (i += 1);
+		if (i === 0) change();
+		{
+			const i = "inner";
+			print(i);
+		}
+		print(i);
+	}
+	for (let at = 0, last = 5; at < last; at++) {
+		last--;
+		if (at === 1) {
+			const [last, at] = ["last", "at"];
+			print(at, last);
+			continue;
+		}
+		print(at, last);
+	}
+}
+export function kept() {
+	const all: (() => number)[] = [];
+	for (let i = 0; i < 3; i++) {
+		all.push(() => i);
+		if (i > 0) {
+			const i = list.size();
+			print(i);
+			continue;
+		}
+	}
+	return all.map(f => f());
+}
+export function caught() {
+	for (let e = 0; e < 4; e++) {
+		e++;
+		try {
+			throw "text";
+		} catch (e) {
+			print(e as string);
+			continue;
+		}
+	}
+}
+// The name `i_1` is taken.
+export function taken(i_1: number) {
+	for (let i = 0; i < 4; i++) {
+		i += i_1;
+		if (i > 1) {
+			const i = "text";
+			print(i);
+			continue;
+		}
+		print(i);
+	}
+}
+// Nothing hides it where a turn ends.
+export function plain() {
+	for (let i = 0; i < 4; i++) {
+		if (i === 1) {
+			const i = "text";
+			print(i);
+		}
+		i++;
+		if (i > 2) continue;
+		print(i);
+	}
+}

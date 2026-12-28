@@ -1,0 +1,47 @@
+namespace lower
+
+// The body of a `for` can have a variable with the name of the loop's own. What carries the loop's to the next turn stands
+// where a `continue` is, or at the end of the body, and would take the wrong one there. roblox-ts does.
+
+/// Gives the variable `name` of the loop `id` another name, when something hides it where the turn ends.
+pub fn Lower.keep_apart(mut l: Lower, a: syntax.Ast, id: u32, name: u32) {
+    let .For { body, .. } = a.nodes[id].data else { return }
+    let text = a.text(name).clone()
+    if !declares_in(a, body, text) && !is_hidden_at_continue(a, body, id, text) { return }
+    let source = a.files[a.file_of(id)].text.clone()
+    let n: u64 = 1
+    while source.contains("${text}_$n") { n += 1 }
+    l.apart.insert(l.c.b.of[name], "${text}_$n")
+}
+
+/// Whether `list`, or another clause of the same `switch`, declares `name` for what stands in it.
+priv fn declares_in(a: syntax.Ast, list: u32, name: str) -> bool {
+    match a.nodes[list].data {
+        .Block(stmts) => stmts.any { s => declares(a, s, name) }
+        .Case { .. } => {
+            for clause in a.children(a.parent(list)) {
+                if a.nodes[clause].data is .Case { stmts, .. } && stmts.any({ s => declares(a, s, name) }) { return true }
+            }
+            false
+        }
+        .Catch { decl: .Some(decl), .. } => a.nodes[decl].data is .Decl { name: whole, .. } && declared_names(a, whole).any({ n => a.text(n) == name })
+        _ => false
+    }
+}
+
+/// Whether a `continue` in `at` that goes on with `loop_` stands where `name` is another variable.
+priv fn is_hidden_at_continue(a: syntax.Ast, at: u32, loop_: u32, name: str) -> bool {
+    match a.nodes[at].data {
+        .Continue => {
+            let up = a.parent(at)
+            while up != loop_ {
+                if declares_in(a, up, name) { return true }
+                up = a.parent(up)
+            }
+            return false
+        }
+        .Block(_) | .Case { .. } | .If { .. } | .Try { .. } | .Catch { .. } | .Switch { .. } => {}
+        _ => { return false }
+    }
+    a.children(at).any { kid => is_hidden_at_continue(a, kid, loop_, name) }
+}

@@ -12,6 +12,9 @@
 
 #### Loops and `switch`
 
+- In `for (let i = 0; …)`, a second `i` inside the body, as in `if (…) { const i = "text"; continue; }`, no longer takes the place of the loop's own
+  in the next turn. As with roblox-ts, the loop then stopped with an error or counted on from the wrong number.
+
 #### Functions and classes
 
 #### `try`, promises and generators
