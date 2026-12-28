@@ -1,4 +1,4 @@
-// What roblox-ts gets wrong: functions of roblox-ts behind a cast. `bloodmoon/no-miscompiled` warns of each line that `run/miscompiled_macros.json` lets differ.
+// Functions that roblox-ts writes out where they are called, but not behind a cast.
 /** Prints what `f` gives, or that it threw. */
 function show(name: string, f: () => unknown) {
 	const [ok, value] = pcall(f);

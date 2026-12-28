@@ -78,8 +78,16 @@ editor.
   of `Held<string>` and `Held<number>` together. A correct call was refused, or `if (x)` did not see that `x` was `0`. It hung on which file came first.
 - With `"declaration": true`, an `import Id = T.Id` for a namespace that contains only types and is not exported no longer leaves a name in
   the `.d.ts` file that it does not declare.
+- **A comment after a `return` in a `case` with braces, or after a `continue` at the end of a loop**, no longer gives a script that Roblox does not
+  load. roblox-ts ended without an answer there.
 - **A `continue` in a `do` with a test that does something**, such as `do { … } while (n++ < 3)`, makes that test. As with roblox-ts, Roblox did not
   load such a script, or the step was left out.
+- **A conditional type on a function without a written return type is right inside a generic function.** With `const get = () => y`,
+  where `y` is a `T`, `typeof get extends () => string ? string : number` was `number` for every `T`. Without an error, two such strings
+  were then added with `+` in place of `..`, which fails in the game. The same goes for a method that gives `this.y` and for `typeof C` of
+  a class in such a function, and `Extract<typeof get, () => string>` could not be called. In an older version, write the return type:
+  `const get = (): T => y`. That does not help with `typeof C`.
+  0.1.0-alpha.3 to 0.1.0-alpha.9 have this fault.
 - **A `continue` in a `switch` goes on with the loop.** It only left the `switch`, without an error and as with roblox-ts, so the code behind the
   `switch` ran all the same. Where nothing stands behind it, the Luau is the same as before.
 - **A function that you return inside a `try` reaches the caller.** After `try { return () => n; } catch { return () => -1; }` the caller got
@@ -95,7 +103,17 @@ editor.
   let it run in a place from `bloodmoon pack`: now it is `Disabled`. `ClockTime` is written as the `TimeOfDay`. Also `Rotation`, the axes of an attachment,
   `WorldPivot`, `AssemblyLinearVelocity`, `Health`, `InputSink`, the `ColorMap` of a decal, and old names such as `TextColor`. For one
   that no file keeps, such as the `CameraOffset` of a `Humanoid`, `pack` prints a warning.
+- **A line that begins with a parenthesis**, such as `(part as Door).open = true`, no longer gives a script that Roblox does not load. It did, as
+  with roblox-ts, after a line that ends with `!list.isEmpty()` or `2 * list.indexOf(x)`, and after a `do … while (…)`.
 - A `.meta.json` beside a model can change its `Position`, `BrickColor` and others that a model has under another name. The model's own value stayed.
+- **`list[i]` is the right element where the type of `list` is made from that of an array**: an `Omit`, a `Pick` or a mapped type of your own
+  with `as` over an array or a tuple, such as `Omit<number[], "push">`, and an interface that extends one. It read and wrote one place too
+  low, without an error: `list[0]` was `undefined`. All versions since 0.1.0-alpha.1 have this. **If you wrote `list[i + 1]` to get the
+  right one, take the `+ 1` out.** A list that such code wrote to and that your game saved can have its values one place too low.
+  `for (const x of list)` and `[...list]` over such a list were refused, and now compile. `{ ...list, 0: x }` is an error now, and so is
+  `{ ...list, ...{ 0: x } }`: they put the `x` in the wrong place.
+- `list["tag"]`, a name in brackets, is right for a list that has named fields too, such as a `number[] & { tag?: number }`. It stopped with
+  `attempt to perform arithmetic (add) on string and number`, as with roblox-ts. `list.tag` was right.
 - The same in `bloodmoon test`: a test can read the `CFrame` or the `Position` of a part whose `Position` the project sets. It was an error.
 - **`bloodmoon test` keeps closer to Roblox's documentation.** We read our stand-ins against it, line by line. A test that passed can fail now
   where the game would have failed too:
@@ -110,10 +128,14 @@ editor.
 - The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
 - With Flamework, a build could keep guards that no longer fit after an update of the packages: when npm gave Flamework an `@rbxts/t` of its
   own, or another file began to hold the types of `@rbxts/t`. Now it makes the files again. With an older version, delete `out/` once.
+- `"ignoreDeprecations": "6.0"` in `tsconfig.json` is no longer refused with TS5103. An editor with TypeScript 6 or later asks you to write it.
 - A `ClockTime` that you remove from the project while `bloodmoon serve` runs goes back to 14 in Studio, its default. It
   stayed as it was.
 - `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
   each new connection.
+- **`typeIs`, `typeOf`, `classIs`, `identity` and `assert` work behind a cast and with `?.`**, such as `(typeIs as (v: unknown, name: string) => boolean)(1, "number")`.
+  It stopped the game with an error, as with roblox-ts, because Luau has no `typeIs`. `(assert as (v: unknown) => void)(0)` let `0` through. The rule
+  `bloodmoon/no-miscompiled` no longer warns of such a call.
 - With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
   `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
   is not there. Build such a package again to get the right file.
@@ -443,6 +465,8 @@ get in the way while you work, the first three below.
   without a word: roblox-ts compiles them there, Bloodmoon does not yet.
 - Several errors have the words and the place of TypeScript's: those that name members by a symbol, private names in an object
   literal, getters and setters, and `super` in a class that extends `null`.
+- `roblox-ts/lua-truthiness` says where to turn it off: in `rules` of `lint` in `bloodmoon.json`. It left out `lint`, and with `rules` at the top
+  of the file the linter did not run.
 
 ### Faster
 
