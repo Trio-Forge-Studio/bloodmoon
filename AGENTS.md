@@ -15,7 +15,7 @@ Bloodmoon began as a copy of roblox-ts, and its bytes were the law. They no long
 - **No crash, and no build that doesn't end**, whatever the program. The same program gives the same Luau, on one core and on
   many, from nothing and after an edit.
 
-**What may change now, and what waits for the next breaking version:**
+**What may change now, and what waits for a later version that may break code:**
 
 | Now | Waits |
 |---|---|
