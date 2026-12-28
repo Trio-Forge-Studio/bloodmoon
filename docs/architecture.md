@@ -206,6 +206,7 @@ do for the next one, and to say the same.
 
 `node golden/rebuild.mjs ./bloodmoon.exe` holds that such a build leaves what a full one does, after
 random edits to the projects of `golden/projects`. Run it when you change `project/`.
+Some of the edits write files of their own, whose types come from a body that another file hangs on: `golden/shown.mjs` has them.
 `node golden/edits.mjs ./bloodmoon.exe` edits a made-up project with Flamework at random and compares
 with what stock roblox-ts leaves after the same edits. Both take `--watch`, `--seed` and `--steps`.
 
