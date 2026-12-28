@@ -11,7 +11,8 @@ const REPO = path.resolve(BENCH, "..");
 const run = (file, args, options = {}) => (execFileSync(file, args, { encoding: "utf8", ...options }) ?? "").trim();
 
 function stockRobloxTs({ id, stack, variants, label }) {
-	const cli = path.join(stackDir(stack), "node_modules/roblox-ts/out/CLI/cli.js");
+	// Asked for when it is used, as a stack from a file is known only after its compilers are made.
+	const cli = () => path.join(stackDir(stack), "node_modules/roblox-ts/out/CLI/cli.js");
 	return {
 		id,
 		label,
@@ -19,7 +20,7 @@ function stockRobloxTs({ id, stack, variants, label }) {
 		variants,
 		reference: undefined,
 		install() {
-			if (!fs.existsSync(cli)) run("npm", ["ci", "--no-audit", "--no-fund", "--ignore-scripts"], { cwd: stackDir(stack), stdio: "inherit" });
+			if (!fs.existsSync(cli())) run("npm", ["ci", "--no-audit", "--no-fund", "--ignore-scripts"], { cwd: stackDir(stack), stdio: "inherit" });
 		},
 		version() {
 			const pkg = p => JSON.parse(fs.readFileSync(path.join(stackDir(stack), "node_modules", p, "package.json"), "utf8")).version;
@@ -31,8 +32,8 @@ function stockRobloxTs({ id, stack, variants, label }) {
 			}
 			return versions;
 		},
-		build: dir => ({ file: process.execPath, args: [cli, "build", "-p", dir] }),
-		watch: dir => ({ file: process.execPath, args: [cli, "build", "-w", "-p", dir], ready: /Found 0 errors|Watching for file changes/ }),
+		build: dir => ({ file: process.execPath, args: [cli(), "build", "-p", dir] }),
+		watch: dir => ({ file: process.execPath, args: [cli(), "build", "-w", "-p", dir], ready: /Found 0 errors|Watching for file changes/ }),
 	};
 }
 
