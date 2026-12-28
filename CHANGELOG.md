@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **With `noUnusedLocals`, a build after an edit could be wrong about a private member that only another file reads**, by `object["name"]`. When
+  that file no longer read it, nothing said that it is unused now. And with Flamework, an edit of the class stopped the build with TS6133,
+  though the other file still read it.
+
 ## 0.1.0-alpha.10
 
 Many places where the game did something else than your TypeScript says are fixed. The lists that Flamework makes from types now have a
