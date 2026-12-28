@@ -65,7 +65,8 @@ const flag = name => args.includes(`--${name}`);
 // Becomes itself without large pages: what a process may have goes on to all it starts.
 if (!flag("large-pages") && largePagesAllowed()) process.execve("/usr/bin/env", ["env", "python3", path.join(BENCH, "lib/no-large-pages.py"), process.execPath, ...process.argv.slice(1)], process.env);
 const list = (name, fallback) => (option(name) ?? fallback).split(",").filter(Boolean);
-const untimed = new Set(list("untimed", ""));
+// Beside those that are named, what is only there for its output.
+const untimed = new Set([...list("untimed", ""), ...COMPILERS.filter(c => c.untimed).map(c => c.id)]);
 
 const sizes = list("sizes", "small");
 const runs = Number(option("runs", "5"));
