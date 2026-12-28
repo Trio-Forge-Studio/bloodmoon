@@ -1,7 +1,7 @@
 // A small Roblox for a fixture that runs as JavaScript, from what Roblox's documentation says of each part. On Luau's
 // side stands the one of `bloodmoon test`, `testing/luau/roblox`. The two are written apart, so that each checks the
 // other. Classes, their members and the enums are those of `@rbxts/types`. What is not here says so.
-({ enums, classes, show, fail, print, typeOf, isServer, isClient, arrives }) => {
+({ enums, classes, show, said, say, fail, print, typeOf, isServer, isClient, arrives }) => {
 	const float = Math.fround;
 	const absent = what => fail(`${what} is not in golden/run/roblox.js`);
 	const hidden = (on, name, value) => Object.defineProperty(on, name, { value, enumerable: false });
@@ -575,7 +575,7 @@
 		try {
 			f(...args);
 		} catch (e) {
-			if (!(e instanceof GivenUp)) print("error in a thread:", e?.message ?? e);
+			if (!(e instanceof GivenUp)) say(`"error in a thread:" ${said(e)}`);
 		} finally {
 			clock.inThread = before;
 		}
