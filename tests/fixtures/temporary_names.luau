@@ -166,26 +166,26 @@ local function carried(list)
 	end
 	local _i = 0
 	do
-		local _i_1 = 0
+		local _i_2 = 0
 		local __i = 3
 		while true do
-			local i = _i_1
-			local _i = __i
-			if not (_i > 1) then
+			local i = _i_2
+			local _i_1 = __i
+			if not (_i_1 > 1) then
 				break
 			end
 			i += 1
 			print(i)
-			_i -= 1
-			if _i == 1 then
+			_i_1 -= 1
+			if _i_1 == 1 then
 				local _i = 1
 				print(_i)
-				_i_1 = i
-				__i = _i
+				_i_2 = i
+				__i = _i_1
 				continue
 			end
-			_i_1 = i
-			__i = _i
+			_i_2 = i
+			__i = _i_1
 		end
 	end
 	return _i
