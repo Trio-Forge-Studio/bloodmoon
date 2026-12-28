@@ -30,6 +30,10 @@
 - The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
 - With Flamework, a build could keep guards that no longer fit after an update of the packages: when npm gave Flamework an `@rbxts/t` of its
   own, or another file began to hold the types of `@rbxts/t`. Now it makes the files again. With an older version, delete `out/` once.
+- A `ClockTime` that you remove from the project while `bloodmoon serve` runs goes back to 14 in Studio, its default. It
+  stayed as it was.
+- `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
+  each new connection.
 
 ### Faster
 
