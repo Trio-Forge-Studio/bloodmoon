@@ -33,6 +33,12 @@ const keys: { k: "0" | "1" | "tag" } = { k: "1" };
 print(tagged[keys.k]);
 keys.k = "tag";
 print(tagged[keys.k]);
+const spelled: { k: `${number}` | "tag" } = { k: "0" };
+print(tagged[spelled.k]);
+function place(of: Tagged, k: `${number}`) {
+	return of[k];
+}
+print(place(tagged, "1"));
 tagged[turn()] = 30;
 tagged[turn()] = 40;
 print(list[2], tagged.tag, turns);
@@ -45,7 +51,7 @@ const numbers = [1, 2, 3];
 const whole: Omit<List, "join"> & Pick<List, "join"> = numbers;
 numbers[0] = 9;
 print(whole[0], whole.size());
-for (const n of whole) print(n);
+for (let i = 0; i < whole.size(); i++) print(whole[i]);
 whole[1] = 10;
 print(numbers[1]);
 
