@@ -1,4 +1,4 @@
-// A `default` that is not the last clause: no clause below it is ever reached.
+// A `default` that is not the last clause. For roblox-ts no clause below it is ever reached.
 function middle(kind: string) {
 	switch (kind) {
 		case "x":
@@ -24,7 +24,7 @@ function first(n: number) {
 print(first(1));
 print(first(2));
 
-// At the end it is right, also where the clause above falls into it.
+// At the end roblox-ts has it right, also where the clause above falls into it.
 function last(n: number) {
 	let said = "";
 	switch (n) {

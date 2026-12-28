@@ -97,6 +97,7 @@ export const pages = [
 		items: [
 			page("What you can rely on", "compatibility", "Packages, Flamework, and how we test"),
 			page("Limits", "limits", "What does not work yet"),
+			page("Order of Flamework lists", "flamework-order", "Update a game that packs data"),
 			page("Speed", "speed", "Benchmarks and method"),
 		],
 	},

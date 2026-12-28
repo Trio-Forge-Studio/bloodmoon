@@ -1,4 +1,4 @@
-// node golden/rebuild.mjs EXE [--watch] [--polling] [--cases] [--planned] [--steps N] [--seed N] [NAME...]
+// node golden/rebuild.mjs EXE [--watch] [--polling] [--cases] [--planned] [--shown] [--steps N] [--seed N] [NAME...]
 // A NAME with a slash in it is the folder of another project, whose packages stay as they are.
 // Holds that a build which may lean on the last one leaves what a full build does. Two copies of
 // each project of golden/projects get the same random edits; EXE builds both after each, one of
@@ -6,7 +6,9 @@
 // Of flamework.build, which keeps what is no more, only what both have counts.
 // With --watch, one EXE that goes on watching builds the first copy instead. With --cases, the edits
 // are the cases of `cases.txt`, one after the other, with the project as it was in between. With --planned,
-// they are those of `planned`, which this script once judged wrongly.
+// they are those of `planned`, which this script once judged wrongly. With --shown, they are those of golden/shown.mjs alone, in
+// series of one kind: `--shown --steps 600 imports` finds more of what goes wrong there than all projects do. With `declaration` in its
+// settings, a project makes every file each time, which shows nothing. Such a series goes on after a difference.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -53,6 +55,8 @@ function runCounted(dir, words) {
 	count(said.split("\n"));
 	return withoutSteps(said);
 }
+const goesByShown = args.includes("--shown");
+if (goesByShown) args.splice(args.indexOf("--shown"), 1);
 const steps = option("--steps", 60);
 const seed = option("--seed", 1);
 const [given, ...only] = args;
@@ -407,6 +411,7 @@ function edit(dir, first, cases, n, isWrong, given) {
 		return [title, side => made.forEach(([f, t]) => put(f, t)(side))];
 	};
 	if (goesIntoBodies && n % 6 !== 0) return within();
+	if (goesByShown) return shows(!all.has(SHOWN) || below(8) === 0);
 	if (!goesByCase && n % 7 !== 0 && (all.has(HELD) || all.has(SHOWN)) && below(2) === 0) return all.has(HELD) && (!all.has(SHOWN) || below(2) === 0) ? assigns() : shows(false);
 	const the = one => [`the case ${one.title}`, side => one.files.forEach(([f, t]) => (f === "env.txt" ? (variables = watches ? variables : inLines(t)) : put(f, t)(side)))];
 	/** Another variable of the environment, which one that watches never sees. */
@@ -637,7 +642,13 @@ for (const name of only.length > 0 ? only : goesByPlan ? Object.keys(planned) : 
 		wrong++;
 		console.log(`${name}, step ${n} of seed ${seed}: ${differs.join(", ")}\n  ${past.slice(-6).join("\n  ")}`);
 		if (said[0] !== said[1]) console.log(`leaning on the last build: ${said[0].slice(0, 600)}\nin full: ${said[1].slice(0, 600)}`);
-		break;
+		if (!goesByShown || watches) break;
+		// A series goes on from the full build, to see what else goes wrong.
+		fs.rmSync(again, { recursive: true, force: true });
+		fs.cpSync(fresh, again, { recursive: true });
+		link(again);
+		fs.rmSync(path.join(again, "node_modules/.cache"), { recursive: true, force: true });
+		run(again, words);
 	}
 	await watcher?.end();
 	console.log(`${name}: ${past.length} steps, ${good} of them right, ${stood} without a build`);

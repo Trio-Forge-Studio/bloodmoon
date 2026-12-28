@@ -9,11 +9,11 @@ project's license and copyright notice follows in full.
 | Project | Version | License | What Bloodmoon has from it |
 |---|---|---|---|
 | [TypeScript](https://github.com/microsoft/TypeScript) | 5.9.3 | Apache 2.0 | The parser, binder and checker, translated from its source, among others `checker.ts` and `binder.ts`, the writer of declarations, from `declarations.ts` and `expressionToTypeNode.ts`, how modules are found and `tsconfig.json` is read, from `moduleNameResolver.ts`, `program.ts` and `commandLineParser.ts`, and its error messages |
-| [roblox-ts](https://github.com/roblox-ts/roblox-ts) | 3.0.0-dev-d850993 | MIT | Lowering, translated from its transformer; its diagnostics; which compiler options it asks for, from `validateCompilerOptions.ts` (`project/options.blood`); `RuntimeLib.luau`, shipped as it is; the results of its tests in `golden/conformance` |
+| [roblox-ts](https://github.com/roblox-ts/roblox-ts) | 3.0.0-dev-d850993 | MIT | Lowering, translated from its transformer; its diagnostics; which compiler options it asks for, from `validateCompilerOptions.ts` (`project/options.blood`); `RuntimeLib.luau`, in `runtime/`; the results of its tests in `golden/conformance` |
 | [@roblox-ts/luau-ast](https://www.npmjs.com/package/@roblox-ts/luau-ast) | 2.1.2 | MIT | How roblox-ts prints Luau, which `luau/` follows |
 | [@roblox-ts/rojo-resolver](https://www.npmjs.com/package/@roblox-ts/rojo-resolver) | 1.3.0 | MIT | Where each file of a project is in Roblox (`rojo/`) |
 | [@roblox-ts/path-translator](https://www.npmjs.com/package/@roblox-ts/path-translator) | 1.1.1 | MIT | Which output file each source file becomes, which `project/` follows |
-| [roblox-lua-promise](https://github.com/evaera/roblox-lua-promise) | as in roblox-ts | MIT | `Promise.luau`, shipped as it is with the runtime library |
+| [roblox-lua-promise](https://github.com/evaera/roblox-lua-promise) | as in roblox-ts | MIT | `Promise.luau`, shipped with the runtime library, with changes of ours (`runtime/`) |
 | [rbxts-transformer-flamework](https://github.com/rbxts-flamework/transformer) | 1.3.2 | MIT | `flamework/`, translated from it |
 | [rbxts-transform-debug](https://github.com/roblox-aurora/rbxts-transform-debug) | main at 9cc03b5 | MIT | `debug/`, translated from it |
 | [rbxts-transform-env](https://github.com/roblox-aurora/rbxts-transform-env) | 3.0.0 | MIT | `env/`, translated from it |
