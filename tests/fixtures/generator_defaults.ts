@@ -66,18 +66,19 @@ export function ordered() {
 	return `${made.next().value} ${log.join(" ")}`;
 }
 // An error comes at the call too.
-export function broken() {
-	const fail = (): number => {
-		throw "no";
+export function broken(way: number) {
+	const may = () => {
+		if (way < 0) throw ["no"];
+		return way;
 	};
-	function* never(n = fail()) {
+	function* once(n = may()) {
 		yield n;
 	}
 	try {
-		never();
-		return "made";
+		const made = once();
+		return `made ${made.next().value}`;
 	} catch (e) {
-		return `thrown ${e}`;
+		return `thrown ${(e as string[])[0]}`;
 	}
 }
 // Nobody can see when these run.
