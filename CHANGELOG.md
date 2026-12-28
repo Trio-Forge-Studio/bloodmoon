@@ -30,6 +30,8 @@ editor.
   `Region3int16`, `Vector2int16`, `Vector3int16`, `Faces` and `Axes`. A test that made one failed. `Raycast` itself is still not there: mock it.
 - Also in `bloodmoon test`: `Debris:AddItem`, `Instance.new("Accessory")`, `Enum.AnimationPriority`, and `Lighting.ClockTime` together with `TimeOfDay`.
   `game:BindToClose` takes your function and never calls it, so a module that saves when the server closes can be loaded.
+- **`bloodmoon test --coverage`** says which lines your tests reach, and writes `coverage/lcov.info` for editors and services such as Codecov.
+  A file that no test loads counts as 0 %.
 
 ### Changed
 
