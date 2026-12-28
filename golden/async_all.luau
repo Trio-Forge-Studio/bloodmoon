@@ -7,7 +7,7 @@ local pair = TS.async(function(a, b)
 	local name = _binding[2]
 	return `{name} {count + 1}`
 end)
--- The types take values that are not promises; the runtime library then throws, so this is not run.
+-- The types take values that are not promises.
 local mixed = TS.async(function(a)
 	local _binding = TS.await(TS.Promise.all({ a, "plain", true }))
 	local first = _binding[1]
