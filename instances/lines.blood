@@ -1,0 +1,305 @@
+namespace instances
+
+// Which children of an instance get a line in the file, and what the line says. Nothing that is there may look as if it were
+// not, and a place has a hundred thousand parts: so many alike get one line together.
+
+/// How a child of `Workspace` comes to a player, by Roblox's page on instance streaming.
+@derive(Copy, Eq)
+pub enum Mark {
+    /// With its parent.
+    None
+    /// Later than its parent, maybe.
+    Streams
+    /// Later too, but with all that is in it.
+    Whole
+}
+
+/// One line: a child, or several with one line together.
+pub struct Line {
+    /// For a series, what stands before the number.
+    pub name: str
+    /// For a series, what stands behind the number.
+    pub end: Option<str> = .None
+    pub ty: str
+    /// What it is, for a person.
+    pub what: str
+    pub mark: Mark = .None
+    pub is_persistent: bool = false
+    pub count: u64 = 1
+    /// Whether the dot gives it too, and not a member that Roblox has.
+    pub has_dot: bool = true
+}
+
+/// The children of one instance: an interface.
+pub struct Shape {
+    pub name: str
+    /// The class that it extends, or "" for a service, whose own interface gets the children.
+    pub base: str = ""
+    /// Where the instance is, for a person.
+    pub at: str
+    pub lines: Vec<Line> = []
+    /// Whether every player gets a copy of these children.
+    pub is_copied: bool = false
+}
+
+/// More children than this that differ only by a number share a line.
+const SERIES: u64 = 20
+
+/// Finds the shapes.
+priv struct Drawer {
+    data: place.Database = place.Database.new()
+    types: Types
+    shapes: Vec<Shape> = []
+    names: Set<str> = Set.new()
+    /// Whether instances of `Workspace` may stream, and whether an ordinary model does.
+    is_streaming: bool = true
+    streams_models: bool = true
+}
+
+/// The shapes of the place `root`, or only of the way to `only`, names from a service on, and of what is there.
+pub fn draw(root: place.Node, move types: Types, only: [str]) -> Vec<Shape> {
+    let d = Drawer { types: move types }
+    let services = [i for i in 0..root.children.len() if d.is_service(root.children[i])]
+    services.sort_by { a, b => root.children[a].class.cmp(root.children[b].class) }
+    for i in services {
+        let s = root.children[i]
+        if only.len > 0 && only[0] != s.class && only[0] != s.name { continue }
+        if s.class == "Workspace" {
+            d.is_streaming = !(s.property("StreamingEnabled") is .Some(.Bool(false)))
+            // The usual one "may change", so it counts as the one that needs more care.
+            d.streams_models = !(s.property("ModelStreamingBehavior") is .Some(.Enum(LEGACY)))
+        }
+        let from = d.shapes.len()
+        d.shape(s, s.class, "", s.class, if s.class == "Workspace" && d.is_streaming { .Streams } else { .None }, if only.len > 0 { only[1..] } else { only })
+        if from == d.shapes.len() { continue }
+        if d.shapes[from].lines.is_empty() && d.shapes.len() == from + 1 {
+            d.shapes.truncate(from)
+            continue
+        }
+        d.copy_for_players(s, from)
+    }
+    move d.shapes
+}
+
+priv fn Drawer.is_service(mut d: Drawer, n: place.Node) -> bool { d.types.has(n.class) && d.data.class(n.class) is .Some(c) && c.is_service && !is_code(n) }
+
+/// What a player gets from the services that hold what is copied to each.
+priv fn Drawer.copy_for_players(mut d: Drawer, s: place.Node, from: u64) {
+    let (to, at) = match s.class {
+        "StarterGui" => ("PlayerGui", s.class.clone())
+        "StarterPack" => ("Backpack", s.class.clone())
+        "StarterPlayer" => ("PlayerScripts", "StarterPlayer.StarterPlayerScripts")
+        _ => return
+    }
+    if !d.types.has(to) { return }
+    let .Some(i) = d.shapes.find_index({ x => x.at == at }) else { return }
+    let lines = d.shapes[i].lines.clone()
+    if lines.is_empty() || i < from { return }
+    for line in mut lines {
+        line.has_dot = false
+        line.mark = .Streams
+    }
+    d.shapes.push(Shape { name: to.clone(), at: to.clone(), lines: move lines, is_copied: true })
+}
+
+/// Whether this is a script, a folder that has nothing else, or the packages, which a place file may hold from an earlier sync.
+priv fn is_code(n: place.Node) -> bool {
+    if n.class is "Script" | "LocalScript" | "ModuleScript" || n.class == "Folder" && n.name is "rbxts_include" | "node_modules" { return true }
+    n.class == "Folder" && n.children.len() > 0 && n.children.all({ c => is_code(c) })
+}
+
+/// Whether the file may give all instances of this class the children of one: then no other of them has its class here.
+priv fn Drawer.has_players_children(mut d: Drawer, class: str) -> bool {
+    class is "PlayerGui" | "PlayerScripts" | "Backpack" || d.data.class(class) is .Some(c) && c.is_service
+}
+
+/// `ModelStreamingBehavior.Legacy`, and the ways of `ModelStreamingMode` that keep a model whole.
+const LEGACY: u32 = 1
+const PERSISTENT: u32 = 2
+const PER_PLAYER: u32 = 3
+
+/// How `n` comes to a player, and how its children do. `now` is how the children of its parent do.
+priv fn Drawer.mark_of(mut d: Drawer, n: place.Node, now: Mark) -> (Mark, Mark) {
+    if now == .None { return (.None, .None) }
+    if d.is_a(n.class, "Model") {
+        let mode: u32 = if n.property("ModelStreamingMode") is .Some(.Enum(k)) { k } else { 0 }
+        if mode >= 1 && mode <= PER_PLAYER { return (.Whole, .None) }
+        return (if d.streams_models { .Streams } else { .None }, .Streams)
+    }
+    (if n.class != "Terrain" && d.is_a(n.class, "BasePart") { .Streams } else { .None }, .Streams)
+}
+
+priv fn Drawer.is_a(mut d: Drawer, class: str, of: str) -> bool { d.above(class).any({ c => c == of }) }
+
+/// The class and those above it, up to `Instance`.
+priv fn Drawer.above(mut d: Drawer, class: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = class.clone()
+    while d.data.class(at) is .Some(c) {
+        let next = c.superclass.clone()
+        out.push(at.clone())
+        if at == "Instance" { return out }
+        at = move next
+    }
+    out.push("Instance")
+    out
+}
+
+/// The nearest class that all of these have and that the declarations know.
+priv fn Drawer.common(mut d: Drawer, classes: Vec<str>) -> str {
+    let ways: Vec<Vec<str>> = [d.above(c) for c in classes]
+    for name in ways[0] {
+        if d.types.has(name) && ways.all({ w => w.contains(name) }) { return name.clone() }
+    }
+    "Instance"
+}
+
+/// Children with one line.
+priv struct Group { name: str, end: Option<str>, of: Vec<u64> }
+
+/// Adds the shape of `n`, whose interface is called `name`, and those of what is in it.
+priv fn Drawer.shape(mut d: Drawer, n: place.Node, name: str, base: str, at: str, now: Mark, only: [str]) {
+    let kids = [i for i in 0..n.children.len() if n.children[i].name != "" && (only.len == 0 || n.children[i].name == only[0])]
+    let groups = groups_of([(n.children[i].name.clone(), i) for i in kids])
+    let own = d.shapes.len()
+    d.names.insert(name.clone())
+    d.shapes.push(Shape { name: name.clone(), base: base.clone(), at: at.clone() })
+    let owner = if base == "" { n.class.clone() } else { base.clone() }
+    for g in groups {
+        // The dot may give the script of two that are called alike.
+        if g.of.all({ i => is_code(n.children[i]) }) { continue }
+        let first = n.children[g.of[0]]
+        let line = Line { name: g.name.clone(), end: g.end.clone(), ty: "", what: "", count: g.of.len() }
+        line.has_dot = !d.types.any_member(owner, { m => line.takes(m) })
+        if g.of.len() == 1 && g.end is .None {
+            let (mark, inner) = d.mark_of(first, now)
+            line.mark = mark
+            line.is_persistent = mark == .Whole && first.property("ModelStreamingMode") is .Some(.Enum(k)) && k == PERSISTENT
+            line.what = first.class.clone()
+            line.ty = d.common([first.class.clone()])
+            if d.has_players_children(line.ty) {
+                line.ty = "Instance"
+            } else if first.children.any({ c => c.name != "" && !is_code(c) }) {
+                let (class, title) = (line.ty.clone(), d.name_for("${name}_${plain(first.name)}"))
+                d.shape(first, title, class, "$at.${first.name}", inner, if only.len > 0 { only[1..] } else { only })
+                line.ty = move title
+            }
+        } else {
+            let classes: Vec<str> = []
+            for i in g.of {
+                let c = n.children[i]
+                if !classes.contains(c.class) { classes.push(c.class.clone()) }
+                if d.mark_of(c, now).0 != .None { line.mark = .Streams }
+            }
+            classes.sort()
+            line.ty = d.common(classes)
+            if d.has_players_children(line.ty) { line.ty = "Instance" }
+            line.what = if classes.len() > 3 { line.ty.clone() } else if classes.len() == 1 { classes[0].clone() } else {
+                "${std.text.join([classes[i].clone() for i in 0..classes.len() - 1], ", ")} and ${classes[classes.len() - 1]}"
+            }
+        }
+        d.shapes[own].lines.push(move line)
+    }
+}
+
+/// A name that no other type has.
+priv fn Drawer.name_for(mut d: Drawer, wanted: str) -> str {
+    let name = wanted.clone()
+    let n: u64 = 2
+    while d.names.contains(name) || d.types.is_taken(name) {
+        name = "$wanted$n"
+        n += 1
+    }
+    name
+}
+
+/// `name` as a part of a name in TypeScript.
+priv fn plain(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        // The bytes of one letter beyond ASCII become one sign.
+        if c >= 0x80 && c < 0xC0 { continue }
+        out.push_byte(if c < 0x80 && (syntax.is_word_part(c) && c != '$') { c } else { '_' })
+    }
+    out.to_str() ?? "_"
+}
+
+/// Whether the line is for a child of this name.
+pub fn Line.takes(l: Line, name: str) -> bool { if l.end is .Some(end) { is_of(l.name, end, name) } else { l.name == name } }
+
+/// Whether TypeScript finds `name` in `` `${before}${number}${end}` ``: what is between has to be a number for JavaScript.
+priv fn is_of(before: str, end: str, name: str) -> bool {
+    name.len() > before.len() + end.len() && name.starts_with(before) && name.ends_with(end) && check.is_number_text(name[before.len()..name.len() - end.len()], false)
+}
+
+/// What stands around the number at the end of a name, `Tile7` or `Wall (3)`.
+priv fn around_number(name: str) -> Option<(str, str)> {
+    let end = if name.ends_with(")") { name.len() - 1 } else { name.len() }
+    let from = end
+    while from > 0 && syntax.is_digit(name.byte(from - 1)) { from -= 1 }
+    if from == end || end < name.len() && (from == 0 || name.byte(from - 1) != '(') { return .None }
+    .Some((name[..from].clone(), name[end..].clone()))
+}
+
+/// What stands around the number in each series, the shortest first.
+priv struct Patterns {
+    ends: Vec<(str, str)>
+    /// Those that get no line.
+    dropped: Vec<bool>
+    /// By what stands before the number.
+    by_start: Map<str, Vec<u64>>
+}
+
+/// Which of them take `name`.
+priv fn Patterns.hits(p: Patterns, name: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if p.ends.is_empty() { return out }
+    for cut in 0..name.len() {
+        if !name.is_char_boundary(cut) { continue }
+        let .Some(known) = p.by_start.get_view_str(name[..cut]) else { continue }
+        for k in 0..known.len() {
+            let i = known[k]
+            if is_of(p.ends[i].0, p.ends[i].1, name) { out.push(i) }
+        }
+    }
+    out
+}
+
+/// The children, each a name and its number, by the line that they get. In the order of the names.
+priv fn groups_of(given: Vec<(str, u64)>) -> Vec<Group> {
+    let all = given.clone()
+    all.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)) }
+    // How many names there are of each series.
+    let series: Map<(str, str), u64> = Map.new()
+    for i in 0..all.len() {
+        if i > 0 && all[i].0 == all[i - 1].0 { continue }
+        if around_number(all[i].0) is .Some(key) { series.insert(key.clone(), (series.lookup(key) ?? 0) + 1) }
+    }
+    let ends = [key.clone() for key in series.keys() if (series.lookup(key) ?? 0) > SERIES]
+    ends.sort_by { a, b => a.0.len().cmp(b.0.len()).then(a.0.cmp(b.0)).then(a.1.cmp(b.1)) }
+    let p = Patterns { ends: ends.clone(), dropped: [false for _ in ends], by_start: Map.new() }
+    for i in 0..ends.len() { p.by_start.push_entry(ends[i].0.clone(), i) }
+    // `Tile 5` is `Tile${number}` for TypeScript as well, and what two patterns take would have to be of both types. So the shorter
+    // one has it, and what only the other one takes gets lines.
+    for i in 0..all.len() {
+        if i > 0 && all[i].0 == all[i - 1].0 { continue }
+        let hits = p.hits(all[i].0)
+        for j in 1..hits.len() { p.dropped[hits[j]] = true }
+    }
+    let out: Vec<Group> = [Group { name: e.0.clone(), end: .Some(e.1.clone()), of: [] } for e in ends]
+    for (name, i) in all {
+        if p.hits(name).find({ at => !p.dropped[at] }) is .Some(at) {
+            out[at].of.push(i)
+        } else if out.len() > ends.len() && out[out.len() - 1].name == name {
+            let last = out.len() - 1
+            out[last].of.push(i)
+        } else {
+            out.push(Group { name: name.clone(), end: .None, of: [i] })
+        }
+    }
+    let used = move out
+    used.retain({ g => g.of.len() > 0 })
+    used.sort_by { a, b => a.name.cmp(b.name).then((a.end ?? "").cmp(b.end ?? "")) }
+    used
+}
