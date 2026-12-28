@@ -18,12 +18,15 @@ test "what importers cannot see is not in the shape" {
     // Variables of its own, those of another body, and a property.
     assert is_same("let y = 1;\nexport const x = () => y;\nexport function f(): void {}", "let y = 1;\nexport const x = () => y;\nexport function f(): void { let z = 1; z += 1; for (const w of [z]) print(w); }")?
     assert is_same("export function g(): void { let y = 1; print(y); }\nexport function f(): void {}", "export function g(): void { let y = 1; print(y); }\nexport function f(): void { let y = 2; y = 3; }")?
+    // It declares what it assigns, and the parameter of that name is another function's.
+    assert is_same("export function g(y: number): void { y = 1; }\nexport function f(): void {}", "export function g(y: number): void { y = 1; }\nexport function f(): void { let y = 2; y = 3; }")?
     assert is_same("const y = { a: 1 };\nexport const x = () => y;\nexport function f(): void {}", "const y = { a: 1 };\nexport const x = () => y;\nexport function f(): void { y.a = 2; }")?
 }
 
 test "what importers may see is in the shape" {
     let held = "let y = read();\nexport const g = typeIs(y, \"string\") ? () => y : () => \"\";\n"
-    let pairs: [(str, str); 40] = [
+    let tested = "let x = 1 as number | undefined;\nconst ok = x !== undefined;\nexport const y = ok ? x : 0;\n"
+    let pairs: [(str, str); 45] = [
         ("export const x = 1;", "export const x = 2;"), ("export function f() { return 1; }", "export function f() { return \"\"; }"),
         ("export function f(): number { return 1; }", "export function f(): string { return \"\"; }"),
         // Through names that are not exported.
@@ -46,6 +49,11 @@ test "what importers may see is in the shape" {
         ("${held}export function set(): void { own(); }\nfunction own() {}", "${held}export function set(): void { own(); }\nfunction own() { y = 2; }"),
         ("${held}const own = () => {};", "${held}const own = () => { y = 2; };"),
         ("export function f(y: string | number) { const g = (): void => {}; g(); return () => y; }", "export function f(y: string | number) { const g = (): void => { y = 2; }; g(); return () => y; }"),
+        // It assigns a variable of its own, or the one around it that has the same name.
+        ("${tested}export function f(): void { let x = 0; x = 1; }", "${tested}export function f(): void { x = 1; }"), ("${tested}function f(): void { let x = 0; x = 1; }", "${tested}function f(): void { x = 1; }"),
+        ("${tested}export function f(): void { { let x = 0; x = 1; } }", "${tested}export function f(): void { { let x = 0; } x = 1; }"),
+        ("${tested}export function f(): void { const [x] = [1]; for (x of [1]) print(x); }", "${tested}export function f(): void { const [z] = [1]; for (x of [1]) print(x); }"),
+        ("${tested}export function f(): void { const g = (x: number) => { x = 1; }; }", "${tested}export function f(): void { const g = (z: number) => { x = 1; }; }"),
         // One that is called where it is written runs with the rest.
         ("let y: string | number = 1;\n(function (): void { y = \"\"; })();\nexport const x = y;", "let y: string | number = 1;\n(function (): void { y = 2; })();\nexport const x = y;"),
         ("let y = read();\nconst own = (() => { print(y); })();\nexport const x = y;", "let y = read();\nconst own = (() => { isText(y); })();\nexport const x = y;"),
