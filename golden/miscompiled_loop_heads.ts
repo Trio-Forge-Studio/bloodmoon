@@ -20,6 +20,22 @@ for (let f = () => i, i = 0; i < 3; i++) {
 	i += 0;
 }
 for (const f of kept) print(f());
+// The same where the turn ends inside of a `switch`.
+const turns = new Array<() => number>();
+for (let f = () => i, i = 0; i < 4; i++) {
+	turns.push(() => i * 10 + f());
+	switch (i) {
+		case 1:
+			continue;
+		case 2:
+			i += 0;
+			break;
+		default:
+			print("turn", i);
+	}
+	print("after", i);
+}
+for (const f of turns) print(f());
 // Declared before it, the variable is found.
 for (let i = 0, f = () => i; i < 2; i++) print(f());
 export {};
