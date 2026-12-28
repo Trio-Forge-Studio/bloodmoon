@@ -278,6 +278,22 @@ function disguise(f, text, was) {
 /** Whether a build wrote it. */
 const isMade = f => !f.includes("node_modules/") && /(^|\/)(out|include|dist|build|runtime)\//.test(f);
 
+const HELD = "src/held.ts";
+/**
+ * By how it is made: a file that assigns a variable in a body, which is `body`. What `g` gives hangs on it, and so does the Luau of
+ * a file that asks `g`, though that body shows nothing of itself.
+ */
+const holds = [
+	body => `let y: string | number = 1;\n(function (): void { ${body} })();\nconst x = y;\nexport const g = () => x;\n`,
+	...[
+		body => `export function set(): void { ${body} }\n`,
+		body => `export class Box { set(): void { ${body} } }\n`,
+		body => `export function set(): void { own(); }\nfunction own() { ${body} }\n`,
+	].map(rest => body => `declare function read(): string | number;\nlet y = read();\nexport const g = typeIs(y, "string") ? () => y : () => "";\n${rest(body)}`),
+	body => `declare function read(): string | number;\nlet y = read();\nconst isText = typeIs(y, "string");\nconst x = isText ? y : "";\nexport const g = () => x;\nexport function set(): void { ${body} }\n`,
+];
+const BODIES = ["print(1);", "y = 2;", 'y = "";'];
+
 /** A random change to the project in `dir`: what it is, and what does it to either copy. */
 function edit(dir, first, cases, n, isWrong, given) {
 	const all = files(dir);
@@ -332,6 +348,21 @@ function edit(dir, first, cases, n, isWrong, given) {
 		}
 		return [`${title} in ${f}: ${m[0]} at ${m.index} is ${to}`, put(f, `${text.slice(0, m.index)}${to}${text.slice(m.index + m[0].length)}`)];
 	};
+	/** Puts another body into that file, or that file and one that asks it. */
+	const assigns = () => {
+		const now = all.get(HELD);
+		const made = holds.find(make => BODIES.some(body => make(body) === now));
+		if (made !== undefined) {
+			const body = pick(BODIES.filter(body => made(body) !== now));
+			return [`the body in ${HELD} is ${body}`, put(HELD, made(body))];
+		}
+		const text = pick(holds)(pick(BODIES));
+		return [`write ${HELD}: ${text}`, side => {
+			put(HELD, text)(side);
+			put("src/asks_held.ts", 'import { g } from "./held";\nexport const it = g() ? 1 : 2;\n')(side);
+		}];
+	};
+	if (!goesByCase && n % 7 !== 0 && all.has(HELD) && below(2) === 0) return assigns();
 	const the = one => [`the case ${one.title}`, side => one.files.forEach(([f, t]) => (f === "env.txt" ? (variables = watches ? variables : inLines(t)) : put(f, t)(side)))];
 	/** Another variable of the environment, which one that watches never sees. */
 	const variable = () => {
@@ -455,8 +486,8 @@ function edit(dir, first, cases, n, isWrong, given) {
 			for (const f of texts) if (f.startsWith("node_modules/") && !first.has(f)) gone(f)(side);
 		}];
 	}
-	const which = below(5);
-	return pick(which < 2 ? seen : which < 4 ? kinds : [leads, leads, leadsNoMore])();
+	const which = below(6);
+	return pick(which < 2 ? seen : which < 4 ? kinds : which < 5 ? [leads, leads, leadsNoMore] : [assigns])();
 }
 
 let wrong = 0;
