@@ -231,6 +231,13 @@ function causeOf(text, { kind }) {
 		if (operator(K.AmpersandToken, K.BarToken, K.CaretToken, K.AmpersandEqualsToken, K.BarEqualsToken, K.CaretEqualsToken) || has(node => ts.isPrefixUnaryExpression(node) && node.operator === K.TildeToken)) return "unsigned-bits";
 	}
 	if (has(node => ts.isTaggedTemplateExpression(node) && /[`}]\\n/.test(node.getText(file)))) return "tagged-line-break";
+	// The value of a function, not a call of it, above the line that declares it.
+	const below = new Map(file.statements.filter(ts.isFunctionDeclaration).map(f => [f.name?.text, f.pos]));
+	const reads = node => ts.isIdentifier(node) && node.pos < (below.get(node.text) ?? -1) && !(ts.isCallExpression(node.parent) && node.parent.expression === node);
+	if (/function.* in JavaScript/.test(kind) && has(reads)) return "function-read-above";
+	// A loop over the characters of a text with a list or an object in it has as many turns as that has characters.
+	const isTable = node => ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node);
+	if (kind === "another call" && has(node => ts.isForOfStatement(node) && ts.isTemplateExpression(node.expression) && node.expression.templateSpans.some(span => isTable(span.expression)))) return "tables-as-text";
 	return undefined;
 }
 
