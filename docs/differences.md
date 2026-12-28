@@ -28,6 +28,7 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 | `tables-as-text` | A list, an object or a function in a text, `` `${list}` `` | `1,2`, `[object Object]`, its code | `table: 0x…`, `function: 0x…` | It is Luau's own `tostring` | `differs_tables_as_text`, `collections_new` |
 | `short-descriptor` | The descriptor it is given | Has four fields | Has `value` | Luau's tables have no such settings | `fuzz_loops` |
 | `field-declared-again` | A field declared again in a subclass, without a value | Is `undefined` | Keeps the value of the base class | A field without a value writes nothing | `declared_again` |
+| `fields-see-properties` | What a field sees of `constructor(private speed: number)`, where its value calls a method that reads `this.speed`, `top = this.compute()` | `undefined`: the fields are set first | The number: `this.speed` is set first. Where a class has both, what the parameters start with is worked out before the fields too. A field whose value doesn't say `this` is set first, as in JavaScript | Code may rely on it, and would find `undefined` without an error. TypeScript refuses the plain case, `top = this.speed` | `differs_fields_see_properties` |
 | `range-is-a-loop` | `$range` in a loop | - | Is a loop of numbers, never a call | It is a macro | `fuzz_loops` |
 
 ## Faults that we know

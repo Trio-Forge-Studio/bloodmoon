@@ -1,0 +1,47 @@
+namespace lower
+
+// A class that extends nothing sets its fields before it works out what the parameters of its constructor start with, and before it
+// takes a pattern apart. roblox-ts does it after.
+
+/// Whether `set`, which sets the fields of the class `id`, has to run before `given`, which gives the parameters `params` their values.
+/// Where nobody can see the order, they stay as roblox-ts has them.
+pub fn Lower.fields_first(l: Lower, a: syntax.Ast, id: u32, params: Vec<u32>, set: Vec<luau.Stmt>, given: Vec<luau.Stmt>) -> bool {
+    let .Class { base: .None, members, .. } = a.nodes[id].data else { return false }
+    // For such a target TypeScript itself moves the fields into the constructor.
+    if check.sets_fields(a, id) { return false }
+    // A field can read what `constructor(private speed: number)` sets, which code may rely on: `docs/differences.md`, `fields-see-properties`.
+    if params.any({ p => a.nodes[p].data is .Param { is_prop: true, .. } }) && members.any({ m => starts_with_this(a, m) }) { return false }
+    !l.commute(l.field_effects(set), l.effects_of(given))
+}
+
+/// Whether the value of the field `m` of an instance says `this`, be it in a function.
+priv fn starts_with_this(a: syntax.Ast, m: u32) -> bool {
+    let .CField { init: .Some(value), mods, .. } = a.nodes[m].data else { return false }
+    !mods.is_static && says_this(a, value)
+}
+
+priv fn says_this(a: syntax.Ast, id: u32) -> bool {
+    a.nodes[id].data is .This | .Super || a.children(id).any({ kid => says_this(a, kid) })
+}
+
+/// What `set` does, but for setting the fields of an instance that nobody else has yet.
+priv fn Lower.field_effects(l: Lower, set: Vec<luau.Stmt>) -> Effects {
+    let out = Effects {}
+    for s in set {
+        let .Assign { target, value, .. } = s else {
+            l.count_statement(mut out, s)
+            continue
+        }
+        match target {
+            .Prop { base, .. } if is_self(base.view()) => l.count(mut out, value)
+            .Index { base, index, .. } if is_self(base.view()) => {
+                l.count(mut out, index.view())
+                l.count(mut out, value)
+            }
+            _ => l.count_statement(mut out, s)
+        }
+    }
+    out
+}
+
+priv fn is_self(e: luau.Expr) -> bool { e is .Name { name: "self", .. } }

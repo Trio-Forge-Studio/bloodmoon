@@ -108,6 +108,10 @@ editor.
   `{ ...list, ...{ 0: x } }`: they put the `x` in the wrong place.
 - `list["tag"]`, a name in brackets, is right for a list that has named fields too, such as a `number[] & { tag?: number }`. It stopped with
   `attempt to perform arithmetic (add) on string and number`, as with roblox-ts. `list.tag` was right.
+- **The fields of a class are set before the parameters of its constructor get their defaults**, as in JavaScript, in a class that extends nothing.
+  With `const ids = [1, 2]` and `class Pair { a = ids.pop(); constructor(readonly b = ids.pop()) {} }`, `new Pair()` now has `a` 2 and `b` 1.
+  It was the other way round, and roblox-ts has it so. You only see it where a default and a field both do something, such as
+  taking from one list or counting up. Fields whose values use `this` still find what `constructor(private speed: number)` sets.
 - The same in `bloodmoon test`: a test can read the `CFrame` or the `Position` of a part whose `Position` the project sets. It was an error.
 - **`bloodmoon test` keeps closer to Roblox's documentation.** We read our stand-ins against it, line by line. A test that passed can fail now
   where the game would have failed too:
