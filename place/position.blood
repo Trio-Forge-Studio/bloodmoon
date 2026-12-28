@@ -1,0 +1,68 @@
+namespace place
+
+// `Position` and `Orientation` in a file. A script can set them, but Studio reads the `CFrame` of a file only: a part with
+// a `Position` alone would stand at the origin.
+
+/// Gives `n` and all below it the `CFrame` that `Position` and `Orientation` mean, in their place. One that has a `CFrame` stays as it is.
+pub fn settle_positions(mut n: Node, mut data: Database) {
+    if n.property("CFrame") is .None && (n.property("Position") is .Some(.Vector3(_)) || n.property("Orientation") is .Some(.Vector3(_))) && has_frame(n.class, mut data) {
+        let at = vector_of(n, "Position")
+        let turned = oriented(vector_of(n, "Orientation"))
+        n.properties.retain { p => p.name != "Position" && p.name != "Orientation" }
+        n.set("CFrame", .CFrame(CFrame { at, ..turned }))
+    }
+    for child in mut n.children { settle_positions(mut child, mut data) }
+}
+
+/// Whether a file has the `CFrame` of a `class`, and not its `Position`: parts and attachments. A `Frame` has a `Position` of another kind.
+priv fn has_frame(class: str, mut data: Database) -> bool {
+    data.known(class, "CFrame") is .Some(frame) && frame.written != "" && data.known(class, "Position") is .Some(at) && at.written == ""
+}
+
+priv fn vector_of(n: Node, name: str) -> Vector3 {
+    if n.property(name) is .Some(.Vector3(v)) { v } else { Vector3 { x: 0.0, y: 0.0, z: 0.0 } }
+}
+
+/// The rotation of an `Orientation` in degrees, at the origin: around Y first, then X, then Z.
+priv fn oriented(degrees: Vector3) -> CFrame {
+    let (sx, cx) = sine_and_cosine(degrees.x.to_f64())
+    let (sy, cy) = sine_and_cosine(degrees.y.to_f64())
+    let (sz, cz) = sine_and_cosine(degrees.z.to_f64())
+    CFrame {
+        at: Vector3 { x: 0.0, y: 0.0, z: 0.0 }
+        x: row(cy * cz + sy * sx * sz, sy * sx * cz - cy * sz, sy * cx)
+        y: row(cx * sz, cx * cz, 0.0 - sx)
+        z: row(cy * sx * sz - sy * cz, sy * sz + cy * sx * cz, cy * cx)
+    }
+}
+
+/// A row without a zero below zero.
+priv fn row(x: f64, y: f64, z: f64) -> Vector3 { Vector3 { x: (x + 0.0).to_f32(), y: (y + 0.0).to_f32(), z: (z + 0.0).to_f32() } }
+
+/// The sine and the cosine of an angle in degrees. Those of a right angle are whole.
+priv fn sine_and_cosine(degrees: f64) -> (f64, f64) {
+    let all = degrees % 360.0
+    let turns: u64 = 0
+    if all < 0.0 { all += 360.0 }
+    // What is left is between -45 and 45 degrees, where both series end soon.
+    while all > 45.0 {
+        all -= 90.0
+        turns += 1
+    }
+    let x = all * 0.017453292519943295
+    let sine = x
+    let cosine: f64 = 1.0
+    let term = x
+    for k in 2..18 {
+        // The term with the power `k` of the series of e, whose signs go two by two.
+        term = term * x / k.to_f64()
+        let signed = if k % 4 < 2 { term } else { 0.0 - term }
+        if k % 2 == 0 { cosine += signed } else { sine += signed }
+    }
+    match turns % 4 {
+        0 => (sine, cosine)
+        1 => (cosine, 0.0 - sine)
+        2 => (0.0 - sine, 0.0 - cosine)
+        _ => (0.0 - cosine, sine)
+    }
+}

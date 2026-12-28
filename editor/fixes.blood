@@ -1,0 +1,150 @@
+namespace editor
+
+// Everything that can be fixed in an open document at once, as `bloodmoon lint --fix` does it: round after round, and not
+// when that would bring an error of a build that was not there before. Such an error may show in a file that imports this one.
+
+/// What the fixes make of a document.
+struct Repair {
+    /// The new text, or nothing when nothing is fixed.
+    text: Option<str> = .None
+    /// Why nothing is fixed although something could be, or "".
+    why: str = ""
+    /// What the user has to hear, as in [[Seen]].
+    warnings: Vec<str> = []
+}
+
+/// Fixes the file at `path` of the project of `w`, which has the text `was`.
+fn repair(mut w: project.Around, path: str, was: str) -> Repair needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    let out = Repair {}
+    let ignored: Vec<str> = []
+    let .Some(rules) = rules_for(w.place, path, mut ignored, mut out.warnings) else { return out }
+    let text = was.clone()
+    for _ in 0..lint.ROUNDS {
+        let found = found_with(mut w, path, text, rules, mut out.warnings)?
+        let .Some(better) = lint.repaired(path, text, found) else { break }
+        text = better
+    }
+    if text == was { return out }
+    let before = told_of(mut w, path, was)?
+    let now = told_of(mut w, path, text)?
+    let wrong = lint.new_faults(before.faults, now.faults)
+    // What the file declares is all that others see of it.
+    if wrong.len() == 0 && (now.declared is .None || now.declared != before.declared) { wrong = harm_to_others(w.place, path, was, text)? }
+    if wrong.len() == 0 {
+        out.text = .Some(move text)
+        return out
+    }
+    let first = wrong[0].clone()
+    let end = first.text.find("\n") ?? first.text.len()
+    let place = if first.path == path { "" } else { " in ${first.path}" }
+    out.why = "$path: nothing was fixed on save, since the fixes would bring an error$place: ${report.code_name(first.code)}: ${first.text[..end]} The light bulb still offers each fix on its own."
+    out
+}
+
+/// What the rules find in the file at `path` while it has the text `text`. Nothing when it does not parse.
+priv fn found_with(mut w: project.Around, path: str, text: str, rules: Rules, mut warnings: Vec<str>) -> Vec<lint.Finding> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    let read = w.read(with_text(path, text), rules.aside, .Some(path.clone()))?
+    let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
+    let found: Vec<lint.Finding> = []
+    let at = a.files.find_index({ f => f.path == path })
+    if at is .Some(i) && !a.problems.any({ p => p.file == i && p.code != lint.STRAY_INFER }) {
+        let checked: Vec<u64> = [i]
+        if rules.hidden_in(a) is .Some(h) { checked.push(h) }
+        let c = check.check_some(a, checked)
+        found = rules.look(a, mut c, i, read, mut warnings)
+    }
+    read.program.ast = move a
+    w.take_back(move read)
+    found
+}
+
+priv fn with_text(path: str, text: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    out.insert(path.clone(), text.clone())
+    out
+}
+
+/// What a build says of one file, and what that shows to others.
+priv struct Told {
+    faults: Vec<lint.Fault> = []
+    /// Its declarations, or nothing when they cannot be written.
+    declared: Option<str> = .None
+}
+
+/// What a build says of the file at `path` while it has the text `text`.
+priv fn told_of(mut w: project.Around, path: str, text: str) -> Told needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    let read = w.read(with_text(path, text), [], .Some(path.clone()))?
+    let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
+    let out = Told {}
+    if a.files.find_index({ f => f.path == path }) is .Some(i) {
+        let c = check.check_some(a, [i])
+        let said = c.diags.clone()
+        out.faults = lint.faults_of(a, [i], said)
+        let done = dts.file(move c, a, i, dts.Naming {}, false, true, false, .Never)
+        if done.diags.len() == 0 { out.declared = .Some(done.text.clone()) }
+        // As in a build, only a file without an error of types is lowered.
+        if out.faults.len() == 0 { out.faults = lint.refusals_of(a, [i], said, move done.checker) }
+    }
+    read.program.ast = move a
+    w.take_back(move read)
+    out
+}
+
+/// The errors that the files importing the one at `path` have with the text `now` and not with `was`. This reads the whole
+/// project, and keeps nothing of it.
+priv fn harm_to_others(place: str, path: str, was: str, now: str) -> Vec<lint.Fault> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    let after = faults_around(place, path, now)?
+    if after.len() == 0 { return after }
+    lint.new_faults(faults_around(place, path, was)?, after)
+}
+
+priv fn faults_around(place: str, path: str, text: str) -> Vec<lint.Fault> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    let read = project.read_sources(place, with_text(path, text), [])?
+    let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
+    let .Some(i) = a.files.find_index({ f => f.path == path }) else { return [] }
+    let others = if project.says_to_all(text) || !library.is_module(text) { [n for n in 0..a.files.len()] } else { importers_of(a, i) }
+    let own = [n for n in others if !a.files[n].path.contains("/node_modules/") && project.source_ext(a.files[n].path) != ""]
+    let c = check.check_some(a, own)
+    let said = c.diags.clone()
+    let out = lint.faults_of(a, own, said)
+    if out.len() == 0 { out = lint.refusals_of(a, own, said, move c) }
+    out
+}
+
+/// The file at `i` and all that reach it through their imports.
+priv fn importers_of(a: syntax.Ast, i: u64) -> Vec<u64> {
+    let by: Map<u64, Vec<u64>> = Map.new()
+    for n in 0..a.files.len() {
+        for name in a.files[n].links.keys_view() {
+            let .Some(to) = a.files[n].links.lookup(name) else { continue }
+            let known = by.remove(to.to_u64()) ?? []
+            known.push(n)
+            by.insert(to.to_u64(), move known)
+        }
+    }
+    let queue: Vec<u64> = [i]
+    let seen: Set<u64> = Set.new()
+    let _ = seen.insert(i)
+    let next: u64 = 0
+    while next < queue.len() {
+        for n in by.lookup(queue[next]) ?? [] { if seen.insert(n) { queue.push(n) } }
+        next += 1
+    }
+    queue.sort()
+    queue
+}
+
+/// Whether an editor that asks for actions of the kind `asked` gets those of the kind `ours`: a kind has all below it.
+fn is_asked(asked: str, ours: str) -> bool { asked == "" || asked == ours || ours.starts_with("$asked.") }
+
+const FIX_ALL: str = "source.fixAll.bloodmoon"
+
+/// The action that gives `p` the text `now`.
+fn fix_all(p: Paper, now: str, names_versions: bool) -> str {
+    "{\"title\":\"Fix all auto-fixable Bloodmoon problems\",\"kind\":${quoted(FIX_ALL)},\"edit\":{${edits_json(p, p.text, changes_of(p.text, now), names_versions)}}}"
+}
+
+test "a kind of action has those below it" {
+    assert is_asked("", FIX_ALL) && is_asked("source", FIX_ALL) && is_asked("source.fixAll", FIX_ALL) && is_asked(FIX_ALL, FIX_ALL)
+    assert !is_asked("source.fix", FIX_ALL) && !is_asked("source.fixAll.eslint", FIX_ALL) && !is_asked("quickfix", FIX_ALL) && !is_asked("source.organizeImports", "quickfix")
+}
