@@ -198,24 +198,19 @@ end
 -- 2899, 3125: `continue` in a `switch` in a loop.
 local function goes_on(list)
 	for _, n in list do
-		repeat
-			if n == 0 then
+		if n == 0 then
+			continue
+		elseif n == 1 then
+			if num() > 1 then
 				continue
 			end
-			if n == 1 then
-				if num() > 1 then
-					continue
-				end
-				break
-			end
+		else
 			local _exp = num()
-			repeat
-				if _exp == 5 then
-					continue
-				end
-			until true
+			if _exp == 5 then
+				continue
+			end
 			print(n)
-		until true
+		end
 		print("after")
 	end
 	do
@@ -231,12 +226,11 @@ local function goes_on(list)
 			if not (i < 3) then
 				break
 			end
-			repeat
-				if i == 1 then
-					i += 1
-					continue
-				end
-			until true
+			if i == 1 then
+				i += 1
+				_i = i
+				continue
+			end
 			print(i)
 			_i = i
 		end
@@ -244,11 +238,9 @@ local function goes_on(list)
 	local left = 3
 	while left > 0 do
 		left -= 1
-		repeat
-			if left == 1 then
-				continue
-			end
-		until true
+		if left == 1 then
+			continue
+		end
 		print(left)
 	end
 	repeat
@@ -262,17 +254,16 @@ local function goes_on(list)
 		end
 	until not (left < 3)
 	for _, n in list do
-		TS.try(function()
-			repeat
-				if n == 1 then
-					continue
-				end
-				if n == 2 then
-					break
-				end
-			until true
+		local _exitType, _returns = TS.try(function()
+			if n == 1 then
+				return TS.TRY_CONTINUE
+			elseif n == 2 then
+			end
 			print(n)
 		end, function() end)
+		if _exitType then
+			continue
+		end
 	end
 end
 -- 2900: what is switched over is worked out once.

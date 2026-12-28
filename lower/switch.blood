@@ -34,7 +34,7 @@ priv fn Lower.stays(l: Lower, a: syntax.Ast, subject: u32, cases: Vec<u32>) -> b
         for s in stmts {
             if declares(a, s, name) { return false }
         }
-        if cond is .Some(label) && !(a.nodes[a.skip_down(label)].data is .Str(_) | .TplText(_) | .Num(_) | .True | .False) { return false }
+        if cond is .Some(label) && !is_plain_label(a, label) { return false }
     }
     true
 }
@@ -65,6 +65,11 @@ pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stm
     let value = l.expr(a, mut out, expr)
     let kept = l.might_change(a, value, .Some(expr)) && !(value.is_id() && l.stays(a, a.skip_down(expr), cases))
     let subject = if kept { l.keep(mut out, move value, "exp") } else { l.keep_if_complex(mut out, move value, "exp") }
+    let id = a.parent(expr)
+    if l.is_chain(a, id, cases) {
+        l.chain_of_cases(a, mut out, mut done, id, subject, cases)
+        return
+    }
     let fell = l.temp("fallthrough")
     let needs_flag = false
     let falls_in = false
@@ -106,5 +111,5 @@ pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stm
     let whole: Vec<luau.Stmt> = []
     if needs_flag { whole.push(.Local { names: [fell.clone()], values: [.False] }) }
     whole.append_move(move code)
-    done.push(.Repeat { body: move whole, cond: .True })
+    l.close_switch(a, mut done, id, move whole)
 }

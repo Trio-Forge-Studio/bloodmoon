@@ -66,10 +66,6 @@ for (let i = 0; i < 9; i++) {
 		run(() => print(i));
 		continue;
 	}
-	switch (i) {
-		case 99:
-			continue;
-	}
 	for (const x of list) {
 		if (x > i) continue;
 	}

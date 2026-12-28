@@ -91,17 +91,13 @@ local function i(s, o)
 	s = "x"
 	o.a = "y"
 	o.b.c = 1
-	for _, x in { 1, 2 } do
+	for _, x in { 1, 2, 8 } do
 		if x > 1 then
-			repeat
-				if x == 8 then
-					s = nil
-					continue
-				end
-				if x == 9 then
-					break
-				end
-			until true
+			if x == 8 then
+				s = nil
+				continue
+			elseif x == 9 then
+			end
 		end
 		local _value = o.a
 		if _value ~= "" and _value then
