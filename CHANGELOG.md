@@ -22,11 +22,23 @@
 
 #### Types and errors
 
+#### Builds, `--watch` and the command line
+
+- **A build after an edit could leave old Luau in a file that you did not edit** when a `delete` whose value is kept, `const gone = delete object.key;`, came,
+  went or changed and `object.key` was exported below it. With 0.1.0-alpha.10 and before, delete `out/` once after such an edit.
+- **A build after an edit could miss an error, or leave old Luau, in a file that you did not edit** when the edit gave a function a variable of its
+  own with the name of one around it, such as `let x = 0;`, or took that away. With 0.1.0-alpha.10 and before, delete `out/` once after such an
+  edit.
+- **With `noUnusedLocals`, a build after an edit could be wrong about a private member that only another file reads**, by `object["name"]`. When
+  that file no longer read it, nothing said that it is unused now. And with Flamework, in watch mode or with `"incremental": true`, an edit of the
+  class stopped the build with TS6133, though the other file still read it. Delete `out/` once to get out of that with an older version.
 - **A build could fill the memory and never end**, where a list holds a function with a property, `step.order = 1`, and is used above that line, as in
   `[step].map(s => s())`. An object with a getter could do the same beside a type error. The build ends now. A function with a property still stops the
   script in Roblox, which has no such functions. 0.1.0-alpha.1 to 0.1.0-alpha.10 have this fault.
 
-#### Builds, `--watch` and the command line
+#### The linter and the editor
+
+### Faster
 
 #### The linter and the editor
 
@@ -56,7 +68,8 @@ On Windows, use Git Bash. `diff` shows every line of Luau that is different now.
 
 **If you wrote `list[i + 1]` because `list[i]` gave the wrong element, take the `+ 1` out.** This is so for a list whose type is an `Omit`, a `Pick` or
 a mapped type of your own with `as` over an array or a tuple, such as `Omit<number[], "push">`, and for an interface that extends one. In what
-`diff` shows, the index of such a list is one higher than before: `list[i + 2]` where you wrote `list[i + 1]`.
+`diff` shows, the index of such a list is one higher than before: `list[i + 2]` where you wrote `list[i + 1]`. Keep the `+ 1` if the type leaves
+out a method that `ReadonlyArray` has, such as `Omit<number[], "join">`: that is still wrong.
 
 If your game saved a list that such code wrote to, its values can stand one place too low. Look at an old save.
 
@@ -149,7 +162,7 @@ build tells you where: `return await` of something that cannot be awaited, and `
 - **`list[i]` is the right element where the type of `list` is made from that of an array**: an `Omit`, a `Pick` or a mapped type of your own
   with `as` over an array or a tuple, such as `Omit<number[], "push">`, and an interface that extends one. It read and wrote one place too
   low, without an error: `list[0]` was `undefined`. All versions since 0.1.0-alpha.1 have this. **If you wrote `list[i + 1]` to get the
-  right one, take the `+ 1` out.** A list that such code wrote to and that your game saved can have its values one place too low.
+  right one, take the `+ 1` out**, with the exception under "Before you update". A list that such code wrote to and that your game saved can have its values one place too low.
   `for (const x of list)` and `[...list]` over such a list were refused, and now compile. `{ ...list, 0: x }` is an error now, and so is
   `{ ...list, ...{ 0: x } }`: they put the `x` in the wrong place.
 - **`Promise.all` takes values that are no promises**, as its type says and as in JavaScript: `Promise.all([load(), 5])`. It stopped with
