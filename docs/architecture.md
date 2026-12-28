@@ -80,7 +80,8 @@ told the same way. Run both when you make the lowering or the checker remember s
 one file to the next.
 
 `node golden/dealt.mjs EXE` looks for the same in more ways: it deals the files of the fixtures, of
-roblox-ts's tests and of the refused cases to two, three or four groups at random, with `--deal SEED`, an
+roblox-ts's tests and of the refused cases to two, three or four groups at random, and puts their trees
+in the program in an order of chance too, with `--deal SEED`, an
 option that nothing else uses and `--help` does not name. What it prints of a difference has the
 number that brings it back. GitHub deals in the same few ways for every pull request; before a release, run it
 with `--seed new`.
@@ -206,6 +207,7 @@ do for the next one, and to say the same.
 
 `node golden/rebuild.mjs ./bloodmoon.exe` holds that such a build leaves what a full one does, after
 random edits to the projects of `golden/projects`. Run it when you change `project/`.
+Some of the edits write files of their own, whose types come from a body that another file hangs on: `golden/shown.mjs` has them.
 `node golden/edits.mjs ./bloodmoon.exe` edits a made-up project with Flamework at random and compares
 with what stock roblox-ts leaves after the same edits. Both take `--watch`, `--seed` and `--steps`.
 
@@ -328,7 +330,8 @@ purpose have a rule in `docs/support.md`. Where our copy of 6.0.3 is changed to 
 | `golden/typescript-theirs.txt` | `node golden/typescript.mjs --save` |
 | `golden/lint/` | `node oracle-lint/refresh.mjs NAME` |
 
-`node golden/refresh.mjs` without a NAME makes the first two and the whole projects anew.
+`node golden/refresh.mjs` without a NAME makes the first two and the whole projects anew. The projects take more than three hours:
+`node golden/parts.mjs 1 3` makes one of three parts, and GitHub does all three once a day (`typescript-7.yml`).
 
 **Which script asks whom:**
 
