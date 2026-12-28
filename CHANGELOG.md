@@ -69,7 +69,6 @@ editor.
 
 - **A build after an edit could leave an old call in a file that you did not edit**, `each.onInit()` where `each:onInit()` is right.
   0.1.0-alpha.6 to 0.1.0-alpha.9 have this fault.
-- `"ignoreDeprecations": "6.0"` in `tsconfig.json` is no longer refused with TS5103. An editor with TypeScript 6 or later asks you to write it.
 - `x++` on the variable of a `for…of`, in a function inside the loop, is no longer refused with TS2454.
 - With `"declaration": true`, an `import Id = T.Id` for a namespace that contains only types and is not exported no longer leaves a name in
   the `.d.ts` file that it does not declare.
@@ -89,6 +88,7 @@ editor.
 - The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
 - With Flamework, a build could keep guards that no longer fit after an update of the packages: when npm gave Flamework an `@rbxts/t` of its
   own, or another file began to hold the types of `@rbxts/t`. Now it makes the files again. With an older version, delete `out/` once.
+- `"ignoreDeprecations": "6.0"` in `tsconfig.json` is no longer refused with TS5103. An editor with TypeScript 6 or later asks you to write it.
 - A `ClockTime` that you remove from the project while `bloodmoon serve` runs goes back to 14 in Studio, its default. It
   stayed as it was.
 - `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
