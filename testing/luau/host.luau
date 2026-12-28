@@ -66,6 +66,13 @@ end
 -- Compiled when it is first asked for, and once, though every spec file loads its modules anew.
 local compiled: { [Source]: any } = {}
 
+-- With `job.coverage`: how often each line of a file ran, by its path, and the functions of the spec that runs.
+local counts: { [string]: { [number]: number } } = {}
+local loaded: { { any } } = {}
+local function is_counted(source: Source): boolean
+	return job.coverage and type(source) == "string" and string.sub(source, 1, #job.coverage) == job.coverage
+end
+
 local function place_of(path: string): spec.Place
 	local output: { any } = {}
 	local world = make_world({
@@ -157,10 +164,14 @@ local function place_of(path: string): spec.Place
 				error(`cannot read {if type(source) == "string" then source else tree.code}`, 0)
 			end
 			-- On the first line, so that every line keeps its number.
-			compiled[source] = compiled[source] or machine.compile("local script = ...; " .. text)
+			compiled[source] = compiled[source] or machine.compile("local script = ...; " .. text, is_counted(source))
 			local run, why = machine.load(compiled[source], "=" .. name, env)
 			if not run then
 				failure.raise(why, nil, nil, string.match(why, "^(.-:%d+): ") or `{name}:1`)
+			end
+			if is_counted(source) then
+				counts[source] = counts[source] or {}
+				table.insert(loaded, { run, counts[source] })
 			end
 			return run
 		end,
@@ -171,4 +182,17 @@ end
 
 for _, path in job.specs do
 	spec.run(place_of(path), job, path)
+	for _, one in loaded do
+		machine.counts(one[1], one[2])
+	end
+	table.clear(loaded)
+end
+if job.coverage then
+	for path, lines in counts do
+		local told = {}
+		for line, count in lines do
+			table.insert(told, { line, count })
+		end
+		machine.tell(json.encode({ kind = "coverage", file = path, lines = told }) .. "\n")
+	end
 end
