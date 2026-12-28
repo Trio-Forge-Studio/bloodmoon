@@ -82,6 +82,12 @@ editor.
   load. roblox-ts ended without an answer there.
 - **A `continue` in a `do` with a test that does something**, such as `do { … } while (n++ < 3)`, makes that test. As with roblox-ts, Roblox did not
   load such a script, or the step was left out.
+- **A conditional type on a function without a written return type is right inside a generic function.** With `const get = () => y`,
+  where `y` is a `T`, `typeof get extends () => string ? string : number` was `number` for every `T`. Without an error, two such strings
+  were then added with `+` in place of `..`, which fails in the game. The same goes for a method that gives `this.y` and for `typeof C` of
+  a class in such a function, and `Extract<typeof get, () => string>` could not be called. In an older version, write the return type:
+  `const get = (): T => y`. That does not help with `typeof C`.
+  0.1.0-alpha.3 to 0.1.0-alpha.9 have this fault.
 - **A `continue` in a `switch` goes on with the loop.** It only left the `switch`, without an error and as with roblox-ts, so the code behind the
   `switch` ran all the same. Where nothing stands behind it, the Luau is the same as before.
 - **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
