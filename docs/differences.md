@@ -11,14 +11,15 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 
 | Name | What | JavaScript | Bloodmoon | Why | Test |
 |---|---|---|---|---|---|
-| `number-keys` | `16` and `"16"` as keys | One key | Two keys | They are two in Luau, and to ask at each access costs time | `keys_cooked`, `miscompiled_keys` |
+| `number-keys` | `16` and `"16"` as keys | One key | Two keys | They are two in Luau, and to ask at each access costs time | `keys_cooked`, `miscompiled_keys`, `effects_assign` |
 | `no-order` | `Map`, `Set` and the keys of an object | In the order they were put in | In no order | They are plain Luau tables, which is what makes them fast | `differs_no_order` |
 | `text-in-bytes` | The length and the places of text | Counted in UTF-16 units | Counted in bytes | Text is Luau's own string | `differs_text_in_bytes` |
+| `no-error-when-early` | A `let`, a `const` or a class that is read before its line | An error | `undefined`, and the program goes on | To ask at each read whether the line was reached costs time. TypeScript refuses the plain cases | `differs_no_error_when_early`, `upstream_switch` |
 | `half-characters` | Half of a character, `"\uD83D"` | Is kept | Becomes U+FFFD | A Luau file is UTF-8, which can't hold it | `half_characters` |
 | `floored-remainder` | `%` with a negative number | `-7 % 3` is `-1` | `2` | It is Luau's own operator | `differs_floored_remainder` |
 | `unsigned-bits` | The bits of a number, with a negative result | `~0` is `-1` | `4294967295` | They are the functions of `bit32` | `differs_unsigned_bits` |
-| `no-nan-from-undefined` | Arithmetic with `undefined`, `list[9] + 1`, and joining it to a text, `texts[9] + "b"` | `NaN`, and `"undefinedb"` | An error | Luau has no such sum | `differs_no_nan_from_undefined`, `order` |
-| `several-values` | `LuaTuple` | An array | Several values | It is there for the functions of Luau that give several | `differs_several_values`, `tuples_open` |
+| `no-nan-from-undefined` | Arithmetic with `undefined`, `list[9] + 1`, and joining it to a text, `texts[9] + "b"` | `NaN`, and `"undefinedb"` | An error | Luau has no such sum | `differs_no_nan_from_undefined`, `order`, `effects_other` |
+| `several-values` | `LuaTuple` | An array | Several values | It is there for the functions of Luau that give several | `differs_several_values`, `tuples_open`, `tuples_order` |
 | `promises-at-once` | What waits for a promise that has its value | Runs after the code that is running | Runs at once | The promises are those of roblox-lua-promise, which can also be cancelled | `differs_promises_at_once` |
 | `decorator-gets-class` | The decorator of a member | Is given the prototype | Is given the class | A class is one table | `classes_decorated_exports` |
 | `short-descriptor` | The descriptor it is given | Has four fields | Has `value` | Luau's tables have no such settings | `fuzz_loops` |
@@ -38,24 +39,26 @@ Without an error in the game:
 | `lost-this` | A function that is put into a field gets no `this`: inside a class it reads the `this` of that class, elsewhere it stops with an error | `miscompiled_this`, `functions_this` |
 | `lost-exports` | An export is missing or keeps an old value, such as an exported `let` under two names | `miscompiled_exports`, `exports_let`, `tuples_order`, `namespaces_exports_lost`, `import_alias_rivals`, `upstream_exports`, `namespaces_exports` |
 | `component-as-text` | `<_Host />` and `<é />` are taken for elements of Roblox | `jsx_elements`, `jsx_letters` |
-| `lost-try-return` | A function that a `try` or its `catch` returns as it stands, `return () => n`, doesn't come back: the caller gets nothing. With anything around it, `return { f: () => n }`, it does | `miscompiled_try_return` |
-| `default-not-last` | No clause below a `default` is reached, and the `default` doesn't fall into the next one | `miscompiled_default` |
+| `lost-try-return` | A function that a `try` or its `catch` returns as it stands, `return () => n`, doesn't come back: the caller gets nothing. With anything around it, `return { f: () => n }`, it does | `miscompiled_try_return`, `fuzz_places`, `upstream_try` |
+| `default-not-last` | No clause below a `default` is reached, and the `default` doesn't fall into the next one | `miscompiled_default`, `upstream_switch` |
+| `continue-in-switch` | `continue` in a `switch` only leaves the `switch`: what stands after it in the loop still runs | `miscompiled_switch_continue`, `upstream_switch` |
+| `case-scope` | A `case` doesn't see what another `case` declares. A function, a class or an enum stops with an error. A variable that a function reads before its line, or that has the name of what is switched over or of one outside, is taken for another one, without a word | `miscompiled_switch_variables`, `miscompiled_switch`, `upstream_switch` |
 | `loop-head-closure` | A function in the head of a `for` reads a variable that the head declares after it, and finds nothing | `miscompiled_loop_heads` |
 | `array-like-from-0` | `like[0]` of an `ArrayLike` gives nothing, and `like[1]` what stands first | `miscompiled_array_like`, `collections_arrays` |
 | `enum-member-name` | A member of an enum under its bare name, `B = f(A)`, is nothing where the value is worked out when the program runs | `miscompiled_enum_members`, `enums_more` |
-| `target-twice` | `(f().n)++`, with the target in parentheses and its value used, calls `f` twice. So do `++(f().n)` and `--` | `miscompiled_target_twice` |
+| `target-twice` | `(f().n)++`, with the target in parentheses and its value used, calls `f` twice. So do `++(f().n)` and `--` | `miscompiled_target_twice`, `effects_assign` |
 
 With an error in the game:
 
 | Name | What | Test |
 |---|---|---|
-| `case-scope` | A `case` doesn't see the functions, classes and enums of another `case` | `miscompiled_switch` |
 | `const-enum-value` | A method called on a member of a `const enum` | `miscompiled_enums`, `enums_more` |
 | `macro-behind-cast` | `typeIs`, `typeOf` and `identity` behind a cast | `miscompiled_macros`, `fuzz_casts` |
 | `exported-too-early` | A name that is exported before it has a value | `miscompiled_namespaces` |
 | `type-only-namespace` | `import T = N.T`, where `N` has only types | `miscompiled_type_alias` |
 | `function-properties` | A function with properties, `f.held = 1` | `miscompiled_function_properties`, `added_assertions`, `classes_and_functions`, `expando`, `late_expando`, `namespaces_function_props` |
-| `promise-all-values` | `Promise.all` of a list in which something is no promise | `miscompiled_promise_all` |
+| `spread-of-no-table` | `{ ...(a \|\| b) }` where the value is a number, a text or `true` | `miscompiled_spread`, `fuzz_wanted` |
+| `promise-all-values` | `Promise.all` of a list in which something is no promise | `miscompiled_promise_all`, `async_all` |
 | `optional-join` | `list?.join()` where the list holds neither text nor numbers | `miscompiled_optional_join`, `fuzz_values` |
 | `declared-below` | What is used above its `declare function` | `miscompiled_declared_below` |
 | `called-above` | A function called above its line | `miscompiled_early`, `async_functions`, `exports_function`, `more`, `tuple_checks` |

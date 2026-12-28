@@ -13,7 +13,8 @@
 // `{ "given": { name: value }, "calls": [[export, ...arguments]] }`, each a run of its own. Or it
 // says why the fixture cannot be compared: `{ "skip": "why" }`. In a run, `"differs": { line: why }`
 // lets one line of the output, or the export of that name, differ, and `"without": "why"` says
-// which calls were left out.
+// which calls were left out. `"exports": false` lists only what the calls print, for a run in which a line too
+// many would move the exports too; another run of the fixture lists them.
 // `{ "$fn": [a, b] }` is a function that answers `a`, then `b`, then `a`, and prints its calls.
 // With `"with": { name: value }` it holds values too, as a function of a namespace does.
 // `{ "$later": true }` is one that keeps the functions it is given, and calls them when the file has
@@ -147,8 +148,8 @@ for (const [i, { name, run }] of jobs.entries()) {
 	// Lune writes an empty list as `{}`.
 	const made = Array.isArray(said[i]) ? said[i] : [];
 	printed += wanted.length;
-	const at = wanted.findIndex((line, j) => line !== made[j] && !run.differs?.[j + 1]);
-	const where = at < 0 && made.length > wanted.length ? wanted.length : at;
+	const longest = wanted.length < made.length ? made : wanted;
+	const where = longest.findIndex((_, j) => wanted[j] !== made[j] && !run.differs?.[j + 1]);
 	const missing = wanted.concat(made).find(line => line.startsWith("error: ") && /is not defined/.test(line));
 	const same = Object.keys(run.differs ?? {}).filter(line => (+line ? wanted[line - 1] === made[line - 1] : false));
 	if (same.length > 0) console.log(`${name}: line ${same.join(", ")} no longer differs`);

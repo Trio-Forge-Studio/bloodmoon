@@ -240,7 +240,7 @@
 
 	// What a call or an export of a promise says is what it gives.
 	return async code => {
-		const { given = {}, calls = [], differs = {}, whole } = JSON.parse(__run);
+		const { given = {}, calls = [], differs = {}, exports: listed = true, whole } = JSON.parse(__run);
 		for (const [name, v] of Object.entries(given)) globalThis[name] = make(v, name);
 		const module = { exports: {} };
 		try {
@@ -258,6 +258,7 @@
 					__print(`${name} threw ${show(e?.message ?? e)}`);
 				}
 			}
+			if (!listed) return;
 			if (whole) return __print(`export =: ${show(exports)}`);
 			for (const name of Object.keys(exports).sort()) {
 				if (exports[name] !== undefined && !(name in differs)) __print(`export ${name}: ${show(exports[name])}`);
