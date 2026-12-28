@@ -18,7 +18,7 @@ pub struct Past {
     pub globals: Map<str, str> = Map.new()
     /// By file that others add to with `declare module`: what tells those from what they were.
     pub added: Map<str, str> = Map.new()
-    /// The files whose order the Luau of any file may hang on.
+    /// The files whose order the Luau of any file may hang on, and what they read of each other's private members. See [[pairs_of]].
     pub pairs: Set<(str, str)> = Set.new()
     /// For a project that goes onward: the files that every file sees something of, in the order of the program. That tells which overload
     /// and which declaration of a name comes first.
@@ -231,8 +231,8 @@ priv fn tell_resolver(r: rojo.Resolver, mut out: std.bytes.Bytes) {
 }
 
 /// The files to compile that differ from those of `old`, and those that import, in however many
-/// steps, one that shows something else. Those at `alike` are taken to show the same: only where a walk ends that began at
-/// another file does that tell nothing. Nothing when that is not known.
+/// steps, one that shows something else. With them the files that read private members of theirs. Those at `alike` are taken to show
+/// the same: only where a walk ends that began at another file does that tell nothing. Nothing when that is not known.
 pub fn Past.reached(now: Past, old: Past, p: Program, alike: Set<u64>) -> Option<Set<u64>> {
     if now.world != old.world || p.ast.problems.len() > 0 || is_turned(old.pairs, p) { return .None }
     let importers: Vec<Vec<u64>> = [[] for _ in p.ast.files]
@@ -265,6 +265,7 @@ pub fn Past.reached(now: Past, old: Past, p: Program, alike: Set<u64>) -> Option
         out.insert(i)
         next.append_copy(importers[i])
     }
+    add_readers(old.pairs, p.ast, mut out)
     .Some(out)
 }
 
@@ -378,7 +379,7 @@ priv fn Held.remake_from(mut held: Held, old: Past, now: Past, p: Program, route
     let pairs = old.pairs.clone()
     if anew.len() > 0 {
         let checker = check_timed(p.ast, anew, false, w)
-        if checker.diags.len() > 0 { return .None }
+        if checker.diags.len() > 0 || has_lost(old.pairs, pairs_of(checker, p.ast), p.ast, reached) { return .None }
         let targets = Targets {}
         for n in 0..made.len() {
             let i = made[n].file
