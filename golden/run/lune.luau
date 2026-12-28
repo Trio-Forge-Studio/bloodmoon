@@ -280,6 +280,9 @@ local function run(job: any): { string }
 				say(`{call[1]}: {show(answers[2])}`)
 			end
 		end
+		if job.run.exports == false then
+			return
+		end
 		if job.run.whole then
 			say(`export =: {show(exports)}`)
 			return
