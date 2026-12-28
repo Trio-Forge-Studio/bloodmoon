@@ -80,7 +80,8 @@ told the same way. Run both when you make the lowering or the checker remember s
 one file to the next.
 
 `node golden/dealt.mjs EXE` looks for the same in more ways: it deals the files of the fixtures, of
-roblox-ts's tests and of the refused cases to two, three or four groups at random, with `--deal SEED`, an
+roblox-ts's tests and of the refused cases to two, three or four groups at random, and puts their trees
+in the program in an order of chance too, with `--deal SEED`, an
 option that nothing else uses and `--help` does not name. What it prints of a difference has the
 number that brings it back. GitHub deals in the same few ways for every pull request; before a release, run it
 with `--seed new`.
