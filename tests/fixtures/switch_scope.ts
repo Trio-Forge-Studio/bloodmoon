@@ -77,17 +77,17 @@ print("later", later(one), later(one + 1), later(one + 2));
 
 function hides(value: number) {
 	const key = value;
-	const seen = new Array<unknown>();
+	const seen = new Array<defined>();
 	switch (key) {
 		case 1:
-			let key: unknown = "inside";
+			let key: defined = "inside";
 			seen.push(key);
 		case 2:
-			key = "changed";
-			seen.push(key);
+			if (value === 1) key = "changed";
+			seen.push(value === 1 ? tostring(key) : "two");
 	}
 	seen.push(key);
-	return seen.map((v) => tostring(v)).join(" ");
+	return seen.join(" ");
 }
 print("hides", hides(one), hides(one + 1), hides(one + 2));
 
@@ -176,10 +176,10 @@ for (const n of [1, 2, 3]) {
 	print("chain", "after", n);
 }
 
-function nested(n: number) {
+function nested(n: number, m: number) {
 	switch (n) {
 		case 1:
-			switch (n + 1) {
+			switch (m) {
 				case 2:
 					return inner() + outer();
 				case 3:
@@ -194,7 +194,7 @@ function nested(n: number) {
 	}
 	return "";
 }
-print("nested", nested(one));
+print("nested", nested(one, 1), nested(one, 2), nested(one, 3), nested(one + 1, 1));
 
 function own(n: number) {
 	switch (n) {
