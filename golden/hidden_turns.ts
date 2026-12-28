@@ -25,7 +25,7 @@ export function number() {
 }
 export function branch() {
 	for (let i = 0; i < 6; i++) {
-		if (i === 1) {
+		if (i === 2) {
 			const i = "one";
 			print(i);
 			continue;
@@ -70,7 +70,7 @@ export function caught() {
 	for (let e = 0; e < 4; e++) {
 		e++;
 		try {
-			throw "text";
+			if (e > 1) throw "text";
 		} catch (e) {
 			print(e as string);
 			continue;

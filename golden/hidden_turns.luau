@@ -72,7 +72,7 @@ local function branch()
 			if not (i_2 < 6) then
 				break
 			end
-			if i_2 == 1 then
+			if i_2 == 2 then
 				local i = "one"
 				print(i)
 				_i = i_2
@@ -178,7 +178,9 @@ local function caught()
 			end
 			e_1 += 1
 			local _exitType, _returns = TS.try(function()
-				error("text")
+				if e_1 > 1 then
+					error("text")
+				end
 			end, function(e)
 				print(e)
 				return TS.TRY_CONTINUE
