@@ -1,10 +1,20 @@
 -- Run by `../ours.mjs`: puts a call `__ran(LINE);` where Luau of our own differs from stock roblox-ts's, so that a
 -- run tells whether it came there. A call that cannot stand before its line, which is then in the middle of a
--- statement, goes up to where the statement begins.
+-- statement or of a text, goes up to where the statement begins.
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
+
+-- Whether Luau loads `lines` with `what` as line `at`, which it leaves there if so.
+local function loads(lines: { string }, at: number, what: string): boolean
+	table.insert(lines, at, what)
+	if pcall(luau.compile, table.concat(lines, "\n")) then
+		return true
+	end
+	table.remove(lines, at)
+	return false
+end
 
 local from, to = process.args[1], process.args[2]
 local out = {}
@@ -16,11 +26,12 @@ for i, job in serde.decode("json", fs.readFile(from)) do
 	end)
 	for _, place in places do
 		for at = math.min(place, #lines), 1, -1 do
-			table.insert(lines, at, `__ran({place});`)
-			if pcall(luau.compile, table.concat(lines, "\n")) then
+			if loads(lines, at, "?") then
+				-- Only a text or a comment may hold that.
+				table.remove(lines, at)
+			elseif loads(lines, at, `__ran({place});`) then
 				break
 			end
-			table.remove(lines, at)
 		end
 	end
 	out[i] = table.concat(lines, "\n")
