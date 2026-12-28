@@ -1,8 +1,9 @@
 namespace check
 
 // Types that are no arrays by name, but whose values are lists. For roblox-ts that is what can go where a `ReadonlyArray` is
-// wanted, such as `Omit<number[], "push">`. `Omit<number[], "join">` can't, and holds a list all the same: what is made from the type
-// of a list, and still says what stands at a place, is one whatever it leaves out.
+// wanted, such as `Omit<number[], "push">`. `Omit<number[], "join">` can't, and holds a list all the same: what says what stands at a
+// place, and has a member left that only a list has, is one whatever it leaves out. `Pick<number[], number>` has none left, and an
+// object with numbers for keys goes there too.
 
 /// Notes for lowering which members of `ty`, or of its bound, are lists.
 pub fn Checker.note_list_like(mut c: Checker, a: syntax.Ast, ty: u32) {
@@ -32,13 +33,15 @@ priv fn Checker.holds_list_like(c: Checker, ty: u32) -> bool {
     if c.t.kinds[ty] is .Inter(items) { items.any { i => c.ops.list_like.contains(i) } } else { false }
 }
 
-/// Whether the mapped type `ty` goes over the members of a list and keeps its places: `Pick<number[], number>`.
+/// Whether the mapped type `ty` goes over the members of a list and keeps its places and one of its own members.
 priv fn Checker.is_made_of_list(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     let .Some(from) = c.mapped_from(a, ty) else { return false }
     if from == NEVER || c.t.is_any(from) { return false }
     c.note_list_like(a, from)
     if !c.t.parts(from).all({ p => c.is_list_part(p) }) { return false }
-    c.mapped_indexes(a, ty).any { i => i.key == NUM }
+    if !c.mapped_indexes(a, ty).any({ i => i.key == NUM }) { return false }
+    let left = c.mapped_props(a, ty, false)
+    left.any { p => c.is_own_of_list(a, p) }
 }
 
 /// Whether `part`, which `note_list_like` has seen, is a list.
@@ -47,31 +50,17 @@ priv fn Checker.is_list_part(c: Checker, part: u32) -> bool {
     if c.t.kinds[part] is .Inter(items) { items.any { i => c.is_list_part(i) } } else { false }
 }
 
-/// Whether an object with places has a member that `Array` or `ReadonlyArray` declares: `rest` of `const { size, ...rest } = list`.
+/// Whether an object with places has a member that only a list has: `rest` of `const { size, ...rest } = list`.
 priv fn Checker.has_part_of_list(c: Checker, a: syntax.Ast, shape: u32) -> bool {
     if c.t.shapes[shape].num_index is .None { return false }
-    c.t.shapes[shape].props.any { p => p.decl != 0 && c.is_of_list(a, a.parent(p.decl)) }
+    c.t.shapes[shape].props.any { p => c.is_own_of_list(a, p) }
 }
 
-priv fn Checker.is_of_list(c: Checker, a: syntax.Ast, node: u32) -> bool {
-    let .Interface { name, .. } = a.nodes[node].data else { return false }
-    c.is_lib(node) && a.text(name) is "Array" | "ReadonlyArray"
-}
-
-/// Notes what object literals with a number for a key are taken for: one that is taken for a list counts from 0, as no list does.
-pub fn Checker.note_wanted_list(mut c: Checker, a: syntax.Ast, id: u32) {
-    let .Object(props) = a.nodes[id].data else { return }
-    let .Some(want) = c.f.literal_want.lookup(id) else { return }
-    if props.any({ p => may_be_place(a, p) }) { c.note_list_like(a, want) }
-}
-
-/// Whether the member `p` of an object literal can bring a number for a key.
-priv fn may_be_place(a: syntax.Ast, p: u32) -> bool {
-    match a.nodes[p].data {
-        .Prop { key, .. } | .MethodDef { key, .. } => !(a.nodes[key].data is .Ident(_))
-        .Spread(_) => true
-        _ => false
-    }
+/// Whether `Array` or `ReadonlyArray` declares the member `p`, and it has to be there. `size` is one of `ArrayLike`.
+priv fn Checker.is_own_of_list(c: Checker, a: syntax.Ast, p: Prop) -> bool {
+    if p.decl == 0 || p.opt || !c.is_lib(p.decl) { return false }
+    let .Interface { name, .. } = a.nodes[a.parent(p.decl)].data else { return false }
+    a.text(name) is "Array" | "ReadonlyArray"
 }
 
 priv fn Checker.has_all_of_lists(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {

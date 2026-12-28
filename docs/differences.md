@@ -46,7 +46,7 @@ Without an error in the game:
 | `generator-not-closed` | A generator that is not gone through to its end stays where it was: what its `finally` holds never runs. So it is after a `break`, a `return` or an error in a loop, and after an array pattern | `generator_not_closed` |
 | `case-scope` | A `case` doesn't see what another `case` declares. A function, a class or an enum stops with an error. A variable that a function reads before its line, or that has the name of what is switched over or of one outside, is taken for another one, without a word | `miscompiled_switch_variables`, `miscompiled_switch`, `upstream_switch` |
 | `macro-as-value` | A method that Luau writes out, taken behind a cast and not called, `list.push as unknown`, is nothing. Without the cast it doesn't build | `fuzz_casts` |
-| `array-like-from-0` | `like[0]` of an `ArrayLike` gives nothing, and `like[1]` what stands first | `miscompiled_array_like`, `collections_arrays` |
+| `array-like-from-0` | `like[0]` of an `ArrayLike` gives nothing, and `like[1]` what stands first. So it is with a list behind `Pick<number[], number>`, which has nothing left that only a list has. `Pick<number[], number \| "isEmpty">` is right | `miscompiled_array_like`, `collections_arrays` |
 | `enum-member-name` | A member of an enum under its bare name, `B = f(A)`, is nothing where the value is worked out when the program runs | `miscompiled_enum_members`, `enums_more` |
 | `target-twice` | `(f().n)++`, with the target in parentheses and its value used, calls `f` twice. So do `++(f().n)` and `--` | `miscompiled_target_twice`, `effects_assign` |
 
