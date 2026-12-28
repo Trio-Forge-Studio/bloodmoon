@@ -1,22 +1,24 @@
 # Bloodmoon for VS Code
 
-Linting and formatting for [roblox-ts](https://roblox-ts.com) projects, by [Bloodmoon](https://bloodmoon-rbx.dev), a compiler
-from TypeScript to Luau.
+Write TypeScript for Roblox, and see what is wrong before you build. This extension lints and formats
+[roblox-ts](https://roblox-ts.com) projects with [Bloodmoon](https://bloodmoon-rbx.dev), a compiler from TypeScript to Luau.
 
-- **Problems while you type.** What `bloodmoon lint` finds is underlined in the editor and listed in the Problems view, with the
-  rules and settings of your `bloodmoon.json`.
-- **What a build refuses.** What roblox-ts cannot compile and what Bloodmoon does not support yet, without a build. In a project
-  with Flamework or another transformer, a few of these show only in a build.
-- **Quick fixes.** The light bulb offers the fix of a problem. If you want, saving a file fixes all that can be fixed.
-- **Formatting.** What `bloodmoon fmt` writes, with the Prettier settings of your project.
-- **The Luau beside your TypeScript.** The button at the top right of a TypeScript file, or the command **Show Luau Beside**, shows
-  what a build writes for the file. It changes while you type. The lines that belong to the cursor are marked, on either side.
+![VS Code underlines a variable, and the light bulb offers to fix the problem or to disable the rule for this line](https://raw.githubusercontent.com/Trio-Forge-Studio/bloodmoon/HEAD/vscode/images/fix.webp)
 
-Type errors, hovers and completions still come from VS Code's own TypeScript. If it marks `moduleResolution` in your
-`tsconfig.json` as deprecated, VS Code uses a newer TypeScript than your project: run **TypeScript: Select TypeScript Version**
-with a TypeScript file open, and choose **Use Workspace Version**.
+- **Problems while you type.** The extension underlines what `bloodmoon lint` finds, with the rules and settings of your
+  `bloodmoon.json`. That is the recommended rules of ESLint, typescript-eslint and roblox-ts, and some of our own about Roblox.
+- **What a build refuses.** Code that roblox-ts cannot compile, or that Bloodmoon does not support yet, is an error in the editor.
+  In a project with Flamework or another transformer, a few of these show only in a build.
+- **Fixes.** The light bulb fixes one problem. If you want, saving a file fixes all that can be fixed.
+- **Formatting.** You get what `bloodmoon fmt` writes, with the Prettier settings of your project.
+- **The Luau beside your TypeScript.** Click the button at the top right of a TypeScript file, or run **Show Luau Beside**. You see what a build
+  writes for the file, and it changes while you type. The extension marks the lines that belong to the cursor, on either side.
 
-This extension is a preview, as Bloodmoon is.
+![A TypeScript file and its Luau side by side, with the lines of the statement at the cursor marked](https://raw.githubusercontent.com/Trio-Forge-Studio/bloodmoon/HEAD/vscode/images/luau.webp)
+
+Type errors, hovers and completions still come from VS Code's own TypeScript.
+
+Bloodmoon is a prototype, and this extension is a preview.
 
 ## Install
 
@@ -72,7 +74,7 @@ If your settings already have `"source.fixAll": "explicit"`, that includes Blood
 
 ## Lint
 
-Rules, options and comments that turn a rule off are described on the page about [linting](https://bloodmoon-rbx.dev/docs/commands/lint/).
+The page about [linting](https://bloodmoon-rbx.dev/docs/commands/lint/) has every rule, its options and the comments that turn it off.
 If you also use the ESLint extension, a problem that both find is shown twice. You can turn either of them off.
 
 ## Settings
@@ -92,6 +94,11 @@ Plug'n'Play, where there is no `node_modules`.
 - **Bloodmoon: Show Luau Beside**
 - **Bloodmoon: Restart Server**
 - **Bloodmoon: Show Output**
+
+## TypeScript version
+
+If VS Code marks `moduleResolution` in your `tsconfig.json` as deprecated, it uses a newer TypeScript than your project. Run
+**TypeScript: Select TypeScript Version** with a TypeScript file open, and choose **Use Workspace Version**.
 
 ## When something is wrong
 
