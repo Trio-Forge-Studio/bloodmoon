@@ -166,6 +166,30 @@ test "what hangs on the order of checking is said by a build of every file" {
     }
 }
 
+// `box["size"]` reads a private member, which is all that keeps its own file from saying that nothing does.
+test "whether a private member is read hangs on files that its own does not import" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let settings = "{ \"compilerOptions\": { ${OPTIONS.replace("\"strict\": true", "\"strict\": true, \"noUnusedLocals\": true")} } }"
+    let reads = "export class Box {\n\tprivate size = 1;\n\tshow(): void { print(this.size); }\n}\n"
+    let idle = "export class Box {\n\tprivate size = 1;\n\tshow(): void { print(1); }\n}\n"
+    let outside = "import { Box } from \"./a\";\nprint(new Box()[\"size\"]);\n"
+    let inside = "import { Box } from \"./a\";\nprint(new Box());\n"
+    let turns: Vec<Turn> = [
+        Turn { files: [("tsconfig.json", settings.clone()), ("src/a.ts", reads.clone()), ("src/b.ts", outside.clone()), ("src/c.ts", "export const c = 1;\n")], anew: 3, says: "" },
+        // Only the other file reads it now.
+        Turn { files: [("src/a.ts", idle.clone())], anew: 3, says: "" },
+        // Neither does.
+        Turn { files: [("src/b.ts", inside.clone())], anew: 3, says: "src/a.ts:2:10: error TS6133" },
+        Turn { files: [("src/a.ts", reads.clone())], anew: 3, says: "" },
+        // Nobody reads it from outside, so its own file tells.
+        Turn { files: [("src/a.ts", idle.clone())], anew: 1, says: "src/a.ts:2:10: error TS6133" }
+    ]
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        assert go_through(turns, shared, "1", false)? == ""
+    }
+}
+
 test "an error is said without a tree of the files it does not reach" {
     let shared = provide { std.sys.Host } { installed()? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
