@@ -3,15 +3,26 @@ namespace lower
 // A class that extends nothing sets its fields before it works out what the parameters of its constructor start with, and before it
 // takes a pattern apart. roblox-ts does it after.
 
-/// Whether `set`, which sets the fields of the class `id`, has to run before `given`, which gives the parameters `params` their values.
-/// Where nobody can see the order, they stay as roblox-ts has them.
-pub fn Lower.fields_first(l: Lower, a: syntax.Ast, id: u32, params: Vec<u32>, set: Vec<luau.Stmt>, given: Vec<luau.Stmt>) -> bool {
+/// Whether `set`, which sets the fields of the class `id`, has to run before `given`, which gives the parameters of its constructor
+/// `func` their values. Where nobody can see the order, they stay as roblox-ts has them.
+pub fn Lower.fields_first(l: Lower, a: syntax.Ast, id: u32, func: u32, set: Vec<luau.Stmt>, given: Vec<luau.Stmt>) -> bool {
     let .Class { base: .None, members, .. } = a.nodes[id].data else { return false }
+    let .Func { params, .. } = a.nodes[func].data else { return false }
     // For such a target TypeScript itself moves the fields into the constructor.
     if check.sets_fields(a, id) { return false }
     // A field can read what `constructor(private speed: number)` sets, which code may rely on: `docs/differences.md`, `fields-see-properties`.
     if params.any({ p => a.nodes[p].data is .Param { is_prop: true, .. } }) && members.any({ m => starts_with_this(a, m) }) { return false }
-    !l.commute(l.field_effects(set), l.effects_of(given))
+    let giving = l.effects_of(given)
+    // No field sees a parameter, so giving it a value is nothing to them.
+    giving.reads = giving.reads.filter { key => !l.is_declared_in(a, key, func) }
+    giving.writes = giving.writes.filter { key => !l.is_declared_in(a, key, func) }
+    !l.commute(l.field_effects(set), giving)
+}
+
+/// Whether `key`, of a variable that `Effects` counts, is one of the program's that `func` declares.
+priv fn Lower.is_declared_in(l: Lower, a: syntax.Ast, key: u32, func: u32) -> bool {
+    if key.to_u64() >= l.c.b.syms.len() { return false }
+    l.c.b.syms[key].decls.any { d => a.within(d, func) }
 }
 
 /// Whether the value of the field `m` of an instance says `this`, be it in a function.
