@@ -15,9 +15,9 @@ export const freePort = () =>
 
 export class Served {
 	/** Runs `of` with `args`, in which `PORT` is a free port, in the folder `cwd`, and waits until it answers. */
-	static async start(of, args, cwd) {
+	static async start(of, args, cwd, port) {
 		const s = new this();
-		s.port = await freePort();
+		s.port = port ?? (await freePort());
 		s.said = "";
 		s.process = spawn(of, args.map(a => a.replace("PORT", s.port)), { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1" } });
 		for (const out of [s.process.stdout, s.process.stderr]) out.on("data", d => (s.said += d));
@@ -47,9 +47,9 @@ export class Served {
 		return this.raw(Buffer.concat([Buffer.from(`${method} ${at} HTTP/1.1\r\n${head.join("")}\r\n`), body ?? Buffer.alloc(0)]));
 	}
 
-	raw(bytes, wait = 5000) {
+	raw(bytes, wait = 5000, address = "127.0.0.1") {
 		return new Promise((done, fail) => {
-			const s = net.connect(this.port, "127.0.0.1");
+			const s = net.connect(this.port, address);
 			const got = [];
 			const finish = () => {
 				clearTimeout(late);

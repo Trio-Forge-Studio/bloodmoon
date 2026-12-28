@@ -33,6 +33,10 @@ return function(parts: any)
 		return #all()
 	end
 
+	function players.count(): number
+		return if service then number_of() else 0
+	end
+
 	local function local_player(): any
 		return own
 	end

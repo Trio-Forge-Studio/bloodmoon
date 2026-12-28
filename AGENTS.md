@@ -1,20 +1,59 @@
 # Working on Bloodmoon
 
-The goal is a complete replacement for roblox-ts written in Blood, then Flamework's
-transformer. The version to match is `roblox-ts@next`, pinned to 3.0.0-dev-d850993 (TypeScript
-5.9.3). Correct means what that stock roblox-ts does: the same Luau byte for byte, and the
-same programs refused. Read `docs/architecture.md` for the layout, and `blood guide` or
-the `blood` skill, if you have it, before writing Blood.
+Bloodmoon compiles TypeScript to Luau for Roblox, and has the tools around it. It is written in Blood. Read
+`docs/architecture.md` for the layout, and `blood guide` or the `blood` skill, if you have it, before writing Blood.
+
+## What is right
+
+Bloodmoon began as a copy of roblox-ts, and its bytes were the law. They no longer are.
+
+- **The Luau does what the TypeScript does as JavaScript**, but for a written list of differences: `docs/differences.md`. What
+  comes out otherwise and is not on that list is a fault, also where roblox-ts has it too.
+- **TypeScript says which programs have errors.** Beyond those, Bloodmoon refuses only what it can't write rightly in Luau, or
+  not yet. A type that is wrong is a fault wherever the Luau, or whether the program is taken, hangs on it. That a text, a code, a
+  place or the order of errors differs is no reason for work of its own.
+- **No crash, and no build that doesn't end**, whatever the program. The same program gives the same Luau, on one core and on
+  many, from nothing and after an edit.
+
+**What may change now, and what waits for a later version that may break code:**
+
+| Now | Waits |
+|---|---|
+| A repair: a program does what it says, and did not | A change for which people have to edit their code, their packages or their settings |
+| The same behavior, but faster or shorter, with times before and after | Other names, types or imports in what a program is written with |
+| A program that is right and was refused | A program refused that was taken, unless TypeScript refuses it or its Luau was wrong |
+
+- **A change of the Luau comes alone:** one cause for each pull request, a fixture that `golden/run.mjs` runs, the line in
+  `docs/differences.md`, and a line in `CHANGELOG.md`. If it is there for speed, also the times.
+- **Not before the fixtures can say so.** They still hold every byte to stock roblox-ts, and so do the checks. A fixture will be able to
+  have a Luau of our own, with its reason, once `golden/run.mjs` shows that it does what JavaScript does. Until that is on `main`,
+  only a repair of what roblox-ts has right can go in.
+- **Code that other people's games depend on goes on compiling as today:** Flamework's transformer, `@rbxts/react`, the packages of
+  `@rbxts`. Repair what comes out wrong there. Matching them more closely is no work any more.
+- What games save must stay readable. Where an order or a number ends up in saved data, say so in the pull request and the changelog.
+
+**What the comparisons with roblox-ts are for from now on:**
+
+| Check | What it says |
+|---|---|
+| `golden/run.mjs` | Whether the Luau is right. This one decides |
+| `blood test` over `golden/` | What a change changes. Each line that moves must be one you meant |
+| `golden/conformance.mjs` | roblox-ts's own tests hold their own expected values: they stay a test of what the Luau does |
+| `golden/typescript.mjs`, `golden/refused/` | Which programs are allowed. "Refused by us alone", "taken by us alone" and "a crash" count; other words do not |
+| `golden/public.mjs`, `benchmark/check.mjs` | A watch over real code: which files a change touches. Someone has to be able to say why |
+| `golden/dealt.mjs`, the builds after an edit | The same program, the same Luau. As strict as ever |
+| Where our Luau and stock's differ, and also print something else | One of the two is wrong. Look there first |
 
 From a later version on the target is TypeScript 7.1.2, with roblox-ts on TypeScript 6.0.3 beside it. Until
-the pin moves, 5.9.3 decides and its bytes count: write no code for 7.1 that changes what comes out
+the pin moves, 5.9.3 decides what is allowed: write no code for 7.1 that changes what comes out
 today. "TypeScript 7.1" in `docs/architecture.md` says who will be asked what, and `golden/pending-7.txt`
 which expected files will change.
 
 ## Rules
 
-- roblox-ts decides. Read its code in `oracle/roblox-ts/src/TSTransformer` and TypeScript's
-  behavior through the oracle. Never edit an expected file by hand; regenerate it.
+- What JavaScript does decides, and for types TypeScript. Ask them, do not go by what seems right. roblox-ts's code in
+  `oracle/roblox-ts/src/TSTransformer` says how it solved a thing, and often why.
+- Never edit an expected file by hand; regenerate it.
 - Never emit Luau that may be wrong. What is not supported yet is a located error.
 - Everything is Blood, except the scripts in `oracle/` and `golden/` that drive roblox-ts, and the extension
   for VS Code in `vscode/`, which `vscode/CONTRIBUTING.md` tells of.

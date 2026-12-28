@@ -2,6 +2,9 @@ namespace place.serve.own
 
 // What a plugin of ours is sent: the whole tree, or a change of it. `docs/studio.md` has the form.
 
+/// Two properties of `Lighting` that are the same clock.
+const CLOCK: [str; 2] = ["ClockTime", "TimeOfDay"]
+
 /// What is said of a node. Nothing means as before.
 priv struct Entry {
     id: u64
@@ -96,6 +99,12 @@ priv fn Packing.update(mut p: Packing, n: place.Node, all: Vec<place.serve.Updat
             // Defaults first: `TimeOfDay` that goes while `ClockTime` comes is the same clock.
             for g in u.properties { if g.value is .None { p.clear(mut e, mut load, n, g.name, stands_in, mut kit) } }
             for g in u.properties { if g.value is .Some(v) { p.put(mut e, mut load, n, place.Property { name: g.name.clone(), value: v.clone() }, stands_in, mut kit.data) } }
+            // Who has both and takes one away keeps the other.
+            if e.cleared.any({ name => CLOCK.any({ x => x == name }) }) {
+                for x in CLOCK {
+                    if !e.set.contains(x) && n.property(x) is .Some(v) { p.put(mut e, mut load, n, place.Property { name: x.clone(), value: v.to_owned() }, stands_in, mut kit.data) }
+                }
+            }
             let is_told = e.name is .Some(_) || e.keeps_unknown is .Some(_) || e.source is .Some(_) || e.set.len() + e.cleared.len() + e.refs.len() > 0
             if is_told { p.close(move e, move load, n.class, stands_in) }
         }
@@ -160,7 +169,9 @@ priv fn Packing.clear(mut p: Packing, mut e: Entry, mut load: Load, n: place.Nod
         if n.property(x) is .Some(_) { continue }
         e.cleared.push(x.clone())
         if !stands_in || x == "Attributes" || x == "Tags" { continue }
-        if kit.data.default_of(n.class, x, mut kit.pool) is .Some(v) { p.put(mut e, mut load, n, place.Property { name: x.clone(), value: v }, stands_in, mut kit.data) }
+        // No file has it, so the database has no default. It is that of `TimeOfDay`, 14:00.
+        let usual: Option<place.Value> = if x == CLOCK[0] { .Some(.Float32(14.0)) } else { kit.data.default_of(n.class, x, mut kit.pool) }
+        if usual is .Some(v) { p.put(mut e, mut load, n, place.Property { name: x.clone(), value: v }, stands_in, mut kit.data) }
     }
 }
 
