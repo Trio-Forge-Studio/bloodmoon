@@ -69,17 +69,17 @@ editor.
 
 - **A build after an edit could leave an old call in a file that you did not edit**, `each.onInit()` where `each:onInit()` is right.
   0.1.0-alpha.6 to 0.1.0-alpha.9 have this fault.
+- `x++` on the variable of a `for…of`, in a function inside the loop, is no longer refused with TS2454.
+- With `"declaration": true`, an `import Id = T.Id` for a namespace that contains only types and is not exported no longer leaves a name in
+  the `.d.ts` file that it does not declare.
+- **A `continue` in a `do` with a test that does something**, such as `do { … } while (n++ < 3)`, makes that test. As with roblox-ts, Roblox did not
+  load such a script, or the step was left out.
 - **A conditional type on a function without a written return type is right inside a generic function.** With `const get = () => y`,
   where `y` is a `T`, `typeof get extends () => string ? string : number` was `number` for every `T`. Without an error, two such strings
   were then added with `+` in place of `..`, which fails in the game. The same goes for a method that gives `this.y` and for `typeof C` of
   a class in such a function, and `Extract<typeof get, () => string>` could not be called. In an older version, write the return type:
   `const get = (): T => y`. That does not help with `typeof C`.
   0.1.0-alpha.3 to 0.1.0-alpha.9 have this fault.
-- `x++` on the variable of a `for…of`, in a function inside the loop, is no longer refused with TS2454.
-- With `"declaration": true`, an `import Id = T.Id` for a namespace that contains only types and is not exported no longer leaves a name in
-  the `.d.ts` file that it does not declare.
-- **A `continue` in a `do` with a test that does something**, such as `do { … } while (n++ < 3)`, makes that test. As with roblox-ts, Roblox did not
-  load such a script, or the step was left out.
 - **A `continue` in a `switch` goes on with the loop.** It only left the `switch`, without an error and as with roblox-ts, so the code behind the
   `switch` ran all the same. Where nothing stands behind it, the Luau is the same as before.
 - **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
