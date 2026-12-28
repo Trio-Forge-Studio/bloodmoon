@@ -84,6 +84,14 @@ editor.
   `WorldPivot`, `AssemblyLinearVelocity`, `Health`, `InputSink`, the `ColorMap` of a decal, and old names such as `TextColor`. For one
   that no file keeps, such as the `CameraOffset` of a `Humanoid`, `pack` prints a warning.
 - A `.meta.json` beside a model can change its `Position`, `BrickColor` and others that a model has under another name. The model's own value stayed.
+- **`list[i]` is the right element where the type of `list` is made from that of an array**: an `Omit`, a `Pick` or a mapped type of your own
+  with `as` over an array or a tuple, such as `Omit<number[], "push">`, and an interface that extends one. It read and wrote one place too
+  low, without an error: `list[0]` was `undefined`. All versions since 0.1.0-alpha.1 have this. **If you wrote `list[i + 1]` to get the
+  right one, take the `+ 1` out.** A list that such code wrote to and that your game saved can have its values one place too low.
+  `for (const x of list)` and `[...list]` over such a list were refused, and now compile. `{ ...list, 0: x }` is an error now, and so is
+  `{ ...list, ...{ 0: x } }`: they put the `x` in the wrong place.
+- `list["tag"]`, a name in brackets, is right for a list that has named fields too, such as a `number[] & { tag?: number }`. It stopped with
+  `attempt to perform arithmetic (add) on string and number`, as with roblox-ts. `list.tag` was right.
 - The same in `bloodmoon test`: a test can read the `CFrame` or the `Position` of a part whose `Position` the project sets. It was an error.
 - The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
 - With Flamework, a build could keep guards that no longer fit after an update of the packages: when npm gave Flamework an `@rbxts/t` of its
@@ -95,14 +103,6 @@ editor.
 - With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
   `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
   is not there. Build such a package again to get the right file.
-- **`list[i]` is the right element where the type of `list` is made from that of an array**: an `Omit`, a `Pick` or a mapped type of your own
-  with `as` over an array or a tuple, such as `Omit<number[], "push">`, and an interface that extends one. It read and wrote one place too
-  low, without an error: `list[0]` was `undefined`. All versions since 0.1.0-alpha.1 have this. **If you wrote `list[i + 1]` to get the
-  right one, take the `+ 1` out.** A list that such code wrote to and that your game saved can have its values one place too low.
-  `for (const x of list)` and `[...list]` over such a list were refused, and now compile. `{ ...list, 0: x }` is an error now, and so is
-  `{ ...list, ...{ 0: x } }`: they put the `x` in the wrong place.
-- `list["tag"]`, a name in brackets, is right for a list that has named fields too, such as a `number[] & { tag?: number }`. It stopped with
-  `attempt to perform arithmetic (add) on string and number`, as with roblox-ts. `list.tag` was right.
 
 ### Faster
 
