@@ -42,6 +42,9 @@ const { 0: first, [at]: last } = omitted;
 print(list[0], list[1], list[2], first, last);
 for (const n of omitted) print(n);
 for (const n of built) print(n);
+for (let i = 0; i < omitted.size(); i++) print(i, omitted[i]);
+omitted.forEach((n, i) => print(i, n, omitted[i]));
+print(built.map((n, i) => n + i + built[i]).join());
 print([...omitted, ...kept].size());
 
 // These have numbers for keys and are no lists.

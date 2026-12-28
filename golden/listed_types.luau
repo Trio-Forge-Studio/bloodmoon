@@ -47,6 +47,37 @@ end
 for _, n in built do
 	print(n)
 end
+do
+	local i = 0
+	local _shouldIncrement = false
+	while true do
+		if _shouldIncrement then
+			i += 1
+		else
+			_shouldIncrement = true
+		end
+		if not (i < #omitted) then
+			break
+		end
+		print(i, omitted[i + 1])
+	end
+end
+local _arg0 = function(n, i)
+	return print(i, n, omitted[i + 1])
+end
+for _k, _v in omitted do
+	_arg0(_v, _k - 1, omitted)
+end
+local _arg0_1 = function(n, i)
+	return n + i + built[i + 1]
+end
+-- ▼ ReadonlyArray.map ▼
+local _newValue = table.create(#built)
+for _k, _v in built do
+	_newValue[_k] = _arg0_1(_v, _k - 1, built)
+end
+-- ▲ ReadonlyArray.map ▲
+print(table.concat(_newValue, ", "))
 local _array = {}
 local _length = #_array
 local _omittedLength = #omitted
