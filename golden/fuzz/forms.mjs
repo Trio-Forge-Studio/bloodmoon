@@ -13,13 +13,14 @@
 //   --all        also those refused in other words
 //   --list       names the cases, compiles nothing
 //   --check      exit with 1 when one gives other Luau, or only one of the two refuses it, but for
-//                what `KNOWN` below and `known.txt` have; also when a form of `known.txt` is right again
+//                what `KNOWN` and `OWN` below and `known.txt` have; also when a form of `known.txt` is right again
 // $BLOODMOON is the binary, or ./bloodmoon.exe. The checks compile a share of the cases. All of them, and as
 // many changed ones, take GitHub half an hour: `gh workflow run forms.yml -f run=RUN`.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { random } from "./gen.mjs";
+import { reasons } from "../ours.mjs";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	only: { type: "string" },
@@ -74,6 +75,7 @@ if (values.change) {
 const TITLES = {
 	crash: "Bloodmoon ends without an answer",
 	luau: "other Luau",
+	stock: "stock's Luau, where `OWN` says that ours is another",
 	taken: "roblox-ts refuses it, and Bloodmoon does not",
 	refused: "Bloodmoon refuses it, and roblox-ts does not",
 	place: "both refuse it, for another reason or at another place",
@@ -107,6 +109,15 @@ const isLater = (c, x, y) => {
 	if (entry.kind === "taken" ? y.refused !== undefined : y.code !== undefined) entry.right++;
 	return false;
 };
+/**
+ * What has Luau of our own: why, the fixture of `ours.txt` that shows by a run that it is right, and which cases. Each
+ * of them has to differ from stock's.
+ */
+const OWN = [
+	["a `continue` in a `switch` goes on with the loop", "switch_continue.ts", c => /^exits: (continue|return, break and continue); in (?=[^;]*\bcase\b)[^,;]+, in [^,;]+, in (labelled )?(while|for|for of)( \[|$)/.test(c.name)],
+	["a `continue` in a `do` makes the test, with all that the test does", "do_continue.ts", c => /^exits: (continue( in an if)?|(return, )?break and continue); in ((?!(labelled )?(while|for|for of|do)\b)[^,;]+, in )*do with a step\b/.test(c.name)],
+];
+for (const [, fixture] of OWN) if (!reasons().has(fixture)) throw new Error(`\`OWN\` names ${fixture}, which golden/ours.txt does not list`);
 /** Files that some cases need beside them. */
 const SHARED = { "shared.ts": "export const sent = 1;\n" };
 const ELEMENTS = { "elements.d.ts": "declare namespace JSX {\ninterface Element { made: true }\ninterface ElementChildrenAttribute { children: unknown }\ninterface IntrinsicElements { [name: string]: any }\n}\n" };
@@ -160,7 +171,11 @@ for (const group of groups) {
 		if (isLater(c, x, y)) return;
 		if (y.crash !== undefined) return say("crash", y.crash.split("\n")[0].slice(0, 200), c);
 		if (x.code !== undefined && y.code !== undefined) {
-			if (x.code !== y.code) say("luau", difference(x.code, y.code), c);
+			const own = OWN.find(([, , is]) => is(c));
+			const why = own && `${own[0]}, shown by ${own[1]}`;
+			if (own && x.code === y.code) say("stock", why, c);
+			else if (own) knowns.set(why, (knowns.get(why) ?? 0) + 1);
+			else if (x.code !== y.code) say("luau", difference(x.code, y.code), c);
 		} else if (x.code !== undefined) say("refused", blunt(y.refused.split("\n")[0].replace(/^\S*?p\d*\.tsx?:\d+:\d+: /, "")), c);
 		else if (y.code !== undefined) say("taken", blunt(c.theirs), c);
 		else {
@@ -185,7 +200,7 @@ if (values.save) fs.writeFileSync(values.save, JSON.stringify(Object.keys(TITLES
 for (const [why, n] of knowns) console.log(`\nknown, ${n}x: ${why}`);
 const count = kind => [...found[kind].values()].reduce((n, who) => n + who.length, 0);
 // The smallest that `--check` fails for, whole.
-const failing = ["crash", "luau", "taken", "refused"].flatMap(kind => [...found[kind].values()].flat().map(c => ({ kind, c })));
+const failing = ["crash", "luau", "stock", "taken", "refused"].flatMap(kind => [...found[kind].values()].flat().map(c => ({ kind, c })));
 const smallest = failing.sort((a, b) => a.c.text.length - b.c.text.length)[0];
 if (smallest && !values.only) {
 	const { kind, c } = smallest;

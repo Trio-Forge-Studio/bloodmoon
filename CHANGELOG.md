@@ -72,6 +72,10 @@ editor.
 - `x++` on the variable of a `for…of`, in a function inside the loop, is no longer refused with TS2454.
 - With `"declaration": true`, an `import Id = T.Id` for a namespace that contains only types and is not exported no longer leaves a name in
   the `.d.ts` file that it does not declare.
+- **A `continue` in a `do` with a test that does something**, such as `do { … } while (n++ < 3)`, makes that test. As with roblox-ts, Roblox did not
+  load such a script, or the step was left out.
+- **A `continue` in a `switch` goes on with the loop.** It only left the `switch`, without an error and as with roblox-ts, so the code behind the
+  `switch` ran all the same. Where nothing stands behind it, the Luau is the same as before.
 - **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
   `Position` or an `Orientation` in the project stood at the origin, as it does with `rojo build`. Now it gets the `CFrame` that they
   mean, and so does an attachment. `serve` was right before.

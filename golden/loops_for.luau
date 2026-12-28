@@ -361,11 +361,6 @@ do
 			_i = i
 			continue
 		end
-		repeat
-			if i == 99 then
-				continue
-			end
-		until true
 		for _1, x in list do
 			if x > i then
 				continue

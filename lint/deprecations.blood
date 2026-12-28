@@ -2,12 +2,20 @@ namespace lint
 
 // Whether something is marked `@deprecated`, and what the mark says. This is what typescript-eslint's `no-deprecated` asks TypeScript.
 
-/// What was read so far.
+/// What was read so far. It holds for one checker and its tree, so whoever makes those anew begins this anew, too.
 pub struct Docs {
     /// By declaration: the tags of its own comment, with their texts.
     tags: Map<u32, Vec<(str, str)>> = Map.new()
     /// By the first declaration of a name or a member: what its mark says.
     marks: Map<u32, Option<str>> = Map.new()
+    /// The names, by symbol, that nothing marks, and the members, by a declaration, for which that is so in all their declarations and in
+    /// what they are inherited from. Nearly all are, and are used again and again.
+    plain_names: Set<u32> = Set.new()
+    plain_members: Set<u32> = Set.new()
+    /// The other members that were asked about.
+    noted_members: Set<u32> = Set.new()
+    /// The functions that are not marked where they are declared, for [[Look.mark_of_call]].
+    plain_calls: Set<u32> = Set.new()
 }
 
 /// Where TypeScript looks for the comment of the declaration `decl`, the nearest first. The flag is that of [[doc_place]].
@@ -128,7 +136,7 @@ priv fn names_something(a: syntax.Ast, c: check.Checker, at: u32, target: str) -
     let name = target.split(".")[0].clone()
     let up = at
     while !(a.nodes[up].data is .File(_)) {
-        if members_in(a, up).any({ m => name_of_member(a, m) == .Some(name.clone()) }) || declares_for_itself(a, up, name) { return true }
+        if members_in(a, up).any({ m => is_member_named(a, m, name) }) || declares_for_itself(a, up, name) { return true }
         if a.nodes[up].data is .Namespace { name: own, .. } && c.b.of[own] != check.NO_SYM {
             for what in [check.Meaning.Value, check.Meaning.Type, check.Meaning.Space] { if c.b.member_of(c.b.of[own], name, what) is .Some(_) { return true } }
         }
@@ -192,6 +200,18 @@ priv fn name_of_member(a: syntax.Ast, decl: u32) -> Option<str> {
     }
 }
 
+/// Whether [[name_of_member]] is `name`, without a new string for each member that is asked.
+priv fn is_member_named(a: syntax.Ast, decl: u32, name: str) -> bool {
+    match a.nodes[decl].data {
+        .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => match a.nodes[key].data {
+            .Ident(own) => own == name
+            .Str(_) | .Num(_) => a.outer_name(key) == name
+            _ => false
+        }
+        _ => false
+    }
+}
+
 priv fn key_text(a: syntax.Ast, key: u32) -> Option<str> { if a.nodes[key].data is .Ident(_) | .Str(_) | .Num(_) { .Some(a.outer_name(key)) } else { .None } }
 
 priv fn is_static_member(a: syntax.Ast, decl: u32) -> bool {
@@ -221,7 +241,7 @@ priv fn declared_with(a: syntax.Ast, c: check.Checker, decl: u32) -> Vec<u32> {
         let out: Vec<u32> = []
         for o in owners {
             for m in members_in(a, o) {
-                if is_static_member(a, m) == is_static_member(a, at) && name_of_member(a, m) == .Some(name.clone()) { out.push(m) }
+                if is_member_named(a, m, name) && is_static_member(a, m) == is_static_member(a, at) { out.push(m) }
             }
         }
         return if out.contains(at) { out } else { [at] }
@@ -275,6 +295,38 @@ priv fn declared_props(a: syntax.Ast, mut c: check.Checker, ty: u32, name: str) 
     (out, is_one)
 }
 
+/// What the mark of the property `name` of `ty` says.
+pub fn Look.mark_of_prop(mut l: Look, a: syntax.Ast, mut c: check.Checker, ty: u32, name: str) -> Option<str> {
+    let whole = constrained(mut c, a, ty)
+    let is_plain = true
+    for part in c.t.parts(whole) {
+        for one in c.t.inter_parts(part) {
+            if is_plain && c.prop(a, one, name) is .Some(p) && p.decl != 0 && !l.is_plain_member(a, mut c, p.decl) { is_plain = false }
+        }
+    }
+    if is_plain { return .None }
+    let found = declared_props(a, mut c, ty, name)
+    l.mark_of(a, mut c, found.0, found.1)
+}
+
+/// Whether nothing marks the member that `decl` declares: none of its declarations, nor what it is inherited from.
+priv fn Look.is_plain_member(mut l: Look, a: syntax.Ast, mut c: check.Checker, decl: u32) -> bool {
+    if l.docs.plain_members.contains(decl) { return true }
+    if l.docs.noted_members.contains(decl) { return false }
+    let decls = declared_with(a, c, decl)
+    // One that asks for the text of its base may bring that to another member, where a type has both.
+    let is_plain = !decls.any({ d => l.own_tags(a, c, d).any({ t => t.0 == "inheritDoc" || t.0 == "inheritdoc" }) }) && l.mark_in(a, mut c, decls) is .None
+    if is_plain { l.docs.plain_members.insert(decl) } else { l.docs.noted_members.insert(decl) }
+    is_plain
+}
+
+/// Whether the member access `id` is known to read one that nothing marks, by what the checker found there. `object` is what stands before
+/// the dot. A union has one member for each part, and is asked in full.
+pub fn Look.reads_plain(l: Look, c: check.Checker, id: u32, object: u32) -> bool {
+    let .Some(decl) = c.node_prop.lookup(id) else { return false }
+    l.docs.plain_members.contains(decl) && c.t.kinds[c.node_ty[object]] is .Ref { .. } | .Object(_) | .ClassOf { .. } | .Space { .. }
+}
+
 /// Whether TypeScript has `decl` as a function or a method, which may have overloads.
 priv fn is_overloadable(a: syntax.Ast, decl: u32) -> bool { a.nodes[decl].data is .Func { .. } | .MMethod { .. } | .CMethod { .. } | .MethodDef { .. } }
 
@@ -316,8 +368,11 @@ pub fn Look.mark_of_call(mut l: Look, a: syntax.Ast, mut c: check.Checker, call:
         node = c.t.sigs[found.sig].node
     }
     if !(a.nodes[node].data is .Func { .. }) { return .None }
+    if l.docs.plain_calls.contains(node) { return .None }
     let at = if a.nodes[a.parent(node)].data is .MMethod { .. } | .CMethod { .. } { a.parent(node) } else { node }
-    l.mark_in(a, mut c, [at])
+    let mark = l.mark_in(a, mut c, [at])
+    if mark is .None { l.docs.plain_calls.insert(node) }
+    mark
 }
 
 // ---- Names ----
@@ -325,7 +380,15 @@ pub fn Look.mark_of_call(mut l: Look, a: syntax.Ast, mut c: check.Checker, call:
 /// The mark of what the name `sym` stands for. A list that exports it under another name may have one too, and counts first. Without
 /// `is_last` only those count.
 pub fn Look.mark_of_name(mut l: Look, a: syntax.Ast, mut c: check.Checker, sym: u32, is_last: bool) -> Option<str> {
-    if sym == check.NO_SYM { return .None }
+    if sym == check.NO_SYM || l.docs.plain_names.contains(sym) { return .None }
+    let mark = l.mark_behind(a, mut c, sym, is_last)
+    // What has none with all that counts has none with less.
+    if is_last && mark is .None { l.docs.plain_names.insert(sym) }
+    mark
+}
+
+/// [[Look.mark_of_name]], where nothing is known yet.
+priv fn Look.mark_behind(mut l: Look, a: syntax.Ast, mut c: check.Checker, sym: u32, is_last: bool) -> Option<str> {
     match c.b.syms[sym].kind {
         .Import => if c.b.imports.lookup(sym) is .Some(from) { l.mark_from(a, mut c, from.file, from.name, is_last) } else { .None }
         .Module => .None
