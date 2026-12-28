@@ -33,7 +33,7 @@ const PROJECT = {
 		Lighting: { $properties: { Ambient: [0.5, 0.25, 0], Brightness: 1.1, GlobalShadows: false }, $attributes: { Mood: "dark" } },
 		Workspace: {
 			$properties: { Gravity: 100.3 },
-			Floor: { $className: "Part", $properties: { Anchored: true, Size: [20, 1, 20], Color: [1, 0, 0], Material: "Neon", Position: [0, 5, 0] } },
+			Floor: { $className: "Part", $properties: { Anchored: true, Size: [20, 1, 20], Color: [1, 0, 0], Material: "Neon", Position: [0, 5, 0], Orientation: [30, 60, 45] } },
 			Terrain: { $attributes: { Seed: 5 } },
 		},
 	},
@@ -592,6 +592,11 @@ if (!fs.existsSync(program)) throw new Error(`there is no program ${program}`);
 let wrong = 0;
 for (const [name, run] of Object.entries(all)) {
 	if (names.length > 0 && !names.includes(name)) continue;
+	// Each waits as long as `LONG` for what does not come, and the job in the merge queue ends after 20 minutes.
+	if (wrong === 3) {
+		console.log("Three are wrong: the others are left out.");
+		break;
+	}
 	const isCompiled = name in COMPILED;
 	const p = new Program(isCompiled ? TYPESCRIPT : FILES, isCompiled);
 	const s = new Studio();

@@ -17,6 +17,13 @@
   - `bloodmoon/no-missed-players`, off until you name it: a handler of `Players.PlayerAdded`, where nothing does the same for the players who
     are there already.
 
+### Fixed
+
+- **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
+  `Position` or an `Orientation` in the project stood at the origin, as it does with `rojo build`. Now it gets the `CFrame` that they
+  mean, and so does an attachment. With a `CFrame` in the project nothing changes, and `serve` was right before.
+- The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
+
 ## 0.1.0-alpha.9
 
 An error in the running game leads to your line of TypeScript. An extension for Visual Studio Code shows problems, what a build refuses
