@@ -40,6 +40,8 @@ priv struct Solver {
     mentions: Vec<Mention>
     /// Where each temporary is written after its first time, once for each scope it is written in without a break.
     uses: Vec<Use>
+    /// The temporaries without a name that stand in a `for` before a `_` of the program, which counts there.
+    before_own: Set<u32>
 }
 
 priv struct Mention { name: str, scope: u32 }
@@ -54,7 +56,7 @@ priv struct Found { id: u32, name: str, scope: u32 }
 /// known before the first temporary is named. roblox-ts does not see the functions and the loop variables among
 /// them, nor what hides a temporary further in, nor what no scope declares.
 pub fn solve(body: Vec<Stmt>) -> Names {
-    let s = Solver { scopes: [Scope { names: Set.new(), parent: .None }], at: 0, found: [], seen: [], bases: Map.new(), next: Map.new(), own: Set.new(), mentions: [], uses: [] }
+    let s = Solver { scopes: [Scope { names: Set.new(), parent: .None }], at: 0, found: [], seen: [], bases: Map.new(), next: Map.new(), own: Set.new(), mentions: [], uses: [], before_own: Set.new() }
     // The file's own statements stay in the outermost scope.
     for stmt in body { s.stmt(stmt) }
     for i in 0..s.mentions.len() {
@@ -66,7 +68,7 @@ pub fn solve(body: Vec<Stmt>) -> Names {
     for f in s.found {
         let base = "_${f.name}"
         let text = base.clone()
-        if s.clashes(f, text) {
+        if s.clashes(f, text) && !s.may_share(f) {
             let base_id = s.bases.lookup(f.name) ?? s.bases.len().to_u32()
             s.bases.insert(f.name.clone(), base_id)
             let n = s.first_untried(f.scope, base_id)
@@ -90,6 +92,12 @@ priv fn Solver.clashes(s: Solver, f: Found, name: str) -> bool {
         if u.id == f.id && s.hides(u.scope, f.scope, name) { return true }
     }
     false
+}
+
+/// Whether `f` is only there to be passed over in the `for` whose next variable is a `_` of the program: `for _, _ in list`.
+priv fn Solver.may_share(s: Solver, f: Found) -> bool {
+    let .Some(up) = s.scopes[f.scope].parent else { return false }
+    s.before_own.contains(f.id) && !s.taken(up, "_") && !s.uses.any({ u => u.id == f.id })
 }
 
 /// Whether a scope from `from` up to `outer`, but not that one, declares `name`.
@@ -206,6 +214,7 @@ priv fn Solver.stmt(mut s: Solver, stmt: Stmt) {
         .For { names, body, .. } => {
             let old = s.push()
             for n in names { s.declare(n) }
+            if names.len() == 2 && names[0] is .Temp { id, name: "", .. } && names[1] is .Name { name: "_", .. } { let _ = s.before_own.insert(id) }
             s.all(names)
             s.block(body)
             s.at = old
