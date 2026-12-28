@@ -39,6 +39,8 @@
   stayed as it was.
 - `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
   each new connection.
+- A function in the head of a `for` finds a variable that the head declares after it, and itself: `for (let f = () => i, i = 0; i < 2; i++)`.
+  It found nothing, as with roblox-ts.
 
 ### Faster
 
