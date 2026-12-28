@@ -2,10 +2,34 @@
 
 ## Unreleased
 
+<!-- Put a line under the heading it belongs to. Before the release, take out the headings with nothing under them, and this. -->
+
+### New
+
+### Changed
+
 ### Fixed
+
+#### Loops and `switch`
+
+#### Functions and classes
+
+#### `try`, promises and generators
+
+#### Lists, maps, sets and texts
+
+#### Names
+
+#### Types and errors
+
+#### Builds, `--watch` and the command line
 
 - **A build after an edit could leave old Luau in a file that you did not edit** when a `delete` whose value is kept, `const gone = delete object.key;`, came,
   went or changed and `object.key` was exported below it. With 0.1.0-alpha.10 and before, delete `out/` once after such an edit.
+
+#### The linter and the editor
+
+### Faster
 
 ## 0.1.0-alpha.10
 
