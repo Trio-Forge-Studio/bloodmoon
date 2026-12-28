@@ -22,6 +22,10 @@
 
 #### Types and errors
 
+- **A build could fill the memory and never end**, where a list holds a function with a property, `step.order = 1`, and is used above that line, as in
+  `[step].map(s => s())`. An object with a getter could do the same beside a type error. The build ends now. A function with a property still stops the
+  script in Roblox, which has no such functions. 0.1.0-alpha.1 to 0.1.0-alpha.10 have this fault.
+
 #### Builds, `--watch` and the command line
 
 #### The linter and the editor
