@@ -28,7 +28,7 @@ class of a child by its name. It is in `instances/`. Nothing else reads or write
 
 ```ts
 interface Workspace_Map extends Folder {
-	/** Model. Comes to a player later, with all that is in it. @streams whole */
+	/** Model. May come to a player later, with all that is in it. @streams whole */
 	readonly Shop: Workspace_Map_Shop;
 	readonly [CHILDREN]: {
 		Shop: Workspace_Map_Shop;
@@ -60,11 +60,11 @@ What gets a line, so that nothing that is there looks as if it were not:
 - `PlayerGui`, `PlayerScripts` and `Backpack` have the children of `StarterGui`, `StarterPlayerScripts` and `StarterPack`, for the two calls alone, as the copies come later.
 - A class that the installed `@rbxts/types` lacks is the nearest one it has.
 - When two types would have one name, the later one gets a number. Nobody has to write these names.
-- **More than 2,000 lines are refused**, and the file stays as it was: `--under Workspace.Map.Shop` writes only that part. The place files of the public projects
+- **More than 2,000 instances and groups are refused**, and the file stays as it was: `--under Workspace.Map.Shop` writes only that part. The place files of the public projects
   that we looked at have at most 416.
 - A project that has a type for `Workspace.Map` already is told where, and nothing is written. So is one with an index signature for `Workspace`, or with a global name `CHILDREN`.
 - A `$path` to something that is not there is an error, as for `pack`. Only the output, the runtime library and the packages may be missing.
-- Only a file that `bloodmoon tree` wrote is replaced. When `tsconfig.json` leaves the file out, a warning says so.
+- Only a file that `bloodmoon tree` wrote is replaced, and a project can have only one. `--check` needs the options that the file was written with. When `tsconfig.json` leaves the file out, a warning says so.
 
 **The types are those of the start of the game**, on the server. A script can move, rename or destroy anything, and a player may not have a part yet. Where a child may come later the comment
 says so, with `@streams` for tools to find, or `@streams whole` when all that is in it comes along. This goes by
