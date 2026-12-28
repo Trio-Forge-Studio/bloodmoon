@@ -153,7 +153,7 @@ build, then memory.
   | small with Flamework | 602, 89 | 575, 76 | 640, 88 | 592, 75 |
   | medium with Flamework | 1081, 120 | 992, 103 | 1164, 118 | 1087, 101 |
 
-- What a build knows and still asked the disk, Windows, `main` twice in each round, wall time:
+- What a build knows and still asked the disk, Windows, wall time, from #639 on with `main` twice in each round:
   - #627, what was written is noted without reading it back (8545cbca to 9058c0a2, 21 rounds, medians): full build of medium 476 to 442 ms, small 280 to 275.
   - #639, the copy of the runtime library no longer ends the notes (9058c0a2 to a0e439a0, 42 rounds): full build of small -4.3 % (-4.9 to -3.5), medium -5.5 % (-6.6 to -4.2). Edits the same.
   - #727, new output files written without a look at them first (b7cbb4001 to fd1c67187, 42 rounds): full build into an empty `out` small -7.1 ms (-9.1 to -5.1),
@@ -180,6 +180,7 @@ build, then memory.
 - Why medium with Flamework gains nothing on the hub's type: alpha.8 took several cores there already (peak 105 MB on one core, 147 as it comes; in medium without Flamework 98 and 100). The
   limit was nine tenths of the code, #737 made it two thirds, and the edit reaches 90 % of the files in both games. That one lay above the limit and the other below follows from the
   peaks; the shares were not read out. About 270 to 300 of the 700 ms are "running transformers", on one core or several. With `--cores 1`, 30 rounds: 940 to 920 ms, -2.0 % (-3.0 to -1.0).
+- Three builds are not enough to compare two versions: on that line three of alpha.8 had given 914 ms and three of alpha.9 1041, so the newer one looked 14 % slower.
 - Against several threads on Linux, see "From the parser to the printer, and memory": there they gained nothing.
 
 ## Roblox's declarations
