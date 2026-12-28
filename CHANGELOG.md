@@ -92,6 +92,9 @@ editor.
   stayed as it was.
 - `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
   each new connection.
+- **`typeIs`, `typeOf`, `classIs`, `identity` and `assert` work behind a cast and with `?.`**, such as `(typeIs as (v: unknown, name: string) => boolean)(1, "number")`.
+  It stopped the game with an error, as with roblox-ts, because Luau has no `typeIs`. `(assert as (v: unknown) => void)(0)` let `0` through. The rule
+  `bloodmoon/no-miscompiled` no longer warns of such a call.
 - With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
   `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
   is not there. Build such a package again to get the right file.
