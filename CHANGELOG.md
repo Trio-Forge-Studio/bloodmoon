@@ -35,9 +35,7 @@
 
 #### The linter and the editor
 
-### Faster
-
-#### The linter and the editor
+- `bloodmoon lint` did not end in a project whose interfaces fork and meet again over many levels.
 
 ### Faster
 
