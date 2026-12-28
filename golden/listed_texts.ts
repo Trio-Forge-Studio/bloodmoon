@@ -45,6 +45,8 @@ function digits(of: Named, key: `${number}` | "tag") {
 	return of[key];
 }
 print(digits(named, "1"), digits(named, "01"), digits(named, "tag"));
+const missing: { key?: "0" | "tag" } = {};
+print(named[missing.key!]);
 let turns = 0;
 function turn(): "1" | "tag" {
 	turns++;
