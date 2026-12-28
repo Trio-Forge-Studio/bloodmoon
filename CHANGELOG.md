@@ -72,6 +72,8 @@ editor.
 - `x++` on the variable of a `for…of`, in a function inside the loop, is no longer refused with TS2454.
 - With `"declaration": true`, an `import Id = T.Id` for a namespace that contains only types and is not exported no longer leaves a name in
   the `.d.ts` file that it does not declare.
+- **A line that begins with a parenthesis**, such as `(part as Door).open = true`, no longer gives a script that Roblox does not load. It did, as
+  with roblox-ts, after a line that ends with `!list.isEmpty()` or `2 * list.indexOf(x)`, and after a `do … while (…)`.
 - **A `continue` in a `do` with a test that does something**, such as `do { … } while (n++ < 3)`, makes that test. As with roblox-ts, Roblox did not
   load such a script, or the step was left out.
 - **A `continue` in a `switch` goes on with the loop.** It only left the `switch`, without an error and as with roblox-ts, so the code behind the
