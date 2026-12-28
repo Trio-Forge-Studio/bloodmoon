@@ -9,6 +9,7 @@
 //   those roblox-ts does, apart and 20 to a project, as it says these only of a program without type
 //   errors, and only of the first file that has some. It is every tenth of each, or all with `--whole`,
 //   and always all of `mixed_*`, which are about this;
+// - each folder of `dealt/`: a few files each, one of which can change what another becomes;
 // - each PROJECT.
 // The number of a round is all there is to it: `--seed N --rounds 1` deals as round N did.
 // `--seed new` begins somewhere else every time. `--only` takes the programs with TEXT in their name.
@@ -145,6 +146,11 @@ const makers = {
 		}
 		return both(p, like_suite);
 	},
+	...Object.fromEntries(fs.readdirSync(path.join(golden, "dealt")).map(name => [`dealt/${name}`, () => {
+		const p = project(`dealt/${name}`, [], like_oracle);
+		fs.cpSync(path.join(golden, "dealt", name), path.join(p.dir, "src"), { recursive: true });
+		return [p];
+	}])),
 	"the refused cases": async () => {
 		const [typed, lowered] = [[], []];
 		for (const { file, line, text, isLowered } of refusedCases()) {

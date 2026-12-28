@@ -2,7 +2,7 @@
 
 Make Roblox games in TypeScript. One fast program builds, lints, formats, tests and packs your game.
 
-**This is a prototype.** Any version may change something. If your game is live, keep roblox-ts at hand.
+**This is a prototype.** Any version may change something. If your game is live, try it on a copy first.
 
 ```sh
 npm install --save-dev bloodmoon
@@ -28,14 +28,15 @@ npx bloodmoon docs                  # open the documentation, offline
 No other program is needed. For Visual Studio Code, there is [an extension](https://bloodmoon-rbx.dev/docs/integrations/editors/). See the
 [documentation](https://bloodmoon-rbx.dev/docs/).
 
-## Compatible with roblox-ts
+## What works
 
-Bloodmoon builds [roblox-ts](https://roblox-ts.com) projects as they are, Flamework 1 included. It writes the same Luau as
-`roblox-ts@next`, and `bloodmoon --version` prints which version that is. Replace `rbxtsc` with `bloodmoon` in your scripts, with the same
-options. Both can be installed side by side. See [Migrate a game](https://bloodmoon-rbx.dev/docs/from-roblox-ts/).
+Packages, Rojo projects, tests with Jest or TestEZ, and Flamework 1. If something is not supported yet, you get an error at that place
+in your code. See [what you can rely on](https://bloodmoon-rbx.dev/docs/compatibility/).
 
-If the Luau differs, that is a bug: [tell us](https://github.com/Trio-Forge-Studio/bloodmoon/issues).
-If something is not supported yet, you get an error at that place in your code.
+Projects made for [roblox-ts](https://roblox-ts.com) build without changes: write `bloodmoon` for `rbxtsc` in your scripts, with the same
+options. See [Migrate a game](https://bloodmoon-rbx.dev/docs/from-roblox-ts/).
+
+If something goes wrong, [tell us](https://github.com/Trio-Forge-Studio/bloodmoon/issues).
 
 ## Systems
 

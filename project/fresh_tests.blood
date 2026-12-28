@@ -190,6 +190,27 @@ test "what somebody puts into a new folder is not taken for what the build wrote
     assert std.text.join(wrong, ", ") == ""
 }
 
+test "a file written beside others that the build does not know leaves its notes good" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        for name in ["package.json", "flamework.build", "include/kept.txt"] { put_there("/game", [(name.clone(), "old")])? }
+        let state = blank_trace()
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Traced(state.share()) } {
+            before_writing("/game/out")?.put_files([("/game/flamework.build", "new"), ("/game/include/made.txt", "new"), ("/game/include/deep/made.txt", "new"), ("/game/out/a.luau", "a")], 1, 1)?
+        }
+        let t = trace_in(state.share())
+        assert t.settle(1) && t.asked.all({ q => q.stands() })
+        // What becomes of the files it wrote, and what is put into the folder it made, still counts.
+        for f in [("flamework.build", "new"), ("include/made.txt", "new"), ("out/a.luau", "a")] {
+            put_there("/game", [(f.0.clone(), "theirs")])?
+            assert !t.asked.all({ q => q.stands() })
+            put_there("/game", [f.clone()])?
+        }
+        put_there("/game", [("include/deep/theirs.txt", "")])?
+        assert !t.asked.all({ q => q.stands() })
+    }
+}
+
 test "a folder of the output that was there is asked about once" {
     provide { std.sys.MemFs, std.tasks.PoolTasks } {
         std.sys.write_text("/from.txt", "copied")?

@@ -106,6 +106,8 @@ export class LuauView implements Disposable {
 		// Without an extension for Luau. VS Code itself knows Lua.
 		if (document.languageId === "plaintext") await languages.setTextDocumentLanguage(document, "lua");
 		if (this.#source?.toString() !== uri.toString()) return;
+		// VS Code hears of no change of a document that it is still opening, and the Luau may have come just then.
+		if (document.getText() !== this.#text) this.#changed.fire(addressOf(uri));
 		await window.showTextDocument(document, { viewColumn: column, preserveFocus: true, preview: true });
 		await window.tabGroups.close(this.#tabs().filter(tab => !this.#isCurrent(tab)), true);
 		this.#follow(source, true);

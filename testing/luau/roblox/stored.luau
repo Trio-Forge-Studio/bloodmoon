@@ -40,11 +40,16 @@ local function size_of_number(value: number): number
 	return #json.number(value)
 end
 
-local take: (any, { [any]: boolean }) -> (any, number)
+-- Roblox takes no more tables inside each other.
+local DEEPEST = 400
 
-local function take_table(value: any, open: { [any]: boolean }): (any, number)
+local take: (any, { [any]: boolean }, number) -> (any, number)
+
+local function take_table(value: any, open: { [any]: boolean }, depth: number): (any, number)
 	if open[value] then
 		error("a table that holds itself", 0)
+	elseif depth > DEEPEST then
+		error(`more than {DEEPEST} tables inside each other`, 0)
 	end
 	open[value] = true
 	local made, size, count = {}, 2, rawlen(value)
@@ -52,13 +57,13 @@ local function take_table(value: any, open: { [any]: boolean }): (any, number)
 		-- A list keeps nothing but its list.
 		size += count - 1
 		for at = 1, count do
-			local held, long = take(rawget(value, at), open)
+			local held, long = take(rawget(value, at), open, depth)
 			made[at] = held
 			size += long
 		end
 	else
 		for key, one in next, value do
-			local held, long = take(one, open)
+			local held, long = take(one, open, depth)
 			local text = if type(key) == "string" then key else copy.key(key)
 			made[text] = held
 			size += size_of_text(text) + long + 2
@@ -69,7 +74,7 @@ local function take_table(value: any, open: { [any]: boolean }): (any, number)
 	return made, size
 end
 
-function take(value: any, open: { [any]: boolean }): (any, number)
+function take(value: any, open: { [any]: boolean }, depth: number): (any, number)
 	local found = type(value)
 	if found == "string" then
 		return value, size_of_text(value)
@@ -80,7 +85,7 @@ function take(value: any, open: { [any]: boolean }): (any, number)
 	elseif found == "nil" then
 		return nil, 4
 	elseif found == "table" and kind.typeof(value) == "table" then
-		return take_table(value, open)
+		return take_table(value, open, depth + 1)
 	elseif found == "buffer" then
 		local size = buffer.len(value)
 		local made = buffer.create(size)
@@ -93,7 +98,7 @@ end
 
 -- The copy and its size, or nil and what in it cannot be stored.
 function stored.take(value: any): (any, number, string?)
-	local ok, made, size = pcall(take, value, {})
+	local ok, made, size = pcall(take, value, {}, 0)
 	if ok then
 		return made, size, nil
 	end

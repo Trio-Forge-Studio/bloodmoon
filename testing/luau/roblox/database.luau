@@ -328,6 +328,7 @@ return {
 		"PlaybackState\nBegin\t0\nDelayed\t1\nPlaying\t2\nPaused\t3\nCompleted\t4\nCancelled\t5",
 		"PlayerActions\nCharacterForward\t0\nCharacterBackward\t1\nCharacterLeft\t2\nCharacterRight\t3\nCharacterJump\t4",
 		"PlayerDeviceTrustLevel\nPending\t0\nUnknown\t1\nNone\t2\nStandard\t3\nFull\t4",
+		"PlayerExitReason\nUnknown\t0\nPlatformKick\t1\nCreatorKick\t2",
 		"PlayerPresence\nLoading\t0\nConnected\t1",
 		"PredictiveStreamingMode\nDefault\t0\nEnabled\t1\nDisabled\t2",
 		"PreferredInput\nKeyboardAndMouse\t0\nGamepad\t1\nTouch\t2\nMicroGamepad\t3",

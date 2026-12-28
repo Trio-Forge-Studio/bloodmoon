@@ -28,8 +28,12 @@ editor.
   its cache, requests have their limits. We could not compare them with Roblox's own.
 - **More of Roblox's types work in `bloodmoon test`**: `RaycastParams`, `OverlapParams`, `BrickColor`, `PhysicalProperties`, `Ray`, `Region3`,
   `Region3int16`, `Vector2int16`, `Vector3int16`, `Faces` and `Axes`. A test that made one failed. `Raycast` itself is still not there: mock it.
+- A test can read `Enabled` of a script, `InputSink` of an interface element, `Style` of a `TrussPart`, `FluidFidelity` of a `MeshPart` and `Value` of an
+  `IntConstrainedValue`: the default, or what your project sets. Each of them stopped the test.
 - Also in `bloodmoon test`: `Debris:AddItem`, `Instance.new("Accessory")`, `Enum.AnimationPriority`, and `Lighting.ClockTime` together with `TimeOfDay`.
   `game:BindToClose` takes your function and never calls it, so a module that saves when the server closes can be loaded.
+- **`bloodmoon test --coverage`** says which lines your tests reach, and writes `coverage/lcov.info` for editors and services such as Codecov.
+  A file that no test loads counts as 0 %.
 
 ### Changed
 
@@ -70,27 +74,39 @@ editor.
 - **A build after an edit could leave an old call in a file that you did not edit**, `each.onInit()` where `each:onInit()` is right.
   0.1.0-alpha.6 to 0.1.0-alpha.9 have this fault.
 - `x++` on the variable of a `for…of`, in a function inside the loop, is no longer refused with TS2454.
+- **A method without a written return type, in a generic class** such as `Held<T>`, could get the wrong type where a type is made from the methods
+  of `Held<string>` and `Held<number>` together. A correct call was refused, or `if (x)` did not see that `x` was `0`. It hung on which file came first.
 - With `"declaration": true`, an `import Id = T.Id` for a namespace that contains only types and is not exported no longer leaves a name in
   the `.d.ts` file that it does not declare.
-- `switch (x)` over a variable that a parameter's pattern makes, as in `([x]) => …`, keeps the value it began with when a `case` changes the variable,
-  such as `case x++:`. It compared the new one, as with roblox-ts. So does a `switch` over what `catch (e)` is given.
 - **A `continue` in a `do` with a test that does something**, such as `do { … } while (n++ < 3)`, makes that test. As with roblox-ts, Roblox did not
   load such a script, or the step was left out.
 - **A `continue` in a `switch` goes on with the loop.** It only left the `switch`, without an error and as with roblox-ts, so the code behind the
   `switch` ran all the same. Where nothing stands behind it, the Luau is the same as before.
 - **A function that you return inside a `try` reaches the caller.** After `try { return () => n; } catch { return () => -1; }` the caller got
   `nil`, without an error, as with roblox-ts. A function in parentheses, behind a cast or in an object came through before too.
-- **In a `switch`, the cases after `default` are reached.** With `default: return 2; case "y": return 3;`, `"y"` gave 2, without an error, as with
-  roblox-ts: whatever stood after a `default` was dropped. Falling through into or out of such a `default` is right now too.
 - **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
   `Position` or an `Orientation` in the project stood at the origin, as it does with `rojo build`. Now it gets the `CFrame` that they
   mean, and so does an attachment. `serve` was right before.
+- **In a `switch`, the cases after `default` are reached.** With `default: return 2; case "y": return 3;`, `"y"` gave 2, without an error, as with
+  roblox-ts: whatever stood after a `default` was dropped. Falling through into or out of such a `default` is right now too.
+- `switch (x)` over a variable that a parameter's pattern makes, as in `([x]) => …`, keeps the value it began with when a `case` changes the variable,
+  such as `case x++:`. It compared the new one, as with roblox-ts. So does a `switch` over what `catch (e)` is given.
 - **The same for every other property that a script can set and no file has.** `"Enabled": false` on a script in the project still
   let it run in a place from `bloodmoon pack`: now it is `Disabled`. `ClockTime` is written as the `TimeOfDay`. Also `Rotation`, the axes of an attachment,
   `WorldPivot`, `AssemblyLinearVelocity`, `Health`, `InputSink`, the `ColorMap` of a decal, and old names such as `TextColor`. For one
   that no file keeps, such as the `CameraOffset` of a `Humanoid`, `pack` prints a warning.
 - A `.meta.json` beside a model can change its `Position`, `BrickColor` and others that a model has under another name. The model's own value stayed.
 - The same in `bloodmoon test`: a test can read the `CFrame` or the `Position` of a part whose `Position` the project sets. It was an error.
+- **`bloodmoon test` keeps closer to Roblox's documentation.** We read our stand-ins against it, line by line. A test that passed can fail now
+  where the game would have failed too:
+  - A client gets `nil` for an instance in `ServerStorage` or `ServerScriptService`, and an `UnreliableRemoteEvent` drops more than 1000 bytes.
+  - `RunService:BindToRenderStep` wants `Enum.RenderPriority.Camera.Value`: without `.Value` it is an error. So is `FindFirstDescendant`, which Roblox
+    has disabled, and setting `Debris.MaxItems`.
+  - Moving something inside a folder no longer fires `DescendantRemoving` and `DescendantAdded` on that folder.
+  - `PivotTo` on a part moves the parts inside it, and only fires `Changed` for `CFrame`. A `PrimaryPart` outside of its model becomes `nil`.
+  - `PlayerRemoving` also gives the `Enum.PlayerExitReason`, `Health` goes down with `MaxHealth`, setting `Rotation` turns the part, and `LightingChanged` fires.
+  - `Font` and `FontFace` of a text follow each other, and `Font.fromEnum` works.
+  - `CollectionService:GetTagged` could keep an instance that lost its tag, and an instance that you destroyed could get a parent again.
 - The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
 - With Flamework, a build could keep guards that no longer fit after an update of the packages: when npm gave Flamework an `@rbxts/t` of its
   own, or another file began to hold the types of `@rbxts/t`. Now it makes the files again. With an older version, delete `out/` once.
@@ -101,6 +117,7 @@ editor.
 - With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
   `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
   is not there. Build such a package again to get the right file.
+- With Flamework, the first build after one that wrote new identifiers did its work again though nothing had changed. The files it made were right.
 
 ### Faster
 

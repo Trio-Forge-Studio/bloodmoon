@@ -129,9 +129,9 @@ environment. And Luau answers `type(x)`, `typeof(x)`, `getmetatable(x)` and `vec
 With `host.limit`, a coroutine of the program is stopped with `lua_yield` in place of `lua_break`: the program itself goes on and can say
 which test took too long. The same call of `interrupt` stops a program that uses too much memory.
 
-**Coverage** is not in the door, as nothing asks for it yet. How it was done: compile without optimization and with `coverageLevel = 1` (each statement) or 2 (each
-expression), keep the loaded function with `lua_ref`, and after the run call `lua_getcoverage` on it. It gives, for each function in the file, how often
-each line ran, and -1 for a line without code.
+**Coverage** (`bloodmoon test --coverage`): `host.compile(source, true)` compiles with `coverageLevel = 1`, a counter before each statement (2 would be each
+expression), and `host.counts(function, counts)` reads them with `lua_getcoverage` once a spec is done. It gives, for each function in the file, how
+often each line ran, and -1 for a line without a counter. Luau stops counting a line at 8,388,607, and a `break` alone on its line often has no counter.
 
 ### What it does to `blood build`
 

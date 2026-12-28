@@ -25,8 +25,8 @@ async function until(test, timeout) {
 }
 
 // Whether `file` holds `text`. It is read only when its size or time changed: a read raises an
-// inotify event in a watched folder, and rbxts-rs restarts its debounce on every event, reads
-// included, so reading the output every few milliseconds would hold its rebuild back.
+// inotify event in a watched folder, and a watcher that waits for a pause between events would
+// start waiting again at each, so reading the output every few milliseconds could hold its rebuild back.
 const lastStat = new Map();
 const has = (file, text) => {
 	try {
@@ -110,7 +110,7 @@ async function settled(dir) {
 		try {
 			texts = outputs(dir);
 		} catch (e) {
-			// A compiler that writes a file under another name and renames it (rbxts-rs) took one away
+			// A compiler that writes a file under another name and renames it took one away
 			// between the listing and the reading: it is still writing.
 			if (e.code !== "ENOENT") throw e;
 			before = undefined;

@@ -93,8 +93,8 @@ export const quietness = ({ others: o }) => {
 function kernel({ protections, largePages }) {
 	const off = Object.entries(protections).filter(([, state]) => state.startsWith("Vulnerable")).map(([name]) => name);
 	const pages = largePages.allowed
-		? `The programs could have large pages, which the system gives (${largePages.enabled}). Some compilers take them and others refuse them, so they do not help all alike.`
-		: `No program had large pages, though the system would give them (${largePages.enabled}): most systems give none unasked, and some compilers take them while others refuse them.`;
+		? `The programs could have large pages, which the system gives (${largePages.enabled}). They do not help every program alike.`
+		: `No program had large pages, though the system would give them (${largePages.enabled}): most systems give none unasked, and they do not help every program alike.`;
 	return `Kernel: its protections against weaknesses of the processor ${off.length > 0 ? `are off or not whole for ${off.join(", ")}, which makes page faults cheaper` : "are on"}. ${pages}`;
 }
 
@@ -103,7 +103,7 @@ function turns({ turns, steady }) {
 	if (!turns) return [];
 	const size = steady?.size;
 	return [
-		`Turns: each kind of build of one size is one turn of the machine, with all compilers in it, in random order in each round. **Compare times within a turn only**: the machine may have another speed in the next.${steady ? ` Its speed is that of one fixed program, Bloodmoon ${steady.program.commit.slice(0, 12)}, on the plain ${size} game, at the beginning and the end of each turn. A turn in which it moved by more than a tenth was taken again.` : ""}`,
+		`Turns: each kind of build of one size is one turn of the machine, its compilers in random order in each round. **Compare times within a turn only**: the machine may have another speed in the next.${steady ? ` Its speed is that of one fixed program, Bloodmoon ${steady.program.commit.slice(0, 12)}, on the plain ${size} game, at the beginning and the end of each turn. A turn in which it moved by more than a tenth was taken again.` : ""}`,
 		"",
 		"| Size | Turn | Began, UTC | Load before, after | Cores used by others, at most | Builds, of them made again | The fixed program |",
 		"|---|---|---|---|---|---|---|",
@@ -122,7 +122,7 @@ function madeAgain(results) {
 	return [`Builds that did not count and were made again, as other programs were at work: ${each.join(", ")}.`, ""];
 }
 
-/** What the native compilers left after an edit against what they write from nothing (`--afresh`). */
+/** What the compilers with a reference left after an edit against what they write from nothing (`--afresh`). */
 function afresh(results) {
 	const each = Object.entries(results.sizes).flatMap(([size, { afresh }]) =>
 		Object.entries(afresh ?? {}).flatMap(([kind, variants]) =>
@@ -132,7 +132,7 @@ function afresh(results) {
 	if (each.length === 0) return [];
 	const other = each.filter(r => r.different > 0 || r.codes.some(Boolean));
 	return [
-		`After each kind of edit, what each native compiler left was compared with what it writes for the same source from nothing, ${each.length} times${other.length === 0 ? ": every file was the same." : `. Not the same: ${other.map(r => `${r.where}: ${r.different} of ${r.files} files${r.codes.some(Boolean) ? `, exit codes ${r.codes.join(", ")}` : ""}`).join("; ")}.`}`,
+		`After each kind of edit, what every program but roblox-ts left was compared with what it writes for the same source from nothing, ${each.length} times${other.length === 0 ? ": every file was the same." : `. Not the same: ${other.map(r => `${r.where}: ${r.different} of ${r.files} files${r.codes.some(Boolean) ? `, exit codes ${r.codes.join(", ")}` : ""}`).join("; ")}.`}`,
 		"",
 	];
 }
@@ -157,7 +157,7 @@ export function writeReport(results) {
 		"",
 		...(m.protections ? [kernel(m), ""] : []),
 		...(m.load ? [`Load average at the start: ${m.load.one.toFixed(2)} / ${m.load.five.toFixed(2)} / ${m.load.fifteen.toFixed(2)}${m.loadAfter ? `${m.loadDuring ? `; when a build started: ${m.loadDuring.min.toFixed(2)} to ${m.loadDuring.max.toFixed(2)}` : ""}; at the end: ${m.loadAfter.one.toFixed(2)} / ${m.loadAfter.five.toFixed(2)} / ${m.loadAfter.fifteen.toFixed(2)}` : ""}. Each timed build also records the one-minute load when it started (in the JSON).`, ""] : []),
-		`Runs: ${results.settings.runs} of each scenario${results.settings.nativeRuns > results.settings.runs ? `, and ${results.settings.nativeRuns} of the native compilers` : ""}, ${results.turns ? "in rounds of all compilers" : "interleaved across compilers"}. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.${results.settings.slot ? " The warm-ups, each scenario (its rounds, interleaved) and each round of watch mode ran while the machine's queue held back every other build; work outside the queue could still run." : ""}`,
+		`Runs: ${results.settings.runs} of each scenario${results.settings.nativeRuns > results.settings.runs ? ` with roblox-ts, and ${results.settings.nativeRuns} with every other program` : ""}, ${results.turns ? "in rounds" : "interleaved across compilers"}. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.${results.settings.slot ? " The warm-ups, each scenario (its rounds, interleaved) and each round of watch mode ran while the machine's queue held back every other build; work outside the queue could still run." : ""}`,
 		"",
 	);
 	lines.push(...madeAgain(results), ...afresh(results));
@@ -215,7 +215,7 @@ export function writeReport(results) {
 					const ref = results.versions[entry.reference].label;
 					if (k.unexplained > 0) lines.push(`${label}: files that differ from ${ref} in ways it does not document: ${list(k.unexplainedFiles)}`, "");
 					const documented = k.differentFiles.filter(f => !k.unexplainedFiles.includes(f));
-					if (documented.length > 0) lines.push(`${label}: files that differ from ${ref} only in ways it documents (lib/divergences.mjs): ${list(documented)}`, "");
+					if (documented.length > 0) lines.push(`${label}: files that differ from ${ref} only in ways it documents: ${list(documented)}`, "");
 				}
 				if (entry.lune) lines.push(`${results.versions[id].label} in Lune: server ${entry.lune.server.ok ? "started" : `failed (${entry.lune.server.error})`}, client ${entry.lune.client.ok ? "started" : `failed (${entry.lune.client.error})`}.`, "");
 			}
