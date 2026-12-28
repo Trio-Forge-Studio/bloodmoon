@@ -24,6 +24,8 @@
 
 - **`{ ...value }` copies nothing when `value` has the type `unknown`, `any`, `object` or `{}` and is no object**, as in `{ ...(settings || {}) }` with
   `settings: unknown`. A number or `true` there stopped the game with an error, as with roblox-ts. The same in JSX, `<frame {...value} />`.
+- `list[key]` finds the place that a text such as `"0"` names where the type of `key` hangs on a type parameter, as `keyof T` does, or is any text. It
+  gave `undefined` in 0.1.0-alpha.10 alone, without an error. It is right as well in a function that has a variable called `tonumber`.
 
 #### Names
 
@@ -39,6 +41,10 @@
 - **With `noUnusedLocals`, a build after an edit could be wrong about a private member that only another file reads**, by `object["name"]`. When
   that file no longer read it, nothing said that it is unused now. And with Flamework, in watch mode or with `"incremental": true`, an edit of the
   class stopped the build with TS6133, though the other file still read it. Delete `out/` once to get out of that with an older version.
+
+#### The linter and the editor
+
+### Faster
 
 #### The linter and the editor
 

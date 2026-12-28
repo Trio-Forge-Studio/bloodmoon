@@ -3,25 +3,53 @@ namespace lower
 // The keys of a list. Its places count from 1 in Luau and from 0 in JavaScript, but it can have named fields too, as a
 // `number[] & { tag?: number }` has, and a name stays as it is. roblox-ts adds 1 to those as well.
 
-/// What a key of a list can be, by its type.
+/// What a key of a list can be, by its type. `Either` is a number or a name, `Spelled` also a text such as `"0"`, which names a
+/// place, and `Text` some text that nobody knows yet.
 @derive(Copy, Eq)
-priv enum ListKey { Place, Name, Either }
+priv enum ListKey { Place, Name, Either, Spelled, Text }
 
 priv fn Lower.list_key(l: Lower, key: u32) -> ListKey {
     let place = false
     let name = false
+    let text = false
     for part in l.bounded_parts(key) {
         if l.part_is(part, .Undefined) { continue }
-        if l.c.t.is_any(part) || l.always(part, .Num, .None) || l.spells_place(part) {
+        if l.spells_place(part) {
+            place = true
+            text = true
+        } else if l.c.t.is_any(part) || l.always(part, .Num, .None) {
             place = true
         } else if l.always(part, .Str, .None) {
             name = true
+            if l.is_open_text(part) { text = true }
         } else {
             place = true
             name = true
+            text = true
         }
     }
-    if !name { .Place } else if place { .Either } else { .Name }
+    if !name { return .Place }
+    if !place { return if text { .Text } else { .Name } }
+    if text || l.is_open_key(key) { .Spelled } else { .Either }
+}
+
+/// Whether the text `part` can be any, and so a `"0"` as well.
+priv fn Lower.is_open_text(l: Lower, part: u32) -> bool {
+    match l.c.t.kinds[part] {
+        .Inter(items) => items.all { i => !l.always(i, .Str, .None) || l.is_open_text(i) }
+        _ => !(l.c.t.plain(part) is .StrLit { .. }) && !(l.c.t.kinds[part] is .EnumLit { .. })
+    }
+}
+
+/// Whether `key` hangs on a type parameter in such a way that it can be more than its bound says: `keyof T`, where a tuple for `T`
+/// has the key `"0"`, and the bound of `T`, `number[]`, has not.
+priv fn Lower.is_open_key(l: Lower, key: u32) -> bool {
+    for part in l.c.t.parts(key) {
+        if l.c.t.kinds[part] is .Keyof(_) | .Access { .. } | .Cond { .. } { return true }
+        if l.c.t.kinds[part] is .Inter(items) && items.any({ i => l.is_open_key(i) }) { return true }
+        if l.c.t.limit(part) is .Some(bound) && l.is_open_key(bound) { return true }
+    }
+    false
 }
 
 /// Whether `part` is a text such as `"0"`, or one that can only be that, `${number}`. It names a place, and Luau adds to it as it
@@ -34,25 +62,24 @@ priv fn Lower.spells_place(l: Lower, part: u32) -> bool {
 /// Whether the place that `key` names in the list `ty` is only known when the program runs, and `by`, the value of
 /// `key`, has to be in a variable for that.
 pub fn Lower.waits_for_key(l: Lower, ty: u32, key: u32, by: luau.Expr) -> bool {
-    !by.is_simple() && l.always(ty, .Array, .Some(Is.Undefined)) && l.list_key(key) == ListKey.Either
+    !by.is_simple() && l.always(ty, .Array, .Some(Is.Undefined)) && !(l.list_key(key) is .Place | .Name)
 }
 
 /// `by`, a value of type `key`, as an index of a `ty`: one more when that is a list and `by` one of its places.
 pub fn Lower.array_index(l: Lower, ty: u32, key: u32, move by: luau.Expr) -> luau.Expr {
     if !l.always(ty, .Array, .Some(Is.Undefined)) { return by }
-    match l.list_key(key) {
-        .Place => luau.offset(by, 1)
-        .Name => by
-        .Either => {
-            // `"0"` is a place too, where the type can be that.
-            let is_place = if l.bounded_parts(key).any({ p => l.spells_place(p) }) {
-                luau.binary(luau.call(luau.name("tonumber"), [by.clone()]), "~=", .Nil)
-            } else {
-                luau.binary(luau.call(luau.name("type"), [by.clone()]), "==", luau.string("number"))
-            }
-            .If { cond: Box.new(move is_place), yes: Box.new(luau.offset(by, 1)), no: Box.new(by.clone()) }
-        }
+    let kind = l.list_key(key)
+    if kind is .Place { return luau.offset(by, 1) }
+    if kind is .Name { return by }
+    let tests: Vec<luau.Expr> = []
+    if !(kind is .Text) { tests.push(luau.binary(luau.call(luau.name("type"), [by.clone()]), "==", luau.string("number"))) }
+    if !(kind is .Either) {
+        // Without a sign, zeros in front or an exponent. No `tonumber`: a program may have a variable of that name. The key may be
+        // `nil` in spite of its type, which `string.match` does not take.
+        tests.push(luau.binary(by.clone(), "==", luau.string("0")))
+        tests.push(luau.binary(luau.lib_call("string", "match", [luau.call(luau.name("tostring"), [by.clone()]), luau.string("^[1-9]%d*$")]), "~=", .Nil))
     }
+    .If { cond: Box.new(luau.chain(move tests, "or")), yes: Box.new(luau.offset(by.clone(), 1)), no: Box.new(move by) }
 }
 
 const BESIDE_LIST: str = "Bloodmoon does not support a number as key beside a spread list yet"
@@ -74,7 +101,7 @@ pub fn Lower.check_places(mut l: Lower, a: syntax.Ast, props: Vec<u32>) {
         let is_place = match a.nodes[key].data {
             .Num(_) => true
             .Str(raw) => check.is_number_text(syntax.cooked(raw), true)
-            .Computed(expr) => l.list_key(l.type_of(a, expr)) != ListKey.Name
+            .Computed(expr) => !(l.list_key(l.type_of(a, expr)) is .Name | .Text)
             _ => false
         }
         if is_place { l.report(key, BESIDE_LIST) }
