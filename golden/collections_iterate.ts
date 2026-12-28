@@ -100,6 +100,6 @@ function generic<T extends Set<number>>(set: T) {
 function either(set: Set<number> | ReadonlySet<string>) {
 	for (const v of set) print(v);
 }
-chained([], undefined!);
+chained([], new Set());
 generic(s);
 either(s);
