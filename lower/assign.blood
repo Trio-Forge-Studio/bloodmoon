@@ -1,9 +1,7 @@
 namespace lower
 
-/// The place an assignment writes. `reread` keeps its parts so it can be read back. Parentheses, `!` and casts
-/// around it count for nothing: roblox-ts works out twice what stands inside them.
-pub fn Lower.slot(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, target: u32, reread: bool) -> luau.Expr {
-    let id = a.skip_down(target)
+/// The place an assignment writes. `reread` keeps its parts so it can be read back.
+pub fn Lower.slot(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, reread: bool) -> luau.Expr {
     l.check_prototype(a, id)
     match a.nodes[id].data {
         .Member { object, name, .. } => {
@@ -22,7 +20,11 @@ pub fn Lower.slot(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, target: 
             }
             luau.index(move base, move by)
         }
-        _ => l.expr(a, mut out, id)
+        _ => {
+            let place = l.expr(a, mut out, a.skip_down(id))
+            // Behind parentheses, `!` or a cast roblox-ts keeps nothing, and works it out twice.
+            if reread { l.steady_slot(mut out, move place, Effects {}, Effects {}, true) } else { place }
+        }
     }
 }
 
@@ -118,7 +120,7 @@ pub fn Lower.write(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, op: syn
 
 /// `a &&= b`, `a ||= b` and `a ??= b`.
 pub fn Lower.logical_assign(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, op: syntax.Op, left: u32, right: u32, used: bool) -> luau.Expr {
-    let place = l.slot(a, mut out, left, true)
+    let place = l.slot(a, mut out, a.skip_down(left), true)
     let body: Vec<luau.Stmt> = []
     let value = l.expr(a, mut body, right)
     let rebinds = match place {
