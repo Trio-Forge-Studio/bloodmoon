@@ -435,6 +435,14 @@ build, then memory.
   small -0.71 %, small with Flamework -0.43, medium -1.27, medium with Flamework -0.95, large -1.72, same Luau. Several cores not measured.
   On `main` since ca89d5a7. The same random edits by it and by the `main` before it, each over its own last build, gave the same on three projects of 30 to 40
   steps and the 58 golden ones; 125 of 126 public projects come out as stock's, as before.
+- **Four small savings in the parser and the lowering**, (#760), 2026-12-28. One core, full builds from nothing. `instructions:u` against 2a5b4b95, 3 turns: small -1.52 %, medium -1.22 %, with Flamework
+  -1.06 and -0.92 %; again on 0.1.0-alpha.9, 24 turns, -1.54 and -1.23 %. Where they were: the text of an error made for every modifier that is right; the lists of effects that have none;
+  the whole question whether a type is `any`, where one look at a string, a number or a class tells; the body of a method copied and the first one thrown away. Cycles cannot be told apart in 24 turns (small +0.6 %,
+  medium +0.7 %, the base against itself +1.0 and -2.5 %); peak level. So a saving of 1.5 % in instructions does not show by the clock on its own.
+- **Reading the source with helpers, when nothing else runs beside it**, 2026-12-28, 0.1.0-alpha.9. Medium with empty Roblox types, whose build stops when all files are read; 40 rounds in turns, 0.3 s of rest before
+  each. One core 63.9 ms, 12.6 of it without the source. Two cores 0.4 ms less (95 % interval -4.6 to +3.3), three 5.5 (3.0 to 8.9), four 5.5 (1.0 to 8.6). The source takes 287 M instructions on one core and 324 M
+  with any number of helpers: each `free` costs more once there is a second thread, and the trees are moved. Work beside other work is hardly slower by itself: the packages take 205 M cycles alone, 199 to 202 M beside one
+  to three other processes.
 - **Three small savings in reading a project**, (#736), 2026-12-27. Against c96f36fb, one core, `instructions:u`, 15 turns (large 5), all
   built the same way. (1) To tell a module, look only at words that begin a statement: small -0.50 %, medium -0.28, small with Flamework -0.35,
   medium with Flamework -0.21, large -0.09. (2) A set beside the project's list of files, which was searched for each file and so grew
