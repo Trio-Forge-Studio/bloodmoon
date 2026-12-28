@@ -18,6 +18,9 @@
 // `{ "$gen": [v] }` a generator; `{ "$map": [[k, v]] }`, `{ "$set": [v] }` and `{ "$nil": true }`
 // are what they say, as is `{ "$promise": v }`, already settled. In a function's or an iterable's
 // list, `{ "$several": [a, b] }` is a `LuaTuple`. Give a map or a set one entry: Luau keeps no order.
+// `{ "$class": [{ name: value }] }` is a class whose instances hold those; `"with"` gives it values of its
+// own, and `"$fn"` answers when it is called without `new`. `{ "$keys": [[k, v]] }` is an object whose keys
+// may be numbers. A call that begins with `{ "$this": v }` gives the function that `this`.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
