@@ -25,8 +25,8 @@ interface Twice extends Built {
 const built: Built = list;
 const twice: Twice = list;
 const both: Omit<number[], "push"> & { kind?: string } = list;
-function maybe(of?: Omit<number[], "push">, or?: Built | string[]) {
-	return [of?.[at], or?.[0]];
+function maybe(of?: Omit<number[], "push">, other?: Built | string[]) {
+	return [of?.[at], other?.[0]];
 }
 function bounded<T extends Omit<number[], "push">>(of: T) {
 	return of[of.size() - 1];
