@@ -1,0 +1,121 @@
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+-- Names of the program that are also those the compiler makes for itself.
+local function clauses(n)
+	repeat
+		local _fallthrough_1 = false
+		if n == 1 then
+			local _fallthrough = "a name"
+			print(_fallthrough)
+			_fallthrough_1 = true
+		end
+		if _fallthrough_1 or n == 2 then
+			print("two")
+			_fallthrough_1 = true
+		end
+		if _fallthrough_1 or n == 3 then
+			print("three")
+		end
+	until true
+end
+local function called()
+	local function _exp()
+		return 2
+	end
+	local _exp_1 = next_one()
+	repeat
+		local _caseValue = _exp()
+		if _exp_1 == _caseValue then
+			return "found"
+		end
+	until true
+	return "none"
+end
+local function each(list)
+	for _, _exp in list do
+		local _exp_1 = next_one()
+		repeat
+			if _exp_1 == 1 then
+				print("one", _exp)
+				break
+			end
+			print("other", _exp)
+		until true
+	end
+	for _exp = 0, 1 do
+		local _exp_1 = next_one()
+		repeat
+			if _exp_1 == 1 then
+				print("one", _exp)
+			end
+		until true
+	end
+end
+local function leaves(list)
+	for _, x in list do
+		local _continue_1 = false
+		repeat
+			local _fallthrough = false
+			if x == 1 then
+				if #list > 1 then
+					local _continue = "a name"
+					print(_continue)
+					_continue_1 = true
+					break
+				end
+				print("falls")
+				_fallthrough = true
+			end
+			if _fallthrough or x == 2 then
+				print("two")
+			end
+		until true
+		if _continue_1 then
+			continue
+		end
+		print("after", x)
+	end
+end
+local function inside(list)
+	local at = 0
+	local _original = at
+	at += 1
+	local all = { list[_original + 1].n, (function(_original)
+		return _original + at
+	end)(10) }
+	local by = function(_exp)
+		local _exp_1 = next_one()
+		repeat
+			local _caseValue = _exp
+			if _exp_1 == _caseValue then
+				return "same"
+			end
+		until true
+		return "other"
+	end
+	local _array = {}
+	local _length = #_array
+	local _allLength = #all
+	table.move(all, 1, _allLength, _length + 1, _array)
+	_length += _allLength
+	_array[_length + 1] = if by(1) == "same" then 1 else 0
+	return _array
+end
+-- Each name is free where nothing of the program has it.
+local function free()
+	local _exp = next_one()
+	repeat
+		if _exp == 1 then
+			local _value = 5
+			return _value
+		end
+	until true
+	return 0
+end
+return {
+	clauses = clauses,
+	called = called,
+	each = each,
+	leaves = leaves,
+	inside = inside,
+	free = free,
+}
