@@ -1,0 +1,160 @@
+namespace place
+
+priv fn v(x: f32, y: f32, z: f32) -> Vector3 { Vector3 { x, y, z } }
+
+/// The `CFrame` of a `class` with these properties, once it is settled, as text of thousandths, or "" without one.
+priv fn settled(class: str, given: Vec<(str, Value)>, mut kit: Kit) -> str {
+    let top = kit.pool.node("top", "Folder")
+    let n = kit.pool.node("n", class)
+    for (name, value) in given { n.set(name, value.clone()) }
+    top.children.push(move n)
+    let _ = settle(mut top, mut kit.data)
+    if top.children[0].property("CFrame") is .Some(.CFrame(c)) {
+        let is_left = top.children[0].property("Position") is .Some(_) || top.children[0].property("Orientation") is .Some(_)
+        return "${if is_left { "both " } else { "" }}${thousandths(c.at)} | ${thousandths(c.x)} | ${thousandths(c.y)} | ${thousandths(c.z)}"
+    }
+    ""
+}
+
+priv fn thousandths(a: Vector3) -> str { "${to_thousandth(a.x)} ${to_thousandth(a.y)} ${to_thousandth(a.z)}" }
+
+priv fn to_thousandth(x: f32) -> i64 { if x < 0.0 { (x * 1000.0 - 0.5).to_i64() } else { (x * 1000.0 + 0.5).to_i64() } }
+
+test "a Position alone is a CFrame without a turn" {
+    let kit = Kit.new()
+    assert settled("Part", [("Position", .Vector3(v(1.0, -20.0, 0.5)))], mut kit) == "1000 -20000 500 | 1000 0 0 | 0 1000 0 | 0 0 1000"
+    assert settled("Attachment", [("Position", .Vector3(v(0.0, 2.0, 0.0)))], mut kit) == "0 2000 0 | 1000 0 0 | 0 1000 0 | 0 0 1000"
+}
+
+test "an Orientation turns around Y, then X, then Z" {
+    let kit = Kit.new()
+    assert settled("Part", [("Orientation", .Vector3(v(0.0, 90.0, 0.0)))], mut kit) == "0 0 0 | 0 0 1000 | 0 1000 0 | -1000 0 0"
+    assert settled("Part", [("Orientation", .Vector3(v(90.0, 0.0, 0.0)))], mut kit) == "0 0 0 | 1000 0 0 | 0 0 -1000 | 0 1000 0"
+    assert settled("WedgePart", [("Orientation", .Vector3(v(0.0, 0.0, -450.0)))], mut kit) == "0 0 0 | 0 1000 0 | -1000 0 0 | 0 0 1000"
+    // By hand: sines and cosines of 30, 60 and 45 degrees.
+    assert settled("Part", [("Position", .Vector3(v(1.0, 2.0, 3.0))), ("Orientation", .Vector3(v(30.0, 60.0, 45.0)))], mut kit)
+        == "1000 2000 3000 | 660 -47 750 | 612 612 -500 | -436 789 433"
+}
+
+test "right angles are exact, so that a file has only their number" {
+    for x in 0..4 {
+        for y in 0..4 {
+            assert rotation_id(oriented(v(x.to_f32() * 90.0, y.to_f32() * -90.0, 180.0))) != 0
+        }
+    }
+}
+
+test "what a CFrame says later counts, and a Position of another kind stays" {
+    let kit = Kit.new()
+    let c = CFrame { at: v(5.0, 5.0, 5.0), ..oriented(v(0.0, 0.0, 0.0)) }
+    assert settled("Part", [("Position", .Vector3(v(1.0, 1.0, 1.0))), ("CFrame", .CFrame(c))], mut kit) == "5000 5000 5000 | 1000 0 0 | 0 1000 0 | 0 0 1000"
+    assert settled("Frame", [("Position", .UDim2(UDim2 { x: UDim { scale: 1.0, offset: 0 }, y: UDim { scale: 0.0, offset: 1 } }))], mut kit) == ""
+    assert settled("Part", [("Anchored", .Bool(true))], mut kit) == ""
+}
+
+/// What becomes of the properties `given` of an instance `n`, as `NAME=VALUE` in JSON, and the lines to tell.
+priv fn after(class: str, given: Vec<(str, Value)>, mut kit: Kit) -> str {
+    let n = kit.pool.node("n", class)
+    for (name, value) in given { n.set(name, value.clone()) }
+    let told = settle(mut n, mut kit.data)
+    let out = std.bytes.Bytes.new()
+    for p in n.properties {
+        out.push_str("${p.name}=")
+        push_json(mut out, p.value, kit.pool)
+        out.push_str("; ")
+    }
+    for line in told { out.push_str("! $line") }
+    out.to_str() ?? ""
+}
+
+test "a later property moves the CFrame that a model gave" {
+    let kit = Kit.new()
+    let c = CFrame { at: v(5.0, 5.0, 5.0), ..oriented(v(0.0, 90.0, 0.0)) }
+    assert settled("Part", [("CFrame", .CFrame(c)), ("Position", .Vector3(v(1.0, 2.0, 3.0)))], mut kit) == "1000 2000 3000 | 0 0 1000 | 0 1000 0 | -1000 0 0"
+    assert settled("Part", [("CFrame", .CFrame(c)), ("Orientation", .Vector3(v(0.0, 0.0, 0.0)))], mut kit) == "5000 5000 5000 | 1000 0 0 | 0 1000 0 | 0 0 1000"
+}
+
+test "a Rotation turns around the axes in the order X, Y, Z" {
+    let kit = Kit.new()
+    // As the documentation of CFrame.fromEulerAngles has it: X, then Y, then Z, each around the axes as they stand by then.
+    assert settled("Part", [("Rotation", .Vector3(v(90.0, 0.0, 90.0)))], mut kit) == "0 0 0 | 0 -1000 0 | 0 0 -1000 | 1000 0 0"
+    assert settled("Part", [("Rotation", .Vector3(v(30.0, 60.0, 45.0)))], mut kit) == "0 0 0 | 354 -354 866 | 919 306 -250 | -177 884 433"
+}
+
+test "the axes of an attachment are columns at right angles" {
+    let kit = Kit.new()
+    assert settled("Attachment", [("Axis", .Vector3(v(0.0, 0.0, 2.0)))], mut kit) == "0 0 0 | 0 0 -1000 | 0 1000 0 | 1000 0 0"
+    assert settled("Attachment", [("Axis", .Vector3(v(0.0, 1.0, 0.0))), ("SecondaryAxis", .Vector3(v(-1.0, 1.0, 0.0)))], mut kit) == "0 0 0 | 0 -1000 0 | 1000 0 0 | 0 0 1000"
+    assert settled("Attachment", [("SecondaryAxis", .Vector3(v(-1.0, 1.0, 0.0))), ("Axis", .Vector3(v(0.0, 1.0, 0.0)))], mut kit) == "0 0 0 | 0 -1000 0 | 1000 0 0 | 0 0 1000"
+    assert settled("Attachment", [("SecondaryAxis", .Vector3(v(1.0, 0.0, 1.0)))], mut kit) == "0 0 0 | 1000 0 0 | 0 0 -1000 | 0 1000 0"
+}
+
+test "a clock has a time of day" {
+    let kit = Kit.new()
+    assert after("Lighting", [("ClockTime", .Float32(18.5))], mut kit) == "TimeOfDay={\"String\":\"18:30:00\"}; "
+    assert time_of(0.0) == "00:00:00" && time_of(24.0) == "00:00:00" && time_of(-1.0) == "23:00:00" && time_of(6.0125) == "06:00:45" && time_of(23.99999) == "00:00:00"
+    assert after("Lighting", [("TimeOfDay", .String("08:00:00")), ("ClockTime", .Float32(9.0))], mut kit) == "TimeOfDay={\"String\":\"09:00:00\"}; "
+    assert after("Lighting", [("ClockTime", .Float32(9.0)), ("TimeOfDay", .String("08:00:00"))], mut kit) == "TimeOfDay={\"String\":\"08:00:00\"}; "
+}
+
+test "what a file has under another name or in another kind" {
+    let kit = Kit.new()
+    assert after("Script", [("Enabled", .Bool(false))], mut kit) == "Disabled={\"Bool\":true}; "
+    assert after("Tool", [("Enabled", .Bool(false))], mut kit) == "Enabled={\"Bool\":false}; "
+    assert after("TextLabel", [("TextColor", .BrickColor(1003)), ("FontSize", .Enum(7)), ("TextWrap", .Bool(true))], mut kit)
+        == "TextColor3={\"Color3\":[0.06666667,0.06666667,0.06666667]}; TextSize={\"Float32\":24}; TextWrapped={\"Bool\":true}; "
+    assert after("Part", [("AssemblyLinearVelocity", .Vector3(v(0.0, 0.0, 8.0)))], mut kit) == "Velocity={\"Vector3\":[0,0,8]}; "
+    assert after("Frame", [("InputSink", .Enum(1))], mut kit) == "Sink={\"Enum\":1}; "
+    assert after("Model", [("WorldPivot", .CFrame(oriented(v(0.0, 0.0, 0.0))))], mut kit).starts_with("WorldPivotData={\"OptionalCFrame\":{")
+    assert after("Humanoid", [("Health", .Float32(5.0))], mut kit) == "Health_XML={\"Float32\":5}; "
+    assert after("Sparkles", [("Color", .Color3(v(1.0, 0.0, 0.0)))], mut kit) == "SparkleColor={\"Color3\":[1,0,0]}; "
+    assert after("Decal", [("ColorMap", .ContentId("rbxassetid://1"))], mut kit) == "TextureContent={\"Content\":{\"Uri\":\"rbxassetid://1\"}}; "
+    // Color3uint8 is what a file has for the `Color` of a part, and what a model gave is not what the project says later.
+    assert after("Part", [("Color", .Color3uint8(Rgb { r: 1, g: 2, b: 3 })), ("BrickColor", .BrickColor(1003))], mut kit) == "Color={\"Color3uint8\":[17,17,17]}; "
+}
+
+test "what no file keeps is told once" {
+    let kit = Kit.new()
+    let top = kit.pool.node("top", "Folder")
+    for name in ["Ann", "Bob"] {
+        let n = kit.pool.node(name, "Humanoid")
+        n.set("CameraOffset", .Vector3(v(0.0, 1.0, 0.0)))
+        n.set("WalkSpeed", .Float32(8.0))
+        top.children.push(move n)
+    }
+    let label = kit.pool.node("Title", "TextLabel")
+    label.set("Transparency", .Float32(1.0))
+    top.children.push(move label)
+    let space = kit.pool.node("Workspace", "Workspace")
+    space.set("FilteringEnabled", .Bool(true))
+    top.children.push(move space)
+    let part = kit.pool.node("Old", "Part")
+    part.set("Friction", .Float32(0.5))
+    top.children.push(move part)
+    let told = settle(mut top, mut kit.data)
+    assert told.len() == 3
+    assert told[0] == "Roblox's files do not keep the CameraOffset of the Humanoid Ann and of 1 other, so Studio may not see it. A script can set it when the game runs"
+    assert told[1] == "Roblox's files do not keep the Transparency of the TextLabel Title, so Studio may not see it. Use BackgroundTransparency and TextTransparency"
+    assert told[2] == "Roblox's files do not keep the Friction of the Part Old, so Studio may not see it. It does nothing in Roblox any more"
+}
+
+test "every other property is one that files have" {
+    let kit = Kit.new()
+    let count: u64 = 0
+    for class in ["Part", "Attachment", "Script", "Lighting", "Tool", "Model", "TextLabel", "TextButton", "TextBox", "Frame", "Humanoid", "Sound", "Decal", "TrussPart", "BodyColors", "SelectionBox", "IntConstrainedValue", "AlignOrientation", "BallSocketConstraint", "MeshPart", "LocalizationTable"] {
+        for name in SOME_NAMES {
+            if kit.data.described(class, name) is .None { continue }
+            if fate_of(class, name, mut kit.data) is .Goes { to, .. } {
+                count += 1
+                assert is_stored(class, to, mut kit.data)
+            }
+        }
+    }
+    assert count > 40
+}
+
+priv const SOME_NAMES: [str; 27] = [
+    "Position", "Orientation", "Rotation", "Axis", "PrimaryAxis", "SecondaryAxis", "GripPos", "WorldPivot", "Enabled", "ClockTime", "AssemblyLinearVelocity", "AssemblyAngularVelocity",
+    "Health", "maxHealth", "MaxFrictionTorque", "FluidFidelity", "InputSink", "Style", "Value", "ConstrainedValue", "ColorMapContent", "FontSize", "TextWrap", "TextColor", "Pitch", "MinDistance",
+    "DevelopmentLanguage"
+]

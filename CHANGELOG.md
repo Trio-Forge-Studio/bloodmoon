@@ -30,7 +30,12 @@
 
 - **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
   `Position` or an `Orientation` in the project stood at the origin, as it does with `rojo build`. Now it gets the `CFrame` that they
-  mean, and so does an attachment. With a `CFrame` in the project nothing changes, and `serve` was right before.
+  mean, and so does an attachment. `serve` was right before.
+- **The same for every other property that a script can set and no file has.** `"Enabled": false` on a script in the project still
+  let it run in a place from `bloodmoon pack`: now it is `Disabled`. `ClockTime` is written as the `TimeOfDay`. Also `Rotation`, the axes of an attachment,
+  `WorldPivot`, `AssemblyLinearVelocity`, `Health`, `InputSink`, the `ColorMap` of a decal, and old names such as `TextColor`. For one
+  that no file keeps, such as the `CameraOffset` of a `Humanoid`, `pack` prints a warning.
+- A `.meta.json` beside a model can change its `Position`, `BrickColor` and others that a model has under another name. The model's own value stayed.
 - The same in `bloodmoon test`: a test can read the `CFrame` or the `Position` of a part whose `Position` the project sets. It was an error.
 - The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
 - With Flamework, a build could keep guards that no longer fit after an update of the packages: when npm gave Flamework an `@rbxts/t` of its

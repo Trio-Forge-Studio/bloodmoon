@@ -213,8 +213,15 @@ moments, and `node oracle-rojo/own.mjs PROGRAM` holds `serve` to what our own pl
 
 What is not as in Rojo, on purpose:
 
-- A part or an attachment with a `Position` or an `Orientation` and no `CFrame` gets the `CFrame` that they mean. Studio reads no other of the
-  three from a file, so in Rojo's place such a part stands at the origin. `serve` sends them as they are, since a plugin can set them.
+- **A property that a script can set and no file has becomes the one that a file has**, since the project says it. Rojo leaves it out:
+  - the `CFrame` for the `Position`, `Orientation` or `Rotation` of a part, and for the `Position`, `Orientation`, `Axis` or `SecondaryAxis` of an attachment;
+  - `TimeOfDay` for `ClockTime`, to the second; `Disabled` for the `Enabled` of a script; `WorldPivot`, `Health` and `InputSink` under the names that files have for them;
+  - `Velocity` for `AssemblyLinearVelocity`, `RotVelocity` for `AssemblyAngularVelocity`;
+  - the property of today for an old one, such as `TextColor3` for `TextColor`, `TextSize` for `FontSize` or `PlaybackSpeed` for `Pitch`.
+
+  Of two that mean the same one the later counts, so a `.meta.json` can move a part of a model. For one that no file keeps, as the
+  `CameraOffset` of a `Humanoid`, `pack` prints a warning. `serve` sends all of them as they are, since a plugin can set them.
+  All are in `place/settle.blood`.
 - With `--watch`, a sourcemap is also made again when only a name in the project file or a `.meta.json` has changed. Rojo
   waits for the next script that comes or goes.
 - A `.meta.json` with the property `Name` is read without it, with a warning. In a `.model.json` it is refused. Rojo writes the name twice.
