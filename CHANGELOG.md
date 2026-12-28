@@ -11,10 +11,11 @@
   the map changes. `--check` tells your continuous integration when it is out of date, and `--place map.rbxl` adds what only a place file has.
   `bloodmoon serve` and `bloodmoon -w --serve` do it for you once the file is there. They read the options from `"tree": { "place": "map.rbxl" }` in `bloodmoon.json`.
   [What is in the file](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/rojo.md#types-of-the-instances-in-the-game).
-- `bloodmoon lint` has two new rules, 144 in all:
+- `bloodmoon lint` has three new rules, 145 in all:
   - `bloodmoon/no-server-only`, on as a warning: `ServerStorage` or `ServerScriptService` in a script of the player, which finds nothing in there.
   - `bloodmoon/no-method-cast`, on as a warning: a cast such as `{ buy: (n: number) => n } as unknown as Shop`, where `Shop` has `buy` as a method. In
     Luau `n` is then the object. Neither TypeScript nor the build tells you.
+  - `bloodmoon/no-unknown-child`, on as a warning: `map.WaitForChild("Shpo")`, where the types from `bloodmoon tree` have a `Shop` there.
 - `bloodmoon/no-miscompiled` also reports `list[0]` where `list` is an `ArrayLike`, and `list[i]` in a loop that begins at 0: in Luau the first element is
   `list[1]`. A `ReadonlyArray` is right. It is quiet about `list[1]` and `list[i + 1]`, where you may count from 1 already.
 

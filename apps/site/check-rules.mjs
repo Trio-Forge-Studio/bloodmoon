@@ -29,6 +29,8 @@ try {
 	const levels = Object.fromEntries(all.map((r) => [r.name, r.options ? ["error", ...[r.options].flat()] : "error"]));
 	write("bloodmoon.json", JSON.stringify({ lint: { recommended: false, reportUnusedDisableDirectives: "off", rules: levels } }));
 	for (const name of ["pet", "a", "b"]) write(`src/${name}/index.d.ts`, "export class Pet {}\nexport const pet: number, a: number, b: number;\n");
+	// What the types of a game list their children under.
+	write("src/children.d.ts", "declare const CHILDREN: unique symbol;\n");
 	all.forEach((r, i) => {
 		for (const kind of ["bad", "good"]) {
 			for (const name of ["pet", "a", "b"]) write(`src/${i}/${kind}/${name}.d.ts`, "export class Pet {}\nexport const pet: number, a: number, b: number;\n");

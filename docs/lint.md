@@ -399,6 +399,7 @@ says what to write.
 | `bloodmoon/no-stale-character` | warn | yes | |
 | `bloodmoon/no-tree-walk-each-frame` | warn | yes | |
 | `bloodmoon/no-uncleared-player-map` | warn | yes | |
+| `bloodmoon/no-unknown-child` | warn | yes | |
 
 ### `bloodmoon/no-find-abstract-class`
 
@@ -653,6 +654,50 @@ An editor shows fewer of these than `bloodmoon lint`. It reads a file and what t
 map. There, the rule only speaks of a constant that the file does not export and of a `private` field.
 
 There is no fix, since only you know what else has to happen when a player leaves.
+
+### `bloodmoon/no-unknown-child`
+
+```ts
+// The types of the game: what is in the map when it starts.
+declare const CHILDREN: unique symbol;
+interface GameMap extends Folder {
+	readonly [CHILDREN]: { Shop: Model; "Big Door": Part };
+}
+
+map.WaitForChild("Shpo");      // reported: did you mean "Shop"?
+map.FindFirstChild("BigDoor"); // reported: did you mean "Big Door"?
+map.WaitForChild("Round");     // fine, code may make it
+```
+
+A wrong name is no error in TypeScript, since code can make a child of any name. `WaitForChild()` then waits forever, with no more than a
+warning in the output, and `FindFirstChild()` gives `undefined`.
+
+[`bloodmoon tree`](rojo.md#types-of-the-instances-in-the-game) writes these types. Without them the rule has nothing to say. If you write them yourself:
+children stand under `[CHILDREN]`, a global `unique symbol`. The rule reports a name that is not there, when one that is there differs only by:
+
+- capitals, spaces, `_` or `-`, in names of three letters or more. A `-` right before a digit is a sign, so `X-10` and `X10` are two names;
+- one slip in one of its words: two letters swapped or one doubled, in words of four letters or more, or a letter that is missing, too many or wrong inside
+  a longer word.
+
+Names such as `Door1` and `Door2`, `SpawnA` and `SpawnB`, `Door` and `Doors`, or `LittleCat` and `LittleHat` are often both meant, so they never count as close.
+
+Nothing is said of:
+
+- a name that the program also has anywhere else, as in `part.Name = "Shpo"`, or that a template such as `` `Shp${kind}` `` can give, when at least three
+  letters of it are fixed;
+- a name that the program looks for and then copies or moves, as in `templates.WaitForChild("Shpo").Clone()`;
+- the name of one of your TypeScript files, or of a folder that holds them in the game, since scripts have no line in the types. So is a child that you take
+  as one, as in `require(map.WaitForChild("shop"))` or `… as ModuleScript`. The name of a script in Luau is not known;
+- the name of a child somewhere else in the types, which code may move or copy;
+- a name that is not written there as a plain string;
+- `FindFirstChild(name, true)`, which also finds what is further down.
+
+The types tell what is there when the game starts. What a script adds, renames or destroys later is not in them, nor is what only your place file has,
+unless you give it to `bloodmoon tree` with `--place`.
+
+In an editor the rule is silent, because a file that it has not read may make that name. `bloodmoon lint` reads them all.
+
+There is no fix, since a name that is close may still be another one.
 
 ## General rules
 
