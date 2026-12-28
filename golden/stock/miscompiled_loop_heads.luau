@@ -138,7 +138,7 @@ do
 			break
 		end
 		held = i
-		print(f(), held)
+		print((f()), held)
 		_held = held
 	end
 end
