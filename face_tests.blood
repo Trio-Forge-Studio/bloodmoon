@@ -18,8 +18,9 @@ priv fn lay_shows(text: str, asks: str) needs { std.sys.Fs } fails { std.sys.IoE
 }
 
 /// One way to write a file whose types come from bodies: its text around `BODY`, what stands there first, then two that show the
-/// same, and one that shows something else.
+/// same, and one that shows something else. With `is_open`, only the file itself is made for the first two.
 struct Shows {
+    is_open: bool = true
     text: str
     asks: str
     first: str
@@ -34,8 +35,13 @@ test "an edit in a body reaches nobody while the types that the file shows stay 
     let ways = [
         Shows { text: "export function find(id: number) { BODY }\n", asks: SHOWS_ASKS.clone(), first: "return id;", same: ["const twice = id; return twice;", "print(id); return id;"], other: "return \"\";" },
         Shows { text: "export const find = (id: number) => { BODY };\n", asks: SHOWS_ASKS.clone(), first: "return { id };", same: ["print(1); return { id };", "const other = 2; return { id };"], other: "return undefined;" },
-        Shows { text: move service, asks: SHOWS_ASKS.clone(), first: "return items.get(id);", same: ["last += 1; return items.get(id);", "const item = items.get(id); if (!item) return undefined; return item;"], other: "return last;" },
-        Shows { text: move based, asks: SHOWS_ASKS.clone(), first: "return items.get(id);", same: ["last += 1; return items.get(id);", "print(last); return items.get(id);"], other: "return last;" }
+        Shows {
+            text: "class Box { held = 1; get(id: number) { BODY } }\nexport const box = new Box();\n", asks: "import { box } from \"./a\";\nexport const found = box.get(1);\nif (found) print(1);\n", first: "return this.held;",
+            same: ["print(id); return this.held;", "const { held } = this; return held;"], other: "return \"\";"
+        },
+        // What is given to a call is part of the text.
+        Shows { is_open: false, text: move service, asks: SHOWS_ASKS.clone(), first: "return items.get(id);", same: ["last += 1; return items.get(id);", "const item = items.get(id); if (!item) return undefined; return item;"], other: "return last;" },
+        Shows { is_open: false, text: move based, asks: SHOWS_ASKS.clone(), first: "return items.get(id);", same: ["last += 1; return items.get(id);", "print(last); return items.get(id);"], other: "return last;" }
     ]
     let wrong: Vec<str> = []
     for way in ways {
@@ -45,7 +51,8 @@ test "an edit in a body reaches nobody while the types that the file shows stay 
             let held = project.Held { given: .Some(shared.clone()), is_partial: true }
             let _ = project.build_with(cmd, mut held)?
             // Nobody knew the types before the first of these.
-            let steps: Vec<(str, u64)> = [(way.same[0].clone(), 3), (way.same[1].clone(), 1), (way.first.clone(), 1), (way.other.clone(), 3), (way.first.clone(), 3)]
+            let few: u64 = if way.is_open { 1 } else { 3 }
+            let steps: Vec<(str, u64)> = [(way.same[0].clone(), 3), (way.same[1].clone(), few), (way.first.clone(), few), (way.other.clone(), 3), (way.first.clone(), 3)]
             for step in steps {
                 write_at("$SHOWS_HOME/src/a.ts", way.text.replace("BODY", step.0))?
                 let _ = project.build_with(cmd, mut held)?
@@ -133,6 +140,69 @@ test "a file that hands on what stands at the top of another is known by which t
         let held = project.Held { given: .Some(shared.clone()), is_partial: true }
         let _ = project.build_with(cmd, mut held)?
         for step in [("a", a.replace("BODY", "return x;")), ("d", texts[1].clone()), ("a", a.replace("BODY", "return y;"))] {
+            write_at("$SHOWS_HOME/src/${step.0}.ts", step.1)?
+            let _ = project.build_with(cmd, mut held)?
+            assert unlike_anew(cmd, shared)? == ""
+        }
+    }
+}
+
+/// What a build gives, its Luau or its errors.
+priv fn outcome_of(cmd: project.Command, mut held: project.Held) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    let failed = try { project.build_with(cmd, mut held)?.show(.Plain) } catch { why => "failed ${why.show(.Plain)}" }
+    if failed.starts_with("failed ") { return failed }
+    std.text.join([std.sys.Fs.read_text("$SHOWS_HOME/out/$name.luau")? for name in ["b", "c"]], "\n--\n")
+}
+
+test "what one statement of a file tells another is known too" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let y = "import { y } from \"./a\";\nexport const found = y;\nif (y) print(1);\n"
+    let tells = "declare function is<T>(x: unknown, f: () => T): x is T;\n"
+    // The first file in three steps, and what the second asks.
+    let ways: Vec<([str; 3], str)> = [
+        // A name is narrowed by what it begins with, or by a test, and only the next one shows that.
+        (["const x: number | string = [0].map(() => 1)[0];\nexport const y = x;\n", "const x: number | string = [0].map(() => 0)[0];\nexport const y = x;\n", "const x: number | string = [0].map(() => \"\")[0];\nexport const y = x;\n"], y.clone()),
+        (["function f() { return 1; }\nconst x: number | string = f();\nexport const y = x;\n", "function f() { return 0; }\nconst x: number | string = f();\nexport const y = x;\n", "function f() { return \"\"; }\nconst x: number | string = f();\nexport const y = x;\n"], y.clone()),
+        (["function f() { return 1; }\nconst x: number | string = f();\nexport default x;\n", "function f() { return 0; }\nconst x: number | string = f();\nexport default x;\n", "function f() { return \"\"; }\nconst x: number | string = f();\nexport default x;\n"], y.replace("{ y }", "y")),
+        (["function f() { return 1; }\nconst x = f();\nexport declare const y: typeof x;\n", "function f() { return 0; }\nconst x = f();\nexport declare const y: typeof x;\n", "function f() { return \"\"; }\nconst x = f();\nexport declare const y: typeof x;\n"], y.clone()),
+        (["${tells}function f() { return 1; }\ndeclare const x: number | string;\nconst ok = is(x, f);\nexport const y = ok ? x : undefined;\n", "${tells}function f() { return 0; }\ndeclare const x: number | string;\nconst ok = is(x, f);\nexport const y = ok ? x : undefined;\n", "${tells}function f() { return \"\"; }\ndeclare const x: number | string;\nconst ok = is(x, f);\nexport const y = ok ? x : undefined;\n"], y.clone()),
+        (["function f() { return 1; }\nnamespace N { export const x = f(); }\nexport const y = N.x;\n", "function f() { return 0; }\nnamespace N { export const x = f(); }\nexport const y = N.x;\n", "function f() { return \"\"; }\nnamespace N { export const x = f(); }\nexport const y = N.x;\n"], y.clone()),
+        // A spread keeps the setter of what it copies.
+        (["export function y() { return { ...({ p: 0 } as { get p(): number; set p(v: number | string | boolean); }) }; }\n", "export function y() { return { ...({ p: 0 } as { get p(): number; set p(v: number | string); }) }; }\n", "export function y() { return { ...({ p: 0 } as { get p(): number; set p(v: number); }) }; }\n"], "import { y } from \"./a\";\nexport const found = 1;\ny().p = \"\";\n"),
+        // The parameter of `mask` has the name of the variable.
+        (["let x = 1 as number | undefined;\nconst ok = x !== undefined;\nexport const y = ok ? x : 0;\nexport function mask(x: number) { x = 1; }\nexport function reset() { print(1); }\n", "let x = 1 as number | undefined;\nconst ok = x !== undefined;\nexport const y = ok ? x : 0;\nexport function mask(x: number) { x = 1; }\nexport function reset() { print(0); }\n", "let x = 1 as number | undefined;\nconst ok = x !== undefined;\nexport const y = ok ? x : 0;\nexport function mask(x: number) { x = 1; }\nexport function reset() { x = 1; }\n"], "$y\nexport const n: number = y;\n")
+    ]
+    let wrong: Vec<str> = []
+    for way in ways {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+            lay_shows(way.0[0], way.1)?
+            let cmd = project.command(["-p", SHOWS_HOME.clone(), "--cores", "1"], "/work")?
+            let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+            let _ = outcome_of(cmd, mut held)?
+            for n in [1, 0, 1, 2, 0, 2] {
+                write_at("$SHOWS_HOME/src/a.ts", way.0[n])?
+                let left = outcome_of(cmd, mut held)?
+                let anew = project.Held { given: .Some(shared.clone()) }
+                let now = outcome_of(cmd, mut anew)?
+                if left != now { wrong.push("${way.0[n]}\ngave\n$left\nnot\n$now") }
+            }
+        }
+    }
+    assert std.text.join(wrong, "\n====\n") == ""
+}
+
+test "what stands in several interfaces of one name is known by which one it is" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let other = "export interface I { x: { v: number } }\nexport interface I { y: { v: string } }\nexport const obj: I = { x: { v: 0 }, y: { v: \"\" } };\n"
+    let a = "import { obj } from \"./d\";\nexport function find(n: number) { BODY }\n"
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_shows(a.replace("BODY", "return obj.x;"), SHOWS_ASKS.replace("(found)", "(found.v)"))?
+        // The second one comes to stand where the first one stood.
+        write_at("$SHOWS_HOME/src/d.ts", "const pad = \"${std.text.repeat("x", 40)}\";\n$other")?
+        let cmd = project.command(["-p", SHOWS_HOME.clone(), "--cores", "1"], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        for step in [("a", a.replace("BODY", "print(1); return obj.x;")), ("d", "const pad = \"\";\n$other"), ("a", a.replace("BODY", "return obj.y;"))] {
             write_at("$SHOWS_HOME/src/${step.0}.ts", step.1)?
             let _ = project.build_with(cmd, mut held)?
             assert unlike_anew(cmd, shared)? == ""

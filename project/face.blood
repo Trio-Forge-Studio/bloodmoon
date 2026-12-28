@@ -3,9 +3,12 @@ namespace project
 // What a file shows without writing it: the types of functions that say nothing of what they return, and of all that is made with
 // such functions. While these and the [[rim]] of the file stay the same, an edit in a body reaches nobody else.
 //
-// The types are written down with all that the checker or the lowering of another file can ask of them. What this does not know
-// gives no face, and then the file counts as one that shows something else. That is so too when what is written does not tell what each
-// of these bodies gives: see [[Face.covers]].
+// Others see the file only through what it declares. So the types of all of that are written down where the text does not say them,
+// whether they come from such a body or not: see [[Face.piece]]. Each is written with all that the checker or the lowering of another
+// file can ask of it. What this does not know gives no face, and then the file counts as one that shows something else.
+//
+// Only the bodies of functions that are declared themselves are left out of the text, see [[is_declared]]: an edit in any other body
+// is one of the text.
 
 /// What an edited file shows, or why that is not known.
 pub struct Told {
@@ -34,9 +37,8 @@ priv struct Face {
     /// By type and by signature: the number it was written with.
     types: Map<u32, u64> = Map.new()
     sigs: Map<u32, u64> = Map.new()
-    /// The functions whose signatures are written, the members of classes, and the classes and the names with their types, all by node.
+    /// The functions whose signatures are written, and the classes, by node.
     funcs: Set<u32> = Set.new()
-    members: Set<u32> = Set.new()
     done: Set<u32> = Set.new()
     /// The statements of the file that the types name.
     named: Set<u64> = Set.new()
@@ -64,23 +66,13 @@ priv fn face(mut c: check.Checker, a: syntax.Ast, i: u64) -> Result<str, str> {
         f.types = Map.new()
         f.sigs = Map.new()
         f.funcs = Set.new()
-        f.members = Set.new()
         f.done = Set.new()
         let places = [id for id in f.inner.items_view()]
         places.sort_by { x, y => if a.nodes[x].start == a.nodes[y].start { x.cmp(y) } else { a.nodes[x].start.cmp(a.nodes[y].start) } }
         f.ranks = Map.new()
         for n in 0..places.len() { f.ranks.insert(places[n], n) }
-        let open: Vec<u32> = []
         for n in 0..f.o.pieces.len() {
-            if f.v.shown[n] is .None { continue }
-            // Only of these is there more to say than the text does.
-            let own = f.open_in(a, n)
-            if own.len() == 0 { continue }
-            f.piece(mut c, a, f.o.pieces[n].root)
-            open.append_copy(own)
-        }
-        for id in open {
-            if !f.covers(a, id) { f.give_up("what a ${a.kind_name(a.parent(id))} has of a function in it") }
+            if f.v.shown[n] is .Some(_) { f.piece(mut c, a, n) }
         }
         if f.why != "" { return .Err(f.why.clone()) }
         let now = f.named.len() + f.inner.len()
@@ -96,57 +88,9 @@ priv fn Face.give_up(mut f: Face, why: str) {
     if f.why == "" { f.why = why.clone() }
 }
 
-/// The functions in the piece at `n` that say nothing of what they return, and whose bodies are cut out of it.
-priv fn Face.open_in(f: Face, a: syntax.Ast, n: u64) -> Vec<u32> {
-    let out: Vec<u32> = []
-    if f.v.cuts[n].len() == 0 { return out }
-    for id in f.o.pieces[n].first..=f.o.pieces[n].root {
-        let .Func { ret: .None, body: .Some(body), .. } = a.nodes[id].data else { continue }
-        if f.v.cuts[n].contains((a.nodes[body].start, a.nodes[body].end)) { out.push(id) }
-    }
-    out
-}
-
-/// Whether what is written tells all that the function `id` can show of its body. Its own signature does, and what it is an argument
-/// of can hang on it too, which is in the type of the variable, the member or the base that all of it is for. A class has it in its
-/// members, wherever that class stands.
-priv fn Face.covers(f: Face, a: syntax.Ast, id: u32) -> bool {
-    // An argument need not be in any type that comes of the call.
-    let is_given = false
-    let at = id
-    loop {
-        let is_told = is_given || f.funcs.contains(id)
-        match a.nodes[at].data {
-            .Call { .. } | .New { .. } | .Tagged { .. } | .Jsx { .. } | .JsxFragment { .. } => { is_given = true }
-            .CField { ty, .. } => { return f.has_member(a, at) && (is_told || ty is .Some(_)) }
-            // What the others of its name say is all that it shows.
-            .CMethod { .. } => { return f.has_member(a, at) && (is_told || is_overloaded(a, at)) }
-            .Accessor { .. } => { return f.has_member(a, at) }
-            .Class { base, .. } => { return base is .Some(_) && f.done.contains(at) }
-            .Decl { ty, .. } => { return ty is .Some(_) || is_told && f.done.contains(at) }
-            _ => {}
-        }
-        let up = a.parent(at)
-        if up == at || a.nodes[up].data is .File(_) { return at == id && f.funcs.contains(id) }
-        at = up
-    }
-}
-
-/// Whether the member `m` of a class is written, or another one that declares the same.
-priv fn Face.has_member(f: Face, a: syntax.Ast, m: u32) -> bool { a.children(a.parent(m)).any { other => f.members.contains(other) && check.same_member(a, other, m) } }
-
-/// Whether the method `m` has signatures without a body.
-priv fn is_overloaded(a: syntax.Ast, m: u32) -> bool {
-    a.children(a.parent(m)).any { other =>
-        match a.nodes[other].data {
-            .CMethod { func, .. } => a.nodes[func].data is .Func { body: .None, .. } && check.same_member(a, other, m)
-            _ => false
-        }
-    }
-}
-
-/// Writes the types of all that the statement `s` declares.
-priv fn Face.piece(mut f: Face, mut c: check.Checker, a: syntax.Ast, s: u32) {
+/// Writes the types of all that the piece at `n` declares and does not say.
+priv fn Face.piece(mut f: Face, mut c: check.Checker, a: syntax.Ast, n: u64) {
+    let s = f.o.pieces[n].root
     match a.nodes[s].data {
         .Func { name, .. } => {
             if name is .Some(id) { f.symbol(mut c, a, c.b.of[id]) }
@@ -157,14 +101,48 @@ priv fn Face.piece(mut f: Face, mut c: check.Checker, a: syntax.Ast, s: u32) {
         .Class { .. } => f.class(mut c, a, c.b.of[s])
         .Var { decls, .. } => {
             for d in decls {
-                let .Decl { name, .. } = a.nodes[d].data else { continue }
+                let .Decl { name, ty, .. } = a.nodes[d].data else { continue }
+                if ty is .Some(_) && a.nodes[name].data is .Ident(_) { continue }
                 f.variables(mut c, a, name)
-                let _ = f.done.insert(d)
             }
         }
-        // [[Face.covers]] knows none of the bodies in it.
+        .ExportDefault(expr) | .ExportEquals(expr) => {
+            // The name of a type hands that on, which the text says.
+            if !names_type(c, a, expr) {
+                let ty = c.expr(a, expr, .None)
+                f.ty(mut c, a, ty)
+            }
+        }
+        .Import { .. } | .ImportAlias { .. } | .ImportRequire { .. } | .ExportList { .. } | .ExportAll { .. } | .Interface { .. } | .Alias { .. } | .Enum { .. } => {}
+        // What stands in these is not looked through.
+        .Namespace { .. } | .Global(_) => {
+            for id in f.o.pieces[n].first..s {
+                if a.nodes[id].data is .Var { .. } | .Class { .. } | .Func { body: .Some(_), .. } { f.give_up("a value in a namespace") }
+            }
+        }
+        // It runs, and declares nothing that has a name outside. What it does to others is in the types of these.
         _ => {}
     }
+    for id in f.o.pieces[n].first..=s {
+        match a.nodes[id].data {
+            // A type that asks for that of a value.
+            .TTypeof { .. } if place_among(f.v.cuts[n], a.nodes[id].start) is .None => {
+                let ty = c.type_node(a, id)
+                f.ty(mut c, a, ty)
+            }
+            // Its body is left out, and what it shows has to be written.
+            .Func { ret: .None, body: .Some(body), .. } if f.v.cuts[n].contains((a.nodes[body].start, a.nodes[body].end)) => {
+                if !f.funcs.contains(id) { f.give_up("a function whose signature nobody sees") }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether `id` is the name of an interface or another type, and of nothing else.
+priv fn names_type(c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    if !(a.nodes[id].data is .Ident(_)) || c.b.of[id] == check.NO_SYM { return false }
+    c.b.syms[c.b.of[id]].decls.all { d => a.nodes[d].data is .Interface { .. } | .Alias { .. } }
 }
 
 /// Writes the types of the names in the pattern `id`.
@@ -213,7 +191,6 @@ priv fn Face.class(mut f: Face, mut c: check.Checker, a: syntax.Ast, sym: u32) {
         f.say("$count members")
         for i in 0..count {
             let p = c.settled(a, shape, i)
-            let _ = f.members.insert(p.decl)
             f.prop(mut c, a, p)
         }
     }
@@ -447,8 +424,8 @@ priv fn Face.home(mut f: Face, mut c: check.Checker, a: syntax.Ast, sym: u32) {
         if f.is_inside(a, d) && !(a.nodes[d].data is .TypeParam { .. }) { f.give_up("a type declared in a body") }
         f.place(a, d)
     }
-    // Nor are those of a class that is an expression, which no statement has.
-    if decls.any({ d => a.file_of(d) == f.file && a.nodes[d].data is .Class { is_expr: true, .. } }) { f.class(mut c, a, sym) }
+    // Nor are those of a class that stands in a body or an expression, which is no piece of the file.
+    if decls.any({ d => a.file_of(d) == f.file && a.nodes[d].data is .Class { .. } }) { f.class(mut c, a, sym) }
 }
 
 /// Whether `node` is in a body that does not show.
@@ -470,7 +447,15 @@ priv fn Face.piece_of(f: Face, node: u32) -> u64 {
 }
 
 /// Writes where `node` stands, so that it is the same as long as nothing moves in what shows, and in which order those in one body
-/// come. Of a function in a body, what it takes is written too, as lowering looks at it.
+/// come.
+///
+/// Whoever has the type can ask its declaration for more, and one in a body shows only by what is written here. This is asked:
+/// - which kind of node it is, whether it is `static`, `private`, `abstract` or `readonly`, how its name is written, and whether it has a type or a
+///   `?` (`access_of`, `is_method`, `written_key`, `says_type`, `place_want`, `written_type`);
+/// - of a function: its parameters with their types and defaults, `async`, `*`, and what it returns alone (`written_param`, `returning`);
+/// - of any: the type parameters around it that it names, wherever that is in it (`Lower.says`, `Checker.uses`);
+/// - of a getter or a setter: the other one of the two, and its type (`setter_type`).
+/// So all of its text is written, but for a property whose value has none of these: see [[says_types]]. A getter or a setter gives no face.
 priv fn Face.place(mut f: Face, a: syntax.Ast, node: u32) {
     if node == 0 {
         f.say("nowhere")
@@ -513,11 +498,31 @@ priv fn Face.place(mut f: Face, a: syntax.Ast, node: u32) {
     if !inside { return }
     let _ = f.inner.insert(node)
     f.say("${f.ranks.lookup(node) ?? 0} in ${a.kind_name(a.parent(node))}")
-    if a.nodes[node].data is .Func { body, .. } {
-        let end = if body is .Some(b) { a.nodes[b].start } else { a.nodes[node].end }
-        f.say(a.files[file].text[a.nodes[node].start.to_u64()..end.to_u64()].clone())
+    if check.accessor_parts(a, node) is .Some(_) { f.give_up("a getter or a setter in a body") }
+    // Of an object that is written there, only its properties are asked, and each of these is placed itself.
+    let is_plain = match a.nodes[node].data {
+        .Object(_) => true
+        .Prop { key, value } => !says_types(a, key) && !says_types(a, value)
+        _ => false
+    }
+    if !is_plain {
+        // Which value that is depends on what stands around.
+        if has_typeof(a, node) { f.give_up("a typeof in a body") }
+        f.say(a.files[file].text[a.nodes[node].start.to_u64()..a.nodes[node].end.to_u64()].clone())
     }
 }
+
+/// Whether something in the expression `id` names a type, or can: a function, a class, or what has type arguments.
+priv fn says_types(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { .. } | .Class { .. } | .As { .. } | .Satisfies { .. } | .Applied { .. } | .Jsx { .. } | .JsxFragment { .. } | .Tagged { .. } => { return true }
+        .Call { type_args, .. } | .New { type_args, .. } if type_args.len() > 0 => { return true }
+        _ => {}
+    }
+    a.children(id).any { k => says_types(a, k) }
+}
+
+priv fn has_typeof(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .TTypeof { .. } || a.children(id).any({ k => has_typeof(a, k) }) }
 
 /// What tells `node`, in another file, from one that stood in its place before. That file can have changed without showing anything
 /// else, and then this one was not made again. A type at the top of it has a name. All else can be in a body.
@@ -526,13 +531,25 @@ priv fn Face.other(mut f: Face, a: syntax.Ast, file: u64, node: u32) -> str {
     if a.files[file].origin != syntax.Origin.Module { return "" }
     let top = node
     while a.parent(top) != a.files[file].root && a.parent(top) != top { top = a.parent(top) }
-    match a.nodes[top].data {
-        .Interface { name, .. } | .Alias { name, .. } | .Enum { name, .. } => { return "${a.text(name)} ${a.nodes[node].start - a.nodes[top].start} ${a.kind_name(node)}" }
-        .Class { name: .Some(name), .. } if top == node => { return "${a.text(name)} class" }
-        _ => {}
+    if a.nodes[top].data is .Class { name: .Some(name), .. } && top == node { return "${a.text(name)} class" }
+    if type_name(a, top) is .Some(name) {
+        // Several of one name are one type.
+        let before: u64 = 0
+        for s in a.children(a.files[file].root) {
+            if s < top && type_name(a, s) == Option<str>.Some(name.clone()) { before += 1 }
+        }
+        return "$name $before ${a.nodes[node].start - a.nodes[top].start} ${a.kind_name(node)}"
     }
     if f.texts.lookup(file) is .Some(told) { return told.clone() }
     let told = known_digest(a.files[file].text)
     f.texts.insert(file, told.clone())
     told
+}
+
+/// What kind of type the statement `s` declares, and its name.
+priv fn type_name(a: syntax.Ast, s: u32) -> Option<str> {
+    match a.nodes[s].data {
+        .Interface { name, .. } | .Alias { name, .. } | .Enum { name, .. } => .Some("${a.kind_name(s)} ${a.text(name)}")
+        _ => .None
+    }
 }

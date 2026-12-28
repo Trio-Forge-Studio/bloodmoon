@@ -342,14 +342,14 @@ priv fn visible(a: syntax.Ast, text: str, cuts: Vec<(u32, u32)>, s: u32) -> str 
 }
 
 /// Where the bodies in the statement `s` that do not show start and end, in order. None of its nodes
-/// comes before `first`. With `opens`, also those of functions that say nothing of what they return.
+/// comes before `first`. With `opens`, also those of functions that say nothing of what they return, of the kinds in [[is_declared]].
 pub fn hidden_in(a: syntax.Ast, first: u32, s: u32, opens: bool) -> Vec<(u32, u32)> {
     let all: Vec<(u32, u32)> = []
     // Nodes stand behind their children, so a statement and all in it follow each other.
     for id in first..=s {
         // A constructor can give the fields their types, and a function that is called where it is written runs with what is around it.
         let .Func { kind, ret, body: .Some(body), .. } = a.nodes[id].data else { continue }
-        if ret is .None && !opens { continue }
+        if ret is .None && !(opens && is_declared(a, id, s)) { continue }
         if kind != syntax.FuncKind.Ctor && !check.called_at_once(a, id) && stands_in(a, id, s) { all.push((a.nodes[body].start, a.nodes[body].end)) }
     }
     all.sort_by { x, y => x.0.cmp(y.0) }
@@ -360,6 +360,30 @@ pub fn hidden_in(a: syntax.Ast, first: u32, s: u32, opens: bool) -> Vec<(u32, u3
         out.push(one)
     }
     out
+}
+
+/// Whether the function `id` is itself what the statement `s` declares: `function f`, a method of a class with that body alone, or
+/// `const f = () =>` with nothing around it. Then all that its body shows is in its own signature. One that is given to a call, or stands
+/// in an object, can show in other types.
+priv fn is_declared(a: syntax.Ast, id: u32, s: u32) -> bool {
+    if id == s { return true }
+    let up = a.parent(id)
+    if a.parent(up) != s { return false }
+    match a.nodes[up].data {
+        .Decl { name, ty: .None, .. } => a.nodes[name].data is .Ident(_)
+        .CMethod { .. } => !is_overloaded(a, up)
+        _ => false
+    }
+}
+
+/// Whether the method `m` has signatures without a body. These are all that shows of it.
+priv fn is_overloaded(a: syntax.Ast, m: u32) -> bool {
+    a.children(a.parent(m)).any { other =>
+        match a.nodes[other].data {
+            .CMethod { func, .. } => a.nodes[func].data is .Func { body: .None, .. } && check.same_member(a, other, m)
+            _ => false
+        }
+    }
 }
 
 /// Whether `id` is in the tree of `s`, and nothing the parser gave up on, but not in what a parameter is without an
