@@ -9,14 +9,23 @@ namespace dts
 priv struct Blamed {
     code: u32
     what: str
+    /// The code for a name of this file, where that is not `code` and two.
+    own: Option<u32> = .None
+    /// The module stands in one more pair of quotes.
+    is_quoted: bool = false
 }
 
 /// Reports that what is being written has the type or the enum `sym`, as TypeScript does. Answers
 /// whether that is why it cannot be named.
 pub fn Writer.report_unnamed(mut w: Writer, a: syntax.Ast, sym: u32) -> bool {
     let s = w.c.b.syms[sym].clone()
-    if s.kind is .TypeParam || s.home != check.NO_SYM || !(w.is_in_function(a, sym) || w.is_private(a, sym)) { return false }
+    if s.kind is .TypeParam || !(w.is_in_function(a, sym) || w.is_private(a, sym)) { return false }
     let home = a.file_of(s.decls[0])
+    let up = s.home
+    while up != check.NO_SYM {
+        s.name = "${w.c.b.syms[up].name}.${s.name}"
+        up = w.c.b.syms[up].home
+    }
     if a.nodes[w.at].data is .ExportDefault(_) | .ExportEquals(_) {
         w.tell(a, w.at, 4082, "Default export of the module has or is using private name '${s.name}'.")
         return true
@@ -33,15 +42,11 @@ pub fn Writer.report_unnamed(mut w: Writer, a: syntax.Ast, sym: u32) -> bool {
     // What a function is given.
     if a.nodes[w.at].data is .Member { name, .. } {
         let own = "Property '$name' of exported interface has or is using"
-        if home == w.file { w.tell(a, w.at, 4033, "$own private name '${s.name}'.") } else { w.tell(a, w.at, 4032, "$own name '${s.name}' from private module \"${check.without_ext(a.files[home].path)}\".") }
+        if home == w.file { w.tell(a, w.at, 4033, "$own private name '${s.name}'.") } else { w.tell(a, w.at, 4032, "$own name '${s.name}' from private module '\"${check.without_ext(a.files[home].path)}\"'.") }
         return true
     }
     let .Some(by) = w.blamed(a) else { return false }
-    if home == w.file {
-        w.tell(a, w.at, by.code + 2, "${by.what} has or is using private name '${s.name}'.")
-    } else {
-        w.tell(a, w.at, by.code, "${by.what} has or is using name '${s.name}' from external module \"${check.without_ext(a.files[home].path)}\" but cannot be named.")
-    }
+    w.tell_unnamed(a, by, s.name, home)
     true
 }
 
@@ -50,11 +55,14 @@ pub fn Writer.report_absent(mut w: Writer, a: syntax.Ast, id: u32) {
     let name = a.text(id)
     let home = a.file_of(id)
     let .Some(by) = w.blamed(a) else { return w.refuse("a property is named by `$name`, which this file does not name") }
-    if home == w.file {
-        w.tell(a, w.at, by.code + 2, "${by.what} has or is using private name '$name'.")
-    } else {
-        w.tell(a, w.at, by.code, "${by.what} has or is using name '$name' from external module \"${check.without_ext(a.files[home].path)}\" but cannot be named.")
-    }
+    w.tell_unnamed(a, by, name, home)
+}
+
+/// Says that `name` of the file `home` cannot be named here.
+priv fn Writer.tell_unnamed(mut w: Writer, a: syntax.Ast, by: Blamed, name: str, home: u64) {
+    if home == w.file { return w.tell(a, w.at, by.own ?? by.code + 2, "${by.what} has or is using private name '$name'.") }
+    let mark = if by.is_quoted { "'" } else { "" }
+    w.tell(a, w.at, by.code, "${by.what} has or is using name '$name' from external module $mark\"${check.without_ext(a.files[home].path)}\"$mark but cannot be named.")
 }
 
 /// Reports that what a function is written to return names the variable `id` of its own body.
@@ -66,15 +74,28 @@ pub fn Writer.report_local(mut w: Writer, a: syntax.Ast, id: u32) -> bool {
     true
 }
 
+/// What the errors about its whole type call the declaration being written.
+priv fn Writer.called(w: Writer, a: syntax.Ast) -> Option<str> {
+    match a.nodes[w.at].data {
+        .Decl { name, .. } | .PatItem { name, .. } | .Param { name, .. } | .Func { name: .Some(name), .. } => .Some(a.text(name).clone())
+        .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => .Some(a.text(key).clone())
+        .ExportDefault(_) => .Some("default")
+        .ExportEquals(_) => .Some("export=")
+        _ => .None
+    }
+}
+
+/// Reports that what is being written has a symbol that nothing here can name.
+pub fn Writer.report_lost_symbol(mut w: Writer, a: syntax.Ast) {
+    // TypeScript has no name to blame then, says nothing, and writes the declaration all the same.
+    if a.nodes[w.at].data is .Func { name: .None, .. } | .Member { .. } { return }
+    let .Some(name) = w.called(a) else { return w.refuse("its type is a symbol of its own") }
+    w.tell(a, w.at, 2527, "The inferred type of '$name' references an inaccessible 'unique symbol' type. A type annotation is necessary.")
+}
+
 /// Reports that a type is only reached through the packages of another one, by the name `spec`.
 pub fn Writer.report_distant(mut w: Writer, a: syntax.Ast, spec: str) {
-    let name = match a.nodes[w.at].data {
-        .Decl { name, .. } | .PatItem { name, .. } | .Param { name, .. } | .Func { name: .Some(name), .. } => a.text(name).clone()
-        .CField { key, .. } | .CMethod { key, .. } => a.text(key).clone()
-        .ExportDefault(_) => "default"
-        .ExportEquals(_) => "export="
-        _ => { return w.refuse("its type is in a package of another package") }
-    }
+    let .Some(name) = w.called(a) else { return w.refuse("its type is in a package of another package") }
     w.tell(a, w.at, 2742, "The inferred type of '$name' cannot be named without a reference to '$spec'. This is likely not portable. A type annotation is necessary.")
 }
 
@@ -85,10 +106,12 @@ priv fn Writer.blamed(w: Writer, a: syntax.Ast) -> Option<Blamed> {
         .Func { .. } => .Some(Blamed { code: 4058, what: "Return type of exported function" })
         .CField { key, mods, .. } => .Some(if mods.is_static { Blamed { code: 4026, what: "Public static property '${a.text(key)}' of exported class" } } else { Blamed { code: 4029, what: "Public property '${a.text(key)}' of exported class" } })
         .CMethod { mods, .. } => .Some(if mods.is_static { Blamed { code: 4050, what: "Return type of public static method from exported class" } } else { Blamed { code: 4053, what: "Return type of public method from exported class" } })
+        .Accessor { key, is_get: true, mods, .. } => .Some(if mods.is_static { Blamed { code: 4038, what: "Return type of public static getter '${a.text(key)}' from exported class" } } else { Blamed { code: 4041, what: "Return type of public getter '${a.text(key)}' from exported class" } })
         .Param { name, .. } => {
             let func = a.parent(w.at)
             let own = "Parameter '${a.text(name)}' of"
             match a.nodes[a.parent(func)].data {
+                .Accessor { .. } => .Some(Blamed { code: 4108, what: "$own accessor", own: .Some(4106), is_quoted: true })
                 .Ctor { .. } => .Some(Blamed { code: 4061, what: "$own constructor from exported class" })
                 .CMethod { mods, .. } => .Some(if mods.is_static { Blamed { code: 4068, what: "$own public static method from exported class" } } else { Blamed { code: 4071, what: "$own public method from exported class" } })
                 _ => if a.nodes[func].data is .Func { kind: .Decl, .. } { .Some(Blamed { code: 4076, what: "$own exported function" }) } else { .None }

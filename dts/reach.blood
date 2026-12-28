@@ -208,11 +208,16 @@ pub fn Writer.beside(w: Writer, a: syntax.Ast, near: u32, sym: u32) -> Option<st
     .None
 }
 
-/// Whether `sym` is declared at the top of another file, and no file exports it.
-pub fn Writer.is_private(w: Writer, a: syntax.Ast, sym: u32) -> bool {
+/// Whether `sym`, or the outermost namespace around it, is declared at the top of another file, and no file exports it.
+pub fn Writer.is_private(w: Writer, a: syntax.Ast, within: u32) -> bool {
+    let sym = within
+    while w.c.b.syms[sym].home != check.NO_SYM { sym = w.c.b.syms[sym].home }
+    if w.c.b.syms[sym].decls.len() == 0 { return false }
     let decl = w.c.b.syms[sym].decls[0]
+    // What `declare module "x"` holds goes by that name.
+    if sym != within && a.nodes[decl].data is .Namespace { name, .. } && a.nodes[name].data is .Str(_) { return false }
     let home = a.file_of(decl)
-    if home == w.file || w.c.b.syms[sym].home != check.NO_SYM || !(a.files[home].origin is .Module | .Package) || home_of(a, decl) != a.files[home].root { return false }
+    if home == w.file || !(a.files[home].origin is .Module | .Package) || home_of(a, decl) != a.files[home].root { return false }
     // Others can only have it from there.
     for e in w.c.b.exports[home].list {
         if e.ty == sym || e.value == sym { return false }

@@ -1,0 +1,149 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// `unique symbol` in a type nobody wrote. Only the declaration that has the member it is written for may say
+// that; elsewhere the symbol goes by its variable, or by a class or an interface that has it. One in the
+// members of an alias, as in `type Id = number & { readonly _id: unique symbol }`, has no name at all.
+
+/// Writes the type of the symbol that `decl` declares: a variable, a static field or a member of a type.
+pub fn Writer.symbol_type(mut w: Writer, a: syntax.Ast, decl: u32) {
+    w.count(6)
+    if w.symbol_path(a, decl) is .Some(name) {
+        w.count_name(name)
+        w.put(name)
+        return
+    }
+    w.report_lost_symbol(a)
+    w.count(7)
+    w.put("unique symbol")
+}
+
+/// Whether the text `unique symbol` at `id` is in the function, the class or the file whose type is written.
+pub fn Writer.is_symbol_at_home(w: Writer, a: syntax.Ast, id: u32) -> bool {
+    if a.file_of(id) != w.file { return false }
+    let from = scope_of(a, w.at)
+    let at = id
+    while at != from && a.parent(at) != at { at = a.parent(at) }
+    at == from
+}
+
+/// The nearest thing around `at`, or `at` itself, from which TypeScript looks for names.
+priv fn scope_of(a: syntax.Ast, at: u32) -> u32 {
+    let out = at
+    while !(a.nodes[out].data is .File(_) | .Func { .. } | .CMethod { .. } | .Ctor { .. } | .Accessor { .. } | .Class { .. } | .Interface { .. } | .Alias { .. } | .Namespace { .. }) && a.parent(out) != out { out = a.parent(out) }
+    out
+}
+
+/// The type of a symbol by name. None when TypeScript finds none.
+priv fn Writer.symbol_path(mut w: Writer, a: syntax.Ast, decl: u32) -> Option<str> {
+    let key = match a.nodes[decl].data {
+        .Decl { name, .. } => {
+            let .Some(own) = w.owner_name(a, w.c.b.of[name], .Value) else { return .None }
+            return .Some("typeof $own")
+        }
+        .MField { key, .. } | .CField { key, .. } => key
+        _ => {
+            w.refuse("its type is a symbol of its own")
+            return .Some("symbol")
+        }
+    }
+    let up = a.parent(decl)
+    match a.nodes[up].data {
+        .Class { name, .. } => {
+            let .Some(own) = w.owner_name(a, w.c.b.of[name ?? up], .Value) else { return .None }
+            .Some(w.symbol_of(a, own, key))
+        }
+        .Interface { name, .. } => {
+            let sym = w.c.b.of[name]
+            // Before the interface, TypeScript takes any variable it sees that has this type.
+            if w.variable_of(a, sym) is .Some(near) { return .Some(w.symbol_of(a, near, key)) }
+            let .Some(own) = w.owner_name(a, sym, .Type) else { return .None }
+            // What is imported by its own name has no members yet for TypeScript.
+            if !own.contains(".") && w.stands_apart(a, own, sym) { return .Some(w.symbol_of(a, own, key)) }
+            .Some("${if own.starts_with("import(") { "typeof " } else { "" }}$own[${quoted(a.text(key), true)}]")
+        }
+        // Of `const x: { readonly key: unique symbol }`.
+        .TObject(_) => {
+            let .Decl { name, ty: .Some(ty), .. } = a.nodes[a.parent(up)].data else { return .None }
+            if ty != up { return .None }
+            let .Some(own) = w.owner_name(a, w.c.b.of[name], .Value) else { return .None }
+            .Some(w.symbol_of(a, own, key))
+        }
+        _ => .None
+    }
+}
+
+/// `typeof own.key`.
+priv fn Writer.symbol_of(mut w: Writer, a: syntax.Ast, own: str, key: u32) -> str {
+    if !(a.nodes[key].data is .Ident(_)) { w.refuse("its type is a symbol whose name is in quotes") }
+    "typeof $own.${a.text(key)}"
+}
+
+/// What `sym` is called here. None when nothing outside its file or its function can name it.
+priv fn Writer.owner_name(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning) -> Option<str> {
+    if sym == check.NO_SYM { return .None }
+    if w.find_name(a, sym, what) is .Some(name) { return .Some(name) }
+    if w.is_in_function(a, sym) || w.is_private(a, sym) { return .None }
+    .Some(w.name_of(a, sym, what))
+}
+
+/// Whether `name` is an import of the interface `sym`.
+priv fn Writer.stands_apart(w: Writer, a: syntax.Ast, name: str, sym: u32) -> bool {
+    if a.file_of(w.c.b.syms[sym].decls[0]) == w.file { return false }
+    let .Some(near) = w.c.b.files[w.file].look(name, .Type) else { return false }
+    w.c.b.syms[near].kind is .Import | .ImportAlias
+}
+
+/// The first variable that has the interface `sym` as its type, from the inside out: a parameter of the
+/// functions around, or a variable of the namespaces or the file. Of each, those that are not exported first.
+priv fn Writer.variable_of(mut w: Writer, a: syntax.Ast, sym: u32) -> Option<str> {
+    let ty = w.c.instance_of(a, sym)
+    let funcs = w.sigs.clone()
+    funcs.reverse()
+    let around = match a.nodes[w.at].data {
+        .CMethod { func, .. } | .Accessor { func, .. } | .Ctor { func, .. } => func
+        .Param { .. } => a.parent(w.at)
+        _ => w.at
+    }
+    funcs.push(around)
+    for func in funcs {
+        if a.file_of(func) != w.file { continue }
+        let .Func { params, body, .. } = a.nodes[func].data else { continue }
+        for p in params {
+            if a.nodes[p].data is .Param { name, .. } && a.nodes[name].data is .Ident(_) && w.c.symbol_type(a, w.c.b.of[name]) == ty { return .Some(a.text(name).clone()) }
+        }
+        // TypeScript sees these too, and cannot name them then.
+        if body is .Some(at) && w.variable_in(a, at, ty) is .Some(_) { w.refuse("its type is a symbol that a variable of the function has too") }
+    }
+    let homes = w.bodies.clone()
+    homes.reverse()
+    homes.push(a.files[w.file].root)
+    for home in homes {
+        if w.variable_in(a, home, ty) is .Some(near) {
+            w.need(a, near)
+            return .Some(w.c.b.syms[near].name.clone())
+        }
+    }
+    .None
+}
+
+/// The first variable of a list of statements that has the type `ty`.
+priv fn Writer.variable_in(mut w: Writer, a: syntax.Ast, home: u32, ty: u32) -> Option<u32> {
+    let stmts = match a.nodes[home].data {
+        .File(stmts) | .Block(stmts) => stmts.clone()
+        _ => { return .None }
+    }
+    let shown: Option<u32> = .None
+    for s in stmts {
+        let .Var { decls, .. } = a.nodes[s].data else { continue }
+        for d in decls {
+            let .Decl { name, .. } = a.nodes[d].data else { continue }
+            if !(a.nodes[name].data is .Ident(_)) { continue }
+            let sym = w.c.b.of[name]
+            if w.c.symbol_type(a, sym) != ty { continue }
+            if !w.c.b.syms[sym].exported { return .Some(sym) }
+            if shown is .None { shown = .Some(sym) }
+        }
+    }
+    shown
+}
