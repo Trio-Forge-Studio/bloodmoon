@@ -207,6 +207,8 @@ difference. 28 of 33 were right and are repaired, each with a test. What came of
 - A client gets `nil` for an instance in `ServerStorage` or `ServerScriptService`. An `UnreliableRemoteEvent` drops what has over 1000 bytes: only texts
   and buffers are counted, as Roblox does not say how it writes the rest.
 - A function as a key becomes a text in a bindable. Which one is a guess; `true` is still refused, as Studio does.
+- `Font` and `FontFace` are one value; a font that is no item of the enum is `Unknown`. The families are those of the documentation, but Gotham's, which it does
+  not name. Setting `Font` to `Unknown` raises.
 - `Rotation` is X, then Y, then Z, as `CFrame.Angles`: the documentation names no order.
 
 **Left as it was:**

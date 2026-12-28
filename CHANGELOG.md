@@ -49,6 +49,7 @@
   - Moving something inside a folder no longer fires `DescendantRemoving` and `DescendantAdded` on that folder.
   - `PivotTo` on a part moves the parts inside it, and only fires `Changed` for `CFrame`. A `PrimaryPart` outside of its model becomes `nil`.
   - `PlayerRemoving` also gives the `Enum.PlayerExitReason`, `Health` goes down with `MaxHealth`, setting `Rotation` turns the part, and `LightingChanged` fires.
+  - `Font` and `FontFace` of a text follow each other, and `Font.fromEnum` works.
   - `CollectionService:GetTagged` could keep an instance that lost its tag, and an instance that you destroyed could get a parent again.
 - The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
 - With Flamework, a build could keep guards that no longer fit after an update of the packages: when npm gave Flamework an `@rbxts/t` of its

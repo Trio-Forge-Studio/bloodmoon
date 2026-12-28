@@ -625,4 +625,46 @@ tests["a PrimaryPart from outside the model lasts until the next step"] = functi
 	end)
 end
 
+tests["Font and FontFace are one value"] = function()
+	local env = world().env
+	local fonts, seen = env.Enum.Font, {}
+	for _, class in { "TextLabel", "TextButton", "TextBox" } do
+		local label = env.Instance.new(class)
+		same(label.Font, fonts.Legacy)
+		label.Font = fonts.GothamBold
+		same(label.FontFace, env.Font.fromEnum(fonts.GothamBold))
+		same(label.FontFace.Family, "rbxasset://fonts/families/GothamSSm.json")
+		same(label.FontFace.Weight, env.Enum.FontWeight.Bold)
+		label.Changed:Connect(function(name)
+			table.insert(seen, name)
+		end)
+		label.FontFace = env.Font.new(
+			"rbxasset://fonts/families/SourceSansPro.json",
+			env.Enum.FontWeight.Regular,
+			env.Enum.FontStyle.Italic
+		)
+		same(label.Font, fonts.SourceSansItalic)
+		label.FontFace = env.Font.fromId(12187365364)
+		same(label.Font, fonts.Unknown)
+		same(label:Clone().Font, fonts.Unknown)
+	end
+	list(seen, string.rep("FontFace Font ", 6):sub(1, -2))
+end
+
+tests["Font.fromEnum knows every font"] = function()
+	local env = world().env
+	for _, item in env.Enum.Font:GetEnumItems() do
+		if item.Name == "Unknown" then
+			raises(function()
+				env.Font.fromEnum(item)
+			end, "is no font")
+		else
+			local label = env.Instance.new("TextLabel")
+			label.Font = item
+			-- Arial is Arimo now.
+			same(label.Font.Name, (string.gsub(item.Name, "^Arial", "Arimo")))
+		end
+	end
+end
+
 return tests
