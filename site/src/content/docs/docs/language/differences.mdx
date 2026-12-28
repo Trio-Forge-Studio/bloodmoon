@@ -4,37 +4,105 @@ searchTitle: "Where Luau differs from JavaScript"
 description: "TypeScript that does something else in Roblox than in JavaScript: what happens, and what to write instead."
 ---
 
-Your Luau does what your TypeScript says, as if it ran as JavaScript. This page lists the exceptions that you may meet.
+Your Luau does what your TypeScript says, as if it ran as JavaScript. This page lists every exception that we know. Anything else is a bug: please [report it](/docs/report/).
 
-[`bloodmoon lint`](/docs/commands/lint/) finds most of them, with the rule `bloodmoon/no-miscompiled`.
+If a version fixes a line, the line says since which.
+
+[`bloodmoon lint`](/docs/commands/lint/) finds many of these, most of them with the rule `bloodmoon/no-miscompiled`.
 
 The standard library is another matter: it is Roblox's. See [TypeScript and Luau](/docs/typescript-to-luau/#differences-from-javascript).
 
-## No error at all
+## No error, another result
 
-The game runs on, with another result:
+The build gives no error, and the game runs on.
 
-| Code | In Luau | Write instead |
+### Errors and functions
+
+| Code | In JavaScript | In Luau | Write instead |
+|---|---|---|---|
+| `continue` in a `switch` in a loop | Goes on with the next turn | The code after the `switch` still runs. [See an example](/docs/limits/#continue-in-a-switch) | An `if` with `continue` before the `switch` |
+| `default` in a `switch`, if it is not last | The cases after it work | They are never reached | `default` last |
+| `throw "no coins"`, then `problem === "no coins"` in `catch` | `true` | `false`: the text gets its place in front, as in `…:12: no coins` | `tostring(problem).find("no coins", 1, true)[0] !== undefined`, or throw an object |
+| `thing.run = function () { return this.value; }`, inside a class | `this` is `thing` | `this` is that of the class | `return thing.value`, or a method |
+| `try { return () => n; }`: what you return is a function | The function | `undefined` | Put it into a variable, and return it after the `try` |
+| `(f().n)++`, `(f().n) += 1`, with these parentheses | Calls `f` once | Calls `f` twice | No parentheses |
+
+### Numbers and strings
+
+| Code | In JavaScript | In Luau | Write instead |
+|---|---|---|---|
+| `-1 % 3` | `-1` | `2` | `math.fmod(-1, 3)` |
+| `~5`, `1 << 31`, `-8 >> 1` | Can be negative | Never negative: `~5` is `4294967290` | `-x - 1` for `~x`. Use the others only for results from 0 to 2147483647 |
+| `` `${undefined}` ``, `` `${0 / 0}` ``, `` `${1 / 0}` `` | `undefined`, `NaN`, `Infinity` | `nil`, `nan`, `inf` | Compare the value, not its text |
+| `1 << 32`, or a shift by less than 0 | Counts from 0 again: `1` | `0` | A shift from 0 to 31 |
+| `"a" + list`, `"a" + f`: a list, an object or a function in a text | Its content | `atable: 0x…` | `list.join()`, or write out what you need |
+| `"é".size()` | One letter | `2`: it counts bytes | `utf8.len("é")[0]` |
+
+### Lists, maps and objects
+
+| Code | In JavaScript | In Luau | Write instead |
+|---|---|---|---|
+| A loop over a `Map`, a `Set` or an object | In the order of insertion | In any order | An array beside it |
+| `[1, undefined, 3, undefined].size()` | `4` | `3`, or another number | No `undefined` in an array |
+| `list[5] = 3`, if the list has one item | `length` is 6 | `size()` stays 1 | `push` |
+| `"a" in { a: undefined }`, `map.has("a")` after `map.set("a", undefined)` | `true` | `false`: a key with `undefined` is not there | `false` or another value |
+| `undefined` at the end of `...rest`: `f(1, undefined, 3, undefined)` | 4 values | 3 | Pass an array and its size |
+| Adding to a `Map` or a `Set` while you loop over it | The loop sees the new ones | It sees some or none | Add them after the loop |
+| `list[0]`, where `list` is an `ArrayLike<T>` | The first item | One place too early | `Array<T>` or `ReadonlyArray<T>` |
+| `list.sort(…)`, if two items count as equal | They keep their order | Their order can change | Compare a second value too |
+| `names[16]`, where `names` is `{ "16": "a" }` | `"a"` | `undefined`: `16` and `"16"` are two keys | The key the same way everywhere |
+
+### Loops and promises
+
+| Code | In JavaScript | In Luau | Write instead |
+|---|---|---|---|
+| `for (let i = 0; i < 9; i++) { i! += 2; }`, also behind a cast or a `...` | The loop skips ahead | The loop goes on from its own count | `i += 2` |
+| `await` or `.then` on a promise that is done | The code after it runs later | It runs at once | Do not rely on the order. Put what comes first above it |
+
+### Types
+
+| Code | In JavaScript | In Luau | Write instead |
+|---|---|---|---|
+| In a generic function: a type that asks `typeof get extends () => string ? A : B` about an inner function | Goes by the right type | Can go by the wrong one | [The return type of `get`](/docs/limits/#a-conditional-type-that-asks-about-an-inner-function) |
+
+### Exports
+
+| Code | In JavaScript | In Luau | Write instead |
+|---|---|---|---|
+| `export let [first] = [1]`, or from a `LuaTuple` | `1` | `undefined` | `const [value] = [1]; export let first = value;` |
+| `export { count, count as total }`, where `count` is a `let` | Both names | Only the last name | One name |
+| `import { count } from "./state"; export { count }`, where `count` is a `let` | Exported | Not exported | `export { count } from "./state"` |
+| `export import count = Inner.count`, where `count` is a `let` of a namespace | Exported | Not exported | `Inner.count` where you need it |
+| In a namespace: `export namespace Point` with only types, above `export class Point` | The class | `undefined` | The class above the namespace |
+| `export type * from "./b"` in `a.ts`, if `b.ts` has `export * from "./a"` | All values | Neither file exports its own | `export type { T } from "./b"` |
+
+### Rare
+
+| Code | In JavaScript | In Luau |
 |---|---|---|
-| `for (let i = 0; i < 9; i++) { i! += 2; }`, also behind a cast or a `...` | The loop goes on from its own count | `i += 2` |
-| `names[16]`, where `names` is `{ "16": "a" }` | `undefined`: `16` and `"16"` are two keys | The key the same way everywhere |
-| `export let [first] = [1]` | `first` is `undefined` | `const [value] = [1]; export let first = value;` |
-| `export { count, count as total }`, where `count` is a `let` | Only the last name is exported | One name |
-| `import { count } from "./state"; export { count }`, where `count` is a `let` | `count` is not exported | `export { count } from "./state"` |
-| `export type * from "./b"` in `a.ts`, if `b.ts` has `export * from "./a"` | Neither file exports its own values | `export type { T } from "./b"` |
+| The decorator of a method or a field | Gets the prototype of the class | Gets the class. The descriptor only has `value` |
+| `<_Host />` or `<é />`: a component whose name does not start with `A` to `Z` | Your component | The name as a string, as for `<frame />` |
+| `[key]!: number` in a class, if its base class sets a field of that computed name | The field is empty | It keeps the value of the base class |
+| `"\uD83D"`, one half of a character | One half | The character `�` |
+| `for (let f = () => i, i = 0; …)` | `f` sees `i` | `f` sees no `i` |
+| A line break at the very start of a part of a tagged template | Is kept | Is lost |
+| `-0` and `1e-7` as text | `0`, `1e-7` | `-0`, `1e-07` |
+| `\65` or `\8` in a tagged template | No string for that part | The character that Luau reads there |
 
 ## An error when the game runs
 
-The build gives no error. The game stops at that place:
+The build gives no error. The game stops at that place.
 
-| Code | In Luau | Write instead |
+| Code | Why | Write instead |
 |---|---|---|
 | A function that is called above the line that declares it | It is still `undefined` there | Declare it first |
+| `list[7] + 1`, if the list is shorter | It is `undefined`. JavaScript gives `NaN` | `(list[7] ?? 0) + 1` |
 | `enum Kind { First = f(), Second = First + 1 }` | `First` is `undefined` there | `Second = Kind.First + 1` |
 | `Fast.Name.upper()`, where `Fast` is a `const enum` | There is no table `Fast` | `(Fast.Name as string).upper()` |
 | `f.count = 0`, where `f` is a function | A function has no properties | An object |
 | `import Id = Types.Id`, where `Types` contains only types | The file does not load | `type Id = Types.Id` |
-| `thing.run = function () { return this.value; }` | Such a function gets no `this` | `return thing.value`, or a method |
+| `thing.run = function () { return this.value; }`, outside of a class | Such a function gets no `this` | `return thing.value`, or a method |
+| `NaN` as a key of a `Map` or a `Set` | Luau takes no such key | Check it first: `x === x` is `false` for `NaN` |
+| `Promise.all([promise, 1])` | `1` is not a promise | `Promise.resolve(1)` |
 | A function that one `case` declares and another uses | Each case has only its own | Declare it above the `switch` |
-
-If you find another one, [report it](/docs/report/).
+| `(typeIs as (v: unknown, name: string) => boolean)(…)`, also `typeOf`, `classIs`, `identity` | There is no function of that name | The call without the cast |
