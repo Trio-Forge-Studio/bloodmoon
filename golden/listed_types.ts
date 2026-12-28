@@ -46,6 +46,6 @@ print([...omitted, ...kept].size());
 
 // These have numbers for keys and are no lists.
 const named: Record<number, string> = { 0: "zero", 1: "one" };
-const some: Omit<{ [n: number]: string; size: number }, "name"> = { 0: "zero", 1: "one", size: 2 };
+const some: Omit<{ [n: number]: string; size: number; name?: string }, "name"> = { 0: "zero", 1: "one", size: 2 };
 print(named[0], named[1], some[0], some[1]);
 export {};

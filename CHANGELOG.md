@@ -96,8 +96,8 @@ editor.
   `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
   is not there. Build such a package again to get the right file.
 - **`list[i]` reads the right element where the type of `list` is made from that of an array**, such as `Omit<number[], "push">`, a `Pick`, or an
-  interface that extends one. It read and wrote one place too low, without an error: `list[0]` was `nil`. Every version until now has
-  this. Loops over such a list and `...list` were refused, and now compile.
+  interface that extends one. It read and wrote one place too low, without an error: `list[0]` was `nil`. Loops over such a list and
+  `...list` were refused, and now compile.
 
 ### Faster
 
