@@ -39,6 +39,8 @@
   stayed as it was.
 - `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
   each new connection.
+- `list[0]` of an `ArrayLike` is its first element, and `list[1]` the second. It was nothing, and the first, as with roblox-ts. If your code
+  adds 1 to make up for that, take it out: `list[i + 1]` reads one too far now.
 
 ### Faster
 
