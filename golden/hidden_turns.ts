@@ -101,3 +101,26 @@ export function plain() {
 		print(i);
 	}
 }
+// A name counts as it is meant, not as it is written.
+export function escaped() {
+	const n_\u0031 = 9;
+	for (let n = 0; n++ < 1; ) {
+		const n = 1;
+		print(n, n_\u0031);
+	}
+	for (let i = 0; i < 2; ) {
+		print(++i);
+		{
+			const \u0069 = 9;
+			continue;
+		}
+	}
+	for (let i = 0; i < 2; ) {
+		print(++i);
+		try {
+			throw "text";
+		} catch (\u0069) {
+			continue;
+		}
+	}
+}

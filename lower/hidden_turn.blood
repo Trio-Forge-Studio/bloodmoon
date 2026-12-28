@@ -6,12 +6,17 @@ namespace lower
 /// Gives the variable `name` of the loop `id` another name, when something hides it where the turn ends.
 pub fn Lower.keep_apart(mut l: Lower, a: syntax.Ast, id: u32, name: u32) {
     let .For { body, .. } = a.nodes[id].data else { return }
-    let text = a.text(name).clone()
+    // Not as it is written: a letter can be an escape.
+    let .Ident(text) = a.nodes[name].data else { return }
     if !declares_in(a, body, text) && !is_hidden_at_continue(a, body, id, text) { return }
     let source = a.files[a.file_of(id)].text.clone()
     let n: u64 = 1
-    while source.contains("${text}_$n") { n += 1 }
-    l.apart.insert(l.c.b.of[name], "${text}_$n")
+    let other = "${text}_1"
+    while source.contains(other) || l.c.b.syms.any({ s => s.name == other }) {
+        n += 1
+        other = "${text}_$n"
+    }
+    l.apart.insert(l.c.b.of[name], move other)
 }
 
 /// Whether `list`, or another clause of the same `switch`, declares `name` for what stands in it.
@@ -24,7 +29,7 @@ priv fn declares_in(a: syntax.Ast, list: u32, name: str) -> bool {
             }
             false
         }
-        .Catch { decl: .Some(decl), .. } => a.nodes[decl].data is .Decl { name: whole, .. } && declared_names(a, whole).any({ n => a.text(n) == name })
+        .Catch { decl: .Some(decl), .. } => a.nodes[decl].data is .Decl { name: whole, .. } && declared_names(a, whole).any({ n => a.nodes[n].data is .Ident(own) && own == name })
         _ => false
     }
 }
