@@ -37,12 +37,12 @@ priv fn covered_in(luau: str, counts: Map<u64, u64>) -> Option<Covered> {
         let depth = indent_of(l)
         if mark_in(l) is .Some(m) {
             if path == "" { path = m.1.clone() }
-            while above.len() > 0 && above[above.len() - 1].depth >= depth { let _ = above.pop() }
+            while above.len() > 0 && above[above.len() - 1].depth >= depth { above.truncate(above.len() - 1) }
             above.push(Mark { depth, line: m.0, is_told: false })
             continue
         }
         let .Some(count) = counts.lookup(number) else { continue }
-        while above.len() > 0 && above[above.len() - 1].depth > depth { let _ = above.pop() }
+        while above.len() > 0 && above[above.len() - 1].depth > depth { above.truncate(above.len() - 1) }
         if above.is_empty() || above[above.len() - 1].is_told { continue }
         let last = above.len() - 1
         above[last].is_told = true
@@ -131,7 +131,9 @@ const MOST_MISSING: u64 = 6
 /// What a person reads of it. `is_part`: only some of the tests were asked for.
 pub fn coverage_text(files: Vec<Covered>, home: str, is_part: bool, is_color: bool) -> str {
     let p = Page { home: home.clone(), is_color }
-    let (all, ran, full) = (0, 0, 0)
+    let all: u64 = 0
+    let ran: u64 = 0
+    let full: u64 = 0
     let wide: u64 = 0
     for f in files {
         all += f.lines.len()
@@ -163,7 +165,8 @@ pub fn coverage_text(files: Vec<Covered>, home: str, is_part: bool, is_color: bo
 test "counts of Luau become those of the lines of TypeScript" {
     let luau = "-- Compiled\n--@line 1 /p/a.ts\nlocal x = 1\n--@line 3\n--[[\n\tdoc\n]]\n--@line 5\nlocal function f(n)\n\tif n == nil then\n\t\tn = 1\n\tend\n\t--@line 6\n\tif n > 1 then\n\t\t--@line 6\n\t\treturn n\n\tend\n\t--@line 7\n\tdo\n\t\tlocal i = 0\n\t\twhile i < n do\n\t\t\t--@line 8\n\t\t\ti += 1\n\t\tend\n\tend\nend\nreturn {\n\tf = f,\n}\n"
     let counts: Map<u64, u64> = Map.new()
-    for c in [(1, 1), (3, 1), (9, 1), (10, 4), (11, 0), (14, 4), (16, 0), (20, 4), (21, 4), (23, 9), (27, 1)] { counts.insert(c.0, c.1) }
+    let told: Vec<(u64, u64)> = [(1, 1), (3, 1), (9, 1), (10, 4), (11, 0), (14, 4), (16, 0), (20, 4), (21, 4), (23, 9), (27, 1)]
+    for c in told { counts.insert(c.0, c.1) }
     let .Some(c) = covered_in(luau, counts) else { assert false }
     // Line 3 is only a comment. Line 6 has two statements, and line 5 is counted where it begins.
     assert c.path == "/p/a.ts" && c.lines == [(1, 1), (5, 1), (6, 4), (7, 4), (8, 9)]
@@ -174,7 +177,7 @@ test "a report of the lines that no test reaches" {
     let a = Covered { path: "/p/src/shop.ts", lines: [(1, 1), (3, 0), (5, 0), (6, 2), (9, 0)] }
     let b = Covered { path: "/p/src/main.server.ts", lines: [(1, 0), (2, 0)] }
     let c = Covered { path: "/p/src/ok.ts", lines: [(1, 8388607)] }
-    let all = [b.clone(), a.clone(), c.clone()]
+    let all: Vec<Covered> = [b.clone(), a.clone(), c.clone()]
     assert coverage_text(all, "/p", false, false) == "Coverage: 37 % of the lines with code, 3 of 8, in 3 files\n   0 %  src/main.server.ts  no test loads it\n  40 %  src/shop.ts         not reached: 3-5, 9\n 100 %  1 other file\nWritten to coverage/lcov.info\n"
     assert coverage_text([c.clone()], "/p", true, false) == "Coverage: 100 % of the lines with code, 1 of 1, in 1 file (by the tests you asked for)\n 100 %  each of them\nWritten to coverage/lcov.info\n"
     assert lcov([a.clone(), b.clone()], "/p") == "TN:\nSF:src/shop.ts\nDA:1,1\nDA:3,0\nDA:5,0\nDA:6,2\nDA:9,0\nLF:5\nLH:2\nend_of_record\nTN:\nSF:src/main.server.ts\nDA:1,0\nDA:2,0\nLF:2\nLH:0\nend_of_record\n"
