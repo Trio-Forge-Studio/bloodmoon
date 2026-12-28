@@ -131,8 +131,8 @@ function chain(config, seen = new Set()) {
 }
 
 /**
- * What 7.1.2 finds wrong in a project that refers to others, `{ "src/a.ts": [error, ...] }`. It builds a copy of all of them, each with
- * its own settings, as it reads their declarations.
+ * What 7.1.2 finds wrong in a project and in those it refers to, `{ "src/a.ts": [error, ...] }`, sources of packages included. It builds
+ * a copy of all of them, each with its own settings, as it reads their declarations.
  */
 function buildSeven(configs) {
 	const copy = path.join(temp, "seven");
@@ -187,12 +187,16 @@ function isReadable(config) {
 	}
 }
 
+/** Whether a package brings sources that TypeScript compiles with the project. `types.mjs` does not tell what is wrong in those. */
+const hasSources = () =>
+	fs.globSync("node_modules/**/*.{ts,tsx,mts,cts}", { cwd: dir, exclude: f => /^node_modules[\\/]@rbxts[\\/](compiler-)?types$/.test(f) }).some(f => !/\.d\.[cm]?ts$/.test(f));
+
 let asked = 0;
 /** The file for SEVEN of the project of `config` and of those it refers to, or nothing when the settings cannot be read. */
 async function knownOf(config, about) {
 	const configs = isReadable(config) ? chain(config) : [];
 	// Where one of them is not there, or has no settings that can be read, stock says so.
-	if (configs.length < 2 || !configs.every(isReadable)) return errorsOf(config, about);
+	if (configs.length === 0 || !configs.every(isReadable) || (configs.length === 1 && !hasSources())) return errorsOf(config, about);
 	// stock.cjs remembers what is in a file by its name.
 	const file = path.join(temp, `errors-${asked++}.json`);
 	fs.writeFileSync(file, JSON.stringify({ "*": [], ...buildSeven(configs) }));
