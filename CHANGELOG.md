@@ -37,6 +37,8 @@
   stayed as it was.
 - `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
   each new connection.
+- `(f().n)++` calls `f` once. With the target in parentheses, behind a `!` or a cast, and the value used, `f` was called twice, as with
+  roblox-ts, for `++` and for `--`.
 
 ### Faster
 
