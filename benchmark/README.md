@@ -68,7 +68,7 @@ rbxts-rs, or flamework-rs with Flamework: the mean of the ratios within each rou
 Flamework, as a turn of both would take longer than 10 minutes. The turns were, in this order: medium full, leaf, hub's type, no change, hub's body;
 large full, without Flamework, then with it; large without Flamework, no change, leaf, hub's body, hub's type; the same four with Flamework.
 The native compilers have 25 builds for each line, and roblox-ts 5 in the medium game and 3 in the large one. The others are compared with roblox-ts 68648b0, which is
-not timed.
+not timed. A build that was made again is not in the round of the others, so 22 to 25 rounds count for each comparison.
 
 **Turns that were thrown away**, each for all compilers at once. The fixed program is timed at the beginning and at the end of a turn (see "What is
 measured"). Its times of the first two were not written down, as the runner did not keep them yet, and the third was stopped before its end.
@@ -310,7 +310,7 @@ For each size, variant and compiler, in its own copy of the project:
   those types sees it change, and only the hub's Luau changes: what a change to a type many files
   use costs.
 
-Each build runs in a systemd scope of its own, so its cgroup holds every process it starts. Its
+Each compiler is started directly, from a bash script (`lib/measure.sh`). Each build runs in a systemd scope of its own, so its cgroup holds every process it starts. Its
 CPU time is the cgroup's, and its peak memory is the peak of the summed resident memory of those
 processes, sampled every 5 ms. The cgroup's own peak, which also counts page cache, is in the JSON.
 The tables give the median and the range.
