@@ -108,6 +108,8 @@ tests["an Accessory can be made"] = function()
 	same(hat.AccessoryType, env.Enum.AccessoryType.Unknown)
 	same(hat:IsA("Accoutrement"), true)
 	same(hat.Name, "Accessory")
+	-- Another that people name, though no class here has it.
+	same(env.Enum.AnimationPriority.Action.Value, 2)
 end
 
 -- ReflectionService -----------------------------------------------------------------------------------------------

@@ -233,6 +233,7 @@ return {
 		"AdornCullingMode\nAutomatic\t0\nNever\t1",
 		"AdornShading\nDefault\t0\nShaded\t1\nXRay\t2\nXRayShaded\t3\nAlwaysOnTop\t4",
 		"AgeCheckStatus\nUnchecked\t0\nChecked\t1",
+		"AnimationPriority\nIdle\t0\nMovement\t1\nAction\t2\nAction2\t3\nAction3\t4\nAction4\t5\nCore\t1000",
 		"AnimatorRetargetingMode\nDefault\t0\nDisabled\t1\nEnabled\t2",
 		"ApplyShadowMode\nShape\t0\nText\t1",
 		"ApplyStrokeMode\nContextual\t0\nBorder\t1",
