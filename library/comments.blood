@@ -6,8 +6,8 @@ namespace library
 /// `text` without its comments, and its tokens `toks`, which may be none when nobody has read them yet. A
 /// comment goes when a line ends in it or behind it. All line breaks stay, and so does what stands
 /// before a token on its line, so everything keeps its line and column. What stands before the first token
-/// stays too: the files that this one refers to are named there.
-pub fn without_comments(move text: str, move toks: Vec<syntax.Token>) -> (str, Vec<syntax.Token>) {
+/// stays too: the files that this one refers to are named there. With `keeps_deprecated`, those that say `@deprecated` stay.
+pub fn without_comments(move text: str, move toks: Vec<syntax.Token>, keeps_deprecated: bool) -> (str, Vec<syntax.Token>) {
     if toks.len() == 0 {
         // One that cannot be read is left to the parser as it is.
         toks = syntax.scan(text) catch { syntax.Syntax { .. } => { return (move text, []) } }
@@ -22,7 +22,7 @@ pub fn without_comments(move text: str, move toks: Vec<syntax.Token>) -> (str, V
     // There are 20 tokens to a comment: what is done for each of them counts, so that nothing is checked that cannot be.
     for t in mut toks {
         // Shorter gaps are nearly all white space only.
-        if t.start.wrapping_sub(behind) > 15 && line_after(s, behind.to_u64(), t.start.to_u64()) is .Some(line) {
+        if t.start.wrapping_sub(behind) > 15 && line_after(s, behind.to_u64(), t.start.to_u64(), keeps_deprecated) is .Some(line) {
             out.push(text[from..behind])
             push_breaks(mut out, std.bytes.count_byte(s[behind..line], '\n'))
             from = line
@@ -38,7 +38,7 @@ pub fn without_comments(move text: str, move toks: Vec<syntax.Token>) -> (str, V
 }
 
 /// Between two tokens, at `from` and `to`: where the line of the second one begins, when all before it can go.
-priv fn line_after(s: [u8], from: u64, to: u64) -> Option<u64> {
+priv fn line_after(s: [u8], from: u64, to: u64, keeps_deprecated: bool) -> Option<u64> {
     let line = to
     while line > from && s[line - 1] is ' ' | '\t' { line -= 1 }
     if line <= from || s[line - 1] != '\n' { return .None }
@@ -48,6 +48,7 @@ priv fn line_after(s: [u8], from: u64, to: u64) -> Option<u64> {
         if s[i] != '@' { return .None }
         // Flamework reads the last comment before a declaration, so that all of them stay with such a one.
         if s[i + 1] is 'm' | 't' && (s[i + 1..line].starts_with("metadata") || s[i + 1..line].starts_with("ts-")) { return .None }
+        if keeps_deprecated && s[i + 1..line].starts_with("deprecated") { return .None }
         i = std.bytes.find_byte3(s, i + 1, line, '@', '\r', 0xE2)
     }
     .Some(line)
@@ -67,14 +68,16 @@ priv fn push_breaks(mut out: str, count: u64) {
 test "comments go up to the last line break, and all else keeps its line and column" {
     let long = "\n".repeat(70)
     let said = "/// <reference types=\"x\" />\n// one\ndeclare const a: \"/* no */\"; // two, a longer one\n\n  type B = /* three */ `//$${ /* four, a longer one\n */ a}`;\n/** Five\r\n * more */\r\n  class E {}\n  /** @metadata macro */\n/** seven */\ntype C = 1; /* eight, a longer one\n*/ type D = 2;\n// nine\u{2028}\n// more\ntype F = 3;\n// ten, by a@b\n\n// @param c\n\ttype G = 4;\n/* $long */\ntype H = 5;\n// eleven, the last one\n"
-    let (bare, toks) = without_comments(said.clone(), syntax.scan(said)?)
+    let (bare, toks) = without_comments(said.clone(), syntax.scan(said)?, false)
     assert bare == "/// <reference types=\"x\" />\n// one\ndeclare const a: \"/* no */\";\n\n  type B = /* three */ `//$${ /* four, a longer one\n */ a}`;\n/** Five\r\n * more */\r\n  class E {}\n  /** @metadata macro */\n/** seven */\ntype C = 1; /* eight, a longer one\n*/ type D = 2;\n// nine\u{2028}\n// more\ntype F = 3;\n\n\n\n\ttype G = 4;\n$long\ntype H = 5;\n\n"
     let again = syntax.scan(bare)?
     assert toks.len() == again.len()
     for i in 0..toks.len() { assert toks[i].tok == again[i].tok && toks[i].start == again[i].start && toks[i].end == again[i].end && toks[i].newline == again[i].newline }
     // Nobody has to have read the tokens.
-    assert without_comments("let y;\n/* a\n\n longer one */\n  let x;", []).0 == "let y;\n\n\n\n  let x;"
+    assert without_comments("let y;\n/* a\n\n longer one */\n  let x;", [], false).0 == "let y;\n\n\n\n  let x;"
     // What cannot be read stays for the parser to tell of.
-    assert without_comments("a;\n// a longer one\nlet x = \"b", []).0 == "a;\n// a longer one\nlet x = \"b"
-    assert without_comments("let x;", []).0 == "let x;"
+    assert without_comments("a;\n// a longer one\nlet x = \"b", [], false).0 == "a;\n// a longer one\nlet x = \"b"
+    assert without_comments("let x;", [], false).0 == "let x;"
+    let marked = "let x;\n/** A longer one. */\nlet y;\n/** Old.\n * @deprecated y */\nlet z;"
+    assert without_comments(marked.clone(), [], true).0 == "let x;\n\nlet y;\n/** Old.\n * @deprecated y */\nlet z;" && without_comments(move marked, [], false).0 == "let x;\n\nlet y;\n\n\nlet z;"
 }

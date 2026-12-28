@@ -1,0 +1,92 @@
+namespace testing
+
+// `--json`: what came of a run as one object, in the shape of what `jest --json` prints.
+
+priv fn listed(items: Vec<str>) -> str { "[${std.text.join(items, ",")}]" }
+
+priv fn how_many(files: Vec<FileDone>, status: Status) -> u64 {
+    let n: u64 = 0
+    for f in files { n += f.tests.filter({ t => t.status == status }).len() }
+    n
+}
+
+/// A failure as Jest has it, in one string: what is wrong, then where, the innermost first.
+priv fn in_one(f: Failure) -> str {
+    let out = f.message.clone()
+    for o in f.stack { out.push("\n    at ${o.path}:${o.line}") }
+    out
+}
+
+priv fn test_object(t: Done) -> str {
+    let above: Vec<str> = if t.path.is_empty() { [] } else { t.path.slice(0, t.path.len() - 1) }
+    let status = match t.status {
+        .Passed => "passed"
+        .Failed => "failed"
+        // Jest's word for a skipped one.
+        .Skipped => "pending"
+        .Todo => "todo"
+    }
+    let has_run = t.status == Status.Passed || t.status == Status.Failed
+    object([
+        ("ancestorTitles", texts(above)),
+        ("title", text(if t.path.is_empty() { "" } else { t.path[t.path.len() - 1].clone() })),
+        ("fullName", text(std.text.join(t.path, " "))),
+        ("status", text(status)),
+        ("duration", if has_run { "${(t.seconds * 1000.0 + 0.5).to_u64()}" } else { "null" }),
+        ("failureMessages", texts([in_one(f) for f in t.failures])),
+        ("location", if t.at is .Some(o) { "{\"line\":${o.line}}" } else { "null" }),
+    ])
+}
+
+priv fn file_object(f: FileDone) -> str {
+    let is_whole = !f.tests.any({ t => t.status == Status.Skipped })
+    // `focused` is Jest's word for a file whose tests did not all run.
+    let status = if !f.is_ok() { "failed" } else if f.is_for_roblox { "skipped" } else if is_whole { "passed" } else { "focused" }
+    object([
+        ("name", text(f.path)),
+        ("status", text(status)),
+        ("message", text(std.text.join([in_one(x) for x in f.failures], "\n\n"))),
+        ("assertionResults", listed([test_object(t) for t in f.tests])),
+    ])
+}
+
+/// `started` is when the command began, in milliseconds since 1970.
+pub fn results_json(files: Vec<FileDone>, started: i64) -> str {
+    let failed = files.filter({ f => !f.is_ok() }).len()
+    let skipped = files.filter({ f => f.is_ok() && f.is_for_roblox }).len()
+    let tests: u64 = 0
+    for f in files { tests += f.tests.len() }
+    object([
+        ("success", if failed == 0 { "true" } else { "false" }),
+        ("startTime", "$started"),
+        ("numTotalTests", "$tests"),
+        ("numPassedTests", "${how_many(files, .Passed)}"),
+        ("numFailedTests", "${how_many(files, .Failed)}"),
+        ("numPendingTests", "${how_many(files, .Skipped)}"),
+        ("numTodoTests", "${how_many(files, .Todo)}"),
+        ("numTotalTestSuites", "${files.len()}"),
+        ("numPassedTestSuites", "${files.len() - failed - skipped}"),
+        ("numFailedTestSuites", "$failed"),
+        ("numPendingTestSuites", "$skipped"),
+        ("numRuntimeErrorTestSuites", "${files.filter({ f => f.failures.len() > 0 }).len()}"),
+        ("testResults", listed([file_object(f) for f in files])),
+    ])
+}
+
+test "results have the shape of Jest's" {
+    let at = Origin { path: "/p/src/a.spec.ts", line: 3 }
+    let a = FileDone {
+        path: "/p/src/a.spec.ts",
+        tests: [
+            Done { path: ["a", "adds"], status: .Failed, seconds: 0.0014, failures: [Failure { message: "Expected: \"4\"\nReceived: 5", stack: [at] }], at: .Some(Origin { path: "/p/src/a.spec.ts", line: 2 }), output: [] },
+            Done { path: ["waits"], status: .Skipped, seconds: 0.0, failures: [], at: .None, output: [] }
+        ],
+    }
+    let b = FileDone { path: "/p/src/b.spec.ts", is_for_roblox: true }
+    let said = results_json([a.clone(), b], 1798416000000)
+    assert said == "{\"success\":false,\"startTime\":1798416000000,\"numTotalTests\":2,\"numPassedTests\":0,\"numFailedTests\":1,\"numPendingTests\":1,\"numTodoTests\":0,\"numTotalTestSuites\":2,\"numPassedTestSuites\":0,\"numFailedTestSuites\":1,\"numPendingTestSuites\":1,\"numRuntimeErrorTestSuites\":0,\"testResults\":[{\"name\":\"/p/src/a.spec.ts\",\"status\":\"failed\",\"message\":\"\",\"assertionResults\":[{\"ancestorTitles\":[\"a\"],\"title\":\"adds\",\"fullName\":\"a adds\",\"status\":\"failed\",\"duration\":1,\"failureMessages\":[\"Expected: \\\"4\\\"\\nReceived: 5\\n    at /p/src/a.spec.ts:3\"],\"location\":{\"line\":2}},{\"ancestorTitles\":[],\"title\":\"waits\",\"fullName\":\"waits\",\"status\":\"pending\",\"duration\":null,\"failureMessages\":[],\"location\":null}]},{\"name\":\"/p/src/b.spec.ts\",\"status\":\"skipped\",\"message\":\"\",\"assertionResults\":[]}]}"
+    let c = FileDone { path: "/p/src/c.spec.ts", failures: [Failure { message: "no", stack: [] }] }
+    let broken = results_json([c], 0)
+    assert broken.contains("\"numFailedTests\":0") && broken.contains("\"numRuntimeErrorTestSuites\":1") && broken.contains("\"status\":\"failed\",\"message\":\"no\"")
+    assert results_json([], 0).contains("\"success\":true")
+}

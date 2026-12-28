@@ -14,22 +14,27 @@ fn offers(p: Paper, from: u64, to: u64, names_versions: bool) -> str {
         if f.start.to_u64() > to || f.end.to_u64() < from { continue }
         let about = problem(lines, text, f)
         if f.fix is .Some(_) && lint.repaired(p.path, text, [f.clone()]) is .Some(now) && change_of(text, now) is .Some(c) {
-            out.push(offer(p, lines, "Fix this ${f.name} problem", about, c, names_versions, true))
+            out.push(offer(p, "Fix this ${f.name} problem", about, c, names_versions, true))
         }
         if f.name == "eslint" || is_compiler(f.name) { continue }
         if tree is .None { tree = (try syntax.parse_file(syntax.Ast.new(), p.path, text)).ok() }
         let .Some(a) = tree else { continue }
-        if silenced(a, lines, text, f) is .Some(c) { off.push(offer(p, lines, "Disable ${f.name} for this line", about, c, names_versions, false)) }
+        if silenced(a, lines, text, f) is .Some(c) { off.push(offer(p, "Disable ${f.name} for this line", about, c, names_versions, false)) }
     }
     out.append_move(move off)
     "[${std.text.join(out, ",")}]"
 }
 
-priv fn offer(p: Paper, lines: Lines, title: str, about: str, c: Change, names_versions: bool, is_best: bool) -> str {
-    let edit = "[{\"range\":${lines.range(p.shown_text, c.start, c.end)},\"newText\":${quoted(c.text)}}]"
-    let edits = if names_versions { "\"documentChanges\":[{\"textDocument\":{\"uri\":${quoted(p.uri)},\"version\":${p.version}},\"edits\":$edit}]" } else { "\"changes\":{${quoted(p.uri)}:$edit}" }
+priv fn offer(p: Paper, title: str, about: str, c: Change, names_versions: bool, is_best: bool) -> str {
     let best = if is_best { ",\"isPreferred\":true" } else { "" }
-    "{\"title\":${quoted(title)},\"kind\":\"quickfix\",\"diagnostics\":[$about]$best,\"edit\":{$edits}}"
+    "{\"title\":${quoted(title)},\"kind\":\"quickfix\",\"diagnostics\":[$about]$best,\"edit\":{${edits_json(p, p.shown_text, [c.clone()], names_versions)}}}"
+}
+
+/// The fields of an edit that makes `changes` in `text`, the text of `p`.
+fn edits_json(p: Paper, text: str, changes: Vec<Change>, names_versions: bool) -> str {
+    let lines = Lines.of(text)
+    let edits = std.text.join(["{\"range\":${lines.range(text, c.start, c.end)},\"newText\":${quoted(c.text)}}" for c in changes], ",")
+    if names_versions { "\"documentChanges\":[{\"textDocument\":{\"uri\":${quoted(p.uri)},\"version\":${p.version}},\"edits\":[$edits]}]" } else { "\"changes\":{${quoted(p.uri)}:[$edits]}" }
 }
 
 const OURS: str = "bloodmoon-disable-next-line"

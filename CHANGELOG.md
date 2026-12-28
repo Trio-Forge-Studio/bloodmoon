@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **The extension for Visual Studio Code can fix a file when you save it**, with the fixes of `bloodmoon lint --fix` and before the formatting.
+  It is off until you add `"source.fixAll.bloodmoon": "explicit"` to `editor.codeActionsOnSave` in your settings. If the fixes would break
+  your build, the file stays as it is. For other editors, `bloodmoon lsp` has it as the code action `source.fixAll.bloodmoon`.
+- `bloodmoon lint` has three new rules, 142 in all:
+  - `@typescript-eslint/no-deprecated`, on as a warning: `player.LoadCharacter()`, or a function that you marked `@deprecated` yourself.
+    `--fix` writes the new name of an enum item that Roblox renamed, such as `Exclude` for `Enum.RaycastFilterType.Blacklist`. `FilterType`,
+    `FilterDescendantsInstances` and `AddToFilter` pass
+    [until you say otherwise](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/lint.md#typescript-eslintno-deprecated).
+  - `bloodmoon/no-tree-walk-each-frame`, on as a warning: `GetDescendants()` or `FindFirstChild(name, true)` in every frame, also in the
+    functions that the handler calls.
+  - `bloodmoon/no-missed-players`, off until you name it: a handler of `Players.PlayerAdded`, where nothing does the same for the players who
+    are there already.
+- **`bloodmoon test --json`** prints the results as one JSON object, in the shape of Jest's, for tools that read those. The usual report then
+  goes to stderr.
+- **In GitHub Actions, failed tests show beside your code.** `bloodmoon test` marks the line of each failure in the pull request, by itself:
+  there is no option to set. GitHub shows the first ten.
+
+### Fixed
+
+- **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
+  `Position` or an `Orientation` in the project stood at the origin, as it does with `rojo build`. Now it gets the `CFrame` that they
+  mean, and so does an attachment. With a `CFrame` in the project nothing changes, and `serve` was right before.
+- The same in `bloodmoon test`: a test can read the `CFrame` or the `Position` of a part whose `Position` the project sets. It was an error.
+- The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
+- With Flamework, a build could keep guards that no longer fit after an update of the packages: when npm gave Flamework an `@rbxts/t` of its
+  own, or another file began to hold the types of `@rbxts/t`. Now it makes the files again. With an older version, delete `out/` once.
+
+### Faster
+
+- On Windows, a build after a change to one file takes 5 to 6 % less time in our two test games without Flamework: it asks for the folders
+  of the project on several cores. It takes 0.4 MB more memory for that.
+
 ## 0.1.0-alpha.9
 
 An error in the running game leads to your line of TypeScript. An extension for Visual Studio Code shows problems, what a build refuses

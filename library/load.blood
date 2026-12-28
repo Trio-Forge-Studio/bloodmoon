@@ -15,6 +15,8 @@ pub struct Options {
     pub roblox: Option<str> = .None
     /// `preserveSymlinks`: a file stays at the path it was found at.
     pub keeps_links: bool = false
+    /// Whether the comments that say `@deprecated` stay in the texts of the files, for the linter. A build has no use for them.
+    pub keeps_deprecated: bool = false
 }
 
 /// The options of a project that says nothing of its own.
@@ -74,12 +76,16 @@ pub struct Loader {
 pub fn Loader.new(move options: Options) -> Loader { Loader { files: [], options: move options, seen: Set.new(), real_dirs: Map.new() } }
 
 /// The declarations every module of the project in `dir` sees, parsed.
-pub fn standard(dir: str) -> syntax.Ast needs { std.sys.Fs } fails { Missing, Broken } {
+pub fn standard(dir: str) -> syntax.Ast needs { std.sys.Fs } fails { Missing, Broken } { standard_of(Options.standard(dir))? }
+
+/// [[standard]], read as `options` say.
+pub fn standard_of(move options: Options) -> syntax.Ast needs { std.sys.Fs } fails { Missing, Broken } {
+    let dir = options.dir.clone()
     // roblox-ts cannot start without these either.
     for package in ["compiler-types", "types"] {
         if !is_dir(std.path.join(dir, "node_modules/@rbxts/$package")) { fail Missing { code: 0, text: "@rbxts/$package is not installed in $dir/node_modules" } }
     }
-    let l = Loader.new(Options.standard(dir))
+    let l = Loader.new(move options)
     l.packages()?
     l.parse()?
 }
@@ -202,7 +208,7 @@ pub fn Loader.parse(mut l: Loader) -> syntax.Ast fails { Broken } {
         let toks = std.mem.take(mut f.toks)
         // One of the project itself may be copied beside its output.
         if f.path.contains("/node_modules/") {
-            let (bare, moved) = without_comments(move said, move toks)
+            let (bare, moved) = without_comments(move said, move toks, l.options.keeps_deprecated)
             said = move bare
             toks = move moved
         }

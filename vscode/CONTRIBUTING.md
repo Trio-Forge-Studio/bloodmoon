@@ -17,7 +17,7 @@ npm ci
 npm test                # needs no display: the extension as it ships, in the window of test/window.cjs
 npm run test:editor     # in a real VS Code, which it downloads. Without a display: xvfb-run -a npm run test:editor
 npm run package         # makes bloodmoon-VERSION.vsix
-code --install-extension bloodmoon-0.1.0.vsix
+code --install-extension bloodmoon-0.2.0.vsix
 ```
 
 The tests need Node 24.5 or newer. Both kinds use `test/server.cjs`, which plays the part of the server. To see VS Code with the real
@@ -28,3 +28,6 @@ A run of the checks by hand tries that on Windows too, and keeps the package bes
 bloodmoon-vscode`.
 
 The build stops when `THIRD_PARTY_NOTICES.md` lacks a package that goes into the bundle.
+
+`README.md` is also the page in the Marketplace. Its pictures are in `images/`, 960 by 600 points at double density, and the page loads them from `main` by
+their whole address, so the package does not carry them. The icon comes from `brand/`.
