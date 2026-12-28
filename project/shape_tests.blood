@@ -11,10 +11,15 @@ test "what importers cannot see is not in the shape" {
     assert is_same("export class A { m(): void { print(1); } }", "export class A { m(): void { let x = 2; x += 1; } }")?
     assert is_same("export const f = (): number => 1;", "export const f = (): number => 2;")?
     assert is_same("interface Own { a: 1 }\nexport const x = 1;", "interface Own { a: 2 }\nexport const x = 1;")?
+    // Variables of its own, those of another body, and a property.
+    assert is_same("let y = 1;\nexport const x = () => y;\nexport function f(): void {}", "let y = 1;\nexport const x = () => y;\nexport function f(): void { let z = 1; z += 1; for (const w of [z]) print(w); }")?
+    assert is_same("export function g(): void { let y = 1; print(y); }\nexport function f(): void {}", "export function g(): void { let y = 1; print(y); }\nexport function f(): void { let y = 2; y = 3; }")?
+    assert is_same("const y = { a: 1 };\nexport const x = () => y;\nexport function f(): void {}", "const y = { a: 1 };\nexport const x = () => y;\nexport function f(): void { y.a = 2; }")?
 }
 
 test "what importers may see is in the shape" {
-    let pairs: [(str, str); 15] = [
+    let held = "let y = read();\nexport const g = typeIs(y, \"string\") ? () => y : () => \"\";\n"
+    let pairs: [(str, str); 27] = [
         ("export const x = 1;", "export const x = 2;"), ("export function f() { return 1; }", "export function f() { return \"\"; }"),
         ("export function f(): number { return 1; }", "export function f(): string { return \"\"; }"),
         // Through names that are not exported.
@@ -29,7 +34,18 @@ test "what importers may see is in the shape" {
         ("let y: string | number = 1;\nexport const x = y;", "let y: string | number = 1;\nconst z = (y = \"\");\nexport const x = y;"),
         ("const y = [];\nexport const x = y;", "const y = [];\nconst z = y.push(1);\nexport const x = y;"),
         ("function f(): void {}\nf.x = 1;\nexport { f };", "function f(): void {}\nf.x = \"\";\nexport { f };"),
-        ("export const x = 1;", "export let x = 1;")
+        ("export const x = 1;", "export let x = 1;"),
+        // A body that shows nothing of itself assigns what something else shows, in each way there is.
+        ("${held}export function set(): void {}", "${held}export function set(): void { y = 2; }"), ("${held}export function set(): void { y += 1; }", "${held}export function set(): void { y = 2; }"),
+        ("${held}export function set(): void {}", "${held}export function set(): void { [y] = [2]; }"), ("${held}export function set(): void {}", "${held}export function set(): void { ({ a: y } = { a: 2 }); }"),
+        ("${held}export function set(): void {}", "${held}export function set(): void { for (y of [1, 2]) print(y); }"), ("${held}export class A { set(): void {} }", "${held}export class A { set(): void { y++; } }"),
+        ("${held}export function set(): void { own(); }\nfunction own() {}", "${held}export function set(): void { own(); }\nfunction own() { y = 2; }"),
+        ("${held}const own = () => {};", "${held}const own = () => { y = 2; };"),
+        ("export function f(y: string | number) { const g = (): void => {}; g(); return () => y; }", "export function f(y: string | number) { const g = (): void => { y = 2; }; g(); return () => y; }"),
+        // One that is called where it is written runs with the rest.
+        ("let y: string | number = 1;\n(function (): void { y = \"\"; })();\nexport const x = y;", "let y: string | number = 1;\n(function (): void { y = 2; })();\nexport const x = y;"),
+        ("let y = read();\nconst own = (() => { print(y); })();\nexport const x = y;", "let y = read();\nconst own = (() => { isText(y); })();\nexport const x = y;"),
+        ("let y = read();\nnamespace N { for (const z of [1]) print(z); }\nexport const x = y;", "let y = read();\nnamespace N { for (y of [1]) print(y); }\nexport const x = y;")
     ]
     for p in pairs { assert !is_same(p.0, p.1)? }
 }
@@ -37,7 +53,7 @@ test "what importers may see is in the shape" {
 /// The bodies that do not show, found from each node to its children.
 priv fn walked(a: syntax.Ast, id: u32, mut out: Vec<(u32, u32)>) {
     let hidden: Option<u32> = .None
-    if a.nodes[id].data is .Func { kind, ret: .Some(_), body: .Some(body), .. } && kind != syntax.FuncKind.Ctor { hidden = .Some(body) }
+    if a.nodes[id].data is .Func { kind, ret: .Some(_), body: .Some(body), .. } && kind != syntax.FuncKind.Ctor && !check.called_at_once(a, id) { hidden = .Some(body) }
     for k in a.children(id) {
         if hidden == .Some(k) { out.push((a.nodes[k].start, a.nodes[k].end)) } else { walked(a, k, mut out) }
     }

@@ -1,7 +1,8 @@
 namespace project
 
 // What a file shows to those that import it: its exports and the declarations they name, and
-// what those name in turn. The body of a function that says what it returns shows nothing.
+// what those name in turn. The body of a function that says what it returns shows nothing but which
+// variables around it it assigns: a test of one holds in a function only while nothing does.
 
 priv struct Piece {
     /// The names it declares.
@@ -37,10 +38,12 @@ pub fn shape(a: syntax.Ast, i: u64) -> str {
         if pieces[n].is_shown { next.push(n) }
     }
     let shown: Vec<Option<str>> = [.None for _ in pieces]
+    let cuts: Vec<Vec<(u32, u32)>> = [[] for _ in pieces]
     while next.len() > 0 {
         let n = next.pop() ?? 0
         if shown[n] is .Some(_) { continue }
-        let seen = visible(a, text, pieces[n].first, pieces[n].root)
+        cuts[n] = hidden_in(a, pieces[n].first, pieces[n].root)
+        let seen = visible(a, text, cuts[n], pieces[n].root)
         add_named(seen, by, mut next)
         shown[n] = .Some(move seen)
     }
@@ -50,7 +53,61 @@ pub fn shape(a: syntax.Ast, i: u64) -> str {
         h.update(std.bytes.of_str("${seen.len()}\n"))
         h.update(std.bytes.of_str(seen))
     }
+    let hidden: Vec<(u32, u32)> = []
+    for n in 0..pieces.len() {
+        let s = pieces[n].root
+        if shown[n] is .Some(_) { hidden.append_copy(cuts[n]) } else { hidden.push((a.nodes[s].full, a.nodes[s].end)) }
+    }
+    for name in assigned_in(a, i, hidden) { h.update(std.bytes.of_str("$name\n")) }
     "${h.finish()}"
+}
+
+/// The variables that something in `hidden`, places of the file at `i` in order, assigns, and that are declared
+/// outside of these. What the checker makes of the rest hangs on it wherever that stands: see `check.Graph.last_write`. One that is
+/// given a value and not only changed has a `=` behind it, as in `check.Graph.given`.
+priv fn assigned_in(a: syntax.Ast, i: u64, hidden: Vec<(u32, u32)>) -> Vec<str> {
+    let found: Map<str, bool> = Map.new()
+    let nodes = a.files[i].first..=a.files[i].root
+    for id in nodes {
+        let to = match a.nodes[id].data {
+            .Assign { left, .. } => left
+            .Step { expr, .. } => expr
+            .ForOf { init, .. } => init
+            _ => { continue }
+        }
+        if stands_among(hidden, a.nodes[id].start) { add_assigned(a, to, mut found) }
+    }
+    if found.len() == 0 { return [] }
+    let out: Set<str> = Set.new()
+    for id in nodes {
+        let .Decl { name, .. } | .Param { name, .. } | .PatItem { name, .. } = a.nodes[id].data else { continue }
+        // By name is enough: one too many only costs time.
+        if a.nodes[name].data is .Ident(text) && found.lookup(text) is .Some(is_given) && !stands_among(hidden, a.nodes[name].start) { let _ = out.insert(if is_given { "$text=" } else { text.clone() }) }
+    }
+    let all = [name.clone() for name in out.items_view()]
+    all.sort()
+    all
+}
+
+/// Adds the names that the target `id` of an assignment has, and whether each is given a value.
+priv fn add_assigned(a: syntax.Ast, id: u32, mut out: Map<str, bool>) {
+    if a.nodes[id].data is .Ident(name) {
+        let how = check.target_of(a, id)
+        if how != check.Assigned.No { out.insert(name.clone(), how == check.Assigned.Definite || (out.lookup(name) ?? false)) }
+        return
+    }
+    for k in a.children(id) { add_assigned(a, k, mut out) }
+}
+
+/// Whether `at` stands in one of `places`, which are in order and apart.
+priv fn stands_among(places: Vec<(u32, u32)>, at: u32) -> bool {
+    let low: u64 = 0
+    let high = places.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if places[middle].1 <= at { low = middle + 1 } else { high = middle }
+    }
+    low < places.len() && places[low].0 <= at
 }
 
 priv fn piece(a: syntax.Ast, first: u32, s: u32) -> Piece {
@@ -92,11 +149,11 @@ priv fn add_names(a: syntax.Ast, id: u32, mut out: Vec<str>) {
     for k in a.children(id) { add_names(a, k, mut out) }
 }
 
-/// The text of the statement `s` with the comments before it, without the bodies that do not show.
-priv fn visible(a: syntax.Ast, text: str, first: u32, s: u32) -> str {
+/// The text of the statement `s` with the comments before it, without `cuts`, the bodies that do not show.
+priv fn visible(a: syntax.Ast, text: str, cuts: Vec<(u32, u32)>, s: u32) -> str {
     let out = ""
     let at = a.nodes[s].full.to_u64()
-    for c in hidden_in(a, first, s) {
+    for c in cuts {
         out.push(text[at..c.0.to_u64()])
         out.push("\n{}")
         at = c.1.to_u64()
@@ -111,9 +168,9 @@ pub fn hidden_in(a: syntax.Ast, first: u32, s: u32) -> Vec<(u32, u32)> {
     let all: Vec<(u32, u32)> = []
     // Nodes stand behind their children, so a statement and all in it follow each other.
     for id in first..=s {
-        // A constructor can give the fields their types.
+        // A constructor can give the fields their types, and a function that is called where it is written runs with what is around it.
         let .Func { kind, ret: .Some(_), body: .Some(body), .. } = a.nodes[id].data else { continue }
-        if kind != syntax.FuncKind.Ctor && stands_in(a, id, s) { all.push((a.nodes[body].start, a.nodes[body].end)) }
+        if kind != syntax.FuncKind.Ctor && !check.called_at_once(a, id) && stands_in(a, id, s) { all.push((a.nodes[body].start, a.nodes[body].end)) }
     }
     all.sort_by { x, y => x.0.cmp(y.0) }
     let out: Vec<(u32, u32)> = []
@@ -141,11 +198,13 @@ priv fn stands_in(a: syntax.Ast, id: u32, s: u32) -> bool {
 priv fn changes(a: syntax.Ast, id: u32) -> bool {
     match a.nodes[id].data {
         .Assign { .. } | .Step { .. } | .StaticBlock(_) => { return true }
+        .ForOf { init, .. } if !(a.nodes[init].data is .Var { .. }) => { return true }
         .Call { callee, .. } => {
             if a.nodes[a.skip_down(callee)].data is .Member { name, .. } && (name == "push" || name == "unshift") { return true }
         }
         .Func { .. } => {
-            // One that is called at once runs with the module.
+            // One that is called where it is written runs with the module, and a test in it can hold after it.
+            if check.called_at_once(a, id) { return true }
             if !(a.nodes[a.parent(id)].data is .Paren(_) | .Call { .. }) { return false }
         }
         _ => {}
