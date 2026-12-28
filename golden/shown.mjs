@@ -129,6 +129,16 @@ const kinds = {
 			"held?: number; get() { return this.held; }",
 		].map(members => `class Box { ${members} }\nexport function shown(n: number) { return new Box(); }\n`),
 	},
+	// What stands in a body of the first comes to stand where another did, and the second hands on either.
+	"what another file declares": {
+		asks: 'import { passes } from "./passes_shown";\nconst it = passes();\nexport const asked = it(1) ? 1 : 2;\n',
+		texts: ["", "print(1); ", `/*${" ".repeat(24)}*/`].flatMap(before =>
+			["f", "g"].map(name => [
+				`export const shown = () => { ${before}const f = (x: number) => x; const g = (x: number) => x; return { f, g }; };\n`,
+				`import { shown } from "./shown";\nexport const passes = () => { print(1); return shown().${name}; };\n`,
+			]),
+		),
+	},
 	// What the first hands on comes from the second, and the third sees it through that one again.
 	"a circle": {
 		asks,

@@ -390,10 +390,10 @@ function edit(dir, first, cases, n, isWrong, given) {
 	};
 	/** Another statement at the start of a body whose type nobody wrote, which leaves that type alone. */
 	const within = () => {
-		const marked = code.filter(f => /print\("in \d+"\);/.test(all.get(f)));
+		const marked = code.filter(f => /print\("in \d+"\); */.test(all.get(f)));
 		if (marked.length > 0 && below(4) !== 0) {
 			const f = pick(marked);
-			return [`the statement in a body of ${f}`, put(f, all.get(f).replace(/print\("in \d+"\);/, `print("in ${n}");`))];
+			return [`the statement in a body of ${f}`, put(f, all.get(f).replace(/print\("in \d+"\); */, `print("in ${n}");${" ".repeat(below(3) * 14)}`))];
 		}
 		const start = /(?:\bfunction\b[^(){}\n]*\([^(){}\n]*\)|\([^(){}\n]*\)\s*=>|^\s*(?!if\b|for\b|while\b|switch\b|catch\b|constructor\b)[\w ]+\([^(){}\n]*\))\s*\{/gm;
 		const places = code.filter(f => !f.endsWith(".d.ts")).flatMap(f => [...all.get(f).matchAll(start)].map(m => [f, m.index + m[0].length]));
