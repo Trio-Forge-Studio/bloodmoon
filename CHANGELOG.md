@@ -91,6 +91,8 @@ editor.
   let it run in a place from `bloodmoon pack`: now it is `Disabled`. `ClockTime` is written as the `TimeOfDay`. Also `Rotation`, the axes of an attachment,
   `WorldPivot`, `AssemblyLinearVelocity`, `Health`, `InputSink`, the `ColorMap` of a decal, and old names such as `TextColor`. For one
   that no file keeps, such as the `CameraOffset` of a `Humanoid`, `pack` prints a warning.
+- **A line that begins with a parenthesis**, such as `(part as Door).open = true`, no longer gives a script that Roblox does not load. It did, as
+  with roblox-ts, after a line that ends with `!list.isEmpty()` or `2 * list.indexOf(x)`, and after a `do … while (…)`.
 - A `.meta.json` beside a model can change its `Position`, `BrickColor` and others that a model has under another name. The model's own value stayed.
 - The same in `bloodmoon test`: a test can read the `CFrame` or the `Position` of a part whose `Position` the project sets. It was an error.
 - **`bloodmoon test` keeps closer to Roblox's documentation.** We read our stand-ins against it, line by line. A test that passed can fail now

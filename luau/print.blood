@@ -54,11 +54,13 @@ priv fn Printer.stmts(mut p: Printer, body: Vec<Stmt>) {
     }
 }
 
+/// Whether a `(` in the next line could be the call of what `e` ends with: a name, a call or a parenthesis, also one that
+/// `Printer.operand` writes.
 priv fn open_right(e: Expr) -> bool {
     match e {
         .Name { .. } | .Temp { .. } | .Prop { .. } | .Index { .. } | .Call { .. } | .Method { .. } | .Paren { .. } => true
-        .Bin { right, .. } => open_right(right.view())
-        .Un { expr, .. } => open_right(expr.view())
+        .Bin { right, .. } => needs_parens(right.view(), precedence(e), true) || open_right(right.view())
+        .Un { expr, .. } => needs_parens(expr.view(), 7, false) || open_right(expr.view())
         .If { no, .. } => open_right(no.view())
         _ => false
     }
@@ -70,6 +72,7 @@ priv fn ends_open(s: Stmt) -> bool {
         .Local { names, values } => if values.len() > 0 { open_right(values[values.len() - 1]) } else { open_right(names[names.len() - 1]) }
         .Assign { value, .. } => open_right(value)
         .AssignAll { values, .. } => open_right(values[values.len() - 1])
+        .Repeat { cond, .. } => open_right(cond)
         _ => false
     }
 }
@@ -168,7 +171,7 @@ priv fn Printer.stmt(mut p: Printer, s: Stmt, ending: str) {
             p.indent()
             p.out.push("until ")
             p.expr(cond)
-            p.out.push("\n")
+            p.end_line(ending)
         }
         .If { .. } => {
             p.if_chain(s, "if")
@@ -278,10 +281,14 @@ priv fn precedence(e: Expr) -> u64 {
     }
 }
 
-/// An operand of an operator that binds at `outer`.
-priv fn Printer.operand(mut p: Printer, e: Expr, outer: u64, is_right: bool) {
+/// Whether `e` stands in parentheses as an operand of an operator that binds at `outer`.
+priv fn needs_parens(e: Expr, outer: u64, is_right: bool) -> bool {
     let mine = precedence(e)
-    if mine < outer || (mine == outer && is_right) {
+    mine < outer || (mine == outer && is_right)
+}
+
+priv fn Printer.operand(mut p: Printer, e: Expr, outer: u64, is_right: bool) {
+    if needs_parens(e, outer, is_right) {
         p.out.push("(")
         p.expr(e)
         p.out.push(")")
