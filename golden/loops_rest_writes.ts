@@ -1,6 +1,6 @@
 // What a pattern writes behind a `...` counts as written for a loop. roblox-ts does not see it.
-for (let i = 0; i < 2; i++) {
-	[...[i]] = [i];
+for (let i = 0; i < 4; i++) {
+	[...[i]] = [i + 1];
 	print(i);
 }
 for (let left = [1, 2, 3]; left.size() > 0; ) {

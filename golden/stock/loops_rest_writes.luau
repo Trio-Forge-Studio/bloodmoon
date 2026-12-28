@@ -1,7 +1,7 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 -- What a pattern writes behind a `...` counts as written for a loop. roblox-ts does not see it.
-for i = 0, 1 do
-	local _binding = { i }
+for i = 0, 3 do
+	local _binding = { i + 1 }
 	local _binding_1 = table.move(_binding, 1, #_binding, 1, {})
 	i = _binding_1[1]
 	print(i)

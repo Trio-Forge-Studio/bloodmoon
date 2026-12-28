@@ -9,10 +9,10 @@ do
 		else
 			_shouldIncrement = true
 		end
-		if not (i < 2) then
+		if not (i < 4) then
 			break
 		end
-		local _binding = { i }
+		local _binding = { i + 1 }
 		local _binding_1 = table.move(_binding, 1, #_binding, 1, {})
 		i = _binding_1[1]
 		print(i)
