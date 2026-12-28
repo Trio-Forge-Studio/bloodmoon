@@ -25,6 +25,8 @@
 - An interface that extends its own type parameter and gets itself there, `interface C<S extends object> extends S {}` with `interface D extends C<D>`, no
   longer ends the compiler with a stack overflow. In your own files TypeScript refuses the first line; in the `.d.ts` file of a package nobody
   sees it, and the project builds now. All versions so far have this fault.
+- A class that extends itself through its constructor, `declare const M: new <S>() => S & { z: 1 }` with `class D extends M<D> {}`, no longer ends the
+  compiler with a stack overflow. It is an error at the class, TS2310, as in TypeScript.
 
 #### Builds, `--watch` and the command line
 
