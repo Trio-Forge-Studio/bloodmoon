@@ -18,8 +18,8 @@ const less: Omit<number[], "push"> = list;
 const some: Partial<ArrayLike<number>> = list;
 const both: ArrayLike<number> & { kind?: string } = list;
 print(named[at], kept[at], either[at], less[at], some[at], both[at]);
-function mapped<T extends Readonly<ArrayLike<number>>>(of: T, or?: Readonly<ArrayLike<string>>) {
-	return [of[0], or?.[0]];
+function mapped<T extends Readonly<ArrayLike<number>>>(of: T, other?: Readonly<ArrayLike<string>>) {
+	return [of[0], other?.[0]];
 }
 print(mapped(list, ["a"]));
 function first<T>(of: ArrayLike<T>) {
