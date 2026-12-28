@@ -95,6 +95,7 @@ editor.
 - With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
   `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
   is not there. Build such a package again to get the right file.
+- With Flamework, the first build after one that wrote new identifiers did its work again though nothing had changed. The files it made were right.
 
 ### Faster
 
