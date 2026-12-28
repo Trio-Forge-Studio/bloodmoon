@@ -37,6 +37,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
 | `rojo/` | Rojo project files, and where each file ends up in Roblox |
 | `place/` | What Rojo does: places and models, sourcemaps, serving to Studio. `docs/rojo.md` has the plan and what works |
+| `instances/` | `bloodmoon tree`: the types of the instances in a game, from its Rojo project. `docs/rojo.md` says what is in the file |
 | `testing/` | `bloodmoon test`, which is still being built: `docs/testing.md` is its design, `testing/README.md` says how the parts meet |
 | `traces/` | `bloodmoon trace`: leads an error of the running game back to its line of TypeScript. And what `--traces` puts into the game to do that there. `docs/traces.md` is the design of both |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
