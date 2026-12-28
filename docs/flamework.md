@@ -228,8 +228,8 @@ program that does something else:
 
   New saves get `version: 2` beside the data. The old version of a game reads such a save wrongly, so its servers have to be gone, and
   nobody can go back to it.
-- **A build says whether a project is affected**, when it writes over the output of the last version or of roblox-ts: it warns of each
-  list whose members have moved, with the old order and the new one ("Lists that move" above).
+- **A build says whether a project is affected**, when it writes over the output of the last version or of roblox-ts: it warns of
+  lists whose members have moved, with the old order and the new one ("Lists that move" above). It does not find every case.
 - **A field added later goes in by its name**, often between two others. So the version goes up then too.
 
 [The page for users](../site/src/content/docs/docs/limits.mdx) has the whole example, and what to do with objects inside a save and

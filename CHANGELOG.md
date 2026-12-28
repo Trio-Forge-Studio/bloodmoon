@@ -56,8 +56,11 @@ editor.
     ```
 
     Save `version: 2` beside the new data.
-  - **To see whether your game is touched**, build once over the `out/` folder of the game as you published it. Bloodmoon warns of each
-    list that moved, with the old order and the new one. Do it before your next edit: after that, the warning is gone.
+- **With Flamework, a list that your code uses itself can change its order too.** `Modding.inspect<Name[]>()` now gives the choices of
+  `Name` by name: for `"One" | "Two" | "Three"` that is One, Three, Two. If your game shows such a list or takes the first of it, write
+  the array by hand: `const NAMES: Name[] = ["One", "Two", "Three"]`.
+- **To see whether your game is touched**, build once over the `out/` folder of the game as you published it. Bloodmoon warns of lists that
+  moved, with the old order and the new one. It does not find every case. Do it before your next edit: after that, the warning is gone.
 - Error messages and `.d.ts` files list the members of a union in the order of TypeScript 7. They mean the same.
 - `await` of a union in which one `then` takes no callback, such as `{ then(): void } | undefined`, is an error in an async function, as in
   TypeScript (TS1058, TS1320).
