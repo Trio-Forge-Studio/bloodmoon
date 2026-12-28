@@ -189,11 +189,14 @@ pub fn Checker.narrow_union(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32
 }
 
 /// The same where a type given twice counts as two, as in `[x, x]` and `c ? x : x`.
-pub fn Checker.widest_of(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
+pub fn Checker.widest_of(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 { c.widest_until(a, ids, false).0 }
+
+/// The same, and whether the search ended early, which it may only do when `may_end`. Then some are left that others cover.
+pub fn Checker.widest_until(mut c: Checker, a: syntax.Ast, ids: Vec<u32>, may_end: bool) -> (u32, bool) {
     let whole = c.t.union(ids)
     let parts = c.t.parts(whole)
     // One type alone is not looked into.
-    if parts.len() < 2 || ids.len() < 2 { return whole }
+    if parts.len() < 2 || ids.len() < 2 { return (whole, false) }
     if parts.contains(VOID) && parts.contains(UNDEFINED) { parts = [p for p in parts if !is_undefined(p)] }
     let empty = false
     let structured: u64 = 0
@@ -207,7 +210,15 @@ pub fn Checker.widest_of(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
     let values: Map<u32, u32> = Map.new()
     let named = ""
     let at = parts.len()
+    // How many nothing covers, and how many are gone.
+    let left: u64 = 0
+    let gone: u64 = 0
+    let ended = false
     while at > 0 {
+        if may_end && ends_early(left, gone) {
+            ended = true
+            break
+        }
         at -= 1
         let source = parts[at]
         if !empty && !c.t.is_structured(source) { continue }
@@ -242,14 +253,17 @@ pub fn Checker.widest_of(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
         } else {
             false
         }
-        if covered {
+        if !covered {
+            left += 1
+        } else {
+            gone += 1
             // Nothing was left out so far, so it begins again.
             parts = if in_order { [p for p in parts if p != source] } else { c.ordered_like(a, whole, parts) }
             if !in_order { at = parts.len() }
             in_order = true
         }
     }
-    c.t.with_names(c.t.union(parts), ids)
+    (c.t.with_names(c.t.union(parts), ids), ended)
 }
 
 /// `parts`, some or all members of the union `whole`, in TypeScript 7's order.

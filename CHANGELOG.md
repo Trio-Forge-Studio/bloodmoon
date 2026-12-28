@@ -35,6 +35,8 @@ editor.
 - Error messages and `.d.ts` files list the members of a union in the order of TypeScript 7. They mean the same.
 - `await` of a union in which one `then` takes no callback, such as `{ then(): void } | undefined`, is an error in an async function, as in
   TypeScript (TS1058, TS1320).
+- A long list whose type you wrote down, such as `const all: Enemy[] = [new Bat(), new Wolf(), …]`, takes less time to check when each entry
+  is of a class of its own.
 
 ### Fixed
 
