@@ -19,7 +19,10 @@ pub fn Names.name(mut n: Names, id: u32) -> str {
 }
 
 priv struct Scope {
+    /// The locals and the parameters.
     names: Set<str>
+    /// The functions, the loop variables and, in the outermost one, what nothing declares.
+    late: Set<str>
     parent: Option<u32>
 }
 
@@ -42,6 +45,8 @@ priv struct Solver {
     uses: Vec<Use>
     /// The temporaries without a name that stand in a `for` before a `_` of the program, which counts there.
     before_own: Set<u32>
+    /// In what a `for` goes over, no temporary is found: see `Names.of`.
+    in_head: bool = false
 }
 
 priv struct Mention { name: str, scope: u32 }
@@ -53,16 +58,16 @@ priv struct Found { id: u32, name: str, scope: u32 }
 
 /// Picks `_name`, or `_name_1` and so on, for each temporary, following roblox-ts: a name
 /// is taken if a `local` or a parameter of an enclosing scope has it. Every such name is
-/// known before the first temporary is named. roblox-ts does not see the functions and the loop variables among
-/// them, nor what hides a temporary further in, nor what no scope declares.
+/// known before the first temporary is named. roblox-ts does not see the functions, the loop variables and what no
+/// scope declares, so these count only where a temporary would hide one that is used, nor what hides a temporary further in.
 pub fn solve(body: Vec<Stmt>) -> Names {
-    let s = Solver { scopes: [Scope { names: Set.new(), parent: .None }], at: 0, found: [], seen: [], bases: Map.new(), next: Map.new(), own: Set.new(), mentions: [], uses: [], before_own: Set.new() }
+    let s = Solver { scopes: [Scope { names: Set.new(), late: Set.new(), parent: .None }], at: 0, found: [], seen: [], bases: Map.new(), next: Map.new(), own: Set.new(), mentions: [], uses: [], before_own: Set.new() }
     // The file's own statements stay in the outermost scope.
     for stmt in body { s.stmt(stmt) }
     for i in 0..s.mentions.len() {
         let name = s.mentions[i].name.clone()
         let _ = s.own.insert(name.clone())
-        if !s.taken(s.mentions[i].scope, name) { let _ = s.scopes[0].names.insert(move name) }
+        if !s.is_declared(s.mentions[i].scope, name) { let _ = s.scopes[0].late.insert(move name) }
     }
     let names = Names { of: Vec.filled(s.seen.len(), "") }
     for f in s.found {
@@ -88,6 +93,8 @@ pub fn solve(body: Vec<Stmt>) -> Names {
 priv fn Solver.clashes(s: Solver, f: Found, name: str) -> bool {
     if s.taken(f.scope, name) { return true }
     if !s.own.contains(name) { return false }
+    if s.scopes[f.scope].late.contains(name) { return true }
+    if s.is_declared(f.scope, name) && s.mentions.any({ m => m.name == name && s.reaches(m.scope, f.scope, name) }) { return true }
     for u in s.uses {
         if u.id == f.id && s.hides(u.scope, f.scope, name) { return true }
     }
@@ -96,15 +103,37 @@ priv fn Solver.clashes(s: Solver, f: Found, name: str) -> bool {
 
 /// Whether `f` is only there to be passed over in the `for` whose next variable is a `_` of the program: `for _, _ in list`.
 priv fn Solver.may_share(s: Solver, f: Found) -> bool {
-    let .Some(up) = s.scopes[f.scope].parent else { return false }
-    s.before_own.contains(f.id) && !s.taken(up, "_") && !s.uses.any({ u => u.id == f.id })
+    s.before_own.contains(f.id) && !s.taken(f.scope, "_") && !s.uses.any({ u => u.id == f.id })
+}
+
+priv fn Scope.has(s: Scope, name: str) -> bool { s.names.contains(name) || s.late.contains(name) }
+
+/// Whether `scope` or one around it declares `name`.
+priv fn Solver.is_declared(s: Solver, scope: u32, name: str) -> bool {
+    let at = scope
+    loop {
+        if s.scopes[at].has(name) { return true }
+        let .Some(up) = s.scopes[at].parent else { return false }
+        at = up
+    }
+}
+
+/// Whether `name`, written in the scope `from`, would mean what `outer` declares.
+priv fn Solver.reaches(s: Solver, from: u32, outer: u32, name: str) -> bool {
+    let at = from
+    while at != outer {
+        if s.scopes[at].has(name) { return false }
+        let .Some(up) = s.scopes[at].parent else { return false }
+        at = up
+    }
+    true
 }
 
 /// Whether a scope from `from` up to `outer`, but not that one, declares `name`.
 priv fn Solver.hides(s: Solver, from: u32, outer: u32, name: str) -> bool {
     let at = from
     while at != outer {
-        if s.scopes[at].names.contains(name) { return true }
+        if s.scopes[at].has(name) { return true }
         let .Some(up) = s.scopes[at].parent else { return false }
         at = up
     }
@@ -134,7 +163,7 @@ priv fn Solver.first_untried(s: Solver, scope: u32, base: u32) -> u64 {
 
 priv fn Solver.push(mut s: Solver) -> u32 {
     let old = s.at
-    s.scopes.push(Scope { names: Set.new(), parent: .Some(old) })
+    s.scopes.push(Scope { names: Set.new(), late: Set.new(), parent: .Some(old) })
     s.at = (s.scopes.len() - 1).to_u32()
     old
 }
@@ -142,6 +171,11 @@ priv fn Solver.push(mut s: Solver) -> u32 {
 /// A name being declared.
 priv fn Solver.declare(mut s: Solver, e: Expr) {
     if e is .Name { name, .. } { let _ = s.scopes[s.at].names.insert(name.clone()) }
+}
+
+/// The name of a function or a loop variable being declared.
+priv fn Solver.declare_late(mut s: Solver, e: Expr) {
+    if e is .Name { name, .. } { let _ = s.scopes[s.at].late.insert(name.clone()) }
 }
 
 /// Statements under another: a scope of their own.
@@ -203,7 +237,7 @@ priv fn Solver.stmt(mut s: Solver, stmt: Stmt) {
         .NumFor { range, body } => {
             let r = range.view()
             let old = s.push()
-            s.declare(r.name)
+            s.declare_late(r.name)
             s.expr(r.name)
             s.expr(r.from)
             s.expr(r.to)
@@ -211,16 +245,20 @@ priv fn Solver.stmt(mut s: Solver, stmt: Stmt) {
             s.block(body)
             s.at = old
         }
-        .For { names, body, .. } => {
+        .For { names, expr, body } => {
+            let was = s.in_head
+            s.in_head = true
+            s.expr(expr)
+            s.in_head = was
             let old = s.push()
-            for n in names { s.declare(n) }
+            for n in names { s.declare_late(n) }
             if names.len() == 2 && names[0] is .Temp { id, name: "", .. } && names[1] is .Name { name: "_", .. } { let _ = s.before_own.insert(id) }
             s.all(names)
             s.block(body)
             s.at = old
         }
         .Func { name, is_local, params, body, .. } => {
-            if is_local { s.declare(name) }
+            if is_local { s.declare_late(name) }
             s.expr(name)
             s.function(params, body)
         }
@@ -237,6 +275,7 @@ priv fn Solver.expr(mut s: Solver, e: Expr) {
                 if !is_same { s.uses.push(Use { id, scope: s.at }) }
                 return
             }
+            if s.in_head { return }
             s.seen[id] = true
             s.found.push(Found { id, name: name.clone(), scope: s.at })
         }

@@ -76,3 +76,15 @@ export function free() {
 	}
 	return 0;
 }
+// A place that nobody asks for may hide a name that nobody uses there, and no other.
+export function passed_over(list: number[], names: Set<string>) {
+	const seen: string[] = [];
+	for (const _ of list) seen.push("one");
+	for (const _ of names) for (const n of list) seen.push(`${n}`);
+	for (const _ of names) for (const n of list) seen.push(`${_}${n}`);
+	for (const _value of names) {
+		const text = names.size() > 1 ? names.has("b") && _value : _value;
+		for (const n of [_value, text]) seen.push(`${n}`);
+	}
+	return seen.join(" ");
+}

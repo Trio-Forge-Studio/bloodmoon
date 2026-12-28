@@ -106,6 +106,36 @@ local function free()
 	until true
 	return 0
 end
+-- A place that nobody asks for may hide a name that nobody uses there, and no other.
+local function passed_over(list, names)
+	local seen = {}
+	for _, _ in list do
+		table.insert(seen, "one")
+	end
+	for _ in names do
+		for _, n in list do
+			table.insert(seen, `{n}`)
+		end
+	end
+	for _ in names do
+		for _, n in list do
+			table.insert(seen, `{_}{n}`)
+		end
+	end
+	for _value in names do
+		-- ▼ ReadonlySet.size ▼
+		local _size = 0
+		for _ in names do
+			_size += 1
+		end
+		-- ▲ ReadonlySet.size ▲
+		local text = if _size > 1 then names.b ~= nil and _value else _value
+		for _, n in { _value, text } do
+			table.insert(seen, `{n}`)
+		end
+	end
+	return table.concat(seen, " ")
+end
 return {
 	clauses = clauses,
 	called = called,
@@ -113,4 +143,5 @@ return {
 	leaves = leaves,
 	inside = inside,
 	free = free,
+	passed_over = passed_over,
 }
