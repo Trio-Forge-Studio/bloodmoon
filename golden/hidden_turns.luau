@@ -212,10 +212,10 @@ local function caught()
 			e_1 += 1
 			local _exitType, _returns = TS.try(function()
 				if e_1 > 1 then
-					error("text")
+					error({ "text" })
 				end
 			end, function(e)
-				print(e)
+				print(e[1])
 				return TS.TRY_CONTINUE
 			end)
 			if _exitType then

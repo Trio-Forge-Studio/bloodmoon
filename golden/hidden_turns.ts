@@ -85,9 +85,9 @@ export function caught() {
 	for (let e = 0; e < 4; e++) {
 		e++;
 		try {
-			if (e > 1) throw "text";
+			if (e > 1) throw ["text"];
 		} catch (e) {
-			print(e as string);
+			print((e as string[])[0]);
 			continue;
 		}
 	}
