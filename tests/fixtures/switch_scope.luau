@@ -339,4 +339,43 @@ local function own(n)
 	until true
 end
 print("own", own(one), own(one + 1), own(one + 2))
+-- All clauses are one, in a loop that goes on: what it declares is not for the code after the `switch`.
+local function grouped(list)
+	local wanted = function()
+		return "outside"
+	end
+	local held = "outside"
+	for _, n in list do
+		local _continue = false
+		repeat
+			local function wanted()
+				return 2
+			end
+			local _caseValue = wanted()
+			if n == _caseValue then
+			end
+			if n == 1 then
+				_continue = true
+				break
+			end
+			print(wanted(), n)
+		until true
+		if _continue then
+			continue
+		end
+		print(wanted(), n)
+		do
+			local function other()
+				return "inside"
+			end
+			local held = other()
+			if n == 2 then
+				continue
+			end
+			print(held, n)
+		end
+		print(held, n)
+	end
+end
+grouped({ 1, 2, 3 })
 return nil

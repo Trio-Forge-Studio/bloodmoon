@@ -215,4 +215,34 @@ function own(n: number) {
 	}
 }
 print("own", own(one), own(one + 1), own(one + 2));
+
+// All clauses are one, in a loop that goes on: what it declares is not for the code after the `switch`.
+function grouped(list: number[]) {
+	const wanted = () => "outside";
+	const held = "outside";
+	for (const n of list) {
+		switch (n) {
+			case wanted():
+			default:
+				if (n === 1) continue;
+				print(wanted(), n);
+				function wanted() {
+					return 2;
+				}
+		}
+		print(wanted(), n);
+		switch (n) {
+			case 5:
+			default:
+				function other() {
+					return "inside";
+				}
+				const held = other();
+				if (n === 2) continue;
+				print(held, n);
+		}
+		print(held, n);
+	}
+}
+grouped([1, 2, 3]);
 export {};
