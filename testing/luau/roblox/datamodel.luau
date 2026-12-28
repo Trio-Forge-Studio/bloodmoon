@@ -1,5 +1,7 @@
 -- `game`: the services, and the tree of the project under them.
 
+local kind = require("./kind")
+
 -- What a new place always has. Other services come when they are asked for, as in Roblox.
 local ALWAYS = {
 	"Workspace",
@@ -90,6 +92,10 @@ return function(parts: any)
 		methods = {
 			IsLoaded = function(): boolean
 				return true
+			end,
+			-- The place never closes, so it is never called.
+			BindToClose = function(_: any, run: any)
+				kind.argument(run, "function", 1, "BindToClose")
 			end,
 		},
 		get = {

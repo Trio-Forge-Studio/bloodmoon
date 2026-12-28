@@ -1004,10 +1004,12 @@ return function(parts: any)
 		if method then
 			return method
 		end
-		if state.told and state.told[key] then
+		local get = find_behavior(state.class, "get", key)
+		local told = state.told and state.told[key]
+		-- One that is worked out may well follow from another.
+		if told and not (get and told.Follows) then
 			check_told(state, key, 2)
 		end
-		local get = find_behavior(state.class, "get", key)
 		if get then
 			return get(object)
 		end

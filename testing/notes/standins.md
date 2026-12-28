@@ -60,6 +60,9 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `DataStoreService` | stand-in | In memory, empty for each spec file. See "Data stores" |
 | `MemoryStoreService` | stand-in | Hash maps and sorted maps. Queues and counters absent |
 | `MessagingService` | absent | |
+| `Debris` | stand-in | By the clock; 10 s when no time is given; above 1000 the oldest goes at once |
+| `Lighting` | stand-in | `ClockTime`, `TimeOfDay` and the minutes after midnight are one value. Guessed: 24 and more count from midnight for all three, and what a text that is no time says |
+| `game:BindToClose` | stand-in | Takes a function and never calls it: no place closes here |
 | Interface classes | stand-in | Properties only. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
 | Physics, `Raycast`, `GetPartsInPart`, `PathfindingService`, `Humanoid:MoveTo` | absent | |
 | `print`, `warn` | real | Go to the host; `typeof` and `type` know the stand-ins |

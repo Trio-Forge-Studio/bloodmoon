@@ -147,6 +147,23 @@ tests["a value of the file is changed as any other"] = function()
 	same(#w.thrown, 0)
 end
 
+tests["the time of day of a project"] = function()
+	local function hours(properties: any): (number, string)
+		local w = help.world()
+		w.build({
+			name = "Game",
+			class = "DataModel",
+			children = { { name = "Lighting", class = "Lighting", properties = properties } },
+		})
+		local lighting = w.env.game:GetService("Lighting")
+		return lighting.ClockTime, lighting.TimeOfDay
+	end
+	same(hours({ TimeOfDay = { String = "07:30:00" } }), 7.5)
+	local clock, text = hours({ ClockTime = { Float32 = 3 }, TimeOfDay = { Follows = "ClockTime" } })
+	same(clock, 3)
+	same(text, "03:00:00")
+end
+
 tests["attributes and tags are there from the beginning"] = function()
 	local from, w = storage({
 		{

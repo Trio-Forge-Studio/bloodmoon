@@ -25,6 +25,8 @@
   its cache, requests have their limits. We could not compare them with Roblox's own.
 - **More of Roblox's types work in `bloodmoon test`**: `RaycastParams`, `OverlapParams`, `BrickColor`, `PhysicalProperties`, `Ray`, `Region3`,
   `Region3int16`, `Vector2int16`, `Vector3int16`, `Faces` and `Axes`. A test that made one failed. `Raycast` itself is still not there: mock it.
+- Also in `bloodmoon test`: `Debris:AddItem`, `Instance.new("Accessory")`, `Enum.AnimationPriority`, and `Lighting.ClockTime` together with `TimeOfDay`.
+  `game:BindToClose` takes your function and never calls it, so a module that saves when the server closes can be loaded.
 
 ### Fixed
 

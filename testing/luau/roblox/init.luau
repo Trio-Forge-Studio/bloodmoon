@@ -8,6 +8,8 @@ local members = require("@self/members")
 local make_clock = require("@self/clock")
 local make_instances = require("@self/instance")
 local make_datamodel = require("@self/datamodel")
+local make_debris = require("@self/debris")
+local make_lighting = require("@self/lighting")
 local make_runservice = require("@self/runservice")
 local make_collection = require("@self/collection")
 local make_bindables = require("@self/bindable")
@@ -164,6 +166,8 @@ return function(options: Options): World
 		local_player = players.local_player,
 	})
 	make_spatial({ instances = instances })
+	make_lighting({ instances = instances })
+	make_debris({ instances = instances, clock = clock })
 	make_reflection({ instances = instances })
 	local stores = {
 		instances = instances,
