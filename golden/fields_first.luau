@@ -204,7 +204,6 @@ do
 		return self:constructor(...) or self
 	end
 	function Alone:constructor(start, name)
-		self.made = step("alone")
 		if start == nil then
 			start = 5
 		end
@@ -212,6 +211,7 @@ do
 			name = "none"
 		end
 		self.name = name
+		self.made = step("alone")
 		print(start, self.made)
 	end
 end
