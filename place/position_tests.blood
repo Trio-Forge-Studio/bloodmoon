@@ -1,0 +1,53 @@
+namespace place
+
+priv fn v(x: f32, y: f32, z: f32) -> Vector3 { Vector3 { x, y, z } }
+
+/// The `CFrame` of a `class` with these properties, once it is settled, as text of thousandths, or "" without one.
+priv fn settled(class: str, given: Vec<(str, Value)>, mut kit: Kit) -> str {
+    let top = kit.pool.node("top", "Folder")
+    let n = kit.pool.node("n", class)
+    for (name, value) in given { n.set(name, value.clone()) }
+    top.children.push(move n)
+    settle_positions(mut top, mut kit.data)
+    if top.children[0].property("CFrame") is .Some(.CFrame(c)) {
+        let is_left = top.children[0].property("Position") is .Some(_) || top.children[0].property("Orientation") is .Some(_)
+        return "${if is_left { "both " } else { "" }}${thousandths(c.at)} | ${thousandths(c.x)} | ${thousandths(c.y)} | ${thousandths(c.z)}"
+    }
+    ""
+}
+
+priv fn thousandths(a: Vector3) -> str { "${to_thousandth(a.x)} ${to_thousandth(a.y)} ${to_thousandth(a.z)}" }
+
+priv fn to_thousandth(x: f32) -> i64 { if x < 0.0 { (x * 1000.0 - 0.5).to_i64() } else { (x * 1000.0 + 0.5).to_i64() } }
+
+test "a Position alone is a CFrame without a turn" {
+    let kit = Kit.new()
+    assert settled("Part", [("Position", .Vector3(v(1.0, -20.0, 0.5)))], mut kit) == "1000 -20000 500 | 1000 0 0 | 0 1000 0 | 0 0 1000"
+    assert settled("Attachment", [("Position", .Vector3(v(0.0, 2.0, 0.0)))], mut kit) == "0 2000 0 | 1000 0 0 | 0 1000 0 | 0 0 1000"
+}
+
+test "an Orientation turns around Y, then X, then Z" {
+    let kit = Kit.new()
+    assert settled("Part", [("Orientation", .Vector3(v(0.0, 90.0, 0.0)))], mut kit) == "0 0 0 | 0 0 1000 | 0 1000 0 | -1000 0 0"
+    assert settled("Part", [("Orientation", .Vector3(v(90.0, 0.0, 0.0)))], mut kit) == "0 0 0 | 1000 0 0 | 0 0 -1000 | 0 1000 0"
+    assert settled("WedgePart", [("Orientation", .Vector3(v(0.0, 0.0, -450.0)))], mut kit) == "0 0 0 | 0 1000 0 | -1000 0 0 | 0 0 1000"
+    // By hand: sines and cosines of 30, 60 and 45 degrees.
+    assert settled("Part", [("Position", .Vector3(v(1.0, 2.0, 3.0))), ("Orientation", .Vector3(v(30.0, 60.0, 45.0)))], mut kit)
+        == "1000 2000 3000 | 660 -47 750 | 612 612 -500 | -436 789 433"
+}
+
+test "right angles are exact, so that a file has only their number" {
+    for x in 0..4 {
+        for y in 0..4 {
+            assert rotation_id(oriented(v(x.to_f32() * 90.0, y.to_f32() * -90.0, 180.0))) != 0
+        }
+    }
+}
+
+test "what has a CFrame, or a Position of another kind, stays" {
+    let kit = Kit.new()
+    let c = CFrame { at: v(5.0, 5.0, 5.0), ..oriented(v(0.0, 0.0, 0.0)) }
+    assert settled("Part", [("Position", .Vector3(v(1.0, 1.0, 1.0))), ("CFrame", .CFrame(c))], mut kit) == "both 5000 5000 5000 | 1000 0 0 | 0 1000 0 | 0 0 1000"
+    assert settled("Frame", [("Position", .UDim2(UDim2 { x: UDim { scale: 1.0, offset: 0 }, y: UDim { scale: 0.0, offset: 1 } }))], mut kit) == ""
+    assert settled("Part", [("Anchored", .Bool(true))], mut kit) == ""
+}

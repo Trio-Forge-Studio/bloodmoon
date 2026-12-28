@@ -4,9 +4,9 @@
 
 ### New
 
-- **Tests can use data stores.** `DataStoreService` and `MemoryStoreService` now work in `bloodmoon test`, in memory and empty for each
-  file, so you can test code that saves without Studio. They keep to Roblox's documentation: what cannot be stored is an error, `GetAsync` has
-  its cache, requests have their limits. We could not compare them with Roblox's own.
+- **The extension for Visual Studio Code can fix a file when you save it**, with the fixes of `bloodmoon lint --fix` and before the formatting.
+  It is off until you add `"source.fixAll.bloodmoon": "explicit"` to `editor.codeActionsOnSave` in your settings. If the fixes would break
+  your build, the file stays as it is. For other editors, `bloodmoon lsp` has it as the code action `source.fixAll.bloodmoon`.
 - `bloodmoon lint` has three new rules, 142 in all:
   - `@typescript-eslint/no-deprecated`, on as a warning: `player.LoadCharacter()`, or a function that you marked `@deprecated` yourself.
     `--fix` writes the new name of an enum item that Roblox renamed, such as `Exclude` for `Enum.RaycastFilterType.Blacklist`. `FilterType`,
@@ -16,6 +16,25 @@
     functions that the handler calls.
   - `bloodmoon/no-missed-players`, off until you name it: a handler of `Players.PlayerAdded`, where nothing does the same for the players who
     are there already.
+- **`bloodmoon test --json`** prints the results as one JSON object, in the shape of Jest's, for tools that read those. The usual report then
+  goes to stderr.
+- **In GitHub Actions, failed tests show beside your code.** `bloodmoon test` marks the line of each failure in the pull request, by itself:
+  there is no option to set. GitHub shows the first ten.
+- **Tests can use data stores.** `DataStoreService` and `MemoryStoreService` now work in `bloodmoon test`, in memory and empty for each
+  file, so you can test code that saves without Studio. They keep to Roblox's documentation: what cannot be stored is an error, `GetAsync` has
+  its cache, requests have their limits. We could not compare them with Roblox's own.
+
+### Fixed
+
+- **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
+  `Position` or an `Orientation` in the project stood at the origin, as it does with `rojo build`. Now it gets the `CFrame` that they
+  mean, and so does an attachment. With a `CFrame` in the project nothing changes, and `serve` was right before.
+- The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
+
+### Faster
+
+- On Windows, a build after a change to one file takes 5 to 6 % less time in our two test games without Flamework: it asks for the folders
+  of the project on several cores. It takes 0.4 MB more memory for that.
 
 ## 0.1.0-alpha.9
 

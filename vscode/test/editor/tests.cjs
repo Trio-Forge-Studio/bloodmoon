@@ -87,6 +87,22 @@ const tests = {
 		});
 	},
 
+	async "fixes on save when asked to, before it formats"() {
+		const settings = vscode.workspace.getConfiguration("editor", { languageId: "typescript" });
+		const document = await vscode.workspace.openTextDocument(uri("b.ts"));
+		const editor = await vscode.window.showTextDocument(document);
+		const save = async name => {
+			await editor.edit(edit => edit.insert(new vscode.Position(0, 0), `export const ${name} = null ;\n`));
+			await document.save();
+			return fs.readFileSync(document.uri.fsPath, "utf8").split("\n")[0];
+		};
+		assert.equal(await save("off"), "export const off = null;");
+		await settings.update("codeActionsOnSave", { "source.fixAll.bloodmoon": "explicit" }, vscode.ConfigurationTarget.Global, true);
+		assert.equal(await save("on"), "export const on = undefined;");
+		assert.doesNotMatch(document.getText(), /null/);
+		await settings.update("codeActionsOnSave", undefined, vscode.ConfigurationTarget.Global, true);
+	},
+
 	async "restarts"() {
 		await vscode.commands.executeCommand("bloodmoon.restart");
 		const editor = await vscode.window.showTextDocument(uri("a.ts"));

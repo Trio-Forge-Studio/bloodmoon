@@ -42,6 +42,10 @@ FAIL src/shared/units.spec.ts (1 test, 12 ms)
 - `bloodmoon test` finds every `*.spec.ts` and `*.test.ts`. `bloodmoon test units` takes only those with `units`
   in their path, and `-t "converts"` only the tests with that name.
 - A failure shows your TypeScript, never the Luau made from it.
+- `bloodmoon test --json` prints one object on stdout, in the shape of `jest --json`, and all else on stderr. It leaves out what we do not
+  know, such as the column of a test. When the project does not compile, stdout stays empty. It does not go with `--watch`.
+- In GitHub Actions (`GITHUB_ACTIONS` is `true`) a line `::error file=…,line=…` for each of the first ten failures has GitHub show them in
+  the pull request.
 - `bloodmoon test --watch` stays open. After a save it runs only the specs that use what changed. It does not
   guess: each run says which files each spec has loaded.
 - Nothing new to learn and nothing to install: the tests people already have for `@rbxts/jest-globals` and TestEZ are to run as

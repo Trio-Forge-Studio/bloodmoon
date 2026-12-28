@@ -7,7 +7,7 @@ from TypeScript to Luau.
   rules and settings of your `bloodmoon.json`.
 - **What a build refuses.** What roblox-ts cannot compile and what Bloodmoon does not support yet, without a build. In a project
   with Flamework or another transformer, a few of these show only in a build.
-- **Quick fixes.** The light bulb offers the fix of a problem.
+- **Quick fixes.** The light bulb offers the fix of a problem. If you want, saving a file fixes all that can be fixed.
 - **Formatting.** What `bloodmoon fmt` writes, with the Prettier settings of your project.
 - **The Luau beside your TypeScript.** The button at the top right of a TypeScript file, or the command **Show Luau Beside**, shows
   what a build writes for the file. It changes while you type. The lines that belong to the cursor are marked, on either side.
@@ -51,6 +51,24 @@ Choose Bloodmoon as the formatter for TypeScript in your `settings.json`:
 
 The options are those of your Prettier config files, or of the section `format` of `bloodmoon.json`:
 [formatting](https://bloodmoon-rbx.dev/docs/commands/fmt/).
+
+## Fix on save
+
+To make the fixes of `bloodmoon lint --fix` each time you save, add this to your `settings.json`:
+
+```json
+{
+	"editor.codeActionsOnSave": {
+		"source.fixAll.bloodmoon": "explicit"
+	}
+}
+```
+
+With `"explicit"` this happens when you save, but not when VS Code saves by itself after a delay. The fixes come before the formatting. If they would
+break your build, the file stays as it is and the output of the extension says why. The command **Fix All** of VS Code makes the same fixes once.
+
+If your settings already have `"source.fixAll": "explicit"`, that includes Bloodmoon. You need a Bloodmoon newer than
+0.1.0-alpha.9 for this.
 
 ## Lint
 
