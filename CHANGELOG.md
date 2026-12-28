@@ -95,6 +95,8 @@ editor.
 - With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
   `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
   is not there. Build such a package again to get the right file.
+- **With `noUnusedLocals`, a private member that nothing reads any more is an error right after the edit.** When the last read of it was in
+  another file, as `box["size"]`, and you took that away, the next build said nothing. A build from nothing did.
 
 ### Faster
 
