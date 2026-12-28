@@ -40,7 +40,6 @@ Without an error in the game:
 | `component-as-text` | `<_Host />` and `<é />` are taken for elements of Roblox | `jsx_elements`, `jsx_letters` |
 | `lost-try-return` | A function that a `try` or its `catch` returns as it stands, `return () => n`, doesn't come back: the caller gets nothing. With anything around it, `return { f: () => n }`, it does | `miscompiled_try_return` |
 | `default-not-last` | No clause below a `default` is reached, and the `default` doesn't fall into the next one | `miscompiled_default` |
-| `loop-head-closure` | A function in the head of a `for` reads a variable that the head declares after it, and finds nothing | `miscompiled_loop_heads` |
 | `array-like-from-0` | `like[0]` of an `ArrayLike` gives nothing, and `like[1]` what stands first | `miscompiled_array_like`, `collections_arrays` |
 | `enum-member-name` | A member of an enum under its bare name, `B = f(A)`, is nothing where the value is worked out when the program runs | `miscompiled_enum_members`, `enums_more` |
 
