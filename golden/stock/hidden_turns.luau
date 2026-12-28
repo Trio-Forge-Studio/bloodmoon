@@ -251,6 +251,64 @@ local function plain()
 		end
 	end
 end
+-- A name counts as it is meant, not as it is written.
+local function escaped()
+	local n_1 = 9
+	do
+		local _n = 0
+		while true do
+			local n = _n
+			local _original = n
+			n += 1
+			if not (_original < 1) then
+				break
+			end
+			local n = 1
+			print(n, n_1)
+			_n = n
+		end
+	end
+	do
+		local _i = 0
+		while true do
+			local i = _i
+			if not (i < 2) then
+				break
+			end
+			i += 1
+			print(i)
+			if i == 1 then
+				local i = 9
+				_i = i
+				continue
+			end
+			_i = i
+		end
+	end
+	do
+		local _i = 0
+		while true do
+			local i = _i
+			if not (i < 2) then
+				break
+			end
+			i += 1
+			print(i)
+			local _exitType, _returns = TS.try(function()
+				if i == 1 then
+					error("text")
+				end
+			end, function(i)
+				return TS.TRY_CONTINUE
+			end)
+			if _exitType then
+				_i = i
+				continue
+			end
+			_i = i
+		end
+	end
+end
 return {
 	clause = clause,
 	number = number,
@@ -260,4 +318,5 @@ return {
 	caught = caught,
 	taken = taken,
 	plain = plain,
+	escaped = escaped,
 }

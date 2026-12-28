@@ -110,7 +110,7 @@ export function escaped() {
 	}
 	for (let i = 0; i < 2; ) {
 		print(++i);
-		{
+		if (i === 1) {
 			const \u0069 = 9;
 			continue;
 		}
@@ -118,7 +118,7 @@ export function escaped() {
 	for (let i = 0; i < 2; ) {
 		print(++i);
 		try {
-			throw "text";
+			if (i === 1) throw "text";
 		} catch (\u0069) {
 			continue;
 		}

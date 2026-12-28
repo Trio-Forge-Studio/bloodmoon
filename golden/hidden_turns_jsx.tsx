@@ -15,7 +15,7 @@ export function elements() {
 		print(<box />);
 		make = () => n;
 		print(<box>{n}</box>);
-		{
+		if (n === 1) {
 			const make = "text";
 			print(make);
 			continue;
