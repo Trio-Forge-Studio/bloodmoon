@@ -115,3 +115,41 @@ export function check(files, stock) {
 	console.log(`${files.length - other.length} of ${files.length} fixtures have stock's Luau as it is, ${all.size} of them beside Bloodmoon's own`);
 	process.exit(wrong.length > 0 ? 1 : 0);
 }
+
+/**
+ * The same for the files of a suite that are compared but not run, such as `conformance`. `ours/SUITE.txt` lists them,
+ * a line each: `PATH: FIXTURE`, or `PATH: FIXTURE, FIXTURE`. Each of those fixtures is in `ours.txt`, so that a run
+ * shows what is repaired in the file. `ours/SUITE/PATH.luau` is what Bloodmoon makes of it.
+ *
+ * `wrong` says what is not right with the list itself. `own(path, luau)` is whether that is what is kept for a listed
+ * path. `keep(luauOf)` writes them all anew, from what `luauOf(path)` gives.
+ */
+export function suite(name) {
+	const file = path.join(here, "ours", `${name}.txt`);
+	const dir = path.join(here, "ours", name);
+	const all = fs.existsSync(file) ? reasons(file) : new Map();
+	const shown = new Set([...reasons().keys()].map(f => path.parse(f).name));
+	const at = p => path.join(dir, `${p.replace(/\.tsx?$/, "")}.luau`);
+	const wrong = [];
+	for (const [p, fixtures] of all) {
+		for (const fixture of fixtures.split(", ")) if (!shown.has(fixture)) wrong.push(`golden/ours/${name}.txt: ${p} names ${fixture}, which is no fixture in golden/ours.txt`);
+		if (!fs.existsSync(at(p))) wrong.push(`golden/ours/${name}.txt: ${p} has no Luau of our own yet: run the script with \`--keep\``);
+	}
+	const kept = new Set([...all.keys()].map(at));
+	const there = fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => path.join(e.parentPath, e.name)) : [];
+	for (const f of there) if (!kept.has(f)) wrong.push(`golden/${path.relative(here, f).replaceAll("\\", "/")} is of nothing that golden/ours/${name}.txt lists`);
+	return {
+		all,
+		wrong,
+		own: (p, luau) => all.has(p) && fs.existsSync(at(p)) && fs.readFileSync(at(p), "utf8") === luau,
+		keep(luauOf) {
+			fs.rmSync(dir, { recursive: true, force: true });
+			for (const p of all.keys()) {
+				const luau = luauOf(p);
+				if (luau === undefined) throw new Error(`golden/ours/${name}.txt: Bloodmoon makes no Luau of ${p}`);
+				fs.mkdirSync(path.dirname(at(p)), { recursive: true });
+				fs.writeFileSync(at(p), luau);
+			}
+		},
+	};
+}

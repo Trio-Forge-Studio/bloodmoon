@@ -125,6 +125,9 @@ TypeScript does, also where only that order tells. With `--save FILE` it keeps t
 - Leave `golden/conformance.txt` out of your commits: the conformance agent writes it after
   each batch of merges, and in every pull request it would conflict with the others.
   `golden/conformance/` is what roblox-ts makes of its tests.
+- A repair that makes Luau other than stock's: list the fixture that shows it in `golden/ours.txt`, and the files of
+  roblox-ts's tests that change with it in `golden/ours/conformance.txt`, each with the name of that fixture. Then
+  `node golden/refresh.mjs NAME` and `node golden/conformance.mjs --keep` write what we make of them.
 
 Many agents share this machine and its memory. Run one `blood` command at a time, stop what
 you start, and use `blood test -k TEXT` while working.
