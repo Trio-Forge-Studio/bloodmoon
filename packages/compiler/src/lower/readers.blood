@@ -14,6 +14,8 @@ pub struct Reader {
     tuples: bool
     /// The value, or the function that gives the next item.
     from: luau.Expr
+    /// How it is stepped through when that is by an iterator.
+    steps: Option<Steps>
     /// The variable with the last key `next` gave.
     key: luau.Expr
     /// The variable with the keys that were read, once there is one.
@@ -30,7 +32,7 @@ priv struct Taken { value: luau.Expr, done: luau.Expr }
 /// Starts reading `from`, of type `given`, for the array pattern `node` of `count` items.
 pub fn Lower.reader(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node: u32, given: u32, from: luau.Expr, count: u64) -> Reader {
     let ty = l.bound(given)
-    let r = Reader { way: .Nothing, tuples: false, from: from.clone(), key: .None, seen: .None, done: .None, count }
+    let r = Reader { way: .Nothing, tuples: false, from: from.clone(), steps: .None, key: .None, seen: .None, done: .None, count }
     if l.all_come_from(ty, .Array) {
         r.way = .List
     } else if l.all_come_from(ty, .Str) {
@@ -48,7 +50,7 @@ pub fn Lower.reader(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node: 
         r.tuples = l.gives_tuples(ty)
     } else if l.all_step(a, ty) {
         r.way = .Next
-        r.from = l.keep(mut out, luau.prop(from.clone(), "next"), "next")
+        r.steps = .Some(l.steps_of(a, mut out, node, ty, from.clone()))
     } else if l.all_come_from(ty, .Iterable) {
         l.refuse(node, rbxts.NO_ITERABLE_ITERATION)
     } else {
@@ -101,8 +103,8 @@ priv fn unless_done(done: luau.Expr, move value: luau.Expr) -> luau.Expr {
 }
 
 priv fn Lower.take_step(mut l: Lower, mut out: Vec<luau.Stmt>, r: Reader, omitted: bool) -> Taken {
-    if r.way == Way.Next {
-        let result = l.keep(mut out, luau.call(r.from.clone(), []), "result")
+    if r.steps is .Some(steps) {
+        let result = l.keep(mut out, steps.take([]), "result")
         return Taken { value: luau.prop(result.clone(), "value"), done: luau.prop(result.clone(), "done") }
     }
     if r.way == Way.Func {

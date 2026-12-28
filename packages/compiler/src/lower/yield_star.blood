@@ -1,0 +1,51 @@
+namespace lower
+
+/// `yield* x`: goes through what `x` gives, one value at a time, and yields each. Its value is what `x` returned at its end.
+pub fn Lower.yield_star(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, from: u32) -> luau.Expr {
+    let value = l.expr(a, mut out, from)
+    let ty = l.bound(l.type_of(a, from))
+    let known = l.known_source(ty)
+    if known is .Some(source) && !(source is .Generator | .Iterable) {
+        if source == Source.Array {
+            let item = l.temp("v")
+            out.push(.For { names: [l.temp(""), item.clone()], expr: move value, body: [.Call(give([move item]))] })
+        } else {
+            let turns = l.turns(mut out, source, move value)
+            let item = luau.take(mut turns.item)
+            out.push(turns.each([.Call(give([move item]))]))
+        }
+        // None of these returns anything.
+        return if is_statement(a, id) { .None } else { .Nil }
+    }
+    if known is .None && l.may_be_table(ty) {
+        // A list and an object with an iterator can't be told apart when the program runs, nor can a list and a set.
+        l.refuse(from, rbxts.NO_MACRO_UNION)
+        return .None
+    }
+    let steps = l.steps_of(a, mut out, from, ty, move value)
+    let sent = l.temp("currentInput")
+    out.push(.Local { names: [sent.clone()], values: [] })
+    let turn = l.temp("result")
+    let last: Vec<luau.Stmt> = []
+    let result: luau.Expr = .None
+    if !is_statement(a, id) {
+        result = l.temp("returnValue")
+        out.push(.Local { names: [result.clone()], values: [] })
+        last.push(.Assign { target: result.clone(), op: "=", value: luau.prop(turn.clone(), "value") })
+    }
+    last.push(.Break)
+    out.push(.While { cond: .True, body: [
+        .Local { names: [turn.clone()], values: [steps.take([sent.clone()])] }
+        .If { cond: luau.prop(turn.clone(), "done"), yes: move last, no: [], chained: false }
+        .Assign { target: sent.clone(), op: "=", value: give([luau.prop(turn.clone(), "value")]) }
+    ] })
+    result
+}
+
+/// Whether some member of `ty` is gone through by a loop of Luau's own.
+priv fn Lower.may_be_table(l: Lower, ty: u32) -> bool {
+    for part in l.c.t.parts(ty) {
+        if l.known_source(part) is .Some(of) && !(of is .Generator | .Iterable) { return true }
+    }
+    false
+}

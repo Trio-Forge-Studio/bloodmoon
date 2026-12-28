@@ -6,7 +6,21 @@ interface Counter {
 	return(): { value: string; done: true };
 	[Symbol.iterator](): Counter;
 }
-declare function count(last: number): Counter;
+function count(last: number): Counter {
+	let at = 0;
+	return {
+		next(skip: number | string) {
+			at += 1;
+			return { value: typeIs(skip, "number") ? at * 10 + skip : at, done: at > last };
+		},
+		return() {
+			return { value: "cut", done: true };
+		},
+		[Symbol.iterator]() {
+			return this;
+		},
+	};
+}
 function* counted(): Generator<number, void, string> {
 	yield* count(3);
 }

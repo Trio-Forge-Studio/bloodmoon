@@ -40,6 +40,7 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 | `short-descriptor` | The descriptor it is given | Has four fields | Has `value` | Luau's tables have no such settings | `fuzz_loops` |
 | `field-declared-again` | A field declared again in a subclass, without a value | Is `undefined` | Keeps the value of the base class | A field without a value writes nothing | `declared_again` |
 | `fields-see-properties` | What a field sees of `constructor(private speed: number)`, where its value calls a method that reads `this.speed`, `top = this.compute()` | `undefined`: the fields are set first | The number: `this.speed` is set first. Where a class has both, what the parameters start with is worked out before the fields too. A field whose value doesn't say `this` is set first, as in JavaScript | Code may rely on it, and would find `undefined` without an error. TypeScript refuses the plain case, `top = this.speed` | `differs_fields_see_properties` |
+| `symbol-iterator` | `Symbol.iterator` and `Symbol.asyncIterator` as keys of a plain object | `Object.keys` passes over them | `pairs` comes to them, as `"@@iterator"` and `"@@asyncIterator"` | Luau has no symbols, and a string is the same in every package. A class keeps them in the class, where nothing goes over them | `differs_symbol_iterator` |
 | `range-is-a-loop` | `$range` in a loop | - | Is a loop of numbers, never a call | It is a macro | `fuzz_loops` |
 | `type-is-userdata` | `typeIs(value, "userdata")` for a value of Roblox, such as an Instance | Has no `typeIs`. Its types say "Returns true if `typeof(value) == type`", which would be `false` | `true` | For the names that Luau itself has, the macro asks `type`, as roblox-ts does, and games may use it to ask whether something is a value of Roblox | |
 
@@ -76,7 +77,7 @@ With an error in the game:
 |---|---|---|
 | `const-enum-value` | A method called on a member of a `const enum` | `miscompiled_enums`, `enums_more` |
 | `exported-too-early` | A name that is exported before it has a value | `miscompiled_namespaces` |
-| `yield-star` | `yield*` over anything but a generator: a list, a set, a map, a string, an `IterableFunction`, and a class or an object with a `[Symbol.iterator]` of its own. A list, a set or a string that is written after the `yield*` itself keeps the file from loading | `yield_star` |
+| `yield-star` | `yield*` over a list, a set, a map, a string or an iterable function that only has the type `Iterable` | `yield_star` |
 | `type-only-namespace` | `import T = N.T`, where `N` has only types | `miscompiled_type_alias` |
 | `function-properties` | A function with properties, `f.held = 1` | `miscompiled_function_properties`, `added_assertions`, `classes_and_functions`, `expando`, `late_expando`, `namespaces_function_props` |
 | `spread-of-no-table` | `{ ...value }` of a function, of a value whose type is empty but has a name, `type Blank = {}`, and `{ ...(x && { a: 1 }) }` where `x` is of type `{}` and is `0`. A function in the middle, `{ a: 1, ...f }`, is called, without an error | `spread_no_table_left` |

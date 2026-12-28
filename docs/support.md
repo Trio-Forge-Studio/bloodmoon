@@ -138,7 +138,8 @@ Without `experimentalDecorators` a decorator is refused, as Roblox's declaration
 newer ones, and so is `new.target`, on which roblox-ts fails.
 
 `as const` and `satisfies` keep and check what TypeScript does. `bigint` works as a type, without its literals. Symbols work as values and as
-computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. Any expression may name a member of a class or
+computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration, and
+`Symbol.iterator` and `Symbol.asyncIterator` are the strings `"@@iterator"` and `"@@asyncIterator"`. Any expression may name a member of a class or
 an object, with `this`, `super` and `yield` where TypeScript takes them, and that name may be one of several symbols, or text or a
 symbol; as in TypeScript, a class has a member to ask for only by a
 variable, a property or a literal in the brackets, not by `[("a")]`. A class has the index signatures that an interface of its name writes, and
@@ -146,7 +147,8 @@ its members must fit them. A method that both declare takes the calls of both. A
 literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
 
 Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
-`Promise.all`, and generator functions with `yield` and `yield*`. roblox-ts has no Luau for `for await` and `async`
+`Promise.all`, and generator functions with `yield` and `yield*`. `yield*` goes through lists, sets, maps, strings, iterable functions,
+generators and what has a `[Symbol.iterator]` of its own; behind the bare type `Iterable` it has to be one of the last two. A value that may be a list or something else is refused. roblox-ts has no Luau for `for await` and `async`
 generators, and Bloodmoon refuses them as it does. Their types are checked all the same, with TypeScript's own errors: what
 cannot be waited for or gone through, what is wrong with an iterator of your own, and what `yield` and `return` give and take.
 

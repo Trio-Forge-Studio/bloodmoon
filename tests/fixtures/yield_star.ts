@@ -18,41 +18,22 @@ function all<T>(from: Generator<T, unknown, undefined>) {
 	return texts.join(" ");
 }
 
-show("a list", () => {
-	const list = [3, 1, 2];
-	return all((function* () { yield* list; return "of list"; })());
-});
-show("an empty list", () => {
-	const none = new Array<string>();
-	return all((function* () { yield "first"; yield* none; yield "last"; })());
-});
-show("the value of one", () => {
-	const list = ["a"];
-	return all((function* () { const none = yield* list; return none === undefined; })());
-});
+show("a list", () => all((function* () { yield* [3, 1, 2]; return "of list"; })()));
+show("an empty list", () => all((function* () { yield "first"; yield* new Array<string>(); yield "last"; })()));
+show("the value of one", () => all((function* () { const none = yield* ["a"]; return none === undefined; })()));
 show("a list that grows", () => {
 	const list = [1];
 	return all((function* () { yield* list; })()) + ", " + all((function* () {
 		for (const n of [5, 6]) { list.push(n); yield* list; }
 	})());
 });
-show("a set", () => {
-	const set = new Set(["only"]);
-	return all((function* () { yield* set; })());
-});
-show("a map", () => {
-	const map = new Map([["key", 7]]);
-	function* entries() { yield* map; }
-	return all((function* () { for (const [key, value] of entries()) yield `${key}=${value}`; })());
-});
-show("a string", () => {
-	const text = "aéz";
-	return all((function* () { yield* text; })());
-});
-show("an empty string", () => {
-	const text = "";
-	return all((function* () { yield* text; })());
-});
+show("a set", () => all((function* () { yield* new Set(["only"]); })()));
+show("a map", () => all((function* () {
+	function* entries() { yield* new Map([["key", 7]]); }
+	for (const [key, value] of entries()) yield `${key}=${value}`;
+})()));
+show("a string", () => all((function* () { yield* "aéz"; })()));
+show("an empty string", () => all((function* () { yield* ""; })()));
 show("a function that is gone through", () => all((function* () { yield* calls; })()));
 show("one that gives several values", () => all((function* () {
 	function* each() { yield* pairsOf; }
@@ -105,6 +86,23 @@ show("one whose `next` is a method", () => {
 	}
 	return all((function* () { return yield* new Count(3); })());
 });
+show("a pattern of one", () => {
+	class Count {
+		private at = 0;
+		next(): IteratorResult<number, undefined> {
+			this.at += 1;
+			return this.at > 3 ? { done: true, value: undefined } : { done: false, value: this.at };
+		}
+		[Symbol.iterator]() { return this; }
+	}
+	class Twice {
+		next(): IteratorResult<number, undefined> { return { done: false, value: 0 }; }
+		[Symbol.iterator]() { const count = new Count(); count.next(); return count; }
+	}
+	const [first, , third, fourth = "none"] = new Count();
+	const [second, ...rest] = new Twice();
+	return `${first} ${third} ${fourth} ${second} ${rest.join(" ")}`;
+});
 show("one whose `next` is sent values", () => {
 	class Echo {
 		private said = new Array<string>();
@@ -153,4 +151,9 @@ show("asked by hand", () => {
 show("the other symbol", () => {
 	const held = { [Symbol.asyncIterator]: 1, [Symbol.iterator]: 2 };
 	return held[Symbol.asyncIterator] * 10 + held[Symbol.iterator];
+});
+// Behind the type `Iterable` nothing says what a table is: a list, a set or a map.
+show("a list behind the type `Iterable`", () => {
+	function* each<T>(from: Iterable<T>) { yield* from; }
+	return all(each([1, 2]));
 });
