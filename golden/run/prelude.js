@@ -1,7 +1,9 @@
 // What `../run.mjs` runs before a fixture, in the fixture's own realm: Roblox's globals and
 // methods as JavaScript, and `print` writing values the way `lune.luau` does.
 (() => {
+	let roblox;
 	const show = (v, open = []) => {
+		if (roblox && (v?.$type || (Number.isFinite(v) && !Number.isInteger(v)))) return roblox.show(v);
 		if (v === undefined || v === null) return "nil";
 		if (typeof v === "number") {
 			if (Number.isNaN(v)) return "nan";
@@ -15,6 +17,8 @@
 		// A class is a function here and a table in Luau.
 		if (typeof v === "function") return /^class\b/.test(Function.prototype.toString.call(v)) ? "class" : "function";
 		if (typeof v !== "object") return String(v);
+		// In Luau a generator is a table with a `next`.
+		if (Object.prototype.toString.call(v) === "[object Generator]") return `{"next": function}`;
 		if (open.includes(v)) return "(again)";
 		const inside = [...open, v];
 		let entries;
@@ -32,14 +36,33 @@
 	const make = (v, name) => {
 		if (v === null || typeof v !== "object") return v ?? undefined;
 		if (v.$nil) return undefined;
+		const ofRoblox = roblox?.make(v, x => make(x, name));
+		if (ofRoblox !== undefined) return ofRoblox;
 		if (v.$iter || v.$gen) {
 			const values = make(v.$iter ?? v.$gen, name);
+			// What TypeScript writes for `export const [a, ...b]` takes places and a slice.
+			if (v.$iter) return values;
 			return { [Symbol.iterator]: () => values[Symbol.iterator]() };
 		}
 		if ("$promise" in v) return Promise.resolve(make(v.$promise, name));
 		if (v.$later) return f => void later.push(f);
 		if (v.$throws) return () => fail(v.$throws);
 		if (v.$method) return make({ $fn: v.$method }, name);
+		if (v.$class) {
+			const called = v.$fn && make({ $fn: v.$fn }, name);
+			let made = 0;
+			const Made = class {
+				constructor(...args) {
+					print(`new ${name}(${args.map(x => show(x)).join(", ")})`);
+					const answer = v.$class.length > 0 ? make(v.$class[made++ % v.$class.length], name) : {};
+					if (Array.isArray(answer)) return answer;
+					Object.assign(this, answer);
+				}
+			};
+			Object.assign(Made, v.with && make(v.with, name));
+			// One that can be called as well, which no class of JavaScript's own can.
+			return v.$fn ? new Proxy(Made, { apply: (_, self, args) => called(...args) }) : Made;
+		}
 		if (v.$fn) {
 			let calls = 0;
 			const answer = (...args) => {
@@ -49,6 +72,8 @@
 			};
 			return Object.assign(answer, v.with && make(v.with, name));
 		}
+
+		if (v.$keys) return Object.fromEntries(v.$keys.map(([k, x]) => [k, make(x, `${name}.${k}`)]));
 		if (v.$map) return new Map(v.$map.map(([k, x]) => [make(k, name), make(x, name)]));
 		if (v.$several) return make(v.$several, name);
 		if (v.$set) return new Set(v.$set.map(x => make(x, name)));
@@ -58,10 +83,17 @@
 
 	const typeOf = v => {
 		if (v === undefined || v === null) return "nil";
-		return typeof v === "object" ? "table" : typeof v;
+		return v.$type ?? (typeof v === "object" ? "table" : typeof v);
 	};
 	const fail = message => {
 		throw message;
+	};
+	// The members of a table, as `pairs` and `next` give them. Number keys of an object are text here.
+	const members = v => {
+		if (Array.isArray(v)) return v.map((x, i) => [i + 1, x]).filter(([, x]) => x !== undefined);
+		if (v instanceof Map) return [...v];
+		if (v instanceof Set) return [...v].map(x => [x, true]);
+		return Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [String(Number(k)) === k ? Number(k) : k, x]);
 	};
 	const math = {};
 	for (const f of ["abs", "ceil", "cos", "exp", "floor", "max", "min", "pow", "sign", "sin", "sqrt", "tan"]) math[f] = Math[f];
@@ -72,7 +104,63 @@
 		log: (x, base) => (base === undefined ? Math.log(x) : Math.log(x) / Math.log(base)),
 		random: (a, b) => (a === undefined ? Math.random() : Math.floor(Math.random() * ((b ?? a) - (b === undefined ? 1 : a) + 1)) + (b === undefined ? 1 : a)),
 		round: x => Math.sign(x) * Math.round(Math.abs(x)),
+		rad: x => (x * Math.PI) / 180,
+		deg: x => (x * 180) / Math.PI,
 	});
+	/** A pattern of Lua's as one of JavaScript's; without `%b` and `%f`. */
+	const pattern = (text, flags = "d") => {
+		const CLASSES = { a: "A-Za-z", d: "0-9", l: "a-z", s: "\\s", u: "A-Z", w: "A-Za-z0-9", x: "A-Fa-f0-9", p: "!-\\/:-@\\[-`{-~" };
+		let out = "";
+		let inSet = false;
+		for (let i = 0; i < text.length; i++) {
+			const c = text[i];
+			if (c === "%") {
+				const next = text[++i];
+				const set = CLASSES[next.toLowerCase()];
+				if (!set) out += next.replace(/[^\w\s]/, "\\$&");
+				else if (inSet) out += set;
+				else out += `[${next === next.toLowerCase() ? "" : "^"}${set}]`;
+			} else if (inSet) {
+				inSet = c !== "]";
+				out += c;
+			} else if (c === "[") {
+				inSet = true;
+				out += c;
+				if (text[i + 1] === "^") out += text[++i];
+			} else if (c === "-") out += "*?";
+			else if (c === ".") out += "[^]";
+			else out += /[{}|\\/]/.test(c) ? `\\${c}` : c;
+		}
+		return new RegExp(out, flags);
+	};
+	const caught = found => (found.length > 1 ? found.slice(1) : [found[0]]);
+	const string = {
+		find: (text, what, from = 1, plain = false) => {
+			const rest = text.slice(from - 1);
+			if (plain) return rest.includes(what) ? [rest.indexOf(what) + from, rest.indexOf(what) + from - 1 + what.length] : [undefined];
+			const found = pattern(what).exec(rest);
+			return found ? [found.index + from, found.index + from - 1 + found[0].length, ...found.slice(1)] : [undefined];
+		},
+		match: (text, what, from = 1) => {
+			const found = pattern(what).exec(text.slice(from - 1));
+			return found ? caught(found) : [undefined];
+		},
+		gmatch: (text, what) => [...text.matchAll(pattern(what, "g"))].map(caught),
+		gsub: (text, what, by, most = Infinity) => {
+			let count = 0;
+			const out = text.replace(pattern(what, "g"), (whole, ...found) => {
+				if (count >= most) return whole;
+				count++;
+				const parts = found.slice(0, found.findIndex(x => typeof x === "number"));
+				if (typeof by === "string") return by.replace(/%(.)/g, (_, n) => (n === "0" ? whole : /\d/.test(n) ? (parts[n - 1] ?? whole) : n));
+				return (typeof by === "function" ? by(...(parts.length > 0 ? parts : [whole])) : by[parts[0] ?? whole]) || whole;
+			});
+			return [out, count];
+		},
+		format: (text, ...values) => text.format(...values),
+		char: (...codes) => String.fromCharCode(...codes),
+		byte: (text, from = 1, to = from) => [...text.slice(from - 1, to)].map(c => c.charCodeAt(0)),
+	};
 	Object.assign(globalThis, {
 		print,
 		warn: print,
@@ -86,6 +174,8 @@
 			return Number.isNaN(n) ? undefined : n;
 		},
 		identity: v => v,
+		ReadonlyMap: Map,
+		ReadonlySet: Set,
 		pcall: (f, ...args) => {
 			try {
 				return [true, f(...args)];
@@ -93,11 +183,37 @@
 				return [false, e];
 			}
 		},
+		pairs: v => members(v).values(),
+		*ipairs(v) {
+			for (let i = 0; v[i] !== undefined; i++) yield [i + 1, v[i]];
+		},
+		next: (v, after) => {
+			const all = members(v);
+			return all[after === undefined ? 0 : all.findIndex(([k]) => k === after) + 1] ?? [];
+		},
+		xpcall: (f, failed, ...args) => {
+			try {
+				return [true, f(...args)];
+			} catch (e) {
+				return [false, failed(e)];
+			}
+		},
+		select: (from, ...values) => (from === "#" ? values.length : values.slice(from - 1)),
 		$tuple: (...values) => values,
 		$range: function* (from, to, step = 1) {
 			for (let i = from; step > 0 ? i <= to : i >= to; i += step) yield i;
 		},
 		math,
+		string,
+		utf8: { char: (...codes) => String.fromCodePoint(...codes) },
+		bit32: { band: (...all) => all.reduce((a, b) => a & b) >>> 0, bor: (...all) => all.reduce((a, b) => a | b) >>> 0, bxor: (...all) => all.reduce((a, b) => a ^ b) >>> 0 },
+		table: {
+			sort: (list, before) => void list.sort(before),
+			create: (n, v) => Array.from({ length: n }, () => v),
+			clone: list => (Array.isArray(list) ? [...list] : { ...list }),
+			concat: (list, by = "") => list.join(by),
+			clear: list => void list.clear(),
+		},
 		os: { clock: () => 0, time: () => 0 },
 	});
 
@@ -142,10 +258,29 @@
 		clear() {
 			this.length = 0;
 		},
+		move(from, to, at, into = this) {
+			this.slice(from, to + 1).forEach((v, i) => void (into[at + i] = v));
+			return into;
+		},
 	});
 	methods(String.prototype, {
 		size() {
 			return this.length;
+		},
+		find(...rest) {
+			return string.find(String(this), ...rest);
+		},
+		match(...rest) {
+			return string.match(String(this), ...rest);
+		},
+		gmatch(...rest) {
+			return string.gmatch(String(this), ...rest);
+		},
+		gsub(...rest) {
+			return string.gsub(String(this), ...rest);
+		},
+		byte(...rest) {
+			return string.byte(String(this), ...rest);
 		},
 		lower() {
 			return this.toLowerCase();
@@ -193,25 +328,42 @@
 
 	// What a call or an export of a promise says is what it gives.
 	return async code => {
-		const { given = {}, calls = [], differs = {}, whole } = JSON.parse(__run);
+		const { given = {}, calls = [], differs = {}, exports: listed = true, whole, roblox: world } = JSON.parse(__run);
+		if (world) {
+			const { game = [], services = {}, arrives = [], server = true, client = true } = world;
+			roblox = __roblox({ ...JSON.parse(__library), show, fail, print, typeOf, isServer: server, isClient: client, arrives });
+			Object.assign(globalThis, roblox.globals);
+			for (const [name, v] of Object.entries(services)) roblox.setService(name, make(v, name));
+			for (const [path, ...children] of game) for (const child of children) make(child, path).Parent = roblox.find(path);
+		}
 		for (const [name, v] of Object.entries(given)) globalThis[name] = make(v, name);
 		const module = { exports: {} };
 		try {
-			code(module.exports, module);
+			const waits = code(module.exports, module);
+			// A file with an `await` at its top.
+			if (waits) await waits;
 			const { exports } = module;
 			for (const f of later) f();
+			roblox?.catchUp();
+			for (const [path, event, ...args] of world?.fires ?? []) roblox.fire(path, event, ...args.map(v => make(v, "given")));
+			if (world?.seconds) roblox.pass(world.seconds);
 			for (const [name, ...args] of calls) {
 				try {
-					__print(`${name}: ${show(await exports[name](...args.map(v => make(v, "given"))))}`);
+					const self = args[0]?.$this;
+					const values = (self === undefined ? args : args.slice(1)).map(v => make(v, "given"));
+					__print(`${name}: ${show(await exports[name].apply(make(self, "given"), values))}`);
 				} catch (e) {
 					__print(`${name} threw ${show(e?.message ?? e)}`);
 				}
 			}
+			if (!listed) return;
 			if (whole) return __print(`export =: ${show(exports)}`);
 			for (const name of Object.keys(exports).sort()) {
 				if (exports[name] !== undefined && !(name in differs)) __print(`export ${name}: ${show(exports[name])}`);
 			}
 		} catch (e) {
+			roblox?.catchUp();
+			if (roblox?.isGivenUp(e)) return __print("waits for ever");
 			const own = e instanceof TypeError;
 			__print(own ? "error: a value of the wrong kind" : `error: ${e?.message ?? show(e)}`);
 		}

@@ -12,6 +12,7 @@ says what works.
 | Problems of `bloodmoon lint`, and their fixes | the server |
 | Formatting, also on save, as `bloodmoon fmt` | the server |
 | What roblox-ts refuses, what Bloodmoon does not support, what is wrong with the Rojo project | the server |
+| What is wrong with `bloodmoon.json`, as a problem of that file while a document needs it (`editor/wrong_settings.blood`) | the server |
 | The Luau of the file, beside it, following the cursor | the server, on request |
 
 Nothing shows twice: the server never sends a problem with a TypeScript code, nor a syntax error. Where a rule such as
@@ -46,6 +47,24 @@ fields.
   pause would mean reading the whole program.
 - The extension has one such view in a window. It goes with the file at hand, marks the lines that belong to the cursor, and a click in the Luau
   marks the line of TypeScript. It opens as a preview, as a text without a file, so nobody edits it by mistake.
+
+## Fixing on save
+
+The server has the code action `source.fixAll.bloodmoon`, so an author turns this on as for any other linter, with `editor.codeActionsOnSave`
+of VS Code. There is no setting of our own, and nothing changes on save until then. The editor makes the edits, then asks for the formatting.
+
+In the first seconds after its start, VS Code can give up on such a save, and the file stays unsaved, or save without the fixes: save again.
+It cancels its question when any extension registers code actions meanwhile, and its own ones do so then. That is the same for every
+extension that fixes on save.
+
+- The fixes are those of `bloodmoon lint --fix`, in the same rounds, for this one file (`editor/fixes.blood`). They come as small edits, by lines, so
+  that the cursor stays where it is.
+- As with `--fix`, all fixes of the file are left out when they would bring an error of types or something that a build refuses. The output says which
+  error it is.
+- Such an error can show in another file. All that others see of a file are its declarations, so the server writes those from before and
+  after. Only when they differ it reads the whole project, and looks at the files that import this one.
+- An editor that asks without naming a kind, as for the light bulb, does not get this action, because it takes longer than a single fix.
+- It does not wait for the pause in typing. When the last answer covers the text as it is and has no fix, there is nothing to do.
 
 ## How an answer comes at once
 
@@ -102,8 +121,8 @@ are not kept between answers. A project with no open file is let go after a few 
   window.
 - The server writes no file. Fixes and formatting go to the editor as edits, which it can undo.
 - Formatting that cannot be sure (`docs/format.md`) gives no edit, and says why once.
-- A fix from the light bulb is one fix, which the user chose. Fixing everything on save has to hold to what `lint --fix`
-  promises, that a program which compiled still does, so it comes only with that check.
+- A fix from the light bulb is one fix, which the user chose. Fixing everything on save holds to what `lint --fix`
+  promises: a program that compiled still does.
 - The extension starts the program from the project's own `node_modules`, so the editor says what the build says. As that runs
   code of the folder, it does so only in a workspace the user trusts. Otherwise a path in the settings, or the `PATH`.
 
@@ -117,6 +136,7 @@ are not kept between answers. A project with no open file is let go after a few 
 | `editor/server.blood` | What each message asks for; who works on what, on which thread |
 | `editor/problems.blood` | The rules over one document, with and without its program |
 | `editor/refusals.blood` | What a build refuses in one document |
+| `editor/fixes.blood` | All fixes of one document, and whether they bring an error |
 | `editor/luau.blood` | The Luau of one document, and which line comes from which |
 | `project/around.blood` | The program around one file, over what is kept |
 | `vscode/` | The extension: finds the program, starts it, shows the Luau |
@@ -131,4 +151,5 @@ belongs in the server.
 | 1. Lint while typing, fixes, "disable this rule here", formatting | yes |
 | 2. What roblox-ts refuses, what is not supported | yes |
 | 3. The Luau beside the TypeScript, following the cursor | yes |
-| 4. Fix everything on save; the problems of files that are not open | |
+| 4. Fix everything on save | yes |
+| 5. The problems of files that are not open | no, until somebody asks |

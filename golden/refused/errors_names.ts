@@ -13,7 +13,7 @@ export {}; const o = print(
 export {}; const o = new Map(1, 
 export {}; function f(x = second(1)): number;
 export {}; function f(x = 1): number
-export {}; export function first(x = second(1))! : number { return x; }
+export {}; export function first(x = second(1))! : number { return x; } // differs: as TypeScript 7.1 judges it
 export {}; export function point({ x = 1, y = 2 }) new { return x + y; }
 export {}; class C { constructor(x = 1) } 
 export {}; class C { constructor(readonly value: number) override }
@@ -27,8 +27,8 @@ export {}; const e = { point... };
 export {}; const e = { point: 1, warm... };
 export {}; if (1) module print(1);
 export {}; async function f(): <number> { return 1; }
-export {}; yield print(late);
-yield print(late);
+export {}; yield print(late); // differs: as TypeScript 7.1 judges it
+yield print(late); // differs: as TypeScript 7.1 judges it
 export {}; const step = await () => 1;
 export {}; function f({ else x }: { x: number }) {}
 export {}; namespace A { enum E { A = 1, # } }
@@ -43,10 +43,10 @@ export {}; function f(x = second(1)); function f(x?: number) {}
 export {}; function f({ a = second } = third(1)); function f(x?: unknown) {}
 export {}; type F = (x = second) => void;
 export {}; declare function f(x = second): void;
-export {}; class A { constructor(public x = second); constructor(public x: number) {} }
+export {}; class A { constructor(public x = second); constructor(public x: number) {} } // differs: as TypeScript 7.1 judges it
 export {}; class A { m({ x = second } = third); m(x?: unknown) {} n(x = second); }
 export {}; function* g(x = second);
-export {}; function f(x = 1) return x;
+export {}; function f(x = 1) return x; // differs: as TypeScript 7.1 judges it
 export {}; class A { m(x = second) return 1; }
 export {}; function f(x = second) { return x; 
 export {}; enum E { #a = 1, b, # }
@@ -57,7 +57,7 @@ export {}; function f({ else: x }: { x: number }) {}
 export {}; const { else x } = { x: 1 };
 export {}; const { "a" } = { x: 1 };
 export {}; const { a: x } = { x: 1 }; const { "b": { c } } = { x: 1 };
-export {}; function f() { yield missing; } const g = () => { print(yield missing + "a" * 2); };
+export {}; function f() { yield missing; } const g = () => { print(yield missing + "a" * 2); }; // differs: as TypeScript 7.1 judges it
 export {}; class C { constructor(const x, public const y) {} m(const) {} n(const = 1) {} } // differs: `const` between a modifier and a name
 export {}; const f = (const, a) => 1; const g = (const x: number) => 1; const h = (const) => 1;
 export {}; declare const k: "a" | "b"; const { [k]: v } = { a: 1 };
@@ -69,7 +69,7 @@ export {}; const { warm: x } = { warn: 1 }; const { [{}]: y } = { a: 1 };
 export {}; declare const u: { a: 1 } | { b: 1 }; const { a: z } = u; declare const n: number | undefined; const { x: q } = n;
 export {}; const { [missing]: z } = { a: 1 }; const { [undefined]: r } = { a: 1 };
 export {}; class A { constructor(x = second); m(x = third); m(x?: number) {} }
-export {}; class A { constructor(public x = 1); constructor(public x: number) {} }
+export {}; class A { constructor(public x = 1); constructor(public x: number) {} } // differs: as TypeScript 7.1 judges it
 declare const thing: Instance; const either: Part | Model = thing; print(either);
 export {}; declare const k: string; class A { [k]; static [k]; [k] = 1; }
 export {}; declare const k: string; declare class A { [k]; private [k]; private x; }

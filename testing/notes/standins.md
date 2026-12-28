@@ -41,12 +41,13 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `Vector2`, `UDim`, `UDim2`, `Color3`, `Rect`, `NumberRange`, sequences, `TweenInfo` | real | Components are float32, as Roblox has them |
 | `Vector3`, `vector` | nearly real | Same numbers; see "Vector3" |
 | `CFrame` | real | Roblox's digits in all that was compared: 22 results of `Lerp`, `lookAt`, products, angles and quaternions |
-| `BrickColor` | absent, later | 2 specs use it |
+| `Vector2int16`, `Vector3int16`, `Region3`, `Region3int16`, `Ray`, `Faces`, `Axes`, `PhysicalProperties`, `BrickColor` | as documented | Never compared with Roblox. See "The other values" |
+| `RaycastParams`, `OverlapParams` | stand-in | They hold what is put in, with Roblox's defaults. The queries are absent |
 | `Random` | real | The numbers of Roblox, compared with five seeds. |
 | `DateTime` | stand-in | UTC is right; local time is UTC |
 | `Enum` | real | The enums of the excerpt of the database, old names of items too; another one raises |
 | `Instance` tree, `Find*`, `Clone`, `Destroy`, attributes, tags, `CollectionService` | real | Children, names, order, signals |
-| Properties | stand-in | Roblox's types and defaults. What the engine works out raises when read (`AbsoluteSize`). What the files of a project say is there from the beginning, attributes and tags too; a value of a type that is absent raises when it is read. `CFrame`, `Position`, `Orientation`, pivots and `PrimaryPart` go together; nothing moves or touches by itself |
+| Properties | stand-in | Roblox's types and defaults. What the engine works out raises when read (`AbsoluteSize`). What the files of a project say is there from the beginning, attributes and tags too; a value of a type that is absent raises when it is read. `CFrame`, `Position`, `Orientation`, pivots and `PrimaryPart` go together, `Rotation` too; nothing moves or touches by itself |
 | `WaitForChild` | real | Without a time limit and with nothing left to run, the runner says at once which child never came |
 | `BindableEvent`, `BindableFunction` | real | Tables are copied and lose their metatable, as in Roblox |
 | `RemoteEvent`, `RemoteFunction` | stand-in | Arguments are copied. See "One side or both" |
@@ -56,7 +57,12 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `Players`, `Humanoid` | stand-in | No player until the test adds one; a client has `Player1`. A humanoid loses health and dies, see below, also in a world that is both server and client, though `IsRunning()` is false there. It never walks or heals |
 | `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called |
 | `TweenService` | stand-in | By the clock, before `PreAnimation`. Easing has Roblox's digits. Raise: `Bezier`, `Spring`, booleans and enums |
-| `DataStoreService`, `MemoryStoreService`, `MessagingService` | absent | A store in memory later, if asked: nobody's spec uses one |
+| `DataStoreService` | stand-in | In memory, empty for each spec file. See "Data stores" |
+| `MemoryStoreService` | stand-in | Hash maps and sorted maps. Queues and counters absent |
+| `MessagingService` | absent | |
+| `Debris` | stand-in | By the clock; 10 s when no time is given; above 1000 the oldest goes at once. `MaxItems` cannot be set, as documented |
+| `Lighting` | stand-in | `ClockTime`, `TimeOfDay` and the minutes after midnight are one value. Guessed: 24 and more count from midnight for all three, and what a text that is no time says |
+| `game:BindToClose` | stand-in | Takes a function and never calls it: no place closes here |
 | Interface classes | stand-in | Properties only. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
 | Physics, `Raycast`, `GetPartsInPart`, `PathfindingService`, `Humanoid:MoveTo` | absent | |
 | `print`, `warn` | real | Go to the host; `typeof` and `type` know the stand-ins |
@@ -85,6 +91,19 @@ keeps one object per value. One difference stays: `0` and `-0` are one key in Ro
 `tostring(-Vector3.xAxis)` has no `-0`. **If the machine is one day our own build of Luau, give its `vector` type a
 metatable instead**: then `Vector3` is exact and fast. Luau code cannot do that by itself. Our build can now: `host.vector(metatable)` in `machine/`.
 
+## The other values
+
+`grid.luau`, `volume.luau`, `physical.luau`, `brickcolor.luau` and `params.luau` follow Roblox's documentation; nobody asked Studio yet.
+
+**As documented**: parts of 16 bits round down and go around, 32768 to -32768; two such vectors round down when divided, one and a number round to
+zero. `ClosestPoint` and `Distance` are right only for a `Ray` of length 1. `PhysicalProperties` keeps within its limits without a word. A
+`BrickColor` that does not exist is "Medium stone grey", and a color gives the one whose red, green and blue are together the least away.
+
+**Guessed**: that a product with a fraction rounds to zero as well; that the weights of `PhysicalProperties` are 1 when left out; how these types look as
+text; the words of most errors; that a new `Color` of a part fires `Changed` with "Color", then "BrickColor".
+
+**Raises**: dividing by 0, and `AcousticAbsorption` when it was not given, as the documentation says neither.
+
 ## Tried with real libraries
 
 In this world, unchanged: roblox-ts's `RuntimeLib` and `Promise` (`Promise.delay(3)` at once), and React 17: hooks inside `act`, and
@@ -100,6 +119,40 @@ A world is a server, a client, or both (`is_server`, `is_client`). Both is what 
 the specs of the public projects run: `IsServer()` and `IsClient()` are both true, `IsRunning()` false, and a remote reaches its own
 computer. **It should be the default for specs.** On one side alone the other half of a remote raises in Roblox's words, `FireServer`
 goes nowhere, and `InvokeServer` waits for ever, which the runner names. What a remote brings before anybody listens is kept for the first.
+
+## Data stores
+
+From Roblox's documentation only: nothing was ever compared with Roblox, as a place that was never published has no data stores.
+`tests/roblox_store_tests.luau` has a test for each rule. What the servers of a game share is a *cloud* (`cloud.luau`), which several worlds can be given.
+
+**As documented**
+
+- Values are copied, both ways. A function, an instance or a value of Roblox's types is an error, also inside a table; so is a text that is not UTF-8. A
+  list with names in it loses the names, as in `JSONEncode`.
+- Names, scopes and keys have 50 characters at most, a value 4,194,304 as JSON; metadata 50 and 250, and 300 together.
+- `GetAsync` answers from a cache for 4 seconds, each object from its own. `UseCache = false` asks.
+- `UpdateAsync` reads, calls the function, and calls it again when the key was written in between. The function may not wait, and `nil` cancels.
+- User ids and metadata are gone when a write does not give them again.
+- The first write to a key in each hour keeps the version before it, for 30 days from that write. `RemoveAsync` keeps it too, and what says that a
+  key was removed goes after 30 days as well. One that was written over within its hour is gone: asked for by a time when it held, the answer is `nil`.
+- A store's name, a scope and a key stay apart whatever is in them. A value has 400 tables inside each other at most. Metadata is UTF-8.
+- `ListKeysAsync` without the deleted keys looks at 512 keys for a page, so a page may be empty and not the last.
+- A server may ask so many times a minute, more with each player. Above that a request waits for its turn, and is dropped when 30 wait. A batch is one of them.
+- `GetRequestBudgetForRequestType` tells 0 for `OrderedList`.
+- In memory: 128 characters a key, 32 KB a value, 45 days at most, sort keys in the documented order.
+
+**Guessed, or our choice**
+
+- A request takes 0.1 s, `UpdateAsync` twice that. Roblox gives no number.
+- The budget comes back evenly, and a new server has the whole of a minute's. Roblox speaks of a larger one at the start.
+- A buffer counts as its length in base64.
+- What cannot be stored inside a table: Roblox says it is an error or becomes `nil`. Here it is always an error.
+- A version that is not there gives `nil`. Two ordered entries with the same value come in the order of their keys.
+- Further pages show what there was at the first request.
+- Texts of errors: Roblox's codes, and its words where they are published.
+
+**Not held to:** throughput for each key (25 MB read and 4 MB written a minute), the size of all that is stored, the budgets of the whole game, the quotas of
+`MemoryStoreService`. `SetRateLimitForRequestType`, `RemoveVersionAsync` and `OnUpdate` raise.
 
 ## The class database
 
@@ -139,6 +192,33 @@ With all of the database (505 KB) the last two do not change, and loading takes 
 - One who leaves loses the character first; then `PlayerRemoving` fires, and `Character` is nil already.
 
 **Cannot be done:** `-0` in a Vector3, see "Vector3"; `Vector2.zero < 1` says "table < number", as Luau looks at the types first.
+
+## Read against the documentation
+
+On 28 December 2026 somebody who had written none of it held the stand-ins against Roblox's reference and guides, with a program for each
+difference. 28 of 33 were right and are repaired, each with a test. What came of it beyond the data stores, all **as documented and never asked of Studio**:
+
+- `PivotTo` of a part takes the parts in it along, and what it moves tells of `CFrame` alone, not of `Position` and `Orientation`.
+- A `PrimaryPart` that is not in the model is `nil` from the next step of the physics on.
+- A move inside a folder fires no `DescendantRemoving` and no `DescendantAdded` on that folder or above it.
+- `FindFirstDescendant` is disabled. `BindToRenderStep` wants a number: an item of `RenderPriority` is an error.
+- `PlayerRemoving` gives an `Enum.PlayerExitReason` as well: `CreatorKick` after `Kick`, `Unknown` otherwise (that second one is a guess).
+- `LightingChanged` fires for all but the fog and `GlobalShadows`. There is no `Sky`, so it always gives `false`.
+- A client gets `nil` for an instance in `ServerStorage` or `ServerScriptService`. An `UnreliableRemoteEvent` drops what has over 1000 bytes: only texts
+  and buffers are counted, as Roblox does not say how it writes the rest.
+- A function as a key becomes a text in a bindable. Which one is a guess; `true` is still refused, as Studio does.
+- `Font` and `FontFace` are one value; a font that is no item of the enum is `Unknown`. The families are those of the documentation, but Gotham's, which it does
+  not name. Setting `Font` to `Unknown` raises.
+- `Rotation` is X, then Y, then Z, as `CFrame.Angles`: the documentation names no order.
+
+**Left as it was:**
+
+- `Destroying` of a child fires after its parent was detached. The text of `Destroy` gives this order, that of `Destroying` can be read the other way.
+- A model that goes far away and back loses digits: Roblox keeps the offsets of its parts, we work them out each time.
+- Two render steps with the same priority run in the order they came; Roblox picks one at random. A test must not depend on chance.
+- `UpdateAsync` of a sorted map that is cancelled gives one `nil`; whether the sort key comes with it is not clear.
+
+**To ask Studio when somebody is there:** the events of a common ancestor, the order of `Destroying`, a `Parent` set by a function that hears of a move.
 
 ## Still guessed
 Seldom met, so not asked a third time. Without a word: that a bad text gives the number 0; 1e-7 in JSON; the order of `Lerp`'s steps where

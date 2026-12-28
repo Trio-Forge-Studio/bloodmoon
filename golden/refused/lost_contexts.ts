@@ -10,7 +10,7 @@ declare const real: { x: 1; e: RBXScriptSignal<(a: string) => void>; n: any; of:
 listen(some, x => print(x));
 listen(real.nope, x => print(x));
 listen(nowhere, x => print(x));
-need(nowhere.a.b, x => print(x));
+need(nowhere.a.b, x => print(x)); // differs: as TypeScript 7.1 judges it
 need(real.n, x => print(x));
 need(real.n.a, (x, y) => print(x, y));
 need(real.of.a, x => print(x));
@@ -18,5 +18,5 @@ need(real.e, x => { const e: never = x; });
 plain(nowhere, x => print(x));
 plain(real.nope, x => print(x));
 const lost = real.client.on(1); listen(lost.a, x => print(x));
-need(nowhere, function (x) { print(x); });
+need(nowhere, function (x) { print(x); }); // differs: as TypeScript 7.1 judges it
 need(nowhere, (x: string) => print(x));

@@ -10,7 +10,7 @@
 //   --keep DIR          keep the program with counters, the counts and what it wrote in DIR
 //
 // It needs `blood`, Clang (`BLOOD_CC`, or `clang` on the PATH), `llvm-profdata` of the same LLVM,
-// and `npm ci --prefix oracle`. When one of them is missing, it says so and makes a plain release
+// `npm ci --prefix oracle` and `node oracle-7/setup.mjs`. When one of them is missing, it says so and makes a plain release
 // build: that program is right too, only slower. When what a program writes is not what
 // roblox-ts writes, it always stops, and leaves no OUT: then the program or its build is wrong.
 //
@@ -155,6 +155,7 @@ function train(program, aside, into, games) {
 function buildWithProfile(work) {
 	const merge = profdata();
 	if (!fs.existsSync(path.join(root, "oracle/node_modules/@rbxts/compiler-types"))) throw new Unable("the packages of oracle/ are not installed (npm ci --prefix oracle)");
+	if (!fs.existsSync(path.join(root, "oracle-7/node_modules/typescript-6"))) throw new Unable("the packages of oracle-7/ are not installed (node oracle-7/setup.mjs)");
 	const counts = path.join(work, "counts");
 	const games = path.join(work, "games");
 	const counting = path.join(work, exe("counting"));

@@ -1,6 +1,6 @@
 namespace testing
 
-pub const USAGE: str = "usage: bloodmoon test [TEXT...] [OPTIONS]\n\n  TEXT               run only the files with this in their path\n  -t, --name NAME    run only the tests with this in their name\n  -w, --watch        keep running, and rerun the affected tests on every save\n  -p, --project DIR  the project folder or its tsconfig.json (default: the current folder)\n  --rojo FILE        the Rojo project file (default: detected)\n  --roblox           also run the specs for `// @test-environment roblox`, in Roblox Studio on Windows\n"
+pub const USAGE: str = "usage: bloodmoon test [TEXT...] [OPTIONS]\n\n  TEXT               run only the files with this in their path\n  -t, --name NAME    run only the tests with this in their name\n  -w, --watch        keep running, and rerun the affected tests on every save\n  -p, --project DIR  the project folder or its tsconfig.json (default: the current folder)\n  --rojo FILE        the Rojo project file (default: detected)\n  --roblox           also run the specs for `// @test-environment roblox`, in Roblox Studio on Windows\n  --json             print the results as one JSON object, in the shape of Jest's (not with -w)\n  --coverage         say which lines the tests reach, and write coverage/lcov.info\n                     (not with -w or --roblox)\n"
 
 /// What the command line asks of the tests; `words` is for the build.
 pub struct Wish {
@@ -10,6 +10,10 @@ pub struct Wish {
     pub is_watch: bool = false
     /// Whether Roblox Studio is started for the specs that ask for it.
     pub is_roblox: bool = false
+    /// Whether the results go to stdout as JSON, and all else to stderr.
+    pub is_json: bool = false
+    /// Whether it is counted which lines run.
+    pub is_counted: bool = false
 }
 
 priv fn read_wish(args: Vec<str>) -> Option<Wish> {
@@ -26,13 +30,19 @@ priv fn read_wish(args: Vec<str>) -> Option<Wish> {
             w.is_watch = true
         } else if arg == "--roblox" {
             w.is_roblox = true
+        } else if arg == "--coverage" {
+            w.is_counted = true
+        } else if arg == "--json" {
+            w.is_json = true
         } else if arg.starts_with("-") {
             return .None
         } else {
             w.texts.push(move arg)
         }
     }
-    .Some(w)
+    // Rounds without end are no one object.
+    // A round of `--watch` runs some of the specs, and Roblox does not say which lines ran.
+    if w.is_watch && (w.is_json || w.is_counted) || w.is_roblox && w.is_counted { .None } else { .Some(w) }
 }
 
 /// Whether a file of the output is a spec.
@@ -78,9 +88,10 @@ pub fn run(args: Vec<str>, style: report.Style) -> u8 needs { std.sys.Fs, std.sy
         return 2
     }
     if wish.is_watch { return keep_testing(wish, style) }
-    try { run_all(wish, style, began)? } catch {
+    let way = if wish.is_json { report.Style.Json } else { style }
+    try { run_all(wish, way, began)? } catch {
         project.Refused { text, files, problems, notes } => {
-            std.sys.Stdio.eprintln(project.Refused { text, files, problems, notes }.show(style))
+            std.sys.Stdio.eprintln(project.Refused { text, files, problems, notes }.show(way))
             1
         }
         std.sys.IoError { path, .. } => {
@@ -91,6 +102,7 @@ pub fn run(args: Vec<str>, style: report.Style) -> u8 needs { std.sys.Fs, std.sy
 }
 
 priv fn run_all(wish: Wish, style: report.Style, began: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc } fails { project.Refused, std.sys.IoError } {
+    let started = std.sys.Clock.wall().ns / 1000000
     let d = derive(wish.words, ".", "test")?
     let built = project.build_again(d.words(), d.home, style, project.own_stamp(), .None)
     if built.text != "" { std.sys.Stdio.eprintln(built.text) }
@@ -103,9 +115,27 @@ priv fn run_all(wish: Wish, style: report.Style, began: u64) -> u8 needs { std.s
     }
     let last = Planted {}
     tell_gaps(plant(d, mut last)?)
-    let done = run_specs(d, specs, wish, style)?
-    std.sys.Stdio.write_out("\n${summary(done, (std.sys.Clock.now() - began).to_f64() / 1e9, style == report.Style.Color)}")?
-    if done.len() < specs.len() || done.any({ f => !f.is_ok() }) { 1 } else { 0 }
+    let covered: Vec<Covered> = []
+    let done = run_specs(d, specs, wish, style, mut covered)?
+    show("\n${summary(done, (std.sys.Clock.now() - began).to_f64() / 1e9, style == report.Style.Color)}", style)?
+    for luau in specs {
+        if done.any({ f => f.luau == luau }) { continue }
+        done.push(FileDone { path: source_of(luau), luau: luau.clone(), failures: [Failure { message: "the run ended before this file was done", stack: [] }] })
+    }
+    if (std.sys.Env.var("GITHUB_ACTIONS") ?? "") == "true" { show(github_lines(done, d.home, std.sys.Env.var("GITHUB_WORKSPACE") ?? ""), style)? }
+    if wish.is_counted && covered.len() > 0 {
+        project.put_file(rojo.join(d.home, LCOV), std.bytes.of_str(lcov(covered, d.home)))?
+        show("\n${coverage_text(covered, d.home, wish.name != "" || wish.texts.len() > 0, style == report.Style.Color)}", style)?
+    }
+    if style == report.Style.Json { std.sys.Stdio.write_out("${results_json(done, started)}\n")? }
+    if done.any({ f => !f.is_ok() }) { 1 } else { 0 }
+}
+
+/// Says something for a person. Where stdout is for the results as JSON, that goes to stderr.
+priv fn show(text: str, style: report.Style) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if style != report.Style.Json { return std.sys.Stdio.write_out(text)? }
+    // Without its last line break, which comes by itself.
+    if text != "" { std.sys.Stdio.eprintln(if text.ends_with("\n") { text[0..text.len() - 1] } else { text }) }
 }
 
 /// The command line of the build. It is started in the folder of the user's project, where Flamework looks for paths.
@@ -113,8 +143,8 @@ pub fn Derived.words(d: Derived) -> Vec<str> { ["-p", d.config.clone(), "--rojo"
 
 pub fn none_found(texts: Vec<str>) -> str { "error bloodmoon: no spec files, whose names end in .spec.ts or .test.ts${if texts.is_empty() { "" } else { ", with that in their path" }}" }
 
-/// Runs the specs, compiled already, and says how each went.
-pub fn run_specs(d: Derived, specs: Vec<str>, wish: Wish, style: report.Style) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } fails { project.Refused, std.sys.IoError } {
+/// Runs the specs, compiled already, and says how each went. `covered` gets the lines that ran, when they are asked for.
+pub fn run_specs(d: Derived, specs: Vec<str>, wish: Wish, style: report.Style, mut covered: Vec<Covered>) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } fails { project.Refused, std.sys.IoError } {
     let here: Vec<str> = []
     let there = ForStudio {}
     for luau in specs {
@@ -130,11 +160,11 @@ pub fn run_specs(d: Derived, specs: Vec<str>, wish: Wish, style: report.Style) -
     if studio is .None {
         for luau in there.all() { done.push(FileDone { path: source_of(luau), luau: luau.clone(), is_for_roblox: true }) }
     }
-    if here.len() > 0 { done.append_move(run_here(d, here, wish.name, mut stray)?) }
-    for f in done { std.sys.Stdio.write_out(file_text(f, d.home, style == report.Style.Color))? }
+    if here.len() > 0 { done.append_move(run_here(d, here, wish, mut stray, mut covered)?) }
+    for f in done { show(file_text(f, d.home, style == report.Style.Color), style)? }
     if studio is .Some(program) {
         for f in run_in_studio(d, program, there, wish.name, mut stray)? {
-            std.sys.Stdio.write_out(file_text(f, d.home, style == report.Style.Color))?
+            show(file_text(f, d.home, style == report.Style.Color), style)?
             done.push(f.clone())
         }
     }
@@ -155,10 +185,15 @@ priv fn luau_program() -> str needs { std.sys.Fs, std.sys.Env, std.os.Libc } fai
 }
 
 /// Runs the specs in Roblox's Luau.
-priv fn run_here(d: Derived, specs: Vec<str>, name: str, mut stray: str) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { project.Refused, std.sys.IoError } {
+priv fn run_here(d: Derived, specs: Vec<str>, wish: Wish, mut stray: str, mut covered: Vec<Covered>) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { project.Refused, std.sys.IoError } {
     let program = luau_program()?
     let fields: Vec<(str, str)> = [("tree", text(d.tree())), ("specs", texts(specs))]
-    if name != "" { fields.push(("name", text(name))) }
+    if wish.name != "" { fields.push(("name", text(wish.name))) }
+    if wish.is_counted {
+        let code: Vec<str> = []
+        code_in(rojo.join(d.dir, "out"), mut code)?
+        fields.push(("coverage", texts(code)))
+    }
     let job = rojo.join(d.dir, "job.json")
     project.put_file(job, std.bytes.of_str(object(fields)))?
     let cmd = std.sys.command(program)
@@ -167,6 +202,7 @@ priv fn run_here(d: Derived, specs: Vec<str>, name: str, mut stray: str) -> Vec<
         std.sys.IoError { .. } => fail project.Refused { text: "error bloodmoon: cannot start $program, which runs the tests" }
     }
     let done = read_results(said.stdout, mut stray)
+    if wish.is_counted { covered.append_move(read_covered(said.stdout)) }
     stray.push(said.stderr)
     done
 }
@@ -175,6 +211,10 @@ test "the command line of the tests" {
     assert read_wish(["units", "-p", "game", "-t", "adds"]) is .Some(w) && w.texts == ["units"] && w.name == "adds" && w.words == ["-p", "game"]
     assert read_wish(["-w"]) is .Some(w) && w.is_watch && w.texts.is_empty()
     assert read_wish(["-w", "--roblox"]) is .Some(w) && w.is_watch && w.is_roblox
+    assert read_wish(["--json", "a"]) is .Some(w) && w.is_json && w.texts == ["a"]
+    assert read_wish(["--json", "-w"]) is .None
+    assert read_wish(["--coverage", "--json"]) is .Some(w) && w.is_counted && w.is_json
+    assert read_wish(["--coverage", "-w"]) is .None && read_wish(["--roblox", "--coverage"]) is .None
     assert read_wish(["--what"]) is .None && read_wish(["-t"]) is .None
     assert is_wanted("shared/units.spec", ["units.spec.ts"]) && is_wanted("a.spec", []) && !is_wanted("a.spec", ["b"])
 }

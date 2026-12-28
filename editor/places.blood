@@ -70,6 +70,49 @@ fn change_of(was: str, now: str) -> Option<Change> {
     .Some(Change { start, end: was.len() - same, text: now[start..now.len() - same].clone() })
 }
 
+/// How many lines ahead [[changes_of]] looks for one that both texts have.
+const AHEAD: u64 = 200
+
+/// Small changes that make `now` of `was`, by lines, so that a cursor between them stays where it is.
+fn changes_of(was: str, now: str) -> Vec<Change> {
+    let out: Vec<Change> = []
+    let (one, two) = (Lines.of(was), Lines.of(now))
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < one.starts.len() || j < two.starts.len() {
+        if i < one.starts.len() && j < two.starts.len() && one.line(was, i) == two.line(now, j) {
+            i += 1
+            j += 1
+            continue
+        }
+        let (to, on) = next_same(one, was, i, two, now, j)
+        let (start, from) = (one.start_of(was, i), two.start_of(now, j))
+        let (old, new) = (was[start..one.start_of(was, to)].clone(), now[from..two.start_of(now, on)].clone())
+        if change_of(old, new) is .Some(c) { out.push(Change { start: start + c.start, end: start + c.end, text: c.text.clone() }) }
+        i = to
+        j = on
+    }
+    out
+}
+
+/// The next lines behind `i` and `j` that are the same, the nearest ones, or the ends.
+priv fn next_same(one: Lines, was: str, i: u64, two: Lines, now: str, j: u64) -> (u64, u64) {
+    for sum in 1..=AHEAD {
+        for x in 0..=sum {
+            let (to, on) = (i + x, j + sum - x)
+            // A line without a word is everywhere.
+            if to < one.starts.len() && on < two.starts.len() && one.line(was, to) == two.line(now, on) && one.line(was, to).trim() != "" { return (to, on) }
+        }
+    }
+    (one.starts.len(), two.starts.len())
+}
+
+/// Line `n` of `text` with its line break.
+priv fn Lines.line(l: Lines, text: str, n: u64) -> str { text[l.starts[n]..l.start_of(text, n + 1)].clone() }
+
+/// Where line `n` begins, or the end of `text`.
+priv fn Lines.start_of(l: Lines, text: str, n: u64) -> u64 { if n < l.starts.len() { l.starts[n] } else { text.len() } }
+
 /// Whether byte `at` is between the two halves of a line break.
 priv fn is_within_break(text: str, at: u64) -> bool { at > 0 && at < text.len() && text.byte(at) == '\n' && text.byte(at - 1) == '\r' }
 
@@ -120,4 +163,29 @@ test "findings move with the text around them" {
     let kept = moved([at(0, 2), at(3, 5), at(8, 9)], "ab cd ef gh", "ab cxxd ef gh")
     assert [(f.start, f.end) for f in kept] == [(0, 2), (10, 11)]
     assert kept[1].fix is .Some(e) && e.start == 10
+}
+
+test "changes stay small and apart" {
+    let cases: Vec<(str, str, u64)> = [
+        ("let a = 1;\nb();\nlet c = 2;\n", "const a = 1;\nb();\nconst c = 2;\n", 2)
+        ("a\nb\nc\n", "a\nc\n", 1)
+        ("a\nc", "a\nb\nc", 1)
+        ("a\r\nb\r\n\r\nc", "a\r\nx\r\n\r\nd", 1)
+        ("", "a\nb\n", 1)
+        ("a\nb\n", "", 1)
+        ("same\n", "same\n", 0)
+    ]
+    for (was, now, count) in cases {
+        let all = changes_of(was, now)
+        let applied = ""
+        let last: u64 = 0
+        for c in all {
+            assert c.start >= last
+            applied.push(was[last..c.start])
+            applied.push(c.text)
+            last = c.end
+        }
+        applied.push(was[last..])
+        assert applied == now && all.len() == count
+    }
 }

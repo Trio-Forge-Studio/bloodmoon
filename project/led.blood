@@ -1,0 +1,149 @@
+namespace project
+
+// Flamework adds imports, and those have a part in the order of the program. It can bring in files that way which no source asks for.
+// A build knows what Flamework made of a file that it leaves alone only when an earlier one of its process had that made.
+// Another process has the source alone. So a build keeps where the files led that Flamework had a part in,
+// and the next one works out the order with that.
+
+/// What the order of a program follows from.
+pub struct Trails {
+    /// By file: those it leads to, in the order TypeScript follows them.
+    to: Vec<Vec<u32>> = []
+    /// Where it begins, before all that is left: the files of the project, and the first of each package.
+    firsts: Vec<u32> = []
+}
+
+/// Where files led once Flamework was done, for those that led elsewhere in the source or were not there.
+pub struct Led {
+    /// What they led to.
+    names: Vec<str> = []
+    places: Map<str, u32> = Map.new()
+    /// By file: those of `names` it led to, in order.
+    by: Map<str, Vec<u32>> = Map.new()
+}
+
+pub fn Led.put(mut l: Led, path: str, to: Vec<str>) {
+    let all: Vec<u32> = []
+    for name in to {
+        let at = l.places.lookup(name) ?? l.names.len().to_u32()
+        if at.to_u64() == l.names.len() {
+            l.names.push(name.clone())
+            l.places.insert(name.clone(), at)
+        }
+        all.push(at)
+    }
+    l.by.insert(path.clone(), move all)
+}
+
+priv fn Led.of(l: Led, path: str) -> Option<Vec<str>> {
+    let .Some(to) = l.by.lookup(path) else { return .None }
+    .Some([l.names[at].clone() for at in to])
+}
+
+/// Takes over what `old` has of `path`.
+priv fn Led.keep(mut l: Led, old: Led, path: str) {
+    let .Some(to) = old.of(path) else { return }
+    l.put(path, to)
+}
+
+/// Where the files of a program led before Flamework changed it.
+pub struct LedBefore {
+    paths: Vec<str> = []
+    places: Map<str, u32> = Map.new()
+    to: Vec<Vec<u32>> = []
+}
+
+/// Takes that from `p`, which is about to be read again.
+pub fn LedBefore.of(mut p: Program) -> LedBefore {
+    let out = LedBefore { to: std.mem.take(mut p.ways.to) }
+    for i in 0..p.ast.files.len() {
+        out.places.insert(p.ast.files[i].path.clone(), i.to_u32())
+        out.paths.push(p.ast.files[i].path.clone())
+    }
+    out
+}
+
+/// Whether the file at `i` of `p` leads where it did.
+priv fn LedBefore.leads_so(s: LedBefore, p: Program, i: u64) -> bool {
+    let .Some(at) = s.places.lookup(p.ast.files[i].path) else { return false }
+    let to: view Vec<u32> = p.ways.to[i]
+    let was: view Vec<u32> = s.to[at]
+    if to.len() != was.len() { return false }
+    for n in 0..to.len() { if p.ast.files[to[n]].path != s.paths[was[n]] { return false } }
+    true
+}
+
+/// Whether `p` has the file at `path` without what Flamework added to it, which `old` knows.
+priv fn Onward.lacks(o: Onward, old: Led, path: str) -> bool { o.stay.contains(path) && old.by.contains(path) && !o.ongoing.texts.contains(path) }
+
+/// Puts the files of `p` in the order they have when each file that stays leads where it led with what Flamework added.
+pub fn Onward.set_order(o: Onward, mut p: Program, old: Led) {
+    let lacking = [i for i in p.order if o.lacks(old, p.ast.files[i].path)]
+    if lacking.len() == 0 { return }
+    let index: Map<str, u32> = Map.new()
+    let paths: Vec<str> = []
+    for f in p.ast.files {
+        index.insert(f.path.clone(), paths.len().to_u32())
+        paths.push(f.path.clone())
+    }
+    let there = paths.len()
+    let to = p.ways.to.clone()
+    for i in lacking { to[i] = numbers_of(old.of(paths[i]) ?? [], mut index, mut paths) }
+    // Files that are not in `p`, and those they led to.
+    while to.len() < paths.len() {
+        let next = old.of(paths[to.len()]) ?? []
+        to.push(numbers_of(next, mut index, mut paths))
+    }
+    // An import in a package can find such a file too, but does not bring it in.
+    let sources = set_of(p.order)
+    for path in old.by.keys_view() {
+        let .Some(at) = index.lookup(path) else { continue }
+        if at.to_u64() >= there || sources.contains(at.to_u64()) { continue }
+        to[at] = [index.lookup(name) ?? 0 for name in old.of(path) ?? [] if index.contains(name)]
+    }
+    let seen: Set<u32> = Set.new()
+    let all: Vec<u32> = []
+    for at in p.ways.firsts { list_from(to, at, mut seen, mut all) }
+    for i in 0..there { list_from(to, i.to_u32(), mut seen, mut all) }
+    p.ast.program = [at.to_u64() for at in all if at.to_u64() < there]
+    p.whole = .Some([paths[at].clone() for at in all])
+}
+
+/// The places of `names` in `paths`, where those that are not there yet are added.
+priv fn numbers_of(names: Vec<str>, mut index: Map<str, u32>, mut paths: Vec<str>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for name in names {
+        let at = index.lookup(name) ?? paths.len().to_u32()
+        if at.to_u64() == paths.len() {
+            index.insert(name.clone(), at)
+            paths.push(name.clone())
+        }
+        out.push(at)
+    }
+    out
+}
+
+/// What the next build has to know of where the files of `p` lead, which did as `source` says before. `old` is what the last one knew.
+pub fn Onward.led(o: Onward, p: Program, source: LedBefore, old: Led) -> Led {
+    let out = Led {}
+    let sources = set_of(p.order)
+    let lacks_some = p.order.any({ i => o.lacks(old, p.ast.files[i].path) })
+    let there: Set<str> = Set.new()
+    for i in 0..p.ast.files.len() {
+        let path = p.ast.files[i].path.clone()
+        let _ = there.insert(path.clone())
+        if o.lacks(old, path) || lacks_some && !sources.contains(i) && old.by.contains(path) {
+            out.keep(old, path)
+            continue
+        }
+        if source.leads_so(p, i) { continue }
+        out.put(path, [p.ast.files[at].path.clone() for at in p.ways.to[i]])
+    }
+    let n: u64 = 0
+    while n < out.names.len() {
+        let path = out.names[n].clone()
+        if !there.contains(path) && !out.by.contains(path) { out.keep(old, path) }
+        n += 1
+    }
+    out
+}

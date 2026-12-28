@@ -4,21 +4,16 @@ namespace check
 // Why a type does not fit another, in TypeScript's words. This follows the reporting half of
 // its `checkTypeRelatedTo`: only a pair that is known not to fit is looked at.
 
-/// A step from a pair to the one inside it that does not fit.
-priv enum Step {
-    Field { name: str }
-    /// What a call returns. `bare`: neither side takes arguments.
-    Returned { given: str, wanted: str, bare: bool, built: bool }
-    Place { from: u64, to: u64 }
-    Places { from: u64, last: u64, to: u64 }
+/// One message. `name` is the path in a message about what is inside a property.
+priv struct Remark {
+    code: u32
+    text: str
+    name: str = ""
 }
 
-/// The messages so far, from the innermost, and those still to be merged into one.
+/// The messages so far, from the innermost.
 struct Say {
-    lines: Vec<(u32, str)> = []
-    steps: Vec<Step> = []
-    /// The pair whose own message was left out because of what is inside it.
-    skipped: Option<(u32, u32)> = .None
+    lines: Vec<Remark> = []
     /// How many of the next pairs leave their own message out.
     hide: u64 = 0
     depth: u64 = 0
@@ -70,7 +65,7 @@ pub fn Checker.explain_compared(mut c: Checker, a: syntax.Ast, from: u32, to: u3
 pub fn Checker.explain_member(mut c: Checker, a: syntax.Ast, from: u32, to: u32, name: str, have: u32, want: u32, code: u32) -> (u32, str) {
     let say = Say {}
     c.tell(a, mut say, have, want, 2322)
-    say.step(.Field(name.clone()))
+    say.inside(name)
     c.tell_pair(a, mut say, from, to, code)
     c.told(a, mut say, from, to)
 }
@@ -79,7 +74,7 @@ pub fn Checker.explain_member(mut c: Checker, a: syntax.Ast, from: u32, to: u32,
 pub fn Checker.explain_property(mut c: Checker, a: syntax.Ast, name: str, have: u32, want: u32, whole: bool) -> str {
     let say = Say { whole }
     c.tell(a, mut say, have, want, 2322)
-    say.step(.Field(name.clone()))
+    say.inside(name)
     c.told(a, mut say, have, want).1
 }
 
@@ -89,81 +84,65 @@ priv fn Checker.told(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to:
         c.give_up(from, to)
         return c.endless_text(a, from, to)
     }
-    c.merge_steps(a, mut say)
-    let n = say.lines.len()
+    // What marks a return type is never shown.
+    let lines = [line.clone() for line in say.lines if !is_mark_of_return(line.code)]
+    let n = lines.len()
     if n == 0 { return (2322, "Type '${c.shown_near(a, from)}' is not assignable to type '${c.shown_near(a, to)}'.") }
     let out = ""
     let indent = ""
     for i in 0..n {
         if i > 0 { out.push("\n$indent") }
-        out.push(say.lines[n - 1 - i].1)
+        out.push(lines[n - 1 - i].text)
         indent.push("  ")
     }
-    (say.lines[n - 1].0, out)
+    (lines[n - 1].code, out)
 }
 
 /// Adds a message around those there are.
 fn Checker.add_line(mut c: Checker, a: syntax.Ast, mut say: Say, code: u32, move text: str) {
-    c.merge_steps(a, mut say)
-    say.lines.push((code, text))
+    say.lines.push(Remark { code, text })
 }
 
-/// Notes a step that goes into one message with those around it.
-priv fn Say.step(mut say: Say, move s: Step) {
-    say.hide += 1
-    say.skipped = .None
-    say.steps.push(s)
-}
-
-/// Turns the steps noted so far into one message: `The types of 'a.b' are incompatible`.
-priv fn Checker.merge_steps(mut c: Checker, a: syntax.Ast, mut say: Say) {
-    if say.steps.len() == 0 { return }
-    let steps = std.mem.take(mut say.steps)
-    let skipped = say.skipped
-    say.skipped = .None
-    if steps.len() == 1 {
-        match steps[0] {
-            .Field(name) => say.lines.push((2326, "Types of property '$name' are incompatible."))
-            .Places { from, last, to } => say.lines.push((2627, "Type at positions $from through $last in source is not compatible with type at position $to in target."))
-            .Place { from, to } => say.lines.push((2626, "Type at position $from in source is not compatible with type at position $to in target."))
-            .Returned { .. } => {}
+/// Adds the message around those there are: they are about the property `name`. It goes into one with that of a property, or of what a
+/// call returns, right inside of it: `The types of 'a.b' are incompatible`. This is TypeScript 7's `reportError`.
+priv fn Say.inside(mut say: Say, name: str) {
+    let n = say.lines.len()
+    let code: u32 = 2326
+    let path = name.clone()
+    if n > 1 {
+        let dots = say.lines[n - 2].code
+        if is_mark_of_return(dots) {
+            path = "${if dots is 2203 | 2205 { "new " } else { "" }}${as_path(name)}(${if dots is 2204 | 2205 { "" } else { "..." }})"
+            code = 2201
+            say.lines.truncate(n - 2)
+            n -= 2
         }
-    } else {
-        let path = ""
-        let others: Vec<(u32, str)> = []
-        for n in 0..steps.len() {
-            match steps[steps.len() - 1 - n] {
-                .Field(name) => {
-                    if path.starts_with("new ") { path = "($path)" }
-                    if path == "" {
-                        path = name.clone()
-                    } else if is_plain_name(name) {
-                        path.push(".$name")
-                    } else {
-                        path.push(if name.starts_with("[") { name.clone() } else { "[$name]" })
-                    }
-                }
-                .Returned { given, wanted, bare, built } => {
-                    if path == "" {
-                        others.push(if built { (2203, "Construct signature return types '$given' and '$wanted' are incompatible.") } else { (2202, "Call signature return types '$given' and '$wanted' are incompatible.") })
-                    } else {
-                        path = "${if built { "new " } else { "" }}$path(${if bare { "" } else { "..." }})"
-                    }
-                }
-                .Places { from, last, to } => others.push((2627, "Type at positions $from through $last in source is not compatible with type at position $to in target."))
-                .Place { from, to } => others.push((2626, "Type at position $from in source is not compatible with type at position $to in target."))
-            }
-        }
-        // Those from further in come first.
-        let count = others.len()
-        if path != "" {
-            say.lines.push(if path.ends_with(")") { (2201, "The types returned by '$path' are incompatible between these types.") } else { (2200, "The types of '$path' are incompatible between these types.") })
-        } else if count > 0 {
-            count -= 1
-        }
-        for n in 0..count { say.lines.push(others[count - 1 - n].clone()) }
     }
-    if skipped is .Some(pair) { c.tell_pair(a, mut say, pair.0, pair.1, 2322) }
+    if n > 1 && say.lines[n - 2].code is 2326 | 2200 | 2201 {
+        path = joined_path(as_path(path), as_path(say.lines[n - 2].name))
+        if code == 2326 { code = 2200 }
+        say.lines.truncate(n - 2)
+    }
+    let text = match code {
+        2326 => "Types of property '$path' are incompatible."
+        2200 => "The types of '$path' are incompatible between these types."
+        _ => "The types returned by '$path' are incompatible between these types."
+    }
+    say.lines.push(Remark { code, text: move text, name: move path })
+}
+
+/// Whether `code` marks what a call or a `new` returns, with arguments or without: TypeScript has a message for it that it never shows.
+priv fn is_mark_of_return(code: u32) -> bool { code is 2202 | 2203 | 2204 | 2205 }
+
+/// `name` in a path: one in quotes stands in brackets.
+priv fn as_path(name: str) -> str { if name.starts_with("\"") || name.starts_with("'") || name.starts_with("`") { "[$name]" } else { name.clone() } }
+
+/// The path to `tail` in `head`, inside of what is called there.
+priv fn joined_path(head: str, tail: str) -> str {
+    let from: str = if head.starts_with("new ") { "($head)" } else { head.clone() }
+    let at: u64 = 0
+    while tail[at..].starts_with("(") || tail[at..].starts_with("new ") { at += if tail[at..].starts_with("(") { 1 } else { 4 } }
+    "${tail[0..at]}$from${if tail[at..].starts_with("[") { "" } else { "." }}${tail[at..]}"
 }
 
 pub fn is_plain_name(name: str) -> bool {
@@ -225,9 +204,7 @@ fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wanted:
         // A literal says something that no member of the union takes.
         if !part && c.is_fresh(from) && c.excess_in(a, .Assign, from, to) is .Some((p, .Some(wanted))) {
             c.tell(a, mut say, c.read_type(p), wanted, 2322)
-            say.step(.Field(c.said_name(a, p)))
-            // The pair has its own message all the same.
-            say.hide -= 1
+            say.inside(c.said_name(a, p))
         } else {
             c.tell_inside(a, mut say, c.compared_base(a, from), c.compared_base(a, to))
         }
@@ -240,10 +217,7 @@ fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wanted:
         quiet = true
     }
     if c.is_object_type(from) && !c.t.is_primitive(to) { c.add_line(a, mut say, 2696, "The 'Object' type is assignable to very few other types. Did you mean to use the 'any' type instead?") }
-    if code == 2322 && quiet {
-        say.skipped = .Some((from, told))
-        return
-    }
+    if code == 2322 && quiet { return }
     c.tell_pair(a, mut say, from, told, code)
 }
 
@@ -302,7 +276,7 @@ priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
     if inexact { return c.add_line(a, mut say, 2375, "Type '$given' is not assignable to type '$wanted'$EXACT types of the target's properties.") }
     if c.t.kinds[from] is .StrLit { value, .. } && c.t.is_union(to) {
         let names: Vec<str> = []
-        for p in c.t.parts(to) {
+        for p in c.sorted_parts(a, to) {
             if c.t.kinds[p] is .StrLit { value: other, .. } { names.push(other.clone()) }
         }
         if nearest(value, names) is .Some(near) { return c.add_line(a, mut say, 2820, "Type '$given' is not assignable to type '$wanted'. Did you mean '\"$near\"'?") }
@@ -316,18 +290,18 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
     let to = c.simplest_place(a, wanted)
     let source = c.t.kinds[from].clone()
     let target = c.t.kinds[to].clone()
-    if source is .Any | .Unknown | .Never || to == UNKNOWN { return }
+    if source is .Any | .Never || (source is .Unknown && !(target is .Inter(_))) || to == UNKNOWN { return }
     c.tell_enums(a, mut say, from, to)
-    if source is .Union(items) {
+    if source is .Union(_) {
         // `boolean` and enums count as one type.
         if from == BOOL || c.is_enum_type(from) { return }
         if c.r.told == Rel.Compare {
             // None of them does, and the last is told of.
-            let all = c.in_order_shown(items)
+            let all = c.sorted_parts(a, from)
             return c.tell(a, mut say, all[all.len() - 1], to, 2322)
         }
         // The first that does not fit is the one to look at.
-        return c.tell_member(a, mut say, from, c.in_order_shown(items), to)
+        return c.tell_member(a, mut say, from, c.sorted_parts(a, from), to)
     }
     if target is .Inter(items) && source is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } | .Tpl { .. } | .Casing { .. } {
         // Against the part it does not fit, and then by its bound against all of them.
@@ -375,7 +349,7 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
     if target is .Keyof(of) {
         // By what the type is bounded by, whose keys are listed one by one.
         if source is .Keyof(_) { return }
-        if c.t.kinds[of] is .Union(items) { return c.tell(a, mut say, from, c.shared_keys(a, items.clone()), 2322) }
+        if c.t.is_union(of) { return c.tell(a, mut say, from, c.shared_keys(a, of), 2322) }
         if c.limit_of(a, of) is .Some(limit) && limit != of && limit != UNKNOWN {
             // `S extends { [K in keyof S]: string }` has the keys of `S`.
             let keys = c.keyof_now(a, limit)
@@ -460,25 +434,6 @@ pub fn Checker.is_enum_type(c: Checker, ty: u32) -> bool {
     c.t.enums.lookup(owner) is .Some(whole) && whole == ty
 }
 
-/// A union's members with `undefined` first and `void` after what is primitive, as TypeScript
-/// keeps them.
-priv fn Checker.in_order_shown(c: Checker, items: Vec<u32>) -> Vec<u32> {
-    let out = [i for i in items if is_undefined(i)]
-    let owed = items.contains(VOID)
-    for i in items {
-        if i == VOID { continue }
-        if owed && i > SYMBOL {
-            out.push(VOID)
-            owed = false
-        }
-        // `false` was made before `true`.
-        if i == TRUE && items.contains(FALSE) { out.push(FALSE) }
-        if !is_undefined(i) && !out.contains(i) { out.push(i) }
-    }
-    if owed { out.push(VOID) }
-    out
-}
-
 pub fn Checker.tell_parts(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, source: Kind, to: u32, target: Kind) {
     if source is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && args.len() > 0 {
         let how = c.variances_of(a, sym)
@@ -518,17 +473,17 @@ pub fn Checker.tell_parts(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
                 continue
             }
             c.tell(a, mut say, given, wanted, 2322)
-            return say.step(.Field(c.said_name(a, p)))
+            return say.inside(c.said_name(a, p))
         }
         if mine.opt && !p.opt && c.r.told != Rel.Compare { return c.add_line(a, mut say, 2327, "Property '${c.said_name(a, p)}' is optional in type '${c.shown_near(a, from)}' but required in type '${c.shown_near(a, to)}'.") }
     }
     if c.tell_calls(a, mut say, from, to, c.calls_of(a, from), c.calls_of(a, to), false) { return }
     if c.tell_calls(a, mut say, from, to, c.news_of(a, from), c.news_of(a, to), true) { return }
-    let lines = say.lines.len() + say.steps.len()
+    let lines = say.lines.len()
     c.tell_index(a, mut say, from, to)
-    if back is .Some(it) && say.lines.len() + say.steps.len() == lines {
+    if back is .Some(it) && say.lines.len() == lines {
         c.tell(a, mut say, it.0, it.1, 2322)
-        say.step(.Field(it.2.clone()))
+        say.inside(it.2)
     }
 }
 
@@ -595,7 +550,6 @@ priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     let missing: Vec<str> = []
     let last: Option<Prop> = .None
     let is_class = c.t.kinds[from] is .ClassOf { .. }
-    if c.t.kinds[to] is .ClassOf { .. } && !is_class && c.function_prop(a, from, "prototype") is .None { missing.push("prototype") }
     for p in c.all_props(a, to) {
         if is_static(a, p.decl) && is_private_member(a, p.decl) { continue }
         if !p.opt && c.function_prop(a, from, p.name) is .None {
@@ -603,6 +557,8 @@ priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
             last = .Some(p.clone())
         }
     }
+    // No declaration has it, so it is the last.
+    if c.t.kinds[to] is .ClassOf { .. } && !is_class && c.function_prop(a, from, "prototype") is .None { missing.push("prototype") }
     if missing.len() == 0 { return false }
     let called = c.calls_of(a, from).len() > 0
     let built = c.news_of(a, from).len() > 0
@@ -676,30 +632,11 @@ priv fn Checker.tell_calls(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
             c.add_line(a, mut say, 2658, "Type '${c.shown_near(a, from)}' provides no match for the signature '${c.shown_sig(a, want, built)}'.")
         } else {
             c.tell_sig(a, mut say, given[0], target, built, false, false)
-            if lone && built && c.is_unnamed(from) && c.is_unnamed(to) && (is_from_ctor(a, c.t.sigs[haves[0]].node) || is_from_ctor(a, c.t.sigs[want].node)) {
-                // Settles what the two show.
-                let _ = c.shown_sig(a, haves[0], true)
-                let _ = c.shown_sig(a, want, true)
-                c.add_line(a, mut say, 2322, "Type '${c.t.show_new(haves[0])}' is not assignable to type '${c.t.show_new(want)}'.")
-                c.add_line(a, mut say, 2419, "Types of construct signatures are incompatible.")
-            }
         }
         return true
     }
     false
 }
-
-/// Whether `ty` is a class itself or an object type that is written out, not an interface or an instance.
-priv fn Checker.is_unnamed(c: Checker, ty: u32) -> bool {
-    match c.t.kinds[ty] {
-        .ClassOf { .. } | .Object(_) => true
-        .Ref { sym, .. } => c.b.syms[sym].kind is .Alias
-        _ => false
-    }
-}
-
-/// Whether a signature whose node is `node` comes from a constructor that is written.
-priv fn is_from_ctor(a: syntax.Ast, node: u32) -> bool { a.nodes[node].data is .Func { .. } && a.nodes[a.parent(node)].data is .Ctor { .. } }
 
 priv fn access_word(access: syntax.Access) -> str {
     match access {
@@ -769,7 +706,8 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
     let wanted = c.ret_of(a, want)
     let given = c.ret_of(a, mine)
     c.tell(a, mut say, given, wanted, 2322)
-    say.step(.Returned { given: c.shown_near(a, given), wanted: c.shown_near(a, wanted), bare: c.t.sigs[want].params.len() == 0 && c.t.sigs[have].params.len() == 0, built })
+    let bare = c.t.sigs[want].params.len() == 0 && c.t.sigs[have].params.len() == 0
+    say.lines.push(Remark { code: if bare { if built { 2205 } else { 2204 } } else if built { 2203 } else { 2202 }, text: "" })
 }
 
 /// Says why what `mine` vouches for is not what `want` does.
@@ -910,7 +848,11 @@ priv fn Checker.tell_tuple(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
         c.tell(a, mut say, given, wants, 2322)
         if n > 1 || m > 1 {
             let last = n - std.num.min(n, back + 1)
-            say.step(if open && i >= front && after >= back && front != last { Step.Places { from: front, last, to: j } } else { Step.Place { from: i, to: j } })
+            if open && i >= front && after >= back && front != last {
+                c.add_line(a, mut say, 2627, "Type at positions $front through $last in source is not compatible with type at position $j in target.")
+            } else {
+                c.add_line(a, mut say, 2626, "Type at position $i in source is not compatible with type at position $j in target.")
+            }
         }
         return
     }

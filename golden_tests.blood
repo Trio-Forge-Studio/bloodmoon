@@ -76,7 +76,8 @@ fn first_change(ours: str, theirs: str) -> str {
 ///
 /// A case that Bloodmoon gets wrong says so in a comment at its end, which must be true:
 /// `// missed: why` when only one of the two refuses it, `// differs: why` when both do but
-/// for different reasons or places, and `// wording: why` when only a message differs.
+/// for different reasons or places, and `// wording: why` when only a message differs. `// unanswered: why` is for one on which
+/// TypeScript 7.1.2 stops: its answer stays that of 5.9.3.
 test "the same cases are refused, for the same reasons: part 1 of 16" {
     provide { std.sys.Host } { assert misjudged(0)? == 0 }
 }
@@ -209,11 +210,12 @@ priv fn misjudged(part: u64) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { 
     wrong
 }
 
-/// A case and what its comment says of it: `same` without one.
+/// A case and what its comment says of it: `same` without one. `unanswered` says that TypeScript 7.1.2 stops at the case, and
+/// that its answer is that of 5.9.3, to which Bloodmoon is held all the same.
 priv fn split_mark(line: str) -> (str, str) {
-    for mark in ["missed", "differs", "wording"] {
+    for mark in ["missed", "differs", "wording", "unanswered"] {
         let at = line.find(" // $mark: ") ?? line.len()
-        if at < line.len() { return (line[0..at].clone(), mark.clone()) }
+        if at < line.len() { return (line[0..at].clone(), if mark == "unanswered" { "same" } else { mark.clone() }) }
     }
     (line.clone(), "same")
 }
@@ -405,5 +407,46 @@ test "declarations match TypeScript byte for byte" {
         }
         assert seen > 0
         assert wrong == 0
+    }
+}
+
+/// What TypeScript 5.9.3 writes for these does not say what it should: it leaves out parentheses, or names
+/// a type parameter that nothing declares there. TypeScript 7.1.2 has the same parentheses as here, but for
+/// the two type guards at the end, and still leaves the `T` in the four before those.
+test "an infer with a bound reads back as what it was" {
+    provide { std.sys.Host } {
+        let cases: Vec<(str, str)> = [
+            ("{ (): infer R extends string }", "() => (infer R extends string)"),
+            ("{ new (): infer R extends string }", "new () => (infer R extends string)"),
+            ("{ (x: T): infer R extends string }", "(x: U) => (infer R extends string)"),
+            ("{ (x: T): infer R extends T }", "(x: U) => (infer R extends U)"),
+            ("{ (): () => infer R extends string }", "() => () => (infer R extends string)"),
+            ("(infer R extends string) | T[]", "(infer R extends string) | U[]"),
+            ("[(infer R extends string) | T[]]", "[(infer R extends string) | U[]]"),
+            ("(infer R extends string) & Box<1>", "(infer R extends string) & Box<1>"),
+            ("[(infer R extends string)?]", "[((infer R extends string) | undefined)?]"),
+            ("[infer R extends (T extends string ? 1 : 2)]", "[infer R extends (U extends string ? 1 : 2)]"),
+            ("infer R extends T", "infer R extends U"),
+            ("[infer R extends keyof T]", "[infer R extends keyof U]"),
+            ("Box<infer R extends T[]>", "Box<infer R extends U[]>"),
+            ("(x: T | string) => x is (infer R extends string)", "(x: string | U) => x is (infer R extends string)"),
+            ("{ (x: unknown): x is infer R extends string }", "(x: unknown) => x is (infer R extends string)"),
+        ]
+        let source = "declare class Box<T> { value: T; }\n"
+        for i in 0..cases.len() {
+            source.push("declare function f$i<T>(x: T): T extends ${cases[i].0} ? R : \"none\";\nexport const c$i = <U>(x: U) => f$i(x);\n")
+        }
+        let text = match declarations_of(installed()?, "a.ts", source) {
+            .Ok(text) => text
+            .Err(why) => {
+                std.sys.Stdio.eprintln(why)
+                ""
+            }
+        }
+        for i in 0..cases.len() {
+            let wanted = "export declare const c$i: <U>(x: U) => U extends ${cases[i].1} ? R : \"none\";\n"
+            if !text.contains(wanted) { std.sys.Stdio.eprintln("wanted: $wanted\nin:\n$text") }
+            assert text.contains(wanted)
+        }
     }
 }

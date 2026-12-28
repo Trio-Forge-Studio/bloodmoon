@@ -33,7 +33,7 @@ print(<p><b></b>);
 print(<p><b></p></b>);
 print(<><b></>);
 print(<>a);
-print(<>a</p>);
+print(<>a</p>); // differs: as TypeScript 7.1 judges it
 print(<p>a > b</p>);
 print(<p>a } b</p>);
 print(<p>{1</p>);
@@ -56,7 +56,7 @@ print(<A<number> />);
 print(<A<> />);
 print(<A x x />);
 print(<p x={1} y={2} x={3} />);
-const f = <T>(x: T) => x;
+const f = <T>(x: T) => x; // differs: as TypeScript 7.1 judges it
 const g = <T,>(x: T) => x;
 const h = <number>1; // differs: the message or its place
 print(<p>⏎	<b>⏎</p>);⏎let b = 1;

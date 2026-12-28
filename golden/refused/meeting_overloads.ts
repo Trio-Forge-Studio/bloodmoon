@@ -13,10 +13,10 @@ declare const twice: T;
 declare const f: { (v: unknown): number } & { (v: unknown): string };
 // ---
 both.on<[string]>("a", (who, id) => { print(who.size()); });
-both.on<[string]>("a", (who, id, more) => { print(who); });
+both.on<[string]>("a", (who, id, more) => { print(who); }); // wording: as TypeScript 7.1 says it
 turned.on<[string]>("a", (id) => { print(id.Name); });
 turned.on<[string]>("a", (who, id) => { print(who); });
-both.on<[string]>(1, (who) => {});
+both.on<[string]>(1, (who) => {}); // wording: as TypeScript 7.1 says it
 const x: string = both.pick(1);
 const x: number = turned.pick(1);
 const x: string = own(1);

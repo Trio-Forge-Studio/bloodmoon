@@ -1,5 +1,6 @@
-// What stock roblox-ts says about each of some files, compiled on its own.
-//   node oracle/diagnose.mjs FILE.ts...   prints it
+// What is said about each of some files, compiled on its own.
+//   node oracle/diagnose.mjs FILE.ts...   prints what the judge says (`oracle-7/judge.mjs`): TypeScript 7.1.2, or else roblox-ts
+// What stock roblox-ts alone says, on the TypeScript that runs with it (6.0.3 under `oracle-7/stock.cjs`):
 //   diagnose({ "a.ts": text })            answers { "a.ts": [{ start, length, code, text }] }
 //   diagnose({ "a.ts": text }, written)   also puts the Luau of those it takes in the object `written`
 //
@@ -63,7 +64,7 @@ export function diagnose(files, written) {
 			} catch (error) {
 				// A few programs crash roblox-ts, which is a refusal too.
 				DiagnosticService.flush();
-				out[name].push({ start: 0, length: 0, code: "crash", text: error.message.split("\n")[0] });
+				out[name].push({ start: 0, length: 0, code: "crash", text: String(error.message ?? error).split("\n")[0] });
 				continue;
 			}
 			for (const d of diagnostics) {
@@ -96,7 +97,8 @@ export function diagnose(files, written) {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
 	const files = {};
 	for (const f of process.argv.slice(2)) files[path.basename(f)] = fs.readFileSync(f, "utf8");
-	const said = diagnose(files);
+	const { verdicts } = globalThis.stockOnSix ? {} : await import("../oracle-7/judge.mjs");
+	const said = verdicts ? await verdicts(files) : diagnose(files);
 	for (const name in said) {
 		for (const { start, length, code, text } of said[name]) {
 			const line = files[name].slice(0, start).split("\n");

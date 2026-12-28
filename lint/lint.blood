@@ -2,13 +2,23 @@ namespace lint
 
 /// What the rules of `config` find in file `file`, in the order ESLint lists it: by place. What a
 /// comment silences is left out. `c` has checked the file, if it is a module.
-pub fn file(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> Vec<Finding> { looked_over(a, mut c, file, config, a.files[file].origin == syntax.Origin.Module) }
+pub fn file(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> Vec<Finding> {
+    let docs = Docs {}
+    one_of_many(a, mut c, file, config, mut docs)
+}
+
+/// [[file]] for one of several files that `c` has checked. `docs` keeps from one to the next what was read of comments, and is new with
+/// each checker.
+pub fn one_of_many(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config, mut docs: Docs) -> Vec<Finding> { looked_over(a, mut c, file, config, a.files[file].origin == syntax.Origin.Module, mut docs) }
 
 /// [[file]] without the rules that ask for types. `c` only has to know the names of the file, so that an editor can
 /// ask after each key.
-pub fn file_alone(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> Vec<Finding> { looked_over(a, mut c, file, config, false) }
+pub fn file_alone(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> Vec<Finding> {
+    let docs = Docs {}
+    looked_over(a, mut c, file, config, false, mut docs)
+}
 
-priv fn looked_over(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config, checked: bool) -> Vec<Finding> {
+priv fn looked_over(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config, checked: bool, mut docs: Docs) -> Vec<Finding> {
     let said = directives_of(a, file)
     // Where a comment silences all, ESLint may have something there that is off here, or that is not looked for:
     // those rules look too, and nobody hears of what they find.
@@ -27,7 +37,7 @@ priv fn looked_over(a: syntax.Ast, mut c: check.Checker, file: u64, config: Conf
     let twice = [r.rule.about().twice for r in rules]
     let narrow = [i for i in 0..rules.len() if rules[i].rule.about().also_narrow]
     let some_late = late.contains(true) || twice.contains(true)
-    let l = Look { file, checked, rules: move rules, scopes: config.scopes.clone(), optimized_loops: config.optimized_loops, home: config.homes.lookup(a.files[file].path) ?? [], is_whole: config.is_whole, on_server: config.on_server.contains(a.files[file].path) }
+    let l = Look { file, checked, rules: move rules, scopes: config.scopes.clone(), optimized_loops: config.optimized_loops, home: config.homes.lookup(a.files[file].path) ?? [], is_whole: config.is_whole, dir: config.dir.clone(), on_server: config.on_server.contains(a.files[file].path), docs: std.mem.replace(mut docs, Docs {}) }
     // Rules look at each node before those inside it, as ESLint walks, and the late ones after them:
     // then the node is here a second time.
     let left: Vec<(u32, bool)> = [(a.files[file].root, false)]
@@ -58,6 +68,7 @@ priv fn looked_over(a: syntax.Ast, mut c: check.Checker, file: u64, config: Conf
         kids.reverse()
         for kid in kids { left.push((kid, false)) }
     }
+    docs = std.mem.replace(mut l.docs, Docs {})
     let text = a.files[file].text
     // A comment can silence what is wrong with another.
     let found = [Finding { start: w.0, end: w.1, name: "eslint", level: .Error, text: w.2.clone() } for w in said.wrong]

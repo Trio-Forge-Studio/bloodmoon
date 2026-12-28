@@ -39,20 +39,20 @@ local seen = {
 for name, value in pairs(seen) do
 	print(name, value)
 end
-print((describe({ "packed", { "object", { { "target", { "blob" } }, { "critical", { "u8" } }, { "amount", { "u16" } }, { "toolID", { "u12" } }, { "humanoid", { "blob" } }, { "owner", { "blob" } } } } })))
-print((describe({ "packed", { "object", { { "target", { "blob" } }, { "critical", { "u8" } }, { "amount", { "u16" } }, { "toolID", { "u12" } }, { "humanoid", { "blob" } }, { "owner", { "blob" } }, { "player", { "blob" } }, { "tick", { "u16" } } } } })))
-print((describe({ "packed", { "object", { { "owner", { "blob" } }, { "player", { "blob" } }, { "tick", { "u16" } }, { "parent", { "blob" } }, { "slot", { "u8" } }, { "model", { "blob" } }, { "cost", { "u16" } }, { "angle", { "u8" } } } } })))
-print((describe({ "packed", { "union", { { "object", { { "parent", { "blob" } }, { "slot", { "u8" } }, { "model", { "blob" } }, { "cost", { "u16" } } } }, { "object", { { "humanoid", { "blob" } }, { "amount", { "u8" } }, { "by", { "optional", { "blob" } } }, { "at", { "f32" } } } } } } })))
-print((describe({ "packed", { "object", { { "slot", { "u8" } }, { "what", { "union", { { "object", { { "humanoid", { "blob" } }, { "amount", { "u8" } }, { "by", { "optional", { "blob" } } }, { "at", { "f32" } } } }, { "object", { { "player", { "blob" } }, { "tick", { "u16" } }, { "parent", { "blob" } }, { "slot", { "u8" } }, { "model", { "blob" } }, { "cost", { "u16" } } } } } } }, { "tool", { "blob" } } } } })))
-print((describe({ "packed", { "object", { { "target", { "blob" } }, { "amount", { "u16" } }, { "toolID", { "u12" } }, { "humanoid", { "blob" } }, { "owner", { "blob" } }, { "model", { "blob" } }, { "cost", { "u16" } } } } })))
+print((describe({ "packed", { "object", { { "amount", { "u16" } }, { "critical", { "u8" } }, { "humanoid", { "blob" } }, { "owner", { "blob" } }, { "target", { "blob" } }, { "toolID", { "u12" } } } } })))
+print((describe({ "packed", { "object", { { "amount", { "u16" } }, { "critical", { "u8" } }, { "humanoid", { "blob" } }, { "owner", { "blob" } }, { "player", { "blob" } }, { "target", { "blob" } }, { "tick", { "u16" } }, { "toolID", { "u12" } } } } })))
+print((describe({ "packed", { "object", { { "angle", { "u8" } }, { "cost", { "u16" } }, { "model", { "blob" } }, { "owner", { "blob" } }, { "parent", { "blob" } }, { "player", { "blob" } }, { "slot", { "u8" } }, { "tick", { "u16" } } } } })))
+print((describe({ "packed", { "union", { { "object", { { "amount", { "u8" } }, { "at", { "f32" } }, { "by", { "optional", { "blob" } } }, { "humanoid", { "blob" } } } }, { "object", { { "cost", { "u16" } }, { "model", { "blob" } }, { "parent", { "blob" } }, { "slot", { "u8" } } } } } } })))
+print((describe({ "packed", { "object", { { "slot", { "u8" } }, { "tool", { "blob" } }, { "what", { "union", { { "object", { { "amount", { "u8" } }, { "at", { "f32" } }, { "by", { "optional", { "blob" } } }, { "humanoid", { "blob" } } } }, { "object", { { "cost", { "u16" } }, { "model", { "blob" } }, { "parent", { "blob" } }, { "player", { "blob" } }, { "slot", { "u8" } }, { "tick", { "u16" } } } } } } } } } })))
+print((describe({ "packed", { "object", { { "amount", { "u16" } }, { "cost", { "u16" } }, { "humanoid", { "blob" } }, { "model", { "blob" } }, { "owner", { "blob" } }, { "target", { "blob" } }, { "toolID", { "u12" } } } } })))
 -- What the messages of a game look like to a library: all of them in one type.
 -- @metadata macro
 local function messages(meta)
 	return meta
 end
 print((messages({
-	damage = { "packed", { "object", { { "toolID", { "u12" } }, { "humanoid", { "blob" } } } } },
-	swap = { "packed", { "object", { { "target", { "blob" } }, { "owner", { "blob" } }, { "slot", { "u8" } }, { "amount", { "u8" } } } } },
-	place = { "packed", { "object", { { "parent", { "blob" } }, { "slot", { "u8" } }, { "model", { "blob" } }, { "cost", { "u16" } } } } },
+	damage = { "packed", { "object", { { "humanoid", { "blob" } }, { "toolID", { "u12" } } } } },
+	swap = { "packed", { "object", { { "amount", { "u8" } }, { "owner", { "blob" } }, { "slot", { "u8" } }, { "target", { "blob" } } } } },
+	place = { "packed", { "object", { { "cost", { "u16" } }, { "model", { "blob" } }, { "parent", { "blob" } }, { "slot", { "u8" } } } } },
 })))
 return nil

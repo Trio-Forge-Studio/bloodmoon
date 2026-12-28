@@ -52,10 +52,10 @@ two(1, 2, 3);
 gap(1, 2);
 many("e");
 many(1);
-shape({ z: 1 });
-shape({ x: "a" });
-shape({});
-named({});
+shape({ z: 1 }); // wording: as TypeScript 7.1 says it
+shape({ x: "a" }); // wording: as TypeScript 7.1 says it
+shape({}); // wording: as TypeScript 7.1 says it
+named({}); // differs: as TypeScript 7.1 judges it
 named({ id: "a" });
 named<{ id: number }>({ id: "a" });
 named<string>("a");
@@ -89,7 +89,7 @@ new Made("a");
 new Made(1, 2);
 new Made(1).run();
 new Made(1).run(1);
-new Lots(true);
+new Lots(true); // wording: as TypeScript 7.1 says it
 new Lots();
 new text();
 new one(1);

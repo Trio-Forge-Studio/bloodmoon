@@ -4,6 +4,9 @@
 local copy = require("./copy")
 local missing = require("./missing")
 
+-- An UnreliableRemoteEvent drops what has more bytes.
+local MOST = 1000
+
 -- parts: instances, clock, is_server, is_client, local_player()
 return function(parts: any)
 	local instances, clock = parts.instances, parts.clock
@@ -35,7 +38,7 @@ return function(parts: any)
 	end
 
 	-- Calls it, waiting until there is one, as Roblox does.
-	local function invoke(object: any, name: string, far: boolean, ...: any): ...any
+	local function invoke(object: any, name: string, there: copy.Way, back: copy.Way, ...: any): ...any
 		local kept = instances.kept(object)
 		while kept[name] == nil do
 			kept.waiting = kept.waiting or {}
@@ -43,7 +46,7 @@ return function(parts: any)
 			clock.sleeps(`{object:GetFullName()}.{name} to be set`)
 			coroutine.yield()
 		end
-		return copy.values(far, kept[name](copy.values(far, ...)))
+		return copy.values(back, kept[name](copy.values(there, ...)))
 	end
 
 	-- Bindables ---------------------------------------------------------------------------------------------------
@@ -58,7 +61,7 @@ return function(parts: any)
 		methods = {
 			Fire = function(self: any, ...: any)
 				self_of(self, "BindableEvent", "Fire")
-				instances.fire(self, "Event", copy.values(false, ...))
+				instances.fire(self, "Event", copy.values("near", ...))
 			end,
 		},
 	})
@@ -66,7 +69,7 @@ return function(parts: any)
 		methods = {
 			Invoke = function(self: any, ...: any): ...any
 				self_of(self, "BindableFunction", "Invoke")
-				return invoke(self, "OnInvoke", false, ...)
+				return invoke(self, "OnInvoke", "near", "near", ...)
 			end,
 		},
 		callback = { OnInvoke = set_callback("OnInvoke") },
@@ -88,14 +91,25 @@ return function(parts: any)
 
 	-- What comes before anybody listens is kept, and given to the first who does.
 	local function send(object: any, event: string, ...: any)
+		local way: copy.Way = if event == "OnClientEvent" then "client" else "far"
+		local given = table.pack(copy.values(way, ...))
+		if instances.is_a(object, "UnreliableRemoteEvent") then
+			local size = 0
+			for at = 1, given.n do
+				size += copy.least_size(given[at])
+			end
+			if size > MOST then
+				return
+			end
+		end
 		local found = instances.event(object, event)
 		if instances.listeners(found) > 0 then
-			instances.fire(object, event, copy.values(true, ...))
+			instances.fire(object, event, table.unpack(given, 1, given.n))
 			return
 		end
 		local kept = instances.kept(object)
 		kept[event] = kept[event] or {}
-		table.insert(kept[event], table.pack(copy.values(true, ...)))
+		table.insert(kept[event], given)
 	end
 
 	local function opened(event: string)
@@ -163,7 +177,7 @@ return function(parts: any)
 				if not is_server then
 					unanswered(self, "InvokeServer")
 				end
-				return invoke(self, "OnServerInvoke", true, parts.local_player(), ...)
+				return invoke(self, "OnServerInvoke", "far", "client", parts.local_player(), ...)
 			end,
 			InvokeClient = function(self: any, player: any, ...: any): ...any
 				self_of(self, "RemoteFunction", "InvokeClient")
@@ -172,7 +186,7 @@ return function(parts: any)
 				if not (is_client and player == parts.local_player()) then
 					unanswered(self, "InvokeClient")
 				end
-				return invoke(self, "OnClientInvoke", true, ...)
+				return invoke(self, "OnClientInvoke", "client", "far", ...)
 			end,
 		},
 		callback = {

@@ -80,19 +80,19 @@ interface B { readonly x: number } interface B { x: number }
 interface B { x?: number } interface B { x?: number }
 interface B { readonly x: number } interface B { x: string }
 interface B { x: number } interface B { x(): void }
-interface B { x(): void } interface B { x: () => void }
-interface B { x(): void } interface B { x: number }
+interface B { x(): void } interface B { x: () => void } // missed: TypeScript 7.1 refuses it
+interface B { x(): void } interface B { x: number } // differs: as TypeScript 7.1 judges it
 interface B { x(): void } interface B { x(a: number): void }
 interface B { a: number; a: string }
 interface B { a: number; a: number }
 interface B { a: number; a(): void }
-interface B { a(): void; a: number }
-interface B { get a(): number; a: number }
-interface B { get a(): number; a: string }
+interface B { a(): void; a: number } // differs: as TypeScript 7.1 judges it
+interface B { get a(): number; a: number } // missed: TypeScript 7.1 refuses it
+interface B { get a(): number; a: string } // differs: as TypeScript 7.1 judges it
 interface B { get a(): number; set a(v: number) }
 interface B { get a(): number; get a(): number }
 interface B { 1: number; "1": number }
-interface B { 'q-r': string; "q-r": string }
+interface B { 'q-r': string; "q-r": string } // wording: as TypeScript 7.1 says it
 type B = { x: number; x: number };
 type B = { x: number; x: string };
 { interface B { a: number; a: string } }

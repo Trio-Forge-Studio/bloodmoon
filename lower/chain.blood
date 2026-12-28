@@ -58,6 +58,8 @@ priv fn split(a: syntax.Ast, id: u32) -> (Vec<Item>, u32) {
 /// Lowers a run of property reads, indexes and calls.
 pub fn Lower.chain(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     let parts = split(a, id)
+    // `typeIs?.(v, "number")`: Luau has no such function, but the call is there all the same.
+    if parts.0.len() > 0 && parts.0[0].opt && a.nodes[parts.0[0].node].data is .Call { .. } && l.is_macro_name(a, parts.1) { parts.0[0].opt = false }
     let base = l.expr(a, mut out, parts.1)
     let temp: Option<luau.Expr> = .None
     l.steps(a, mut out, parts.0, 0, move base, mut temp)
@@ -168,10 +170,11 @@ pub fn Lower.keyed(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
     let .Index { object, index, .. } = a.nodes[id].data else { return (move base, .None) }
     let before: Vec<luau.Stmt> = []
     let key = l.expr(a, mut before, index)
+    if l.waits_for_key(l.type_of(a, object), l.type_of(a, index), key) { key = l.keep(mut before, move key, "index") }
     let from = move base
     if l.is_disturbed(from, before, key) { from = l.keep(mut out, move from, "exp") }
     out.append_move(move before)
-    (move from, l.array_index(l.type_of(a, object), move key))
+    (move from, l.array_index(l.type_of(a, object), l.type_of(a, index), move key))
 }
 
 /// Lowers one step on a base known to be there.
@@ -195,13 +198,14 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
                 l.refuse(item.node, rbxts.NO_MIXED_STRING_INDEX)
                 return .None
             }
+            if l.waits_for_key(l.type_of(a, object), l.type_of(a, index), by) { by = l.keep(mut before, move by, "index") }
             let from = move base
             let several = l.c.is_lua_tuple(l.bound(l.c.non_null(l.type_of(a, object))))
             if several && from.is_call() { from = .Array([move from]) }
             if l.is_disturbed(from, before, by) { from = l.keep(mut out, move from, "exp") }
             out.append_move(move before)
             if several && from.tuple_call() is .Some(call) && is_position(by) && !is_deleted(a, item.node) { return l.pick(move call, move by) }
-            let whole = l.deleted(a, mut out, item.node, luau.index(move from, l.array_index(l.type_of(a, object), move by)))
+            let whole = l.deleted(a, mut out, item.node, luau.index(move from, l.array_index(l.type_of(a, object), l.type_of(a, index), move by)))
             l.mark_member(a, item.node, move whole)
         }
         .Call { args, .. } => {
@@ -269,7 +273,7 @@ pub fn Lower.plain_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     l.not_any(a, callee)
     if a.nodes[callee].data is .Super { return l.super_call(a, mut out, id, callee, args) }
     let inner = a.skip_down(callee)
-    if a.nodes[inner].data is .Ident(name) && l.is_global(a, inner) && is_call_macro(name) && l.seen_as_is(a, inner) {
+    if l.is_macro_name(a, inner) {
         return l.macro_call(a, mut out, id, callee, move base, args, .None)
     }
     let before: Vec<luau.Stmt> = []

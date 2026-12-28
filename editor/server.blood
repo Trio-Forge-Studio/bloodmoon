@@ -3,7 +3,7 @@ namespace editor
 // `bloodmoon lsp`: a language server for any editor, over what comes in and goes out. One thread reads and keeps the
 // documents, one answers what takes a moment, and one looks at types once nobody types for a while. It writes no file.
 
-const LSP_USAGE: str = "usage: bloodmoon lsp\n\nA language server, for an editor to start: it speaks the Language Server Protocol over\nstandard input and output. While you type it shows the problems of bloodmoon lint and what a\nbuild refuses, offers fixes, and formats documents as bloodmoon fmt does.\n\nOptions the editor can send as it begins (initializationOptions):\n  lint        false for only what a build refuses\n  format      false for no formatting\n  typeErrors  true for a notice bloodmoon/typeErrors, with the uri of a document and the count\n              of the type errors a build would stop at, whenever that count changes\n\nThe notice bloodmoon/showLuau with the uri of an open document asks for its Luau, and without one\nno longer. The answers are notices bloodmoon/luau, one after each change: uri, version, and text,\nlines (from which line of the Luau on it comes from which line of TypeScript, both from 1, or 0)\nand isChanged (a transformer writes something else in a build), or missing, which says why there\nis none.\n"
+const LSP_USAGE: str = "usage: bloodmoon lsp\n\nA language server, for an editor to start: it speaks the Language Server Protocol over\nstandard input and output. While you type it shows the problems of bloodmoon lint and what a\nbuild refuses, offers fixes, and formats documents as bloodmoon fmt does. The code action\nsource.fixAll.bloodmoon makes all fixes of bloodmoon lint --fix in a document.\n\nOptions the editor can send as it begins (initializationOptions):\n  lint        false for only what a build refuses\n  format      false for no formatting\n  typeErrors  true for a notice bloodmoon/typeErrors, with the uri of a document and the count\n              of the type errors a build would stop at, whenever that count changes\n\nThe notice bloodmoon/showLuau with the uri of an open document asks for its Luau, and without one\nno longer. The answers are notices bloodmoon/luau, one after each change: uri, version, and text,\nlines (from which line of the Luau on it comes from which line of TypeScript, both from 1, or 0)\nand isChanged (a transformer writes something else in a build), or missing, which says why there\nis none.\n"
 
 /// How long nobody types before the types are looked at.
 const PAUSE: u64 = 150000000
@@ -89,7 +89,9 @@ priv fn tell(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex
 /// Shows the user, once, what is wrong with settings.
 priv fn warn(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, text: str) needs { std.sys.Stdio } {
     let is_known = state.with_mutex { mut d => !d.said.insert(text.clone()) }
-    if !is_known { say(mouth, notice("window/showMessage", "{\"type\":2,\"message\":${quoted(text)}}")) }
+    if is_known { return }
+    // Also where it can still be read once the message is closed.
+    for method in ["window/showMessage", "window/logMessage"] { say(mouth, notice(method, "{\"type\":2,\"message\":${quoted(text)}}")) }
 }
 
 // ---- What comes in ----
@@ -134,6 +136,8 @@ priv fn listen(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mut
             "textDocument/didClose" => {
                 if close(state, uri) {
                     say_of(state, mouth, uri, .None, notice("textDocument/publishDiagnostics", "{\"uri\":${quoted(uri)},\"diagnostics\":[]}"))
+                    let rest = state.with_mutex { mut d => d.settings_rest() }
+                    for one in rest { say(mouth, one) }
                     let _ = bell.send(true)
                 }
             }
@@ -164,7 +168,16 @@ priv fn listen(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mut
             "textDocument/codeAction" => {
                 let from = spot_at(params, "start")
                 let to = spot_at(params, "end")
-                let _ = jobs.send(.Offer { id, uri, from, to })
+                let kinds = kinds_asked(params)
+                if kinds.any({ k => is_asked(k, "quickfix") }) {
+                    let _ = jobs.send(.Offer { id, uri, from, to })
+                } else if kinds.any({ k => is_asked(k, FIX_ALL) }) {
+                    // It needs the types, which only the other thread has.
+                    state.with_mutex { mut d => d.wanted.push((id.clone(), uri.clone())) }
+                    let _ = bell.send(true)
+                } else {
+                    say(mouth, answer(id, "[]"))
+                }
             }
             _ => { if id != "" { say(mouth, refusal(id, "-32601", "bloodmoon lsp has no $method")) } }
         }
@@ -175,6 +188,14 @@ priv fn listen(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mut
 priv fn whole_at(v: std.json.Value, path: Vec<str>) -> i64 {
     let .Some(found) = inner(v, path) else { return 0 }
     found.as_i64() ?? 0
+}
+
+/// The kinds of actions that an editor asks for: "" is any, but what changes the whole document has to be asked for by name.
+priv fn kinds_asked(params: std.json.Value) -> Vec<str> {
+    let .Some(only) = inner(params, ["context", "only"]) else { return [""] }
+    let out: Vec<str> = []
+    for i in 0..only.len() { if only.at_view(i) is .Some(one) { out.push(text_at(one.to_owned(), [])) } }
+    if out.len() == 0 { [""] } else { out }
 }
 
 priv fn spot_at(params: std.json.Value, end: str) -> Spot {
@@ -208,7 +229,7 @@ priv fn begin(state: std.sync.Shared<std.sync.Mutex<Desk>>, params: std.json.Val
 }
 
 priv fn abilities(version: str, formats: bool) -> str {
-    "{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1},\"documentFormattingProvider\":$formats,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]},\"workspace\":{\"workspaceFolders\":{\"supported\":true,\"changeNotifications\":true}}},\"serverInfo\":{\"name\":\"bloodmoon\",\"version\":${quoted(version[..version.find(" ") ?? version.len()].clone())}}}"
+    "{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1},\"documentFormattingProvider\":$formats,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",${quoted(FIX_ALL)}]},\"workspace\":{\"workspaceFolders\":{\"supported\":true,\"changeNotifications\":true}}},\"serverInfo\":{\"name\":\"bloodmoon\",\"version\":${quoted(version[..version.find(" ") ?? version.len()].clone())}}}"
 }
 
 priv fn open(state: std.sync.Shared<std.sync.Mutex<Desk>>, uri: str, path: str, text: str, version: i64) {
@@ -331,10 +352,14 @@ priv fn look(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex
     let home = home_for(state, p)
     let found: Vec<lint.Finding> = []
     if home != "" {
+        let why: Option<str> = .None
         let now = try { alone(state, p, home)? } catch { settings.Bad { text } => {
             warn(state, mouth, text)
+            why = .Some(text.clone())
             Option<Vec<lint.Finding>>.Some([])
         } }
+        let news = state.with_mutex { mut d => d.settings_are(home, why) }
+        for one in news { say(mouth, one) }
         found = if now is .Some(some) { joined(some, moved(p.late, p.late_text, p.text)) } else { moved(p.shown, p.shown_text, p.text) }
     }
     show(state, mouth, p, found)
@@ -405,7 +430,9 @@ priv fn look_deep(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.
         // The key that ends a rest. What it needs is asked anew while the user goes on.
         let now = std.sys.Clock.wall().ns
         if now - last > TRUSTED { state.with_mutex { mut d => d.forget() } }
-        while bell.recv_timeout(PAUSE) is .Ok(_) {}
+        // Whoever saves waits for the fixes, so these come before the pause.
+        fix_wanted(state, mouth, mut projects)
+        while bell.recv_timeout(PAUSE) is .Ok(_) { fix_wanted(state, mouth, mut projects) }
         while bell.len() == 0 {
             let lints = state.with_mutex { mut d => d.lints }
             let next = state.with_mutex { mut d => {
@@ -424,11 +451,10 @@ priv fn look_deep(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.
                 if shows { say_of(state, mouth, p.uri, .Some(p.version), told_luau(p.uri, p.version, Made { lacks: "No project has this file." })) }
                 continue
             }
-            let at = projects.find_index({ w => w.place == home }) ?? projects.len()
-            if at == projects.len() { projects.push(project.Around.kept(home)) }
+            let at = place_of(mut projects, home)
             let seen = seen_whole(mut projects[at], p.path, lints, shows) catch {
                 project.Refused { text, files, problems, .. } => {
-                    tell(state, mouth, if problems.len() == 0 { text.clone() } else { report.write(files, problems, .Plain) })
+                    tell(state, mouth, refused_text(text, files, problems))
                     if shows { say_of(state, mouth, p.uri, .Some(p.version), told_luau(p.uri, p.version, Made { lacks: "The project cannot be read." })) }
                     continue
                 }
@@ -443,6 +469,44 @@ priv fn look_deep(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.
         projects.retain { w => homes.contains(w.place) }
         last = std.sys.Clock.wall().ns
     }
+}
+
+/// Where the project of the project file `home` is among `projects`, which it joins if need be.
+priv fn place_of(mut projects: Vec<project.Around>, home: str) -> u64 {
+    let at = projects.find_index({ w => w.place == home }) ?? projects.len()
+    if at == projects.len() { projects.push(project.Around.kept(home)) }
+    at
+}
+
+/// Why a project cannot be read.
+priv fn refused_text(text: str, files: Vec<syntax.SourceFile>, problems: Vec<syntax.Problem>) -> str { if problems.len() == 0 { text.clone() } else { report.write(files, problems, .Plain) } }
+
+/// Answers whoever waits for the fixes of a whole document.
+priv fn fix_wanted(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, mut projects: Vec<project.Around>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let all = state.with_mutex { mut d => std.mem.take(mut d.wanted) }
+    for one in all { say(mouth, answer(one.0, all_fixed(state, mouth, mut projects, one.1))) }
+}
+
+/// The action that fixes all of the document `uri`, in a list, which is empty when there is nothing to fix.
+priv fn all_fixed(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, mut projects: Vec<project.Around>, uri: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let (paper, lints, names_versions) = state.with_mutex { mut d => (d.paper(uri), d.lints, d.names_versions) }
+    let .Some(p) = paper else { return "[]" }
+    if !lints { return "[]" }
+    // All of it was looked at since the last change.
+    if !p.is_stale && p.late_text == p.text && p.shown_text == p.text && !p.shown.any({ f => f.fix is .Some(_) }) { return "[]" }
+    let home = home_for(state, p)
+    if home == "" { return "[]" }
+    let at = place_of(mut projects, home)
+    let done = repair(mut projects[at], p.path, p.text) catch {
+        project.Refused { text, files, problems, .. } => {
+            tell(state, mouth, refused_text(text, files, problems))
+            return "[]"
+        }
+    }
+    for text in done.warnings { warn(state, mouth, text) }
+    tell(state, mouth, done.why)
+    let .Some(now) = done.text else { return "[]" }
+    "[${fix_all(p, now, names_versions)}]"
 }
 
 /// Shows what was seen of `p` with types, and keeps what shows only with them.

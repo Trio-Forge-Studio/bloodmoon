@@ -37,7 +37,7 @@ abstract @ddd class A {}
 export default @ddd function f() {}
 export @ddd function f() {}
 export @ddd const x = 1;
-class A { public @ddd m() {} private static @ddd x = 1; static @ddd readonly y = 1; }
+class A { public @ddd m() {} private static @ddd x = 1; static @ddd readonly y = 1; } // differs: as TypeScript 7.1 judges it
 class A { @ddd public @ddd static m() {} }
 class A { constructor(private @ddd x: number) {} m(@ddd x: number) {} }
 class A { static @ddd {} }

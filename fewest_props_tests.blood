@@ -1,0 +1,82 @@
+namespace bloodmoon
+
+/// The same as `with_fewest_props`, by listing every member in order.
+priv fn listed_fewest(mut c: check.Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let out: Option<u32> = .None
+    let few = std.u64.MAX
+    for m in c.sorted_parts(a, ty) {
+        let n = c.prop_names(a, m).len()
+        if c.indexes_of(a, m).len() > 0 || n >= few { continue }
+        few = n
+        out = .Some(m)
+    }
+    out
+}
+
+/// The union of what the properties of the interface `name` hold, as `T[keyof T]` is.
+priv fn values_of(mut c: check.Checker, a: syntax.Ast, name: str) -> u32 {
+    let sym = c.b.files[a.files.len() - 1].types.lookup(name) ?? c.b.lib_type(name)
+    c.t.union([p.ty for p in c.all_props(a, c.t.reference(sym, name, []))])
+}
+
+const GROUPS: [str; 15] = ["Wide Z1 Y1", "Wide Z1 Y1 Quoted", "Wide Base Y1", "Two Wide Z1", "Two Quoted Wide", "Any Wide Z1", "Any", "Holds Z1 Any Wide", "Calls Holds Base", "Wide Two", "{x:1;y:2;z:3} Wide Y1", "{y:1} {x:1} Base", "[1] {0:1;1:2}", "string Base", "Any [1,2]"]
+
+/// Interfaces, and for each of `GROUPS` one that holds its types.
+priv fn grouped() -> str {
+    let text = "export {};\ninterface Base { a: number; b: string }\ninterface Wide extends Base { c: number; d: number }\ninterface Z1 extends Base { a: number; z: number }\ninterface Y1 extends Base { y: number; y: number }\ninterface Quoted extends Base { \"q\": number }\ninterface Two extends Base, Other { }\ninterface Other { o: number }\ninterface Held<T> { h: T; i: T }\ninterface Holds extends Held<string> { h: string }\ninterface Any extends Base { [name: string]: unknown }\ninterface Calls { (): void; new (): Calls; one: 1; two(): void; two(n: number): void }\n"
+    for i in 0..GROUPS.len() {
+        text.push("interface Group$i { ")
+        let names = GROUPS[i].split(" ")
+        for j in 0..names.len() { text.push("p$j: ${names[j]}; ") }
+        text.push("}\n")
+    }
+    text
+}
+
+test "the member of a union with the fewest properties is found without listing them" {
+    // By how the interfaces are written: with quoted and repeated names, two bases, a base with an argument, an index signature.
+    let shared = provide { std.sys.Host } { installed()? }
+    let text = grouped()
+    for i in 0..GROUPS.len() {
+        let a = syntax.parse_file(shared.clone(), "t.ts", text)?
+        let c = check.start(a)
+        let ty = values_of(mut c, a, "Group$i")
+        let found = c.with_fewest_props(a, c.t.parts(ty))
+        assert found == listed_fewest(mut c, a, ty)
+        assert (found is .None) == (GROUPS[i] == "Any" || GROUPS[i] == "Any [1,2]")
+    }
+}
+
+test "what one union counted is right for the next" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let a = syntax.parse_file(shared.clone(), "t.ts", grouped())?
+    for turned in [false, true] {
+        let c = check.start(a)
+        for n in 0..GROUPS.len() {
+            let i = if turned { GROUPS.len() - 1 - n } else { n }
+            let ty = values_of(mut c, a, "Group$i")
+            let found = c.with_fewest_props(a, c.t.parts(ty))
+            // Listing them in the same checker would answer for those that come after.
+            let other = check.start(a)
+            let whole = values_of(mut other, a, "Group$i")
+            let listed = listed_fewest(mut other, a, whole)
+            let given = if found is .Some(id) { c.shown(a, id) } else { "" }
+            let wanted = if listed is .Some(id) { other.shown(a, id) } else { "" }
+            assert given == wanted
+        }
+        assert c.ops.counted.len() > 0
+    }
+}
+
+test "so it is among the classes of Roblox" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let a = syntax.parse_file(shared.clone(), "t.ts", "export {};\n")?
+    for name in ["Instances", "CreatableInstances", "Services"] {
+        let c = check.start(a)
+        let ty = values_of(mut c, a, name)
+        let items = c.t.parts(ty)
+        assert items.len() > 80
+        let found = c.with_fewest_props(a, items)
+        assert found is .Some(_) && found == listed_fewest(mut c, a, ty)
+    }
+}

@@ -41,14 +41,13 @@ for (const file of named) {
 const locks = git(["grep", "-lF", was, "--", "*package-lock.json"]).trim();
 for (const lock of locks === "" ? [] : locks.split("\n")) run("npm install --package-lock-only --ignore-scripts --no-audit --no-fund", path.join(root, path.dirname(lock)));
 
-for (const oracle of ["oracle", "oracle-flamework", "oracle-transformers", "oracle-react"]) run(`node ${oracle}/setup.mjs`);
+for (const oracle of ["oracle", "oracle-7", "oracle-flamework", "oracle-transformers", "oracle-react"]) run(`node ${oracle}/setup.mjs`);
 
 // What to read, before anything that can fail.
 const source = path.join(here, "roblox-ts");
 git(["fetch", "--quiet", "--depth", "1", "origin", from], source);
 fs.writeFileSync(path.join(here, "moved.diff"), git(["diff", from, to, "--", "src", "include", "package.json"], source));
 
-run("node oracle/include.mjs");
 run("node golden/refresh.mjs");
 run("node oracle-flamework/refresh.mjs");
 

@@ -9,7 +9,7 @@ export async function pair(a: Promise<number>, b: Promise<string>) {
 	return `${name} ${count + 1}`;
 }
 
-// The types take values that are not promises; the runtime library then throws, so this is not run.
+// The types take values that are not promises.
 export async function mixed(a: Promise<number>) {
 	const [first, second, third] = await Promise.all([a, "plain", true]);
 	return third ? `${first} ${second}` : second;

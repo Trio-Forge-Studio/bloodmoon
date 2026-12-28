@@ -14,6 +14,10 @@ pub struct Lower {
     pub renamed: Map<u32, luau.Expr>
     /// By `for` loop: what carries its variables into the next turn, needed before each `continue`.
     pub finishers: Map<u32, Vec<luau.Stmt>> = Map.new()
+    /// By `switch`: the variable that says that a `continue` in it is for the loop around it.
+    pub leaving: Map<u32, luau.Expr> = Map.new()
+    /// Each `switch` that is no loop in Luau.
+    pub chains: Set<u32> = Set.new()
     /// Symbols declared before their own declaration, and whether one was considered.
     pub hoisted: Set<u32>
     /// By statement or case clause: the names to declare ahead of it.
@@ -225,7 +229,7 @@ pub fn Lower.part_is(l: Lower, part: u32, what: Is) -> bool {
         .EmptyStr => l.may_be_empty(part) || (l.c.t.plain(part) is .StrLit { value, .. } && value == "")
         .Str => l.c.t.is_stringy(part)
         .Num => l.c.t.is_numeric(part)
-        .Array => l.c.is_array(part) || l.c.ops.lists.contains(part)
+        .Array => l.c.is_array(part) || l.c.ops.lists.contains(part) || l.c.ops.list_like.contains(part)
         .False => l.c.t.kinds[part] is .BoolLit { value: false, .. }
         .Undefined => check.is_undefined(part) || part == check.VOID
     }
@@ -252,7 +256,8 @@ pub fn Lower.always(l: Lower, ty: u32, what: Is, or: Option<Is>) -> bool {
             for i in items {
                 if l.always(i, what, or) { some = true }
             }
-            if !some { return false }
+            // `Omit<List, "join"> & Pick<List, "join">` is a list as a whole.
+            if !some && !(what is .Array && l.c.ops.list_like.contains(part)) { return false }
             continue
         }
         if l.part_is(part, what) { continue }
@@ -310,9 +315,10 @@ pub fn Lower.is_const_name(l: Lower, a: syntax.Ast, id: u32) -> bool {
 }
 
 /// Whether roblox-ts takes `sym` for a variable that can change: a parameter, or whatever stands
-/// inside a `let`, be it only the function around it. The parts of a pattern that is a parameter
-/// are none.
+/// inside a `let`, be it only the function around it. The parts of a pattern that is a parameter, and what a `catch` is
+/// given, are one only where something is assigned to them, which roblox-ts misses.
 priv fn Lower.may_change(l: Lower, a: syntax.Ast, sym: u32) -> bool {
+    if l.c.is_assigned(sym) { return true }
     let at = l.c.b.syms[sym].decls[0]
     for d in l.c.b.syms[sym].decls {
         if a.nodes[d].data is .Interface { .. } | .Alias { .. } { continue }
@@ -366,11 +372,6 @@ pub fn is_statement(a: syntax.Ast, id: u32) -> bool {
     }
 }
 
-/// `expr + 1` when `ty` is an array, whose Luau indexes start at 1.
-pub fn Lower.array_index(l: Lower, ty: u32, move expr: luau.Expr) -> luau.Expr {
-    if l.always(ty, .Array, .Some(Is.Undefined)) { luau.offset(expr, 1) } else { expr }
-}
-
 /// The test that `e`, the value of `node`, is truthy in JavaScript.
 pub fn Lower.truthy(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, move e: luau.Expr, node: u32) -> luau.Expr {
     let ty = l.type_of(a, node)
@@ -416,9 +417,20 @@ priv fn is_element(a: syntax.Ast, id: u32) -> bool {
     }
 }
 
+/// Whether one look at `ty` tells that it is not `any`, nor a list whose elements could be.
+priv fn Lower.surely_known(l: Lower, ty: u32) -> bool {
+    match l.c.t.kinds[ty] {
+        .Str | .Num | .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } | .Undefined | .Null | .Void | .ClassOf { .. } | .Space { .. } => true
+        .Object(_) | .Ref { .. } => !l.part_is(ty, .Array)
+        _ => false
+    }
+}
+
 /// Reports a value of type `any`, once for each variable.
 pub fn Lower.not_any(mut l: Lower, a: syntax.Ast, id: u32) {
     let ty = l.type_of(a, id)
+    // Most are.
+    if l.surely_known(ty) { return }
     if !l.c.is_lua_tuple(ty) && l.always(ty, .Array, .None) && !l.c.has_error_any(ty) { ty = l.c.element_type(a, ty) ?? ty }
     // `ReturnType<T>` of any function.
     if l.c.t.parts(ty).any({ p => l.c.t.kinds[p] is .Cond { .. } }) { ty = l.bound(ty) }

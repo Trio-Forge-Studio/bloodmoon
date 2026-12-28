@@ -1,0 +1,85 @@
+namespace lint
+
+const MISSED_PLAYERS: str = "bloodmoon/no-missed-players"
+
+/// `bloodmoon/no-missed-players`: a handler of `Players.PlayerAdded` that does something for each player, where nothing does the same for
+/// the players who are there already. On the client that is everybody who joined before. On the server it happens when it takes a while to start.
+///
+/// It is off until a project asks for it: how long a server takes to start, no linter can see. There is no fix, since the handler
+/// may be one that must not run twice for a player.
+priv fn no_missed_players(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Call { callee, args, .. } = a.nodes[id].data else { return }
+    let .Member { object, name, .. } = a.nodes[bare(a, callee)].data else { return }
+    if (name != "Connect" && name != "ConnectParallel") || args.len() != 1 || !is_player_added(a, mut c, object) { return }
+    // The functions of the handler that another file can call, too.
+    let does: Vec<str> = []
+    if name_outside(a, c, args[0]) is .Some(called) { does.push(called) }
+    if function_behind(a, c, args[0], l.file) is .Some(func) && a.file_of(func) == l.file {
+        let .Func { params, body: .Some(body), .. } = a.nodes[func].data else { return }
+        // Without the player, nothing is done for one.
+        if params.len() == 0 { return }
+        let is_simple = a.nodes[params[0]].data is .Param { name: own, rest: false, .. } && a.nodes[own].data is .Ident(_)
+        if is_simple && !is_used_in(a, c, params[0], body) { return }
+        for at in check.first_node(a, body)..body + 1 {
+            // What does not get the player is no sign that two places do the same, nor is what Roblox and the packages have.
+            let .Call { callee: inner, args: given, .. } = a.nodes[at].data else { continue }
+            if !given.any({ g => declared_at(a, c, untyped(a, g)) == .Some(params[0]) }) { continue }
+            if signature_of(c, at) is .Some(sig) && c.t.sigs[sig].node < c.b.user { continue }
+            if name_outside(a, c, inner) is .Some(called) { does.push(called) }
+        }
+    }
+    // An editor may not have the file that does it for the others.
+    if !l.is_whole && does.len() > 0 { return }
+    for i in 0..a.files.len() {
+        if a.files[i].origin == syntax.Origin.Module && greets_all(a, i, l.file, does) { return }
+    }
+    l.report(a, object, "This misses the players who joined before it was connected. Do the same for each player in Players.GetPlayers().", .None)
+}
+
+/// Whether `id` is `PlayerAdded` of the service `Players`.
+priv fn is_player_added(a: syntax.Ast, mut c: check.Checker, id: u32) -> bool {
+    let .Member { object, name, .. } = a.nodes[untyped(a, id)].data else { return false }
+    if name != "PlayerAdded" { return false }
+    let .Some(ty) = loose_type_of(mut c, a, object) else { return false }
+    let there = c.non_null(ty)
+    c.t.parts(there).len() > 0 && is_builtin(mut c, a, there, ["Players"])
+}
+
+/// The last name of the function `id`, when other files can have it, too.
+priv fn name_outside(a: syntax.Ast, c: check.Checker, id: u32) -> Option<str> {
+    let at = untyped(a, id)
+    match a.nodes[at].data {
+        .Ident(name) => {
+            let sym = c.b.of[at]
+            if sym != check.NO_SYM && (c.b.syms[sym].exported || c.b.syms[sym].kind is .Import) { .Some(name.clone()) } else { .None }
+        }
+        .Member { name, .. } => {
+            let is_private = match c.node_prop.lookup(at) {
+                .Some(decl) => match a.nodes[decl].data {
+                    .CMethod { mods, .. } | .CField { mods, .. } => mods.access is .Private
+                    _ => false
+                }
+                .None => false
+            }
+            if is_private { .None } else { .Some(name.clone()) }
+        }
+        _ => .None
+    }
+}
+
+/// Whether the file at `i` asks for all players and is the file `own`, or has one of the functions `does` as well.
+priv fn greets_all(a: syntax.Ast, i: u64, own: u64, does: Vec<str>) -> bool {
+    let asks = false
+    let shares = i == own
+    for at in a.files[i].first..a.files[i].root {
+        match a.nodes[at].data {
+            .Member { name, .. } => {
+                if name == "GetPlayers" { asks = true } else if does.contains(name) { shares = true }
+            }
+            .Ident(name) => { if does.contains(name) { shares = true } }
+            _ => {}
+        }
+        if asks && shares { return true }
+    }
+    false
+}

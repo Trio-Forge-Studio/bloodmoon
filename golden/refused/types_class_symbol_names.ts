@@ -24,7 +24,7 @@ interface I { [S]: 1; [R]: 1; a: 1; b: 1; c: 1; d: 1 } class D implements I {}
 interface I { [K.A]: 1; a: 1; ['q']: 1; 'r': 1; 5: 1 } class D implements I {}
 interface I { [N.S]: 1; a: 1 } class D implements I {}
 interface A { [S]: 1 } interface B { [R]: 1; a: 1 } interface I extends A, B { c: 1 } class D implements I {}
-type I = Record<typeof S | "a", 1>; class D implements I {}
+type I = Record<typeof S | "a", 1>; class D implements I {} // wording: as TypeScript 7.1 says it
 type I = { [S]: 1; a: 1 }; class D implements I {}
 interface G<T> { [S]: T; [R]: T } class D implements G<number> {}
 interface I { [S]: number } class D implements I { [S] = "a" }

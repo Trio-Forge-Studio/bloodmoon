@@ -1,0 +1,38 @@
+namespace check
+
+// Types that are no arrays by name, but have all that a list has. `Omit<number[], "push">` is one, and for roblox-ts
+// it is an array: what can go where a `ReadonlyArray` is wanted is.
+
+/// Notes for lowering which members of `ty`, or of its bound, have all that a list has.
+pub fn Checker.note_list_like(mut c: Checker, a: syntax.Ast, ty: u32) {
+    if !c.ops.asked_like.insert(ty) { return }
+    let whole = if c.ops.bounds.lookup(ty) is .Some(.Some(limit)) { limit } else { ty }
+    for part in c.t.parts(whole) {
+        match c.t.kinds[part].clone() {
+            .Object(_) | .Mapped { .. } => if c.has_all_of_lists(a, part) { let _ = c.ops.list_like.insert(part) }
+            .Inter(items) => {
+                for i in items { c.note_list_like(a, i) }
+                // `Omit<List, "join"> & Pick<List, "join">` is one only as a whole.
+                if !items.any({ i => c.is_array(i) || c.ops.lists.contains(i) || c.ops.list_like.contains(i) }) && c.has_all_of_lists(a, part) { let _ = c.ops.list_like.insert(part) }
+            }
+            // An interface or a class is one when what it is built on is.
+            .Ref { sym, .. } => for base in c.bases.lookup(sym) ?? [] {
+                c.note_list_like(a, base)
+                if c.holds_list_like(base) { let _ = c.ops.list_like.insert(part) }
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn Checker.holds_list_like(c: Checker, ty: u32) -> bool {
+    if c.ops.list_like.contains(ty) { return true }
+    if c.t.kinds[ty] is .Inter(items) { items.any { i => c.ops.list_like.contains(i) } } else { false }
+}
+
+priv fn Checker.has_all_of_lists(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    if c.ops.list_like.contains(ty) { return true }
+    // Few types have a `size`, and to ask that is quick.
+    if c.prop(a, ty, "size") is .None { return false }
+    c.assignable(a, ty, c.t.reference(c.readonly_sym, "ReadonlyArray", [ANY]))
+}

@@ -126,9 +126,9 @@ jobs:
           if-no-files-found: error
       # Red when a file that golden/conformance.txt has as the same no longer is.
       - run: node golden/conformance.mjs --no-build
-      # On Linux it always compiles roblox-ts's side again: `inputs.txt` lists files in the order of
-      # Windows. So this also shows that what the repository has of roblox-ts is right.
-      - name: Is golden/conformance what roblox-ts makes?
+      # On Linux it always has the judge compile the suite again: `inputs.txt` lists files in the order of
+      # Windows. So this also shows that what the repository has of it is right.
+      - name: Is golden/conformance what the judge makes?
         run: |
           git add --intent-to-add golden/conformance
           git diff --exit-code --stat -- golden/conformance ':!golden/conformance/inputs.txt'
@@ -177,8 +177,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: order.json
-          key: order-${{ steps.main.outputs.commit }}
-          restore-keys: order-
+          key: order-7-${{ steps.main.outputs.commit }}
+          restore-keys: order-7-
       - name: node oracle/order.mjs --compare
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
@@ -190,7 +190,23 @@ jobs:
             echo "Against main, $MAIN"
             against=(--against order.json)
           fi
-          node oracle/order.mjs --compare --save order.json "${against[@]}"
+          node oracle/order.mjs --compare --strict --save order.json "${against[@]}"
+      # The `.d.ts` file of each fixture, by both. What Bloodmoon does not write yet stands in oracle/known.txt.
+      - run: node oracle/declarations.mjs --compare
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          BLOODMOON: ${{ github.workspace }}/bloodmoon
+      # `blood test` holds Bloodmoon to golden/*.luau. This holds those files to what the judge makes, where golden/ours.txt does not say
+      # otherwise, and the list of the library's files, so that none is edited by hand or old. The refused cases, which take
+      # longer, are asked again once a day (typescript-7.yml).
+      - run: node golden/refresh.mjs --check
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      # What Flamework's transformer leaves of a file, its guards and its lists, with the real packages of Flamework.
+      - name: node oracle-flamework/compare.mjs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          node oracle-flamework/setup.mjs
+          node oracle-flamework/compare.mjs
       # TypeScript's own tests, each a program of its own: they show wide changes of the checker that no
       # fixture and no public project does. Held against main as the order of the types is. What
       # roblox-ts makes of them is known from golden/typescript-theirs.txt.
@@ -200,8 +216,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: typescript.json
-          key: tests-of-typescript-${{ steps.main.outputs.commit }}
-          restore-keys: tests-of-typescript-
+          key: tests-of-typescript-7-${{ steps.main.outputs.commit }}
+          restore-keys: tests-of-typescript-7-
       - name: node golden/typescript.mjs --check
         id: typescript_check
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -217,51 +233,18 @@ jobs:
             echo "::warning::No commit of main has said how TypeScript's tests come out, so nothing is compared"
           fi
           node golden/typescript.mjs --check --exe="$PWD/bloodmoon" --keep=typescript.json "${against[@]}"
-      # The files of a program in another order than TypeScript's: what several of them declare is then put
-      # together otherwise, which the Luau of few projects shows.
-      - run: node oracle/files.mjs
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          BLOODMOON: ${{ github.workspace }}/bloodmoon
       - name: Keep it
         if: ${{ !cancelled() && steps.build.outcome == 'success' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: order.json
-          key: order-${{ steps.main.outputs.commit }}
+          key: order-7-${{ steps.main.outputs.commit }}
       - name: Keep how TypeScript's tests came out
         if: ${{ !cancelled() && steps.typescript_check.outcome == 'success' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: typescript.json
-          key: tests-of-typescript-${{ steps.main.outputs.commit }}
-
-      # For information only, whatever it says: how the fixtures and the refused cases would come out if TypeScript
-      # 7.1.2 judged. What was said before is kept by typescript-7.yml, so only new ones are asked about.
-      - name: Find what TypeScript 7.1.2 said
-        id: seven
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: oracle/seven/kept.json
-          key: seven-${{ github.run_id }}
-          restore-keys: seven-
-      - name: As TypeScript 7.1.2 would have it (decides nothing)
-        if: ${{ !cancelled() && steps.seven.outputs.cache-matched-key }}
-        continue-on-error: true
-        timeout-minutes: 3
-        run: |
-          node oracle-7/setup.mjs
-          cp golden/pending-7.txt before.txt
-          node golden/seven.mjs --save
-          changed=$(diff -U0 before.txt golden/pending-7.txt | grep '^[-+][^-+]' | head -100 || true)
-          {
-            echo "**As TypeScript 7.1.2 would have it.** It decides nothing yet."
-            echo; echo '```'; sed -n '3,/^$/{/^$/!p}' golden/pending-7.txt; echo '```'
-            echo "Otherwise than in \`golden/pending-7.txt\`:"
-            echo; echo '```diff'; echo "${changed:-nothing}"; echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          key: tests-of-typescript-7-${{ steps.main.outputs.commit }}
 
   windows:
     name: Windows

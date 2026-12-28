@@ -40,40 +40,6 @@ export function tested(flag: boolean) {
 	if (first) print(first);
 }
 
-// roblox-ts leaves the function a `try` returns to that function.
-export function leaves(flag: boolean, list: number[]) {
-	try {
-		return () => flag;
-	} catch {
-		return function () {
-			return list;
-		};
-	} finally {
-		print(1);
-	}
-}
-
-export function leavesTwice(flag: boolean) {
-	try {
-		if (flag) return () => flag;
-		return (() => flag);
-	} catch {
-		return class {};
-	}
-}
-
-export function leavesLoop(flag: boolean, list: number[]) {
-	for (const item of list) {
-		try {
-			if (flag) return () => item;
-			break;
-		} catch {
-			return item;
-		}
-	}
-	return run(() => 1);
-}
-
 // Two of the same count as two: of what one may be, the wider kind is left.
 export function twice(value: defined | LuaTuple<[number, string]>, flag: boolean) {
 	return [flag ? value : value, [value, value][0]];

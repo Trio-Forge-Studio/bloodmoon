@@ -15,22 +15,22 @@ import if = N; namespace N {} import while = N;
 import var x = 1;
 import "./other" while (q) {}
 import class A {}
-import Foo From './Foo'; export default Foo;
-import Foo = From; export default Foo;
-import Foo = From; export { Foo };
-import Foo = From; export { Foo as Bar };
-import Foo = From; import Bar = Foo;
+import Foo From './Foo'; export default Foo; // differs: as TypeScript 7.1 judges it
+import Foo = From; export default Foo; // differs: as TypeScript 7.1 judges it
+import Foo = From; export { Foo }; // differs: as TypeScript 7.1 judges it
+import Foo = From; export { Foo as Bar }; // differs: as TypeScript 7.1 judges it
+import Foo = From; import Bar = Foo; // differs: as TypeScript 7.1 judges it
 import Bar = Foo; import Foo = From;
-import Foo = From.X; export default Foo;
-export default Foo; import Foo = From;
-import Foo = From; export default Foo.x;
+import Foo = From.X; export default Foo; // differs: as TypeScript 7.1 judges it
+export default Foo; import Foo = From; // differs: as TypeScript 7.1 judges it
+import Foo = From; export default Foo.x; // differs: as TypeScript 7.1 judges it
 import Foo = N.X; namespace N { export let y = 1; } export default Foo;
 import Foo = From; const x = 1; export default x;
-import Foo = One; import B2 = Two; import C2 = B2; import D2 = Foo;
-namespace N { import Foo = From; export import Bar = Foo; }
-namespace N { export import Foo = From; } export import Bar = N.Foo;
+import Foo = One; import B2 = Two; import C2 = B2; import D2 = Foo; // differs: as TypeScript 7.1 judges it
+namespace N { import Foo = From; export import Bar = Foo; } // differs: as TypeScript 7.1 judges it
+namespace N { export import Foo = From; } export import Bar = N.Foo; // differs: as TypeScript 7.1 judges it
 import Foo = From; namespace N { import Bar = Foo; }
-const x = 1; import Foo = x; export default Foo;
+const x = 1; import Foo = x; export default Foo; // differs: as TypeScript 7.1 judges it
 let x: import(foo; let y = 1;
 let x: import(foo, ; let y = 1;
 let x: import(foo, {; let y = 1;
@@ -48,7 +48,7 @@ let x = <import(foo,
 class C {⏎    global x⏎}
 class C { global⏎x }
 class C { static global x; y = 1 }
-class C { readonly global: string = ""; global = 1; }
+class C { readonly global: string = ""; global = 1; } // differs: as TypeScript 7.1 judges it
 class C { global() {} m() { global x } }
 class C { declare global x }
 global x;

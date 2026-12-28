@@ -5,17 +5,17 @@ const o = { a: 1, b: [1, 2], c: { d: "x" }, f() {} } as const;
 const t = [1, "a"] as const;
 type Dir = "l" | "r";
 // ---
-n as const;
-print(s as const);
-print((1 + 2) as const);
-print((n > 1 ? 1 : 2) as const);
+n as const; // wording: as TypeScript 7.1 says it
+print(s as const); // wording: as TypeScript 7.1 says it
+print((1 + 2) as const); // wording: as TypeScript 7.1 says it
+print((n > 1 ? 1 : 2) as const); // wording: as TypeScript 7.1 says it
 print(E.A as const);
 print(E["A"] as const);
 print(-1 as const, (("x")) as const, `a${n}` as const, true as const);
-print(undefined as const);
-print(!true as const);
-print(f1() as const); function f1() { return 1; }
-print((() => 1) as const);
+print(undefined as const); // wording: as TypeScript 7.1 says it
+print(!true as const); // wording: as TypeScript 7.1 says it
+print(f1() as const); function f1() { return 1; } // wording: as TypeScript 7.1 says it
+print((() => 1) as const); // wording: as TypeScript 7.1 says it
 o.a = 1;
 o["a"] = 1;
 o.b[0] = 1;
@@ -43,7 +43,7 @@ const c2 = { ...o }; c2.a = 2;
 const { a: a1 } = o; const b1: 1 = a1; print(b1);
 const r1 = { d: "u" } satisfies { d: Dir };
 const r2 = { d: "l", e: 1 } satisfies { d: Dir };
-const r3 = { d: "l" } satisfies { d: Dir; e: number };
+const r3 = { d: "l" } satisfies { d: Dir; e: number }; // differs: as TypeScript 7.1 judges it
 const r4 = { d: "l" } satisfies { d: Dir }; const d4: "l" = r4.d; print(d4);
 const r5 = { d: "l" } satisfies { d: string }; const d5: "l" = r5.d;
 const r6 = 1 satisfies string;
@@ -59,7 +59,7 @@ const s6 = { a: 1 } satisfies { [k: string]: number }; print(s6.a, s6.b);
 const s7 = (n satisfies number) satisfies string;
 let s8 = "l" satisfies Dir; s8 = "r"; print(s8);
 const s9 = { a: 1 } as const satisfies { a: 2 };
-const q1 = "l" as "x" as const;
+const q1 = "l" as "x" as const; // wording: as TypeScript 7.1 says it
 const q2 = `${s}` satisfies `${string}`; print(q2);
 const q3: `a${number}` = `a${n}`; print(q3);
 const q4: `a${number}` = `a${s}`;

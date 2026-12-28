@@ -26,7 +26,7 @@ export declare const taken: {
 export declare const first: {
     (value: Left): void;
     (value: Left, count: number): Left;
-}, some: (<T extends Left>(value: T) => T) | undefined, second: ((value: Right) => void) | ((value: Left) => void) | undefined, field: (value: Left) => void;
+}, some: (<T extends Left>(value: T) => T) | undefined, second: ((value: Left) => void) | ((value: Right) => void) | undefined, field: (value: Left) => void;
 interface Itself<A, B> {
     me(value: A): this;
     other: B;
@@ -37,7 +37,7 @@ export declare const named: (value: Left) => Left, told: (value: Left) => void, 
 } | {
     (value: Left): Left;
     (value: Left, count: number): Left;
-}, one: ((value: Left) => void) | ((value: Left) => void), me: ((value: Left) => Itself<Left, Right>) | ((value: Left) => Itself<Left, Left>), above: {
+}, one: ((value: Left) => void) | ((value: Left) => void), me: ((value: Left) => Itself<Left, Left>) | ((value: Left) => Itself<Left, Right>), above: {
     (value: Left): void;
     (value: Left, count: number): Left;
 }, maybe: {

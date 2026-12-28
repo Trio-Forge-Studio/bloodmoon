@@ -14,9 +14,13 @@ export function heads() {
 	for (let f = () => i, i = 0; i < 3; i++) print(f());
 	for (let i = num(), j = (() => i)(); i < 3; i++, j++) print(j);
 	for (let i = 0, f = () => i, g = () => f; i < 3; i++) run(() => print(i, f, g));
-	for (let [a, b] = [0, () => a]; a < 3; a++) print(b);
+	for (let [a, b] = [0, () => a]; a < 3; a++) print(b());
 	for (let { x, y = () => x } = { x: 1 } as { x: number; y?: () => number }; x < 3; x++) print(y());
 	for (let i = 0, o = { get: () => i, i: 3 }; i < o.i; i++) print(o.get());
-	for (let step = () => i++, i = 0; i < 3; step()) print(i);
+	// Its step changes the variable of the first round, so nothing but the `break` ends it.
+	for (let step = () => i++, i = 0; i < 3; step()) {
+		print(i);
+		if (step() > 0) break;
+	}
 	for (let i = 0, again = (): number => (i > 1 ? i : again()); i < 3; i++) print(again);
 }

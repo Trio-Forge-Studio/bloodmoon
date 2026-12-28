@@ -56,7 +56,12 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
         }
         .TQualified { space, name, args } => {
             if a.file_of(id) == w.file || w.c.b.of[id] == check.NO_SYM || w.means_same(a, first_name(a, space), .Space) {
-                if a.file_of(id) == w.file { w.need_entity(a, space) }
+                if a.file_of(id) == w.file {
+                    w.need_entity(a, space)
+                    // The checker goes through an alias of a namespace at once.
+                    let near = if is_value { check.NO_SYM } else { w.space_there(a, space) }
+                    if near != check.NO_SYM && w.c.b.syms[near].kind is .ImportAlias { w.need(a, near) }
+                }
                 let own = a.file_of(id) == w.file
                 let past = a.nodes[space].end
                 if own && is_value {
@@ -89,6 +94,7 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.head(a, func)
             w.put(" => ")
             w.answer(a, func)
+            w.end_function()
             w.params.truncate(outer)
         }
         .TNew { func, is_abstract } => {
@@ -101,6 +107,7 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.head(a, func)
             w.put(" => ")
             w.answer(a, func)
+            w.end_function()
             w.params.truncate(outer)
         }
         .TObject(members) => {
@@ -169,12 +176,15 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.params.truncate(known)
         }
         .TInfer(param) => {
+            w.put("")
+            let from = w.out.len()
             w.put("infer ")
             if w.is_made && !w.copies {
                 let sym = w.c.name_sym(a, param)
                 if w.shown_param(sym) == "" { w.enter_param(w.c.b.syms[sym].name, sym) }
             }
             w.type_param(a, param)
+            if a.nodes[param].data is .TypeParam { bound: .Some(_), .. } { w.leave_loose(from) }
         }
         .TMapped { param, renamed, ty, readonly, opt } => w.mapped(a, id, param, renamed, ty, readonly, opt)
         .TTpl { texts, items } => {
@@ -441,7 +451,7 @@ priv fn Writer.type_param(mut w: Writer, a: syntax.Ast, id: u32) {
     if shown != "" && shown != a.text(name) { w.put(shown) } else { w.name(a, name) }
     if bound is .Some(b) {
         w.put(" extends ")
-        w.written(a, b)
+        if a.nodes[a.parent(id)].data is .TInfer(_) && w.is_infer_given(a, b) { w.infer_limit(a, w.c.type_node(a, b)) } else { w.written(a, b) }
     }
     if fallback is .Some(f) {
         w.put(" = ")

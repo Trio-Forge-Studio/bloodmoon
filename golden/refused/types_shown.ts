@@ -60,9 +60,9 @@ const d10: number = (x: { [K in keyof Long]: Long[K] }, y: Partial<Long>, z: Pic
 const d11: "alpha" | "bravo" | "charlie" | "delta" | "echo" | "foxtrot" | "golf" | "hotel" | "india" | "juliet" | "kilo" | "lima" | "mike" | "november" | "oscar" | "papa" | "quebec" = 1;
 const d12: [Box<{ alpha: number; bravo: string; charlie: boolean }>, Box<{ delta: number; echo: string; foxtrot: boolean }>, Box<{ golf: number; hotel: string; india: boolean }>, Box<{ juliet: number; kilo: string }>, Part] = 1;
 const d13: Map<{ alpha: number; bravo: string; charlie: boolean; delta: number; echo: string; foxtrot: boolean; golf: number; hotel: string; india: boolean; juliet: number }, Map<string, { kilo: string }>> = 1;
-const d14: { alpha: number; bravo: string; charlie: boolean; delta: number; echo: string; foxtrot: boolean; golf: number; hotel: string; india: boolean; juliet: number } & { kilo: string } & { lima: string } & { mike: string } & Part = 1;
+const d14: { alpha: number; bravo: string; charlie: boolean; delta: number; echo: string; foxtrot: boolean; golf: number; hotel: string; india: boolean; juliet: number } & { kilo: string } & { lima: string } & { mike: string } & Part = 1; // wording: as TypeScript 7.1 says it
 const x: undefined = (x?: number) => 1;
-const f = function (x?: number) { return 1; }; const x: undefined = f;
-const x: undefined = { f(x?: number) { return 1; }, g: (x?: number) => 1 };
+const f = function (x?: number) { return 1; }; const x: undefined = f; // wording: as TypeScript 7.1 says it
+const x: undefined = { f(x?: number) { return 1; }, g: (x?: number) => 1 }; // wording: as TypeScript 7.1 says it
 declare const f: (x?: number, y?: Part) => number; const x: undefined = f;
 class A { m = (x?: number) => 1; n(x?: number) { return 1; } } const x: undefined = new A().m; const y: undefined = new A().n;

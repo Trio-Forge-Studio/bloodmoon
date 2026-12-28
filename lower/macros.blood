@@ -16,6 +16,9 @@ pub fn is_call_macro(name: str) -> bool {
     false
 }
 
+/// Whether `id` names one of `CALL_MACROS`. A cast around it changes nothing: Luau has no function of that name.
+pub fn Lower.is_macro_name(l: Lower, a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Ident(name) && is_call_macro(name) && l.is_global(a, id) }
+
 /// The types `type()` tells apart; `typeof()` is for the rest.
 const PRIMITIVES: [str; 10] = ["nil", "boolean", "string", "number", "table", "userdata", "function", "thread", "vector", "buffer"]
 
@@ -61,7 +64,7 @@ pub fn Lower.names_macro(l: Lower, a: syntax.Ast, access: u32) -> bool {
     items.any { i => !(l.c.t.kinds[i] is .Inter(_)) && l.c.t.kinds[i] is .Object(_) | .Ref { .. } }
 }
 
-pub fn Lower.call_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, name: str, values: Vec<luau.Expr>, args: Vec<u32>, id: u32) -> luau.Expr {
+pub fn Lower.call_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, name: str, given: Vec<luau.Expr>, args: Vec<u32>, id: u32) -> luau.Expr {
     if name == "$$range" {
         // A loop over it never gets here.
         if a.nodes[id].data is .Call { callee, .. } { l.refuse(callee, rbxts.NO_RANGE_MACRO_OUTSIDE_FOR_OF) }
@@ -71,13 +74,19 @@ pub fn Lower.call_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, na
         l.refuse(id, rbxts.NO_TUPLE_MACRO_OUTSIDE_RETURN)
         return .None
     }
-    if values.len() == 0 { return .None }
-    if name == "$$getModuleTree" { return l.module_tree(a, args[0]) }
+    if name == "$$getModuleTree" {
+        if args.len() == 0 { return .None }
+        return l.module_tree(a, args[0])
+    }
+    // Behind a cast it may be given less than it takes, `(typeOf as () => string)()`.
+    let values = given.clone()
+    let takes: u64 = if name == "typeIs" || name == "classIs" { 2 } else { 1 }
+    while values.len() < takes { values.push(.Nil) }
     if name == "identity" { return values[0].clone() }
     if name == "classIs" { return luau.binary(luau.prop(luau.indexable(values[0].clone()), "ClassName"), "==", values[1].clone()) }
     if name == "assert" {
         let all = values.clone()
-        all[0] = l.truthy(a, mut out, values[0].clone(), args[0])
+        if args.len() > 0 { all[0] = l.truthy(a, mut out, values[0].clone(), args[0]) }
         return luau.call(luau.name("assert"), move all)
     }
     if name == "typeOf" { return luau.call(luau.name("typeof"), values.clone()) }

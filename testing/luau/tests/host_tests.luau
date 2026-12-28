@@ -9,7 +9,7 @@ local code = host.compile(host.read(own))
 local PLACES = { out = "TS", include = "include", node_modules = "packages" }
 
 -- Each file of `files` by its path in the project. What ends in `.text` is a script without a file of its own. Answers the
--- events of every spec's file, by its name. `options`: `dir` is where the project is, `path` changes what the job says of
+-- events of every spec's file, by its name, and under `coverage` how often lines ran, by the file. `options`: `dir` is where the project is, `path` changes what the job says of
 -- paths, `more` are instances beside those of the files, `code` is what stands first in `tree.code`, and the rest goes into the job.
 local function run(files: { [string]: string }, specs: { string }, options: any?): any
 	local job = if options then table.clone(options) else {}
@@ -74,10 +74,18 @@ local function run(files: { [string]: string }, specs: { string }, options: any?
 	}, { __index = _G })
 	assert(host.load(code, "@" .. own, env))()
 
-	local by_file = {}
+	local by_file: any = { coverage = {} }
 	for _, line in string.split(table.concat(told), "\n") do
 		if line ~= "" then
 			local event = json.decode(line)
+			if event.kind == "coverage" then
+				local lines = {}
+				for _, pair in event.lines do
+					lines[pair[1]] = pair[2]
+				end
+				by_file.coverage[event.file] = lines
+				continue
+			end
 			local name = string.match(event.file, "([^/\\]+)%.spec%.luau$") :: string
 			by_file[name] = by_file[name] or { tests = {} }
 			if event.kind == "test" then
@@ -111,7 +119,7 @@ jest.it("reads", function()
 	jest.expect(part.Size).toEqual(Vector3.new(4, 1, 2))
 end)
 jest.it("raises", function()
-	print(game.ReplicatedStorage.part.CustomPhysicalProperties)
+	print(game.ReplicatedStorage.part.TextureContent)
 end)
 return nil]]
 	local done = run(files, { "out/a.spec.luau" }, {
@@ -120,10 +128,10 @@ return nil]]
 			{ name = "text", class = "StringValue", properties = { Value = { String = { at = 0, size = 11 } } } },
 			{
 				name = "part",
-				class = "Part",
+				class = "MeshPart",
 				properties = {
 					Size = { Vector3 = { 4, 1, 2 } },
-					CustomPhysicalProperties = { PhysicalProperties = "Default" },
+					TextureContent = { Content = "None" },
 				},
 			},
 		},
@@ -132,7 +140,7 @@ return nil]]
 	help.same(#done.tests[1].failures, 0)
 	help.raises(function()
 		error(done.tests[2].failures[1].message, 0)
-	end, "The value of Part.CustomPhysicalProperties does not exist in bloodmoon test")
+	end, "The value of MeshPart.TextureContent does not exist in bloodmoon test")
 end
 
 tests["a spec that does not load does not hide the others"] = function()
@@ -198,6 +206,30 @@ tests["a package gets the runtime library from _G, and mocks its promises"] = fu
 	files["include/RuntimeLib.lua"] = nil :: any
 	done = run(files, { "out/a.spec.luau" })
 	assert(string.find(message(done.a), "there is no include/RuntimeLib.lua", 1, true), message(done.a))
+end
+
+tests["lines are counted over all specs, also of what none loads"] = function()
+	local files = {
+		["out/adds.luau"] = "local count = 0\nreturn function(n)\n\tif n > 5 then\n\t\tcount = 0\n\tend\n\tcount += n\n\treturn count\nend",
+		["out/main.luau"] = "print('starts')\nlocal a = 1\nerror(a)",
+		["out/other.luau"] = "return 1",
+		["out/a.spec.luau"] = "local add = require(script.Parent.adds)\nreturn function() it('a', function() add(1) add(2) end) end",
+		["out/b.spec.luau"] = "local add = require(script.Parent.adds)\nreturn function() it('b', function() add(3) error('no') end) end",
+	}
+	local specs = { "out/a.spec.luau", "out/b.spec.luau" }
+	local done = run(files, specs, { coverage = { "/game/out/adds.luau", "/game/out/main.luau" } })
+	help.same(done.a.tests[1].status, "passed")
+	help.same(done.b.tests[1].status, "failed")
+	local adds, main = done.coverage["/game/out/adds.luau"], done.coverage["/game/out/main.luau"]
+	for line, wanted in { 2, 2, 3, 0, false, 3, 3 } do
+		help.same(adds[line] or false, wanted)
+	end
+	-- Compiled, and not run.
+	for line = 1, 3 do
+		help.same(main[line], 0)
+	end
+	help.same(done.coverage["/game/out/other.luau"], nil)
+	help.same(next(run(files, specs).coverage), nil)
 end
 
 tests["TestEZ: an init.spec is around all specs of its folder"] = function()

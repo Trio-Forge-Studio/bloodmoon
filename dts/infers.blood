@@ -1,0 +1,46 @@
+namespace dts
+
+// The `infer T extends X` of a condition nobody wrote as it is now. Where more follows it, its
+// text can read as something else: `infer T extends A | B` says that `T` is one of two, and in
+// `() => infer T extends A ? B : C` the function gives a condition. TypeScript 5.9.3 and 6 write
+// that all the same. TypeScript 7.1 puts parentheses there, and so does this, but only where the text
+// would not say what it should.
+
+/// An `infer T extends X` that was just written.
+pub struct Loose {
+    /// Where it starts and ends in what is written.
+    pub from: u64 = 0
+    pub end: u64 = 0
+    /// A function gives it that is not in parentheses either, so a `?` behind it would be its own.
+    pub is_given: bool = false
+}
+
+/// Notes the `infer T extends X` that starts at `from` and ends here.
+pub fn Writer.leave_loose(mut w: Writer, from: u64) { w.loose = Loose { from, end: w.out.len() } }
+
+priv fn Writer.is_loose(w: Writer) -> bool { w.loose.from < w.loose.end && w.loose.end == w.out.len() }
+
+/// Called behind what a function gives.
+pub fn Writer.end_function(mut w: Writer) { if w.is_loose() { w.loose.is_given = true } }
+
+/// Puts parentheses around an `infer T extends X` that ends here, before what follows would belong to it.
+pub fn Writer.close_infer(mut w: Writer) {
+    if !w.is_loose() { return }
+    w.wrap(w.loose.from)
+    w.loose = Loose {}
+}
+
+/// The same before the `?` of the condition it is in.
+pub fn Writer.close_given_infer(mut w: Writer) { if w.loose.is_given { w.close_infer() } }
+
+/// Writes what an `infer` has to be, with what the condition has now for the type parameters around it.
+/// TypeScript mostly leaves their names, which nothing declares there.
+pub fn Writer.infer_limit(mut w: Writer, a: syntax.Ast, bound: u32) {
+    let now = w.c.subst(a, bound, w.given_for, w.given)
+    w.put_in(a, now, w.look_of(a, now) is .Choice)
+}
+
+/// Whether the text of the bound `node` of an `infer` no longer holds.
+pub fn Writer.is_infer_given(w: Writer, a: syntax.Ast, node: u32) -> bool {
+    w.is_made && !w.copies && w.given_for != w.given && names_params(w.c, a, node)
+}

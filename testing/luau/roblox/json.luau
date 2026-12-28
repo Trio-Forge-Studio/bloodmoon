@@ -27,6 +27,11 @@ local function quote(text: string): string
 		.. '"'
 end
 
+-- 1e100, where Luau writes 1e+100. That 1e-7 has no 0 either is a guess.
+function json.number(value: number): string
+	return (string.gsub(string.gsub(tostring(value), "e%+", "e"), "e%-0", "e-"))
+end
+
 local function write(value: any, out: { string }, open: { [any]: boolean })
 	local found = kind.typeof(value)
 	if value == nil then
@@ -40,8 +45,7 @@ local function write(value: any, out: { string }, open: { [any]: boolean })
 			local text = if value ~= value then "nan" elseif value > 0 then "inf" else "-inf"
 			table.insert(out, `\{"m":null,"t":"numeric","v":"{text}"}`)
 		else
-			-- 1e100, where Luau writes 1e+100. That 1e-7 has no 0 either is a guess.
-			table.insert(out, (string.gsub(string.gsub(tostring(value), "e%+", "e"), "e%-0", "e-")))
+			table.insert(out, json.number(value))
 		end
 	elseif found == "table" then
 		if open[value] then
@@ -201,7 +205,8 @@ function read(text: string, from: number): (any, number)
 	end
 	local digits = string.match(text, "^-?%d+%.?%d*[eE]?[+-]?%d*", at)
 	local number = if digits then tonumber(digits) else nil
-	if not number or string.find(digits :: string, "^-?0%d") then
+	-- `01` and `1.` are numbers for Luau and not for JSON.
+	if not number or string.find(digits :: string, "^-?0%d") or string.find(`{digits} `, "%.%D") then
 		fail()
 	end
 	return number, at + #(digits :: string)

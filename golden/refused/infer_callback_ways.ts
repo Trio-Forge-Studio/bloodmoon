@@ -10,7 +10,7 @@ export function f<T>(item: T, cb: T extends string ? (item: T) => T : (item: T) 
 export function f<T>(item: T, cb: T extends string ? (item: T) => T : never) { const s: string = cb(item); }
 export function f<T>(item: T, cb: T extends string ? (item: T) => T : never) { const s: number = cb(item); }
 export function f<T>(item: T, cb: T extends string ? (item: T) => void : never) { cb(1); }
-export function f<T>(item: T, cb: T extends string ? (item: T) => void : never) { const g: (x: T) => void = cb; const h: (x: string) => void = cb; const i: (x: T & string) => void = cb; }
+export function f<T>(item: T, cb: T extends string ? (item: T) => void : never) { const g: (x: T) => void = cb; const h: (x: string) => void = cb; const i: (x: T & string) => void = cb; } // wording: as TypeScript 7.1 says it
 export function f<T>(item: T, cb: T extends string ? (item: T, more: T[]) => void : never) { cb(item, [item]); }
 export function f<T>(item: T, cb: T extends string ? (item: { of: T }) => void : never) { cb({ of: item }); }
 export function f<T>(item: T, cb: T extends string ? (...items: T[]) => void : never) { cb(item, item); }
@@ -22,7 +22,7 @@ export function f<T>(item: T, cb: T extends string ? { set: (item: T) => void; g
 export function f<T>(item: T, cb: T extends string ? { set(item: T): void; of: T } : never) { cb.set(item); const s: string = cb.of; }
 export function f<T>(item: T, cb: T extends string ? { of: T } : { of: T }) { const x: typeof n = cb.of; }
 export function f<T>(item: T, cb: T extends string ? { of: T } : { of: T }) { cb.of = item; }
-export function f<T>(item: T, cb: T extends string ? T[] : T[]) { cb.push(item); } // differs: TypeScript counts the two arrays as one here, and TypeScript 7 does not
+export function f<T>(item: T, cb: T extends string ? T[] : T[]) { cb.push(item); } // wording: as TypeScript 7.1 says it
 export function f<T>(item: T, cb: T extends string ? T[] : never) { cb.push(item); cb[0] = item; const s: string = cb[0]!; }
 type On<T> = (item: T) => void; export function f<T>(item: T, cb: T extends string ? On<T> : On<T>) { cb(item); const x: typeof n = cb; }
 type On<T> = (item: T) => void; export function f<T>(item: T, cb: T extends string ? On<T> : never) { cb(item); }

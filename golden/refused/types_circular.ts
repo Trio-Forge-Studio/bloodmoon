@@ -19,7 +19,7 @@ declare const flag: boolean;
 { const o = { f() { return this.g(); }, g() { return 1; } }; const s: string = o.f(); }
 { const x = x1(); function x1() { return x; } }
 { const o = { v: 1, f() { return this.v; }, g: function () { return this.v; } }; const s: string = o.g(); }
-{ const o = { v: 1, f() { return this.w; } }; }
+{ const o = { v: 1, f() { return this.w; } }; } // differs: as TypeScript 7.1 judges it
 { const o = { v: 1, f() { return () => this.v; } }; const s: string = o.f()(); }
 { const o: { v: number; f(): string } = { v: 1, f() { return this.v; } }; }
 { const o: { f(): string } & ThisType<{ q: string }> = { f() { return this.q; } }; }
@@ -31,10 +31,10 @@ declare const flag: boolean;
 { const f: (this: Box) => number = function () { return this.w; }; }
 { function f(this: Box) { return this.v; } f(); }
 { function f(this: Box) { return this.v; } const o = { v: 1, f }; o.f(); }
-{ function f(this: Box) { return this.v; } const o = { w: 1, f }; o.f(); } // wording: the message
+{ function f(this: Box) { return this.v; } const o = { w: 1, f }; o.f(); } // differs: as TypeScript 7.1 judges it
 { function f(this: void) { return 1; } const o = { w: 1, f }; o.f(); }
 { const o = { v: 1, f(): void {} }; o.f = function () { const s: string = this.v; }; }
-{ function f(a: number): number; function f(a: string): string; function f(a: unknown): unknown { return a; } f(true); }
+{ function f(a: number): number; function f(a: string): string; function f(a: unknown): unknown { return a; } f(true); } // wording: as TypeScript 7.1 says it
 { function f(a: number): number; function f(a: string): string; function f(a: number | string): number | string { return a; } const s: string = f(1); }
 { function f() { return; } const s: string = f(); }
 { function f() { if (flag) return; return 1; } const n: number = f(); }

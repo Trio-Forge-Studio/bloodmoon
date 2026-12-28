@@ -17,6 +17,8 @@
 //   NAME.fixed.ts  what `eslint --fix` leaves of the file, only when that is another text.
 // What ours leaves out on purpose (`meant.mjs`) is not in it.
 // Places count lines and UTF-16 units from 1, as ESLint shows them.
+//
+// It stays on TypeScript 5.9.3, apart from `oracle-7/judge.mjs`, until typescript-eslint itself takes the new version: on 6.0.3 its rules crash.
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";

@@ -55,7 +55,7 @@ declare const m: Map<string, number>;
 { function f() { return $tuple(1, "a"); } const x: string = f()[0]; }
 { function f(q: boolean) { return q ? pair() : nums(); } const x: string = f(true)[0]; }
 { const [ok, v] = pcall(() => 1); const n: number = v; }
-{ const [ok, v] = pcall((n: number) => n, "a"); }
+{ const [ok, v] = pcall((n: number) => n, "a"); } // differs: as TypeScript 7.1 judges it
 { const n: number = "a".gsub("a", "b")[1]; }
 { const n: number = "a".gsub("a", "b")[0]; }
 { const n: number = select("#", 1, 2); }
