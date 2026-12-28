@@ -51,6 +51,7 @@ export interface Window {
 		create(file: string): void;
 		remove(file: string): void;
 		click(column: number, line: number): void;
+		goTo(column: number, line: number): void;
 		closeBeside(): void;
 	};
 	context: { workspaceState: object };

@@ -2,6 +2,9 @@
 
 local kind = require("./kind")
 
+-- ListKeysAsync looks at so many keys for a page.
+local LOOKED_AT = 512
+
 -- parts: instances
 return function(parts: any)
 	local instances = parts.instances
@@ -20,7 +23,8 @@ return function(parts: any)
 	})
 
 	-- `all` is what there was at the first request; `again` asks for each further page, and `show` makes of an item what the
-	-- program sees. `cursor` is what stands for an item as the place to go on after.
+	-- program sees. `cursor` is what stands for an item as the place to go on after. An item with `is_left_out` is looked at
+	-- and not shown, and a request looks at so many at most: a page may be empty and not the last.
 	return function(
 		class: string,
 		all: { any },
@@ -31,25 +35,33 @@ return function(parts: any)
 	): any
 		local pages = instances.create(class)
 		local kept = instances.kept(pages)
-		local from = 0
+		local at = 0
 		local function turn()
 			kept.shown = {}
-			for at = from + 1, math.min(from + size, #all) do
-				table.insert(kept.shown, show(all[at]))
+			local last = math.min(at + math.max(LOOKED_AT, size), #all)
+			while at < last do
+				local one = all[at + 1]
+				local is_left_out = type(one) == "table" and one.is_left_out
+				if not is_left_out then
+					if #kept.shown == size then
+						break
+					end
+					table.insert(kept.shown, show(one))
+				end
+				at += 1
 			end
-			local is_last = from + size >= #all
+			local is_last = at >= #all
 			instances.set_quiet(pages, "IsFinished", is_last)
 			if cursor then
-				instances.set_quiet(pages, "Cursor", if is_last then "" else cursor(all[from + size]))
+				instances.set_quiet(pages, "Cursor", if is_last then "" else cursor(all[at]))
 			end
 		end
 		turn()
 		function kept.advance()
-			if from + size >= #all then
+			if at >= #all then
 				error("No pages to advance to", 0)
 			end
 			again()
-			from += size
 			turn()
 		end
 		return pages

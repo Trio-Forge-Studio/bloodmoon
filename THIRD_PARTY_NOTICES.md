@@ -9,11 +9,11 @@ project's license and copyright notice follows in full.
 | Project | Version | License | What Bloodmoon has from it |
 |---|---|---|---|
 | [TypeScript](https://github.com/microsoft/TypeScript) | 5.9.3 | Apache 2.0 | The parser, binder and checker, translated from its source, among others `checker.ts` and `binder.ts`, the writer of declarations, from `declarations.ts` and `expressionToTypeNode.ts`, how modules are found and `tsconfig.json` is read, from `moduleNameResolver.ts`, `program.ts` and `commandLineParser.ts`, and its error messages |
-| [roblox-ts](https://github.com/roblox-ts/roblox-ts) | 3.0.0-dev-d850993 | MIT | Lowering, translated from its transformer; its diagnostics; which compiler options it asks for, from `validateCompilerOptions.ts` (`project/options.blood`); `RuntimeLib.luau`, shipped as it is; the results of its tests in `golden/conformance` |
+| [roblox-ts](https://github.com/roblox-ts/roblox-ts) | 3.0.0-dev-d850993 | MIT | Lowering, translated from its transformer; its diagnostics; which compiler options it asks for, from `validateCompilerOptions.ts` (`project/options.blood`); `RuntimeLib.luau`, in `runtime/`; the results of its tests in `golden/conformance` |
 | [@roblox-ts/luau-ast](https://www.npmjs.com/package/@roblox-ts/luau-ast) | 2.1.2 | MIT | How roblox-ts prints Luau, which `luau/` follows |
 | [@roblox-ts/rojo-resolver](https://www.npmjs.com/package/@roblox-ts/rojo-resolver) | 1.3.0 | MIT | Where each file of a project is in Roblox (`rojo/`) |
 | [@roblox-ts/path-translator](https://www.npmjs.com/package/@roblox-ts/path-translator) | 1.1.1 | MIT | Which output file each source file becomes, which `project/` follows |
-| [roblox-lua-promise](https://github.com/evaera/roblox-lua-promise) | as in roblox-ts | MIT | `Promise.luau`, shipped as it is with the runtime library |
+| [roblox-lua-promise](https://github.com/evaera/roblox-lua-promise) | as in roblox-ts | MIT | `Promise.luau`, shipped with the runtime library, with changes of ours (`runtime/`) |
 | [rbxts-transformer-flamework](https://github.com/rbxts-flamework/transformer) | 1.3.2 | MIT | `flamework/`, translated from it |
 | [rbxts-transform-debug](https://github.com/roblox-aurora/rbxts-transform-debug) | main at 9cc03b5 | MIT | `debug/`, translated from it |
 | [rbxts-transform-env](https://github.com/roblox-aurora/rbxts-transform-env) | 3.0.0 | MIT | `env/`, translated from it |
@@ -29,7 +29,7 @@ project's license and copyright notice follows in full.
 | [Jest](https://github.com/jestjs/jest) | 28 | MIT | The wording of the messages of `bloodmoon test`, in `testing/luau` |
 | [Jest Roblox](https://github.com/rbxts-js/jest-roblox) | 3.16.0 | MIT | How matchers and mocks behave in Luau, which `testing/luau` follows |
 | [@rbxts/types](https://github.com/roblox-ts/types) | 1.0.965 | MIT | The names of methods, events and callbacks in `testing/luau/roblox/names.luau`, made from its declarations |
-| [rbx-dom](https://github.com/rojo-rbx/rbx-dom) | 1dc23ee | MIT | `place/`: the kinds of values, the database of classes in `place/classes.blood`, and how place and model files are read and written, translated from it; and `testing/luau/roblox/database.luau`, a part of that database. [Rojo](https://github.com/rojo-rbx/rojo) itself, which is under MPL-2.0, is not in Bloodmoon |
+| [rbx-dom](https://github.com/rojo-rbx/rbx-dom) | 1dc23ee | MIT | `place/`: the kinds of values, the database of classes in `place/classes.blood`, and how place and model files are read and written, translated from it; and `testing/luau/roblox/database.luau`, a part of that database, and most of the fonts in `testing/luau/roblox/fonts.luau`. [Rojo](https://github.com/rojo-rbx/rojo) itself, which is under MPL-2.0, is not in Bloodmoon |
 | [Prettier](https://github.com/prettier/prettier) | 3.10.3 | MIT | The formatter, `format/`, translated from it |
 | [typescript-estree](https://github.com/typescript-eslint/typescript-eslint) | 8.72.2 | MIT | The shape of the tree the formatter works on: `format/convert*.blood`, translated from it |
 | [picomatch](https://github.com/micromatch/picomatch) | 2.3.2 | MIT | How the globs of config files and of the command line are read, `format/globs.blood`, translated from its `parse.js` |

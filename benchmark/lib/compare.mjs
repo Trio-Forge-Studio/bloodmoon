@@ -8,9 +8,9 @@ import { explain } from "./divergences.mjs";
 const IGNORED = [/\.tsbuildinfo$/, /\.buildinfo$/, /(^|\/)flamework\.build$/];
 
 /**
- * The first line names the compiler's version (`-- Compiled with roblox-ts v3.0.0-dev-68648b0`),
- * and an npm build of a commit names it differently from a build of the same commit from source,
- * which rbxts-rs reproduces. Every other byte counts.
+ * The first line names the compiler's version (`-- Compiled with roblox-ts v3.0.0-dev-d850993`),
+ * and an npm build of a commit names it differently from a build of the same commit from source.
+ * Every other byte counts.
  */
 const HEADER = /^-- Compiled with roblox-ts v\S+\r?\n/;
 
@@ -46,7 +46,7 @@ export function outputs(dir) {
  * With the texts of both builds and the kinds of divergence a compiler documents, each different
  * file is either put down to those kinds (`documented`) or left `unexplained`.
  */
-export function compare(got, want, { gotTexts, wantTexts, divergences = [] } = {}) {
+export function compare(got, want, { gotTexts, wantTexts, divergences = {} } = {}) {
 	const result = { identical: 0, different: 0, missing: 0, extra: 0, differentFiles: [], missingFiles: [], extraFiles: [] };
 	for (const [file, hash] of Object.entries(want)) {
 		if (!(file in got)) {
@@ -68,7 +68,7 @@ export function compare(got, want, { gotTexts, wantTexts, divergences = [] } = {
 	result.documented = {};
 	result.unexplainedFiles = [];
 	for (const file of result.differentFiles) {
-		const kinds = gotTexts && wantTexts && divergences.length > 0 ? explain(gotTexts[file], wantTexts[file], divergences) : undefined;
+		const kinds = gotTexts && wantTexts && Object.keys(divergences).length > 0 ? explain(gotTexts[file], wantTexts[file], divergences) : undefined;
 		if (kinds) for (const kind of kinds) result.documented[kind] = (result.documented[kind] ?? 0) + 1;
 		else result.unexplainedFiles.push(file);
 	}

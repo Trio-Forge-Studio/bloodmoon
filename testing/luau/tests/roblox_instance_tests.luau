@@ -321,4 +321,48 @@ tests["a world nobody holds is freed"] = function()
 	end
 end
 
+tests["what is destroyed cannot be put back by those who hear of it"] = function()
+	local env = world().env
+	local folder, other = env.Instance.new("Folder"), env.Instance.new("Folder")
+	local part = env.Instance.new("Part", folder)
+	local said = nil
+	folder.DescendantRemoving:Connect(function(one)
+		local _, why = pcall(function()
+			one.Parent = other
+		end)
+		said = why
+	end)
+	part:Destroy()
+	same(part.Parent, nil)
+	same(#other:GetChildren(), 0)
+	same(string.find(said, "The Parent property of Part is locked", 1, true) ~= nil, true)
+end
+
+tests["a move inside a folder removes nothing from it"] = function()
+	local env = world().env
+	local root, seen = env.Instance.new("Folder"), {}
+	local from, to = env.Instance.new("Folder", root), env.Instance.new("Folder", root)
+	local part = env.Instance.new("Part", from)
+	for name, folder in { root = root, from = from, to = to } do
+		folder.DescendantRemoving:Connect(function()
+			table.insert(seen, `{name}-`)
+		end)
+		folder.DescendantAdded:Connect(function()
+			table.insert(seen, `{name}+`)
+		end)
+	end
+	part.Parent = to
+	list(seen, "from- to+")
+	part.Parent = root
+	list(seen, "from- to+ to-")
+	part.Parent = nil
+	list(seen, "from- to+ to- root-")
+end
+
+tests["FindFirstDescendant is disabled, as in Roblox"] = function()
+	raises(function()
+		world().env.workspace:FindFirstDescendant("Part")
+	end, "Use FindFirstChild with true")
+end
+
 return tests

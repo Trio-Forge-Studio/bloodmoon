@@ -1,0 +1,77 @@
+namespace lower
+
+// A `default` with cases after it. roblox-ts drops those cases.
+
+/// Where the `default` of `cases` is that needs no test, since whatever gets there enters it: the last clause, or one
+/// from which on nothing is done. Without one, the number of cases.
+pub fn last_default(a: syntax.Ast, cases: Vec<u32>) -> u64 {
+    for i in 0..cases.len() {
+        if a.nodes[cases[i]].data is .Case { cond: .None, .. } {
+            return if i + 1 == cases.len() || is_idle(a, cases.slice(i, cases.len())) { i } else { cases.len() }
+        }
+    }
+    cases.len()
+}
+
+/// Whether `clause` is a clause of a `switch` that becomes an `if`: each but a `default` at the end.
+pub fn is_block_clause(a: syntax.Ast, clause: u32) -> bool {
+    if !(a.nodes[clause].data is .Case { .. }) { return false }
+    let .Switch { cases, .. } = a.nodes[a.parent(clause)].data else { return false }
+    last_default(a, cases) == cases.len() || cases[last_default(a, cases)] != clause
+}
+
+/// Whether `clauses` have no statements, and labels that do nothing.
+priv fn is_idle(a: syntax.Ast, clauses: Vec<u32>) -> bool {
+    for id in clauses {
+        let .Case { cond, stmts } = a.nodes[id].data else { continue }
+        if cond is .Some(label) && !is_plain_label(a, label) { return false }
+        for s in stmts {
+            if !(a.nodes[s].data is .Empty) { return false }
+        }
+    }
+    true
+}
+
+/// What enters a `default`, and then each of the cases `later` after it. JavaScript asks for all labels before it takes the
+/// `default`, but for none once a case has fallen into it, which `fell` tells.
+pub fn Lower.default_between(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, subject: luau.Expr, fell: Option<luau.Expr>, later: Vec<u32>) -> Vec<luau.Expr> {
+    let wanted: Vec<luau.Expr> = []
+    // What each label needs before it can be compared.
+    let needs: Vec<Vec<luau.Stmt>> = []
+    let is_plain = true
+    for id in later {
+        let .Case { cond: .Some(label), .. } = a.nodes[id].data else { continue }
+        let before: Vec<luau.Stmt> = []
+        let value = l.expr(a, mut before, label)
+        if l.might_change(a, value, .Some(label)) { value = l.keep(mut before, move value, "caseValue") }
+        if before.len() > 0 { is_plain = false }
+        wanted.push(move value)
+        needs.push(move before)
+    }
+    let holds: Vec<luau.Expr> = []
+    if is_plain {
+        let others: Vec<luau.Expr> = []
+        for value in wanted { others.push(luau.binary(subject.clone(), "~=", value.clone())) }
+        holds.push(luau.chain(move others, "and"))
+        for value in wanted { holds.push(luau.binary(subject.clone(), "==", value.clone())) }
+        return holds
+    }
+    // Each label is asked for once, and only while none before it was the one: `_case` keeps which it is.
+    let picked = l.temp("case")
+    let asks: Vec<luau.Stmt> = []
+    let i = wanted.len()
+    while i > 0 {
+        i -= 1
+        let step = needs[i].clone()
+        let is_alone = asks.len() == 1
+        step.push(.If {
+            cond: luau.binary(subject.clone(), "==", wanted[i].clone()), yes: [.Assign { target: picked.clone(), op: "=", value: .Num("${i + 1}") }],
+            no: move asks, chained: is_alone
+        })
+        asks = move step
+    }
+    out.push(.Local { names: [picked.clone()], values: [.Num("0")] })
+    if fell is .Some(flag) { out.push(.If { cond: luau.unary("not", flag.clone()), yes: move asks, no: [], chained: false }) } else { out.append_move(move asks) }
+    for n in 0..=wanted.len() { holds.push(luau.binary(picked.clone(), "==", .Num("$n"))) }
+    holds
+}

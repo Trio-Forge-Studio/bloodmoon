@@ -13,8 +13,8 @@ export const GET: APIRoute = async ({ site }) => {
 
 > ${siteDescription}
 
-Bloodmoon is one program, \`bloodmoon\`, that builds, lints, formats, tests and packs Roblox games written in TypeScript. It is compatible
-with roblox-ts projects: it writes the same Luau as roblox-ts@next. It is a prototype: not ready for production, and free under the
+Bloodmoon is one program, \`bloodmoon\`, that builds, lints, formats, tests and packs Roblox games written in TypeScript. It also
+builds projects made for roblox-ts, without changes. It is a prototype: not ready for production, and free under the
 MIT license. These pages are about version ${version}. Install it with \`npm install --save-dev bloodmoon\`. It is not affiliated with
 roblox-ts, Flamework or Roblox.
 

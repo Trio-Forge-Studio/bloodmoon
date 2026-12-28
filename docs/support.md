@@ -271,6 +271,7 @@ TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon does as it doe
   `verbatimModuleSyntax` and the other options `project/options.blood` lists. Of those of `strict`,
   only `strictNullChecks` cannot be turned off.
 - Properties of functions whose names a constant or a symbol holds (`f[key] = 1`).
+- `{ ...list, 0: x }` and `{ ...list, ...{ 0: x } }`, a number as key beside a spread `Omit<number[], "push">` or the like (`lower/list_keys.blood`).
 - Importing from a module declared without a body (`declare module "x";`) and an exported `let` in a namespace written `module A`.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
   `golden/refused` ends with a comment that says so.

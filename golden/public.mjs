@@ -610,7 +610,13 @@ const judge = async p => {
 	const seven = await ofProject(file).catch(error => ((unread = error), {}));
 	const known = path.join(store, ".errors.json");
 	fs.writeFileSync(known, forStock(file, seven));
-	const byStock = () => compile("stock", byStockCli, dir, config, home, hides, { SEVEN: known });
+	const byStock = () => {
+		const made = compile("stock", byStockCli, dir, config, home, hides, { SEVEN: known });
+		// The library in `include/` is our own, `runtime/`.
+		const library = path.join(root, "runtime");
+		for (const f of fs.readdirSync(library)) if (fs.existsSync(path.join(made.kept, "include", f))) fs.copyFileSync(path.join(library, f), path.join(made.kept, "include", f));
+		return made;
+	};
 	let right = byStock();
 	const inTransformer = s => /isDiagnosticWithLocation|transformers?[\\/.]/.test(s.said);
 	// One that names nothing wrong may have broken off for want of memory, so it is asked again.

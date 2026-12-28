@@ -6,8 +6,8 @@ description: Build, lint, format, test and pack Roblox games written in TypeScri
 # Bloodmoon
 
 Bloodmoon compiles TypeScript to Luau for Roblox games. The same program lints,
-formats, tests and packs the project. It is compatible with roblox-ts projects,
-Flamework included. It is a prototype.
+formats, tests and packs the project. It also builds projects made
+for roblox-ts, and Flamework 1. It is a prototype.
 
 Source: https://github.com/Trio-Forge-Studio/bloodmoon. Docs:
 https://bloodmoon-rbx.dev/llms.txt.
@@ -363,8 +363,10 @@ Flamework's transformer is built in: `rbxts-transformer-flamework` has to be in
   `Flamework.addPaths("src/server/services")`. The path starts at the folder of
   `package.json`. A class outside these folders never starts.
 - Keep `flamework.build` in Git, and do not edit it.
-- Build the server and the client with the same compiler. Packed messages and
-  saved data can have another order with roblox-ts, without an error.
+- Build the server and the client with the same version of Bloodmoon. Packed
+  messages and saved data have another order with roblox-ts and with
+  0.1.0-alpha.9 or older, without an error. Before an update of a game that saves
+  packed data, read `npx bloodmoon docs flamework-order`.
 - Flamework 2 and other transformers are not supported, except
   `rbxts-transform-debug` and `rbxts-transform-env`.
 
@@ -409,7 +411,8 @@ Only when asked, and on a branch of its own.
    `diff -rq out-rbxtsc out`.
 4. Write `bloodmoon` for `rbxtsc` in the scripts of `package.json` and in CI.
 
-Report a difference in a `.luau` file to the person before you go on.
+Some differences are expected: `npx bloodmoon docs from-roblox-ts` lists them.
+Report any other in a `.luau` file to the person before you go on.
 
 ## More
 

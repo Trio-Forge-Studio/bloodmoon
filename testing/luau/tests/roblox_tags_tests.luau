@@ -206,4 +206,45 @@ tests["a model goes with its pivot"] = function()
 	same(model:GetPivot(), env.CFrame.new(0, 10, 0))
 end
 
+tests["a tag given or taken by those who hear of the instance counts once"] = function()
+	local env = world().env
+	local service, heard = env.game:GetService("CollectionService"), {}
+	service:GetInstanceAddedSignal("T"):Connect(function()
+		table.insert(heard, "in")
+	end)
+	service:GetInstanceRemovedSignal("T"):Connect(function()
+		table.insert(heard, "out")
+	end)
+	local folder = env.Instance.new("Folder", env.workspace)
+	folder.ChildAdded:Connect(function(child)
+		child:AddTag("T")
+	end)
+	local part = env.Instance.new("Part", folder)
+	same(#service:GetTagged("T"), 1)
+	part:RemoveTag("T")
+	same(#service:GetTagged("T"), 0)
+
+	folder.ChildRemoved:Connect(function(child)
+		child:RemoveTag("T")
+	end)
+	part.Parent = nil
+	part.Parent = folder
+	part.Parent = nil
+	same(#service:GetTagged("T"), 0)
+	list(heard, "in out in out")
+end
+
+tests["one that is sent away as it comes is not in the list of its tag"] = function()
+	local env = world().env
+	local service = env.game:GetService("CollectionService")
+	local folder = env.Instance.new("Folder", env.workspace)
+	folder.ChildAdded:Connect(function(child)
+		child.Parent = nil
+	end)
+	local part = env.Instance.new("Part")
+	part:AddTag("T")
+	part.Parent = folder
+	same(#service:GetTagged("T"), 0)
+end
+
 return tests

@@ -1,7 +1,7 @@
 // Whether the machine was quiet: how much of its processors programs other than the one being timed used.
 //
 // The load average does not tell. It counts the threads of the compiler that is timed, so one that uses many
-// cores raises it by itself: to 2 or 3 for rbxts-rs, on a machine with nothing else to do. So the kernel's
+// cores raises it by itself: to 2 or 3 on a machine with nothing else to do. So the kernel's
 // count of all processor time (/proc/stat, with what the host took away) is read before and after each
 // build, and what the build used itself (its cgroup) and the runner are taken off.
 import fs from "node:fs";
