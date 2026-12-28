@@ -60,6 +60,40 @@ local function number()
 		end
 	end
 end
+-- In a block of the `case`, and the loop has two.
+local function second()
+	local total = 0
+	do
+		local turn = 0
+		local _bonus = 1
+		local _shouldIncrement = false
+		while true do
+			local bonus = _bonus
+			if _shouldIncrement then
+				turn += 1
+			else
+				_shouldIncrement = true
+			end
+			if not (turn < 3) then
+				break
+			end
+			repeat
+				if turn == 1 then
+					local bonus = 10
+					total += bonus
+					continue
+				end
+			until true
+			if turn ~= 1 then
+				local _original = bonus
+				bonus += 1
+				total += _original
+			end
+			_bonus = bonus
+		end
+	end
+	return total
+end
 local function branch()
 	do
 		local _i = 0
@@ -312,6 +346,7 @@ end
 return {
 	clause = clause,
 	number = number,
+	second = second,
 	branch = branch,
 	whole = whole,
 	kept = kept,

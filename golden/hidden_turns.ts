@@ -23,6 +23,21 @@ export function number() {
 		print(i++);
 	}
 }
+// In a block of the `case`, and the loop has two.
+export function second() {
+	let total = 0;
+	for (let turn = 0, bonus = 1; turn < 3; turn++) {
+		switch (turn) {
+			case 1: {
+				const bonus = 10;
+				total += bonus;
+				continue;
+			}
+		}
+		if (turn !== 1) total += bonus++;
+	}
+	return total;
+}
 export function branch() {
 	for (let i = 0; i < 6; i++) {
 		if (i === 2) {
