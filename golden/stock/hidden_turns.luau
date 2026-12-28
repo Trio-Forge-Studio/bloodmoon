@@ -1,0 +1,261 @@
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
+-- The body has a variable with the name of the loop's own, where the turn ends.
+local function clause()
+	do
+		local _i = 0
+		local _shouldIncrement = false
+		while true do
+			local i = _i
+			if _shouldIncrement then
+				i += 1
+			else
+				_shouldIncrement = true
+			end
+			if not (i < 4) then
+				break
+			end
+			local _exp = i
+			repeat
+				if _exp == 0 then
+					local i = "text"
+					print(i)
+					continue
+				end
+			until true
+			if i == 2 then
+				i += 1
+			end
+			print(i)
+			_i = i
+		end
+	end
+end
+local function number()
+	do
+		local _i = 0
+		local _shouldIncrement = false
+		while true do
+			local i = _i
+			if _shouldIncrement then
+				i += 1
+			else
+				_shouldIncrement = true
+			end
+			if not (i < 3) then
+				break
+			end
+			local _exp = i
+			repeat
+				if _exp == 0 then
+					local i = 1
+					print(i)
+					continue
+				end
+			until true
+			local _original = i
+			i += 1
+			print(_original)
+			_i = i
+		end
+	end
+end
+local function branch()
+	do
+		local _i = 0
+		local _shouldIncrement = false
+		while true do
+			local i = _i
+			if _shouldIncrement then
+				i += 1
+			else
+				_shouldIncrement = true
+			end
+			if not (i < 6) then
+				break
+			end
+			if i == 1 then
+				local i = "one"
+				print(i)
+				_i = i
+				continue
+			end
+			i += 1
+			print(i)
+			_i = i
+		end
+	end
+end
+local function whole()
+	do
+		local _i = 0
+		local _shouldIncrement = false
+		while true do
+			local i = _i
+			if _shouldIncrement then
+				i += 1
+			else
+				_shouldIncrement = true
+			end
+			if not (i < 3) then
+				break
+			end
+			local change = function()
+				i += 1
+				return i
+			end
+			if i == 0 then
+				change()
+			end
+			do
+				local i = "inner"
+				print(i)
+			end
+			print(i)
+			_i = i
+		end
+	end
+	do
+		local at = 0
+		local _last = 5
+		local _shouldIncrement = false
+		while true do
+			local last = _last
+			if _shouldIncrement then
+				at += 1
+			else
+				_shouldIncrement = true
+			end
+			if not (at < last) then
+				break
+			end
+			last -= 1
+			if at == 1 then
+				local last, at = "last", "at"
+				print(at, last)
+				_last = last
+				continue
+			end
+			print(at, last)
+			_last = last
+		end
+	end
+end
+local function kept()
+	local all = {}
+	for i = 0, 2 do
+		table.insert(all, function()
+			return i
+		end)
+		if i > 0 then
+			local i = #list
+			print(i)
+			continue
+		end
+	end
+	local _arg0 = function(f)
+		return f()
+	end
+	-- ▼ ReadonlyArray.map ▼
+	local _newValue = table.create(#all)
+	for _k, _v in all do
+		_newValue[_k] = _arg0(_v, _k - 1, all)
+	end
+	-- ▲ ReadonlyArray.map ▲
+	return _newValue
+end
+local function caught()
+	do
+		local _e = 0
+		local _shouldIncrement = false
+		while true do
+			local e = _e
+			if _shouldIncrement then
+				e += 1
+			else
+				_shouldIncrement = true
+			end
+			if not (e < 4) then
+				break
+			end
+			e += 1
+			local _exitType, _returns = TS.try(function()
+				error("text")
+			end, function(e)
+				print(e)
+				return TS.TRY_CONTINUE
+			end)
+			if _exitType then
+				_e = e
+				continue
+			end
+			_e = e
+		end
+	end
+end
+-- The name `i_1` is taken.
+local function taken(i_1)
+	do
+		local _i = 0
+		local _shouldIncrement = false
+		while true do
+			local i = _i
+			if _shouldIncrement then
+				i += 1
+			else
+				_shouldIncrement = true
+			end
+			if not (i < 4) then
+				break
+			end
+			i += i_1
+			if i > 1 then
+				local i = "text"
+				print(i)
+				_i = i
+				continue
+			end
+			print(i)
+			_i = i
+		end
+	end
+end
+-- Nothing hides it where a turn ends.
+local function plain()
+	do
+		local _i = 0
+		local _shouldIncrement = false
+		while true do
+			local i = _i
+			if _shouldIncrement then
+				i += 1
+			else
+				_shouldIncrement = true
+			end
+			if not (i < 4) then
+				break
+			end
+			if i == 1 then
+				local i = "text"
+				print(i)
+			end
+			i += 1
+			if i > 2 then
+				_i = i
+				continue
+			end
+			print(i)
+			_i = i
+		end
+	end
+end
+return {
+	clause = clause,
+	number = number,
+	branch = branch,
+	whole = whole,
+	kept = kept,
+	caught = caught,
+	taken = taken,
+	plain = plain,
+}
