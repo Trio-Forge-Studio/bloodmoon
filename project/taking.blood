@@ -1,0 +1,111 @@
+namespace project
+
+// Groups that take files from each other. Each begins with a run of files that follow each other. Who is
+// done with its own goes on with the last file of the run that has most left, so all are done at about the
+// same time, however long a file turns out to take.
+//
+// The first two begin with one run together, the first group at its beginning and the second at its end. So
+// the first group has always seen the files in the order one checker would, without a gap: when something is wrong it
+// goes on from there through every file. It takes none of other runs, which would leave one.
+//
+// Who checks a file hangs on the clock. What comes out must not, and `golden/dealt.mjs` holds that. Should it
+// once, a build notes who had which file, and `--deal again` gives each group the same files in the same order.
+
+/// What is left of the run of a group: from the file at `from` to the one before `to`, `size` characters. That of the second
+/// group is empty, as it works on the first's.
+pub struct Run {
+    from: u64
+    to: u64
+    size: u64
+}
+
+/// The runs of `groups`, of which nothing is taken yet.
+pub fn runs_of(a: syntax.Ast, groups: Vec<Vec<u64>>) -> Vec<Run> {
+    let out: Vec<Run> = []
+    for g in groups {
+        let size: u64 = 0
+        for i in g { size += a.files[i].text.len() }
+        out.push(Run { from: 0, to: g.len(), size })
+    }
+    out
+}
+
+/// The file that the group at `at` checks next: of its own, or one that another has not begun when it `takes`.
+pub fn next_file(a: syntax.Ast, groups: Vec<Vec<u64>>, mut runs: Vec<Run>, at: u64, takes: bool) -> Option<u64> {
+    if runs[at].from < runs[at].to {
+        let i = groups[at][runs[at].from]
+        runs[at].from += 1
+        runs[at].size -= a.files[i].text.len()
+        return .Some(i)
+    }
+    if !takes || at == 0 { return .None }
+    let of_two: Option<u64> = if at == 1 && runs[0].from < runs[0].to { .Some(0) } else { longest(runs) }
+    let .Some(n) = of_two else { return .None }
+    runs[n].to -= 1
+    let i = groups[n][runs[n].to]
+    runs[n].size -= a.files[i].text.len()
+    .Some(i)
+}
+
+/// The run that takes longest from now on. Two groups work on the first.
+priv fn longest(runs: Vec<Run>) -> Option<u64> {
+    let out: Option<u64> = .None
+    let most: u64 = 0
+    for n in 0..runs.len() {
+        let size = if n == 0 { runs[n].size / 2 } else { runs[n].size }
+        if runs[n].from == runs[n].to || out is .Some(_) && size <= most { continue }
+        out = .Some(n)
+        most = size
+    }
+    out
+}
+
+/// Which group had which of `files`, one line for each, as places in `files`: `0-31 57-52 40`. The order is that in
+/// which it checked them.
+pub fn noted(groups: Vec<Vec<u64>>, files: Vec<u64>) -> Vec<str> {
+    let places: Map<u64, u64> = Map.new()
+    for n in 0..files.len() { places.insert(files[n], n) }
+    let out: Vec<str> = []
+    for g in groups {
+        let line = ""
+        let all = [places.lookup(i) ?? 0 for i in g]
+        let n: u64 = 0
+        while n < all.len() {
+            let last = n
+            while last + 1 < all.len() && all[last + 1] == all[last] + 1 { last += 1 }
+            if last == n { while last + 1 < all.len() && all[last + 1] + 1 == all[last] { last += 1 } }
+            if n > 0 { line.push(" ") }
+            line.push(if last > n { "${all[n]}-${all[last]}" } else { "${all[n]}" })
+            n = last + 1
+        }
+        out.push(move line)
+    }
+    out
+}
+
+/// The groups that [[noted]] wrote down as `lines`. `None` unless each of `files` is in one of them, once.
+pub fn dealt_again(lines: Vec<str>, files: Vec<u64>) -> Option<Vec<Vec<u64>>> {
+    let seen: Set<u64> = Set.new()
+    let out: Vec<Vec<u64>> = []
+    for line in lines {
+        let group: Vec<u64> = []
+        if line == "" {
+            out.push([])
+            continue
+        }
+        for part in line.split(" ") {
+            let ends = part.split("-")
+            let first = std.num.parse_u64(ends[0]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+            let last = std.num.parse_u64(ends[ends.len() - 1]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+            if first >= files.len() || last >= files.len() { return .None }
+            let count = if first < last { last - first + 1 } else { first - last + 1 }
+            for k in 0..count {
+                let n = if first < last { first + k } else { first - k }
+                if !seen.insert(n) { return .None }
+                group.push(files[n])
+            }
+        }
+        out.push(move group)
+    }
+    if seen.len() == files.len() { .Some(move out) } else { .None }
+}

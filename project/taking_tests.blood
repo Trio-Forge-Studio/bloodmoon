@@ -1,0 +1,91 @@
+namespace project
+
+/// A program with files of `sizes` characters.
+priv fn of_sizes(sizes: Vec<u64>) -> syntax.Ast {
+    let a = syntax.Ast.new()
+    for n in 0..sizes.len() { a.files.push(syntax.SourceFile { path: "/a/${n}.ts", text: " ".repeat(sizes[n]), root: 0, first: 0, origin: .Module }) }
+    a
+}
+
+test "a group that is done takes the last file of the run with most left" {
+    let a = of_sizes([10, 10, 10, 10, 90, 10, 10])
+    let groups: Vec<Vec<u64>> = [[0, 1, 2], [], [3, 4], [5, 6]]
+    let runs = runs_of(a, groups)
+    assert next_file(a, groups, mut runs, 3, true) == .Some(5)
+    assert next_file(a, groups, mut runs, 3, true) == .Some(6)
+    // The third has 100 characters left. The first has 30, but two groups work on them.
+    assert next_file(a, groups, mut runs, 3, true) == .Some(4)
+    assert next_file(a, groups, mut runs, 3, true) == .Some(2)
+    assert next_file(a, groups, mut runs, 2, true) == .Some(3)
+    assert next_file(a, groups, mut runs, 0, true) == .Some(0)
+    assert next_file(a, groups, mut runs, 0, true) == .Some(1)
+    for at in 0..4 { assert next_file(a, groups, mut runs, at, true) is .None }
+}
+
+test "the first group goes on without a gap, and the second towards it" {
+    let a = of_sizes([10, 10, 10, 10, 10, 10, 10])
+    let groups: Vec<Vec<u64>> = [[0, 1, 2, 3, 4], [], [5, 6]]
+    let runs = runs_of(a, groups)
+    assert next_file(a, groups, mut runs, 1, true) == .Some(4)
+    assert next_file(a, groups, mut runs, 1, true) == .Some(3)
+    // As long as something is left there, although the other run is longer now.
+    assert next_file(a, groups, mut runs, 1, true) == .Some(2)
+    assert next_file(a, groups, mut runs, 0, true) == .Some(0)
+    assert next_file(a, groups, mut runs, 0, true) == .Some(1)
+    assert next_file(a, groups, mut runs, 0, true) is .None
+    assert next_file(a, groups, mut runs, 1, true) == .Some(6)
+    // Files that are dealt stay with their group.
+    let dealt = runs_of(a, [[0, 1], [2, 3]])
+    for _ in 0..2 { assert next_file(a, [[0, 1], [2, 3]], mut dealt, 1, false) is .Some(_) }
+    assert next_file(a, [[0, 1], [2, 3]], mut dealt, 1, false) is .None
+}
+
+// When something is wrong the first group goes on behind its files, so they have to be the first of all. Whoever comes when.
+test "whatever the order in which groups ask, each file is taken once and the first group has the first ones" {
+    let state: u64 = 7
+    let meets: Set<u64> = Set.new()
+    for round in 0..200 {
+        let a = of_sizes([(n * 37 + round) % 50 for n in 0..30])
+        let groups: Vec<Vec<u64>> = if round % 2 == 0 { [[n for n in 0..15], [], [n for n in 15..22], [n for n in 22..30]] } else { [[n for n in 0..30], []] }
+        let runs = runs_of(a, groups)
+        let had: Vec<Vec<u64>> = [[] for _ in groups]
+        let asks = [at for at in 0..groups.len()]
+        while asks.len() > 0 {
+            state = (state * 1103515245 + 12345) % 2147483648
+            let at = asks[state / 65536 % asks.len()]
+            if next_file(a, groups, mut runs, at, true) is .Some(i) { had[at].push(i) } else { asks = [n for n in asks if n != at] }
+        }
+        assert had[0] == [n for n in 0..had[0].len()]
+        let _ = meets.insert(had[0].len())
+        let all: Vec<u64> = []
+        for g in had { for i in g { all.push(i) } }
+        all.sort()
+        assert all == [n for n in 0..30]
+        assert dealt_again(noted(had, all), all) == .Some(had.clone())
+    }
+    assert meets.len() > 5
+}
+
+test "files without a character are taken too" {
+    let a = of_sizes([0, 0, 0])
+    let groups: Vec<Vec<u64>> = [[0], [], [1, 2]]
+    let runs = runs_of(a, groups)
+    let _ = next_file(a, groups, mut runs, 0, true)
+    assert next_file(a, groups, mut runs, 1, true) == .Some(2)
+    assert next_file(a, groups, mut runs, 1, true) == .Some(1)
+    assert next_file(a, groups, mut runs, 1, true) is .None
+}
+
+test "who had which file is noted, and dealt again" {
+    let files: Vec<u64> = [n * 2 + 1 for n in 0..8]
+    let groups: Vec<Vec<u64>> = [[1, 3, 5], [15, 13, 11, 7], [9], []]
+    let lines = noted(groups, files)
+    assert lines == ["0-2", "7-5 3", "4", ""]
+    assert dealt_again(lines, files) == .Some(groups.clone())
+    // Of other files, or without one, or with one twice, it is no deal.
+    assert dealt_again(lines, files[..7].to_vec()) is .None
+    assert dealt_again(["0-2", "4-7"], files) is .None
+    assert dealt_again(["0-4", "4-7"], files) is .None
+    assert dealt_again(["0-7 x"], files) is .None
+    assert dealt_again([], files) is .None
+}

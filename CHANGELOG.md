@@ -7,6 +7,12 @@
 - **A build after an edit could leave old Luau in a file that you did not edit** when a `delete` whose value is kept, `const gone = delete object.key;`, came,
   went or changed and `object.key` was exported below it. With 0.1.0-alpha.10 and before, delete `out/` once after such an edit.
 
+### Faster
+
+- **A build of a whole project on several cores.** A core that is done with its files now takes some of another's, so none waits while one
+  still has large files to check. All but small projects now use up to four cores, not three, and more memory for that. `--cores 3` keeps it to
+  three. What comes out is the same.
+
 ## 0.1.0-alpha.10
 
 Many places where the game did something else than your TypeScript says are fixed. The lists that Flamework makes from types now have a
