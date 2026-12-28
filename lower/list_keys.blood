@@ -51,7 +51,10 @@ pub fn Lower.array_index(l: Lower, ty: u32, key: u32, move by: luau.Expr) -> lua
     }
 }
 
-/// Refuses `{ ...list, 0: x }`: the list counts from 1 in the new table, and the object from 0. `props` are those of the object.
+const BESIDE_LIST: str = "Bloodmoon does not support a number as key beside a spread list yet"
+
+/// Refuses `{ ...list, 0: x }` and `{ ...list, ...{ 0: x } }`: the list counts from 1 in the new table, and the object from 0.
+/// `props` are those of the object.
 pub fn Lower.check_places(mut l: Lower, a: syntax.Ast, props: Vec<u32>) {
     let holds_list = false
     for p in props {
@@ -59,6 +62,7 @@ pub fn Lower.check_places(mut l: Lower, a: syntax.Ast, props: Vec<u32>) {
     }
     if !holds_list { return }
     for p in props {
+        if a.nodes[p].data is .Spread(expr) && l.brings_places(a, l.type_of(a, expr)) { l.report(p, BESIDE_LIST) }
         let key = match a.nodes[p].data {
             .Prop { key, .. } | .MethodDef { key, .. } => key
             _ => { continue }
@@ -69,8 +73,22 @@ pub fn Lower.check_places(mut l: Lower, a: syntax.Ast, props: Vec<u32>) {
             .Computed(expr) => l.list_key(l.type_of(a, expr)) != ListKey.Name
             _ => false
         }
-        if is_place { l.report(key, "Bloodmoon does not support a number as key beside a spread list yet") }
+        if is_place { l.report(key, BESIDE_LIST) }
     }
+}
+
+/// Whether a value of type `ty` can be something else than a list, with a number for a key.
+priv fn Lower.brings_places(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    for part in l.bounded_parts(ty) {
+        if !(l.c.t.kinds[part] is .Object(_) | .Mapped { .. } | .Ref { .. } | .Inter(_)) || l.always(part, .Array, .None) { continue }
+        for i in l.c.indexes_of(a, part) {
+            if i.key == check.NUM { return true }
+        }
+        for p in l.c.prop_names(a, part) {
+            if check.is_number_text(p.name, true) { return true }
+        }
+    }
+    false
 }
 
 priv fn Lower.maybe_list(l: Lower, ty: u32) -> bool {
