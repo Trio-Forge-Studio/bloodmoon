@@ -16,8 +16,15 @@ for code = 0, 31 do
 	ESCAPES[char] = ESCAPES[char] or string.format("\\u%04x", code)
 end
 
+-- What a Roblox says of its values, while a run that has one goes on.
+local show_roblox: ((v: any) -> string?)?
+
 -- A value as `prelude.js` writes it.
 local function show(v: any, open: { any }?): string
+	local ofRoblox = show_roblox and show_roblox(v)
+	if ofRoblox then
+		return ofRoblox
+	end
 	if type(v) == "number" then
 		if v ~= v then
 			return "nan"
@@ -67,6 +74,10 @@ local function run(job: any): { string }
 
 	local modules, later = {}, {}
 	local make: (v: any, name: string) -> any
+	local roblox = if job.run.roblox then require("./roblox")(job.run.roblox, print, say) else nil
+	show_roblox = if roblox then function(v)
+		return roblox.show(v, show)
+	end else nil
 
 	-- The values of a `LuaTuple`, or the one value `v` is.
 	local function answer(v: any, name: string): ...any
@@ -87,6 +98,10 @@ local function run(job: any): { string }
 			return modules.Promise().resolve(make(v["$promise"], name))
 		elseif v["$nil"] then
 			return nil
+		elseif roblox and roblox.is_own(v) then
+			return roblox.make(v, function(x)
+				return make(x, name)
+			end)
 		elseif v["$this"] ~= nil then
 			return make(v["$this"], name)
 		elseif v["$later"] then
@@ -253,14 +268,39 @@ local function run(job: any): { string }
 			return loaded
 		end
 	end
+	if roblox then
+		for name, value in job.run.roblox.services or {} do
+			roblox.set_service(name, make(value, name))
+		end
+		for name, value in roblox.env do
+			env[name] = value
+		end
+		for _, list in job.run.roblox.game or {} do
+			for i = 2, #list do
+				make(list[i], list[1]).Parent = roblox.find(list[1])
+			end
+		end
+	end
 	for name, v in job.run.given or {} do
 		env[name] = make(v, name)
 	end
 
-	local ok, why = pcall(function()
-		local exports = load(job.luau, job.name)() or {}
+	local function body()
+		-- A game of its own has no place where roblox-ts's library is.
+		local source = if roblox then string.gsub(job.luau, "\nlocal TS = require%b()", "\nlocal TS = require({ Name = \"RuntimeLib\" })", 1) else job.luau
+		local exports = load(source, job.name)() or {}
 		for _, f in later do
 			f()
+		end
+		for _, fired in roblox and job.run.roblox.fires or {} do
+			local args = {}
+			for i = 3, #fired do
+				args[i - 2] = make(fired[i], "given")
+			end
+			roblox.fire(fired[1], fired[2], table.unpack(args, 1, #fired - 2))
+		end
+		if roblox and job.run.roblox.seconds then
+			roblox.env.task.wait(job.run.roblox.seconds)
 		end
 		for _, call in job.run.calls or {} do
 			local args, n = {}, 0
@@ -297,7 +337,13 @@ local function run(job: any): { string }
 		for _, name in names do
 			say(`export {name}: {show(exports[name])}`)
 		end
-	end)
+	end
+	local ok, why
+	if roblox then
+		ok, why = roblox.run(body)
+	else
+		ok, why = pcall(body)
+	end
 	if not ok then
 		-- Luau's own errors say where they are. The place goes to the terminal only.
 		if type(why) == "string" and string.find(why, "^%[string ") then
