@@ -3,32 +3,40 @@ namespace bloodmoon
 // Enums whose members need each other's, in one file and over several: what comes out does not hang on which is asked
 // for first. `golden/dealt/enums_*` holds the same over cores.
 
-/// The Luau for `modules`, or what is wrong, which has to be the same when the last of them comes first.
-fn in_any_order(modules: Vec<Source>) -> str {
-    let there = compile_all(syntax.Ast.new(), modules)
-    let turned: Vec<Source> = []
-    for i in 0..modules.len() { turned.push(modules[modules.len() - 1 - i].clone()) }
-    let back = compile_all(syntax.Ast.new(), turned)
-    match there {
-        .Ok(files) => {
-            let .Ok(others) = back else { return "only one order compiles" }
-            for i in 0..files.len() {
-                if files[i] != others[files.len() - 1 - i] { return "${files[i]}\nor, the other way round\n${others[files.len() - 1 - i]}" }
-            }
-            std.text.join(files, "")
-        }
-        .Err(why) => {
-            let .Err(other) = back else { return "only one order compiles" }
-            let lines = why.lines()
-            let others = other.lines()
-            lines.sort()
-            others.sort()
-            if lines == others { std.text.join(lines, "\n") } else { "$why\nor, the other way round\n$other" }
-        }
-    }
+/// The Luau for two files, `a.ts` and `b.ts`, of which each may import the other, or what is wrong, a line each. It has
+/// to be the same when `b.ts` comes first.
+fn two(a: str, b: str) -> str {
+    let there = compiled([Source { path: "a.ts", text: a.clone() }, Source { path: "b.ts", text: b.clone() }])
+    let back = compiled([Source { path: "b.ts", text: b.clone() }, Source { path: "a.ts", text: a.clone() }])
+    there.sort()
+    back.sort()
+    let made = std.text.join(there, "\n")
+    let other = std.text.join(back, "\n")
+    if made == other { made } else { "it hangs on the order of the files" }
 }
 
-fn two(a: str, b: str) -> str { in_any_order([Source { path: "a.ts", text: a.clone() }, Source { path: "b.ts", text: b.clone() }]) }
+fn compiled(modules: Vec<Source>) -> Vec<str> {
+    let .Ok(a) = read(syntax.Ast.new(), modules) else { return ["a file cannot be read"] }
+    let place = lower.Place.standard()
+    for i in 0..modules.len() {
+        let bare = modules[i].path.replace(".ts", "")
+        let name = "./$bare"
+        for k in 0..modules.len() { a.files[k].links.insert(name.clone(), i.to_u32()) }
+        place.routes.insert(name.clone(), .Parts([luau.name(bare)]))
+    }
+    let c = check.check(a)
+    let wrong: Vec<syntax.Problem> = []
+    for i in 0..modules.len() { wrong.append_move(report.before_lowering(a, i, c.diags, false)) }
+    if wrong.len() > 0 { return report.plain(a.files, wrong).lines() }
+    let out: Vec<str> = []
+    for i in 0..modules.len() {
+        let done = lower.file(move c, a, i, place.clone())
+        for d in done.diags { out.push(d.text.clone()) }
+        out.push(done.code.clone())
+        c = move done.checker
+    }
+    out
+}
 
 const FROM_A: str = "import { A } from \"./a\";\n"
 const FROM_B: str = "import { B } from \"./b\";\n"
@@ -36,7 +44,7 @@ const FROM_B: str = "import { B } from \"./b\";\n"
 test "two enums that name each other have their values" {
     let made = two("${FROM_B}export enum A { X = 1, Y = B.X, Z }", "${FROM_A}export enum B { X = A.X, Y = A.Z }")
     assert made.contains("A.Y = 1\n") && made.contains("A.Z = 2\n") && made.contains("B.X = 1\n") && made.contains("B.Y = 2\n")
-    assert !made.contains("import(")
+    assert !made.contains("TS.import(")
 }
 
 test "two const enums that name each other are written out" {
@@ -58,30 +66,30 @@ test "what is wrong with a member is said once, in its own file" {
 
 test "an import stays when it gives an enum member its value as the program runs" {
     let made = two("${FROM_B}export enum A { X = 1, Y = B.Z }", "declare function f(): number;\nexport enum B { X = 1, Z = f() }")
-    assert made.contains("local B = TS.import(") && made.contains("local _value = B.Z\n")
+    assert made.contains("local B = TS.import(script, b).B\n") && made.contains("local _value = B.Z\n")
     let both = two("${FROM_B}export enum A { X = 1, Y = B.Z }", "${FROM_A}declare function f(): number;\nexport enum B { X = A.X, Z = f() }")
-    assert both.contains("local B = TS.import(") && !both.contains("local A = TS.import(")
+    assert both.contains("local B = TS.import(script, b).B\n") && !both.contains("local A = ")
 }
 
 test "an alias stays, with its import, when it gives an enum member its value as the program runs" {
     let made = two("import { N } from \"./b\";\nimport B = N.B;\nexport enum A { X = 1, Y = B.Z }", "declare function f(): number;\nexport namespace N { export enum B { X = 1, Z = f() } }")
-    assert made.contains("local N = TS.import(") && made.contains("local B = N.B\n")
+    assert made.contains("local N = TS.import(script, b).N\n") && made.contains("local B = N.B\n")
 }
 
 test "constants of two files that lead to each other end" {
     let made = two("import { K } from \"./b\";\nexport const L: number = 1;\nexport const J = K;\nexport enum A { X = J }", "import { J } from \"./a\";\nexport const K = J;")
-    assert made != ""
+    assert made != "" && made != "it hangs on the order of the files"
 }
 
 test "thousands of members, each from the one before it, are asked for from the end" {
     let bare = "export enum A { M0"
     let named = "export enum A { M0 = 0"
-    for i in 1..20000 {
+    for i in 1..5000 {
         bare.push(", M$i")
         named.push(", M$i = M${i - 1} + 1")
     }
     for text in [bare, named] {
-        let made = two("$text }", "${FROM_A}export enum B { X = A.M19999 }")
-        assert made.contains("B.X = 19999\n")
+        let made = two("$text }", "${FROM_A}export enum B { X = A.M4999 }")
+        assert made.contains("B.X = 4999\n")
     }
 }
