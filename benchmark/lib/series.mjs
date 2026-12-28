@@ -11,7 +11,7 @@ export const identity = ({ game, versions, programs, settings, machine: m }) => 
 	versions,
 	programs,
 	settings,
-	machine: { cpu: m.cpu, logicalCpus: m.logicalCpus, cgroupCpuLimit: m.cgroupCpuLimit, os: m.os, node: m.node, protections: m.protections, largePages: m.largePages },
+	machine: { cpu: m.cpu, clock: m.clock, logicalCpus: m.logicalCpus, cgroupCpuLimit: m.cgroupCpuLimit, os: m.os, node: m.node, protections: m.protections, largePages: m.largePages },
 });
 
 export const sha256 = file => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");

@@ -82,7 +82,8 @@ const seed = Number(option("seed", "1"));
 // The last of the usual rounds with the same edit as round `r`, after the same edit: an edit goes back and forth, and
 // before round 0 there was none.
 const lastLike = r => runs - 1 - ((r - runs + 1) % 2);
-const WORK = path.join(BENCH, "work");
+// BENCHMARK_WORK: another folder for the projects and the turns, so that two runs of this script do not share one.
+const WORK = path.resolve(process.env.BENCHMARK_WORK ?? path.join(BENCH, "work"));
 const STEADY_STACK = byId("bloodmoon").stack;
 
 let chosen = option("compilers") ? list("compilers").map(id => byId(id) ?? fail(`No compiler ${id}`)) : COMPILERS.filter(c => !c.optional);

@@ -41,6 +41,15 @@ export function largePages() {
 /** Whether this process and what it starts may have large pages (lib/no-large-pages.py). */
 export const largePagesAllowed = () => /^THP_enabled:\s+1$/m.test(read("/proc/self/status") ?? "");
 
+/**
+ * The clock the processor's own counter runs at, in MHz, as the kernel measured it when the machine started. A virtual server may be moved to
+ * another physical one, whose processor has the same name: then this tells.
+ */
+export function clock() {
+	const bogomips = /^bogomips\s*:\s*([\d.]+)$/im.exec(read("/proc/cpuinfo") ?? "")?.[1];
+	return bogomips && Math.round(Number(bogomips) / 2);
+}
+
 export function load() {
 	const [one, five, fifteen] = os.loadavg();
 	return { one, five, fifteen };
@@ -53,6 +62,7 @@ export function machine() {
 		os: `${os.type()} ${os.release()}`,
 		distro: read("/etc/os-release")?.match(/PRETTY_NAME="([^"]+)"/)?.[1],
 		cpu: cpus[0]?.model,
+		clock: clock(),
 		logicalCpus: cpus.length,
 		cgroupCpuLimit: cpuLimit(),
 		memory: os.totalmem(),

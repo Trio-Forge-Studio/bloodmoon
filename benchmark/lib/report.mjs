@@ -107,7 +107,7 @@ function turns({ turns, steady }) {
 		"",
 		"| Size | Turn | Began, UTC | Load before, after | Cores used by others, at most | Builds, of them made again | The fixed program |",
 		"|---|---|---|---|---|---|---|",
-		...turns.map(t => `| ${t.size} | ${SCENARIOS[t.kind] ?? t.kind} | ${t.started.slice(0, 16).replace("T", " ")} | ${t.load.before.one.toFixed(2)}, ${t.load.after.one.toFixed(2)} | ${t.others?.toFixed(2) ?? "—"} | ${t.builds > 0 ? `${t.builds}, ${t.again}` : "—"} | ${t.steady?.length ? t.steady.map(p => `${s(p.wall)} s`).join(", ") : "—"} |`),
+		...turns.map(t => `| ${t.size} | ${SCENARIOS[t.kind] ?? t.kind} | ${t.started.slice(0, 16).replace("T", " ")} | ${t.load.before.one.toFixed(2)}, ${t.load.after.one.toFixed(2)} | ${t.others?.toFixed(2) ?? "—"} | ${t.builds > 0 ? `${t.builds}, ${t.again}` : "—"} | ${t.steady?.length ? t.steady.map(p => `${s(p.wall)} s${p.ghz ? ` at ${p.ghz.toFixed(2)} GHz` : ""}`).join(", ") : "—"} |`),
 		"",
 	];
 }
@@ -153,7 +153,7 @@ export function writeReport(results) {
 	const m = results.machine;
 	lines.push(`# Benchmark results, ${results.started.slice(0, 10)}`, "");
 	lines.push(
-		`Machine: ${m.host}, ${m.distro ?? m.os}, ${m.cpu}, ${m.logicalCpus} logical CPUs${m.cgroupCpuLimit ? `, limited to ${m.cgroupCpuLimit} CPUs` : ""}, ${(m.memory / 2 ** 30).toFixed(0)} GiB. ${m.note}`,
+		`Machine: ${m.host}, ${m.distro ?? m.os}, ${m.cpu}${m.clock ? ` with a clock of ${m.clock} MHz` : ""}, ${m.logicalCpus} logical CPUs${m.cgroupCpuLimit ? `, limited to ${m.cgroupCpuLimit} CPUs` : ""}, ${(m.memory / 2 ** 30).toFixed(0)} GiB. ${m.note}`,
 		"",
 		...(m.protections ? [kernel(m), ""] : []),
 		...(m.load ? [`Load average at the start: ${m.load.one.toFixed(2)} / ${m.load.five.toFixed(2)} / ${m.load.fifteen.toFixed(2)}${m.loadAfter ? `${m.loadDuring ? `; when a build started: ${m.loadDuring.min.toFixed(2)} to ${m.loadDuring.max.toFixed(2)}` : ""}; at the end: ${m.loadAfter.one.toFixed(2)} / ${m.loadAfter.five.toFixed(2)} / ${m.loadAfter.fifteen.toFixed(2)}` : ""}. Each timed build also records the one-minute load when it started (in the JSON).`, ""] : []),

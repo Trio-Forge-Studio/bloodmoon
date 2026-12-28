@@ -174,6 +174,20 @@ export const COMPILERS = [
 			watch: dir => ({ file: alt, args: ["-w", "-p", dir] }),
 		});
 	}
+	// BLOODMOON_ALSO: any number of Bloodmoon binaries in the same turns (against.mjs), as JSON: [{ "id", "label", "file", "args" }]. `args` are
+	// further options, such as ["--cores", "1"]. The same file may be there twice, which shows what the machine makes up.
+	for (const { id, label, file, args = [] } of JSON.parse(process.env.BLOODMOON_ALSO ?? "[]")) {
+		if (COMPILERS.some(c => c.id === id)) throw new Error(`BLOODMOON_ALSO: ${id} is there already`);
+		COMPILERS.push({
+			...bloodmoon,
+			id,
+			label,
+			install() {},
+			version: () => ({ label, ...(args.length > 0 && { args: args.join(" ") }) }),
+			build: dir => ({ file, args: [...args, "-p", dir] }),
+			watch: undefined,
+		});
+	}
 }
 
 export const byId = id => COMPILERS.find(c => c.id === id);
