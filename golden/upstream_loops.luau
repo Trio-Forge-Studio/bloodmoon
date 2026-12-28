@@ -182,7 +182,7 @@ local function heads()
 			if not (a < 3) then
 				break
 			end
-			print(b)
+			print(b())
 			_a = a
 		end
 	end
