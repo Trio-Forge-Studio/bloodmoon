@@ -4,7 +4,7 @@ class A { a = 1; private b = 2; protected c = 3; static s = 1; private static t 
 // ---
 class A { a = 1; private b = 2; protected c = 3; static s = 1; private static t = 2; m() {} private n() {} } const b: keyof typeof A = "z";
 // ---
-class A { a = 1; private b = 2; protected c = 3; static s = 1; private static t = 2; m() {} private n() {} } type K<T> = { [P in keyof T as T[P] extends Callback ? never : P]: T[P] }; const c: undefined = undefined! as { [K in keyof A]: 1 }; // wording: shown without its alias
+class A { a = 1; private b = 2; protected c = 3; static s = 1; private static t = 2; m() {} private n() {} } type K<T> = { [P in keyof T as T[P] extends Callback ? never : P]: T[P] }; const c: undefined = undefined! as { [K in keyof A]: 1 };
 // ---
 class A { a = 1; private b = 2; protected c = 3; static s = 1; private static t = 2; m() {} private n() {} } const d: undefined = undefined! as Partial<A>;
 // ---
@@ -170,7 +170,7 @@ class Base { chain(): this { return this; } copy(x: this): this { return x; } se
 // ---
 class Base { chain(): this { return this; } copy(x: this): this { return x; } self = this; list: this[] = []; map?: Map<string, this>; } class Sub extends Base { extra = 1; chain(): this { return super.chain(); } } const b: undefined = new Sub().list;
 // ---
-class Base { chain(): this { return this; } copy(x: this): this { return x; } self = this; list: this[] = []; map?: Map<string, this>; } class Sub extends Base { extra = 1; chain(): this { return super.chain(); } } new Sub().copy(new Base());
+class Base { chain(): this { return this; } copy(x: this): this { return x; } self = this; list: this[] = []; map?: Map<string, this>; } class Sub extends Base { extra = 1; chain(): this { return super.chain(); } } new Sub().copy(new Base()); // differs: as TypeScript 7.1 judges it
 // ---
 class Base { chain(): this { return this; } copy(x: this): this { return x; } self = this; list: this[] = []; map?: Map<string, this>; } class Sub extends Base { extra = 1; chain(): this { return super.chain(); } } const c: undefined = new Sub().map;
 // ---
@@ -184,7 +184,7 @@ interface Shape1 { kind: "c" | "s"; r?: number } interface Shape1 { area(): numb
 // ---
 interface Over { f(x: string): 1 } interface Over { f(x: number): 2 } declare const o: Over; const h: undefined = [o.f("a"), o.f(1)] as const;
 // ---
-interface Over { f(x: string): 1 } interface Over { f(x: number): 2 } declare const o: Over; o.f(true);
+interface Over { f(x: string): 1 } interface Over { f(x: number): 2 } declare const o: Over; o.f(true); // wording: as TypeScript 7.1 says it
 // ---
 declare const u1: unique symbol; declare const u2: unique symbol; type Sy = { [u1]: 1; [u2]?: string }; const i: Sy = { [u1]: 1, [u2]: 2 };
 // ---
@@ -216,7 +216,7 @@ function x1<A extends unknown[], B extends unknown[]>(a: [...A], b: [...B]): [..
 // ---
 function x1<A extends unknown[], B extends unknown[]>(a: [...A], b: [...B]): [...A, ...B] { return [...a, ...b]; } const y: undefined = x1([1, "a"], [true]);
 // ---
-type Json = string | number | boolean | undefined | Json[] | { [k: string]: Json }; const z: Json = { a: [1, { b: () => 1 }] }; // wording: shown without its alias
+type Json = string | number | boolean | undefined | Json[] | { [k: string]: Json }; const z: Json = { a: [1, { b: () => 1 }] };
 // ---
 type Inf<T> = { v: Inf<T[]> }; const z1: Inf<1> = { v: { v: 1 } };
 // ---

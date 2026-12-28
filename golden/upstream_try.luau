@@ -1,27 +1,6 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
--- 3194, 3202: functions given back from inside `try`.
-local function arrow()
-	local x = 7
-	TS.try(function()
-		return function()
-			return x
-		end
-	end, function()
-		return function()
-			return -1
-		end
-	end)
-end
-local function named()
-	TS.try(function()
-		return function()
-			return num()
-		end
-	end, nil, function()
-		print("done")
-	end)
-end
+-- 3194, 3202: functions given back from inside `try`, with something around them. `try_functions` has the plain ones.
 local function several(a)
 	for _, x in { 1, 2 } do
 		local _exitType, _returns = TS.try(function()
@@ -88,52 +67,6 @@ local function object()
 		return unpack(_returns, 1, _returns.n)
 	end
 end
-local function deep()
-	local _exitType, _returns = TS.try(function()
-		return function()
-			local _exitType_1, _returns_1 = TS.try(function()
-				return function()
-					return 1
-				end
-			end, function()
-				return TS.TRY_RETURN, table.pack(nil)
-			end)
-			if _exitType_1 then
-				return unpack(_returns_1, 1, _returns_1.n)
-			end
-		end
-	end, function()
-		return TS.TRY_RETURN, table.pack(nil)
-	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
-	end
-end
-local later = TS.async(function()
-	TS.try(function()
-		return function()
-			return 1
-		end
-	end, function()
-		return TS.async(function()
-			return 2
-		end)
-	end)
-end)
-local function each()
-	return TS.generator(function()
-		TS.try(function()
-			coroutine.yield(1)
-			return function()
-				return 1
-			end
-		end, function()
-			return function(x)
-				return x
-			end
-		end)
-	end)
-end
 local function either(a)
 	local _exitType, _returns = TS.try(function()
 		return TS.TRY_RETURN, table.pack(if a then function()
@@ -151,13 +84,8 @@ local function either(a)
 	end
 end
 return {
-	arrow = arrow,
-	named = named,
 	several = several,
 	cast = cast,
 	object = object,
-	deep = deep,
-	each = each,
 	either = either,
-	later = later,
 }

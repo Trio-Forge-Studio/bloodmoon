@@ -11,8 +11,8 @@ class C { a = 1; "b" = 2; 1 = 3; ["d"] = 4 } class D extends C { a: number; "b":
 class C { a = 1; b = 2 } class D extends C { declare a: number; b = 3 }
 class C { [K] = 1 } class D extends C { k!: number }
 class C { k = 1 } class D extends C { [K]!: number }
-class C { k = 1 } class D extends C { k!: number; [K]!: number }
-class C { k = 1 } class D extends C { k = 1; k!: number }
+class C { k = 1 } class D extends C { k!: number; [K]!: number } // missed: TypeScript 7.1 takes it
+class C { k = 1 } class D extends C { k = 1; k!: number } // differs: as TypeScript 7.1 judges it
 class C { a: any = 1; b: unknown = 1 } class D extends C { a: any; b: unknown; constructor() { super(); } }
 class C { a: number | undefined = 1 } class D extends C { a: number | undefined; constructor() { super(); } }
 class C { a: number | undefined = 1 } class D extends C { a: number | undefined; constructor() { super(); this.a = undefined; } }

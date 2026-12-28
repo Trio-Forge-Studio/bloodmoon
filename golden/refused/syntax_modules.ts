@@ -86,11 +86,11 @@ module "a";
 declare module { }
 declare module "own-1" { const b = ; }
 declare module "own-2" { const b: number b; }
-declare module a.b
+declare module a.b // differs: as TypeScript 7.1 judges it
 declare global
 declare global { const leaked: ; }
 global { }
-if (true) { import a from "b"; }
+if (true) { import a from "b"; } // differs: as TypeScript 7.1 judges it
 if (true) { export const a = 1; }
 if (true) { export { a }; }
 if (true) { namespace A { } }

@@ -7,7 +7,7 @@ declare const xs: number[];
 { function h(a = 1, [b] = [a]) { return b; } }
 { const h = ([a, b] = [1]) => a; }
 { const h = ([a, b = 2] = [1]) => a; h([1, "x"]); }
-{ const h = ({ a: { b = 1 } }) => b; h({ a: { b: "x" } }); h({}); }
+{ const h = ({ a: { b = 1 } }) => b; h({ a: { b: "x" } }); h({}); } // differs: as TypeScript 7.1 judges it
 { const h = ({ a: { b = 1 } = {} }) => b; h({ a: {} }); h({}); h({ a: { b: "" } }); }
 { const h = ({ a = 1, ...r }) => r; }
 { const h = ([a = 1, ...r]) => r; const z: number[] = h([1, "x"]); }

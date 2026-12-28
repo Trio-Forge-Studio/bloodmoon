@@ -124,8 +124,8 @@ the page changes with it. When the lines can no longer be found, the build fails
 so the documentation cannot show output that is out of date.
 
 `<Mistake>` does it for the first game, `golden/projects/moon`: it puts a mistake into a file and shows
-what Bloodmoon then prints. `<RepoFile>` shows a file of the repository as it is. `<SpeedTable>` and
-`<SpeedNotes>` read `benchmark/results`, and `<Flow>` draws the way of a file from the editor to Studio.
+what Bloodmoon then prints. `<RepoFile>` shows a file of the repository as it is. `<SpeedTable>`,
+`<SpeedFull>` and `<SpeedNotes>` read `benchmark/results`, and `<Flow>` draws the way of a file from the editor to Studio.
 
 `as` is required: it names the files as a game would have them. A reader sees game code, never
 the tests. For Flamework, keep the file name the identifiers were made from (`services@Shop`
@@ -163,16 +163,15 @@ or `3.0.0-dev` (both allowed only in `contributing`).
 ## Speed
 
 Right after the hero, the landing page shows a full build of the benchmark's medium game,
-without and with Flamework: time and peak memory of roblox-ts, rbxts-rs and Bloodmoon, and the time
+without and with Flamework: time and peak memory of roblox-ts and Bloodmoon, and the time
 of a build again with nothing changed (the `noop` scenario), when every variant shown has it.
 `Speed.astro` reads every `benchmark/results/*.json` while building, and takes each variant from the
-newest run that has all three. A variant shows only when every build finished and Bloodmoon wrote the
+newest run that has both. A variant shows only when every build finished and Bloodmoon wrote the
 same Luau as roblox-ts for every file; with none, the section is not there. The headline ratios are
-against roblox-ts, the smallest of the variants shown, rounded down. Below the bars stands
-only a link to `benchmark/README.md`. Where rbxts-rs is ahead, what differs in its Luau, and how far its times ranged
-stand there, by hand, and on the `speed` page, where `<SpeedNotes>` follows the figures. After a new series,
+the smallest of the variants shown, rounded down. Below the bars stands
+only a link to `benchmark/README.md`. The `speed` page has the tables and says how we measured. After a new series,
 put "The figures on the website" in `benchmark/README.md` right, and "In short" and the other sentences of the `speed` page.
-In each group of the charts the best stands first, and in the tables the shortest time is bold.
+In each group of the charts the best stands first.
 
 ## Deploying
 

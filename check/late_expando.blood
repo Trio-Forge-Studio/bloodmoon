@@ -59,12 +59,19 @@ pub fn Checker.has_expandos(c: Checker, a: syntax.Ast, sym: u32) -> bool {
 /// Adds to the type `ty` of the function `sym` what is assigned to it under a constant key.
 pub fn Checker.add_late(mut c: Checker, a: syntax.Ast, sym: u32, ty: u32) {
     let .Object(at) = c.t.kinds[ty] else { return }
+    let added = false
     for left in c.b.expandos.lookup(sym) ?? [] {
         if !is_late(a, left) { continue }
         let .Some(named) = c.late_name(a, left) else { continue }
         if c.t.shapes[at].props.any({ p => p.name == named.0 }) { continue }
         c.t.shapes[at].props.push(Prop { name: named.0.clone(), ty: ANY, opt: false, decl: left, lazy: true, key: named.1 })
+        added = true
     }
+    // They stand where they are written, among those whose names are written out.
+    if !added { return }
+    let props = c.t.shapes[at].props.clone()
+    let .Some(order) = c.props_in_order(a, [p.decl for p in props], [p.name.clone() for p in props]) else { return }
+    c.t.shapes[at].props = [props[i].clone() for i in order]
 }
 
 /// Whether reading the value of `f[key] = value` asks for the type of its place, which is that of the

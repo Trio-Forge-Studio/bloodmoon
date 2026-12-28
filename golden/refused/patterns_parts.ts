@@ -49,18 +49,18 @@ let u: null = 1; let v: [null] = ["s"];
 function fu(x: undefined) {} fu(true);
 function fu(x: [undefined]) {} fu([true]);
 function fu(x: [undefined, number]) {} fu([true, 1]);
-type F = ({ a: b }) => void;
+type F = ({ a: b }) => void; // differs: as TypeScript 7.1 judges it
 type F = ({ a: b, c }) => void;
 type F = ({ a: b }: { a: string }) => void;
 type F = ({ a: b }) => typeof b;
-type F = ({ a: string }) => void;
+type F = ({ a: string }) => void; // differs: as TypeScript 7.1 judges it
 type F = ([{ a: b }, { b: a }]) => void;
 type F = ({ a: { b: c } }) => void;
 type F = ({ a: b = 1 }) => void;
-interface I { m({ a: b }): void }
-interface I { ({ a: b }): void; new ({ a: b }): I }
-declare function f({ a: b }): void;
-declare class C { m({ a: b }): void }
+interface I { m({ a: b }): void } // differs: as TypeScript 7.1 judges it
+interface I { ({ a: b }): void; new ({ a: b }): I } // differs: as TypeScript 7.1 judges it
+declare function f({ a: b }): void; // differs: as TypeScript 7.1 judges it
+declare class C { m({ a: b }): void } // differs: as TypeScript 7.1 judges it
 function f({ a: b }) {}
 function f([x, y]?: [string, number]) { const s: string = x; const n: string = y; }
 function f([x, y]?: [string, number]) {} f(); f(undefined); f(["s", 1]);
@@ -81,7 +81,7 @@ interface F2 { d4([x, y]?: [number, number]): void } declare const f2: F2; const
 interface F2 { d4({ x = 1 }?): void } declare const f2: F2; const n: number = f2.d4;
 declare function d4({ x }?): void; d4(undefined); d4({ x: 1 }); d4({ z: 1 });
 function f(...{ length }) {} f(1);
-function f(...{ a }: { a: number }) {} f(1);
+function f(...{ a }: { a: number }) {} f(1); // differs: as TypeScript 7.1 judges it
 function f(...{ a }) {} f(1); // differs: TypeScript also holds the arguments to the pattern
 let [{ f21 } = { f212: "s" }]: [{ f21: string }?] = [];
 let [{ f21 } = { f21: 1 }]: [{ f21: string }?] = [];

@@ -23,8 +23,8 @@ declare function each<T>(items: Array<T>, run: (item: T) => void): void;
 { const s: Shape = { pair: [{ x: 1, z: 1 }, 1] }; }
 { const s: Shape = { by: { a: { x: 1 }, b: { x: 1, z: 1 } } }; }
 { const s: Shape = { make: n => ({ x: n, z: 1 }) }; }
-{ const s: Shape = { at: flag ? { x: 1, z: 1 } : point }; }
-{ const s: Shape = { at: flag ? { x: 1 } : { x: 1, z: 1 } }; }
+{ const s: Shape = { at: flag ? { x: 1, z: 1 } : point }; } // differs: as TypeScript 7.1 judges it
+{ const s: Shape = { at: flag ? { x: 1 } : { x: 1, z: 1 } }; } // differs: as TypeScript 7.1 judges it
 { const s: Shape = { at: ({ x: 1, z: 1 }) }; }
 { const s: Shape = { at: { x: "a", z: 1 } }; }
 { const s: Shape = { at: { x: "a" }, many: [{ x: "b" }] }; }

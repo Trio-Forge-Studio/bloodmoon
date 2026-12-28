@@ -1,6 +1,10 @@
 // node golden/projects.mjs [NAME [TEXT]]
 // Rewrites what stock roblox-ts makes of the projects in golden/projects. With TEXT, only what
-// it makes of the cases of NAME whose titles have it, and of new ones.
+// it makes of the cases of NAME whose titles have it, and of new ones. What is wrong with the types is what 7.1.2 says. With
+// `typesVersions` in a package it is asked before roblox-ts, which reads other declarations: what 7.1.2 finds wrong is the answer.
+//
+// The names of files are in the order of Windows, so write it there: Linux has capitals first, and builds what Windows refuses for
+// two names of one file (a script beside its declarations, with `allowJs`).
 //
 // NAME/project/        the project. `packages` stands for its `node_modules`.
 // NAME/args.txt        what the command line says besides the folder
@@ -16,11 +20,15 @@
 // NAME/cases.out.txt   written: for each case what is wrong, or `ok` and the files that differ,
 //                      then `wrote PATH` after what is wrong and `removed PATH` for old files,
 //                      and `warns of WHAT` for each warning the project itself does not give
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Module, { createRequire } from "node:module";
-import { casesOf, lay, projects } from "./laid.mjs";
+import { spawnSync } from "node:child_process";
+import { errorsOf } from "../oracle-7/judge.mjs";
+import { translated } from "../oracle-7/settings.mjs";
+import { casesOf, hasVersions, lay, projects } from "./laid.mjs";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
@@ -50,6 +58,11 @@ const dir = path.join(temp, "project");
 fs.mkdirSync(dir);
 process.chdir(dir);
 const load = createRequire(cli);
+/** For SEVEN: 7.1.2 finds nothing wrong. */
+const NONE = path.join(temp, "none.json");
+fs.writeFileSync(NONE, JSON.stringify({ "*": [] }));
+const isSix = load("typescript").version.startsWith("6.");
+const five = isSix ? createRequire(path.join(import.meta.dirname, "../oracle-7/setup.mjs"))("typescript-5") : undefined;
 const { DiagnosticService } = load("../TSTransformer/classes/DiagnosticService.js");
 let heard = "";
 const crash = why => {
@@ -103,6 +116,52 @@ class Then extends Date {
 	}
 }
 
+const seventh = path.join(import.meta.dirname, "../oracle-7");
+/** The output of a script, which the changes made here to TypeScript and to `process` do not reach. */
+const run = (...args) => spawnSync(process.execPath, args, { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" }, maxBuffer: 1 << 28 }).stdout;
+
+/** The settings files that the one at `config` refers to, and those they do, the first needed first, with itself. */
+function chain(config, seen = new Set()) {
+	if (seen.has(config)) return [];
+	seen.add(config);
+	const at = to => (to.endsWith(".json") ? to : path.join(to, "tsconfig.json"));
+	const others = five.readConfigFile(config, five.sys.readFile).config.references ?? [];
+	return [...others.flatMap(r => chain(at(path.resolve(path.dirname(config), r.path)), seen)), config];
+}
+
+/** What 7.1.2 finds wrong in a project that refers to others. It builds a copy of all of them, as it reads their declarations. */
+function buildSeven(configs) {
+	const copy = path.join(temp, "seven");
+	fs.cpSync(dir, copy, { recursive: true, verbatimSymlinks: true });
+	// On Windows a link is copied as the folder it leads to.
+	for (const l of fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(l => l.isSymbolicLink())) {
+		const at = path.join(l.parentPath, l.name);
+		const to = path.relative(dir, fs.realpathSync(at));
+		if (to.startsWith("..") || path.isAbsolute(to)) continue;
+		const again = path.join(copy, path.relative(dir, at));
+		fs.rmSync(again, { recursive: true, force: true });
+		fs.symlinkSync(path.join(copy, to), again, "junction");
+	}
+	const told = configs.map(config => {
+		const { composite, declaration } = five.getParsedCommandLineOfConfigFile(config, {}, { ...five.sys, onUnRecoverableConfigFileDiagnostic() {} }).options;
+		const json = JSON.parse(translated(five, config).json);
+		const references = five.readConfigFile(config, five.sys.readFile).config.references;
+		return [path.join(copy, path.relative(dir, config)), JSON.stringify({ ...json, compilerOptions: { ...json.compilerOptions, composite, declaration, skipLibCheck: true }, references })];
+	});
+	for (const [file, text] of told) fs.writeFileSync(file, text);
+	const said = run(path.join(seventh, "node_modules/typescript-7/bin/tsc"), "-b", path.join(copy, "tsconfig.json"), "--pretty", "false");
+	fs.rmSync(copy, { recursive: true, force: true });
+	return [...slashes(said).matchAll(/^(\S+)\((\d+),\d+\): error (TS\d+): /gm)].map(([, at, line, code]) => [slashes(path.relative(copy, path.resolve(dir, at))), line, code]);
+}
+
+/** What TypeScript 7.1.2 finds wrong in a project with `typesVersions` in a package, and in those it refers to. */
+function askSeven() {
+	const configs = chain(path.join(dir, "tsconfig.json"));
+	const said = () => [...run(path.join(seventh, "types.mjs"), "--errors", configs[0]).matchAll(/^(\S+):(\d+):\d+ error (TS\d+): /gm)].map(m => m.slice(1));
+	const wrong = configs.length > 1 ? buildSeven(configs) : said();
+	return new Set(wrong.map(([at, line, code]) => `${at}:${line}: ${code}`));
+}
+
 // Where the declarations of Roblox wait between two projects.
 const own = path.join(temp, "own");
 fs.mkdirSync(own);
@@ -118,12 +177,24 @@ async function build(name, extra) {
 		for (const f of Object.keys(load.cache)) if (/rbxts-transform-|git-repo-info|dotenv/.test(f) || f.endsWith(`${path.sep}package.json`)) delete load.cache[f];
 		globalThis.Date = Then;
 	}
+	const isVersioned = isSix && hasVersions(dir);
+	const refused = isVersioned ? askSeven() : new Set();
+	if (refused.size > 0) {
+		globalThis.Date = realDate;
+		return { wrong: [...refused], warned: [], made: new Map(), removed: [], said: [...refused].join("\n") };
+	}
 	// `.env` ends up there too, and nothing of this machine's may count.
 	const around = { ...process.env };
 	delete process.env.NODE_ENV;
 	for (const [k, v] of variables) process.env[k] = v;
 	const before = files(dir);
+	// What is wrong with the types is what 7.1.2 says. Where it cannot read the settings, 6.0.3 is left to say so.
+	const named = args.findIndex(a => /^(-p|--project)$/.test(a));
+	const config = path.resolve(dir, named < 0 ? "" : args[named + 1]);
+	const known = !isSix ? undefined : isVersioned ? NONE : await errorsOf(config.endsWith(".json") ? config : path.join(config, "tsconfig.json"), `${name}\0${JSON.stringify(extra)}`);
+	if (known) process.env.SEVEN = known;
 	const done = await rbxtsc(args);
+	delete process.env.SEVEN;
 	globalThis.Date = realDate;
 	for (const k of Object.keys(process.env)) delete process.env[k];
 	Object.assign(process.env, around);

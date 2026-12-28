@@ -62,7 +62,8 @@ return function(parts: any)
 		instances.fire(tween.object, "Completed", state)
 	end
 
-	-- The first tween of a property ends when another one takes it.
+	-- The first tween of a property ends when another one takes it. Who hears of that end may play a third one, which
+	-- ends this one: so this one has to be among the active already.
 	local function take(tween: any)
 		for _, other in table.clone(active) do
 			if other ~= tween and other.target == tween.target then
@@ -165,9 +166,12 @@ return function(parts: any)
 				if table.find(active, tween) then
 					return
 				end
-				take(tween)
 				tween.seen = clock.now()
 				table.insert(active, tween)
+				take(tween)
+				if not table.find(active, tween) then
+					return
+				end
 				if tween.start or tween.info.DelayTime <= 0 then
 					begin(tween)
 				else

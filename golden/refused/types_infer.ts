@@ -111,7 +111,7 @@ declare function renamed<T extends { a: number; skip: string }>(o: { [K in keyof
 { const x: undefined = merge(some, { extra: some.n }); }
 { on("a", x => x.size()); }
 { on("b", x => x.nope); }
-{ on("c", x => x); }
+{ on("c", x => x); } // wording: as TypeScript 7.1 says it
 { const x: undefined = on("a", x => {}); }
 { many(); }
 { many(1); }
@@ -159,7 +159,7 @@ declare function renamed<T extends { a: number; skip: string }>(o: { [K in keyof
 { const f = (...xs) => xs; }
 { const f: (this: { n: number }) => void = function () { this.nope; }; }
 { const o: { f(this: { n: number }): void } = { f() { this.nope; } }; }
-{ const o = { n: 1, f() { return this.nope; } }; }
+{ const o = { n: 1, f() { return this.nope; } }; } // differs: as TypeScript 7.1 judges it
 { const o: { n: number; f(): void } & ThisType<{ extra: string }> = { n: 1, f() { this.extra.nope; } }; }
 { function deep<T>(x: T): T { return deep(x); } const x: undefined = deep(1); }
 { function swap<A, B>(a: A, b: B): [B, A] { return swap<B, A>(b, a); } function wrong<A, B>(a: A, b: B): [B, A] { return [a, b]; } }
@@ -190,6 +190,6 @@ declare function renamed<T extends { a: number; skip: string }>(o: { [K in keyof
 { const an: any[] = []; an.push(() => value => value); }
 { const grown = []; grown.push(() => value => value); }
 { const g: any = () => value => value; }
-{ const xs: Array<number | undefined> = []; const v: Array<string> = xs.filter(x => x !== undefined); }
+{ const xs: Array<number | undefined> = []; const v: Array<string> = xs.filter(x => x !== undefined); } // wording: as TypeScript 7.1 says it
 { const xs: Array<number | string> = []; const isNum = (x: string | number) => typeIs(x, "number"); const v: Array<string> = xs.filter(isNum); }
 { const m = new Map([["a", new Vector3()], [1, new Vector3()]]); }

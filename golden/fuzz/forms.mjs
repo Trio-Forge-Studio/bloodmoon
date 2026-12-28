@@ -13,13 +13,15 @@
 //   --all        also those refused in other words
 //   --list       names the cases, compiles nothing
 //   --check      exit with 1 when one gives other Luau, or only one of the two refuses it, but for
-//                what `KNOWN` below has
+//                what `KNOWN` and `OWN` below and `known.txt` have; also when a form of `known.txt` is right again
 // $BLOODMOON is the binary, or ./bloodmoon.exe. The checks compile a share of the cases. All of them, and as
 // many changed ones, take GitHub half an hour: `gh workflow run forms.yml -f run=RUN`.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { random } from "./gen.mjs";
+import { reasons } from "../ours.mjs";
+import { writesHidden } from "./forms_hidden.mjs";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	only: { type: "string" },
@@ -74,6 +76,7 @@ if (values.change) {
 const TITLES = {
 	crash: "Bloodmoon ends without an answer",
 	luau: "other Luau",
+	stock: "stock's Luau, where `OWN` says that ours is another",
 	taken: "roblox-ts refuses it, and Bloodmoon does not",
 	refused: "Bloodmoon refuses it, and roblox-ts does not",
 	place: "both refuse it, for another reason or at another place",
@@ -88,8 +91,38 @@ const KNOWN = [
 	["everything of a file that is one type, taken whole, which Bloodmoon does not refuse", (c, x, y) => /^imports: export = a type; taken: all( taken and (passed on|given)|, not used)/.test(c.name) && y.code !== undefined],
 	["a name for a value of a namespace, taken as a type in another file", (c, x) => /^imports: import =; /.test(c.name) && x.problems?.every(p => p.code === 2749)],
 	["`await import()` of a file that is one type, which has no type here", (c, x) => /^imports: export = a type; taken: import\(\) awaited/.test(c.name) && x.code !== undefined],
+	["a loop that writes its variable behind a `!`, a cast or a `...`, where the variable has a name that Bloodmoon refuses in every other loop", (c, x, y) => x.code !== undefined && /[Ii]dentifier/.test(y.refused ?? "") && writesHidden(c.text)],
 	["`[super: string]` in a type, which Bloodmoon takes for an index signature", (c, x, y) => /as super$/.test(c.name) && x.problems?.some(p => p.code === 2466) && y.code !== undefined],
 ];
+/** The forms of `known.txt`, which a name begins with. `wrong` counts the cases that are wrong as it says, `right` those that no longer are. */
+const LATER = fs.readFileSync(path.join(import.meta.dirname, "known.txt"), "utf8").split(/\r?\n/).filter(l => l && !l.startsWith("#")).map(line => {
+	const [kind, code, form, why] = line.split("\t");
+	if (!["taken", "refused"].includes(kind) || !why) throw new Error(`golden/fuzz/known.txt: not HOW, CODE, FORM and why, with tabs between them: ${line}`);
+	return { kind, code, form, wrong: 0, right: 0 };
+});
+/** Whether `known.txt` has the case, wrong in this way. */
+const isLater = (c, x, y) => {
+	const only = codes => [...new Set(codes)].sort().join();
+	const theirs = only((x.problems ?? []).map(p => (typeof p.code === "number" ? `TS${p.code}` : "roblox-ts")));
+	const ours = only(ourProblems(y.refused ?? "").map(p => p.split(" ")[1]));
+	const entry = LATER.find(l => c.name.startsWith(l.form) && (l.kind === "taken" ? theirs === l.code : x.code !== undefined));
+	if (!entry) return false;
+	if (entry.kind === "taken" ? y.code !== undefined : ours === entry.code) return ++entry.wrong > 0;
+	if (entry.kind === "taken" ? y.refused !== undefined : y.code !== undefined) entry.right++;
+	return false;
+};
+/**
+ * What has Luau of our own: why, the fixture of `ours.txt` that shows by a run that it is right, and which cases. Each
+ * of them has to differ from stock's.
+ */
+const OWN = [
+	["a `continue` in a `switch` goes on with the loop", "switch_continue.ts", c => /^exits: (continue|return, break and continue); in (?=[^;]*\bcase\b)[^,;]+, in [^,;]+, in (labelled )?(while|for|for of)( \[|$)/.test(c.name)],
+	["a `continue` in a `do` makes the test, with all that the test does", "do_continue.ts", c => /^exits: (continue( in an if)?|(return, )?break and continue); in ((?!(labelled )?(while|for|for of|do)\b)[^,;]+, in )*do with a step\b/.test(c.name)],
+	["the cases after a `default` are reached", "switch_default.ts", c => /^exits: .*\bin default first\b/.test(c.name)],
+	["a counting loop sees a write to its variable behind a `!`, a cast or a `...`", "miscompiled_loops.ts", c => writesHidden(c.text) && /^\s*for \S+ = /m.test(c.theirs)],
+	["a name in brackets is no place of a list", "listed_keys.ts", c => /\["\w+" \+ 1\]/.test(c.theirs)],
+];
+for (const [, fixture] of OWN) if (!reasons().has(fixture)) throw new Error(`\`OWN\` names ${fixture}, which golden/ours.txt does not list`);
 /** Files that some cases need beside them. */
 const SHARED = { "shared.ts": "export const sent = 1;\n" };
 const ELEMENTS = { "elements.d.ts": "declare namespace JSX {\ninterface Element { made: true }\ninterface ElementChildrenAttribute { children: unknown }\ninterface IntrinsicElements { [name: string]: any }\n}\n" };
@@ -140,9 +173,14 @@ for (const group of groups) {
 		if (x.code !== undefined) taken++;
 		const known = KNOWN.find(([, is]) => is(c, x, y));
 		if (known && (x.code === undefined) !== (y.code === undefined)) return knowns.set(known[0], (knowns.get(known[0]) ?? 0) + 1);
+		if (isLater(c, x, y)) return;
 		if (y.crash !== undefined) return say("crash", y.crash.split("\n")[0].slice(0, 200), c);
 		if (x.code !== undefined && y.code !== undefined) {
-			if (x.code !== y.code) say("luau", difference(x.code, y.code), c);
+			const own = OWN.find(([, , is]) => is(c));
+			const why = own && `${own[0]}, shown by ${own[1]}`;
+			if (own && x.code === y.code) say("stock", why, c);
+			else if (own) knowns.set(why, (knowns.get(why) ?? 0) + 1);
+			else if (x.code !== y.code) say("luau", difference(x.code, y.code), c);
 		} else if (x.code !== undefined) say("refused", blunt(y.refused.split("\n")[0].replace(/^\S*?p\d*\.tsx?:\d+:\d+: /, "")), c);
 		else if (y.code !== undefined) say("taken", blunt(c.theirs), c);
 		else {
@@ -167,7 +205,7 @@ if (values.save) fs.writeFileSync(values.save, JSON.stringify(Object.keys(TITLES
 for (const [why, n] of knowns) console.log(`\nknown, ${n}x: ${why}`);
 const count = kind => [...found[kind].values()].reduce((n, who) => n + who.length, 0);
 // The smallest that `--check` fails for, whole.
-const failing = ["crash", "luau", "taken", "refused"].flatMap(kind => [...found[kind].values()].flat().map(c => ({ kind, c })));
+const failing = ["crash", "luau", "stock", "taken", "refused"].flatMap(kind => [...found[kind].values()].flat().map(c => ({ kind, c })));
 const smallest = failing.sort((a, b) => a.c.text.length - b.c.text.length)[0];
 if (smallest && !values.only) {
 	const { kind, c } = smallest;
@@ -175,4 +213,8 @@ if (smallest && !values.only) {
 }
 if (+values.share > 1 || values.change) console.log(`\nSeed ${values.seed}: the same options give the same cases again.`);
 console.log(`\n${chosen.length} cases, ${taken} that roblox-ts takes; ${Object.keys(TITLES).map(k => `${k} ${count(k)}`).join(", ")}`);
-if (values.check && failing.length > 0) process.exitCode = 1;
+for (const l of LATER) if (l.wrong > 0) console.log(`known.txt, ${l.wrong}x: ${l.form}…, ${l.code}`);
+// A form is only told right when it was asked, and in no case is wrong.
+const right = LATER.filter(l => l.right > 0 && l.wrong === 0).map(l => l.form);
+if (right.length > 0) console.log(`Right now, so take them out of golden/fuzz/known.txt:\n  ${right.join("\n  ")}`);
+if (values.check && failing.length + right.length > 0) process.exitCode = 1;

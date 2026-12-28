@@ -45,11 +45,16 @@ priv fn find_named(mut t: Teller, n: place.Node) {
     for child in n.children { find_named(mut t, child) }
 }
 
-/// The name for scripts of what only files know.
+/// The name for scripts of what only files know. `instance.luau` has these the other way round, for the defaults.
 priv fn shown_name(name: str) -> str {
     match name {
         "WorldPivotData" => "WorldPivot"
         "Health_XML" => "Health"
+        "Sink" => "InputSink"
+        "style" => "Style"
+        "value" => "Value"
+        "MaxFrictionTorqueXml" => "MaxFrictionTorque"
+        "FluidFidelityInternal" => "FluidFidelity"
         _ => name.clone()
     }
 }
@@ -79,7 +84,12 @@ priv fn changed_by(name: str) -> str {
 
 priv fn plan_of(class: str, name: str, mut kit: place.Kit) -> Plan {
     let .Some(known) = kit.data.known(class, name) else { return Plan { name: name.clone(), way: .Unknown, default: .None } }
-    let shown = shown_name(known.name)
+    // An `InputContext` has a `Sink` that scripts do see.
+    let is_open = match kit.data.described(class, known.name) {
+        .Some(own) => own.access is .ReadWrite
+        .None => false
+    }
+    let shown = if is_open { known.name.clone() } else { shown_name(known.name) }
     if known.moved is .Some(how) { return Plan { name: shown, way: .Moved { by: how.by.clone(), to: how.to.clone() }, default: .None } }
     let .Some(found) = kit.data.described(class, shown) else { return Plan { name: shown, way: .Unknown, default: .None } }
     let is_seen = match found.access {
@@ -246,6 +256,23 @@ test "a tree tells what no file holds, and what follows from it" {
     let human = kit.pool.node("h", "Humanoid")
     human.set("Health_XML", .Float32(40.0))
     assert told_of(human, mut kit).0 == ",\"properties\":{\"Health\":{\"Float32\":40}}"
+}
+
+test "a tree tells what files keep under another name" {
+    let kit = place.Kit.new()
+    let cases: Vec<(str, str, place.Value, str)> = [
+        ("Frame", "Sink", .Enum(1), "\"InputSink\":{\"Enum\":1}")
+        ("InputContext", "Sink", .Bool(true), "\"Sink\":{\"Bool\":true}")
+        ("TrussPart", "style", .Enum(1), "\"Style\":{\"Enum\":1}")
+        ("IntConstrainedValue", "value", .Int64(3), "\"Value\":{\"Int64\":3}")
+        ("BallSocketConstraint", "MaxFrictionTorqueXml", .Float32(2.0), "\"MaxFrictionTorque\":{\"Float32\":2}")
+        ("MeshPart", "FluidFidelityInternal", .Enum(1), "\"FluidFidelity\":{\"Enum\":1}")
+    ]
+    for c in cases {
+        let n = kit.pool.node("n", c.0)
+        n.set(c.1, c.2.clone())
+        assert told_of(n, mut kit).0 == ",\"properties\":{${c.3}}"
+    }
 }
 
 test "a tree tells attributes, tags, texts and what points at another" {

@@ -12,6 +12,7 @@ says what works.
 | Problems of `bloodmoon lint`, and their fixes | the server |
 | Formatting, also on save, as `bloodmoon fmt` | the server |
 | What roblox-ts refuses, what Bloodmoon does not support, what is wrong with the Rojo project | the server |
+| What is wrong with `bloodmoon.json`, as a problem of that file while a document needs it (`editor/wrong_settings.blood`) | the server |
 | The Luau of the file, beside it, following the cursor | the server, on request |
 
 Nothing shows twice: the server never sends a problem with a TypeScript code, nor a syntax error. Where a rule such as
@@ -51,6 +52,10 @@ fields.
 
 The server has the code action `source.fixAll.bloodmoon`, so an author turns this on as for any other linter, with `editor.codeActionsOnSave`
 of VS Code. There is no setting of our own, and nothing changes on save until then. The editor makes the edits, then asks for the formatting.
+
+In the first seconds after its start, VS Code can give up on such a save, and the file stays unsaved, or save without the fixes: save again.
+It cancels its question when any extension registers code actions meanwhile, and its own ones do so then. That is the same for every
+extension that fixes on save.
 
 - The fixes are those of `bloodmoon lint --fix`, in the same rounds, for this one file (`editor/fixes.blood`). They come as small edits, by lines, so
   that the cursor stays where it is.

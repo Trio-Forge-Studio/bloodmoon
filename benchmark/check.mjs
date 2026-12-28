@@ -1,8 +1,9 @@
 // node benchmark/check.mjs [--bloodmoon PATH] [--variants plain,flamework-v1] [--cores 1,4] [--keep] [-- OPTION...]
 //
 // Compiles the small benchmark game, plain and with Flamework 1.3.2, with a Bloodmoon binary,
-// and compares what it writes with what stock roblox-ts 3.0.0-dev-d850993 writes, byte for byte. Each is built
-// with each number of `--cores`, as how many Bloodmoon takes by itself depends on the system.
+// and compares what it writes with what stock roblox-ts 3.0.0-dev-d850993 writes, byte for byte. The library in
+// `include/` has to be ours, `runtime/`. Each is built with each number of `--cores`, as how many Bloodmoon takes by itself
+// depends on the system.
 // Both get each OPTION too: `-- --no-optimizedLoops`. It times nothing. Exit 0 when every file is the same, 1 otherwise.
 //
 // The binary: `--bloodmoon PATH`, else $BLOODMOON, else `bloodmoon.exe` or `bloodmoon` at the top of
@@ -17,10 +18,12 @@
 // - `work/`: a project folder for each run, its packages hard-linked, deleted afterwards.
 //
 // After the first run, a check is the time of four Bloodmoon builds and a few hundred small files.
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { version } from "../oracle-7/judge.mjs";
 import { BENCH, GAME, assemble } from "./lib/assemble.mjs";
 import { keepLatest, once, packages } from "./lib/kept.mjs";
 import { cacheRoot } from "./lib/references.mjs";
@@ -114,10 +117,14 @@ function outputs(dir) {
 	return files;
 }
 
-/** Stock's output for `variant`, made once for this game, this assembly and these packages. */
+/** What of the output is ours for every game: the files of `runtime/`, which began as stock's. */
+const RUNTIME = path.join(REPO, "runtime");
+const library = Object.fromEntries(fs.readdirSync(RUNTIME).map(f => [`include/${f}`, fs.readFileSync(path.join(RUNTIME, f))]));
+
+/** Stock's output for `variant`, made once for this game, this assembly and these packages, with our own library in it. */
 function reference(variant) {
 	const told = extras.length === 0 ? "" : JSON.stringify(extras);
-	const key = hashTree(GAME, hash().update(variant).update(told).update(stackKey).update(fs.readFileSync(path.join(BENCH, "lib/assemble.mjs"))))
+	const key = hashTree(GAME, hash().update(variant).update(told).update(stackKey).update(version).update(fs.readFileSync(path.join(BENCH, "lib/assemble.mjs"))))
 		.digest("hex")
 		.slice(0, 16);
 	const root = path.join(cacheRoot, "reference");
@@ -140,7 +147,7 @@ function reference(variant) {
 		fs.rmSync(dir, { recursive: true, force: true });
 		keepLatest(root, `${variant}-`);
 	}
-	return outputs(final);
+	return { ...outputs(final), ...library };
 }
 
 /** The first line where two texts differ, both sides. */

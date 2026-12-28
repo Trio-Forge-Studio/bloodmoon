@@ -13,10 +13,10 @@ export declare const b4: {
     m(): void;
 };
 export declare function b10(): {
-    k: number;
     g: number;
     r: string;
     m(): void;
+    k: number;
 };
 export declare const b12: A.Two<A.Acc>;
 export declare const b13: { [K in keyof A.Acc]?: A.Acc[K]; };

@@ -34,7 +34,7 @@ interface Waits<A extends ReadonlyArray<unknown>> {
 { function f<T extends ReadonlyArray<unknown>, U extends Array<number>>(t: T | U) { const p: never = list(...t); } }
 { function f<T extends ReadonlyArray<unknown>>(t: readonly [...T]) { const p: never = list(...t); } }
 { function f<T extends ReadonlyArray<unknown>>(t: [number, ...T]) { const p: never = list(...t); } }
-{ function f<T extends ReadonlyArray<unknown>>(t: T & { tag: 1 }) { const p: never = list(...t); } }
+{ function f<T extends ReadonlyArray<unknown>>(t: T & { tag: 1 }) { const p: never = list(...t); } } // wording: as TypeScript 7.1 says it
 { function f<T extends ReadonlyArray<unknown>>(t: Writable<T>) { const p: never = list(...t); } }
 { function f<T extends ReadonlyArray<unknown>>(t: Readonly<T>) { const p: never = list(...t); } }
 { function f<T extends ReadonlyArray<unknown>>(t: { [K in keyof T]: number }) { const p: never = list(...t); } }

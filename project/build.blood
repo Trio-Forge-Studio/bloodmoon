@@ -241,7 +241,7 @@ priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> (
     let read: Map<str, syntax.Ast> = Map.new()
     if held.is_partial && site.config.transformers.len() == 0 && !site.config.declares() && unwritten.len() == 0 {
         if held.pasts.get_view(site.config.path) is .Some(past) {
-            let guess = past.leave(site.config.files, held.unread, site.options)
+            let guess = past.leave(site.config, held.unread, site.options)
             if move guess is .Some(some) {
                 let (l, changed) = move some
                 leaving = move l
@@ -376,7 +376,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         let kind = module_ext(script)
         fail stop(if kind == "" { "$script: error: Bloodmoon does not support JavaScript in a project yet, and \"allowJs\" makes this file a part of it." } else { "$script: error: Bloodmoon does not support `$kind` files yet." })
     }
-    if finder.apart != "" { fail stop("${finder.apart}: error: Bloodmoon does not support `${finder.apart[finder.apart.len() - 6..]}` files, which `typesVersions` leads to here.") }
+    if finder.apart != "" { fail stop(finder.apart.clone()) }
     let read: Set<str> = Set.new()
     if c.declares() {
         for f in p.ast.files { read.insert(f.path.clone()) }
@@ -443,9 +443,10 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let made = Made {}
     let turns = [p.ast.files[i].path.clone() for i in p.turns]
     let before = Before {}
-    // What the checker of the source made already, and what every file saw there.
+    // What the checker of the source made already, and how the files stood there.
     let early: Map<str, str> = Map.new()
-    let seen: Vec<str> = []
+    let stood = Stood {}
+    let early_pairs: Set<(str, str)> = Set.new()
     // By path: how long those took.
     let first_took: Map<str, u64> = Map.new()
     // roblox-ts says it of plugins of an editor too.
@@ -468,10 +469,11 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             if done.listed.lookup(path) is .Some(held) { made.listed.insert(translator.output(path), (path.clone(), held.0.clone(), held.1.clone())) }
         }
         router.marks = std.mem.replace(mut done.marks, Map.new())
-        seen = seen_by_all(p.ast)
+        stood = Stood.of(p.ast)
+        if onward.is_on && done.first is .Some(first) { join_pairs(mut onward.now.pairs, pairs_of(first, p.ast)) }
         if std.mem.replace(mut done.first, .None) is .Some(first) && wrong.is_clear() && !c.declares() && (if onward.is_on { onward.some is .None } else { !held.may_keep(c, o, p, translator) }) {
             let w = held.steps.stopwatch(p)
-            early = lower_untouched(p, move first, done.changed, router, site.options, w)
+            early = lower_untouched(p, move first, done.changed, router, site.options, w, mut early_pairs)
             for i in p.order { w.keep(p, i, mut first_took) }
         }
         // Flamework has checked it already.
@@ -481,6 +483,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             changed = onward.take(p, done.changed)
             if held.is_kept { held.ongoing.insert(c.path.clone(), onward.ongoing.clone()) }
         }
+        let source = if onward.is_on { LedBefore.of(mut p) } else { LedBefore {} }
         // What was left alone does not have to be parsed again.
         let ahead = Trees { read: trees_after(mut p.ast, given, changed) }
         p = try { read_program(c, mut finder, std.mem.replace(mut p.ast, syntax.Ast.new()), start.clone(), move changed, false, move ahead, Leaving {})? } catch {
@@ -499,7 +502,17 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         }
         router.shown = take_shown(mut p)
         router.behind = p.behind.clone()
-        if onward.is_on { held.spare(c.path, p, router, mut onward, mut finder) }
+        if onward.is_on && !held.spare(c.path, mut p, router, mut onward, source, mut finder) {
+            let trees = Trees { read: trees_after(mut p.ast, given, Map.new()) }
+            p = read_program(c, mut finder, std.mem.replace(mut p.ast, syntax.Ast.new()), start.clone(), Map.new(), false, move trees, Leaving {})?
+            held.begins_again = true
+            let all = try compile_program(site, behind, translator, .Some(start.clone()), given, mut p, mut finder, mut held, mut o, mut notes, mut secrets)
+            held.begins_again = false
+            match move all {
+                .Ok(files) => return files
+                .Err(why) => fail why
+            }
+        }
         p.origins = std.mem.replace(mut done.origins, Map.new())
         p.built = built.clone()
         wrong.join(p.problems)
@@ -515,23 +528,25 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let is_beside = is_noted && has_help && early.len() == 0 && !(held.pasts.get_view(c.path) is .Some(_)) && !p.ast.leaves_some()
     let now: Option<Past> = if onward.is_on { .Some(std.mem.replace(mut onward.now, Past { world: "" })) } else if is_noted && !is_beside { .Some(past_of(site, router, p)) } else { .None }
     held.anew = order.len()
-    let kept: Option<Vec<Lowered>> = if !onward.is_on && now is .Some(known) { held.remake(c.path, known, p, router, site.options, w) } else { .None }
-    if kept is .None && early.len() > 0 && wrong.is_clear() { kept = lower_rest(p, order, early, seen, router, site.options, w, mut held) }
+    let kept: Option<Worked> = if !onward.is_on && now is .Some(known) { held.remake(c.path, known, p, router, site.options, w) } else { .None }
+    if kept is .None && early.len() > 0 && wrong.is_clear() { kept = lower_rest(p, order, early, stood, early_pairs, router, site.options, w, mut held) }
     if kept is .None && p.ast.leaves_some() { fail stop("a file without its tree is needed") }
     // Declarations name the parts of unions, in the order one checker makes them.
     let grouped = match move kept {
-        .Some(files) => Option.Some(Grouped.Done(move files))
-        .None => if c.declares() || is_part && !is_most(p.ast, set_of(order), site.options, std.tasks.Tasks.width()) || !wrong.is_clear() { Option<Grouped>.None } else if is_beside {
+        .Some(all) => Option.Some(Grouped.Done(move all))
+        .None => if c.declares() || is_part && !is_most(p.ast, set_of(order), site.options, std.tasks.Tasks.width()) || !wrong.is_clear() && site.options.deal == 0 { Option<Grouped>.None } else if is_beside {
             let (past, out) = past_beside(site, p, router, order, w)
             now = .Some(move past)
             move out
         } else { in_groups(p, router, order, site.options, w) }
     }
-    // What is made again whenever roblox-ts does, though nothing changed for it: it had a warning, or its output
-    // is in another order.
+    // What was not dealt proves nothing. One checker has to write declarations, and projects that others refer to do.
+    if site.options.deal > 0 && grouped is .None && !c.declares() { fail stop("--deal needs two files to deal") }
+    // What is made again whenever roblox-ts does, though nothing changed for it: it had a warning.
     let unsure: Set<u64> = Set.new()
     let checker = match move grouped {
-        .Some(.Done(files)) => {
+        .Some(.Done(all)) => {
+            let files = std.mem.take(mut all.files)
             held.steps.files(notes, p, [f.file for f in files if f.stays is .None], site.here, w)
             for n in 0..files.len() {
                 let i = files[n].file
@@ -539,13 +554,8 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
                 if files[n].warnings.len() > 0 { let _ = unsure.insert(i) }
                 if files[n].stays is .Some(_) || !onward.beyond.contains(p.ast.files[i].path) { continue }
                 let to = translator.output(p.ast.files[i].path)
-                files[n].stays = onward.keeps(p.ast.files[i].path, to, files[n].text)
-                let .Some(was) = files[n].stays else { continue }
-                held.unread.use(to)
-                if was != known_digest(files[n].text) {
-                    let _ = unsure.insert(i)
-                    told.drop(p.ast.files[i].path)
-                }
+                files[n].stays = onward.keeps(p.ast.files[i].path, files[n].text)
+                if files[n].stays is .Some(_) { held.unread.use(to) }
             }
             // The texts go to `made` and only their digests stay: the Luau is kept once.
             let digests = if now is .Some(_) { [note_of(f.file, f.text, f.stays, f.warnings, onward.is_on) for f in files] } else { [] }
@@ -560,7 +570,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
                 if onward.stay.lookup(p.ast.files[i].path) is .Some(was) { digests.push((i, move was)) }
             }
             if told.is_on() { held.put_traces(site, mut p, router, move told, mut now, mut o, mut made) }
-            if now is .Some(known) { held.note_onward(c.path, known, p, onward, digests, unsure) }
+            if now is .Some(known) { held.note_onward(c.path, known, p, onward, digests, unsure, all.pairs) }
             notes.join(wrong)
             return made
         }
@@ -595,14 +605,10 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.warnings]))
         if done.warnings.len() > 0 { let _ = unsure.insert(i) }
         let to = translator.output(p.ast.files[i].path)
-        let stays = onward.keeps(p.ast.files[i].path, to, done.code)
+        let stays = onward.keeps(p.ast.files[i].path, done.code)
         if now is .Some(_) { lowered.push(note_of(i, done.code, stays, done.warnings, onward.is_on)) }
-        if stays is .Some(was) {
+        if stays is .Some(_) {
             held.unread.use(to)
-            if was != known_digest(done.code) {
-                let _ = unsure.insert(i)
-                told.drop(p.ast.files[i].path)
-            }
         } else {
             made.files.push((move to, move done.code))
         }
@@ -614,7 +620,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         if onward.stay.lookup(p.ast.files[i].path) is .Some(was) { lowered.push((i, move was)) }
     }
     if told.is_on() { held.put_traces(site, mut p, router, move told, mut now, mut o, mut made) }
-    if now is .Some(known) { held.note_onward(c.path, known, p, onward, lowered, unsure) }
+    if now is .Some(known) { held.note_onward(c.path, known, p, onward, lowered, unsure, pairs_of(checker, p.ast)) }
     if c.declares() {
         wrong.add(p.ast, declared.unwritten)
         made.files.append_move(std.mem.take(mut declared.files))

@@ -23,9 +23,9 @@ declare const readonlyList: ReadonlyArray<number>;
 declare const pair: [number, string];
 declare const list: Array<number>;
 // ---
-take<Point>({ x: 1 } as { x: number });
-take<Many>({} as { z: 1 });
-take<Many>({} as { a: 1; b: 2; z: 1 });
+take<Point>({ x: 1 } as { x: number }); // differs: as TypeScript 7.1 judges it
+take<Many>({} as { z: 1 }); // differs: as TypeScript 7.1 judges it
+take<Many>({} as { a: 1; b: 2; z: 1 }); // differs: as TypeScript 7.1 judges it
 take<Point>({} as { x: string; y: number });
 take<Named>({} as { name: string; at: { x: number; y: string } });
 take<Named>({} as { name: string; at: { x: number } });
@@ -52,7 +52,7 @@ take<Array<string>>(list);
 take<Array<Point>>({} as Array<{ x: number }>);
 take<Box<string>>({} as Box<number>);
 take<Box<Box<string>>>({} as Box<Box<number>>);
-take<Array<number>>(readonlyList);
+take<Array<number>>(readonlyList); // differs: as TypeScript 7.1 judges it
 take<[number, number]>(pair);
 take<[number]>(pair);
 take<[number, string, boolean]>(pair);
@@ -69,7 +69,7 @@ take<boolean>(text);
 take<number>(true);
 take<number | string>(true);
 take<1 | 2>(3);
-take<Point | undefined>({} as { x: number });
+take<Point | undefined>({} as { x: number }); // differs: as TypeScript 7.1 judges it
 take<Point | Named>({} as { x: number });
 take<Loud | Quiet>({} as { kind: "loud"; volume: string });
 take<Loud | Quiet>({} as { kind: "loud" });
@@ -91,4 +91,4 @@ let place: Point = {} as { x: number };
 let deep: Deep = {} as { one: { two: { three: string } } };
 place = {} as { x: string; y: number };
 let place: Point; text satisfies number;
-({} as { x: number }) satisfies Point;
+({} as { x: number }) satisfies Point; // differs: as TypeScript 7.1 judges it

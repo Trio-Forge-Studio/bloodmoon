@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <map>
 #include <string>
+#include <vector>
 
 struct Machine
 {
@@ -158,7 +159,7 @@ static int host_list(lua_State* L)
 }
 
 // The bytecode of a source, or of its syntax error, which loading it then gives.
-static char* compile(const char* source, size_t size, size_t* out)
+static char* compile(const char* source, size_t size, size_t* out, bool is_counted = false)
 {
     // Luau answers type(x) and the like without calling them, unless told that they are not its own. These are what an
     // environment may have others of.
@@ -166,17 +167,18 @@ static char* compile(const char* source, size_t size, size_t* out)
     lua_CompileOptions o = {};
     o.optimizationLevel = 1;
     o.debugLevel = 1;
+    o.coverageLevel = is_counted ? 1 : 0; // an instruction before each statement that counts how often it ran
     o.disabledBuiltins = ours;
     return luau_compile(source, size, &o, out);
 }
 
-// host.compile(source): bytecode in a buffer, to load as often as one likes.
+// host.compile(source, is_counted): bytecode in a buffer, to load as often as one likes. Of a counted one `host.counts` tells.
 static int host_compile(lua_State* L)
 {
     size_t size, out = 0;
     const char* source = luaL_checklstring(L, 1, &size);
     std::string code;
-    if (char* made = compile(source, size, &out))
+    if (char* made = compile(source, size, &out, lua_toboolean(L, 2)))
     {
         code.assign(made, out);
         free(made);
@@ -209,6 +211,35 @@ static int host_load(lua_State* L)
     }
     lua_setsafeenv(L, 3, true); // the fast ways to math.max and the like, until a script asks for getfenv
     return 1;
+}
+
+// host.counts(function, counts): adds to the table how often each line ran on which a statement begins, by its number. For
+// what `host.load` gave of counted bytecode; the functions inside are in it.
+static int host_counts(lua_State* L)
+{
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    if (lua_iscfunction(L, 1))
+        luaL_argerror(L, 1, "a function of Luau expected");
+    std::vector<double> all;
+    lua_getcoverage(L, 1, &all, [](void* context, const char*, int, int, const int* hits, size_t size) {
+        std::vector<double>& all = *static_cast<std::vector<double>*>(context);
+        if (all.size() < size)
+            all.resize(size, -1);
+        for (size_t line = 0; line < size; ++line)
+            if (hits[line] > all[line])
+                all[line] = hits[line];
+    });
+    for (size_t line = 0; line < all.size(); ++line)
+    {
+        if (all[line] < 0)
+            continue;
+        lua_rawgeti(L, 2, int(line));
+        lua_pushnumber(L, lua_tonumber(L, -1) + all[line]);
+        lua_rawseti(L, 2, int(line));
+        lua_pop(L, 1);
+    }
+    return 0;
 }
 
 // host.vector(metatable): where `v.Magnitude`, `v:Dot(w)` and so on of every vector come from.
@@ -254,7 +285,7 @@ extern "C" Machine* bm_luau_open(size_t most)
             luaL_openlibs(L);
             lua_newtable(L);
             const luaL_Reg host[] = {{"tell", host_tell}, {"read", host_read}, {"list", host_list}, {"compile", host_compile}, {"load", host_load},
-                {"vector", host_vector}, {"limit", host_limit}, {nullptr, nullptr}};
+                {"vector", host_vector}, {"counts", host_counts}, {"limit", host_limit}, {nullptr, nullptr}};
             luaL_register(L, nullptr, host);
             lua_setglobal(L, "host");
             lua_callbacks(L)->interrupt = interrupt;

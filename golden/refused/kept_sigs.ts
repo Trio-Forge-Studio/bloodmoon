@@ -19,11 +19,11 @@ type Asked = Other extends (n: number) => infer R ? R : "no";⏎interface Own ex
 interface Left extends Base<Right> { left: ReturnType<Right> }⏎interface Right extends Base<Left> { right: ReturnType<Left> }⏎declare const left: Left;⏎const a: number = left(1); const b: number = left.tag.right; const c: number = left.tag.tag.left;
 declare const Built: Maker<{ value: number }>;⏎class Made extends Built { own = 1 }⏎new Made("x"); new Made("y"); const a: string = new Made(1); const b: string = new Built(1);
 interface Two<T> { (x: T): T; new (x: T): T[] }⏎interface Number2 extends Two<number> {}⏎interface Both<T> extends Two<T> {}⏎declare const n: Number2; declare const s: Both<string>; declare const b: Both<boolean>;⏎n("x"); s(1); b(1); new n("x"); new s(1); new b(1); const x: string = b(true); const y: string = new b(true);
-interface Later { (n: number): string }⏎declare const later: Later;⏎const a: number = later(1); later("s");⏎interface Later { (s: string): boolean }⏎const b: number = later("s"); later(true);
+interface Later { (n: number): string }⏎declare const later: Later;⏎const a: number = later(1); later("s");⏎interface Later { (s: string): boolean }⏎const b: number = later("s"); later(true); // wording: as TypeScript 7.1 says it
 function one<T>(x: T) { interface In { (y: T): T } const f = undefined! as In; return f; }⏎const a: string = one(1)(2); const b: number = one("x")("y"); one(1)("x"); one("x")(1);
-function one(x: number) { interface In extends Base<typeof x> {} return undefined! as In; }⏎function two(x: string) { interface In extends Base<typeof x> { (s: string): number } return undefined! as In; }⏎const a: number = one(1).tag; one(1)("x"); const b: number = two("x").tag; two("x")(true);
+function one(x: number) { interface In extends Base<typeof x> {} return undefined! as In; }⏎function two(x: string) { interface In extends Base<typeof x> { (s: string): number } return undefined! as In; }⏎const a: number = one(1).tag; one(1)("x"); const b: number = two("x").tag; two("x")(true); // wording: as TypeScript 7.1 says it
 declare const u: Plain | More; const a: number = u(1); u("a", "b"); u(true); const b: number = u(2);
-declare const u: Plain & Fluent; const a: number = u(1); u("a"); const b: number = u(2);
+declare const u: Plain & Fluent; const a: number = u(1); u("a"); const b: number = u(2); // wording: as TypeScript 7.1 says it
 function f<T extends Plain>(x: T, y: T["tag"]) { const a: string = x(1); const b: number = x(1); x("s"); const c: string = y; }
 const p: (n: number) => number = plain; const q: (n: number) => number = more; const r: (s: string, t: string) => string = more; const s: () => string = plain;
 const p: new (n: number) => string = plain; new plain(1); new (undefined! as Maker<string>)("x");
@@ -31,11 +31,11 @@ interface Bad extends Base<Missing> {}⏎declare const bad: Bad;⏎const a: numb
 interface Bad extends Missing { (n: number): string }⏎declare const bad: Bad;⏎const a: number = bad(1); const b: number = bad("x");
 interface Round extends Round2 { (n: number): string }⏎interface Round2 extends Round { (s: string): number }⏎declare const round: Round;⏎const a: number = round(1); const b: string = round("x"); round(true);
 interface Bound<T extends (n: number) => string> { (n: number): string; tag: T }⏎interface Own extends Bound<Own> {}⏎declare const own: Own;⏎const a: number = own(1); const b: string = own.tag(1); own.tag("x");
-interface Bound<T extends (n: number) => string, U extends T = T> { (n: number): string; tag: U }⏎interface Own extends Bound<Own> {}⏎interface Next extends Own { (s: string): boolean }⏎declare const next: Next;⏎const a: number = next(1); const b: number = next("x"); next(true);
-interface Own extends Base<Own[]>, Fluent {}⏎declare const own: Own;⏎const a: number = own(1); const b: number = own.set(1); own("x"); own.tag[0]!("x");
+interface Bound<T extends (n: number) => string, U extends T = T> { (n: number): string; tag: U }⏎interface Own extends Bound<Own> {}⏎interface Next extends Own { (s: string): boolean }⏎declare const next: Next;⏎const a: number = next(1); const b: number = next("x"); next(true); // wording: as TypeScript 7.1 says it
+interface Own extends Base<Own[]>, Fluent {}⏎declare const own: Own;⏎const a: number = own(1); const b: number = own.set(1); own("x"); own.tag[0]!("x"); // wording: as TypeScript 7.1 says it
 interface Own extends Base<Partial<Own>> {}⏎declare const own: Own;⏎const a: number = own(1); own.tag.tag = 1;
 interface Own extends Base<Own | Plain> {}⏎declare const own: Own;⏎const a: number = own(1); const b: number = own.tag(1); own.tag("x");
-interface Own extends Base<Own & Fluent> {}⏎declare const own: Own;⏎const a: number = own(1); const b: string = own.tag; own.tag("x");
+interface Own extends Base<Own & Fluent> {}⏎declare const own: Own;⏎const a: number = own(1); const b: string = own.tag; own.tag("x"); // wording: as TypeScript 7.1 says it
 interface Own extends Base<Wrap<Own>> {}⏎type Wrap<T extends (n: number) => string> = { held: T; made: ReturnType<T> };⏎declare const own: Own;⏎const a: number = own(1); const b: number = own.tag.made; own.tag.held("x");
 interface Own extends Base<(x: Own) => ReturnType<Own>> {}⏎declare const own: Own;⏎const a: number = own(1); const b: number = own.tag(own); own.tag(1);
 interface Own extends Base<{ [K in "x" | "y"]: ReturnType<Own> }> {}⏎declare const own: Own;⏎const a: number = own(1); const b: number = own.tag.x;

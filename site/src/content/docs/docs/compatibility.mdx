@@ -1,34 +1,72 @@
 ---
-title: Compatibility with roblox-ts
-searchTitle: "Compatibility with roblox-ts"
-description: "Bloodmoon compiles roblox-ts projects to the same Luau as roblox-ts@next. What is the same, every known difference, and how it is tested."
+title: What you can rely on
+searchTitle: "What works: packages, Flamework, tests"
+description: "Which projects and packages Bloodmoon builds, what its Luau does, how we test it, and how long Flamework is supported."
 ---
 
 import { Fact, SetAside } from "../../../components/docs";
 
-Bloodmoon builds roblox-ts projects without changes. It writes the same Luau as `roblox-ts@next`, and reports the same errors.
+Bloodmoon is a toolchain for making Roblox games in TypeScript. This page says what works with it, and how we check that.
 
-| | Compatible |
+## What works
+
+| | Works |
 |---|---|
-| Your code, `tsconfig.json`, `default.project.json` | Yes. A few options are [not supported](/docs/limits/) |
 | `@rbxts` packages | Yes |
-| Options of `rbxtsc` | Yes: `rbxtsc -w` is `bloodmoon -w` |
-| Flamework 1, `rbxts-transform-debug`, `rbxts-transform-env` | Yes, built in |
-| Other transformers, Flamework 2 | No |
+| Rojo projects | Yes |
+| Projects made for roblox-ts | Yes, without changes. See [Migrate a game](/docs/from-roblox-ts/) |
+| Flamework 1 | Yes, built in. See [how long](#flamework) |
+| `rbxts-transform-debug`, `rbxts-transform-env` | Yes, built in |
+| Tests with Jest or TestEZ | Yes, [without Studio](/docs/integrations/tests/) |
+| Flamework 2, other transformers | No |
 
-To switch, see [Migrate a game](/docs/from-roblox-ts/).
+If Bloodmoon cannot build something, it stops with an error at that place in your code. It does not guess. See [Limits](/docs/limits/).
 
-## The version
+## What the Luau does
 
-Bloodmoon matches `roblox-ts@next` with TypeScript 5.9, and not the released 3.0.0, which writes some
-code in another way. `npx bloodmoon --version` prints the exact version.
+**Your Luau does what your TypeScript says**, as if it ran as JavaScript. Luau is another language, so there are exceptions, and
+[this page](/docs/language/differences/) lists every one that we know. `bloodmoon lint` finds many of them. Anything else is a bug: please [report it](/docs/report/).
 
-## Differences
+## Flamework
 
-These can matter in a game:
+**Flamework 1 works until one large version of Bloodmoon, which will no longer support it.** We will say it here well before. You do not have to change anything now.
 
-- **[Flamework and the order of lists](/docs/limits/#flamework-and-the-order-of-lists).** Build the server and the client with the same compiler.
-- **[A call that stays old after an edit](/docs/limits/#a-call-that-stays-old-after-an-edit).** Rare. A full build fixes it.
+Until then, we fix what makes a game wrong or stops a build. We add no new features to it, and do not work on its speed.
+
+## Packages made for roblox-ts
+
+These packages, React among them, work as today until that version. What holds after it will stand here before it comes.
+
+## How we test it
+
+- **Our examples run twice**, as JavaScript and as Luau, and must print the same, but for the listed exceptions.
+- **The tests of roblox-ts** are built with both compilers. This many give the same Luau:
+
+  | Tests | The same |
+  |---|---|
+  | Test files | <Fact of="files" /> |
+  | Single tests | <Fact of="cases" /> |
+  | Small programs in them | <Fact of="snippets" /> |
+
+- **Public games** are built with both, and every file is compared.
+
+<SetAside />
+
+Your game can still contain something that no test covers. Write [tests](/docs/integrations/tests/) for your own code, play the game before you publish, and
+[report](/docs/report/) what goes wrong.
+
+## If you come from roblox-ts
+
+**0.1.0-alpha.9 is the last version that writes the same Luau as `roblox-ts@next`.** Since 0.1.0-alpha.10, this is different:
+
+- Where roblox-ts writes Luau that does something else than your TypeScript says, we fix it. [This list](/docs/limits/#fixed-in-010-alpha10) has what is fixed.
+- The members of a union stand in the order of TypeScript 7.1. You see it in error messages, in `.d.ts` files and in the lists that Flamework makes.
+
+You can still [compare the two](/docs/from-roblox-ts/#4-compare-with-roblox-ts). `npx bloodmoon --version` prints the exact version.
+
+This can matter in a game:
+
+- **[The order of Flamework lists](/docs/flamework-order/).** Build the server and the client with the same version, and read that page if your game packs data.
 
 Bloodmoon refuses code that crashes roblox-ts, or for which it writes Luau that does not work:
 
@@ -38,50 +76,5 @@ Bloodmoon refuses code that crashes roblox-ts, or for which it writes Luau that 
 | `...rest` as a parameter of a generator function | Pass an array |
 | `const [a] = value`, where `value` is `any` | Give `value` a type |
 | A package linked from another folder, whose types lead to its source | Build the package with `"declaration": true` |
-
-Bloodmoon does more here:
-
-- A built-in transformer works even if its package is not installed.
-- With `incremental` or `composite`, it always reports every error. roblox-ts can miss one in a file that did not change.
-- With Flamework, a build after an edit updates every file that uses a changed global type.
-- With `declarationMap` and Flamework, "go to definition" leads to the right line.
-
-And one known fault: in a `.d.ts` file, the members of a union can have another order. The type is the same.
-
-## Shared mistakes
-
-These compile without an error, and fail when the game runs, with both:
-
-- A method call on a member of a `const enum`.
-- A property on a function: `f.count = 0`. Use an object.
-- `import T = N.T`, if the namespace `N` contains only types.
-- `export type * from "./b"` in one file, if `b` has `export * from` that file. Imports then get `undefined`. Name the types: `export type { T } from "./b"`.
-- A function that is called above the line that declares it. It is still `undefined` there. Declare it first.
-
-These give no error at all, and do something else than your TypeScript says:
-
-- `continue` in a `switch` in a loop. The code after the `switch` still runs. [See what to do](/docs/limits/#continue-in-a-switch).
-- `default` in a `switch`, if it is not last. The cases after it are never reached. Put it last.
-- A loop such as `for (let i = 0; i < 9; i++)`, if its body writes to `i` behind a `!`, a cast or a `...`, as in `i! += 2`. The loop goes on from its own count.
-  Write `i += 2`.
-- `16` and `"16"` as keys of an object. They are one key in JavaScript and two in Luau: with `{ "16": "a" }`, `names[16]` is `undefined`. Write the key the same
-  way everywhere.
-
-[`bloodmoon lint`](/docs/commands/lint/) finds most of these, with the rule `bloodmoon/no-miscompiled`.
-
-## How it is tested
-
-We compile roblox-ts's own tests with both, and compare the Luau. This many are the same:
-
-| Tests | Same as roblox-ts |
-|---|---|
-| Test files | <Fact of="files" /> |
-| Single tests | <Fact of="cases" /> |
-| Small programs in them | <Fact of="snippets" /> |
-
-<SetAside />
-
-We also build public games with both, and compare every file. Your game can still contain something that no test covers, so
-[compare it](/docs/from-roblox-ts/#4-compare-with-roblox-ts) before you publish, and [report](/docs/report/) what differs.
 
 Bloodmoon is not affiliated with roblox-ts.

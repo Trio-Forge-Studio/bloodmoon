@@ -16,3 +16,4 @@ export { default as SettingTable } from "./SettingTable.astro";
 export { default as AllPages } from "./AllPages.astro";
 export { default as Rules } from "./Rules.astro";
 export { default as RuleToCopy } from "./RuleToCopy.astro";
+export { default as SpeedFull } from "./SpeedFull.astro";

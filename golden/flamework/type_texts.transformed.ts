@@ -37,9 +37,9 @@ class Shop<T> {
 print(gives<(userId: number) => PlayerData | undefined>("PlayerData | undefined" as never), gives<() => string | undefined>("string | undefined" as never));
 print(text<Both>("Both" as never), text<Both | string>("string | Both" as never), text<number | undefined | string>("string | number | undefined" as never), text<undefined | boolean>("boolean | undefined" as never));
 // Unions.
-print(text<"a" | "b">("\"a\" | \"b\"" as never), text<string | number>("string | number" as never), text<Names>("Names" as never), text<Names | "z">("Names | \"z\"" as never), text<1 | 2 | "three">("2 | 1 | \"three\"" as never));
-print(text<Team>("Team" as never), text<Team.Red>("Team.Red" as never), text<Team.Red | number>("number" as never), text<Mode>("Mode" as never), text<Mode.On>("Mode.On" as never), text<true | 1>("true | 1" as never));
-print(text<Enum.Material>("Material" as never), text<Enum.Material.Air | Enum.Material.Wood>("Wood | Air" as never));
+print(text<"a" | "b">("\"a\" | \"b\"" as never), text<string | number>("string | number" as never), text<Names>("Names" as never), text<Names | "z">("\"z\" | Names" as never), text<1 | 2 | "three">("\"three\" | 1 | 2" as never));
+print(text<Team>("Team" as never), text<Team.Red>("Team.Red" as never), text<Team.Red | number>("number" as never), text<Mode>("Mode" as never), text<Mode.On>("Mode.On" as never), text<true | 1>("1 | true" as never));
+print(text<Enum.Material>("Material" as never), text<Enum.Material.Air | Enum.Material.Wood>("Air | Wood" as never));
 print(text<(string | number)[]>("(string | number)[]" as never), text<(() => void) | string>("string | (() => void)" as never), text<(new () => Shop<string>) | undefined>("(new () => Shop<string>) | undefined" as never));
 // Object types.
 print(text<{

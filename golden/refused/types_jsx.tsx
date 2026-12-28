@@ -96,8 +96,8 @@ print(<Either kind="b" text="t" />);
 print(<Either kind="c" />);
 print(<Over size={1} />);
 print(<Over text="a" />);
-print(<Over />);
-print(<Over size={1} text="a" />);
+print(<Over />); // wording: as TypeScript 7.1 says it
+print(<Over size={1} text="a" />); // differs: as TypeScript 7.1 judges it
 print(<Frame click={x => print(x.nope)} />);
 print(<Frame click={(x: string) => print(x)} />);
 print(<Frame click={() => {}} />);

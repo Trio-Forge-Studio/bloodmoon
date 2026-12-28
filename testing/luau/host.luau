@@ -5,8 +5,9 @@
 --
 -- The job: { tree = the file with the instances of the game, as `testing/tree.blood` writes it, specs = { Luau files },
 -- name = text a test's name must have?, seconds = how long a test may take?, pause = how many real seconds may pass
--- without a wait? }. For each spec it tells lines of JSON: one per test, then one for the file. The Luau of the program
--- under test is only loaded here, never changed.
+-- without a wait?, coverage = { the Luau files whose lines are counted }? }. For each spec it tells lines of JSON: one per
+-- test, then one for the file. At the end comes one for each file of `coverage`, with how often its lines ran. The Luau of
+-- the program under test is only loaded here, never changed.
 local failure = require("./failure")
 local json = require("./roblox/json")
 local make_world = require("./roblox")
@@ -65,6 +66,14 @@ end
 
 -- Compiled when it is first asked for, and once, though every spec file loads its modules anew.
 local compiled: { [Source]: any } = {}
+
+-- How often each line ran on which a statement begins, for the files of `job.coverage`.
+local counts: { [Source]: { [number]: number } } = {}
+for _, path in job.coverage or {} do
+	counts[path] = {}
+end
+-- What the spec that runs has loaded of them: Luau keeps the counts with the function.
+local counted: { { run: any, source: Source } } = {}
 
 local function place_of(path: string): spec.Place
 	local output: { any } = {}
@@ -157,10 +166,13 @@ local function place_of(path: string): spec.Place
 				error(`cannot read {if type(source) == "string" then source else tree.code}`, 0)
 			end
 			-- On the first line, so that every line keeps its number.
-			compiled[source] = compiled[source] or machine.compile("local script = ...; " .. text)
+			compiled[source] = compiled[source] or machine.compile("local script = ...; " .. text, counts[source] ~= nil)
 			local run, why = machine.load(compiled[source], "=" .. name, env)
 			if not run then
 				failure.raise(why, nil, nil, string.match(why, "^(.-:%d+): ") or `{name}:1`)
+			end
+			if counts[source] then
+				table.insert(counted, { run = run, source = source })
 			end
 			return run
 		end,
@@ -171,4 +183,22 @@ end
 
 for _, path in job.specs do
 	spec.run(place_of(path), job, path)
+	for _, one in counted do
+		machine.counts(one.run, counts[one.source])
+	end
+	table.clear(counted)
+end
+
+for _, path in job.coverage or {} do
+	-- What no spec loads is compiled and never run, so all its lines are there with a zero.
+	local text = if compiled[path] then nil else text_at(path)
+	local run = text and machine.load(machine.compile(text, true), "=" .. path, {})
+	if run then
+		machine.counts(run, counts[path])
+	end
+	local lines = {}
+	for line, count in counts[path] do
+		table.insert(lines, { line, count })
+	end
+	machine.tell(json.encode({ kind = "coverage", file = path, lines = lines }) .. "\n")
 end

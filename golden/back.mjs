@@ -6,6 +6,7 @@
 //
 // Also holds that both say the same of a project whose `exclude` does not name its output, so that the
 // `.d.ts` files of one build are in the program of the next (`built_tests.blood` has the answers).
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

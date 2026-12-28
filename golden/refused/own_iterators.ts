@@ -21,7 +21,7 @@ declare function f<T>(x: Iterable<T>): T; const y: number = f(new It());
 let [x] = new It(); x = 1;
 function* g() { yield* new It(); } for (const x of g()) print(x);
 const m = new Map([["a", new It()]]); print(m);
-const s = new Set(new It()); print(s);
+const s = new Set(new It()); print(s); // differs: as TypeScript 7.1 judges it
 declare const y: It | string[]; for (const s of y) print(s);
 declare const y: { [Symbol.iterator]?(): Iterator<number> }; for (const s of y) print(s);
 declare const y: { [Symbol.iterator]: number }; for (const s of y) print(s);

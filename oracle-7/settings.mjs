@@ -91,5 +91,7 @@ export function translated(ts, config) {
 	if (old.rootDir === undefined) for (const k of ["outDir", "declarationDir", "sourceRoot", "mapRoot"]) delete now[k];
 	if (!old.types) now.types = ["*"];
 	now.noUncheckedSideEffectImports = old.noUncheckedSideEffectImports ?? false;
-	return { json: JSON.stringify({ compilerOptions: now, files: all.fileNames.map(relative) }, undefined, "\t"), notes };
+	// A project it refers to is read by the declarations that it has written, or its sources would be under no `rootDir` (TS6059).
+	const references = all.projectReferences?.map(r => ({ path: relative(r.path) }));
+	return { json: JSON.stringify({ compilerOptions: now, files: all.fileNames.map(relative), references }, undefined, "\t"), notes };
 }

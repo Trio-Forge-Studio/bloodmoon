@@ -169,4 +169,51 @@ tests["a RemoteFunction on one side alone is stuck and says why"] = function()
 	list(w.waiting(), "RemoteFunction:InvokeServer(), which no other computer answers")
 end
 
+tests["a client gets nil for what only the server has"] = function()
+	local w = both()
+	local env, seen = w.env, {}
+	local event = env.Instance.new("RemoteEvent")
+	local hidden = env.Instance.new("Part", env.game:GetService("ServerStorage"))
+	local shown = env.Instance.new("Part", env.game:GetService("ReplicatedStorage"))
+	event.OnClientEvent:Connect(function(...)
+		table.insert(seen, table.pack(...))
+	end)
+	event:FireAllClients(hidden, shown, { part = hidden, 1 })
+	same(seen[1].n, 3)
+	same(seen[1][1], nil)
+	same(seen[1][2], shown)
+	event:FireAllClients({ part = hidden, name = "x" })
+	same(seen[2][1].part, nil)
+	same(seen[2][1].name, "x")
+
+	local call = env.Instance.new("RemoteFunction")
+	call.OnServerInvoke = function()
+		return hidden, shown
+	end
+	local first, second = call:InvokeServer()
+	same(first, nil)
+	same(second, shown)
+end
+
+tests["an unreliable event drops what is over 1000 bytes"] = function()
+	local env, seen = both().env, {}
+	for _, class in { "UnreliableRemoteEvent", "RemoteEvent" } do
+		local event = env.Instance.new(class)
+		event.OnClientEvent:Connect(function(text)
+			table.insert(seen, #text)
+		end)
+		event:FireAllClients(string.rep("a", 900))
+		event:FireAllClients(string.rep("a", 900), { more = buffer.create(200) })
+	end
+	list(seen, "900 900 900")
+end
+
+tests["a function as a key becomes a text in a bindable"] = function()
+	local call = both().env.Instance.new("BindableFunction")
+	call.OnInvoke = function(given)
+		return type((next(given)))
+	end
+	same(call:Invoke({ [print] = 1 }), "string")
+end
+
 return tests

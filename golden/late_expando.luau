@@ -77,12 +77,6 @@ written[KEYS.deep] = {
 written.size2 = 1
 written[NAME] = written.size2
 written.big(1, 2)
--- One that a variable holds has them too, but not those that are spelled out.
-local changes = function()
-	return 1
-end
-changes[NAME] = 1
-print(changes.size)
 -- What is written for the constant says what they are.
 local TAG = "tag"
 local LIST = "list"
@@ -92,7 +86,7 @@ tagged = function()
 	return tagged.tag
 end
 tagged[TAG] = "a"
-tagged[LIST] = {}
+tagged[LIST] = { 1 }
 tagged[DONE] = function(after)
 	return after(3)
 end

@@ -444,7 +444,7 @@ tests["render steps go by priority, before PreRender"] = function()
 	end
 	service.PreRender:Connect(say("event"))
 	service:BindToRenderStep("late", 300, say("late"))
-	service:BindToRenderStep("early", w.env.Enum.RenderPriority.Input, say("early"))
+	service:BindToRenderStep("early", w.env.Enum.RenderPriority.Input.Value, say("early"))
 	run(w, function()
 		service.Heartbeat:Wait()
 		service:UnbindFromRenderStep("late")
@@ -488,6 +488,183 @@ tests["a remote keeps its early words in a deferred world too"] = function()
 		w.env.task.wait()
 	end)
 	list(seen, "early late")
+end
+
+-- What a review against the documentation found -------------------------------------------------------------------
+
+tests["PlayerRemoving says whether the player was kicked"] = function()
+	local w = world()
+	local seen = {}
+	w.env.game:GetService("Players").PlayerRemoving:Connect(function(_, reason)
+		table.insert(seen, reason.Name)
+	end)
+	w.add_player():Kick()
+	w.add_player():Destroy()
+	list(seen, "CreatorKick Unknown")
+end
+
+tests["health goes down with MaxHealth"] = function()
+	local human, seen = world().env.Instance.new("Humanoid"), {}
+	human.HealthChanged:Connect(function(health)
+		table.insert(seen, health)
+	end)
+	human.MaxHealth = 20
+	same(human.Health, 20)
+	human.MaxHealth = 200
+	same(human.Health, 20)
+	list(seen, "20")
+end
+
+tests["a render step takes a number and no item"] = function()
+	local w = world(true)
+	raises(function()
+		w.env.game:GetService("RunService"):BindToRenderStep("x", w.env.Enum.RenderPriority.Camera, print)
+	end, "number expected, got EnumItem")
+end
+
+tests["LightingChanged fires once for each change of the light"] = function()
+	local w = world()
+	local lighting, seen = w.env.game:GetService("Lighting"), {}
+	lighting.LightingChanged:Connect(function(is_sky)
+		table.insert(seen, is_sky)
+	end)
+	lighting.LightingChanged:Connect(function() end)
+	lighting.ClockTime = 6
+	lighting.FogEnd = 50
+	lighting.GlobalShadows = false
+	list(seen, "false")
+	lighting.Brightness = 1.5
+	list(seen, "false false")
+end
+
+tests["Debris.MaxItems can be read and not set"] = function()
+	local debris = world().env.game:GetService("Debris")
+	same(debris.MaxItems, 1000)
+	raises(function()
+		debris.MaxItems = 12
+	end, "cannot be set")
+end
+
+tests["JSONDecode refuses a number that ends with its point"] = function()
+	local http = world().env.game:GetService("HttpService")
+	for _, text in { "1.", "[1.]", "1.e5", "-1.", "01" } do
+		raises(function()
+			http:JSONDecode(text)
+		end, "")
+	end
+	same(http:JSONDecode("1.5e2"), 150)
+	same(http:JSONDecode("10.25"), 10.25)
+end
+
+tests["the tween that is played last has the property"] = function()
+	local w = world()
+	local value = w.env.Instance.new("NumberValue")
+	local function tween(goal: number): any
+		return w.env.game:GetService("TweenService"):Create(value, w.env.TweenInfo.new(1), { Value = goal })
+	end
+	local a, b, c = tween(1), tween(2), tween(3)
+	a.Completed:Connect(function()
+		c:Play()
+	end)
+	a:Play()
+	b:Play()
+	run(w, function()
+		w.env.task.wait(2)
+	end)
+	list({ a.PlaybackState.Name, b.PlaybackState.Name, c.PlaybackState.Name }, "Cancelled Cancelled Completed")
+	same(value.Value, 3)
+end
+
+-- Where parts are -------------------------------------------------------------------------------------------------
+
+tests["PivotTo of a part takes the parts in it along, and tells of CFrame alone"] = function()
+	local env = world().env
+	local root, seen = env.Instance.new("Part"), {}
+	local child = env.Instance.new("Part", root)
+	child.Position = env.Vector3.new(0, 1, 0)
+	for _, part in { root, child } do
+		part.Changed:Connect(function(name)
+			table.insert(seen, name)
+		end)
+	end
+	root:PivotTo(env.CFrame.new(5, 0, 0))
+	same(root.Position, env.Vector3.new(5, 0, 0))
+	same(child.Position, env.Vector3.new(5, 1, 0))
+	list(seen, "CFrame CFrame")
+end
+
+tests["Rotation turns the part"] = function()
+	local env = world().env
+	local part = env.Instance.new("Part")
+	part.Position = env.Vector3.new(1, 2, 3)
+	part.Rotation = env.Vector3.new(0, 90, 0)
+	near(part.CFrame.LookVector.X, -1, 1e-5)
+	near(part.Rotation.Y, 90, 1e-3)
+	same(part.Position, env.Vector3.new(1, 2, 3))
+	part.CFrame = env.CFrame.Angles(0.5, 0.25, 0.125)
+	near(part.Rotation.X, math.deg(0.5), 1e-3)
+	near(part.Rotation.Z, math.deg(0.125), 1e-3)
+end
+
+tests["a PrimaryPart from outside the model lasts until the next step"] = function()
+	local w = world()
+	local env = w.env
+	local model, stray = env.Instance.new("Model", env.workspace), env.Instance.new("Part", env.workspace)
+	local own = env.Instance.new("Part", model)
+	model.PrimaryPart = stray
+	same(model.PrimaryPart, stray)
+	run(w, function()
+		env.task.wait()
+		same(model.PrimaryPart, nil)
+		model.PrimaryPart = own
+		env.task.wait()
+		same(model.PrimaryPart, own)
+		own:Destroy()
+		env.task.wait()
+		same(model.PrimaryPart, nil)
+	end)
+end
+
+tests["Font and FontFace are one value"] = function()
+	local env = world().env
+	local fonts, seen = env.Enum.Font, {}
+	for _, class in { "TextLabel", "TextButton", "TextBox" } do
+		local label = env.Instance.new(class)
+		same(label.Font, fonts.Legacy)
+		label.Font = fonts.GothamBold
+		same(label.FontFace, env.Font.fromEnum(fonts.GothamBold))
+		same(label.FontFace.Family, "rbxasset://fonts/families/GothamSSm.json")
+		same(label.FontFace.Weight, env.Enum.FontWeight.Bold)
+		label.Changed:Connect(function(name)
+			table.insert(seen, name)
+		end)
+		label.FontFace = env.Font.new(
+			"rbxasset://fonts/families/SourceSansPro.json",
+			env.Enum.FontWeight.Regular,
+			env.Enum.FontStyle.Italic
+		)
+		same(label.Font, fonts.SourceSansItalic)
+		label.FontFace = env.Font.fromId(12187365364)
+		same(label.Font, fonts.Unknown)
+		same(label:Clone().Font, fonts.Unknown)
+	end
+	list(seen, string.rep("FontFace Font ", 6):sub(1, -2))
+end
+
+tests["Font.fromEnum knows every font"] = function()
+	local env = world().env
+	for _, item in env.Enum.Font:GetEnumItems() do
+		if item.Name == "Unknown" then
+			raises(function()
+				env.Font.fromEnum(item)
+			end, "is no font")
+		else
+			local label = env.Instance.new("TextLabel")
+			label.Font = item
+			-- Arial is Arimo now.
+			same(label.Font.Name, (string.gsub(item.Name, "^Arial", "Arimo")))
+		end
+	end
 end
 
 return tests

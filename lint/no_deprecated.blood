@@ -92,6 +92,8 @@ priv fn called_by(a: syntax.Ast, id: u32) -> Option<u32> {
 
 /// The mark of the function `id`, which `call` calls. Of one with overloads, only the one that is called counts.
 priv fn Look.mark_when_called(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, call: u32) -> Option<str> {
+    // What has none by itself has none on the way there either, and then only the overload counts.
+    if l.mark_of_use(a, mut c, id, true) is .None { return l.mark_of_call(a, mut c, call) }
     let decls = l.declared_by(a, mut c, id)
     let has_overloads = decls.len() > 0 && is_overloadable(a, decls[0])
     if l.mark_of_use(a, mut c, id, !has_overloads) is .Some(mark) { return .Some(mark) }
@@ -109,11 +111,8 @@ priv fn Look.mark_of_use(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u
     if a.nodes[id].data is .Member { object, name, .. } {
         let from = bare(a, object)
         if c.b.of[from] != check.NO_SYM && c.b.syms[c.b.of[from]].kind is .Module { return l.mark_of_member(a, mut c, c.b.of[from], name, is_last) }
-        if type_at(c, a, from) is .Some(ty) {
-            if !is_last { return .None }
-            let found = declared_props(a, mut c, ty, name)
-            return l.mark_of(a, mut c, found.0, found.1)
-        }
+        if l.reads_plain(c, id, from) { return .None }
+        if type_at(c, a, from) is .Some(ty) { return if is_last { l.mark_of_prop(a, mut c, ty, name) } else { .None } }
         // In a type, or behind `import a =`.
         return l.mark_of_member(a, mut c, c.b.of[from], name, is_last)
     }
@@ -148,7 +147,8 @@ priv fn Look.tell_index(mut l: Look, a: syntax.Ast, mut c: check.Checker, object
     let .Some(name) = constant_name(a, c, index) else { return }
     let .Some(ty) = type_at(c, a, bare(a, object)) else { return }
     let whole = constrained(mut c, a, ty)
-    let .Some((owner, said)) = l.mark_among(a, mut c, c.t.parts(whole), name) else { return }
+    let parts = c.sorted_parts(a, whole)
+    let .Some((owner, said)) = l.mark_among(a, mut c, parts, name) else { return }
     let is_allowed = l.allows_type(a, mut c, owner)
     let fix: Option<Edit> = .None
     if a.nodes[index].data is .Str(_) && renamed_item(a, mut c, bare(a, object), name, said) is .Some(new) { fix = .Some(Edit { start: a.nodes[index].start + 1, end: a.nodes[index].end - 1, text: new }) }
@@ -158,8 +158,7 @@ priv fn Look.tell_index(mut l: Look, a: syntax.Ast, mut c: check.Checker, object
 /// The first of `types` whose member `name` is marked, and what the mark says.
 priv fn Look.mark_among(mut l: Look, a: syntax.Ast, mut c: check.Checker, types: Vec<u32>, name: str) -> Option<(u32, str)> {
     for ty in types {
-        let found = declared_props(a, mut c, ty, name)
-        if l.mark_of(a, mut c, found.0, found.1) is .Some(said) { return .Some((ty, said)) }
+        if l.mark_of_prop(a, mut c, ty, name) is .Some(said) { return .Some((ty, said)) }
     }
     .None
 }
@@ -207,7 +206,7 @@ priv fn object_parts(mut c: check.Checker, a: syntax.Ast, ty: Option<u32>) -> Ve
     let .Some(some) = ty else { return [] }
     let whole = constrained(mut c, a, some)
     let out: Vec<u32> = []
-    for part in c.t.parts(whole) {
+    for part in c.sorted_parts(a, whole) {
         for one in c.t.inter_parts(part) { if c.t.kinds[one] is .Object(_) | .Ref { .. } | .Tuple { .. } | .Mapped { .. } | .ClassOf { .. } | .Space { .. } { out.push(one) } }
     }
     out
@@ -253,9 +252,8 @@ priv fn Look.tell_taken(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u3
             .PatItem { key, name, rest: false, .. } => .Some(key ?? name)
             _ => .None
         }
-        if key is .Some(at) && a.nodes[at].data is .Ident(name) {
-            let found = declared_props(a, mut c, ty, name)
-            if l.mark_of(a, mut c, found.0, found.1) is .Some(said) { l.tell(a, mut c, at, name, said, (a.nodes[at].start, a.nodes[at].end), .None) }
+        if key is .Some(at) && a.nodes[at].data is .Ident(name) && l.mark_of_prop(a, mut c, ty, name) is .Some(said) {
+            l.tell(a, mut c, at, name, said, (a.nodes[at].start, a.nodes[at].end), .None)
         }
     }
 }

@@ -5,12 +5,9 @@ namespace check
 
 /// What evaluating types remembers.
 pub struct Ops {
-    /// What was reported as a union that cannot be iterated.
-    pub not_gone_over: Set<u32> = Set.new()
-    /// By an iterator, and whether it is one to wait for: where it was first gone through.
-    pub iterators_told: Map<(u32, bool), u32> = Map.new()
-    /// By a type: what first waited for its items.
-    pub waited_through: Map<u32, u32> = Map.new()
+    /// By a type with an iterator of its own, whether that is one to wait for, and whether a loop goes through it: where
+    /// that was first done.
+    pub iterators_told: Map<(u32, bool, bool), u32> = Map.new()
     /// Declarations whose types were made, and whether those have one for `this`.
     pub met: Set<u32> = Set.new()
     pub thisful: Map<u32, bool> = Map.new()
@@ -67,6 +64,9 @@ pub struct Ops {
     /// By conditional type without a bound that always gives a list, such as `Parameters<T>`
     /// inside the bound of `T`, or by object with all that a list has: that list.
     pub lists: Map<u32, u32> = Map.new()
+    /// The types that have all that a list has without being an array, and those that were asked. See `note_list_like`.
+    pub list_like: Set<u32> = Set.new()
+    pub asked_like: Set<u32> = Set.new()
     /// The type parameters that `look_ahead` made and gave their bounds.
     pub twins: Set<u32> = Set.new()
     /// A signature beside a make of it, by the two, and what `other_make` gave for it.
@@ -110,6 +110,16 @@ pub struct Ops {
     pub again: Set<u32> = Set.new()
     /// By what a delayed reference turned out to be: the node it was written as.
     pub written_as: Map<u32, u32> = Map.new()
+    /// By the same, also with other arguments: that node, and what stands for the type parameters around it.
+    pub came_from: Map<u32, (u32, Vec<u32>)> = Map.new()
+    /// By object that an expression in something generic has: what stands for the type parameters around it, in `Types.fillings`.
+    pub made_with: Map<u32, u32> = Map.new()
+    /// By file: its number in the program.
+    pub file_ranks: Vec<u64> = []
+    /// Two files each, by those numbers, that settled an order, the lower first. See [[Checker.file_pairs]].
+    pub pairs: Set<(u64, u64)> = Set.new()
+    /// By what `f<T>` without a call has: where that is written.
+    pub applied_at: Map<u32, u32> = Map.new()
     /// By method and type parameter: whether it is another method for each argument.
     pub depends: Map<(u32, u32), bool> = Map.new()
     /// By mapped type: what `nests` takes it for.
@@ -144,6 +154,8 @@ pub struct Ops {
     /// union only without.
     pub props: Map<u32, Vec<Prop>> = Map.new()
     pub names: Map<u32, Vec<Prop>> = Map.new()
+    /// By interface with its arguments: how many properties it has, and whether that is all of them or as many as were counted.
+    pub counted: Map<u32, (u64, bool)> = Map.new()
     /// The same: what can be called on it, and what `new` can use.
     pub calls: Map<u32, Vec<u32>> = Map.new()
     pub news: Map<u32, Vec<u32>> = Map.new()
@@ -305,9 +317,15 @@ priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u
     match kind {
         .Union(items) => c.t.union(c.subst_all(a, items, params, args))
         .Inter(items) => c.intersect(a, c.subst_all(a, items, params, args))
-        .Tuple { items, form } => c.tuple_type(a, c.subst_all(a, items, params, args), c.t.forms[form].clone())
+        .Tuple { items, form } => {
+            let made = c.tuple_type(a, c.subst_all(a, items, params, args), c.t.forms[form].clone())
+            c.came_along(a, id, made, params, args)
+        }
         .Ref { name: "NoInfer", args: items, .. } if c.is_no_infer(id) => c.no_infer(c.subst(a, items[0], params, args))
-        .Ref { sym, name, args: items } => c.t.reference(sym, name, c.subst_all(a, items, params, args))
+        .Ref { sym, name, args: items } => {
+            let made = c.t.reference(sym, name, c.subst_all(a, items, params, args))
+            c.came_along(a, id, made, params, args)
+        }
         .ClassOf { sym, name, args: items } => c.t.class_of(sym, name, c.subst_all(a, items, params, args))
         .Object(at) => {
             if c.settle_expandos(a, at) { return c.subst(a, id, params, args) }
@@ -325,7 +343,10 @@ priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u
             for i in mut shape.more_index { i.ty = c.subst(a, i.ty, params, args) }
             if shape.num_index is .Some(ty) { shape.num_index = .Some(c.subst(a, ty, params, args)) }
             if shape.str_index is .Some(ty) { shape.str_index = .Some(c.subst(a, ty, params, args)) }
-            c.t.object(move shape)
+            let is_written = shape.decl != 0
+            let made = c.t.object(move shape)
+            if is_written { c.note_made(a, id, made, params, args) }
+            made
         }
         .Keyof(of) => c.keyof(a, c.subst(a, of, params, args))
         .Access { object, index } => {
@@ -339,6 +360,22 @@ priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u
         .Casing { how, of } => c.casing_type(a, how, c.subst(a, of, params, args))
         _ => id
     }
+}
+
+/// Notes that the object `made` is `id` with `args` for `params`, on top of what was put into `id` before: TypeScript sorts by that.
+priv fn Checker.note_made(mut c: Checker, a: syntax.Ast, id: u32, made: u32, params: Vec<u32>, args: Vec<u32>) {
+    let all = params.clone()
+    let given = args.clone()
+    if c.ops.made_with.lookup(id) is .Some(with) {
+        all = c.t.fillings[with].params.clone()
+        given = c.subst_all(a, c.t.fillings[with].args.clone(), params, args)
+        for i in 0..params.len() {
+            if all.contains(params[i]) { continue }
+            all.push(params[i])
+            given.push(args[i])
+        }
+    }
+    c.ops.made_with.insert(made, c.t.filling(all, given))
 }
 
 pub fn Checker.subst_all(mut c: Checker, a: syntax.Ast, ids: Vec<u32>, params: Vec<u32>, args: Vec<u32>) -> Vec<u32> {
@@ -782,6 +819,7 @@ priv fn Checker.fill_one(mut c: Checker, a: syntax.Ast, id: u32) {
     if !c.t.names.contains(id) && !c.is_aliased(a, held.0) && c.t.names.lookup(ty) is .Some(name) { c.t.names.insert(id, name.clone()) }
     if !c.ops.again.contains(id) { c.ops.known.insert(id, ty) }
     c.ops.written_as.insert(ty, held.0)
+    c.ops.came_from.insert(ty, held)
 }
 
 /// Works out the delayed reference `id` now, though an alias is open: a member of it is read.
@@ -978,15 +1016,6 @@ pub fn Checker.listed_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 priv fn Checker.written_tuple(mut c: Checker, a: syntax.Ast, items: Vec<u32>, readonly: bool) -> u32 {
     let types: Vec<u32> = []
     let form = Form { readonly }
-    let optional: u64 = 0
-    let spread = false
-    for i in items {
-        if a.nodes[i].data is .TElem { opt, rest, .. } {
-            if opt { optional += 1 }
-            spread = spread || rest
-        }
-    }
-    if !spread { c.t.meet_lengths(items.len() - optional, items.len()) }
     for i in items {
         let name = ""
         let inner = i

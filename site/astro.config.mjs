@@ -53,9 +53,11 @@ export default defineConfig({
 					codeFontSize: "0.875rem",
 					codeLineHeight: "1.6",
 					uiFontFamily: "var(--bm-font-sans)",
+					// A marked line has a ground of its own, and no bar at its side.
+					textMarkers: { lineMarkerAccentWidth: "0rem" },
 					frames: {
 						shadowColor: "transparent",
-						editorActiveTabIndicatorTopColor: "var(--bm-red)",
+						editorActiveTabIndicatorTopColor: "transparent",
 						editorTabBarBackground: "var(--bm-sunk)",
 						editorActiveTabBackground: "var(--bm-raised)",
 						terminalTitlebarBackground: "var(--bm-sunk)",

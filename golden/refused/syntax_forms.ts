@@ -26,7 +26,7 @@ function f() { lbl: lbl: for (;;) { break lbl; } }
 lbl: { continue lbl; }
 for (;;) { (() => { break; })(); }
 break;
-lbl: const z = 1;
+lbl: const z = 1; // wording: as TypeScript 7.1 says it
 class A1 { get x(a: number) { return 1; } }
 class A1 { set x() {} }
 class A1 { set x(a = 1) {} }
@@ -44,7 +44,7 @@ interface I1 { [...a: string[]]: number; }
 interface I1 { [a?: string]: number; }
 interface I1 { [a = 1]: number; }
 interface I1 { [a: boolean]: number; }
-interface I1 { [a: string]; }
+interface I1 { [a: string]; } // differs: as TypeScript 7.1 judges it
 interface I1 { [a, b]: number; }
 interface I1 { [a: string, b: string]: number; }
 interface I1 { [public a: string]: number; }
@@ -84,7 +84,7 @@ lbl: { break lbl; }
 lbl: { const f = () => { break lbl; }; f(); }
 break lbl;
 continue lbl;
-lbl: function f() {}
+lbl: function f() {} // wording: as TypeScript 7.1 says it
 lbl: { lbl: { print(1); } }
 lbl: { const f = () => { lbl: for (;;) { break lbl; } }; f(); }
 class A3 { static { break; } }
@@ -106,7 +106,7 @@ let q: Nope.x;
 async function f() { for await (const q of nums) {} }
 with (nope) { a; }
 class K1 { [n, s]: number; }
-class K1 { [n, s]() {} }
+class K1 { [n, s]() {} } // differs: as TypeScript 7.1 judges it
 ({ set x(a) {} });
 ({ set x() {} });
 ({ get x(): number {} });

@@ -28,7 +28,7 @@ export function f<T extends object, K extends keyof T, S extends string>(t: T, k
 // ---
 export function f<T extends object, K extends keyof T, S extends string>(t: T, k: K[], kk: [K, number][], s: S[], q: { [P in K]: 1 }) {⏎  const u: 1 = {} as { [P in K]: { [Q in S]: [P, Q] } };⏎}
 // ---
-export function f<T extends object, K extends keyof T, S extends string>(t: T, k: K[], kk: [K, number][], s: S[], q: { [P in K]: 1 }) {⏎  const v: 1 = {} as { [P in K | "a"]: 1 };⏎} // wording: shown without its alias
+export function f<T extends object, K extends keyof T, S extends string>(t: T, k: K[], kk: [K, number][], s: S[], q: { [P in K]: 1 }) {⏎  const v: 1 = {} as { [P in K | "a"]: 1 };⏎}
 // ---
 export function f<T extends object, K extends keyof T, S extends string>(t: T, k: K[], kk: [K, number][], s: S[], q: { [P in K]: 1 }) {⏎  q.foo;⏎}
 // ---

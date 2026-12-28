@@ -50,8 +50,9 @@ export class LuauView implements Disposable {
 			}),
 			window.onDidChangeTextEditorSelection(({ textEditor, kind }) => {
 				if (textEditor.document.uri.toString() === this.#source?.toString()) this.#follow(textEditor, true);
-				// What moves the cursor there by itself, such as a new text, is no question.
-				else if (textEditor === this.#luau() && (kind === TextEditorSelectionChangeKind.Mouse || kind === TextEditorSelectionChangeKind.Keyboard)) this.#lead(textEditor);
+				// A new text moves the cursor there by itself, which is no question. That comes from an edit, with the TypeScript at hand.
+				// VS Code does not say how a cursor moved that Go to Line has moved.
+				else if (textEditor === this.#luau() && (textEditor === window.activeTextEditor || kind === TextEditorSelectionChangeKind.Mouse)) this.#lead(textEditor);
 			}),
 			window.tabGroups.onDidChangeTabs(({ closed }) => {
 				if (this.#source !== undefined && closed.some(tab => this.#isCurrent(tab)) && !this.#tabs().some(tab => this.#isCurrent(tab))) this.#stop();
@@ -106,6 +107,8 @@ export class LuauView implements Disposable {
 		// Without an extension for Luau. VS Code itself knows Lua.
 		if (document.languageId === "plaintext") await languages.setTextDocumentLanguage(document, "lua");
 		if (this.#source?.toString() !== uri.toString()) return;
+		// VS Code hears of no change of a document that it is still opening, and the Luau may have come just then.
+		if (document.getText() !== this.#text) this.#changed.fire(addressOf(uri));
 		await window.showTextDocument(document, { viewColumn: column, preserveFocus: true, preview: true });
 		await window.tabGroups.close(this.#tabs().filter(tab => !this.#isCurrent(tab)), true);
 		this.#follow(source, true);

@@ -11,8 +11,8 @@ declare function gen<T extends P>(p: T): T;
 const a1: P = { a: 1, b: { c: 1, d: 2 } };
 const a2: P[] = [{ a: 1, z: 2 }];
 const a3: [P, P] = [{ a: 1 }, { a: 1, z: 1 }];
-const a4: P = flag ? { a: 1, z: 1 } : p;
-const a5: P = some ?? { a: 1, z: 1 };
+const a4: P = flag ? { a: 1, z: 1 } : p; // differs: as TypeScript 7.1 judges it
+const a5: P = some ?? { a: 1, z: 1 }; // differs: as TypeScript 7.1 judges it
 const a6: P = { ...p, z: 1 }; print(a6);
 const a7: P = { ...p, b: { c: 1, d: 1 } };
 const a8: { [k: string]: P } = { x: { a: 1, z: 1 } };
@@ -48,8 +48,8 @@ const d4: P & { b: { e: number } } = { a: 1, b: { c: 1, e: 1, f: 1 } };
 const d5: ReadonlyArray<P> = [p, { a: 1, z: 1 }];
 const d6: { x: P[] } = { x: [{ a: 1, z: 1 }] };
 const d7 = { a: 1, z: 1 }; const d8: P = d7; print(d8);
-const d9: P = { a: 1, b: flag ? { c: 1 } : { c: 1, d: 1 } };
-const e1: P = flag && some ? some : { a: 1, z: 1 };
+const d9: P = { a: 1, b: flag ? { c: 1 } : { c: 1, d: 1 } }; // differs: as TypeScript 7.1 judges it
+const e1: P = flag && some ? some : { a: 1, z: 1 }; // differs: as TypeScript 7.1 judges it
 for (const e2 of new Array<P>()) take({ ...e2, z: 1 } as never);
 const e3: Array<Q | R> = [{ k: "q", q: 1, z: 1 }];
 const e4: { [k: number]: number } = { 1: 1, a: 1 };

@@ -3,7 +3,8 @@ namespace lower
 /// Whether nothing after `s` in its block can run.
 priv fn is_final(s: luau.Stmt) -> bool { s is .Break | .Continue | .Return(_) }
 
-pub fn ends_final(body: Vec<luau.Stmt>) -> bool { body.len() > 0 && is_final(body[body.len() - 1]) }
+/// Whether nothing can follow `body`: comments may stand after a `return`, and no statement.
+pub fn ends_final(body: Vec<luau.Stmt>) -> bool { body.any { s => is_final(s) } }
 
 /// Lowers the statements of `parent`, with the comments around them.
 pub fn Lower.statements(mut l: Lower, a: syntax.Ast, parent: u32, ids: Vec<u32>) -> Vec<luau.Stmt> {
@@ -68,7 +69,7 @@ pub fn Lower.nested(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
     let up = a.parent(id)
     let out = l.statements(a, up, [id])
     // roblox-ts looks at the last token of the statement around it, which may be an `else`'s.
-    if a.nodes[up].data is .If { no: .Some(no), .. } && no != id && !ends_final(out) { last_comments(a, no, l.place, mut out) }
+    if a.nodes[up].data is .If { no: .Some(no), .. } && no != id && !(out.len() > 0 && is_final(out[out.len() - 1])) { last_comments(a, no, l.place, mut out) }
     out
 }
 
@@ -135,6 +136,10 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
             let value = l.expr(a, mut code, tested)
             let holds = l.truthy(a, mut code, move value, tested)
             if inverted { holds = luau.unary("not", move holds) }
+            if code.len() > 1 && jumps(a, body, false) {
+                l.test_first(mut done, move code, move holds)
+                return done
+            }
             done.push(.Repeat { body: move code, cond: move holds })
         }
         .For { .. } => { return l.for_statement(a, id) }
@@ -156,7 +161,7 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
         .ImportAlias { .. } => l.import_alias(a, mut done, id)
         .Refused { why, kids } => l.refused_statement(a, mut done, id, why, kids)
         .Break => done.push(l.break_statement(a, id))
-        .Continue => done.append_move(l.continue_statement(a, id))
+        .Continue => done.append_move(l.go_on(a, id))
         .Block(stmts) => done.push(.Do(l.statements(a, id, stmts)))
         .Switch { expr, cases } => l.switch_statement(a, mut out, mut done, expr, cases)
         .Try { .. } => l.try_statement(a, mut done, id)
@@ -186,7 +191,7 @@ pub fn Lower.define(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u3
     name
 }
 
-/// A `case` becomes a block of its own, so a variable another case uses is declared outside.
+/// A `case` becomes a block of its own, and so does a `default` between them, so a variable another case uses is declared outside.
 /// One that a loop's head uses early is declared at the top of the loop.
 pub fn Lower.hoist_case(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     let statement = id
@@ -196,7 +201,7 @@ pub fn Lower.hoist_case(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
         if a.nodes[clause].data is .ForOf { .. } { l.hoist_at(statement, sym) }
         return
     }
-    if !(a.nodes[clause].data is .Case { cond: .Some(_), .. }) { return }
+    if !is_block_clause(a, clause) { return }
     for r in l.uses(a, sym, a.parent(clause)) {
         if !a.within(r, clause) {
             let _ = l.hoisted.insert(sym)

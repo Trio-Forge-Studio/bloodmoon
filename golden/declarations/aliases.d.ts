@@ -40,14 +40,14 @@ export declare const picked: {
     when: () => Mine;
 };
 export declare const made: {
-    extra: boolean;
     name: string;
     id: Id;
+    extra: boolean;
 };
 export declare const spread: {
-    id: 1;
     mine: Mine;
     when: () => Mine;
+    id: 1;
 };
 export declare let pair: Pair<number>;
 export declare const again: () => Pair<number, number>;

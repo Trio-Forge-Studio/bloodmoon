@@ -23,15 +23,15 @@ import undefined = A;
 import symbol = A.a;
 import object = T.X;
 import never = T; export const n1: never.X = { s: "" };
-import A1 = B1; import B1 = A1;
-import A2 = B2; import B2 = C2; import C2 = A2;
-import A3 = B3; import B3 = C3; import C3 = B3;
+import A1 = B1; import B1 = A1; // differs: as TypeScript 7.1 judges it
+import A2 = B2; import B2 = C2; import C2 = A2; // differs: as TypeScript 7.1 judges it
+import A3 = B3; import B3 = C3; import C3 = B3; // differs: as TypeScript 7.1 judges it
 import A4 = A4;
-import A5 = B5.X; import B5 = A5.Y;
+import A5 = B5.X; import B5 = A5.Y; // differs: as TypeScript 7.1 judges it
 namespace M { export import S = M.S; }
-namespace M { export import S = N.S; } namespace N { export import S = M.S; }
+namespace M { export import S = N.S; } namespace N { export import S = M.S; } // differs: as TypeScript 7.1 judges it
 import A6 = B6; import B6 = Missing;
-const early = 1; import A7 = B7; namespace Q { import C7 = A7; } import B7 = A7; print(A7);
+const early = 1; import A7 = B7; namespace Q { import C7 = A7; } import B7 = A7; print(A7); // differs: as TypeScript 7.1 judges it
 namespace x { interface c {} } export import a = x.c;
 namespace x { interface c {} } import a = x.c;
 namespace x { interface c {} } import a = x.c; print(a);
@@ -51,8 +51,8 @@ declare namespace N { export import a = T.c; }
 declare namespace N { const A: number; import Y = A; import string = D.I; }
 namespace N { export import string = A.a; export const v = string; }
 namespace N { import P1 = P2; } import P2 = Missing.x;
-namespace N { import P1 = N.P3; export import P3 = P1.Q; }
-namespace N { export import P3 = O.P4; } namespace O { export import P4 = N.P3.Q; export const k = 1; } print(N.P3, O.P4);
+namespace N { import P1 = N.P3; export import P3 = P1.Q; } // differs: as TypeScript 7.1 judges it
+namespace N { export import P3 = O.P4; } namespace O { export import P4 = N.P3.Q; export const k = 1; } print(N.P3, O.P4); // differs: as TypeScript 7.1 judges it
 namespace N { export import P = Missing.q; } let v: N.P; let w: N.P.Q = N.P.r; print(v, w);
 namespace N { export import P = T.q; } let v: N.P; let w: N.P.Q = N.P.r; print(v, w);
 export import A8 = B8; import B8 = Missing;

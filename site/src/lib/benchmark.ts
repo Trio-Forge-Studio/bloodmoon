@@ -1,7 +1,5 @@
-// The results of the benchmark that the site shows, read from benchmark/results/*.json while building:
-// a full build of the medium game with roblox-ts, rbxts-rs and Bloodmoon, without and with Flamework.
-// Each variant comes from the newest run that has all three, and is left out unless every build
-// finished and Bloodmoon's output was the same as roblox-ts's for every file.
+// The results of the benchmark that the site shows, read from benchmark/results/*.json while building: roblox-ts and Bloodmoon,
+// without and with Flamework. A time of Bloodmoon counts only when what it wrote was the same as roblox-ts's for every file.
 import { listRepo, readRepo } from "./golden";
 
 export interface Stat {
@@ -18,58 +16,55 @@ export interface Scenario {
 }
 export interface Results {
 	started: string;
-	settings: { runs: number };
 	versions: Record<string, { label: string }>;
 	sizes: Record<string, { files?: Record<string, number>; variants: Record<string, Record<string, { scenarios?: Record<string, Scenario> }>> }>;
 }
 
-/** The benchmark's names: the size, the compiler held as the reference, and Bloodmoon. */
-export const size = "medium";
 const them = "roblox-ts-dev";
-export const us = "bloodmoon";
-/** The other native compiler, and what builds Flamework with it: version 2, where the others have 1. */
-const shown = [
-	{ variant: "plain", label: "Without Flamework", other: { variant: "plain", id: "rbxts-rs" } },
-	{ variant: "flamework-v1", label: "With Flamework", other: { variant: "flamework-v2", id: "flamework-rs" } },
-];
+const us = "bloodmoon";
+/** The benchmark's names for a game without and with Flamework. */
+const variants = { plain: "plain", flamework: "flamework-v1" };
+export type Variant = keyof typeof variants;
+export type Size = "medium" | "large";
 
-export const runs = listRepo("benchmark/results")
+const runs = listRepo("benchmark/results")
 	.filter((f) => f.endsWith(".json"))
 	.map((f) => JSON.parse(readRepo(`benchmark/results/${f}`)) as Results)
 	.sort((a, b) => b.started.localeCompare(a.started));
 
-export const usable = (s?: Scenario) => s !== undefined && s.complete !== false && s.right !== false && !!s.wall && !!s.rss;
-export const same = (s?: Scenario) => usable(s) && s!.check?.different === 0 && s!.check?.missing === 0;
-export const scenario = (run: Results, of: string, variant: string, id: string, name: string) =>
-	run.sizes?.[of]?.variants?.[variant]?.[id]?.scenarios?.[name];
+const usable = (s?: Scenario) => s !== undefined && s.complete !== false && s.right !== false && !!s.wall && !!s.rss;
+const same = (s?: Scenario) => usable(s) && s!.check?.different === 0 && s!.check?.missing === 0;
+const scenario = (run: Results, of: Size, variant: Variant, id: string, name: string) => {
+	const s = run.sizes?.[of]?.variants?.[variants[variant]]?.[id]?.scenarios?.[name];
+	return (id === them ? usable(s) : same(s)) ? s : undefined;
+};
+/** Both compilers in one kind of build, roblox-ts first. Undefined when one was not timed, or did not count. */
+const both = (run: Results, of: Size, variant: Variant, name: string) => {
+	const [a, b] = [scenario(run, of, variant, them, name), scenario(run, of, variant, us, name)];
+	return a && b ? ([a, b] as const) : undefined;
+};
+/** The newest run that has a full build of both. */
+export const newest = (of: Size, variant: Variant) => runs.find((r) => both(r, of, variant, "full"));
 
-/** A row of the landing page. `full` and `again` have roblox-ts, the other native compiler and Bloodmoon, in this order. */
+/** A row of the landing page: the medium game, roblox-ts first and then Bloodmoon. */
 export interface Row {
-	variant: string;
 	label: string;
-	files?: number;
-	full: Scenario[];
-	/** A build again with nothing changed, when all three have it. */
-	again?: Scenario[];
-	run: Results;
+	full: readonly Scenario[];
+	/** A build again with nothing changed, when both have it. */
+	again?: readonly Scenario[];
 }
-
-export const rows: Row[] = shown.flatMap(({ variant, label, other }) => {
-	for (const run of runs) {
-		const all = (name: string) => [
-			scenario(run, size, variant, them, name),
-			scenario(run, size, other.variant, other.id, name),
-			scenario(run, size, variant, us, name),
-		];
-		const [full, noop] = [all("full"), all("noop")];
-		if (!full.every(usable) || !same(full[2])) continue;
-		return [{ variant, label, files: run.sizes[size].files?.[variant], full: full as Scenario[], again: noop.every(usable) && same(noop[2]) ? (noop as Scenario[]) : undefined, run }];
-	}
-	return [];
+export const rows: Row[] = (
+	[
+		["plain", "Without Flamework"],
+		["flamework", "With Flamework"],
+	] as const
+).flatMap(([variant, label]) => {
+	const run = newest("medium", variant);
+	return run ? [{ label, full: both(run, "medium", variant, "full")!, again: both(run, "medium", variant, "noop") }] : [];
 });
 
 /** The kinds of build that the tables of the page about speed have, in their order. */
-export const kinds = [
+const kinds = [
 	["full", "Everything, from nothing"],
 	["noop", "Again, with nothing changed"],
 	["leaf", "After a change in a file few others use"],
@@ -77,44 +72,49 @@ export const kinds = [
 	["hubType", "After a change to types many files use"],
 ] as const;
 
-export type Variant = "plain" | "flamework";
-/** What is compared without and with Flamework. */
-export const native = {
-	plain: { ours: "plain", theirs: "plain", id: "rbxts-rs" },
-	flamework: { ours: "flamework-v1", theirs: "flamework-v2", id: "flamework-rs" },
-};
-
-/** One line of a table: the median of roblox-ts, the other native compiler and Bloodmoon, as far as each was timed. */
+/** One line of a table: the median of each compiler, and how many times as long roblox-ts takes, rounded down. */
 export interface Line {
 	label: string;
-	times: (number | undefined)[];
+	them: number;
+	us: number;
+	times: number;
 }
-const line = (run: Results, of: string, variant: Variant, kind: string, label: string): Line => {
-	const { ours, theirs, id } = native[variant];
-	const ourRun = scenario(run, of, ours, us, kind);
-	const timed = (s?: Scenario) => (usable(s) ? s!.wall.median : undefined);
-	// A time of Bloodmoon counts only when what it wrote was the same as roblox-ts's for every file.
-	return { label, times: [timed(scenario(run, of, ours, them, kind)), timed(scenario(run, of, theirs, id, kind)), same(ourRun) ? timed(ourRun) : undefined] };
-};
-/** The newest run that has both native compilers for a full build. */
-const newest = (of: string, variant: Variant) => runs.find((r) => line(r, of, variant, "full", "").times.slice(1).every((t) => t !== undefined));
-
-/** Each kind of build of the medium game. */
-export function byKind(variant: Variant): Line[] {
-	const run = newest(size, variant);
-	if (!run) throw new Error("benchmark/results has no complete run of the medium game");
-	return kinds.map(([kind, label]) => line(run, size, variant, kind, label)).filter((l) => l.times[2] !== undefined);
+/** Each kind of build of one game. */
+export function byKind(variant: Variant, of: Size): Line[] {
+	const run = newest(of, variant);
+	if (!run) throw new Error(`benchmark/results has no complete run of the ${of} game`);
+	return kinds.flatMap(([kind, label]) => {
+		const timed = both(run, of, variant, kind);
+		if (!timed) return [];
+		const [a, b] = timed.map((s) => s.wall.median);
+		return [{ label, them: a, us: b, times: Math.floor(a / b) }];
+	});
 }
-/** A full build of each size, without Flamework. */
-export const bySize: Line[] = ["small", "medium", "large"].flatMap((of) => {
-	const run = newest(of, "plain");
-	return run ? [line(run, of, "plain", "full", `${run.sizes[of].files?.plain?.toLocaleString("en")} files`)] : [];
-});
-/** Whether `time` is as good as `best`: a difference of less than 5 % is none, as builds vary by more than that. */
-export const level = (time: number, best: number) => time < best * 1.05;
-/** The lines in which the other native compiler is the faster one. */
-export const behind = (lines: Line[]) => lines.filter(({ times: [, other, ours] }) => other !== undefined && ours !== undefined && !level(ours, other));
+/** How many files a game has. */
+export const files = (variant: Variant, of: Size) => newest(of, variant)!.sizes[of].files![variants[variant]].toLocaleString("en");
 
+/** A full build of one game: the time and the memory of each compiler, Bloodmoon also as it is with `--cores 1`. */
+export interface Full {
+	label: string;
+	builds: { name: string; time: number; memory: number }[];
+}
+export const fullBuilds: Full[] = (["plain", "flamework"] as const).flatMap((variant) =>
+	(["medium", "large"] as const).flatMap((of) => {
+		const run = newest(of, variant);
+		if (!run) return [];
+		const builds = [
+			["roblox-ts", them],
+			["Bloodmoon", us],
+			["Bloodmoon with --cores 1", "bloodmoon-cores-1"],
+		].flatMap(([name, id]) => {
+			const s = scenario(run, of, variant, id, "full");
+			return s ? [{ name, time: s.wall.median, memory: s.rss.median }] : [];
+		});
+		return [{ label: `${files(variant, of)} files${variant === "flamework" ? ", with Flamework" : ""}`, builds }];
+	}),
+);
+
+/** A time with three figures, for a table: 0.338 s, 1.02 s, 11.2 s. */
+export const exact = (s: number) => `${s.toFixed(s < 1 ? 3 : s < 10 ? 2 : 1)} s`;
 export const seconds = (s: number) => `${s.toFixed(s < 1 ? 2 : 1)} s`;
-export const range = (s: Scenario) => `${seconds(s.wall.min)} to ${seconds(s.wall.max)}`;
 export const day = (r: Results) => new Date(r.started).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });

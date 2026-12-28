@@ -182,6 +182,7 @@ priv fn Lower.loop_variables(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt
         if l.uses(a, sym, init).len() > 0 { text.push("Copy") }
         l.renamed.insert(sym, l.temp(text))
     }
+    l.declare_early(a, mut out, init, decls)
     for d in decls {
         if a.nodes[d].data is .Decl { name, .. } { l.check_name(a, name) }
         l.declaration(a, mut out, d)
@@ -197,6 +198,27 @@ priv fn Lower.loop_variables(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt
         finish.push(.Assign { target: move carried, op: "=", value: move real })
     }
     l.finishers.insert(id, move finish)
+}
+
+/// Declares the variables of a loop's head that a function in the head reads before their declaration is done. Luau
+/// would take the name for a global there.
+priv fn Lower.declare_early(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: u32, decls: Vec<u32>) {
+    let early: Vec<luau.Expr> = []
+    for d in decls {
+        let .Decl { name: whole, init: value, .. } = a.nodes[d].data else { continue }
+        for name in declared_names(a, whole) {
+            let sym = l.c.b.of[name]
+            for r in l.uses(a, sym, init) {
+                let in_value = value is .Some(e) && a.within(r, e)
+                if in_value || a.nodes[r].start < a.nodes[name].start || in_default_of(a, r, name) {
+                    let _ = l.hoisted.insert(sym)
+                    early.push(l.declared(a, name))
+                    break
+                }
+            }
+        }
+    }
+    if early.len() > 0 { out.push(.Local { names: move early, values: [] }) }
 }
 
 priv fn Lower.needs_copy(mut l: Lower, a: syntax.Ast, sym: u32, id: u32, update: Option<u32>) -> bool {

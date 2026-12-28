@@ -8,23 +8,56 @@ local function after(kind)
 		if kind == "x" then
 			return 1
 		end
-		return 2
+		if kind ~= "y" then
+			return 2
+		end
+		if kind == "y" then
+			return 3
+		end
 	until true
 end
 local function between(n)
 	local seen = ""
 	local _exp = n
 	repeat
+		local _fallthrough = false
 		if _exp == 1 then
 			seen ..= "1"
+			_fallthrough = true
 		end
-		seen ..= "d"
+		local _case = 0
+		if not _fallthrough then
+			local _caseValue = num()
+			if _exp == _caseValue then
+				_case = 1
+			elseif _exp == 3 then
+				_case = 2
+			end
+		end
+		if _fallthrough or _case == 0 then
+			seen ..= "d"
+			_fallthrough = true
+		end
+		if _fallthrough or _case == 1 then
+			seen ..= "n"
+			break
+		end
+		if _case == 2 then
+			seen ..= "3"
+		end
 	until true
 	return seen
 end
 local function first(n)
 	repeat
-		print("d")
+		local _fallthrough = false
+		if n ~= 1 then
+			print("d")
+			_fallthrough = true
+		end
+		if _fallthrough or n == 1 then
+			print("one")
+		end
 	until true
 end
 -- 3145: a closure that reads what a later clause declares.
@@ -198,24 +231,19 @@ end
 -- 2899, 3125: `continue` in a `switch` in a loop.
 local function goes_on(list)
 	for _, n in list do
-		repeat
-			if n == 0 then
+		if n == 0 then
+			continue
+		elseif n == 1 then
+			if num() > 1 then
 				continue
 			end
-			if n == 1 then
-				if num() > 1 then
-					continue
-				end
-				break
-			end
+		else
 			local _exp = num()
-			repeat
-				if _exp == 5 then
-					continue
-				end
-			until true
+			if _exp == 5 then
+				continue
+			end
 			print(n)
-		until true
+		end
 		print("after")
 	end
 	do
@@ -231,12 +259,11 @@ local function goes_on(list)
 			if not (i < 3) then
 				break
 			end
-			repeat
-				if i == 1 then
-					i += 1
-					continue
-				end
-			until true
+			if i == 1 then
+				i += 1
+				_i = i
+				continue
+			end
 			print(i)
 			_i = i
 		end
@@ -244,11 +271,9 @@ local function goes_on(list)
 	local left = 3
 	while left > 0 do
 		left -= 1
-		repeat
-			if left == 1 then
-				continue
-			end
-		until true
+		if left == 1 then
+			continue
+		end
 		print(left)
 	end
 	repeat
@@ -262,17 +287,16 @@ local function goes_on(list)
 		end
 	until not (left < 3)
 	for _, n in list do
-		TS.try(function()
-			repeat
-				if n == 1 then
-					continue
-				end
-				if n == 2 then
-					break
-				end
-			until true
+		local _exitType, _returns = TS.try(function()
+			if n == 1 then
+				return TS.TRY_CONTINUE
+			elseif n == 2 then
+			end
 			print(n)
 		end, function() end)
+		if _exitType then
+			continue
+		end
 	end
 end
 -- 2900: what is switched over is worked out once.
