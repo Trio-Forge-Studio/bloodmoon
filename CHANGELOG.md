@@ -23,6 +23,11 @@
 
 #### Functions and classes
 
+- **The fields of a class are set before the parameters of its constructor get their defaults**, as in JavaScript, in a class that extends nothing.
+  With `const ids = [1, 2]` and `class Pair { a = ids.pop(); constructor(readonly b = ids.pop()) {} }`, `new Pair()` now has `a` 2 and `b` 1.
+  It was the other way round, and roblox-ts has it so. You only see it where a default and a field both do something, such as
+  taking from one list or counting up. Fields whose values use `this` still find what `constructor(private speed: number)` sets.
+
 #### `try`, promises and generators
 
 #### Lists, maps, sets and texts

@@ -30,6 +30,7 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 | `in-on-maps` | `key in map` and `value in set`, and the name of a method, `"push" in list` | Entries are no properties, so `false`. Methods are, so `true` | Whether the map has the key or the set the value. `false` for a method | Luau keeps the entries of a map as the fields of its table, and writes a method where it is called. Code relies on the first. `map.has(key)` says the same in both | `differs_in_on_maps` |
 | `short-descriptor` | The descriptor it is given | Has four fields | Has `value` | Luau's tables have no such settings | `fuzz_loops` |
 | `field-declared-again` | A field declared again in a subclass, without a value | Is `undefined` | Keeps the value of the base class | A field without a value writes nothing | `declared_again` |
+| `fields-see-properties` | What a field sees of `constructor(private speed: number)`, where its value calls a method that reads `this.speed`, `top = this.compute()` | `undefined`: the fields are set first | The number: `this.speed` is set first. Where a class has both, what the parameters start with is worked out before the fields too. A field whose value doesn't say `this` is set first, as in JavaScript | Code may rely on it, and would find `undefined` without an error. TypeScript refuses the plain case, `top = this.speed` | `differs_fields_see_properties` |
 | `range-is-a-loop` | `$range` in a loop | - | Is a loop of numbers, never a call | It is a macro | `fuzz_loops` |
 
 ## Faults that we know
