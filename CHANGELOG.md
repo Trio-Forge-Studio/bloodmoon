@@ -442,6 +442,8 @@ get in the way while you work, the first three below.
   without a word: roblox-ts compiles them there, Bloodmoon does not yet.
 - Several errors have the words and the place of TypeScript's: those that name members by a symbol, private names in an object
   literal, getters and setters, and `super` in a class that extends `null`.
+- `roblox-ts/lua-truthiness` says where to turn it off: in `rules` of `lint` in `bloodmoon.json`. It left out `lint`, and with `rules` at the top
+  of the file the linter did not run.
 
 ### Faster
 
