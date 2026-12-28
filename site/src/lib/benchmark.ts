@@ -2,7 +2,7 @@
 // a full build of the medium game with roblox-ts, rbxts-rs and Bloodmoon, without and with Flamework.
 // Each variant comes from the newest run that has all three, and is left out unless every build
 // finished and Bloodmoon's output was the same as roblox-ts's for every file.
-import { ahead, first, type Build } from "./ahead";
+import { difference, first, type Build, type Difference } from "./ahead";
 import { listRepo, readRepo } from "./golden";
 
 export interface Stat {
@@ -90,10 +90,8 @@ export const native = {
 export interface Line {
 	label: string;
 	times: (number | undefined)[];
-	/** The place of the one that is ahead of the others for sure (lib/ahead.ts). */
-	first?: number;
-	/** The other native compiler is ahead of Bloodmoon for sure. */
-	behind: boolean;
+	/** How much more time Bloodmoon takes than the other native compiler. */
+	difference?: Difference;
 }
 const line = (run: Results, of: string, variant: Variant, kind: string, label: string): Line => {
 	const { ours, theirs, id } = native[variant];
@@ -102,22 +100,25 @@ const line = (run: Results, of: string, variant: Variant, kind: string, label: s
 	const all = [scenario(run, of, ours, them, kind), scenario(run, of, theirs, id, kind), same(ourRun) ? ourRun : undefined].map((s) => (usable(s) ? s! : undefined));
 	const builds = all.map((s) => s?.runs);
 	const [, other, own] = builds;
-	return { label, times: all.map((s) => s?.wall.median), first: first(builds, "wall"), behind: !!other && !!own && ahead(other, own, "wall") };
+	return { label, times: all.map((s) => s?.wall.median), difference: own && other && difference(own, other, "wall") };
 };
 /** The newest run that has both native compilers for a full build. */
 const newest = (of: string, variant: Variant) => runs.find((r) => line(r, of, variant, "full", "").times.slice(1).every((t) => t !== undefined));
 
-/** Each kind of build of the medium game. */
-export function byKind(variant: Variant): Line[] {
-	const run = newest(size, variant);
-	if (!run) throw new Error("benchmark/results has no complete run of the medium game");
-	return kinds.map(([kind, label]) => line(run, size, variant, kind, label)).filter((l) => l.times[2] !== undefined);
+export type Size = "medium" | "large";
+/** Each kind of build of one game. */
+export function byKind(variant: Variant, of: Size): Line[] {
+	const run = newest(of, variant);
+	if (!run) throw new Error(`benchmark/results has no complete run of the ${of} game`);
+	return kinds.map(([kind, label]) => line(run, of, variant, kind, label)).filter((l) => l.times[2] !== undefined);
 }
-/** A full build of each size, without Flamework. */
-export const bySize: Line[] = ["small", "medium", "large"].flatMap((of) => {
-	const run = newest(of, "plain");
-	return run ? [line(run, of, "plain", "full", `${run.sizes[of].files?.plain?.toLocaleString("en")} files`)] : [];
-});
+/** How many files a game has. */
+export const files = (variant: Variant, of: Size) => newest(of, variant)!.sizes[of].files![native[variant].ours].toLocaleString("en");
+/** What a difference says: nobody is ahead when its range has both sides. */
+export const verdict = ({ low, high }: Difference) => (high < 0 ? "ahead" : low > 0 ? "behind" : "too close to tell");
+const percent = (x: number) => `${Math.round(100 * x) < 0 ? "−" : "+"}${Math.abs(Math.round(100 * x))}`;
+export const told = (d: Difference) => `${percent(d.mean)} % (${percent(d.low)} to ${percent(d.high)})`;
+
 /** A full build of one game: the time and the memory of each compiler, Bloodmoon also as it is with `--cores 1`. */
 export interface Full {
 	label: string;
@@ -140,10 +141,10 @@ const full = (of: string, variant: Variant): Full[] => {
 	});
 	return [{ label: `${run.sizes[of].files?.[ours]?.toLocaleString("en")} files${variant === "flamework" ? ", with Flamework" : ""}`, builds, first: { time: first(builds.map((b) => b.runs), "wall"), memory: first(builds.map((b) => b.runs), "rss") } }];
 };
-export const fullBuilds: Full[] = [...["small", "medium", "large"].flatMap((of) => full(of, "plain")), ...full(size, "flamework")];
-/** The lines in which the other native compiler is ahead of Bloodmoon. */
-export const behind = (lines: Line[]) => lines.filter((l) => l.behind);
+export const fullBuilds: Full[] = (["plain", "flamework"] as const).flatMap((variant) => ["medium", "large"].flatMap((of) => full(of, variant)));
 
+/** A time with three figures, for a table in which two of them are close: 0.338 s, 1.02 s, 11.2 s. */
+export const exact = (s: number) => `${s.toFixed(s < 1 ? 3 : s < 10 ? 2 : 1)} s`;
 export const seconds = (s: number) => `${s.toFixed(s < 1 ? 2 : 1)} s`;
 export const range = (s: Scenario) => `${seconds(s.wall.min)} to ${seconds(s.wall.max)}`;
 export const day = (r: Results) => new Date(r.started).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });

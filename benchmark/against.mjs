@@ -87,7 +87,10 @@ const right = wrong.length === 0 ? "all output right" : `OUTPUT NOT RIGHT: ${wro
 if (all.new && main && programs.length === 3) {
 	console.log(`new ${ms("new")}, main ${ms("main")}: ${against("new", "main", faster)}. Memory ${mib("new")}, main ${mib("main")}.`);
 	console.log(`${theirs.id} ${ms(theirs.id)}, ${mib(theirs.id)}: new ${against("new", theirs.id, ahead)}; main ${against("main", theirs.id, ahead)}.`);
-	console.log(`Control, ${game} ${kind}, ${rounds} rounds: main against itself ${against("main-again", "main", faster)}; ${machine}; ${right}.`);
+	// What the machine makes up, by a program against itself: seconds do not tell a difference smaller than that.
+	const { low, high } = pair(all["main-again"], all.main, "wall");
+	const told = Math.max(5, Math.ceil(100 * Math.max(-low, high)));
+	console.log(`Control, ${game} ${kind}, ${rounds} rounds: main against itself ${against("main-again", "main", faster)}, so seconds do not tell a difference under about ${told} %: count instructions for that; ${machine}; ${right}.`);
 } else {
 	console.log(`${game} ${kind}, ${rounds} rounds, ${turn.started.slice(0, 16).replace("T", " ")} UTC; ${machine}; ${right}\n`);
 	const ids = Object.keys(all);
