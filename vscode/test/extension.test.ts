@@ -344,6 +344,10 @@ describe("the extension", { skip: process.platform === "win32" }, () => {
 		assert.deepEqual([beside().marked, beside().revealed], [[[3, 3]], 3]);
 		it.act.click(2, 2);
 		assert.deepEqual([source().marked, source().revealed, beside().marked], [[[1, 1]], 1, []]);
+		it.act.goTo(2, 3);
+		assert.deepEqual([source().marked, source().revealed], [[[2, 2]], 2]);
+		it.act.goTo(1, 1);
+		assert.deepEqual(beside().marked, [[2, 2]]);
 
 		document.type("one\nWRONG\n");
 		await until("a note", () => it.seen.notes()[0] === "A build stops. This is the Luau from before.");
