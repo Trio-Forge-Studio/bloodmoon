@@ -284,6 +284,13 @@ exports.open = ({ folders = [], settings = {} }) => {
 			textEditor.selection = { active: new Position(line - 1, 0) };
 			events.selection.fire({ textEditor, selections: [textEditor.selection], kind: 2 });
 		},
+		/** Goes to a line of what is in a column, as the command does: VS Code does not say how the cursor moved. */
+		goTo: (column, line) => {
+			const textEditor = vscode.window.visibleTextEditors.find(({ viewColumn }) => viewColumn === column);
+			vscode.window.activeTextEditor = textEditor;
+			textEditor.selection = { active: new Position(line - 1, 0) };
+			events.selection.fire({ textEditor, selections: [textEditor.selection], kind: undefined });
+		},
 		/** Closes what is in the second column. */
 		closeBeside: () => {
 			vscode.window.visibleTextEditors = vscode.window.visibleTextEditors.filter(({ viewColumn }) => viewColumn !== 2);

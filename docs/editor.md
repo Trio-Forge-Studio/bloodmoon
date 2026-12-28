@@ -12,6 +12,7 @@ says what works.
 | Problems of `bloodmoon lint`, and their fixes | the server |
 | Formatting, also on save, as `bloodmoon fmt` | the server |
 | What roblox-ts refuses, what Bloodmoon does not support, what is wrong with the Rojo project | the server |
+| What is wrong with `bloodmoon.json`, as a problem of that file while a document needs it (`editor/wrong_settings.blood`) | the server |
 | The Luau of the file, beside it, following the cursor | the server, on request |
 
 Nothing shows twice: the server never sends a problem with a TypeScript code, nor a syntax error. Where a rule such as

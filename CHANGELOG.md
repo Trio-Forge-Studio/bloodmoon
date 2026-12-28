@@ -71,6 +71,10 @@ editor.
 
 ### Fixed
 
+- **The editor says when your `bloodmoon.json` has an error.** The linter finds nothing then, and only a short message said why, so a game could
+  look clean. Now the error is in the Problems view, at that file, until you fix it.
+- An error about a section in `bloodmoon.json` has its line and column, also on the command line, and says where an option belongs: `"rules"` goes in
+  `"lint"`, `"singleQuote"` in `"format"`.
 - **A build after an edit could leave an old call in a file that you did not edit**, `each.onInit()` where `each:onInit()` is right.
   0.1.0-alpha.6 to 0.1.0-alpha.9 have this fault.
 - **A build after an edit could leave old Luau in a file that you did not edit**, so that a test such as `if (g())` went wrong there. It took a
