@@ -11,6 +11,10 @@ test "what importers cannot see is not in the shape" {
     assert is_same("export class A { m(): void { print(1); } }", "export class A { m(): void { let x = 2; x += 1; } }")?
     assert is_same("export const f = (): number => 1;", "export const f = (): number => 2;")?
     assert is_same("interface Own { a: 1 }\nexport const x = 1;", "interface Own { a: 2 }\nexport const x = 1;")?
+    // Types that no type parameters around stand for.
+    assert is_same("export class A { m(): void {} }", "export class A { m(): void { let x: Part; } }")?
+    assert is_same("export function f<T>(): void {}", "export function f<T>(): void { let x: T; }")?
+    assert is_same("export class A<T> { m(): void { let x: T; } }", "export class A<T> { m(): void { let y: T; print(y); } }")?
     // Variables of its own, those of another body, and a property.
     assert is_same("let y = 1;\nexport const x = () => y;\nexport function f(): void {}", "let y = 1;\nexport const x = () => y;\nexport function f(): void { let z = 1; z += 1; for (const w of [z]) print(w); }")?
     assert is_same("export function g(): void { let y = 1; print(y); }\nexport function f(): void {}", "export function g(): void { let y = 1; print(y); }\nexport function f(): void { let y = 2; y = 3; }")?
@@ -19,7 +23,7 @@ test "what importers cannot see is not in the shape" {
 
 test "what importers may see is in the shape" {
     let held = "let y = read();\nexport const g = typeIs(y, \"string\") ? () => y : () => \"\";\n"
-    let pairs: [(str, str); 27] = [
+    let pairs: [(str, str); 40] = [
         ("export const x = 1;", "export const x = 2;"), ("export function f() { return 1; }", "export function f() { return \"\"; }"),
         ("export function f(): number { return 1; }", "export function f(): string { return \"\"; }"),
         // Through names that are not exported.
@@ -45,7 +49,21 @@ test "what importers may see is in the shape" {
         // One that is called where it is written runs with the rest.
         ("let y: string | number = 1;\n(function (): void { y = \"\"; })();\nexport const x = y;", "let y: string | number = 1;\n(function (): void { y = 2; })();\nexport const x = y;"),
         ("let y = read();\nconst own = (() => { print(y); })();\nexport const x = y;", "let y = read();\nconst own = (() => { isText(y); })();\nexport const x = y;"),
-        ("let y = read();\nnamespace N { for (const z of [1]) print(z); }\nexport const x = y;", "let y = read();\nnamespace N { for (y of [1]) print(y); }\nexport const x = y;")
+        ("let y = read();\nnamespace N { for (const z of [1]) print(z); }\nexport const x = y;", "let y = read();\nnamespace N { for (y of [1]) print(y); }\nexport const x = y;"),
+        ("let y = read();\nconst z = ((): void => { print(y); })();\nexport const x = y;", "let y = read();\nconst z = ((): void => { isText(y); })();\nexport const x = y;"),
+        // Each side of a comma is a statement.
+        ("const y = read();\nconst z = (isText(y), 1);\nexport const x = y;", "const y = read();\nconst z = (1);\nexport const x = y;"),
+        // What is white, but not of ASCII, ends a name, and so does what is no part of one.
+        ("function f() { return \"\"; }\nexport const g =\u{A0}f();", "function f() { return 1; }\nexport const g =\u{A0}f();"), ("function f() { return \"\"; }\nexport const g =\u{FEFF}f\u{3000}();", "function f() { return 1; }\nexport const g =\u{FEFF}f\u{3000}();"),
+        ("function f() { return \"\"; }\nexport const g =\u{2028}f();", "function f() { return 1; }\nexport const g =\u{2028}f();"), ("function é() { return \"\"; }\nexport const g = é();", "function é() { return 1; }\nexport const g = é();"),
+        // Lowering looks through a parameter with its default.
+        ("export function f<T>(g = (): void => {}): void {}", "export function f<T>(g = (): void => { type U = T; }): void {}"),
+        ("export function f<T>(g = { m(): void {} }): void {}", "export function f<T>(g = { m(): void { type U = T; } }): void {}"),
+        // Which type parameters a method names, each by itself.
+        ("export function f<T, U>() { return { m(): U { return undefined!; } }; }", "export function f<T, U>() { return { m(): U { type X = T; return undefined!; } }; }"),
+        ("export class A<T> { m(): void { let x: T; } n(): void {} }", "export class A<T> { m(): void {} n(): void { let x: T; } }"),
+        ("export class A<T> { m(): void { { type T = 1; let x: T; } } }", "export class A<T> { m(): void { { type T = 1; } let x: T; } }"),
+        ("export class A { m(): void {} }", "export class A { m(): void { let x: this; } }"), ("export class A { m(): void {} }", "export class A { m(): void { let x: typeof one; } }")
     ]
     for p in pairs { assert !is_same(p.0, p.1)? }
 }
@@ -65,6 +83,7 @@ test "what makes the elements of a file is in the shape" {
 
 /// The bodies that do not show, found from each node to its children.
 priv fn walked(a: syntax.Ast, id: u32, mut out: Vec<(u32, u32)>) {
+    if a.nodes[id].data is .Param { .. } { return }
     let hidden: Option<u32> = .None
     if a.nodes[id].data is .Func { kind, ret: .Some(_), body: .Some(body), .. } && kind != syntax.FuncKind.Ctor && !check.called_at_once(a, id) { hidden = .Some(body) }
     for k in a.children(id) {

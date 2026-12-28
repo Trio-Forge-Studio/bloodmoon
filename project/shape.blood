@@ -65,11 +65,16 @@ pub fn shape(a: syntax.Ast, i: u64) -> str {
         h.update(std.bytes.of_str(seen))
     }
     let hidden: Vec<(u32, u32)> = []
+    let bodies: Vec<(u32, u32)> = []
     for n in 0..pieces.len() {
         let s = pieces[n].root
-        if shown[n] is .Some(_) { hidden.append_copy(cuts[n]) } else { hidden.push((a.nodes[s].full, a.nodes[s].end)) }
+        if shown[n] is .Some(_) {
+            hidden.append_copy(cuts[n])
+            bodies.append_copy(cuts[n])
+        } else { hidden.push((a.nodes[s].full, a.nodes[s].end)) }
     }
     for name in assigned_in(a, i, hidden) { h.update(std.bytes.of_str("$name\n")) }
+    for said in types_in(a, i, bodies) { h.update(std.bytes.of_str("$said\n")) }
     "${h.finish()}"
 }
 
@@ -109,15 +114,79 @@ priv fn add_assigned(a: syntax.Ast, id: u32, mut out: Map<str, bool>) {
     for k in a.children(id) { add_assigned(a, k, mut out) }
 }
 
+/// What the methods with one of `bodies`, places of the file at `i` in order, say there of the type parameters around them.
+/// TypeScript puts two types of one method in order by those its whole declaration names: see `check.Checker.params_around`.
+priv fn types_in(a: syntax.Ast, i: u64, bodies: Vec<(u32, u32)>) -> Vec<str> {
+    let said: Map<u64, Set<str>> = Map.new()
+    // The bodies that declare types of their own, which can have the name of one around them.
+    let own: Set<u64> = Set.new()
+    for id in a.files[i].first..=a.files[i].root {
+        let name = match a.nodes[id].data {
+            .TName { name, .. } => name.clone()
+            .TThis => "this"
+            .TTypeof { .. } => "typeof"
+            .Alias { .. } | .Interface { .. } | .Class { .. } | .Enum { .. } | .TypeParam { .. } => ""
+            _ => { continue }
+        }
+        let .Some(at) = place_among(bodies, a.nodes[id].start) else { continue }
+        if name == "" {
+            let _ = own.insert(at)
+            continue
+        }
+        let .Some(is_generic) = method_around(a, id) else { continue }
+        // Every class has a `this`.
+        if !is_generic && name != "this" && name != "typeof" { continue }
+        let names = said.lookup(at) ?? Set.new()
+        let _ = names.insert(move name)
+        said.insert(at, move names)
+    }
+    let out: Vec<str> = []
+    for at in 0..bodies.len() {
+        let .Some(names) = said.lookup(at) else { continue }
+        let all = [name.clone() for name in names.items_view()]
+        all.sort()
+        let what = if own.contains(at) { a.files[i].text[bodies[at].0.to_u64()..bodies[at].1.to_u64()].clone() } else { std.text.join(all, " ") }
+        out.push("$at $what")
+    }
+    out
+}
+
+/// Whether the method of a class or an object that `id` is in has type parameters around it. `.None` when it is in none of a class,
+/// and nothing around it has any.
+priv fn method_around(a: syntax.Ast, id: u32) -> Option<bool> {
+    let is_met = false
+    let is_class = false
+    let at = id
+    loop {
+        if is_met {
+            match a.nodes[at].data {
+                .Func { type_params, .. } if type_params.len() > 0 => { return .Some(true) }
+                .Class { type_params, .. } => {
+                    if type_params.len() > 0 { return .Some(true) }
+                    is_class = true
+                }
+                _ => {}
+            }
+        }
+        let up = a.parent(at)
+        if up == at { return if is_class { .Some(false) } else { .None } }
+        if a.nodes[up].data is .MethodDef { .. } | .CMethod { .. } { is_met = true }
+        at = up
+    }
+}
+
 /// Whether `at` stands in one of `places`, which are in order and apart.
-priv fn stands_among(places: Vec<(u32, u32)>, at: u32) -> bool {
+priv fn stands_among(places: Vec<(u32, u32)>, at: u32) -> bool { place_among(places, at) is .Some(_) }
+
+/// Which of `places` it stands in.
+priv fn place_among(places: Vec<(u32, u32)>, at: u32) -> Option<u64> {
     let low: u64 = 0
     let high = places.len()
     while low < high {
         let middle = (low + high) / 2
         if places[middle].1 <= at { low = middle + 1 } else { high = middle }
     }
-    low < places.len() && places[low].0 <= at
+    if low < places.len() && places[low].0 <= at { .Some(low) } else { .None }
 }
 
 /// What the import `s` has `name` for. `.None` for another statement.
@@ -202,10 +271,12 @@ pub fn hidden_in(a: syntax.Ast, first: u32, s: u32) -> Vec<(u32, u32)> {
     out
 }
 
-/// Whether `id` is in the tree of `s`, and nothing the parser gave up on.
+/// Whether `id` is in the tree of `s`, and nothing the parser gave up on, but not in what a parameter is without an
+/// argument: lowering looks for type parameters in all of that (`lower/tuple_params.blood`).
 priv fn stands_in(a: syntax.Ast, id: u32, s: u32) -> bool {
     let at = id
     while at < s {
+        if a.nodes[at].data is .Param { .. } { return false }
         let up = a.parent(at)
         if up <= at { return false }
         at = up
@@ -219,6 +290,8 @@ priv fn changes(a: syntax.Ast, id: u32) -> bool {
     match a.nodes[id].data {
         .Assign { .. } | .Step { .. } | .StaticBlock(_) => { return true }
         .ForOf { init, .. } if !(a.nodes[init].data is .Var { .. }) => { return true }
+        // Each side is a statement to the checker: an assertion holds after it.
+        .Binary { op: .Comma, .. } => { return true }
         .Call { callee, .. } => {
             if a.nodes[a.skip_down(callee)].data is .Member { name, .. } && (name == "push" || name == "unshift") { return true }
         }
@@ -234,12 +307,14 @@ priv fn changes(a: syntax.Ast, id: u32) -> bool {
 
 /// Adds to `out` what `by` has for everything in `text` that could be a name.
 priv fn add_named(text: str, by: Map<str, Vec<u64>>, mut out: Vec<u64>) {
-    let from: u64 = 0
-    for i in 0..text.len() + 1 {
-        if i < text.len() && in_name(text.byte(i)) { continue }
-        if i > from && by.get_view(text[from..i]) is .Some(more) { out.append_copy(more) }
-        from = i + 1
+    let at: u64 = 0
+    while at < text.len() {
+        let end = syntax.parts_end(text, at)
+        if end == at {
+            at += syntax.char_at(text, at).1
+            continue
+        }
+        if by.get_view(text[at..end]) is .Some(more) { out.append_copy(more) }
+        at = end
     }
 }
-
-priv fn in_name(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '$' || b >= 128 }

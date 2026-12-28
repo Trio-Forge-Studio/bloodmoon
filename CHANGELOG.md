@@ -75,6 +75,8 @@ editor.
   variable at the top of a file whose type `g` tests, and an edit that added or changed an assignment to it in another function, such as
   `y = 2` in `set(): void`. 0.1.0-alpha.5 to 0.1.0-alpha.9 have this fault. The same happened to files
   that import an element from a `.tsx` file, after an edit there that gives `React`, or what `jsxFactory` names, another meaning.
+  Three rarer edits did it too: of an assertion beside a comma, `const z = (check(x), 1)`; of a function whose name stands behind a blank that
+  is not of ASCII, such as U+00A0; and of the types named in a function that is the default of a parameter.
   A build from nothing was always right.
 - `x++` on the variable of a `for…of`, in a function inside the loop, is no longer refused with TS2454.
 - **A method without a written return type, in a generic class** such as `Held<T>`, could get the wrong type where a type is made from the methods

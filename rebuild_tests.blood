@@ -214,26 +214,46 @@ test "a change to what a global declaration imports reaches every file" {
     }
 }
 
-// A test of a variable holds in a function only while no function assigns it, wherever that one stands.
-test "a body that assigns a variable another file hangs on reaches that file" {
+// Nothing that `a.ts` exports says so, but each edit changes what `b.ts` becomes.
+test "an edit of what no other file seems to see reaches a file that hangs on it" {
     let shared = provide { std.sys.Host } { installed()? }
     let held = "declare function read(): string | number;\nlet y = read();\nexport const g = typeIs(y, \"string\") ? () => y : () => \"\";\n"
-    // `a.ts` before the edit and after it. All else is the same.
-    let edits: [(str, str); 5] = [
-        ("${held}export function set(): void {}\n", "${held}export function set(): void { y = 2; }\n"),
-        ("${held}export class Box { set(): void {} }\n", "${held}export class Box { set(): void { y = 2; } }\n"),
-        ("${held}export function set(): void { own(); }\nfunction own() {}\n", "${held}export function set(): void { own(); }\nfunction own() { y = 2; }\n"),
+    // `a.ts` before the edit and after it, and `b.ts`. A test of a variable holds in a function only while no function assigns it.
+    let asks = "import { g } from \"./a\";\nif (g()) print(1);\n"
+    let edits: [(str, str, str); 9] = [
+        ("${held}export function set(): void {}\n", "${held}export function set(): void { y = 2; }\n", asks.clone()),
+        ("${held}export class Box { set(): void {} }\n", "${held}export class Box { set(): void { y = 2; } }\n", asks.clone()),
+        ("${held}export function set(): void { own(); }\nfunction own() {}\n", "${held}export function set(): void { own(); }\nfunction own() { y = 2; }\n", asks.clone()),
         (
             "declare function read(): string | number;\nlet y = read();\nconst isText = typeIs(y, \"string\");\nconst x = isText ? y : \"\";\nexport const g = () => x;\nexport function set(): void {}\n",
-            "declare function read(): string | number;\nlet y = read();\nconst isText = typeIs(y, \"string\");\nconst x = isText ? y : \"\";\nexport const g = () => x;\nexport function set(): void { y = 2; }\n"
+            "declare function read(): string | number;\nlet y = read();\nconst isText = typeIs(y, \"string\");\nconst x = isText ? y : \"\";\nexport const g = () => x;\nexport function set(): void { y = 2; }\n",
+            asks.clone()
         ),
-        ("let y: string | number = 1;\n(function (): void { y = \"\"; })();\nconst x = y;\nexport const g = () => x;\n", "let y: string | number = 1;\n(function (): void { y = 2; })();\nconst x = y;\nexport const g = () => x;\n")
+        ("let y: string | number = 1;\n(function (): void { y = \"\"; })();\nconst x = y;\nexport const g = () => x;\n", "let y: string | number = 1;\n(function (): void { y = 2; })();\nconst x = y;\nexport const g = () => x;\n", asks.clone()),
+        // One that is called where it is written, and a side of a comma: what they find holds after them.
+        (
+            "declare const x: string | number;\nconst z = ((): void => { if (!typeIs(x, \"string\")) throw \"\"; })();\nexport const g = () => y;\nconst y = x;\n",
+            "declare const x: string | number;\nconst z = ((): void => {})();\nexport const g = () => y;\nconst y = x;\n",
+            asks.clone()
+        ),
+        (
+            "declare const x: string | number;\ndeclare function check(x: unknown): asserts x is string;\nconst z = (check(x), 1);\nconst y = x;\nexport const g = () => y;\n",
+            "declare const x: string | number;\ndeclare function check(x: unknown): asserts x is string;\nconst z = (1);\nconst y = x;\nexport const g = () => y;\n",
+            asks.clone()
+        ),
+        // A blank that is not of ASCII.
+        ("function f() { return \"\"; }\nexport const g = () =>\u{A0}f();\n", "function f() { return 1; }\nexport const g = () =>\u{A0}f();\n", asks.clone()),
+        // Two types of one method are put in order by the type parameters that it names, its body too.
+        (
+            "export function make<T, U>() { return { m(): U { return undefined!; } }; }\n", "export function make<T, U>() { return { m(): U { type X = T; return undefined!; } }; }\n",
+            "import { make } from \"./a\";\ntype M = ReturnType<typeof make<number, string>>[\"m\"] | ReturnType<typeof make<string, number>>[\"m\"];\ndeclare const x: ReturnType<UnionToIntersection<M>>;\nif (x) print(1);\n"
+        )
     ]
     for e in edits {
         provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
             lay()?
             write_at("$HOME/src/a.ts", e.0)?
-            write_at("$HOME/src/b.ts", "import { g } from \"./a\";\nif (g()) print(1);\n")?
+            write_at("$HOME/src/b.ts", e.2)?
             let cmd = project.command(["-p", HOME.clone(), "--cores", "1"], "/work")?
             let held = project.Held { given: .Some(shared.clone()), is_partial: true }
             let _ = project.build_with(cmd, mut held)?
@@ -248,6 +268,24 @@ test "a body that assigns a variable another file hangs on reaches that file" {
                 assert std.sys.Fs.read_text("$HOME/out/b.luau")? == left
             }
         }
+    }
+}
+
+test "a type parameter named in a default of a parameter reaches who calls the function" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        write_at("$HOME/src/a.ts", "export function run<T extends unknown[]>(fn: () => LuaTuple<T>, g = (): void => {}): void {}\n")?
+        write_at("$HOME/src/b.ts", "import { run } from \"./a\";\ntype Pair = LuaTuple<[number, number]>;\ndeclare function pair(): Pair;\nrun<Pair>(pair);\n")?
+        let cmd = project.command(["-p", HOME.clone(), "--cores", "1"], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        write_at("$HOME/src/a.ts", "export function run<T extends unknown[]>(fn: () => LuaTuple<T>, g = (): void => { type U = T; }): void {}\n")?
+        let is_refused = try {
+            let _ = project.build_with(cmd, mut held)?
+            false
+        } catch { project.Refused { .. } => true }
+        assert is_refused
     }
 }
 
