@@ -81,8 +81,13 @@ pub fn shape(a: syntax.Ast, i: u64) -> str {
 /// The variables that something in `hidden`, places of the file at `i` in order, assigns, and that are declared
 /// outside of these. What the checker makes of the rest hangs on it wherever that stands: see `check.Graph.last_write`. One that is
 /// given a value and not only changed has a `=` behind it, as in `check.Graph.given`.
+///
+/// Where a variable of such a name is declared both around a place and in it, only scopes tell which one is assigned: all of that
+/// place's text counts then, by its digest.
 priv fn assigned_in(a: syntax.Ast, i: u64, hidden: Vec<(u32, u32)>) -> Vec<str> {
     let found: Map<str, bool> = Map.new()
+    // By place: the names it assigns, whichever variables those are.
+    let by: Map<u64, Map<str, bool>> = Map.new()
     for id in a.files[i].first..=a.files[i].root {
         let to = match a.nodes[id].data {
             .Assign { left, .. } => left
@@ -90,18 +95,57 @@ priv fn assigned_in(a: syntax.Ast, i: u64, hidden: Vec<(u32, u32)>) -> Vec<str> 
             .ForOf { init, .. } => init
             _ => { continue }
         }
-        if stands_among(hidden, a.nodes[id].start) { add_assigned(a, to, mut found) }
+        let .Some(at) = place_among(hidden, a.nodes[id].start) else { continue }
+        add_assigned(a, to, mut found)
+        let own = by.lookup(at) ?? Map.new()
+        add_assigned(a, to, mut own)
+        by.insert(at, move own)
     }
     if found.len() == 0 { return [] }
     let out: Set<str> = Set.new()
+    // By name: where the variables outside are known.
+    let around: Map<str, Vec<(u32, u32)>> = Map.new()
+    // The places that declare what they assign, with its name.
+    let own: Set<(u64, str)> = Set.new()
     for id in a.files[i].first..=a.files[i].root {
         let .Decl { name, .. } | .Param { name, .. } | .PatItem { name, .. } = a.nodes[id].data else { continue }
+        let .Ident(text) = a.nodes[name].data else { continue }
+        let .Some(is_given) = found.lookup(text) else { continue }
+        if place_among(hidden, a.nodes[name].start) is .Some(at) {
+            if by.lookup(at) is .Some(names) && names.contains(text) { let _ = own.insert((at, text.clone())) }
+            continue
+        }
         // By name is enough: one too many only costs time.
-        if a.nodes[name].data is .Ident(text) && found.lookup(text) is .Some(is_given) && !stands_among(hidden, a.nodes[name].start) { let _ = out.insert(if is_given { "$text=" } else { text.clone() }) }
+        let _ = out.insert(if is_given { "$text=" } else { text.clone() })
+        let all = around.lookup(text) ?? []
+        all.push(function_around(a, id))
+        around.insert(text.clone(), move all)
     }
     let all = [name.clone() for name in out.items_view()]
     all.sort()
+    let unsure: Vec<u64> = []
+    for one in own.items_view() {
+        let place = hidden[one.0]
+        if (around.lookup(one.1) ?? []).any({ f => f.0 <= place.0 && place.1 <= f.1 }) { unsure.push(one.0) }
+    }
+    unsure.sort()
+    for n in 0..unsure.len() {
+        if n > 0 && unsure[n] == unsure[n - 1] { continue }
+        let place = hidden[unsure[n]]
+        all.push(known_digest(a.files[i].text[place.0.to_u64()..place.1.to_u64()].clone()))
+    }
     all
+}
+
+/// Where the function that `id` is in starts and ends. In none, all of the file.
+priv fn function_around(a: syntax.Ast, id: u32) -> (u32, u32) {
+    let at = id
+    loop {
+        if a.nodes[at].data is .Func { .. } { return (a.nodes[at].full, a.nodes[at].end) }
+        let up = a.parent(at)
+        if up == at { return (0, std.u32.MAX) }
+        at = up
+    }
 }
 
 /// Adds the names that the target `id` of an assignment has, and whether each is given a value.
@@ -175,10 +219,7 @@ priv fn method_around(a: syntax.Ast, id: u32) -> Option<bool> {
     }
 }
 
-/// Whether `at` stands in one of `places`, which are in order and apart.
-priv fn stands_among(places: Vec<(u32, u32)>, at: u32) -> bool { place_among(places, at) is .Some(_) }
-
-/// Which of `places` it stands in.
+/// Which of `places`, which are in order and apart, `at` stands in.
 priv fn place_among(places: Vec<(u32, u32)>, at: u32) -> Option<u64> {
     let low: u64 = 0
     let high = places.len()
