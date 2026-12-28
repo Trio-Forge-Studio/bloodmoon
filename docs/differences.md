@@ -43,9 +43,11 @@ Without an error in the game:
 | `lost-this` | A function that is put into a field gets no `this`: inside a class it reads the `this` of that class, elsewhere it stops with an error | `miscompiled_this`, `functions_this` |
 | `lost-exports` | An export is missing or keeps an old value, such as an exported `let` under two names | `miscompiled_exports`, `exports_let`, `tuples_order`, `namespaces_exports_lost`, `import_alias_rivals`, `upstream_exports`, `namespaces_exports` |
 | `component-as-text` | `<_Host />` and `<é />` are taken for elements of Roblox | `jsx_elements`, `jsx_letters` |
+| `generator-not-closed` | A generator that is not gone through to its end stays where it was: what its `finally` holds never runs. So it is after a `break`, a `return` or an error in a loop, and after an array pattern | `generator_not_closed` |
 | `lost-try-return` | A function that a `try` or its `catch` returns as it stands, `return () => n`, doesn't come back: the caller gets nothing. With anything around it, `return { f: () => n }`, it does | `miscompiled_try_return`, `fuzz_places`, `upstream_try` |
 | `default-not-last` | No clause below a `default` is reached, and the `default` doesn't fall into the next one | `miscompiled_default`, `upstream_switch` |
 | `case-scope` | A `case` doesn't see what another `case` declares. A function, a class or an enum stops with an error. A variable that a function reads before its line, or that has the name of what is switched over or of one outside, is taken for another one, without a word | `miscompiled_switch_variables`, `miscompiled_switch`, `upstream_switch` |
+| `macro-as-value` | A method that Luau writes out, taken behind a cast and not called, `list.push as unknown`, is nothing. Without the cast it doesn't build | `fuzz_casts` |
 | `array-like-from-0` | `like[0]` of an `ArrayLike` gives nothing, and `like[1]` what stands first | `miscompiled_array_like`, `collections_arrays` |
 | `enum-member-name` | A member of an enum under its bare name, `B = f(A)`, is nothing where the value is worked out when the program runs | `miscompiled_enum_members`, `enums_more` |
 | `target-twice` | `(f().n)++`, with the target in parentheses and its value used, calls `f` twice. So do `++(f().n)` and `--` | `miscompiled_target_twice`, `effects_assign` |
@@ -55,8 +57,8 @@ With an error in the game:
 | Name | What | Test |
 |---|---|---|
 | `const-enum-value` | A method called on a member of a `const enum` | `miscompiled_enums`, `enums_more` |
-| `macro-behind-cast` | `typeIs`, `typeOf` and `identity` behind a cast | `miscompiled_macros`, `fuzz_casts` |
 | `exported-too-early` | A name that is exported before it has a value | `miscompiled_namespaces` |
+| `yield-star` | `yield*` over anything but a generator: a list, a set, a map, a string, an `IterableFunction`, and a class or an object with a `[Symbol.iterator]` of its own. A list, a set or a string that is written after the `yield*` itself keeps the file from loading | `yield_star` |
 | `type-only-namespace` | `import T = N.T`, where `N` has only types | `miscompiled_type_alias` |
 | `function-properties` | A function with properties, `f.held = 1` | `miscompiled_function_properties`, `added_assertions`, `classes_and_functions`, `expando`, `late_expando`, `namespaces_function_props` |
 | `spread-of-no-table` | `{ ...(a \|\| b) }` where the value is a number, a text or `true` | `miscompiled_spread`, `fuzz_wanted` |

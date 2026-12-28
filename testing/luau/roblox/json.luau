@@ -205,7 +205,8 @@ function read(text: string, from: number): (any, number)
 	end
 	local digits = string.match(text, "^-?%d+%.?%d*[eE]?[+-]?%d*", at)
 	local number = if digits then tonumber(digits) else nil
-	if not number or string.find(digits :: string, "^-?0%d") then
+	-- `01` and `1.` are numbers for Luau and not for JSON.
+	if not number or string.find(digits :: string, "^-?0%d") or string.find(`{digits} `, "%.%D") then
 		fail()
 	end
 	return number, at + #(digits :: string)

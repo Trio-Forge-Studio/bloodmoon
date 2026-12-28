@@ -51,14 +51,13 @@ return function(parts: any)
 		check_client("BindToRenderStep")
 		kind.argument(name, "string", 1, "BindToRenderStep")
 		kind.argument(work, "function", 3, "BindToRenderStep")
-		-- An item of Enum.RenderPriority counts as its number.
-		local number = if kind.typeof(priority) == "EnumItem" then priority.Value else priority
-		kind.argument(number, "number", 2, "BindToRenderStep")
+		-- An item of Enum.RenderPriority does not do, only its Value.
+		kind.argument(priority, "number", 2, "BindToRenderStep")
 		local at = #steps + 1
-		while at > 1 and steps[at - 1].priority > number do
+		while at > 1 and steps[at - 1].priority > priority do
 			at -= 1
 		end
-		table.insert(steps, at, { name = name, priority = number, work = work })
+		table.insert(steps, at, { name = name, priority = priority, work = work })
 	end
 
 	local function unbind(_: any, name: any)
@@ -123,6 +122,7 @@ return function(parts: any)
 			fire("PreAnimation", FRAME)
 		end,
 		PreSimulation = function()
+			run("PreSimulation")
 			fire("PreSimulation", FRAME)
 			fire("Stepped", clock.now(), FRAME)
 		end,

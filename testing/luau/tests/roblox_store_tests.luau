@@ -810,4 +810,166 @@ tests["a sorted map has numbers first, then texts, then those without a sort key
 	end)
 end
 
+-- What a review against the documentation found -------------------------------------------------------------------------
+
+tests["a scope, a name and a key with slashes or line breaks stay apart"] = function()
+	local world = help.world()
+	play(world, function()
+		local service = data(world)
+		service:GetDataStore("s", "a"):SetAsync("b/c", 42)
+		same(service:GetDataStore("s", "a/b"):GetAsync("c"), nil)
+		same(service:GetDataStore("s", "a"):GetAsync("b/c"), 42)
+		same(service:GetDataStore("a\nb", "c") == service:GetDataStore("a", "b\nc"), false)
+		local options = world.env.Instance.new("DataStoreOptions")
+		options.AllScopes = true
+		local all = service:GetDataStore("s", "", options)
+		same(all:ListKeysAsync():GetCurrentPage()[1].KeyName, "a/b/c")
+		raises(function()
+			all:SetAsync(string.rep("a", 51) .. "/k", 1)
+		end, "The scope given to SetAsync exceeds the 50 character limit")
+	end)
+end
+
+tests["a version that was written over within its hour is not found by its time"] = function()
+	local world = help.world()
+	play(world, function()
+		local store, wait = data(world):GetDataStore("s"), world.env.task.wait
+		store:SetAsync("k", 1)
+		local _, first = store:GetAsync("k")
+		wait(3000)
+		store:SetAsync("k", 2)
+		local _, second = store:GetAsync("k")
+		wait(10)
+		store:SetAsync("k", 3)
+		local _, third = store:GetAsync("k")
+		same(store:GetVersionAtTimeAsync("k", first.UpdatedTime + 1), 1)
+		same(store:GetVersionAtTimeAsync("k", second.UpdatedTime + 1), nil)
+		same(store:GetVersionAtTimeAsync("k", third.UpdatedTime + 1), 3)
+	end, 40 * 86400)
+end
+
+tests["a backup lasts 30 days from the write that took its place"] = function()
+	local world = help.world()
+	play(world, function()
+		local store, wait = data(world):GetDataStore("s"), world.env.task.wait
+		local id = store:SetAsync("k", 1)
+		wait(3000)
+		store:SetAsync("k", 2)
+		wait(1200)
+		-- In the same hour as 2, so 1 is the backup of both.
+		store:SetAsync("k", 3)
+		wait(30 * 86400 - 1300)
+		same(store:GetVersionAsync("k", id), 1)
+		wait(200)
+		same(store:GetVersionAsync("k", id), nil)
+	end, 40 * 86400)
+end
+
+tests["what was removed 30 days ago is gone everywhere"] = function()
+	local world = help.world()
+	play(world, function()
+		local service, wait = data(world), world.env.task.wait
+		local store = service:GetDataStore("s")
+		store:SetAsync("k", 1)
+		local born = service:ListDataStoresAsync():GetCurrentPage()[1].CreatedTime
+		store:RemoveAsync("k")
+		wait(31 * 86400)
+		same(#service:ListDataStoresAsync():GetCurrentPage(), 0)
+		store:SetAsync("k", 2)
+		local versions = store:ListVersionsAsync("k"):GetCurrentPage()
+		same(#versions, 1)
+		same(versions[1].IsDeleted, false)
+		-- The store itself was never deleted.
+		same(service:ListDataStoresAsync():GetCurrentPage()[1].CreatedTime, born)
+	end, 40 * 86400)
+end
+
+tests["metadata has to be UTF-8, and a value may not be too deep"] = function()
+	local world = help.world()
+	play(world, function()
+		local store = data(world):GetDataStore("s")
+		for _, metadata in { { v = "\xff" }, { ["\xff"] = "v" } } do
+			raises(function()
+				store:UpdateAsync("k", function()
+					return 1, {}, metadata
+				end)
+			end, "513")
+		end
+		local function nested(depth: number): any
+			local value: any = 1
+			for _ = 1, depth do
+				value = { value }
+			end
+			return value
+		end
+		store:SetAsync("k", nested(400))
+		raises(function()
+			store:SetAsync("k", nested(401))
+		end, "more than 400 tables inside each other")
+	end)
+end
+
+tests["a page of keys can be empty and not the last"] = function()
+	local world = help.world()
+	play(world, function()
+		local store = data(world):GetDataStore("s")
+		for at = 1, 512 do
+			store:SetAsync(string.format("k%03d", at), 1)
+			store:RemoveAsync(string.format("k%03d", at))
+		end
+		store:SetAsync("z", 1)
+		local pages = store:ListKeysAsync("", 50, "", true)
+		same(#pages:GetCurrentPage(), 0)
+		same(pages.IsFinished, false)
+		same(store:ListKeysAsync("", 50, pages.Cursor, true):GetCurrentPage()[1].KeyName, "z")
+		pages:AdvanceToNextPageAsync()
+		same(pages:GetCurrentPage()[1].KeyName, "z")
+		same(pages.IsFinished, true)
+	end, 5000)
+end
+
+tests["a page of versions can hold more than 512"] = function()
+	local world = help.world()
+	play(world, function()
+		local store = data(world):GetDataStore("s")
+		for at = 1, 600 do
+			store:SetAsync("k", at)
+			world.env.task.wait(3600)
+		end
+		same(#store:ListVersionsAsync("k", nil, nil, nil, 1024):GetCurrentPage(), 600)
+	end, 40 * 86400)
+end
+
+tests["a request for a hundred keys is one in the queue"] = function()
+	local world = help.world()
+	play(world, function()
+		local task, store = world.env.task, data(world):GetOrderedDataStore("s")
+		local keys, count = {}, 0
+		for at = 1, 100 do
+			keys[at] = tostring(at)
+		end
+		task.spawn(function()
+			store:BatchGetAsync(keys)
+		end)
+		for at = 1, 29 do
+			task.spawn(function()
+				store:GetAsync(`other{at}`)
+				count += 1
+			end)
+		end
+		raises(function()
+			store:GetAsync("last")
+		end, "queue was full")
+		task.wait(120)
+		same(count, 29)
+	end, 300)
+end
+
+tests["the budget of OrderedList is told as 0"] = function()
+	local world = help.world()
+	local kinds = world.env.Enum.DataStoreRequestType
+	same(data(world):GetRequestBudgetForRequestType(kinds.OrderedList), 0)
+	same(data(world):GetRequestBudgetForRequestType(kinds.StandardRead) > 0, true)
+end
+
 return tests

@@ -233,7 +233,7 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
 pub fn Checker.opened(mut c: Checker, a: syntax.Ast, ty: u32, permissive: bool) -> u32 {
     let params: Vec<u32> = []
     let seen: Set<u32> = Set.new()
-    c.free_params(ty, mut params, mut seen)
+    c.free_params(a, ty, mut params, mut seen)
     if params.len() == 0 { return ty }
     let args: Vec<u32> = []
     for p in params {
@@ -245,9 +245,11 @@ pub fn Checker.opened(mut c: Checker, a: syntax.Ast, ty: u32, permissive: bool) 
 }
 
 /// Collects the type parameters in `ty`.
-pub fn Checker.free_params(c: Checker, ty: u32, mut out: Vec<u32>, mut seen: Set<u32>) {
+pub fn Checker.free_params(mut c: Checker, a: syntax.Ast, ty: u32, mut out: Vec<u32>, mut seen: Set<u32>) {
     if ty <= ANY_KEY || !seen.insert(ty) { return }
     let items: Vec<u32> = []
+    // Signatures whose body was not looked into yet for what it returns. That may name any type parameter around them.
+    let unread: Vec<u32> = []
     if c.t.delayed.get_view(ty) is .Some(held) {
         items.append_copy(held.1)
     } else {
@@ -258,7 +260,7 @@ pub fn Checker.free_params(c: Checker, ty: u32, mut out: Vec<u32>, mut seen: Set
                 items.push(object)
                 items.push(index)
             }
-            .Union(held) | .Inter(held) | .Tuple { items: held, .. } | .Ref { args: held, .. } | .Cond { args: held, .. } | .Mapped { args: held, .. } | .Tpl { types: held, .. } => items.append_copy(held)
+            .Union(held) | .Inter(held) | .Tuple { items: held, .. } | .Ref { args: held, .. } | .ClassOf { args: held, .. } | .Cond { args: held, .. } | .Mapped { args: held, .. } | .Tpl { types: held, .. } => items.append_copy(held)
             .Object(shape) => {
                 for p in c.t.shapes[shape].props { items.push(p.ty) }
                 for i in shape_indexes(c.t.shapes[shape]) { items.push(i.ty) }
@@ -268,6 +270,7 @@ pub fn Checker.free_params(c: Checker, ty: u32, mut out: Vec<u32>, mut seen: Set
                     for p in c.t.sigs[s].params {
                         if p.held != LATE { items.push(p.held) }
                     }
+                    if c.t.sigs[s].pending && c.t.sigs[s].inferred { unread.push(s) }
                     if c.t.sigs[s].waits() { items.append_copy(if c.t.sigs[s].put is .Some(put) { c.t.fillings[put.with].args } else { c.t.used[c.t.sigs[s].uses] }) }
                     if !c.t.sigs[s].pending { items.push(c.t.sigs[s].ret) }
                 }
@@ -275,7 +278,29 @@ pub fn Checker.free_params(c: Checker, ty: u32, mut out: Vec<u32>, mut seen: Set
             _ => {}
         }
     }
-    for i in items { c.free_params(i, mut out, mut seen) }
+    for s in unread {
+        let filled: Vec<u32> = if c.t.sigs[s].put is .Some(put) { c.t.fillings[put.with].params.clone() } else { [] }
+        for p in c.all_params_around(a, c.t.sigs[s].node) {
+            if !filled.contains(p) { items.push(p) }
+        }
+    }
+    for i in items { c.free_params(a, i, mut out, mut seen) }
+}
+
+/// The type parameters of the functions, methods and classes around the function `func`, not its own.
+priv fn Checker.all_params_around(mut c: Checker, a: syntax.Ast, func: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at = func
+    while a.parent(at) != at {
+        at = a.parent(at)
+        let decls: Vec<u32> = match a.nodes[at].data {
+            .Func { type_params, .. } | .Class { type_params, .. } => a.list(type_params).to_vec()
+            _ => []
+        }
+        for d in decls { out.push(c.type_param(a, d)) }
+        if a.nodes[at].data is .Class { .. } && c.b.of[at] != NO_SYM { out.push(c.self_type(a, c.b.of[at])) }
+    }
+    out
 }
 
 /// What each of `infers` stands for when `check` is matched with `bound`.

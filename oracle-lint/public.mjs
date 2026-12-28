@@ -83,7 +83,7 @@ const byESLint = config => {
 				// Comments may name rules of plugins that only the project has.
 				.filter(m => !m.message.startsWith("Definition for rule "))
 				.map(m => {
-					const own = line(file, { ...m, endLine: m.endLine ?? m.line, endColumn: m.endColumn ?? m.column, rule: m.ruleId ?? "eslint", text: m.message.replace("your eslint.config file", "your bloodmoon.json file") });
+					const own = line(file, { ...m, endLine: m.endLine ?? m.line, endColumn: m.endColumn ?? m.column, rule: m.ruleId ?? "eslint", text: m.message.replace('in your eslint.config file in the "rules" object', 'in the "rules" object of "lint" in your bloodmoon.json file') });
 					if (isContradicted(m, all)) contradicted.add(own);
 					return own;
 				}));
