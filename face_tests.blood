@@ -33,23 +33,27 @@ test "an edit in a body reaches nobody while the types that the file shows stay 
     let based = "interface Item { id: number; name: string }\ntype Made<S, A> = new () => { readonly self: S; readonly shape: A };\ndeclare function Service<Self>(): <const Id extends string, A>(id: Id, body: () => A) => Made<Self, A>;\nexport class S0 extends Service<S0>()(\"S0\", function () {\n\tconst items = new Map<number, Item>();\n\tlet last = 0;\n\tconst find = (id: number) => { BODY };\n\treturn { find };\n}) {}\nexport const find = (id: number) => new S0().shape.find(id);\n"
     let ways = [
         Shows { text: "export function find(id: number) { BODY }\n", asks: SHOWS_ASKS.clone(), first: "return id;", same: ["const twice = id; return twice;", "print(id); return id;"], other: "return \"\";" },
-        Shows { text: "export const find = (id: number) => { BODY };\n", asks: SHOWS_ASKS.clone(), first: "return { id };", same: ["print(1); return { id };", "const other = id; return { id: other };"], other: "return undefined;" },
+        Shows { text: "export const find = (id: number) => { BODY };\n", asks: SHOWS_ASKS.clone(), first: "return { id };", same: ["print(1); return { id };", "const other = 2; return { id };"], other: "return undefined;" },
         Shows { text: move service, asks: SHOWS_ASKS.clone(), first: "return items.get(id);", same: ["last += 1; return items.get(id);", "const item = items.get(id); if (!item) return undefined; return item;"], other: "return last;" },
         Shows { text: move based, asks: SHOWS_ASKS.clone(), first: "return items.get(id);", same: ["last += 1; return items.get(id);", "print(last); return items.get(id);"], other: "return last;" }
     ]
+    let wrong: Vec<str> = []
     for way in ways {
         provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
             lay_shows(way.text.replace("BODY", way.first), way.asks)?
             let cmd = project.command(["-p", SHOWS_HOME.clone(), "--cores", "1"], "/work")?
-            let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+            let held = project.Held { given: .Some(shared.clone()), is_partial: true, is_told: true }
             let _ = project.build_with(cmd, mut held)?
             // Nobody knew the types before the first of these.
+            let last = ""
             let steps: Vec<(str, u64)> = [(way.same[0].clone(), 3), (way.same[1].clone(), 1), (way.first.clone(), 1), (way.other.clone(), 3), (way.first.clone(), 3)]
             for step in steps {
                 write_at("$SHOWS_HOME/src/a.ts", way.text.replace("BODY", step.0))?
                 let _ = project.build_with(cmd, mut held)?
-                assert std.text.join(held.faceless, "\n") == ""
-                assert held.anew == step.1
+                let told = std.text.join(held.told, "\n--\n")
+                held.told = []
+                if held.anew != step.1 || held.faceless.len() > 0 { wrong.push("${way.text}\n${step.0}\n${held.anew} files, not ${step.1} ${std.text.join(held.faceless, "\n")}\nbefore\n$last\nafter\n$told") }
+                last = move told
                 let left = [std.sys.Fs.read_text("$SHOWS_HOME/out/$name.luau")? for name in ["a", "b", "c"]]
                 let anew = project.Held { given: .Some(shared.clone()) }
                 let _ = project.build_with(cmd, mut anew)?
@@ -57,4 +61,5 @@ test "an edit in a body reaches nobody while the types that the file shows stay 
             }
         }
     }
+    assert std.text.join(wrong, "\n====\n") == ""
 }
