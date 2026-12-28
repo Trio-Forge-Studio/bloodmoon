@@ -1,9 +1,9 @@
 # Contributing to Bloodmoon
 
-Bloodmoon is right when it does what stock roblox-ts does: `roblox-ts@next`, pinned to
-3.0.0-dev-d850993, with TypeScript 5.9.3. That means the same Luau byte for byte, and the
-same programs refused. When in doubt, roblox-ts decides: read its source in
-`oracle/roblox-ts/src/TSTransformer`, and ask it through the scripts in `oracle/`.
+Bloodmoon is right when the Luau does what the TypeScript does as JavaScript, but for the
+[list of differences](docs/differences.md), and when it allows the programs that TypeScript allows.
+"What is right" in [AGENTS.md](AGENTS.md) says it in full, and what waits for a later
+version that may break code. The scripts in `oracle/` ask roblox-ts, from which Bloodmoon began.
 
 Read [AGENTS.md](AGENTS.md) before you start. Its rules apply to everyone who works on the
 compiler, people and agents alike. [docs/architecture.md](docs/architecture.md) explains how
@@ -11,8 +11,8 @@ the compiler is built.
 
 ## Reporting a problem
 
-Open an issue with the smallest TypeScript that shows it, what roblox-ts writes or says, and
-what Bloodmoon writes or says. `node oracle/diagnose.mjs FILE.ts` prints what roblox-ts says
+Open an issue with the smallest TypeScript that shows it, what it should do or say, and what
+Bloodmoon does or says. `node oracle/diagnose.mjs FILE.ts` prints what TypeScript and roblox-ts say
 of a file. Report security problems as [SECURITY.md](SECURITY.md) says instead.
 
 We read everything, but make no promise on how fast we answer.

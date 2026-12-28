@@ -13,6 +13,7 @@ const MOST_UNREAD: u64 = 268435456
 
 const AT_DOOR: u64 = 0
 pub const NEWS: std.sys.Token = std.sys.Token { raw: 1 }
+const AT_OTHER_DOOR: u64 = 2
 
 /// Someone connected. A `std.os.Fd` can only be held by one place, so here is its number.
 priv struct Caller {
@@ -39,7 +40,7 @@ priv struct Door {
     hosts: Hosts
     /// By the number that the system names them with.
     callers: Map<u64, Caller>
-    next: u64 = 2
+    next: u64 = 3
     swept: u64 = 0
 }
 
@@ -48,6 +49,7 @@ priv struct Door {
 pub fn keep_door(mut poll: std.sys.Poller, bell: std.sys.Waker, at: std.os.Fd, hosts: Hosts, handed: std.sync.Shared<std.sync.Mutex<Handed>>, shown: std.sync.Mutex<Shown>) needs { std.sys.Fs, std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Net.set_nonblocking(at, true)?
     std.sys.Poll.register(mut poll, at.borrow().raw_fd(), std.sys.Token { raw: AT_DOOR }, std.sys.Interest.of(.Readable))?
+    let other = open_other(mut poll, hosts)
     let d = Door { hosts: hosts.clone(), callers: Map.new() }
     let ready: Vec<std.sys.PollEvent> = []
     let why = loop {
@@ -57,6 +59,12 @@ pub fn keep_door(mut poll: std.sys.Poller, bell: std.sys.Waker, at: std.os.Fd, h
         for e in ready {
             if e.token.raw == AT_DOOR {
                 d.let_in(mut poll, at)
+            } else if e.token.raw == AT_OTHER_DOOR {
+                if other is .Some(raw) {
+                    let fd = std.os.from_raw(raw)
+                    d.let_in(mut poll, fd)
+                    let _ = std.os.into_raw(move fd)
+                }
             } else if e.token.raw == NEWS.raw {
                 // What is wrong with it is said by who hears of it from the system.
                 if handed.with_mutex({ mut h => h.is_ready() }) { let _ = changed(.Some([]), handed, shown, bell) }
@@ -67,7 +75,24 @@ pub fn keep_door(mut poll: std.sys.Poller, bell: std.sys.Waker, at: std.os.Fd, h
         }
         d.sweep(mut poll, shown)
     }
+    if other is .Some(raw) { std.sys.Net.close_quiet(std.os.from_raw(raw)) }
     fail why
+}
+
+/// Opens `::1` too where `127.0.0.1` is served: `localhost` is both, and Studio on Windows asks there first and waits 200 ms before it takes
+/// the other. Answers its number, or none where this machine has no `::1` or another program has the port there.
+priv fn open_other(mut poll: std.sys.Poller, hosts: Hosts) -> Option<i32> needs { std.sys.Poll, std.sys.Net } {
+    let .V4(ip) = hosts.address else { return .None }
+    if ip.bits() != std.sys.Ipv4Addr.LOCALHOST.bits() { return .None }
+    let got = try std.sys.Net.listen(std.sys.SocketAddr.localhost_v6(hosts.port), std.sys.ListenOptions {})
+    let .Ok(fd) = move got else { return .None }
+    let raw = std.os.into_raw(move fd)
+    let door = std.os.from_raw(raw)
+    let is_set = (try std.sys.Net.set_nonblocking(door, true)).is_ok()
+    let _ = std.os.into_raw(move door)
+    if is_set && (try std.sys.Poll.register(mut poll, raw, std.sys.Token { raw: AT_OTHER_DOOR }, std.sys.Interest.of(.Readable))).is_ok() { return .Some(raw) }
+    std.sys.Net.close_quiet(std.os.from_raw(raw))
+    .None
 }
 
 priv fn Door.let_in(mut d: Door, mut poll: std.sys.Poller, at: std.os.Fd) needs { std.sys.Poll, std.sys.Net, std.sys.Clock } {
