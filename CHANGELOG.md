@@ -45,6 +45,9 @@
 
 #### Types and errors
 
+- **A function that gives several values could lose all but the first**, when its type is an interface of a package that extends `LuaTuple`, such as
+  `interface Row extends LuaTuple<[number, string]> {}`. `const row = read()` kept the first value in place of a table of both, without an error.
+  The same could happen with such an interface in another file of your game, when the build used several cores.
 - An object to the right of `??` or `||` may hold more than you take out of it, where you assign to variables that exist:
   `({ n } = load() ?? { n: 1, more: 2 })`. It was refused with TS2353, and a function in it could be refused with TS7006.
 
