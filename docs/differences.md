@@ -58,6 +58,7 @@ With an error in the game:
 | `const-enum-value` | A method called on a member of a `const enum` | `miscompiled_enums`, `enums_more` |
 | `macro-behind-cast` | `typeIs`, `typeOf` and `identity` behind a cast | `miscompiled_macros`, `fuzz_casts` |
 | `exported-too-early` | A name that is exported before it has a value | `miscompiled_namespaces` |
+| `yield-star` | `yield*` over anything but a generator: a list, a set, a map, a string, an `IterableFunction`, and a class or an object with a `[Symbol.iterator]` of its own. A list, a set or a string that is written after the `yield*` itself keeps the file from loading | `yield_star` |
 | `type-only-namespace` | `import T = N.T`, where `N` has only types | `miscompiled_type_alias` |
 | `function-properties` | A function with properties, `f.held = 1` | `miscompiled_function_properties`, `added_assertions`, `classes_and_functions`, `expando`, `late_expando`, `namespaces_function_props` |
 | `spread-of-no-table` | `{ ...(a \|\| b) }` where the value is a number, a text or `true` | `miscompiled_spread`, `fuzz_wanted` |
