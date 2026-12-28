@@ -142,22 +142,13 @@ const kinds = {
 };
 
 // What nothing names changes what is known of what the first file shows, or does not, wherever it stands.
-const EFFECTS = [
-	"true",
-	"delete box.v",
-	"(box.v = undefined)",
-	"(box.v = 1)",
-	'(y = "")',
-	"(y = 2)",
-	"y++",
-	'([y] = [""])',
-	'({ v: y } = { v: "" })',
-	'list.push("")',
-	'list.unshift("")',
-	"(isText(z), 1)",
-	'((): number => { y = ""; return 1; })()',
-	"(true || delete box.v)",
-];
+/** By what is shown: what has a part in its type, and what has none. */
+const EFFECTS = {
+	"box.v": ["true", "delete box.v", "(true || delete box.v)", "(box.v = undefined)"],
+	y: ["true", '(y = "")', "(y = 2)", "y++", '([y] = [""])', '({ v: y } = { v: "" })', '((): number => { y = ""; return 1; })()', "delete box.v"],
+	"list[0]": ["true", 'list.push("")', 'list.unshift("")', "list.push(2)", '(y = "")'],
+	z: ["true", "(isText(z), 1)", "isText(z)", "(z, 1)"],
+};
 const PLACES = [
 	it => `const ignored = ${it};`,
 	it => `const ignored = [1, ${it}];`,
@@ -168,11 +159,11 @@ const PLACES = [
 	it => `const own = (): unknown => ${it};`,
 	it => `function own(): void { print(${it}); }`,
 ];
-const effects = ["box.v", "y", "list[0]", "z"].map(value => ({
+const effects = Object.entries(EFFECTS).map(([value, all]) => ({
 	title: `an effect in what nobody uses, before ${value}`,
 	passes: 'import { shown } from "./shown";\nexport const passes = () => shown;\n',
 	asks,
-	texts: ["", ...PLACES.flatMap(place => EFFECTS.map(place))].map(
+	texts: ["", ...PLACES.flatMap(place => all.map(place))].map(
 		line =>
 			`declare const z: string | number;\nfunction isText(x: unknown): asserts x is string {}\nconst box: { v?: number } = { v: 0 };\nlet y: string | number = 1;\nconst list = [];\nlist.push(1);\n${line}\nexport const shown = ${value};\n`,
 	),
@@ -194,6 +185,62 @@ const names = [
 	texts: DECLARED.flatMap(own => WRITTEN.flatMap(write => [`${own} ${write}`, `{ ${own} ${write} }`, `{ ${own} } ${write}`])).map(
 		body => `let x = 1 as number | undefined;\nconst ok = x !== undefined;\nconst y = ok ? x : 0;\nexport const shown = (n: number) => y;\n${from(body)}\n`,
 	),
+}));
+
+// A body stands wherever one can, gives one type or another, and the third file asks whether what comes of it holds.
+const HELPERS =
+	"declare function give<T>(it: () => T): T;\ndeclare function keep<T>(it: T): T;\ndeclare function base<T>(it: () => T): new () => { m(): T };\ndeclare function curried<S>(): <T>(it: () => T) => { m: T; of: S };\ndeclare function calls(it: () => unknown): number;\n";
+const HOLDERS = [
+	["export default function () { BODY }", "shown()"],
+	["export default function shown() { BODY }", "shown()"],
+	["export function shown() { BODY }", "shown()"],
+	["export const shown = () => { BODY };", "shown()"],
+	["export const shown = function () { BODY };", "shown()"],
+	["export const shown = <T>(it: T) => { BODY };", "shown(1)"],
+	["export function shown() { return () => { BODY }; }", "shown()()"],
+	["function own() { BODY }\nexport { own as shown };", "shown()"],
+	["function own() { BODY }\nexport const shown = own();", "shown"],
+	["function own() { BODY }\nexport type Given = ReturnType<typeof own>;\nexport const shown = undefined! as { it: Given };", "shown.it"],
+	["export const { shown } = { shown: () => { BODY } };", "shown()"],
+	["export const [, shown] = [1, () => { BODY }] as const;", "shown()"],
+	["export const shown = { m() { BODY } };", "shown.m()"],
+	["export const shown = { of: [{ m: () => { BODY } }] };", "shown.of[0].m()"],
+	["export const shown = { m: give(() => { BODY }) };", "shown.m"],
+	["export const shown = give(() => { BODY });", "shown"],
+	["export const shown = give(() => () => { BODY })();", "shown"],
+	["export const shown = calls(() => { BODY });", "shown"],
+	["export const shown = curried<string>()(() => { BODY });", "shown.m"],
+	["export const shown: () => unknown = () => { BODY };", "shown()"],
+	["export const shown = (() => { BODY }) as () => 0 | \"\";", "shown()"],
+	["export const shown = (() => { BODY }) satisfies () => unknown;", "shown()"],
+	["export const shown = os.clock() > 1 ? () => { BODY } : () => 1;", "shown()"],
+	["export class shown { m() { BODY } }", "new shown().m()"],
+	["export class shown { static m() { BODY } }", "shown.m()"],
+	["export class shown { m = () => { BODY }; }", "new shown().m()"],
+	["export class shown { m = give(() => { BODY }); }", "new shown().m"],
+	["export class shown { private m() { BODY } of() { return this.m(); } }", "new shown().of()"],
+	["export class shown extends base(() => { BODY }) {}", "new shown().m()"],
+	["class Own { m() { BODY } }\nexport class shown extends Own {}", "new shown().m()"],
+	["class Own { m() { BODY } }\nexport const shown = new Own();", "shown.m()"],
+	["class Own<T> { m() { BODY } of?: T; }\nexport const shown = new Own<string>();", "shown.m()"],
+	["export default class { m() { BODY } }", "new shown().m()"],
+	["export const shown = class { m() { BODY } };", "new shown().m()"],
+	["export const shown = class { static m() { BODY } };", "shown.m()"],
+	["export const shown = class extends base(() => { BODY }) {};", "new shown().m()"],
+	["export const shown = keep(class { m() { BODY } });", "new shown().m()"],
+	["export const shown = new (class { m() { BODY } })();", "shown.m()"],
+	["export const shown = new (class { m() { BODY } })().m();", "shown"],
+	["export const shown = give(() => class { m() { BODY } });", "new shown().m()"],
+	["export const shown = keep({ m: keep(() => { BODY }) });", "shown.m()"],
+	["export namespace shown { export function m() { BODY } }", "shown.m()"],
+	["export function shown(n: string): string;\nexport function shown(n: number): number;\nexport function shown(n: unknown): never { return n as never; }\nexport const own = () => { BODY };", "shown(1)"],
+];
+const TYPED = ["return 0;", "return 1;", "print(1); return 0;", 'return "";', 'print(1); return "";', "return undefined as number | undefined;", 'return undefined! as "" | 0;', "return {};", "const own = 0; return own;"];
+const places = HOLDERS.map(([holder, asked]) => ({
+	title: `another type of ${holder.replaceAll("\n", " ")}`,
+	passes: "export {};\n",
+	asks: `import ${/^export default/m.test(holder) ? "shown" : "{ shown }"} from "./shown";\nexport const asked = ${asked} ? 1 : 2;\n`,
+	texts: TYPED.map(body => `${HELPERS}${holder.replace("BODY", () => body)}\n`),
 }));
 
 // Private members that only other files read, one of them or both.
@@ -230,8 +277,8 @@ const filesOf = kind => ({
 		]);
 	}),
 });
-/** The kinds, by family: each of these comes as often as the others. */
-const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, privates].map(all => all.map(filesOf));
+/** The kinds, by family. One with several kinds comes up to four times as often. */
+const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, places, privates].map(all => all.map(filesOf));
 
 /**
  * Another text of the kind that `all` has, or one of any kind: what it is, and its files. What private members hang on is asked
@@ -241,7 +288,8 @@ export function another(all, pick, isNew) {
 	const stands = text => [...text].every(([f, t]) => all.get(f) === t);
 	const now = isNew ? undefined : families.flat().find(one => one.texts.some(stands));
 	const isAsked = /"noUnusedLocals"\s*:\s*true/.test(all.get("tsconfig.json") ?? "");
-	const kind = now ?? pick(pick(families.filter(one => !one[0].needs).concat(isAsked ? Array(families.length - 1).fill(families[families.length - 1]) : [])));
+	const often = families.filter(one => !one[0].needs).flatMap(one => Array(Math.min(one.length, 4)).fill(one));
+	const kind = now ?? pick(pick(isAsked ? often.concat(Array(often.length).fill(families.at(-1))) : often));
 	const text = pick(kind.texts.filter(one => !stands(one)));
 	const files = [...text].filter(([f, t]) => all.get(f) !== t);
 	return [`${kind.title}: ${files.map(([f, t]) => `${f} is ${t}`).join("")}`, files];
