@@ -69,8 +69,8 @@ checker says it where it first came upon that. So when anything is wrong,
 the first group's checker goes on alone through every file, in the order one core has. Projects
 with `declaration` are not split yet.
 
-The groups follow from the files alone, never from how busy the machine is. `Options.groups` has the
-rule, the same on every system: one to three, by the size of the program in nodes of the tree, but
+How many groups there are follows from the files alone, never from how busy the machine is. `Options.groups` has the
+rule, the same on every system: one, two or four, by the size of the program in nodes of the tree, but
 no more than the cores the process may use (`Tasks.width`, which knows of affinity and quotas).
 `--cores N` makes N groups of any program. A change that reaches less than two thirds of a
 program is checked by one checker, which only reads those files (`Options.takes_all`).
@@ -78,6 +78,12 @@ program is checked by one checker, which only reads those files (`Options.takes_
 with random mistakes in it. `node golden/cores-refused.mjs EXE` holds that the refused cases are
 told the same way. Run both when you make the lowering or the checker remember something new from
 one file to the next.
+
+Each group begins with a run of files that follow each other. One that is done takes the last file of the run with most
+left (`project/taking.blood`), so who checks what hangs on the clock, and what comes out must not. The first two groups share
+a run and work on it from both ends. So the first has always seen the files from the beginning on without a gap, and when something is wrong
+it goes on from there. A build notes who had which file: after one that came out wrong, `--deal again` gives every
+group the same files in the same order. It needs the files as they were, and `node_modules/.cache/bloodmoon`.
 
 `node golden/dealt.mjs EXE` looks for the same in more ways: it deals the files of the fixtures, of
 roblox-ts's tests and of the refused cases to two, three or four groups at random, with `--deal SEED`, an

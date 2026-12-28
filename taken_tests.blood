@@ -1,0 +1,69 @@
+namespace bloodmoon
+
+/// Which files each group had, as the last build noted it.
+priv fn groups_noted() -> Vec<str> needs { std.sys.Fs } {
+    let held = project.Held {}
+    if project.pasts_path(["-p", HOME.clone()], "/work") is .Some(path) { held.load(path, "me") }
+    for config in held.pasts.keys_view().to_vec() {
+        if held.pasts.get_view(config) is .Some(past) { return past.groups.clone() }
+    }
+    []
+}
+
+priv fn build_with(words: Vec<str>, shared: syntax.Ast) -> project.Said needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let args: Vec<str> = ["-p", HOME.clone()]
+    for w in words { args.push(w.clone()) }
+    project.build_again(args, "/work", .Plain, .Some("me"), .Some(shared.clone()))
+}
+
+test "a build notes which group had which file, and --deal again gives each the same" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        for n in 0..12 { write_at("$HOME/src/f$n.ts", "import { a } from \"./a\";\nexport const it: number | string = a + $n;\nprint(it);\n")? }
+        assert build_with(["--deal", "again"], shared).text.contains("--deal again needs")
+        let first = build_with(["--cores", "3"], shared)
+        assert first.is_ok && first.text == ""
+        let groups = groups_noted()
+        assert groups.len() == 3
+        let made = listing("$HOME/out")?
+        let again = build_with(["--deal", "again"], shared)
+        assert again.is_ok && again.text == ""
+        assert groups_noted() == groups
+        assert listing("$HOME/out")? == made
+        // And as often as one asks.
+        let more = build_with(["--deal", "again", "--verbose"], shared)
+        assert more.is_ok && !more.text.contains("nothing has changed")
+        // A build of one file leaves the note as it is.
+        write_at("$HOME/src/f3.ts", "export const it = 3;\n")?
+        assert build_with([], shared).is_ok
+        assert groups_noted() == groups
+        // Without one of the files it says nothing.
+        std.sys.Fs.remove("$HOME/src/f4.ts")?
+        assert build_with(["--deal", "again"], shared).text.contains("--deal again needs")
+    }
+}
+
+/// What a build on `cores` cores says when the files `wrong` of ten have an error each.
+priv fn said_with(wrong: Vec<u64>, cores: str, shared: syntax.Ast) -> str needs { std.tasks.Tasks } fails { std.sys.IoError } {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed } {
+        lay()?
+        for n in 0..10 {
+            let kind = if wrong.contains(n) { "string" } else { "number | string" }
+            write_at("$HOME/src/f$n.ts", "import { a } from \"./a\";\nexport const it: $kind = a + $n;\nprint(it);\n")?
+        }
+        project.build_again(["-p", HOME.clone(), "--cores", cores.clone()], "/work", .Plain, .None, .Some(shared.clone())).text
+    }
+}
+
+// Where the first two groups meet hangs on the clock. With an error in each file and the next one in turn, one is on each side of it.
+test "errors are told as on one core, wherever they are" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.tasks.PoolTasks } {
+        for n in 0..9 {
+            let one = said_with([n, n + 1], "1", shared)?
+            assert one.contains("f$n.ts") && one.contains("f${n + 1}.ts")
+            for cores in ["2", "4"] { assert said_with([n, n + 1], cores, shared)? == one }
+        }
+    }
+}

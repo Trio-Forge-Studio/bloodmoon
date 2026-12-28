@@ -22,10 +22,14 @@ pub struct Worked {
     pub files: Vec<Lowered> = []
     /// What all of them noted, and what is still known of files that stay.
     pub pairs: Set<(str, str)> = Set.new()
+    /// Which files each group had, as [[noted]] has them, or nothing when there were none. Until they come together: by group.
+    pub groups: Vec<str> = []
+    had: Vec<(u64, Vec<u64>)> = []
 }
 
 priv fn Worked.join(mut w: Worked, move more: Worked) {
     w.files.append_move(std.mem.take(mut more.files))
+    w.had.append_move(std.mem.take(mut more.had))
     join_pairs(mut w.pairs, more.pairs)
 }
 
@@ -38,17 +42,17 @@ pub struct Lowered {
     pub warnings: Vec<check.Diag>
 }
 
-/// From how many nodes of its own a program is checked in two groups, and in three. Below each, one
-/// group more costs more than it saves. A fourth saved 3 % of the time on a large program, for 7 %
-/// more CPU and 5 % more memory.
-const SIZES: [u64; 2] = [12000, 40000]
+/// From how many nodes of its own a program is checked in how many groups. Below each, more groups cost
+/// more than they save. A fourth pays since groups take files from each other: before, it saved 3 % of the
+/// time on a large program.
+const SIZES: [(u64, u64); 2] = [(12000, 2), (40000, 4)]
 
 /// How many groups to check a program of `size` nodes in, unless the command line says how many. No
 /// more than the `width` cores this process may use: another group would only wait for one of them.
 pub fn Options.groups(o: Options, size: u64, width: u64) -> u64 {
     if o.cores > 0 { return o.hands() }
     let count: u64 = 1
-    for least in SIZES { if size >= least { count += 1 } }
+    for step in SIZES { if size >= step.0 { count = step.1 } }
     std.num.min(count, width)
 }
 
@@ -72,7 +76,12 @@ priv struct Signals {
 /// What every task reads.
 priv struct Job {
     router: Router
+    /// The files each group begins with.
     groups: Vec<Vec<u64>>
+    /// Whether a group that is done with those goes on with files of others.
+    takes: bool
+    /// All files to check, in the order one checker would.
+    files: Vec<u64>
     /// The files to lower, in order.
     order: Vec<u64>
     options: Options
@@ -90,8 +99,8 @@ pub fn checked_in_turn(a: syntax.Ast, order: Vec<u64>) -> Vec<u64> {
     out
 }
 
-/// Splits `files` of `a` into groups that follow each other. It hangs on the options, the program and
-/// how many cores there are alone, so that a build can be repeated.
+/// Splits `files` of `a` into groups that follow each other, with which they begin. It hangs on the options,
+/// the program and how many cores there are alone.
 priv fn split(a: syntax.Ast, files: Vec<u64>, options: Options, width: u64) -> Vec<Vec<u64>> {
     [[files[k] for k in part] for part in shares([a.files[i].text.len() for i in files], groups_for(a, files, options, width))]
 }
@@ -103,52 +112,64 @@ pub fn groups_for(a: syntax.Ast, files: Vec<u64>, options: Options, width: u64) 
     options.groups(nodes, width)
 }
 
-/// Which of `sizes`, in characters, go into each of `count` groups. By nodes of the tree, three groups
-/// took an eighth longer on a large program. The first group gets nine tenths of a fair share: with
-/// eight tenths or a whole one, four groups took longer on it.
+/// Which of `sizes`, in characters, go into each of `count` groups to begin with. By nodes of the tree, three groups
+/// took an eighth longer on a large program. The first two share a run, which stands with the first of them; see [[Run]].
 priv fn shares(sizes: Vec<u64>, count: u64) -> Vec<Vec<u64>> {
     let all: u64 = 0
     for n in sizes { all += n }
-    let first = if count == 1 { all } else { all * 9 / (count * 10) }
-    let out: Vec<Vec<u64>> = [[]]
+    let count_of_runs = if count > 2 { count - 1 } else { 1 }
+    let first = if count > 2 { all * 2 / count } else { all }
+    let runs: Vec<Vec<u64>> = [[]]
     let sum: u64 = 0
     for i in 0..sizes.len() {
-        let made = out.len()
-        // Where the groups so far should end.
-        let end = if made < count { first + (all - first) * (made - 1) / (count - 1) } else { all }
-        if made < count && sum >= end && out[made - 1].len() > 0 { out.push([]) }
-        out[out.len() - 1].push(i)
+        let made = runs.len()
+        // Where the runs so far should end.
+        let end = if made < count_of_runs { first + (all - first) * (made - 1) / (count_of_runs - 1) } else { all }
+        if made < count_of_runs && sum >= end && runs[made - 1].len() > 0 { runs.push([]) }
+        runs[runs.len() - 1].push(i)
         sum += sizes[i]
+    }
+    if count == 1 || sizes.len() < 2 { return move runs }
+    let out: Vec<Vec<u64>> = []
+    for n in 0..runs.len() {
+        out.push(runs[n].clone())
+        if n == 0 { out.push([]) }
     }
     out
 }
 
 priv fn size_of(a: syntax.Ast, i: u64) -> u64 { (a.files[i].root - a.files[i].first + 1).to_u64() }
 
-/// Checks `p` in groups, and lowers the files in `order`. `None` when it is not to be split.
-pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, w: Stopwatch) -> Option<Grouped> needs { std.tasks.Tasks, std.sys.Clock } {
+/// Checks `p` in groups, and lowers the files in `order`. `None` when it is not to be split. With `--deal again`, `again`
+/// has the groups of the last build.
+pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, again: Vec<str>, w: Stopwatch) -> Option<Grouped> needs { std.tasks.Tasks, std.sys.Clock } {
     // A file with syntax errors is wrong already, and dealing shows as much there as elsewhere.
     let width = std.tasks.Tasks.width()
     if width == 1 || p.ast.problems.len() > 0 && options.deal == 0 { return .None }
     let files = checked_in_turn(p.ast, order)
-    let groups = if options.deal > 0 { dealt(files, options.hands(), options.deal) } else { split(p.ast, files, options, width) }
+    let groups = if options.deals_again {
+        let .Some(those) = dealt_again(again, files) else { return .None }
+        those
+    } else if options.deal > 0 { dealt(files, options.hands(), options.deal) } else { split(p.ast, files, options, width) }
     if groups.len() < 2 { return .None }
     let c = check.start(p.ast)
     c.t.turned = options.deal > 0
     // Every group would have a copy.
     c.b.forget_files()
     let s = Signals { is_wrong: std.sync.Atomic.new(p.ast.problems.len() > 0), others: std.sync.Latch.new(groups.len() - 1) }
-    let job = Job { router: router.clone(), groups: move groups, order: order.clone(), options: options.clone() }
-    let out = first_of(p, job, move c, s, w)
+    let job = Job { router: router.clone(), groups: move groups, takes: options.deal == 0 && !options.deals_again, files: move files, order: order.clone(), options: options.clone() }
+    let runs = std.sync.Mutex.new(runs_of(p.ast, job.groups))
+    let out = first_of(p, job, runs, move c, s, w)
+    let _ = std.sync.Mutex.into_inner(move runs)
     .Some(move out)
 }
 
 /// Works on the first group, while tasks work on the others.
-priv fn first_of(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwatch) -> Grouped needs { std.tasks.Tasks, std.sys.Clock } {
+priv fn first_of(p: Program, job: Job, runs: std.sync.Mutex<Vec<Run>>, move c: check.Checker, s: Signals, w: Stopwatch) -> Grouped needs { std.tasks.Tasks, std.sys.Clock } {
     let next = std.sync.Mutex.new(Option.Some(c.twin()))
     let out = scope {
-        let rest = fork { take_over(p, job, 1, next, s, w) }
-        let own = lead(p, job, move c, s, w)
+        let rest = fork { take_over(p, job, runs, 1, next, s, w) }
+        let own = lead(p, job, runs, move c, s, w)
         let more = std.tasks.Task.join_ok(move rest)
         match move own {
             .Done(made) => if s.is_wrong.load(.Acquire) { Grouped.Anew } else { in_order(job, move made, move more) }
@@ -168,53 +189,55 @@ priv fn in_order(job: Job, move made: Worked, move more: Worked) -> Grouped {
         let .Some(n) = at.lookup(i) else { return .Anew }
         out.push(std.mem.replace(mut made.files[n], Lowered { file: i, text: "", diags: [], warnings: [] }))
     }
-    .Done(Worked { files: move out, pairs: std.mem.replace(mut made.pairs, Set.new()) })
+    let had: Vec<Vec<u64>> = [[] for _ in job.groups]
+    for h in made.had { had[h.0] = h.1.clone() }
+    .Done(Worked { files: move out, pairs: std.mem.replace(mut made.pairs, Set.new()), groups: noted(had, job.files) })
 }
 
 /// Checks and lowers the first group, or checks everything once something is wrong.
-priv fn lead(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwatch) -> Grouped needs { std.sys.Clock } {
-    let own = job.groups[0].clone()
-    let all = checked_in_turn(p.ast, job.order)
-    // How many files of `all` are done.
-    let next: u64 = 0
-    for i in own {
+priv fn lead(p: Program, job: Job, runs: std.sync.Mutex<Vec<Run>>, move c: check.Checker, s: Signals, w: Stopwatch) -> Grouped needs { std.sys.Clock } {
+    // These are always the first of all; see [[Run]].
+    let own: Vec<u64> = []
+    loop {
+        let next = runs.with { mut all => next_file(p.ast, job.groups, mut all, 0, false) }
+        let .Some(i) = next else { break }
         let from = w.now()
         c.check_file(p.ast, i)
         w.stop(i, from)
-        next += 1
+        own.push(i)
         if s.is_wrong.load(.Acquire) { break }
     }
     if finds(p, c) { s.is_wrong.store(true, .Release) } else if !s.is_wrong.load(.Acquire) { s.others.wait() }
     if s.is_wrong.load(.Acquire) {
-        for i in all[next..] {
+        for i in job.files[own.len()..] {
             let from = w.now()
             c.check_file(p.ast, i)
             w.stop(i, from)
         }
-        c.complete(p.ast, all)
+        c.complete(p.ast, job.files)
         return .Checked(move c)
     }
     c.complete(p.ast, own)
-    if is_faulty(p, job, c, 0) {
+    if is_faulty(p, job, c, 0, own) {
         s.is_wrong.store(true, .Release)
         return .Anew
     }
-    .Done(lower_all(p, job, 0, move c, s, w))
+    .Done(lower_all(p, job, 0, own, move c, s, w))
 }
 
 /// Works on the groups from `at` on. A task cannot be given a checker, only find one in `held`.
-priv fn take_over(p: Program, job: Job, at: u64, held: std.sync.Mutex<Option<check.Checker>>, s: Signals, w: Stopwatch) -> Worked needs { std.tasks.Tasks, std.sys.Clock } {
+priv fn take_over(p: Program, job: Job, runs: std.sync.Mutex<Vec<Run>>, at: u64, held: std.sync.Mutex<Option<check.Checker>>, s: Signals, w: Stopwatch) -> Worked needs { std.tasks.Tasks, std.sys.Clock } {
     let .Some(c) = held.with { mut h => std.mem.replace(mut h, .None) } else { return Worked {} }
-    follow_all(p, job, at, move c, s, w)
+    follow_all(p, job, runs, at, move c, s, w)
 }
 
 /// Works on the group at `at` itself, and leaves those after it to other tasks.
-priv fn follow_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Worked needs { std.tasks.Tasks, std.sys.Clock } {
-    if at + 1 == job.groups.len() { return follow(p, job, at, move c, s, w) }
+priv fn follow_all(p: Program, job: Job, runs: std.sync.Mutex<Vec<Run>>, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Worked needs { std.tasks.Tasks, std.sys.Clock } {
+    if at + 1 == job.groups.len() { return follow(p, job, runs, at, move c, s, w) }
     let next = std.sync.Mutex.new(Option.Some(c.twin()))
     let out = scope {
-        let rest = fork { take_over(p, job, at + 1, next, s, w) }
-        let out = follow(p, job, at, move c, s, w)
+        let rest = fork { take_over(p, job, runs, at + 1, next, s, w) }
+        let out = follow(p, job, runs, at, move c, s, w)
         out.join(std.tasks.Task.join_ok(move rest))
         out
     }
@@ -222,31 +245,37 @@ priv fn follow_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Sign
     out
 }
 
-/// Checks and lowers the group at `at`, unless something is wrong.
-priv fn follow(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Worked needs { std.sys.Clock } {
-    let stops = for i in job.groups[at] {
-        if s.is_wrong.load(.Acquire) { break true }
+/// Checks and lowers the group at `at`, and files of others when it is done, unless something is wrong.
+priv fn follow(p: Program, job: Job, runs: std.sync.Mutex<Vec<Run>>, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Worked needs { std.sys.Clock } {
+    let own: Vec<u64> = []
+    let stops = false
+    loop {
+        if s.is_wrong.load(.Acquire) {
+            stops = true
+            break
+        }
+        let next = runs.with { mut all => next_file(p.ast, job.groups, mut all, at, job.takes) }
+        let .Some(i) = next else { break }
         let from = w.now()
         c.check_file(p.ast, i)
         w.stop(i, from)
-    } else {
-        false
+        own.push(i)
     }
     if !stops {
-        if !finds(p, c) { c.complete(p.ast, job.groups[at]) }
-        if is_faulty(p, job, c, at) {
+        if !finds(p, c) { c.complete(p.ast, own) }
+        if is_faulty(p, job, c, at, own) {
             s.is_wrong.store(true, .Release)
             stops = true
         }
     }
     s.others.count_down()
-    if stops { Worked {} } else { lower_all(p, job, at, move c, s, w) }
+    if stops { Worked {} } else { lower_all(p, job, at, own, move c, s, w) }
 }
 
-priv fn lower_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals, w: Stopwatch) -> Worked needs { std.sys.Clock } {
+priv fn lower_all(p: Program, job: Job, at: u64, had: Vec<u64>, move c: check.Checker, s: Signals, w: Stopwatch) -> Worked needs { std.sys.Clock } {
     let out: Vec<Lowered> = []
     let own: Set<u64> = Set.new()
-    for i in job.groups[at] { let _ = own.insert(i) }
+    for i in had { let _ = own.insert(i) }
     let targets = Targets {}
     for i in job.order {
         if !own.contains(i) { continue }
@@ -257,7 +286,7 @@ priv fn lower_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signa
         out.push(Lowered { file: i, text: done.code.clone(), diags: done.diags.clone(), warnings: done.warnings.clone() })
         c = move done.checker
     }
-    Worked { files: move out, pairs: pairs_of(c, p.ast) }
+    Worked { files: move out, pairs: pairs_of(c, p.ast), had: [(at, had.clone())] }
 }
 
 /// Whether `c` found an error so far that no comment silences.
@@ -269,10 +298,10 @@ priv fn is_heard(p: Program, d: check.Diag) -> bool {
     report.before_lowering(p.ast, p.ast.file_of(d.node), [d.clone()], true).any { it => it.code != 2578 }
 }
 
-/// Whether the group at `at` leads to an error, now that `c` is done with it.
-priv fn is_faulty(p: Program, job: Job, c: check.Checker, at: u64) -> bool {
+/// Whether the group at `at`, which `had` those files, leads to an error, now that `c` is done with it.
+priv fn is_faulty(p: Program, job: Job, c: check.Checker, at: u64, had: Vec<u64>) -> bool {
     let own: Set<u64> = Set.new()
-    for i in job.groups[at] { let _ = own.insert(i) }
+    for i in had { let _ = own.insert(i) }
     // The first group speaks for the files of no group.
     for i in 0..p.ast.files.len() {
         if !own.contains(i) && (at > 0 || p.ast.files[i].origin == syntax.Origin.Module) { continue }
