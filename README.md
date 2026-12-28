@@ -106,6 +106,15 @@ build, then memory.
 - Random edits found two faults that tests of one build cannot: declaration maps lost when an output was built over (#419), and a stray file kept in a folder
   that the build itself had made (#433). Both came out once some builds began without their output.
 - Timing two programs in watch mode: the one that ran in that folder before starts from what it knew, so its peak memory is lower. Empty the cache of both first.
+- #746 and #762, Windows, new process, one leaf edited, 72 rounds each with the older program twice, means without the slowest and fastest fifth, 95 % intervals.
+  #746 (f09b51c7e to e64ff7dde) does not list every output folder again at the end to find the empty ones: small -1.7 ms (-2.3 to -1.1), medium -4.4 (-5.4 to -3.3).
+  #762 (9e4f535de to 3ce802a83) takes the folders, links and kinds of files that the look at the last build asks for on several cores, instead of asking for
+  them again one after the other: small 135.8 to 128.8 ms, -6.7 (-7.5 to -5.8), medium 192.8 to 180.2, -11.8 (-12.8 to -10.6), peak +0.4 MB. Nothing changed
+  and full builds as before. On one core, so on Linux as it comes, nothing changes. This is #444's way for a new process; that it gave nothing there was on another day's `main`.
+- Where it came from: with 2818cfe49 and clocks in it, finding the settings and folders took 18 ms of such an edit on medium, about 10.5 of them listing 307 folders in a row.
+- The first form of #762 made a name for every answer also when nothing had changed: +0.45 ms on medium for a build that does nothing. They are made only when a build follows.
+- Dropped: eight threads instead of four for that look, -2.5 ms on medium, under the bar.
+- One listing of a folder on Windows is 6 "other" operations in `GetProcessIoCounters`. Counting them shows a change of 1 folder where the clock shows nothing.
 
 ## Writing on Windows
 
@@ -144,6 +153,33 @@ build, then memory.
   | small with Flamework | 602, 89 | 575, 76 | 640, 88 | 592, 75 |
   | medium with Flamework | 1081, 120 | 992, 103 | 1164, 118 | 1087, 101 |
 
+- What a build knows and still asked the disk, Windows, `main` twice in each round, wall time:
+  - #627, what was written is noted without reading it back (8545cbca to 9058c0a2, 21 rounds, medians): full build of medium 476 to 442 ms, small 280 to 275.
+  - #639, the copy of the runtime library no longer ends the notes (9058c0a2 to a0e439a0, 42 rounds): full build of small -4.3 % (-4.9 to -3.5), medium -5.5 % (-6.6 to -4.2). Edits the same.
+  - #727, new output files written without a look at them first (b7cbb4001 to fd1c67187, 42 rounds): full build into an empty `out` small -7.1 ms (-9.1 to -5.1),
+    medium -24.7 (-30.5 to -19.9); into a full one no gain shown; an edit -2.0 % on both.
+- #741, up to eight writing threads instead of four (a452f62fd to 6e7a3a4cd): full build into an empty `out` small -5.0 ms (-9.1 to -2.1), medium -15.5 (-17.8 to -13.5), into a full
+  one -11.4 and -15.3, CPU and peak the same. The writing alone, 594 files: 29 ms with four threads, 16 with eight, 15 with twelve.
+- A full build into a full `out` is noisy: small looked slower twice (+5.3 and +3.2 ms) for a change that cannot matter there. With 120 rounds and the older program as a second
+  file it was -1.2 ms (-3.2 to +1.0), and the older program differed from its own copy by 3.1 ms. Look at the control before the result.
+- 0.1.0-alpha.9 against 0.1.0-alpha.8, both `@rofoundry/bloodmoon-win32-x64` from npm, usual cores, new process, random order, alpha.8 twice, nobody at the machine. Medians of wall
+  time and peak; the difference is of the means without the slowest and fastest fifth, with 95 % intervals. The control lay between -0.3 and +1.0 %, and its interval held 0 each time.
+  The Luau was the same. Leaf: `src/shared/util/ring-buffer.ts`; hub: the types of `src/shared/types/ids.ts`. FW is with Flamework:
+
+  | | small, 195 files | medium, 594 | small FW, 184 | medium FW, 583 |
+  |---|---|---|---|---|
+  | full, 42 rounds | 244 to 228 ms, 109 to 108 MB | 395 to 355, 139 to 138 | 464 to 444, 76 to 76 | 782 to 737, 103 to 102 |
+  | | -6.2 % (-6.8 to -5.6) | -10.0 (-10.9 to -8.9) | -4.3 (-5.1 to -3.5) | -5.4 (-6.3 to -3.8) |
+  | leaf, 60 rounds | 132 to 124, 54 to 54 | 189 to 177, 70 to 70 | 193 to 186, 59 to 59 | 284 to 272, 79 to 79 |
+  | | -6.0 (-6.5 to -5.5) | -6.5 (-7.0 to -6.1) | -3.8 (-4.2 to -3.4) | -4.3 (-4.8 to -3.8) |
+  | hub's type, 42 rounds | 270 to 223, 74 to 109 | 485 to 345, 100 to 140 | 469 to 408, 78 to 112 | 709 to 698, 146 to 146 |
+  | | -17.7 (-18.5 to -16.9) | -29.0 (-29.6 to -28.1) | -12.8 (-13.7 to -11.9) | -1.5 (-3.1 to +0.1) |
+  | nothing changed, 150 rounds | 21.6 to 20.6, 7 to 7 | 28.2 to 26.3, 8 to 8 | 22.9 to 22.0, 7 to 7 | 29.8 to 28.0, 8 to 8 |
+  | | -5.4 (-6.9 to -3.9) | -6.9 (-7.9 to -5.8) | -4.7 (-6.1 to -3.3) | -5.7 (-6.7 to -4.7) |
+
+- Why medium with Flamework gains nothing on the hub's type: alpha.8 took several cores there already (peak 105 MB on one core, 147 as it comes; in medium without Flamework 98 and 100). The
+  limit was nine tenths of the code, #737 made it two thirds, and the edit reaches 90 % of the files in both games. That one lay above the limit and the other below follows from the
+  peaks; the shares were not read out. About 270 to 300 of the 700 ms are "running transformers", on one core or several. With `--cores 1`, 30 rounds: 940 to 920 ms, -2.0 % (-3.0 to -1.0).
 - Against several threads on Linux, see "From the parser to the printer, and memory": there they gained nothing.
 
 ## Roblox's declarations
