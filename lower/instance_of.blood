@@ -9,9 +9,13 @@ pub fn Lower.instance_test(mut l: Lower, a: syntax.Ast, id: u32, right: u32, mov
 /// Whether a value of type `ty` may be something Roblox declares.
 priv fn Lower.is_roblox(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
     let seen: Set<u32> = Set.new()
-    l.is_roblox_by(a, ty, mut seen)
+    if l.is_roblox_by(a, ty, mut seen) { return true }
+    // Only now: in a circle one is left before the others are asked, which may lead to Roblox after all.
+    for one in seen { l.c.found_none("roblox", one, 0) }
+    false
 }
 
+/// `seen` holds the types this question went through.
 priv fn Lower.is_roblox_by(mut l: Lower, a: syntax.Ast, ty: u32, mut seen: Set<u32>) -> bool {
     if l.c.t.is_any(ty) || ty == check.UNKNOWN { return true }
     match l.c.t.kinds[ty].clone() {
@@ -29,13 +33,11 @@ priv fn Lower.is_roblox_by(mut l: Lower, a: syntax.Ast, ty: u32, mut seen: Set<u
             }
             if l.c.t.kinds[ty] is .ClassOf { .. } { return false }
             if l.c.knows_none("roblox", ty, 0) { return false }
-            let bases = l.c.bases.lookup(sym) ?? []
             // The bound of a type parameter that is a base may lead back here.
-            if bases.any({ b => l.c.t.is_open_base(b) }) && !seen.insert(ty) { return false }
-            for base in bases {
+            if !seen.insert(ty) { return false }
+            for base in l.c.bases.lookup(sym) ?? [] {
                 if l.is_roblox_by(a, base, mut seen) { return true }
             }
-            l.c.found_none("roblox", ty, 0)
             false
         }
         .Object(shape) => {
