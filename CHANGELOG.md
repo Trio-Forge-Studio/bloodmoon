@@ -20,6 +20,9 @@
   goes to stderr.
 - **In GitHub Actions, failed tests show beside your code.** `bloodmoon test` marks the line of each failure in the pull request, by itself:
   there is no option to set. GitHub shows the first ten.
+- **Tests can use data stores.** `DataStoreService` and `MemoryStoreService` now work in `bloodmoon test`, in memory and empty for each
+  file, so you can test code that saves without Studio. They keep to Roblox's documentation: what cannot be stored is an error, `GetAsync` has
+  its cache, requests have their limits. We could not compare them with Roblox's own.
 
 ### Fixed
 

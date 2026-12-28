@@ -27,6 +27,10 @@ local tweeninfo = require("@self/tweeninfo")
 local font = require("@self/font")
 local make_random = require("@self/random")
 local make_datetime = require("@self/datetime")
+local make_cloud = require("@self/cloud")
+local make_pages = require("@self/pages")
+local make_datastores = require("@self/datastore")
+local make_memorystores = require("@self/memorystore")
 
 export type Options = {
 	is_server: boolean,
@@ -40,6 +44,8 @@ export type Options = {
 	print: (kind: "print" | "warn" | "error", text: string) -> (),
 	-- The text that a tree has elsewhere: `build` says where in a tree.
 	text_at: ((where: any) -> string)?,
+	-- The stores, for worlds that are servers of one game. Without it a world has its own.
+	cloud: make_cloud.Cloud?,
 }
 
 export type World = {
@@ -165,6 +171,16 @@ return function(options: Options): World
 	})
 	make_spatial({ instances = instances })
 	make_reflection({ instances = instances })
+	local stores = {
+		instances = instances,
+		clock = clock,
+		cloud = options.cloud or make_cloud(),
+		pages = make_pages({ instances = instances }),
+		is_server = is_server,
+		player_count = players.count,
+	}
+	make_datastores(stores)
+	make_memorystores(stores)
 	datamodel = make_datamodel({ classes = classes, instances = instances })
 
 	local env: { [string]: any } = {}

@@ -56,7 +56,9 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `Players`, `Humanoid` | stand-in | No player until the test adds one; a client has `Player1`. A humanoid loses health and dies, see below, also in a world that is both server and client, though `IsRunning()` is false there. It never walks or heals |
 | `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called |
 | `TweenService` | stand-in | By the clock, before `PreAnimation`. Easing has Roblox's digits. Raise: `Bezier`, `Spring`, booleans and enums |
-| `DataStoreService`, `MemoryStoreService`, `MessagingService` | absent | A store in memory later, if asked: nobody's spec uses one |
+| `DataStoreService` | stand-in | In memory, empty for each spec file. See "Data stores" |
+| `MemoryStoreService` | stand-in | Hash maps and sorted maps. Queues and counters absent |
+| `MessagingService` | absent | |
 | Interface classes | stand-in | Properties only. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
 | Physics, `Raycast`, `GetPartsInPart`, `PathfindingService`, `Humanoid:MoveTo` | absent | |
 | `print`, `warn` | real | Go to the host; `typeof` and `type` know the stand-ins |
@@ -100,6 +102,36 @@ A world is a server, a client, or both (`is_server`, `is_client`). Both is what 
 the specs of the public projects run: `IsServer()` and `IsClient()` are both true, `IsRunning()` false, and a remote reaches its own
 computer. **It should be the default for specs.** On one side alone the other half of a remote raises in Roblox's words, `FireServer`
 goes nowhere, and `InvokeServer` waits for ever, which the runner names. What a remote brings before anybody listens is kept for the first.
+
+## Data stores
+
+From Roblox's documentation only: nothing was ever compared with Roblox, as a place that was never published has no data stores.
+`tests/roblox_store_tests.luau` has a test for each rule. What the servers of a game share is a *cloud* (`cloud.luau`), which several worlds can be given.
+
+**As documented**
+
+- Values are copied, both ways. A function, an instance or a value of Roblox's types is an error, also inside a table; so is a text that is not UTF-8. A
+  list with names in it loses the names, as in `JSONEncode`.
+- Names, scopes and keys have 50 characters at most, a value 4,194,304 as JSON; metadata 50 and 250, and 300 together.
+- `GetAsync` answers from a cache for 4 seconds, each object from its own. `UseCache = false` asks.
+- `UpdateAsync` reads, calls the function, and calls it again when the key was written in between. The function may not wait, and `nil` cancels.
+- User ids and metadata are gone when a write does not give them again.
+- The first write to a key in each hour keeps the version before it, for 30 days. `RemoveAsync` keeps it too.
+- A server may ask so many times a minute, more with each player. Above that a request waits for its turn, and is dropped when 30 wait.
+- In memory: 128 characters a key, 32 KB a value, 45 days at most, sort keys in the documented order.
+
+**Guessed, or our choice**
+
+- A request takes 0.1 s, `UpdateAsync` twice that. Roblox gives no number.
+- The budget comes back evenly, and a new server has the whole of a minute's. Roblox speaks of a larger one at the start.
+- A buffer counts as its length in base64.
+- What cannot be stored inside a table: Roblox says it is an error or becomes `nil`. Here it is always an error.
+- A version that is not there gives `nil`. Two ordered entries with the same value come in the order of their keys.
+- Further pages show what there was at the first request.
+- Texts of errors: Roblox's codes, and its words where they are published.
+
+**Not held to:** throughput for each key (25 MB read and 4 MB written a minute), the size of all that is stored, the budgets of the whole game, the quotas of
+`MemoryStoreService`. `SetRateLimitForRequestType`, `RemoveVersionAsync` and `OnUpdate` raise.
 
 ## The class database
 
