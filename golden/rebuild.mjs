@@ -95,7 +95,18 @@ function alike(f, a, b) {
 	}
 	return /\.luau?$/.test(f) && named(x, known[0]) === named(y, known[1]);
 }
-const plain = (dir, said) => slashes(said.replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
+/**
+ * What a build says, without the warning about moved lists. It compares with the output of the build before, which `runClean`
+ * takes away, so only one of the two can say it. With `--json` a warning is a message, or a line of one, in a list.
+ */
+function withoutMoved(said) {
+	const isOther = line => !/^warning bloodmoon: .* is given a list whose members have moved\./.test(line);
+	if (!said.includes("whose members have moved.")) return said;
+	if (!said.startsWith("[{")) return said.split("\n").filter(isOther).join("\n");
+	const left = JSON.parse(said).map(one => ({ ...one, message: one.message.split("\n").filter(isOther).join("\n") })).filter(one => one.message !== "");
+	return left.length === 0 ? "" : `${JSON.stringify(left)}\n`;
+}
+const plain = (dir, said) => slashes(withoutMoved(said).replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
 const run = (dir, words) => {
 	const done = spawnSync(exe, words, { cwd: dir, encoding: "utf8", env: { ...process.env, ...variables } });
 	return `${done.status}\n${plain(dir, `${done.stdout}${done.stderr}`)}`;
