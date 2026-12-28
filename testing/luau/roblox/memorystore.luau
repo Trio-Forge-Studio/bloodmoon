@@ -159,7 +159,8 @@ return function(parts: any)
 						local old = if before then stored.copy(before.value) else nil
 						local value, sort
 						if is_sorted then
-							value, sort = requests.transform("UpdateAsync", change, old, if before then before.sort else nil)
+							value, sort =
+								requests.transform("UpdateAsync", change, old, if before then before.sort else nil)
 						else
 							value = requests.transform("UpdateAsync", change, old)
 						end
@@ -255,7 +256,10 @@ return function(parts: any)
 					for at = if is_down then #all else 1, if is_down then 1 else #all, if is_down then -1 else 1 do
 						local item = all[at]
 						if #found < many and is_past(item, lower, true) and is_past(item, upper, false) then
-							table.insert(found, { key = item.key, value = stored.copy(item.value), sortKey = item.sort })
+							table.insert(
+								found,
+								{ key = item.key, value = stored.copy(item.value), sortKey = item.sort }
+							)
 						end
 					end
 					return found

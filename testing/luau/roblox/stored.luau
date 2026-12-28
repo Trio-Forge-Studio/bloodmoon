@@ -2,6 +2,7 @@
 -- Roblox's documentation, "Serialization" and "Data limits".
 
 local copy = require("./copy")
+local json = require("./json")
 local kind = require("./kind")
 
 local stored = {}
@@ -36,7 +37,7 @@ local function size_of_number(value: number): number
 		-- `{"m":null,"t":"numeric","v":"inf"}`, as HttpService writes it.
 		return if value == -math.huge then 35 else 34
 	end
-	return #tostring(value)
+	return #json.number(value)
 end
 
 local take: (any, { [any]: boolean }) -> (any, number)

@@ -198,7 +198,7 @@ tests["the size is that of the JSON"] = function()
 		{
 			{ 1, 2, 3 },
 			{},
-			{ a = 1, b = { true, false }, c = "x\n\"\1" },
+			{ a = 1, b = { true, false }, c = 'x\n"\1' },
 			{ -5, 1.5, 0, 123456, 1e300 },
 			"é",
 			{ [7] = { { {} } } },
@@ -323,9 +323,12 @@ tests["UpdateAsync writes nothing when its function gives nil"] = function()
 	play(world, function()
 		local store = data(world):GetDataStore("Coins")
 		local id = store:SetAsync("k", 1)
-		same(store:UpdateAsync("k", function()
-			return nil
-		end), nil)
+		same(
+			store:UpdateAsync("k", function()
+				return nil
+			end),
+			nil
+		)
 		local value, info = store:GetAsync("k")
 		same(value, 1)
 		same(info.Version, id)
@@ -743,19 +746,25 @@ tests["an update in memory is done again when another server wrote in between"] 
 	play(a, function()
 		local map, seen = memory(a):GetHashMap("Bids"), {}
 		map:SetAsync("k", 1, 60)
-		same(map:UpdateAsync("k", function(old)
-			table.insert(seen, old)
-			if #seen == 1 then
-				play(b, function()
-					memory(b):GetHashMap("Bids"):SetAsync("k", 5, 60)
-				end)
-			end
-			return old + 1
-		end, 60), 6)
+		same(
+			map:UpdateAsync("k", function(old)
+				table.insert(seen, old)
+				if #seen == 1 then
+					play(b, function()
+						memory(b):GetHashMap("Bids"):SetAsync("k", 5, 60)
+					end)
+				end
+				return old + 1
+			end, 60),
+			6
+		)
 		list(seen, "1 5")
-		same(map:UpdateAsync("k", function()
-			return nil
-		end, 60), nil)
+		same(
+			map:UpdateAsync("k", function()
+				return nil
+			end, 60),
+			nil
+		)
 		same(map:GetAsync("k"), 6)
 		same(#map:ListItemsAsync(200):GetCurrentPage(), 1)
 	end)

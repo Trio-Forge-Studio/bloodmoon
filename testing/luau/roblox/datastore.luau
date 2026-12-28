@@ -242,7 +242,10 @@ return function(parts: any)
 		end
 		local size = 0
 		for name, value in given do
-			if type(name) ~= "string" or not (type(value) == "string" or type(value) == "number" or type(value) == "boolean") then
+			if
+				type(name) ~= "string"
+				or not (type(value) == "string" or type(value) == "number" or type(value) == "boolean")
+			then
 				fail(513, "Attribute metadata format is invalid.")
 			end
 			local long = #tostring(value)
@@ -504,7 +507,11 @@ return function(parts: any)
 					for _, version in versions_of(store, key) do
 						local at = to_milliseconds(version.at)
 						if at >= least and at <= most then
-							table.insert(found, if direction and direction.Name == "Descending" then 1 else #found + 1, version)
+							table.insert(
+								found,
+								if direction and direction.Name == "Descending" then 1 else #found + 1,
+								version
+							)
 						end
 					end
 					return found
