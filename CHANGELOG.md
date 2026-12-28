@@ -2,13 +2,42 @@
 
 ## Unreleased
 
+<!-- Put a line under the heading it belongs to. Before the release, take out the headings with nothing under them, and this. -->
+
+### New
+
+### Changed
+
 ### Fixed
 
-- **A build after an edit could leave old Luau in a file that you did not edit** when a `delete` whose value is kept, `const gone = delete object.key;`, came,
-  went or changed and `object.key` was exported below it. With 0.1.0-alpha.10 and before, delete `out/` once after such an edit.
+#### Loops and `switch`
+
+#### Functions and classes
+
+#### `try`, promises and generators
+
+#### Lists, maps, sets and texts
+
+#### Names
+
+#### Types and errors
+
 - **A conditional type on a function that is a type guard without saying so is right inside a generic function.** With `const is = (x: unknown) =>
   isT(x, y)`, where `y` is a `T`, `typeof is extends (x: unknown) => x is string ? 1 : 2` was the same for every `T`. Without an error, the Luau
   could be wrong. 0.1.0-alpha.10 still has this fault.
+
+#### Builds, `--watch` and the command line
+
+- **A build after an edit could leave old Luau in a file that you did not edit** when a `delete` whose value is kept, `const gone = delete object.key;`, came,
+  went or changed and `object.key` was exported below it. With 0.1.0-alpha.10 and before, delete `out/` once after such an edit.
+- **A build after an edit could miss an error, or leave old Luau, in a file that you did not edit** when the edit gave a function a variable of its
+  own with the name of one around it, such as `let x = 0;`, or took that away. With 0.1.0-alpha.10 and before, delete `out/` once after such an
+  edit.
+- **With `noUnusedLocals`, a build after an edit could be wrong about a private member that only another file reads**, by `object["name"]`. When
+  that file no longer read it, nothing said that it is unused now. And with Flamework, in watch mode or with `"incremental": true`, an edit of the
+  class stopped the build with TS6133, though the other file still read it. Delete `out/` once to get out of that with an older version.
+
+#### The linter and the editor
 
 ### Faster
 
