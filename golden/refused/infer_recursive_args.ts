@@ -9,7 +9,7 @@ interface O { foo: 1; bar: 2 }
 type A = ActionOf<"add", number> | ActionOf<"batch", A[]>; declare const a: A; if (a.type === "batch") { const n: number = a.payload; }
 type A = Held<A[]> | Held<string>; declare const a: A; const n: number = a.held;
 type A = Held<[A, A]> | 5; declare const a: A; const n: string = a;
-type A = Held<Map<string, A>>; declare const a: A; const n: number = a.held; // wording: as TypeScript 7.1 says it
+type A = Held<Map<string, A>>; declare const a: A; const n: number = a.held;
 type A = Held<A>;
 type Boxed<P> = P extends { x: 1 } ? 1 : { held: P }; type A = Boxed<{ x: A }>;
 export function f<S extends { [K in keyof S]: string }>(styles: S, arg: keyof S) { if (typeIs(arg, "string")) { const n: number = arg; return styles[arg]; } }
