@@ -6,11 +6,20 @@
 
 ### New
 
+- **`bloodmoon tree` writes the types of the instances in your game** to `src/tree.d.ts`, from the files of your Rojo project.
+  `Workspace.Map.Shop.Counter` then has a type, and so has `Workspace.Map.WaitForChild("Shop")`. Commit the file, and run the command again when
+  the map changes. `--check` tells your continuous integration when it is out of date, and `--place map.rbxl` adds what only a place file has.
+  [What is in the file](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/rojo.md#types-of-the-instances-in-the-game).
+
 ### Changed
 
 ### Fixed
 
 #### Loops and `switch`
+
+- In `for (let i = 0; …)`, a second `i` inside the body, as in `if (…) { const i = "text"; continue; }`, no longer takes the place of the loop's own
+  in the next turn. As with roblox-ts, the loop then stopped with an error or counted on from the wrong number.
+  0.1.0-alpha.10 also has this with a `continue` in a `switch`, which was right in 0.1.0-alpha.9.
 
 #### Functions and classes
 
