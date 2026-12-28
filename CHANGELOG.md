@@ -44,6 +44,8 @@
 - With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
   `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
   is not there. Build such a package again to get the right file.
+- `(f().n)++` calls `f` once. With the target in parentheses, behind a `!` or a cast, and the value used, `f` was called twice, as with
+  roblox-ts, for `++` and for `--`.
 
 ### Faster
 
