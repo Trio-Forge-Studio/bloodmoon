@@ -38,6 +38,8 @@ priv struct Face {
     /// The nodes in bodies that do not show which the types come from, and where each stands among them.
     inner: Set<u32> = Set.new()
     ranks: Map<u32, u64> = Map.new()
+    /// By other file that the types come from: what tells its text.
+    texts: Map<u64, str> = Map.new()
     /// What it does not know, if anything.
     why: str = ""
 }
@@ -394,7 +396,7 @@ priv fn Face.place(mut f: Face, a: syntax.Ast, node: u32) {
     let file = a.file_of(node)
     let at = a.nodes[node].start
     if file != f.file {
-        f.say("${a.files[file].path} $at")
+        f.say("${a.files[file].path} $at ${f.other(a, file, node)}")
         return
     }
     let n = f.piece_of(node)
@@ -432,4 +434,19 @@ priv fn Face.place(mut f: Face, a: syntax.Ast, node: u32) {
         let end = if body is .Some(b) { a.nodes[b].start } else { a.nodes[node].end }
         f.say(a.files[file].text[a.nodes[node].start.to_u64()..end.to_u64()].clone())
     }
+}
+
+/// What tells `node`, in another file, from one that stood in its place before. That file can have changed without showing anything
+/// else, and then this one was not made again. A type at the top of it has a name. All else can be in a body.
+priv fn Face.other(mut f: Face, a: syntax.Ast, file: u64, node: u32) -> str {
+    // What every file sees does not change without all being made again.
+    if a.files[file].origin != syntax.Origin.Module { return "" }
+    let top = node
+    while a.parent(top) != a.files[file].root && a.parent(top) != top { top = a.parent(top) }
+    if a.nodes[top].data is .Interface { name, .. } | .Alias { name, .. } | .Enum { name, .. } { return "${a.text(name)} ${a.nodes[node].start - a.nodes[top].start} ${a.kind_name(node)}" }
+    if a.nodes[top].data is .Class { name: .Some(name), .. } && top == node { return "${a.text(name)} class" }
+    if f.texts.lookup(file) is .Some(told) { return told.clone() }
+    let told = known_digest(a.files[file].text)
+    f.texts.insert(file, told.clone())
+    told
 }

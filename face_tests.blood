@@ -59,3 +59,25 @@ test "an edit in a body reaches nobody while the types that the file shows stay 
     }
     assert std.text.join(wrong, "\n====\n") == ""
 }
+
+test "a file that hands on what another declares in a body is known by which that is" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let one = "const f = (x: number) => x; "
+    let a = "export const a = () => { PAD${one}const g = (x: number) => x; return { f, g }; };\n"
+    let b = "import { a } from \"./a\";\nexport const find = (n: number) => { BODY };\n"
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_shows("", "import { find } from \"./d\";\nexport const found = find(1)(1);\n")?
+        write_at("$SHOWS_HOME/src/a.ts", a.replace("PAD", "print(1); "))?
+        write_at("$SHOWS_HOME/src/d.ts", b.replace("BODY", "return a().f;"))?
+        let cmd = project.command(["-p", SHOWS_HOME.clone(), "--cores", "1"], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        // Both are known, then `f` comes to stand where `g` stood, and only then is it the one handed on.
+        let steps: Vec<(str, str, u64)> = [("a", a.replace("PAD", ""), 4), ("d", b.replace("BODY", "return a().g;"), 3), ("d", b.replace("BODY", "print(1); return a().g;"), 1), ("a", a.replace("PAD", "/*${std.text.repeat(" ", one.len() - 4)}*/"), 1), ("d", b.replace("BODY", "return a().f;"), 3)]
+        for step in steps {
+            write_at("$SHOWS_HOME/src/${step.0}.ts", step.1)?
+            let _ = project.build_with(cmd, mut held)?
+            assert "${step.1} ${held.anew}" == "${step.1} ${step.2}"
+        }
+    }
+}
