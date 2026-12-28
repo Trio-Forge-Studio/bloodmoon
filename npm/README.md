@@ -45,7 +45,8 @@ either.
    - When the last release went out although it was slower, compare with the one before it as well: `--against VERSION`. Against the slow one
      alone, the next would pass without having repaired anything.
 3. When the checks of `main` are green:
-   `gh workflow run release.yml --ref main -f version=VERSION`.
+   `gh workflow run release.yml --ref main -f version=VERSION`. Add `-f marketplace=true` when the extension for VS Code should go to the
+   Marketplace too: see below.
 4. When npm has it, deploy the site from a commit of `main` with that version: `npm ci`, `npm run build` and `npx wrangler deploy` in `site/`. Its pages
    describe the version on npm, so it goes online after a release and not after each merge.
 
@@ -60,9 +61,11 @@ Then it makes a release on GitHub, `vVERSION`, with what the changelog says and 
 links to. That part holds up nothing on npm. Under the version, the changelog must have no `<!--`: such a comment marks an open question, and
 `release.mjs check` stops there.
 
-The same file goes to the Marketplace of VS Code, as `Rofoundry.bloodmoon`, also only once npm has the version. The extension has a version
-of its own, in `vscode/package.json`: raise it with each change that people should get. The Marketplace takes a version once, and when it
-has it already, that job ends green and publishes nothing. When the job fails, run it again: npm is not touched.
+With `-f marketplace=true` the same file goes to the Marketplace of VS Code, as `Rofoundry.bloodmoon`, also only once npm has the version.
+Without it, the job `marketplace` is skipped and the run is green all the same. The extension has a version of its own, in
+`vscode/package.json`: raise it with each change that people should get. The Marketplace takes a version once, and when it has it already,
+that job ends green and publishes nothing. When the job fails, run it again: npm is not touched. But when the Marketplace refused what is in
+the file, that would send the same file again: change it first, and raise its version.
 
 There is no token anywhere: npm trusts `release.yml` of this repository, with the environment `npm`, and so does the Marketplace, by a
 policy of the publisher `Rofoundry` under "Trusted Publishing". If one of these three names changes, so must the setting of each package on
