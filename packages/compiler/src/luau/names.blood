@@ -24,7 +24,7 @@ pub fn Names.name(mut n: Names, id: u32) -> str {
 priv struct Scope {
     /// The locals and the parameters.
     names: Set<str>
-    /// The functions, the loop variables and, in the outermost one, what nothing declares.
+    /// The functions and the loop variables.
     late: Set<str>
     parent: Option<u32>
 }
@@ -52,7 +52,8 @@ priv struct Solver {
     in_head: bool = false
 }
 
-priv struct Mention { name: str, scope: u32 }
+/// `home` is the scope that declares it above that place, if any does.
+priv struct Mention { name: str, scope: u32, home: Option<u32> }
 
 @derive(Copy)
 priv struct Use { id: u32, scope: u32 }
@@ -67,11 +68,6 @@ pub fn solve(body: Vec<Stmt>) -> Names {
     let s = Solver { scopes: [Scope { names: Set.new(), late: Set.new(), parent: .None }], at: 0, found: [], seen: [], bases: Map.new(), next: Map.new(), own: Set.new(), mentions: [], uses: [], before_own: Set.new() }
     // The file's own statements stay in the outermost scope.
     for stmt in body { s.stmt(stmt) }
-    for i in 0..s.mentions.len() {
-        let name = s.mentions[i].name.clone()
-        let _ = s.own.insert(name.clone())
-        if !s.is_declared(s.mentions[i].scope, name) { let _ = s.scopes[0].late.insert(move name) }
-    }
     let names = Names { of: Vec.filled(s.seen.len(), "") }
     for f in s.found {
         let base = "_${f.name}"
@@ -98,7 +94,10 @@ priv fn Solver.clashes(s: Solver, f: Found, name: str) -> bool {
     if s.taken(f.scope, name) { return true }
     if !s.own.contains(name) { return false }
     if s.scopes[f.scope].late.contains(name) { return true }
-    if s.is_declared(f.scope, name) && s.mentions.any({ m => m.name == name && s.reaches(m.scope, f.scope, name) }) { return true }
+    // A name in the scope of the temporary that means something from outside of it.
+    for m in s.mentions {
+        if m.name == name && s.is_inside(m.scope, f.scope) && !s.has_home_inside(m, f.scope) { return true }
+    }
     for u in s.uses {
         if u.id == f.id && s.hides(u.scope, f.scope, name) { return true }
     }
@@ -112,23 +111,27 @@ priv fn Solver.may_share(s: Solver, f: Found) -> bool {
 
 priv fn Scope.has(s: Scope, name: str) -> bool { s.names.contains(name) || s.late.contains(name) }
 
-/// Whether `scope` or one around it declares `name`.
-priv fn Solver.is_declared(s: Solver, scope: u32, name: str) -> bool {
-    let at = scope
+/// The innermost scope around the current one that declares `name` so far.
+priv fn Solver.home_of(s: Solver, name: str) -> Option<u32> {
+    let at = s.at
     loop {
-        if s.scopes[at].has(name) { return true }
-        let .Some(up) = s.scopes[at].parent else { return false }
+        if s.scopes[at].has(name) { return .Some(at) }
+        let .Some(up) = s.scopes[at].parent else { return .None }
         at = up
     }
 }
 
-/// Whether `name`, written in the scope `from`, would mean what `outer` declares.
-priv fn Solver.reaches(s: Solver, from: u32, outer: u32, name: str) -> bool {
-    let at = from
-    while at != outer {
-        if s.scopes[at].has(name) { return false }
-        let .Some(up) = s.scopes[at].parent else { return false }
-        at = up
+priv fn Solver.has_home_inside(s: Solver, m: Mention, outer: u32) -> bool {
+    let .Some(home) = m.home else { return false }
+    s.is_inside(home, outer)
+}
+
+/// Whether the scope `at` is `outer` or stands in it.
+priv fn Solver.is_inside(s: Solver, at: u32, outer: u32) -> bool {
+    let up = at
+    while up != outer {
+        let .Some(next) = s.scopes[up].parent else { return false }
+        up = next
     }
     true
 }
@@ -174,12 +177,23 @@ priv fn Solver.push(mut s: Solver) -> u32 {
 
 /// A name being declared.
 priv fn Solver.declare(mut s: Solver, e: Expr) {
-    if e is .Name { name, .. } { let _ = s.scopes[s.at].names.insert(name.clone()) }
+    let .Name { name, .. } = e else { return }
+    if name.starts_with("_") { let _ = s.own.insert(name.clone()) }
+    let _ = s.scopes[s.at].names.insert(name.clone())
 }
 
 /// The name of a function or a loop variable being declared.
 priv fn Solver.declare_late(mut s: Solver, e: Expr) {
-    if e is .Name { name, .. } { let _ = s.scopes[s.at].late.insert(name.clone()) }
+    let .Name { name, .. } = e else { return }
+    if name.starts_with("_") { let _ = s.own.insert(name.clone()) }
+    let _ = s.scopes[s.at].late.insert(name.clone())
+}
+
+/// Finds the temporaries among names that are being declared.
+priv fn Solver.new_names(mut s: Solver, names: Vec<Expr>) {
+    for n in names {
+        if n is .Temp { .. } { s.expr(n) }
+    }
 }
 
 /// Statements under another: a scope of their own.
@@ -205,9 +219,10 @@ priv fn Solver.function(mut s: Solver, params: Vec<Expr>, body: Vec<Stmt>) {
 priv fn Solver.stmt(mut s: Solver, stmt: Stmt) {
     match stmt {
         .Local { names, values } => {
-            for n in names { s.declare(n) }
-            s.all(names)
+            s.new_names(names)
+            // They are there after it: `local x = x` reads another one.
             s.all(values)
+            for n in names { s.declare(n) }
         }
         .Assign { target, value, .. } => {
             s.expr(target)
@@ -241,11 +256,11 @@ priv fn Solver.stmt(mut s: Solver, stmt: Stmt) {
         .NumFor { range, body } => {
             let r = range.view()
             let old = s.push()
-            s.declare_late(r.name)
-            s.expr(r.name)
+            s.new_names([r.name.clone()])
             s.expr(r.from)
             s.expr(r.to)
             if r.step is .Some(e) { s.expr(e) }
+            s.declare_late(r.name)
             s.block(body)
             s.at = old
         }
@@ -320,7 +335,12 @@ priv fn Solver.expr(mut s: Solver, e: Expr) {
                 s.expr(f.value)
             }
         }
-        .Name { name, .. } => { if name.starts_with("_") { s.mentions.push(Mention { name: name.clone(), scope: s.at }) } }
+        .Name { name, .. } => {
+            if name.starts_with("_") {
+                let _ = s.own.insert(name.clone())
+                s.mentions.push(Mention { name: name.clone(), scope: s.at, home: s.home_of(name) })
+            }
+        }
         .None | .Nil | .True | .False | .Num(_) | .Str { .. } | .VarArgs => {}
     }
 }

@@ -116,3 +116,16 @@ export function gone_over() {
 	})())
 		print(x);
 }
+// A default does not see what the body declares.
+declare function _arg0_1(): number;
+export function in_default() {
+	function _arg0() {
+		return 7;
+	}
+	const all = [1].map(() => _arg0());
+	function read(x = _arg0_1()) {
+		const _arg0_1 = x;
+		return _arg0_1;
+	}
+	return [read(), all.size()];
+}
