@@ -1,5 +1,5 @@
-// Two programs of one turn, compared round by round: what the machine does in a round hits both. The same rule as the website's
-// (site/src/lib/ahead.ts): the mean of the ratios within each round, and the 95 % interval of that mean.
+// Two programs of one turn, compared round by round: what the machine does in a round hits both. One is ahead of
+// the other when the 95 % interval of the mean ratio, over the rounds, does not hold 1.
 
 /** Student's t for 95 %, by Cornish and Fisher's series: right to a hundredth from 7 degrees of freedom on. */
 const student = df => {
