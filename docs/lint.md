@@ -321,8 +321,8 @@ JavaScript, and it is only reported where it goes wrong each time that it runs.
 | `export import count = Inner.count`, where `count` is a `let` of the namespace `Inner` | `count` is not exported | `Inner.count` where it is needed |
 | `export type * from "./b"` in `a.ts`, where `b.ts` has `export * from "./a"`. Also over more files | neither file exports the values it declares itself | The names: `export type { T } from "./b"`, or `export { own } from "./a"` |
 | A function that one `case` declares and another uses, also a class or an `enum` where the first case runs on into the other | an error: each case has only its own | The declaration above the `switch` |
-| `list[0]`, where `list` is an `ArrayLike`, and `list[i]` in a loop `for (let i = 0; ...)`. Nothing is said of `list[1]` or `list[i + 1]`, where you may count from 1 already | nil at 0: `list[1]` is the first element | A `ReadonlyArray` |
 | `names[16]`, where `names` is `{ "16": "a" }`, or `names["16"]` where it is `{ 16: "a" }`. Also in a class, and `{ "16": "a" }` where a `Record<number, string>` is asked for | nil: 16 and `"16"` are two keys | The key as it is written, which `--fix` puts into the read |
+| `list[0]`, where `list` is an `ArrayLike`, and `list[i]` in a loop `for (let i = 0; ...)`. Nothing is said of `list[1]` or `list[i + 1]`, where you may count from 1 already | nil at 0: `list[1]` is the first element | A `ReadonlyArray` |
 | `thing.run = function () { return this.value; }` | an error: such a function gets no `this` | `return thing.value`, or a method where the object is made |
 | `import Id = Types.Id`, where `Types` holds only types or is a `const enum` | the whole file fails to load | `type Id = Types.Id`, which `--fix` writes where the type takes no other types |
 | `const Id = 1; import Id = Types.Id`, where the second is only a type | `Id` is nil below the alias | Another name for the alias |
