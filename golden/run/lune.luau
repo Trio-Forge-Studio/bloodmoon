@@ -364,6 +364,10 @@ local function run(job: any): { string }
 		ok, why = pcall(body)
 	end
 	if not ok then
+		-- That Luau cannot read a file is no text but a value of Lune's own, with the whole way to it.
+		if type(why) == "userdata" then
+			why = string.split(tostring(why), "\n")[1]
+		end
 		say(`error: {show(why)}`)
 	end
 	return lines
