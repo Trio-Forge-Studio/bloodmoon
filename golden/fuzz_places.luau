@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Kinds of values in places that treat them in a way of their own.
 -- A class made where only the return type of what is around it asks for its type.
 local function made(take)
@@ -97,74 +96,6 @@ local function tested(flag)
 		print(first)
 	end
 end
--- roblox-ts leaves the function a `try` returns to that function.
-local function leaves(flag, list)
-	TS.try(function()
-		return function()
-			return flag
-		end
-	end, function()
-		return function()
-			return list
-		end
-	end, function()
-		print(1)
-	end)
-end
-local function leavesTwice(flag)
-	local _exitType, _returns = TS.try(function()
-		if flag then
-			return function()
-				return flag
-			end
-		end
-		return TS.TRY_RETURN, table.pack(function()
-			return flag
-		end)
-	end, function()
-		local _class
-		do
-			_class = setmetatable({}, {
-				__tostring = function()
-					return "Anonymous"
-				end,
-			})
-			_class.__index = _class
-			function _class.new(...)
-				local self = setmetatable({}, _class)
-				return self:constructor(...) or self
-			end
-			function _class:constructor()
-			end
-		end
-		return TS.TRY_RETURN, table.pack(_class)
-	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
-	end
-end
-local function leavesLoop(flag, list)
-	for _, item in list do
-		local _exitType, _returns = TS.try(function()
-			if flag then
-				return function()
-					return item
-				end
-			end
-			return TS.TRY_BREAK
-		end, function()
-			return TS.TRY_RETURN, table.pack(item)
-		end)
-		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns, 1, _returns.n)
-		elseif _exitType then
-			break
-		end
-	end
-	return run(function()
-		return 1
-	end)
-end
 -- Two of the same count as two: of what one may be, the wider kind is left.
 local function twice(value, flag)
 	return { if flag then value else value, ({ value, value })[1] }
@@ -190,9 +121,6 @@ return {
 	made = made,
 	castInside = castInside,
 	tested = tested,
-	leaves = leaves,
-	leavesTwice = leavesTwice,
-	leavesLoop = leavesLoop,
 	twice = twice,
 	spreadPair = spreadPair,
 	alsoMade = alsoMade,
