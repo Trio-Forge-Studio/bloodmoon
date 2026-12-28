@@ -170,6 +170,9 @@ Bloodmoon refuses those.
   writes a guard from the members of a union as it meets them: `t.literalList({ "try", "catch" })`
   or `t.union(...)`. A guard made from the `.d.ts` file of a package that Bloodmoon built can then
   list them in another order. It accepts the same values.
+- On purpose: in a `.d.ts` file, the `infer T extends X` of a condition nobody wrote gets parentheses where the text
+  would otherwise read as something else, as in `() => (infer T extends string) ? T : never`, and `X` names the type
+  parameters that are there. TypeScript 5.9.3 writes some of these so that the file does not parse, or says another type.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.

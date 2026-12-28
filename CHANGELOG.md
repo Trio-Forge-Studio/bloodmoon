@@ -39,6 +39,9 @@
   stayed as it was.
 - `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
   each new connection.
+- With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
+  `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
+  is not there. Build such a package again to get the right file.
 
 ### Faster
 
