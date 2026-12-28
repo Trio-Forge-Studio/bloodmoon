@@ -17,7 +17,7 @@ node npm/try.mjs                            # installs them in a project, builds
 `build.mjs` builds the program with profile data: it builds it once with counters in it, runs that
 over the fixtures, the refused programs and the small benchmark game, and builds it again with what
 was counted, so that Clang makes fast what runs most (`release/build.mjs`). This needs
-`npm ci --prefix oracle` and the `llvm-profdata` that belongs to the Clang in `BLOOD_CC`. Without
+`npm ci --prefix oracle`, `node oracle-7/setup.mjs` and the `llvm-profdata` that belongs to the Clang in `BLOOD_CC`. Without
 them it makes a plain release build and says why, or stops when given `--profile-required`, as the
 workflow does. `--plain` asks for a plain build. Before and after, the benchmark game has to come out
 as roblox-ts has it, or there is no program.

@@ -30,13 +30,15 @@ npm install --save-dev bloodmoon@latest
 
 Your project can still compile with roblox-ts. If your Bloodmoon is too old for the extension, a message says how to update it.
 
+If VS Code cannot find global types such as `Array`, it uses another TypeScript than your project: see [TypeScript version](#typescript-version).
+
 The extension starts only in a project with a `bloodmoon.json`, or with `bloodmoon`, `roblox-ts` or `@rbxts/compiler-types` in a
 `package.json`. It does nothing in other projects, nor in a folder that you have not
 [trusted](https://code.visualstudio.com/docs/editor/workspace-trust), because it runs a program of that folder.
 
 ## Format on save
 
-Choose Bloodmoon as the formatter for TypeScript in your `settings.json`:
+Choose Bloodmoon as the formatter for TypeScript in the `.vscode/settings.json` of your project:
 
 ```json
 {
@@ -51,12 +53,14 @@ Choose Bloodmoon as the formatter for TypeScript in your `settings.json`:
 }
 ```
 
+Your user settings are not the place for it: in a project without Bloodmoon, VS Code would then not format TypeScript at all.
+
 The options are those of your Prettier config files, or of the section `format` of `bloodmoon.json`:
 [formatting](https://bloodmoon-rbx.dev/docs/commands/fmt/).
 
 ## Fix on save
 
-To make the fixes of `bloodmoon lint --fix` each time you save, add this to your `settings.json`:
+To make the fixes of `bloodmoon lint --fix` each time you save, add this to the same file, or to your user settings:
 
 ```json
 {
@@ -97,13 +101,15 @@ Plug'n'Play, where there is no `node_modules`.
 
 ## TypeScript version
 
-If VS Code marks `moduleResolution` in your `tsconfig.json` as deprecated, it uses a newer TypeScript than your project. Run
-**TypeScript: Select TypeScript Version** with a TypeScript file open, and choose **Use Workspace Version**.
+If VS Code cannot find global types such as `Array`, or marks `moduleResolution` in your `tsconfig.json` as deprecated, it uses a newer
+TypeScript than your project. Run **TypeScript: Select TypeScript Version** with a TypeScript file open, and choose **Use Workspace Version**.
 
 ## When something is wrong
 
 Click `{}` beside the language in the status bar: it says which version of Bloodmoon runs, or what is wrong. The output has the
 details. When it says that a build stops at type errors in the file, what else a build refuses there shows once they are gone.
+
+While your `bloodmoon.json` has an error, the linter shows nothing. The error is in the Problems view then.
 
 On Windows, a program that runs cannot be replaced. If installing a new version of Bloodmoon fails because a file is in use,
 close VS Code and install again.
