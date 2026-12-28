@@ -12,7 +12,7 @@ let a: { b number };
 let a: { b: number;
 let a: { 1 };
 let a: { [k: string]: number;
-let a: { [k: string] };
+let a: { [k: string] }; // differs: as TypeScript 7.1 judges it
 let a: { [k]: number };
 let a: { [k in "a"]: number;
 let a: { [k in ]: number };

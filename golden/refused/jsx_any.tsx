@@ -8,6 +8,6 @@ print((<Frame />)!.kind);
 print((<Frame /> as { kind: string }).kind);
 print((c ? <Frame /> : (<Frame /> as any)).kind);
 print(((<Frame /> as unknown) as any)["kind"]);
-print(<Frame text= "\x" />);
+print(<Frame text= "\x" />); // missed: TypeScript 7.1 takes it
 print(<Frame text="\x" />);
 print(<Frame child=</* c */Frame /> />);

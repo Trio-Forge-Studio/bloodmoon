@@ -1,17 +1,19 @@
-// node oracle/declarations.mjs FILE.ts...        the declarations TypeScript 5.9.3 writes for each file
+// node oracle/declarations.mjs FILE.ts...        the declarations TypeScript 6.0.3 writes for each file, in the order of 7.1.2
 // node oracle/declarations.mjs --write               golden/declarations/NAME.d.ts of each NAME.ts there
 // node oracle/declarations.mjs --compare [FILE.ts...]
 //
 // The last form prints where `bloodmoon --declarations FILE.ts` differs from the first form, for
-// the given files or for every fixture in golden/ and golden/declarations/. What Bloodmoon refuses to write is not a
-// difference; it is counted. It runs ../bloodmoon.exe, or $BLOODMOON: build it first with
-// `blood build --dev -o bloodmoon.exe`.
+// the given files or for every fixture in golden/ and golden/declarations/. The exit code is 1 when one differs or is
+// refused that oracle/known.txt does not name, or when that names one that is right. One that TypeScript refuses with the
+// same errors counts as the same. It runs ../bloodmoon.exe, or $BLOODMOON: build it first with `blood build --dev -o bloodmoon.exe`.
 //
 // Of a FILE.d.ts it is what roblox-ts puts in the output of a project that has declarations.
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { nameOf, unknown } from "./known.mjs";
 
 const here = import.meta.dirname;
 const ts = createRequire(path.join(here, "node_modules/roblox-ts/package.json"))("typescript");
@@ -29,6 +31,8 @@ const files = args.length > 0 ? args.map(f => path.resolve(f)) : writing ? sourc
 const config = ts.readConfigFile(path.join(here, "tsconfig.json"), ts.sys.readFile).config;
 const { options } = ts.convertCompilerOptionsFromJson(config.compilerOptions, here);
 Object.assign(options, { rootDir: undefined, outDir: undefined, noEmit: false, declaration: true });
+// Under `oracle-7/stock.cjs`, which gives 6.0.3 with the order of 7.1.2.
+if (ts.version.startsWith("6.")) Object.assign(options, { stableTypeOrdering: true, ignoreDeprecations: "6.0" });
 const host = ts.createCompilerHost(options);
 host.getCurrentDirectory = () => here;
 const read = host.getSourceFile;
@@ -53,6 +57,7 @@ const exe = process.env.BLOODMOON ?? path.join(here, "../bloodmoon.exe");
 let same = 0;
 let refused = 0;
 let differing = 0;
+const wrong = new Map();
 for (const file of files) {
 	const theirs = declarations(file);
 	const name = path.relative(process.cwd(), file);
@@ -66,9 +71,15 @@ for (const file of files) {
 		continue;
 	}
 	const run = spawnSync(exe, ["--project", here, "--declarations", file], { encoding: "utf8", maxBuffer: 1 << 28 });
+	const codes = text => [...text.matchAll(/^(?:.*: )?error (TS\d+): /gm)].map(m => m[1]).join(" ");
+	if (run.status !== 0 && codes(theirs) !== "" && codes(theirs) === codes(run.stderr)) {
+		same += 1;
+		continue;
+	}
 	if (run.status !== 0) {
 		console.log(`# ${name}: refused\n${(run.stderr || String(run.error)).trim().split("\n").map(l => `  ${l}`).join("\n")}`);
 		refused += 1;
+		wrong.set(nameOf(file), "refused");
 		continue;
 	}
 	if (run.stdout === theirs) {
@@ -76,6 +87,7 @@ for (const file of files) {
 		continue;
 	}
 	differing += 1;
+	wrong.set(nameOf(file), "differs");
 	console.log(`# ${name}`);
 	const [x, y] = [theirs.split("\n"), run.stdout.split("\n")];
 	let shown = 0;
@@ -85,4 +97,7 @@ for (const file of files) {
 		shown += 1;
 	}
 }
-if (comparing) console.log(`${same} the same, ${refused} refused, ${differing} differ`);
+if (comparing) {
+	console.log(`${same} the same, ${refused} refused, ${differing} differ`);
+	if (unknown("declarations", wrong, files.map(nameOf), args.length === 0) > 0) process.exitCode = 1;
+}

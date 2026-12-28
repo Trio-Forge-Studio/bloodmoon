@@ -13,16 +13,16 @@ local isKept = guard(t.interface({
 -- An interface that is declared later has its turn later: "red" comes first.
 local isPainted = guard(t.interface({
 	inside = t.interface({
-		color = t.literal("red", "blue"),
+		color = t.literal("blue", "red"),
 	}),
-	outside = t.literal("red", "blue"),
+	outside = t.literal("blue", "red"),
 }))
 -- Holding the members against an index signature looks into them as well.
 local isListed = guard(t.intersection(t.interface({
 	first = t.interface({
-		size = t.literal("tiny", "huge"),
+		size = t.literal("huge", "tiny"),
 	}),
-	second = t.literal("tiny", "huge"),
+	second = t.literal("huge", "tiny"),
 }), t.map(t.string, t.union(t.string, t.interface({
 	size = t.string,
 })))))

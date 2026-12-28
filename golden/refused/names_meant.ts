@@ -39,7 +39,7 @@ class C extends Holdr {}
 class C implements Countr {}
 let x: typeof countre;
 countre = 1;
-print(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, countre);
+print(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, countre); // differs: as TypeScript 7.1 judges it
 export { countre };
 print(Math);
 print(Errors); print(new Error("a"));

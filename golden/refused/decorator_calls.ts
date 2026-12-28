@@ -15,7 +15,7 @@ declare function dec<T extends new (...a: any[]) => object>(c: T): T; @dec class
 declare function dec<T extends abstract new (...a: any[]) => object>(c: T): T; @dec abstract class D {}
 declare function dec<T extends new (...a: never[]) => { name: string }>(c: T): void; @dec class A { name = ""; } @dec class B {} 
 declare function dec(c: new () => object): void; @dec class A {} @dec class B { constructor(x: number) { print(x); } } @dec class E { constructor(x?: number) { print(x); } }
-declare function dec<T>(c: T): new () => object; @dec class A { x = 1; } 
+declare function dec<T>(c: T): new () => object; @dec class A { x = 1; }  // wording: as TypeScript 7.1 says it
 declare function dec(c: unknown): string; @dec class A {} class B { @dec m() {} @dec p = 1; }
 declare function dec(...a: unknown[]): void; @dec class A { @dec m() {} @dec p = 1; @dec static s = 1; n(@dec x: number) {} constructor(@dec y: number) {} }
 declare function dec(): void; @dec class A {} class B { @dec m() {} @dec p = 1; }
@@ -31,7 +31,7 @@ declare function dec(target: object, key: string, index: number): void; class C 
 declare function dec(target: object, key: string | undefined, index: number): void; class C { m(@dec x: number) {} constructor(@dec y: number) {} }
 declare function dec<T>(target: T, key: undefined, index: 0): void; class C { constructor(@dec y: number, @dec z: string) {} }
 declare function dec<T, K extends keyof T>(target: T, key: K, index: number): void; class C { m(@dec x: number) {} constructor(@dec y: number) {} }
-declare function dec(t: C, k: "m" | "n"): void; class C { @dec m() {} @dec n = 1; @dec o = 1; @dec static m() {} }
+declare function dec(t: C, k: "m" | "n"): void; class C { @dec m() {} @dec n = 1; @dec o = 1; @dec static m() {} } // wording: as TypeScript 7.1 says it
 declare function dec(t: typeof C): void; @dec class C { @dec static m() {} @dec n = 1; }
 declare const dec: ClassDecorator; @dec class C {} class D { @dec m() {} } declare const pd: PropertyDecorator; class F { @pd a = 1; @pd m() {} } declare const md: MethodDecorator; class G { @md a = 1; @md m() {} } declare const qd: ParameterDecorator; class H { m(@qd a: number) {} constructor(@qd b: number) {} }
 declare function dec(c: unknown): void; declare function dec(t: object, k: string): void; declare function dec(t: object, k: string, n: number): void; @dec class A { @dec p = 1; @dec m() {} n(@dec x: number) {} }
@@ -46,25 +46,25 @@ declare function dec(t: unknown, k: string, d: unknown): TypedPropertyDescriptor
 class C { @dec #p = 1; @dec m() {} } declare function dec(t: C, k: string): void;
 declare function dec(t: unknown, k: symbol): void; declare const s: unique symbol; class C { @dec [s]() {} @dec m() {} } declare function d3(t: unknown, k: 1): void; class D { @d3 1 = 1; @d3 "1"() {} @d3 2 = 1; }
 abstract class A { @dec abstract m(): void; @dec abstract p: number; @dec declare q: number; @dec o(): void; @dec o(n?: number) {} } declare function dec(t: unknown, k: string): void;
-declare function dec(c: number): void; declare function dec(c: string): void; @dec class A {}
-declare function dec(c: number): void; declare function dec(c: string): void; declare function dec(c: boolean): void; @dec class A {}
+declare function dec(c: number): void; declare function dec(c: string): void; @dec class A {} // wording: as TypeScript 7.1 says it
+declare function dec(c: number): void; declare function dec(c: string): void; declare function dec(c: boolean): void; @dec class A {} // wording: as TypeScript 7.1 says it
 declare function dec(c: number): void; declare function dec(c: string): void; declare function dec(c: boolean): void; declare function dec(c: symbol): void; @dec class A {}
-declare function dec(c: number): string; declare function dec(c: string): string; @dec class A {} class B { @dec p = 1; @dec m() {} }
-declare function dec(c: number): string; declare function dec<T>(c: T[]): T; @dec class A {} class B { @dec p = 1; @dec m() {} }
-declare function dec(t: object, k: number): void; declare function dec(t: object, k: boolean, d: unknown): void; class B { @dec p = 1; @dec m() {} n(@dec x: number) {} }
+declare function dec(c: number): string; declare function dec(c: string): string; @dec class A {} class B { @dec p = 1; @dec m() {} } // wording: as TypeScript 7.1 says it
+declare function dec(c: number): string; declare function dec<T>(c: T[]): T; @dec class A {} class B { @dec p = 1; @dec m() {} } // wording: as TypeScript 7.1 says it
+declare function dec(t: object, k: number): void; declare function dec(t: object, k: boolean, d: unknown): void; class B { @dec p = 1; @dec m() {} n(@dec x: number) {} } // wording: as TypeScript 7.1 says it
 declare function dec<T>(target: T, k: keyof T): void; class C { @dec ["a"]() {} @dec ["b"] = 1; @dec c = 1; @dec 1 = 1; @dec "d-e" = 1; }
-declare function dec(t: unknown, k: string): void; declare const s: unique symbol; class C { @dec [s]() {} @dec [s] = 1; @dec m() {} }
+declare function dec(t: unknown, k: string): void; declare const s: unique symbol; class C { @dec [s]() {} @dec [s] = 1; @dec m() {} } // differs: as TypeScript 7.1 judges it
 declare function dec(t: unknown, k: "a"): void; class C { @dec ["a"]() {} @dec a2() {} } class D { @dec a() {} } class E { @dec "a"() {} }
 declare function dec<K extends PropertyKey>(t: unknown, k: K): void; declare const s: unique symbol; class C { @dec [s]() {} @dec ["x"]() {} @dec y() {} }
 declare function dec(t: unknown, k: string | symbol): void; const e = "q"; class C { @dec [e]() {} @dec [Symbol.iterator]() {} @dec "x"() {} n(@dec y: number) {} }
 declare const o: { a(this: void, t: unknown): void; b(t: unknown): void; c: (this: object, t: unknown) => void; d(this: undefined, t: unknown): void; e(this: unknown, t: unknown): void }; class C { @o.a a() {} @o.b b() {} @o.c c() {} @o.d d() {} @o.e e() {} }
-declare const o: { a(this: object, t: number): void; a(this: object, t: string): void }; @o.a class D {} class C { @o.a a() {} }
+declare const o: { a(this: object, t: number): void; a(this: object, t: string): void }; @o.a class D {} class C { @o.a a() {} } // wording: as TypeScript 7.1 says it
 declare const o: { a(this: object, t: unknown): void; a(this: void, t: unknown): void }; @o.a class D {} class C { @o.a a() {} }
 declare function dec(t: unknown, ...rest: number[]): void; @dec class A { @dec p = 1; @dec m() {} n(@dec x: number) {} }
 declare function dec(t: unknown, k: string, d: unknown, more: number): void; declare function dec2(t: unknown, k: string, d: unknown, more?: number): void; class A { @dec p = 1; @dec m() {} n(@dec x: number) {} @dec2 q = 1; @dec2 r() {} o(@dec2 x: number) {} }
 declare const u: ((t: unknown) => void) | ((t: object, k: string) => void); @u class A { @u p = 1; @u m() {} } declare const v: { x: 1 } | undefined; @v class B {}
 declare class K { constructor(t: unknown) } @K class A { @K m() {} } declare const f: Function; @f class B { @f m() {} } declare const nv: never; @nv class D {}
-interface S { a: number; b?: string } declare function dec(t: S, k: string): void; class A { a = "x"; @dec p = 1; } class B { a = 1; b = 2; @dec p = 1; } class D { @dec p = 1; }
+interface S { a: number; b?: string } declare function dec(t: S, k: string): void; class A { a = "x"; @dec p = 1; } class B { a = 1; b = 2; @dec p = 1; } class D { @dec p = 1; } // wording: as TypeScript 7.1 says it
 declare function dec<T extends { id: number }>(t: T, k: keyof T): T[keyof T]; class A { id = 1; @dec p = 1; @dec m() {} }
 declare function dec<T>(t: new () => T): new () => T; @dec class A { x = 1; } @dec class B { constructor(a: string) { print(a); } } @dec abstract class D { a = 1 }
 declare function dec<T extends { new (...a: any[]): {} }>(c: T): { new (...a: any[]): { hello: string } } & T; @dec class A { x = 1 }

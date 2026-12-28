@@ -5,9 +5,9 @@ declare const held: { [K in "a é" | "😀"]: K }; const a: 1 = held;
 // ---
 const a: { "\uD800": number } = {};
 // ---
-const a: "😀" = `${"\uD83D" as const}-${"\uDE00" as const}` as const; // wording: 5.9.3 writes a half as U+FFFD, 7.1.2 as here
+const a: "😀" = `${"\uD83D" as const}-${"\uDE00" as const}` as const;
 // ---
-const a: "\uD800" = "x"; // wording: 5.9.3 writes a half as U+FFFD, 7.1.2 as here
+const a: "\uD800" = "x";
 // ---
 const a: Uppercase<"straße"> = "STRAßE";
 // ---

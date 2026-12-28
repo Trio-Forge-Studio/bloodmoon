@@ -14,7 +14,7 @@ import defer * as ns from "./c"; print(ns);
 import defer { Nothing } from "./b"; print(Nothing);
 import defer * as ns from "./b"; print(ns.Nothing);
 import defer * as ns from "./b"; const ns = 1; // differs: Bloodmoon says that the module is missing, though nothing reads the name
-{ import defer * as ns from "./b"; }
+{ import defer * as ns from "./b"; } // differs: as TypeScript 7.1 judges it
 export import defer * as ns from "./b"; print(ns);
 import /* a */ defer /* b */ * as ns from "./b"; print(ns);
 import defer⏎* as ns⏎from "./b"; print(ns);

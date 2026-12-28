@@ -30,7 +30,7 @@ type G<T> = { v: T } & ({ v: number; a: string } | { v: string; b: string });⏎
 type G<T> = { v: T[] } & ({ v: 1[]; a: string } | { v: 2[]; b: string });⏎function f<T>(k: keyof G<T>) { const t: 0 = k; }
 type G<T> = { v: T | "x" } & ({ v: 1; a: string } | { v: 2; b: string });⏎function f<T>(k: keyof G<T>) { const t: 0 = k; }
 function f<T, U, K extends string>(x: { [key: string]: T }, y: Record<K, U>) { x = y; }
-type G<T> = T extends { a: [infer U extends string, infer V] } ? [U, V] : { b: T };⏎function f<T>(o: { a: 1 }) { const x: 0 = undefined! as T extends { a: infer U extends string } ? U : { b: T }; }
+type G<T> = T extends { a: [infer U extends string, infer V] } ? [U, V] : { b: T };⏎function f<T>(o: { a: 1 }) { const x: 0 = undefined! as T extends { a: infer U extends string } ? U : { b: T }; } // wording: as TypeScript 7.1 says it
 class J<T = any> { u!: { [K in keyof T]-?: T[K] }; m(): this extends J ? undefined : boolean { throw 1; } }⏎declare const x: J<{ a: 2 }>;⏎const y: 0 = x.m();
 class J<T = any> { u!: { [K in keyof T]-?: T[K] }; m!: this extends J ? undefined : boolean; }⏎declare const x: J<{ a: 2 }>;⏎const y: 0 = x.m;
 class J<T = any> { u!: { [K in keyof T]-?: T[K] }; m!: () => this extends J ? undefined : boolean; }⏎declare const x: J<{ a: 2 }>;⏎const y: 0 = x.m;

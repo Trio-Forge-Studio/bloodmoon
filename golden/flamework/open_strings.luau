@@ -24,9 +24,9 @@ local isList = guard(t.array(t.string))
 local isMap = guard(t.map(t.union(t.string, t.literal("a", "b")), t.union(t.number, t.literal(1))))
 local isKeys = guard(t.union(t.string, t.literal("a", "b")))
 local isBrand = guard(t.string)
-local isPair = guard(t.unionList({ t.string, t.interface({
+local isPair = guard(t.unionList({ t.interface({
 	a = t.union(t.string, t.literal("a", "b")),
-}), t.literal("a", "b") }))
+}), t.string, t.literal("a", "b") }))
 local isKeyed = guard(t.map(t.string, t.number))
 local isCounted = guard(t.map(t.number, t.union(t.string, t.literal("a", "b"))))
 local isMarked = guard(t.map(t.string, t.number))

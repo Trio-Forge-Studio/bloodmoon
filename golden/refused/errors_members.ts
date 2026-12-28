@@ -2,7 +2,7 @@
 // ---
 export {}; declare module "bar" { class C { static x = 3; y = 4; fn() {} } let n; export let q; export = n; } declare namespace N { class D { x = 1; static readonly z = 2; readonly w = [1]; } let m; export const k = m; }
 export {}; class C { static { let arguments = 1; let eval = 1; } m() { let arguments = 1; } static { function eval() {} } }
-export {}; class C { #f = 1; m(x: any) { x.#f; x.#g; x.#g = 1; x?.#h; } }
+export {}; class C { #f = 1; m(x: any) { x.#f; x.#g; x.#g = 1; x?.#h; } } // differs: as TypeScript 7.1 judges it
 export {}; class C { declare #a() declare #b: 1; private #c() {} abstract #d(): void; declare #e; }
 export {}; class B {} class D extends null { private t: 1; constructor() { this.t; super(); } } class E extends null { t: 1; constructor() { this.t; } } class F extends B { t: 1; constructor() { this.t; super(); } }
 export {}; class C { constructor(p: any): p is C {} set a(v: any): v is 1 {} } type F = new (a: any) => a is 1; interface I { new (a: any): a is 1; (a: any): a is 1; m(a: any): a is 1; b: a is 1 }

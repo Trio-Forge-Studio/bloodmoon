@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+The order of lists and of the members of a union is that of TypeScript 7.1. You change nothing in your project, and `typescript@5.9` stays installed for the
+editor.
+
 ### New
 
 - **The extension for Visual Studio Code can fix a file when you save it**, with the fixes of `bloodmoon lint --fix` and before the formatting.
@@ -28,8 +31,47 @@
 - Also in `bloodmoon test`: `Debris:AddItem`, `Instance.new("Accessory")`, `Enum.AnimationPriority`, and `Lighting.ClockTime` together with `TimeOfDay`.
   `game:BindToClose` takes your function and never calls it, so a module that saves when the server closes can be loaded.
 
+### Changed
+
+- **With Flamework, the order of fields in packed data can change.** This concerns you if your game uses a serializer such as
+  `@rbxts/flamework-binary-serializer` or `@rbxts/serio`. The fields of a type now go by name, and its choices too, as in TypeScript 7.
+  Before, an edit in another file could change their order. Now it stays.
+  - **Build the server and the players' code with the same version**, and publish them together. One side with the old order takes one
+    field for another, often without an error.
+  - **Old and new servers run side by side while an update rolls out.** Send no packed data between servers (`MessagingService`, a
+    `MemoryStore`) during this one update, or restart all servers with it.
+  - **Do not go back to an older version** once your game has saved data in the new order.
+  - **If your game saves such data, read old saves in the old order first.** Say a save was packed as name, level, coins:
+
+    ```ts
+    // A tuple keeps the order in which you write it.
+    const oldSaves = createBinarySerializer<[name: string, level: DataType.u8, coins: DataType.u32]>();
+    const saves = createBinarySerializer<Save>();
+
+    function read(stored: { version?: number; data: buffer }): Save {
+    	if (stored.version === 2) return saves.deserialize(stored.data);
+    	const [name, level, coins] = oldSaves.deserialize(stored.data);
+    	return { name, level, coins };
+    }
+    ```
+
+    Save `version: 2` beside the new data.
+- **With Flamework, a list that your code uses itself can change its order too.** `Modding.inspect<Name[]>()` now gives the choices of
+  `Name` by name: for `"One" | "Two" | "Three"` that is One, Three, Two. If your game shows such a list or takes the first of it, write
+  the array by hand: `const NAMES: Name[] = ["One", "Two", "Three"]`.
+- **To see whether your game is touched**, build once over the `out/` folder of the game as you published it. Bloodmoon warns of lists that
+  moved, with the old order and the new one. It does not find every case. Do it before your next edit: after that, the warning is gone.
+- Error messages and `.d.ts` files list the members of a union in the order of TypeScript 7. They mean the same.
+- `await` of a union in which one `then` takes no callback, such as `{ then(): void } | undefined`, is an error in an async function, as in
+  TypeScript (TS1058, TS1320).
+
 ### Fixed
 
+- **A build after an edit could leave an old call in a file that you did not edit**, `each.onInit()` where `each:onInit()` is right.
+  0.1.0-alpha.6 to 0.1.0-alpha.9 have this fault.
+- `x++` on the variable of a `for…of`, in a function inside the loop, is no longer refused with TS2454.
+- With `"declaration": true`, an `import Id = T.Id` for a namespace that contains only types and is not exported no longer leaves a name in
+  the `.d.ts` file that it does not declare.
 - **A `continue` in a `do` with a test that does something**, such as `do { … } while (n++ < 3)`, makes that test. As with roblox-ts, Roblox did not
   load such a script, or the step was left out.
 - **A `continue` in a `switch` goes on with the loop.** It only left the `switch`, without an error and as with roblox-ts, so the code behind the

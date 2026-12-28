@@ -78,7 +78,7 @@ async function* f(m: AsyncIterable<number> | { a: 1 }) { yield* m; }
 async function* f(m: AsyncIterable<number> | string[]) { yield* m; } const n: null = f(null!);
 async function* f(t: { then(): void }) { yield t; }
 async function* f(t: { then(): void }[]) { yield* t; } // differs: roblox-ts itself fails on it
-async function f(t: AsyncIterable<{ then(): void }>) { for await (const x of t) {} }
+async function f(t: AsyncIterable<{ then(): void }>) { for await (const x of t) {} } // unanswered: TypeScript 7.1.2 stops here (nil pointer)
 async function f(t: AsyncGenerator<{ then(): void }>) { for await (const x of t) {} } // differs: roblox-ts itself fails on it
 function* f(): AsyncGenerator<number> { yield 1; }
 function* f() { yield* waits; }

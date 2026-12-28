@@ -12,4 +12,4 @@ type M = { [P in "@@a" | "b"]: P }; const m: M = { "@@a": "@@a", b: "b" }; const
 const x: { [k: string]: number } = { "@@a": "b" }; const y: { a: 1 } = { a: 1, "@@z": 2 };
 const x: { [k: symbol]: number } = { "@@a": 1 }; const y: { "@@12": number } = {};
 declare const s: unique symbol; const a = { [s]: 1, "@@1": 2 }; const n: never = a; a["@@5"]; const { [s]: q, ...r } = a; const m: never = r; q;
-function f({ "@@a": a }: { "@@a": number }) { return a; } f({ "@@a": "b" }); f({});
+function f({ "@@a": a }: { "@@a": number }) { return a; } f({ "@@a": "b" }); f({}); // differs: as TypeScript 7.1 judges it

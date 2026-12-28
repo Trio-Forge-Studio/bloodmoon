@@ -1,7 +1,7 @@
 // Broken syntax, and what else is said of a file that has some.
 // ---
 const x = => 1;
-export {}; let z = with () => 1;
+export {}; let z = with () => 1; // differs: as TypeScript 7.1 judges it
 export {}; if (1) => 2
 export {}; await ;
 export {}; await

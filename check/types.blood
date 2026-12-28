@@ -176,6 +176,9 @@ pub struct Shape {
     /// The object literal whose own type this is, until a variable takes it or a function
     /// returns it, or 0. In a union, a property it does not have is `undefined`.
     pub literal: u32 = 0
+    /// The expression or pattern that made it, for good, or 0: TypeScript orders types by where their symbols are
+    /// declared. For a function its signature knows that.
+    pub decl: u32 = 0
     /// As the literal was written: what its target does not know is a mistake.
     pub fresh: bool = false
     /// The literal spreads something.
@@ -338,8 +341,6 @@ pub struct Types {
     pub forms: Vec<Form>
     /// The symbols of the library, which are written `Symbol.iterator`.
     pub well_known: Set<u32> = Set.new()
-    /// By number: whether some tuple is that long.
-    priv lengths: Vec<bool> = []
     /// By reference without a name of its own: its members, once they were worked out.
     pub drawn: Map<u32, u32>
     /// References standing for a type node of a recursive alias: the node, and what the
@@ -400,6 +401,10 @@ pub struct Types {
     pub spaces: Map<u32, str> = Map.new()
     /// By union: what it was made of, when that has unions with names.
     pub origins: Map<u32, Vec<u32>>
+    /// By union: its members in the order of TypeScript 7, once something asked (`Checker.sorted_parts`).
+    pub lists: Map<u32, Vec<u32>> = Map.new()
+    /// By union: the same of what it shows (`Checker.arrange`).
+    pub shown_lists: Map<u32, Vec<u32>> = Map.new()
     /// By symbol of a type that showed: the namespaces it is in, as `A.B.`.
     pub homes: Map<u32, str> = Map.new()
     /// By symbol: the name its file exports it by, when that is another one.
@@ -413,6 +418,9 @@ pub struct Types {
     priv closed: Vec<Closed> = []
     /// What `?` adds to the type of a property: `MISSING` under `exactOptionalPropertyTypes`.
     pub missing: u32 = UNDEFINED
+    /// Only for tests: whether unions made from now on have their members the other way round, so that what goes by
+    /// the order of `parts`, and should not, shows.
+    pub turned: bool = false
     /// Above zero while a signature that others may see already is being filled in.
     pub filling: u64 = 0
 }
@@ -651,25 +659,7 @@ pub fn Types.tuple(mut t: Types, move items: Vec<u32>) -> u32 { t.tuple_in(move 
 pub fn Types.tuple_in(mut t: Types, move items: Vec<u32>, form: u32) -> u32 {
     let key = list_key("t$form:", items)
     if t.interned.lookup(key) is .Some(id) { return id }
-    let least: u64 = 0
-    for i in 0..items.len() {
-        if t.elem(form, i) is .Req | .Variadic { least += 1 }
-    }
-    if !t.forms[form].flags.any({ f => f is .Rest | .Variadic }) { t.meet_lengths(least, items.len()) }
     t.intern(move key, .Tuple { items: move items, form })
-}
-
-/// Makes the lengths a tuple can have, which TypeScript does before it reads the elements.
-pub fn Types.meet_lengths(mut t: Types, least: u64, most: u64) {
-    let i = least
-    while i <= most {
-        while t.lengths.len() <= i { t.lengths.push(false) }
-        if !t.lengths[i] {
-            t.lengths[i] = true
-            let _ = t.num_lit("$i", false)
-        }
-        i += 1
-    }
 }
 
 pub fn Types.form(mut t: Types, move form: Form) -> u32 {
@@ -700,7 +690,9 @@ pub fn Types.is_digits(t: Types, id: u32) -> bool {
     t.kinds[id] is .Tpl { texts, types } && types.len() == 1 && types[0] == NUM && texts[0] == "" && texts[1] == ""
 }
 
-/// The members of a union, or the type alone.
+/// The members of a union, or the type alone. They come by when they were made, which is another order when another file is
+/// checked first: enough for a new union, and for what asks whether one is there. What goes by the first, or lists them, asks
+/// `Checker.sorted_parts`.
 pub fn Types.parts(t: Types, id: u32) -> Vec<u32> {
     match t.kinds[id] {
         .Union(items) => items.clone()
@@ -746,6 +738,7 @@ pub fn Types.union_kept(mut t: Types, ids: Vec<u32>) -> u32 {
     let flat = t.distinct_parts(ids)
     if flat.len() == t.parts(least).len() { return least }
     let key = list_key("u:", flat)
+    if t.turned { flat.reverse() }
     t.intern(move key, .Union(move flat))
 }
 
@@ -817,6 +810,7 @@ priv fn Types.union_of(mut t: Types, given: Vec<u32>) -> u32 {
         for p in kept { let _ = t.settled.insert(p) }
     }
     let key = list_key("u:", kept)
+    if t.turned { kept.reverse() }
     let id = t.intern(move key, .Union(move kept))
     t.with_names(id, ids)
 }

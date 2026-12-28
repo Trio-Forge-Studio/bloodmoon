@@ -4,7 +4,7 @@ class X { private a = 1; c = 2; } const k: keyof X = "a";
 class X { private a = 1; c: X["a"] = 2; } const k: keyof X = "a";
 class X { private a = 1; c: number = 2; } type T3 = keyof X; const k: T3 = "a";
 type T2 = X["a"]; class X { private a = 1; c: number = 2; } const k: keyof X = "a";
-class X { private a = 1; protected b = 2; c = 1; } const k: { [K in keyof X]: 1 } = { a: 1, b: 1, c: 1 }; const p: Pick<X, "a"> = {}; const q: Omit<X, "c"> = { a: 1 }; // wording: the type written for a mapped property
+class X { private a = 1; protected b = 2; c = 1; } const k: { [K in keyof X]: 1 } = { a: 1, b: 1, c: 1 }; const p: Pick<X, "a"> = {}; const q: Omit<X, "c"> = { a: 1 };
 class X { private a = 1; } const k: keyof X = "a"; const j: X[keyof X] = 1; const i: Partial<X> = { a: 1 };
 class X { [this.x] = 1; x = 1; } class Y { [this]() {} static [(() => this)()]() {} static [this.name]() {} } class Z { a = { [this.b]: 1 }; b = "x"; }
 class X { m() { class I { [this.k] = 1; } } k = "a"; }

@@ -27,7 +27,7 @@ type X<A> = A extends any ? A["x"] : never;
 type X<A> = A extends { x: unknown } ? A extends any ? A["x"] : never : never;
 type X<A> = A extends { x: unknown } ? A extends unknown ? A["x"] : never : never;
 type X<A> = A extends { x: unknown } ? A extends Nope ? A["x"] : 0 : never;
-type X<A> = A extends any ? Str<A> : never;
+type X<A> = A extends any ? Str<A> : never; // wording: as TypeScript 7.1 says it
 type X<A> = [A] extends [{ x: unknown }] ? A["x"] : never; const v: X<{ x: 1 }> = 2;
 type X<A> = [(A)] extends [({ x: unknown })] ? A["x"] : never; const v: X<{ x: 1 }> = 2;
 type X<A> = ([A]) extends ([{ x: unknown }]) ? A["x"] : never;
@@ -38,9 +38,9 @@ type X<A> = [...A[]] extends [...{ x: unknown }[]] ? A["x"] : never; const v: X<
 type X<A> = [...(A[])] extends [{ x: unknown }] ? A["x"] : never;
 type X<A> = [...a: A[]] extends [...a: { x: unknown }[]] ? A["x"] : never;
 type X = Named extends { w: unknown } ? Need<Named> : never;
-type X = Named extends { w: unknown } ? (a: Need<Named>) => void : never;
+type X = Named extends { w: unknown } ? (a: Need<Named>) => void : never; // differs: as TypeScript 7.1 judges it
 type X = Named extends { w: unknown } ? { m(a: (b: Need<Named>) => void): Need<Named> } : never;
-type X = Named["y"] extends { w: unknown } ? new (a: Need<Named["y"]>) => void : never;
+type X = Named["y"] extends { w: unknown } ? new (a: Need<Named["y"]>) => void : never; // differs: as TypeScript 7.1 judges it
 type X<A> = A extends { w: unknown } ? (a: Need<A>, b: (c: Need<A>) => void) => Need<A> : never; const v: X<{ w: 1 }> = 2;
 type X<A> = keyof A extends string ? (a: Str<keyof A>) => void : never;
 type X<A> = keyof A extends string ? Str<keyof A> : never;

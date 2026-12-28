@@ -1,14 +1,13 @@
 // node oracle/order.mjs FILE.ts...        the unions of each file and where their members come from
-// node oracle/order.mjs --compare [-v] [--moments] [FILE.ts...]
-// node oracle/order.mjs --compare [--save RESULT.json] [--against RESULT.json] [--jobs N] [FILE.ts...]
+// node oracle/order.mjs --compare [-v] [FILE.ts...]
+// node oracle/order.mjs --compare --five [-v] [--moments] [FILE.ts...]
+// node oracle/order.mjs --compare [--save RESULT.json] [--against RESULT.json] [--strict] [--jobs N] [FILE.ts...]
 //
-// TypeScript sorts the members of a union by the moment each type was first made. That order is
-// read in `.d.ts` files, in errors and in the guards Flamework writes, so Bloodmoon has to make
-// types at the same moments. The second form checks each file with both compilers and says how
-// many unions have their members in the same order. For a file where some do not, it names the
-// first moment where the two part: most of the others only follow from it. `-v` lists every union
-// that differs; `--moments` the literals, enum members, classes and interfaces that are made at another
-// moment, in a union or not. Without files it takes the fixtures of golden/ and golden/declarations/.
+// TypeScript 7.1.2 sorts the members of a union by what they are. That order is read in `.d.ts` files, in errors and in
+// the guards Flamework writes. The second form checks each file with both compilers and says how many unions have their
+// members in the same order. `-v` lists every union that differs. 5.9.3 sorted them by the moment each type was first
+// made: with `--five`, a file where some differ also gets the first moment where the two part, and `--moments` lists the
+// literals, enum members, classes and interfaces that are made at another moment, in a union or not. Without files it takes the fixtures of golden/ and golden/declarations/.
 //
 // `--save` also writes what was counted, and `--against` compares it with such a file from before,
 // fixture by fixture: worse is one with fewer unions in TypeScript's order, or on which Bloodmoon
@@ -16,7 +15,14 @@
 // unions now (its version moved, or the declarations) is told apart and is never worse; nor is
 // a type made at another moment. With either of them several files are checked side by side, as many
 // as there are cores and memory for, or `--jobs`. The exit code is 1 when a fixture got worse,
-// and 2 when the comparison could not be made.
+// and 2 when the comparison could not be made. With `--strict` it is 1 too when a union is in another order, or
+// Bloodmoon fails on a file, and oracle/known.txt does not say so, or says so of a file that is right.
+// A union that Bloodmoon has no equal of is neither right nor wrong there. Only `--against` sees a new one, and not in a
+// fixture that is told apart.
+//
+// The order is that of TypeScript 7.1.2, which does not tell when a type was made: so it is asked of the 6.0.3 of
+// oracle-7/six.cjs, which `oracle-7/order.mjs` holds to 7.1.2 itself. Run oracle-7/setup.mjs first. `--five` compares with the
+// order of 5.9.3, by the moment each type was made.
 //
 // A folder in place of a file is a project, all of it: roblox-ts compiles it, with nothing written and
 // without its transformers, and the comparison counts it as one file.
@@ -30,6 +36,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import Module, { createRequire } from "node:module";
 import { Worker, isMainThread, parentPort } from "node:worker_threads";
+import { nameOf, unknown } from "./known.mjs";
 import { typeWriter } from "./same_type.mjs";
 
 const here = import.meta.dirname;
@@ -54,6 +61,7 @@ if (counting && isMainThread)
 	});
 const saving = valueOf("--save");
 const against = valueOf("--against");
+const seven = !args.includes("--five");
 const jobs = valueOf("--jobs");
 if (jobs !== undefined && !(Number(jobs) >= 1)) throw new Error("--jobs needs a number");
 
@@ -62,7 +70,7 @@ const require = createRequire(path.join(here, "node_modules/roblox-ts/package.js
 /** Stock TypeScript, except that `globalThis.typeMade` hears of each new type and what is being checked. */
 function noting() {
 	const file = require.resolve("typescript");
-	const text = fs.readFileSync(file, "utf8");
+	const text = seven ? require(path.join(here, "../oracle-7/six.cjs")).asSeven(fs.readFileSync(path.join(here, "../oracle-7/node_modules/typescript-6/lib/typescript.js"), "utf8")) : fs.readFileSync(file, "utf8");
 	const made = "typeCount++;\n    result.id = typeCount;";
 	if (text.split(made).length !== 2) throw new Error("typescript.js makes types in another way than this script knows");
 	const module = new Module(file);
@@ -82,14 +90,16 @@ const { MacroManager } = require(path.join(here, "node_modules/roblox-ts/out/TST
 const comparing = args.includes("--compare");
 const verbose = args.includes("-v");
 const tracing = args.includes("--moments");
+const strict = args.includes("--strict");
 const fixtures = dir => fs.readdirSync(dir).filter(f => /\.tsx?$/.test(f) && !f.endsWith(".d.ts")).map(f => path.join(dir, f));
-if (counting && !comparing) throw new Error("--save and --against need --compare");
+if ((counting || strict) && !comparing) throw new Error("--save, --against and --strict need --compare");
 const asked = args.filter(a => !a.startsWith("-"));
-const files = asked.length > 0 ? asked.map(f => path.resolve(f)) : [...fixtures(golden), ...fixtures(path.join(golden, "declarations"))];
+const files = asked.length > 0 ? asked.map(f => path.resolve(f)) : [...fixtures(golden), ...fixtures(path.join(golden, "declarations")), ...(seven ? fixtures(path.join(here, "../oracle-7/order")) : [])];
 
 const config = ts.readConfigFile(path.join(here, "tsconfig.json"), ts.sys.readFile).config;
 const { options } = ts.convertCompilerOptionsFromJson(config.compilerOptions, here);
 Object.assign(options, { rootDir: undefined, noEmit: true });
+if (seven) Object.assign(options, { stableTypeOrdering: true, ignoreDeprecations: "6.0", types: ["*"] });
 const host = ts.createCompilerHost(options);
 host.getCurrentDirectory = () => here;
 // Every program reads the same library.
@@ -201,7 +211,7 @@ function theirs(file) {
 const PATIENCE = 120_000;
 
 function ours(file) {
-	const run = spawnSync(exe, isFolder(file) ? ["--order", file] : ["--project", here, "--order", file], { encoding: "utf8", maxBuffer: 1 << 29, timeout: counting ? PATIENCE : undefined });
+	const run = spawnSync(exe, isFolder(file) ? ["--order", file] : ["--project", here, seven ? "--sorted" : "--order", file], { encoding: "utf8", maxBuffer: 1 << 29, timeout: counting ? PATIENCE : undefined });
 	if (counting && run.error?.code === "ETIMEDOUT") return { error: `Bloodmoon did not end in ${PATIENCE / 1000} seconds` };
 	if (counting && run.error) throw run.error;
 	if (run.status !== 0) return { error: (run.stderr || String(run.error ?? `exit ${run.status}`)).trim() };
@@ -365,9 +375,6 @@ async function compareAll(done) {
 	);
 }
 
-/** The name of a fixture in a saved result, the same on every machine. */
-const nameOf = file => path.relative(path.join(here, ".."), file).replaceAll("\\", "/");
-
 const FORMAT = 1;
 
 function readResult(file) {
@@ -447,8 +454,8 @@ async function main() {
 		all.push(counted);
 		now[nameOf(file)] = counted;
 		details.set(nameOf(file), lines);
-		// Against a result, only what got worse is told in full, unless one asks for all of it.
-		for (const line of before && !verbose ? moments : [...moments, ...lines]) console.log(line);
+		// Against a result, only what got worse is told in full, unless one asks for all of it, or none may be wrong.
+		for (const line of before && !verbose && !strict ? moments : [...moments, ...lines]) console.log(line);
 	});
 	const sum = of => all.reduce((n, c) => n + of(c), 0);
 	const same = sum(c => c.same);
@@ -456,7 +463,9 @@ async function main() {
 	const worse = before ? judge(before, now, details) : 0;
 	console.log(`${same} of ${same + sum(c => c.apart.length)} unions in order, ${all.filter(c => !c.failed && c.apart.length === 0).length} of ${files.length} files; ${sum(c => c.unmatched.length)} unions that Bloodmoon has no equal of; ${types - sum(c => c.moved)} of ${types} types in place`);
 	if (saving) writeResult(saving, now);
-	if (worse > 0) process.exitCode = 1;
+	const wrong = new Map(Object.entries(now).filter(([, c]) => c.failed || c.apart.length > 0).map(([name, c]) => [name, c.failed ? "refused" : "order"]));
+	const news = strict ? unknown("order", wrong, Object.keys(now), asked.length === 0) : 0;
+	if (worse + news > 0) process.exitCode = 1;
 }
 
 if (isMainThread) await main();

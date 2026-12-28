@@ -7,6 +7,7 @@
 // them come NAME.transformed.ts, the TypeScript the transformer hands to roblox-ts,
 // NAME.luau, and NAME.build, its `flamework.build`. A fixture that is refused gets NAME.txt
 // instead. Each is compiled alone: identifiers are numbered across a whole program.
+import "../oracle-7/on-six.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";

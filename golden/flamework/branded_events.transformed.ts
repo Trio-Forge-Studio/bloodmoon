@@ -35,11 +35,11 @@ interface AskClient {
 export const events = Networking.createEvent<ToServer, ToClient>("branded_events@events" as never);
 export const functions = Networking.createFunction<AskServer, AskClient>("branded_events@functions" as never);
 export const server = events.createServer({}, { "incomingIds": [
-        "scores" as never,
-        "slots" as never,
+        "lists" as never,
         "mapped" as never,
         "maps" as never,
-        "lists" as never
+        "scores" as never,
+        "slots" as never
     ] as never as never, "incoming": { "scores": [
             [
                 t["map"](t["string"], t["number"])
@@ -92,11 +92,11 @@ export const client = events.createClient({}, { "incomingIds": [
             ],
             undefined
         ] as never } as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [
-        "scores" as never,
-        "slots" as never,
+        "lists" as never,
         "mapped" as never,
         "maps" as never,
-        "lists" as never
+        "scores" as never,
+        "slots" as never
     ] as never as never, "outgoingUnreliable": {} as never as never, "namespaceIds": [
         "bags" as never
     ] as never as never, "namespaces": { "bags": { "incomingIds": [] as never as never, "incoming": {} as never as never, "incomingUnreliable": {} as never as never, "outgoingIds": [

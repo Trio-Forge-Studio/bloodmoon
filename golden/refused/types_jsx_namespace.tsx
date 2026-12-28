@@ -114,8 +114,8 @@ print(<Wrong />);
 print(<Any whatever={1} />);
 print(<One>text</One>);
 print(<One>{text}</One>);
-print(<One>{1}</One>);
-print(<One>a{text}</One>);
+print(<One>{1}</One>); // differs: as TypeScript 7.1 judges it
+print(<One>a{text}</One>); // differs: as TypeScript 7.1 judges it
 print(<One />);
 print(<Two><frame /><frame /></Two>);
 print(<Two><frame /></Two>);
@@ -139,8 +139,8 @@ print(<Panel title={1}>{element}{"a"}{2}</Panel>);
 print(<Panel title="a"><Bad /></Panel>);
 print(<Two>{1}{element}</Two>);
 print(<Two>{element}</Two>);
-print(<One><frame /></One>);
-print(<One>a{1}</One>);
+print(<One><frame /></One>); // differs: as TypeScript 7.1 judges it
+print(<One>a{1}</One>); // differs: as TypeScript 7.1 judges it
 print(<One children="a">b</One>);
 print(<One⏎	children="a"⏎>b</One>);
 print(<Counter from={1}><frame size="a"></frame></Counter>);

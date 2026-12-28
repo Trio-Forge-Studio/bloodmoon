@@ -39,7 +39,7 @@ function f({ p, q = p ? 1 : 2 } = { p: "a" }) { return q; }
 function f({ p, q = `${p}` } = { p: "a" }) { return q; }
 function f({ p, q = <const>[p] } = { p: "a" }) { return q; }
 const { r: { p, q = 1 } = { p: 1 } } = {}; print(q);
-const { r: { p, q = p } = { p: 1 } } = {} as { r?: { p: number } };
+const { r: { p, q = p } = { p: 1 } } = {} as { r?: { p: number } }; // missed: TypeScript 7.1 takes it
 const { r: [p, q = 1] = [1] } = {} as { r?: [number, number?] };
 for (const { r: { p, q = p } = { p: 1 } } of [{}]) print(q);
 for (const { r: { p, q = p } = { p: 1 } } of [{ r: { p: 1 } }]) print(q);

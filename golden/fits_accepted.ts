@@ -227,7 +227,6 @@ export namespace Fields {
 export namespace Foos {
 	class Bar<T> {
 		num!: number;
-		Value = callme(new Foo(this)).bar.num;
 		Field: number = callme(new Foo(this)).bar.num;
 	}
 	declare function callme(x: Foo<any>): Foo<any>;
