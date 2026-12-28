@@ -37,10 +37,6 @@
 
 ### Faster
 
-#### The linter and the editor
-
-### Faster
-
 ## 0.1.0-alpha.10
 
 Many places where the game did something else than your TypeScript says are fixed. The lists that Flamework makes from types now have a
