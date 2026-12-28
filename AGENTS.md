@@ -122,6 +122,7 @@ TypeScript does, also where only that order tells. With `--save FILE` it keeps t
   request, so a new fixture that needs names or calls only gets in with that file: try
   `node golden/run.mjs NAME`, which needs Lune. Where roblox-ts itself does something else
   than JavaScript, the file says `"differs"` and why; where a run cannot tell, `"skip"` and why.
+  `node golden/calls.mjs NAME` makes the calls for you: read and correct them. `"roblox": {}` in a run gives it a small Roblox.
 - Leave `golden/conformance.txt` out of your commits: the conformance agent writes it after
   each batch of merges, and in every pull request it would conflict with the others.
   `golden/conformance/` is what roblox-ts makes of its tests.

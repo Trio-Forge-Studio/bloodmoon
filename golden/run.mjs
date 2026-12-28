@@ -23,6 +23,12 @@
 // `{ "$gen": [v] }` a generator; `{ "$map": [[k, v]] }`, `{ "$set": [v] }` and `{ "$nil": true }`
 // are what they say, as is `{ "$promise": v }`, already settled. In a function's or an iterable's
 // list, `{ "$several": [a, b] }` is a `LuaTuple`. Give a map or a set one entry: Luau keeps no order.
+// `"roblox": { "game": [[path, ...instances]] }` gives a run a Roblox with those instances in it: `run/roblox.js` for
+// JavaScript, and for Luau the one of `bloodmoon test`. `"fires": [[path, event, ...arguments]]` fires events when the
+// file has ended, and `"seconds": 2` lets time pass then. `"arrives": [[class, event, ...arguments]]`
+// fires an event of the last instance of that class, each time the file waits for nothing else. `"services": { name: value }` stands for services neither has. There a value can be `{ "$new": ["Vector3", 1, 2, 3] }`,
+// `{ "$enum": ["KeyCode", "A"] }`, `{ "$at": "Workspace.Door" }`, or `{ "$instance": "Part", "Name": "Door",
+// "$children": [...], "$attributes": {...}, "$tags": [...] }`, where `{ "$child": name }` is a child of it.
 // `{ "$class": [{ name: value }] }` is a class whose instances hold those; `"with"` gives it values of its
 // own, and `"$fn"` answers when it is called without `new`. `{ "$keys": [[k, v]] }` is an object whose keys
 // may be numbers. A call that begins with `{ "$this": v }` gives the function that `this`.
@@ -33,6 +39,7 @@ import vm from "node:vm";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { listed, marked, places, reasons, stockOf } from "./ours.mjs";
+import { give } from "./run/library.mjs";
 
 const here = import.meta.dirname;
 const root = path.join(here, "..");
@@ -90,6 +97,7 @@ async function runTypeScript(name, source, run) {
 	});
 	const lines = [];
 	const context = vm.createContext({ __print: line => lines.push(line), __run: JSON.stringify(run), setTimeout });
+	give(context, run);
 	context.__main = prelude.runInContext(context);
 	try {
 		await vm.runInContext(`__main(${waits(name, source) ? "async " : ""}(exports, module) => {${outputText}\n})`, context, { filename: `${name}.js`, timeout: 5000 });

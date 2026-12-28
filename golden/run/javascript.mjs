@@ -4,6 +4,7 @@ import path from "node:path";
 import vm from "node:vm";
 import inspector from "node:inspector";
 import { createRequire } from "node:module";
+import { give } from "./library.mjs";
 
 const here = import.meta.dirname;
 export const ts = createRequire(path.join(here, "../../oracle/node_modules/roblox-ts/package.json"))("typescript");
@@ -35,7 +36,10 @@ export function read(file) {
 			experimentalDecorators: true,
 		},
 	});
-	const code = `${HEAD}${outputText}\n})`;
+	// A file that waits outside of every function has to be `async` itself.
+	const waits = node => !ts.isFunctionLike(node) && (ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier !== undefined) || ts.forEachChild(node, child => waits(child) || undefined) === true);
+	const async = waits(ts.createSourceFile("a.js", outputText, ts.ScriptTarget.ES2022));
+	const code = `${async ? HEAD.replace("((", "(async (") : HEAD}${outputText}\n})`;
 	const tree = ts.createSourceFile("a.js", code, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
 	const functions = [];
 	const walk = node => {
@@ -57,6 +61,7 @@ export async function run(fixture, settings) {
 	const lines = [];
 	const url = `fixture:${fixture.name}`;
 	const context = vm.createContext({ __print: line => lines.push(line), __run: JSON.stringify(settings), setTimeout });
+	give(context, settings);
 	const main = prelude.runInContext(context);
 	const broke = new Set();
 	const own = new Map();
