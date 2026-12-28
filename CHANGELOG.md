@@ -70,6 +70,8 @@ editor.
 - **A build after an edit could leave an old call in a file that you did not edit**, `each.onInit()` where `each:onInit()` is right.
   0.1.0-alpha.6 to 0.1.0-alpha.9 have this fault.
 - `x++` on the variable of a `for…of`, in a function inside the loop, is no longer refused with TS2454.
+- **A method without a written return type, in a generic class** such as `Held<T>`, could get the wrong type where a type is made from the methods
+  of `Held<string>` and `Held<number>` together. A correct call was refused, or `if (x)` did not see that `x` was `0`. It hung on which file came first.
 - With `"declaration": true`, an `import Id = T.Id` for a namespace that contains only types and is not exported no longer leaves a name in
   the `.d.ts` file that it does not declare.
 - **A `continue` in a `do` with a test that does something**, such as `do { … } while (n++ < 3)`, makes that test. As with roblox-ts, Roblox did not
