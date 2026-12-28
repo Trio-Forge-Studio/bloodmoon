@@ -25,19 +25,23 @@ const exe = path.resolve(args[0]);
 const oracle = path.join(import.meta.dirname, "../oracle");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-circles-"));
 process.on("exit", () => fs.rmSync(temp, { recursive: true, force: true }));
-const SILENT = "// @ts-nocheck\n";
+/**
+ * The text of a file that says nothing yet. roblox-ts refuses a loop over a faulty value where the types let it pass, so
+ * that is a comment until the file speaks.
+ */
+const silent = text => `// @ts-nocheck\n${text.replace(/^for \(const x\d of w0\)/gm, "// $&")}`;
 
-/** What can be gone through although it is wrong, which is told at the first place that does it. */
+/** What can be gone through although it is wrong, which TypeScript tells at the first place that does it. */
 const FAULTY = "{ [Symbol.iterator](): { next(): { done: boolean; value: number }; return: number } }";
 
 /**
- * The files of program `number`: a value, a type, an interface, a class and a function in each, most of which ask the next. In some
- * programs files go through the same faulty value too, and in some they read a private member of the next one's class.
+ * The files of program `number`: a value, a type, an interface, a class and a function in each, most of which ask the next. In half of
+ * the programs files go through the same faulty value too, and in some they read a private member of the next one's class.
  */
 function circle(number) {
 	const { below, pick } = random(number * 7919);
 	const other_way = random(number * 7919 + 1);
-	const [loops, peeks] = [other_way.below(4) === 0, other_way.below(4) === 0];
+	const [loops, peeks] = [other_way.below(2) === 0, other_way.below(4) === 0];
 	const size = 2 + below(4);
 	const files = [];
 	for (let i = 0; i < size; i++) {
@@ -139,7 +143,7 @@ async function hold(number) {
 	for (const p of ["types", "compiler-types"]) fs.symlinkSync(fs.realpathSync(path.join(oracle, "node_modules/@rbxts", p)), path.join(dir, "node_modules/@rbxts", p), "junction");
 	for (const f of ["tsconfig.json", "default.project.json", "package.json"]) fs.copyFileSync(path.join(oracle, f), path.join(dir, f));
 	if (peeks) lay("tsconfig.json", fs.readFileSync(path.join(oracle, "tsconfig.json"), "utf8").replace(/"strict": true/, '"strict": true, "noUnusedLocals": true'));
-	for (const [f, text] of files) lay(f, SILENT + text);
+	for (const [f, text] of files) lay(f, silent(text));
 	let first = await build(dir);
 	// The comment does not silence what roblox-ts refuses. Those lines go, until there is something right to begin with.
 	for (let n = 0; n < 12 && first.code !== 0; n++) {
@@ -147,7 +151,7 @@ async function hold(number) {
 		for (const file of files) {
 			// The first line is the comment.
 			file[1] = file[1].split("\n").filter((_, at) => !refused.has(`${file[0]}:${at + 2}`)).join("\n");
-			lay(file[0], SILENT + file[1]);
+			lay(file[0], silent(file[1]));
 		}
 		first = await build(dir);
 	}
@@ -160,7 +164,7 @@ async function hold(number) {
 	const kept = [[cache, path.join(dir, "kept-cache")], [out, path.join(dir, "kept-out")]];
 	for (const [f, text] of [...files, ["", ""]]) {
 		if (f !== "") lay(f, text);
-		else for (const [g, silent] of files) lay(g, `${SILENT}${silent}\n`);
+		else for (const [g, t] of files) lay(g, `${silent(t)}\n`);
 		const after = await build(dir);
 		const left = read(out);
 		for (const [from, to] of kept) fs.renameSync(from, to);
