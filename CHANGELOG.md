@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A build after an edit could miss an error, or leave old Luau, in a file that you did not edit** when the edit gave a function a variable of its
+  own with the name of one around it, such as `let x = 0;`, or took that away. With 0.1.0-alpha.10 and before, delete `out/` once after such an
+  edit.
+
 ## 0.1.0-alpha.10
 
 Many places where the game did something else than your TypeScript says are fixed. The lists that Flamework makes from types now have a
