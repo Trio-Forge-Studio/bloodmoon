@@ -1,6 +1,9 @@
 // node golden/refresh.mjs [NAME...]
+// node golden/refresh.mjs --check    only whether the Luau of the fixtures is stock's, where `ours.txt` does not say otherwise
 // Rewrites the expected files with what stock roblox-ts 3.0.0-dev-d850993 says, using oracle/.
 // Run `node oracle/setup.mjs` once before. NAMEs leave the rest, and the whole projects, as they are.
+// A fixture that `ours.txt` lists gets the Luau of Bloodmoon, from `$BLOODMOON` or the build at the top of the
+// checkout, and stock's goes to `stock/NAME.luau`.
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -8,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import "../oracle/guesses.mjs";
 import { diagnose } from "../oracle/diagnose.mjs";
+import { check, keep } from "./ours.mjs";
 
 const project = path.join(import.meta.dirname, "../oracle");
 const here = import.meta.dirname;
@@ -26,16 +30,18 @@ const ts = createRequire(path.join(project, "node_modules/roblox-ts/package.json
 fs.writeFileSync(`${project}/src/empty.ts`, "");
 const config = ts.getParsedCommandLineOfConfigFile(`${project}/tsconfig.json`, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: d => { throw new Error(d.messageText); } });
 const library = ts.createProgram(config.fileNames, config.options).getSourceFiles().map(f => f.fileName).filter(f => f.includes("/@rbxts/"));
-fs.writeFileSync(`${here}/library.txt`, `${library.map(f => f.split("/@rbxts/")[1]).join("\n")}\n`);
+if (!process.argv.includes("--check")) fs.writeFileSync(`${here}/library.txt`, `${library.map(f => f.split("/@rbxts/")[1]).join("\n")}\n`);
 fs.unlinkSync(`${project}/src/empty.ts`);
 
-const only = process.argv.slice(2);
+const only = process.argv.slice(2).filter(a => a !== "--check");
 const isSource = f => /\.tsx?$/.test(f) && (only.length === 0 || only.includes(path.parse(f).name));
 const files = fs.readdirSync(here).filter(isSource);
 for (const f of files) fs.copyFileSync(`${here}/${f}`, `${project}/src/${f}`);
 const said = files.length > 0 ? compile() : "";
 if (said.includes("error")) throw new Error(said);
-for (const name of files.map(f => path.parse(f).name)) fs.copyFileSync(`${project}/out/${name}.luau`, `${here}/${name}.luau`);
+const stock = name => `${project}/out/${name}.luau`;
+if (process.argv.includes("--check")) check(files, stock);
+for (const f of files) keep(f, stock(path.parse(f).name));
 
 // The format is described in golden_tests.blood.
 const texts = {};
