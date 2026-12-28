@@ -1,0 +1,131 @@
+namespace project
+
+// ROUGH TRIAL, not for main: groups that take files from each other, and files with React kept together.
+// `--deal 7WG`: way W (0 as today, 1 whoever is free takes files, 2 files with React together as well) with
+// G groups. Says on one line when each group ended.
+
+/// How many characters the types of React's elements cost a group, as time: 18 ms at half a microsecond each.
+const REACT: u64 = 37000
+
+/// What is left of the files of a group: those from `from` to before `to`, `rest` characters.
+pub struct Run {
+    from: u64
+    to: u64
+    rest: u64
+}
+
+/// How a trial went.
+pub struct Trial {
+    pub way: u64 = 0
+    pub began: u64 = 0
+    /// For each group: begun, checked, lowered, files, files of others, files with React; then the file that took
+    /// longest to check: how long, when it was done, and its number.
+    pub ends: Vec<std.sync.Atomic<u64>> = []
+}
+
+pub fn Trial.new(way: u64, groups: u64, began: u64) -> Trial { Trial { way, began, ends: [std.sync.Atomic.new(0u64) for _ in 0..groups * 9] } }
+
+pub fn Trial.set(t: Trial, at: u64, what: u64, value: u64) {
+    let all = t.ends.view_of()
+    if at * 9 + what < all.len() { all[at * 9 + what].store(value, .Relaxed) }
+}
+
+/// Notes the time since the groups began.
+pub fn Trial.mark(t: Trial, at: u64, what: u64) needs { std.sys.Clock } {
+    if t.ends.len() > 0 { t.set(at, what, (std.sys.Clock.now() - t.began) / 1000) }
+}
+
+/// Notes the file at `file`, whose check began at `from`, when none of the group took longer.
+pub fn Trial.checked(t: Trial, at: u64, file: u64, from: u64) needs { std.sys.Clock } {
+    let all = t.ends.view_of()
+    if at * 9 + 8 >= all.len() { return }
+    let now = std.sys.Clock.now()
+    if (now - from) / 1000 <= all[at * 9 + 6].load(.Relaxed) { return }
+    t.set(at, 6, (now - from) / 1000)
+    t.set(at, 7, (now - t.began) / 1000)
+    t.set(at, 8, file)
+}
+
+/// The time, when the trial is on.
+pub fn Trial.now(t: Trial) -> u64 needs { std.sys.Clock } { if t.ends.len() > 0 { std.sys.Clock.now() } else { 0 } }
+
+pub fn Trial.said(t: Trial, a: syntax.Ast) -> str {
+    if t.ends.len() == 0 { return "" }
+    let all = t.ends.view_of()
+    let out = "TRIAL"
+    for n in 0..all.len() {
+        let v = all[n].load(.Relaxed)
+        out.push(if n % 9 == 0 { " | $v" } else if n % 9 == 8 { " ${rojo.base_name(a.files[v].path)}" } else { " $v" })
+    }
+    out
+}
+
+pub fn has_react(a: syntax.Ast, i: u64) -> bool { a.files[i].path.ends_with(".tsx") }
+
+priv fn chars(a: syntax.Ast, i: u64) -> u64 { a.files[i].text.len() }
+
+/// `files` in `count` groups, those with React in as few as hold them and first there.
+pub fn by_need(a: syntax.Ast, files: Vec<u64>, count: u64) -> Vec<Vec<u64>> {
+    let all: u64 = 0
+    let react: u64 = 0
+    for i in files {
+        all += chars(a, i)
+        if has_react(a, i) { react += chars(a, i) }
+    }
+    let out: Vec<Vec<u64>> = [[] for _ in 0..count]
+    let load: Vec<u64> = [0u64 for _ in 0..count]
+    let holders = if react == 0 { 0u64 } else { std.num.clamp((react * count + all - 1) / all, 1, count) }
+    let sum: u64 = 0
+    for i in files {
+        if !has_react(a, i) { continue }
+        let at = std.num.min(sum * holders / react, holders - 1)
+        if load[at] == 0 { load[at] = REACT }
+        out[at].push(i)
+        load[at] += chars(a, i)
+        sum += chars(a, i)
+    }
+    let share = (all + holders * REACT) / count
+    let at: u64 = 0
+    for i in files {
+        if has_react(a, i) { continue }
+        while at + 1 < count && load[at] >= share { at += 1 }
+        out[at].push(i)
+        load[at] += chars(a, i)
+    }
+    out
+}
+
+pub fn runs_of(a: syntax.Ast, groups: Vec<Vec<u64>>) -> Vec<Run> {
+    let out: Vec<Run> = []
+    for g in groups {
+        let rest: u64 = 0
+        for i in g { rest += chars(a, i) }
+        out.push(Run { from: 0, to: g.len(), rest })
+    }
+    out
+}
+
+/// The next file for the group at `at`: of its own, or the last one of the group with most left. A group
+/// without React takes a file with it only where much is left. Says whether it is another's.
+pub fn next_file(a: syntax.Ast, groups: Vec<Vec<u64>>, mut runs: Vec<Run>, at: u64, way: u64, knows_react: bool) -> Option<(u64, bool)> {
+    if runs[at].from < runs[at].to {
+        let i = groups[at][runs[at].from]
+        runs[at].from += 1
+        runs[at].rest -= chars(a, i)
+        return .Some((i, false))
+    }
+    let best: Option<u64> = .None
+    let most: u64 = 0
+    for n in 0..runs.len() {
+        if runs[n].from >= runs[n].to || runs[n].rest < most { continue }
+        let last = groups[n][runs[n].to - 1]
+        if way == 2 && !knows_react && has_react(a, last) && runs[n].rest < 2 * REACT { continue }
+        best = .Some(n)
+        most = runs[n].rest
+    }
+    let .Some(n) = best else { return .None }
+    runs[n].to -= 1
+    let i = groups[n][runs[n].to]
+    runs[n].rest -= chars(a, i)
+    .Some((i, true))
+}
