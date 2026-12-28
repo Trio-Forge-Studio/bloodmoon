@@ -1,4 +1,4 @@
-// What a pattern writes behind a `...` does not count as written for a loop.
+// What a pattern writes behind a `...` counts as written for a loop. roblox-ts does not see it.
 for (let i = 0; i < 2; i++) {
 	[...[i]] = [i];
 	print(i);
@@ -11,7 +11,7 @@ for (let rest: { a?: number; b?: number } = { a: 1, b: 2 }; rest.b !== undefined
 	print(rest.b);
 	({ b: rest.b, ...rest } = { ...rest, b: undefined });
 }
-// These do.
+// These it sees.
 for (let i = 0; i < 4; i++) {
 	[i] = [i + 1];
 	print(i);

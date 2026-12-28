@@ -1,10 +1,22 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What a pattern writes behind a `...` does not count as written for a loop.
-for i = 0, 1 do
-	local _binding = { i }
-	local _binding_1 = table.move(_binding, 1, #_binding, 1, {})
-	i = _binding_1[1]
-	print(i)
+-- What a pattern writes behind a `...` counts as written for a loop. roblox-ts does not see it.
+do
+	local i = 0
+	local _shouldIncrement = false
+	while true do
+		if _shouldIncrement then
+			i += 1
+		else
+			_shouldIncrement = true
+		end
+		if not (i < 2) then
+			break
+		end
+		local _binding = { i }
+		local _binding_1 = table.move(_binding, 1, #_binding, 1, {})
+		i = _binding_1[1]
+		print(i)
+	end
 end
 do
 	local left = { 1, 2, 3 }
@@ -35,7 +47,7 @@ do
 		rest = _rest
 	end
 end
--- These do.
+-- These it sees.
 do
 	local _i = 0
 	local _shouldIncrement = false
