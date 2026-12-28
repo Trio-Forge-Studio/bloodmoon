@@ -1,0 +1,317 @@
+namespace lint
+
+const DEPRECATED: str = "@typescript-eslint/no-deprecated"
+
+/// What a project gets that says nothing of the rule, which ESLint's presets do not have.
+const DEPRECATED_USUALLY: (Level, str) = (.Warn, "{ \"allow\": [\"FilterType\", \"FilterDescendantsInstances\", \"AddToFilter\"] }")
+
+/// `@typescript-eslint/no-deprecated`: a name, a member or a call of what is marked `@deprecated`.
+///
+/// ESLint looks at each identifier. Here names of members, attributes and types are no nodes, so what has them looks.
+priv fn no_deprecated(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    match a.nodes[id].data {
+        .Ident(name) => { if is_used_name(a, id) { l.tell_use(a, mut c, id, name) } }
+        .Member { name, .. } => l.tell_use(a, mut c, id, name)
+        .Super => l.tell_super(a, mut c, id)
+        .Index { object, index, .. } => l.tell_index(a, mut c, object, bare(a, index))
+        .TName { name, .. } => {
+            if l.mark_of_use(a, mut c, id, true) is .Some(mark) { l.tell(a, mut c, id, name, mark, (a.nodes[id].start, a.nodes[id].start + name.len().to_u32()), .None) }
+        }
+        .TQualified { space, name, .. } => {
+            let mark = if c.b.of[space] == check.NO_SYM { l.mark_of_name(a, mut c, c.b.of[id], true) } else { l.mark_of_member(a, mut c, c.b.of[space], name, true) }
+            let start = a.next_from(id, a.next_mark(space) + 1)
+            if mark is .Some(said) { l.tell(a, mut c, id, name, said, (start, start + name.len().to_u32()), .None) }
+        }
+        .TImport { path, names, .. } => {
+            let owner: Option<u32> = .None
+            for n in names {
+                let mark = if owner is .Some(o) { l.mark_of_member(a, mut c, o, a.text(n), true) } else { l.mark_from(a, mut c, check.linked(a, path), a.text(n), true) }
+                if mark is .Some(said) { l.tell(a, mut c, n, a.text(n), said, (a.nodes[n].start, a.nodes[n].end), .None) }
+                owner = .Some(c.b.of[n])
+            }
+        }
+        .Object(props) => if is_pattern(a, id) { l.tell_written(a, mut c, props) } else { l.tell_given(a, mut c, id, props) }
+        .ObjPat(items) => l.tell_taken(a, mut c, id, items)
+        .Jsx { tag, attrs, .. } => l.tell_attributes(a, mut c, id, tag, attrs)
+        .ExportList { items, spec, .. } => {
+            for i in items {
+                let .Specifier { name, from, .. } = a.nodes[i].data else { continue }
+                // Who writes the mark on the list itself knows of it.
+                if !(a.nodes[name].data is .Ident(_)) || l.mark_in(a, mut c, [i]) is .Some(_) { continue }
+                let source = from ?? name
+                let mark = if spec is .Some(at) { l.mark_from(a, mut c, check.linked(a, at), a.outer_name(source), true) } else { l.mark_of_use(a, mut c, source, true) }
+                if mark is .Some(said) { l.tell(a, mut c, name, a.text(name), said, (a.nodes[name].start, a.nodes[name].end), .None) }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether the identifier `id` uses a name, and neither declares one nor is the key of something, which others look at.
+priv fn is_used_name(a: syntax.Ast, id: u32) -> bool {
+    // ESLint takes a name alone in brackets for the key itself, and one that is all an arrow function returns for a declaration.
+    let up = around(a, id)
+    if a.nodes[up].data is .Func { kind: .Arrow, body: .Some(body), .. } && bare(a, body) == id { return false }
+    if a.nodes[up].data is .Computed(_) {
+        let owner = a.parent(up)
+        return a.nodes[owner].data is .PatItem { .. } || (a.nodes[owner].data is .Prop { .. } && is_pattern(a, a.parent(owner)))
+    }
+    match a.nodes[a.parent(id)].data {
+        .Decl { name, .. } | .Param { name, .. } | .Interface { name, .. } | .Alias { name, .. } | .Enum { name, .. } | .Namespace { name, .. } | .TypeParam { name, .. } | .ImportAlias { name, .. } => name != id
+        .Func { name, .. } | .Class { name, .. } => name != .Some(id)
+        .PatItem { key, name, .. } => key != .Some(id) && name != id
+        .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } | .EnumMember { key, .. } | .MIndex { key, .. } => key != id
+        .Short(_) => !is_pattern(a, a.parent(a.parent(id)))
+        .ShortInit { name, .. } => name != id
+        .Specifier { .. } | .Import { .. } | .ImportRequire { .. } | .ExportAll { .. } | .ExportAs(_) | .TImport { .. } => false
+        // `[a] = list` writes `a`.
+        .Array(_) => !is_pattern(a, a.parent(id))
+        _ => true
+    }
+}
+
+priv fn Look.tell_use(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, name: str) {
+    let mark = if called_by(a, id) is .Some(call) { l.mark_when_called(a, mut c, id, call) } else { l.mark_of_use(a, mut c, id, true) }
+    let .Some(said) = mark else { return }
+    let place = name_place(a, id)
+    let fix: Option<Edit> = if a.nodes[id].data is .Member { object, .. } && renamed_item(a, mut c, bare(a, object), name, said) is .Some(new) { .Some(Edit { start: place.0, end: place.1, text: new }) } else { .None }
+    l.tell(a, mut c, id, name, said, place, fix)
+}
+
+/// The call, `new`, template or element whose function `id` is.
+priv fn called_by(a: syntax.Ast, id: u32) -> Option<u32> {
+    let up = around(a, id)
+    let called: Option<u32> = match a.nodes[up].data {
+        .Call { callee, .. } | .New { callee, .. } => .Some(callee)
+        .Tagged { tag, .. } => .Some(tag)
+        .Jsx { tag, .. } => if a.nodes[id].data is .Ident(_) { .Some(tag) } else { .None }
+        _ => .None
+    }
+    if called is .Some(at) && bare(a, at) == id { .Some(up) } else { .None }
+}
+
+/// The mark of the function `id`, which `call` calls. Of one with overloads, only the one that is called counts.
+priv fn Look.mark_when_called(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, call: u32) -> Option<str> {
+    let decls = l.declared_by(a, mut c, id)
+    let has_overloads = decls.len() > 0 && is_overloadable(a, decls[0])
+    if l.mark_of_use(a, mut c, id, !has_overloads) is .Some(mark) { return .Some(mark) }
+    l.mark_of_call(a, mut c, call)
+}
+
+/// What declares the name or the member `id`.
+priv fn Look.declared_by(l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) -> Vec<u32> {
+    if a.nodes[id].data is .Member { object, name, .. } && type_at(c, a, bare(a, object)) is .Some(ty) { return declared_props(a, mut c, ty, name).0 }
+    declarations_of(a, c, c.b.of[id])
+}
+
+/// The mark of what `id` names: an identifier, a type or a member. `is_last` is that of [[Look.mark_of_name]].
+priv fn Look.mark_of_use(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, is_last: bool) -> Option<str> {
+    if a.nodes[id].data is .Member { object, name, .. } {
+        let from = bare(a, object)
+        if c.b.of[from] != check.NO_SYM && c.b.syms[c.b.of[from]].kind is .Module { return l.mark_of_member(a, mut c, c.b.of[from], name, is_last) }
+        if type_at(c, a, from) is .Some(ty) {
+            if !is_last { return .None }
+            let found = declared_props(a, mut c, ty, name)
+            return l.mark_of(a, mut c, found.0, found.1)
+        }
+        // In a type, or behind `import a =`.
+        return l.mark_of_member(a, mut c, c.b.of[from], name, is_last)
+    }
+    let through = c.b.uses.lookup(id) ?? c.b.ways.lookup(id) ?? c.b.of[id]
+    l.mark_of_name(a, mut c, through, is_last)
+}
+
+/// The mark of `name` in the namespace, the enum or the file `owner`.
+pub fn Look.mark_of_member(mut l: Look, a: syntax.Ast, mut c: check.Checker, owner: u32, name: str, is_last: bool) -> Option<str> {
+    if owner == check.NO_SYM { return .None }
+    if c.b.syms[owner].kind is .Module { return l.mark_from(a, mut c, a.file_of(c.b.syms[owner].decls[0]).to_u32(), name, is_last) }
+    for what in [check.Meaning.Value, check.Meaning.Type, check.Meaning.Space] {
+        if c.b.member_of(owner, name, what) is .Some(sym) { return l.mark_of_name(a, mut c, sym, is_last) }
+    }
+    .None
+}
+
+/// `super(...)` and `super.name`, where the base class is marked, or its constructor.
+priv fn Look.tell_super(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let class = a.parent(id)
+    while !(a.nodes[class].data is .Class { .. } | .File(_)) { class = a.parent(class) }
+    let .Class { base: .Some(base), .. } = a.nodes[class].data else { return }
+    let .Extends { expr, .. } = a.nodes[base].data else { return }
+    let sym: u32 = if type_at(c, a, bare(a, expr)) is .Some(ty) && c.t.kinds[ty] is .ClassOf { sym: one, .. } { one } else { check.NO_SYM }
+    let mark = l.mark_of(a, mut c, declarations_of(a, c, sym), true)
+    if mark is .None && called_by(a, id) is .Some(call) { mark = l.mark_of_call(a, mut c, call) }
+    if mark is .Some(said) { l.tell(a, mut c, id, "super", said, (a.nodes[id].start, a.nodes[id].end), .None) }
+}
+
+/// `object["name"]`.
+priv fn Look.tell_index(mut l: Look, a: syntax.Ast, mut c: check.Checker, object: u32, index: u32) {
+    let .Some(name) = constant_name(a, c, index) else { return }
+    let .Some(ty) = type_at(c, a, bare(a, object)) else { return }
+    let whole = constrained(mut c, a, ty)
+    let .Some((owner, said)) = l.mark_among(a, mut c, c.t.parts(whole), name) else { return }
+    let is_allowed = l.allows_type(a, mut c, owner)
+    let fix: Option<Edit> = .None
+    if a.nodes[index].data is .Str(_) && renamed_item(a, mut c, bare(a, object), name, said) is .Some(new) { fix = .Some(Edit { start: a.nodes[index].start + 1, end: a.nodes[index].end - 1, text: new }) }
+    l.tell_unless(is_allowed, (a.nodes[index].start, a.nodes[index].end), deprecated_text(name, said), fix)
+}
+
+/// The first of `types` whose member `name` is marked, and what the mark says.
+priv fn Look.mark_among(mut l: Look, a: syntax.Ast, mut c: check.Checker, types: Vec<u32>, name: str) -> Option<(u32, str)> {
+    for ty in types {
+        let found = declared_props(a, mut c, ty, name)
+        if l.mark_of(a, mut c, found.0, found.1) is .Some(said) { return .Some((ty, said)) }
+    }
+    .None
+}
+
+/// The name that the key in brackets `id` stands for, when its type says so.
+priv fn constant_name(a: syntax.Ast, c: check.Checker, id: u32) -> Option<str> {
+    let .Some(ty) = type_at(c, a, id) else { return .None }
+    match c.t.kinds[ty] {
+        .StrLit { value, .. } => .Some(value.clone())
+        .NumLit { text, .. } => .Some(text.clone())
+        _ => .None
+    }
+}
+
+/// The keys of the object `id`, which the type asked for there may mark.
+priv fn Look.tell_given(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, props: Vec<u32>) {
+    let types: Option<Vec<u32>> = .None
+    for p in props {
+        let written_key: Option<u32> = match a.nodes[p].data {
+            .Prop { key, .. } | .MethodDef { key, .. } => .Some(key)
+            .Short(name) => .Some(name)
+            _ => .None
+        }
+        let .Some(key) = written_key else { continue }
+        let at = key
+        let name: Option<str> = .None
+        if a.nodes[key].data is .Computed(expr) {
+            at = bare(a, expr)
+            name = constant_name(a, c, at)
+        } else {
+            name = key_text(a, key)
+        }
+        let .Some(text) = name else { continue }
+        // Asked once, and only for an object that has something.
+        if types is .None { types = .Some(object_parts(mut c, a, asked_of(mut c, a, id))) }
+        if l.mark_among(a, mut c, types ?? [], text) is .Some((owner, said)) {
+            let is_allowed = l.allows_type(a, mut c, owner)
+            l.tell_unless(is_allowed, (a.nodes[at].start, a.nodes[at].end), deprecated_text(text, said), .None)
+        }
+    }
+}
+
+/// The object types that `ty` is made of.
+priv fn object_parts(mut c: check.Checker, a: syntax.Ast, ty: Option<u32>) -> Vec<u32> {
+    let .Some(some) = ty else { return [] }
+    let whole = constrained(mut c, a, some)
+    let out: Vec<u32> = []
+    for part in c.t.parts(whole) {
+        for one in c.t.inter_parts(part) { if c.t.kinds[one] is .Object(_) | .Ref { .. } | .Tuple { .. } | .Mapped { .. } | .ClassOf { .. } | .Space { .. } { out.push(one) } }
+    }
+    out
+}
+
+/// The attributes of an element, which its component may mark.
+priv fn Look.tell_attributes(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, tag: u32, attrs: Vec<u32>) {
+    if !attrs.any({ at => a.nodes[at].data is .JsxAttr { .. } }) { return }
+    let types = object_parts(mut c, a, wanted_type(mut c, a, id, tag))
+    for at in attrs {
+        let .JsxAttr { name, .. } = a.nodes[at].data else { continue }
+        if l.mark_among(a, mut c, types, name) is .Some((_, said)) { l.tell(a, mut c, at, name, said, (a.nodes[at].start, a.nodes[at].start + name.len().to_u32()), .None) }
+    }
+}
+
+/// The type of the attributes that the element `id` takes.
+priv fn wanted_type(mut c: check.Checker, a: syntax.Ast, id: u32, tag: u32) -> Option<u32> {
+    if a.nodes[tag].data is .JsxName(name) {
+        let .Some(names) = c.b.jsx.lookup(id) else { return .None }
+        let .Some(held) = c.b.member_of(names.space, "IntrinsicElements", .Type) else { return .None }
+        let sym = c.b.through(held, .Type) ?? check.NO_SYM
+        if sym == check.NO_SYM { return .None }
+        let all = c.symbol_named(a, id, sym, "IntrinsicElements", [])
+        return if c.prop(a, all, name) is .Some(p) { .Some(c.read_type(p)) } else { .None }
+    }
+    let .Some(ty) = type_at(c, a, tag) else { return .None }
+    let out: Vec<u32> = []
+    for part in c.t.parts(ty) {
+        for sig in c.news_of(a, part) {
+            let made = c.ret_of(a, sig)
+            if c.prop(a, made, "props") is .Some(p) { out.push(c.read_type(p)) }
+        }
+        for sig in c.calls_of(a, part) { if c.param_at(a, sig, 0) is .Some(slot) { out.push(slot) } }
+    }
+    if out.len() == 0 { .None } else { .Some(c.t.union(out)) }
+}
+
+/// The keys of the pattern `id`: `const { name } = thing`, where the member of `thing` may be marked.
+priv fn Look.tell_taken(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, items: Vec<u32>) {
+    let .Some(ty) = pattern_given(mut c, a, id) else { return }
+    for i in items {
+        let key: Option<u32> = match a.nodes[i].data {
+            .PatItem { key, name, rest: false, .. } => .Some(key ?? name)
+            _ => .None
+        }
+        if key is .Some(at) && a.nodes[at].data is .Ident(name) {
+            let found = declared_props(a, mut c, ty, name)
+            if l.mark_of(a, mut c, found.0, found.1) is .Some(said) { l.tell(a, mut c, at, name, said, (a.nodes[at].start, a.nodes[at].end), .None) }
+        }
+    }
+}
+
+/// `({ name } = thing)`, where the variable `name` may be marked. Of the member, ESLint says nothing there.
+priv fn Look.tell_written(mut l: Look, a: syntax.Ast, mut c: check.Checker, props: Vec<u32>) {
+    for p in props {
+        let .Short(name) | .ShortInit { name, .. } = a.nodes[p].data else { continue }
+        if l.mark_of_use(a, mut c, name, true) is .Some(said) { l.tell(a, mut c, name, a.text(name), said, (a.nodes[name].start, a.nodes[name].end), .None) }
+    }
+}
+
+/// The type of what the pattern `id` takes apart.
+priv fn pattern_given(mut c: check.Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .Decl { ty: .Some(ty), .. } | .Param { ty: .Some(ty), .. } => .Some(written(mut c, a, ty))
+        .Decl { init: .Some(init), .. } => type_at(c, a, bare(a, init))
+        .PatItem { key: .Some(key), .. } => {
+            let .Some(outer) = pattern_given(mut c, a, a.parent(up)) else { return .None }
+            let .Some(name) = key_text(a, key) else { return .None }
+            if c.prop(a, outer, name) is .Some(p) { .Some(c.non_null(c.read_type(p))) } else { .None }
+        }
+        _ => if c.node_ty[id] == check.ANY { .None } else { .Some(c.node_ty[id]) }
+    }
+}
+
+// ---- What is said ----
+
+priv fn deprecated_text(name: str, said: str) -> str { if said == "" { "`$name` is deprecated." } else { "`$name` is deprecated. $said" } }
+
+/// Reports the name at `place`, unless the settings allow it or the type of `id`.
+priv fn Look.tell(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, name: str, said: str, place: (u32, u32), fix: Option<Edit>) {
+    let ty = type_at(c, a, id)
+    let is_allowed = l.allows_name(a, mut c, name, ty) || (ty is .Some(one) && l.allows_type(a, mut c, one))
+    l.tell_unless(is_allowed, place, deprecated_text(name, said), fix)
+}
+
+/// Reports the place, unless it `is_allowed`. A comment for ESLint may stand where only our own `allow` lets something pass: then the
+/// place is there at the level "off", which nobody sees, so that the comment is no idle one.
+priv fn Look.tell_unless(mut l: Look, is_allowed: bool, place: (u32, u32), text: str, fix: Option<Edit>) {
+    if is_allowed && !l.rules[l.at].ours { return }
+    l.report_at(place.0, place.1, text, fix)
+    if is_allowed { l.found[l.found.len() - 1].level = Level.Off }
+}
+
+/// The new name of the item `name` of the enum `space`, when Roblox only renamed it: `Enum.RaycastFilterType.Blacklist` is `Exclude`.
+priv fn renamed_item(a: syntax.Ast, mut c: check.Checker, space: u32, name: str, said: str) -> Option<str> {
+    if !said.starts_with("renamed to ") { return .None }
+    let new = said["renamed to ".len()..].trim().clone()
+    let .Some(ty) = type_at(c, a, space) else { return .None }
+    let .Space { sym: owner, .. } = c.t.kinds[ty] else { return .None }
+    let home = c.b.syms[owner].home
+    if home == check.NO_SYM || c.b.syms[home].name != "Enum" || c.b.syms[home].home != check.NO_SYM || !is_the_librarys(c, owner) { return .None }
+    let .Some(old_sym) = c.b.member_of(owner, name, .Value) else { return .None }
+    let .Some(new_sym) = c.b.member_of(owner, new, .Value) else { return .None }
+    if a.origin(c.b.syms[old_sym].decls[0]) != syntax.Origin.Roblox { return .None }
+    if c.symbol_type(a, old_sym) == c.symbol_type(a, new_sym) { .Some(new) } else { .None }
+}

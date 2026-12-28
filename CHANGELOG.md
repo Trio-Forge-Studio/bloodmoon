@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### New
+
+- `bloodmoon lint` has three new rules, 142 in all:
+  - `@typescript-eslint/no-deprecated`, on as a warning: `player.LoadCharacter()`, or a function that you marked `@deprecated` yourself.
+    `--fix` writes the new name of an enum item that Roblox renamed, such as `Exclude` for `Enum.RaycastFilterType.Blacklist`. `FilterType`,
+    `FilterDescendantsInstances` and `AddToFilter` pass
+    [until you say otherwise](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/lint.md#typescript-eslintno-deprecated).
+  - `bloodmoon/no-tree-walk-each-frame`, on as a warning: `GetDescendants()` or `FindFirstChild(name, true)` in every frame, also in the
+    functions that the handler calls.
+  - `bloodmoon/no-missed-players`, off until you name it: a handler of `Players.PlayerAdded`, where nothing does the same for the players who
+    are there already.
+
 ### Faster
 
 - On Windows, a build after a change to one file takes 5 to 6 % less time in our two test games without Flamework: it asks for the folders

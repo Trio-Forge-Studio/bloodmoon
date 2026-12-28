@@ -69,6 +69,10 @@ priv fn usual_rules() -> Vec<Active> {
         let is_refused = rule.about().refused
         out.push(Active { rule, level: if is_refused { Level.Off } else { level }, quiet: is_refused && level != Level.Off })
     }
+    if rule_named(DEPRECATED) is .Some(rule) {
+        let options: Vec<std.json.Value> = [std.json.Value.parse(DEPRECATED_USUALLY.1) catch { std.json.Bad { .. } => std.json.Value.Null }]
+        out.push(Active { rule, level: DEPRECATED_USUALLY.0, options: move options, ours: true })
+    }
     for (name, level) in SPEED_PRESETS {
         if rule_named(name) is .Some(rule) { out.push(Active { rule, level }) }
     }
@@ -146,8 +150,12 @@ priv fn set(move active: Vec<Active>, rule: Rule, v: std.json.Value) -> Vec<Acti
     let .Some(level) = level_of(given) else { fail Unclear { text: "needs \"off\", \"warn\" or \"error\"" } }
     let at = active.find_index({ one => one.rule == rule })
     let options: Vec<std.json.Value> = []
+    let ours = false
     // A level alone leaves the options that were given before.
-    if (!v.is_array() || v.len() < 2) && at is .Some(i) { options = active[i].options.clone() }
+    if (!v.is_array() || v.len() < 2) && at is .Some(i) {
+        options = active[i].options.clone()
+        ours = active[i].ours
+    }
     for i in 1..std.num.max(v.len(), 1) {
         if !v.is_array() { break }
         let .Some(more) = v.at_view(i) else { break }
@@ -161,7 +169,7 @@ priv fn set(move active: Vec<Active>, rule: Rule, v: std.json.Value) -> Vec<Acti
         options.push(more.to_owned())
     }
     let out = move active
-    let now = Active { rule, level, options: move options }
+    let now = Active { rule, level, options: move options, ours }
     if at is .Some(i) { out[i] = move now } else { out.push(move now) }
     out
 }
@@ -188,6 +196,7 @@ priv fn check_option(rule: About, name: str, value: std.json.Value) fails { Uncl
         }
         return
     }
+    if rule.allows.contains(name) { return check_allowed(name, value)? }
     if rule.names.contains(name) {
         if !value.is_array() || project.texts(value).len() != value.len() { fail Unclear { text: "takes a list of names as \"$name\"" } }
         return
