@@ -261,8 +261,7 @@ TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker ca
 program writes it, and for a library's, only where the program uses it (`check/type_forms.blood`).
 
 roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter of a generator into
-Luau that does not load; Bloodmoon refuses both. It also refuses a tagged template with a text that Luau
-cannot read, such as `` tag`\u{67` `` or `` tag`a\\` ``, which roblox-ts puts between quotes as it is. roblox-ts ends without an
+Luau that does not load; Bloodmoon refuses both. roblox-ts ends without an
 answer where a program uses a variable that `declare` gives a name Luau has not, such as `$a` or `end`: that is an
 error at its place.
 
@@ -395,7 +394,7 @@ asks more of a value than Luau does. In `--json` each entry has a `category`, `e
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
 Names may be written with escapes (`\u0061`), and what a merge left behind (`<<<<<<<`) is an error of its own.
 What a reserved word leaves without a name clashes with whatever else has none, as in TypeScript. An escape that means nothing
-is an error but in a tagged template, where roblox-ts leaves it as it is written and Luau reads it again.
+is an error but in a tagged template, where it is in the text as it is written.
 What is inside a regular expression or the body of a `with` is not looked at. `import(…)` with a second argument and `import … with`
 are refused, as roblox-ts has no types for them.
 `import defer` is refused too, as TypeScript has it only for the modules of ECMAScript. `import defer "x"`, which names nothing, is a
