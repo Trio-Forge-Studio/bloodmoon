@@ -32,6 +32,7 @@
 
 - On Windows, a build after a change to one file takes 5 to 6 % less time in our two test games without Flamework: it asks for the folders
   of the project on several cores. It takes 0.4 MB more memory for that.
+- Every build does a little less work, with Flamework and without. What it writes is the same.
 
 ## 0.1.0-alpha.9
 
