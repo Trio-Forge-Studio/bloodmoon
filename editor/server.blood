@@ -89,7 +89,9 @@ priv fn tell(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex
 /// Shows the user, once, what is wrong with settings.
 priv fn warn(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, text: str) needs { std.sys.Stdio } {
     let is_known = state.with_mutex { mut d => !d.said.insert(text.clone()) }
-    if !is_known { say(mouth, notice("window/showMessage", "{\"type\":2,\"message\":${quoted(text)}}")) }
+    if is_known { return }
+    // Also where it can still be read once the message is closed.
+    for method in ["window/showMessage", "window/logMessage"] { say(mouth, notice(method, "{\"type\":2,\"message\":${quoted(text)}}")) }
 }
 
 // ---- What comes in ----
@@ -134,6 +136,8 @@ priv fn listen(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mut
             "textDocument/didClose" => {
                 if close(state, uri) {
                     say_of(state, mouth, uri, .None, notice("textDocument/publishDiagnostics", "{\"uri\":${quoted(uri)},\"diagnostics\":[]}"))
+                    let rest = state.with_mutex { mut d => d.settings_rest() }
+                    for one in rest { say(mouth, one) }
                     let _ = bell.send(true)
                 }
             }
@@ -348,10 +352,14 @@ priv fn look(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex
     let home = home_for(state, p)
     let found: Vec<lint.Finding> = []
     if home != "" {
+        let why: Option<str> = .None
         let now = try { alone(state, p, home)? } catch { settings.Bad { text } => {
             warn(state, mouth, text)
+            why = .Some(text.clone())
             Option<Vec<lint.Finding>>.Some([])
         } }
+        let news = state.with_mutex { mut d => d.settings_are(home, why) }
+        for one in news { say(mouth, one) }
         found = if now is .Some(some) { joined(some, moved(p.late, p.late_text, p.text)) } else { moved(p.shown, p.shown_text, p.text) }
     }
     show(state, mouth, p, found)

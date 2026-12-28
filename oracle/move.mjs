@@ -48,7 +48,6 @@ const source = path.join(here, "roblox-ts");
 git(["fetch", "--quiet", "--depth", "1", "origin", from], source);
 fs.writeFileSync(path.join(here, "moved.diff"), git(["diff", from, to, "--", "src", "include", "package.json"], source));
 
-run("node oracle/include.mjs");
 run("node golden/refresh.mjs");
 run("node oracle-flamework/refresh.mjs");
 

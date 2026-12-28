@@ -298,6 +298,19 @@ for (const n of [0, 1]) {
 	continue;
 }
 
+// All clauses are one, and what it declares is not for the code after the `switch`.
+for (const n of [0, 1]) {
+	const held = "outside";
+	switch (n) {
+		case 5:
+		default:
+			const held = "inside";
+			if (n === 0) continue;
+			print(held, n);
+	}
+	print(held, n);
+}
+
 export function spawns(list: Array<number>) {
 	const out = new Array<number>();
 	list.forEach(n => {

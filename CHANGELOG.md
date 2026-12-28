@@ -1,9 +1,72 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.10
 
-The order of lists and of the members of a union is that of TypeScript 7.1. You change nothing in your project, and `typescript@5.9` stays installed for the
-editor.
+Many places where the game did something else than your TypeScript says are fixed. The lists that Flamework makes from types now have a
+fixed order, that of TypeScript 7.1.
+
+### Before you update
+
+**You change no settings.** `tsconfig.json` stays as it is, and `typescript@5.9` stays installed for the editor. 0.1.0-alpha.9 is the last version
+that writes the same Luau as roblox-ts.
+
+**See what changes in your game.** Copy the `out/` folder of the game as you published it, and build over it before you edit anything:
+
+```sh
+cp -r out out-old
+npx bloodmoon
+diff -r out-old out
+```
+
+On Windows, use Git Bash. `diff` shows every line of Luau that is different now. Two things ask something of you.
+
+#### Lists whose type is made from that of an array
+
+**If you wrote `list[i + 1]` because `list[i]` gave the wrong element, take the `+ 1` out.** This is so for a list whose type is an `Omit`, a `Pick` or
+a mapped type of your own with `as` over an array or a tuple, such as `Omit<number[], "push">`, and for an interface that extends one. In what
+`diff` shows, the index of such a list is one higher than before: `list[i + 2]` where you wrote `list[i + 1]`.
+
+If your game saved a list that such code wrote to, its values can stand one place too low. Look at an old save.
+
+#### Games with Flamework that pack data
+
+**Some lists that Flamework makes change their order once, with this update.** It matters if your game packs data, for example with
+`@rbxts/flamework-binary-serializer` or `@rbxts/serio`: one side with the old order takes one field for another, often without an error.
+`@flamework/networking` is not affected.
+
+1. **Read the warnings of that build.** Bloodmoon warns of each list that moved, with the old order and the new one. It does not find every case. After
+   your next edit, the warning is gone.
+2. **Publish the server and the players' code from the same build.**
+3. **Send no packed data between servers during this one update**, with `MessagingService` or a `MemoryStore`, or restart all servers with it. Old
+   and new servers run side by side for a while.
+4. **If your game saves packed data, read old saves in the old order first.** Say a save was packed as name, level, coins:
+
+   ```ts
+   // A tuple keeps the order in which you write it.
+   const oldSaves = createBinarySerializer<[name: string, level: DataType.u8, coins: DataType.u32]>();
+   const saves = createBinarySerializer<Save>();
+
+   function read(stored: { version?: number; data: buffer }): Save {
+   	if (stored.version === 2) return saves.deserialize(stored.data);
+   	const [name, level, coins] = oldSaves.deserialize(stored.data);
+   	return { name, level, coins };
+   }
+   ```
+
+   Save `version: 2` beside the new data.
+5. **Do not go back to an older version** once your game has saved data in the new order.
+
+A list that your own code uses can move too: `Modding.inspect<Name[]>()` gives One, Three, Two for `"One" | "Two" | "Three"`. If your game shows such a
+list or takes the first of it, write the array by hand: `const NAMES: Name[] = ["One", "Two", "Three"]`.
+
+The [page about it](https://bloodmoon-rbx.dev/docs/flamework-order/) has every step, and saves with objects or choices in them.
+
+#### Everything else
+
+The other fixes ask nothing of you, unless your game counts on the wrong result. They stand under "Fixed". Two rare things are an error now, and the
+build tells you where: `return await` of something that cannot be awaited, and `{ ...list, 0: x }` with a list as above.
+
+**A test that passed can fail now**, where the game would have failed too: `bloodmoon test` keeps closer to Roblox's documentation.
 
 ### New
 
@@ -28,54 +91,94 @@ editor.
   its cache, requests have their limits. We could not compare them with Roblox's own.
 - **More of Roblox's types work in `bloodmoon test`**: `RaycastParams`, `OverlapParams`, `BrickColor`, `PhysicalProperties`, `Ray`, `Region3`,
   `Region3int16`, `Vector2int16`, `Vector3int16`, `Faces` and `Axes`. A test that made one failed. `Raycast` itself is still not there: mock it.
+- A test can read `Enabled` of a script, `InputSink` of an interface element, `Style` of a `TrussPart`, `FluidFidelity` of a `MeshPart` and `Value` of an
+  `IntConstrainedValue`: the default, or what your project sets. Each of them stopped the test.
 - Also in `bloodmoon test`: `Debris:AddItem`, `Instance.new("Accessory")`, `Enum.AnimationPriority`, and `Lighting.ClockTime` together with `TimeOfDay`.
   `game:BindToClose` takes your function and never calls it, so a module that saves when the server closes can be loaded.
+- **`bloodmoon test --coverage`** says which lines your tests reach, and writes `coverage/lcov.info` for editors and services such as Codecov.
+  A file that no test loads counts as 0 %.
 
 ### Changed
 
-- **With Flamework, the order of fields in packed data can change.** This concerns you if your game uses a serializer such as
-  `@rbxts/flamework-binary-serializer` or `@rbxts/serio`. The fields of a type now go by name, and its choices too, as in TypeScript 7.
-  Before, an edit in another file could change their order. Now it stays.
-  - **Build the server and the players' code with the same version**, and publish them together. One side with the old order takes one
-    field for another, often without an error.
-  - **Old and new servers run side by side while an update rolls out.** Send no packed data between servers (`MessagingService`, a
-    `MemoryStore`) during this one update, or restart all servers with it.
-  - **Do not go back to an older version** once your game has saved data in the new order.
-  - **If your game saves such data, read old saves in the old order first.** Say a save was packed as name, level, coins:
-
-    ```ts
-    // A tuple keeps the order in which you write it.
-    const oldSaves = createBinarySerializer<[name: string, level: DataType.u8, coins: DataType.u32]>();
-    const saves = createBinarySerializer<Save>();
-
-    function read(stored: { version?: number; data: buffer }): Save {
-    	if (stored.version === 2) return saves.deserialize(stored.data);
-    	const [name, level, coins] = oldSaves.deserialize(stored.data);
-    	return { name, level, coins };
-    }
-    ```
-
-    Save `version: 2` beside the new data.
-- **With Flamework, a list that your code uses itself can change its order too.** `Modding.inspect<Name[]>()` now gives the choices of
-  `Name` by name: for `"One" | "Two" | "Three"` that is One, Three, Two. If your game shows such a list or takes the first of it, write
-  the array by hand: `const NAMES: Name[] = ["One", "Two", "Three"]`.
-- **To see whether your game is touched**, build once over the `out/` folder of the game as you published it. Bloodmoon warns of lists that
-  moved, with the old order and the new one. It does not find every case. Do it before your next edit: after that, the warning is gone.
+- **The members of a union, and the lists that Flamework makes of them, have a fixed order**: fields and strings by name, numbers by size. Before, an edit
+  in another file could change it.
 - Error messages and `.d.ts` files list the members of a union in the order of TypeScript 7. They mean the same.
-- `await` of a union in which one `then` takes no callback, such as `{ then(): void } | undefined`, is an error in an async function, as in
-  TypeScript (TS1058, TS1320).
+- `return await x` in an `async` function without a written return type is an error, TS1058, if `x` can be something whose `then` takes no
+  callback, such as `{ then(): void } | undefined`. TypeScript 5.9 says so too, so your editor shows it already. `await x` alone was an error before.
 
 ### Fixed
 
-- **A build after an edit could leave an old call in a file that you did not edit**, `each.onInit()` where `each:onInit()` is right.
-  0.1.0-alpha.6 to 0.1.0-alpha.9 have this fault.
-- `x++` on the variable of a `for…of`, in a function inside the loop, is no longer refused with TS2454.
-- With `"declaration": true`, an `import Id = T.Id` for a namespace that contains only types and is not exported no longer leaves a name in
-  the `.d.ts` file that it does not declare.
-- **A `continue` in a `do` with a test that does something**, such as `do { … } while (n++ < 3)`, makes that test. As with roblox-ts, Roblox did not
-  load such a script, or the step was left out.
 - **A `continue` in a `switch` goes on with the loop.** It only left the `switch`, without an error and as with roblox-ts, so the code behind the
   `switch` ran all the same. Where nothing stands behind it, the Luau is the same as before.
+- **In a `switch`, the cases after `default` are reached.** With `default: return 2; case "y": return 3;`, `"y"` gave 2, without an error, as with
+  roblox-ts: whatever stood after a `default` was dropped. Falling through into or out of such a `default` is right now too.
+- **A function that you return inside a `try` reaches the caller.** After `try { return () => n; } catch { return () => -1; }` the caller got
+  `nil`, without an error, as with roblox-ts. A function in parentheses, behind a cast or in an object came through before too.
+- **`list[i]` is the right element where the type of `list` is made from that of an array**: an `Omit`, a `Pick` or a mapped type of your own
+  with `as` over an array or a tuple, such as `Omit<number[], "push">`, and an interface that extends one. It read and wrote one place too
+  low, without an error: `list[0]` was `undefined`. All versions since 0.1.0-alpha.1 have this. **If you wrote `list[i + 1]` to get the
+  right one, take the `+ 1` out.** A list that such code wrote to and that your game saved can have its values one place too low.
+  `for (const x of list)` and `[...list]` over such a list were refused, and now compile. `{ ...list, 0: x }` is an error now, and so is
+  `{ ...list, ...{ 0: x } }`: they put the `x` in the wrong place.
+- **`Promise.all` takes values that are no promises**, as its type says and as in JavaScript: `Promise.all([load(), 5])`. It stopped with
+  "Non-promise value passed into Promise.all". An `undefined` in the middle of the list is a value too. And a list that grows while you wait
+  for it no longer keeps the promise from being done.
+- **`typeIs`, `typeOf`, `classIs`, `identity` and `assert` work behind a cast and with `?.`**, such as `(typeIs as (v: unknown, name: string) => boolean)(1, "number")`.
+  It stopped the game with an error, as with roblox-ts, because Luau has no `typeIs`. `(assert as (v: unknown) => void)(0)` let `0` through. The rule
+  `bloodmoon/no-miscompiled` no longer warns of such a call.
+- **A `continue` in a `do` with a test that does something**, such as `do { … } while (n++ < 3)`, makes that test. As with roblox-ts, Roblox did not
+  load such a script, or the step was left out.
+- **A line that begins with a parenthesis**, such as `(part as Door).open = true`, no longer gives a script that Roblox does not load. It did, as
+  with roblox-ts, after a line that ends with `!list.isEmpty()` or `2 * list.indexOf(x)`, and after a `do … while (…)`.
+- **A comment after a `return` in a `case` with braces, or after a `continue` at the end of a loop**, no longer gives a script that Roblox does not
+  load. roblox-ts ended without an answer there.
+- **A conditional type on a function without a written return type is right inside a generic function.** With `const get = () => y`,
+  where `y` is a `T`, `typeof get extends () => string ? string : number` was `number` for every `T`. Without an error, two such strings
+  were then added with `+` in place of `..`, which fails in the game. The same goes for a method that gives `this.y` and for `typeof C` of
+  a class in such a function, and `Extract<typeof get, () => string>` could not be called. In an older version, write the return type:
+  `const get = (): T => y`. That does not help with `typeof C`.
+  0.1.0-alpha.3 to 0.1.0-alpha.9 have this fault.
+- **A method without a written return type, in a generic class** such as `Held<T>`, could get the wrong type where a type is made from the methods
+  of `Held<string>` and `Held<number>` together. A correct call was refused, or `if (x)` did not see that `x` was `0`. It hung on which file came first.
+- `switch (x)` over a variable that a parameter's pattern makes, as in `([x]) => …`, keeps the value it began with when a `case` changes the variable,
+  such as `case x++:`. It compared the new one, as with roblox-ts. So does a `switch` over what `catch (e)` is given.
+- A function in the head of a `for` finds a variable that the head declares after it, and itself: `for (let f = () => i, i = 0; i < 2; i++)`.
+  It found nothing, as with roblox-ts.
+- `list["tag"]`, a name in brackets, is right for a list that has named fields too, such as a `number[] & { tag?: number }`. It stopped with
+  `attempt to perform arithmetic (add) on string and number`, as with roblox-ts. `list.tag` was right.
+- **A build after an edit could leave an old call in a file that you did not edit**, `each.onInit()` where `each:onInit()` is right.
+  0.1.0-alpha.6 to 0.1.0-alpha.9 have this fault.
+- **A build after an edit could leave old Luau in a file that you did not edit**, so that a test such as `if (g())` went wrong there. It took a
+  variable at the top of a file whose type `g` tests, and an edit that added or changed an assignment to it in another function, such as
+  `y = 2` in `set(): void`. 0.1.0-alpha.5 to 0.1.0-alpha.9 have this fault. The same happened to files
+  that import an element from a `.tsx` file, after an edit there that gives `React`, or what `jsxFactory` names, another meaning.
+  Three rarer edits did it too: of an assertion beside a comma, `const z = (check(x), 1)`; of a function whose name stands behind a blank that
+  is not of ASCII, such as U+00A0; and of the types named in a function that is the default of a parameter.
+  A build from nothing was always right.
+- With Flamework, a build could keep guards that no longer fit after an update of the packages: when npm gave Flamework an `@rbxts/t` of its
+  own, or another file began to hold the types of `@rbxts/t`. Now it makes the files again. With an older version, delete `out/` once.
+- With Flamework, the first build after one that wrote new identifiers did its work again though nothing had changed. The files it made were right.
+- `x++` on the variable of a `for…of`, in a function inside the loop, is no longer refused with TS2454.
+- `"ignoreDeprecations": "6.0"` in `tsconfig.json` is no longer refused with TS5103. An editor with TypeScript 6 or later asks you to write it.
+- With `"declaration": true`, an `import Id = T.Id` for a namespace that contains only types and is not exported no longer leaves a name in
+  the `.d.ts` file that it does not declare.
+- With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
+  `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
+  is not there. Build such a package again to get the right file.
+- **The editor says when your `bloodmoon.json` has an error.** The linter finds nothing then, and only a short message said why, so a game could
+  look clean. Now the error is in the Problems view, at that file, until you fix it.
+- An error about a section in `bloodmoon.json` has its line and column, also on the command line, and says where an option belongs: `"rules"` goes in
+  `"lint"`, `"singleQuote"` in `"format"`.
+- **`bloodmoon test` keeps closer to Roblox's documentation.** We read our stand-ins against it, line by line. A test that passed can fail now
+  where the game would have failed too:
+  - A client gets `nil` for an instance in `ServerStorage` or `ServerScriptService`, and an `UnreliableRemoteEvent` drops more than 1000 bytes.
+  - `RunService:BindToRenderStep` wants `Enum.RenderPriority.Camera.Value`: without `.Value` it is an error. So is `FindFirstDescendant`, which Roblox
+    has disabled, and setting `Debris.MaxItems`.
+  - Moving something inside a folder no longer fires `DescendantRemoving` and `DescendantAdded` on that folder.
+  - `PivotTo` on a part moves the parts inside it, and only fires `Changed` for `CFrame`. A `PrimaryPart` outside of its model becomes `nil`.
+  - `PlayerRemoving` also gives the `Enum.PlayerExitReason`, `Health` goes down with `MaxHealth`, setting `Rotation` turns the part, and `LightingChanged` fires.
+  - `Font` and `FontFace` of a text follow each other, and `Font.fromEnum` works.
+  - `CollectionService:GetTagged` could keep an instance that lost its tag, and an instance that you destroyed could get a parent again.
 - **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
   `Position` or an `Orientation` in the project stood at the origin, as it does with `rojo build`. Now it gets the `CFrame` that they
   mean, and so does an attachment. `serve` was right before.
@@ -86,15 +189,10 @@ editor.
 - A `.meta.json` beside a model can change its `Position`, `BrickColor` and others that a model has under another name. The model's own value stayed.
 - The same in `bloodmoon test`: a test can read the `CFrame` or the `Position` of a part whose `Position` the project sets. It was an error.
 - The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
-- With Flamework, a build could keep guards that no longer fit after an update of the packages: when npm gave Flamework an `@rbxts/t` of its
-  own, or another file began to hold the types of `@rbxts/t`. Now it makes the files again. With an older version, delete `out/` once.
 - A `ClockTime` that you remove from the project while `bloodmoon serve` runs goes back to 14 in Studio, its default. It
   stayed as it was.
 - `bloodmoon serve` also listens on `::1`, the other address of `localhost`. Studio on Windows tries that one first, and lost about 200 ms at
   each new connection.
-- With `declaration`, a package's `.d.ts` file could fail to load or say another type where an exported function has an inferred type with
-  `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
-  is not there. Build such a package again to get the right file.
 
 ### Faster
 
@@ -420,6 +518,8 @@ get in the way while you work, the first three below.
   without a word: roblox-ts compiles them there, Bloodmoon does not yet.
 - Several errors have the words and the place of TypeScript's: those that name members by a symbol, private names in an object
   literal, getters and setters, and `super` in a class that extends `null`.
+- `roblox-ts/lua-truthiness` says where to turn it off: in `rules` of `lint` in `bloodmoon.json`. It left out `lint`, and with `rules` at the top
+  of the file the linter did not run.
 
 ### Faster
 

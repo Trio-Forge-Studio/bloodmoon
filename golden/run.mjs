@@ -1,6 +1,6 @@
 // node golden/run.mjs [--every] [TEXT]
 // Runs the fixtures whose name has TEXT, or all of them, twice: what roblox-ts makes of them
-// in Lune, with roblox-ts's own RuntimeLib.luau, and the TypeScript itself as JavaScript.
+// in Lune, with the runtime library of `runtime/`, and the TypeScript itself as JavaScript.
 // Both must print the same, in every letter: nothing is taken out of a line before that. `--every` shows each line
 // that differs, and not only the first of a run. `blood test` holds Bloodmoon to that Luau byte for byte, so this
 // shows that what it prints also behaves; for a file with no `.luau`, its own output runs, and on
@@ -45,7 +45,7 @@ import { give } from "./run/library.mjs";
 
 const here = import.meta.dirname;
 const root = path.join(here, "..");
-const include = path.join(root, "oracle/node_modules/roblox-ts/include");
+const include = path.join(root, "runtime");
 const ts = createRequire(path.join(root, "oracle/node_modules/roblox-ts/package.json"))("typescript");
 const settings = name => {
 	const file = path.join(here, "run", `${name}.json`);

@@ -1,0 +1,192 @@
+namespace testing
+
+// `--coverage`: which lines the tests reach. Luau counts them itself (`host.counts` of the machine), so the Luau of the
+// tests is the same with and without. A line counts when a statement begins on it that became Luau.
+
+/// Where the counts go, from the folder of the project. Editors and the services for coverage read it.
+pub const LCOV: str = "coverage/lcov.info"
+
+/// How often each line of a file ran.
+pub struct Covered {
+    /// In TypeScript.
+    pub path: str
+    /// The number of the line and how often it ran, from the top.
+    pub lines: Vec<(u64, u64)>
+}
+
+priv fn how_many_ran(lines: Vec<(u64, u64)>) -> u64 { lines.filter({ l => l.1 > 0 }).len() }
+
+/// A mark that a line of Luau is below.
+@derive(Copy)
+priv struct Mark {
+    depth: u64
+    /// The line of TypeScript.
+    line: u64
+    /// Whether what follows it was counted. The first line of a statement says how often that began.
+    is_told: bool
+}
+
+/// The counts of a file by its lines of TypeScript, from those of its Luau. Nothing for one that no TypeScript made, or without a statement.
+priv fn covered_in(luau: str, counts: Map<u64, u64>) -> Option<Covered> {
+    let path = ""
+    let at: Map<u64, u64> = Map.new()
+    let lines: Vec<(u64, u64)> = []
+    let above: Vec<Mark> = []
+    let number: u64 = 0
+    for l in luau.lines() {
+        number += 1
+        let depth = indent_of(l)
+        if mark_in(l) is .Some(m) {
+            if path == "" { path = m.1.clone() }
+            while above.len() > 0 && above[above.len() - 1].depth >= depth { above.truncate(above.len() - 1) }
+            above.push(Mark { depth, line: m.0, is_told: false })
+            continue
+        }
+        let .Some(count) = counts.lookup(number) else { continue }
+        while above.len() > 0 && above[above.len() - 1].depth > depth { above.truncate(above.len() - 1) }
+        if above.is_empty() || above[above.len() - 1].is_told { continue }
+        let last = above.len() - 1
+        above[last].is_told = true
+        // Two statements on one line are one line.
+        if at.lookup(above[last].line) is .Some(i) {
+            if lines[i].1 < count { lines[i].1 = count }
+        } else {
+            at.insert(above[last].line, lines.len())
+            lines.push((above[last].line, count))
+        }
+    }
+    if path == "" || lines.is_empty() { return .None }
+    lines.sort_by({ x, y => x.0.cmp(y.0) })
+    .Some(Covered { path, lines })
+}
+
+/// The Luau files in the folder `dir` of the output that are no specs. The machine has only `/` in paths, on Windows too.
+priv fn code_in(dir: str, mut into: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(dir)? {
+        let path = "$dir/${e.name}"
+        if e.kind == std.sys.FileKind.Dir {
+            code_in(path, mut into)?
+        } else if e.name.ends_with(".luau") && !is_spec(e.name) {
+            into.push(path.replace("\\", "/"))
+        }
+    }
+}
+
+/// What a run says of the lines, in the order of the files' paths.
+priv fn read_covered(said: str) -> Vec<Covered> needs { std.sys.Fs } {
+    let out: Vec<Covered> = []
+    for line in said.lines() {
+        if !line.contains("\"coverage\"") { continue }
+        let v = std.json.Value.parse(line) catch { std.json.Bad { .. } => continue }
+        if field(v, "kind") != "coverage" { continue }
+        let counts: Map<u64, u64> = Map.new()
+        for pair in items(v, "lines") {
+            if pair.at_view(0) is .Some(number) && pair.at_view(1) is .Some(count) { counts.insert((number.as_f64() ?? 0.0).to_u64(), (count.as_f64() ?? 0.0).to_u64()) }
+        }
+        if covered_in(text_at(field(v, "file")) ?? "", counts) is .Some(c) { out.push(c.clone()) }
+    }
+    out.sort_by({ x, y => x.path.cmp(y.path) })
+    out
+}
+
+/// The counts in the format of lcov, with paths from the folder `home`.
+pub fn lcov(files: Vec<Covered>, home: str) -> str {
+    let out = ""
+    for f in files {
+        out.push("TN:\nSF:${rojo.relative(home, f.path)}\n")
+        for l in f.lines { out.push("DA:${l.0},${l.1}\n") }
+        out.push("LF:${f.lines.len()}\nLH:${how_many_ran(f.lines)}\nend_of_record\n")
+    }
+    out
+}
+
+/// A whole number, which is 100 only when nothing is missing and 0 only when everything is.
+priv fn percent(part: u64, whole: u64) -> u64 {
+    if part == 0 || whole == 0 { return 0 }
+    std.num.max(part * 100 / whole, 1)
+}
+
+/// The lines that did not run, as `3, 7-12`. Lines without a statement do not end a stretch.
+priv fn missing(lines: Vec<(u64, u64)>) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        if lines[i].1 > 0 {
+            i += 1
+            continue
+        }
+        let from = lines[i].0
+        let to = from
+        while i < lines.len() && lines[i].1 == 0 {
+            to = lines[i].0
+            i += 1
+        }
+        out.push(if from == to { "$from" } else { "$from-$to" })
+    }
+    out
+}
+
+/// How many stretches of a file are named.
+const MOST_MISSING: u64 = 6
+
+/// What a person reads of it. `is_part`: only some of the tests were asked for.
+pub fn coverage_text(files: Vec<Covered>, home: str, is_part: bool, is_color: bool) -> str {
+    let p = Page { home: home.clone(), is_color }
+    let all: u64 = 0
+    let ran: u64 = 0
+    let full: u64 = 0
+    let wide: u64 = 0
+    for f in files {
+        all += f.lines.len()
+        ran += how_many_ran(f.lines)
+        if how_many_ran(f.lines) == f.lines.len() {
+            full += 1
+            continue
+        }
+        let path = p.path(f.path)
+        wide = std.num.max(wide, path.len())
+    }
+    p.put("Coverage: ", BOLD)
+    p.out.push("${percent(ran, all)} % of the lines with code, $ran of $all, in ${files.len()} ${if files.len() == 1 { "file" } else { "files" }}${if is_part { " (by the tests you asked for)" } else { "" }}\n")
+    for f in files {
+        let here = how_many_ran(f.lines)
+        if here == f.lines.len() { continue }
+        let share = percent(here, f.lines.len())
+        let number = "$share"
+        while number.len() < 4 { number = " $number" }
+        p.put("$number %", if share >= 80 { GREEN } else if share >= 50 { YELLOW } else { RED })
+        let path = p.path(f.path)
+        p.out.push("  $path")
+        for _ in path.len()..wide { p.out.push(" ") }
+        let gaps = missing(f.lines)
+        let shown = std.text.join(gaps.slice(0, std.num.min(gaps.len(), MOST_MISSING)), ", ")
+        p.put(if here == 0 { "  no test loads it" } else { "  not reached: $shown${if gaps.len() > MOST_MISSING { ", …" } else { "" }}" }, GREY)
+        p.out.push("\n")
+    }
+    if full > 0 && full < files.len() { p.out.push(" 100 %  ${if full == 1 { "1 other file" } else { "$full other files" }}\n") }
+    p.put("Written to $LCOV\n", GREY)
+    move p.out
+}
+
+test "counts of Luau become those of the lines of TypeScript" {
+    let luau = "-- Compiled\n--@line 1 /p/a.ts\nlocal x = 1\n--@line 3\n--[[\n\tdoc\n]]\n--@line 5\nlocal function f(n)\n\tif n == nil then\n\t\tn = 1\n\tend\n\t--@line 6\n\tif n > 1 then\n\t\t--@line 6\n\t\treturn n\n\tend\n\t--@line 7\n\tdo\n\t\tlocal i = 0\n\t\twhile i < n do\n\t\t\t--@line 8\n\t\t\ti += 1\n\t\tend\n\tend\nend\nreturn {\n\tf = f,\n}\n"
+    let counts: Map<u64, u64> = Map.new()
+    let told: Vec<(u64, u64)> = [(1, 1), (3, 1), (9, 1), (10, 4), (11, 0), (14, 4), (16, 0), (20, 4), (21, 4), (23, 9), (27, 1)]
+    for c in told { counts.insert(c.0, c.1) }
+    let .Some(c) = covered_in(luau, counts) else { assert false }
+    // Line 3 is only a comment. Line 6 has two statements, and line 5 is counted where it begins.
+    assert c.path == "/p/a.ts" && c.lines == [(1, 1), (5, 1), (6, 4), (7, 4), (8, 9)]
+    assert covered_in("return 1\n", counts) is .None && covered_in("--@line 2 /p/a.ts\nreturn nil\n", Map.new()) is .None
+}
+
+test "a report of the lines that no test reaches" {
+    let a = Covered { path: "/p/src/shop.ts", lines: [(1, 1), (3, 0), (5, 0), (6, 2), (9, 0)] }
+    let b = Covered { path: "/p/src/main.server.ts", lines: [(1, 0), (2, 0)] }
+    let c = Covered { path: "/p/src/ok.ts", lines: [(1, 8388607)] }
+    let all: Vec<Covered> = [b.clone(), a.clone(), c.clone()]
+    assert coverage_text(all, "/p", false, false) == "Coverage: 37 % of the lines with code, 3 of 8, in 3 files\n   0 %  src/main.server.ts  no test loads it\n  40 %  src/shop.ts         not reached: 3-5, 9\n 100 %  1 other file\nWritten to coverage/lcov.info\n"
+    assert coverage_text([c.clone()], "/p", true, false) == "Coverage: 100 % of the lines with code, 1 of 1, in 1 file (by the tests you asked for)\nWritten to coverage/lcov.info\n"
+    assert lcov([a.clone(), b.clone()], "/p") == "TN:\nSF:src/shop.ts\nDA:1,1\nDA:3,0\nDA:5,0\nDA:6,2\nDA:9,0\nLF:5\nLH:2\nend_of_record\nTN:\nSF:src/main.server.ts\nDA:1,0\nDA:2,0\nLF:2\nLH:0\nend_of_record\n"
+    assert percent(999, 1000) == 99 && percent(1, 1000) == 1 && percent(0, 5) == 0
+    assert missing([(n * 2, 0) for n in 1..4]) == ["2-6"]
+}

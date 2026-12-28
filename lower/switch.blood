@@ -74,18 +74,27 @@ pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stm
     let needs_flag = false
     let falls_in = false
     let code: Vec<luau.Stmt> = []
-    for i in 0..cases.len() {
+    let last = last_default(a, cases)
+    // What enters the clauses from a `default` between others on, and where that one is.
+    let entered: Vec<luau.Expr> = []
+    let between: u64 = 0
+    for i in 0..last {
         let .Case { cond, stmts } = a.nodes[cases[i]].data else { continue }
-        let .Some(label) = cond else {
-            code.append_move(l.statements(a, cases[i], stmts))
-            break
-        }
         let before: Vec<luau.Stmt> = []
-        let wanted = l.expr(a, mut before, label)
-        if l.might_change(a, wanted, .Some(label)) { wanted = l.keep(mut before, move wanted, "caseValue") }
-        let holds = luau.binary(subject.clone(), "==", move wanted)
+        let holds: luau.Expr = .None
+        if cond is .None {
+            between = i
+            entered = l.default_between(a, mut before, subject, if falls_in { .Some(fell.clone()) } else { .None }, cases.slice(i + 1, cases.len()))
+        }
+        if entered.len() > 0 {
+            holds = entered[i - between].clone()
+        } else if cond is .Some(label) {
+            let wanted = l.expr(a, mut before, label)
+            if l.might_change(a, wanted, .Some(label)) { wanted = l.keep(mut before, move wanted, "caseValue") }
+            holds = luau.binary(subject.clone(), "==", move wanted)
+        }
         if falls_in {
-            if before.len() > 0 {
+            if before.len() > 0 && cond is .Some(_) {
                 before.push(.Assign { target: fell.clone(), op: "=", value: move holds })
                 before = [.If { cond: luau.unary("not", fell.clone()), yes: before.clone(), no: [], chained: false }]
                 holds = fell.clone()
@@ -99,8 +108,8 @@ pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stm
         }
         let body = if real.len() == 1 && a.nodes[real[0]].data is .Block(inner) { l.statements(a, real[0], inner) } else { l.statements(a, cases[i], stmts) }
         falls_in = !ends_final(body)
-        // Only another `case` reads the flag.
-        if falls_in && i + 1 < cases.len() && a.nodes[cases[i + 1]].data is .Case { cond: .Some(_), .. } {
+        // A `default` at the end does not read the flag.
+        if falls_in && i + 1 < last {
             body.push(.Assign { target: fell.clone(), op: "=", value: .True })
             needs_flag = true
         }
@@ -108,6 +117,7 @@ pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stm
         l.push_hoists(mut code, cases[i])
         code.push(.If { cond: move holds, yes: move body, no: [], chained: false })
     }
+    if last < cases.len() && a.nodes[cases[last]].data is .Case { stmts, .. } { code.append_move(l.statements(a, cases[last], stmts)) }
     let whole: Vec<luau.Stmt> = []
     if needs_flag { whole.push(.Local { names: [fell.clone()], values: [.False] }) }
     whole.append_move(move code)

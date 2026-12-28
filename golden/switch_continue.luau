@@ -449,6 +449,18 @@ for _, n in { 0, 1 } do
 	end, function() end)
 	continue
 end
+-- All clauses are one, and what it declares is not for the code after the `switch`.
+for _, n in { 0, 1 } do
+	local held = "outside"
+	do
+		local held = "inside"
+		if n == 0 then
+			continue
+		end
+		print(held, n)
+	end
+	print(held, n)
+end
 local function spawns(list)
 	local out = {}
 	local _arg0_1 = function(n)

@@ -26,5 +26,12 @@ return function(parts: any)
 		end
 	end
 
-	parts.instances.define("Debris", { methods = { AddItem = add, addItem = add } })
+	parts.instances.define("Debris", {
+		methods = { AddItem = add, addItem = add },
+		set = {
+			MaxItems = function()
+				error(`Debris.MaxItems is always {MOST} in Roblox and cannot be set`, 0)
+			end,
+		},
+	})
 end

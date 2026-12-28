@@ -74,7 +74,7 @@ const tests = {
 
 	async "formats on save"() {
 		const settings = vscode.workspace.getConfiguration("editor", { languageId: "typescript" });
-		await settings.update("defaultFormatter", "rofoundry.bloodmoon", vscode.ConfigurationTarget.Global, true);
+		await settings.update("defaultFormatter", "Rofoundry.bloodmoon", vscode.ConfigurationTarget.Global, true);
 		await settings.update("formatOnSave", true, vscode.ConfigurationTarget.Global, true);
 		const document = await vscode.workspace.openTextDocument(uri("b.ts"));
 		const editor = await vscode.window.showTextDocument(document);
@@ -93,14 +93,17 @@ const tests = {
 		const editor = await vscode.window.showTextDocument(document);
 		const save = async name => {
 			assert.ok(await editor.edit(edit => edit.insert(new vscode.Position(0, 0), `export const ${name} = null ;\n`)));
-			// VS Code gives up on a save that asks for fixes, and says `false`, when any extension registers code actions meanwhile. Its own
-			// one for TypeScript does that some time after the start. A save without our fix gives `true`, and is not tried again.
 			await until("a save", () => document.save());
 			return fs.readFileSync(document.uri.fsPath, "utf8").split("\n")[0];
 		};
 		assert.equal(await save("off"), "export const off = null;");
 		await settings.update("codeActionsOnSave", { "source.fixAll.bloodmoon": "explicit" }, vscode.ConfigurationTarget.Global, true);
-		assert.equal(await save("on"), "export const on = undefined;");
+		// VS Code asks for the fixes of a save, and cancels that when any extension registers code actions meanwhile, as happens a little after
+		// the start. Then it gives up on the save, and says `false`, or it saves without the fixes. So one of a few has to come out right.
+		const lines = [];
+		while (lines.length < 5 && !lines.at(-1)?.includes("undefined")) lines.push(await save(`on${lines.length}`));
+		if (lines.length > 1) console.log(`Fixed at save ${lines.length}: ${lines.join(" ")}`);
+		assert.equal(lines.at(-1), `export const on${lines.length - 1} = undefined;`);
 		assert.doesNotMatch(document.getText(), /null/);
 		await settings.update("codeActionsOnSave", undefined, vscode.ConfigurationTarget.Global, true);
 	},

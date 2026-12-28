@@ -2,6 +2,18 @@
 
 local value = require("./value")
 
+-- `LightingChanged` does not fire for these: four by the documentation, two that say nothing of the light, and the second
+-- name of `ClockTime`.
+local SILENT = {
+	GlobalShadows = true,
+	FogColor = true,
+	FogStart = true,
+	FogEnd = true,
+	Name = true,
+	Archivable = true,
+	TimeOfDay = true,
+}
+
 -- The hours in "14:30:15"; the minutes and the seconds can be left out. nil when it is no time.
 local function hours_in(text: string): number?
 	local total, unit = 0, 1
@@ -64,6 +76,21 @@ return function(parts: any)
 					error(`Unable to assign property TimeOfDay. "{text}" is not a time`, 0)
 				end
 				set_hours(object, given)
+			end,
+		},
+		opened = {
+			LightingChanged = function(object: any)
+				local kept = instances.kept(object)
+				if kept.is_heard then
+					return
+				end
+				kept.is_heard = true
+				object.Changed:Connect(function(name: string)
+					if not SILENT[name] then
+						-- There is no Sky here, whose changes would be `true`.
+						instances.fire(object, "LightingChanged", false)
+					end
+				end)
 			end,
 		},
 		methods = {

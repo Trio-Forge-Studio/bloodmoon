@@ -287,7 +287,8 @@ with services, components and guards. Each find names its seed.
 
 `node golden/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
 `golden/projects`, which `projects_tests.blood` compares with. `node oracle/include.mjs` writes
-`project/include.blood`, the runtime library that goes into every project.
+`project/include.blood` from `runtime/`, the runtime library that goes into every project. It began as roblox-ts's: what is
+ours shows `git diff --no-index oracle/node_modules/roblox-ts/include runtime`. Every name in it stays, as packages use them.
 `node oracle/declarations.mjs --write` writes what TypeScript declares for the files of
 `golden/declarations`, and `--compare [FILE.ts]` shows where `bloodmoon --declarations` differs from it.
 Of a `.d.ts` file both print what a project with `declaration` puts in its output.
@@ -345,12 +346,12 @@ has no more. And with `ON_SIX=five` in the environment the scripts of the second
 ## Moving the pin
 
 roblox-ts publishes `@next` after a merge there. `node oracle/move.mjs next`, or with a version, takes
-the pin to it: the names of the version, the lock files, the oracles, `oracle/roblox-ts`,
-`project/include.blood` and every expected file. It adds the fixtures that differ to
+the pin to it: the names of the version, the lock files, the oracles, `oracle/roblox-ts`
+and every expected file. It adds the fixtures that differ to
 `golden/pending.txt`, which only this command may do, and ends with what changed. Then, by hand:
 
 1. Read `oracle/moved.diff`, the change of its source. Its texts go to `rbxts/messages.blood`, its
-   lowering to `lower/`, what it does with projects to `project/` and `rojo/`. A branch `next/NUMBER`
+   lowering to `lower/`, what it does with projects to `project/` and `rojo/`, its `include` to `runtime/`. A branch `next/NUMBER`
    may hold the change of a pull request already: `git branch -r --list 'origin/next/*'`.
 2. Take lines out of `golden/pending.txt` until it is empty, or say in the pull request what stays.
    Other expected files have no such list: `blood test` fails until they are right.
