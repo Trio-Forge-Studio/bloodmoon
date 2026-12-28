@@ -1,5 +1,8 @@
 // What `../run.mjs` runs before a fixture, in the fixture's own realm: Roblox's globals and
 // methods as JavaScript, and `print` writing values the way `lune.luau` does.
+//
+// Nothing here may make the two sides equal: no text loses a part of it, and no error its words. Where JavaScript and
+// Luau write the same value in two ways, such as `undefined` and `nil`, `show` has one way for it, for values only.
 (() => {
 	let roblox;
 	const show = (v, open = []) => {
@@ -8,29 +11,41 @@
 		if (typeof v === "number") {
 			if (Number.isNaN(v)) return "nan";
 			if (!Number.isFinite(v)) return v > 0 ? "inf" : "-inf";
+			if (Object.is(v, -0)) return "-0";
 			if (Number.isInteger(v) && Math.abs(v) < 2 ** 53) return String(v);
-			return v.toExponential(10).replace(/e([+-])(\d)$/, "e$10$2");
+			return v.toExponential(16).replace(/e([+-])(\d)$/, "e$10$2");
 		}
-		if (typeof v === "string") return JSON.stringify(v).replace(/\bundefined\b/g, "nil");
+		if (typeof v === "string") return JSON.stringify(v);
 		if (v instanceof Promise) return "promise";
 		if (v === Promise) return "class";
-		// A class is a function here and a table in Luau.
-		if (typeof v === "function") return /^class\b/.test(Function.prototype.toString.call(v)) ? "class" : "function";
-		if (typeof v !== "object") return String(v);
+		if (typeof v !== "object" && typeof v !== "function") return String(v);
 		// In Luau a generator is a table with a `next`.
 		if (Object.prototype.toString.call(v) === "[object Generator]") return `{"next": function}`;
 		if (open.includes(v)) return "(again)";
 		const inside = [...open, v];
+		const fieldsOf = entries => {
+			const fields = entries.filter(([, x]) => x !== undefined).map(([k, x]) => `${show(k, inside)}: ${show(x, inside)}`);
+			// A table of Luau has no field with `nil`. Those of JavaScript stand between two marks, and `run.mjs` tells of them.
+			const absent = entries.filter(([, x]) => x === undefined).map(([k]) => `${show(k, inside)}: nil`);
+			return `{${fields.sort().join(", ")}${absent.length > 0 ? `\uE000 and ${absent.sort().join(", ")}\uE001` : ""}}`;
+		};
+		// A class is a function here and a table in Luau, where nothing tells its static methods from the others.
+		if (typeof v === "function") {
+			const isClass = x => typeof x === "function" && /^class\b/.test(Function.prototype.toString.call(x));
+			const held = Object.entries(v).filter(([, x]) => !isClass(v) || typeof x !== "function" || isClass(x));
+			return (isClass(v) ? "class" : "function") + (held.length > 0 ? fieldsOf(held) : "");
+		}
 		let entries;
 		if (Array.isArray(v)) entries = v.map((x, i) => [i + 1, x]);
 		else if (v instanceof Map) entries = [...v];
 		else if (v instanceof Set) entries = [...v].map(x => [x, true]);
-		// What an enum's numbers are called is behind its metatable in Luau.
-		else entries = Object.entries(v).filter(([k, x]) => typeof x !== "string" || typeof v[x] !== "number" || String(v[x]) !== k).map(([k, x]) => [String(Number(k)) === k ? Number(k) : k, x]);
-		const fields = entries.filter(([, x]) => x !== undefined).map(([k, x]) => `${show(k, inside)}: ${show(x, inside)}`);
-		return `{${fields.sort().join(", ")}}`;
+		else entries = Object.entries(v).map(([k, x]) => [String(Number(k)) === k ? Number(k) : k, x]);
+		return fieldsOf(entries);
 	};
-	const print = (...args) => __print(args.map(v => (typeof v === "string" ? v.replace(/\bundefined\b/g, "nil") : show(v))).join(" "));
+	const print = (...args) => __print(args.map(v => show(v)).join(" "));
+
+	// An error of the language itself has its kind before it, as `TypeError: "…"`, which nothing in Luau says.
+	const said = e => (e instanceof Error ? `${e.name}: ${show(e.message)}` : show(e));
 
 	const later = [];
 	const make = (v, name) => {
@@ -53,7 +68,7 @@
 			let made = 0;
 			const Made = class {
 				constructor(...args) {
-					print(`new ${name}(${args.map(x => show(x)).join(", ")})`);
+					__print(`new ${name}(${args.map(x => show(x)).join(", ")})`);
 					const answer = v.$class.length > 0 ? make(v.$class[made++ % v.$class.length], name) : {};
 					if (Array.isArray(answer)) return answer;
 					Object.assign(this, answer);
@@ -66,13 +81,13 @@
 		if (v.$fn) {
 			let calls = 0;
 			const answer = (...args) => {
-				while (args.length > 0 && (args.at(-1) ?? undefined) === undefined) args.pop();
-				print(`${name}(${args.map(x => show(x)).join(", ")})`);
+				// TypeScript itself writes `null` where an element has no attributes. No program of ours has one.
+				if (args.at(-1) === null) args.pop();
+				__print(`${name}(${args.map(x => show(x)).join(", ")})`);
 				return v.$fn.length > 0 ? make(v.$fn[calls++ % v.$fn.length], name) : undefined;
 			};
 			return Object.assign(answer, v.with && make(v.with, name));
 		}
-
 		if (v.$keys) return Object.fromEntries(v.$keys.map(([k, x]) => [k, make(x, `${name}.${k}`)]));
 		if (v.$map) return new Map(v.$map.map(([k, x]) => [make(k, name), make(x, name)]));
 		if (v.$several) return make(v.$several, name);
@@ -88,6 +103,8 @@
 	const fail = message => {
 		throw message;
 	};
+	// Luau puts the place before a text or a number, unless it is told not to. `lune.luau` writes it so.
+	const error = (message, level = 1) => fail(level > 0 && (typeof message === "string" || typeof message === "number") ? `(place) ${message}` : message);
 	// The members of a table, as `pairs` and `next` give them. Number keys of an object are text here.
 	const members = v => {
 		if (Array.isArray(v)) return v.map((x, i) => [i + 1, x]).filter(([, x]) => x !== undefined);
@@ -163,9 +180,9 @@
 	};
 	Object.assign(globalThis, {
 		print,
-		warn: print,
-		error: fail,
-		assert: (v, message) => (v === undefined || v === null || v === false || v === 0 || v === "" || Number.isNaN(v) ? fail(message ?? "assertion failed!") : v),
+		warn: (...args) => __print(`warn: ${args.map(v => show(v)).join(" ")}`),
+		error,
+		assert: (v, message) => (v === undefined || v === null || v === false || v === 0 || v === "" || Number.isNaN(v) ? error(message ?? "assertion failed!") : v),
 		typeOf,
 		typeIs: (v, type) => typeOf(v) === type,
 		tostring: v => (typeof v === "string" ? v : typeOf(v) === "nil" ? "nil" : String(v)),
@@ -237,7 +254,8 @@
 			this.splice(i, 0, v);
 		},
 		remove(i) {
-			return this.splice(i, 1)[0];
+			// `table.remove` leaves a list alone at a place that it does not have; `splice` counts -1 from the end.
+			return i >= 0 && i < this.length ? this.splice(i, 1)[0] : undefined;
 		},
 		unorderedRemove(i) {
 			const old = this[i];
@@ -328,10 +346,10 @@
 
 	// What a call or an export of a promise says is what it gives.
 	return async code => {
-		const { given = {}, calls = [], differs = {}, exports: listed = true, whole, roblox: world } = JSON.parse(__run);
+		const { given = {}, calls = [], exports: listed = true, whole, roblox: world } = JSON.parse(__run);
 		if (world) {
 			const { game = [], services = {}, arrives = [], server = true, client = true } = world;
-			roblox = __roblox({ ...JSON.parse(__library), show, fail, print, typeOf, isServer: server, isClient: client, arrives });
+			roblox = __roblox({ ...JSON.parse(__library), show, said, say: __print, fail, print, typeOf, isServer: server, isClient: client, arrives });
 			Object.assign(globalThis, roblox.globals);
 			for (const [name, v] of Object.entries(services)) roblox.setService(name, make(v, name));
 			for (const [path, ...children] of game) for (const child of children) make(child, path).Parent = roblox.find(path);
@@ -353,19 +371,18 @@
 					const values = (self === undefined ? args : args.slice(1)).map(v => make(v, "given"));
 					__print(`${name}: ${show(await exports[name].apply(make(self, "given"), values))}`);
 				} catch (e) {
-					__print(`${name} threw ${show(e?.message ?? e)}`);
+					__print(`${name} threw ${said(e)}`);
 				}
 			}
 			if (!listed) return;
 			if (whole) return __print(`export =: ${show(exports)}`);
 			for (const name of Object.keys(exports).sort()) {
-				if (exports[name] !== undefined && !(name in differs)) __print(`export ${name}: ${show(exports[name])}`);
+				if (exports[name] !== undefined) __print(`export ${name}: ${show(exports[name])}`);
 			}
 		} catch (e) {
 			roblox?.catchUp();
 			if (roblox?.isGivenUp(e)) return __print("waits for ever");
-			const own = e instanceof TypeError;
-			__print(own ? "error: a value of the wrong kind" : `error: ${e?.message ?? show(e)}`);
+			__print(`error: ${said(e)}`);
 		}
 	};
 })();

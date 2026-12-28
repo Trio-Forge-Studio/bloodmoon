@@ -1,7 +1,8 @@
-// node golden/run.mjs [TEXT]
+// node golden/run.mjs [--every] [TEXT]
 // Runs the fixtures whose name has TEXT, or all of them, twice: what roblox-ts makes of them
 // in Lune, with the runtime library of `runtime/`, and the TypeScript itself as JavaScript.
-// Both must print the same. `blood test` holds Bloodmoon to that Luau byte for byte, so this
+// Both must print the same, in every letter: nothing is taken out of a line before that. `--every` shows each line
+// that differs, and not only the first of a run. `blood test` holds Bloodmoon to that Luau byte for byte, so this
 // shows that what it prints also behaves; for a file with no `.luau`, its own output runs, and on
 // GitHub, where there is no build of it, that file fails.
 //
@@ -12,7 +13,8 @@
 // `run/NAME.json` gives fixture NAME the names it declares, and calls what it exports: a list of
 // `{ "given": { name: value }, "calls": [[export, ...arguments]] }`, each a run of its own. Or it
 // says why the fixture cannot be compared: `{ "skip": "why" }`. In a run, `"differs": { line: why }`
-// lets one line of the output, or the export of that name, differ, and `"without": "why"` says
+// lets one line of the output, or the export of that name, differ: the reason begins with a name of
+// `docs/differences.md`. With `undefined-is-absent` and `no-holes` only what is `undefined` may. And `"without": "why"` says
 // which calls were left out. `"exports": false` lists only what the calls print, for a run in which a line too
 // many would move the exports too; another run of the fixture lists them.
 // `{ "$fn": [a, b] }` is a function that answers `a`, then `b`, then `a`, and prints its calls.
@@ -128,10 +130,11 @@ async function runTypeScript(name, source, run) {
 	return lines;
 }
 
-// A fixture may leave a promise that fails alone, as Roblox does with no more than a warning.
-process.on("unhandledRejection", () => {});
+// A promise that fails, and that nothing takes, is no more than a warning in Roblox, and the end of a program in Node.
+process.on("unhandledRejection", e => console.log(`a promise fails and nothing takes it: ${e}`));
 
-const text = process.argv[2] ?? "";
+const every = process.argv.includes("--every");
+const text = process.argv.slice(2).find(arg => arg !== "--every") ?? "";
 const names = fs.readdirSync(here).filter(f => /\.tsx?$/.test(f) && f.includes(text)).map(f => f.replace(/\.tsx?$/, ""));
 const skipped = names.filter(name => settings(name).skip);
 const own = new Set([...reasons().keys()].map(f => path.parse(f).name));
@@ -155,38 +158,56 @@ const extra = proved.flatMap((name, i) => jobs.filter(job => job.name === name).
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-run-"));
 let said;
-let stopped;
 try {
 	const input = path.join(scratch, "jobs.json");
 	const output = path.join(scratch, "lines.json");
 	fs.writeFileSync(input, JSON.stringify([...jobs, ...extra]));
-	const done = spawnSync(lune(), ["run", path.join(here, "run/lune.luau"), input, output, include], { encoding: "utf8", timeout: 60000 });
+	const done = spawnSync(lune(), ["run", path.join(here, "run/lune.luau"), input, output, include], { encoding: "utf8", timeout: 60000, env: { ...process.env, LUNE_LUAU_JIT: "false" } });
 	if (done.error) throw done.error;
 	if (done.status !== 0) throw new Error(done.stdout + done.stderr);
-	stopped = done.stderr;
 	said = JSON.parse(fs.readFileSync(output, "utf8"));
 } finally {
 	fs.rmSync(scratch, { recursive: true });
 }
 
+/**
+ * Whether a line may be as it is: `line` is JavaScript's, `made` Luau's and `why` the reason for a difference, each of
+ * them maybe not there. `prelude.js` marks fields that are `undefined`, which a table of Luau cannot have. Where only
+ * they differ, the reason has to say so, and where it says so, nothing else may differ.
+ */
+function allowed(line, made, why) {
+	if (plain(line) === made) return true;
+	const bare = line?.replace(/\uE000[^\uE001]*\uE001/g, "").replace(/\b(class|function)\{\}/g, "$1");
+	const absent = /^(undefined-is-absent|no-holes)\b/.test(why ?? "");
+	return bare === made ? absent : why !== undefined && !(absent && line?.includes("\uE000"));
+}
+const plain = line => line?.replace(/\uE000( and )?/g, (_, and, at) => (and && !/\{$/.test(line.slice(0, at)) ? ", " : "")).replaceAll("\uE001", "");
+
 let failed = 0;
 let printed = 0;
+const stopped = [];
 for (const [i, { name, run }] of jobs.entries()) {
-	const wanted = await runTypeScript(name, read(name), run);
 	// Lune writes an empty list as `{}`.
-	const made = Array.isArray(said[i]) ? said[i] : [];
+	const all = [await runTypeScript(name, read(name), run), Array.isArray(said[i]) ? said[i] : []];
+	const why = run.differs ?? {};
+	// An export that is listed is compared by its name, since only one of the two may have it.
+	const exported = Object.keys(why).filter(line => !+line);
+	const [wanted, made] = all.map(lines => lines.filter(line => !exported.some(e => line.startsWith(`export ${e}: `))));
+	const named = e => all.map(lines => lines.find(line => line.startsWith(`export ${e}: `)));
+	const pairs = new Map([...Array(Math.max(wanted.length, made.length)).keys()].map(j => [String(j + 1), [wanted[j], made[j]]]).concat(exported.map(e => [e, named(e)])));
 	printed += wanted.length;
-	const longest = wanted.length < made.length ? made : wanted;
-	const where = longest.findIndex((_, j) => wanted[j] !== made[j] && !run.differs?.[j + 1]);
-	const missing = wanted.concat(made).find(line => line.startsWith("error: ") && /is not defined/.test(line));
-	const same = Object.keys(run.differs ?? {}).filter(line => (+line ? wanted[line - 1] === made[line - 1] : false));
-	if (same.length > 0) console.log(`${name}: line ${same.join(", ")} no longer differs`);
-	if (where < 0 && !missing && same.length === 0) continue;
+	const end = wanted.find(line => line.startsWith("error: "));
+	if (end) stopped.push(`${name}: ${end}`);
+	const wrong = [...pairs].filter(([at, [line, luau]]) => !allowed(line, luau, why[at]));
+	const missing = all.flat().find(line => line.startsWith("error: ") && /is not defined/.test(line));
+	const same = Object.keys(why).filter(at => plain(pairs.get(at)?.[0]) === pairs.get(at)?.[1]);
+	if (same.length > 0) console.log(`${name}: ${same.join(", ")} no longer differs`);
+	if (wrong.length === 0 && !missing && same.length === 0) continue;
 	failed++;
-	if (where < 0 && !missing) continue;
-	console.log(`${name}, run ${jobs.slice(0, i).filter(j => j.name === name).length + 1}, line ${where + 1}:`);
+	if (wrong.length === 0 && !missing) continue;
+	console.log(`${name}, run ${jobs.slice(0, i).filter(j => j.name === name).length + 1}:`);
 	if (missing) console.log(`  needs a name in run/${name}.json: ${missing}`);
-	console.log(`  TypeScript: ${wanted[where] ?? "(nothing)"}\n  Luau:       ${made[where] ?? "(nothing)"}`);
+	for (const [at, [line, luau]] of every ? wrong : wrong.slice(0, 1)) console.log(`  ${+at ? "line" : "export"} ${at}\n    TypeScript: ${plain(line) ?? "(nothing)"}\n    Luau:       ${luau ?? "(nothing)"}`);
 }
 console.log(`${jobs.length - failed} of ${jobs.length} runs of ${ran.length} fixtures print the same, ${printed} lines`);
 for (const name of proved) {
@@ -204,7 +225,7 @@ for (const name of proved) {
 	const repairs = before.some((made, i) => JSON.stringify(made) !== JSON.stringify(runs[2 * i + 1]));
 	console.log(`our own Luau: ${name}, ${differing.get(name).length} places, stock's ${repairs ? "prints something else" : "prints the same, so this repairs nothing"}`);
 }
-if (stopped) console.log(`stopped by an error on both sides, or listed above:\n${stopped.trim()}`);
+for (const line of new Set(stopped)) console.log(`stops before its end in JavaScript too, so nothing below that runs: ${line}`);
 for (const { name, run } of jobs) {
 	for (const [line, why] of Object.entries(run.differs ?? {})) console.log(`differs: ${name}, ${+line ? "line" : "export"} ${line}: ${why}`);
 	if (run.without) console.log(`not run: ${name}: ${run.without}`);

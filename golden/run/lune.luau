@@ -3,7 +3,6 @@ local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
-local stdio = require("@lune/stdio")
 local task = require("@lune/task")
 
 local jobsPath, linesPath, include = process.args[1], process.args[2], process.args[3]
@@ -19,7 +18,13 @@ end
 -- What a Roblox says of its values, while a run that has one goes on.
 local show_roblox: ((v: any) -> string?)?
 
--- A value as `prelude.js` writes it.
+-- A text with `(place) ` for the place that Luau puts before what an error says. The number of a line would change with
+-- each line above it. JavaScript has no place at all, so where a program sees one, the two sides still differ.
+local function placed(text: string): string
+	return (string.gsub(text, '%[string "[%w_]*"%]:%d+: ', "(place) "))
+end
+
+-- A value as `prelude.js` writes it. Nothing here may make the two sides equal: see there.
 local function show(v: any, open: { any }?): string
 	local ofRoblox = show_roblox and show_roblox(v)
 	if ofRoblox then
@@ -30,32 +35,46 @@ local function show(v: any, open: { any }?): string
 			return "nan"
 		elseif v == math.huge or v == -math.huge then
 			return if v > 0 then "inf" else "-inf"
+		elseif v == 0 then
+			return if 1 / v < 0 then "-0" else "0"
 		elseif v % 1 == 0 and math.abs(v) < 2 ^ 53 then
 			return string.format("%d", v)
 		end
-		return string.format("%.10e", v)
+		return string.format("%.16e", v)
 	elseif type(v) == "string" then
-		return '"' .. string.gsub(v, '[%z\1-\31"\\]', ESCAPES) .. '"'
+		return '"' .. string.gsub(placed(v), '[%z\1-\31"\\]', ESCAPES) .. '"'
 	elseif type(v) ~= "table" then
 		return if type(v) == "function" then "function" else tostring(v)
-	elseif getmetatable(v) and rawget(getmetatable(v), "__call") then
-		return "function"
 	elseif rawget(v, "_status") and rawget(v, "_values") then
 		return "promise"
-	elseif rawget(v, "__index") == v or rawget(v, "constructor") then
-		return "class"
 	end
+	local meta = getmetatable(v)
+	local callable, class = meta and rawget(meta, "__call"), rawget(v, "__index") == v or rawget(v, "constructor")
 	local inside = if open then table.clone(open) else {}
 	if table.find(inside, v) then
 		return "(again)"
 	end
 	table.insert(inside, v)
 	local fields = {}
-	for k, x in next, v do
-		table.insert(fields, show(k, inside) .. ": " .. show(x, inside))
+	local function add(from: any)
+		for k, x in next, from do
+			if not class or k ~= "__index" and type(x) ~= "function" then
+				table.insert(fields, show(k, inside) .. ": " .. show(x, inside))
+			end
+		end
+	end
+	add(v)
+	-- An enum has what its numbers are called behind its metatable.
+	local behind = meta and rawget(meta, "__index")
+	if type(behind) == "table" and behind ~= meta and not class then
+		add(behind)
 	end
 	table.sort(fields)
-	return "{" .. table.concat(fields, ", ") .. "}"
+	local held = "{" .. table.concat(fields, ", ") .. "}"
+	if callable or class then
+		return (if callable then "function" else "class") .. (if #fields > 0 then held else "")
+	end
+	return held
 end
 
 local function run(job: any): { string }
@@ -63,13 +82,15 @@ local function run(job: any): { string }
 	local function say(line: string)
 		table.insert(lines, line)
 	end
-	local function print(...: any)
+	local function written(...: any): string
 		local parts = {}
 		for i = 1, select("#", ...) do
-			local v = (select(i, ...))
-			parts[i] = if type(v) == "string" then v else show(v)
+			parts[i] = show((select(i, ...)))
 		end
-		say(table.concat(parts, " "))
+		return table.concat(parts, " ")
+	end
+	local function print(...: any)
+		say(written(...))
 	end
 
 	local modules, later = {}, {}
@@ -175,12 +196,8 @@ local function run(job: any): { string }
 		elseif v["$fn"] then
 			local answers, calls = v["$fn"], 0
 			local function called(...: any): ...any
-				-- Absent arguments at the end say nothing: JavaScript writes some that Luau leaves out.
-				local args, n = {}, select("#", ...)
-				while n > 0 and (select(n, ...)) == nil do
-					n -= 1
-				end
-				for i = 1, n do
+				local args = {}
+				for i = 1, select("#", ...) do
 					args[i] = show((select(i, ...)))
 				end
 				say(`{name}({table.concat(args, ", ")})`)
@@ -236,6 +253,12 @@ local function run(job: any): { string }
 			IsRunning = function()
 				return false
 			end,
+			-- By this `Promise` waits before it warns of one that failed and that nothing took.
+			Heartbeat = {
+				Wait = function()
+					return task.wait()
+				end,
+			},
 		}, {
 			__index = function(_, child)
 				return instance(child)
@@ -244,10 +267,8 @@ local function run(job: any): { string }
 	end
 	local env = setmetatable({
 		print = print,
-		warn = print,
-		-- Without the place in the file, which JavaScript has no match for.
-		error = function(message: any)
-			error(message, 0)
+		warn = function(...: any)
+			say("warn: " .. written(...))
 		end,
 		game = instance("game"),
 		script = instance("script"),
@@ -329,9 +350,7 @@ local function run(job: any): { string }
 		end
 		local names = {}
 		for name in exports do
-			if not (job.run.differs and job.run.differs[name]) then
-				table.insert(names, name)
-			end
+			table.insert(names, name)
 		end
 		table.sort(names)
 		for _, name in names do
@@ -345,12 +364,7 @@ local function run(job: any): { string }
 		ok, why = pcall(body)
 	end
 	if not ok then
-		-- Luau's own errors say where they are. The place goes to the terminal only.
-		if type(why) == "string" and string.find(why, "^%[string ") then
-			stdio.ewrite(`{job.name}: {why}\n`)
-			why = "a value of the wrong kind"
-		end
-		say(`error: {if type(why) == "string" then why else show(why)}`)
+		say(`error: {show(why)}`)
 	end
 	return lines
 end
