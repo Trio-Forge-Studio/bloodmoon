@@ -1,6 +1,7 @@
 // The compilers the runner knows: roblox-ts and Bloodmoon. Others come from a file of your own, `--compilers-from FILE`: `addCompilers` below.
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { BENCH, addStack, stackDir } from "./assemble.mjs";
@@ -37,11 +38,40 @@ function stockRobloxTs({ id, stack, variants, label }) {
 	};
 }
 
+/**
+ * The same roblox-ts on TypeScript 6.0.3 in the order of types of 7.1.2 (oracle-7/stock.cjs), which Bloodmoon follows. It is only what Bloodmoon's
+ * output is compared with, never timed: people have the one on 5.9.3.
+ */
+function inOrderOfSeven(stock) {
+	const from = path.join(REPO, "oracle-7");
+	const six = path.join(from, "node_modules/typescript-6/package.json");
+	const with7 = ({ args, ...rest }) => ({ ...rest, args: ["--require", path.join(from, "stock.cjs"), ...args] });
+	return {
+		...stock,
+		id: "roblox-ts-seven",
+		label: `${stock.label}, in the order of TypeScript 7.1.2`,
+		untimed: true,
+		install() {
+			stock.install();
+			if (!fs.existsSync(six)) run(process.execPath, [path.join(from, "setup.mjs")], { stdio: "inherit" });
+		},
+		version() {
+			const made = ["stock.cjs", "six.cjs", "library.mjs"].reduce((h, file) => h.update(fs.readFileSync(path.join(from, file))), crypto.createHash("sha256"));
+			return { ...stock.version(), typescript: JSON.parse(fs.readFileSync(six, "utf8")).version, "oracle-7": made.digest("hex").slice(0, 12) };
+		},
+		build: dir => with7(stock.build(dir)),
+		watch: dir => with7(stock.watch(dir)),
+	};
+}
+
 export const BLOODMOON_EXE = path.join(TOOLS, "bloodmoon");
 const BLOODMOON_STAMP = path.join(TOOLS, "bloodmoon.json");
 
+const DEV = stockRobloxTs({ id: "roblox-ts-dev", label: "roblox-ts 3.0.0-dev-d850993", stack: "ts5-dev", variants: ["plain", "flamework-v1"] });
+
 export const COMPILERS = [
-	stockRobloxTs({ id: "roblox-ts-dev", label: "roblox-ts 3.0.0-dev-d850993", stack: "ts5-dev", variants: ["plain", "flamework-v1"] }),
+	DEV,
+	inOrderOfSeven(DEV),
 	// The 3.0.0 release, on TypeScript 5.5.3: what most projects use today. Only with --compilers.
 	{
 		...stockRobloxTs({ id: "roblox-ts-3.0.0", label: "roblox-ts 3.0.0", stack: "ts5-300", variants: ["plain", "flamework-v1", "flamework-v2"] }),
@@ -52,7 +82,7 @@ export const COMPILERS = [
 		label: "Bloodmoon",
 		stack: "ts5-dev",
 		variants: ["plain", "flamework-v1"],
-		reference: "roblox-ts-dev",
+		reference: "roblox-ts-seven",
 		// Builds this checkout, and writes down what it was built from next to the binary.
 		install() {
 			if (fs.existsSync(BLOODMOON_STAMP) && !process.env.BENCH_REBUILD_BLOODMOON) return;
@@ -114,14 +144,16 @@ export const COMPILERS = [
 			watch: dir => ({ file: alt, args: ["-w", "-p", dir] }),
 		});
 	}
-	// BLOODMOON_ALSO: any number of Bloodmoon binaries in the same turns (against.mjs), as JSON: [{ "id", "label", "file", "args" }]. `args` are
+	// BLOODMOON_ALSO: any number of Bloodmoon binaries in the same turns (against.mjs), as JSON: [{ "id", "label", "file", "args", "reference" }]. `args` are
 	// further options, such as ["--cores", "1"]. The same file may be there twice, which shows what the machine makes up.
-	for (const { id, label, file, args = [] } of JSON.parse(process.env.BLOODMOON_ALSO ?? "[]")) {
+	// `reference` is "roblox-ts-dev" for one from before 0.1.0-alpha.10, which had the order of types of 5.9.3.
+	for (const { id, label, file, args = [], reference = bloodmoon.reference } of JSON.parse(process.env.BLOODMOON_ALSO ?? "[]")) {
 		if (COMPILERS.some(c => c.id === id)) throw new Error(`BLOODMOON_ALSO: ${id} is there already`);
 		COMPILERS.push({
 			...bloodmoon,
 			id,
 			label,
+			reference,
 			install() {},
 			version: () => ({ label, ...(args.length > 0 && { args: args.join(" ") }) }),
 			build: dir => ({ file, args: [...args, "-p", dir] }),
