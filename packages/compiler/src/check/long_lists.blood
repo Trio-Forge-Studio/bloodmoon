@@ -1,0 +1,61 @@
+namespace check
+
+// Long lists. A list has the common type of its elements: of two where one covers the other only that one
+// stays, and to find out each is held against every other. With a thousand elements that is a million questions,
+// mostly for nothing: where the list is only held against a type that is known already, it is as well held
+// with all of its elements. So there the search ends early. A list that then does not fit is gone through to its
+// end, and so are all whose type somebody can see. What is said of a wrong program stays the same.
+
+/// From how many elements on that nothing covers the search may end, when it found no more to leave out.
+const LEAST: u64 = 4
+
+/// The list whose type is only held against a known one.
+pub struct LongList {
+    pub at: u32 = NO_NODE
+    /// What its elements are, when the search for their common type ended early.
+    pub types: Vec<u32> = []
+}
+
+/// The list literal that `e` is, when it may be a long one.
+priv fn long_in(a: syntax.Ast, e: u32) -> Option<u32> {
+    let list = skip_parens(a, e)
+    if a.nodes[list].data is .Array(items) && items.len() > LEAST { .Some(list) } else { .None }
+}
+
+/// Whether the search may end that found `left` elements to stay and `gone` that others cover.
+pub fn ends_early(left: u64, gone: u64) -> bool { left > LEAST + gone }
+
+/// Reads the value `e` where `wanted` is asked for. The caller holds it against `to`, and nobody sees its type after that.
+pub fn Checker.expr_held(mut c: Checker, a: syntax.Ast, e: u32, wanted: u32, to: u32) -> u32 {
+    // Of a union, what is assigned leaves a part.
+    let .Some(list) = if c.t.is_union(to) { Option<u32>.None } else { long_in(a, e) } else { return c.expr(a, e, .Some(wanted)) }
+    let around = std.mem.replace(mut c.long, LongList { at: list })
+    let ty = c.expr(a, e, .Some(wanted))
+    let long = std.mem.replace(mut c.long, move around)
+    if long.types.len() == 0 || c.assignable(a, ty, to) { ty } else { c.whole_list(a, e, list, long.types) }
+}
+
+/// Whether the argument `x` fits `slot`, when it is a list that may be long.
+pub fn Checker.takes_long(mut c: Checker, a: syntax.Ast, x: Arg, slot: u32, rel: Rel) -> Option<bool> {
+    let .Node(e) = x else { return .None }
+    let .Some(list) = long_in(a, e) else { return .None }
+    let around = std.mem.replace(mut c.long, LongList { at: list })
+    let ty = c.argument(a, x, slot, .None, 0)
+    let long = std.mem.replace(mut c.long, move around)
+    if c.related(a, rel, ty, slot) { return .Some(true) }
+    if long.types.len() == 0 { return .Some(false) }
+    let whole = c.whole_list(a, e, list, long.types)
+    .Some(c.related(a, rel, whole, slot))
+}
+
+/// The type that `e`, which is `list` in parentheses or without, has when the search goes to its end.
+priv fn Checker.whole_list(mut c: Checker, a: syntax.Ast, e: u32, list: u32, types: Vec<u32>) -> u32 {
+    let ty = c.t.as_written(c.array_of(c.widest_of(a, types)))
+    let at = list
+    c.node_ty[at] = ty
+    while at != e {
+        at = a.parent(at)
+        c.node_ty[at] = ty
+    }
+    ty
+}
