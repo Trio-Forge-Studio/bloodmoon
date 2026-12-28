@@ -192,6 +192,7 @@ pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
     // Lowering asks what the types of expressions are at the least.
     for i in 0..c.node_ty.len() {
         let ty = c.node_ty[i]
+        if a.nodes[i].data is .Index { object, .. } { c.note_marked(a, c.node_ty[a.skip_up(object)]) }
         if c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Inter(_) | .Union(_) | .Casing { .. } | .Tpl { .. } | .Mapped { .. } {
             if c.base_bound(a, ty) is .None && c.t.kinds[ty] is .Cond { .. } && c.like_array(a, ty) && c.list_bound(a, ty) is .Some(list) { c.ops.lists.insert(ty, list) }
             c.note_bare_maps(a, ty)
@@ -613,11 +614,24 @@ pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
     c.is_array_by(ty, false, mut seen)
 }
 
-/// Whether `ty` is an `ArrayLike`, or made from one. Only an array has the member that marks it, so its value is one.
+/// Whether `ty` is an `ArrayLike`, an interface built on one, or what `note_marked` found.
 pub fn Checker.is_array_like(c: Checker, ty: u32) -> bool {
-    if c.t.kinds[ty] is .Object(shape) { return c.t.shapes[shape].props.any { p => p.name == "_nominal_Array" } }
+    if c.ops.marked.contains(ty) { return true }
     let seen: Set<u32> = Set.new()
     c.is_array_by(ty, true, mut seen)
+}
+
+/// Notes, for lowering, which members of `ty` are made from the type of a list, as `Readonly<ArrayLike<T>>` and
+/// `Omit<T[], "push">` are. Their values are lists: only a list has the member that marks one.
+priv fn Checker.note_marked(mut c: Checker, a: syntax.Ast, ty: u32) {
+    for part in c.t.parts(c.base_bound(a, ty) ?? ty) {
+        if c.ops.marked.contains(part) { continue }
+        match c.t.kinds[part].clone() {
+            .Object(_) | .Mapped { .. } => if c.prop(a, part, "_nominal_Array") is .Some(_) { let _ = c.ops.marked.insert(part) }
+            .Inter(items) => for i in items { c.note_marked(a, i) }
+            _ => {}
+        }
+    }
 }
 
 priv fn Checker.is_array_by(c: Checker, ty: u32, like: bool, mut seen: Set<u32>) -> bool {
