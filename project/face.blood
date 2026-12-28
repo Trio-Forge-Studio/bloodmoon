@@ -4,7 +4,8 @@ namespace project
 // such functions. While these and the [[rim]] of the file stay the same, an edit in a body reaches nobody else.
 //
 // The types are written down with all that the checker or the lowering of another file can ask of them. What this does not know
-// gives no face, and then the file counts as one that shows something else.
+// gives no face, and then the file counts as one that shows something else. That is so too when what is written does not tell what each
+// of these bodies gives: see [[Face.covers]].
 
 /// What an edited file shows, or why that is not known.
 pub struct Told {
@@ -33,6 +34,10 @@ priv struct Face {
     /// By type and by signature: the number it was written with.
     types: Map<u32, u64> = Map.new()
     sigs: Map<u32, u64> = Map.new()
+    /// The functions whose signatures are written, the members of classes, and the classes and the names with their types, all by node.
+    funcs: Set<u32> = Set.new()
+    members: Set<u32> = Set.new()
+    done: Set<u32> = Set.new()
     /// The statements of the file that the types name.
     named: Set<u64> = Set.new()
     /// The nodes in bodies that do not show which the types come from, and where each stands among them.
@@ -58,12 +63,24 @@ priv fn face(mut c: check.Checker, a: syntax.Ast, i: u64) -> Result<str, str> {
         f.out = std.bytes.Bytes.new()
         f.types = Map.new()
         f.sigs = Map.new()
+        f.funcs = Set.new()
+        f.members = Set.new()
+        f.done = Set.new()
         let places = [id for id in f.inner.items_view()]
         places.sort_by { x, y => if a.nodes[x].start == a.nodes[y].start { x.cmp(y) } else { a.nodes[x].start.cmp(a.nodes[y].start) } }
         f.ranks = Map.new()
         for n in 0..places.len() { f.ranks.insert(places[n], n) }
+        let open: Vec<u32> = []
         for n in 0..f.o.pieces.len() {
-            if f.v.shown[n] is .Some(_) && f.v.cuts[n].len() > 0 { f.piece(mut c, a, f.o.pieces[n].root) }
+            if f.v.shown[n] is .None { continue }
+            // Only of these is there more to say than the text does.
+            let own = f.open_in(a, n)
+            if own.len() == 0 { continue }
+            f.piece(mut c, a, f.o.pieces[n].root)
+            open.append_copy(own)
+        }
+        for id in open {
+            if !f.covers(a, id) { f.give_up("what a ${a.kind_name(a.parent(id))} has of a function in it") }
         }
         if f.why != "" { return .Err(f.why.clone()) }
         let now = f.named.len() + f.inner.len()
@@ -79,18 +96,73 @@ priv fn Face.give_up(mut f: Face, why: str) {
     if f.why == "" { f.why = why.clone() }
 }
 
+/// The functions in the piece at `n` that say nothing of what they return, and whose bodies are cut out of it.
+priv fn Face.open_in(f: Face, a: syntax.Ast, n: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if f.v.cuts[n].len() == 0 { return out }
+    for id in f.o.pieces[n].first..=f.o.pieces[n].root {
+        let .Func { ret: .None, body: .Some(body), .. } = a.nodes[id].data else { continue }
+        if f.v.cuts[n].contains((a.nodes[body].start, a.nodes[body].end)) { out.push(id) }
+    }
+    out
+}
+
+/// Whether what is written tells all that the function `id` can show of its body. Its own signature does, and what it is an argument
+/// of can hang on it too, which is in the type of the variable, the member or the base that all of it is for. A class has it in its
+/// members, wherever that class stands.
+priv fn Face.covers(f: Face, a: syntax.Ast, id: u32) -> bool {
+    // An argument need not be in any type that comes of the call.
+    let is_given = false
+    let at = id
+    loop {
+        let is_told = is_given || f.funcs.contains(id)
+        match a.nodes[at].data {
+            .Call { .. } | .New { .. } | .Tagged { .. } | .Jsx { .. } | .JsxFragment { .. } => { is_given = true }
+            .CField { ty, .. } => { return f.has_member(a, at) && (is_told || ty is .Some(_)) }
+            // What the others of its name say is all that it shows.
+            .CMethod { .. } => { return f.has_member(a, at) && (is_told || is_overloaded(a, at)) }
+            .Accessor { .. } => { return f.has_member(a, at) }
+            .Class { base, .. } => { return base is .Some(_) && f.done.contains(at) }
+            .Decl { ty, .. } => { return ty is .Some(_) || is_told && f.done.contains(at) }
+            _ => {}
+        }
+        let up = a.parent(at)
+        if up == at || a.nodes[up].data is .File(_) { return at == id && f.funcs.contains(id) }
+        at = up
+    }
+}
+
+/// Whether the member `m` of a class is written, or another one that declares the same.
+priv fn Face.has_member(f: Face, a: syntax.Ast, m: u32) -> bool { a.children(a.parent(m)).any { other => f.members.contains(other) && check.same_member(a, other, m) } }
+
+/// Whether the method `m` has signatures without a body.
+priv fn is_overloaded(a: syntax.Ast, m: u32) -> bool {
+    a.children(a.parent(m)).any { other =>
+        match a.nodes[other].data {
+            .CMethod { func, .. } => a.nodes[func].data is .Func { body: .None, .. } && check.same_member(a, other, m)
+            _ => false
+        }
+    }
+}
+
 /// Writes the types of all that the statement `s` declares.
 priv fn Face.piece(mut f: Face, mut c: check.Checker, a: syntax.Ast, s: u32) {
     match a.nodes[s].data {
-        .Func { name: .Some(name), .. } => f.symbol(mut c, a, c.b.of[name])
+        .Func { name, .. } => {
+            if name is .Some(id) { f.symbol(mut c, a, c.b.of[id]) }
+            // The default of the file may have no name.
+            let sig = c.signature(a, s)
+            f.sig(mut c, a, sig)
+        }
         .Class { .. } => f.class(mut c, a, c.b.of[s])
         .Var { decls, .. } => {
             for d in decls {
                 let .Decl { name, .. } = a.nodes[d].data else { continue }
                 f.variables(mut c, a, name)
+                let _ = f.done.insert(d)
             }
         }
-        // It has its names whole.
+        // [[Face.covers]] knows none of the bodies in it.
         _ => {}
     }
 }
@@ -118,22 +190,30 @@ priv fn Face.symbol(mut f: Face, mut c: check.Checker, a: syntax.Ast, sym: u32) 
     f.ty(mut c, a, ty)
 }
 
-/// What a class has from expressions: what it extends, and its own members on both sides. Its name says nothing of these.
+/// What a class of this file has from expressions: what it extends, and its own members on both sides. Its name says nothing of these.
 priv fn Face.class(mut f: Face, mut c: check.Checker, a: syntax.Ast, sym: u32) {
     if sym == check.NO_SYM {
         f.give_up("a class without a symbol")
         return
     }
+    let is_known = true
+    for d in c.b.syms[sym].decls.clone() {
+        if a.nodes[d].data is .Class { .. } && f.done.insert(d) { is_known = false }
+    }
+    if is_known { return }
     f.say("class ${c.b.syms[sym].name}")
     if c.class_base(a, sym) is .Some(base) {
         f.ty(mut c, a, base.ctor)
         f.ty(mut c, a, base.instance)
+    } else if c.b.syms[sym].decls.any({ d => a.nodes[d].data is .Class { base: .Some(_), .. } }) {
+        f.give_up("a class whose base is not known")
     }
     for shape in [c.own_shape(a, sym), c.static_shape(a, sym)] {
         let count = c.t.shapes[shape].props.len()
         f.say("$count members")
         for i in 0..count {
             let p = c.settled(a, shape, i)
+            let _ = f.members.insert(p.decl)
             f.prop(mut c, a, p)
         }
     }
@@ -173,7 +253,7 @@ priv fn Face.ty(mut f: Face, mut c: check.Checker, a: syntax.Ast, id: u32) {
     }
     if c.t.names.lookup(id) is .Some(alias) {
         f.say("called ${alias.name}")
-        if alias.sym != check.NO_SYM { f.home(c, a, alias.sym) }
+        if alias.sym != check.NO_SYM { f.home(mut c, a, alias.sym) }
         f.types_of(mut c, a, alias.args)
     }
     if c.t.functions.lookup(id) is .Some(name) { f.say("function $name") }
@@ -209,7 +289,7 @@ priv fn Face.ty(mut f: Face, mut c: check.Checker, a: syntax.Ast, id: u32) {
         }
         .Param { sym, name, .. } => {
             f.say("parameter $name")
-            f.home(c, a, sym)
+            f.home(mut c, a, sym)
             let most = c.bound(a, id)
             f.maybe(mut c, a, most)
             let without = c.default_of(a, id)
@@ -217,7 +297,7 @@ priv fn Face.ty(mut f: Face, mut c: check.Checker, a: syntax.Ast, id: u32) {
         }
         .Ref { sym, name, args } => {
             f.say("reference $name")
-            f.home(c, a, sym)
+            f.home(mut c, a, sym)
             f.types_of(mut c, a, args)
         }
         .Tuple { items, form } => {
@@ -239,7 +319,7 @@ priv fn Face.ty(mut f: Face, mut c: check.Checker, a: syntax.Ast, id: u32) {
         }
         .EnumLit { owner, member, value, fresh } => {
             f.say("member $fresh ${c.t.member_names[member]}")
-            f.home(c, a, owner)
+            f.home(mut c, a, owner)
             match value {
                 .Text { value: text } => f.say("text $text")
                 .Number { text } => f.say("number $text")
@@ -248,11 +328,11 @@ priv fn Face.ty(mut f: Face, mut c: check.Checker, a: syntax.Ast, id: u32) {
         }
         .Space { sym, name } => {
             f.say("names of $name")
-            f.home(c, a, sym)
+            f.home(mut c, a, sym)
         }
         .ClassOf { sym, name, args } => {
             f.say("class itself $name")
-            f.home(c, a, sym)
+            f.home(mut c, a, sym)
             f.types_of(mut c, a, args)
         }
         .Tpl { texts, types } => {
@@ -322,6 +402,7 @@ priv fn Face.sig(mut f: Face, mut c: check.Checker, a: syntax.Ast, id: u32) {
     let s = c.t.sigs[id].clone()
     if s.stub || s.cut != 0 { f.give_up("a signature that is not done") }
     f.say("${s.is_method} ${s.is_abstract} ${s.inferred}")
+    let _ = f.funcs.insert(s.node)
     f.place(a, s.node)
     f.types_of(mut c, a, s.type_params)
     f.maybe(mut c, a, s.this_ty)
@@ -354,7 +435,7 @@ priv fn Face.filling(mut f: Face, mut c: check.Checker, a: syntax.Ast, with: u32
 }
 
 /// Writes what declares `sym`.
-priv fn Face.home(mut f: Face, c: check.Checker, a: syntax.Ast, sym: u32) {
+priv fn Face.home(mut f: Face, mut c: check.Checker, a: syntax.Ast, sym: u32) {
     if sym.to_u64() >= c.b.syms.len() || c.b.syms[sym].decls.len() == 0 {
         f.give_up("a symbol that nothing declares")
         return
@@ -366,6 +447,8 @@ priv fn Face.home(mut f: Face, c: check.Checker, a: syntax.Ast, sym: u32) {
         if f.is_inside(a, d) && !(a.nodes[d].data is .TypeParam { .. }) { f.give_up("a type declared in a body") }
         f.place(a, d)
     }
+    // Nor are those of a class that is an expression, which no statement has.
+    if decls.any({ d => a.file_of(d) == f.file && a.nodes[d].data is .Class { is_expr: true, .. } }) { f.class(mut c, a, sym) }
 }
 
 /// Whether `node` is in a body that does not show.
