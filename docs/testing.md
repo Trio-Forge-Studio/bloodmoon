@@ -46,6 +46,10 @@ FAIL src/shared/units.spec.ts (1 test, 12 ms)
   know, such as the column of a test. When the project does not compile, stdout stays empty. It does not go with `--watch`.
 - In GitHub Actions (`GITHUB_ACTIONS` is `true`) a line `::error file=…,line=…` for each of the first ten failures has GitHub show them in
   the pull request.
+- `bloodmoon test --coverage` says which lines the tests reach and writes `coverage/lcov.info`. Luau counts them itself, in the bytecode, so
+  the Luau of a run is the same with and without. A line counts when a statement begins on it, and as reached when either side of an
+  `a ? b : c` ran. A file that no spec loads is compiled and not run, so all its lines are there with a zero. It does not go with
+  `--watch`, where a round runs some of the specs, nor with `--roblox`, as Roblox tells no counts.
 - `bloodmoon test --watch` stays open. After a save it runs only the specs that use what changed. It does not
   guess: each run says which files each spec has loaded.
 - Nothing new to learn and nothing to install: the tests people already have for `@rbxts/jest-globals` and TestEZ are to run as
@@ -155,7 +159,7 @@ Open Cloud, Roblox's own servers, is not used: it has no physics, allows a few r
 1. **First version:** finding and compiling specs, Jest's and TestEZ's functions, mocks, fake timers, the stand-ins above, the
    report, `--watch`, with the machine built in.
 2. **Then Studio:** `// @test-environment roblox` and `--roblox`.
-3. **As people ask for it:** snapshots, how much of the code the tests reach, results as JSON.
+3. **As people ask for it:** snapshots.
 
 ## Decided
 
