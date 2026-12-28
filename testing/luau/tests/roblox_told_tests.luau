@@ -147,6 +147,24 @@ tests["a value of the file is changed as any other"] = function()
 	same(#w.thrown, 0)
 end
 
+tests["what files keep under another name has its default"] = function()
+	local env = help.world().env
+	same(env.Instance.new("Frame").InputSink, env.Enum.InputSink:FromValue(0))
+	same(env.Instance.new("TextButton").InputSink, env.Enum.InputSink:FromValue(1))
+	same(env.Instance.new("TrussPart").Style, env.Enum.Style:FromValue(0))
+	same(env.Instance.new("IntConstrainedValue").Value, 0)
+	same(env.Instance.new("StringValue").Value, "")
+	local from = storage({ { name = "f", class = "Frame", properties = { InputSink = { Enum = 1 } } } })
+	same(from.f.InputSink.Value, 1)
+end
+
+tests["a script of the project and whether it runs"] = function()
+	local from = storage({ { name = "s", class = "Script", properties = { Disabled = { Bool = true } } } })
+	same(from.s.Enabled, false)
+	from.s.Enabled = true
+	same(from.s.Disabled, false)
+end
+
 tests["the time of day of a project"] = function()
 	local function hours(properties: any): (number, string)
 		local w = help.world()

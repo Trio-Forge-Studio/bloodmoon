@@ -1,6 +1,7 @@
 -- Font: a family, a weight and a style. No letters are measured here.
 
 local enum = require("./enum")
+local fonts = require("./fonts")
 local kind = require("./kind")
 local value = require("./value")
 
@@ -50,4 +51,13 @@ return value.library("Font", {
 	fromId = function(id: any, weight: any, style: any): any
 		return font(`rbxassetid://{value.number(id, 1, "fromId")}`, weight, style, "fromId")
 	end,
-}, "fromEnum")
+	fromEnum = function(given: any): any
+		local item = enum.item(given, "Font", 1, "fromEnum")
+		local family, weight, is_italic = fonts.face(item.Name)
+		if not family then
+			error(`Font.fromEnum: {item} is no font`, 0)
+		end
+		local list = enum.library.FontWeight
+		return font(family, list:FromValue(weight), if is_italic then "Italic" else "Normal", "fromEnum")
+	end,
+})

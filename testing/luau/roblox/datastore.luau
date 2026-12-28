@@ -13,6 +13,8 @@ local HOUR = 3600
 -- What may wait for its turn at once.
 local QUEUE = 30
 local LONGEST = 50
+-- Stands between a scope and a key. Both may have a slash.
+local SPLIT = "\0"
 local MOST = 4194304
 
 -- What a server may ask for in a minute, and how much more for each player.
@@ -60,8 +62,8 @@ return function(parts: any)
 
 	-- Requests --------------------------------------------------------------------------------------------------------
 
-	-- What is left of each limit. Below 0 is what waits for its turn.
-	type Budget = { left: number, at: number }
+	-- What is left of each limit; below 0 there are requests that wait. `turns` has when each of those gets its turn.
+	type Budget = { left: number, at: number, turns: { number } }
 	local budgets: { [string]: Budget } = {}
 
 	local function limit_of(name: string): number
@@ -73,11 +75,15 @@ return function(parts: any)
 		local limit, now = limit_of(name), clock.now()
 		local budget = budgets[name]
 		if not budget then
-			budget = { left = limit, at = now }
+			budget = { left = limit, at = now, turns = {} }
 			budgets[name] = budget
 		end
 		budget.left = math.min(limit, budget.left + (now - budget.at) * limit / 60)
 		budget.at = now
+		-- They are in the order of their turns.
+		while budget.turns[1] and budget.turns[1] <= now do
+			table.remove(budget.turns, 1)
+		end
 		return budget
 	end
 
@@ -85,14 +91,18 @@ return function(parts: any)
 	local function reserve(names: { string }, called: string, count: number?): number
 		local many, wait = count or 1, 0
 		for _, name in names do
-			if budget_of(name).left <= -QUEUE then
+			if #budget_of(name).turns >= QUEUE then
 				fail(DROPPED[called] or 301, `{called} request dropped. Request was throttled but queue was full.`)
 			end
 		end
 		for _, name in names do
 			local budget = budgets[name]
 			budget.left -= many
-			wait = math.max(wait, -budget.left * 60 / limit_of(name))
+			local own = -budget.left * 60 / limit_of(name)
+			if own > 0 then
+				table.insert(budget.turns, clock.now() + own)
+			end
+			wait = math.max(wait, own)
 		end
 		return wait
 	end
@@ -104,8 +114,9 @@ return function(parts: any)
 	-- What is stored -----------------------------------------------------------------------------------------------------
 
 	type Store = {
-		-- By `scope/key`.
+		-- By the scope and the key, with SPLIT between them.
 		data: { [string]: { any } },
+		name: string,
 		is_ordered: boolean,
 		-- nil when keys are written with theirs.
 		scope: string?,
@@ -118,18 +129,22 @@ return function(parts: any)
 	end
 
 	-- The versions that are still there.
-	local function versions_of(store: Store, key: string): { any }
-		local versions = store.data[key]
+	local function versions_of(data: { [string]: { any } }, key: string): { any }
+		local versions = data[key]
 		if not versions then
 			return {}
 		end
-		while versions[2] and versions[2].at + KEPT <= clock.date() do
-			table.remove(versions, 1)
+		local limit = clock.date() - KEPT
+		for at = #versions, 1, -1 do
+			local version = versions[at]
+			-- One that says that the key was removed goes as long after the removal.
+			local gone = if version.value == nil then version.at else version.ended
+			if gone and gone <= limit then
+				table.remove(versions, at)
+			end
 		end
-		-- One that was removed goes for good, too.
-		if #versions == 1 and versions[1].value == nil and versions[1].at + KEPT <= clock.date() then
-			store.data[key] = nil
-			return {}
+		if #versions == 0 then
+			data[key] = nil
 		end
 		return versions
 	end
@@ -142,9 +157,15 @@ return function(parts: any)
 
 	local function put(store: Store, key: string, value: any, users: { number }, metadata: { [string]: any }): any
 		local now = clock.date()
-		local versions = store.data[key] or {}
+		local versions = versions_of(store.data, key)
 		store.data[key] = versions
+		if not store.is_ordered then
+			cloud.born[store.name] = cloud.born[store.name] or now
+		end
 		local last = versions[#versions]
+		if last then
+			last.ended = now
+		end
 		local is_there = last ~= nil and last.value ~= nil
 		cloud.count += 1
 		local version = {
@@ -184,6 +205,15 @@ return function(parts: any)
 
 	-- What a program gives --------------------------------------------------------------------------------------------------
 
+	local function check_name(name: any, what: string, position: number, called: string)
+		kind.argument(name, "string", position, called, 2)
+		if name == "" then
+			error(`The {what} given to {called} can't be empty.`, 0)
+		elseif #name > LONGEST then
+			error(`The {what} given to {called} exceeds the {LONGEST} character limit.`, 0)
+		end
+	end
+
 	local function key_of(store: Store, given: any, called: string): string
 		-- Roblox makes a text of a number, as of `player.UserId`.
 		local key: any = if type(given) == "number" then tostring(given) else given
@@ -194,13 +224,14 @@ return function(parts: any)
 			if not scope then
 				error(`With AllScopes a key is written as scope/key, and "{key}" has no scope.`, 0)
 			end
+			check_name(scope, "scope", 1, called)
 		end
 		if name == "" then
 			fail(101, "Key name can't be empty.")
 		elseif #name > LONGEST then
 			fail(102, `Key name exceeds the {LONGEST} character limit.`)
 		end
-		return `{scope}/{name}`
+		return scope .. SPLIT .. name
 	end
 
 	local function value_of(store: Store, given: any): any
@@ -245,6 +276,8 @@ return function(parts: any)
 			if
 				type(name) ~= "string"
 				or not (type(value) == "string" or type(value) == "number" or type(value) == "boolean")
+				or not utf8.len(name)
+				or type(value) == "string" and not utf8.len(value)
 			then
 				fail(513, "Attribute metadata format is invalid.")
 			end
@@ -460,7 +493,7 @@ return function(parts: any)
 				return answer(
 					store,
 					send({ "StandardRead" }, "GetVersionAsync", function(): any
-						for _, version in versions_of(store, key) do
+						for _, version in versions_of(store.data, key) do
 							if version.id == id then
 								return version
 							end
@@ -483,8 +516,10 @@ return function(parts: any)
 					store,
 					send({ "StandardRead" }, "GetVersionAtTimeAsync", function(): any
 						local found = nil
-						for _, version in versions_of(store, key) do
-							if to_milliseconds(version.at) <= time then
+						for _, version in versions_of(store.data, key) do
+							-- One that was written over within its hour is gone, and nothing stands for it.
+							local is_over = version.ended and to_milliseconds(version.ended) <= time
+							if to_milliseconds(version.at) <= time and not is_over then
 								found = version
 							end
 						end
@@ -504,7 +539,7 @@ return function(parts: any)
 				local many = page_size(size, 1024, "ListVersionsAsync", 5)
 				local all = send({ "StandardList" }, "ListVersionsAsync", function(): any
 					local found = {}
-					for _, version in versions_of(store, key) do
+					for _, version in versions_of(store.data, key) do
 						local at = to_milliseconds(version.at)
 						if at >= least and at <= most then
 							table.insert(
@@ -532,30 +567,35 @@ return function(parts: any)
 				local begin = if prefix == nil then "" else prefix
 				kind.check(begin, "string", 1, "ListKeysAsync")
 				local many = page_size(size, 50, "ListKeysAsync", 2)
-				local scope = if store.scope then `{store.scope}/` else ""
+				local scope = if store.scope then store.scope .. SPLIT else ""
 				local all = send({ "StandardList" }, "ListKeysAsync", function(): any
 					local found = {}
 					for _, key in sorted_keys(store.data) do
-						local versions = versions_of(store, key)
-						local is_there = #versions > 0 and not (without_deleted and versions[#versions].value == nil)
-						local name = string.sub(key, #scope + 1)
+						local versions = versions_of(store.data, key)
+						local name = string.gsub(string.sub(key, #scope + 1), SPLIT, "/")
 						if
-							is_there
+							#versions > 0
 							and string.sub(key, 1, #scope) == scope
 							and string.sub(name, 1, #begin) == begin
 							and (cursor == nil or cursor == "" or name > cursor)
 						then
-							table.insert(found, name)
+							table.insert(found, {
+								name = name,
+								is_left_out = without_deleted and versions[#versions].value == nil,
+							})
 						end
 					end
+					table.sort(found, function(a, b): boolean
+						return a.name < b.name
+					end)
 					return found
 				end)
 				return parts.pages("DataStoreKeyPages", all, many, function()
 					send({ "StandardList" }, "ListKeysAsync", function() end)
-				end, function(name: string): any
-					return row("DataStoreKey", { KeyName = name })
-				end, function(name: string): string
-					return name
+				end, function(one: any): any
+					return row("DataStoreKey", { KeyName = one.name })
+				end, function(one: any): string
+					return one.name
 				end)
 			end,
 		},
@@ -576,7 +616,7 @@ return function(parts: any)
 				elseif least ~= nil and most ~= nil and least > most then
 					fail(107, "MaxValue must be greater than or equal to MinValue.")
 				end
-				local scope = `{store.scope}/`
+				local scope = store.scope .. SPLIT
 				local all = send({ "OrderedList" }, "GetSortedAsync", function(): any
 					local found = {}
 					for key, versions in store.data do
@@ -640,26 +680,18 @@ return function(parts: any)
 
 	local objects: { [string]: any } = {}
 
-	local function check_name(name: any, what: string, position: number, called: string)
-		kind.argument(name, "string", position, called, 2)
-		if name == "" then
-			error(`The {what} given to {called} can't be empty.`, 0)
-		elseif #name > LONGEST then
-			error(`The {what} given to {called} exceeds the {LONGEST} character limit.`, 0)
-		end
-	end
-
 	local function open(is_ordered: boolean, name: string, scope: string?): any
 		if not parts.is_server then
 			error("Data stores can only be accessed by game servers.", 0)
 		end
-		local label = `{is_ordered}\n{name}\n{scope or ""}`
+		local label = table.concat({ tostring(is_ordered), name, scope or "" }, SPLIT)
 		local object = objects[label]
 		if not object then
 			object = instances.create(if is_ordered then "OrderedDataStore" else "DataStore")
 			local all = if is_ordered then cloud.ordered else cloud.standard
 			all[name] = all[name] or {}
-			instances.kept(object).store = { data = all[name], is_ordered = is_ordered, scope = scope, cache = {} }
+			instances.kept(object).store =
+				{ data = all[name], name = name, is_ordered = is_ordered, scope = scope, cache = {} }
 			objects[label] = object
 		end
 		return object
@@ -699,6 +731,10 @@ return function(parts: any)
 
 			GetRequestBudgetForRequestType = function(_: any, item: any): number
 				kind.argument(item, "EnumItem", 1, "GetRequestBudgetForRequestType")
+				if item.Name == "OrderedList" then
+					-- Roblox says so; the older GetSortedAsync tells what is left.
+					return 0
+				end
 				local least = math.huge
 				for _, name in OLD[item.Name] or { item.Name } do
 					if not LIMITS[name] then
@@ -716,10 +752,12 @@ return function(parts: any)
 				local all = send({ "StandardList" }, "ListDataStoresAsync", function(): any
 					local found = {}
 					for _, name in sorted_keys(cloud.standard) do
-						local created, updated = math.huge, 0
-						for _, versions in cloud.standard[name] do
-							created = math.min(created, versions[1].created)
-							updated = math.max(updated, versions[#versions].at)
+						local data, updated = cloud.standard[name], 0
+						for _, key in sorted_keys(data) do
+							local versions = versions_of(data, key)
+							if #versions > 0 then
+								updated = math.max(updated, versions[#versions].at)
+							end
 						end
 						if
 							updated > 0
@@ -727,7 +765,7 @@ return function(parts: any)
 							and string.sub(name, 1, #begin) == begin
 							and (cursor == nil or cursor == "" or name > cursor)
 						then
-							table.insert(found, { name = name, created = created, updated = updated })
+							table.insert(found, { name = name, created = cloud.born[name], updated = updated })
 						end
 					end
 					return found

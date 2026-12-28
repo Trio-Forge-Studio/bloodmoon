@@ -28,6 +28,8 @@ editor.
   its cache, requests have their limits. We could not compare them with Roblox's own.
 - **More of Roblox's types work in `bloodmoon test`**: `RaycastParams`, `OverlapParams`, `BrickColor`, `PhysicalProperties`, `Ray`, `Region3`,
   `Region3int16`, `Vector2int16`, `Vector3int16`, `Faces` and `Axes`. A test that made one failed. `Raycast` itself is still not there: mock it.
+- A test can read `Enabled` of a script, `InputSink` of an interface element, `Style` of a `TrussPart`, `FluidFidelity` of a `MeshPart` and `Value` of an
+  `IntConstrainedValue`: the default, or what your project sets. Each of them stopped the test.
 - Also in `bloodmoon test`: `Debris:AddItem`, `Instance.new("Accessory")`, `Enum.AnimationPriority`, and `Lighting.ClockTime` together with `TimeOfDay`.
   `game:BindToClose` takes your function and never calls it, so a module that saves when the server closes can be loaded.
 - **`bloodmoon test --coverage`** says which lines your tests reach, and writes `coverage/lcov.info` for editors and services such as Codecov.
@@ -89,6 +91,16 @@ editor.
   that no file keeps, such as the `CameraOffset` of a `Humanoid`, `pack` prints a warning.
 - A `.meta.json` beside a model can change its `Position`, `BrickColor` and others that a model has under another name. The model's own value stayed.
 - The same in `bloodmoon test`: a test can read the `CFrame` or the `Position` of a part whose `Position` the project sets. It was an error.
+- **`bloodmoon test` keeps closer to Roblox's documentation.** We read our stand-ins against it, line by line. A test that passed can fail now
+  where the game would have failed too:
+  - A client gets `nil` for an instance in `ServerStorage` or `ServerScriptService`, and an `UnreliableRemoteEvent` drops more than 1000 bytes.
+  - `RunService:BindToRenderStep` wants `Enum.RenderPriority.Camera.Value`: without `.Value` it is an error. So is `FindFirstDescendant`, which Roblox
+    has disabled, and setting `Debris.MaxItems`.
+  - Moving something inside a folder no longer fires `DescendantRemoving` and `DescendantAdded` on that folder.
+  - `PivotTo` on a part moves the parts inside it, and only fires `Changed` for `CFrame`. A `PrimaryPart` outside of its model becomes `nil`.
+  - `PlayerRemoving` also gives the `Enum.PlayerExitReason`, `Health` goes down with `MaxHealth`, setting `Rotation` turns the part, and `LightingChanged` fires.
+  - `Font` and `FontFace` of a text follow each other, and `Font.fromEnum` works.
+  - `CollectionService:GetTagged` could keep an instance that lost its tag, and an instance that you destroyed could get a parent again.
 - The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
 - With Flamework, a build could keep guards that no longer fit after an update of the packages: when npm gave Flamework an `@rbxts/t` of its
   own, or another file began to hold the types of `@rbxts/t`. Now it makes the files again. With an older version, delete `out/` once.
