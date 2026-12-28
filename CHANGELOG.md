@@ -74,7 +74,8 @@ On Windows, use Git Bash. `diff` shows every line of Luau that is different now.
 
 **If you wrote `list[i + 1]` because `list[i]` gave the wrong element, take the `+ 1` out.** This is so for a list whose type is an `Omit`, a `Pick` or
 a mapped type of your own with `as` over an array or a tuple, such as `Omit<number[], "push">`, and for an interface that extends one. In what
-`diff` shows, the index of such a list is one higher than before: `list[i + 2]` where you wrote `list[i + 1]`.
+`diff` shows, the index of such a list is one higher than before: `list[i + 2]` where you wrote `list[i + 1]`. Keep the `+ 1` if the type leaves
+out a method that `ReadonlyArray` has, such as `Omit<number[], "join">`: that is still wrong.
 
 If your game saved a list that such code wrote to, its values can stand one place too low. Look at an old save.
 
@@ -167,7 +168,7 @@ build tells you where: `return await` of something that cannot be awaited, and `
 - **`list[i]` is the right element where the type of `list` is made from that of an array**: an `Omit`, a `Pick` or a mapped type of your own
   with `as` over an array or a tuple, such as `Omit<number[], "push">`, and an interface that extends one. It read and wrote one place too
   low, without an error: `list[0]` was `undefined`. All versions since 0.1.0-alpha.1 have this. **If you wrote `list[i + 1]` to get the
-  right one, take the `+ 1` out.** A list that such code wrote to and that your game saved can have its values one place too low.
+  right one, take the `+ 1` out**, with the exception under "Before you update". A list that such code wrote to and that your game saved can have its values one place too low.
   `for (const x of list)` and `[...list]` over such a list were refused, and now compile. `{ ...list, 0: x }` is an error now, and so is
   `{ ...list, ...{ 0: x } }`: they put the `x` in the wrong place.
 - **`Promise.all` takes values that are no promises**, as its type says and as in JavaScript: `Promise.all([load(), 5])`. It stopped with
