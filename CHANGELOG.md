@@ -28,6 +28,11 @@
   mean, and so does an attachment. With a `CFrame` in the project nothing changes, and `serve` was right before.
 - The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
 
+### Faster
+
+- On Windows, a build after a change to one file takes 5 to 6 % less time in our two test games without Flamework: it asks for the folders
+  of the project on several cores. It takes 0.4 MB more memory for that.
+
 ## 0.1.0-alpha.9
 
 An error in the running game leads to your line of TypeScript. An extension for Visual Studio Code shows problems, what a build refuses
