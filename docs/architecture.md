@@ -276,7 +276,8 @@ with services, components and guards. Each find names its seed.
 
 `node golden/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
 `golden/projects`, which `projects_tests.blood` compares with. `node oracle/include.mjs` writes
-`project/include.blood`, the runtime library that goes into every project.
+`project/include.blood`, the runtime library that goes into every project: our own, `project/luau`, made from
+that of roblox-ts, which `lune run project/luau/try.luau` tests. It keeps every name and argument, as packages call them.
 `node oracle/declarations.mjs --write` writes what TypeScript declares for the files of
 `golden/declarations`, and `--compare [FILE.ts]` shows where `bloodmoon --declarations` differs from it.
 Of a `.d.ts` file both print what a project with `declaration` puts in its output.

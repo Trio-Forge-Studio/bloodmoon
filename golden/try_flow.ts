@@ -74,7 +74,7 @@ export function relayed() {
 export function ends(b: boolean): number {
 	try {
 		if (b) return 1;
-		error("no");
+		error("no", 0);
 	} catch (e) {
 		throw e;
 	}

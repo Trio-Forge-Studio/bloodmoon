@@ -61,7 +61,7 @@ local function through()
 	local v = load()
 	TS.try(function()
 		if v == nil then
-			error("none")
+			error("none", 0)
 		end
 	end, nil, function()
 		local either = v
@@ -110,9 +110,9 @@ local function ends(b)
 		if b then
 			return TS.TRY_RETURN, table.pack(1)
 		end
-		error("no")
+		error("no", 0)
 	end, function(e)
-		error(e)
+		error(e, 0)
 	end)
 	if _exitType then
 		return unpack(_returns, 1, _returns.n)

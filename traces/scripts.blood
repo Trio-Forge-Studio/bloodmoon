@@ -167,6 +167,22 @@ function back.lead(known, text, is_player)
 	return led, count
 end
 
+-- Where `message` was thrown first, when it was the runtime library that threw it last, as it does behind a `finally`. The library is in
+-- `_G` for each module that it imported.
+local function thrown_at(message, calls)
+	if not string.find(string.match(calls, "^[^\n]*"), "RuntimeLib", 1, true) then
+		return nil
+	end
+	for _, runtime in _G do
+		local ask = type(runtime) == "table" and rawget(runtime, "thrownAt")
+		local trace = ask and ask(message)
+		if trace then
+			return string.match(trace, "^%s*(.-)%s*$")
+		end
+	end
+	return nil
+end
+
 -- Writes each error of this side of the game once more, with its places in TypeScript. `folder` has the lines, and nothing is read
 -- from it before the first error. `is_player` says whether a player has that name.
 function back.listen(folder, is_player)
@@ -187,6 +203,7 @@ function back.listen(folder, is_player)
 	end
 	ScriptContext.Error:Connect(function(message, trace)
 		local calls = string.match(trace or "", "^%s*(.-)%s*$")
+		calls = thrown_at(message, calls) or calls
 		say(if calls == "" then message else `{message}\nStack Begin\n{calls}\nStack End`)
 	end)
 	LogService.MessageOut:Connect(function(message, kind)

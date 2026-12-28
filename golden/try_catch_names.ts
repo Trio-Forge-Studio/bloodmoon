@@ -38,7 +38,7 @@ export function twice() {
 			print(2);
 		} catch (e) {
 			print(e, _e);
-			throw _e;
+			error(_e);
 		}
 	}
 }

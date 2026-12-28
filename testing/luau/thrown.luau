@@ -1,7 +1,8 @@
 -- `toThrow`: what a function raised, against a text, a pattern, a class, an error or a matcher.
 local SILENT = "Received function did not throw"
 
--- Luau puts `path:line: ` before a text that is thrown. It says where, and is no part of the message.
+-- Luau puts `path:line: ` before a text that `error` is called with, unless it is told not to, as a `throw` tells it. It
+-- says where, and is no part of the message.
 local function parted(text: string): (string, string?)
 	for _, pattern in { '^(%[string ".-"%]:%d+): (.*)$', "^(%S-:%d+): (.*)$", "^([^\n]-%.luau:%d+): (.*)$" } do
 		local place, message = string.match(text, pattern)
@@ -18,10 +19,11 @@ local function make(host)
 	local messages = require("./messages").make(host)
 	local read = same.read
 
-	local function understand(value)
+	-- `trace` is that of where it was thrown, if it is known.
+	local function understand(value, trace: string?)
 		if type(value) == "string" then
 			local message, place = parted(value)
-			return { value = message, text = message, place = place }
+			return { value = message, text = message, place = place or (trace and string.match(trace, "^([^\n]-:%d+)")) }
 		end
 		local message = read(value, "message")
 		if message ~= nil then
@@ -49,8 +51,12 @@ local function make(host)
 		else
 			local meta = getmetatable(received)
 			if type(received) == "function" or (type(meta) == "table" and rawget(meta, "__call") ~= nil) then
-				local finished, problem = pcall(received)
-				thrown = if finished then nil else understand(problem)
+				local trace = nil
+				local finished, problem = xpcall(received, function(problem)
+					trace = host.thrown_at and host.thrown_at(problem) or debug.traceback(nil, 2)
+					return problem
+				end)
+				thrown = if finished then nil else understand(problem, trace)
 			elseif call.promise == "" then
 				messages.misuse(
 					call,

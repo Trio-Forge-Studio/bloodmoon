@@ -39,7 +39,7 @@ TS.try(function()
 	count += 1
 	local inner = count + 1
 	print(inner)
-	error("oops")
+	error("oops", 0)
 end, function(e)
 	if type(e) == "string" then
 		print(#e, e)
@@ -52,7 +52,7 @@ local function parse(s)
 	local _exitType, _returns = TS.try(function()
 		local n = tonumber(s)
 		if n == nil then
-			error("not a number")
+			error("not a number", 0)
 		end
 		return TS.TRY_RETURN, table.pack(n)
 	end, function(e)

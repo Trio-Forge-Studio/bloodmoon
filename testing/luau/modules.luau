@@ -149,7 +149,13 @@ local function make(host: any)
 		end
 	end
 
-	return { require = require_module, jest = jest }
+	-- What `module` gave, when it has been loaded.
+	local function loaded(module: any): any
+		local entry = entries[module]
+		return if entry and entry.state == "loaded" then entry.value else nil
+	end
+
+	return { require = require_module, jest = jest, loaded = loaded }
 end
 
 return { make = make }

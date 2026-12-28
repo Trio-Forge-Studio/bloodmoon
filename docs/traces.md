@@ -48,6 +48,11 @@ Without these, nothing changes: the Luau is that of roblox-ts byte for byte, the
 - `ScriptContext.Error` does not fire for a script that ran too long, nor for an error that `pcall` or a Promise caught. As every
   `async` function makes a Promise, its warnings are half of the matter: they come by `MessageOut`.
 
+**A text that you throw** has no place in it: `throw "no coins"` is `no coins`, and the trace below it says where. When it went through a
+`finally` or an `await` on its way out, Roblox's trace begins where the runtime library threw it again. The library keeps the trace of the first
+`throw`: the warning of a Promise shows it, and so do `--traces` and `bloodmoon test`. `bloodmoon trace` only has the text you paste, so
+there an error that went through a `finally` leads to the `try`.
+
 ## The command
 
 `bloodmoon trace [FILE...]` reads files, or what is piped to it, or what you paste. After a paste, an empty line gives the answer, and the

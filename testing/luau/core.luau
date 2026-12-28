@@ -14,6 +14,7 @@
 --   chain: { enter: () -> (), leave: () -> () }   what TestEZ's `expect` keeps for a block or a test
 --   show(value): string            writes a value in the title of a test
 --   env                            the globals of the program
+--   thrown_at?(thrown, promise?): string?   where that was thrown first, when it was thrown again since
 local new_failure = require("./failure").new
 
 export type Failure = { kind: "failure", message: string, expected: string?, received: string?, trace: string }
@@ -185,8 +186,9 @@ return function(host: any)
 	-- Whether something went wrong while a file of Jest declared its tests: then Jest runs none of them.
 	local is_broken = false
 
-	-- What was thrown, as a failure. Runs where it was thrown, so that the traceback tells where.
-	local function failure_of(thrown: any): Failure
+	-- What was thrown, as a failure. Runs where it was thrown, so that the traceback tells where. `promise` is what was
+	-- rejected with it.
+	local function failure_of(thrown: any, promise: any): Failure
 		if type(thrown) == "table" and rawget(thrown, "kind") == "failure" and rawget(thrown, "message") then
 			thrown.trace = thrown.trace or debug.traceback()
 			return thrown
@@ -197,7 +199,12 @@ return function(host: any)
 			local shown, line = pcall(host.show, thrown)
 			text = `thrown: {if shown then line else "a value that cannot be written out"}`
 		end
-		return fail(text, debug.traceback())
+		local here = debug.traceback()
+		-- Where the runtime library throws again is no place of the program.
+		local known = host.thrown_at
+			and (promise ~= nil or string.find(here, "RuntimeLib", 1, true))
+			and host.thrown_at(thrown, promise)
+		return fail(text, known or here)
 	end
 
 	-- An error of a thread that nobody waits for belongs to the test that runs, or to the file.
@@ -270,7 +277,7 @@ return function(host: any)
 		table.insert(current.children, block)
 		local outer = current
 		current = block
-		local ok, answer = xpcall(body, failure_of)
+		local ok, answer = xpcall(body, failure_of :: any)
 		current = outer
 		if of == "testez" then
 			block.wrong = if ok then nil else answer
@@ -519,7 +526,7 @@ return function(host: any)
 				answer:andThen(function()
 					settle(nil)
 				end, function(why: any)
-					settle(failure_of(why))
+					settle(failure_of(why, answer))
 				end)
 			elseif answer ~= nil and style == "jest" and not is_hook then
 				settle(fail(`test functions can only return Promise or undefined.\nReturned value: {host.show(answer)}`, trace))

@@ -20,7 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { random } from "./gen.mjs";
-import { reasons } from "../ours.mjs";
+import { reasons, thrown } from "../ours.mjs";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	only: { type: "string" },
@@ -93,13 +93,14 @@ const KNOWN = [
 	["`[super: string]` in a type, which Bloodmoon takes for an index signature", (c, x, y) => /as super$/.test(c.name) && x.problems?.some(p => p.code === 2466) && y.code !== undefined],
 ];
 /**
- * What has Luau of our own: why, the fixture of `ours.txt` that shows by a run that it is right, and which cases. Each
- * of them has to differ from stock's.
+ * What has Luau of our own: why, the fixture of `ours.txt` that shows by a run that it is right, and which cases,
+ * by the case and by what both answer. Each of them has to differ from stock's.
  */
 const OWN = [
 	["a `continue` in a `switch` goes on with the loop", "switch_continue.ts", c => /^exits: (continue|return, break and continue); in (?=[^;]*\bcase\b)[^,;]+, in [^,;]+, in (labelled )?(while|for|for of)( \[|$)/.test(c.name)],
 	["a `continue` in a `do` makes the test, with all that the test does", "do_continue.ts", c => /^exits: (continue( in an if)?|(return, )?break and continue); in ((?!(labelled )?(while|for|for of|do)\b)[^,;]+, in )*do with a step\b/.test(c.name)],
 	["the cases after a `default` are reached", "switch_default.ts", c => /^exits: .*\bin default first\b/.test(c.name)],
+	["what is thrown is caught without a place", "throw_values.ts", (c, x, y) => x.code !== undefined && y.code !== undefined && x.code !== y.code && thrown(x.code) === thrown(y.code)],
 ];
 for (const [, fixture] of OWN) if (!reasons().has(fixture)) throw new Error(`\`OWN\` names ${fixture}, which golden/ours.txt does not list`);
 /** Files that some cases need beside them. */
@@ -154,7 +155,7 @@ for (const group of groups) {
 		if (known && (x.code === undefined) !== (y.code === undefined)) return knowns.set(known[0], (knowns.get(known[0]) ?? 0) + 1);
 		if (y.crash !== undefined) return say("crash", y.crash.split("\n")[0].slice(0, 200), c);
 		if (x.code !== undefined && y.code !== undefined) {
-			const own = OWN.find(([, , is]) => is(c));
+			const own = OWN.find(([, , is]) => is(c, x, y));
 			const why = own && `${own[0]}, shown by ${own[1]}`;
 			if (own && x.code === y.code) say("stock", why, c);
 			else if (own) knowns.set(why, (knowns.get(why) ?? 0) + 1);

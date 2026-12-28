@@ -3,14 +3,15 @@ local host = require("./stand_in")
 
 local matching = { host = host }
 
--- `call` has to raise a failure with just this message. Gives the failure.
+-- `call` has to raise a failure with just this message, but for the place in this folder that `toThrow` puts last. Gives the
+-- failure.
 function matching.fails(call, message: string)
 	local finished, problem = pcall(call)
 	if finished then
 		error(`it passed, instead of:\n{message}`, 2)
 	elseif type(problem) ~= "table" or problem.kind ~= "failure" then
 		error(`not a failure of a matcher: {problem}`, 2)
-	elseif problem.message ~= message then
+	elseif string.gsub(problem.message, "\n\n      at [^\n]*_tests%.luau:%d+$", "") ~= message then
 		error(`expected:\n{message}\nreceived:\n{problem.message}`, 2)
 	end
 	assert(type(problem.trace) == "string" and #problem.trace > 0, "no trace")

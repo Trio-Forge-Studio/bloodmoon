@@ -44,6 +44,12 @@ export function listed(all = reasons()) {
 	return wrong;
 }
 
+/**
+ * `luau` with each `error(x, 0)` as stock writes a `throw`, `error(x)`. Two that are the same after this differ only in that, which
+ * `throw_values.ts` shows to be right.
+ */
+export const thrown = luau => luau.replace(/^(\s*error\(.*|\s*[)}\]]), 0\)$/gm, "$1)");
+
 /** The lines of `ours` at which it differs from `stock`: the first of each run of lines that only one of them has. */
 export function places(stock, ours) {
 	const [a, b] = [stock, ours].map(text => text.split("\n"));

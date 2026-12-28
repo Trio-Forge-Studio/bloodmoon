@@ -42,7 +42,7 @@ try {
 	throw "oops";
 } catch (e) {
 	if (typeIs(e, "string")) print(e.size(), e);
-	else throw e;
+	else error(e);
 }
 // Return
 export function parse(s: string): number | undefined {

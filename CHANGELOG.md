@@ -49,6 +49,16 @@
   `infer ... extends`: `() => infer R extends string ? R : never` lacked its parentheses, and `infer R extends keyof T` could name a `T` that
   is not there. Build such a package again to get the right file.
 
+- **What you `throw` is what you catch.** `throw "no coins"` was caught as `ServerScriptService.server.shop:41: no coins`, so
+  `problem === "no coins"` was never true, and a number that was thrown came back as a text. Now both arrive as they were thrown, also
+  through `await`, `finally`, a generator and another `throw`. In a running game:
+  - A text that you throw no longer has a place in front of it where you print or show it. Code that cuts the place off finds nothing to cut.
+  - The output still names the line, in the trace below the message. The warning of a promise that nobody caught now has the trace of the
+    `throw`, and `--traces` and `bloodmoon test` name its line of TypeScript.
+  - Errors of Roblox and of Luau, and `error("no coins")`, keep their place.
+  - The runtime library in `include/` is now our own, made from that of roblox-ts. Packages use it as before. If your project keeps its own copy, with
+    `--noInclude`, take the new one: with the old one a text gets a place again when it goes through `await`, `finally` or a generator.
+
 ### Faster
 
 - On Windows, a build after a change to one file takes 5 to 6 % less time in our two test games without Flamework: it asks for the folders

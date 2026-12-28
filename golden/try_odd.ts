@@ -127,7 +127,7 @@ export function nothingLeft(b: boolean): void {
 	try {
 		if (b) return;
 	} catch (e) {
-		throw e;
+		error(e);
 	} finally {
 		if (!b) return;
 	}

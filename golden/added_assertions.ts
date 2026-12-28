@@ -3,10 +3,10 @@ type Text = string;
 
 const check = () => 1;
 check.text = (v: unknown): asserts v is Text => {
-	if (v === 0) throw "no text";
+	if (v === 0) error("no text");
 };
 check.fail = (): never => {
-	throw "failed";
+	error("failed");
 };
 
 export function size(v: string | number) {

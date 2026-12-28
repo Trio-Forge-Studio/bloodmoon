@@ -78,7 +78,7 @@ for _, n in { 1, 2, 3 } do
 	if n == 1 then
 	elseif n == 2 then
 		throwing(function()
-			error("two")
+			error("two", 0)
 		end)
 	else
 		continue

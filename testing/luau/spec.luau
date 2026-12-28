@@ -167,6 +167,14 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 		end
 	end
 
+	-- A thrown text does not say where it was thrown. When the runtime library threw it again, or a promise was rejected with
+	-- it, the library knows.
+	function host.thrown_at(thrown: any, promise: any): string?
+		local runtime = place.runtime and modules.loaded(place.runtime)
+		-- A project that keeps the library of roblox-ts has none of that.
+		return if runtime and runtime.thrownAt then runtime.thrownAt(thrown, promise) else nil
+	end
+
 	local function runtime_library(): any
 		return if place.runtime then env.require(place.runtime) else nil
 	end

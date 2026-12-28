@@ -1,6 +1,6 @@
 // node golden/run.mjs [TEXT]
 // Runs the fixtures whose name has TEXT, or all of them, twice: what roblox-ts makes of them
-// in Lune, with roblox-ts's own RuntimeLib.luau, and the TypeScript itself as JavaScript.
+// in Lune, with our own runtime library, and the TypeScript itself as JavaScript.
 // Both must print the same. `blood test` holds Bloodmoon to that Luau byte for byte, so this
 // shows that what it prints also behaves; for a file with no `.luau`, its own output runs, and on
 // GitHub, where there is no build of it, that file fails.
@@ -36,7 +36,8 @@ import { listed, marked, places, reasons, stockOf } from "./ours.mjs";
 
 const here = import.meta.dirname;
 const root = path.join(here, "..");
-const include = path.join(root, "oracle/node_modules/roblox-ts/include");
+/** The runtime library that a build writes. */
+const library = path.join(root, "project/luau");
 const ts = createRequire(path.join(root, "oracle/node_modules/roblox-ts/package.json"))("typescript");
 const settings = name => {
 	const file = path.join(here, "run", `${name}.json`);
@@ -132,7 +133,7 @@ try {
 	const input = path.join(scratch, "jobs.json");
 	const output = path.join(scratch, "lines.json");
 	fs.writeFileSync(input, JSON.stringify([...jobs, ...extra]));
-	const done = spawnSync(lune(), ["run", path.join(here, "run/lune.luau"), input, output, include], { encoding: "utf8", timeout: 60000 });
+	const done = spawnSync(lune(), ["run", path.join(here, "run/lune.luau"), input, output, library], { encoding: "utf8", timeout: 60000 });
 	if (done.error) throw done.error;
 	if (done.status !== 0) throw new Error(done.stdout + done.stderr);
 	stopped = done.stderr;

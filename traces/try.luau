@@ -111,6 +111,8 @@ local function side(is_studio: boolean, players: { string })
 		},
 	}
 	local env = {
+		_G = {},
+		rawget = rawget,
 		game = {
 			GetService = function(_, name)
 				return assert(services[name], name)
@@ -221,6 +223,23 @@ same(
 	led("ServerScriptService.server.shop:41: no", "Script 'ServerScriptService.server.shop', Line 41 - function buy\nScript 'ServerScriptService.other', Line 12\n"),
 	"src/server/shop.ts:23: no\nStack Begin\nsrc/server/shop.ts:23 - function buy\nScript 'ServerScriptService.other', Line 12\nStack End"
 )
+
+do
+	local s = side(false, {})
+	s.env._G.module = {
+		thrownAt = function(problem)
+			return if problem == "not found" then "ServerScriptService.server.shop:41 function find\nServerScriptService.server.shop:3\n" else nil
+		end,
+	}
+	s.run("SERVER", traces())
+	local again = "Script 'ReplicatedStorage.rbxts_include.RuntimeLib', Line 207 - function try\nScript 'ServerScriptService.server.shop', Line 3\n"
+	s.error.fire("not found", again, nil)
+	s.error.fire("another", again, nil)
+	s.error.fire("not found", "Script 'ServerScriptService.server.shop', Line 3", nil)
+	same("what is thrown again shows where it was thrown first", s.said[1], "In TypeScript: not found\nStack Begin\nsrc/server/shop.ts:23 function find\nsrc/server/shop.ts:1\nStack End")
+	same("what the library does not know stays", string.find(s.said[2] or "", "function try", 1, true) ~= nil, true)
+	same("what was thrown just there stays", s.said[3], "In TypeScript: not found\nStack Begin\nsrc/server/shop.ts:1\nStack End")
+end
 
 -- ---- The scripts ----
 

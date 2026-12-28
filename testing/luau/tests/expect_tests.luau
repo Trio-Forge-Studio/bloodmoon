@@ -525,6 +525,11 @@ function tests.to_throw_leaves_out_the_place()
 		string.match(message.message, '^expect%(received%)%.never%.toThrow%(%)\n\nThrown value: "boom"\n\n      at .*expect_tests%.luau:%d+$'),
 		message.message
 	)
+	-- A `throw` leaves the place out, so it is that of the trace.
+	ok, message = pcall(function()
+		expect(thrower("boom", 0)).never.toThrow()
+	end)
+	assert(not ok and string.match(message.message, '"boom"\n\n      at .*expect_tests%.luau:%d+$'), message.message)
 	local parted = require("../thrown").parted
 	local function is(text: string, message: string, place: string?)
 		local a, b = parted(text)

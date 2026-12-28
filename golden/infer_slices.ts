@@ -13,7 +13,7 @@ function createSlice<S, A extends Actions<S>>(initial: S, actions: A) {
 }
 
 function side(from: number, to: number) {
-	if (from === -1) throw "nowhere";
+	if (from === -1) error("nowhere");
 	return from < to ? "right" : "left";
 }
 

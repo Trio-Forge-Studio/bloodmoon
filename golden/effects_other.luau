@@ -390,7 +390,7 @@ end
 local function thrown()
 	local _original = i
 	i += 1
-	error("x")
+	error("x", 0)
 end
 local function mixed()
 	local _original = i

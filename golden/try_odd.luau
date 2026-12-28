@@ -129,7 +129,7 @@ local counter = {
 	add = function(self, by)
 		local _exitType, _returns = TS.try(function()
 			if by < 0 then
-				error("negative")
+				error("negative", 0)
 			end
 			self.n += by
 			return TS.TRY_RETURN, table.pack(self.n)
@@ -177,7 +177,7 @@ local function needs(o, xs)
 			if i > 2 then
 				local _original_1 = i
 				i += 1
-				error(`{_original_1}{i}`)
+				error(`{_original_1}{i}`, 0)
 			end
 			local _index = i + 1
 			if xs[_index] == nil then
@@ -259,7 +259,7 @@ local function deep(way)
 			end, function(e)
 				table.insert(seen, 30)
 				if way == 4 then
-					error(e)
+					error(e, 0)
 				end
 			end, function()
 				table.insert(seen, 40)
@@ -292,7 +292,7 @@ local function finallyWins(way)
 			if way == 2 then
 				return TS.TRY_RETURN, table.pack("catch")
 			end
-			error("again")
+			error("again", 0)
 		end, function()
 			if x < 3 then
 				return TS.TRY_CONTINUE

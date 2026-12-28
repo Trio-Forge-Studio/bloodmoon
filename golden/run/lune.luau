@@ -1,4 +1,4 @@
--- Run by `../run.mjs`: runs each job's Luau with roblox-ts's RuntimeLib and writes what it printed.
+-- Run by `../run.mjs`: runs each job's Luau with our RuntimeLib and writes what it printed.
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local process = require("@lune/process")
@@ -6,9 +6,9 @@ local serde = require("@lune/serde")
 local stdio = require("@lune/stdio")
 local task = require("@lune/task")
 
-local jobsPath, linesPath, include = process.args[1], process.args[2], process.args[3]
-local runtimeSource = fs.readFile(include .. "/RuntimeLib.luau")
-local promiseSource = fs.readFile(include .. "/Promise.luau")
+local jobsPath, linesPath, library = process.args[1], process.args[2], process.args[3]
+local runtimeSource = fs.readFile(library .. "/RuntimeLib.luau")
+local promiseSource = fs.readFile(library .. "/Promise.luau")
 
 local ESCAPES = { ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t", ["\b"] = "\\b", ["\f"] = "\\f", ['"'] = '\\"', ["\\"] = "\\\\" }
 for code = 0, 31 do
@@ -227,13 +227,19 @@ local function run(job: any): { string }
 			end,
 		})
 	end
+	-- Lune puts its own words around a text that a coroutine failed with. Roblox gives the text.
+	local coroutines = table.clone(coroutine) :: any
+	function coroutines.resume(co, ...)
+		local answers = table.pack(coroutine.resume(co, ...))
+		if not answers[1] and type(answers[2]) == "string" then
+			answers[2] = string.match(answers[2], "^runtime error: (.*)\nstack traceback:\n") or answers[2]
+		end
+		return table.unpack(answers, 1, answers.n)
+	end
 	local env = setmetatable({
 		print = print,
 		warn = print,
-		-- Without the place in the file, which JavaScript has no match for.
-		error = function(message: any)
-			error(message, 0)
-		end,
+		coroutine = coroutines,
 		game = instance("game"),
 		script = instance("script"),
 		task = task,

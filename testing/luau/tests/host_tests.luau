@@ -200,6 +200,28 @@ tests["a package gets the runtime library from _G, and mocks its promises"] = fu
 	assert(string.find(message(done.a), "there is no include/RuntimeLib.lua", 1, true), message(done.a))
 end
 
+tests["what the runtime library throws again was thrown elsewhere"] = function()
+	local files = table.clone(JEST)
+	files["include/RuntimeLib.lua"] = [[return {
+		again = function(problem) error(problem, 0) end,
+		thrownAt = function(problem, promise)
+			return if problem == "far" or promise then "ReplicatedStorage.TS.far:7 function find" else nil
+		end,
+	}]]
+	files["out/a.spec.luau"] = TOP .. [[
+		local TS = require(game:GetService("ReplicatedStorage").include.RuntimeLib)
+		jest.it("far", function() TS.again("far") end)
+		jest.it("near", function() error("near", 0) end)
+		return nil]]
+	local done = run(files, { "out/a.spec.luau" })
+	help.same(message(done.a), "none")
+	local far, near = done.a.tests[1].failures[1], done.a.tests[2].failures[1]
+	help.same(far.message, "far")
+	help.same(far.trace, "ReplicatedStorage.TS.far:7 function find")
+	help.same(near.message, "near")
+	assert(string.find(near.trace, "ReplicatedStorage.TS.a.spec:", 1, true), near.trace)
+end
+
 tests["TestEZ: an init.spec is around all specs of its folder"] = function()
 	local function hooks(name: string): string
 		return `return function() beforeEach(function(context) print("{name}") end) it("of {name}", function() end) end`

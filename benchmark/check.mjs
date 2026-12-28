@@ -3,6 +3,8 @@
 // Compiles the small benchmark game, plain and with Flamework 1.3.2, with a Bloodmoon binary,
 // and compares what it writes with what stock roblox-ts 3.0.0-dev-d850993 writes, byte for byte. Each is built
 // with each number of `--cores`, as how many Bloodmoon takes by itself depends on the system.
+// What is ours on purpose counts apart: the runtime library, which has to be that of `project/luau`, and a `throw`
+// (`thrown` in `golden/ours.mjs`).
 // Both get each OPTION too: `-- --no-optimizedLoops`. It times nothing. Exit 0 when every file is the same, 1 otherwise.
 //
 // The binary: `--bloodmoon PATH`, else $BLOODMOON, else `bloodmoon.exe` or `bloodmoon` at the top of
@@ -24,6 +26,7 @@ import { spawnSync } from "node:child_process";
 import { BENCH, GAME, assemble } from "./lib/assemble.mjs";
 import { keepLatest, once, packages } from "./lib/kept.mjs";
 import { cacheRoot } from "./lib/references.mjs";
+import { thrown } from "../golden/ours.mjs";
 
 const STACK = "ts5-dev";
 const REPO = path.resolve(BENCH, "..");
@@ -160,6 +163,13 @@ for (const variant of variants) {
 	for (const n of cores) checkBuild(variant, n, want);
 }
 
+/** Whether `got` is what this file has to be where it is ours on purpose and not stock's, `want`. */
+function isOurs(file, got, want) {
+	const [, library] = /^include\/((?:RuntimeLib|Promise)\.luau)$/.exec(file) ?? [];
+	if (library) return got.equals(fs.readFileSync(path.join(REPO, "project/luau", library)));
+	return file.endsWith(".luau") && thrown(got.toString()) === thrown(want.toString());
+}
+
 /** Builds `variant` with `n` cores and compares what it wrote with `want`. */
 function checkBuild(variant, n, want) {
 	const dir = project(`bloodmoon-${n}`, variant);
@@ -169,16 +179,19 @@ function checkBuild(variant, n, want) {
 	const different = [];
 	const missing = [];
 	const extra = [];
+	let ours = 0;
 	for (const [file, bytes] of Object.entries(want)) {
 		if (!(file in got)) missing.push(file);
-		else if (!bytes.equals(got[file])) different.push(file);
+		else if (bytes.equals(got[file])) continue;
+		else if (isOurs(file, got[file], bytes)) ours++;
+		else different.push(file);
 	}
 	for (const file of Object.keys(got)) if (!(file in want)) extra.push(file);
 	const ok = built.status === 0 && different.length === 0 && missing.length === 0 && extra.length === 0;
 	failed ||= !ok;
-	const identical = Object.keys(want).length - different.length - missing.length;
+	const identical = Object.keys(want).length - different.length - missing.length - ours;
 	console.log(
-		`${ok ? "ok  " : "FAIL"} ${variant}, --cores ${n}: exit ${built.status ?? built.signal}, ${identical} identical, ${different.length} different, ${missing.length} missing, ${extra.length} extra`,
+		`${ok ? "ok  " : "FAIL"} ${variant}, --cores ${n}: exit ${built.status ?? built.signal}, ${identical} identical, ${ours} ours on purpose, ${different.length} different, ${missing.length} missing, ${extra.length} extra`,
 	);
 	if (built.status !== 0) {
 		const text = (built.stdout + built.stderr).replaceAll(dir + path.sep, "").replaceAll(dir + "/", "");
