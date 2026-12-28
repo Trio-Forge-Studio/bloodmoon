@@ -18,7 +18,7 @@ pub struct Past {
     pub globals: Map<str, str> = Map.new()
     /// By file that others add to with `declare module`: what tells those from what they were.
     pub added: Map<str, str> = Map.new()
-    /// The files whose order the Luau of any file may hang on.
+    /// The files whose order the Luau of any file may hang on, and what they read of each other's private members. See [[pairs_of]].
     pub pairs: Set<(str, str)> = Set.new()
     /// For a project that goes onward: the files that every file sees something of, in the order of the program. That tells which overload
     /// and which declaration of a name comes first.
@@ -227,7 +227,7 @@ priv fn tell_resolver(r: rojo.Resolver, mut out: std.bytes.Bytes) {
 }
 
 /// The files to compile that differ from those of `old`, and those that import, in however many
-/// steps, one that shows something else. Nothing when that is not known.
+/// steps, one that shows something else. With them the files that read private members of theirs. Nothing when that is not known.
 pub fn Past.reached(now: Past, old: Past, p: Program) -> Option<Set<u64>> {
     if now.world != old.world || p.ast.problems.len() > 0 || is_turned(old.pairs, p) { return .None }
     let importers: Vec<Vec<u64>> = [[] for _ in p.ast.files]
@@ -260,6 +260,7 @@ pub fn Past.reached(now: Past, old: Past, p: Program) -> Option<Set<u64>> {
         out.insert(i)
         next.append_copy(importers[i])
     }
+    add_readers(old.pairs, p.ast, mut out)
     .Some(out)
 }
 
@@ -309,22 +310,22 @@ pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: R
     let pairs = old.pairs.clone()
     if anew.len() > 0 {
         let checker = check_timed(p.ast, anew, false, w)
-        if checker.diags.len() > 0 { return .None }
+        if checker.diags.len() > 0 || has_lost(old.pairs, pairs_of(checker, p.ast), p.ast, reached) { return .None }
         let targets = Targets {}
+        let l = lower.begin(move checker)
         for n in 0..made.len() {
             let i = made[n].file
             if !reached.contains(i) { continue }
             if report.before_lowering(p.ast, i, [], options.comment_directives).len() > 0 { return .None }
             let from = w.now()
-            let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, options, mut targets))
+            let done = l.file(p.ast, i, router.place(p.ast, i, options, mut targets))
             w.stop(i, from)
             if done.diags.len() > 0 { return .None }
             made[n].text = done.code.clone()
             made[n].warnings = done.warnings.clone()
-            checker = move done.checker
         }
-        join_pairs(mut pairs, pairs_of(checker, p.ast))
-        held.leave(move checker)
+        join_pairs(mut pairs, pairs_of(l.c, p.ast))
+        held.leave(move l.c)
     }
     held.anew = anew.len()
     for path in known { held.unread.use(path) }
