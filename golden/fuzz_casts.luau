@@ -55,9 +55,9 @@ local held = {
 	a = o.m,
 }
 -- A global macro seen as another type is an ordinary function too.
-print(typeIs(1, "Instance"), type(1) == "string")
-print(typeIs(1), typeOf(1))
-print(identity(1), type(1) == "number")
+print(typeof(1) == "Instance", type(1) == "string")
+print(typeof(1) == nil, typeof(1))
+print(1, type(1) == "number")
 return {
 	Lower = Lower,
 	taken = taken,
