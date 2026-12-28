@@ -22,6 +22,9 @@
 
 #### Types and errors
 
+- **`if (value)` could take `0`, `NaN` and `""` for true** where the type of `value` is a type parameter whose bound names no property, such as
+  `T extends Omit<{ id: number }, "id">` or `T extends Partial<U>`. The same goes for `!value`, `value || other` and `value ? a : b`.
+
 #### Builds, `--watch` and the command line
 
 - **A build after an edit could leave old Luau in a file that you did not edit** when a `delete` whose value is kept, `const gone = delete object.key;`, came,
