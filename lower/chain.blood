@@ -170,10 +170,11 @@ pub fn Lower.keyed(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
     let .Index { object, index, .. } = a.nodes[id].data else { return (move base, .None) }
     let before: Vec<luau.Stmt> = []
     let key = l.expr(a, mut before, index)
+    if l.waits_for_key(l.type_of(a, object), l.type_of(a, index), key) { key = l.keep(mut before, move key, "index") }
     let from = move base
     if l.is_disturbed(from, before, key) { from = l.keep(mut out, move from, "exp") }
     out.append_move(move before)
-    (move from, l.array_index(l.type_of(a, object), move key))
+    (move from, l.array_index(l.type_of(a, object), l.type_of(a, index), move key))
 }
 
 /// Lowers one step on a base known to be there.
@@ -197,13 +198,14 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
                 l.refuse(item.node, rbxts.NO_MIXED_STRING_INDEX)
                 return .None
             }
+            if l.waits_for_key(l.type_of(a, object), l.type_of(a, index), by) { by = l.keep(mut before, move by, "index") }
             let from = move base
             let several = l.c.is_lua_tuple(l.bound(l.c.non_null(l.type_of(a, object))))
             if several && from.is_call() { from = .Array([move from]) }
             if l.is_disturbed(from, before, by) { from = l.keep(mut out, move from, "exp") }
             out.append_move(move before)
             if several && from.tuple_call() is .Some(call) && is_position(by) && !is_deleted(a, item.node) { return l.pick(move call, move by) }
-            let whole = l.deleted(a, mut out, item.node, luau.index(move from, l.array_index(l.type_of(a, object), move by)))
+            let whole = l.deleted(a, mut out, item.node, luau.index(move from, l.array_index(l.type_of(a, object), l.type_of(a, index), move by)))
             l.mark_member(a, item.node, move whole)
         }
         .Call { args, .. } => {
