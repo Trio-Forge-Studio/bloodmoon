@@ -43,7 +43,6 @@ Without an error in the game:
 | `loop-head-closure` | A function in the head of a `for` reads a variable that the head declares after it, and finds nothing | `miscompiled_loop_heads` |
 | `array-like-from-0` | `like[0]` of an `ArrayLike` gives nothing, and `like[1]` what stands first | `miscompiled_array_like`, `collections_arrays` |
 | `enum-member-name` | A member of an enum under its bare name, `B = f(A)`, is nothing where the value is worked out when the program runs | `miscompiled_enum_members`, `enums_more` |
-| `target-twice` | `(f().n)++`, with the target in parentheses and its value used, calls `f` twice. So do `++(f().n)` and `--` | `miscompiled_target_twice` |
 
 With an error in the game:
 
