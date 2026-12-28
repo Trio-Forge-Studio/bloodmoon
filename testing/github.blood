@@ -1,0 +1,48 @@
+namespace testing
+
+// In GitHub Actions a line `::error file=…,line=…::…` is shown beside the code of the pull request.
+
+/// GitHub shows no more than these of one step.
+const MOST: u64 = 10
+
+priv fn escaped(text: str) -> str { text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A") }
+
+/// The same for what stands before the second `::`.
+priv fn escaped_name(text: str) -> str { escaped(text).replace(":", "%3A").replace(",", "%2C") }
+
+/// A line for each failure, the first `MOST` of them. GitHub finds a file by its path from `root`, the folder of the repository.
+pub fn github_lines(files: Vec<FileDone>, home: str, root: str) -> str {
+    let top = root.replace("\\", "/")
+    let out = ""
+    let told: u64 = 0
+    for f in files {
+        let found: Vec<(str, Failure, Option<Origin>)> = [("outside the tests", x.clone(), .None) for x in f.failures]
+        for t in f.tests {
+            for x in t.failures { found.push((title_of(t.path), x.clone(), t.at.clone())) }
+        }
+        for x in found {
+            if told == MOST { return out }
+            told += 1
+            let own = x.1.stack.filter { o => is_own(o.path) }
+            let at = if own.len() > 0 { .Some(own[0].clone()) } else { x.2.clone() }
+            let path = if at is .Some(o) { o.path.clone() } else { f.path.clone() }
+            let short = if top != "" && rojo.is_under(path, top) { rojo.relative(top, path) } else { move path }
+            let line = if at is .Some(o) { ",line=${o.line}" } else { "" }
+            out.push("::error file=${escaped_name(short)}$line,title=${escaped_name(x.0)}::${escaped(x.1.message.replace("$home/", ""))}\n")
+        }
+    }
+    out
+}
+
+test "a failure becomes a line that GitHub reads" {
+    let library = Origin { path: "/r/game/include/Promise.luau", line: 7 }
+    let at = Origin { path: "/r/game/src/a,b.spec.ts", line: 3 }
+    let failed = Done { path: ["a", "gives 50%: yes"], status: .Failed, seconds: 0.0, failures: [Failure { message: "/r/game/src/a,b.spec.ts:3: 50%\r\nno: a, b", stack: [library, at] }], at: .None, output: [] }
+    let f = FileDone { path: "/r/game/src/a,b.spec.ts", tests: [failed] }
+    assert github_lines([f.clone()], "/r/game", "/r") == "::error file=game/src/a%2Cb.spec.ts,line=3,title=a › gives 50%25%3A yes::src/a,b.spec.ts:3: 50%25%0D%0Ano: a, b\n"
+    // Outside the repository, and with no line to show.
+    let g = FileDone { path: "/r/game/src/b.spec.ts", failures: [Failure { message: "no", stack: [] } for _ in 0..12] }
+    assert github_lines([g.clone()], "/r/game", "/other").lines().len() == MOST
+    assert github_lines([g.clone()], "/r/game", "/other").starts_with("::error file=/r/game/src/b.spec.ts,title=outside the tests::no\n")
+    assert github_lines([FileDone { path: "/r/a.spec.ts", is_for_roblox: true }], "/r", "/r") == ""
+}

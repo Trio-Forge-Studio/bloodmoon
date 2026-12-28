@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-alpha.10
+
+### New
+
+- **`bloodmoon test --json`** prints the results as one JSON object, in the shape of Jest's, for tools that read those. The usual report then
+  goes to stderr.
+- **In GitHub Actions, failed tests show beside your code.** `bloodmoon test` marks the line of each failure in the pull request, by itself:
+  there is no option to set. GitHub shows the first ten.
+
 ## 0.1.0-alpha.9
 
 An error in the running game leads to your line of TypeScript. An extension for Visual Studio Code shows problems, what a build refuses
