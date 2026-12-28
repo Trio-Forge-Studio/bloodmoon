@@ -141,23 +141,107 @@ const kinds = {
 	},
 };
 
-const sets = Object.entries(kinds).map(([title, kind]) => ({
-	title,
+// What nothing names changes what is known of what the first file shows, or does not, wherever it stands.
+const EFFECTS = [
+	"true",
+	"delete box.v",
+	"(box.v = undefined)",
+	"(box.v = 1)",
+	'(y = "")',
+	"(y = 2)",
+	"y++",
+	'([y] = [""])',
+	'({ v: y } = { v: "" })',
+	'list.push("")',
+	'list.unshift("")',
+	"(isText(z), 1)",
+	'((): number => { y = ""; return 1; })()',
+	"(true || delete box.v)",
+];
+const PLACES = [
+	it => `const ignored = ${it};`,
+	it => `const ignored = [1, ${it}];`,
+	it => `const ignored = { [\`\${${it}}\`]: 1 };`,
+	it => `const { a = ${it} } = {} as { a?: unknown };`,
+	it => `class Own { static a = ${it}; }`,
+	it => `class Own { static { print(${it}); } }`,
+	it => `const own = (): unknown => ${it};`,
+	it => `function own(): void { print(${it}); }`,
+];
+const effects = ["box.v", "y", "list[0]", "z"].map(value => ({
+	title: `an effect in what nobody uses, before ${value}`,
+	passes: 'import { shown } from "./shown";\nexport const passes = () => shown;\n',
+	asks,
+	texts: ["", ...PLACES.flatMap(place => EFFECTS.map(place))].map(
+		line =>
+			`declare const z: string | number;\nfunction isText(x: unknown): asserts x is string {}\nconst box: { v?: number } = { v: 0 };\nlet y: string | number = 1;\nconst list = [];\nlist.push(1);\n${line}\nexport const shown = ${value};\n`,
+	),
+}));
+
+// A body assigns a variable of its own, or the one around it that has the same name.
+const DECLARED = ["", "let x = 0;", "let [x] = [0];", "{ let x = 0; print(x); }", "for (let x of [1]) print(x);", "const own = (x: number): void => print(x); own(1);", "const own = (z: number): void => { let x = z; print(x); }; own(1);"];
+const WRITTEN = ["x = 1;", "[x] = [1];", "({ x } = { x: 1 });", "for (x of [1]) print(1);", "x += 1;", "print(x);"];
+const names = [
+	body => `export function set(): void { ${body} }`,
+	body => `function set(): void { ${body} }`,
+	body => `export class Box { set(): void { ${body} } }`,
+	body => `export const box = { set: (): void => { ${body} } };`,
+	body => `export function set(x: number): void { const own = (): void => { ${body} }; own(); }`,
+].map((from, n) => ({
+	title: `a name inside and outside, way ${n}`,
+	passes,
+	asks: `${asks}export const known: number = it;\n`,
+	texts: DECLARED.flatMap(own => WRITTEN.flatMap(write => [`${own} ${write}`, `{ ${own} ${write} }`, `{ ${own} } ${write}`])).map(
+		body => `let x = 1 as number | undefined;\nconst ok = x !== undefined;\nconst y = ok ? x : 0;\nexport const shown = (n: number) => y;\n${from(body)}\n`,
+	),
+}));
+
+// Private members that only other files read, one of them or both.
+const MEMBERS = [
+	["private p = 1;", 'held["p"]'],
+	["private static s = 1;", 'Held["s"]'],
+	["private get g() { return 1; }", 'held?.["g"]'],
+	["private m() { return 1; }", 'held["m"]()'],
+	["constructor(private q = 1) {}", "held[key]"],
+];
+const some = [[], [0], [1], [0, 1]];
+const privates = MEMBERS.flatMap((one, n) => MEMBERS.slice(n + 1).map(other => [one, other])).flatMap(two =>
+	[it => `export class Held { ${it} }\n`, it => `export const Held = class { ${it} };\n`].map((from, way) => {
+		const reads = (which, more) => `import { Held } from "./shown";\n${more}const held = new Held();\nconst key = "q";\nexport const read = [key, held, ${which.map(n => two[n][1]).join(", ")}];\n`;
+		return {
+			title: `private members, ${two.map(([it]) => it).join(" ")}${way === 0 ? "" : " of an expression"}`,
+			needs: true,
+			texts: [1, 2].flatMap(n =>
+				some.flatMap(first => some.map(second => [from(`${two.map(([it]) => it).join(" ")} own(): void { print(${n}); }`), reads(first, ""), reads(second, 'import {} from "./passes_shown";\n')])),
+			),
+		};
+	}),
+);
+
+const filesOf = kind => ({
+	title: kind.title,
+	needs: kind.needs === true,
 	texts: kind.texts.map(text => {
-		const [first, second] = typeof text === "string" ? [text, kind.passes] : text;
+		const [first, second, third] = typeof text === "string" ? [text, kind.passes] : text;
 		return new Map([
 			[SHOWN, first],
 			[PASSES, second],
-			[ASKS, kind.asks],
+			[ASKS, third ?? kind.asks],
 		]);
 	}),
-}));
+});
+/** The kinds, by family: each of these comes as often as the others. */
+const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, privates].map(all => all.map(filesOf));
 
-/** Another text of the kind that `all` has, or one of any kind: what it is, and its files. */
+/**
+ * Another text of the kind that `all` has, or one of any kind: what it is, and its files. What private members hang on is asked
+ * where the settings have `noUnusedLocals`, and then half of the time.
+ */
 export function another(all, pick, isNew) {
 	const stands = text => [...text].every(([f, t]) => all.get(f) === t);
-	const now = isNew ? undefined : sets.find(one => one.texts.some(stands));
-	const kind = now ?? pick(sets);
+	const now = isNew ? undefined : families.flat().find(one => one.texts.some(stands));
+	const isAsked = /"noUnusedLocals"\s*:\s*true/.test(all.get("tsconfig.json") ?? "");
+	const kind = now ?? pick(pick(families.filter(one => !one[0].needs).concat(isAsked ? Array(families.length - 1).fill(families[families.length - 1]) : [])));
 	const text = pick(kind.texts.filter(one => !stands(one)));
 	const files = [...text].filter(([f, t]) => all.get(f) !== t);
 	return [`${kind.title}: ${files.map(([f, t]) => `${f} is ${t}`).join("")}`, files];
