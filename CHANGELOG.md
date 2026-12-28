@@ -20,6 +20,8 @@
   goes to stderr.
 - **In GitHub Actions, failed tests show beside your code.** `bloodmoon test` marks the line of each failure in the pull request, by itself:
   there is no option to set. GitHub shows the first ten.
+- **`bloodmoon test --coverage`** says which lines your tests reach, and writes `coverage/lcov.info` for editors and services such as Codecov.
+  A file that no test loads counts as 0 %.
 
 ### Fixed
 
