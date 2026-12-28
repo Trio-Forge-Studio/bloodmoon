@@ -7,6 +7,22 @@
 - **The extension for Visual Studio Code can fix a file when you save it**, with the fixes of `bloodmoon lint --fix` and before the formatting.
   It is off until you add `"source.fixAll.bloodmoon": "explicit"` to `editor.codeActionsOnSave` in your settings. If the fixes would break
   your build, the file stays as it is. For other editors, `bloodmoon lsp` has it as the code action `source.fixAll.bloodmoon`.
+- `bloodmoon lint` has three new rules, 142 in all:
+  - `@typescript-eslint/no-deprecated`, on as a warning: `player.LoadCharacter()`, or a function that you marked `@deprecated` yourself.
+    `--fix` writes the new name of an enum item that Roblox renamed, such as `Exclude` for `Enum.RaycastFilterType.Blacklist`. `FilterType`,
+    `FilterDescendantsInstances` and `AddToFilter` pass
+    [until you say otherwise](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/lint.md#typescript-eslintno-deprecated).
+  - `bloodmoon/no-tree-walk-each-frame`, on as a warning: `GetDescendants()` or `FindFirstChild(name, true)` in every frame, also in the
+    functions that the handler calls.
+  - `bloodmoon/no-missed-players`, off until you name it: a handler of `Players.PlayerAdded`, where nothing does the same for the players who
+    are there already.
+
+### Fixed
+
+- **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
+  `Position` or an `Orientation` in the project stood at the origin, as it does with `rojo build`. Now it gets the `CFrame` that they
+  mean, and so does an attachment. With a `CFrame` in the project nothing changes, and `serve` was right before.
+- The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
 
 ## 0.1.0-alpha.9
 

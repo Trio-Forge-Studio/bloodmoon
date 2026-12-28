@@ -213,6 +213,8 @@ moments, and `node oracle-rojo/own.mjs PROGRAM` holds `serve` to what our own pl
 
 What is not as in Rojo, on purpose:
 
+- A part or an attachment with a `Position` or an `Orientation` and no `CFrame` gets the `CFrame` that they mean. Studio reads no other of the
+  three from a file, so in Rojo's place such a part stands at the origin. `serve` sends them as they are, since a plugin can set them.
 - With `--watch`, a sourcemap is also made again when only a name in the project file or a `.meta.json` has changed. Rojo
   waits for the next script that comes or goes.
 - A `.meta.json` with the property `Name` is read without it, with a warning. In a `.model.json` it is refused. Rojo writes the name twice.
