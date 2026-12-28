@@ -47,8 +47,8 @@ pub struct Known {
     pub text: str
     /// What it shows to the files that import it. See [[shape]].
     pub shape: str
-    /// The same without the bodies that functions have their types from, and what tells those types, or "" when nobody knows them.
-    /// See [[shape_and_rim]] and [[face]].
+    /// The same without the bodies that functions have their types from, and what tells those types. See [[rim]] and [[face]]. Both are ""
+    /// until an edit of the file has them asked for.
     pub rim: str = ""
     pub face: str = ""
     /// The files its imports mean.
@@ -135,13 +135,13 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
         }
         place.push(.Some(out.files.len().to_u32()))
         if p.ast.is_left(i) && p.leaving.known.get_view(path) is .Some(was) {
-            let known = Known { text: was.text.clone(), shape: was.shape.clone(), rim: was.rim.clone(), links: "${std.hash.xxh64(links, 0)}", names: was.names.clone(), can_be_left: true }
+            let known = Known { text: was.text.clone(), shape: was.shape.clone(), links: "${std.hash.xxh64(links, 0)}", names: was.names.clone(), can_be_left: true }
             out.files.insert(move path, move known)
             continue
         }
         let text = told_text(p, r, i)
-        let (shown, rim) = if p.ast.files[i].origin == syntax.Origin.Module { shape_and_rim(p.ast, i) } else { (text.clone(), "") }
-        out.files.insert(move path, Known { text: move text, shape: move shown, rim: move rim, links: "${std.hash.xxh64(links, 0)}", names: p.ast.spec_names(i), can_be_left: can_be_left(p.ast, i) })
+        let shown = if p.ast.files[i].origin == syntax.Origin.Module { shape(p.ast, i) } else { text.clone() }
+        out.files.insert(move path, Known { text: move text, shape: move shown, links: "${std.hash.xxh64(links, 0)}", names: p.ast.spec_names(i), can_be_left: can_be_left(p.ast, i) })
     }
     // What several of them declare is so in the order of the program.
     for path in seen_by_all(p.ast) { h.update(std.bytes.of_str("$path\n")) }
@@ -274,14 +274,14 @@ priv fn Past.maybe_alike(now: Past, old: Past, p: Program) -> Set<u64> {
     for i in now.edited(old, p) {
         let path = p.ast.files[i].path
         if old.files.get_view(path) is .Some(was) && now.files.get_view(path) is .Some(has) {
-            if was.shape != has.shape && was.links == has.links && is_alike(was, has.rim) { out.insert(i) }
+            if was.shape != has.shape && was.links == has.links && is_alike(was, p.ast, i) { out.insert(i) }
         }
     }
     out
 }
 
-/// Whether a file with the `rim` it has now shows what `was` did, unless the types tell.
-priv fn is_alike(was: Known, rim: str) -> bool { was.face != "" && was.rim != "" && was.rim == rim }
+/// Whether the file at `i` of `a` shows what `was` did, unless the types tell.
+priv fn is_alike(was: Known, a: syntax.Ast, i: u64) -> bool { was.face != "" && was.rim == rim(a, i) }
 
 /// The files whose text is another one than in `old`.
 priv fn Past.edited(now: Past, old: Past, p: Program) -> Vec<u64> {
@@ -329,6 +329,8 @@ priv fn Held.remake_after(mut held: Held, old: Past, now: Past, p: Program, rout
             held.alike = [p.ast.files[i].path.clone() for i in alike.items_view()]
             return .Some(move all)
         }
+        // What was said of the file stands, and a checker of its own says it the next time too.
+        held.first = std.mem.replace(mut held.faces, Map.new())
         // This also goes for the whole program, when some of it was left without a tree.
         held.is_careful = true
         if p.ast.leaves_some() { return .None }
@@ -341,7 +343,7 @@ priv fn Held.remake_from(mut held: Held, old: Past, now: Past, p: Program, route
     let .Some(reached) = now.reached(old, p, alike) else { return .None }
     // What the others show stays, but where a type comes from a file that shows something else.
     for path in now.files.keys_view() {
-        if old.files.get_view(path) is .Some(was) && was.face != "" { held.faces.insert(path.clone(), was.face.clone()) }
+        if old.files.get_view(path) is .Some(was) && was.face != "" { held.faces.insert(path.clone(), (was.rim.clone(), was.face.clone())) }
     }
     for i in reached.items_view() { let _ = held.faces.remove(p.ast.files[i].path) }
     let edited = [i for i in now.edited(old, p) if reached.contains(i)]
@@ -349,9 +351,8 @@ priv fn Held.remake_from(mut held: Held, old: Past, now: Past, p: Program, route
     if !is_whole && reached.items_view().any({ i => p.ast.is_left(i) }) { return .None }
     if is_whole && is_most(p.ast, reached, options, std.tasks.Tasks.width()) {
         // The next edit of the same file asks for what it shows after this one.
-        if edited.len() > 0 && edited.len() <= FACES_ASIDE {
-            let aside = check_timed(p.ast, edited, false, w)
-            held.note_faces(mut aside, p, edited)
+        for i in edited {
+            if !held.said_first(p.ast.files[i].path) && edited.len() <= ASKED_MOST { held.asked.push(i) }
         }
         return .None
     }
@@ -392,10 +393,12 @@ priv fn Held.remake_from(mut held: Held, old: Past, now: Past, p: Program, route
             checker = move done.checker
         }
         join_pairs(mut pairs, pairs_of(checker, p.ast))
-        held.note_faces(mut checker, p, edited)
+        for i in edited {
+            if !held.said_first(p.ast.files[i].path) && told_of(mut checker, p, i) is .Some(one) { held.hear(p, [one.clone()]) }
+        }
         for i in alike.items_view() {
             let path = p.ast.files[i].path
-            if old.files.get_view(path) is .Some(was) && held.faces.lookup(path) != Option<str>.Some(was.face.clone()) { return .None }
+            if old.files.get_view(path) is .Some(was) && held.faces.lookup(path) != Option<(str, str)>.Some((was.rim.clone(), was.face.clone())) { return .None }
         }
         held.leave(move checker)
     }
@@ -404,19 +407,21 @@ priv fn Held.remake_from(mut held: Held, old: Past, now: Past, p: Program, route
     .Some(Worked { files: move made, pairs: move pairs })
 }
 
-/// How many edited files are checked once more to know their types, beside a full build.
-const FACES_ASIDE: u64 = 4
+/// How many edited files a full build writes the types of. After more, somebody has moved to another state of the project.
+const ASKED_MOST: u64 = 20
 
-/// Notes the types that the files at `some` show, as `c` has them.
-priv fn Held.note_faces(mut held: Held, mut c: check.Checker, p: Program, some: Vec<u64>) {
-    for i in some {
-        match face(mut c, p.ast, i) {
-            .Ok(told) => {
-                held.faces.insert(p.ast.files[i].path.clone(), known_digest(told))
-                if held.is_told { held.told.push(told.clone()) }
-            }
-            .Err(why) => held.faceless.push("${p.ast.files[i].path}: $why")
-        }
+/// Whether a checker of its own has said what the edited file at `path` shows. That is noted then.
+priv fn Held.said_first(mut held: Held, path: str) -> bool {
+    let .Some(told) = held.first.lookup(path) else { return false }
+    held.faces.insert(path.clone(), told.clone())
+    true
+}
+
+/// Notes what `told` says that edited files show.
+pub fn Held.hear(mut held: Held, p: Program, told: Vec<Told>) {
+    for one in told {
+        let path = p.ast.files[one.file].path.clone()
+        if one.why == "" { held.faces.insert(move path, (one.rim.clone(), one.face.clone())) } else { held.faceless.push("$path: ${one.why}") }
     }
 }
 
@@ -441,8 +446,11 @@ pub fn Held.note(mut held: Held, config: str, now: Past, p: Program, made: Vec<(
         let _ = kept.files.modify(path) { k => k.made = m.1.clone() }
     }
     for path in held.faces.keys_view() {
-        let told = held.faces.lookup(path) ?? ""
-        let _ = kept.files.modify(path) { k => k.face = told.clone() }
+        let (around, told) = held.faces.lookup(path) ?? ("", "")
+        let _ = kept.files.modify(path) { k =>
+            k.rim = around.clone()
+            k.face = told.clone()
+        }
     }
     held.pasts.insert(config.clone(), move kept)
 }
