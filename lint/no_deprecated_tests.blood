@@ -120,3 +120,34 @@ test "what is no list of types and values is refused" {
         assert shown(given.replace("VALUE", wrong)).contains("\"allow\"")
     }
 }
+
+test "what is known of one file holds for the next, and says the same" {
+    provide { std.sys.Host } {
+        let first = "export interface Base {\n\t/** @deprecated from the base */\n\twas: number;\n\tis: number;\n}\nexport interface Part extends Base { was: number; is: number; own: number }\nexport interface Other {\n\t/** @deprecated only here */\n\tis: number;\n\tplain: number;\n}\n/** @deprecated with a number */\nexport function half(a: number): void;\nexport function half(a: string): void;\nexport function half(a: unknown) {}\nexport function plain() {}\n"
+        // The second file sees the same members as the first did, alone and in a union.
+        let use = "import { Base, Part, Other, half, plain } from \"./a\";\ndeclare const part: Part, base: Base, other: Other, one: Part | Other;\nprint(part.own, part.is, part.was, base.is, base.was, other.plain, other.is, one.is);\nhalf(\"a\");\nhalf(1);\nplain();\nexport const { is, was } = part;\nexport const made: Other = { is: 1, plain: 2 };\n"
+        let a = read_with(bloodmoon.installed_with_marks()?, "a.ts", first)
+        let at = (a.files.len() - 1).to_u32()
+        for name in ["b.ts", "c.ts"] {
+            a = read_with(a, name, use)
+            a.files[a.files.len() - 1].links.insert("./a", at)
+        }
+        let c = check.check(a)
+        let config = just([DEPRECATED])
+        let docs = Docs {}
+        let _ = one_of_many(a, mut c, at.to_u64(), config, mut docs)
+        let told: Vec<str> = []
+        for i in [at.to_u64() + 1, at.to_u64() + 2] {
+            let alone = [f.text.clone() for f in file(a, mut c, i, config)]
+            let after = [f.text.clone() for f in one_of_many(a, mut c, i, config, mut docs)]
+            assert alone == after
+            told = after
+        }
+        let wanted: Vec<str> = [
+            "`was` is deprecated. from the base", "`was` is deprecated. from the base", "`is` is deprecated. only here", "`is` is deprecated. only here", "`half` is deprecated. with a number",
+            "`was` is deprecated. from the base", "`is` is deprecated. only here"
+        ]
+        if told != wanted { std.sys.Stdio.eprintln(std.text.join(told, "\n")) }
+        assert told == wanted
+    }
+}
