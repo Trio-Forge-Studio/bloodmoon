@@ -94,6 +94,7 @@ node tests/scripts/public.mjs NAME         # a public project, by both compilers
 node tests/scripts/typescript.mjs NAME     # TypeScript's own tests whose path has NAME, by both compilers; the queue runs all, with --check
 node tests/scripts/run.mjs                 # run the fixtures: their Luau must print what JavaScript prints
 node tests/scripts/dealt.mjs EXE           # several cores, with the files dealt to them at random, give what one gives
+node tests/scripts/dealt.mjs EXE --only small --small 500   # small programs at random whose files need each other, a minute or two
 node tests/fuzz/forms.mjs TABLE            # every form of a thing against all it may have, by both; `--only TEXT` shows a case
 node tests/scripts/broken.mjs EXE          # programs broken at random: the compiler must always end by itself. With a --dev build it says where not
 node benchmark/check.mjs                   # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte, but for `tests/fixtures/ours/benchmark.txt`
