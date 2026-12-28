@@ -98,6 +98,7 @@ with `...rest` over lists and objects, except a value of type `any` with `[...]`
 crashes.
 A literal that is taken apart at once may hold only what its pattern names, an empty pattern asks
 as much of its value as another, and a default sees only the parameters before its own.
+One that stands right of `??` or `||` goes by what stands left of it instead: `({ n } = load() ?? { n: 1, more: 2 })`.
 A parameter that is a pattern without a type has the type its defaults say. In a callback it has the one its
 context says, which its default must fit.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
