@@ -21,6 +21,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { random } from "./gen.mjs";
 import { reasons } from "../ours.mjs";
+import { writesHidden } from "./forms_hidden.mjs";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	only: { type: "string" },
@@ -90,6 +91,7 @@ const KNOWN = [
 	["everything of a file that is one type, taken whole, which Bloodmoon does not refuse", (c, x, y) => /^imports: export = a type; taken: all( taken and (passed on|given)|, not used)/.test(c.name) && y.code !== undefined],
 	["a name for a value of a namespace, taken as a type in another file", (c, x) => /^imports: import =; /.test(c.name) && x.problems?.every(p => p.code === 2749)],
 	["`await import()` of a file that is one type, which has no type here", (c, x) => /^imports: export = a type; taken: import\(\) awaited/.test(c.name) && x.code !== undefined],
+	["a loop that writes its variable behind a `!`, a cast or a `...`, where the variable has a name that Bloodmoon refuses in every other loop", (c, x, y) => x.code !== undefined && /[Ii]dentifier/.test(y.refused ?? "") && writesHidden(c.text)],
 	["`[super: string]` in a type, which Bloodmoon takes for an index signature", (c, x, y) => /as super$/.test(c.name) && x.problems?.some(p => p.code === 2466) && y.code !== undefined],
 ];
 /** The forms of `known.txt`, which a name begins with. `wrong` counts the cases that are wrong as it says, `right` those that no longer are. */
@@ -118,6 +120,7 @@ const OWN = [
 	["a `continue` in a `do` makes the test, with all that the test does", "do_continue.ts", c => /^exits: (continue( in an if)?|(return, )?break and continue); in ((?!(labelled )?(while|for|for of|do)\b)[^,;]+, in )*do with a step\b/.test(c.name)],
 	["a class sets its fields before the defaults of its constructor", "fields_first.ts", c => /:constructor\((\w+)\)\n(\t+)if \1 == nil then\n(\t+(--.*|local _original\w* = n|n \+= 1|\1 = _original\w*)\n)+\2end\n(\t+--.*\n)*\2local _original\w* = n\n/.test(c.theirs)],
 	["the cases after a `default` are reached", "switch_default.ts", c => /^exits: .*\bin default first\b/.test(c.name)],
+	["a counting loop sees a write to its variable behind a `!`, a cast or a `...`", "miscompiled_loops.ts", c => writesHidden(c.text) && /^\s*for \S+ = /m.test(c.theirs)],
 	["a name in brackets is no place of a list", "listed_keys.ts", c => /\["\w+" \+ 1\]/.test(c.theirs)],
 ];
 for (const [, fixture] of OWN) if (!reasons().has(fixture)) throw new Error(`\`OWN\` names ${fixture}, which golden/ours.txt does not list`);

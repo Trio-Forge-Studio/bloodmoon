@@ -51,7 +51,6 @@ Without an error in the game:
 
 | Name | What | Test |
 |---|---|---|
-| `lost-loop-writes` | A numeric loop doesn't see a write to its variable behind `!`, a cast or `...`, when its limit is a constant | `miscompiled_loops`, `loops_lost_writes` |
 | `lost-this` | A function that is put into a field gets no `this`: inside a class it reads the `this` of that class, elsewhere it stops with an error | `miscompiled_this`, `functions_this` |
 | `lost-exports` | An export is missing or keeps an old value, such as an exported `let` under two names | `miscompiled_exports`, `exports_let`, `tuples_order`, `namespaces_exports_lost`, `import_alias_rivals`, `upstream_exports`, `namespaces_exports` |
 | `place-in-thrown-text` | A text or a number that is thrown gets its place in front, `"Script:12: no"`: in a `catch`, `e === "no"` is false | `try_odd`, `try_basics`, `try_flow`, `effects_other` |
