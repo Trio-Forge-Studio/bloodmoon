@@ -27,9 +27,17 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-circles-"));
 process.on("exit", () => fs.rmSync(temp, { recursive: true, force: true }));
 const SILENT = "// @ts-nocheck\n";
 
-/** The files of program `number`: a value, a type, an interface, a class and a function in each, most of which ask the next. */
+/** What can be gone through although it is wrong, which is told at the first place that does it. */
+const FAULTY = "{ [Symbol.iterator](): { next(): { done: boolean; value: number }; return: number } }";
+
+/**
+ * The files of program `number`: a value, a type, an interface, a class and a function in each, most of which ask the next. In some
+ * programs files go through the same faulty value too, and in some they read a private member of the next one's class.
+ */
 function circle(number) {
 	const { below, pick } = random(number * 7919);
+	const other_way = random(number * 7919 + 1);
+	const [loops, peeks] = [other_way.below(4) === 0, other_way.below(4) === 0];
 	const size = 2 + below(4);
 	const files = [];
 	for (let i = 0; i < size; i++) {
@@ -79,14 +87,22 @@ function circle(number) {
 			`declare const t${i}: T${i};\nconst d${i}: ${wanted()} = t${i};`, `const e${i}: ${wanted()} = new C${either()}().${pick(["p", "q"])};`,
 			`declare const g${i}: I${i};\nconst h${i}: ${wanted()} = g${i}.m;`,
 		].filter(() => below(10) < 6);
+		if (loops) {
+			if (i === 0) makes.push(`export declare const w0: ${FAULTY};`);
+			if (other_way.below(3) > 0) uses.push(`for (const x${i} of w0) print(x${i});`);
+		}
+		if (peeks) {
+			makes.push(`export class P${i} { private k = ${i}; q() { return ${other_way.below(2) ? "this.k" : i}; } }`);
+			if (other_way.below(2)) uses.push(`print(new P${j}()["k"]);`);
+		}
 		const text = ["declare const cond: boolean;", ...makes, ...uses].join("\n");
-		const imports = [...new Set([j, far])].map(n => {
-			const names = ["v", "T", "I", "C", "f"].map(letter => `${letter}${n}`).filter(name => new RegExp(`\\b${name}\\b`).test(text));
+		const imports = [...new Set([j, far, ...(loops && i > 0 ? [0] : [])])].map(n => {
+			const names = ["v", "T", "I", "C", "f", "P", ...(i > 0 ? ["w"] : [])].map(letter => `${letter}${n}`).filter(name => new RegExp(`\\b${name}\\b`).test(text));
 			return names.length > 0 ? `import { ${names.join(", ")} } from "./c${n}";\n` : "";
 		});
 		files.push([`src/c${i}.ts`, `${imports.join("")}${text}\n`]);
 	}
-	return [...files, ["src/alone.ts", "export const alone = 1;\n"]];
+	return { files: [...files, ["src/alone.ts", "export const alone = 1;\n"]], peeks };
 }
 
 /** What the files under `dir` are, as one text. */
@@ -112,16 +128,17 @@ function apart(whole, short) {
 	return `line ${at + 1}\n    from nothing:  ${(a[at] ?? "(the end)").slice(0, 400)}\n    after an edit: ${(b[at] ?? "(the end)").slice(0, 400)}`;
 }
 
-let [builds, wrong, short, differ] = [0, 0, 0, 0];
+let [builds, wrong, short, differ, looped] = [0, 0, 0, 0, 0];
 
 async function hold(number) {
 	const dir = path.join(temp, String(number));
-	const files = circle(number);
+	const { files, peeks } = circle(number);
 	const lay = (f, text) => fs.writeFileSync(path.join(dir, f), text);
 	fs.mkdirSync(path.join(dir, "src"), { recursive: true });
 	fs.mkdirSync(path.join(dir, "node_modules/@rbxts"), { recursive: true });
 	for (const p of ["types", "compiler-types"]) fs.symlinkSync(fs.realpathSync(path.join(oracle, "node_modules/@rbxts", p)), path.join(dir, "node_modules/@rbxts", p), "junction");
 	for (const f of ["tsconfig.json", "default.project.json", "package.json"]) fs.copyFileSync(path.join(oracle, f), path.join(dir, f));
+	if (peeks) lay("tsconfig.json", fs.readFileSync(path.join(oracle, "tsconfig.json"), "utf8").replace(/"strict": true/, '"strict": true, "noUnusedLocals": true'));
 	for (const [f, text] of files) lay(f, SILENT + text);
 	let first = await build(dir);
 	// The comment does not silence what roblox-ts refuses. Those lines go, until there is something right to begin with.
@@ -135,6 +152,8 @@ async function hold(number) {
 		first = await build(dir);
 	}
 	if (first.code !== 0) throw new Error(`program ${number} is wrong while it is silent:\n${first.said}`);
+	// Two loops that are left are what tells which of them is the first.
+	if (files.filter(([, text]) => /^for \(const x\d of w0\)/m.test(text)).length > 1) looped++;
 
 	const cache = path.join(dir, "node_modules/.cache/bloodmoon");
 	const out = path.join(dir, "out");
@@ -170,6 +189,6 @@ const numbers = Array.from({ length: count }, (_, n) => seed + n).values();
 await Promise.all(Array.from({ length: jobs }, async () => {
 	for (const number of numbers) await hold(number);
 }));
-console.log(`${count} programs from ${seed}, ${builds} builds after an edit, ${wrong} of them wrong and ${short} of these the short way: ${differ} differ, after ${((Date.now() - started) / 1000).toFixed(0)} s`);
+console.log(`${count} programs from ${seed}, ${builds} builds after an edit, ${wrong} of them wrong and ${short} of these the short way, and ${looped} programs with a faulty loop in two files: ${differ} differ, after ${((Date.now() - started) / 1000).toFixed(0)} s`);
 if (short === 0) console.log("none went the short way, so this says nothing");
 process.exitCode = differ === 0 && short > 0 ? 0 : 1;
