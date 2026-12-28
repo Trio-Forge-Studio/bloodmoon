@@ -5,7 +5,7 @@ for (let f = () => i, i = 0; i < 2; i++) print(f());
 for (let count = (n: number): number => (n > 0 ? 1 + count(n - 1) : 0), i = 0; i < 2; i++) print(count(i + 3));
 // More than one, a pattern, and one without a value.
 for (let sum = () => a + b, [a, b] = [1, 2], i = 0; i < 2; i++) print(sum());
-for (let [get, next]: [() => number, number] = [() => next, 5], i = 0; i < 2; i++) print(get());
+for (let [get, five]: [() => number, number] = [() => five, 5], i = 0; i < 2; i++) print(get());
 const none: { get?: () => number; last: number } = { last: 7 };
 for (let { get = () => last, last } = none, i = 0; i < 2; i++) print(get());
 for (let f = () => held, held: number | undefined, i = 0; i < 2; i++) {
