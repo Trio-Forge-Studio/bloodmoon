@@ -16,13 +16,25 @@
     functions that the handler calls.
   - `bloodmoon/no-missed-players`, off until you name it: a handler of `Players.PlayerAdded`, where nothing does the same for the players who
     are there already.
+- **`bloodmoon test --json`** prints the results as one JSON object, in the shape of Jest's, for tools that read those. The usual report then
+  goes to stderr.
+- **In GitHub Actions, failed tests show beside your code.** `bloodmoon test` marks the line of each failure in the pull request, by itself:
+  there is no option to set. GitHub shows the first ten.
 
 ### Fixed
 
 - **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
   `Position` or an `Orientation` in the project stood at the origin, as it does with `rojo build`. Now it gets the `CFrame` that they
   mean, and so does an attachment. With a `CFrame` in the project nothing changes, and `serve` was right before.
+- The same in `bloodmoon test`: a test can read the `CFrame` or the `Position` of a part whose `Position` the project sets. It was an error.
 - The Studio plugin no longer shows `HttpError: ConnectionClosed` in the Output when you stop `bloodmoon serve`.
+- With Flamework, a build could keep guards that no longer fit after an update of the packages: when npm gave Flamework an `@rbxts/t` of its
+  own, or another file began to hold the types of `@rbxts/t`. Now it makes the files again. With an older version, delete `out/` once.
+
+### Faster
+
+- On Windows, a build after a change to one file takes 5 to 6 % less time in our two test games without Flamework: it asks for the folders
+  of the project on several cores. It takes 0.4 MB more memory for that.
 
 ## 0.1.0-alpha.9
 
