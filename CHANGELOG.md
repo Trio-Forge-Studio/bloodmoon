@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A build after an edit could leave old Luau in a file that you did not edit** when a `delete` whose value is kept, `const gone = delete object.key;`, came,
+  went or changed and `object.key` was exported below it. With 0.1.0-alpha.10 and before, delete `out/` once after such an edit.
+
 ## 0.1.0-alpha.10
 
 Many places where the game did something else than your TypeScript says are fixed. The lists that Flamework makes from types now have a
