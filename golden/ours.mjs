@@ -6,6 +6,9 @@ import { spawnSync } from "node:child_process";
 
 const here = import.meta.dirname;
 
+/** For Lune: without it, Lune makes native code of a script and of what that requires, which a game does only where it asks for it. */
+export const interpreted = { ...process.env, LUNE_LUAU_JIT: "false" };
+
 /** The reasons of a list, by file name: a line is `NAME.ts: why`, or a comment after `#`. */
 export function reasons(file = path.join(here, "ours.txt")) {
 	const out = new Map();
@@ -71,7 +74,7 @@ export function marked(lune, jobs) {
 	try {
 		const [from, to] = [path.join(dir, "from.json"), path.join(dir, "to.json")];
 		fs.writeFileSync(from, JSON.stringify(jobs));
-		const done = spawnSync(lune, ["run", path.join(here, "run/reached.luau"), from, to], { encoding: "utf8", timeout: 60000 });
+		const done = spawnSync(lune, ["run", path.join(here, "run/reached.luau"), from, to], { encoding: "utf8", timeout: 60000, env: interpreted });
 		if (done.error || done.status !== 0) throw done.error ?? new Error(done.stdout + done.stderr);
 		return JSON.parse(fs.readFileSync(to, "utf8"));
 	} finally {
