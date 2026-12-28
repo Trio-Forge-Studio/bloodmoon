@@ -381,7 +381,7 @@ local function either(set)
 		print(v)
 	end
 end
-chained({}, nil)
+chained({}, {})
 generic(s)
 either(s)
 return nil

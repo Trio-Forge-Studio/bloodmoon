@@ -9,6 +9,7 @@
 //   KIND   full, noop, leaf, hub or hubType: README.md, "What is measured"
 //   --compilers-from FILE   further compilers (`addCompilers` in lib/compilers.mjs): what the file names in `beside` takes part, and each of
 //                the programs is compared with it
+//   --reference ID   roblox-ts-dev for programs from before 0.1.0-alpha.10, which had the order of types of TypeScript 5.9.3
 //   --rounds N   25 when not said: how often each program builds
 //   --large-pages, --slot   as in run.mjs, which does the measuring: a build beside which others were at work is made again, all output is
 //                compared with roblox-ts's, and a turn in which the machine changed its speed is taken once more
@@ -34,7 +35,7 @@ const take = (name, fallback) => {
 	const i = args.indexOf(`--${name}`);
 	return i < 0 ? fallback : args.splice(i, 2)[1];
 };
-const [queue, save, rounds, from] = [take("slot"), take("save"), Number(take("rounds", "25")), take("compilers-from")];
+const [queue, save, rounds, from, reference] = [take("slot"), take("save"), Number(take("rounds", "25")), take("compilers-from"), take("reference", "roblox-ts-seven")];
 const large = args.includes("--large-pages") ? args.splice(args.indexOf("--large-pages"), 1) : [];
 const [game, kind, ...named] = args;
 const [, size, ours] = /^(small|medium|large)-(plain|flamework)$/.exec(game ?? "") ?? fail("GAME is small, medium or large, then -plain or -flamework");
@@ -43,7 +44,7 @@ const programs = named.map(arg => {
 	const [, id, rest] = /^([\w.-]+)=(.+)$/.exec(arg) ?? fail(`${arg}: NAME=PATH is meant`);
 	const [file, ...more] = rest.split(",");
 	if (!fs.existsSync(file)) fail(`${id}: no file ${file}`);
-	return { id, label: id, file: path.resolve(file), args: more };
+	return { id, label: id, file: path.resolve(file), args: more, reference };
 });
 if (programs.length === 0) fail("no program to measure: new=PATH main=PATH");
 const main = programs.find(p => p.id === "main");
@@ -62,7 +63,7 @@ const child = spawnSync(process.execPath, [
 	path.join(BENCH, "run.mjs"), "--sizes", size, "--variants", [...new Set([variant, theirs?.variant ?? variant])].join(","), "--compilers", [...programs.map(p => p.id), ...(theirs ? [theirs.id] : [])].join(","),
 	...(from ? ["--compilers-from", from] : []),
 	// All kinds are named, as what is kept of roblox-ts's output is that of the whole series; only one is timed.
-	"--scenarios", "full,noop,leaf,hub,hubType", "--now", kind, "--untimed", [...new Set(["roblox-ts-dev", beside?.reference ?? "roblox-ts-dev"])].join(","), "--runs", size === "large" ? "3" : "5",
+	"--scenarios", "full,noop,leaf,hub,hubType", "--now", kind, "--untimed", [...new Set([reference, beside?.reference ?? reference])].join(","), "--runs", size === "large" ? "3" : "5",
 	"--native-runs", String(rounds), "--no-install", ...(fs.existsSync(fixed) ? ["--steady", fixed] : []), ...(queue ? ["--slot", queue] : []), ...large, "--out", "against",
 ], { env: { ...process.env, BENCHMARK_WORK: work, BLOODMOON_ALSO: JSON.stringify(programs) }, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "pipe"] });
 fs.writeFileSync(log, child.stdout + child.stderr);
