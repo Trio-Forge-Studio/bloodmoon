@@ -304,9 +304,9 @@ to silence one in a project that runs ESLint too, write `bloodmoon-disable-next-
 
 ### `bloodmoon/no-miscompiled`
 
-In some places roblox-ts writes Luau that does something else than the TypeScript says, without an error. Bloodmoon writes the same
-Luau as roblox-ts, so it does that too. This rule reports those places. Each was run beside JavaScript, and it is only reported where
-it goes wrong each time that it runs.
+In some places Bloodmoon writes Luau that does something else than the TypeScript says, without an error, as roblox-ts does. This rule
+reports those places. We correct them one at a time, and a case leaves this list when Bloodmoon writes it rightly. Each was run beside
+JavaScript, and it is only reported where it goes wrong each time that it runs.
 
 | Code | In Luau | Instead |
 |---|---|---|
