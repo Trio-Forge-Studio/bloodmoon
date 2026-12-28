@@ -57,6 +57,8 @@ pub struct Lower {
     pub calls_of_sym: Map<u32, u32> = Map.new()
     /// By type: whether it is only strings, numbers, booleans and `undefined`.
     pub primitive_types: Map<u32, bool> = Map.new()
+    /// What the file uses of Bloodmoon's own library.
+    pub kit: KitUse = KitUse {}
 }
 
 /// The uses of the variables of one file, as a list for each symbol.
@@ -80,6 +82,8 @@ pub struct Done {
     pub diags: Vec<check.Diag>
     /// What roblox-ts warns of, without refusing the file.
     pub warnings: Vec<check.Diag>
+    /// What it uses of Bloodmoon's own library, as [[KitUse.told]] has it.
+    pub takes: str = ""
 }
 
 /// `Done` before it is printed.
@@ -88,6 +92,7 @@ pub struct Tree {
     pub diags: Vec<check.Diag>
     /// What roblox-ts warns of, without refusing the file.
     pub warnings: Vec<check.Diag>
+    pub takes: str = ""
 }
 
 /// What lowers the files that `c` has checked, one after the other. The checker is 32 KB by itself, without what it
@@ -126,12 +131,13 @@ priv fn Lower.turn_to(mut l: Lower, move place: Place, move usage: Usage) {
     l.called = first_called()
     l.calls_of_sym = Map.new()
     l.primitive_types = Map.new()
+    l.kit = KitUse {}
 }
 
 /// The Luau for file `at` of `a`.
 pub fn Lower.file(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Done {
     let t = l.tree(a, at, move place)
-    Done { code: luau.print(t.body), diags: std.mem.take(mut t.diags), warnings: std.mem.take(mut t.warnings) }
+    Done { code: luau.print(t.body), diags: std.mem.take(mut t.diags), warnings: std.mem.take(mut t.warnings), takes: std.mem.take(mut t.takes) }
 }
 
 pub fn Lower.tree(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Tree {
@@ -139,6 +145,7 @@ pub fn Lower.tree(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Tr
     l.turn_to(move place, move used)
     let root = a.files[at].root
     l.find_slots(a, at)
+    l.find_kit_names(a, at)
     let body = l.statements(a, root, a.children(root))
     l.exports(a, at, mut body)
     if l.uses_runtime && l.place.no_runtime != "" { l.refuse(root, l.place.no_runtime.clone()) }
@@ -153,12 +160,13 @@ pub fn Lower.tree(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Tr
         i += 1
     }
     if i == first { l.header(mut out) }
-    Tree { body: move out, diags: std.mem.take(mut l.diags), warnings: std.mem.take(mut l.warnings) }
+    Tree { body: move out, diags: std.mem.take(mut l.diags), warnings: std.mem.take(mut l.warnings), takes: l.kit.told() }
 }
 
 priv fn Lower.header(l: Lower, mut out: Vec<luau.Stmt>) {
     out.push(.Comment(HEADER.clone()))
     if l.uses_runtime { out.push(runtime_import(l.place.runtime)) }
+    out.append_cloned(l.kit.imports)
 }
 
 /// Reports something Bloodmoon cannot lower yet.
@@ -509,7 +517,7 @@ pub fn Lower.may_name_method(l: Lower, a: syntax.Ast, id: u32) -> bool {
 
 /// Reports a method read as a value, which would lose its `self`.
 pub fn Lower.not_method(mut l: Lower, a: syntax.Ast, id: u32) {
-    if l.names_macro(a, id) || (!l.may_name_method(a, id) && l.takes_self(a, id, l.type_of(a, id))) { l.refuse(id, rbxts.NO_INDEX_WITHOUT_CALL) }
+    if l.names_macro(a, id) || l.kit_method(a, id) is .Some(_) || (!l.may_name_method(a, id) && l.takes_self(a, id, l.type_of(a, id))) { l.refuse(id, rbxts.NO_INDEX_WITHOUT_CALL) }
 }
 
 pub fn Lower.has_calls(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
@@ -575,6 +583,7 @@ pub fn Lower.symbol_name(l: Lower, sym: u32, name: str) -> luau.Expr {
 pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     let .Ident(name) = a.nodes[id].data else { return .None }
     if l.c.b.uses.lookup(id) is .Some(from) {
+        if l.kit_value(a, id, from) is .Some(value) { return value }
         l.hoist_use(a, id, from)
         return l.declared(a, id)
     }

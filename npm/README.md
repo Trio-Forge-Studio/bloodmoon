@@ -5,7 +5,7 @@
 dependencies of `bloodmoon` with the same version, of which a package manager installs only the one
 whose `os`, `cpu` and `libc` fit. No package has an install script. `include/` is inside the program.
 Beside the program lies a second one, `bloodmoon-luau`, which `bloodmoon test` starts (`machine/`). It is no
-command of the package.
+command of the package. The declarations of the library `bloodmoon/...` (`kit/`) are in `bloodmoon` itself, where TypeScript looks for them.
 
 ```sh
 node npm/build.mjs bloodmoon.exe
@@ -29,7 +29,7 @@ either.
 
 ## A release
 
-1. A pull request with the version in `package.blood` and `main.blood`, and what is new under
+1. A pull request with the version in `package.blood`, `main.blood` and `kit/cut.blood`, and what is new under
    `## VERSION` in `CHANGELOG.md`. Run `node manual/copy.mjs` for it, so that `bloodmoon docs` shows the site's pages as they are then.
 2. Has it got slower since the last release? When it is on `main`: `gh workflow run packages.yml --ref main`, which publishes
    nothing, and when that run is done, on a Linux machine with little else to do:
