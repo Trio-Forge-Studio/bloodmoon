@@ -216,6 +216,33 @@ test "a file whose private member another file no longer reads is wrong" {
     }
 }
 
+test "an edit that assigns a variable reaches who hangs on it, whatever else has its name" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let held = "let x = 1 as number | undefined;\nconst ok = x !== undefined;\nexport const y = ok ? x : 0;\n"
+    let tested = "let x = \"\" as string | number;\nconst ok = typeIs(x, \"string\");\nreset();\nexport const y = ok ? x : \"\";\n"
+    let needs = "import { y } from \"./a\";\nexport const n: number = y;\n"
+    let asks = "import { y } from \"./a\";\nif (y) print(1);\n"
+    // What `a.ts` begins with, a function of it that assigns something else named `x`, and `b.ts`.
+    let ways: [(str, str, str); 4] = [
+        (held.clone(), "function mask(x: number): void { x = 1; }", needs.clone()), (held.clone(), "function own(): void { let x = 1; x = 2; }", needs.clone()),
+        (held.clone(), "function own(): void { try { print(1); } catch (x) { x = 1; } }", needs.clone()), (tested.clone(), "function mask(x: number): void { x = 0; }", asks.clone())
+    ]
+    for way in ways {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+            lay()?
+            let one = "${way.0}export ${way.1}\nexport function reset(): void { print(0); }\n"
+            write_at("$HOME/src/a.ts", one)?
+            write_at("$HOME/src/b.ts", way.2)?
+            let cmd = project.command(["-p", HOME.clone(), "--cores", "1"], "/work")?
+            let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+            let _ = project.build_with(cmd, mut held)?
+            let before = std.sys.Fs.read_text("$HOME/out/b.luau")?
+            let said = said_after(cmd, mut held, "$HOME/src/a.ts", one.replace("print(0)", "x = 1"))?
+            if way.2 == needs { assert said.contains("src/b.ts:2:14: error TS2322") } else { assert std.sys.Fs.read_text("$HOME/out/b.luau")? != before }
+        }
+    }
+}
+
 // By the nodes of their trees the two files reached are little of this program, and by their text most of it.
 // Before a build only the text is known, and what it says has to stand.
 test "a build after a change that reads every file makes every file" {

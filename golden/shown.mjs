@@ -150,6 +150,29 @@ const kinds = {
 			];
 		}),
 	),
+	// A setter in a body, and what of it a spread keeps.
+	"a setter that a spread copies": {
+		passes,
+		asks: 'import { passes } from "./passes_shown";\npasses().p = "";\n',
+		texts: ["number", "number | string", "number | string | boolean"].flatMap(type =>
+			["", "print(1); "].flatMap(before => [
+				`export function shown(n: number) { ${before}return { ...({ p: 0 } as { get p(): number; set p(v: ${type}); }) }; }\n`,
+				`export function shown(n: number) { ${before}return { p: 0 } as { get p(): number; set p(v: ${type}); }; }\n`,
+			]),
+		),
+	},
+	// One of several interfaces with one name comes to stand where another one stood.
+	"what moves in another file, in an interface": {
+		asks: 'import { passes } from "./passes_shown";\nconst it = passes();\nexport const asked = it.v ? 1 : 2;\n',
+		texts: ["", "x".repeat("export interface I { x: { v: number } }\n".length)].flatMap(pad =>
+			["", "print(1); "].flatMap(before =>
+				["x", "y"].map(name => [
+					`const padding = "${pad}";\nexport interface I { x: { v: number } }\nexport interface I { y: { v: string } }\nexport const shown: I = { x: { v: 0 }, y: { v: "" } };\n`,
+					`import { shown } from "./shown";\nexport function passes() { ${before}return shown.${name}; }\n`,
+				]),
+			),
+		),
+	},
 	// What the first hands on comes from the second, and the third sees it through that one again.
 	"a circle": {
 		asks,
@@ -205,6 +228,50 @@ const names = [
 	asks: `${asks}export const known: number = it;\n`,
 	texts: DECLARED.flatMap(own => WRITTEN.flatMap(write => [`${own} ${write}`, `{ ${own} ${write} }`, `{ ${own} } ${write}`])).map(
 		body => `let x = 1 as number | undefined;\nconst ok = x !== undefined;\nconst y = ok ? x : 0;\nexport const shown = (n: number) => y;\n${from(body)}\n`,
+	),
+}));
+
+// Another function assigns something with the name of the variable all the time, and hides from who goes by names that this one is assigned.
+const MASKS = [
+	["function mask(x: number): void {", "x = 1; }"],
+	["function mask(): void { let x = 0;", "x = 1; }"],
+	["function mask(): void { let { x } = { x: 0 };", "x = 1; }"],
+	["function mask(): void { for (let x of [1]) {", "x = 1; } }"],
+	["function mask(): void { try { print(0); } catch (x) {", "x = 1; } }"],
+	["function mask(): void { const own = (x: number): void => {", "x = 1; }; own(1); }"],
+];
+const SETS = ["", "print(x);", "x = 1;", "[x] = [1];", "for (x of [1]) print(1);", "let x = 0; x = 1;"];
+const masked = [true, false].flatMap(isWritten => [
+	["let x = 1 as number | undefined;\nconst ok = x !== undefined;\nconst y = ok ? x : 0;", "export const known: number = it;\n"],
+	['let x = "" as string | number;\nconst ok = typeIs(x, "string");\nset();\nconst y = ok ? x : "";', ""],
+].flatMap(([tests, known], n) =>
+	MASKS.map(([start, end], m) => ({
+		title: `a name that another function assigns, way ${n}.${m}${isWritten ? "" : ", without a type"}`,
+		passes,
+		asks: `${asks}${known}`,
+		texts: [`${start} ${end}`, `${start} ${end.replace("x = 1;", "print(x);")}`].flatMap(mask =>
+			SETS.flatMap(body => [`export function set(): void { ${body} }\nexport ${mask}`, `export ${mask}\nexport function set(): void { ${body} }`, `export function set(): void { own(); }\nfunction own(): void { ${body} }\n${mask}`]).map(
+				all => `${tests}\nexport const shown = (n: number) => y;\n${isWritten ? all : all.replaceAll("): void {", ") {")}\n`,
+			),
+		),
+	})),
+));
+
+// What a body gives tells more of a variable with a written type, and only what is made of that one shows it.
+const between = [
+	["what a variable begins with", "const x: number | string | boolean = own();\nconst y = x;"],
+	["what a list begins with", "const x: number | string | boolean = [0].map(own)[0];\nconst y = x;"],
+	["a guard with a type from a body", "declare function is<T>(x: unknown, it: () => T): x is T;\ndeclare const x: number | string | boolean;\nconst ok = is(x, own);\nconst y = ok ? x : undefined;"],
+	["the type of a value", "const x = own();\ndeclare const y: typeof x;"],
+	["a value in a namespace", "namespace N { export const x = own(); }\nconst y = N.x;"],
+	["a class it extends", "declare function base<T>(it: T): new () => { it: T };\nclass Box extends base(own()) {}\nconst y = new Box().it;"],
+	["what a function returns that is written", "const y = ((): ReturnType<typeof own> => own())();"],
+].map(([title, line]) => ({
+	title: `between two statements, ${title}`,
+	passes,
+	asks,
+	texts: ["return 1;", "return 0;", 'return "";', "return true;"].flatMap(body =>
+		["", "print(1); "].flatMap(before => [`function own() { ${before}${body} }`, `const own = () => { ${before}${body} };`].map(own => `${own}\n${line}\nexport const shown = (n: number) => y;\n`)),
 	),
 }));
 
@@ -299,7 +366,7 @@ const filesOf = kind => ({
 	}),
 });
 /** The kinds, by family. One with several kinds comes up to four times as often. */
-const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, places, privates].map(all => all.map(filesOf));
+const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, masked, between, places, privates].map(all => all.map(filesOf));
 
 /**
  * Another text of the kind that `all` has, or one of any kind: what it is, and its files. What private members hang on is asked
