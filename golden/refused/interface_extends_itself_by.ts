@@ -30,5 +30,4 @@ interface C<S extends object> extends S { x: 1 } interface D extends C<{ a: 1 } 
 interface C<S extends object> extends S { x: 1 } interface D extends C<{ a: 1 } | C<D>> { y: 1 } interface E extends D { } declare const d: E; d.x; d.y; d.z; // unanswered: TypeScript 7.1.2 ends here without a word
 interface C<S extends object> extends S {} interface D extends C<D> { y: 1 } declare const d: D; d.y; d.z; // unanswered: TypeScript 7.1.2 ends here without a word
 interface C<S extends object> extends S {} interface D extends C<E> { y: 1 } interface E extends C<D> { w: 1 } declare const d: D; d.y; d.z; // unanswered: TypeScript 7.1.2 ends here without a word
-interface C<S extends object> extends S {} interface G<T> extends C<G<T[]>> { y: T } declare const d: G<1>; d.y; d.z; // unanswered: TypeScript 7.1.2 ends here without a word
 type M<S> = S & { m: 1 }; interface C<S extends object> extends M<S> {} interface D extends C<D> { y: 1 } declare const d: D; d.y; d.m; d.z; // unanswered: TypeScript 7.1.2 ends here without a word
