@@ -28,6 +28,8 @@
 
 ### Fixed
 
+- **A `continue` in a `switch` goes on with the loop.** It only left the `switch`, without an error and as with roblox-ts, so the code behind the
+  `switch` ran all the same. Where nothing stands behind it, the Luau is the same as before.
 - **`bloodmoon pack` puts a part where its `Position` says.** Studio reads only the `CFrame` of a part from a file, so a part with a
   `Position` or an `Orientation` in the project stood at the origin, as it does with `rojo build`. Now it gets the `CFrame` that they
   mean, and so does an attachment. With a `CFrame` in the project nothing changes, and `serve` was right before.
