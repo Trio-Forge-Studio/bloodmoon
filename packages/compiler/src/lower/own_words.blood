@@ -5,9 +5,12 @@ namespace lower
 // Luau's scopes find what those of JavaScript do. Fields, and what a file or a namespace exports, keep their names.
 
 /// Finds the names in the file number `at` that need another one. [[Lower.symbol_name]] asks `apart` for it.
+/// Every node is asked, so what declares no variable is left out before its text is read.
 pub fn Lower.find_own_words(mut l: Lower, a: syntax.Ast, at: u64) {
     for id in a.files[at].first..a.files[at].root {
+        if l.c.b.of[id] == check.NO_SYM { continue }
         let .Ident(text) = a.nodes[id].data else { continue }
+        if a.nodes[a.nodes[id].parent].data is .Member { .. } | .Call { .. } | .Binary { .. } | .Index { .. } { continue }
         if text == "" || (luau.is_name(text) && !is_taken(text)) { continue }
         let sym = l.c.b.uses.lookup(id) ?? l.c.b.of[id]
         if sym == check.NO_SYM || l.apart.contains(sym) || !l.declares_variable(a, at, sym) { continue }
@@ -31,6 +34,7 @@ priv fn Lower.declares_variable(l: Lower, a: syntax.Ast, at: u64, sym: u32) -> b
 /// What the variable at `id` is called, whether it stands there or is declared.
 pub fn Lower.name_at(l: Lower, a: syntax.Ast, id: u32) -> str {
     let own = if a.nodes[id].data is .Ident(text) { text.clone() } else { a.text(id) }
+    if l.apart.len() == 0 { return own }
     l.apart.lookup(l.c.b.uses.lookup(id) ?? l.c.b.of[id]) ?? own
 }
 
@@ -39,13 +43,24 @@ pub fn Lower.name_inside(l: Lower, name: str) -> str { l.words.lookup(name) ?? n
 
 /// `name` with `_` for each character that Luau does not take in a name.
 pub fn plain(name: str) -> str {
+    // Nearly every name is, and each temporary variable comes through here.
+    if is_all_plain(name) { return name.clone() }
     let out = ""
     for c in name.chars() {
-        let is_part = c < 128 && c != '$' && syntax.is_word_part(c.to_u8())
+        let is_part = c < 128 && is_plain_byte(c.to_u8())
         out.push(if is_part { std.text.from_utf8([c.to_u8()]) ?? "_" } else { "_" })
     }
     out
 }
+
+priv fn is_all_plain(name: str) -> bool {
+    for i in 0..name.len() {
+        if !is_plain_byte(name.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn is_plain_byte(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' }
 
 test "what Luau does not take in a name becomes a line" {
     assert plain("end") == "end" && plain("$$x") == "_x" && plain("a$$1") == "a_1" && plain("éx") == "_x" && plain("_G") == "_G"
