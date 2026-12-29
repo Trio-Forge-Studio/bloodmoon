@@ -7,6 +7,22 @@ declare global {
 	interface ReadonlyArray<T> {
 		at(this: ReadonlyArray<defined>, index: number): T | undefined;
 		slice(this: ReadonlyArray<defined>, start?: number, end?: number): Array<T>;
+		findLast(this: ReadonlyArray<defined>, test: (value: T, index: number, list: ReadonlyArray<T>) => boolean | undefined): T | undefined;
+		findLastIndex(this: ReadonlyArray<defined>, test: (value: T, index: number, list: ReadonlyArray<T>) => boolean | undefined): number;
+		lastIndexOf(this: ReadonlyArray<defined>, value: T): number;
+		lastIndexOf(this: ReadonlyArray<defined>, value: T, from: number): number;
+		toSorted(this: ReadonlyArray<defined>, compare?: (a: T, b: T) => number | boolean): Array<T>;
+		toReversed(this: ReadonlyArray<defined>): Array<T>;
+		toSpliced(this: ReadonlyArray<defined>, start: number): Array<T>;
+		toSpliced(this: ReadonlyArray<defined>, start: number, count: number, ...items: ReadonlyArray<T>): Array<T>;
+		with(this: ReadonlyArray<defined>, index: number, value: T): Array<T>;
+	}
+	interface Array<T> {
+		sort(this: Array<defined>, compare?: (a: T, b: T) => number): Array<T>;
+		splice(this: Array<defined>, start: number): Array<T>;
+		splice(this: Array<defined>, start: number, count: number, ...items: ReadonlyArray<T>): Array<T>;
+		reverse(this: Array<defined>): Array<T>;
+		fill(this: Array<defined>, value: T, start?: number, end?: number): Array<T>;
 	}
 }
 
@@ -87,4 +103,67 @@ export function lengths(values: number[], empty: number[]) {
 	print(maybe?.length, maybe?.at(0), maybe?.slice(1));
 	maybe = values;
 	print(maybe?.length, maybe?.at(0));
+}
+
+export function searched(values: number[]) {
+	const odd = (value: number) => value % 2 === 1;
+	print(values.findLast(odd), values.findLastIndex(odd), values.findLast(value => value > 9), values.findLastIndex(value => value > 9));
+	print(values.findLast((value, at, all) => at < all.size() - 1), [1, 2, 3].findLastIndex((value, at) => at === 1));
+	for (const value of [1, 2, 7, 9]) print(value, values.lastIndexOf(value));
+	for (const from of [-9, -2, -1, 0, 1, 1.5, -1.5, 9, 0 / 0, math.huge, -math.huge]) print(from, values.lastIndexOf(1, from));
+}
+
+// The function of a search that takes entries away: how many are visited is fixed at the start.
+export function shrinking() {
+	const values = [1, 2, 3, 4];
+	print(values.findLast(value => {
+		print("seen", value);
+		values.pop();
+		return false;
+	}), values.join(","));
+}
+
+export function copied(values: number[]) {
+	const before = values.join(",");
+	print(values.toReversed().join(","), values.toSorted().join(","), values.toSorted((a, b) => b - a).join(","));
+	print(values.toSpliced(1).join(","), values.toSpliced(-1, 1).join(","), values.toSpliced(1, 0, 7, 8).join(","));
+	print(values.toSpliced(0, 99).join(","), values.toSpliced(1, -1, 5).join(","), values.join(",") === before);
+	const frozen: ReadonlyArray<number> = table.freeze([3, 1, 2]);
+	const sorted = frozen.toSorted();
+	sorted.push(4);
+	const reversed = frozen.toReversed();
+	reversed.push(0);
+	const spliced = frozen.toSpliced(0, 1);
+	spliced.push(9);
+	print(sorted.join(","), reversed.join(","), spliced.join(","), frozen.with(0, 5).join(","), frozen.join(","));
+	for (const at of [0, 2, -1, -3, 1.5, -0.5, 0 / 0]) print(at, frozen.with(at, 8).join(","));
+}
+
+export function changed() {
+	const of = () => [1, 2, 3, 4, 5];
+	for (const [start, count] of [[1, 1], [-1, 1], [0, 99], [2, 0], [9, 1], [-9, 2], [1, -1], [1.5, 1.5]]) {
+		const values = of();
+		const taken = values.splice(start, count);
+		print(start, count, taken.join(","), values.join(","));
+		const more = of();
+		print(more.splice(start, count, 6).join(","), more.join(","));
+		const longer = of();
+		print(longer.splice(start, count, 6, 7, 8).join(","), longer.join(","));
+	}
+	for (const start of [0, 1, -2, 5, 9]) {
+		const values = of();
+		print(start, values.splice(start).join(","), values.join(","));
+	}
+	const turned = of();
+	print(turned.reverse() === turned, turned.join(","), turned.reverse().join(","), [1, 2].reverse().join(","));
+	const empty: number[] = [];
+	print(empty.reverse().size(), empty.splice(0).size(), empty.toReversed().size());
+	print(of().fill(0).join(","), of().fill(0, 2).join(","), of().fill(0, -2).join(","), of().fill(0, 1, -1).join(","), of().fill(0, 3, 1).join(","));
+}
+
+export function ordered(values: number[]) {
+	const by = (a: number, b: number) => (a % 10) - (b % 10);
+	print(values.toSorted(by).join(","));
+	print(values.sort(by).join(","), values.join(","));
+	print(values.toSorted((a, b) => a > b).join(","));
 }

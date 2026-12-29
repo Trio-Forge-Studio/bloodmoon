@@ -30,7 +30,9 @@ pub fn Lower.newer_test(l: Lower) -> Option<luau.Stmt> {
 /// `list.at(index)`, which counts from 0, and from the end below that. A number that is written out is worked out here.
 pub fn Lower.list_at(mut l: Lower, a: syntax.Ast, id: u32, move list: luau.Expr, mut args: Vec<luau.Expr>) -> luau.Expr {
     let written = luau.literal_value(args[0])
-    if written is .None && a.nodes[id].data is .Call { args: given, .. } && given.len() > 0 { written = number_in(a, given[0]) }
+    if written is .None {
+        if a.nodes[id].data is .Call { args: given, .. } && given.len() > 0 { written = number_in(a, given[0]) }
+    }
     if written is .Some(n) && n > 0.0 - ENDLESS && n < ENDLESS {
         // What is not whole is cut off.
         let whole = n.to_i64()
@@ -40,6 +42,27 @@ pub fn Lower.list_at(mut l: Lower, a: syntax.Ast, id: u32, move list: luau.Expr,
         return luau.index(move list, luau.offset(count, whole + 1))
     }
     luau.call(l.newer(id, "at"), [move list, luau.take(mut args[0])])
+}
+
+/// Hands `TS.sort` a function that says `true` for what comes before, when the one in `args`, of the call `id`, may
+/// say it by a number, as JavaScript's do.
+pub fn Lower.compared(mut l: Lower, a: syntax.Ast, id: u32, mut args: Vec<luau.Expr>) {
+    if args.len() == 0 || args[0] is .Nil { return }
+    let .Call { args: given, .. } = a.nodes[id].data else { return }
+    if given.len() == 0 { return }
+    // What a `...` hands on is asked at runtime.
+    if !(a.nodes[given[0]].data is .Spread(_)) && !l.says_numbers(a, l.type_of(a, given[0])) { return }
+    let compare = luau.take(mut args[0])
+    args[0] = luau.call(l.newer(id, "before"), [move compare])
+}
+
+priv fn Lower.says_numbers(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    for part in l.bounded_parts(l.c.non_null(ty)) {
+        for sig in l.c.calls_of(a, part) {
+            if l.maybe(l.c.ret_of(a, sig), .Num) { return true }
+        }
+    }
+    false
 }
 
 /// What a read of `length` is.
