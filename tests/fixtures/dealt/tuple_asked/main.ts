@@ -1,4 +1,4 @@
-import { all, all_packaged, bounded, each, every, first, first_packaged, read, read_packaged, Reader } from "./asks";
+import { all, all_packaged, bounded, chosen, chosen_later, each, every, first, first_packaged, further, read, read_packaged, Reader } from "./asks";
 
 // Each is `unknown` here, so that no expression has one of the types.
 function values(from: unknown) {
@@ -25,3 +25,4 @@ print(spread(each));
 print(spread(every));
 print(spread(all_packaged));
 print(one(first), one(first_packaged));
+print(values(further), values(chosen), values(chosen_later));

@@ -30,3 +30,13 @@ export function first_packaged(from: IterableFunction<packaged.Taken>) {
 	const [one] = from;
 	return one[1];
 }
+
+export function further(): packaged.Further {
+	return held;
+}
+export function chosen(): packaged.Of<"a"> {
+	return held;
+}
+export function chosen_later<T extends string>(): packaged.OfLate<T> {
+	return held;
+}
