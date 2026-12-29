@@ -603,4 +603,41 @@ return nil]]
 	help.same(done.tests[3].failures[1].message, "not saved")
 end
 
+tests["utf8.graphemes works in a spec, and the normalizations are absent"] = function()
+	local files = table.clone(JEST)
+	files["out/a.spec.luau"] = TOP .. [[
+jest.it("cuts", function()
+	local found = {}
+	for first, last in utf8.graphemes("e\u{301}\u{1F1E9}\u{1F1EA}x") do
+		table.insert(found, first .. "-" .. last)
+	end
+	print(table.concat(found, " "))
+end)
+jest.it("needs a text", function()
+	utf8.graphemes()
+end)
+jest.it("is told of a wrong place", function()
+	utf8.graphemes("abc", 0)
+end)
+jest.it("does not know the normal forms", function()
+	utf8.nfcnormalize("a")
+end)
+return nil]]
+	local done = run(files, { "out/a.spec.luau" }).a
+	help.same(message(done), "none")
+	help.same(done.tests[1].failures[1], nil)
+	help.same(done.tests[1].output[1].text, "1-3 4-11 12-12")
+	for at, wanted in
+		{
+			[2] = "missing argument #1 to 'graphemes' (string expected)",
+			[3] = "invalid argument #2 to 'graphemes' (initial position out of string)",
+			[4] = "utf8.nfcnormalize does not exist in bloodmoon test",
+		}
+	do
+		assert(string.find(done.tests[at].failures[1].message, wanted, 1, true), done.tests[at].failures[1].message)
+		-- The place is the spec's own line.
+		assert(string.find(done.tests[at].failures[1].message, "a.spec:%d+: "), done.tests[at].failures[1].message)
+	end
+end
+
 return tests
