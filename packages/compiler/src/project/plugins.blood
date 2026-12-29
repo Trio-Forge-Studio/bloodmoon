@@ -1,0 +1,71 @@
+namespace project
+
+// The `plugins` of a `tsconfig.json`. Bloodmoon runs no transformer: what the three that it once had built in did is
+// in the language or in the package `bloodmoon`, or is gone.
+
+const FLAMEWORK: str = "rbxts-transformer-flamework"
+const DEBUG: str = "rbxts-transform-debug"
+const ENV: str = "rbxts-transform-env"
+
+/// Where to read what to write now.
+const GUIDE: str = "`bloodmoon docs transformers` says what to write instead."
+
+/// Whether `name` was built in, so that it needs no package to be asked for.
+priv fn was_ours(name: str) -> bool { name == FLAMEWORK || name == DEBUG || name == ENV }
+
+/// The plugins that name a transformer.
+pub fn transformers_in(plugins: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for i in 0..plugins.len() {
+        let .Some(plugin) = plugins.at_view(i) else { continue }
+        if plugin.get_view("transform") is .Some(name) && name.as_str() is .Some(text) && text != "" { out.push(plugin.to_owned()) }
+    }
+    out
+}
+
+priv fn name_of(t: std.json.Value) -> str {
+    let .Some(name) = t.get_view("transform") else { return "" }
+    name.as_str() ?? ""
+}
+
+/// Warns of the transformers that are not installed, which roblox-ts goes on without.
+/// Those that were part of Bloodmoon need not be.
+pub fn Config.drop_missing_transformers(mut c: Config) needs { std.sys.Fs } {
+    let kept: Vec<std.json.Value> = []
+    for t in c.transformers {
+        let name = name_of(t)
+        if was_ours(name) || is_installed(c.dir, name) {
+            kept.push(t.clone())
+        } else {
+            c.notes.push("${rbxts.transformer_not_found(name, c.dir)}\n")
+        }
+    }
+    c.transformers = move kept
+}
+
+/// Whether code in `dir` can reach the script or package `name`.
+priv fn is_installed(dir: str, name: str) -> bool needs { std.sys.Fs } {
+    if name.starts_with(".") || name.starts_with("/") || name.contains(":") {
+        let at = rojo.join(dir, name)
+        return rojo.is_dir(at) || rojo.is_file(at) || rojo.is_file("$at.js")
+    }
+    let parts = name.split("/")
+    let package = if name.starts_with("@") && parts.len() > 1 { "${parts[0]}/${parts[1]}" } else { parts[0].clone() }
+    let at = dir.clone()
+    loop {
+        if rojo.is_dir(rojo.join(at, "node_modules/$package")) { return true }
+        let up = rojo.parent(at)
+        if up == at || up == "." { return false }
+        at = up
+    }
+}
+
+/// Why the project cannot be built with its transformers.
+pub fn refused_transformers(c: Config) -> Vec<str> {
+    [match name_of(t) {
+        "rbxts-transformer-flamework" => "Bloodmoon does not run Flamework's transformer any more: take \"$FLAMEWORK\" out of `plugins`. $GUIDE"
+        "rbxts-transform-debug" => "Bloodmoon does not run \"$DEBUG\" any more: take it out of `plugins`. For `$$print` and `$$warn` there are `printHere` and `warnHere` of \"bloodmoon\". $GUIDE"
+        "rbxts-transform-env" => "Bloodmoon does not run \"$ENV\" any more: take it out of `plugins`. For `$$env` and `$$NODE_ENV` there is `buildValue` of \"bloodmoon\". $GUIDE"
+        _ => "Bloodmoon does not run transformers: take \"${name_of(t)}\" out of `plugins`. $GUIDE"
+    } for t in c.transformers]
+}
