@@ -336,6 +336,9 @@ pub struct Types {
     /// What the types of enum members are shown as.
     pub member_names: Vec<str> = []
     pub kinds: Vec<Kind>
+    /// How many there may be of them, and whether more were asked for. See `generics/most_types.blood`.
+    pub end: u64 = std.u64.MAX
+    pub is_full: bool = false
     pub shapes: Vec<Shape>
     pub sigs: Vec<Sig>
     /// What signatures refer to by its place. The first of `used` is empty, and the first of `cuts` stands for none.
@@ -465,6 +468,10 @@ pub fn Types.new() -> Types {
 }
 
 priv fn Types.add(mut t: Types, move kind: Kind) -> u32 {
+    if t.kinds.len() >= t.end {
+        t.is_full = true
+        return ERROR
+    }
     t.kinds.push(move kind)
     (t.kinds.len() - 1).to_u32()
 }
@@ -569,11 +576,12 @@ pub fn Types.free_param(mut t: Types, sym: u32, name: str, bound: Option<u32>, a
     // What a member that is not read yet has in it nobody can say, such as `f.held = 1` gives a function, or a getter an object: asked for
     // this alone, `mentions` finds those. A name that is made of `args` themselves is in none of theirs.
     if t.sig_mentions(sig, [SURELY]) || args.any({ x => t.mentions(x, [SURELY]) }) { for x in args { key.push("$x/") } }
+    let turn: u64 = 0
     loop {
-        let found = t.intern(key.clone(), .Param { sym, name: name.clone(), bound: bound_by(bound) })
+        let found = t.intern(if turn == 0 { key.clone() } else { "$key:$turn" }, .Param { sym, name: name.clone(), bound: bound_by(bound) })
         let asked: Vec<u32> = [found, SURELY, AS_READ]
         if !t.sig_mentions(sig, asked) && !args.any({ x => t.mentions(x, asked) }) { return found }
-        key.push("/")
+        turn += 1
     }
 }
 

@@ -1,0 +1,61 @@
+namespace check
+
+// A statement for which types are made without end. TypeScript counts what it replaces in types and gives up; what goes on without that
+// is counted here by the types that come of it, and ends in the same error.
+
+/// How many types one statement may make. Of 126 public projects the statement with the most makes 158,503, and the next one 79,798.
+///
+/// A type that is there already is not made again, so how many a statement makes hangs on what was checked before it. Which way that
+/// leans is settled so that a program is refused, or taken, whichever files share a checker: one checker decides, that goes through all
+/// files in their order. Several at once stop at half, long before, and then that one checks the program again. So near the limit the
+/// program is taken, and one that goes on without end is refused, however its files were dealt.
+const MOST_TYPES: u64 = 2000000
+
+pub struct TypeCount {
+    /// How many types a statement may make here.
+    most: u64 = MOST_TYPES
+    /// The statement that began last, and how many errors there were.
+    last: u32 = 0
+    told: u64 = 0
+    /// The statement that came to more, once there is one. Nothing is checked after it.
+    pub at: Option<u32> = .None
+}
+
+/// Has this checker be one of several, which do not decide.
+pub fn Checker.be_one_of_several(mut c: Checker) { c.limit.most = MOST_TYPES / 2 }
+
+/// Begins with the statement `id`. Answers whether there is no use in that, as one before it had no end.
+pub fn Checker.is_over(mut c: Checker, id: u32) -> bool {
+    if c.t.is_full { return c.note_endless() }
+    c.limit.last = id
+    c.limit.told = c.diags.len()
+    c.t.end = c.t.kinds.len() + c.limit.most
+    false
+}
+
+@inline(never)
+fn Checker.note_endless(mut c: Checker) -> bool {
+    if c.limit.at is .None { c.limit.at = .Some(c.limit.last) }
+    true
+}
+
+/// Leaves of all errors those before the statement without an end and the one about it, when there is such a statement. What was
+/// made of types since then is nothing to go by.
+pub fn Checker.tell_endless(mut c: Checker) -> bool {
+    if !c.t.is_full { return false }
+    let _ = c.note_endless()
+    let at = c.limit.at ?? c.limit.last
+    c.diags.truncate(std.num.min(c.limit.told, c.diags.len()))
+    c.diags.push(endless_at(at))
+    c.diags.sort_by { x, y => x.node.cmp(y.node) }
+    true
+}
+
+/// No comment silences it: the types are not there that the rest of the program needs.
+fn endless_at(node: u32) -> Diag { Diag { node, code: 2589, text: "Type instantiation is excessively deep and possibly infinite.", is_final: true } }
+
+/// Lets this many more types be made for what is done next, such as the Luau of a file.
+pub fn Checker.count_from_here(mut c: Checker) { c.t.end = c.t.kinds.len() + MOST_TYPES }
+
+/// The error at `node` when what was done since then made more.
+pub fn Checker.endless_since(c: Checker, node: u32) -> Option<Diag> { if c.t.is_full { .Some(endless_at(node)) } else { .None } }
