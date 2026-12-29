@@ -39,9 +39,19 @@ do
 		library[name] = function() end
 	end
 	LANGUAGE.debug = table.freeze(library)
-	-- These need the tables of Unicode, which Luau does not have.
 	library = table.clone(utf8)
-	for _, name in { "graphemes", "nfcnormalize", "nfdnormalize" } do
+	-- Its tables of Unicode are loaded when a spec first asks, so that the others pay nothing.
+	local graphemes: any = nil
+	library.graphemes = function(...)
+		if select("#", ...) == 0 then
+			error("missing argument #1 to 'graphemes' (string expected)", 2)
+		end
+		graphemes = graphemes or require("./graphemes")
+		local text, i, j = ...
+		return graphemes(text, i, j, 2)
+	end
+	-- These need more tables of Unicode, which Luau does not have.
+	for _, name in { "nfcnormalize", "nfdnormalize" } do
 		library[name] = function()
 			missing.raise(`utf8.{name}`, nil, 2)
 		end

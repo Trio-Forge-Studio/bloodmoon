@@ -65,6 +65,7 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `game:BindToClose` | stand-in | Takes a function and never calls it: no place closes here |
 | Interface classes | stand-in | Properties only. `FontSize` sets `TextSize`; between two sizes it is the next one up, as in Studio. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
 | Physics, `Raycast`, `GetPartsInPart`, `PathfindingService`, `Humanoid:MoveTo` | absent | |
+| `utf8.graphemes` | nearly real | All the rules of Unicode's Annex 29 (GB3 to GB999) with the data of Unicode 15.1.0; which version Roblox has is not known. Raise: a string that is not UTF-8, a place inside a character, a place that cuts a cluster in two, and a place outside the string, as `utf8.len` does. `utf8.nfcnormalize`, `utf8.nfdnormalize` absent |
 | `print`, `warn` | real | Go to the host; `typeof` and `type` know the stand-ins |
 
 ## The clock

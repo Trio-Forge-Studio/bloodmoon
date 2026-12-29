@@ -1,0 +1,154 @@
+namespace lower
+
+// The six words of `bloodmoon/ui` for how an element looks: `padding="12 20"` is a `UIPadding` in it, `corner="8"` a `UICorner`,
+// `stroke={gold}` a `UIStroke`, and `column="12"`, `row="8"` and `grid="80 80"` are a layout. What Roblox has begins with a capital, so
+// none of them can be a property.
+
+/// Whether `name` is one of the words.
+pub fn is_element_word(name: str) -> bool { name is "padding" | "corner" | "stroke" | "column" | "row" | "grid" }
+
+/// Writes what the attribute `name` of the element `made` stands for. `value` is what it is given.
+pub fn Lower.element_word(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, made: luau.Expr, name: str, value: u32) {
+    let at = a.skip_down(given_in(a, value))
+    if is_nothing(a, at) { return }
+    if name is "padding" | "grid" {
+        // Their strings have to be written out, so each of several is made in its place.
+        if a.nodes[at].data is .Cond { cond, yes, no } { return l.word_if(a, mut out, made, name, cond, yes, .Some(no)) }
+        if a.nodes[at].data is .Binary { op: .And, left, right } { return l.word_if(a, mut out, made, name, left, right, .None) }
+    }
+    match name {
+        "padding" => l.element_padding(a, mut out, made, value)
+        "grid" => l.element_grid(a, mut out, made, value)
+        "stroke" => l.element_stroke(a, mut out, made, value)
+        _ => l.element_length(a, mut out, made, name, value)
+    }
+}
+
+/// Whether `undefined` is written at `id`.
+pub fn is_nothing(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Ident(name) && name == "undefined" }
+
+/// The word with what `yes` gives where `cond` holds, else with what `no` gives.
+priv fn Lower.word_if(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, made: luau.Expr, name: str, cond: u32, yes: u32, no: Option<u32>) {
+    let test_value = l.expr(a, mut out, cond)
+    let holds = l.truthy(a, mut out, move test_value, cond)
+    let first: Vec<luau.Stmt> = []
+    let second: Vec<luau.Stmt> = []
+    l.element_word(a, mut first, made, name, yes)
+    if no is .Some(other) { l.element_word(a, mut second, made, name, other) }
+    out.push(.If { cond: move holds, yes: move first, no: move second, chained: false })
+}
+
+/// `local _uicorner = Instance.new("UICorner")` in a block of its own, with `lines` as properties, and at last its parent. When `held` may
+/// be nothing, all of it only runs if there is something.
+priv fn Lower.add_part(mut l: Lower, mut out: Vec<luau.Stmt>, made: luau.Expr, class: str, move before: Vec<luau.Stmt>, move lines: Vec<(str, luau.Expr)>, held: Option<luau.Expr>) {
+    let part = l.temp(std.text.lower(class))
+    before.push(.Local { names: [part.clone()], values: [luau.lib_call("Instance", "new", [luau.string(class)])] })
+    for (name, value) in studio_values(class) { before.push(.Assign { target: luau.prop(part.clone(), name), op: "=", value: value.clone() }) }
+    for (name, value) in lines { before.push(.Assign { target: luau.prop(part.clone(), name), op: "=", value: value.clone() }) }
+    before.push(.Assign { target: luau.prop(part.clone(), "Parent"), op: "=", value: made.clone() })
+    if l.elements.gives_part { before.push(.Return([move part])) }
+    out.push(if held is .Some(value) { luau.Stmt.If { cond: luau.binary(value.clone(), "~=", .Nil), yes: move before, no: [], chained: false } } else { .Do { body: move before } })
+}
+
+/// A word that takes one length: `corner`, `column` and `row`.
+priv fn Lower.element_length(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, made: luau.Expr, name: str, value: u32) {
+    let before: Vec<luau.Stmt> = []
+    l.note_strings(a, value, .Length)
+    let length = l.element_value(a, mut before, value)
+    let may_miss = l.maybe(l.type_of(a, given_in(a, value)), .Undefined)
+    if may_miss {
+        // What says whether there is one runs in any case.
+        out.append_move(std.mem.take(mut before))
+        if !length.is_id() { length = l.keep(mut out, move length, name) }
+    }
+    let held: Option<luau.Expr> = if may_miss { .Some(length.clone()) } else { .None }
+    if name == "corner" { return l.add_part(mut out, made, "UICorner", move before, [("CornerRadius", move length)], held) }
+    let direction = luau.prop(luau.prop(luau.name("Enum"), "FillDirection"), if name == "row" { "Horizontal" } else { "Vertical" })
+    l.add_part(mut out, made, "UIListLayout", move before, [("FillDirection", move direction), ("Padding", move length)], held)
+}
+
+const PADDING_HELP: str = "`padding` takes one length for all sides, as in `12`, two for top and bottom and for the sides, as in `12 20`, or four for top, right, bottom and left. The string has to be written in the attribute"
+
+priv fn Lower.element_padding(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, made: luau.Expr, value: u32) {
+    let before: Vec<luau.Stmt> = []
+    let lengths = l.element_lengths(a, mut before, value)
+    let sides: Vec<luau.Expr> = []
+    if lengths is .Some(all) { sides = [x.udim() for x in all] }
+    if !(sides.len() is 1 | 2 | 4) { return l.report(value, PADDING_HELP) }
+    if sides.len() < 4 {
+        // Each of them goes to more than one side.
+        for i in 0..sides.len() { sides[i] = l.keep(mut before, luau.take(mut sides[i]), "padding") }
+    }
+    let n = sides.len()
+    let lines: Vec<(str, luau.Expr)> = [("PaddingTop", sides[0].clone()), ("PaddingRight", sides[1 % n].clone()), ("PaddingBottom", sides[2 % n].clone()), ("PaddingLeft", sides[3 % n].clone())]
+    l.add_part(mut out, made, "UIPadding", move before, move lines, .None)
+}
+
+const GRID_HELP: str = "`grid` takes the width and the height of a cell, as in `80 80`, and after them the space between cells if there is any, as in `80 80 8`. The string has to be written in the attribute"
+
+priv fn Lower.element_grid(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, made: luau.Expr, value: u32) {
+    let before: Vec<luau.Stmt> = []
+    let lengths = l.element_lengths(a, mut before, value)
+    let lines: Vec<(str, luau.Expr)> = []
+    if lengths is .Some(all) && all.len() is 2 | 3 {
+        // The space goes to both directions, so it is worked out once, after the cell.
+        let cell = all[0].udim2(all[1])
+        if all.len() == 3 { cell = l.keep_if_complex(mut before, move cell, "cell") }
+        lines.push(("CellSize", move cell))
+        // Roblox begins with 5 pixels.
+        let gap = if all.len() == 3 { l.keep_length(mut before, all[2].clone(), "gap") } else { Length {} }
+        lines.push(("CellPadding", gap.udim2(gap)))
+    }
+    if lines.len() == 0 { return l.report(value, GRID_HELP) }
+    l.add_part(mut out, made, "UIGridLayout", move before, move lines, .None)
+}
+
+/// `stroke={gold}`, or `stroke={{ color: gold, thickness: 2, transparency: 0.5 }}`.
+priv fn Lower.element_stroke(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, made: luau.Expr, value: u32) {
+    let before: Vec<luau.Stmt> = []
+    // On a text, Roblox would draw it around the letters.
+    let lines: Vec<(str, luau.Expr)> = [("ApplyStrokeMode", luau.prop(luau.prop(luau.name("Enum"), "ApplyStrokeMode"), "Border"))]
+    let given = a.skip_down(given_in(a, value))
+    if a.nodes[given].data is .Object(props) {
+        let items: Vec<Operand> = []
+        let names: Vec<str> = []
+        for p in props {
+            let (key, own) = match a.nodes[p].data {
+                .Prop { key, value: own } => (key, own)
+                .Short(name) => (name, name)
+                _ => { return l.report(p, "Write `color`, `thickness` and `transparency` one by one here") }
+            }
+            let name = match a.nodes[key].data {
+                .Ident(name) => name.clone()
+                .Str(raw) => syntax.cooked(raw)
+                _ => ""
+            }
+            if !(name is "color" | "thickness" | "transparency") { return l.report(key, "Only `color`, `thickness` and `transparency` can stand here, written out") }
+            if name == "color" { l.note_strings(a, own, .Color) }
+            if l.maybe(l.type_of(a, own), .Undefined) { return l.report(own, "Bloodmoon does not support `undefined` in a `stroke` yet") }
+            let first: Vec<luau.Stmt> = []
+            let held = l.expr(a, mut first, own)
+            items.push(Operand { expr: move held, before: move first })
+            names.push(if name == "color" { "Color" } else if name == "thickness" { "Thickness" } else { "Transparency" })
+        }
+        let values = l.ordered(mut before, move items)
+        for i in 0..names.len() { lines.push((names[i].clone(), luau.take(mut values[i]))) }
+        return l.add_part(mut out, made, "UIStroke", move before, move lines, .None)
+    }
+    let ty = l.type_of(a, given)
+    if l.bounded_parts(ty).any({ p => !l.c.is_nullish(p) && !l.c.t.is_stringy(p) && !l.is_color(p) }) {
+        return l.report(value, "Write the object with `color` and `thickness` in the attribute")
+    }
+    l.note_strings(a, value, .Color)
+    let color = l.element_value(a, mut before, value)
+    let held: Option<luau.Expr> = .None
+    if l.maybe(ty, .Undefined) {
+        out.append_move(std.mem.take(mut before))
+        if !color.is_id() { color = l.keep(mut out, move color, "stroke") }
+        held = .Some(color.clone())
+    }
+    lines.push(("Color", move color))
+    l.add_part(mut out, made, "UIStroke", move before, move lines, held)
+}
+
+priv fn Lower.is_color(l: Lower, part: u32) -> bool { l.c.t.kinds[part] is .Ref { sym, .. } && l.c.b.syms[sym].lib && l.c.b.syms[sym].name == "Color3" }

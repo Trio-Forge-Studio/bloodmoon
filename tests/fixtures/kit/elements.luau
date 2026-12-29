@@ -1,4 +1,6 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
+local jsx_runtime = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "bloodmoon", "ui", "jsx-runtime")
 -- Elements of `bloodmoon/ui`: each becomes the lines that make the instance. `fire` is of the Roblox that `run.mjs` runs this in.
 local function one()
 	local _frame = Instance.new("Frame")
@@ -110,15 +112,36 @@ local _exp_1 = say("before", 1)
 local _frame_1 = Instance.new("Frame")
 _frame_1.BackgroundColor3 = Color3.new(1, 1, 1)
 _frame_1.BorderSizePixel = 0
-_frame_1.Name = say("name", "a")
-_frame_1.Visible = say("visible", false)
+local _name
+jsx_runtime.follow(function()
+	local _value = say("name", "a")
+	if _value ~= _name then
+		_frame_1.Name = _value
+		_name = _value
+	end
+end)
+local _visible
+jsx_runtime.follow(function()
+	local _value = say("visible", false)
+	if _value ~= _visible then
+		_frame_1.Visible = _value
+		_visible = _value
+	end
+end)
 do
 	local _textlabel_2 = Instance.new("TextLabel")
 	_textlabel_2.BackgroundColor3 = Color3.new(1, 1, 1)
 	_textlabel_2.BorderSizePixel = 0
 	_textlabel_2.Font = Enum.Font.SourceSans
 	_textlabel_2.TextColor3 = Color3.new(0, 0, 0)
-	_textlabel_2.Text = say("first", "b")
+	local _text
+	jsx_runtime.follow(function()
+		local _value = say("first", "b")
+		if _value ~= _text then
+			_textlabel_2.Text = _value
+			_text = _value
+		end
+	end)
 	_textlabel_2.Parent = _frame_1
 end
 do
@@ -127,7 +150,14 @@ do
 	_textlabel_2.BorderSizePixel = 0
 	_textlabel_2.Font = Enum.Font.SourceSans
 	_textlabel_2.TextColor3 = Color3.new(0, 0, 0)
-	_textlabel_2.Text = say("second", "c")
+	local _text
+	jsx_runtime.follow(function()
+		local _value = say("second", "c")
+		if _value ~= _text then
+			_textlabel_2.Text = _value
+			_text = _value
+		end
+	end)
 	_textlabel_2.Parent = _frame_1
 end
 local pair = { _exp_1, _frame_1, say("after", 2) }
@@ -166,7 +196,14 @@ _textbutton.BorderSizePixel = 0
 _textbutton.Font = Enum.Font.SourceSans
 _textbutton.TextColor3 = Color3.new(0, 0, 0)
 local _Activated = step
-_textbutton.Text = say("text", "Buy")
+local _text
+jsx_runtime.follow(function()
+	local _value = say("text", "Buy")
+	if _value ~= _text then
+		_textbutton.Text = _value
+		_text = _value
+	end
+end)
 _textbutton.Activated:Connect(_Activated)
 _textbutton.MouseEnter:Connect(function(x, y)
 	count += x * y
