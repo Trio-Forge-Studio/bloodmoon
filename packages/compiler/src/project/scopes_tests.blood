@@ -1,0 +1,77 @@
+namespace project
+
+/// A game whose `view.ts` imports `@rbxts/view`, which needs `@rbxts-js/view`. Its Rojo project has `more` beside `@rbxts`.
+priv fn lay_scopes(more: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    lay_game()?
+    let modules = "\"node_modules\": { \"$$className\": \"Folder\", \"@rbxts\": { \"$$path\": \"node_modules/@rbxts\" }$more }"
+    write_at("default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\", $modules }, \"TS\": { \"$$path\": \"out\" } } } }")?
+    lay_package("@rbxts/view", "{ \"main\": \"src/init.lua\", \"types\": \"src/index.d.ts\", \"dependencies\": { \"@rbxts-js/view\": \"^1\" } }", "return require(script.Parent.Parent:WaitForChild(\"@rbxts-js\").view)\n")?
+    lay_package("@rbxts-js/view", "{ \"main\": \"src/init.lua\", \"dependencies\": { \"@rbxts-js/shared\": \"^1\" } }", "return require(script.Parent.shared)\n")?
+    lay_package("@rbxts-js/shared", "{ \"main\": \"src/init.lua\" }", "return {}\n")?
+    write_at("src/view.ts", "import { view } from \"@rbxts/view\";\nexport const twice = view * 2;\n")?
+}
+
+priv fn lay_package(name: str, about: str, code: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_at("node_modules/$name/package.json", about)?
+    write_at("node_modules/$name/src/init.lua", code)?
+    write_at("node_modules/$name/src/index.d.ts", "export declare const view: number;\n")?
+}
+
+/// What a build of that game says, and the same again when nothing changed.
+priv fn said_twice() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let held = Held { given: .Some(syntax.Ast.new()), is_kept: true }
+    let first = build_with(command(["-p", HOME.clone()], "/work")?, mut held)?.show(.Plain)
+    let second = build_with(command(["-p", HOME.clone()], "/work")?, mut held)?.show(.Plain)
+    assert first == second
+    first
+}
+
+test "a scope that a package needs and the Rojo project leaves out is a warning" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_scopes("")?
+        let line = "warning bloodmoon: @rbxts/view needs @rbxts-js in the game, and default.project.json leaves it out: Roblox would wait for it forever. Add this beside \"@rbxts\": \"@rbxts-js\": { \"$$path\": \"node_modules/@rbxts-js\" }"
+        assert said_twice()? == line
+        // The line that it gives is the one that is missing.
+        lay_scopes(", \"@rbxts-js\": { \"$$path\": \"node_modules/@rbxts-js\" }")?
+        assert said_twice()? == ""
+    }
+}
+
+test "the scope is looked for by where its folder is, and not by its name" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_scopes(", \"js\": { \"@rbxts-js\": { \"$$className\": \"Folder\", \"view\": { \"$$path\": \"node_modules/@rbxts-js/view\" } } }")?
+        assert said_twice()? == ""
+        lay_scopes(", \"@rbxts-js\": { \"$$className\": \"Folder\" }")?
+        assert said_twice()?.contains("@rbxts/view needs @rbxts-js")
+    }
+}
+
+test "a scope is no warning when nothing in the game asks for it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        // No file imports the package.
+        lay_scopes("")?
+        write_at("src/view.ts", "export const twice = 2;\n")?
+        assert said_twice()? == ""
+        // The package only has the types of the other.
+        lay_scopes("")?
+        write_at("node_modules/@rbxts/view/src/init.lua", "return { view = 1 }\n")?
+        assert said_twice()? == ""
+        // The other has no Luau.
+        lay_scopes("")?
+        std.sys.Fs.remove("$HOME/node_modules/@rbxts-js/view/src/init.lua")?
+        assert said_twice()? == ""
+        // The package has its own copy, which is mounted with it.
+        lay_scopes("")?
+        write_at("node_modules/@rbxts/view/node_modules/@rbxts-js/view/package.json", "{}")?
+        assert said_twice()? == ""
+    }
+}
+
+test "a scope that is only needed by a package of a package is a warning too" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_scopes("")?
+        lay_package("@rbxts/window", "{ \"main\": \"src/init.lua\", \"types\": \"src/index.d.ts\", \"dependencies\": { \"@rbxts/view\": \"^1\" } }", "return require(script.Parent.view)\n")?
+        write_at("src/view.ts", "import { view } from \"@rbxts/window\";\nexport const twice = view * 2;\n")?
+        assert said_twice()?.starts_with("warning bloodmoon: @rbxts/view needs @rbxts-js")
+    }
+}

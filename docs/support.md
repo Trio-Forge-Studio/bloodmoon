@@ -343,6 +343,10 @@ bloodmoon --traces             # also write what leads errors in the game back t
 bloodmoon --version            # its own version, and that of the roblox-ts it matches
 ```
 
+A build warns when a package that the code imports, or one that it needs itself, asks for another scope in its Luau, and no `$path` of the Rojo
+project covers that scope: `@rbxts/react` without `@rbxts-js`. In Roblox it would wait for that folder forever. Nothing is said of a project that is built as a package:
+who uses it has the Rojo project.
+
 It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
 `--type`, `--rojo`, `-i`/`--includePath`, `--noInclude`, `--luau`, `--verbose`,
 `--writeOnlyChanged`, `--writeTransformedFiles`, `--logTruthyChanges`, `--optimizedLoops` and
