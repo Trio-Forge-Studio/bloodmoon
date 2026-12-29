@@ -300,6 +300,48 @@ const library = {
 	),
 };
 
+// What the type of a method hangs on is asked of its declaration too, and which of two unions of such methods come first tells it.
+const LAST =
+	"type All<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;\ntype Last<U> = All<U extends unknown ? () => U : never> extends () => infer L ? L : never;\n";
+const makers = [
+	["an arrow", "shown", it => `export const shown = <T, U>() ${it}`],
+	["an arrow that another one returns", "shown()", it => `export const shown = () => <T, U>() ${it}`],
+	["an arrow of an object", "shown.of", it => `export const shown = { of: <T, U>() ${it} };`],
+	["a field that is an arrow", "new shown().of", it => `export class shown { of = <T, U>() ${it}; }`],
+].map(([title, made, from]) => ({
+	title: `a method that ${title} makes`,
+	passes: "export {};\n",
+	asks: `import { shown } from "./shown";\n${LAST}const b = ${made}<boolean, string>();\nconst a = ${made}<string, number>();\nconst it = undefined! as ReturnType<Last<typeof a.m | typeof b.m>>;\nexport const asked = it ? 1 : 2;\n`,
+	texts: ["=> ({ m(v: U): U { return v; } })", "=> { return ({ m(v: U): U { return v; } }); }", "=> { return { m(v: U): U { return v; } }; }", "=> { print(1); return ({ m(v: U): U { return v; } }); }", "=> ({ m(v: U) { return v; } })", "=> { return ({ m(v: U) { return v; } }); }"].map(
+		it => `${from(it)}\n`,
+	),
+}));
+
+// A type that is written out names one of the body around it.
+const inner = [
+	["what an arrow returns", "return <T>(): Drop<H<T>> => 1;", "shown()<true>()"],
+	["what a method returns", "return { m<T>(): Drop<H<T>> { return 1; } };", "shown().m<true>()"],
+].map(([title, body, asked]) => ({
+	title: `a type of the body in ${title}`,
+	passes: "export {};\n",
+	asks: `import { shown } from "./shown";\nexport const asked = ${asked} ? 1 : 2;\n`,
+	texts: ["number", "T extends true ? LuaTuple<[number]> : number", "T extends true ? string : number", "LuaTuple<[number]>"].flatMap(type =>
+		["", "print(1); "].map(before => `type Drop<X> = number;\nexport function shown() { type H<T> = ${type}; ${before}${body} }\n`),
+	),
+}));
+
+// The first try takes the file for one that shows the same, and sees what this one shows by a test that another file's function ends.
+const again = [
+	{
+		title: "a face of a try that was given up",
+		passes: "export {};\ndeclare global {\n\tlet level: number | string;\n}\n",
+		asks: 'import { shown } from "./shown";\nexport function reset() { shown(() => { level = 0; }); }\nexport const asked: ReturnType<typeof shown> = 1;\n',
+		texts: ["it", '""', "0"].flatMap(gives =>
+			[0, 1, 2].map(n => `export function shown(change: () => void) {\n\tconst ok = typeIs(level, "string");\n\tchange();\n\tconst it = ok ? level : "";\n\tprint(${n});\n\treturn ${gives};\n}\n`),
+		),
+	},
+];
+
 // A body stands wherever one can, gives one type or another, and the third file asks whether what comes of it holds.
 const HELPERS =
 	"declare function give<T>(it: () => T): T;\ndeclare function keep<T>(it: T): T;\ndeclare function base<T>(it: () => T): new () => { m(): T };\ndeclare function curried<S>(): <T>(it: () => T) => { m: T; of: S };\ndeclare function calls(it: () => unknown): number;\n";
@@ -392,7 +434,7 @@ const filesOf = kind => ({
 	}),
 });
 /** The kinds, by family. One with several kinds comes up to four times as often. */
-const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, masked, between, [library], places, privates].map(all => all.map(filesOf));
+const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, masked, between, makers, inner, again, [library], places, privates].map(all => all.map(filesOf));
 
 /**
  * Another text of the kind that `all` has, or one of any kind: what it is, and its files. What private members hang on is asked
