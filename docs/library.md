@@ -584,7 +584,7 @@ All numbers are little-endian, as Luau's `buffer` writes them. The `Save` from a
 | A union of objects with a tag, or of `string \| number` | 1, or 2 for more than 255, then the member | Its place among the tags in order, or among the names that `typeof` gives, from 1 |
 | `Vector3`, `Vector2`, `Color3` | 12, 8, 12 | As `f32`, which is what Roblox holds: they come back exactly |
 | `UDim`, `UDim2`, `NumberRange` | 8, 16, 8 | A scale as `f32`, an offset as `i32`; a `UDim2` has `X.Scale`, `X.Offset`, `Y.Scale`, `Y.Offset` |
-| `CFrame` | 24 | Six `f32`: X, Y and Z of the position, exactly, then those of the rotation as an axis, as long as the angle in radians, right to about a ten thousandth of a degree. Its size is always 1: one that is larger, or mirrored, comes back as an ordinary turn |
+| `CFrame` | 24 | Six `f32`: X, Y and Z of the position, exactly, then those of the rotation as an axis, as long as the angle in radians, right to about a hundred thousandth of a degree. Its size is always 1: one that is larger, or mirrored, comes back as an ordinary turn |
 | An item of an enum | 2, or 4 where Roblox has values above 65,535 | Its `Value` |
 | An object or a tuple | see below | |
 
