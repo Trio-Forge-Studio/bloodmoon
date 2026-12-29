@@ -122,13 +122,13 @@ declare function version(): string;
 /** Roblox's scheduler. */
 declare namespace task {
 	/** Runs a function or thread now, and goes on here once it ends or waits. */
-	function spawn<T extends unknown[]>(callback: (...values: T) => unknown, ...values: T): thread;
+	function spawn<T extends unknown[]>(callback: (...values: T) => void, ...values: T): thread;
 	function spawn(thread: thread, ...values: unknown[]): thread;
 	/** Runs a function or thread at the end of this round. */
-	function defer<T extends unknown[]>(callback: (...values: T) => unknown, ...values: T): thread;
+	function defer<T extends unknown[]>(callback: (...values: T) => void, ...values: T): thread;
 	function defer(thread: thread, ...values: unknown[]): thread;
 	/** Runs a function or thread after so many seconds. */
-	function delay<T extends unknown[]>(seconds: number, callback: (...values: T) => unknown, ...values: T): thread;
+	function delay<T extends unknown[]>(seconds: number, callback: (...values: T) => void, ...values: T): thread;
 	function delay(seconds: number, thread: thread, ...values: unknown[]): thread;
 	/** Waits for so many seconds, or a frame, and gives how long it was. @yields */
 	function wait(seconds?: number): number;
