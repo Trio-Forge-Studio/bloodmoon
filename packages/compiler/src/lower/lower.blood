@@ -989,6 +989,7 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
     l.check_overloads(a, func)
     // A cast around it says how it is called.
     if l.takes_self(a, func, l.type_of(a, func)) { out.push(luau.name("self")) }
+    l.declare_late_params(a, params, mut body)
     for p in params {
         let .Param { name, init, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This { continue }
@@ -1002,7 +1003,9 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
         if plain { l.check_name(a, name) }
         if rest {
             varargs = true
-            body.push(.Local { names: [id.clone()], values: [.Array([.VarArgs])] })
+            let all: luau.Expr = .Array([.VarArgs])
+            let is_there = plain && l.hoisted.contains(l.c.b.of[name])
+            body.push(if is_there { .Assign { target: id.clone(), op: "=", value: move all } } else { .Local { names: [id.clone()], values: [move all] } })
         } else {
             out.push(id.clone())
         }
@@ -1034,6 +1037,7 @@ pub fn Lower.function(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     if kind == syntax.FuncKind.Expr && name is .Some(n) { l.refuse(n, rbxts.NO_FUNCTION_EXPRESSION_NAME) }
     let code: Vec<luau.Stmt> = []
     let head = l.params(a, id, mut code)
+    let opening = code.len()
     if body is .Some(b) {
         if a.nodes[b].data is .Block(stmts) {
             code.append_move(l.statements(a, b, stmts))
@@ -1043,5 +1047,5 @@ pub fn Lower.function(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
             code.push(.Return(move values))
         }
     }
-    l.wrapped(a, id, move head, move code)
+    l.wrapped(a, id, move head, opening, move code)
 }
