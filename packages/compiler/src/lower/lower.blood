@@ -537,7 +537,7 @@ pub fn Lower.may_name_method(l: Lower, a: syntax.Ast, id: u32) -> bool {
     let up = a.parent(a.skip_up(id))
     match a.nodes[up].data {
         .Binary { .. } | .Assign { .. } | .Step { prefix: true, .. } => true
-        .Unary { op, .. } => op is .Not | .Minus | .Plus | .BitNot
+        .Unary { op, .. } => op is .Not | .Minus | .Plus | .BitNot | .Typeof
         .Call { callee, .. } => {
             let at = a.skip_down(callee)
             a.nodes[at].data is .Ident(name) && l.is_global(a, at) && (name == "typeIs" || name == "typeOf")
@@ -784,6 +784,11 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
             if op is .And | .Or | .Nullish { return l.logical(a, mut out, id, op) }
             if l.not_compared(a, id, op, left, right) { return .None }
             if bitwise_name(op) != "" { return l.bitwise(a, mut out, op, left, right) }
+            if op is .Eq | .Ne {
+                if typeof_test(a, left, right) is .Some(test) {
+                    if l.compare_typeof(a, mut out, test, op is .Eq) is .Some(said) { return said }
+                }
+            }
             if l.asks_empty(a, a.skip_down(left)) is .Some(_) { return l.expr(a, mut out, left) }
             if l.asks_empty(a, a.skip_down(right)) is .Some(_) { return l.expr(a, mut out, right) }
             let sides = l.in_order(a, mut out, [left, right])
@@ -830,6 +835,7 @@ pub fn Lower.unary(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
             l.expr(a, mut out, expr)
         }
         .Typeof => {
+            if l.typeof_subject(a, mut out, id, expr) is .Some(said) { return said }
             l.refuse(id, rbxts.NO_TYPE_OF_EXPRESSION)
             .None
         }

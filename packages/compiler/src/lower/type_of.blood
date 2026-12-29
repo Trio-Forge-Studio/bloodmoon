@@ -1,0 +1,121 @@
+namespace lower
+
+// `typeof x` before a value: compared with a text, in `===`, `!==` and `switch`, where `type` of Luau says what JavaScript
+// does. Where JavaScript's name may stand for something that Luau calls otherwise, such as a class, which is a table
+// there, and anywhere else, it is refused.
+
+/// `typeof x` compared with a text.
+pub struct TypeofTest {
+    /// The `typeof`.
+    pub node: u32
+    /// What it is asked of.
+    pub operand: u32
+    pub name: str
+}
+
+const AN_OBJECT: str = "Bloodmoon does not support `typeof x === \"object\"`: in Luau a list, an object, a map and a set are tables alike, and a class is one too. Test for the type you mean with `is`, as in `is<Pet>(x)` from \"bloodmoon\""
+
+const A_CLASS: str = "Bloodmoon does not support `typeof x === \"function\"` here: the value can be a class, which is a table in Luau and not a function. Write `typeIs(x, \"function\")`"
+
+/// The test that `left === right` is, when one of them is a `typeof` and the other a text.
+pub fn typeof_test(a: syntax.Ast, left: u32, right: u32) -> Option<TypeofTest> {
+    if typeof_against(a, left, right) is .Some(test) { return .Some(TypeofTest { node: test.node, operand: test.operand, name: test.name.clone() }) }
+    typeof_against(a, right, left)
+}
+
+priv fn typeof_against(a: syntax.Ast, tested: u32, against: u32) -> Option<TypeofTest> {
+    let node = a.skip_down(tested)
+    let .Unary { op: .Typeof, expr } = a.nodes[node].data else { return .None }
+    let name = written_text(a, against)
+    if name == "" { return .None }
+    .Some(TypeofTest { node, operand: expr, name: move name })
+}
+
+/// The text that `id` is written as, or "".
+priv fn written_text(a: syntax.Ast, id: u32) -> str {
+    match a.nodes[a.skip_down(id)].data {
+        .Str(raw) | .TplText(raw) => syntax.cooked(raw)
+        _ => ""
+    }
+}
+
+/// The Luau of `test`, or `test === …` turned around by `equal`. Nothing where the text is no name that is written here.
+pub fn Lower.compare_typeof(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, test: TypeofTest, equal: bool) -> Option<luau.Expr> {
+    let op = if equal { "==" } else { "~=" }
+    match test.name {
+        "string" | "number" | "boolean" => {}
+        "function" => l.check_function(a, test.node, test.operand)
+        "object" => {
+            l.report(test.node, AN_OBJECT.clone())
+            let nothing: luau.Expr = .None
+            return .Some(move nothing)
+        }
+        "undefined" => {
+            let value = l.expr(a, mut out, test.operand)
+            return .Some(luau.binary(move value, op, .Nil))
+        }
+        _ => { return .None }
+    }
+    let value = l.expr(a, mut out, test.operand)
+    .Some(luau.binary(l.type_call(a, test.operand, move value), op, luau.string(test.name)))
+}
+
+/// `type(value)`, of the value of `operand`.
+priv fn Lower.type_call(mut l: Lower, a: syntax.Ast, operand: u32, move value: luau.Expr) -> luau.Expr {
+    // A call that gives nothing would leave `type` without an argument.
+    if value.is_call() && l.maybe(l.type_of(a, operand), .Undefined) { value = luau.paren(move value) }
+    luau.call(luau.name("type"), [move value])
+}
+
+/// The `typeof` at `id` as what a `switch` goes over, when each label is a text that can be written here.
+pub fn Lower.typeof_subject(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, operand: u32) -> Option<luau.Expr> {
+    let .Switch { expr, cases } = a.nodes[a.parent(a.skip_up(id))].data else { return .None }
+    if a.skip_down(expr) != id { return .None }
+    for clause in cases {
+        let .Case { cond: .Some(label), .. } = a.nodes[clause].data else { continue }
+        match written_text(a, label) {
+            "string" | "number" | "boolean" | "undefined" => {}
+            "function" => l.check_function(a, label, operand)
+            "object" => l.report(label, AN_OBJECT.clone())
+            _ => { return .None }
+        }
+    }
+    let value = l.expr(a, mut out, operand)
+    .Some(l.type_call(a, operand, move value))
+}
+
+/// What `label`, of a `case`, is compared with. Over `typeof x`, what JavaScript calls "undefined" is "nil" to `type`.
+pub fn Lower.case_label(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, label: u32) -> luau.Expr {
+    if written_text(a, label) == "undefined" && a.nodes[a.parent(a.parent(label))].data is .Switch { expr, .. } {
+        if a.nodes[a.skip_down(expr)].data is .Unary { op: .Typeof, .. } { return luau.string("nil") }
+    }
+    l.expr(a, mut out, label)
+}
+
+/// Reports `typeof x === "function"` at `node` when the value of `operand` can be a class.
+priv fn Lower.check_function(mut l: Lower, a: syntax.Ast, node: u32, operand: u32) {
+    for part in l.bounded_parts(l.type_of(a, operand)) {
+        if l.may_be_class(a, part) {
+            l.report(node, A_CLASS.clone())
+            return
+        }
+    }
+}
+
+priv fn Lower.may_be_class(mut l: Lower, a: syntax.Ast, part: u32) -> bool {
+    if l.c.t.is_any(part) { return true }
+    if l.c.t.kinds[part] is .Unknown | .NonPrimitive | .Param { .. } | .ClassOf { .. } { return true }
+    if l.c.t.kinds[part] is .Inter(items) {
+        for i in items.clone() {
+            if !l.may_be_class(a, i) { return false }
+        }
+        return true
+    }
+    if l.is_primitive_type(part) || l.part_is(part, .Array) { return false }
+    if l.c.news_of(a, part).len() > 0 { return true }
+    // A class can't be called, so it is no function type.
+    if l.c.calls_of(a, part).len() > 0 { return false }
+    // Nor has its table the name that the types of a library give its own values. Any other object type a class with
+    // such static members fits.
+    !l.is_branded(a, part)
+}

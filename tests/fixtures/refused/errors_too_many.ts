@@ -1,6 +1,6 @@
 // Programs with one thing wrong and more that looks wrong and is not.
 // ---
-function f1<T>(x: T) { if (x && typeof x === "object" && "a" in x) { x.a; } }
+function f1<T>(x: T) { if (x && typeof x === "object" && "a" in x) { x.a; } } // wording: the text proposes `is` for "object"
 function f1<T>(x: T) { return !!x && "a" in x; }
 function f1<T>(x: T) { if (x && "a" in x) { } if (typeof x === "object" && x !== undefined && "a" in x) { } if (x !== undefined && "a" in x) {} }
 function f1<T extends object>(x: T, y: T | undefined, z: T & { b: 1 }) { "a" in x; y && "a" in y; "a" in z; }

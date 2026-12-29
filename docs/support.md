@@ -156,6 +156,12 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 them need the same Luau: `x.size()` is refused when `x` is a list or an object with a `size` of its own. So is `list[key]()` where `key` is one
 of several methods, but not `text[key]()`, as Luau has the methods of texts.
 
+`typeof x` before a value, which roblox-ts refuses altogether, works compared with `"string"`, `"number"`,
+`"boolean"`, `"function"` or `"undefined"`, with `===`, `!==` or as what a `switch` goes over: it is `type` of Luau.
+`"function"` is refused where the value can be a class, which is a table in Luau (also `unknown` and `any`);
+`typeIs(x, "function")` says what is meant. `"object"` is refused, with `is` to write instead, and so is every other
+use of `typeof`, with `typeOf`.
+
 Of our own library, `bloodmoon/maths/random`, in games and models but not yet in packages. A game holds only
 the functions it uses. Its functions are imported by name: no `import *`, `import()` or `export … from`. See [library.md](library.md).
 Straight from `bloodmoon`: `is<T>(value)`, and the types `u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `f32`, `AnyNumber`, `Between` and `Max`.

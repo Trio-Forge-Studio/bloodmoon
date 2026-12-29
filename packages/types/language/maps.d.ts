@@ -272,7 +272,7 @@ declare const WeakSet: WeakSetConstructor;
 // - `new Map(map)`, `new Map(map.entries())`, `new Map([...map])`: a copy, the first stays as it is. Two pairs with one key: the last wins.
 // - `new Set("hello")` has four letters; `new Set(list)` with values twice; `new Set(set)`.
 // - `[...map.keys()].length === map.size`; `Array.from(map.values(), (v) => v * 2)`; a `break` and a `return` in a loop over `keys()`.
-// - `const k = map.keys(); map.set("new", 1); [...k]` has "new": it is lazy.
+// - `const k = map.keys(); …; [...k]` is refused: `keys()`, `values()` and `entries()` are what a loop or a `...` goes over, where they are called.
 // - Taking the present entry out inside a loop over `map`, `keys()`, `entries()`.
 // - `a.union(a)`, `a.difference(a)`, with the empty set on either side; the results are new also when nothing changed.
 // - `isSubsetOf` of itself and of the empty set.

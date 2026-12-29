@@ -1,0 +1,106 @@
+namespace bloodmoon
+
+// `typeof` before a value, and the functions of `Object` that our types give, declared here as
+// `packages/types/language/objects.d.ts` has them.
+
+priv const OBJECT: str = "declare global { interface ObjectConstructor { keys<T extends object>(object: T): string[]; assign<T extends object, A>(target: T, source: A): T & A; } const Object: ObjectConstructor; }\ninterface Prices { sword: number }\nclass Pet { legs = 4; static count = 0 }\nenum Numbered { A, B }\nenum Worded { A = \"a\" }\n"
+
+/// What comes of `text`, which sees `Object`.
+priv fn with_object(text: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Stdio } fails { NotInstalled } {
+    compile(installed()?, "a.ts", "$OBJECT$text\nexport {};\n")
+}
+
+test "the keys of what a table of Luau holds otherwise are refused" {
+    provide { std.sys.Host } {
+        for text in [
+            "declare const of: number[]; Object.keys(of);",
+            "declare const of: Map<string, number>; Object.keys(of);",
+            "declare const of: Set<string>; Object.keys(of);",
+            "declare const of: Part; Object.keys(of);",
+            "declare const of: Vector3; Object.keys(of);",
+            "declare const of: Promise<number>; Object.keys(of);",
+            "declare const of: object; Object.keys(of);",
+            "declare const of: { length: number }; Object.keys(of);",
+            "declare const of: { Name: string }; Object.keys(of);",
+            "declare const of: Record<number, string>; Object.keys(of);",
+            "declare const of: Prices | string[]; Object.keys(of);",
+            "declare const of: Folder & { a: number }; Object.keys(of);",
+            "function f<T extends object>(of: T) { return Object.keys(of); }",
+            "declare const of: any; Object.keys(of);",
+            "Object.keys(Pet);",
+            "Object.keys(Numbered);",
+            "declare const of: () => void; Object.keys(of);",
+            "declare const of: Map<string, number>; Object.assign({}, of);",
+            "declare const of: number[]; for (const key of Object.keys(of)) print(key);"
+        ] {
+            assert with_object(text)? is .Err(said) && said.contains("of this value")
+        }
+    }
+}
+
+test "the keys of an object, however it was made, are those of its table" {
+    provide { std.sys.Host } {
+        for text in [
+            "declare const of: Prices; Object.keys(of);",
+            "declare const of: Record<string, number>; Object.keys(of);",
+            "declare const of: Pet; Object.keys(of);",
+            "Object.keys(Worded);",
+            "Object.keys({});",
+            "declare const of: Prices | undefined; Object.assign({}, of);"
+        ] {
+            assert with_object(text)? is .Ok(_)
+        }
+    }
+}
+
+test "a loop over the keys goes over the object itself only when it can't add to it" {
+    provide { std.sys.Host } {
+        assert with_object("declare const of: Record<string, number>; let n = 0; for (const key of Object.keys(of)) n += of[key];")? is .Ok(direct) && direct.contains("for key in of do")
+        for body in ["print(key)", "of[key] = 1", "delete of[key]"] {
+            assert with_object("declare const of: Record<string, number>; for (const key of Object.keys(of)) $body;")? is .Ok(listed) && listed.contains("TS.objectKeys(of)")
+        }
+    }
+}
+
+priv fn alone(text: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Stdio } fails { NotInstalled } {
+    compile(installed()?, "a.ts", "class Pet { legs = 4 }\n$text\nexport {};\n")
+}
+
+test "`typeof x === \"function\"` is refused where the value can be a class" {
+    provide { std.sys.Host } {
+        for of in ["unknown", "typeof Pet", "(new () => Pet) | string", "{ x: number } | (() => void)", "{}", "Pet | (() => Pet)"] {
+            assert alone("function f(of: $of) { return typeof of === \"function\"; }")? is .Err(said) && said.contains("can be a class")
+        }
+        assert alone("function f<T>(of: T) { return typeof of === \"function\"; }")? is .Err(generic) && generic.contains("can be a class")
+        assert alone("function f(of: unknown) { switch (typeof of) { case \"function\": return 1; } }")? is .Err(switched) && switched.contains("can be a class")
+    }
+}
+
+test "`typeof x === \"function\"` is `type` where it surely is no class" {
+    provide { std.sys.Host } {
+        for of in ["string | (() => void)", "Callback | undefined", "Instance | (() => void)", "number[] | (() => void)", "Map<string, number> | (() => void)"] {
+            assert alone("function f(of: $of) { return typeof of === \"function\"; }")? is .Ok(luau) && luau.contains("type(of) == \"function\"")
+        }
+    }
+}
+
+test "`typeof` of an object, a symbol or without a name to compare with is refused" {
+    provide { std.sys.Host } {
+        assert alone("function f(of: unknown) { return typeof of === \"object\"; }")? is .Err(object) && object.contains("with `is`")
+        assert alone("function f(of: unknown) { switch (typeof of) { case \"object\": return 1; } }")? is .Err(labelled) && labelled.contains("with `is`")
+        for text in [
+            "function f(of: unknown) { return typeof of === \"symbol\"; }",
+            "function f(of: unknown) { return typeof of; }",
+            "function f(of: unknown, other: unknown) { return typeof of === typeof other; }",
+            "function f(of: unknown, name: string) { switch (typeof of) { case name: return 1; } }"
+        ] {
+            assert alone(text)? is .Err(said) && said.contains("`typeof` operator is not supported")
+        }
+    }
+}
+
+test "`typeof` with a program's own `type` still asks Luau's" {
+    provide { std.sys.Host } {
+        assert alone("const type = 1; function f(of: unknown) { print(type); return typeof of === \"string\"; }")? is .Ok(luau) && luau.contains("type(of) == \"string\"") && !luau.contains("local type =")
+    }
+}

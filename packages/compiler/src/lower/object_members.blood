@@ -1,0 +1,199 @@
+namespace lower
+
+// `Object.keys` and its like of our types. `Object` is no value in Luau, so a call is taken before its object is looked
+// at. They go over the fields of a table, as JavaScript does over those of an object written `{ … }` or made by a class.
+// What else a table of Luau may be is refused by its type, never asked at runtime.
+
+/// Whether `access`, which is called, is a function of our `Object`.
+pub fn Lower.is_object_function(l: Lower, a: syntax.Ast, access: u32) -> bool {
+    let .Member { opt, .. } = a.nodes[access].data else { return false }
+    if opt { return false }
+    let .Some(found) = l.macro_of(a, access) else { return false }
+    found.owner == "ObjectConstructor"
+}
+
+/// What the call `id` of a function of `Object` comes to.
+pub fn Lower.object_function(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
+    let .Call { callee, args, .. } = a.nodes[id].data else { return .None }
+    let .Some(found) = l.macro_of(a, a.skip_down(callee)) else { return .None }
+    let name = found.name.clone()
+    if args.len() == 0 || args.any({ n => a.nodes[n].data is .Spread(_) }) {
+        l.report(id, "Bloodmoon does not support `Object.$name` with `...` in its arguments, or without any")
+        return .None
+    }
+    if name == "fromEntries" { return l.from_entries(a, mut out, id, args[0]) }
+    for arg in args { l.check_fields(a, arg, name) }
+    let values = l.args(a, mut out, args)
+    luau.call(l.newer(id, runtime_of(mark_of("ObjectConstructor", name))), move values)
+}
+
+/// `Object.fromEntries(node)`. A map holds its pairs as an object holds its fields, so it is only copied.
+priv fn Lower.from_entries(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, node: u32) -> luau.Expr {
+    if l.view_of(a, node) is .Some(viewed) {
+        if viewed.view == View.Pairs {
+            let of = l.expr(a, mut out, viewed.object)
+            return luau.lib_call("table", "clone", [move of])
+        }
+    } else if l.entries_of(a, node) is .None && l.source_of(a, node) == Source.Map && !l.c.is_lib_type(l.type_of(a, node), ["SharedTable"]) {
+        let from = l.expr(a, mut out, node)
+        return luau.lib_call("table", "clone", [move from])
+    }
+    let list = l.listed(a, mut out, node)
+    luau.call(l.newer(id, "fromEntries"), [move list])
+}
+
+/// Refuses `node`, what `Object.name` goes over, when in Luau it may hold other fields than JavaScript lists.
+priv fn Lower.check_fields(mut l: Lower, a: syntax.Ast, node: u32, name: str) {
+    // What is written out here is a table of its fields and nothing else.
+    if a.nodes[a.skip_down(node)].data is .Object { .. } { return }
+    let whole = l.c.non_null(l.type_of(a, node))
+    for part in l.bounded_parts(whole) {
+        // A source of `assign` that is left out as `false` is passed over.
+        if part == check.NEVER || l.c.t.kinds[part] is .BoolLit { value: false, .. } { continue }
+        let why = l.without_fields(a, part)
+        if why == "" { why = l.seen_as(a, part) }
+        if why != "" {
+            l.report(node, "Bloodmoon does not support `Object.$name` of this value: $why")
+            return
+        }
+    }
+}
+
+/// Why what a value of the type `part` is has no fields to go over, or "".
+priv fn Lower.without_fields(mut l: Lower, a: syntax.Ast, part: u32) -> str {
+    if l.c.t.is_any(part) || l.c.t.kinds[part] is .Unknown | .NonPrimitive | .Param { .. } | .Cond { .. } | .Mapped { .. } | .Access { .. } | .Later { .. } {
+        return "its type does not say what it is, and a list, a map or a value of Roblox is otherwise in Luau than in JavaScript. Give it a type such as `Record<string, number>`"
+    }
+    if l.part_is(part, .Array) { return "it is a list, which Luau counts from 1. Loop over the list itself, or over `list.entries()`" }
+    if l.c.t.kinds[part] is .ClassOf { .. } { return "it is a class, whose table in Luau holds its methods too. Name its static fields" }
+    if l.c.t.kinds[part] is .Space { sym, .. } {
+        if l.c.b.syms[sym].lib { return "it is of Roblox or of a library" }
+        let members = l.c.t.enum_parts.lookup(sym) ?? []
+        for member in members {
+            if !(member.1 is .Text(_)) { return "it is an enum with numbers, of which JavaScript lists the names by number too. Write the list of what you mean" }
+        }
+    }
+    if l.c.t.kinds[part] is .Inter(items) {
+        for i in items.clone() {
+            let why = l.without_fields(a, i)
+            if why != "" { return why }
+        }
+        return ""
+    }
+    if l.is_primitive_type(part) { return "a text, a number or a boolean has no fields in Luau" }
+    if l.c.is_lib_type(part, ["Map", "ReadonlyMap", "WeakMap", "Set", "ReadonlySet", "WeakSet"]) { return "it is a map or a set. Loop over it, or over its `keys()`, `values()` or `entries()`" }
+    if l.c.is_lib_type(part, ["Promise"]) || l.is_branded(a, part) { return "it is of Roblox or of a library, which does not keep what it holds in fields to go over. Read the properties you need by name" }
+    if l.c.calls_of(a, part).len() > 0 || l.c.news_of(a, part).len() > 0 { return "it can be a function or a class, which in Luau has no fields, or more than JavaScript lists" }
+    ""
+}
+
+/// What else than an object a value of the object type `part` can be: the types are by shape.
+priv fn Lower.seen_as(mut l: Lower, a: syntax.Ast, part: u32) -> str {
+    if l.c.t.kinds[part] is .Ref { sym, .. } && sym != check.NO_SYM && l.c.b.syms[sym].kind is .Class { return "" }
+    if l.may_be_list(a, part) { return "a list can have this type, which Luau counts from 1. Give it a type that no list has, such as `Record<string, number>`" }
+    let collections: [str; 2] = ["ReadonlyMap", "ReadonlySet"]
+    for name in collections {
+        let sym = l.c.b.lib_type(name)
+        let args: Vec<u32> = if name == "ReadonlyMap" { [check.NEVER, check.NEVER] } else { [check.NEVER] }
+        let of = l.c.t.reference(sym, name, move args)
+        if l.c.assignable(a, of, part) { return "a map or a set can have this type. Name the fields it has in its type" }
+    }
+    let sym = l.c.b.lib_type("Instance")
+    if sym != check.NO_SYM {
+        let instance = l.c.t.reference(sym, "Instance", [])
+        if l.c.assignable(a, instance, part) { return "an Instance can have this type. Name a field in its type that no Instance has" }
+    }
+    ""
+}
+
+/// Whether a value of the type `part` has the mark that the types give a value that is no plain table of Roblox or of a
+/// library: `_nominal_Vector3` and the like.
+pub fn Lower.is_branded(mut l: Lower, a: syntax.Ast, part: u32) -> bool {
+    for p in l.c.prop_names(a, part) {
+        if p.name.starts_with("_nominal_") { return true }
+    }
+    false
+}
+
+/// `for (const key of Object.keys(object))` and the like: the loop over the object itself, when nothing in it can add to
+/// the object or take from it, as JavaScript makes the list before the loop. Else over the list. False for any other loop.
+pub fn Lower.object_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: u32, expr: u32, body: u32) -> bool {
+    let call = a.skip_down(expr)
+    let .Call { callee, args, .. } = a.nodes[call].data else { return false }
+    let access = a.skip_down(callee)
+    if args.len() != 1 || a.nodes[args[0]].data is .Spread(_) || !l.is_object_function(a, access) { return false }
+    let .Member { name, .. } = a.nodes[access].data else { return false }
+    if !(name == "keys" || name == "values" || name == "entries") { return false }
+    l.check_fields(a, args[0], name)
+    let of = l.expr(a, mut out, args[0])
+    let code = l.nested(a, body)
+    let direct = names_only(a, init) && l.leaves_tables(code)
+    let first: Vec<luau.Stmt> = []
+    let names: Vec<luau.Expr> = []
+    if !direct {
+        names = [l.temp(""), l.loop_head(a, mut first, init)]
+        of = luau.call(l.newer(call, runtime_of(mark_of("ObjectConstructor", name))), [move of])
+    } else if name == "keys" {
+        names = [l.loop_head(a, mut first, init)]
+    } else if name == "values" {
+        names = [l.temp(""), l.loop_head(a, mut first, init)]
+    } else if l.inline_head(a, mut first, init) is .Some(ids) {
+        names = ids.clone()
+    } else {
+        names = [l.temp("k"), l.temp("v")]
+        l.loop_value(a, mut first, init, .Array(names.clone()))
+    }
+    let inside: Vec<luau.Stmt> = []
+    l.push_hoists(mut inside, init)
+    inside.append_move(move first)
+    inside.append_move(move code)
+    out.push(.For { names: move names, expr: move of, body: move inside })
+    true
+}
+
+/// Whether the head of a loop at `init` is a name, or a list of names without defaults: nothing runs there.
+priv fn names_only(a: syntax.Ast, init: u32) -> bool {
+    let head = init
+    if a.nodes[init].data is .Var { decls, .. } {
+        let .Decl { name, .. } = a.nodes[decls[0]].data else { return false }
+        head = name
+    }
+    if a.nodes[head].data is .Ident(_) { return true }
+    let .ArrPat(items) = a.nodes[head].data else { return false }
+    for i in items {
+        if a.nodes[i].data is .PatItem { name, init: default, rest } {
+            if rest || default is .Some(_) || !(a.nodes[name].data is .Ident(_)) { return false }
+        }
+    }
+    true
+}
+
+/// Whether nothing in `code` writes to a table, or runs code of the program, which could.
+priv fn Lower.leaves_tables(l: Lower, code: Vec<luau.Stmt>) -> bool {
+    for s in code {
+        let leaves = match s {
+            .Local { values, .. } => l.read_only(values)
+            .Assign { target, value, .. } => target.is_id() && l.only_reads(value)
+            .AssignAll { targets, values } => targets.all({ t => t.is_id() }) && l.read_only(values)
+            .Call { expr } => l.only_reads(expr)
+            .Break | .Continue | .Comment { .. } => true
+            .Return { values } => l.read_only(values)
+            .Do { body } => l.leaves_tables(body)
+            .While { cond, body } => l.only_reads(cond) && l.leaves_tables(body)
+            .Repeat { body, cond } => l.only_reads(cond) && l.leaves_tables(body)
+            .If { cond, yes, no, .. } => l.only_reads(cond) && l.leaves_tables(yes) && l.leaves_tables(no)
+            .NumFor { range, body } => l.only_reads(range.from) && l.only_reads(range.to) && l.leaves_tables(body)
+            .For { expr, body, .. } => l.only_reads(expr) && l.leaves_tables(body)
+            .Func { is_local, .. } => is_local
+        }
+        if !leaves { return false }
+    }
+    true
+}
+
+priv fn Lower.read_only(l: Lower, values: Vec<luau.Expr>) -> bool {
+    for value in values {
+        if !l.only_reads(value) { return false }
+    }
+    true
+}

@@ -38,7 +38,7 @@ declare function id<T>(x: T): T;
 { const x = n != 1; }
 { const x = function foo() {}; }
 { const x = typeof n; }
-{ const x = typeof n === "number"; }
+{ const x = typeof n === "number"; } // missed: compared with a name, `typeof` is `type` of Luau here
 { for (const k in o) print(k); }
 { const x = null; }
 { const x: any = 1; print(x); }

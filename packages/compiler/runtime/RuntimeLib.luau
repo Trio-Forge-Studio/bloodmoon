@@ -457,6 +457,84 @@ function TS.padEnd(text, length, fill)
 	return text .. padding(text, length, fill)
 end
 
+-- `Object.keys`, `values` and `entries` of a table that holds an object's fields, in no order.
+function TS.objectKeys(object)
+	local result = {}
+	for key in pairs(object) do
+		table.insert(result, key)
+	end
+	return result
+end
+
+function TS.objectValues(object)
+	local result = {}
+	for _, value in pairs(object) do
+		table.insert(result, value)
+	end
+	return result
+end
+
+function TS.objectEntries(object)
+	local result = {}
+	for key, value in pairs(object) do
+		table.insert(result, { key, value })
+	end
+	return result
+end
+
+-- `Object.fromEntries(entries)` of a list of pairs. The last pair with a key wins.
+function TS.fromEntries(entries)
+	local result = {}
+	for _, entry in ipairs(entries) do
+		result[entry[1]] = entry[2]
+	end
+	return result
+end
+
+-- `Object.assign(target, ...)`. A source that is not there is passed over.
+function TS.assign(target, ...)
+	for i = 1, select("#", ...) do
+		local source = select(i, ...)
+		if source then
+			for key, value in pairs(source) do
+				target[key] = value
+			end
+		end
+	end
+	return target
+end
+
+-- `value.toFixed(digits)`: a half goes away from zero, and JavaScript's words for what is no plain number.
+function TS.toFixed(value, digits)
+	if digits == nil then
+		digits = 0
+	elseif not (digits >= 0 and digits <= 99 and digits % 1 == 0) then
+		error(`toFixed: the number of digits is a whole number from 0 to 99, not {digits}`, 2)
+	end
+	if value ~= value then
+		return "NaN"
+	elseif math.abs(value) >= 1e21 then
+		if value == math.huge then
+			return "Infinity"
+		elseif value == -math.huge then
+			return "-Infinity"
+		end
+		return tostring(value)
+	elseif value == 0 then
+		-- Without the minus of -0.
+		value = 0
+	end
+	local text = string.format(string.format("%%.%df", digits), value)
+	-- `%f` gives an exact half the even figure, where it does not round it up itself.
+	if math.abs(value) * 2 ^ digits % 2 == 0.5 then
+		local last = string.byte(text, -1)
+		if last % 2 == 0 then
+			text = string.sub(text, 1, -2) .. string.char(last + 1)
+		end
+	end
+	return text
+end
+
 function TS.toReversed(list)
 	local count = #list
 	local result = table.create(count)
