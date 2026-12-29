@@ -1,5 +1,5 @@
 // node tests/reference/roblox-ts/unicode.mjs
-// Writes packages/syntax/src/unicode.blood: the characters that can stand in a name, and packages/compiler/src/check/casing_tables.blood:
+// Writes packages/syntax/src/unicode.blood: the characters that can stand in a name, and packages/compiler/src/check/generics/casing_tables.blood:
 // what `Uppercase` and its like make of each, from the Unicode data TypeScript took its own from. Fails
 // when what comes out is not what TypeScript has: 5.9.3 for names, 7.1.2 for the casings, as 5.9.3
 // asks the Node it runs on.
@@ -125,7 +125,7 @@ const long = [...upper].filter(([, to]) => to.length > 1).flatMap(([from, to]) =
 const longLower = [...lower].filter(([, to]) => to.length > 1);
 if (longLower.length !== 1 || longLower[0][0] !== 0x130) throw new Error("More than one character has two in lower case");
 
-fs.writeFileSync(path.join(import.meta.dirname, "../../../packages/compiler/src/check/casing_tables.blood"), `namespace check
+fs.writeFileSync(path.join(import.meta.dirname, "../../../packages/compiler/src/check/generics/casing_tables.blood"), `namespace check
 
 // Written by \`node tests/reference/roblox-ts/unicode.mjs\`. Do not change it by hand.
 //
