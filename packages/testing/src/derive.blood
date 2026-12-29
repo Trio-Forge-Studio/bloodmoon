@@ -138,7 +138,7 @@ priv fn Moved.tree(m: Moved, v: std.json.Value) -> str {
 /// no place for the runtime library: then, as without any, it is `plain_game`.
 priv fn Moved.project(m: Moved, given: Option<std.json.Value>, modules: str) -> (str, str) {
     if given is .Some(v) {
-        let text = m.file(v)
+        let text = m.file(with_scopes(v, v.encode(), modules))
         if text.contains(":\"include\"") || text.contains(":\"include/") {
             let is_game = v.get_view("tree") is .Some(tree) && tree.get_view("$$className") is .Some(class) && class.as_str() == Option<str>.Some("DataModel")
             return (text, if is_game { "game" } else { "model" })
@@ -147,10 +147,35 @@ priv fn Moved.project(m: Moved, given: Option<std.json.Value>, modules: str) -> 
     (plain_game(modules, m.dir), "game")
 }
 
+/// Where packages for Roblox usually are.
+const SCOPES: [str; 3] = ["@rbxts", "@rbxts-js", "@flamework"]
+
+/// The tree `v` of a Rojo project with the scopes that it does not name anywhere, beside `@rbxts`. The game may do without what only its specs
+/// need, such as Jest, and they run all the same.
+priv fn with_scopes(v: std.json.Value, whole: str, modules: str) -> std.json.Value {
+    let .Object { keys, values } = v else { return v.clone() }
+    let names: Vec<str> = []
+    let fields: Vec<std.json.Value> = []
+    for i in 0..keys.len() {
+        names.push(keys[i].clone())
+        fields.push(with_scopes(values[i], whole, modules))
+    }
+    if v.get_view("@rbxts") is .Some(_) {
+        for scope in SCOPES {
+            if whole.contains(scope) { continue }
+            let key: Vec<str> = ["$$path"]
+            let path: Vec<std.json.Value> = [.Str(rojo.join(modules, scope))]
+            names.push(scope.clone())
+            fields.push(.Object { keys: move key.items, values: move path.items })
+        }
+    }
+    .Object { keys: move names.items, values: move fields.items }
+}
+
 /// A game with the packages there are and what the project compiles to.
 priv fn plain_game(modules: str, dir: str) -> str {
     let packages: Vec<(str, str)> = [("$$className", text("Folder"))]
-    for scope in ["@rbxts", "@rbxts-js", "@flamework"] {
+    for scope in SCOPES {
         packages.push((scope.clone(), object([("$$path", object([("optional", text(rojo.relative(dir, rojo.join(modules, scope))))]))])))
     }
     let include = object([("$$path", text("include")), ("node_modules", object(packages))])
@@ -209,6 +234,18 @@ test "a library is tested as a game, and a plugin as the model it is" {
     assert plugin.1 == "model" && plugin.0.starts_with("{\"tree\":{\"$$path\":{\"optional\":\"out\"}")
     let game = m.project(.Some(std.json.Value.parse("{\"tree\":{\"$$className\":\"DataModel\",\"A\":{\"$$path\":\"include\"}}}")?), "/g/node_modules")
     assert game.1 == "game" && !game.0.contains("rbxts_include")
+}
+
+/// A Rojo project with `more` beside `@rbxts`.
+priv fn with_packages(more: str) -> str { "{\"tree\":{\"I\":{\"$$path\":\"include\",\"node_modules\":{\"@rbxts\":{\"$$path\":\"node_modules/@rbxts\"}$more}}}}" }
+
+test "the game of a test build has the scopes that only specs need" {
+    let m = Moved { from: "/g", dir: "/g/node_modules/.cache/t", out: "/g/out", include: "/g/include" }
+    let made = m.project(.Some(std.json.Value.parse(with_packages(""))?), "/g/node_modules").0
+    assert made.contains("\"@rbxts\":{\"$$path\":{\"optional\":\"../../@rbxts\"}},\"@rbxts-js\":{\"$$path\":{\"optional\":\"../../@rbxts-js\"}}")
+    // Where the project has it somewhere, it is right as it is.
+    let own = m.project(.Some(std.json.Value.parse(with_packages(",\"js\":{\"$$path\":\"node_modules/@rbxts-js\"}"))?), "/g/node_modules").0
+    assert !own.contains("\"@rbxts-js\":")
 }
 
 /// The files of a project with `rest` in its `tsconfig.json`, and those of its test build.

@@ -67,6 +67,22 @@ test "a scope is no warning when nothing in the game asks for it" {
     }
 }
 
+test "a scope is no warning when only files need it that the project leaves out" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_scopes("")?
+        let laid = std.sys.Fs.read_text("$HOME/default.project.json")?
+        let code = std.sys.Fs.read_text("$HOME/src/view.ts")?
+        write_at("src/view.ts", "export const twice = 2;\n")?
+        write_at("src/view.spec.ts", code)?
+        write_at("src/deep/tests/view.ts", code)?
+        assert said_twice()?.contains("@rbxts/view needs @rbxts-js")
+        for (patterns, is_silent) in [("\"**/*.spec.luau\", \"**/tests\"", true), ("\"**/*.spec.luau\"", false), ("\"**/*.spec.luau\", \"**/tests\", \"!**/*.spec.luau\"", false)] {
+            write_at("default.project.json", laid.replace("{ \"name\": \"game\",", "{ \"name\": \"game\", \"globIgnorePaths\": [$patterns],"))?
+            assert (said_twice()? == "") == is_silent
+        }
+    }
+}
+
 test "a scope that is only needed by a package of a package is a warning too" {
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
         lay_scopes("")?
