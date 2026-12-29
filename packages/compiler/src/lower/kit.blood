@@ -48,6 +48,14 @@ priv fn Lower.kit_asked(l: Lower, a: syntax.Ast, spec: u32) -> Option<KitModule>
     l.place.kit.lookup(a.files[file].path)
 }
 
+/// The module and the function behind the imported name `sym`. A module can hand on what another one declares, by `export * from "./players"`.
+priv fn Lower.kit_declared(l: Lower, a: syntax.Ast, sym: u32) -> Option<(KitModule, str)> {
+    let .Some(meant) = l.c.b.targets.lookup(sym) else { return .None }
+    if meant.value == check.NO_SYM || l.c.b.syms[meant.value].decls.len() == 0 { return .None }
+    let .Some(module) = l.kit_of(a, l.c.b.syms[meant.value].decls[0]) else { return .None }
+    .Some((module, l.c.b.syms[meant.value].name.clone()))
+}
+
 /// Finds the functions of the library that the file imports.
 pub fn Lower.find_kit_names(mut l: Lower, a: syntax.Ast, file: u64) {
     if l.place.kit.len() == 0 { return }
@@ -55,7 +63,10 @@ pub fn Lower.find_kit_names(mut l: Lower, a: syntax.Ast, file: u64) {
         let .Import { spec, items, .. } = a.nodes[s].data else { continue }
         let .Some(found) = l.kit_asked(a, spec) else { continue }
         for i in items {
-            if a.nodes[i].data is .Specifier { name, from, .. } { l.kit.names.insert(l.c.b.of[name], (found.clone(), a.text(from ?? name))) }
+            if a.nodes[i].data is .Specifier { name, from, .. } {
+                let sym = l.c.b.of[name]
+                l.kit.names.insert(sym, l.kit_declared(a, sym) ?? (found.clone(), a.text(from ?? name)))
+            }
         }
     }
     if l.kit.names.len() > 0 { l.find_places(a, file) }

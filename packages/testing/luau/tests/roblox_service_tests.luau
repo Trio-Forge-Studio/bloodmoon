@@ -297,6 +297,61 @@ tests["nobody touches the mouse until the test says so"] = function()
 	box:ReleaseFocus()
 	help.same(box:IsFocused(), false)
 	help.raises(function() box:CaptureFocus() end, "TextBox:CaptureFocus does not exist in bloodmoon test")
+	local moved = 0
+	box:GetPropertyChangedSignal("CursorPosition"):Connect(function() moved += 1 end)
+	box.CursorPosition = 3
+	box.SelectionStart = 1
+	same(box.CursorPosition, -1)
+	same(box.SelectionStart, -1)
+	same(moved, 0)
+end
+
+tests["a property goes back to its default"] = function()
+	local w = world()
+	local label = w.env.Instance.new("TextLabel")
+	local seen = {}
+	label.Changed:Connect(function(name) table.insert(seen, name) end)
+	label.Rotation = 20
+	label:ResetPropertyToDefault("Rotation")
+	label:ResetPropertyToDefault("Rotation")
+	same(label.Rotation, 0)
+	list(seen, "Rotation Rotation")
+	label.Text, label.Name = "a", "b"
+	label:ResetPropertyToDefault("Text")
+	label:ResetPropertyToDefault("Name")
+	same(label.Text, w.env.Instance.new("TextLabel").Text)
+	same(label.Name, "TextLabel")
+	-- `Font` only writes `FontFace`.
+	local font = label.FontFace
+	label.Font = w.env.Enum.Font.Roboto
+	label:ResetPropertyToDefault("Font")
+	same(label.FontFace, font)
+	local value = w.env.Instance.new("ObjectValue")
+	value.Value = label
+	value:ResetPropertyToDefault("Value")
+	same(value.Value, nil)
+	raises(function() label:ResetPropertyToDefault("Nothing") end, "Nothing is not a valid property name.")
+	raises(function() label:ResetPropertyToDefault("ClassName") end, "Property is read only")
+	raises(function() label:ResetPropertyToDefault() end, "Argument 1 missing or nil")
+	-- `Image` only writes `ImageContent`.
+	local image = w.env.Instance.new("ImageLabel")
+	image.Image = "rbxassetid://1"
+	image:ResetPropertyToDefault("Image")
+	same(image.Image, "")
+	-- Nothing fires when nothing changes, also when nobody read the property before.
+	for class, name in { Sound = "SoundId", Decal = "Texture", ImageButton = "HoverImage", Part = "Position" } do
+		local made, told = w.env.Instance.new(class), 0
+		made.Changed:Connect(function() told += 1 end)
+		made:ResetPropertyToDefault(name)
+		same(told, 0)
+	end
+	raises(function() w.env.Instance.new("Model"):ResetPropertyToDefault("WorldPivot") end, "The default of Model.WorldPivot")
+	local sound, heard = w.env.Instance.new("Sound"), 0
+	sound.Changed:Connect(function() heard += 1 end)
+	sound.SoundId = ""
+	same(heard, 0)
+	sound.SoundId = "rbxassetid://1"
+	same(heard, 1)
 end
 
 tests["an item of an enum answers to its old name"] = function()
@@ -644,10 +699,10 @@ tests["FontSize and TextSize are one value"] = function()
 		same(label.FontSize, sizes.Size12)
 		label.TextSize = 12
 		same(#seen, 4)
-		label.TextSize = 13
-		raises(function()
-			return label.FontSize
-		end, `{class}.FontSize for a TextSize of 13`)
+		for size, name in { [7] = "Size8", [13] = "Size14", [15] = "Size18", [50] = "Size60", [97] = "Size96" } do
+			label.TextSize = size
+			same(label.FontSize, sizes[name])
+		end
 	end
 end
 
