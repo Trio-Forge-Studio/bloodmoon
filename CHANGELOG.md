@@ -50,6 +50,9 @@
 
 #### Builds, `--watch` and the command line
 
+- **`bloodmoon FILE.ts` says what to type when the file imports another file of your project.** It compiles one file alone, which can only import
+  packages, and only said that the module cannot be found. It now adds that `bloodmoon` without a file builds the whole project. `-p DIR` works
+  with a file too, as the help says. It printed the help, and only `--project DIR` worked.
 - **A build after an edit could leave old Luau in a file that you did not edit** when a `delete` whose value is kept, `const gone = delete object.key;`, came,
   went or changed and `object.key` was exported below it. With 0.1.0-alpha.10 and before, delete `out/` once after such an edit.
 - **A build after an edit could miss an error, or leave old Luau, in a file that you did not edit** when the edit gave a function a variable of its
