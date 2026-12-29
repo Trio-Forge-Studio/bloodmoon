@@ -1236,8 +1236,8 @@ same, also in its spaces.
 
 For one of our own, which no plugin has, the group is `packages/lint/src/speed.blood` or, about Roblox, `packages/lint/src/engine.blood`. The examples are in
 `packages/lint/src/speed_tests.blood` and `packages/lint/src/engine_tests.blood`. A new place where the Luau does something else than the TypeScript says is a
-case of `bloodmoon/no-miscompiled`: a function in a `lint/miscompiled_*.blood` that `packages/lint/src/no_miscompiled.blood` calls, with its
-examples in `packages/lint/src/no_miscompiled_tests.blood` and the proof in a `tests/fixtures/miscompiled_*.ts`, which `node tests/scripts/run.mjs miscompiled` runs
+case of `bloodmoon/no-miscompiled`: a function in a `lint/rules/miscompiled_*.blood` that `packages/lint/src/rules/no_miscompiled.blood` calls, with its
+examples in `packages/lint/src/rules/no_miscompiled_tests.blood` and the proof in a `tests/fixtures/miscompiled_*.ts`, which `node tests/scripts/run.mjs miscompiled` runs
 beside JavaScript. For the others, see the steps below.
 
 Every rule in the tables above also needs its words and an example in `apps/site/src/lib/rule-examples.mjs`: without them the website does not
@@ -1249,7 +1249,7 @@ build. `node apps/site/check-rules.mjs PROGRAM` lints the examples, and `node pa
    Where the rule's fix is wrong, put the case in a fixture that says `// fixes differ: WHY` below its first
    line, what ours writes in `packages/lint/src/repairs_tests.blood`, and a line in the section above.
    `// unused comments: warn` there has comments that silence nothing reported too.
-2. Give it a file of its own in `packages/lint/src/`, with a function that looks at one node, and its lines in the file
+2. Give it a file of its own in `packages/lint/src/rules/`, with a function that looks at one node, and its lines in the file
    of its group: `packages/lint/src/roblox_rules.blood`, `packages/lint/src/written_types.blood`, `packages/lint/src/names.blood`, `packages/lint/src/style.blood`,
    `packages/lint/src/conditions.blood`, `packages/lint/src/statements.blood`, `packages/lint/src/promises.blood`, `packages/lint/src/values.blood`, `packages/lint/src/written.blood`,
    `packages/lint/src/own_names.blood`.
