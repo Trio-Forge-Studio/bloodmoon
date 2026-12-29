@@ -36,7 +36,7 @@ function lay(programs, ext, modules) {
 export function build(programs, { ext = ".ts", modules = {} } = {}) {
 	if (programs.length === 0) return [];
 	lay(programs, ext, modules);
-	const done = spawnSync(binary, ["--project", project, "--noInclude"], { encoding: "utf8", timeout: 10_000 + 1_000 * programs.length, maxBuffer: 1 << 28 });
+	const done = spawnSync(binary, ["--project", project], { encoding: "utf8", timeout: 10_000 + 1_000 * programs.length, maxBuffer: 1 << 28 });
 	if (done.status === 0) return programs.map((_, i) => ({ code: fs.readFileSync(path.join(project, "out", `p${i}.luau`), "utf8") }));
 	// One that is refused stops the others: leave out those that are named.
 	const said = new Map();

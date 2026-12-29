@@ -83,7 +83,7 @@ function lay(dir, programs) {
 	}
 }
 
-const made = (dir, i, text, ext) => [...split(text).keys()].map(name => `-- ${name}\n${fs.readFileSync(path.join(dir, "out", `p${i}`, `${name}${ext}`), "utf8")}`).join("\n");
+const made = (dir, i, text) => [...split(text).keys()].map(name => `-- ${name}\n${fs.readFileSync(path.join(dir, "out", `p${i}`, `${name}.luau`), "utf8")}`).join("\n");
 
 /** Builds all of `texts` in one project. Those that are refused stop the others, so they leave it. */
 function together(dir, texts, once) {
@@ -93,7 +93,7 @@ function together(dir, texts, once) {
 			lay(dir, left);
 			const said = once(left);
 			if (said === undefined) {
-				for (const [i, text] of left) out[i] = { code: made(dir, i, text, ".luau"), text: made(dir, i, text, ".transformed.ts") };
+				for (const [i, text] of left) out[i] = { code: made(dir, i, text) };
 				return;
 			}
 			if (said.size === 0) {
@@ -139,7 +139,7 @@ function stockOnce() {
 	const later = globalThis.setTimeout;
 	globalThis.setTimeout = () => 0;
 	try {
-		const data = createProjectData(path.join(theirs, "tsconfig.json"), { ...DEFAULT_PROJECT_OPTIONS, writeTransformedFiles: true });
+		const data = createProjectData(path.join(theirs, "tsconfig.json"), DEFAULT_PROJECT_OPTIONS);
 		const { fileNames, options } = getParsedCommandLine(data);
 		const host = ts.createIncrementalCompilerHost(options);
 		const { getSourceFile } = host;
@@ -177,7 +177,7 @@ const binary = path.resolve(away, process.env.BLOODMOON ?? path.join(import.meta
 if (ours && !fs.existsSync(binary)) throw new Error("run `blood build bloodmoon.main --dev -o bloodmoon.exe` first");
 
 const own = texts => together(ours, texts, left => {
-	const done = spawnSync(binary, ["-p", ours, "--writeTransformedFiles"], { cwd: ours, encoding: "utf8", timeout: 60_000 + 2_000 * left.length, maxBuffer: 1 << 28 });
+	const done = spawnSync(binary, ["-p", ours], { cwd: ours, encoding: "utf8", timeout: 60_000 + 2_000 * left.length, maxBuffer: 1 << 28 });
 	if (done.status === 0) return undefined;
 	const said = new Map();
 	const all = `${done.stdout}\n${done.stderr}`.replaceAll("\\", "/").replace(/\x1b\[[0-9;]*m/g, "");

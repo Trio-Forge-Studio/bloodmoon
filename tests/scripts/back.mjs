@@ -142,8 +142,7 @@ const own = inside({
 	"src/uses.ts": "export const u: Known = { a: 1 };\n",
 });
 const status = (who, dir) => {
-	const args = [...asPackage, "--noInclude"];
-	const done = who === "stock" ? spawnSync(process.execPath, [cli, ...args], { cwd: dir, encoding: "utf8" }) : spawnSync(exe, args, { cwd: dir, encoding: "utf8" });
+	const done = who === "stock" ? spawnSync(process.execPath, [cli, ...asPackage], { cwd: dir, encoding: "utf8" }) : spawnSync(exe, asPackage, { cwd: dir, encoding: "utf8" });
 	return `${done.status} ${/TS5055/.test(done.stdout + done.stderr) ? "TS5055" : ""}`;
 };
 if (only === undefined || only === "own output") {

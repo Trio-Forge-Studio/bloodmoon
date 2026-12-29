@@ -166,7 +166,7 @@ async function both(p, settle) {
 	return [p, all];
 }
 
-const SUITE_WORDS = ["--allowCommentDirectives", "--optimizedLoops"];
+const SUITE_WORDS = ["--allowCommentDirectives"];
 /** What each name makes: some programs. */
 const makers = {
 	"the fixtures": () => {
@@ -268,8 +268,6 @@ async function hold_small() {
 			while (deals.length > 14) deals.splice(below(deals.length), 1);
 			deals.unshift("");
 			deals.push(`turned:${1 + below(1000)}`);
-			// The warnings of every other one.
-			p.words = below(2) === 0 ? ["--logTruthyChanges"] : [];
 			lay(p, files);
 			const found = await first_unlike(p, deals);
 			if (found.is_endless) {

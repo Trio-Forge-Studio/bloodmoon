@@ -4,7 +4,7 @@
 // and compares what it writes with what stock roblox-ts 3.0.0-dev-d850993 writes, byte for byte. The library in
 // `include/` has to be ours, `runtime/`. Each is built with each number of `--cores`, as how many Bloodmoon takes by itself
 // depends on the system.
-// Both get each OPTION too: `-- --no-optimizedLoops`. It times nothing. Exit 0 when every file is the same, 1 otherwise.
+// Both get each OPTION too: `-- --type game`. It times nothing. Exit 0 when every file is the same, 1 otherwise.
 // A file that `tests/fixtures/ours/benchmark.txt` lists has to be what `tests/fixtures/ours/benchmark/` keeps of it, and not stock's.
 // `--ours` writes those anew.
 // Then it generates the medium game, whose files the small one lacks, and looks that each import between them leads to a file. That builds nothing.

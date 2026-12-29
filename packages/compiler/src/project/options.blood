@@ -20,16 +20,9 @@ pub struct Options {
     pub rojo: str = ""
     pub kind: Option<Kind> = .None
     pub verbose: bool = false
-    pub no_include: bool = false
-    /// With `no_include`: another project of the build writes the folder, for this one too.
+    /// Whether another project of the build writes the folder of the runtime library, for this one too.
     pub shares_include: bool = false
     pub comment_directives: bool = false
-    pub luau: bool = true
-    /// Whether to write what a transformer leaves of each file as well.
-    pub write_transformed: bool = false
-    pub optimized_loops: bool = true
-    /// Whether to warn of each test that TypeScript code makes of more than Luau does.
-    pub log_truthy: bool = false
     /// How many cores to work on, or 0 for what suits the system and the program; see [[Options.hands]].
     pub cores: u64 = 0
     /// Unless 0, deals the files to the cores at random from this seed. Only for tests; see [[dealt]].
@@ -58,10 +51,8 @@ pub struct Command {
     pub is_survey: bool = false
 }
 
-const FLAGS: [str; 10] = [
-    "verbose", "noInclude", "logTruthyChanges", "writeOnlyChanged", "writeTransformedFiles", "optimizedLoops",
-    "allowCommentDirectives", "luau", "watch", "usePolling"
-]
+const FLAGS: [str; 4] = ["verbose", "allowCommentDirectives", "watch", "usePolling"]
+
 /// Whether the command line says which files go to which core, or a seed for it.
 pub fn Options.is_dealt(o: Options) -> bool { o.deal > 0 || o.dealt != "" }
 
@@ -90,7 +81,7 @@ pub fn cores_for(args: Vec<str>) -> u64 {
 
 const VALUES: [str; 5] = ["type", "includePath", "rojo", "cores", "deal"]
 
-/// `no-include` and `noInclude` are the same option to roblox-ts.
+/// `include-path` and `includePath` are the same option to roblox-ts.
 priv fn camel(name: str) -> str {
     let parts = name.split("-")
     let out = parts[0].clone()
@@ -140,14 +131,15 @@ pub fn command(args: Vec<str>, here: str) -> Command fails { Refused } {
             c.given.push(("traces", std.json.Value.Str(said.clone())))
             continue
         }
-        // `--no-luau` turns an option off, except the one whose own name starts that way.
+        // `--no-verbose` turns an option off.
         let off = false
-        if name.starts_with("no") && name != "noInclude" && name.len() > 3 {
+        if name.starts_with("no") && name.len() > 3 {
             let first = std.text.ascii_lower_str(name[2..3].clone())
             let rest = "$first${name[3..].clone()}"
-            off = one_of(FLAGS, rest)
+            off = one_of(FLAGS, rest) || gone(rest) != ""
             if off { name = move rest }
         }
+        if gone(name) != "" { fail Refused { text: "error: There is no option $arg any more. ${gone(name)}" } }
         if one_of(FLAGS, name) {
             let on = !off
             if value is .Some(v) {
@@ -180,12 +172,7 @@ priv fn Options.put(mut o: Options, name: str, v: std.json.Value) fails { Refuse
     let text = v.as_str() ?? ""
     match name {
         "verbose" => { o.verbose = on }
-        "noInclude" => { o.no_include = on }
-        // A build never writes a file that holds the same already.
-        "writeOnlyChanged" => {}
         "allowCommentDirectives" => { o.comment_directives = on }
-        "luau" => { o.luau = on }
-        "optimizedLoops" => { o.optimized_loops = on }
         "includePath" => { o.include_path = move text }
         "rojo" => { o.rojo = move text }
         "type" => {
@@ -196,8 +183,6 @@ priv fn Options.put(mut o: Options, name: str, v: std.json.Value) fails { Refuse
                 _ => fail Refused { text: "Invalid values:\n  Argument: type, Given: \"$text\", Choices: \"game\", \"model\", \"package\"" }
             }
         }
-        "writeTransformedFiles" => { o.write_transformed = on }
-        "logTruthyChanges" => { o.log_truthy = on }
         "markLines" => { o.mark_lines = on }
         "traces" => {
             o.traces = match text {
@@ -221,8 +206,9 @@ priv fn Options.put(mut o: Options, name: str, v: std.json.Value) fails { Refuse
     }
 }
 
-/// Reads `rbxts` of the project file at `path`. Answers what is wrong with it, or "".
-pub fn read_own(path: str, v: std.json.Value, mut into: Vec<(str, std.json.Value)>, mut notes: str) -> str {
+/// Reads `rbxts` of the project file at `path`. Answers what is wrong with it, or "". The options that are gone are
+/// for [[Config.refuse_old_settings]].
+pub fn read_own(path: str, v: std.json.Value, mut into: Vec<(str, std.json.Value)>, mut old: Vec<(str, str)>, mut notes: str) -> str {
     let .Object { keys, values } = v else { return "expected an object" }
     for i in 0..keys.len() {
         let name = keys[i].clone()
@@ -235,6 +221,9 @@ pub fn read_own(path: str, v: std.json.Value, mut into: Vec<(str, std.json.Value
             if !one_of(["game", "model", "package"], held.as_str() ?? "") { return "\"type\" must be \"game\", \"model\", or \"package\"" }
         } else if one_of(FLAGS, name) && !one_of(["watch", "usePolling", "verbose"], name) {
             if !held.is_bool() { return "\"$name\" must be a boolean" }
+        } else if gone(name) != "" {
+            old.push((path.clone(), move name))
+            continue
         } else {
             notes.push("Ignoring unsupported \"rbxts\" option \"$name\" in \"$path\".\n")
             continue
