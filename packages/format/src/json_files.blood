@@ -1,0 +1,329 @@
+namespace format
+
+// JSON files. They become a tree of the same nodes as an object or array in TypeScript, so that the
+// printers and the placing of comments are the same ones, as they are in Prettier. `package.json` and
+// its like have a printer of their own, here: Prettier's `language-json/print/json.js`.
+//
+// What may stand in a file is what Prettier's `language-json/parse/json.js` takes in, which is more than JSON.
+// Beyond that this reader refuses templates, and what a `package.json` cannot have.
+
+/// Which language a file is in. The kinds of JSON are Prettier's parsers.
+@derive(Copy, Eq)
+pub enum Language {
+    /// What the name of the file says.
+    ByName
+    TypeScript
+    /// Any `.json`: comments stay, every name gets quotes, no comma after the last.
+    Json
+    /// The same with the commas of `trailingComma`.
+    Jsonc
+    /// Quotes as in TypeScript.
+    Json5
+    /// As `JSON.stringify` writes it, one thing to a line: `package.json`.
+    JsonStringify
+}
+
+pub fn Language.is_json(l: Language) -> bool { l is .Json | .Jsonc | .Json5 | .JsonStringify }
+
+pub fn is_json_file(path: str) -> bool { path.ends_with(".json") }
+
+/// The language of a file by its name.
+priv fn language_of(path: str) -> Language {
+    if !is_json_file(path) { return .TypeScript }
+    let name = path[(path.rfind("/") ?? 0)..].lower()
+    if name.starts_with("/") { name = name[1..].clone() }
+    if name is "package.json" | "package-lock.json" | "composer.json" { .JsonStringify } else { .Json }
+}
+
+/// The options as they are for the file at `path`.
+pub fn Options.for_file(o: Options, path: str) -> Options {
+    let out = Options { plain_ts: path.ends_with(".ts"), ..o }
+    // A parser for JSON does not make JSON of a `.ts` file, nor the other way round.
+    if out.language == Language.ByName || out.language.is_json() != is_json_file(path) { out.language = language_of(path) }
+    if out.language == Language.Json { out.trailing_comma = .None }
+    out
+}
+
+// ---- Reading ----
+
+/// Deeper than any file, and not so deep that going through the tree could overflow.
+const MOST_JSON_DEPTH: u64 = 500
+
+priv struct JsonTree {
+    tree: Tree
+    text: str
+    language: Language
+    at: u64 = 0
+    depth: u64 = 0
+    notes: Vec<Comment> = []
+}
+
+/// The tree of a JSON file. `text` has no byte order mark and no `\r`.
+pub fn read_json_file(text: str, language: Language) -> Tree fails { Unsupported } {
+    let r = JsonTree { tree: Tree.new(text), text: text.clone(), language }
+    r.skip()?
+    let value = r.value(.Expression)?
+    r.skip()?
+    if r.at < text.len() { r.wrong()? }
+    let size = text.len().to_u32()
+    r.tree.root = r.tree.add(Node { kind: .JsonRoot, start: 0, end: size, full_end: size }, [value])
+    let notes = std.mem.take(mut r.notes)
+    r.tree.attach(move notes)
+    std.mem.replace(mut r.tree, Tree.new(""))
+}
+
+priv fn JsonTree.peek(r: JsonTree) -> u8 { if r.at < r.text.len() { r.text.byte(r.at) } else { 0 } }
+
+priv fn JsonTree.no(r: JsonTree, at: u64, text: str) -> Unsupported { Unsupported { at: at.to_u32(), text: text.clone() } }
+
+/// Always fails, with what stands here.
+priv fn JsonTree.wrong(r: JsonTree) fails { Unsupported } {
+    if r.at >= r.text.len() { fail r.no(r.at, "Unexpected end of the file") }
+    fail r.no(r.at, "Unexpected ${std.json.encode(std.text.from_scalar(std.text.decode_char(r.text, r.at).c))}")
+}
+
+/// Goes over blanks and comments.
+priv fn JsonTree.skip(mut r: JsonTree) fails { Unsupported } {
+    while r.at < r.text.len() {
+        let c = r.peek()
+        if c is ' ' | '\t' | '\n' {
+            r.at += 1
+            continue
+        }
+        if c != '/' {
+            if c > ' ' && c < 128 { return }
+            let next = std.text.decode_char(r.text, r.at)
+            if !is_js_space(next.c) { return }
+            r.at += next.len
+            continue
+        }
+        let end = if r.text.matches_at(r.at, "/*") { skip_block_comment(r.text, r.at.to_i64()) } else { line_comment_end(r.text, r.at) }
+        if end <= r.at.to_i64() { r.wrong()? }
+        if r.language == Language.JsonStringify { fail r.no(r.at, "A comment is not allowed in this file") }
+        add_comment(mut r.notes, r.text, Comment { start: r.at.to_u32(), end: end.to_u32(), block: r.text.byte(r.at + 1) == '*' })
+        r.at = end.to_u64()
+    }
+}
+
+/// Closes a node that ends here.
+priv fn JsonTree.make(mut r: JsonTree, kind: Kind, key: Key, start: u64, kids: [u32]) -> u32 {
+    let end = r.at.to_u32()
+    r.tree.add(Node { kind, key, start: start.to_u32(), end, full_end: end }, kids)
+}
+
+/// The same, with a name or an operator.
+priv fn JsonTree.make_named(mut r: JsonTree, kind: Kind, key: Key, start: u64, end: u64, kids: [u32]) -> u32 {
+    let id = r.make(kind, key, start, kids)
+    r.tree.nodes[id].name_start = start.to_u32()
+    r.tree.nodes[id].name_end = end.to_u32()
+    id
+}
+
+/// The value that stands here, as child `key`.
+priv fn JsonTree.value(mut r: JsonTree, key: Key) -> u32 fails { Unsupported } {
+    let start = r.at
+    let c = r.peek()
+    if c == '{' || c == '[' {
+        if r.depth >= MOST_JSON_DEPTH { fail r.no(start, "This is nested too deep") }
+        r.depth += 1
+        let kids = if c == '{' { r.properties()? } else { r.elements()? }
+        r.depth -= 1
+        return r.make(if c == '{' { Kind.ObjectExpression } else { Kind.ArrayExpression }, key, start, kids)
+    }
+    if c == '"' || c == '\'' { return r.string(key)? }
+    if c == '-' || c == '+' {
+        if c == '+' && r.language == Language.JsonStringify { r.wrong()? }
+        r.at += 1
+        while r.peek() is ' ' | '\t' | '\n' { r.at += 1 }
+        let argument = if starts_number(r.peek()) { r.number(.Argument)? } else { r.word(.Argument, true)? }
+        return r.make_named(.UnaryExpression, key, start, start + 1, [argument])
+    }
+    if starts_number(c) { return r.number(key)? }
+    r.word(key, false)?
+}
+
+priv fn starts_number(c: u8) -> bool { std.text.is_ascii_digit(c) || c == '.' }
+
+/// What stands between the braces of an object. Ends after the last of them.
+priv fn JsonTree.properties(mut r: JsonTree) -> Vec<u32> fails { Unsupported } {
+    let out: Vec<u32> = []
+    r.at += 1
+    loop {
+        r.skip()?
+        if r.peek() == '}' { break }
+        let start = r.at
+        let c = r.peek()
+        let name = if c == '"' || c == '\'' { r.string(.Key)? } else if starts_number(c) { r.number(.Key)? } else { r.name()? }
+        r.skip()?
+        if r.peek() != ':' { r.wrong()? }
+        r.at += 1
+        r.skip()?
+        let value = r.value(.Value)?
+        out.push(r.make(.Property, .Properties, start, [name, value]))
+        r.skip()?
+        if r.peek() == '}' { break }
+        if r.peek() != ',' { r.wrong()? }
+        r.at += 1
+    }
+    r.at += 1
+    out
+}
+
+/// The same for an array.
+priv fn JsonTree.elements(mut r: JsonTree) -> Vec<u32> fails { Unsupported } {
+    let out: Vec<u32> = []
+    r.at += 1
+    loop {
+        r.skip()?
+        if r.peek() == ']' { break }
+        if r.peek() == ',' && r.language != Language.JsonStringify {
+            // `[1, , 2]`
+            out.push(r.make(.Hole, .Elements, r.at, []))
+        } else {
+            out.push(r.value(.Elements)?)
+            r.skip()?
+            if r.peek() == ']' { break }
+            if r.peek() != ',' { r.wrong()? }
+        }
+        r.at += 1
+    }
+    r.at += 1
+    out
+}
+
+priv fn JsonTree.string(mut r: JsonTree, key: Key) -> u32 fails { Unsupported } {
+    let start = r.at
+    let quote = r.peek()
+    r.at += 1
+    while r.peek() != quote || r.at >= r.text.len() {
+        if r.at >= r.text.len() || r.peek() == '\n' { fail r.no(start, "This string has no end") }
+        if r.peek() == '\\' {
+            r.at += 1
+            let digits: u64 = match r.peek() {
+                'x' => 2
+                'u' => if r.text.matches_at(r.at, "u{") { 0 } else { 4 }
+                _ => 0
+            }
+            for i in 1..digits + 1 {
+                if r.at + i >= r.text.len() || !(hex_digit(r.text.byte(r.at + i).to_u32()) is .Some(_)) { fail r.no(r.at - 1, "This escape is not complete") }
+            }
+            if r.at >= r.text.len() { continue }
+        }
+        r.at += 1
+    }
+    r.at += 1
+    r.make(.StringLiteral, key, start, [])
+}
+
+/// A number as JavaScript has it, but for `_` in it.
+priv fn JsonTree.number(mut r: JsonTree, key: Key) -> u32 fails { Unsupported } {
+    let start = r.at
+    let base = if r.peek() == '0' && r.at + 1 < r.text.len() { r.text.byte(r.at + 1) | 32 } else { 0 }
+    if base is 'x' | 'o' | 'b' {
+        r.at += 2
+        let from = r.at
+        let most: u32 = if base == 'x' { 16 } else if base == 'o' { 8 } else { 2 }
+        while hex_digit(r.peek().to_u32()) is .Some(digit) {
+            if digit >= most { break }
+            r.at += 1
+        }
+        if r.at == from { r.wrong()? }
+    } else {
+        let whole = r.digits()
+        if whole > 1 && r.text.byte(start) == '0' { fail r.no(start, "A number cannot begin with a 0") }
+        if r.peek() == '.' {
+            r.at += 1
+            if r.digits() + whole == 0 { r.wrong()? }
+        }
+        if r.peek() is 'e' | 'E' {
+            r.at += 1
+            if r.peek() is '+' | '-' { r.at += 1 }
+            if r.digits() == 0 { r.wrong()? }
+        }
+    }
+    if r.at < r.text.len() && is_name_byte(r.peek()) && !r.is_blank_here() { r.wrong()? }
+    r.make(.NumericLiteral, key, start, [])
+}
+
+priv fn JsonTree.digits(mut r: JsonTree) -> u64 {
+    let from = r.at
+    while std.text.is_ascii_digit(r.peek()) { r.at += 1 }
+    r.at - from
+}
+
+/// Whether one of the blanks beyond ASCII stands here.
+priv fn JsonTree.is_blank_here(r: JsonTree) -> bool { r.peek() >= 128 && is_js_space(std.text.decode_char(r.text, r.at).c) }
+
+/// Goes over a name and gives where it began.
+priv fn JsonTree.letters(mut r: JsonTree) -> u64 fails { Unsupported } {
+    let start = r.at
+    while r.at < r.text.len() && is_name_byte(r.peek()) && !r.is_blank_here() {
+        if r.peek() == '\\' { r.wrong()? }
+        r.at += std.text.decode_char(r.text, r.at).len
+    }
+    if r.at == start { r.wrong()? }
+    start
+}
+
+/// The name of a property without quotes.
+priv fn JsonTree.name(mut r: JsonTree) -> u32 fails { Unsupported } {
+    let start = r.letters()?
+    r.make_named(.Identifier, .Key, start, r.at, [])
+}
+
+/// A word that is a value; with `is_signed` one that can have a sign.
+priv fn JsonTree.word(mut r: JsonTree, key: Key, is_signed: bool) -> u32 fails { Unsupported } {
+    let start = r.letters()?
+    let word = r.text[start..r.at].clone()
+    if !is_signed {
+        match word {
+            "null" => { return r.make(.NullLiteral, key, start, []) }
+            "true" | "false" => { return r.make_named(.BooleanLiteral, key, start, r.at, []) }
+            _ => {}
+        }
+    }
+    if !(word is "Infinity" | "NaN") && (is_signed || word != "undefined") { fail r.no(start, "`$word` is not allowed in JSON") }
+    r.make_named(.Identifier, key, start, r.at, [])
+}
+
+// ---- Printing ----
+
+/// Whether a number is written as JavaScript writes it, so that it can stand in quotes as a name.
+pub fn is_plain_number(text: str) -> bool {
+    let point = text.find(".") ?? text.len()
+    if point == 0 || text.len() > 15 { return false }
+    let bytes: [u8] = text
+    for i in 0..bytes.len() { if i != point && !std.text.is_ascii_digit(bytes[i]) { return false } }
+    if bytes[0] == '0' && point > 1 { return false }
+    // Smaller ones are written with an `e`.
+    point == text.len() || (point + 1 < text.len() && bytes[bytes.len() - 1] != '0' && !text.starts_with("0.000000"))
+}
+
+/// A file as `JSON.stringify` writes it, but with its own strings and numbers.
+pub fn Printer.plain_json(mut p: Printer, t: Tree, id: u32) -> u32 {
+    let raw = t.raw(id).clone()
+    match t.kind(id) {
+        .JsonRoot => p.cat([p.plain_json(t, t.kid(id, .Expression)), HARDLINE])
+        .ObjectExpression => p.plain_list(t, t.all(id, .Properties), "{", "}")
+        .ArrayExpression => p.plain_list(t, t.all(id, .Elements), "[", "]")
+        .Property => p.cat([p.plain_json(t, t.kid(id, .Key)), p.s(": "), p.plain_json(t, t.kid(id, .Value))])
+        .UnaryExpression => p.cat([p.s("-"), p.plain_json(t, t.kid(id, .Argument))])
+        .StringLiteral => p.verbatim(in_double_quotes(raw))
+        .NumericLiteral => p.s(if t.key(id) == Key.Key && is_plain_number(raw) { "\"$raw\"" } else { raw })
+        .Identifier => p.s(if t.key(id) == Key.Key { "\"$raw\"" } else { raw })
+        _ => p.s(raw)
+    }
+}
+
+priv fn Printer.plain_list(mut p: Printer, t: Tree, list: [u32], open: str, close: str) -> u32 {
+    if list.len() == 0 { return p.s("$open$close") }
+    let parts: Vec<u32> = [HARDLINE]
+    for i in 0..list.len() {
+        if i > 0 {
+            parts.push(p.s(","))
+            parts.push(HARDLINE)
+        }
+        parts.push(p.plain_json(t, list[i]))
+    }
+    p.cat([p.s(open), p.indent(p.cat(parts)), HARDLINE, p.s(close)])
+}
