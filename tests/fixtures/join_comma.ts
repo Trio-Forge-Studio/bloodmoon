@@ -20,9 +20,9 @@ function separator(): string | undefined {
 }
 print(numbers.join(separator()), numbers.join(separator()), asked);
 
-const none: Array<string> = [];
-const seps = ["|"];
-print(numbers.join(...seps), numbers.join(...none));
+const bar: [string] = ["|"];
+const unsaid: [string?] = [];
+print(numbers.join(...bar), numbers.join(...unsaid));
 
 function generic<T extends readonly string[]>(list: T) {
 	return list.join();
