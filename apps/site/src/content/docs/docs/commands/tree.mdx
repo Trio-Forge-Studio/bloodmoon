@@ -1,0 +1,114 @@
+---
+title: bloodmoon tree
+searchTitle: "bloodmoon tree: types for your Roblox map"
+description: "bloodmoon tree writes the types of the instances in your Rojo project, so TypeScript knows Workspace.Map.Shop and what WaitForChild returns."
+---
+
+import { Options } from "../../../../components/docs";
+
+Writes the types of the instances in your game, from your Rojo project.
+
+```sh
+npx bloodmoon tree
+```
+
+TypeScript then knows your map by name, without `as`:
+
+```ts
+import { Workspace } from "@rbxts/services";
+
+const shop = Workspace.Map.Shop;
+shop.Counter.Transparency = 0.5;
+
+const door = shop.WaitForChild("Door"); // Part
+door.Anchored = true;
+```
+
+`FindFirstChild("Door")` returns `Part | undefined`.
+
+Commit `src/tree.d.ts`, and run the command again when your map changes. If `Door` is gone, `shop.Door` is then an error in your editor and in the build.
+
+## Options
+
+<Options file="packages/tree/src/command.blood" />
+
+## Examples
+
+### Include a map from a place file
+
+```sh
+npx bloodmoon tree --place map.rbxl
+```
+
+Use this if your map is only in the place file, not in your Rojo project.
+
+### Write only one part
+
+```sh
+npx bloodmoon tree --under Workspace.Map
+```
+
+A project can have only one of these files. To use another name with `-o`, delete the old file first.
+
+### Use it with a large map
+
+If your map has more than 2,000 instances, the file only has the names that your code uses, and says so at its top. After you write a new name, run the command again. Until then, the
+name is an error.
+
+If your code uses more than 2,000, the command writes nothing. Choose a part with `--under`.
+
+### Keep the options in a file
+
+```json title="bloodmoon.json"
+{
+	"tree": { "place": "map.rbxl", "under": "Workspace.Map" }
+}
+```
+
+`npx bloodmoon tree` then uses them, and so does `--check`. An option on the command line replaces the one in the file. The path of `place` starts at the folder of `bloodmoon.json`.
+
+### Keep the types up to date
+
+[`bloodmoon serve`](/docs/commands/serve/) and `bloodmoon -w --serve` update `src/tree.d.ts` when your map changes. Run `bloodmoon tree` once before. Both are experimental.
+
+They read the options from `bloodmoon.json`. If the file was written with other options or for another Rojo project, they do not change it, and say why.
+
+### Check it in GitHub Actions
+
+```sh
+npx bloodmoon tree --check
+```
+
+This fails if the file is out of date. If you wrote it with `--place`, `--under` or `-o`, use the same options here, or put the first two into `bloodmoon.json`.
+
+## Output
+
+```ts title="src/tree.d.ts"
+interface Workspace_Map_Shop extends Model {
+	/** Part. May come to a player later. @streams */
+	readonly Counter: Part;
+	/** Part. May come to a player later. @streams */
+	readonly Door: Part;
+}
+```
+
+This is a part of the file. Do not edit it: the next run replaces it.
+
+- **Scripts are not in it.** Import them instead.
+- **Children with the same name** share one type: the closest class they have in common.
+- **More than 20 children that differ only by a number**, such as `Tile1` to `Tile400`, share one line. `Map.Tile7` still has its type.
+- **A child named like a property**, such as `Name`, only works with `WaitForChild` and `FindFirstChild`.
+
+## Limits
+
+The types describe the server when the game starts. Scripts can still move, rename or destroy an instance.
+
+With streaming, a player may not have a part yet. `@streams` marks the instances that may arrive later. It follows Roblox's documentation, and we have not tried it in a running game yet. In a `LocalScript`, use `WaitForChild` for them. [`bloodmoon lint`](/docs/commands/lint/) warns if you forget it at the start of such a script, and if `WaitForChild` gets a name that is not in the map.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | The file was written, or is up to date |
+| `1` | The project has an error, your code uses more than 2,000 instances, or `--check` found an old file |
+| `2` | Invalid options |
