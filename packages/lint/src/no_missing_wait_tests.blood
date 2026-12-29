@@ -1,0 +1,194 @@
+namespace lint
+
+// What `bloodmoon/no-missing-wait` says of code that reads from a game whose parts come to a player one by one.
+
+const STREAMED_HEAD: str = "declare const Workspace: Workspace, RunService: RunService, Players: Players;\ndeclare function use(...of: Array<unknown>): void;\n"
+
+/// What the rule says of `code`, a file at `home` in the game with the types `game`, when each file of `others` stands at its first string and says the
+/// second. All may import the first from `./a` and the others from `./b0`, `./b1` and so on.
+priv fn said_of_wait(library: syntax.Ast, game: str, home: str, code: str, others: Vec<(str, str)>, is_whole: bool) -> Vec<str> needs { std.sys.Stdio } {
+    let a = syntax.parse_as(library.clone(), "tree.d.ts", game, .Global) catch { syntax.Syntax { .. } => syntax.Ast.new() }
+    let at = a.files.len()
+    let own = file_at("a", home)
+    a = read_with(a, own, "$STREAMED_HEAD$code\nexport {};\n")
+    let homes: Map<str, Vec<str>> = Map.new()
+    homes.insert(own, home.split("/"))
+    for n in 0..others.len() {
+        let by = file_at("b$n", others[n].0)
+        a = read_with(a, by, "$STREAMED_HEAD${others[n].1}\nexport {};\n")
+        homes.insert(by, others[n].0.split("/"))
+    }
+    for i in at..a.files.len() {
+        if a.files[i].text.contains("\"./a\"") { a.files[i].links.insert("./a", at.to_u32()) }
+        for n in 0..others.len() { if a.files[i].text.contains("\"./b$n\"") { a.files[i].links.insert("./b$n", (at + 1 + n).to_u32()) } }
+    }
+    let c = check.check(a)
+    for p in a.problems { std.sys.Stdio.eprintln("$code: ${p.text}") }
+    for d in c.diags { std.sys.Stdio.eprintln("$code: ${d.text}") }
+    let config = just([MISSING_WAIT])
+    config.is_whole = is_whole
+    config.settle(a, move homes)
+    [f.text.clone() for f in file(a, mut c, at, config)]
+}
+
+const FOR_PLAYERS: str = "StarterPlayer/StarterPlayerScripts/a.client"
+
+/// A place for modules that only players can load.
+const PLAYERS_MODULE: str = "StarterPlayer/StarterPlayerScripts/a"
+
+test "a child that comes later and is read at once is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        // What `bloodmoon tree` wrote for the project beside it, as `apps/bloodmoon/tests/builds/tree_tests.blood` makes sure.
+        let game = std.sys.Fs.read_text("tests/fixtures/tree/tree.d.ts")?
+        let wrong: Vec<(str, str)> = [
+            ("use(Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("use(Workspace.Map.Shop.Counter.Position);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("use(Workspace.Map[\"Big Door\"].Name);", "Workspace.Map.WaitForChild(\"Big Door\")"),
+            ("use(Workspace.Map.Tile7);", "Workspace.Map.WaitForChild(\"Tile7\")"),
+            ("use(Workspace.Map.Yard.Crate);", "Workspace.Map.Yard.WaitForChild(\"Crate\")"),
+            // Both are missing, and one report has the whole way.
+            ("use(Workspace.Map.House.Door.Position);", "Workspace.Map.WaitForChild(\"House\").WaitForChild(\"Door\")"),
+            ("use((Workspace.Map.House as Workspace_Map_House)!.Door);", "Workspace.Map.WaitForChild(\"House\").WaitForChild(\"Door\")"),
+            ("const map = Workspace.Map; use(map.Shop);", "map.WaitForChild(\"Shop\")"),
+            ("const { Shop } = Workspace.Map; use(Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("const { Shop: shop } = Workspace.Map; use(shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("const map = Workspace.WaitForChild(\"Map\") as Workspace_Map; use(map.Shop);", "map.WaitForChild(\"Shop\")"),
+            ("const map = game.GetService(\"Workspace\").Map; use(map.Shop);", "map.WaitForChild(\"Shop\")"),
+            // Functions that run at the start.
+            ("function start() { use(Workspace.Map.Shop); } start();", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("const start = () => use(Workspace.Map.Shop); task.spawn(start);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("[1, 2].forEach(n => use(n, Workspace.Map.Shop));", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("declare function Controller(): (of: unknown) => void; @Controller() class A { onStart() { use(Workspace.Map.Shop); } } use(A);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("class A { static shop = Workspace.Map.Shop; } use(A);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            // These show nothing of a wait for it.
+            ("const [character] = Players.LocalPlayer.CharacterAdded.Wait(); use(character, Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("use(Workspace.Map.Shop); task.wait(1);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("RunService.Heartbeat.Connect(() => { task.wait(1); }); use(Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("use(Workspace.Map.FindFirstChild(\"Shop\")!, Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("declare const label: TextLabel; label.Text = \"Shop\"; use(Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("declare const n: number; use(Workspace.Map.FindFirstChild(`Tile$${n}`)!, Workspace.Map.Tile7);", "Workspace.Map.WaitForChild(\"Tile7\")"),
+            ("declare const n: number; use(Workspace.Map.FindFirstChild(`Tile$${n}`), Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            // One of the two calls is not protected.
+            ("function shop() { return Workspace.Map.Shop; } try { use(shop()); } catch { use(1); } use(shop());", "Workspace.Map.WaitForChild(\"Shop\")"),
+            // What stands before `?.` and `!` stays as it is.
+            ("const map = Workspace.Map as Workspace_Map | undefined; use(map?.Shop);", "map?.WaitForChild(\"Shop\")"),
+            ("const map = Workspace.Map as Workspace_Map | undefined; use(map?.[\"Big Door\"]);", "map?.WaitForChild(\"Big Door\")"),
+            ("const map = Workspace.Map as Workspace_Map | undefined; use(map!.Shop);", "map!.WaitForChild(\"Shop\")"),
+            ("const { Shop } = Workspace.FindFirstChild(\"Map\") as Workspace_Map; use(Shop);", "(Workspace.FindFirstChild(\"Map\") as Workspace_Map).WaitForChild(\"Shop\")")
+        ]
+        let is_right = true
+        for (code, better) in wrong {
+            let said = said_of_wait(l, game, FOR_PLAYERS, code, [], true)
+            if said.len() == 1 && said[0].ends_with(" Use $better.") { continue }
+            is_right = false
+            std.sys.Stdio.eprintln("not one report with $better in $code: ${std.text.join(said, " | ")}")
+        }
+        assert is_right
+        assert said_of_wait(l, game, FOR_PLAYERS, "use(Workspace.Map.Shop);", [], true) == ["Shop may come to a player later, and until then reading it is an error. Use Workspace.Map.WaitForChild(\"Shop\")."]
+        // A module that only a script of the players imports.
+        assert said_of_wait(l, game, "ReplicatedStorage/a", "use(Workspace.Map.Shop); export const kept = 1;", [(FOR_PLAYERS, "import { kept } from \"./a\"; use(kept);")], true).len() == 1
+        // Another script that waits is no help for this one.
+        assert said_of_wait(l, game, FOR_PLAYERS, "use(Workspace.Map.Shop);", [(FOR_PLAYERS, "use(Workspace.Map.WaitForChild(\"Shop\"));")], true).len() == 1
+        // Flamework loads the module, and what waits for the game stands where it can't help.
+        let paths = "declare const Flamework: { addPaths(path: string): void }; Flamework.addPaths(\"src\");"
+        let elsewhere = (PLAYERS_MODULE, "if (!game.IsLoaded()) game.Loaded.Wait();")
+        assert said_of_wait(l, game, PLAYERS_MODULE, "use(Workspace.Map.Shop);", [(FOR_PLAYERS, paths.clone()), elsewhere], true).len() == 1
+        assert said_of_wait(l, game, PLAYERS_MODULE, "use(Workspace.Map.Shop);", [(FOR_PLAYERS, "$paths task.wait(5);")], true).len() == 1
+        // What waits is imported after it, or only for a type.
+        let shared = "use(Workspace.Map.Shop); export const kept = 1;"
+        for wait in ["game.Loaded.Wait();", "task.wait(5);"] {
+            let ready = (PLAYERS_MODULE, "$wait export const ready = 1;")
+            assert said_of_wait(l, game, PLAYERS_MODULE, shared, [ready.clone(), (FOR_PLAYERS, "import \"./a\"; import \"./b0\";")], true).len() == 1
+            assert said_of_wait(l, game, PLAYERS_MODULE, shared, [ready.clone(), (FOR_PLAYERS, "import type { ready } from \"./b0\"; import \"./a\"; export type Ready = typeof ready;")], true).len() == 1
+        }
+    }
+}
+
+test "a child that may be there is left alone" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        // What `bloodmoon tree` wrote for the project beside it, as `apps/bloodmoon/tests/builds/tree_tests.blood` makes sure.
+        let game = std.sys.Fs.read_text("tests/fixtures/tree/tree.d.ts")?
+        let right: Vec<str> = [
+            "use(Workspace.Map.WaitForChild(\"Shop\"));",
+            "use((Workspace.Map.WaitForChild(\"Shop\") as Workspace_Map_Shop).Counter);",
+            "use(Workspace.Map.Settings, Workspace.Map.Name, Workspace.Map.Group7, Workspace.Map);",
+            "export type Shop = typeof Workspace.Map.Shop;",
+            // The file waited, or looked.
+            "Workspace.Map.WaitForChild(\"Shop\"); use(Workspace.Map.Shop.Counter);",
+            "const map = Workspace.Map; map.WaitForChild(\"Shop\", 5); use(Workspace.Map.Shop);",
+            "if (Workspace.Map.FindFirstChild(\"Shop\")) use(Workspace.Map.Shop);",
+            "while (!Workspace.Map.FindFirstChild(\"Shop\")) task.wait(); use(Workspace.Map.Shop);",
+            "for (const name of [\"Shop\", \"House\"]) Workspace.Map.WaitForChild(name); use(Workspace.Map.Shop);",
+            "const NAME = \"Shop\"; Workspace.Map.WaitForChild(NAME); use(Workspace.Map.Shop);",
+            "Workspace.Map.ChildAdded.Connect(child => { if (child.Name === \"Shop\") use(Workspace.Map.Shop); });",
+            // It waits for something else, which may be enough.
+            "task.wait(5); use(Workspace.Map.Shop);",
+            "if (!game.IsLoaded()) game.Loaded.Wait(); use(Workspace.Map.Shop);",
+            "Players.LocalPlayer.RequestStreamAroundAsync(new Vector3()); use(Workspace.Map.Shop);",
+            "function ready() { task.wait(1); } ready(); use(Workspace.Map.Shop);",
+            "function go() { use(Workspace.Map.Shop); } task.wait(1); go();",
+            "async function go(p: Promise<void>) { await p; use(Workspace.Map.Shop); } go(Promise.resolve());",
+            "declare const ready: BindableEvent; ready.Event.Wait(); use(Workspace.Map.Shop);",
+            // An error is caught.
+            "const [ok] = pcall(() => Workspace.Map.Shop); use(ok);",
+            "try { use(Workspace.Map.Shop); } catch { use(1); }",
+            "function shop() { return Workspace.Map.Shop; } try { use(shop()); } catch { use(1); }",
+            "function shop() { return Workspace.Map.Shop; } const [ok] = pcall(() => shop()); use(ok);",
+            // Each name that fits is looked for.
+            "declare const n: number; if (Workspace.Map.FindFirstChild(`Tile$${n}`)) use(Workspace.Map.Tile7);",
+            "declare const n: number; if (Workspace.Map.FindFirstChild(`T$${n}`)) use(Workspace.Map.Tile7);",
+            "declare const n: number; Workspace.Map.WaitForChild(\"Tile\" + n); use(Workspace.Map.Tile7);",
+            // It runs later, or nobody knows when.
+            "RunService.Heartbeat.Connect(() => use(Workspace.Map.Shop));",
+            "task.delay(5, () => use(Workspace.Map.Shop));",
+            "export function open() { use(Workspace.Map.Shop); }",
+            "export class A { open() { use(Workspace.Map.Shop); } shop = Workspace.Map.Shop; }",
+            "function* go() { yield Workspace.Map.Shop; } use(go);",
+            // Another place, or nobody knows which.
+            "const copy = Workspace.Map.Clone(); use(copy.Shop);",
+            "function go(house: Workspace_Map_House) { use(house.Door); } go(new Instance(\"Model\") as Workspace_Map_House);",
+            "let map = Workspace.Map; map = map.Clone(); use(map.Shop);",
+            "declare const Templates: Folder & { Workspace: Workspace_Map }; use(Templates.Workspace.Shop);",
+            "declare const Templates: Folder & { Workspace: Workspace_Map }; { const { Workspace } = Templates; use(Workspace.Shop); }",
+            // Only the server runs it.
+            "if (RunService.IsServer()) use(Workspace.Map.Shop);"
+        ]
+        let is_right = true
+        for code in right {
+            let said = said_of_wait(l, game, FOR_PLAYERS, code, [], true)
+            if said.len() == 0 { continue }
+            is_right = false
+            std.sys.Stdio.eprintln("a report in $code: ${std.text.join(said, " | ")}")
+        }
+        assert is_right
+        let wrong = "use(Workspace.Map.Shop);"
+        // The server has all, and of a file for both sides nothing is known.
+        for home in ["ServerScriptService/a", "ReplicatedStorage/a"] { assert said_of_wait(l, game, home, wrong, [], true).len() == 0 }
+        let shared = "$wrong export const kept = 1;"
+        assert said_of_wait(l, game, "ReplicatedStorage/a", shared, [("ServerScriptService/b", "import { kept } from \"./a\"; use(kept);")], true).len() == 0
+        // Whoever loads the file may wait before.
+        let imported = "import { kept } from \"./a\"; use(kept);"
+        let paths = "declare const Flamework: { addPaths(path: string): void }; Flamework.addPaths(\"src\");"
+        for wait in ["Workspace.Map.WaitForChild(\"Shop\");", "if (!game.IsLoaded()) game.Loaded.Wait();"] {
+            assert said_of_wait(l, game, PLAYERS_MODULE, shared, [(FOR_PLAYERS, "$wait $imported")], true).len() == 0
+            assert said_of_wait(l, game, PLAYERS_MODULE, wrong, [(FOR_PLAYERS, "$wait $paths")], true).len() == 0
+        }
+        // A module that is imported before has come to its end.
+        for wait in ["if (!game.IsLoaded()) game.Loaded.Wait();", "task.wait(5);"] {
+            let ready = (PLAYERS_MODULE, wait.clone())
+            assert said_of_wait(l, game, FOR_PLAYERS, "import \"./b0\"; $wrong", [ready.clone()], true).len() == 0
+            assert said_of_wait(l, game, PLAYERS_MODULE, shared, [ready.clone(), (FOR_PLAYERS, "import \"./b0\"; import \"./a\";")], true).len() == 0
+            assert said_of_wait(l, game, PLAYERS_MODULE, shared, [ready.clone(), (PLAYERS_MODULE, "import \"./b0\";"), (FOR_PLAYERS, "import \"./b1\"; import \"./a\";")], true).len() == 0
+            assert said_of_wait(l, game, PLAYERS_MODULE, wrong, [ready.clone(), (FOR_PLAYERS, "import \"./b0\"; $paths")], true).len() == 0
+        }
+        assert said_of_wait(l, game, PLAYERS_MODULE, wrong, [(FOR_PLAYERS, "task.wait(5); $paths")], true).len() == 0
+        assert said_of_wait(l, game, PLAYERS_MODULE, wrong, [(FOR_PLAYERS, paths), (PLAYERS_MODULE, "Workspace.Map.WaitForChild(\"Shop\");")], true).len() == 0
+        // Nobody knows when a module runs that no script imports, or only later or for its types.
+        let late = ["", "import(\"./a\").then(all => use(all.kept));", "import type { kept } from \"./a\"; export type Kept = typeof kept;"]
+        for by in late { assert said_of_wait(l, game, PLAYERS_MODULE, shared, [(FOR_PLAYERS, by.clone())], true).len() == 0 }
+        // An editor may not have that file.
+        assert said_of_wait(l, game, FOR_PLAYERS, wrong, [], false).len() == 0
+    }
+}
