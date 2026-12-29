@@ -45,7 +45,7 @@ const tests = {
 		const editor = await vscode.window.showTextDocument(uri("a.ts"));
 		await editor.edit(edit => edit.insert(new vscode.Position(0, 0), "export const e = (n: number) => n == 1;\n"));
 		const [problem] = await until("a refusal", () => problems("a.ts").length > 0 && problems("a.ts"));
-		assert.deepEqual([problem.code, editor.document.getText(problem.range)], ["roblox-ts", "n == 1"]);
+		assert.deepEqual([problem.code, editor.document.getText(problem.range)], ["bloodmoon", "n == 1"]);
 		await editor.edit(edit => edit.delete(new vscode.Range(0, 0, 1, 0)));
 		await until("no refusal", () => problems("a.ts").length === 0);
 	},

@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { forStock, ofProject } from "../typescript/judge.mjs";
+import { asStock, stockCode } from "../../scripts/stock-words.mjs";
 
 const here = import.meta.dirname;
 const golden = path.join(here, "../../fixtures/react");
@@ -41,7 +42,8 @@ const compile = async files => {
 		// `src/a.tsx:1:2 - error TS1: ...` and `.../src/a.tsx:1:2: error TS1: ...`. The lines
 		// that say why follow the first at once.
 		for (const [, name, place, text] of said.matchAll(/src[/\\](\w+)\.tsx:(\d+:\d+)(?: -|:) error (.*(?:\n +\S.*)*)/g)) {
-			(problems[name] ??= []).push(`${place} ${text.replace(/^TS roblox-ts/, "roblox-ts").replace(/\n +/g, " ")}`);
+			const [, code, why] = /^(TS roblox-ts|\w+): ([^]*)$/.exec(text.replace(/\n +/g, " "));
+			(problems[name] ??= []).push(`${place} ${stockCode(code.replace("TS roblox-ts", "roblox-ts"), why)}: ${asStock(why)}`);
 		}
 		if (done.status !== 0 && Object.keys(problems).length === 0) throw new Error(said.slice(0, 4000));
 		const made = Object.fromEntries(Object.keys(files).map(name => [name, read(`${here}/out/${name}.luau`)]));

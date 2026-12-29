@@ -135,7 +135,7 @@ Class fields follow the `target` and `useDefineForClassFields` of the project: b
 may read a parameter property, may not name what the constructor declares, and `super(…)` comes first.
 What a constructor returns must be such an object (TS2409).
 Without `experimentalDecorators` a decorator is refused, as Roblox's declarations have no types for the
-newer ones, and so is `new.target`, on which roblox-ts fails.
+newer ones, and so is `new.target`.
 
 `as const` and `satisfies` keep and check what TypeScript does. `bigint` works as a type, without its literals. Symbols work as values and as
 computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. Any expression may name a member of a class or

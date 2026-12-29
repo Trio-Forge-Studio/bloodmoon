@@ -223,7 +223,7 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 		if string.find(place.text_of(module) or "", "_G[script]", 1, true) then
 			local runtime = runtime_library()
 			if not runtime then
-				error("the runtime library of roblox-ts is not in the Rojo project: there is no include/RuntimeLib.lua", 0)
+				error("the runtime library is not in the Rojo project: there is no include/RuntimeLib.lua", 0)
 			end
 			env._G[module] = runtime
 		end

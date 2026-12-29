@@ -4,7 +4,7 @@ local Promise = require(script.Parent.Promise)
 
 local RunService = game:GetService("RunService")
 
-local OUTPUT_PREFIX = "roblox-ts: "
+local OUTPUT_PREFIX = "Bloodmoon: "
 local NODE_MODULES = "node_modules"
 local DEFAULT_SCOPE = "@rbxts"
 

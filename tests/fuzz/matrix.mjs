@@ -15,6 +15,7 @@ import { parseArgs } from "node:util";
 import { compile } from "./oracle.mjs";
 import { each } from "./bloodmoon.mjs";
 import { random } from "./gen.mjs";
+import { stockCode } from "../scripts/stock-words.mjs";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	deep: { type: "boolean", default: false },
@@ -44,8 +45,8 @@ const theirProblems = (text, problems) => problems.map(({ at, code, text: said }
 	const before = text.slice(0, at);
 	return { line: before.split("\n").length - 1, column: at - before.lastIndexOf("\n"), code: typeof code === "number" ? `TS${code}` : "roblox-ts", text: said.split("\n")[0] };
 });
-const ourProblems = said => [...said.matchAll(/^\S*?:(\d+):(\d+): (?:error )?(TS\d+|roblox-ts|bloodmoon)?:? ?(.*)$/gm)]
-	.map(([, line, column, code, text]) => ({ line: +line - 1, column: +column, code: code ?? "?", text }));
+const ourProblems = said => [...said.matchAll(/^\S*?:(\d+):(\d+): (?:error )?(TS\d+|bloodmoon)?:? ?(.*)$/gm)]
+	.map(([, line, column, code, text]) => ({ line: +line - 1, column: +column, code: stockCode(code, text) ?? "?", text }));
 const blunt = text => text.replace(/'[^']*'/g, "'…'").replace(/`[^`]*`/g, "`…`").slice(0, 160);
 
 /** The lines of the Luau of each function; what stands before the first is `head`. */

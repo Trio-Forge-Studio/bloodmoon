@@ -50,7 +50,7 @@ also what its functions are called by: `check.`, `lower.`.
 
 | Package | What |
 |---|---|
-| `packages/syntax/` | Tokens, comments, the tree and the parser. `messages.blood` is what roblox-ts says when it refuses a program |
+| `packages/syntax/` | Tokens, comments, the tree and the parser. `messages.blood` is what is said against a program that cannot become Luau, `stock_words.blood` what roblox-ts says there |
 | `packages/compiler/` | From the tree to the files of a build, see below |
 | `packages/library/` | Our own library, `bloodmoon/...`: its Luau and its declarations. `docs/library.md` is its design |
 | `packages/rojo/` | What Rojo does. `src/paths`: project files, and where each file ends up in Roblox. `src/place`: places and models, sourcemaps, serving to Studio. `studio`: our plugin. `docs/rojo.md` has the plan and what works |

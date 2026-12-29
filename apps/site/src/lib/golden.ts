@@ -111,13 +111,25 @@ export function rbxtsVersion(): string {
 	return m[1];
 }
 
-/** What roblox-ts says against a refused case: where, the code (`roblox-ts` or `TS2322`) and the text. */
+/** What Bloodmoon says against a refused case: where, the code (`bloodmoon` or `TS2322`) and the text. */
 export interface Diagnostic {
 	/** The column where it starts in the case, from 1. */
 	column: number;
 	length: number;
 	code: string;
 	message: string;
+}
+
+/** `said`, in the words of roblox-ts, as Bloodmoon says it: by the table of `packages/syntax/src/stock_words.blood`. */
+function asOurs(said: string): string {
+	const messages = readRepo("packages/syntax/src/messages.blood");
+	for (const [, name, stock] of readRepo("packages/syntax/src/stock_words.blood").matchAll(/^ {4}\((\w+), (".*")\),$/gm)) {
+		if (JSON.parse(stock) !== said) continue;
+		const own = new RegExp(`^pub const ${name}: str = (".*")$`, "m").exec(messages);
+		if (!own) throw new Error(`packages/syntax/src/messages.blood has no ${name}`);
+		return JSON.parse(own[1]);
+	}
+	return said;
 }
 
 /** One case of `tests/fixtures/refused`, which Bloodmoon refuses the same way as roblox-ts. */
@@ -133,7 +145,8 @@ export interface Refusal {
  * The cases of `tests/fixtures/refused/NAME.ts` that Bloodmoon refuses with the same code, place and
  * text as roblox-ts: those without a `// missed:`, `// differs:` or `// wording:` comment. Each
  * is compiled on its own after the declarations above `// ---`; the same line of `NAME.txt`
- * says `COLUMN+LENGTH CODE MESSAGE` for each problem, separated by tabs.
+ * says `COLUMN+LENGTH CODE MESSAGE` for each problem, separated by tabs, in the words of roblox-ts. Where Bloodmoon
+ * has others, `packages/syntax/src/stock_words.blood` says so.
  */
 export function refusals(name: string): Refusal[] {
 	const ts = readRepo(`tests/fixtures/refused/${name}.ts`);
@@ -149,7 +162,7 @@ export function refusals(name: string): Refusal[] {
 		for (const part of said.split("\t")) {
 			const m = /^(\d+)\+(\d+) (\S+) (.*)$/.exec(part);
 			if (!m) return;
-			diagnostics.push({ column: +m[1], length: +m[2], code: m[3], message: m[4].replace(/\\n/g, "\n") });
+			diagnostics.push({ column: +m[1], length: +m[2], code: m[3] === "roblox-ts" ? "bloodmoon" : m[3], message: asOurs(m[4].replace(/\\n/g, "\n")) });
 		}
 		out.push({ file: `${name}.ts`, prelude: ts.slice(0, at), program: c.replace(/⏎/g, "\n"), diagnostics });
 	});

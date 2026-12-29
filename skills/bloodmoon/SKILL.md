@@ -53,10 +53,10 @@ The place is `file:line:column`. The word after `error` says who refuses it:
 | Error | Meaning | What to do |
 | - | - | - |
 | `TS2322` and other numbers | A type error, as in any TypeScript project | Fix the type |
-| `roblox-ts` | Valid TypeScript without a Luau equivalent | Follow the suggestion in the message |
-| `bloodmoon` | Bloodmoon does not support it yet | Write it another way, and tell the person |
+| `bloodmoon` | Valid TypeScript without a Luau equivalent | Follow the suggestion in the message |
+| `bloodmoon`, and the message begins with "Bloodmoon does not support" | Not supported yet | Write it another way, and tell the person |
 
-- Fix the first error first. Errors of the kind `roblox-ts` only appear once
+- Fix the first error first. Errors of the kind `bloodmoon` only appear once
   there are no type errors, so new ones after a fix are normal.
 - `any` is refused. Use `unknown` and narrow it with `typeIs`, or a cast to the
   type that you know.

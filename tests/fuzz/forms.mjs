@@ -21,6 +21,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { random } from "./gen.mjs";
 import { reasons } from "../scripts/ours.mjs";
+import { stockCode } from "../scripts/stock-words.mjs";
 import { stepsHidden, writesHidden } from "./forms_hidden.mjs";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -168,7 +169,7 @@ const theirProblems = (text, { problems, crash }) => {
 		return `${before.length}:${before.at(-1).length + 1} ${typeof code === "number" ? `TS${code}` : "roblox-ts"}`;
 	});
 };
-const ourProblems = said => [...said.matchAll(/^\S*?p\d*\.tsx?:(\d+):(\d+): (?:error )?(TS\d+|roblox-ts|bloodmoon)?/gm)].map(([, l, c, code]) => `${l}:${c} ${code ?? "?"}`);
+const ourProblems = said => [...said.matchAll(/^\S*?p\d*\.tsx?:(\d+):(\d+): (?:error )?(TS\d+|bloodmoon)?:? ?(.*)$/gm)].map(([, l, c, code, text]) => `${l}:${c} ${stockCode(code, text) ?? "?"}`);
 const same = (a, b) => [...new Set(a)].sort().join() === [...new Set(b)].sort().join();
 
 /** The first lines that differ, with the names of the case taken out of them. */
