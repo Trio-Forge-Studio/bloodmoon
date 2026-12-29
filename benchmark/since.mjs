@@ -248,7 +248,7 @@ for (const game of games) {
 console.log("");
 if (level) process.exit(judge(level, say, anyMachine));
 if (verdicts.includes("slower")) {
-	say(`SLOWER by more than ${100 * LIMIT} %, ${how}. What to do is in npm/README.md, "A release".`);
+	say(`SLOWER by more than ${100 * LIMIT} %, ${how}. What to do is in release/npm/README.md, "A release".`);
 	process.exit(1);
 }
 if (verdicts.includes("cannot tell")) {

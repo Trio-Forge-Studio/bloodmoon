@@ -3,7 +3,7 @@
 Bloodmoon is right when the Luau does what the TypeScript does as JavaScript, but for the
 [list of differences](docs/differences.md), and when it allows the programs that TypeScript allows.
 "What is right" in [AGENTS.md](AGENTS.md) says it in full, and what waits for a later
-version that may break code. The scripts in `oracle/` ask roblox-ts, from which Bloodmoon began.
+version that may break code. The scripts in `tests/reference/roblox-ts/` ask roblox-ts, from which Bloodmoon began.
 
 Read [AGENTS.md](AGENTS.md) before you start. Its rules apply to everyone who works on the
 compiler, people and agents alike. [docs/architecture.md](docs/architecture.md) explains how
@@ -12,7 +12,7 @@ the compiler is built.
 ## Reporting a problem
 
 Open an issue with the smallest TypeScript that shows it, what it should do or say, and what
-Bloodmoon does or says. `node oracle/diagnose.mjs FILE.ts` prints what TypeScript and roblox-ts say
+Bloodmoon does or says. `node tests/reference/roblox-ts/diagnose.mjs FILE.ts` prints what TypeScript and roblox-ts say
 of a file. Report security problems as [SECURITY.md](SECURITY.md) says instead.
 
 We read everything, but make no promise on how fast we answer.
@@ -24,15 +24,15 @@ scripts that drive roblox-ts. Then, once per checkout:
 
 ```sh
 blood pkg fetch
-node oracle/setup.mjs
+node tests/reference/roblox-ts/setup.mjs
 ```
 
 ## Making a change
 
-- Everything is Blood, except the scripts in `oracle/` and `golden/` that drive roblox-ts.
+- Everything is Blood, except the scripts in `tests/`, that drive roblox-ts and TypeScript, the website and the extension for VS Code.
 - Never write Luau that may be wrong. What is not supported yet is an error at its place.
-- Add a fixture of your own, `golden/NAME.ts`, and write its expected output with
-  `node golden/refresh.mjs NAME`. Never edit an expected file by hand. Read the diff of the
+- Add a fixture of your own, `tests/fixtures/NAME.ts`, and write its expected output with
+  `node tests/scripts/refresh.mjs NAME`. Never edit an expected file by hand. Read the diff of the
   expected files after a refresh.
 - Update the lists in [docs/support.md](docs/support.md) when a feature lands.
 
@@ -41,7 +41,7 @@ Before you open a pull request, run:
 ```sh
 blood test
 blood check && blood lint
-node golden/conformance.mjs
+node tests/scripts/conformance.mjs
 ```
 
 ## Pull requests

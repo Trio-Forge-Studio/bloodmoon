@@ -814,8 +814,8 @@ function cardFile(b, e, rng) {
 	const style = b.cardStyle;
 	const lines = [
 		`import React from "@rbxts/react";`,
-		`import { EntryCard } from "../../kit/entry-card";`,
-		`import { StatRow } from "../../kit/stat-row";`,
+		`import { EntryCard } from "../../packages/library/entry-card";`,
+		`import { StatRow } from "../../packages/library/stat-row";`,
 		`import { CREATURE_TEXT } from "../../../../../shared/content/biomes/${b.id}/lore";`,
 		`import { ENEMIES, ENEMY_IDS } from "../../../../../shared/content/biomes/${b.id}/enemies";`,
 		"",
@@ -893,7 +893,7 @@ function armoryPage(b) {
 		`import React, { useState } from "@rbxts/react";`,
 		`import { Text } from "../../../components/text";`,
 		`import { Button } from "../../../components/button";`,
-		`import { RarityBadge } from "../../kit/rarity-badge";`,
+		`import { RarityBadge } from "../../packages/library/rarity-badge";`,
 		`import { ITEMS } from "../../../../../shared/content/biomes/${b.id}/items";`,
 		`import { ItemKind } from "../../../../../shared/types/items";`,
 		"",
