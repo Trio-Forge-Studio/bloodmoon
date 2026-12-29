@@ -1,0 +1,160 @@
+namespace place
+
+/// A game in `dir` without a project file, with one script for the server, and Studio's place beside it: a part, a script that only Studio
+/// has, and `server` from the last time.
+priv fn with_a_map(dir: str, old_class: str) needs { std.sys.Fs } fails { std.sys.IoError, Wrong } {
+    for folder in ["src/server", "out/server"] { std.sys.Fs.make_dir_all("$dir/$folder")? }
+    std.sys.write_text("$dir/src/server/main.server.ts", "print(2);\n")?
+    std.sys.write_text("$dir/out/server/main.server.luau", "print(2)\n")?
+    let kit = Kit.new()
+    let part = kit.pool.node("Door", "Part")
+    part.set("Anchored", .Bool(true))
+    let space = kit.pool.node("Workspace", "Workspace")
+    space.children = [move part]
+    let gone = kit.pool.node("gone", "Script")
+    let old = kit.pool.node("server", old_class)
+    old.children = [move gone]
+    let own = kit.pool.node("Own", "Script")
+    let scripts = kit.pool.node("ServerScriptService", "ServerScriptService")
+    scripts.children = [move old, move own]
+    kit.meta = [("ExplicitAutoJoints", "true")]
+    std.sys.Fs.write("$dir/$MAP", binary.write([move space, move scripts], mut kit)?)?
+}
+
+/// The names of all that is in the place at `path`, one within another, and what the file says of itself.
+priv fn what_is_in(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Wrong } {
+    let kit = Kit.new()
+    let roots = read_model(path, mut kit)?
+    "${names_of(roots)} ${std.text.join(["${m.0}=${m.1}" for m in kit.meta], ",")}"
+}
+
+priv fn names_of(all: Vec<Node>) -> str {
+    let words = ["${n.class}:${n.name}${if n.children.len() > 0 { "(${names_of(n.children)})" } else { "" }}" for n in all]
+    words.sort()
+    std.text.join(words, " ")
+}
+
+/// Packs the game in `/g` into the file `to`, and gives what went wrong.
+priv fn pack_to(to: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let made = make("pack", Asked { project: "/g", output: to.clone() }, to)?
+        deliver(made, to)?
+        ""
+    } catch { Failed { text } => text }
+}
+
+test "pack puts the code of today into the map" {
+    for old_class in ["Folder", "ModuleScript"] {
+        provide { std.sys.MemFs, std.sys.Stdio.Null } {
+            with_a_map("/g", old_class)?
+            assert pack_to("/g/game.rbxl") == ""
+            let names = what_is_in("/g/game.rbxl")?
+            assert names.contains("ServerScriptService:ServerScriptService(Folder:server(Script:main) Script:Own)")
+            assert names.contains("Workspace:Workspace(Part:Door)") && names.ends_with(" ExplicitAutoJoints=true")
+            // The map itself is never written to.
+            let before = std.sys.Fs.read("/g/$MAP")?
+            assert pack_to("/g/$MAP") == "/g/$MAP is your map, which pack only reads: give the game another name"
+            assert std.sys.Fs.read("/g/$MAP")? == before
+        }
+    }
+}
+
+test "a game with a project file does not look at map.rbxl" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        with_a_map("/g", "Folder")?
+        std.sys.write_text("/g/default.project.json", "{ \"name\": \"g\", \"tree\": { \"$$className\": \"DataModel\", \"ServerStorage\": { \"x\": { \"$$path\": \"out/server\" } } } }")?
+        assert pack_to("/g/game.rbxl") == "" && !what_is_in("/g/game.rbxl")?.contains("Door")
+    }
+}
+
+/// A node with this class and name, such as `Part Door`.
+priv fn made(mut kit: Kit, what: str, move children: Vec<Node>) -> Node {
+    let words = what.split(" ")
+    let n = kit.pool.node(words[1], words[0])
+    n.children = move children
+    n
+}
+
+/// The same as of a project: `keeps` for one that only leads to others.
+priv fn of_project(move n: Node, keeps: bool) -> Node {
+    n.origin.keeps_unknown = keeps
+    n
+}
+
+test "what names an instance of the project still finds it in the map" {
+    let kit = Kit.new()
+    let pets: Vec<Node> = []
+    for _ in 0..2 {
+        let root = made(mut kit, "Part Root", [])
+        let id = root.id
+        let pet = made(mut kit, "Model Pet", [move root])
+        pet.set("PrimaryPart", .Ref(id))
+        pets.push(move pet)
+    }
+    let new = pets.pop()?
+    let old = pets.pop()?
+    let under = made(mut kit, "DataModel game", [made(mut kit, "ServerStorage ServerStorage", [move old])])
+    let over = made(mut kit, "DataModel game", [of_project(made(mut kit, "ServerStorage ServerStorage", [move new]), true)])
+    let told = put_onto_map(mut under, move over)
+    assert told.warnings.is_empty() && told.notes.is_empty()
+    let pet = under.children[0].children[0].clone()
+    assert under.children[0].children.len() == 1 && pet.property("PrimaryPart") is .Some(.Ref(id)) && id == pet.children[0].id
+}
+
+test "what a person built stays, or is told" {
+    let kit = Kit.new()
+    let hud = made(mut kit, "ScreenGui hud", [made(mut kit, "TextLabel Title", [])])
+    let shared = made(mut kit, "Folder shared", [made(mut kit, "ModuleScript gone", []), made(mut kit, "Part Door", [])])
+    let map = made(mut kit, "Model Map", [made(mut kit, "Part Floor", [])])
+    let under = made(mut kit, "DataModel game", [
+        made(mut kit, "StarterGui StarterGui", [move hud]), made(mut kit, "ReplicatedStorage ReplicatedStorage", [move shared]), made(mut kit, "Workspace Workspace", [move map])
+    ])
+    let way = of_project(made(mut kit, "Folder Map", [made(mut kit, "Folder shop", [])]), true)
+    let over = made(mut kit, "DataModel game", [
+        of_project(made(mut kit, "StarterGui StarterGui", [made(mut kit, "Folder hud", [])]), true)
+        of_project(made(mut kit, "ReplicatedStorage ReplicatedStorage", [made(mut kit, "Folder shared", [made(mut kit, "ModuleScript pets", [])])]), true)
+        of_project(made(mut kit, "Workspace Workspace", [move way]), true)
+    ])
+    let told = put_onto_map(mut under, move over)
+    assert names_of(under.children) == "ReplicatedStorage:ReplicatedStorage(Folder:shared(ModuleScript:pets)) StarterGui:StarterGui(Folder:hud ScreenGui:hud(TextLabel:Title)) Workspace:Workspace(Model:Map(Folder:shop Part:Floor))"
+    assert told.warnings == [
+        "map.rbxl has the Part ReplicatedStorage.shared.Door in folders that your files fill, and the packed game does without. Move it out of there in Studio"
+        "map.rbxl has the ScreenGui StarterGui.hud, and your files put a Folder of the same name beside it. Rename one of the two"
+    ]
+    assert told.notes == ["map.rbxl has the ModuleScript ReplicatedStorage.shared.gone, which none of your files makes any more, and the packed game does without. If it was written in Studio, move it out of the folders that your files fill"]
+}
+
+test "a script, a folder with attributes and the second of a name are not lost without a word" {
+    let kit = Kit.new()
+    let config = made(mut kit, "Folder Config", [])
+    config.set("Attributes", .Attributes([Property { name: "Damage", value: .Float64(25.0) }]))
+    let plain = made(mut kit, "Folder plain", [])
+    plain.set("Attributes", .Attributes([]))
+    let tools: Vec<Node> = [move config, move plain, made(mut kit, "Script Admin", []), made(mut kit, "Tool Sword", []), made(mut kit, "Tool Sword", [])]
+    let kept = made(mut kit, "ReplicatedStorage ReplicatedStorage", [made(mut kit, "ModuleScript shared", []), made(mut kit, "Folder shared", move tools)])
+    let under = made(mut kit, "DataModel game", [move kept])
+    let shared = made(mut kit, "Folder shared", [made(mut kit, "Tool Sword", []), made(mut kit, "ModuleScript pets", [])])
+    let over = made(mut kit, "DataModel game", [of_project(made(mut kit, "ReplicatedStorage ReplicatedStorage", [move shared]), true)])
+    let told = put_onto_map(mut under, move over)
+    assert names_of(under.children) == "ReplicatedStorage:ReplicatedStorage(Folder:shared(ModuleScript:pets Tool:Sword))"
+    assert told.warnings.len() == 1 && told.warnings[0].starts_with("map.rbxl has the Folder ReplicatedStorage.shared.Config and 1 more in folders")
+    assert told.notes.len() == 1 && told.notes[0].starts_with("map.rbxl has the ModuleScript ReplicatedStorage.shared and 1 more, which none")
+}
+
+test "a text of any bytes comes back, and a file as text says that it can't hold it" {
+    let kit = Kit.new()
+    let value = made(mut kit, "StringValue Data", [])
+    value.set("Value", .BinaryString([255, 0, 254]))
+    kit.meta = [("ExplicitAutoJoints", "true")]
+    let roots = [move value]
+    let back = binary.read(binary.write(roots, mut kit)?, mut kit)?
+    assert back[0].property("Value") is .Some(.BinaryString(b)) && b.view_of() == b"\xff\0\xfe"
+    assert (try xml.write(roots, mut kit)) is .Err(Wrong { text }) && text.starts_with("Data.Value: it has characters")
+    let quiet = made(mut kit, "StringValue Data", [])
+    quiet.set("Value", .String("a\u{1}b"))
+    let below = [made(mut kit, "ServerStorage ServerStorage", [move quiet])]
+    assert (try xml.write(below, mut kit)) is .Err(Wrong { text: said }) && said.starts_with("ServerStorage.Data.Value: it has characters")
+    assert binary.read(binary.write(below, mut kit)?, mut kit)?[0].children[0].property("Value") is .Some(.String(s)) && s == "a\u{1}b"
+    let plain = [made(mut kit, "Folder a", [])]
+    assert (std.text.from_utf8_lossy(xml.write(plain, mut kit)?)).contains("<Meta name=\"ExplicitAutoJoints\">true</Meta>")
+}

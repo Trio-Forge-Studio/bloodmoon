@@ -2,7 +2,7 @@ namespace instances
 
 // `bloodmoon tree`: writes the types of what is in the game into `src/tree.d.ts`. `docs/rojo.md` says what is in it.
 
-pub const USAGE: str = "usage: bloodmoon tree [PROJECT] [--place FILE] [--under PATH] [-o FILE] [--check]\n\nWrites the types of the instances in your game to src/tree.d.ts, from the files of your Rojo project.\nOf a map with more than 2,000 of them, only the ones that your code names.\n\n  PROJECT            the project folder, or a Rojo project file in it (default: this folder)\n  --place FILE       a .rbxl or .rbxlx file that the project is synced into, for what only that file has\n  --under PATH       only what is in this instance, such as Workspace.Map.Shop\n  -o, --output FILE  the file to write\n  --check            write nothing, and fail if the file is out of date\n\nTo use the same place and path each time, put them in bloodmoon.json:\n  { \"tree\": { \"place\": \"map.rbxl\", \"under\": \"Workspace.Map\" } }\n\nbloodmoon serve and bloodmoon -w --serve keep the file up to date once it is there.\n"
+pub const USAGE: str = "usage: bloodmoon tree [PROJECT] [--place FILE] [--under PATH] [-o FILE] [--check]\n\nWrites the types of the instances in your game to src/tree.d.ts, from the files of your Rojo project.\nOf a map with more than 2,000 of them, only the ones that your code names.\n\n  PROJECT            the project folder, or a Rojo project file in it (default: this folder)\n  --place FILE       a .rbxl or .rbxlx file that the project is synced into, for what only that file has\n                     (default: map.rbxl beside a game without a Rojo project file)\n  --under PATH       only what is in this instance, such as Workspace.Map.Shop\n  -o, --output FILE  the file to write\n  --check            write nothing, and fail if the file is out of date\n\nTo use the same place and path each time, put them in bloodmoon.json:\n  { \"tree\": { \"place\": \"map.rbxl\", \"under\": \"Workspace.Map\" } }\n\nbloodmoon serve and bloodmoon -w --serve keep the file up to date once it is there.\n"
 
 /// More lines than this are too many to read, and slow down every build.
 const MOST_LINES: u64 = 2000
@@ -202,6 +202,7 @@ priv fn make(asked: Wish, here: str, config: str, routes: Option<str>, task: Tas
     if w.place != "" { w.place = rojo.join(here, w.place) }
     let own = settings.find(c.dir) catch { settings.Bad { text } => fail Failed { text } }
     w.fill(own) catch { settings.Bad { text } => fail Failed { text } }
+    if w.place == "" && place.map_beside(found) is .Some(map) { w.place = map.clone() }
     let beside = rojo.parent(to)
     let choices: Vec<str> = [of_project(rojo.relative(beside, found))]
     if w.place != "" { choices.push(with_place(rojo.relative(beside, w.place))) }
@@ -229,7 +230,12 @@ priv fn make(asked: Wish, here: str, config: str, routes: Option<str>, task: Tas
     let whole = std.mem.replace(mut p.root, kit.pool.node("", "Folder"))
     if w.place != "" {
         let under = place_at(w.place, rojo.relative(here, w.place), mut kit)?
-        put_over(mut under, move whole)
+        if place.is_map_of(found, w.place) {
+            let told = place.put_onto_map(mut under, move whole)
+            warnings.append_move(told.warnings)
+        } else {
+            place.put_over(mut under, move whole)
+        }
         whole = move under
     }
     if w.under.len() > 0 { find_under(whole, w.under)? }

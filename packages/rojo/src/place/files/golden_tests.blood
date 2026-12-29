@@ -35,13 +35,26 @@ priv fn difference(dir: str) -> str needs { std.sys.Fs } {
         if is_refused { return "Rojo refuses it" }
         if "$map\n" != std.sys.Fs.read_text("$dir/sourcemap.json")? { return "another sourcemap: $map" }
         if "$all\n" != std.sys.Fs.read_text("$dir/all.json")? { return "another sourcemap of all: $all" }
-        first_other(std.text.from_utf8_lossy(made), std.text.from_utf8_lossy(std.sys.Fs.read("$dir/made.xml")?))
+        first_other(std.text.from_utf8_lossy(made), std.text.from_utf8_lossy(with_escapes(std.sys.Fs.read("$dir/made.xml")?)))
     } catch {
         place.Problem { path, text } => if is_refused { "" } else { "$path: $text" }
         place.Wrong { text } => if is_refused { "" } else { text }
         std.sys.IoError { path, .. } => "cannot read $path"
         std.Malformed { .. } => "an expected file is not UTF-8"
     }
+}
+
+/// What Rojo made, with the control characters in the code of a file of data as we write them.
+priv fn with_escapes(made: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(made.len())
+    for b in made {
+        if b < 32 && b != '\n' && b != '\t' && b != '\r' {
+            for c in std.bytes.of_str("\\0${b / 10}${b % 10}") { out.push(c) }
+        } else {
+            out.push(b)
+        }
+    }
+    out
 }
 
 /// The first line of `ours` that is not as in `theirs`, or "".

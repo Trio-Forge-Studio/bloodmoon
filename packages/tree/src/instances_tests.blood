@@ -344,7 +344,7 @@ test "a project goes over the place that it is synced into" {
     // Its `$$path` says all that is there.
     let gui_too = node(mut kit, "StarterGui StarterGui", [move new])
     let over = node(mut kit, "DataModel game", [move space_too, move gui_too])
-    put_over(mut game, move over)
+    place.put_over(mut game, move over)
     let said = body(mut kit, std.mem.take(mut game.children), [])
     assert said.contains("readonly Door: Part;") && said.contains("readonly Sign: Part;") && said.contains("readonly New: ScreenGui;") && !said.contains("Old")
 }
@@ -426,7 +426,7 @@ test "an instance of the project is one of the place at most" {
     let space_too = node(mut kit, "Workspace Workspace", [move mine, move terrain])
     space_too.origin.keeps_unknown = true
     let over = node(mut kit, "DataModel game", [move space_too])
-    put_over(mut game, move over)
+    place.put_over(mut game, move over)
     assert game.children.len() == 1
     let said = std.text.join(["${x.class} ${std.text.join([y.name.clone() for y in x.children], "+")}" for x in game.children[0].children], ", ")
     assert said.contains("Folder B") && said.contains("+") && said.contains("A") && said.contains("C") && game.children[0].children.len() == 3
@@ -469,6 +469,29 @@ test "the options can stand in bloodmoon.json, and the file says which ones it w
             let said = ran(dir, [])
             assert !said.1 && said.0.contains("bloodmoon.json:1:") && said.0.contains(why)
         }
+    }
+}
+
+test "the map beside a game without a project file is read the same when it is named" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tree")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = project.real_path(t.path())
+        for (name, text) in BASE {
+            if name != "default.project.json" { put_all(dir, [(name.clone(), text.clone())])? }
+        }
+        put_all(dir, [("bloodmoon.json", "{ \"game\": { \"folders\": { \"src/shop\": \"Workspace/Map\" } } }"), ("src/shop/Sign.model.json", "{\"className\":\"Part\"}")])?
+        let kit = place.Kit.new()
+        let map = [node(mut kit, "Workspace Workspace", [node(mut kit, "Model Map", [node(mut kit, "Part Floor", [])])])]
+        std.sys.Fs.write("$dir/${place.MAP}", place.write_model(place.MAP, map, mut kit)?)?
+        let texts: Vec<str> = []
+        let asked: Vec<Vec<str>> = [[], ["--place", "$dir/${place.MAP}"]]
+        for words in asked {
+            assert ran(dir, words).1
+            texts.push(std.sys.Fs.read_text("$dir/src/tree.d.ts")?)
+        }
+        assert texts[0] == texts[1] && texts[0].contains("readonly Floor: Part;") && texts[0].contains("readonly Sign: Part;")
+        assert texts[0].split("readonly Map: ").len() == 2
     }
 }
 

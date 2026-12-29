@@ -7,6 +7,11 @@ pub fn write(roots: [place.Node], mut kit: place.Kit) -> Vec<u8> fails { place.W
     let w = Writer.new(size)
     let seen = Seen.new()
     w.out.open_with("roblox", "version", "4")
+    for (name, value) in kit.meta {
+        w.out.open_with("Meta", "name", name)
+        w.out.text(value)
+        w.out.close_text("Meta")
+    }
     for node in roots { write_node(mut w, mut seen, node, mut kit)? }
     let shared = w.take_shared()
     if !shared.is_empty() {
@@ -40,22 +45,28 @@ priv fn size_of(node: place.Node) -> u64 {
 priv fn write_node(mut w: Writer, mut seen: Seen, node: place.Node, mut kit: place.Kit) fails { place.Wrong } {
     w.out.open_item(node.class, w.referent(node.id))
     w.out.open("Properties")
+    if !fits(node.name) { fail place.Wrong { text: "the name of a ${node.class}: ${unfit().text}" } }
     w.property("Name", .String(node.name.clone()), kit.pool)?
     let order: Vec<u64> = [i for i in 0..node.properties.len()]
     order.sort_by { i, j => node.properties[i].name.cmp(node.properties[j].name) }
     for i in order {
         let p = node.properties[i]
         write_property(mut w, mut seen, node.class, p.name, p.value, mut kit) catch {
-            place.Wrong { text } => fail place.Wrong { text: "${node.class}.${p.name}: $text" }
+            place.Wrong { text } => fail place.Wrong { text: "${node.name}.${p.name}: $text" }
         }
     }
     w.out.close("Properties")
-    for child in node.children { write_node(mut w, mut seen, child, mut kit)? }
+    for child in node.children {
+        write_node(mut w, mut seen, child, mut kit) catch { place.Wrong { text } => fail place.Wrong { text: "${node.name}.$text" } }
+    }
     w.out.close("Item")
 }
 
 priv fn write_property(mut w: Writer, mut seen: Seen, class: str, name: str, v: place.Value, mut kit: place.Kit) fails { place.Wrong } {
+    if v is .String(text) && !fits(text) { fail unfit() }
+    if v is .ContentId(address) && !fits(address) { fail unfit() }
     let .Some(p) = seen.known(mut kit.data, class, name) else { return w.property(name, v, kit.pool)? }
+    if v is .BinaryString(bytes) && p.written_kind.name() == "String" && !fits(bytes) { fail unfit() }
     if converted(v, p.written_kind.name(), kit.pool)? is .Some(other) { write_known(mut w, p, other, kit.pool)? } else { write_known(mut w, p, v, kit.pool)? }
 }
 
@@ -66,3 +77,11 @@ priv fn write_known(mut w: Writer, p: place.Known, v: place.Value, pool: place.P
     }
     w.property(p.written, v, pool)?
 }
+
+/// Whether XML can hold these bytes as a text.
+priv fn fits(bytes: [u8]) -> bool {
+    for b in bytes { if b < 32 && b != '\n' && b != '\t' && b != '\r' { return false } }
+    std.bytes.is_valid_utf8(bytes)
+}
+
+priv fn unfit() -> place.Wrong { place.Wrong { text: "it has characters that a file as text can't hold. Write .rbxl or .rbxm in place of .rbxlx or .rbxmx" } }
