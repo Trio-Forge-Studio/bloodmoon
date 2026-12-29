@@ -59,6 +59,10 @@
 
 #### Builds, `--watch` and the command line
 
+- In a folder without a `tsconfig.json`, the error says where to start.
+- A place file, such as `map.rbxl`, as the `$path` of a Rojo project was refused without a word on what to do. The error now says how to save the part that you need as a
+  model.
+
 #### `bloodmoon test`
 
 #### The linter and the editor
