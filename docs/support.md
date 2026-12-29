@@ -162,6 +162,7 @@ Straight from `bloodmoon`: `is<T>(value)`, and the types `u8`, `u16`, `u32`, `i8
 
 - `bloodmoon/maths`: `roundTo`, `moveTowards` and `damp`, whole. The last two can only be called, as the compiler takes another function for
   another type, and a value of type `any` is an error there.
+- `bloodmoon/maths/spline/catmull-rom`, `…/bezier` and `…/rounded`, and the curves they give, whole.
 
 ## Known differences
 
