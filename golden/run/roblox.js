@@ -75,12 +75,12 @@
 		FuzzyEq(b, within = 1e-5) {
 			return this.$parts.every((v, i) => Math.abs(v - b.$parts[i]) <= within * (Math.abs(v) + 1));
 		}
+		// Every step has 32 bits, as in Luau's own vectors: the last digits hang on it.
 		get Magnitude() {
-			return float(Math.sqrt(this.$parts.reduce((sum, v) => sum + v * v, 0)));
+			return float(Math.sqrt(this.$parts.reduce((sum, v) => float(sum + float(v * v)), 0)));
 		}
 		get Unit() {
-			const length = Math.sqrt(this.$parts.reduce((sum, v) => sum + v * v, 0));
-			return each(this, length, (x, y) => x / y);
+			return each(this, float(1 / this.Magnitude), (x, y) => x * y);
 		}
 	}
 	class Vector2 extends Vector {
@@ -1018,7 +1018,6 @@
 		for (const tag of $tags) made.AddTag(tag);
 		return made;
 	};
-	const rounded = n => (Number.isFinite(n) ? String(Number(n.toPrecision(5))).replace(/e([+-])(\d)$/, "e$10$2") : show(n));
 	const guarded = caught => {
 		if (caught instanceof GivenUp) throw caught;
 		return caught;
@@ -1037,13 +1036,12 @@
 			settle();
 		},
 		pass: seconds => void pass(() => false, clock.now + seconds),
-		/** How `print` writes a value of Roblox: five digits, for the last ones hang on the order of a sum. */
+		/** How `print` writes a value of Roblox, with every digit of its numbers. */
 		show: v => {
-			if (typeof v === "number") return rounded(v);
 			if (v.$type === "Instance") return `${v.ClassName} ${v.GetFullName()}`;
 			if (v.$type === "EnumItem" || v.$type === "Enum") return String(v);
 			if (!(v instanceof Value)) return v.$type;
-			return `${v.$type}(${v.$parts.map(p => (typeof p === "number" ? rounded(p) : show(p))).join(", ")})`;
+			return `${v.$type}(${v.$parts.map(p => show(p)).join(", ")})`;
 		},
 		globals: {
 			...values,

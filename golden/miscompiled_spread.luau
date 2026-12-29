@@ -5,30 +5,42 @@ local tell = function(name, f)
 	print(`{name}: {if ok then "goes on" else "stops"}`)
 end
 tell("number", function()
+	local _object = {}
 	local _condition = amount
 	if not (_condition ~= 0 and _condition == _condition and _condition ~= "" and _condition) then
 		_condition = {}
 	end
-	local _object = table.clone(_condition)
-	setmetatable(_object, nil)
+	if type(_condition) == "table" then
+		for _k, _v in _condition do
+			_object[_k] = _v
+		end
+	end
 	return _object
 end)
 tell("text", function()
+	local _object = {}
 	local _condition = label
 	if not (_condition ~= 0 and _condition == _condition and _condition ~= "" and _condition) then
 		_condition = {}
 	end
-	local _object = table.clone(_condition)
-	setmetatable(_object, nil)
+	if type(_condition) == "table" then
+		for _k, _v in _condition do
+			_object[_k] = _v
+		end
+	end
 	return _object
 end)
 tell("object", function()
+	local _object = {}
 	local _condition = held
 	if not (_condition ~= 0 and _condition == _condition and _condition ~= "" and _condition) then
 		_condition = {}
 	end
-	local _object = table.clone(_condition)
-	setmetatable(_object, nil)
+	if type(_condition) == "table" then
+		for _k, _v in _condition do
+			_object[_k] = _v
+		end
+	end
 	return _object
 end)
 tell("nothing", function()

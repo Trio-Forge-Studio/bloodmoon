@@ -1,0 +1,110 @@
+namespace kit
+
+test "a game gets the functions it uses and those they call" {
+    let made = luau_for("maths/random", ["integer"])
+    assert made.contains("local function bits(") && made.contains("local function integer(")
+    assert !made.contains("local function mix(") && !made.contains("local function shuffle(")
+    assert made.ends_with("end\n\nreturn { integer = integer }\n")
+    assert made.starts_with("-- One draw: ")
+    assert functions("maths/random") == ["bits", "mix", "stream", "integer", "shuffle"]
+}
+
+test "a game gets the functions that are handed on, and no function that has the name of a type" {
+    let source = "local function number(x)\n\treturn x\nend\n\nlocal function later()\nend\n\nlocal function arrive()\nend\n\nlocal function all(min: number, max: number): string\n\tlocal a: string | number, b = self.number(1), self:number(2)\nend\n\nlocal function one()\n\ttask.spawn(later, 1)\n\tevent:Connect(arrive)\n\tget( number)\nend\n"
+    assert cut(source, ["all"]) == "local function all(min: number, max: number): string\n\tlocal a: string | number, b = self.number(1), self:number(2)\nend\n\nreturn { all = all }\n"
+    let made = cut(source, ["one"])
+    assert made.contains("function number(") && made.contains("function later(") && made.contains("function arrive(") && !made.contains("function all(")
+    // `at` is a function too, and here a parameter and a local.
+    let own = "local function at()\nend\n\nlocal function one(at: number)\n\tget(at)\nend\n\nlocal function two()\n\tlocal i, at = 1, 2\n\tget(at, i)\nend\n\nlocal function three()\n\terror(\"at: no\")\n\tget(at)\nend\n"
+    assert !cut(own, ["one"]).contains("function at(") && !cut(own, ["two"]).contains("function at(") && cut(own, ["three"]).contains("function at(")
+    // Words of a comment are no code.
+    let told = "local function ask()\nend\n\n-- Ends an ask, or none.\nlocal function close()\n\t-- The next ask(s), later.\n\tprint(1) -- done\nend\n"
+    assert !cut(told, ["close"]).contains("function ask(") && cut(told, ["close"]).contains("-- Ends an ask, or none.\n")
+    let cards = luau_for("maths/random", ["shuffle"])
+    assert [f.name.clone() for f in functions_of(cards)] == ["bits", "integer", "shuffle"]
+}
+
+test "a game gets the state of a module with a function that has something in it" {
+    let source = "-- What this is.\nlocal state = {}\n\nlocal function set(x)\n\tstate.x = x\nend\n\n-- No stated thing.\nlocal function none()\nend\n"
+    assert cut(source, ["set"]) == "local state = {}\n\nlocal function set(x)\n\tstate.x = x\nend\n\nreturn { set = set }\n"
+    assert cut(source, ["none"]) == "-- No stated thing.\nlocal function none()\nend\n\nreturn { none = none }\n"
+    assert !luau_for("maths/random", ["stream"]).contains("local state")
+}
+
+test "a module holds nothing but functions and comments, and its state above them" {
+    for module in modules() {
+        let inside = false
+        let may_have = true
+        for line in source_of(module).lines() {
+            if line == STATE && may_have {
+                may_have = false
+                continue
+            }
+            if line.starts_with("local function ") {
+                inside = true
+                may_have = false
+            }
+            assert inside || line == "" || line.starts_with("--")
+            if line == "end" { inside = false }
+        }
+        assert !inside
+    }
+}
+
+test "what is inside the program is what lies beside it" {
+    provide { std.sys.Host } {
+        for module in modules() { assert std.sys.Fs.read_text("kit/$module.luau")? == source_of(module) }
+    }
+}
+
+test "the projects that share a file are written in it" {
+    let users: Vec<User> = [User { config: "../b.json", names: ["stream"] }, User { config: "../a: 1.json", names: ["shuffle", "gone", "stream"] }]
+    let made = file_of("maths/random", users)
+    assert made.starts_with("-- Written by Bloodmoon: what these projects use of bloodmoon/maths/random\n-- ../a: 1.json: stream, shuffle\n-- ../b.json: stream\n\n-- One draw")
+    let read = users_in(made)
+    assert read.len() == 2 && read[0].config == "../a: 1.json" && read[0].names == ["stream", "shuffle"]
+    assert made == file_of("maths/random", read)
+    assert users_in("-- mine\n-- a: b\n").len() == 0
+}
+
+test "a folder has a module of its own" {
+    assert import_of("init") == "bloodmoon" && import_of("maths/init") == "bloodmoon/maths" && import_of("maths/random") == "bloodmoon/maths/random"
+}
+
+/// The first line of `text` that hands the function `name` on where the cut does not see it, as `return name` and `{ name }`
+/// do, or "". `{ number }` is a type.
+priv fn unseen(text: str, name: str) -> str {
+    for line in text.lines() {
+        let code = line[0..line.find("--") ?? line.len()].trim_end()
+        for before in ["return ", " = ", "{ ", ", ", "and ", "or ", "then ", "else "] {
+            for after in [" }", " and ", " or ", " else"] {
+                if (name != "number" || after != " }") && code.contains("$before$name$after") { return line.clone() }
+            }
+            if code.ends_with("$before$name") { return line.clone() }
+        }
+    }
+    ""
+}
+
+test "a module hands its functions on only where the cut sees it" {
+    for wrong in ["\treturn later", "\tlocal all = { later }", "\ton = later -- soon", "\tlocal f = if x then later else sooner", "\tlocal f = given or later"] {
+        assert unseen(wrong, "later") == wrong
+    }
+    for right in ["\tlater(1) -- or later", "\tx.later = 1", "\tif x ~= later or y then", "\ttask.spawn(later, 1)", "\treturn latest"] { assert unseen(right, "later") == "" }
+    for module in modules() {
+        for f in functions_of(source_of(module)) {
+            for name in functions(module) { assert unseen(f.text, name) == "" }
+        }
+    }
+}
+
+test "the cut sees every function of the library" {
+    let typed = cut("local function pick<T>(list: { T }): T?\n\treturn list[1]\nend\n\nlocal function other()\nend\n", ["pick"])
+    assert typed.contains("local function pick<T>(") && typed.contains("return { pick = pick }") && !typed.contains("other")
+    for m in modules() {
+        let names = functions(m)
+        assert names.len() == source_of(m).lines().filter({ l => l.starts_with("local function ") }).len()
+        for n in names { assert luau_for(m, [n.clone()]).contains("return { $n = $n }") }
+        assert lacks(m, names) == "" && lacks(m, ["nothing"]) == "nothing"
+    }
+}
