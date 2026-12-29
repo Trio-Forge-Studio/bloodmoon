@@ -1,5 +1,5 @@
 // node packages/library/golden.mjs EXE [NAME...]
-// Writes `tests/fixtures/kit/NAME.luau` anew: what EXE makes of each `tests/fixtures/kit/NAME.ts` in a small game. Read the
+// Writes `tests/fixtures/kit/NAME.luau` anew: what EXE makes of each `tests/fixtures/kit/NAME.ts` or `NAME.tsx` in a small game. Read the
 // difference afterwards, as nothing else says that this Luau is right. `blood test` compares with these files.
 import fs from "node:fs";
 import path from "node:path";

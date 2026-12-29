@@ -120,6 +120,9 @@ the files that a game gets, which GitHub does for every entry of the queue.
 - `packages/compiler/src/lower/kit.blood` sees each use, by where a function or a method was declared. `deck.shuffle(cards)` becomes `random.shuffle(deck, cards)`,
   and `Done.takes` says that the file takes `maths/random.shuffle`. What it cannot tell is an error.
 - `packages/compiler/src/lower/kit_macros.blood` has a line for each function whose calls the compiler writes out itself, which then loads nothing for it.
+- `packages/compiler/src/lower/elements.blood` writes out the JSX of a file whose elements come from `packages/library/modules/ui/jsx-runtime.d.ts`: an `Instance.new`
+  with a line for each property. `element_starts.blood` has what each class starts with. A fixture with elements is a `NAME.tsx`, and
+  `node packages/library/run.mjs` runs it with the Roblox of `bloodmoon test`.
 - `packages/compiler/src/project/kit.blood` keeps this for each file in `Held.takes`, beside the `Past`, since a build may leave most files alone. At the end it writes
   `include/bloodmoon/maths/random.luau` with what all files take, or removes it. The first lines of that file say which
   project takes what, as several can share an `include` folder and be built apart.
