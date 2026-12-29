@@ -35,8 +35,10 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `luau/` | The Luau tree, temporary names and the printer |
 | `dts/` | Writes the declarations of a file (`.d.ts`), as TypeScript does |
 | `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
+| `kit/` | Our own library, `bloodmoon/...`: its Luau, which is inside the program, and its declarations. `docs/library.md` is its design |
 | `rojo/` | Rojo project files, and where each file ends up in Roblox |
 | `place/` | What Rojo does: places and models, sourcemaps, serving to Studio. `docs/rojo.md` has the plan and what works |
+| `instances/` | `bloodmoon tree`: the types of the instances in a game, from its Rojo project. `docs/rojo.md` says what is in the file |
 | `testing/` | `bloodmoon test`, which is still being built: `docs/testing.md` is its design, `testing/README.md` says how the parts meet |
 | `traces/` | `bloodmoon trace`: leads an error of the running game back to its line of TypeScript. And what `--traces` puts into the game to do that there. `docs/traces.md` is the design of both |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
@@ -58,6 +60,32 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `oracle-7/` | TypeScript 7.1.2, and stock roblox-ts on TypeScript 6.0.3 with the order of 7.1.2. `judge.mjs` asks both, and every expected file but those of the linter comes from it; see "TypeScript 7.1" below. `DEFAULTS.md` has what a project does not say |
 | `oracle-format/` | The Prettier `bloodmoon fmt` is held to, with its source and its parser's tree; `node golden/format.mjs` compares |
 | `npm/` | The npm packages, which nothing publishes yet; see `npm/README.md` |
+
+### Our own library
+
+`bloodmoon/maths/random` is a file of the package `bloodmoon`, `maths/random.d.ts`, so TypeScript, editors and `project/find.blood`
+find it like any other. Only its declarations are there. The Luau, `kit/maths/random.luau`, is in the program: after a change,
+`node kit/write.mjs` puts it into `kit/source_maths_random.blood`, and `node kit/run.mjs` runs its tests under Lune. A folder has a module of its
+own: `bloodmoon/maths` is `kit/maths/index.d.ts` with `kit/maths/init.luau`, and `bloodmoon` itself `kit/index.d.ts` with `kit/init.luau`. Declarations without Luau of their own belong to the folder above:
+`maths/spline/catmull-rom.d.ts` to `maths/spline/init.luau`.
+
+`golden/kit/NAME.ts` has the calls as people write them, and `NAME.luau` what becomes of them. `blood test` compares,
+`node kit/golden.mjs EXE` writes them anew, and `node kit/run.mjs` runs them. With `--game EXE` they run with
+the files that a game gets, which GitHub does for every entry of the queue.
+
+- `lower/kit.blood` sees each use, by where a function or a method was declared. `deck.shuffle(cards)` becomes `random.shuffle(deck, cards)`,
+  and `Done.takes` says that the file takes `maths/random.shuffle`. What it cannot tell is an error.
+- `lower/kit_macros.blood` has a line for each function whose calls the compiler writes out itself, which then loads nothing for it.
+- `project/kit.blood` keeps this for each file in `Held.takes`, beside the `Past`, since a build may leave most files alone. At the end it writes
+  `include/bloodmoon/maths/random.luau` with what all files take, or removes it. The first lines of that file say which
+  project takes what, as several can share an `include` folder and be built apart.
+- `kit/cut.blood` cuts a module into its functions, and finds which of them call which. That works because a module only declares
+  functions, each from `local function` to an `end` at the start of a line. Above them may stand the line `local state = {}`, once, for what a
+  module keeps while the game runs; a game gets it with a function that has the word `state`. A function is handed on only right before `,`
+  or `)`, as in `task.spawn(deliver, value)`, since that is how the cut sees it; `return deliver` and `{ deliver }` it would miss. A parameter
+  or a local of the same name is not taken for the function. Tests hold the modules to all of this.
+
+A project that imports nothing of it pays for one question to the file system: whether `include/bloodmoon` is there.
 
 ### Several cores
 

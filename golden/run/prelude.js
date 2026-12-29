@@ -6,7 +6,7 @@
 (() => {
 	let roblox;
 	const show = (v, open = []) => {
-		if (roblox && (v?.$type || (Number.isFinite(v) && !Number.isInteger(v)))) return roblox.show(v);
+		if (roblox && v?.$type) return roblox.show(v);
 		if (v === undefined || v === null) return "nil";
 		if (typeof v === "number") {
 			if (Number.isNaN(v)) return "nan";
@@ -121,8 +121,9 @@
 		log: (x, base) => (base === undefined ? Math.log(x) : Math.log(x) / Math.log(base)),
 		random: (a, b) => (a === undefined ? Math.random() : Math.floor(Math.random() * ((b ?? a) - (b === undefined ? 1 : a) + 1)) + (b === undefined ? 1 : a)),
 		round: x => Math.sign(x) * Math.round(Math.abs(x)),
-		rad: x => (x * Math.PI) / 180,
-		deg: x => (x * 180) / Math.PI,
+		// By one number, as Luau has it: with two steps the last digit differs.
+		rad: x => x * (Math.PI / 180),
+		deg: x => x / (Math.PI / 180),
 	});
 	/** A pattern of Lua's as one of JavaScript's; without `%b` and `%f`. */
 	const pattern = (text, flags = "d") => {
@@ -237,18 +238,13 @@
 	const methods = (on, all) => {
 		for (const [name, value] of Object.entries(all)) Object.defineProperty(on, name, { value, writable: true, configurable: true });
 	};
-	const joinArray = Array.prototype.join;
 	const sortArray = Array.prototype.sort;
-	const splitString = String.prototype.split;
 	methods(Array.prototype, {
 		size() {
 			return this.length;
 		},
 		isEmpty() {
 			return this.length === 0;
-		},
-		join(by = ", ") {
-			return joinArray.call(this, by);
 		},
 		insert(i, v) {
 			this.splice(i, 0, v);
@@ -270,8 +266,9 @@
 		filterUndefined() {
 			return this.filter(v => v !== undefined);
 		},
-		sort(before = (a, b) => a < b) {
-			return sortArray.call(this, (a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0));
+		// A function says whether the first comes before the second, as the types have it. Without one it is JavaScript's own.
+		sort(before) {
+			return sortArray.call(this, before && ((a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0)));
 		},
 		clear() {
 			this.length = 0;
@@ -311,9 +308,6 @@
 		},
 		reverse() {
 			return [...this].reverse().join("");
-		},
-		split(by = ",") {
-			return splitString.call(this, by);
 		},
 		sub(i, j = -1) {
 			const from = i < 0 ? Math.max(this.length + i, 0) : Math.max(i, 1) - 1;

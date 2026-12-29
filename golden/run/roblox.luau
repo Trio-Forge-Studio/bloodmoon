@@ -24,7 +24,7 @@ local FIELDS = {
 }
 local LUAU = { "nil", "boolean", "number", "string", "table", "function", "thread", "buffer", "userdata" }
 
-return function(options: any, print: (...any) -> (), say: (string) -> ())
+return function(options: any, print: (...any) -> (), warn: (...any) -> (), say: (string) -> ())
 	local world = make_world({
 		is_server = options.server ~= false,
 		is_client = options.client ~= false,
@@ -40,7 +40,7 @@ return function(options: any, print: (...any) -> (), say: (string) -> ())
 	end
 	world.build({ name = "Game", class = "DataModel", children = {} })
 	local env = table.clone(world.env)
-	env.print, env.warn = print, print
+	env.print, env.warn = print, warn
 	env.os = { clock = env.time, time = env.os.time, date = env.os.date }
 	local game = env.game
 
@@ -129,12 +129,10 @@ return function(options: any, print: (...any) -> (), say: (string) -> ())
 		world.fire(roblox.find(path), event, ...)
 	end
 
-	-- How `print` writes a value of Roblox: five digits, for the last ones hang on the order of a sum.
+	-- How `print` writes a value of Roblox, with every digit of its numbers.
 	function roblox.show(v: any, show: (any) -> string): string?
 		local kind = world.typeof(v)
-		if kind == "number" and v % 1 ~= 0 and math.abs(v) ~= math.huge then
-			return tostring(tonumber(string.format("%.5g", v)))
-		elseif kind == "thread" then
+		if kind == "thread" then
 			return kind
 		elseif table.find(LUAU, kind) then
 			return nil
@@ -154,7 +152,7 @@ return function(options: any, print: (...any) -> (), say: (string) -> ())
 			return kind
 		end
 		for i, part in parts do
-			parts[i] = if type(part) == "number" then tostring(tonumber(string.format("%.5g", part))) else show(part)
+			parts[i] = show(part)
 		end
 		return `{kind}({table.concat(parts, ", ")})`
 	end

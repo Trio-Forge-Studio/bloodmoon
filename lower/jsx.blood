@@ -1,11 +1,11 @@
 namespace lower
 
-/// `React.createElement`, from the dotted name `path`.
-priv fn Lower.entity(mut l: Lower, id: u32, path: str) -> luau.Expr {
+/// `React.createElement`, from the dotted name `path`, which begins with the variable `sym`.
+priv fn Lower.entity(mut l: Lower, id: u32, path: str, sym: u32) -> luau.Expr {
     let parts = path.split(".")
     if !luau.is_name(parts[0]) { l.refuse(id, rbxts.NO_INVALID_IDENTIFIER) }
     if is_taken(parts[0]) { l.refuse(id, rbxts.NO_RESERVED_IDENTIFIER) }
-    let out = luau.name(parts[0])
+    let out = luau.name(l.apart.lookup(sym) ?? parts[0].clone())
     for i in 1..parts.len() { out = luau.prop(move out, parts[i]) }
     out
 }
@@ -13,15 +13,16 @@ priv fn Lower.entity(mut l: Lower, id: u32, path: str) -> luau.Expr {
 /// `React.createElement(tag, attributes, ...children)`.
 pub fn Lower.jsx(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     let file = a.file_of(id)
-    let factory = l.entity(id, a.files[file].jsx_factory)
+    let names = l.c.b.jsx.lookup(id) ?? check.JsxNames {}
+    let factory = l.entity(id, a.files[file].jsx_factory, names.root)
     let items: Vec<Operand> = []
     let inside: Vec<u32> = []
     let bare = true
     match a.nodes[id].data {
         .JsxFragment(children) => {
             let named = a.files[file].jsx_fragment.clone()
-            let group = l.entity(id, if named == "" { "Fragment" } else { named })
-            if group is .Name { .. } && l.c.b.jsx.lookup(id) is .Some(names) { group = bound(group, names.group) }
+            let group = l.entity(id, if named == "" { "Fragment" } else { named }, names.group)
+            if group is .Name { .. } { group = bound(group, names.group) }
             items.push(Operand { expr: move group })
             inside = children.clone()
         }
@@ -53,8 +54,7 @@ pub fn Lower.jsx(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) 
         args.push(move v)
     }
     if before.len() > 0 {
-        let root = l.c.b.jsx.lookup(id) ?? check.JsxNames {}
-        factory = rooted(factory, root.root)
+        factory = rooted(factory, names.root)
         if l.factory_changes(a, id, factory, before) { factory = l.keep(mut out, move factory, "fn") }
         out.append_move(move before)
     }
@@ -190,7 +190,7 @@ priv fn Lower.jsx_attrs(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, at
             .Spread(expr) => {
                 let ty = l.type_of(a, expr)
                 if l.macro_only(ty) { l.refuse(attrs[i], rbxts.NO_MACRO_OBJECT_SPREAD) }
-                let whole = l.is_object(ty)
+                let whole = l.is_object(ty) && !l.may_be_no_table(ty)
                 if i == 0 && whole {
                     let clone = luau.lib_call("table", "clone", [l.expr(a, mut out, expr)])
                     // Nothing else is written to it.
@@ -210,7 +210,7 @@ priv fn Lower.jsx_attrs(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, at
                 if whole {
                     out.push(move loop_)
                 } else {
-                    let holds = l.truthy(a, mut out, move source, expr)
+                    let holds = l.has_fields(a, mut out, move source, expr)
                     out.push(.If { cond: move holds, yes: [move loop_], no: [], chained: false })
                 }
             }
@@ -244,7 +244,7 @@ pub fn Lower.is_object(l: Lower, ty: u32) -> bool {
     true
 }
 
-priv fn Lower.is_plain_object(l: Lower, ty: u32) -> bool {
+pub fn Lower.is_plain_object(l: Lower, ty: u32) -> bool {
     l.c.t.kinds[ty] is .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .Space { .. } | .ClassOf { .. }
 }
 

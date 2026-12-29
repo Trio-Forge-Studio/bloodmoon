@@ -54,7 +54,7 @@ print(maybe().name, maybe({
 }).coins)
 local function keep(t, u, r, p)
 	local _object_4 = {}
-	if t then
+	if type(t) == "table" then
 		for _k, _v in t do
 			_object_4[_k] = _v
 		end
