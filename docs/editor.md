@@ -1,6 +1,6 @@
 # Bloodmoon in an editor
 
-`bloodmoon lsp` is a server for editors, by the Language Server Protocol. The extension in `vscode/` starts it for VS
+`bloodmoon lsp` is a server for editors, by the Language Server Protocol. The extension in `apps/vscode/` starts it for VS
 Code; any other editor with a client for that protocol can start it too. This page is the design. The table at its end
 says what works.
 
@@ -12,6 +12,7 @@ says what works.
 | Problems of `bloodmoon lint`, and their fixes | the server |
 | Formatting, also on save, as `bloodmoon fmt` | the server |
 | What roblox-ts refuses, what Bloodmoon does not support, what is wrong with the Rojo project | the server |
+| What is wrong with `bloodmoon.json`, as a problem of that file while a document needs it (`packages/editor/src/wrong_settings.blood`) | the server |
 | The Luau of the file, beside it, following the cursor | the server, on request |
 
 Nothing shows twice: the server never sends a problem with a TypeScript code, nor a syntax error. Where a rule such as
@@ -21,13 +22,13 @@ says so and how many there are, because a build would stop at them even where VS
 another version, sees nothing. Another editor gets that count when it asks for it (`bloodmoon lsp --help`).
 
 What a build refuses comes from the lowering itself, `lower.tree` as for a build, with where the project puts each file
-(`project/lowered.blood`). So there is no second list of what is refused. A file that does not
+(`packages/compiler/src/project/lowered.blood`). So there is no second list of what is refused. A file that does not
 parse hides what is refused only in itself and in those that import it, as the types they get from it are not known. A problem that has no place, of the Rojo project or the name of
 a file, is a message, once.
 
 With a transformer in the project, what is lowered is not what was written, and only a build runs them: Flamework's looks at the whole
 program. So the server lowers the source and leaves out what stands where a transformer may write something else
-(`may_change` in `editor/refusals.blood`): in a macro and its arguments, in the import of the macros, in a decorator, in an `if` on a name with a `$`, and in a write to
+(`may_change` in `packages/editor/src/refusals.blood`): in a macro and its arguments, in the import of the macros, in a decorator, in an `if` on a name with a `$`, and in a write to
 `x.attributes.name`. It shows fewer there than a build rather than one that a build does not have.
 
 ## The Luau beside
@@ -37,7 +38,7 @@ after each change, with the second answer below. It is lowered then in any case,
 fields.
 
 - The Luau is that of a build, byte for byte. Which line comes from which is known as for `bloodmoon trace`: it is lowered with a mark before
-  each statement, and the marks are taken out again (`traces/lines.blood`). A line belongs to a statement, not to a part of one. The
+  each statement, and the marks are taken out again (`packages/compiler/src/traces/lines.blood`). A line belongs to a statement, not to a part of one. The
   list of exports at the end belongs to none.
 - Where a build writes no Luau, for type errors, a refusal or a file that does not parse, the notice says why. The extension leaves the Luau
   from before in place and says that above it.
@@ -52,7 +53,11 @@ fields.
 The server has the code action `source.fixAll.bloodmoon`, so an author turns this on as for any other linter, with `editor.codeActionsOnSave`
 of VS Code. There is no setting of our own, and nothing changes on save until then. The editor makes the edits, then asks for the formatting.
 
-- The fixes are those of `bloodmoon lint --fix`, in the same rounds, for this one file (`editor/fixes.blood`). They come as small edits, by lines, so
+In the first seconds after its start, VS Code can give up on such a save, and the file stays unsaved, or save without the fixes: save again.
+It cancels its question when any extension registers code actions meanwhile, and its own ones do so then. That is the same for every
+extension that fixes on save.
+
+- The fixes are those of `bloodmoon lint --fix`, in the same rounds, for this one file (`packages/editor/src/fixes.blood`). They come as small edits, by lines, so
   that the cursor stays where it is.
 - As with `--fix`, all fixes of the file are left out when they would bring an error of types or something that a build refuses. The output says which
   error it is.
@@ -76,7 +81,7 @@ After a key, three things happen, each on its own, and a newer key makes an olde
 Formatting never waits for 2 or 3: it runs on the thread of 1, and needs no program.
 
 What makes this work without a second compiler: everything in Bloodmoon asks for files through `std.sys.Fs`. The server puts
-a layer there (`editor/desk.blood`) that
+a layer there (`packages/editor/src/desk.blood`) that
 
 - gives the text of an open document instead of the file, so that unsaved code is what is checked, and
 - remembers every other answer until the editor tells of a change to a file, so that a second look at the project asks
@@ -125,16 +130,16 @@ are not kept between answers. A project with no open file is let go after a few 
 
 | Where | What |
 |---|---|
-| `editor/wire.blood` | Messages: `Content-Length` and JSON, in and out |
-| `editor/desk.blood` | The open documents, and the layer over the file system |
-| `editor/places.blood` | Bytes to the lines and UTF-16 columns of the protocol, and back |
-| `editor/server.blood` | What each message asks for; who works on what, on which thread |
-| `editor/problems.blood` | The rules over one document, with and without its program |
-| `editor/refusals.blood` | What a build refuses in one document |
-| `editor/fixes.blood` | All fixes of one document, and whether they bring an error |
-| `editor/luau.blood` | The Luau of one document, and which line comes from which |
-| `project/around.blood` | The program around one file, over what is kept |
-| `vscode/` | The extension: finds the program, starts it, shows the Luau |
+| `packages/editor/src/wire.blood` | Messages: `Content-Length` and JSON, in and out |
+| `packages/editor/src/desk.blood` | The open documents, and the layer over the file system |
+| `packages/editor/src/places.blood` | Bytes to the lines and UTF-16 columns of the protocol, and back |
+| `packages/editor/src/server.blood` | What each message asks for; who works on what, on which thread |
+| `packages/editor/src/problems.blood` | The rules over one document, with and without its program |
+| `packages/editor/src/refusals.blood` | What a build refuses in one document |
+| `packages/editor/src/fixes.blood` | All fixes of one document, and whether they bring an error |
+| `packages/editor/src/luau.blood` | The Luau of one document, and which line comes from which |
+| `packages/compiler/src/project/around.blood` | The program around one file, over what is kept |
+| `apps/vscode/` | The extension: finds the program, starts it, shows the Luau |
 
 The extension is TypeScript, as VS Code asks for it, and as thin as can be: whatever another editor could use
 belongs in the server.

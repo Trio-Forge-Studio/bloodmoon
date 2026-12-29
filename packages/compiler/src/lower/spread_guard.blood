@@ -1,0 +1,28 @@
+namespace lower
+
+/// Whether a value of type `ty` may be something that is true in JavaScript and still no table, such as a number
+/// that the program only knows as `unknown`. To spread it copies nothing.
+pub fn Lower.may_be_no_table(l: Lower, ty: u32) -> bool {
+    for part in l.bounded_parts(ty) {
+        if !l.is_table_or_false(part) { return true }
+    }
+    false
+}
+
+priv fn Lower.is_table_or_false(l: Lower, part: u32) -> bool {
+    if check.is_empty(part) || l.c.t.is_any(part) { return false }
+    match l.c.t.kinds[part] {
+        .Undefined | .Null | .Void => true
+        .BoolLit { value, .. } => !value
+        .NumLit { .. } => l.part_is(part, .Zero)
+        .StrLit { value, .. } => value == ""
+        .Inter(items) => items.any { i => l.is_plain_object(i) && !check.is_empty(i) }
+        _ => l.is_plain_object(part)
+    }
+}
+
+/// The test around the loop that copies the fields of `source`, the value of `node`, which may be no object.
+pub fn Lower.has_fields(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, move source: luau.Expr, node: u32) -> luau.Expr {
+    if !l.may_be_no_table(l.type_of(a, node)) { return l.truthy(a, mut out, move source, node) }
+    luau.binary(luau.call(luau.name("type"), [move source]), "==", luau.string("table"))
+}

@@ -1,0 +1,62 @@
+namespace library
+
+// The answers are those of `VersionRange` in TypeScript 5.9.3, asked for that version. Ranges are read the same since.
+test "a range holds a version when TypeScript says so" {
+    let ours = Version { major: 5, minor: 9, patch: 3 }
+    for text in [
+        "", " ", "*", "x", "5", "5.x", "5.9", "5.9.x", "5.9.3", "=5.9.3", ">=5", ">=5.9", ">=5.9.3", ">5.9.2", "<6", "<5.10", "<=5", "<=5.9", "<=5.9.3",
+        "^5", "^5.0", "^5.9.3", "~5", "~5.9", "~5.9.1", "4 - 6", "4 - 5", "4.5 - 5.9", "5.9.3 - 5.9.3", ">=4 <6", ">=6 || <5.10", "4||5", "||", ">5.9.3-beta", "* - *", "* - 5.9",
+        ">5.9.3-rc.1+build.5", "5.*.7", ">=0", "<=*", ">=*"
+    ] {
+        if !fits(text, ours) { dbg("'$text' does not hold it") }
+        assert fits(text, ours)
+    }
+    for text in [
+        "4", "5.8", "5.9.2", ">5", ">5.9", ">5.9.3", "<5", "<5.9", "<5.9.3", "<=5.8", "<=5.6", ">=7.1", ">=5.10", "^4", "^5.9.4", "^0.9", "~5.8", "~4", "6 - 7", "4 - 5.8", ">=5 <5.9",
+        "<=5.9.3-beta", "=5.9.3-beta", ">= 5", "5 -6", "five", "v5.9.3", "5.9.3.1", "05", "5.09", ">=5 || five", "5-beta", "5.9.3-", "5.9.3-01", "<*", ">*", "> 5", "5..9", "5.9.3+"
+    ] {
+        if fits(text, ours) { dbg("'$text' holds it") }
+        assert !fits(text, ours)
+    }
+}
+
+// What TypeScript 6.0.3 and 7.1.2 took for these ranges.
+test "each judge has its own version" {
+    for text in [">=7.1", ">=7", "7", "7.x", "^7", "~7.1", ">6", ">7.1.1", "7.1.2", ">=7.1.2-beta", "=7.1.2", ">=7.1.x"] {
+        assert fits(text, version_of(.Types)) && !fits(text, version_of(.Luau))
+    }
+    for text in ["<7.1", "<7", "6", "6.x", "~6.0", "^6.0.3", "<=6", "6.0.3", "<7.1.2-beta", "6.0 - 7.0", ">=5 <7", "6.0.3+build", "<7.x"] {
+        assert fits(text, version_of(.Luau)) && !fits(text, version_of(.Types))
+    }
+    for text in ["6 - 7", "6 || 7", ">=6.0 ", "<=7.1", "<=7.1.2", ">=7.1 || 6", "*.1", "||", " "] { assert fits(text, version_of(.Types)) && fits(text, version_of(.Luau)) }
+    for text in [">=7.2", "v7", ">=v6", "> 6", "07", "7.01", "7.1.2.3", ">=6,<7", "latest", "~", ">", "~>7", "!7", "5"] { assert !fits(text, version_of(.Types)) && !fits(text, version_of(.Luau)) }
+}
+
+priv fn led(text: str, name: str, who: Judge) -> Option<Vec<str>> fails { std.json.Bad } {
+    let .Some(all) = version_paths(std.json.Value.parse("{\"typesVersions\":$text}")?, who) else { return .None }
+    mapped(all, name, who)
+}
+
+test "a mapping gives the places of a name" {
+    let text = r#"{"<5":{"*":["old/*"]},">=5":{"*":["a/*","./*"],"sub":["one.d.ts"],"s*b":["mid/*"],"su*":["long/*"],"*/*/x":["no"]}}"#
+    for who in [Judge.Types, Judge.Luau] {
+        assert led(text, "index.d.ts", who)? == .Some(["a/index.d.ts", "./index.d.ts"]) && led(text, "sub", who)? == .Some(["one.d.ts"])
+        assert led(text, "stab", who)? == .Some(["mid/ta"]) && led(text, "sum", who)? == .Some(["long/m"])
+        for none in [r#""ts""#, r#"{"*":"ts"}"#, r#"{"<=5.6":{"*":["ts/*"]},"<4.7":{"*":["ts/*"]}}"#, r#"{">=7.2":{"*":["ts/*"]}}"#, r#"["ts"]"#, "5"] { assert led(none, "index.d.ts", who)? is .None }
+    }
+    assert version_paths(std.json.Value.parse("{}")?, .Types) is .None
+}
+
+test "TypeScript 7.1.2 reads some mappings in another way than 6.0.3" {
+    // A star that stands for nothing.
+    assert led(r#"{"*":{"su*":["long/*"]}}"#, "su", .Luau)? == .Some(["long/*"]) && led(r#"{"*":{"su*":["long/*"]}}"#, "su", .Types)? == .Some(["long/"])
+    // Whole numbers come first in an object of JavaScript.
+    let order = r#"{"*":{"*":["a"]},"6":{"*":["b"]},"7":{"*":["c"]}}"#
+    assert led(order, "x", .Luau)? == .Some(["b"]) && led(order, "x", .Types)? == .Some(["a"])
+    let empty = r#"{"":{"*":["a"]},"*":{"*":["b"]}}"#
+    assert led(empty, "x", .Luau)? == .Some(["a"]) && led(empty, "x", .Types)? is .None
+    assert led(r#"{"*":{"*":"ab"}}"#, "x", .Luau)? == .Some(["a", "b"]) && led(r#"{"*":{"*":"ab"}}"#, "x", .Types)? is .None
+    assert led(r#"{"*":{"*":[5,"a"]}}"#, "x", .Luau)? == .Some(["a"]) && led(r#"{"*":{"*":[5,"a"]}}"#, "x", .Types)? == .Some(["", "a"])
+    // Of two entries of one name the last counts, for both.
+    for who in [Judge.Types, Judge.Luau] { assert led(r#"{"*":{"*":["a"]},"*":{"*":["b"]}}"#, "x", who)? == .Some(["b"]) }
+}

@@ -1,0 +1,152 @@
+---
+title: Migrate a game
+searchTitle: "Migrate a roblox-ts game to Bloodmoon"
+description: "Switch a roblox-ts game to Bloodmoon: install it, build, compare the Luau of both compilers, change your scripts, and go back if you want to."
+---
+
+Your code does not change. You install Bloodmoon, compare its output with that of roblox-ts, and replace `rbxtsc` in your scripts.
+
+You need a game that builds with roblox-ts today.
+
+## 1. Create a branch
+
+```sh
+git switch -c try-bloodmoon
+```
+
+Without Git, copy the folder of your game.
+
+## 2. Install Bloodmoon
+
+```sh
+npm install --save-dev bloodmoon
+```
+
+Keep roblox-ts installed for now. Its command is `rbxtsc`, so the two do not conflict.
+
+## 3. Build
+
+Use the same options that you use for `rbxtsc`:
+
+```sh
+npx bloodmoon
+```
+
+If there are errors, see [Errors after switching](#errors-after-switching).
+
+## 4. Compare with roblox-ts
+
+Bloodmoon follows `roblox-ts@next`, not the released 3.0.0. So compare with that version:
+
+```sh
+npm install --save-dev roblox-ts@next @rbxts/types@latest
+```
+
+Build with both, and compare the folders. On Windows, use Git Bash:
+
+```sh
+rm -rf out
+npx rbxtsc
+mv out out-rbxtsc
+npx bloodmoon
+diff -rq out-rbxtsc out
+```
+
+Do not skip the first line. Otherwise roblox-ts may write nothing, and you compare Bloodmoon with itself.
+
+`diff` lists the files that are not the same. This one is expected, since only roblox-ts writes it:
+
+```txt
+Only in out-rbxtsc: tsconfig.rbxtsc.tsbuildinfo
+```
+
+If a `.luau` file differs:
+
+| Difference | What to do |
+|---|---|
+| The time of the build, or a Git commit | Nothing |
+| The order of a list, with Flamework | Expected. Read [Order of Flamework lists](/docs/flamework-order/) before you publish |
+| A place with one of [these mistakes](/docs/limits/#fixed-in-010-alpha10) of roblox-ts, such as `continue` in a `switch` | Expected: Bloodmoon does what your TypeScript says. If you worked around it, look at that place |
+| The members of a union in a `.d.ts` file | Nothing. The type is the same |
+| Anything else | [Report it](/docs/report/), and keep roblox-ts until it is fixed |
+
+Delete `out-rbxtsc` when you are done.
+
+Most files are the same. To have no other difference at all, compare with `bloodmoon@0.1.0-alpha.9` first: it is the last version that writes the same Luau as roblox-ts.
+
+If `rbxtsc` itself fails:
+
+- `could not find method for vector.add`: update the types with `npm install --save-dev @rbxts/types@latest`.
+- A crash with `rbxts-transform-debug`: `roblox-ts@next` can crash with that package. Then you cannot compare.
+
+## 5. Change your scripts
+
+Replace `rbxtsc` with `bloodmoon`:
+
+```json title="package.json"
+"scripts": {
+	"build": "bloodmoon",
+	"watch": "bloodmoon -w"
+}
+```
+
+Do the same in your CI workflows and editor tasks. Then play your game before you publish it.
+
+## 6. Commit the renamed files
+
+If `include/` is in Git, two files have a new extension, as with `roblox-ts@next`:
+
+```txt
+ D include/Promise.lua
+ D include/RuntimeLib.lua
+?? include/Promise.luau
+?? include/RuntimeLib.luau
+```
+
+Commit all four. Their names in the game stay the same.
+
+If `out/` is in Git and you used roblox-ts 3.0.0, many files change a little: their first line, and some names and comments.
+
+## 7. Remove roblox-ts
+
+This is optional:
+
+```sh
+npm uninstall roblox-ts
+npm install --save-dev typescript@5.9
+```
+
+Your editor and ESLint need `typescript`, which may have come with roblox-ts.
+
+## If your game is live and uses Flamework
+
+Build the server and the client with the same version of the same compiler, and publish them together. Most lists that Flamework makes of a type change their order when you switch. If
+your game packs data that it sends or saves, values can otherwise end up in the wrong place, often without an error. [Order of Flamework lists](/docs/flamework-order/) has the
+steps.
+
+If you do not know whether your game packs data, look for a package that serializes, such as `@rbxts/flamework-binary-serializer` or `@rbxts/serio`.
+
+## Go back to roblox-ts
+
+1. Replace `bloodmoon` with `rbxtsc` in your scripts.
+2. Install the version that you had, for example `npm install --save-dev roblox-ts@3.0.0`.
+3. Run `npm run build`.
+4. Run `npm uninstall bloodmoon`.
+
+You do not need to delete anything. Flamework keeps its identifiers. But its lists change their order back: do not go back if your published game has already
+saved packed data with Bloodmoon. See [Order of Flamework lists](/docs/flamework-order/).
+
+## Errors after switching
+
+<div class="bm-stack">
+
+| Error | What to do |
+|---|---|
+| `Bloodmoon does not support the compiler option "…" yet` | Remove the option if you can. See [Unsupported options](/docs/configuration/tsconfig/#unsupported-options) |
+| `Bloodmoon does not support the transformer "…"` | Only [three transformers](/docs/transformers/) work |
+| `Bloodmoon does not support … yet`, in your code | See [Limits](/docs/limits/) for another way to write it |
+| An error that roblox-ts 3.0.0 does not report | Try `roblox-ts@next`. If it reports the same error, fix your code |
+
+</div>
+
+If nothing helps, keep roblox-ts for now, and [report it](/docs/report/).

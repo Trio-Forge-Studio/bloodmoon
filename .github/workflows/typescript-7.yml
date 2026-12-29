@@ -1,8 +1,8 @@
-# How the fixtures and the refused cases would come out if TypeScript 7.1.2 judged, all of them, once a day and by hand:
+# Is the judge still right (`tests/reference/typescript/judge.mjs`)? Once a day and by hand:
 #   gh workflow run typescript-7.yml
-# It decides nothing until the pin moves. What the compilers said is kept for the next run and for the merge queue, which only asks
-# about new cases. `pending-7.txt` is an artifact: to renew `golden/pending-7.txt`, put it there in a pull request of its own.
-name: As TypeScript 7.1.2
+# Is our TypeScript 6.0.3 still in the order of 7.1.2, do the settings that 7 dropped still mean what they did, and are the
+# expected files what it makes of the fixtures and the refused cases? No pull request waits for it.
+name: The judge of TypeScript 7.1.2
 
 on:
   schedule:
@@ -13,10 +13,10 @@ permissions:
   contents: read
 
 jobs:
-  seven:
-    name: As TypeScript 7.1.2
+  judge:
+    name: The judge of TypeScript 7.1.2
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,29 +24,79 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: node oracle/setup.mjs
-      - run: node oracle-7/setup.mjs
+      - run: node tests/reference/roblox-ts/setup.mjs
+      - run: node tests/reference/typescript/setup.mjs
+      - run: node tests/reference/typescript/order.mjs
+        if: ${{ !cancelled() }}
+      - run: node tests/reference/typescript/output.mjs
+        if: ${{ !cancelled() }}
+      # What was said of a case is kept, by all that decides it, so only new cases take time.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: tests/reference/roblox-ts/seven/judged.json
+          key: judged-${{ github.run_id }}
+          restore-keys: judged-
+      - run: |
+          for one in flamework transformers; do node tests/reference/$one/setup.mjs; done
+          node tests/scripts/refresh.mjs --no-projects
+          git add --intent-to-add tests/fixtures
+          git diff --binary -- tests/fixtures >judged.patch
+          git diff --exit-code --stat -- tests/fixtures
+        if: ${{ !cancelled() }}
+        env:
+          # Of the fixtures in tests/fixtures/ours.txt only what stock makes is asked here. `blood test` holds Bloodmoon to its own.
+          BLOODMOON: none
+      # What the judge makes otherwise: `git apply judged.patch` puts it in, to be read before it is kept.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: judged-patch
+          path: judged.patch
+          retention-days: 7
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: tests/reference/roblox-ts/seven/judged.json
+          key: judged-${{ github.run_id }}
+
+  # One after the other they take more than three hours, and a run that is cut off keeps nothing.
+  projects:
+    name: Projects, part ${{ matrix.part }} of 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: for one in roblox-ts typescript flamework transformers; do node tests/reference/$one/setup.mjs; done
+      # What 7.1.2 said of a project is kept, by all that decides it.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: oracle/seven/kept.json
-          key: seven-${{ github.run_id }}
-          restore-keys: seven-
-      - name: node golden/seven.mjs --save
-        run: |
-          node golden/seven.mjs --save | tee counts.txt
-          { echo '```'; cat counts.txt; git diff -U0 -- golden/pending-7.txt | grep '^[-+][^-+]' | head -200 || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: oracle/seven/kept.json
-          key: seven-${{ github.run_id }}
+          path: tests/reference/roblox-ts/seven/projects
+          key: judged-projects-${{ matrix.part }}-${{ github.run_id }}
+          restore-keys: judged-projects-${{ matrix.part }}-
+      - run: node tests/scripts/parts.mjs ${{ matrix.part }} 3
+      - run: |
+          git add --intent-to-add tests/fixtures
+          git diff --binary -- tests/fixtures >judged.patch
+          git diff --exit-code --stat -- tests/fixtures
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
         with:
-          name: pending-7
-          path: golden/pending-7.txt
+          name: judged-patch-projects-${{ matrix.part }}
+          path: judged.patch
           retention-days: 7
-          if-no-files-found: error
-      # Is our 6.0.3 still in the order of 7.1.2, and do the settings that 7 dropped still mean what they did?
-      - run: node oracle-7/order.mjs
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ !cancelled() }}
-      - run: node oracle-7/output.mjs
-        if: ${{ !cancelled() }}
+        with:
+          path: tests/reference/roblox-ts/seven/projects
+          key: judged-projects-${{ matrix.part }}-${{ github.run_id }}

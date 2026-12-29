@@ -1,6 +1,6 @@
 # `bloodmoon test`: the design
 
-What the command is to be. `testing/` has the first version, and the part for Studio.
+What the command is to be. `packages/testing/src/` has the first version, and the part for Studio.
 
 ## What it is for
 
@@ -46,6 +46,10 @@ FAIL src/shared/units.spec.ts (1 test, 12 ms)
   know, such as the column of a test. When the project does not compile, stdout stays empty. It does not go with `--watch`.
 - In GitHub Actions (`GITHUB_ACTIONS` is `true`) a line `::error file=…,line=…` for each of the first ten failures has GitHub show them in
   the pull request.
+- `bloodmoon test --coverage` says which lines the tests reach and writes `coverage/lcov.info`. Luau counts them itself, in the bytecode, so
+  the Luau of a run is the same with and without. A line counts when a statement begins on it, and as reached when either side of an
+  `a ? b : c` ran. A file that no spec loads is compiled and not run, so all its lines are there with a zero. It does not go with
+  `--watch`, where a round runs some of the specs, nor with `--roblox`, as Roblox tells no counts.
 - `bloodmoon test --watch` stays open. After a save it runs only the specs that use what changed. It does not
   guess: each run says which files each spec has loaded.
 - Nothing new to learn and nothing to install: the tests people already have for `@rbxts/jest-globals` and TestEZ are to run as
@@ -110,7 +114,7 @@ them with Roblox's own, which need a published place.
 
 Properties, attributes and tags are those of your project: of `$properties`, `.meta.json` and `.txt` files, and models. One of a type
 that is not there, such as `Content`, stops only the test that reads it. So does one that `rojo serve` sets and `rojo build`
-leaves out, such as the `Rotation` of a part. `Position` and `Orientation` work: a part stands where they say, as in a place that `bloodmoon pack` makes.
+leaves out, such as the `CameraOffset` of a `Humanoid`. `Position` and `Orientation` work: a part stands where they say, as in a place that `bloodmoon pack` makes.
 
 What is not there stops the test with a sentence that says so: replace it with a mock, or run that spec in Roblox. The class database from the Rojo work says which
 classes, properties and values exist.
@@ -143,7 +147,7 @@ computer. A spec says so in its first line, and is written with the same `descri
 - A file that ends Studio is tried once more, after the others, and has failed when it does so again. Studio is started four times at most,
   one after the other. A file that has no result then has failed too, and the last line says why.
 
-It is slow: on 27 December 2026 the 11 files of `testing/example` took 49 s on a laptop, in one start with both parts, 20 s of it for two tests
+It is slow: on 27 December 2026 the 11 files of `packages/testing/example` took 49 s on a laptop, in one start with both parts, 20 s of it for two tests
 that never end. About 2.6 GB of memory were taken meanwhile. In a trial of the same method on 24 December, one start took 41 to 54 s, measured ten times. Studio forgets a run that is asked for while it is still opening
 the place: 6 of 20 were lost that way. We wait until it is ready, and then lost 0 of 20. If one is lost all the same, the command starts
 Studio again by itself. Those counts are of the trial too.
@@ -155,7 +159,7 @@ Open Cloud, Roblox's own servers, is not used: it has no physics, allows a few r
 1. **First version:** finding and compiling specs, Jest's and TestEZ's functions, mocks, fake timers, the stand-ins above, the
    report, `--watch`, with the machine built in.
 2. **Then Studio:** `// @test-environment roblox` and `--roblox`.
-3. **As people ask for it:** snapshots, how much of the code the tests reach, results as JSON.
+3. **As people ask for it:** snapshots.
 
 ## Decided
 

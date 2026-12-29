@@ -133,14 +133,14 @@ it, and there is one way in. It is worth another look once a build of a large pr
 
 ## Trying it without Studio
 
-`place/studio/` has the plugin, in Luau. All that is Studio's comes in through one table, so the same code runs in Lune: the instances
+`packages/rojo/studio/` has the plugin, in Luau. All that is Studio's comes in through one table, so the same code runs in Lune: the instances
 and the reading of models are those of Lune's `roblox` library, and the rest is a small stand-in. The tests connect it to the real
 program and compare the place with what `bloodmoon pack` makes of the same folder.
 
 A stand-in cannot tell what Studio itself does. That is what the trial is for: a script that installs the plugin, opens an empty place,
 makes the edits and reads from the plugin's answers whether each arrived. A second plugin, of the trial's own, only reads the place and
-tells the script what it sees. `node oracle-rojo/studio-trial.mjs PROGRAM` is that script, and
-[studio-trial.md](../oracle-rojo/studio-trial.md) says what the person beside it does.
+tells the script what it sees. `node tests/reference/rojo/studio-trial.mjs PROGRAM` is that script, and
+[studio-trial.md](../tests/reference/rojo/studio-trial.md) says what the person beside it does.
 
 ## License
 
@@ -149,6 +149,6 @@ from Roblox's documentation of Studio and from our own server.
 
 ## How far it is
 
-`serve` and `-w --serve` work through Rojo's plugin and through our own. The server's half of the protocol is in `place/serve/own/`:
-`node oracle-rojo/own.mjs PROGRAM` talks to it as the plugin does. `bloodmoon studio` installs the plugin, `serve` replaces an older
+`serve` and `-w --serve` work through Rojo's plugin and through our own. The server's half of the protocol is in `packages/rojo/src/place/serve/own/`:
+`node tests/reference/rojo/own.mjs PROGRAM` talks to it as the plugin does. `bloodmoon studio` installs the plugin, `serve` replaces an older
 one and takes the next port when 34872 is taken.

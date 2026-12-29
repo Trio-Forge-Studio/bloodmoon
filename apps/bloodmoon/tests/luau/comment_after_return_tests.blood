@@ -1,0 +1,27 @@
+namespace bloodmoon
+
+/// Whether each `return`, `break` and `continue` of `luau` is the last statement of its block, as Luau wants it.
+/// Each stands in one line.
+priv fn closes_blocks(luau: str) -> bool {
+    let is_closed = false
+    for line in luau.lines() {
+        let text = line.trim()
+        if text.is_empty() || text.starts_with("--") { continue }
+        if is_closed && !(text.starts_with("end") || text.starts_with("else") || text.starts_with("until")) { return false }
+        is_closed = text.starts_with("return ") || text == "break" || text == "continue"
+    }
+    true
+}
+
+test "nothing is written behind a comment that stands after a return" {
+    provide { std.sys.Host } {
+        let texts: Vec<str> = [
+            "function f(n: number) { switch (n) { case 1: {\nreturn 1;\n// c\n} case 2: return 2; }\nreturn 3; }",
+            "function f(n: number) { while (true) { switch (n) { case 1: {\nbreak;\n// c\n} case 2: n++; } } }",
+            "function f(n: number) { for (let i = 0, by = 1; i < n; i += by) {\nby++;\nprint(() => i);\ncontinue;\n// c\n} }"
+        ]
+        for text in texts {
+            assert compile(installed()?, "a.ts", text) is .Ok(luau) && luau.contains("-- c") && closes_blocks(luau)
+        }
+    }
+}

@@ -23,8 +23,9 @@ text, a number, a member of an enum or a `unique symbol`. As with roblox-ts, tha
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, also of what a package exports, `paths`,
 `rootDirs` and `rbxts`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps) and by the
-bare name of a folder of `typeRoots` (`"react"` for `"@rbxts/react"`), what a package has under `typesVersions` for TypeScript 5.9.3
-(but not a `.d.mts` file there: roblox-ts then imports `x.d.mts`, which no Luau module is called), Rojo project
+bare name of a folder of `typeRoots` (`"react"` for `"@rbxts/react"`), what a package has under `typesVersions`: the
+types for TypeScript 7.1.2, and the path that the Luau imports as roblox-ts finds it on 6.0.3 (but not a `.d.mts` file there: roblox-ts then
+imports `x.d.mts`, which no Luau module is called; nor sources for one of the two only), Rojo project
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
 that are copied or removed. Where the types of a package are its source, or lead to it, that is compiled too, and its Luau put
 beside it. Nothing but `include` is written when the code is wrong. As in roblox-ts,
@@ -97,6 +98,7 @@ with `...rest` over lists and objects, except a value of type `any` with `[...]`
 crashes.
 A literal that is taken apart at once may hold only what its pattern names, an empty pattern asks
 as much of its value as another, and a default sees only the parameters before its own.
+One that stands right of `??` or `||` goes by what stands left of it instead: `({ n } = load() ?? { n: 1, more: 2 })`.
 A parameter that is a pattern without a type has the type its defaults say. In a callback it has the one its
 context says, which its default must fit.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
@@ -105,7 +107,7 @@ What a pattern takes from a variable has the type its property is known to have 
 What a loop knows about a variable holds after each of its turns, and a function keeps what is
 known about a variable that nothing assigns after it.
 
-Types follow control flow through TypeScript's own flow graph (`check/graph.blood`, `check/flow.blood`):
+Types follow control flow through TypeScript's own flow graph (`packages/compiler/src/check/graph.blood`, `packages/compiler/src/check/flow.blood`):
 loops, `switch` (also over `true` and `typeof`), discriminants, equality, `typeof`, `instanceof`,
 optional chains, conditions kept in a `const` (of an imported name they say nothing, as in TypeScript),
 type predicates, also those a function is without saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
@@ -150,7 +152,18 @@ cannot be waited for or gone through, what is wrong with an iterator of your own
 
 The library is the real one: every global, class, enum and service of `@rbxts/types` and
 `@rbxts/compiler-types`, with `GetService`, `Instance` trees, `RBXScriptSignal`, `typeIs` and
-`Enum.X.Y`. A macro is found by the global interface that declares it, as roblox-ts does.
+`Enum.X.Y`. A macro is found by the global interface that declares it, as roblox-ts does. Where the value may be of several types, all of
+them need the same Luau: `x.size()` is refused when `x` is a list or an object with a `size` of its own. So is `list[key]()` where `key` is one
+of several methods, but not `text[key]()`, as Luau has the methods of texts.
+
+Of our own library, `bloodmoon/maths/random`, in games and models but not yet in packages. A game holds only
+the functions it uses. Its functions are imported by name: no `import *`, `import()` or `export … from`. See [library.md](library.md).
+Straight from `bloodmoon`: `is<T>(value)`, and the types `u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `f32`, `AnyNumber`, `Between` and `Max`.
+
+- `match` of `bloodmoon`, written out as an `if`, for cases that are written in the call.
+- `bloodmoon/maths`: `roundTo`, `moveTowards` and `damp`, whole. The last two can only be called, as the compiler takes another function for
+  another type, and a value of type `any` is an error there.
+- `bloodmoon/maths/spline/catmull-rom`, `…/bezier` and `…/rounded`, and the curves they give, whole.
 
 ## Known differences
 
@@ -161,18 +174,13 @@ surprising, Bloodmoon does the same, since its output is defined as roblox-ts's.
 exceptions are a few programs on which roblox-ts crashes or writes Luau that does not load;
 Bloodmoon refuses those.
 
-- To be fixed: in a `.d.ts` file, a union nobody wrote can have its members in another order.
-  TypeScript puts them in the order it first met each type anywhere in the program, and Bloodmoon
-  still meets a few at another moment, mostly those of the `@rbxts/types` library. The members are
-  the same, and so is what the type means. `node oracle/order.mjs --compare` counts such unions and
-  names the first moment where the two part.
-- To be fixed with it: that order can reach the Luau of another project through Flamework, which
-  writes a guard from the members of a union as it meets them: `t.literalList({ "try", "catch" })`
-  or `t.union(...)`. A guard made from the `.d.ts` file of a package that Bloodmoon built can then
-  list them in another order. It accepts the same values.
+- On purpose: the members of a union have the fixed order of TypeScript 7.1, where roblox-ts on TypeScript 5.9.3 has the order in
+  which it met the types. It shows in messages, in `.d.ts` files, and in the lists and guards that Flamework writes. The members are
+  the same, and so is what the type means. For packed data it matters:
+  [`flamework.md`](flamework.md#the-order-of-lists) says how.
 - On purpose: in a `.d.ts` file, the `infer T extends X` of a condition nobody wrote gets parentheses where the text
   would otherwise read as something else, as in `() => (infer T extends string) ? T : never`, and `X` names the type
-  parameters that are there. TypeScript 5.9.3 writes some of these so that the file does not parse, or says another type.
+  parameters that are there. TypeScript 6.0.3 writes some of these so that the file does not parse, or says another type.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
@@ -212,26 +220,49 @@ Bloodmoon refuses those.
   file adds to with `declare module`. When such an edit makes a file wrong that
   nobody saved, roblox-ts finds 0 errors and goes on, and Bloodmoon says the error. With
   `assumeChangesOnlyAffectDirectDependencies`, roblox-ts leaves also the files that import the edited
-  one through another; Bloodmoon makes them again. In everything else, a build after an edit
-  gives what roblox-ts gives after the same edit, such as the order of `t.literal("b", "a")`, where
-  its full build may have another.
+  one through another; Bloodmoon makes them again.
+- On purpose: a build after an edit writes what a build from nothing writes, with `incremental` and `--watch` too.
+  roblox-ts can leave a file there as it was, though a build from nothing gives it another text. Which of two
+  types comes first can hang on nothing but the order of their files in the program, and an import that you add or
+  take out can turn these round for files that import neither:
 
-## From a later version on: TypeScript 7.1
+  ```ts
+  // mine.ts
+  export interface OnInit { onInit: () => void }
 
-Bloodmoon will then judge as TypeScript 7.1.2 does, and write the Luau that roblox-ts writes on TypeScript 6.0.3, the last
-one it can run on. Until then nothing of this holds, and TypeScript 5.9.3 decides. These are the places where Bloodmoon will
-not follow 7.1.2, on purpose:
+  // theirs.ts
+  export interface OnInit { onInit(): void }
+
+  // user.ts: the first of the two stays in the list, so this is each.onInit() with mine.ts first, and each:onInit() with theirs.ts
+  import type { OnInit as Mine } from "./mine";
+  import type { OnInit as Theirs } from "./theirs";
+  export function run(mine: Mine, theirs: Theirs) { for (const each of [mine, theirs]) each.onInit(); }
+
+  // a.ts: the first file of the program. With this import, theirs.ts comes before mine.ts
+  import type { OnInit } from "./theirs";
+  ```
+
+  After the edit to `a.ts`, roblox-ts writes `user.ts` again without `incremental`, and leaves it as it was with it and under
+  `--watch`. Bloodmoon knows which files settled such an order, and makes every file again when two of them change places. The
+  imports that Flamework adds count as well.
+
+## TypeScript 7.1
+
+Up to 0.1.0-alpha.9 Bloodmoon follows TypeScript 5.9.3. A later version finds the errors of TypeScript 7.1.2, and writes the Luau that
+roblox-ts writes on TypeScript 6.0.3, the last one it can run on. These are the places where it does not follow 7.1.2, on purpose:
 
 - **Settings**: those that roblox-ts needs or its projects use keep their meaning, also where 7.1.2 dropped them, such as
   `baseUrl`, `downlevelIteration` and `"moduleResolution": "Node"`. What a project does not say is what it was in 5.9.3.
 - **Iterable**: a library whose `Iterable` has one type parameter is taken, as `@rbxts/compiler-types` has it.
 - **JavaScript's guards**: no error that only guards the JavaScript TypeScript would write and that 5.9.3 does not give: TS2441 for
   a file's own `Object`, and TS2354 without `esModuleInterop`. `esModuleInterop` keeps its meaning when it is off, by 6.0.3.
-- **Receivers**: a function expression takes the `this` it is expected to have, in its type too.
+- **Receivers**: a function expression takes the `this` it is expected to have, in its type too. TypeScript 6 and 7 leave it out
+  where the body has no `this`; then `make(function (by: string) {})`, where a `(this: Button, by: string) => void` is wanted, would
+  have no `self` in Luau and still be called with `:`. `tests/fixtures/receivers_wanted.ts` holds it, and its namesake among the declarations.
 - **Silent faults**: any other rule of 7 that would give wrong Luau without a word stays as in 5.9.3.
 - **Flamework's guards**: a guard takes every value it took before. Where that can't be, the build says so.
 
-TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon will do as it does, with its errors. What to write instead:
+TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon does as it does, with its errors. What to write instead:
 
 - A class as the whole body of an `if` or a loop (TS1156): put it in braces, `if (x) { class C {} }`.
 - A property given to a function of a namespace, `N.f.count = 1` (TS2339): use a variable of its own. Luau can't keep a property
@@ -249,19 +280,23 @@ TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon will do as it 
 
 - In projects: `import *` of an `export =` that can be called with `esModuleInterop`, Flamework in projects
   that refer to each other, transformers but Flamework's, `rbxts-transform-debug` and `rbxts-transform-env`,
-  `verbatimModuleSyntax` and the other options `project/options.blood` lists. Of those of `strict`,
+  `verbatimModuleSyntax` and the other options `packages/compiler/src/project/options.blood` lists. Of those of `strict`,
   only `strictNullChecks` cannot be turned off.
 - Properties of functions whose names a constant or a symbol holds (`f[key] = 1`).
+- `{ ...list, 0: x }` and `{ ...list, ...{ 0: x } }`, a number as key beside a spread `Omit<number[], "push">` or the like (`packages/compiler/src/lower/list_keys.blood`).
 - Importing from a module declared without a body (`declare module "x";`) and an exported `let` in a namespace written `module A`.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
-  `golden/refused` ends with a comment that says so.
+  `tests/fixtures/refused` ends with a comment that says so.
 
 Every declaration file of `@rbxts/types` and `@rbxts/compiler-types` is read, into the tree
-TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker cannot work out is an error where the
-program writes it, and for a library's, only where the program uses it (`check/type_forms.blood`).
+TypeScript makes of it (`node tests/reference/roblox-ts/tree.mjs --compare`). A type the checker cannot work out is an error where the
+program writes it, and for a library's, only where the program uses it (`packages/compiler/src/check/type_forms.blood`).
 
 roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter of a generator into
-Luau that does not load; Bloodmoon refuses both. roblox-ts ends without an
+Luau that does not load; Bloodmoon refuses both. A file or a
+function with more than 200 local variables at once does not load either, so the variable that is one too many is an error
+(`packages/compiler/src/luau/places.blood`). They are counted as Luau does at the levels Roblox uses: no constants, and none that is used no more. A call
+with more than 254 arguments, or fewer where many variables are in use, builds without an error, and Luau refuses to load the file. roblox-ts ends without an
 answer where a program uses a variable that `declare` gives a name Luau has not, such as `$a` or `end`: that is an
 error at its place.
 
@@ -269,8 +304,6 @@ These mistakes of roblox-ts are kept, since the output is defined to be its own:
 
 - `CE.A.method()` on a `const enum` reads a table that is not there, and so does the bare name of a member in a computed
   initializer.
-- `for (let i = 0; i < 4; i++)` becomes Luau's own loop, which goes on from its own count, also when the body writes `i` behind a
-  `...` in a pattern (`[...[i]] = [2]`), under a `!` (`i! += 1`) or under a cast.
 - Where a namespace that only holds types stands before an exported class of its name, in a namespace `M`, `M.A` is `nil` when the
   program runs: the export is written before there is a class, or not at all when the two stand in different blocks of `M`. Put
   the namespace behind the class.
@@ -282,12 +315,12 @@ These mistakes of roblox-ts are kept, since the output is defined to be its own:
 
 Not planned: four cases of roblox-ts's own tests (`compiler-transformer-invalidSource/3.tsx` to `6.tsx`)
 hold code that compiles only under `@ts-nocheck`. roblox-ts and Bloodmoon both refuse that comment in a
-project, so Bloodmoon refuses the four with an error at their place, and `golden/conformance.txt` counts them apart.
+project, so Bloodmoon refuses the four with an error at their place, and `tests/fixtures/conformance.txt` counts them apart.
 
 Not planned either: JavaScript in a project with `allowJs`, and `.mts` and `.cts` files, on Linux and macOS. roblox-ts checks the
 JavaScript there by TypeScript's rules for it, takes for example `export const two = 2`, refuses `any`, `var` and `==`, and crashes on
 `exports.a = 1`. Then it copies the file itself over the Luau, and an import of it asks for a module `two.js`, which Rojo does not make. So
-nobody gains by it, and Bloodmoon refuses the project with the name of the file. The cases of `golden/projects/options` whose titles
+nobody gains by it, and Bloodmoon refuses the project with the name of the file. The cases of `tests/fixtures/projects/options` whose titles
 have `missed` say what roblox-ts makes of it.
 
 Anything unsupported is an error with its place in the source, never wrong Luau.

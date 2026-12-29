@@ -1,0 +1,39 @@
+namespace bloodmoon
+
+/// Compiles many files of a project as one program, but answers for each on its own, as
+/// roblox-ts's own tests do: what `tests/scripts/conformance.mjs` runs. `args` is the project's folder,
+/// then a file with the path of a source on each line, from that folder.
+///
+/// For each one it prints `@@ N ok SIZE` or `@@ N no SIZE`, where N counts from 0, then SIZE
+/// bytes of Luau or of problems, and a line break.
+pub fn compile_each(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    if args.len() != 2 { return fault("--each takes a folder and a list") }
+    let paths = try { std.sys.Fs.read_text(args[1])?.lines() } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => { return fault("cannot read ${args[1]}") }
+    }
+    let s = project.survey(args[0], paths) catch { project.Refused { text, files, problems } => { return fault(project.Refused { text, files, problems }.show(.Plain)) } }
+    let a = s.program.ast.clone()
+    let l = lower.begin(check.check(a))
+    for i in 0..paths.len() {
+        let code = ""
+        let refused = ""
+        if s.place_of(paths[i]) is .Some(at) {
+            refused = report.lines(a, report.before_lowering(a, at, l.c.diags, true))
+            if refused == "" {
+                let done = l.file(a, at, s.lower_place(at))
+                refused = report.lines(a, [d.locate(a) for d in done.diags])
+                code = done.code.clone()
+            }
+        } else {
+            refused = s.unread(paths[i])
+        }
+        let answer = if refused == "" { "@@ $i ok ${code.len()}\n$code\n" } else { "@@ $i no ${refused.len()}\n$refused\n" }
+        std.sys.Stdio.write_out(answer) catch { std.sys.IoError { .. } => { return 1 } }
+    }
+    0
+}
+
+priv fn fault(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bloodmoon: $why")
+    2
+}

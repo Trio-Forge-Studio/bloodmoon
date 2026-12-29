@@ -1,0 +1,984 @@
+namespace lower
+
+// What a type says about the values it stands for, for the code that checks, packs or sends them. `is`,
+// `toBuffer`, `fromBuffer` and the messages of `bloodmoon/networking` all read a type here, and nowhere else.
+
+@derive(Copy, Eq)
+pub enum NumberKind { Plain, U8, U16, U32, I8, I16, I32, F32 }
+
+/// A number type: how it is packed, and what it allows.
+pub struct NumberShape {
+    pub kind: NumberKind = .Plain
+    /// The smallest and the largest it may be, as JavaScript writes them: those of the kind, or closer ones that
+    /// `Between` gives. "" for none, which only `.Plain` has.
+    pub low: str = ""
+    pub high: str = ""
+    /// Whether `NaN` and infinity are allowed, as `AnyNumber` says. Limits still rule them out.
+    pub any: bool = false
+}
+
+/// A value that a type names: that of a literal, a member of an `enum`, or a key.
+pub enum Literal {
+    /// Its escapes are read.
+    Text { text: str }
+    /// As JavaScript writes it.
+    Number { text: str }
+    Truth { value: bool }
+}
+
+/// A field of an object. `of` leaves `undefined` out when `optional` is set, as a table has the same for both.
+pub struct ShapeField {
+    /// `.Number` for `{ 1: string }`, or else `.Text`.
+    pub key: Literal
+    pub of: u32
+    pub optional: bool
+}
+
+/// One of the objects that a tag tells apart. Its tag is one of `values`, and also among its fields.
+pub struct ShapeCase {
+    pub values: Vec<Literal>
+    pub of: u32
+}
+
+/// What a value of a type looks like in Luau. The numbers are other shapes, by their place in [[Shapes.all]].
+pub enum Shape {
+    /// Only while the type around it is still being read.
+    Open
+    /// `unknown`: anything, also nothing.
+    Unknown
+    /// `defined`, or `{}`: anything but `undefined`.
+    Something
+    /// `undefined` alone.
+    Nothing
+    Number { number: NumberShape }
+    /// `most` bytes, where `Max` says so. The same for the entries of the others.
+    Text { most: Option<u64> }
+    Boolean
+    /// One of these values, in a fixed order. A single one is a literal type.
+    Choice { values: Vec<Literal> }
+    List { of: u32, most: Option<u64> }
+    /// The first `least` have to be there, and those after them are `.Optional`. `rest` is what follows them, any number of times.
+    Tuple { items: Vec<u32>, least: u64, rest: Option<u32> }
+    /// A `Map`, or an object with an index signature, which are the same in Luau.
+    Map { key: u32, value: u32, most: Option<u64> }
+    Set { of: u32, most: Option<u64> }
+    /// Its fields by name, whatever order the source has.
+    Object { fields: Vec<ShapeField> }
+    /// Objects told apart by their field `tag`, each value of which only one of them has.
+    Tagged { tag: Literal, cases: Vec<ShapeCase> }
+    /// One of these, in a fixed order. [[Shapes.kind_of]] says whether `typeof` can tell them apart.
+    Either { of: Vec<u32> }
+    /// `of` or `undefined`.
+    Optional { of: u32 }
+    Buffer
+    /// A data type of Roblox, by what `typeof` calls it.
+    Roblox { name: str }
+    /// An item of the Roblox enum `kind`: one of `names`, or any when there are none.
+    Item { kind: str, names: Vec<str> }
+    Instance { class: str }
+}
+
+/// The shapes that a file asks for. Equal types have the same one, whatever was read before them, and also when they
+/// hold themselves: see [[Shapes.settle]].
+pub struct Shapes {
+    pub all: Vec<Shape> = []
+    /// By shape: what the source calls it first, or "".
+    pub names: Vec<str> = []
+    /// By type, and by what [[Shapes.told]] says.
+    of: Map<u32, u32> = Map.new()
+    known: Map<str, u32> = Map.new()
+    /// How many types stand around the one being read, and the way to it.
+    depth: u64 = 0
+    path: str = ""
+}
+
+/// Why a type has no shape.
+pub struct NoShape {
+    /// What is in the way, such as `a function`.
+    pub what: str
+    /// Where it stands, as `Save.items[].onUse`, or "" when it is the type itself.
+    pub path: str
+}
+
+/// `is` cannot check a function: `Save.onUse`, where `who` is `` `is` cannot check ``.
+pub fn NoShape.told(n: NoShape, who: str) -> str { if n.path == "" { "$who ${n.what}" } else { "$who ${n.what}: `${n.path}`" } }
+
+/// The data types of Roblox that `typeof` tells by the name of their type.
+const ROBLOX_DATA: [str; 41] = [
+    "Axes", "BrickColor", "CFrame", "CatalogSearchParams", "Color3", "ColorSequence", "ColorSequenceKeypoint", "Content",
+    "DateTime", "DockWidgetPluginGuiInfo", "EnumItem", "Faces", "FloatCurveKey", "Font", "NumberRange", "NumberSequence",
+    "NumberSequenceKeypoint", "OverlapParams", "Path2DControlPoint", "PathWaypoint", "PhysicalProperties", "Random", "Ray",
+    "RaycastParams", "RaycastResult", "RBXScriptConnection", "Rect", "Region3", "Region3int16", "RotationCurveKey", "Secret",
+    "SecurityCapabilities", "TweenInfo", "UDim", "UDim2", "ValueCurveKey", "Vector2", "Vector2int16", "Vector3", "Vector3int16",
+    "thread"
+]
+
+/// How many types may stand in one another before one is taken to go on without end.
+const DEEPEST: u64 = 100
+
+/// The shape of `ty`, by its place in `l.shapes`.
+pub fn Lower.shape_of(mut l: Lower, a: syntax.Ast, ty: u32) -> u32 fails { NoShape } {
+    if l.shapes.of.lookup(ty) is .Some(known) { return known }
+    let first = l.shapes.all.len()
+    l.shapes.depth = 0
+    l.shapes.path = l.shape_name(a, ty)
+    match try l.read_shape(a, ty) {
+        .Ok(at) => l.shapes.settle(first, at)
+        .Err(why) => {
+            // What was read on the way may hold a shape that never came.
+            l.shapes.keep_only(first, Map.new())
+            fail why.clone()
+        }
+    }
+}
+
+/// Drops the shapes from `first` on, and moves the types that had one of them to where `to` says.
+priv fn Shapes.keep_only(mut s: Shapes, first: u64, to: Map<u32, u32>) {
+    s.all.truncate(first)
+    s.names.truncate(first)
+    let of: Map<u32, u32> = Map.new()
+    for ty in s.of.keys_view() {
+        let .Some(at) = s.of.lookup(ty) else { continue }
+        if at < first { of.insert(ty, at) } else if to.lookup(at) is .Some(new) { of.insert(ty, new) }
+    }
+    s.of = move of
+}
+
+// ---- Its literals in Luau ----
+
+/// `text` as it stands between quotes, whatever is in it.
+pub fn quotable(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == '\\' { out.push_str("\\\\") } else if c < 32 || c == 127 || c == '"' || c == '`' {
+            // All three digits, as one may follow.
+            out.push_str("\\")
+            if c < 100 { out.push_str("0") }
+            if c < 10 { out.push_str("0") }
+            out.push_u64(c.to_u64())
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// The number that JavaScript writes as `text`.
+pub fn number_of(text: str) -> luau.Expr {
+    if text.starts_with("-") { luau.unary("-", .Num(text[1..].clone())) } else { .Num(text.clone()) }
+}
+
+pub fn Literal.luau(v: Literal) -> luau.Expr {
+    match v {
+        .Text(text) => .Str { text: quotable(syntax.without_halves(text)), quote: '"' }
+        .Number(text) => number_of(text)
+        .Truth(value) => luau.boolean(value)
+    }
+}
+
+/// `base.key`, or `base["odd key"]`.
+pub fn keyed(base: luau.Expr, key: Literal) -> luau.Expr {
+    if key is .Text(name) && luau.is_name(name) { luau.prop(base.clone(), name) } else { luau.index(base.clone(), key.luau()) }
+}
+
+// ---- One place and one order for equal types ----
+
+/// Where each of `nodes`, which lead to no others, stands in an order that follows from the types alone. Equal ones
+/// have the same number. Two shapes are first compared by themselves, then by what is in them, then by what is in
+/// that. The first difference decides, so it does not matter what else is among `nodes`, or how a circle was entered.
+priv fn Shapes.ranks(s: Shapes, nodes: Vec<u32>) -> Map<u32, u64> {
+    let own: Vec<(str, u32)> = [(s.own_line(n), n) for n in nodes]
+    own.sort_by { x, y => x.0.cmp(y.0) }
+    let ranks: Map<u32, u64> = Map.new()
+    let count: u64 = 0
+    for i in 0..own.len() {
+        if i == 0 || own[i].0 != own[i - 1].0 { count += 1 }
+        ranks.insert(own[i].1, count)
+    }
+    while true {
+        let keys: Vec<(Vec<u64>, u32)> = []
+        for n in nodes {
+            let inside = [ranks.lookup(i) ?? 0 for i in s.all[n].inside()]
+            if s.all[n] is .Either(_) { inside = sorted_ranks(inside) }
+            let key: Vec<u64> = [ranks.lookup(n) ?? 0]
+            key.append_move(move inside)
+            keys.push((move key, n))
+        }
+        keys.sort_by { x, y => compare_keys(x.0, y.0) }
+        let next: Map<u32, u64> = Map.new()
+        let found: u64 = 0
+        for i in 0..keys.len() {
+            if i == 0 || !(compare_keys(keys[i].0, keys[i - 1].0) is .Equal) { found += 1 }
+            next.insert(keys[i].1, found)
+        }
+        ranks = move next
+        // Nothing more is told apart, so nothing ever will be.
+        if found == count { break }
+        count = found
+    }
+    ranks
+}
+
+priv fn compare_keys(x: Vec<u64>, y: Vec<u64>) -> Ordering {
+    for i in 0..x.len() {
+        if i >= y.len() { return .Greater }
+        if x[i] != y[i] { return x[i].cmp(y[i]) }
+    }
+    x.len().cmp(y.len())
+}
+
+/// `ranks` in order, each once.
+priv fn sorted_ranks(ranks: Vec<u64>) -> Vec<u64> {
+    let all = ranks.clone()
+    all.sort()
+    let out: Vec<u64> = []
+    for x in all {
+        if out.len() == 0 || out[out.len() - 1] != x { out.push(x) }
+    }
+    out
+}
+
+/// Gives the shapes that were read from `first` on, for the type whose shape is `root`, their places for good: one for
+/// each type, with the members of every `.Either` in the order of [[Shapes.ranks]]. Answers where `root` is then.
+priv fn Shapes.settle(mut s: Shapes, first: u64, root: u32) -> u32 {
+    let at = root
+    // By shape: the equal one that stays.
+    let went: Map<u32, u32> = Map.new()
+    while true {
+        let nodes = s.reach(at)
+        let ranks = s.ranks(nodes)
+        let stays: Map<u64, u32> = Map.new()
+        for n in nodes {
+            let rank = ranks.lookup(n) ?? 0
+            let old = stays.lookup(rank) ?? n
+            stays.insert(rank, if n < old { n } else { old })
+        }
+        let to: Map<u32, u32> = Map.new()
+        for n in nodes {
+            let one = stays.lookup(ranks.lookup(n) ?? 0) ?? n
+            to.insert(n, one)
+            if s.names[one] == "" { s.names[one] = s.names[n].clone() }
+            if !went.contains(n) { went.insert(n, n) }
+        }
+        let is_smaller = false
+        for n in nodes {
+            // Those before `first` are settled, and lead to settled ones.
+            if n < first { continue }
+            let next = s.all[n].moved(to)
+            if next is .Either(of) {
+                let sorted = of.clone()
+                sorted.sort_by { x, y => (ranks.lookup(x) ?? 0).cmp(ranks.lookup(y) ?? 0) }
+                let each: Vec<u32> = []
+                for i in sorted {
+                    if !each.contains(i) { each.push(i) }
+                }
+                // All its members are the same type under several names.
+                if each.len() == 1 {
+                    is_smaller = true
+                    next = s.all[each[0]].clone()
+                } else {
+                    next = .Either(move each)
+                }
+            }
+            s.all[n] = move next
+        }
+        let moved: Map<u32, u32> = Map.new()
+        for n in went.keys_view() {
+            let old = went.lookup(n) ?? n
+            moved.insert(n, to.lookup(old) ?? old)
+        }
+        went = move moved
+        at = to.lookup(at) ?? at
+        if !is_smaller { break }
+    }
+    // Another type may have led to the same ones before.
+    let to: Map<u32, u32> = Map.new()
+    let kept: Vec<u32> = []
+    for n in s.reach(at) {
+        if n < first {
+            to.insert(n, n)
+            continue
+        }
+        let text = s.told(n)
+        if s.known.lookup(text) is .Some(old) {
+            to.insert(n, old)
+            if s.names[old] == "" { s.names[old] = s.names[n].clone() }
+        } else {
+            let place = (first + kept.len()).to_u32()
+            to.insert(n, place)
+            s.known.insert(move text, place)
+            kept.push(n)
+        }
+    }
+    let shapes = [s.all[n].moved(to) for n in kept]
+    let names = [s.names[n].clone() for n in kept]
+    let final: Map<u32, u32> = Map.new()
+    for n in went.keys_view() {
+        if to.lookup(went.lookup(n) ?? n) is .Some(place) { final.insert(n, place) }
+    }
+    s.keep_only(first, final)
+    s.all.append_move(move shapes)
+    s.names.append_move(move names)
+    to.lookup(at) ?? at
+}
+
+/// The shape with those inside it where `to` says.
+priv fn Shape.moved(shape: Shape, to: Map<u32, u32>) -> Shape {
+    match shape {
+        .List { of, most } => .List { of: to.lookup(of) ?? of, most }
+        .Set { of, most } => .Set { of: to.lookup(of) ?? of, most }
+        .Optional(of) => .Optional(to.lookup(of) ?? of)
+        .Map { key, value, most } => .Map { key: to.lookup(key) ?? key, value: to.lookup(value) ?? value, most }
+        .Tuple { items, least, rest } => {
+            let more: Option<u32> = if rest is .Some(r) { .Some(to.lookup(r) ?? r) } else { .None }
+            .Tuple { items: [to.lookup(i) ?? i for i in items], least, rest: more }
+        }
+        .Object(fields) => .Object([ShapeField { key: f.key.clone(), of: to.lookup(f.of) ?? f.of, optional: f.optional } for f in fields])
+        .Tagged { tag, cases } => .Tagged { tag: tag.clone(), cases: [ShapeCase { values: c.values.clone(), of: to.lookup(c.of) ?? c.of } for c in cases] }
+        .Either(of) => .Either([to.lookup(i) ?? i for i in of])
+        _ => shape.clone()
+    }
+}
+
+/// What the shape says without those inside it.
+priv fn Shapes.own_line(s: Shapes, at: u32) -> str {
+    let shape = s.all[at].clone()
+    // Members that are the same type count once, which is only known later.
+    if shape is .Either(_) { return "either" }
+    let none: Map<u32, u32> = Map.new()
+    for i in shape.inside() { none.insert(i, 0) }
+    s.line(shape, none)
+}
+
+// ---- Reading a type ----
+
+/// What the program calls `ty`, or "". A name of the library, as `Max<Array<string>, 20>` has one, says less than the place it is used in.
+priv fn Lower.shape_name(l: Lower, a: syntax.Ast, ty: u32) -> str {
+    if l.c.t.names.get_view(ty) is .Some(alias) && alias.sym != check.NO_SYM { return if l.is_foreign(a, alias.sym) { "" } else { alias.name.clone() } }
+    let .Ref { sym, name, .. } = l.c.t.kinds[ty] else { return "" }
+    if l.is_foreign(a, sym) { "" } else { name.clone() }
+}
+
+/// Whether the type `sym` is one of Roblox's, of roblox-ts or of `bloodmoon`.
+priv fn Lower.is_foreign(l: Lower, a: syntax.Ast, sym: u32) -> bool {
+    l.c.b.syms[sym].lib || l.place.kit.contains(a.files[a.file_of(l.c.b.syms[sym].decls[0])].path)
+}
+
+priv fn Lower.no_shape(l: Lower, what: str) -> NoShape { NoShape { what: what.clone(), path: l.shapes.path.clone() } }
+
+/// The shape of `ty`, which stands `step` further than the type around it.
+priv fn Lower.shape_at(mut l: Lower, a: syntax.Ast, ty: u32, step: str) -> u32 fails { NoShape } {
+    let before = l.shapes.path.clone()
+    l.shapes.path.push(if before == "" && step.starts_with(".") { step[1..].clone() } else { step.clone() })
+    let at = l.read_shape(a, ty)?
+    l.shapes.path = move before
+    at
+}
+
+priv fn Lower.read_shape(mut l: Lower, a: syntax.Ast, ty: u32) -> u32 fails { NoShape } {
+    // A type that holds itself comes here while its shape is `.Open`.
+    if l.shapes.of.lookup(ty) is .Some(known) { return known }
+    if l.shapes.depth >= DEEPEST { fail NoShape { what: "a type with more than 100 others one inside the other", path: "" } }
+    let at = l.shapes.add(.Open)
+    l.shapes.names[at] = l.shape_name(a, ty)
+    l.shapes.of.insert(ty, at)
+    l.shapes.depth += 1
+    let made = l.make_shape(a, ty)?
+    l.shapes.depth -= 1
+    l.shapes.all[at] = move made
+    at
+}
+
+priv fn Shapes.add(mut s: Shapes, move shape: Shape) -> u32 {
+    s.all.push(move shape)
+    s.names.push("")
+    (s.all.len() - 1).to_u32()
+}
+
+priv fn Lower.make_shape(mut l: Lower, a: syntax.Ast, ty: u32) -> Shape fails { NoShape } {
+    // An error stands there already, or `any` was written.
+    if l.c.t.is_any(ty) { fail l.no_shape("`any`, which could be anything") }
+    let kind = l.c.plain_kind(a, ty)
+    match kind {
+        .Union(items) => { return l.union_shape(a, items)? }
+        .Inter(items) => { return l.inter_shape(a, ty, items)? }
+        .Any => fail l.no_shape("`any`, which could be anything")
+        .Unknown => { return .Unknown }
+        .Undefined | .Void => { return .Nothing }
+        .Never => fail l.no_shape("`never`, which no value has")
+        .Null => fail l.no_shape("`null`, which Luau does not have")
+        .Str => { return .Text(Option<u64>.None) }
+        .Num => { return .Number(NumberShape {}) }
+        .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } => {
+            let .Some(value) = l.literal_of(ty) else { fail l.no_shape("a member of an enum whose value is only known when the game runs") }
+            return .Choice([move value])
+        }
+        .Tuple { items, form } => { return l.tuple_shape(a, items, form)? }
+        .Symbol | .UniqueSym { .. } => fail l.no_shape("a symbol")
+        .BigInt | .BigLit { .. } => fail l.no_shape("a `bigint`, which Luau does not have")
+        .NonPrimitive => fail l.no_shape("`object`, which does not say what is in it")
+        .Param { name, .. } => fail l.no_shape("the type parameter `$name`, which is only known where the function is called")
+        .ClassOf { name, .. } => fail l.no_shape("the class `$name` itself")
+        .Space { name, .. } => fail l.no_shape("`$name` itself, which is a table of the program")
+        .Tpl { .. } | .Casing { .. } => fail l.no_shape("the pattern of a string, ${l.c.shown(a, ty)}")
+        .Later(_) | .Keyof(_) | .Access { .. } | .Cond { .. } | .Mapped { .. } | .Evolving(_) => fail l.no_shape("`${l.c.shown(a, ty)}`, which is not known here")
+        .Ref { .. } | .Object(_) => {}
+    }
+    if l.c.t.is_hollow(ty) { return .Something }
+    if l.c.prop(a, ty, "_nominal_Instance") is .Some(_) { return l.instance_shape(a, ty)? }
+    if kind is .Ref { sym, name, args } {
+        if l.c.b.syms[sym].lib {
+            // Enums have items called `Vector3` or `Random` too.
+            if l.item_of(a, ty) is .Some(item) { return .Item { kind: item.0.clone(), names: [item.1.clone()] } }
+            if l.library_shape(a, name, args)? is .Some(shape) { return shape }
+        }
+        if a.nodes[l.c.b.syms[sym].decls[0]].data is .Class { .. } { fail l.no_shape("an object of the class `$name`") }
+    }
+    if l.c.calls_of(a, ty).len() > 0 || l.c.news_of(a, ty).len() > 0 { fail l.no_shape("a function") }
+    l.object_shape(a, ty)?
+}
+
+/// The shape of the library's type `name`, when it is one of its own.
+priv fn Lower.library_shape(mut l: Lower, a: syntax.Ast, name: str, args: Vec<u32>) -> Option<Shape> fails { NoShape } {
+    match name {
+        "Array" | "ReadonlyArray" if args.len() == 1 => {
+            if args[0] == check.UNKNOWN { fail l.no_shape("a list of `unknown`, which may have holes (write `defined` for what is there)") }
+            if l.may_be_nothing(args[0]) { fail l.no_shape("a list with holes, whose length Luau does not know") }
+            .Some(.List { of: l.shape_at(a, args[0], "[]")?, most: .None })
+        }
+        "Map" | "ReadonlyMap" | "WeakMap" if args.len() == 2 => .Some(l.map_shape(a, args[0], args[1])?)
+        "Set" | "ReadonlySet" | "WeakSet" if args.len() == 1 => {
+            if l.may_be_nothing(args[0]) { fail l.no_shape("a set with `undefined`, which Luau cannot hold") }
+            .Some(.Set { of: l.shape_at(a, args[0], "[key]")?, most: .None })
+        }
+        "buffer" => .Some(.Buffer)
+        "Promise" | "PromiseLike" => fail l.no_shape("a promise")
+        "Function" | "CallableFunction" | "NewableFunction" => fail l.no_shape("a function")
+        "RBXScriptSignal" => fail l.no_shape("a signal")
+        "BrickColor" if args.len() == 1 && !l.c.t.is_union(args[0]) => fail l.no_shape("one certain BrickColor (write `BrickColor`)")
+        _ => if ROBLOX_DATA.any({ known => known == name }) { .Some(.Roblox(name.clone())) } else { .None }
+    }
+}
+
+priv fn Lower.may_be_nothing(l: Lower, ty: u32) -> bool { ty == check.UNKNOWN || l.c.is_nullish(ty) }
+
+priv fn Lower.map_shape(mut l: Lower, a: syntax.Ast, key: u32, value: u32) -> Shape fails { NoShape } {
+    if l.may_be_nothing(key) { fail l.no_shape("a map with `undefined` as a key, which Luau cannot hold") }
+    // An entry that is `undefined` is none.
+    .Map { key: l.shape_at(a, key, "[key]")?, value: l.shape_at(a, l.without_nothing(value), "[]")?, most: .None }
+}
+
+/// `ty` without `undefined`, or `undefined` when it is nothing else, as for `x?: never`.
+priv fn Lower.without_nothing(mut l: Lower, ty: u32) -> u32 {
+    if !l.c.is_nullish(ty) { return ty }
+    let rest = l.c.non_null(ty)
+    if rest == check.NEVER { check.UNDEFINED } else { rest }
+}
+
+priv fn Lower.tuple_shape(mut l: Lower, a: syntax.Ast, items: Vec<u32>, form: u32) -> Shape fails { NoShape } {
+    let reads = l.c.tuple_reads(a, items, form)
+    let out: Vec<u32> = []
+    let least: u64 = 0
+    let rest: Option<u32> = .None
+    for i in 0..reads.len() {
+        match l.c.t.elem(form, i) {
+            .Variadic => fail l.no_shape("a tuple with `...${l.c.shown(a, items[i])}` in it")
+            .Rest => {
+                if i + 1 < reads.len() { fail l.no_shape("a tuple that goes on after its `...`") }
+                if l.may_be_nothing(items[i]) { fail l.no_shape("a list with holes, whose length Luau does not know") }
+                rest = .Some(l.shape_at(a, items[i], "[]")?)
+            }
+            _ => {
+                let of = l.shape_at(a, reads[i], "[$i]")?
+                if !(l.shapes.all[of] is .Optional(_) | .Unknown | .Nothing) { least = i + 1 }
+                out.push(of)
+            }
+        }
+    }
+    if rest is .Some(_) && least < out.len() { fail l.no_shape("a tuple with holes before its `...`, whose length Luau does not know") }
+    .Tuple { items: out, least, rest }
+}
+
+priv fn Lower.object_shape(mut l: Lower, a: syntax.Ast, ty: u32) -> Shape fails { NoShape } {
+    let props = l.c.all_props(a, ty)
+    let indexes = l.c.indexes_of(a, ty)
+    if indexes.len() > 0 {
+        if props.len() > 0 { fail l.no_shape("an object with names of its own beside `[key: ${l.c.shown(a, indexes[0].key)}]`") }
+        if indexes.len() > 1 { fail l.no_shape("an object with several kinds of key") }
+        return l.map_shape(a, indexes[0].key, indexes[0].ty)?
+    }
+    if props.len() == 0 { return .Something }
+    // By name: the order a checker has them in can come from that of its types.
+    let order: Vec<(str, u64)> = []
+    for i in 0..props.len() { order.push((props[i].name.clone(), i)) }
+    order.sort_by { x, y => x.0.cmp(y.0) }
+    let fields: Vec<ShapeField> = []
+    let last = ""
+    for one in order {
+        // Two parts of an intersection may both have it.
+        if one.0 == last && fields.len() > 0 { continue }
+        last = one.0.clone()
+        if check.names_symbol(one.0) { fail l.no_shape("a field whose name is a symbol") }
+        let p = if l.c.prop(a, ty, one.0) is .Some(whole) { whole.clone() } else { props[one.1].clone() }
+        let read = l.c.read_type(p)
+        let is_number = p.key != 0 && l.c.t.is_numeric(p.key)
+        let step = if luau.is_name(one.0) { ".${one.0}" } else if is_number { "[${one.0}]" } else { "[${check.quoted(one.0)}]" }
+        let optional = l.may_be_nothing(read)
+        let of = l.shape_at(a, l.without_nothing(read), step)?
+        fields.push(ShapeField { key: if is_number { Literal.Number(one.0.clone()) } else { Literal.Text(one.0.clone()) }, of, optional })
+    }
+    .Object(fields)
+}
+
+/// The class that an instance is of: of those that mark `ty`, the one that has all the marks.
+priv fn Lower.instance_shape(mut l: Lower, a: syntax.Ast, ty: u32) -> Shape fails { NoShape } {
+    let props = l.c.all_props(a, ty)
+    let marks: Set<str> = Set.new()
+    for p in props {
+        if p.name.starts_with("_nominal_") { let _ = marks.insert(p.name.clone()) }
+    }
+    for mark in marks.items_view() {
+        let name = mark["_nominal_".len()..].clone()
+        let sym = l.c.b.lib_type(name)
+        if sym == check.NO_SYM { continue }
+        let class = l.c.t.reference(sym, name, l.c.formal(a, sym))
+        let own: Map<str, u32> = Map.new()
+        for p in l.c.all_props(a, class) { own.insert(p.name.clone(), p.decl) }
+        if !marks.items_view().all({ m => own.contains(m) }) { continue }
+        // One that the class has as well may be narrower here, as in `Part & { Name: "Door" }`.
+        if class != ty && props.any({ p => p.joined || own.lookup(p.name) != Option<u32>.Some(p.decl) }) { fail l.no_shape("an Instance with children or properties of its own (write only its class, `$name`)") }
+        return .Instance(move name)
+    }
+    fail l.no_shape("an Instance of two classes at once")
+}
+
+/// The enum and the name of the Roblox enum item `ty`.
+priv fn Lower.item_of(l: Lower, a: syntax.Ast, ty: u32) -> Option<(str, str)> {
+    let .Some(space) = l.item_space(a, ty) else { return .None }
+    let .Namespace { name: kind, .. } = a.nodes[space].data else { return .None }
+    let .Ref { sym, .. } = l.c.t.kinds[ty] else { return .None }
+    let .Interface { name, .. } = a.nodes[l.c.b.syms[sym].decls[0]].data else { return .None }
+    .Some((a.text(kind), a.text(name)))
+}
+
+/// The namespace `Enum.KIND` that the interface `ty` stands in.
+priv fn Lower.item_space(l: Lower, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let .Ref { sym, .. } = l.c.t.kinds[ty] else { return .None }
+    if !l.c.b.syms[sym].lib { return .None }
+    let decl = l.c.b.syms[sym].decls[0]
+    if !(a.nodes[decl].data is .Interface { .. }) { return .None }
+    let space = a.parent(a.parent(decl))
+    if !(a.nodes[space].data is .Namespace { .. }) { return .None }
+    let above = space
+    while a.parent(above) != above {
+        above = a.parent(above)
+        if a.nodes[above].data is .Namespace { name, .. } { return if a.text(name) == "Enum" { .Some(space) } else { .None } }
+    }
+    .None
+}
+
+/// How many items the enum of the namespace `space` has.
+priv fn Lower.item_count(l: Lower, a: syntax.Ast, space: u32) -> u64 {
+    let sym = l.c.b.of[space]
+    let decls: Vec<u32> = if sym == check.NO_SYM { [space] } else { l.c.b.syms[sym].decls.clone() }
+    let names: Set<str> = Set.new()
+    for d in decls {
+        let .Namespace { body, .. } = a.nodes[d].data else { continue }
+        for s in check.space_body(a, body) {
+            if a.nodes[s].data is .Interface { name, .. } { let _ = names.insert(a.text(name)) }
+        }
+    }
+    names.len()
+}
+
+/// The value of a literal type.
+priv fn Lower.literal_of(l: Lower, ty: u32) -> Option<Literal> {
+    match l.c.t.kinds[ty] {
+        .StrLit { value, .. } => .Some(Literal.Text(value.clone()))
+        .NumLit { text, .. } => .Some(Literal.Number(text.clone()))
+        .BoolLit { value, .. } => .Some(Literal.Truth(value))
+        .EnumLit { value: .Text(text), .. } => .Some(Literal.Text(text.clone()))
+        .EnumLit { value: .Number(text), .. } => .Some(Literal.Number(text.clone()))
+        _ => .None
+    }
+}
+
+/// The same for a union of them, or none when another type is among them.
+priv fn Lower.literals_of(l: Lower, ty: u32) -> Vec<Literal> {
+    let out: Vec<Literal> = []
+    for part in l.c.t.parts(ty) {
+        let .Some(value) = l.literal_of(part) else { return [] }
+        out.push(move value)
+    }
+    sorted_literals(move out)
+}
+
+priv fn sorted_literals(move values: Vec<Literal>) -> Vec<Literal> {
+    values.sort_by { x, y => x.line().cmp(y.line()) }
+    let out: Vec<Literal> = []
+    for v in values {
+        if out.len() == 0 || out[out.len() - 1].line() != v.line() { out.push(v.clone()) }
+    }
+    out
+}
+
+/// A property that every one of the object types `parts` has, always with literals, each of which only one has.
+priv fn Lower.tag_of(mut l: Lower, a: syntax.Ast, parts: Vec<u32>) -> Option<str> {
+    let names = [p.name.clone() for p in l.c.all_props(a, parts[0]) if !check.names_symbol(p.name) && p.key == 0]
+    names.sort()
+    for name in names {
+        let seen: Set<str> = Set.new()
+        let fits = true
+        for part in parts {
+            let values: Vec<Literal> = []
+            if l.c.prop(a, part, name) is .Some(p) { values = l.literals_of(l.c.read_type(p.clone())) }
+            if values.len() == 0 { fits = false }
+            for v in values {
+                if !seen.insert(v.line()) { fits = false }
+            }
+            if !fits { break }
+        }
+        if fits { return .Some(name.clone()) }
+    }
+    .None
+}
+
+/// Whether `ty` becomes a `.Object`, so that a tag can tell it from others.
+priv fn Lower.is_tagged_part(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    match l.c.plain_kind(a, ty) {
+        .Ref { sym, .. } => !l.c.b.syms[sym].lib && l.c.all_props(a, ty).len() > 0 && l.c.prop(a, ty, "_nominal_Instance") is .None
+        .Object(_) => l.c.all_props(a, ty).len() > 0
+        .Inter(items) => items.all({ i => l.c.t.is_object(i) }) && l.c.prop(a, ty, "_nominal_Instance") is .None && !items.any({ i => l.c.is_array(i) })
+        _ => false
+    }
+}
+
+priv fn Lower.union_shape(mut l: Lower, a: syntax.Ast, items: Vec<u32>) -> Shape fails { NoShape } {
+    let values: Vec<Literal> = []
+    let truths: Set<bool> = Set.new()
+    let objects: Vec<u32> = []
+    let others: Vec<u32> = []
+    // The items of Roblox's enums, by enum.
+    let kinds: Vec<(str, u32, Vec<str>)> = []
+    let is_optional = false
+    for part in items {
+        if l.c.t.kinds[part] is .Undefined | .Void {
+            is_optional = true
+        } else if l.literal_of(part) is .Some(value) {
+            if value is .Truth(yes) { let _ = truths.insert(yes) } else { values.push(value.clone()) }
+        } else if l.item_of(a, part) is .Some(item) {
+            let at = kinds.find_index({ k => k.0 == item.0 }) ?? kinds.len()
+            if at == kinds.len() { kinds.push((item.0.clone(), l.item_space(a, part) ?? 0, [])) }
+            kinds[at].2.push(item.1.clone())
+        } else if l.is_tagged_part(a, part) {
+            objects.push(part)
+        } else {
+            others.push(part)
+        }
+    }
+    let made: Vec<Shape> = []
+    if truths.len() == 2 { made.push(.Boolean) } else {
+        for yes in truths.items_view() { values.push(Literal.Truth(yes)) }
+    }
+    if values.len() > 0 { made.push(.Choice(sorted_literals(move values))) }
+    for k in mut kinds {
+        k.2.sort()
+        let is_whole = k.2.len() == l.item_count(a, k.1)
+        made.push(.Item { kind: k.0.clone(), names: if is_whole { [] } else { k.2.clone() } })
+    }
+    let parts: Vec<u32> = []
+    let tag = if objects.len() > 1 { l.tag_of(a, objects) } else { Option<str>.None }
+    if tag is .Some(name) {
+        let cases: Vec<ShapeCase> = []
+        for part in objects {
+            let .Some(p) = l.c.prop(a, part, name) else { continue }
+            let has = l.literals_of(l.c.read_type(p.clone()))
+            cases.push(ShapeCase { values: move has, of: l.read_shape(a, part)? })
+        }
+        cases.sort_by { x, y => x.values[0].line().cmp(y.values[0].line()) }
+        made.push(.Tagged { tag: Literal.Text(name.clone()), cases })
+    } else {
+        for part in objects { parts.push(l.read_shape(a, part)?) }
+    }
+    for part in others { parts.push(l.read_shape(a, part)?) }
+    if parts.len() == 0 && made.len() == 1 && !is_optional { return made[0].clone() }
+    for shape in move made { parts.push(l.shapes.add(move shape)) }
+    // Their order comes from when a checker made its types. [[Shapes.settle]] gives them one that does not.
+    if !is_optional { return .Either(parts) }
+    .Optional(if parts.len() == 1 { parts[0] } else { l.shapes.add(.Either(move parts)) })
+}
+
+/// What a type of `bloodmoon` puts beside the type it is about: the name and the arguments of its mark.
+priv fn Lower.mark_of(mut l: Lower, a: syntax.Ast, ty: u32) -> Option<(str, Vec<u32>)> {
+    if l.place.kit.len() == 0 || !(l.c.plain_kind(a, ty) is .Object(_)) { return .None }
+    let props = l.c.all_props(a, ty)
+    if props.len() != 1 || !check.names_symbol(props[0].name) { return .None }
+    for part in l.c.t.parts(l.c.non_null(l.c.read_type(props[0]))) {
+        let .Ref { sym, name, args } = l.c.t.kinds[part] else { return .None }
+        if !l.place.kit.contains(a.files[a.file_of(l.c.b.syms[sym].decls[0])].path) { return .None }
+        return .Some((name.clone(), args.clone()))
+    }
+    .None
+}
+
+priv fn Lower.inter_shape(mut l: Lower, a: syntax.Ast, ty: u32, items: Vec<u32>) -> Shape fails { NoShape } {
+    let marks: Vec<(str, Vec<u32>)> = []
+    let others: Vec<u32> = []
+    for i in items {
+        if l.mark_of(a, i) is .Some(mark) { marks.push(mark.clone()) } else { others.push(i) }
+    }
+    // Nothing is a string or a number and an object at once: what stands beside it only gives it a name.
+    let plain = others.find_index({ i => l.c.t.is_primitive(i) })
+    if plain is .Some(at) { others = [others[at]] }
+    let shape: Shape = if others.len() == 1 {
+        l.shapes.all[l.read_shape(a, others[0])?].clone()
+    } else if l.c.prop(a, ty, "_nominal_Instance") is .Some(_) {
+        l.instance_shape(a, ty)?
+    } else {
+        for i in others {
+            if l.c.is_array(i) || !l.c.t.is_object(i) || l.library_name(i) { fail l.no_shape("`${l.c.shown(a, ty)}`, which is several things at once") }
+        }
+        if l.c.calls_of(a, ty).len() > 0 || l.c.news_of(a, ty).len() > 0 { fail l.no_shape("a function") }
+        l.object_shape(a, ty)?
+    }
+    if shape is .Open { fail l.no_shape("a limit of a type inside that type itself") }
+    for m in marks { l.put_mark(a, mut shape, m.0, m.1)? }
+    shape
+}
+
+/// Whether `ty` is an interface of the library, such as a `Map`.
+priv fn Lower.library_name(l: Lower, ty: u32) -> bool {
+    l.c.t.kinds[ty] is .Ref { sym, .. } && l.c.b.syms[sym].lib && !(l.c.t.kinds[ty] is .Ref { name: "", .. })
+}
+
+/// Puts what a mark says into `shape`.
+priv fn Lower.put_mark(mut l: Lower, a: syntax.Ast, mut shape: Shape, name: str, args: Vec<u32>) fails { NoShape } {
+    if name == "Kind" && args.len() == 1 && l.literal_of(args[0]) is .Some(value) && value is .Text(kind) {
+        let .Number(n) = shape else { fail l.no_shape("`$kind` of something that is no number") }
+        let next = n.clone()
+        if kind == "any" { next.any = true } else {
+            let (own, low, high) = kind_limits(kind)
+            next.kind = own
+            next.low = closer(next.low, low, false)
+            next.high = closer(next.high, high, true)
+        }
+        next.widen()
+        shape = .Number(move next)
+        return
+    }
+    let limits: Vec<str> = [l.limit_of(i) for i in args]
+    if limits.contains("") || limits.len() == 0 { fail l.no_shape("limits that are no plain numbers, as in `Between<u8, 0, 100>`") }
+    if name == "Limits" && limits.len() == 2 {
+        let .Number(n) = shape else { fail l.no_shape("`Between` of something that is no number") }
+        let next = n.clone()
+        next.low = closer(next.low, limits[0], false)
+        next.high = closer(next.high, limits[1], true)
+        if value_of(next.low) > value_of(next.high) { fail l.no_shape("limits that no number is between, ${next.low} and ${next.high}") }
+        next.widen()
+        shape = .Number(move next)
+        return
+    }
+    let high = limits[0].clone()
+    let value = value_of(high)
+    if value < 0.0 || value > 9007199254740991.0 || value.to_u64().to_f64() != value { fail l.no_shape("a `Max` of $high, which is no number of entries") }
+    let count = value.to_u64()
+    let next: Shape = match shape {
+        .Text(most) => .Text(.Some(fewer(most, count)))
+        .List { of, most } => .List { of, most: .Some(fewer(most, count)) }
+        .Map { key, value: held, most } => .Map { key, value: held, most: .Some(fewer(most, count)) }
+        .Set { of, most } => .Set { of, most: .Some(fewer(most, count)) }
+        _ => fail l.no_shape("a `Max` of something that is no string, list, map or set")
+    }
+    shape = move next
+}
+
+priv fn fewer(most: Option<u64>, count: u64) -> u64 {
+    let old = most ?? count
+    if old < count { old } else { count }
+}
+
+/// The number that a literal type is, or "".
+priv fn Lower.limit_of(l: Lower, ty: u32) -> str {
+    let .Some(value) = l.literal_of(ty) else { return "" }
+    if value is .Number(text) { text.clone() } else { "" }
+}
+
+priv fn value_of(text: str) -> f64 {
+    if text.starts_with("-") { return 0.0 - value_of(text[1..].clone()) }
+    syntax.number_value(text) ?? 0.0
+}
+
+/// Moves the limits of an `f32` out to what is stored of them, where that is further: 0.1 is read back as 0.10000000149.
+/// A number within the limits then stays within them, before it is packed and after.
+priv fn NumberShape.widen(mut n: NumberShape) {
+    if !(n.kind is .F32) { return }
+    let low = value_of(n.low).to_f32().to_f64()
+    let high = value_of(n.high).to_f32().to_f64()
+    if low < value_of(n.low) { n.low = syntax.number_text(low) }
+    if high > value_of(n.high) { n.high = syntax.number_text(high) }
+}
+
+/// The stricter of two limits, either of which may be "".
+priv fn closer(old: str, new: str, is_high: bool) -> str {
+    if old == "" { return new.clone() }
+    if new == "" { return old.clone() }
+    if (value_of(new) < value_of(old)) == is_high { new.clone() } else { old.clone() }
+}
+
+priv fn kind_limits(kind: str) -> (NumberKind, str, str) {
+    match kind {
+        "u8" => (.U8, "0", "255")
+        "u16" => (.U16, "0", "65535")
+        "u32" => (.U32, "0", "4294967295")
+        "i8" => (.I8, "-128", "127")
+        "i16" => (.I16, "-32768", "32767")
+        "i32" => (.I32, "-2147483648", "2147483647")
+        "f32" => (.F32, "-3.4028234663852886e+38", "3.4028234663852886e+38")
+        _ => (.Plain, "", "")
+    }
+}
+
+/// Whether only whole numbers are of this kind.
+pub fn NumberKind.is_whole(k: NumberKind) -> bool { !(k is .Plain | .F32) }
+
+pub fn NumberKind.name(k: NumberKind) -> str {
+    match k {
+        .Plain => "number"
+        .U8 => "u8"
+        .U16 => "u16"
+        .U32 => "u32"
+        .I8 => "i8"
+        .I16 => "i16"
+        .I32 => "i32"
+        .F32 => "f32"
+    }
+}
+
+/// The literal as the texts below have it, which no other one is written as.
+pub fn Literal.line(v: Literal) -> str {
+    match v {
+        .Text(text) => "'${text.replace("\\", "\\\\").replace("'", "\\'")}'"
+        .Number(text) => text.clone()
+        .Truth(value) => "$value"
+    }
+}
+
+priv fn most_line(most: Option<u64>) -> str { if most is .Some(n) { "<=$n" } else { "" } }
+
+/// What `shape` says by itself, with the numbers of the shapes in it, or what `as_` has for them.
+priv fn Shapes.line(s: Shapes, shape: Shape, as_: Map<u32, u32>) -> str {
+    match shape {
+        .Open => "open"
+        .Unknown => "unknown"
+        .Something => "defined"
+        .Nothing => "undefined"
+        .Number(n) => "${n.kind.name()}${if n.any { "?" } else { "" }}(${n.low}..${n.high})"
+        .Text(most) => "string${most_line(most)}"
+        .Boolean => "boolean"
+        .Choice(values) => std.text.join([v.line() for v in values], "|")
+        .List { of, most } => "list ${as_.lookup(of) ?? of}${most_line(most)}"
+        .Tuple { items, least, rest } => {
+            let all = std.text.join(["${as_.lookup(i) ?? i}" for i in items], ",")
+            let more = if rest is .Some(r) { "...${as_.lookup(r) ?? r}" } else { "" }
+            "tuple $least[$all]$more"
+        }
+        .Map { key, value, most } => "map ${as_.lookup(key) ?? key}:${as_.lookup(value) ?? value}${most_line(most)}"
+        .Set { of, most } => "set ${as_.lookup(of) ?? of}${most_line(most)}"
+        .Object(fields) => {
+            let all = std.text.join(["${f.key.line()}${if f.optional { "?" } else { "" }}:${as_.lookup(f.of) ?? f.of}" for f in fields], ",")
+            "{$all}"
+        }
+        .Tagged { tag, cases } => {
+            let all = std.text.join(["${std.text.join([v.line() for v in c.values], "|")}:${as_.lookup(c.of) ?? c.of}" for c in cases], ",")
+            "by ${tag.line()}{$all}"
+        }
+        .Either(of) => "either ${std.text.join(["${as_.lookup(i) ?? i}" for i in of], ",")}"
+        .Optional(of) => "optional ${as_.lookup(of) ?? of}"
+        .Buffer => "buffer"
+        .Roblox(name) => "roblox $name"
+        .Item { kind, names } => "Enum.$kind(${std.text.join(names, ",")})"
+        .Instance(class) => "instance $class"
+    }
+}
+
+/// The shapes that `shape` is made of, in a fixed order.
+pub fn Shape.inside(shape: Shape) -> Vec<u32> {
+    match shape {
+        .List { of, .. } | .Set { of, .. } => [of]
+        .Optional(of) => [of]
+        .Map { key, value, .. } => [key, value]
+        .Tuple { items, rest, .. } => {
+            let out = items.clone()
+            if rest is .Some(r) { out.push(r) }
+            out
+        }
+        .Object(fields) => [f.of for f in fields]
+        .Tagged { cases, .. } => [c.of for c in cases]
+        .Either(of) => of.clone()
+        _ => []
+    }
+}
+
+/// The shape `at` and all it leads to, each once. `at` is the first.
+pub fn Shapes.reach(s: Shapes, at: u32) -> Vec<u32> {
+    let seen: Set<u32> = Set.new()
+    let out: Vec<u32> = []
+    let left: Vec<u32> = [at]
+    while (try left.pop()).ok() is .Some(one) {
+        if !seen.insert(one) { continue }
+        out.push(one)
+        let inside = s.all[one].inside()
+        for i in 0..inside.len() { left.push(inside[inside.len() - 1 - i]) }
+    }
+    out
+}
+
+/// The shape `at` as a text, which says all there is to it: the same for the same type, whatever else was read,
+/// and another one for a type that differs.
+pub fn Shapes.told(s: Shapes, at: u32) -> str {
+    let order = s.reach(at)
+    let as_: Map<u32, u32> = Map.new()
+    for i in 0..order.len() { as_.insert(order[i], i.to_u32()) }
+    std.text.join([s.line(s.all[one], as_) for one in order], ";")
+}
+
+/// Whether the shape `at` leads back to itself.
+pub fn Shapes.holds_itself(s: Shapes, at: u32) -> bool {
+    for one in s.reach(at) {
+        if s.all[one].inside().contains(at) { return true }
+    }
+    false
+}
+
+/// What `typeof` says of a value of the shape `at`, or "" when that is not always the same.
+pub fn Shapes.kind_of(s: Shapes, at: u32) -> str {
+    match s.all[at] {
+        .Open | .Unknown | .Something | .Optional(_) => ""
+        .Nothing => "nil"
+        .Number(_) => "number"
+        .Text(_) => "string"
+        .Boolean => "boolean"
+        .Choice(values) => {
+            let first = values[0].kind()
+            if values.all({ v => v.kind() == first }) { first } else { "" }
+        }
+        .List { .. } | .Tuple { .. } | .Map { .. } | .Set { .. } | .Object(_) | .Tagged { .. } => "table"
+        .Either(of) => {
+            let first = s.kind_of(of[0])
+            if of.all({ i => s.kind_of(i) == first }) { first } else { "" }
+        }
+        .Buffer => "buffer"
+        .Roblox(name) => name.clone()
+        .Item { .. } => "EnumItem"
+        .Instance(_) => "Instance"
+    }
+}
+
+priv fn Literal.kind(v: Literal) -> str {
+    match v {
+        .Text(_) => "string"
+        .Number(_) => "number"
+        .Truth(_) => "boolean"
+    }
+}

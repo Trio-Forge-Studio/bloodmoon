@@ -1,0 +1,1172 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What `infer` stands for: a type matched against one with parameters to find, as
+// TypeScript's `inferTypes` does.
+
+/// The candidates for one parameter.
+pub struct Found {
+    pub param: u32
+    /// The lower, the better; `NONE` before the first candidate.
+    pub priority: i64 = NONE
+    pub types: Vec<u32> = []
+    /// From places a value is passed to, like the parameters of a function.
+    pub contra: Vec<u32> = []
+    /// Every candidate was matched with the parameter itself, not with a part of a type.
+    pub top: bool = true
+    /// Something took the type it had: it stays that.
+    pub fixed: bool = false
+    pub known: Option<u32> = .None
+    /// How many arguments a rest parameter of this type gets.
+    pub arity: Option<u64> = .None
+}
+
+pub struct Matching {
+    pub found: Vec<Found>
+    pub params: Vec<u32>
+    pub priority: i64 = 0
+    pub contra: bool = false
+    bivariant: bool = false
+    /// Whether what a function takes is matched the other way round also where `strictFunctionTypes`
+    /// is off, as `infer` does.
+    always_strict: bool = false
+    /// The best priority given out since it was last reset.
+    best: i64 = NONE
+    visited: Map<(u32, u32), i64> = Map.new()
+    /// The targets that one of `params` occurs in, of those looked at so far.
+    open: Map<u32, bool> = Map.new()
+    depth: u64 = 0
+    /// The references whose arguments are being matched.
+    refs: Vec<(u32, u32)> = []
+    /// The target the matching started with.
+    pub whole: u32 = 0
+}
+
+const NONE: i64 = 1000000
+const CIRCULAR: i64 = -1
+// Priorities, added up: how much a candidate is worth.
+const NAKED: i64 = 1
+const SPECULATIVE: i64 = 2
+const HOMOMORPHIC: i64 = 8
+/// Part of the source was passed over.
+const PARTIAL: i64 = 16
+const KEYS: i64 = 32
+const CONTRA_COND: i64 = 64
+pub const RETURN_TYPE: i64 = 128
+const LITERAL_KEYS: i64 = 256
+
+/// What each of `params` must be for `source` to be `target`. A condition with `infer` is `always_strict`.
+pub fn Checker.match_types(mut c: Checker, a: syntax.Ast, source: u32, target: u32, params: Vec<u32>, always_strict: bool) -> Map<u32, u32> {
+    let m = Matching { found: [], params: params.clone(), whole: target, always_strict }
+    for p in params { m.found.push(Found { param: p }) }
+    c.match_in(a, source, target, mut m)
+    c.settled_matches(a, m)
+}
+
+priv fn Checker.settled_matches(mut c: Checker, a: syntax.Ast, m: Matching) -> Map<u32, u32> {
+    let out: Map<u32, u32> = Map.new()
+    for f in m.found {
+        if f.types.len() > 0 {
+            out.insert(f.param, c.narrow_union(a, f.types))
+        } else if f.contra.len() > 0 {
+            out.insert(f.param, c.t.intersection(f.contra))
+        }
+    }
+    out
+}
+
+priv fn Checker.match_with(mut c: Checker, a: syntax.Ast, source: u32, target: u32, more: i64, mut m: Matching) {
+    let saved = m.priority
+    if m.priority / more % 2 == 0 { m.priority += more }
+    c.match_in(a, source, target, mut m)
+    m.priority = saved
+}
+
+priv fn Checker.match_contra(mut c: Checker, a: syntax.Ast, source: u32, target: u32, mut m: Matching) {
+    m.contra = !m.contra
+    c.match_in(a, source, target, mut m)
+    m.contra = !m.contra
+}
+
+/// Notes `ty` as what the parameter at `at` may be.
+priv fn Checker.note(mut c: Checker, a: syntax.Ast, mut m: Matching, at: u64, ty: u32) {
+    if c.is_stub(ty) || ty == PATTERN_ANY { return }
+    m.best = std.num.min(m.best, m.priority)
+    if m.found[at].fixed { return }
+    let changed = false
+    if m.priority < m.found[at].priority {
+        m.found[at].types = []
+        m.found[at].contra = []
+        m.found[at].top = true
+        m.found[at].priority = m.priority
+    }
+    if m.priority == m.found[at].priority {
+        if m.contra && !m.bivariant {
+            if !m.found[at].contra.contains(ty) {
+                m.found[at].contra.push(ty)
+                changed = true
+            }
+        } else if !m.found[at].types.contains(ty) {
+            m.found[at].types.push(ty)
+            changed = true
+        }
+    }
+    if m.priority / RETURN_TYPE % 2 == 0 && m.found[at].top && !c.at_top(a, m.whole, m.found[at].param, 0) {
+        m.found[at].top = false
+        changed = true
+    }
+    if changed {
+        for f in mut m.found {
+            if !f.fixed { f.known = .None }
+        }
+    }
+}
+
+/// Whether `ty` stands for an expression that was passed over, or holds one that was.
+pub fn Checker.is_stub(c: Checker, ty: u32) -> bool {
+    let seen: Vec<u32> = []
+    c.stub_within(ty, mut seen)
+}
+
+/// The same, without looking twice at what is in `seen`: a list may hold itself.
+priv fn Checker.stub_within(c: Checker, ty: u32, mut seen: Vec<u32>) -> bool {
+    // A delayed reference was not written in place.
+    if c.t.delayed.contains(ty) { return false }
+    if ty == ANY_FUNC || ty == SILENT { return true }
+    match c.t.kinds[ty] {
+        .Object(at) => {
+            if c.t.shapes[at].stub { return true }
+            if c.t.shapes[at].literal == 0 || seen.contains(ty) { return false }
+            seen.push(ty)
+            for p in c.t.shapes[at].props {
+                if c.stub_within(p.ty, mut seen) { return true }
+            }
+            false
+        }
+        .Union(items) | .Inter(items) | .Tuple { items, .. } | .Ref { args: items, .. } => {
+            if items.len() == 0 || seen.contains(ty) { return false }
+            seen.push(ty)
+            for i in items {
+                if c.stub_within(i, mut seen) { return true }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+/// Whether something in `ty` was not passed over.
+priv fn Checker.tells_some(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    if !c.is_stub(ty) { return true }
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Object(at) if c.t.shapes[at].literal != 0 || c.t.shapes[at].stub => {
+            for p in c.t.shapes[at].props.clone() {
+                if c.tells_some(a, p.ty) { return true }
+            }
+            false
+        }
+        .Tuple { items, .. } => {
+            for i in items {
+                if c.tells_some(a, i) { return true }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+/// Whether `t` is the primitive of the literal `s`.
+priv fn Checker.is_base_of(c: Checker, t: u32, s: u32) -> bool {
+    // A callback that returns `"none"` has just written it.
+    (t == STR && c.t.kinds[s] is .StrLit { .. }) || (t == NUM && c.t.kinds[s] is .NumLit { .. }) || (t == BIGINT && c.t.kinds[s] is .BigLit { .. })
+}
+
+/// Whether the two are written as the same generic type.
+priv fn Checker.same_origin(c: Checker, s: u32, t: u32) -> bool {
+    match c.t.kinds[t] {
+        .Ref { sym, .. } => c.t.kinds[s] is .Ref { sym: other, .. } && other == sym
+        .Mapped { node, .. } => c.t.kinds[s] is .Mapped { node: other, .. } && other == node
+        .Tuple { .. } => c.t.kinds[s] is .Tuple { .. }
+        _ => false
+    }
+}
+
+/// Matches the sources and targets that belong together, and drops them from both.
+priv fn Checker.match_pairs(mut c: Checker, a: syntax.Ast, mut sources: Vec<u32>, mut targets: Vec<u32>, close: bool, mut m: Matching) {
+    let used: Vec<u32> = []
+    let met: Vec<u32> = []
+    // The sources without what is fresh, worked out once: a union can have two hundred names.
+    let plain: Vec<u32> = []
+    let open = targets.clone()
+    if close { open = c.deepest_first([t for t in targets if sources.any { s => c.same_origin(s, t) }]) }
+    for t in open {
+        let whole: Option<u32> = .None
+        for i in 0..sources.len() {
+            let s = sources[i]
+            let fits = false
+            if close {
+                fits = c.same_origin(s, t)
+            } else {
+                if i == plain.len() { plain.push(c.t.regular(s)) }
+                let asked = whole ?? c.t.regular(t)
+                whole = .Some(asked)
+                fits = plain[i] == asked || c.is_base_of(t, s)
+            }
+            if !fits { continue }
+            c.match_in(a, s, t, mut m)
+            if !used.contains(s) { used.push(s) }
+            if !met.contains(t) { met.push(t) }
+        }
+    }
+    sources = [s for s in sources if !used.contains(s)]
+    targets = [t for t in targets if !met.contains(t)]
+}
+
+pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, mut m: Matching) {
+    if !m.open.contains(wanted) {
+        if !c.t.mentions(wanted, m.params) { return }
+        m.open.insert(wanted, true)
+    }
+    if c.is_no_infer(wanted) { return }
+    c.ops.matched += 1
+    // It is no `never` that anything could be.
+    if given == SILENT { return }
+    if c.ops.held.len() > 0 {
+        c.fill_early(a, given)
+        c.fill_early(a, wanted)
+    }
+    // Two uses of one alias are told apart by their arguments, however deep the types go.
+    if c.alias_pair(a, given, wanted) is .Some(pair) {
+        for i in 0..pair.args.len() {
+            let turned = if pair.how.get_cloned(i) is .Some(v) { v & INDEPENDENT == 0 && v & BIVARIANT == CONTRAVARIANT } else { false }
+            if turned { c.match_contra(a, pair.args[i], pair.wanted[i], mut m) } else { c.match_in(a, pair.args[i], pair.wanted[i], mut m) }
+        }
+        return
+    }
+    if given == wanted {
+        let held: Vec<u32> = match c.t.kinds[given] {
+            .Union(_) => c.sorted_parts(a, given)
+            .Inter(items) => items.clone()
+            _ => []
+        }
+        if held.len() > 0 {
+            for t in held { c.match_in(a, t, t, mut m) }
+            return
+        }
+    }
+    let source = given
+    let target = wanted
+    let first = c.t.kinds[target].clone()
+    if first is .Union(_) {
+        let targets = c.sorted_parts(a, target)
+        let sources = c.sorted_parts(a, source)
+        if c.t.kinds[source] is .Never { sources = [source] }
+        c.match_pairs(a, mut sources, mut targets, false, mut m)
+        c.match_pairs(a, mut sources, mut targets, true, mut m)
+        if targets.len() == 0 { return }
+        target = c.t.union(targets)
+        if sources.len() == 0 {
+            c.match_with(a, source, target, NAKED, mut m)
+            return
+        }
+        source = c.t.union(sources)
+    } else if first is .Inter(items) && !c.t.is_union(source) {
+        let targets = items.clone()
+        let sources: Vec<u32> = if c.t.kinds[source] is .Inter(held) { held.clone() } else { [source] }
+        let used = [s for s in sources if targets.contains(s)]
+        let left = [s for s in sources if !used.contains(s)]
+        let open = [t for t in targets if !used.contains(t)]
+        if left.len() == 0 || open.len() == 0 { return }
+        source = c.t.intersection(left)
+        target = c.t.intersection(open)
+    }
+    if m.params.find_index({ p => p == target }) is .Some(at) {
+        c.note(a, mut m, at, source)
+        return
+    }
+    let want = c.t.kinds[target].clone()
+    let have = c.t.kinds[source].clone()
+    if want is .Access { object, index } {
+        if c.simpler(a, target) is .Some(s) && s != target {
+            c.match_in(a, source, s, mut m)
+        } else if c.is_generic_index(a, index) && c.t.kinds[object] is .Inter(_) | .Union(_) {
+            // `(T & { a: string })[K]` is `T[K] & { a: string }[K]` here, though not elsewhere.
+            let whole = c.t.is_union(object)
+            let out: Vec<u32> = []
+            for i in if whole { c.t.parts(object) } else { c.t.inter_parts(object) } {
+                if c.access_by(a, i, index, c.t.unsure.contains(target)) is .Some(held) { out.push(held) }
+            }
+            if out.len() > 0 { c.match_in(a, source, if whole { c.t.union(out) } else { c.t.intersection(out) }, mut m) }
+        }
+        if have is .Access { object: from, index: by } {
+            c.match_in(a, from, object, mut m)
+            c.match_in(a, by, index, mut m)
+            return
+        }
+    }
+    if want is .Ref { sym, args, name } && have is .Ref { sym: other, args: mine, .. } {
+        if sym == other || (name != "" && c.is_list(source) && c.is_list(target)) {
+            // A recursive alias comes back to the pair it is in.
+            let pair = (source, target)
+            if m.refs.contains(pair) || m.refs.len() > 50 {
+                m.best = CIRCULAR
+                return
+            }
+            m.refs.push(pair)
+            defer { let _ = m.refs.pop() catch { std.NotFound { .. } => pair } }
+            let how: Vec<u8> = if sym == other { c.variances_of(a, sym) } else { [] }
+            for i in 0..std.num.min(args.len(), mine.len()) {
+                let turned = if how.get_cloned(i) is .Some(v) { v & INDEPENDENT == 0 && v & BIVARIANT == CONTRAVARIANT } else { false }
+                if turned { c.match_contra(a, mine[i], args[i], mut m) } else { c.match_in(a, mine[i], args[i], mut m) }
+            }
+            return
+        }
+    }
+    if want is .Mapped { node, args } && have is .Mapped { node: other, args: mine } && node == other {
+        for i in 0..args.len() { c.match_in(a, mine[i], args[i], mut m) }
+        return
+    }
+    if want is .Keyof(of) {
+        if have is .Keyof(from) {
+            c.match_contra(a, from, of, mut m)
+        } else if source == STR || c.t.parts(source).all({ p => c.t.is_unit(p) }) {
+            let empty = Shape {}
+            for p in c.t.parts(source) {
+                // TypeScript only looks at strings, and goes by the name of an enum's member.
+                let .StrLit { value, .. } = c.t.plain(p) else { continue }
+                let key: u32 = if c.name_in_enum(a, p) is .Some(own) { c.t.str_lit(own, false) } else { 0 }
+                empty.props.push(Prop { name: value, ty: ANY, opt: false, decl: 0, key })
+            }
+            if source == STR { empty.str_index = .Some(DEFINED) }
+            let held = c.t.object(move empty)
+            let saved = m.priority
+            m.priority += LITERAL_KEYS
+            c.match_contra(a, held, of, mut m)
+            m.priority = saved
+        }
+        return
+    }
+    if want is .Casing { how, of } {
+        if have is .Casing { how: other, of: from } && how == other { c.match_in(a, from, of, mut m) }
+        return
+    }
+    if want is .Cond { .. } {
+        if enter(source, target, mut m) is .Some(outer) {
+            c.match_cond(a, source, target, mut m)
+            leave(source, target, outer, mut m)
+        }
+        return
+    }
+    if want is .Union(_) {
+        c.match_union(a, source, c.sorted_parts(a, target), mut m)
+        return
+    }
+    if want is .Inter(items) {
+        let bare = [t for t in items if m.params.contains(t)]
+        for t in items {
+            if !bare.contains(t) { c.match_in(a, source, t, mut m) }
+        }
+        if bare.len() == 1 { c.match_with(a, source, bare[0], NAKED, mut m) }
+        return
+    }
+    if have is .Union(_) {
+        for s in c.told_apart(a, c.sorted_parts(a, source), target) { c.match_in(a, s, target, mut m) }
+        return
+    }
+    if want is .Tpl { texts, types } {
+        c.match_template(a, source, texts, types, mut m)
+        return
+    }
+    if have is .Param { .. } | .Access { .. } | .Cond { .. } {
+        let up = c.apparent(a, source)
+        if up == source { return }
+        c.match_in(a, up, target, mut m)
+        return
+    }
+    if !(have is .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .Inter(_) | .Space { .. } | .ClassOf { .. }) {
+        source = c.apparent(a, source)
+        if !(c.t.kinds[source] is .Ref { .. }) { return }
+    }
+    if enter(source, target, mut m) is .Some(outer) {
+        c.match_objects(a, source, target, mut m)
+        leave(source, target, outer, mut m)
+    }
+}
+
+/// Starts on a pair, unless it was matched before. Answers what `leave` needs.
+priv fn enter(source: u32, target: u32, mut m: Matching) -> Option<i64> {
+    let key = (source, target)
+    if m.visited.lookup(key) is .Some(known) {
+        m.best = std.num.min(m.best, known)
+        return .None
+    }
+    // A type that goes on forever is cut where TypeScript would call it deeply nested.
+    if m.depth > 20 {
+        m.best = CIRCULAR
+        return .None
+    }
+    m.visited.insert(key, CIRCULAR)
+    let outer = m.best
+    m.best = NONE
+    m.depth += 1
+    .Some(outer)
+}
+
+priv fn leave(source: u32, target: u32, outer: i64, mut m: Matching) {
+    m.visited.insert((source, target), m.best)
+    m.best = std.num.min(m.best, outer)
+    m.depth -= 1
+}
+
+/// Those of `sources` that `target` can tell apart. Nothing is inferred for a `T[K]`, which is only compared
+/// with the properties of each, and all strings have those of `String`. Each of the two hundred names of
+/// a `BrickColor` would meet each of two hundred conditions.
+priv fn Checker.told_apart(mut c: Checker, a: syntax.Ast, sources: Vec<u32>, target: u32) -> Vec<u32> {
+    if sources.len() == 1 || !c.is_only_compared(a, target) { return sources.clone() }
+    let out: Vec<u32> = []
+    let text = false
+    let number = false
+    for s in sources {
+        if c.t.kinds[s] is .StrLit { .. } {
+            if !text { out.push(s) }
+            text = true
+        } else if c.t.kinds[s] is .NumLit { .. } {
+            if !number { out.push(s) }
+            number = true
+        } else {
+            out.push(s)
+        }
+    }
+    out
+}
+
+/// Whether `ty` is a `T[K]`, or a union of such once more is known of it.
+priv fn Checker.is_only_compared(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let .Access { object, .. } = c.t.kinds[ty] else { return false }
+    let known = c.simpler(a, ty) ?? ty
+    if known == ty { return !(c.t.kinds[object] is .Inter(_) | .Union(_)) }
+    for part in c.t.parts(known) {
+        if c.t.kinds[part] is .Access { .. } && part != ty && c.is_only_compared(a, part) { continue }
+        return false
+    }
+    true
+}
+
+priv fn Checker.match_union(mut c: Checker, a: syntax.Ast, source: u32, targets: Vec<u32>, mut m: Matching) {
+    let bare = [t for t in targets if m.params.contains(t)]
+    let sources = c.sorted_parts(a, source)
+    if c.t.kinds[source] is .Never { sources = [source] }
+    let matched: Vec<u32> = []
+    let circular = false
+    for t in targets {
+        if bare.contains(t) { continue }
+        for s in c.told_apart(a, sources, t) {
+            let outer = m.best
+            m.best = NONE
+            c.match_in(a, s, t, mut m)
+            if m.best == m.priority { matched.push(s) }
+            circular = circular || m.best == CIRCULAR
+            m.best = std.num.min(m.best, outer)
+        }
+    }
+    if bare.len() == 1 && !circular {
+        let left = [s for s in sources if !matched.contains(s)]
+        if left.len() > 0 {
+            let rest = c.t.union(left)
+            c.match_in(a, rest, bare[0], mut m)
+            return
+        }
+    }
+    for t in bare { c.match_with(a, source, t, NAKED, mut m) }
+    // `T & (X | Y)` is a union of intersections by now: `T` may still be all of the source.
+    if bare.len() == 0 && c.shared_param(targets, m.params) is .Some(t) { c.match_with(a, source, t, NAKED, mut m) }
+}
+
+/// The one of `params` that is a member of each of `types`, all of them intersections.
+priv fn Checker.shared_param(c: Checker, types: Vec<u32>, params: Vec<u32>) -> Option<u32> {
+    let found: Option<u32> = .None
+    for t in types {
+        let .Inter(items) = c.t.kinds[t] else { return .None }
+        let first: Option<u32> = .None
+        for i in items {
+            if first is .None && params.contains(i) { first = .Some(i) }
+        }
+        if first is .None || (found is .Some(_) && found != first) { return .None }
+        found = first
+    }
+    found
+}
+
+priv fn Checker.match_cond(mut c: Checker, a: syntax.Ast, source: u32, target: u32, mut m: Matching) {
+    let ways = c.branches(a, target)
+    if c.t.kinds[source] is .Cond { .. } {
+        let mine = c.compared(a, source)
+        let theirs = c.compared(a, target)
+        c.match_in(a, mine.0, theirs.0, mut m)
+        c.match_in(a, mine.1, theirs.1, mut m)
+        let mine_ways = c.branches(a, source)
+        c.match_in(a, mine_ways.0, ways.0, mut m)
+        c.match_in(a, mine_ways.1, ways.1, mut m)
+        return
+    }
+    let saved = m.priority
+    if m.contra { m.priority += CONTRA_COND }
+    // `T` in `T extends string ? T : 1` is no bare `T`: it is a string as well.
+    let known = m.params.contains(ways.0) && c.taken(a, target) != ways.0
+    if known || !m.params.contains(ways.0) { c.match_in(a, source, ways.0, mut m) }
+    if !m.params.contains(ways.1) { c.match_in(a, source, ways.1, mut m) }
+    if !known && m.params.contains(ways.0) { c.match_with(a, source, ways.0, NAKED, mut m) }
+    if m.params.contains(ways.1) { c.match_with(a, source, ways.1, NAKED, mut m) }
+    m.priority = saved
+}
+
+// ---- Text ----
+
+/// The parts of `source` that the holes of a template take, if it can be one.
+pub fn Checker.template_parts(mut c: Checker, a: syntax.Ast, source: u32, texts: Vec<str>, types: Vec<u32>) -> Option<Vec<u32>> {
+    let kind = c.t.plain(source)
+    match kind {
+        .StrLit { value, .. } => c.split_texts([value], [], texts)
+        .Tpl { texts: mine, types: held } => {
+            if mine == texts {
+                let out: Vec<u32> = []
+                for i in 0..held.len() {
+                    let x = c.base_bound(a, held[i]) ?? held[i]
+                    let y = c.base_bound(a, types[i]) ?? types[i]
+                    let texty = c.t.is_any(held[i]) || c.t.is_stringy(held[i])
+                    out.push(if c.assignable(a, x, y) || texty { held[i] } else { c.template_type(["", ""], [held[i]]) })
+                }
+                return .Some(out)
+            }
+            c.split_texts(mine, held, texts)
+        }
+        _ => .None
+    }
+}
+
+/// Splits text with holes, `texts` around `types`, by the text of a template.
+priv fn Checker.split_texts(mut c: Checker, texts: Vec<str>, types: Vec<u32>, wanted: Vec<str>) -> Option<Vec<u32>> {
+    let last = texts.len() - 1
+    let end = wanted.len() - 1
+    let front = wanted[0].clone()
+    let back = wanted[end].clone()
+    if last == 0 && texts[0].len() < front.len() + back.len() { return .None }
+    if !texts[0].starts_with(front) || !texts[last].ends_with(back) { return .None }
+    let held = texts.clone()
+    let tail = texts[last].len() - back.len()
+    held[last] = texts[last][0..tail].clone()
+    let out: Vec<u32> = []
+    let seg: u64 = 0
+    let pos = front.len()
+    for i in 1..end {
+        let mark = wanted[i].clone()
+        let s = seg
+        let p = pos
+        if mark.len() > 0 {
+            loop {
+                let hit = std.u64.MAX
+                if p <= held[s].len() { hit = held[s].find_from(mark, p) ?? std.u64.MAX }
+                if hit != std.u64.MAX {
+                    p = hit
+                    break
+                }
+                s += 1
+                if s == held.len() { return .None }
+                p = 0
+            }
+        } else if pos < held[seg].len() {
+            p = pos + 1
+            while p < held[seg].len() && !held[seg].is_char_boundary(p) { p += 1 }
+        } else if seg < last {
+            s = seg + 1
+            p = 0
+        } else {
+            return .None
+        }
+        out.push(c.text_between(held, types, seg, pos, s, p))
+        seg = s
+        pos = p + mark.len()
+    }
+    out.push(c.text_between(held, types, seg, pos, last, held[last].len()))
+    .Some(out)
+}
+
+priv fn Checker.text_between(mut c: Checker, held: Vec<str>, types: Vec<u32>, seg: u64, pos: u64, s: u64, p: u64) -> u32 {
+    if s == seg { return c.t.str_lit(held[seg][pos..p], false) }
+    let texts: Vec<str> = [held[seg][pos..held[seg].len()].clone()]
+    for i in seg + 1..s { texts.push(held[i].clone()) }
+    texts.push(held[s][0..p].clone())
+    let holes: Vec<u32> = []
+    for i in seg..s { holes.push(types[i]) }
+    c.template_type(texts, holes)
+}
+
+priv fn Checker.match_template(mut c: Checker, a: syntax.Ast, source: u32, texts: Vec<str>, types: Vec<u32>, mut m: Matching) {
+    let parts = c.template_parts(a, source, texts, types)
+    if parts is .None && texts.any({ t => t != "" }) { return }
+    for i in 0..types.len() {
+        let given = if parts is .Some(p) { p[i] } else { NEVER }
+        let kind = c.t.kinds[given].clone()
+        if m.params.contains(types[i]) && kind is .StrLit { value, .. } {
+            if c.base_bound(a, types[i]) is .Some(limit) && !c.t.is_any(limit) && !c.t.parts(limit).contains(STR) {
+                let better = c.read_text(value, given, limit)
+                if better != NEVER { given = better }
+            }
+        }
+        c.match_in(a, given, types[i], mut m)
+    }
+}
+
+/// The member of `limit` that `text` spells: `"1"` is a number where one is asked for.
+priv fn Checker.read_text(mut c: Checker, text: str, whole: u32, limit: u32) -> u32 {
+    let parts = c.t.parts(limit)
+    for p in parts {
+        if c.t.kinds[p] is .Tpl { .. } | .Casing { .. } && c.t.text_fits(text, p) { return whole }
+    }
+    for p in parts {
+        if c.t.kinds[p] is .StrLit { value, .. } && value == text { return p }
+    }
+    if parts.contains(NUM) && is_number_text(text, true) { return c.t.num_lit(text, false) }
+    for p in parts {
+        if c.t.kinds[p] is .NumLit { text: digits, .. } && digits == text { return p }
+    }
+    if parts.contains(BIGINT) && is_bigint_text(text) && plain_bigint(text) == text { return c.t.big_lit(text, false) }
+    for p in parts {
+        if c.t.kinds[p] is .BigLit { text: digits, .. } && digits == text { return p }
+    }
+    for p in parts {
+        if p == TRUE && text == "true" { return TRUE }
+        if p == FALSE && text == "false" { return FALSE }
+        if is_undefined(p) && text == "undefined" { return UNDEFINED }
+        if p == NULL && text == "null" { return NULL }
+    }
+    NEVER
+}
+
+// ---- Objects ----
+
+priv fn Checker.match_objects(mut c: Checker, a: syntax.Ast, source: u32, target: u32, mut m: Matching) {
+    let want = c.t.kinds[target].clone()
+    let have = c.t.kinds[source].clone()
+    if want is .Mapped { node, .. } {
+        let root = c.map_root(a, node)
+        let keys = c.map_keys(a, target)
+        if have is .Mapped { .. } && c.is_generic_mapped(a, source) && c.is_generic_mapped(a, target) {
+            let mine = c.map_keys(a, source)
+            c.match_in(a, mine, keys, mut m)
+        }
+        if root.renamed is .None && !c.is_keyed_by_checked(a, node, keys) && c.match_mapped(a, source, target, keys, mut m) { return }
+    }
+    // Nothing is inferred for `T[K]`, but TypeScript has compared the two by then.
+    if c.is_unrelated(a, source, target) || want is .Access { .. } { return }
+    if want is .Tuple { items, form } && c.is_list(source) {
+        // Roblox's arrays have no `length`, and a readonly tuple no `push`: TypeScript takes the
+        // two for unrelated, and infers nothing.
+        if c.t.forms[form].readonly && have is .Ref { name: "Array", .. } { return }
+        c.match_tuple(a, source, items, form, mut m)
+        return
+    }
+    if c.is_list(source) && c.is_list(target) {
+        c.match_indexes(a, source, target, mut m)
+        return
+    }
+    for head in c.prop_names(a, target) {
+        if c.prop(a, source, head.name) is .Some(mine) {
+            let p = c.prop(a, target, head.name) ?? head.clone()
+            if !c.t.mentions(p.ty, m.params) { continue }
+            // What `?` adds is not part of what the property holds.
+            let given = c.without_mark(mine)
+            let slot = c.without_mark(p)
+            c.match_in(a, given, slot, mut m)
+        }
+    }
+    let calls = c.calls_of(a, source)
+    let wanted_calls = c.calls_of(a, target)
+    c.match_sigs(a, calls, wanted_calls, mut m)
+    let news = c.news_of(a, source)
+    let wanted_news = c.news_of(a, target)
+    c.match_sigs(a, news, wanted_news, mut m)
+    c.match_indexes(a, source, target, mut m)
+}
+
+/// The type of a property, without the `undefined` that goes with its `?`.
+priv fn Checker.without_mark(mut c: Checker, p: Prop) -> u32 {
+    if p.opt && c.t.is_exact() { return c.t.without_missing(p.ty) }
+    if !p.opt || !c.t.is_union(p.ty) { return p.ty }
+    c.t.union([x for x in c.t.parts(p.ty) if !is_undefined(x)])
+}
+
+/// Whether the mapped type at `node` lists a type parameter that a conditional type around it
+/// checks: `K extends string ? { [P in K]: V } : never`. TypeScript takes that `K` for a
+/// `K & string` until it is known, and infers nothing by such keys.
+priv fn Checker.is_keyed_by_checked(mut c: Checker, a: syntax.Ast, node: u32, keys: u32) -> bool {
+    if !(c.t.kinds[keys] is .Param { .. }) { return false }
+    let written = c.map_root(a, node).keys
+    if !(c.t.kinds[written] is .Param { .. }) { return false }
+    let at = node
+    while !(a.nodes[at].data is .File(_) | .Alias { .. } | .Interface { .. } | .Func { .. } | .Var { .. }) {
+        let up = a.parent(at)
+        if a.nodes[up].data is .TCond { check, bound, yes, .. } && yes == at {
+            let tested = check
+            let limit = bound
+            while a.nodes[tested].data is .TTuple(x) && a.nodes[limit].data is .TTuple(y) && x.len() == 1 && y.len() == 1 {
+                tested = x[0]
+                limit = y[0]
+            }
+            if c.written(a, tested) == written && !(c.written(a, limit) is ANY | UNKNOWN) { return true }
+        }
+        at = up
+    }
+    false
+}
+
+/// Matches with a mapped type by its keys; answers whether that settles it.
+priv fn Checker.match_mapped(mut c: Checker, a: syntax.Ast, source: u32, target: u32, keys: u32, mut m: Matching) -> bool {
+    let kind = c.t.kinds[keys].clone()
+    match kind {
+        .Union(_) | .Inter(_) => {
+            let done = false
+            for i in if c.t.is_union(keys) { c.sorted_parts(a, keys) } else { c.t.inter_parts(keys) } {
+                if c.match_mapped(a, source, target, i, mut m) { done = true }
+            }
+            done
+        }
+        .Keyof(of) => {
+            let .Some(at) = m.params.find_index({ p => p == of }) else { return true }
+            if !c.can_unmap(a, source) { return true }
+            let more = if c.is_stub(source) { PARTIAL } else { HOMOMORPHIC }
+            // What was found already may be worth more: then nothing looks at this one.
+            let worth = if m.priority / more % 2 == 0 { m.priority + more } else { m.priority }
+            if m.found[at].fixed || m.found[at].priority < worth {
+                m.best = std.num.min(m.best, worth)
+                return true
+            }
+            if c.unmapped(a, source, target, of) is .Some(back) { c.match_with(a, back, of, more, mut m) }
+            true
+        }
+        .Param { .. } => {
+            // The `...rest` of a pattern gives no key.
+            let is_pattern = c.t.kinds[source] is .Object(shape) && (c.t.shapes[shape].pattern || c.t.shapes[shape].was_pattern)
+            let named = if is_pattern { c.t.union([c.key_type(p) for p in c.key_names(a, source)]) } else { c.keyof(a, source) }
+            c.match_with(a, named, keys, KEYS, mut m)
+            if c.bound(a, keys) is .Some(b) && c.match_mapped(a, source, target, b, mut m) { return true }
+            let types: Vec<u32> = []
+            for p in c.all_props(a, source) { types.push(c.read_type(p)) }
+            for i in c.indexes_of(a, source) {
+                if !i.of_enum { types.push(i.ty) }
+            }
+            let whole = c.t.union(types)
+            let held = c.map_template(a, target)
+            c.match_in(a, whole, held, mut m)
+            true
+        }
+        _ => false
+    }
+}
+
+/// The type of the members of a mapped type, for any key.
+priv fn Checker.map_template(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, args } = kind else { return ANY }
+    let root = c.map_root(a, node)
+    c.subst(a, c.map_body(a, root), root.outer, args)
+}
+
+/// Whether a mapped type can come from something `ty` tells.
+priv fn Checker.can_unmap(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    c.is_list(ty) || c.indexes_of(a, ty).len() > 0 || (c.all_props(a, ty).len() > 0 && c.tells_some(a, ty))
+}
+
+/// How many mapped types are undone inside one another. TypeScript undoes each when something
+/// looks at it, so that a type which leads back to itself needs no end.
+const UNMAP_DEPTH: u64 = 5
+
+/// What `slot` must be for `held` to be `given`.
+priv fn Checker.solve(mut c: Checker, a: syntax.Ast, given: u32, held: u32, slot: u32) -> u32 {
+    if c.ops.unmapping >= UNMAP_DEPTH { return UNKNOWN }
+    let key = "$given,$held,$slot,${c.ops.unmapping}"
+    if c.ops.solved.lookup(key) is .Some(known) { return known }
+    c.ops.unmapping += 1
+    let out = c.solve_now(a, given, held, slot)
+    c.ops.unmapping -= 1
+    c.ops.solved.insert(key, out)
+    out
+}
+
+priv fn Checker.solve_now(mut c: Checker, a: syntax.Ast, given: u32, held: u32, slot: u32) -> u32 {
+    // The key counts as one as well: `slot` may stand inside a type that only names its parts.
+    let params: Vec<u32> = [slot]
+    if c.t.kinds[slot] is .Access { index, .. } { params.push(index) }
+    c.match_types(a, given, held, params, false).lookup(slot) ?? UNKNOWN
+}
+
+/// The type whose mapping by `target` is `source`: what `T` is, given a `Partial<T>`.
+pub fn Checker.unmapped(mut c: Checker, a: syntax.Ast, source: u32, given_target: u32, given_of: u32) -> Option<u32> {
+    let target = given_target
+    let of = given_of
+    let mapped = c.t.kinds[target].clone()
+    let .Mapped { node, args } = mapped else { return .None }
+    let root = c.map_root(a, node)
+    // `T[K]` does as well as `T`: a type inside itself is then the same at every depth.
+    if c.t.kinds[of] is .Access { object, index } && c.t.kinds[object] is .Param { .. } && c.t.kinds[index] is .Param { .. } {
+        let left = [x for x in args if x != of]
+        if left.len() < args.len() && !left.any({ x => c.t.mentions(x, [object, index]) }) {
+            target = c.t.mapped(node, [if x == of { object } else { x } for x in args])
+            of = object
+        }
+    }
+    let held = c.map_template(a, target)
+    if root.opt is .Add { held = c.t.union([held, c.t.missing]) }
+    let slot = c.t.access(of, root.key)
+    let kind = c.t.kinds[source].clone()
+    if c.is_list(source) {
+        if kind is .Tuple { items, form } {
+            let types: Vec<u32> = []
+            for i in items { types.push(c.solve(a, i, held, slot)) }
+            let made = c.t.forms[form].clone()
+            if root.opt is .Add {
+                for i in 0..made.flags.len() {
+                    if made.flags[i] is .Opt { made.flags[i] = .Req }
+                }
+            }
+            return .Some(c.tuple_type(a, types, made))
+        }
+        let elem = c.element_type(a, source) ?? ANY
+        return .Some(c.array_of(c.solve(a, elem, held, slot)))
+    }
+    let props = c.all_props(a, source)
+    let indexes = c.indexes_of(a, source)
+    let out = Shape {}
+    for p in props {
+        let from = c.read_type(p)
+        let back = c.solve(a, from, held, slot)
+        let from_plain = c.t.kinds[from] is .Object(_) | .ClassOf { .. } | .Space { .. } | .Ref { name: "", .. }
+        out.props.push(Prop { name: p.name.clone(), ty: back, opt: p.opt && !(root.opt is .Add), decl: p.decl, readonly: p.readonly && !(root.readonly is .Add), key: p.key, undone: node, from_plain })
+    }
+    for i in indexes {
+        if i.key == STR { add_index(mut out, Index { key: STR, ty: c.solve(a, i.ty, held, slot), readonly: i.readonly }) }
+    }
+    .Some(c.object_in_order(a, move out))
+}
+
+priv fn Checker.match_tuple(mut c: Checker, a: syntax.Ast, source: u32, wanted: Vec<u32>, want: u32, mut m: Matching) {
+    let kind = c.t.kinds[source].clone()
+    let m_len = wanted.len()
+    let to_fixed = c.tuple_fixed(wanted, want)
+    let .Tuple { items, form } = kind else {
+        let elem = c.element_type(a, source) ?? ANY
+        for i in 0..m_len {
+            let given = if c.t.elem(want, i) is .Variadic { c.array_of(elem) } else { elem }
+            c.match_in(a, given, wanted[i], mut m)
+        }
+        return
+    }
+    let n = items.len()
+    let fixed = c.tuple_fixed(items, form)
+    let alike = n == m_len
+    for i in 0..std.num.min(n, m_len) {
+        let x = c.t.elem(form, i)
+        let y = c.t.elem(want, i)
+        if (x is .Rest) != (y is .Rest) || (x is .Variadic) != (y is .Variadic) { alike = false }
+    }
+    if alike {
+        for i in 0..n { c.match_in(a, items[i], wanted[i], mut m) }
+        return
+    }
+    let front = std.num.min(fixed, to_fixed)
+    let back: u64 = 0
+    if to_fixed < m_len { back = std.num.min(c.tuple_end(items, form), c.tuple_end(wanted, want)) }
+    for i in 0..front { c.match_in(a, items[i], wanted[i], mut m) }
+    if n == front + back + 1 && c.t.elem(form, front) is .Rest {
+        let list = c.array_of(items[front])
+        for i in front..m_len - back {
+            c.match_in(a, if c.t.elem(want, i) is .Variadic { list } else { items[front] }, wanted[i], mut m)
+        }
+    } else if m_len >= front + back {
+        // When there are fewer elements than the ends ask for, the middle is empty.
+        let stop = if n >= front + back { n - back } else { front }
+        c.match_middle(a, items, form, front, stop, wanted, want, back, mut m)
+    }
+    for i in 0..back {
+        if i < n { c.match_in(a, items[n - i - 1], wanted[m_len - i - 1], mut m) }
+    }
+}
+
+/// How many elements stand after the last `...`.
+pub fn Checker.tuple_end(c: Checker, items: Vec<u32>, form: u32) -> u64 {
+    let count: u64 = 0
+    while count < items.len() && !(c.t.elem(form, items.len() - 1 - count) is .Rest | .Variadic) { count += 1 }
+    count
+}
+
+/// Matches the elements `front..stop` with the rests between the two ends of a tuple.
+priv fn Checker.match_middle(mut c: Checker, a: syntax.Ast, items: Vec<u32>, form: u32, front: u64, stop: u64, wanted: Vec<u32>, want: u32, back: u64, mut m: Matching) {
+    let middle = wanted.len() - front - back
+    if middle == 0 || middle > 2 { return }
+    let first = c.t.elem(want, front)
+    if middle == 1 {
+        if first is .Variadic {
+            let slice = c.tuple_slice(a, items, form, front, stop)
+            if c.t.elem(want, wanted.len() - 1) is .Opt { c.match_with(a, slice, wanted[front], SPECULATIVE, mut m) } else { c.match_in(a, slice, wanted[front], mut m) }
+        } else if first is .Rest && front < stop {
+            let elem = c.slice_elem(a, items, form, front, stop)
+            c.match_in(a, elem, wanted[front], mut m)
+        }
+        return
+    }
+    let second = c.t.elem(want, front + 1)
+    if first is .Variadic && second is .Variadic {
+        // The arguments of the call say where the first one ends.
+        let .Some(at) = m.found.find_index({ f => f.param == wanted[front] }) else { return }
+        let .Some(size) = m.found[at].arity else { return }
+        let n = items.len()
+        let first_end = std.num.clamp(if size > back { size - back } else { 0 }, front, std.num.max(front, n))
+        let second_from = std.num.min(front + size, std.num.max(front, stop))
+        c.match_in(a, c.tuple_slice(a, items, form, front, first_end), wanted[front], mut m)
+        let left = c.tuple_slice(a, items, form, second_from, std.num.max(second_from, stop))
+        if front + size > c.tuple_fixed(items, form) {
+            // Its rest gives the second one as much as it takes.
+            for i in 0..n {
+                if c.t.elem(form, i) is .Rest { left = c.array_of(items[i]) }
+            }
+        }
+        c.match_in(a, left, wanted[front + 1], mut m)
+        return
+    }
+    let sized: Option<u64> = .None
+    if first is .Variadic && second is .Rest { sized = c.tuple_size(a, wanted[front]) }
+    if first is .Rest && second is .Variadic { sized = c.tuple_size(a, wanted[front + 1]) }
+    let .Some(size) = sized else { return }
+    if stop - front < size { return }
+    if first is .Variadic {
+        let slice = c.tuple_slice(a, items, form, front, front + size)
+        c.match_in(a, slice, wanted[front], mut m)
+        if front + size < stop {
+            let elem = c.slice_elem(a, items, form, front + size, stop)
+            c.match_in(a, elem, wanted[front + 1], mut m)
+        }
+    } else {
+        if front + size < stop {
+            let elem = c.slice_elem(a, items, form, front, stop - size)
+            c.match_in(a, elem, wanted[front], mut m)
+        }
+        let slice = c.tuple_slice(a, items, form, stop - size, stop)
+        c.match_in(a, slice, wanted[front + 1], mut m)
+    }
+}
+
+/// The length of the tuples a type parameter is bound to.
+priv fn Checker.tuple_size(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u64> {
+    let .Some(limit) = c.base_bound(a, ty) else { return .None }
+    let kind = c.t.kinds[limit].clone()
+    let .Tuple { items, form } = kind else { return .None }
+    if c.tuple_fixed(items, form) < items.len() { .None } else { .Some(items.len()) }
+}
+
+priv fn Checker.slice_elem(mut c: Checker, a: syntax.Ast, items: Vec<u32>, form: u32, from: u64, to: u64) -> u32 {
+    let reads = c.tuple_reads(a, items, form)
+    let out: Vec<u32> = []
+    for i in from..to { out.push(reads[i]) }
+    c.t.union(out)
+}
+
+priv fn Checker.match_sigs(mut c: Checker, a: syntax.Ast, mine: Vec<u32>, wanted: Vec<u32>, mut m: Matching) {
+    if mine.len() == 0 { return }
+    for i in 0..wanted.len() {
+        // The last signatures of each line up.
+        let at = if mine.len() + i >= wanted.len() { mine.len() + i - wanted.len() } else { 0 }
+        if !c.t.sig_mentions(wanted[i], m.params) { continue }
+        // One that was not asked yet may answer anything: `map<U>(): Box<U>` tells nothing.
+        let _ = c.ret_of(a, wanted[i])
+        let slot = c.with_own_params(a, wanted[i], m.params)
+        if !c.t.sig_mentions(slot, m.params) { continue }
+        let plain = c.at_bounds(a, mine[at])
+        c.match_sig(a, plain, slot, mut m)
+    }
+}
+
+/// A signature with its own type parameters replaced by their bounds.
+pub fn Checker.at_bounds(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
+    let own = c.t.sigs[sig].type_params.clone()
+    if own.len() == 0 { return sig }
+    let limits: Vec<u32> = []
+    for p in own { limits.push(c.base_bound(a, p) ?? UNKNOWN) }
+    if limits.any({ l => c.t.mentions(l, own) }) {
+        // One may be bound by another, and by itself: `S extends S[]` is `any[]`.
+        let first = limits.clone()
+        for _ in 1..own.len() { limits = [c.subst(a, l, own, first) for l in limits] }
+        let gone: Vec<u32> = Vec.filled(own.len(), ANY)
+        limits = [c.subst(a, l, own, gone) for l in limits]
+    }
+    c.subst_sig(a, sig, own, limits)
+}
+
+priv fn Checker.match_sig(mut c: Checker, a: syntax.Ast, mine: u32, wanted: u32, mut m: Matching) {
+    let saved = m.bivariant
+    m.bivariant = m.bivariant || c.is_method_sig(a, wanted)
+    let contra = m.contra
+    if !c.loose_params || m.always_strict { m.contra = !contra }
+    // Nothing is known of what a function that was passed over takes.
+    if !c.t.sigs[mine].stub { c.each_param(a, mine, wanted, mut m) }
+    m.contra = contra
+    m.bivariant = saved
+    if c.guard_of(a, wanted) is .Some(g) && c.guard_of(a, mine) is .Some(h) {
+        c.match_in(a, h.ty, g.ty, mut m)
+        return
+    }
+    let wanted_ret = c.ret_of(a, wanted)
+    // Nothing asks what a callback returns where that tells nothing. Its body may use what the
+    // call gives: `const c = event.Connect((n: number) => c.Disconnect())`.
+    if !c.t.mentions(wanted_ret, m.params) { return }
+    let mine_ret = c.ret_of(a, mine)
+    c.ask_return(a, mine)
+    c.match_in(a, mine_ret, wanted_ret, mut m)
+}
+
+/// Matches the parameters of two signatures by position.
+pub fn Checker.each_param(mut c: Checker, a: syntax.Ast, mine: u32, wanted: u32, mut m: Matching) {
+    let give_rest = c.has_rest(mine)
+    let take_rest = c.has_rest(wanted)
+    let plain = if take_rest { c.param_count(wanted) - 1 } else { c.param_count(wanted) }
+    let count = if give_rest { plain } else { std.num.min(c.param_count(mine), plain) }
+    let my_self = c.t.sigs[mine].this_ty
+    let their_self = c.t.sigs[wanted].this_ty
+    if my_self is .Some(x) && their_self is .Some(y) { c.match_from(a, x, y, mut m) }
+    for i in 0..count {
+        let .Some(x) = c.param_at(a, mine, i) else { break }
+        let .Some(y) = c.param_at(a, wanted, i) else { break }
+        c.match_from(a, x, y, mut m)
+    }
+    if take_rest {
+        let rest = c.rest_from(a, c.param_list(a, mine), count)
+        let take = c.param_list(a, wanted)
+        c.match_from(a, rest, take[take.len() - 1].held, mut m)
+    }
+}
+
+/// Matches a pair of its own, as if the matching started with it.
+priv fn Checker.match_from(mut c: Checker, a: syntax.Ast, source: u32, target: u32, mut m: Matching) {
+    let whole = m.whole
+    if m.depth == 0 { m.whole = target }
+    c.match_in(a, source, target, mut m)
+    m.whole = whole
+}
+
+/// The parameters of a signature, with a rest parameter that is a tuple spelled out.
+pub fn Checker.param_list(mut c: Checker, a: syntax.Ast, sig: u32) -> Vec<SigParam> {
+    c.read_params(a, sig)
+    c.spelled_out(a, c.t.sigs[sig].params.clone())
+}
+
+/// `params`, with a rest parameter that is a tuple spelled out.
+pub fn Checker.spelled_out(mut c: Checker, a: syntax.Ast, params: Vec<SigParam>) -> Vec<SigParam> {
+    let out = params.clone()
+    if out.len() == 0 || !out[out.len() - 1].rest { return out }
+    let last = out[out.len() - 1].clone()
+    let kind = c.t.kinds[last.held].clone()
+    let .Tuple { items, form } = kind else { return out }
+    out.truncate(out.len() - 1)
+    let fixed = c.tuple_fixed(items, form)
+    for i in 0..fixed {
+        let label = c.t.forms[form].names.get_cloned(i) ?? ""
+        out.push(SigParam { name: move label, held: items[i], opt: c.t.elem(form, i) is .Opt, rest: false })
+    }
+    if fixed < items.len() { out.push(SigParam { name: c.t.forms[form].names.get_cloned(fixed) ?? "", held: c.tuple_slice(a, items, form, fixed, items.len()), opt: false, rest: true }) }
+    out
+}
+
+/// What the parameter at `i` of a spelled-out list takes.
+pub fn Checker.listed_at(mut c: Checker, a: syntax.Ast, list: Vec<SigParam>, i: u64) -> Option<u32> {
+    let n = list.len()
+    if n > 0 && list[n - 1].rest && i >= n - 1 {
+        let at = c.t.num_lit("${i - (n - 1)}", false)
+        let kind = c.t.kinds[list[n - 1].held].clone()
+        let .Union(lists) = kind else { return c.access(a, list[n - 1].held, at) }
+        let types: Vec<u32> = []
+        for l in lists {
+            // A list that is too short gives `undefined`.
+            if c.t.kinds[l] is .Tuple { items, form } && c.tuple_fixed(items, form) == items.len() && i - (n - 1) >= items.len() {
+                types.push(UNDEFINED)
+            } else if c.access(a, l, at) is .Some(ty) {
+                types.push(ty)
+            }
+        }
+        return if types.len() == 0 { .None } else { .Some(c.t.union(types)) }
+    }
+    if i >= n { return .None }
+    .Some(if list[i].opt { c.t.union([list[i].held, UNDEFINED]) } else { list[i].held })
+}
+
+/// The parameters from `from` on, as the tuple or array a rest parameter would take.
+pub fn Checker.rest_from(mut c: Checker, a: syntax.Ast, list: Vec<SigParam>, from: u64) -> u32 {
+    let n = list.len()
+    if n > 0 && list[n - 1].rest && from + 1 >= n {
+        if from + 1 == n { return list[n - 1].held }
+        return c.array_of(c.access(a, list[n - 1].held, NUM) ?? ANY)
+    }
+    let least: u64 = 0
+    for i in 0..n {
+        if !list[i].opt && !list[i].rest { least = i + 1 }
+    }
+    let types: Vec<u32> = []
+    let form = Form {}
+    for i in from..n {
+        types.push(if list[i].opt && i < least { c.t.union([list[i].held, UNDEFINED]) } else { list[i].held })
+        form.flags.push(if list[i].rest && i + 1 == n { Elem.Variadic } else if i < least { Elem.Req } else { Elem.Opt })
+        // A pattern gives its place no name.
+        form.names.push(if list[i].name.starts_with("{") || list[i].name.starts_with("[") { "" } else { list[i].name.clone() })
+    }
+    c.tuple_type(a, types, form)
+}
+
+priv fn Checker.match_indexes(mut c: Checker, a: syntax.Ast, given: u32, target: u32, mut m: Matching) {
+    let source = c.known_object(a, given)
+    let saved = m.priority
+    if c.t.kinds[source] is .Mapped { .. } && c.t.kinds[target] is .Mapped { .. } { m.priority += HOMOMORPHIC }
+    // An enum with numbers gives the name of each, by the number.
+    let name_type: Option<u32> = if c.t.kinds[source] is .Space { sym, .. } { c.space_element(a, sym) } else { .None }
+    for want in c.indexes_of(a, target) {
+        if !c.t.mentions(want.ty, m.params) { continue }
+        if c.has_open_index(source) {
+            let types: Vec<u32> = []
+            for p in c.prop_names(a, source) {
+                let key = c.key_type(p)
+                if c.key_applies(a, key, want.key) && c.prop(a, source, p.name) is .Some(held) { types.push(held.ty) }
+            }
+            for i in c.indexes_of(a, source) {
+                if c.key_applies(a, i.key, want.key) { types.push(i.ty) }
+            }
+            if name_type is .Some(ty) && c.key_applies(a, NUM, want.key) { types.push(ty) }
+            if types.len() > 0 {
+                let whole = c.t.union(types)
+                c.match_in(a, whole, want.ty, mut m)
+            }
+        }
+        if name_type is .Some(ty) && want.key == NUM { c.match_in(a, ty, want.ty, mut m) }
+        if c.index_for(a, source, want.key) is .Some(mine) { c.match_in(a, mine.ty, want.ty, mut m) }
+    }
+    m.priority = saved
+}
+
+/// Whether the members of `ty` count as those of an index signature: a type written in
+/// place does, an interface does not.
+pub fn Checker.has_open_index(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        // What can be called or constructed has no such members.
+        .Object(shape) => ty != LEFT && c.t.shapes[shape].calls.len() + c.t.shapes[shape].news.len() == 0
+        .Mapped { .. } | .Space { .. } => true
+        .Ref { sym, .. } => {
+            if !(c.b.syms[sym].kind is .Alias) { return false }
+            let .Some(m) = c.ops.members_of.lookup(sym) else { return true }
+            c.ops.members[m].calls.len() + c.ops.members[m].news.len() == 0
+        }
+        .Inter(items) => {
+            for i in items {
+                if !c.has_open_index(i) { return false }
+            }
+            true
+        }
+        _ => false
+    }
+}

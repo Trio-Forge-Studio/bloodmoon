@@ -1,0 +1,92 @@
+namespace lint
+
+/// The types that the casts below are of. Each call by a method gives the object first.
+const SHOPS: str = "interface Shop { name: string; buy(count: number): number } interface Plain { name: string; buy: (count: number) => number } declare const shop: Shop, plain: Plain; class Own { rate = 2; buy(count: number) { return count * this.rate; } sell = (count: number) => count; close() { return 1; } }"
+
+test "a cast that makes a function a method is said of, and the other way around" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        assert tells(l, METHOD_CAST, [
+            // A function that gets the object, and does not know.
+            "$SHOPS use({ buy: (count: number) => count } as unknown as Shop);",
+            "$SHOPS const buy = function (count: number) { return count; }; use({ buy } as unknown as Shop);",
+            "$SHOPS const buy = (count: number) => count; use({ buy } as unknown as Shop);",
+            "$SHOPS function buy(count: number) { return count; } use({ buy: buy } as unknown as Shop);",
+            "$SHOPS use({ buy: ({ X }: Vector3) => X } as unknown as Shop);",
+            "$SHOPS use({ buy: (count: number, more?: number) => more ?? count } as unknown as Shop);",
+            "$SHOPS use(plain as unknown as Shop, plain as Plain);",
+            "$SHOPS use((plain as unknown)! as Shop | undefined);",
+            "$SHOPS use(new Own() as unknown as { sell(count: number): number });",
+            "$SHOPS use(plain as unknown as Partial<Shop>);",
+            "$SHOPS use(plain as unknown as { buy?(count: number): number });",
+            "$SHOPS function f<T extends Shop>() { return plain as unknown as T; } use(f);",
+            "$SHOPS const buy = (count: number) => count; use(buy as unknown as (this: Shop, count: number) => number);",
+            "$SHOPS use({ buy: (count: number) => count } as unknown as { buy(count?: number): number });",
+            "$SHOPS use(plain as unknown as Plain & { buy(count: number): number });",
+            "$SHOPS interface Slot<T> { act: T } declare const slot: Slot<(count: number) => number>; use(slot as unknown as Slot<Shop[\"buy\"]>);",
+            // A method that gets no object.
+            "$SHOPS use({ buy(count = 1) { return count; } } as unknown as Plain);",
+            "$SHOPS interface Slot<T> { act: T } declare const slot: Slot<Shop[\"buy\"]>; use(slot as unknown as Slot<(count: number) => number>);",
+            "interface Bank { balance(): number } declare const bank: Bank; use(bank as unknown as { balance: () => number });",
+            "$SHOPS use(shop as unknown as Plain);",
+            "$SHOPS use({ buy(count: number) { return count; } } as unknown as Plain);",
+            "$SHOPS use(new Own() as unknown as { buy: (count: number) => number });",
+            "$SHOPS type Open<T> = { [K in keyof T]: T[K] extends (...args: infer A) => infer R ? (...args: A) => R : T[K] }; use(shop as unknown as Open<Shop>);",
+            "$SHOPS use(shop.buy as unknown as (count: number) => number);",
+            "$SHOPS use(new Own().buy as unknown as (a: unknown) => number);",
+            "class Counter { n = 1; next() { return this.n; } } use(new Counter() as unknown as { next: () => number });",
+            "use(game.GetService(\"Workspace\") as unknown as { BulkMoveTo?: (parts: Model[], places: CFrame[]) => void });",
+            "declare const part: Part; use(part as unknown as { Destroy: () => void });"
+        ], [
+            // The same on both sides.
+            "$SHOPS use({ buy(count: number) { return count; } } as unknown as Shop);",
+            // The compiler makes a method of that.
+            "$SHOPS use({ buy: function (count: number) { return count; } } as unknown as Shop);",
+            "$SHOPS use({ buy: function (this: Shop, count: number) { return count; } } as unknown as Shop);",
+            "$SHOPS use({ buy: (count: number) => count } as unknown as Plain);",
+            "$SHOPS use(new Own() as unknown as Shop);",
+            // The compiler writes a function by the cast around it.
+            "$SHOPS use(((count: number) => count) as unknown as (this: Shop, count: number) => number);",
+            "$SHOPS use(((count: number) => count) as Shop[\"buy\"], <Shop[\"buy\"]>((count: number) => count), (((count: number) => count) as unknown) as Shop[\"buy\"]);",
+            "$SHOPS use((function (this: Shop, count: number) { return count + this.name.size(); }) as unknown as (count: number) => number);",
+            "$SHOPS use({ buy: ((count: number) => count) as Shop[\"buy\"] } as unknown as Shop);",
+            // It gets the object, and does not mind.
+            "$SHOPS use({ buy: () => 1 } as unknown as Shop);",
+            "$SHOPS use({ buy: (count: number) => 1 } as unknown as Shop);",
+            "$SHOPS const buy = () => 1; use({ buy } as unknown as Shop);",
+            "$SHOPS use(new Own() as unknown as { close: () => number });",
+            // It has the object as a parameter.
+            "$SHOPS use({ buy: (own: Shop, count: number) => count } as unknown as Shop);",
+            "$SHOPS use({ buy: (_: never, count: number) => count } as unknown as Shop);",
+            "$SHOPS use({ buy: (own: Shop, count?: number) => count ?? own.name.size() } as unknown as Shop);",
+            "$SHOPS use(shop.buy as unknown as (self: Shop, count: number) => number);",
+            "$SHOPS use(shop as unknown as { buy: (self: Shop, ...args: unknown[]) => number });",
+            // One half with a method is enough for the compiler to write `:`.
+            "declare const event: RemoteEvent; use(event as RemoteEvent & { FireServer: (count: number) => void });",
+            "declare const one: Instance; use((one as Instance & { HasTag?: (tag: string) => boolean }).HasTag?.(\"a\"));",
+            // Nothing is known, or the last cast makes it good.
+            "$SHOPS const made: unknown = plain; use(made as Shop);",
+            "$SHOPS declare const made: any; use(made as Shop);",
+            "$SHOPS use(plain as unknown as Shop as unknown as Plain);",
+            "$SHOPS use(plain as unknown as { sell(count: number): number });",
+            "$SHOPS use(plain as unknown as { buy: number });",
+            "$SHOPS use({ buy: (count: number) => count } as const, plain as object, plain as never);",
+            "use(game.FindFirstChild(\"a\") as Part, game as unknown as Folder);",
+            // Deeper than the members.
+            "$SHOPS use([plain] as unknown as Shop[], { shop: plain } as unknown as { shop: Shop });",
+            "$SHOPS use((() => plain) as unknown as () => Shop, new Map([[\"a\", plain]]) as unknown as Map<string, Shop>);",
+            // The compiler writes these out.
+            "use(names as unknown as { remove?: (index: number) => unknown }, { size: () => 1, has: (key: string) => true } as unknown as Map<string, number>);"
+        ])
+    }
+}
+
+test "what is said of a cast to a method names the member, and the way to write it" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        assert said_of(l, METHOD_CAST, "$SHOPS use(plain as unknown as Shop);") == "`buy` is a plain function, and a method in the type of this cast, so Luau gives it the object as its first argument. Declare it in that type as a property: `buy: (...) => ...`."
+        assert said_of(l, METHOD_CAST, "$SHOPS use(shop as unknown as Plain);") == "`buy` is a method, and a property in the type of this cast, so Luau takes its first argument for the object. Declare it in that type as a method: `buy(...): ...`."
+        assert said_of(l, METHOD_CAST, "$SHOPS use(shop.buy as unknown as (count: number) => number);").ends_with("Write a function that calls it: `(...) => shop.buy(...)`.")
+        assert said_of(l, METHOD_CAST, "$SHOPS const buy = (count: number) => count; use(buy as unknown as (this: Shop, count: number) => number);").contains("has a `this`")
+    }
+}

@@ -9,52 +9,52 @@ project's license and copyright notice follows in full.
 | Project | Version | License | What Bloodmoon has from it |
 |---|---|---|---|
 | [TypeScript](https://github.com/microsoft/TypeScript) | 5.9.3 | Apache 2.0 | The parser, binder and checker, translated from its source, among others `checker.ts` and `binder.ts`, the writer of declarations, from `declarations.ts` and `expressionToTypeNode.ts`, how modules are found and `tsconfig.json` is read, from `moduleNameResolver.ts`, `program.ts` and `commandLineParser.ts`, and its error messages |
-| [roblox-ts](https://github.com/roblox-ts/roblox-ts) | 3.0.0-dev-d850993 | MIT | Lowering, translated from its transformer; its diagnostics; which compiler options it asks for, from `validateCompilerOptions.ts` (`project/options.blood`); `RuntimeLib.luau`, shipped as it is; the results of its tests in `golden/conformance` |
-| [@roblox-ts/luau-ast](https://www.npmjs.com/package/@roblox-ts/luau-ast) | 2.1.2 | MIT | How roblox-ts prints Luau, which `luau/` follows |
-| [@roblox-ts/rojo-resolver](https://www.npmjs.com/package/@roblox-ts/rojo-resolver) | 1.3.0 | MIT | Where each file of a project is in Roblox (`rojo/`) |
-| [@roblox-ts/path-translator](https://www.npmjs.com/package/@roblox-ts/path-translator) | 1.1.1 | MIT | Which output file each source file becomes, which `project/` follows |
-| [roblox-lua-promise](https://github.com/evaera/roblox-lua-promise) | as in roblox-ts | MIT | `Promise.luau`, shipped as it is with the runtime library |
-| [rbxts-transformer-flamework](https://github.com/rbxts-flamework/transformer) | 1.3.2 | MIT | `flamework/`, translated from it |
-| [rbxts-transform-debug](https://github.com/roblox-aurora/rbxts-transform-debug) | main at 9cc03b5 | MIT | `debug/`, translated from it |
-| [rbxts-transform-env](https://github.com/roblox-aurora/rbxts-transform-env) | 3.0.0 | MIT | `env/`, translated from it |
-| [dotenv](https://github.com/motdotla/dotenv) | 8.6.0 | BSD-2-Clause | How `env/variables.blood` reads a `.env` file, translated from it |
-| [git-repo-info](https://github.com/rwjblue/git-repo-info) | 2.1.1 | MIT | `debug/git.blood`, translated from it |
-| [Hashids](https://github.com/niieani/hashids.js) | 2.3.0 | MIT | `encode` for one number, in `flamework/hashids.blood` |
+| [roblox-ts](https://github.com/roblox-ts/roblox-ts) | 3.0.0-dev-d850993 | MIT | Lowering, translated from its transformer; its diagnostics; which compiler options it asks for, from `validateCompilerOptions.ts` (`packages/compiler/src/project/options.blood`); `RuntimeLib.luau`, in `packages/compiler/runtime/`; the results of its tests in `tests/fixtures/conformance` |
+| [@roblox-ts/luau-ast](https://www.npmjs.com/package/@roblox-ts/luau-ast) | 2.1.2 | MIT | How roblox-ts prints Luau, which `packages/compiler/src/luau/` follows |
+| [@roblox-ts/rojo-resolver](https://www.npmjs.com/package/@roblox-ts/rojo-resolver) | 1.3.0 | MIT | Where each file of a project is in Roblox (`packages/rojo/src/paths/`) |
+| [@roblox-ts/path-translator](https://www.npmjs.com/package/@roblox-ts/path-translator) | 1.1.1 | MIT | Which output file each source file becomes, which `packages/compiler/src/project/` follows |
+| [roblox-lua-promise](https://github.com/evaera/roblox-lua-promise) | as in roblox-ts | MIT | `Promise.luau`, shipped with the runtime library, with changes of ours (`packages/compiler/runtime/`) |
+| [rbxts-transformer-flamework](https://github.com/rbxts-flamework/transformer) | 1.3.2 | MIT | `packages/compiler/src/flamework/`, translated from it |
+| [rbxts-transform-debug](https://github.com/roblox-aurora/rbxts-transform-debug) | main at 9cc03b5 | MIT | `packages/compiler/src/debug/`, translated from it |
+| [rbxts-transform-env](https://github.com/roblox-aurora/rbxts-transform-env) | 3.0.0 | MIT | `packages/compiler/src/env/`, translated from it |
+| [dotenv](https://github.com/motdotla/dotenv) | 8.6.0 | BSD-2-Clause | How `packages/compiler/src/env/variables.blood` reads a `.env` file, translated from it |
+| [git-repo-info](https://github.com/rwjblue/git-repo-info) | 2.1.1 | MIT | `packages/compiler/src/debug/git.blood`, translated from it |
+| [Hashids](https://github.com/niieani/hashids.js) | 2.3.0 | MIT | `encode` for one number, in `packages/compiler/src/flamework/hashids.blood` |
 | [eslint-plugin-roblox-ts](https://github.com/roblox-ts/eslint-plugin-roblox-ts) | 1.5.0 | MIT | What the rules `roblox-ts/…` of `bloodmoon lint` look for, and their messages |
 | [ESLint](https://github.com/eslint/eslint) | 10.17.0 | MIT | How `bloodmoon lint` reads settings and comments and orders problems and fixes, and what its rules without a prefix look for, with their messages |
 | [typescript-eslint](https://github.com/typescript-eslint/typescript-eslint) | 8.77.0 | MIT | What the rules `@typescript-eslint/…` of `bloodmoon lint` look for, and their messages |
 | [eslint-plugin-unused-imports](https://github.com/sweepline/eslint-plugin-unused-imports) | 4.4.1 | MIT | What the rules `unused-imports/…` of `bloodmoon lint` look for, and their messages |
 | [eslint-plugin-simple-import-sort](https://github.com/lydell/eslint-plugin-simple-import-sort) | 14.0.0 | MIT | The rules `simple-import-sort/…` of `bloodmoon lint` |
 | [eslint-plugin-react-hooks](https://github.com/facebook/react/tree/main/packages/eslint-plugin-react-hooks) | 7.1.1 | MIT | What the rule `react-hooks/rules-of-hooks` of `bloodmoon lint` looks for, and its messages |
-| [Jest](https://github.com/jestjs/jest) | 28 | MIT | The wording of the messages of `bloodmoon test`, in `testing/luau` |
-| [Jest Roblox](https://github.com/rbxts-js/jest-roblox) | 3.16.0 | MIT | How matchers and mocks behave in Luau, which `testing/luau` follows |
-| [@rbxts/types](https://github.com/roblox-ts/types) | 1.0.965 | MIT | The names of methods, events and callbacks in `testing/luau/roblox/names.luau`, made from its declarations |
-| [rbx-dom](https://github.com/rojo-rbx/rbx-dom) | 1dc23ee | MIT | `place/`: the kinds of values, the database of classes in `place/classes.blood`, and how place and model files are read and written, translated from it; and `testing/luau/roblox/database.luau`, a part of that database. [Rojo](https://github.com/rojo-rbx/rojo) itself, which is under MPL-2.0, is not in Bloodmoon |
-| [Prettier](https://github.com/prettier/prettier) | 3.10.3 | MIT | The formatter, `format/`, translated from it |
+| [Jest](https://github.com/jestjs/jest) | 28 | MIT | The wording of the messages of `bloodmoon test`, in `packages/testing/luau` |
+| [Jest Roblox](https://github.com/rbxts-js/jest-roblox) | 3.16.0 | MIT | How matchers and mocks behave in Luau, which `packages/testing/luau` follows |
+| [@rbxts/types](https://github.com/roblox-ts/types) | 1.0.965 | MIT | The names of methods, events and callbacks in `packages/testing/luau/roblox/names.luau`, made from its declarations |
+| [rbx-dom](https://github.com/rojo-rbx/rbx-dom) | 1dc23ee | MIT | `packages/rojo/src/place/`: the kinds of values, the database of classes in `packages/rojo/src/place/classes.blood`, and how place and model files are read and written, translated from it; and `packages/testing/luau/roblox/database.luau`, a part of that database, and most of the fonts in `packages/testing/luau/roblox/fonts.luau`. [Rojo](https://github.com/rojo-rbx/rojo) itself, which is under MPL-2.0, is not in Bloodmoon |
+| [Prettier](https://github.com/prettier/prettier) | 3.10.3 | MIT | The formatter, `packages/format/src/`, translated from it |
 | [typescript-estree](https://github.com/typescript-eslint/typescript-eslint) | 8.72.2 | MIT | The shape of the tree the formatter works on: `format/convert*.blood`, translated from it |
-| [picomatch](https://github.com/micromatch/picomatch) | 2.3.2 | MIT | How the globs of config files and of the command line are read, `format/globs.blood`, translated from its `parse.js` |
-| [micromatch](https://github.com/micromatch/micromatch) | 4.0.8 | MIT | What `format/globs.blood` does around that |
-| [fast-glob](https://github.com/mrmlnc/fast-glob) | 3.3.3 | MIT | How `bloodmoon fmt` searches folders, which `format/files.blood` follows |
-| [ignore](https://github.com/kaelzhang/node-ignore) | 7.0.14 | MIT | `format/ignore.blood`, translated from it |
-| [editorconfig-without-wasm](https://www.npmjs.com/package/editorconfig-without-wasm) | 0.2.1 | MIT | `format/editorconfig.blood`, translated from it |
+| [picomatch](https://github.com/micromatch/picomatch) | 2.3.2 | MIT | How the globs of config files and of the command line are read, `packages/format/src/globs.blood`, translated from its `parse.js` |
+| [micromatch](https://github.com/micromatch/micromatch) | 4.0.8 | MIT | What `packages/format/src/globs.blood` does around that |
+| [fast-glob](https://github.com/mrmlnc/fast-glob) | 3.3.3 | MIT | How `bloodmoon fmt` searches folders, which `packages/format/src/files.blood` follows |
+| [ignore](https://github.com/kaelzhang/node-ignore) | 7.0.14 | MIT | `packages/format/src/ignore.blood`, translated from it |
+| [editorconfig-without-wasm](https://www.npmjs.com/package/editorconfig-without-wasm) | 0.2.1 | MIT | `packages/format/src/editorconfig.blood`, translated from it |
 | [minimatch](https://github.com/isaacs/minimatch) | 11.0.6 | Blue Oak 1.0.0 | The globs of `.editorconfig`, in the same file |
-| [brace-expansion](https://github.com/juliangruber/brace-expansion) | 5.1.6 | MIT | `format/braces.blood`, translated from it |
-| [jest-docblock](https://github.com/jestjs/jest) | 30.5.0 | MIT | `format/pragma.blood`, translated from it |
-| [vnopts](https://github.com/ikatyang-collab/vnopts) | 2.0.5 | MIT | The texts of errors about options, in `format/settings.blood` |
+| [brace-expansion](https://github.com/juliangruber/brace-expansion) | 5.1.6 | MIT | `packages/format/src/braces.blood`, translated from it |
+| [jest-docblock](https://github.com/jestjs/jest) | 30.5.0 | MIT | `packages/format/src/pragma.blood`, translated from it |
+| [vnopts](https://github.com/ikatyang-collab/vnopts) | 2.0.5 | MIT | The texts of errors about options, in `packages/format/src/settings.blood` |
 | [Blood](https://github.com/anomalyco/blood) | 0.0.22 | MIT | Its standard library and its packages `watch`, `walk`, `lz4`, `msgpack`, `regex`, `toml` and `yaml`, compiled into every Bloodmoon program |
 | [Żmij](https://github.com/vitaut/zmij) | as in Blood | MIT | How Blood's standard library writes numbers |
 | [Dragonbox](https://github.com/jk-jeon/dragonbox) | as in Blood | Apache 2.0 with LLVM Exceptions | Parts of the same |
-| [Luau](https://github.com/luau-lang/luau) | 0.751 | MIT, twice | `machine/luau`, unchanged: the program that runs the specs of `bloodmoon test`. Its table of characters that look alike comes from Unicode, under the Unicode License below |
-| [Unicode Character Database](https://www.unicode.org/ucd/) | 15.1.0 | Unicode License V3 | Which characters can stand in a name: `syntax/unicode.blood`, made from `DerivedCoreProperties.txt`, and which take how many columns: `format/characters.blood`, made by way of the packages `emoji-regex`, `get-east-asian-width`, `narrow-emojis` and `is-es5-identifier-name` |
+| [Luau](https://github.com/luau-lang/luau) | 0.751 | MIT, twice | `apps/bloodmoon-luau/luau`, unchanged: the program that runs the specs of `bloodmoon test`. Its table of characters that look alike comes from Unicode, under the Unicode License below |
+| [Unicode Character Database](https://www.unicode.org/ucd/) | 15.1.0 | Unicode License V3 | Which characters can stand in a name: `packages/syntax/src/unicode.blood`, made from `DerivedCoreProperties.txt`, and which take how many columns: `packages/format/src/characters.blood`, made by way of the packages `emoji-regex`, `get-east-asian-width`, `narrow-emojis` and `is-es5-identifier-name` |
 
-The website in `site/` has notices of its own, for its theme and its fonts: [`site/THIRD_PARTY_NOTICES.md`](site/THIRD_PARTY_NOTICES.md).
+The website in `apps/site/` has notices of its own, for its theme and its fonts: [`apps/site/THIRD_PARTY_NOTICES.md`](apps/site/THIRD_PARTY_NOTICES.md).
 
 ## Changes to TypeScript's code
 
 The parts of Bloodmoon that come from TypeScript are changed. They are translated from
 TypeScript into Blood and restructured around Bloodmoon's own tree and types. They are not
-TypeScript's files, and TypeScript's authors are not responsible for them. Each such file in `check/`,
-`syntax/`, `dts/`, `project/` and `library/` says at its top which of TypeScript's files it comes from.
+TypeScript's files, and TypeScript's authors are not responsible for them. Each such file in `packages/compiler/src/check/`,
+`packages/syntax/src/`, `packages/compiler/src/dts/`, `packages/compiler/src/project/` and `packages/compiler/src/library/` says at its top which of TypeScript's files it comes from.
 
 TypeScript 5.9.3 has no `NOTICE` file. Its package ships `ThirdPartyNoticeText.txt`, which
 covers material in TypeScript from DefinitelyTyped, Unicode, the DOM and Web Background
