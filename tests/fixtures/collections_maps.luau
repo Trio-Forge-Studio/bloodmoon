@@ -34,13 +34,7 @@ for _ in s do
 	_size_2 += 1
 end
 -- ▲ ReadonlySet.size ▲
--- ▼ ReadonlyMap.size ▼
-local _size_3 = 0
-for _ in rm do
-	_size_3 += 1
-end
--- ▲ ReadonlyMap.size ▲
-print(_size_1 + _size_2, if _size_3 > 0 then rm.x else 0)
+print(_size_1 + _size_2, if next(rm) ~= nil then rm.x else 0)
 local _exp = getMap()
 -- ▼ Map.delete ▼
 local _valueExisted_1 = _exp.a ~= nil
@@ -54,9 +48,9 @@ s[2] = true
 s[3] = true
 s[4] = true
 -- ▼ ReadonlySet.size ▼
-local _size_4 = 0
+local _size_3 = 0
 for _ in s do
-	_size_4 += 1
+	_size_3 += 1
 end
 -- ▲ ReadonlySet.size ▲
 -- ▼ Set.delete ▼
@@ -64,7 +58,7 @@ local _valueExisted_2 = s[1 + 2] ~= nil
 s[1 + 2] = nil
 -- ▲ Set.delete ▲
 table.clear(s)
-print(_exp_2, s, _size_4, _valueExisted_2, nil, next(s) == nil)
+print(_exp_2, s, _size_3, _valueExisted_2, nil, next(s) == nil)
 print(next(rs) == nil, rs[5] ~= nil, ws[key] ~= nil, (wm[key]), wm[key] ~= nil)
 local _arg0 = function(v, k)
 	return print(v, k)
@@ -76,12 +70,12 @@ local each = nil
 local _exp_3 = getSet()
 local _arg0_1 = function(v, w, all)
 	-- ▼ ReadonlySet.size ▼
-	local _size_5 = 0
+	local _size_4 = 0
 	for _ in all do
-		_size_5 += 1
+		_size_4 += 1
 	end
 	-- ▲ ReadonlySet.size ▲
-	return print(v, w, _size_5)
+	return print(v, w, _size_4)
 end
 for _v in _exp_3 do
 	_arg0_1(_v, _v, _exp_3)
@@ -90,9 +84,9 @@ local eachToo = nil
 -- As statements.
 local _ = next(m) == nil
 -- ▼ ReadonlyMap.size ▼
-local _size_5 = 0
+local _size_4 = 0
 for _1 in m do
-	_size_5 += 1
+	_size_4 += 1
 end
 -- ▲ ReadonlyMap.size ▲
 local _1 = m.a ~= nil
@@ -163,12 +157,12 @@ _exp_5["a" .. "b"] = nil
 local removedToo = _valueExisted_4
 local _exp_6 = holder.m
 -- ▼ ReadonlySet.size ▼
-local _size_6 = 0
+local _size_5 = 0
 for _5 in holder.list[1] do
-	_size_6 += 1
+	_size_5 += 1
 end
 -- ▲ ReadonlySet.size ▲
-_exp_6.a = _size_6
+_exp_6.a = _size_5
 holder.list[i + 1][holder.m.a] = true
 local _result = holder.s
 if _result ~= nil then
@@ -177,12 +171,12 @@ end
 local _result_1 = holder.s
 if _result_1 ~= nil then
 	-- ▼ ReadonlySet.size ▼
-	local _size_7 = 0
+	local _size_6 = 0
 	for _5 in _result_1 do
-		_size_7 += 1
+		_size_6 += 1
 	end
 	-- ▲ ReadonlySet.size ▲
-	_result_1 = _size_7
+	_result_1 = _size_6
 end
 local _result_2 = holder.s
 if _result_2 ~= nil then
@@ -219,12 +213,12 @@ do
 			_shouldIncrement = true
 		end
 		-- ▼ ReadonlyMap.size ▼
-		local _size_7 = 0
+		local _size_6 = 0
 		for _5 in m do
-			_size_7 += 1
+			_size_6 += 1
 		end
 		-- ▲ ReadonlyMap.size ▲
-		if not (n < _size_7) then
+		if not (n < _size_6) then
 			break
 		end
 		print(n)
@@ -232,12 +226,12 @@ do
 end
 while true do
 	-- ▼ ReadonlySet.size ▼
-	local _size_7 = 0
+	local _size_6 = 0
 	for _5 in s do
-		_size_7 += 1
+		_size_6 += 1
 	end
 	-- ▲ ReadonlySet.size ▲
-	if not (_size_7 > 1) then
+	if not (_size_6 > 1) then
 		break
 	end
 	s[1] = nil
