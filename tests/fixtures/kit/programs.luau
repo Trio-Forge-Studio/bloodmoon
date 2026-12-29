@@ -350,6 +350,111 @@ assert(ran(looped(200)) == "gave 100")
 assert(heard() == "paid of 200, at 1, paid of 150, at 2, at 3")
 assert(ran(looped(60)) == "NoCoins 40")
 assert(heard() == "paid of 60, at 1, at 2")
+-- In a loop over an iterator that has a `return`: the same gets out, and the iterator is closed
+local Turns
+do
+	Turns = setmetatable({}, {
+		__tostring = function()
+			return "Turns"
+		end,
+	})
+	Turns.__index = Turns
+	function Turns.new(...)
+		local self = setmetatable({}, Turns)
+		return self:constructor(...) or self
+	end
+	function Turns:constructor()
+		self.at = 0
+	end
+	function Turns:next()
+		self.at += 1
+		return if self.at > 3 then {
+			done = true,
+			value = nil,
+		} else {
+			done = false,
+			value = self.at,
+		}
+	end
+	Turns["return"] = function(self)
+		say("closed")
+		return {
+			done = true,
+			value = nil,
+		}
+	end
+	Turns["@@iterator"] = function(self)
+		return self
+	end
+end
+local function _run_3(coins, how)
+	do
+		local _iterable = Turns.new()
+		local _iterator = _iterable["@@iterator"](_iterable)
+		local _next = _iterator.next
+		local _inside = false
+		local _success, _exit, _value = pcall(function()
+			while true do
+				_inside = false
+				local _result = _next(_iterator)
+				if _result.done then
+					return nil
+				end
+				_inside = true
+				local at = _result.value
+				if how == "value" then
+					return "return", table.pack(nil, `value {at}`)
+				end
+				if how == "of another" then
+					local _failure, _value_1 = pay(coins)
+					if _failure then
+						return "return", table.pack(_failure)
+					end
+					return "return", table.pack(nil, `left {_value_1}`)
+				end
+				if how == "directly" then
+					return "return", table.pack(pay(coins))
+				end
+				if how == "break" then
+					break
+				end
+				local _failure, _value_1 = pay(coins)
+				if _failure then
+					return "return", table.pack(_failure)
+				end
+				coins = _value_1
+			end
+			return true
+		end)
+		if not _success then
+			if _inside then
+				pcall(_iterator["return"], _iterator)
+			end
+			error(_exit, 0)
+		end
+		if _exit then
+			_iterator["return"](_iterator)
+			if _exit == "return" then
+				return unpack(_value, 1, _value.n)
+			end
+		end
+	end
+	return nil, `end {coins}`
+end
+local turned = function(_arg, _arg_1)
+	return {
+		run = function()
+			return _run_3(_arg, _arg_1)
+		end,
+	}
+end
+assert(ran(turned(80, "value")) == "gave value 1")
+assert(ran(turned(80, "of another")) == "gave left 30")
+assert(ran(turned(80, "directly")) == "gave 30")
+assert(ran(turned(80, "break")) == "gave end 80")
+assert(ran(turned(200, "on")) == "gave end 50")
+assert(ran(turned(60, "on")) == "NoCoins 40")
+assert(heard() == "closed, paid of 80, closed, paid of 80, closed, closed, paid of 200, paid of 150, paid of 100, paid of 60, closed")
 -- A program in a program, and one that gives nothing
 effect.run(function()
 	local _failure, inner = (function()
