@@ -32,7 +32,7 @@ end
 local function open(of, less)
 	return { of[0], less[at] }
 end
-print((any(list)), (any(joinless)), bounded(list), table.concat(open(list, list), ", "))
+print((any(list)), (any(joinless)), bounded(list), table.concat(open(list, list), ","))
 -- Written, taken apart, copied.
 joinless[at] = 20
 few[0] += 1

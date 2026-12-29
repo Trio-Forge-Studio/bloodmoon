@@ -34,7 +34,7 @@ function bounded<T extends Omit<number[], "join">>(of: T) {
 function open<T extends number[]>(of: Omit<T, "join">, less: Pick<T, number | "size" | "map">) {
 	return [of[0], less[at]];
 }
-print(any(list), any(joinless), bounded(list), open(list, list).join());
+print(any(list), any(joinless), bounded(list), open(list, list).join(","));
 
 // Written, taken apart, copied.
 joinless[at] = 20;
