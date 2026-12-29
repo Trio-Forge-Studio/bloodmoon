@@ -8,6 +8,9 @@ const ASKS = "src/asks_shown.ts";
 export const LIBRARY = "node_modules/bloodmoon/package.json";
 
 const passes = 'import { shown } from "./shown";\nexport const passes = () => shown(1);\n';
+// No function of the first file hands these on, whose type would tell another file what changed.
+const hands = 'import { shown } from "./shown";\nexport const passes = () => shown;\n';
+const untyped = text => text.replaceAll("): void {", ") {").replaceAll("): void =>", ") =>");
 const asks = 'import { passes } from "./passes_shown";\nconst it = passes();\nexport const asked = it ? 1 : 2;\n';
 const bodies = (from, all) => all.map(body => from.replace("BODY", () => body));
 
@@ -207,7 +210,7 @@ const PLACES = [
 ];
 const effects = Object.entries(EFFECTS).map(([value, all]) => ({
 	title: `an effect in what nobody uses, before ${value}`,
-	passes: 'import { shown } from "./shown";\nexport const passes = () => shown;\n',
+	passes: hands,
 	asks,
 	texts: ["", ...PLACES.flatMap(place => all.map(place))].map(
 		line =>
@@ -218,20 +221,20 @@ const effects = Object.entries(EFFECTS).map(([value, all]) => ({
 // A body assigns a variable of its own, or the one around it that has the same name.
 const DECLARED = ["", "let x = 0;", "let [x] = [0];", "{ let x = 0; print(x); }", "for (let x of [1]) print(x);", "const own = (x: number): void => print(x); own(1);", "const own = (z: number): void => { let x = z; print(x); }; own(1);"];
 const WRITTEN = ["x = 1;", "[x] = [1];", "({ x } = { x: 1 });", "for (x of [1]) print(1);", "x += 1;", "print(x);"];
-const names = [
+const names = [true, false].flatMap(isWritten => [
 	body => `export function set(): void { ${body} }`,
 	body => `function set(): void { ${body} }`,
 	body => `export class Box { set(): void { ${body} } }`,
 	body => `export const box = { set: (): void => { ${body} } };`,
 	body => `export function set(x: number): void { const own = (): void => { ${body} }; own(); }`,
 ].map((from, n) => ({
-	title: `a name inside and outside, way ${n}`,
-	passes,
+	title: `a name inside and outside, way ${n}${isWritten ? "" : ", without a type"}`,
+	passes: hands,
 	asks: `${asks}export const known: number = it;\n`,
 	texts: DECLARED.flatMap(own => WRITTEN.flatMap(write => [`${own} ${write}`, `{ ${own} ${write} }`, `{ ${own} } ${write}`])).map(
-		body => `let x = 1 as number | undefined;\nconst ok = x !== undefined;\nconst y = ok ? x : 0;\nexport const shown = (n: number) => y;\n${from(body)}\n`,
+		body => `let x = 1 as number | undefined;\nconst ok = x !== undefined;\nconst y = ok ? x : 0;\nexport const shown = y;\n${isWritten ? from(body) : untyped(from(body))}\n`,
 	),
-}));
+})));
 
 // Another function assigns something with the name of the variable all the time, and hides from who goes by names that this one is assigned.
 const MASKS = [
@@ -249,11 +252,11 @@ const masked = [true, false].flatMap(isWritten => [
 ].flatMap(([tests, known], n) =>
 	MASKS.map(([start, end], m) => ({
 		title: `a name that another function assigns, way ${n}.${m}${isWritten ? "" : ", without a type"}`,
-		passes,
+		passes: hands,
 		asks: `${asks}${known}`,
 		texts: [`${start} ${end}`, `${start} ${end.replace("x = 1;", "print(x);")}`].flatMap(mask =>
 			SETS.flatMap(body => [`export function set(): void { ${body} }\nexport ${mask}`, `export ${mask}\nexport function set(): void { ${body} }`, `export function set(): void { own(); }\nfunction own(): void { ${body} }\n${mask}`]).map(
-				all => `${tests}\nexport const shown = (n: number) => y;\n${isWritten ? all : all.replaceAll("): void {", ") {")}\n`,
+				all => `${tests}\nexport const shown = y;\n${isWritten ? all : untyped(all)}\n`,
 			),
 		),
 	})),
@@ -270,7 +273,7 @@ const between = [
 	["what a function returns that is written", "const y = ((): ReturnType<typeof own> => own())();"],
 ].map(([title, line]) => ({
 	title: `between two statements, ${title}`,
-	passes: 'import { shown } from "./shown";\nexport const passes = () => shown;\n',
+	passes: hands,
 	asks,
 	texts: ["return 1;", "return 0;", 'return "";', "return true;"].flatMap(body =>
 		["", "print(1); "].flatMap(before => {
