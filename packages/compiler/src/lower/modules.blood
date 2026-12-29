@@ -8,6 +8,8 @@ pub struct Place {
     /// By module name: how to reach it, and from `import()` where that is not the same.
     pub routes: Map<str, Route> = Map.new()
     pub lazy: Map<str, Route> = Map.new()
+    /// By module name: why the way to it may lead to another module.
+    pub doubtful: Map<str, str> = Map.new()
     /// Whether it becomes a ModuleScript, which has to return something.
     pub is_module: bool = true
     /// Whether it is a game's file in `ReplicatedFirst`, where the runtime library may not be yet.
@@ -55,7 +57,10 @@ pub fn Lower.import_expr(mut l: Lower, a: syntax.Ast, spec: u32, lazy: bool) -> 
 priv fn Lower.import_parts(mut l: Lower, a: syntax.Ast, spec: u32, lazy: bool) -> Vec<luau.Expr> {
     let name = a.spec_text(spec)
     match if lazy && l.place.lazy.contains(name) { l.place.lazy.lookup(name) } else { l.place.routes.lookup(name) } {
-        .Some(.Parts(parts)) => { return parts.clone() }
+        .Some(.Parts(parts)) => {
+            if l.place.doubtful.lookup(name) is .Some(why) { l.warn_too(spec, why) }
+            return parts.clone()
+        }
         .Some(.Wrong { text, whole_file }) => l.refuse(if whole_file { a.files[a.file_of(spec)].root } else { spec }, text)
         .None => l.refuse(spec, rbxts.NO_MODULE_SPECIFIER_FILE)
     }
