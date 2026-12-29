@@ -132,12 +132,17 @@ const OWN = [
 	["the defaults and patterns of a generator run at the call", "generator_defaults.ts", (c, x, y) => x.code !== y.code && /\bgenerator; /.test(c.name) && /TS\.generator\(function\(\)\n\s*(if|local) /.test(x.code ?? "")],
 	["a `try` is a `pcall`, and what comes after it stands as it is", "try_leaves.ts", (c, x) => x.code !== undefined && x.code.includes("TS.try(")],
 	["a function is there from the start of its list", "functions_above.ts", c => /^functions: statement, (used before|exported (by a namespace )?and used before|default and used|in a function)[;,]/.test(c.name)],
+	["the left side of `in` runs before the right one", "effects_in.ts", (c, x, y) => keptKey.test(y.code ?? "") && flat(inPlace(y.code)) === flat(x.code ?? "")],
 	["an imported `let` is read from its module at each use", "modules/imported_lets", (c, x, y) => x.code !== y.code && /^imports: a list of a let; /.test(c.name) && /^local _\w+ = TS\.import\(/m.test(y.code)],
 ];
 /** Without the numbers that keep names of the compiler apart: `_exp_1` is `_exp`, and `_2` is `_`. */
 const unnumbered = luau => luau?.replace(/\b(_[a-zA-Z]\w*?)_\d+\b/g, "$1").replace(/\b_\d+\b/g, "_");
 /** With Luau's own sort, and without the import of the runtime library. */
 const unsorted = luau => luau.replaceAll("TS.sort(", "table.sort(").replace(/^local TS = .*\n/m, "");
+/** What calls something on the left of `in` and is kept for that: `local _key = f()`, then `q[_key] ~= nil`. */
+const keptKey = /^\s*local (_key\w*) = (.*\w\(.*)\n(?=.*\[\1\] ~= nil)/m;
+/** With that key where stock has it. */
+const inPlace = luau => luau.replace(new RegExp(`${keptKey.source}(.*\\[)\\1(?=\\] ~= nil)`, "m"), (_, name, value, before) => before + value);
 /** Without what the loops that copy fields ask before. */
 const untested = luau => luau.replace(/^(\s*)if .* then(?=\n\s*for _k)/gm, "$1if");
 // What takes several files is in `tests/fixtures/modules/`, which `modules.mjs` runs.
