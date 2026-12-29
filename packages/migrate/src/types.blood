@@ -1,0 +1,33 @@
+namespace migrate
+
+// A project is read with one file of language types, which has the old names and the new, so that a project that is converted by hand in
+// part can be read too. It stands in place of the project's own `@rbxts/compiler-types`, beside its `@rbxts/types`, and only in memory.
+// Its text is [[LANGUAGE]], written from `language.d.ts`.
+
+/// The name our types stand under. No such file is on the disk.
+pub const LANGUAGE_FILE: str = "bloodmoon-migrate.d.ts"
+
+/// What the path of a file of the types that ours replace has in it.
+pub const REPLACED: str = "/@rbxts/compiler-types/"
+
+/// Empties the files of the language types that `a` was read with, and puts ours behind everything else in it: there the checker takes
+/// them for a library's whatever comes before, and no step finds a method it does not take for one.
+pub fn with_our_types(move a: syntax.Ast) -> syntax.Ast fails { syntax.Syntax } {
+    let out = move a
+    for i in 0..out.files.len() {
+        // Ours may be in it already, as what let a project be read that has no other.
+        if !out.files[i].path.contains(REPLACED) && !out.files[i].path.ends_with(LANGUAGE_FILE) { continue }
+        let root = out.files[i].root
+        out.nodes[root].data = .File { stmts: [] }
+    }
+    let at = out.files.len()
+    let before = out.program.clone()
+    out = syntax.parse_as(move out, LANGUAGE_FILE, LANGUAGE, .Global)?
+    // Where the tree says in which order its files are declared, ours comes first, as the types of a language do.
+    if before.len() == at {
+        let order: Vec<u64> = [at]
+        order.append_copy(before)
+        out.program = move order
+    }
+    out
+}

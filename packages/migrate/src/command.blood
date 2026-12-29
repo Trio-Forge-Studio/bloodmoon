@@ -64,13 +64,17 @@ priv fn looked_at(dir: str) -> Rounds needs { std.sys.Fs, std.sys.Env, std.sys.C
     if !rojo.is_dir(dir) && !rojo.is_file(dir) { fail project.Refused { text: "error: there is no $dir" } }
     let place = project.project_file(dir)?
     let r = Rounds { steps: all_steps(), is_old: has_sign(rojo.parent(place)) }
-    let aside: Vec<(str, str)> = [(rojo.join(rojo.parent(place), NEW_NAMES_FILE), NEW_NAMES.clone())]
+    // Read beside what is installed, so that a project can be read that has no language types of its own.
+    let aside: Vec<(str, str)> = [(rojo.join(rojo.parent(place), LANGUAGE_FILE), LANGUAGE.clone())]
     // The files to look at once more: all of the project's own at first.
     let again: Vec<str> = []
     let is_first = true
     loop {
         let read = project.read_sources(place, r.texts.clone(), aside.clone())?
         let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
+        a = try { with_our_types(move a)? } catch {
+            syntax.Syntax { text, .. } => fail project.Refused { text: "error: the types of Bloodmoon do not parse: $text" }
+        }
         let missing = project.missing_types(a)
         if missing.len() > 0 { fail project.Refused { text: std.text.join(missing, "\n") } }
         let files = [i for i in 0..a.files.len() if if is_first { is_own(a.files[i].path, read.dir, read.files) } else { again.contains(a.files[i].path) }]
@@ -89,7 +93,7 @@ priv fn looked_at(dir: str) -> Rounds needs { std.sys.Fs, std.sys.Env, std.sys.C
 
 /// Whether the file at `path` is code of the project's own: nothing that is installed, built or copied there.
 priv fn is_own(path: str, dir: str, named: Vec<str>) -> bool {
-    !path.contains("/node_modules/") && project.source_ext(path) != "" && (named.contains(path) || rojo.is_under(path, dir)) && !rojo.is_under(path, rojo.join(dir, "out")) && !rojo.is_under(path, rojo.join(dir, "include"))
+    !path.contains("/node_modules/") && !path.ends_with(LANGUAGE_FILE) && project.source_ext(path) != "" && (named.contains(path) || rojo.is_under(path, dir)) && !rojo.is_under(path, rojo.join(dir, "out")) && !rojo.is_under(path, rojo.join(dir, "include"))
 }
 
 /// Whether the `package.json` of the project in `dir`, or the first one above it, names [[SIGN]].

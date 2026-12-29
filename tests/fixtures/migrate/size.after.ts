@@ -135,3 +135,8 @@ use(numbers
 	.filter(x => x < 100)
 	.map(x => `${x}`)
 	.size);
+
+// `size` of a Map or a Set is a number and, until that goes, a function too: what reads it keeps its type.
+if (map.size === 0) use(1);
+if (map.size) use(2);
+use(map.size + map.size, seen.size + 1);

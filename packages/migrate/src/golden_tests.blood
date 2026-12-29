@@ -13,9 +13,8 @@ priv fn converted(library: syntax.Ast, path: str, text: str, steps: Vec<Step>, i
     loop {
         let now = r.texts.lookup(path) ?? text.clone()
         try {
-            let a = syntax.parse_as(library.clone(), NEW_NAMES_FILE, NEW_NAMES, .Package)?
-            a = syntax.parse_file(move a, path, now)?
-            let at = a.files.len() - 1
+            let at = library.files.len()
+            let a = with_our_types(syntax.parse_file(library.clone(), path, now)?)?
             let c = check.check(a)
             if !r.look(a, mut c, at) { break }
         } catch {
@@ -109,18 +108,46 @@ test "every file in `steps/` is a step that runs, and has its fixture" {
 
 test "a file that does not end is left as it was, and the others go on" {
     provide { std.sys.Host } {
-        let a = syntax.parse_as(bloodmoon.installed()?, NEW_NAMES_FILE, NEW_NAMES, .Package)?
-        a = syntax.parse_file(move a, "a.ts", "export const a = [1].size();\n")?
+        let library = bloodmoon.installed()?
+        let first = library.files.len()
+        let a = syntax.parse_file(move library, "a.ts", "export const a = [1].size();\n")?
         a = syntax.parse_file(move a, "b.ts", "export const b = [1].size();\n")?
+        a = with_our_types(move a)?
         let c = check.check(a)
         let r = Rounds { steps: all_steps(), is_old: true }
         // As after a round that had no more than the one change that this one finds.
         r.last.insert("b.ts", 1)
-        let files = a.files.len()
-        assert r.look(a, mut c, files - 2)
-        assert !r.look(a, mut c, files - 1)
+        assert r.look(a, mut c, first)
+        assert !r.look(a, mut c, first + 1)
         assert r.texts.lookup("a.ts") == .Some("export const a = [1].length;\n") && !r.texts.contains("b.ts")
         assert r.skipped.len() == 1
         for s in r.skipped { assert s.file == "b.ts" && s.reason.starts_with("it does not end") }
+    }
+}
+
+test "our types stand in place of the project's own, and the checker takes them for a library's" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        let at = library.files.len()
+        // A module behind the source, as the types of a package may be: what was read before it is no library's to the checker.
+        let a = syntax.parse_file(move library, "a.ts", "export const a = [1].size() + new Map<string, number>().size();\n")?
+        a = syntax.parse_file(move a, "b.ts", "export const b = 1;\n")?
+        a = with_our_types(move a)?
+        let replaced: u64 = 0
+        for i in 0..at {
+            if !a.files[i].path.contains(REPLACED) { continue }
+            replaced += 1
+            assert a.children(a.files[i].root).len() == 0
+        }
+        assert replaced > 0 && a.files[a.files.len() - 1].path == LANGUAGE_FILE
+        let c = check.check(a)
+        // No step finds a method that the checker does not take for a library's.
+        assert looked_over(a, mut c, at, all_steps(), true).changes.len() == 2
+    }
+}
+
+test "`language.blood` has what `language.d.ts` says" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("packages/migrate/language.d.ts")?.replace("\r\n", "\n") == LANGUAGE
     }
 }
