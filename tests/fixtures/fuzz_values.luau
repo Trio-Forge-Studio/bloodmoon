@@ -153,21 +153,26 @@ if _result_4 ~= nil then
 	_result_4 = _result_4[2]
 end
 print(literal, _result_4)
--- Parentheses hide the object from roblox-ts, so it is worked out twice.
+-- Parentheses hide the object from roblox-ts, which works it out twice.
+kept[1] = 1
+kept[2] = 2
 local _exp_6 = fo()
 local _value_1 = _exp_6.z
 if not (_value_1 ~= 0 and _value_1 == _value_1 and _value_1) then
 	_exp_6.z = 1
 end
-fo().n += 1
-local _exp_7 = fo().n
-local _original = fo().n
-fo().n += 1
-local _original_1 = kept[fn() + 1]
-kept[fn() + 1] -= 1
-local _exp_8 = fo()
-_exp_8.o = fo()
-print(_exp_7, _original, _original_1, (_exp_8.o))
+local _exp_7 = fo()
+_exp_7.n += 1
+local _exp_8 = _exp_7.n
+local _exp_9 = fo()
+local _original = _exp_9.n
+_exp_9.n += 1
+local _index = fn() + 1
+local _original_1 = kept[_index]
+kept[_index] -= 1
+local _exp_10 = fo()
+_exp_10.o = fo()
+print(_exp_8, _original, _original_1, (_exp_10.o))
 fo().n += 1
 local function own(self_)
 	if self_ == nil then

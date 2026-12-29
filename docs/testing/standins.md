@@ -63,7 +63,7 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `Debris` | stand-in | By the clock; 10 s when no time is given; above 1000 the oldest goes at once. `MaxItems` cannot be set, as documented |
 | `Lighting` | stand-in | `ClockTime`, `TimeOfDay` and the minutes after midnight are one value. Guessed: 24 and more count from midnight for all three, and what a text that is no time says |
 | `game:BindToClose` | stand-in | Takes a function and never calls it: no place closes here |
-| Interface classes | stand-in | Properties only. `FontSize` sets `TextSize`, and is read only where the two fit. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
+| Interface classes | stand-in | Properties only. `FontSize` sets `TextSize`; between two sizes it is the next one up, as in Studio. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
 | Physics, `Raycast`, `GetPartsInPart`, `PathfindingService`, `Humanoid:MoveTo` | absent | |
 | `print`, `warn` | real | Go to the host; `typeof` and `type` know the stand-ins |
 
@@ -200,8 +200,10 @@ With all of the database (505 KB) the last two do not change, and loading takes 
   player at whose computer it runs (`clock.player()`), beside the test that has started it: `asPlayer` sets it, what is started
   inside takes it over, and a callback of a remote runs where it was set. Once the player has left, none of it runs again.
 - What the world's own side listens to of a client's is what comes to the first player, as before.
-- Not compared with Studio yet: when the character comes, the size of its parts, that it stands 3 studs above the first
-  `SpawnLocation`, and that it comes back `RespawnTime` after a death.
+- As Studio 0.751 showed on 29 December 2026: `CharacterAdded` and `CharacterAppearanceLoaded` come while the character has no parent and its
+  root stands at 0, 0, 0; only then it gets what is in `StarterGui`, and comes into Workspace. The sizes and places of its parts are those of that moment;
+  an avatar changes them by up to a tenth once the character is in the world. It came back 5.5 seconds after a death, with a `RespawnTime` of 5; here
+  it takes 5. `LoadCharacter` took 0.4 seconds there, and none here.
 
 **Cannot be done:** `-0` in a Vector3, see "Vector3"; `Vector2.zero < 1` says "table < number", as Luau looks at the types first.
 
