@@ -1,0 +1,24 @@
+namespace bloodmoon
+
+/// How many errors a build of `text` gives because a comparison was given up while their Luau was written, where
+/// a comparison may remember `pairs` pairs from then on.
+priv fn given_up_at(text: str, pairs: i64) -> u64 needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, syntax.Syntax, NotInstalled } {
+    let a = syntax.parse_file(installed()?, "a.ts", text)?
+    let at = a.files.len() - 1
+    let c = check.check(a)
+    assert c.diags.len() == 0
+    c.r.most = pairs
+    let l = lower.begin(move c)
+    let done = l.file(a, at, lower.Place.standard())
+    [d.node for d in done.diags if d.code == 2859].len()
+}
+
+// What `run` gives back hangs on whether its `this` may be `void`, which is compared only now. Given up, the answer is
+// "no", which may be wrong.
+test "a comparison that is given up while the Luau is written is told of" {
+    provide { std.sys.Host } {
+        let text = "export class Base {\n\town(this: this) {\n\t\treturn 1;\n\t}\n\trun() {\n\t\treturn this.own();\n\t}\n}\n"
+        assert given_up_at(text.clone(), check.MOST_PAIRS)? == 0
+        assert given_up_at(text.clone(), 0)? == 1
+    }
+}

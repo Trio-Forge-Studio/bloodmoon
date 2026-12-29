@@ -102,7 +102,11 @@ try {
 	for (const language of ["ts", "tsx"]) for (const text of of(language)) write(`src/shared/example${++examples}${text.includes("jest-globals") ? ".spec" : ""}.${language}`, text);
 	assert.equal(run(""), "", "a build that works says nothing");
 	run("lint");
-	run("fmt --check src/shared");
+	for (const [i, text] of of("json").entries()) write(`written/${i}.json`, text);
+	run("fmt --check src/shared written");
+	fs.rmSync(path.join(dir, "written"), { recursive: true });
+	// The files above were written in one line, and the commands below look at all of them.
+	run("fmt package.json tsconfig.json default.project.json");
 	console.log(`skill: ${examples} examples build, are formatted, and pass the linter`);
 
 	// The commands, those of the blocks and those in the text.

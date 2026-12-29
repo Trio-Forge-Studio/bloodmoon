@@ -135,6 +135,7 @@ const OWN = [
 	["a function is there from the start of its list", "functions_above.ts", c => /^functions: statement, (used before|exported (by a namespace )?and used before|default and used|in a function)[;,]/.test(c.name)],
 	["the left side of `in` runs before the right one", "effects_in.ts", (c, x, y) => keptKey.test(y.code ?? "") && flat(inPlace(y.code)) === flat(x.code ?? "")],
 	["what is thrown is caught as it was thrown", "thrown_as_thrown.ts", (c, x, y) => x.code !== y.code && unplaced(y.code ?? "") === x.code],
+	["an imported `let` is read from its module at each use", "modules/imported_lets", (c, x, y) => x.code !== y.code && /^imports: a list of a let; /.test(c.name) && /^local _\w+ = TS\.import\(/m.test(y.code)],
 ];
 /** Without the level that keeps `error` from putting a place before a text. */
 const unplaced = luau => luau.replace(/^(\s*error\(.*), 0\)$/gm, "$1)");
@@ -148,7 +149,8 @@ const keptKey = /^\s*local (_key\w*) = (.*\w\(.*)\n(?=.*\[\1\] ~= nil)/m;
 const inPlace = luau => luau.replace(new RegExp(`${keptKey.source}(.*\\[)\\1(?=\\] ~= nil)`, "m"), (_, name, value, before) => before + value);
 /** Without what the loops that copy fields ask before. */
 const untested = luau => luau.replace(/^(\s*)if .* then(?=\n\s*for _k)/gm, "$1if");
-for (const [, fixture] of OWN) if (!reasons().has(fixture)) throw new Error(`\`OWN\` names ${fixture}, which tests/fixtures/ours.txt does not list`);
+// What takes several files is in `tests/fixtures/modules/`, which `modules.mjs` runs.
+for (const [, fixture] of OWN) if (fixture.startsWith("modules/") ? !fs.existsSync(path.join(import.meta.dirname, "../fixtures", fixture)) : !reasons().has(fixture)) throw new Error(`\`OWN\` names ${fixture}, which tests/fixtures/ours.txt does not list`);
 /** How many loops call an iterator themselves. */
 const gathers = luau => luau.match(/^\s*while true do\n\s*local _\w+ = \{ _\w+\(\) \}$/gm)?.length ?? 0;
 /** Files that some cases need beside them. */

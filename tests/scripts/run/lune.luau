@@ -244,6 +244,7 @@ local function run(job: any): { string }
 	local function instance(name: string): any
 		return setmetatable({
 			Name = name,
+			ClassName = "ModuleScript",
 			GetService = function(_, service)
 				return instance(service)
 			end,
@@ -298,6 +299,14 @@ local function run(job: any): { string }
 		modules[name] = function()
 			loaded = loaded or load(source, name)()
 			return loaded
+		end
+	end
+	-- Those of a program of several files, for `../modules.mjs`.
+	for name, source in job.modules or {} do
+		local loaded
+		modules[name] = function()
+			loaded = loaded or { load(source, name)() }
+			return loaded[1]
 		end
 	end
 	if roblox then

@@ -1,0 +1,78 @@
+namespace project
+
+priv fn write_all(files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } { for (name, text) in files { write_at(name, text)? } }
+
+/// What the project says when it is built from nothing.
+priv fn said_once() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
+    let held = Held { given: .Some(syntax.Ast.new()) }
+    build_with(command(["-p", HOME.clone()], "/work")?, mut held)?.show(.Plain)
+}
+
+test "an import through a name that a file and a folder have is a warning, where it is written" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_game()?
+        write_all([("src/pets.ts", "export const pets = 1;\n"), ("src/pets/dog.ts", "export const dog = 1;\n"), ("src/use.ts", "import { dog } from \"./pets/dog\";\nexport const two = dog * 2;\n")])?
+        let line = "$HOME/src/use.ts:1:21: warning bloodmoon: In the game, src/pets.ts and src/pets/ are both called \"pets\", so this import can find the wrong one and wait forever. Rename one of them, or move src/pets.ts to src/pets/index.ts"
+        assert said_once()? == line
+        // The file itself is doubtful too, and a type is not in the game at all.
+        write_at("src/use.ts", "import { pets } from \"./pets\";\nexport const two = pets * 2;\n")?
+        assert said_once()?.contains("src/use.ts:1:22: warning bloodmoon: In the game, src/pets.ts and src/pets/ are both called")
+        // A script stays a script where it goes.
+        write_all([("src/shop.server.ts", "import { stock } from \"./shop/stock\";\nexport const two = stock * 2;\n"), ("src/shop/stock.ts", "export const stock = 1;\n")])?
+        assert said_once()?.contains("or move src/shop.server.ts to src/shop/index.server.ts")
+        std.sys.Fs.remove("$HOME/src/shop.server.ts")?
+        write_at("src/use.ts", "import type { pets } from \"./pets\";\nexport type Two = typeof pets;\n")?
+        assert said_once()? == ""
+    }
+}
+
+test "a second thing of that name is seen after an edit" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_game()?
+        write_all([("src/pets.ts", "export const pets = 1;\n"), ("src/use.ts", "import { pets } from \"./pets\";\nexport const two = pets * 2;\n")])?
+        let held = Held { given: .Some(syntax.Ast.new()), is_kept: true }
+        assert build_with(command(["-p", HOME.clone()], "/work")?, mut held)?.show(.Plain) == ""
+        write_at("src/pets/names.json", "{}")?
+        assert build_with(command(["-p", HOME.clone()], "/work")?, mut held)?.show(.Plain).contains("src/pets.ts and src/pets/ are both called \"pets\"")
+        std.sys.Fs.remove_tree("$HOME/src/pets")?
+        assert build_with(command(["-p", HOME.clone()], "/work")?, mut held)?.show(.Plain) == ""
+    }
+}
+
+test "copied files count, and names that no import goes through do not" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_game()?
+        write_all([("src/main.ts", "export const main = 1;\n"), ("src/main.server.ts", "import { a } from \"./a\";\nexport const b = a;\n")])?
+        assert said_once()? == ""
+        // Neither makes an instance.
+        write_all([("src/a.md", ""), ("src/a.meta.json", "{}")])?
+        assert said_once()? == ""
+        write_at("src/a.rbxm", "x")?
+        assert said_once()?.contains("In the game, src/a.ts and src/a.rbxm are both called \"a\", so this import can find the wrong one. Rename one of them")
+    }
+}
+
+/// The project file of a game that has `tree` beside the runtime library.
+priv fn sync_as(tree: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_at("default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" } }, $tree } }")?
+}
+
+test "a way that begins at the file counts when it ends at the name of the folder around it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_game()?
+        sync_as("\"StarterGui\": { \"TS\": { \"$$path\": \"out\" } }")?
+        write_all([("src/pets.ts", "export const pets = 1;\n"), ("src/pets/dog.ts", "export const dog = 1;\n"), ("src/pets/cat.ts", "import { dog } from \"./dog\";\nexport const two = dog * 2;\n")])?
+        assert said_once()? == ""
+        write_at("src/pets/cat.ts", "import { pets } from \"../pets\";\nexport const two = pets * 2;\n")?
+        assert said_once()?.contains("src/pets/cat.ts:1:22: warning bloodmoon: In the game, src/pets.ts and src/pets/ are both called \"pets\"")
+    }
+}
+
+test "a file beside the folder that the project has in the game is no second thing there" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_game()?
+        sync_as("\"ServerStorage\": { \"Common\": { \"$$path\": \"out/shared\" } }")?
+        write_all([("src/shared.ts", "export const all = 1;\n"), ("src/shared/one.ts", "export const one = 1;\n"), ("src/shared/two.ts", "import { one } from \"./one\";\nexport const two = one * 2;\n")])?
+        assert said_once()? == ""
+    }
+}

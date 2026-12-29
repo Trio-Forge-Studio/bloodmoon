@@ -7,7 +7,8 @@ export interface Limits {
 }
 type Listener = (count: number, previous?: number) => void;
 /** How much a counter moves by. */
-export declare let step: number;
+export declare const step = 1;
+export declare let pace: number;
 export declare function setStep(by: number): void;
 /**
  * Counts.
