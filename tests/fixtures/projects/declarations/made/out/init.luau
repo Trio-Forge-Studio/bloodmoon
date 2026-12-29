@@ -30,6 +30,7 @@ end
 local default = shapes
 exports.start = start
 exports.Counter = Counter
+exports.step = step
 exports.round = round
 exports.cleaner = cleaner
 exports.labels = labels

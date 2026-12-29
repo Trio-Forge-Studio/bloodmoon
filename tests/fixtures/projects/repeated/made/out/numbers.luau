@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local exports = {}
 local n1 = {}
 local n2 = function(a, b)
 	if b == nil then
@@ -37,14 +36,15 @@ local n10 = {
 }
 local n11 = '\x00' .. ""
 local n12 = '\0'
-exports.n3 = n3
-exports.n1 = n1
-exports.n2 = n2
-exports.N6 = N6
-exports.n7 = n7
-exports.n8 = n8
-exports.n9 = n9
-exports.n10 = n10
-exports.n11 = n11
-exports.n12 = n12
-return exports
+return {
+	n3 = n3,
+	n1 = n1,
+	n2 = n2,
+	N6 = N6,
+	n7 = n7,
+	n8 = n8,
+	n9 = n9,
+	n10 = n10,
+	n11 = n11,
+	n12 = n12,
+}
