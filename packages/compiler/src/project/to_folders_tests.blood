@@ -1,0 +1,54 @@
+namespace project
+
+/// What becomes of a tree, as lines, in a project with these paths beside `src`, `include` and the packages.
+priv fn moved_to(tree: str, paths: Vec<str>) -> str fails { rojo.NotJson } {
+    let exists: Set<str> = Set.new()
+    for path in paths { exists.insert(path.clone()) }
+    let made = to_folders("{\n\"name\": \"g\",\n\"tree\": $tree\n}", exists)?
+    let out = made.game ?? "nothing"
+    for (before, after) in made.renamed { out.push("\n$before > $after") }
+    for one in made.left { out.push("\n${one.at.0}:${one.at.1} ${one.text}") }
+    out
+}
+
+test "the project of a usual game needs no line" {
+    let tree = r#"{ "$className": "DataModel",
+"ServerScriptService": { "TS": { "$path": "out/server" } },
+"ReplicatedStorage": {
+  "rbxts_include": { "$path": "include", "node_modules": { "$className": "Folder", "@rbxts": { "$path": "node_modules/@rbxts" } } },
+  "TS": { "$path": "out/shared" } },
+"StarterPlayer": { "StarterPlayerScripts": { "$className": "StarterPlayerScripts", "TS": { "$path": "out/client" } } } }"#
+    let expected = "nothing\nServerScriptService.TS > ServerScriptService.server\nReplicatedStorage.TS > ReplicatedStorage.shared\nStarterPlayer.StarterPlayerScripts.TS > StarterPlayer.StarterPlayerScripts.client"
+    assert moved_to(tree, ["src/server", "src/client", "src/shared"])? == expected
+}
+
+test "other places and properties go into `game`" {
+    let tree = r#"{ "$className": "DataModel",
+"ServerStorage": { "admin": { "$path": "out/admin" }, "Models": { "pets": { "$path": "./assets/pets.rbxm" } } },
+"Workspace": { "$ignoreUnknownInstances": true, "$properties": { "StreamingEnabled": true } } }"#
+    let expected = "{ \"folders\": { \"src/admin\": \"ServerStorage\", \"assets/pets.rbxm\": \"ServerStorage/Models\" }, \"settings\": { \"Workspace\": {\"StreamingEnabled\":true} } }"
+    assert moved_to(tree, ["src/admin", "assets", "assets/pets.rbxm"])? == expected
+}
+
+test "what a person has to decide is said with its place" {
+    let tree = r#"{ "$className": "DataModel",
+"ReplicatedStorage": { "All": { "$path": "out" } },
+"Workspace": { "Door": { "$className": "Part",
+"$properties": { "Anchored": true } } },
+"Players": { "x": {
+"$path": "assets" } },
+"ServerStorage": { "$ignoreUnknownInstances": false,
+"gone": { "$ignoreUnknownInstances": true, "$path": "out/gone" } } }"#
+    let found = moved_to(tree, ["src/server", "assets"])?
+    assert found.contains("\n4:33 all of out goes to one place. Say where each of its folders goes")
+    assert found.contains("\n5:26 a Part can't be made here. Make it in Studio, or put a model file into a folder")
+    assert found.contains("\n6:1 only a service can have properties here")
+    assert found.contains("\n8:1 nothing can be put into Players")
+    assert found.contains(" there is no src/gone, which out/gone would be made of")
+    // Said once, however often the project has it.
+    let said: u64 = 0
+    for line in found.lines() { if line.contains("what is in Studio alone") { said += 1 } }
+    assert said == 1
+    assert found.contains("the project leaves out src/server, and without a project file it would be in the game. Move it to another folder")
+    assert moved_to("{ \"$$path\": \"out\" }", [])?.contains("3:1 this is the project of a model or a package, not of a game: keep it")
+}
