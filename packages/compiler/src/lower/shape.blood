@@ -87,6 +87,8 @@ pub struct Shapes {
     /// By type, and by what [[Shapes.told]] says.
     of: Map<u32, u32> = Map.new()
     known: Map<str, u32> = Map.new()
+    /// By shape: the same without limits, for those that are packed. See [[Shapes.unpackable]].
+    pub bare: Map<u32, u32> = Map.new()
     /// How many types stand around the one being read, and the way to it.
     depth: u64 = 0
     path: str = ""
@@ -241,7 +243,10 @@ priv fn sorted_ranks(ranks: Vec<u64>) -> Vec<u64> {
 
 /// Gives the shapes that were read from `first` on, for the type whose shape is `root`, their places for good: one for
 /// each type, with the members of every `.Either` in the order of [[Shapes.ranks]]. Answers where `root` is then.
-priv fn Shapes.settle(mut s: Shapes, first: u64, root: u32) -> u32 {
+priv fn Shapes.settle(mut s: Shapes, first: u64, root: u32) -> u32 { s.settle_all(first, root).0 }
+
+/// The same, with where each of the others is.
+priv fn Shapes.settle_all(mut s: Shapes, first: u64, root: u32) -> (u32, Map<u32, u32>) {
     let at = root
     // By shape: the equal one that stays.
     let went: Map<u32, u32> = Map.new()
@@ -320,7 +325,43 @@ priv fn Shapes.settle(mut s: Shapes, first: u64, root: u32) -> u32 {
     s.keep_only(first, final)
     s.all.append_move(move shapes)
     s.names.append_move(move names)
-    to.lookup(at) ?? at
+    (to.lookup(at) ?? at, move final)
+}
+
+/// The shape `of` without its limits, and the same for all it leads to: what is packed in the same way has one shape. Answers
+/// by shape, also with those that have none anyway.
+pub fn Shapes.without_limits(mut s: Shapes, of: u32) -> Map<u32, u32> {
+    let first = s.all.len()
+    let nodes = s.reach(of)
+    let copies: Map<u32, u32> = Map.new()
+    for i in 0..nodes.len() { copies.insert(nodes[i], (first + i).to_u32()) }
+    let bare = [s.all[n].moved(copies).unlimited() for n in nodes]
+    let names = [s.names[n].clone() for n in nodes]
+    s.all.append_move(move bare)
+    s.names.append_move(move names)
+    let went = s.settle_all(first, copies.lookup(of) ?? of).1.clone()
+    let out: Map<u32, u32> = Map.new()
+    for n in nodes {
+        let copy = copies.lookup(n) ?? n
+        out.insert(n, went.lookup(copy) ?? copy)
+    }
+    out
+}
+
+/// The shape without what only a check looks at.
+priv fn Shape.unlimited(shape: Shape) -> Shape {
+    match shape {
+        .Number(n) => {
+            let own = n.kind.limits()
+            .Number(NumberShape { kind: n.kind, low: own.0.clone(), high: own.1.clone() })
+        }
+        .Text(_) => .Text(.None)
+        .List { of, .. } => .List { of, most: .None }
+        .Set { of, .. } => .Set { of, most: .None }
+        .Map { key, value, .. } => .Map { key, value, most: .None }
+        .Item { kind, .. } => .Item { kind: kind.clone(), names: [] }
+        _ => shape.clone()
+    }
 }
 
 /// The shape with those inside it where `to` says.
@@ -491,7 +532,8 @@ priv fn Lower.tuple_shape(mut l: Lower, a: syntax.Ast, items: Vec<u32>, form: u3
             }
             _ => {
                 let of = l.shape_at(a, reads[i], "[$i]")?
-                if !(l.shapes.all[of] is .Optional(_) | .Unknown | .Nothing) { least = i + 1 }
+                // The type is asked, as the shape of one that holds this tuple may still be `.Open`.
+                if !l.may_be_nothing(reads[i]) { least = i + 1 }
                 out.push(of)
             }
         }
@@ -736,7 +778,9 @@ priv fn Lower.inter_shape(mut l: Lower, a: syntax.Ast, ty: u32, items: Vec<u32>)
     let plain = others.find_index({ i => l.c.t.is_primitive(i) })
     if plain is .Some(at) { others = [others[at]] }
     let shape: Shape = if others.len() == 1 {
-        l.shapes.all[l.read_shape(a, others[0])?].clone()
+        let known = l.shapes.all[l.read_shape(a, others[0])?].clone()
+        // `Max<T[], 3>` inside a `T` that is asked for as a `T[]`: what is in it has its place already, so this ends.
+        if known is .Open { l.make_shape(a, others[0])? } else { move known }
     } else if l.c.prop(a, ty, "_nominal_Instance") is .Some(_) {
         l.instance_shape(a, ty)?
     } else {
