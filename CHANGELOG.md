@@ -14,6 +14,9 @@
 
 #### Functions and classes
 
+- **A function in the default of a parameter finds the parameters after it, also those of a pattern or a `...rest`**, as in
+  `function hit(read = () => damage, { damage } = { damage: 7 })`. There `read()` gave `undefined`, without an error and as with roblox-ts.
+
 #### `try`, promises and generators
 
 - **The defaults and patterns of a generator's parameters run at the call.** With `function* loot(id = ++rolls)`, `loot()` counted only at the first
