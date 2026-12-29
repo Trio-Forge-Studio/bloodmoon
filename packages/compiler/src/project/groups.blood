@@ -143,6 +143,7 @@ pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, 
     if groups.len() < 2 { return .None }
     let c = check.start(p.ast)
     c.t.turned = options.turns
+    c.be_one_of(groups.len())
     c.r.most = options.pairs
     // Every group would have a copy.
     c.b.forget_files()
@@ -177,6 +178,8 @@ priv fn in_order(job: Job, move made: Worked, move more: Worked) -> Grouped {
     let out: Vec<Lowered> = []
     for i in job.order {
         let .Some(n) = at.lookup(i) else { return .Anew }
+        // One of several has made fewer of the types before than one of all files, which may take the program.
+        if made.files[n].diags.any({ d => d.is_final }) { return .Anew }
         out.push(std.mem.replace(mut made.files[n], Lowered { file: i, text: "", diags: [], warnings: [] }))
     }
     .Done(Worked { files: move out, pairs: std.mem.replace(mut made.pairs, Set.new()), remembered: made.remembered })
@@ -202,8 +205,10 @@ priv fn lead(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwat
             c.check_file(p.ast, i)
             w.stop(i, from)
         }
+        // One of several does not say what has no end.
+        if c.t.is_full { return .Anew }
         c.complete(p.ast, all)
-        return .Checked(move c)
+        return if c.t.is_full { .Anew } else { .Checked(move c) }
     }
     c.complete(p.ast, own)
     if is_faulty(p, job, c, 0) {

@@ -65,7 +65,12 @@ const planned = {
 	// A build of nothing writes nothing, but takes the old output away.
 	declaration_order: [["remove the only source", side => fs.rmSync(path.join(side, "src/index.ts")), "--noInclude"]],
 	// The return type is `boolean` in all of them.
-	unwritten_guards: testing(TEXT, NUMBER, NEITHER, TEXT, NEITHER, NUMBER, TEXT),
+	unwritten_guards: [
+		...testing(TEXT, NUMBER, NEITHER, TEXT, NEITHER, NUMBER, TEXT),
+		["add a statement that makes too many types", side => fs.copyFileSync(path.join(here, "../dealt/endless/first.ts"), path.join(side, "src/endless.ts"))],
+		["change a file beside it", side => fs.appendFileSync(path.join(side, "src/near.ts"), "export const more = near;\n")],
+		["take it out again", side => fs.rmSync(path.join(side, "src/endless.ts"))],
+	],
 	// No build writes this file, whatever it says.
 	linked_sources: [["add to a declaration beside output", side => fs.appendFileSync(path.join(side, "libs/hidden/out/index.d.ts"), "\n")]],
 };
