@@ -1,0 +1,208 @@
+namespace lower
+
+/// What every case below begins with.
+const HEAD: str = "declare const store: DataStore;\ndeclare const key: string;\ndeclare function use(value: unknown): void;\ninterface Data { coins: number }\n"
+
+/// What a build warns of in each of `cases`, each a file of its own with the real declarations: the text of the node it warns at,
+/// and the warning.
+priv fn warned(cases: Vec<str>) -> Vec<Vec<(str, str)>> needs { std.sys.Fs } fails { library.Missing, library.Broken, syntax.Syntax } {
+    let a = library.standard("tests/reference/roblox-ts")?
+    let first = a.files.len()
+    for i in 0..cases.len() { a = syntax.parse_file(move a, "c$i.ts", "$HEAD${cases[i]}\nexport {};\n")? }
+    let c = check.check(a)
+    let found = c.diags.clone()
+    let l = lower.begin(move c)
+    let out: Vec<Vec<(str, str)>> = []
+    for i in 0..cases.len() {
+        // A case with an error would be quiet for the wrong reason.
+        let wrong = report.before_lowering(a, first + i, found, false)
+        if wrong.len() > 0 {
+            out.push([("error", "${wrong[0].text}")])
+            continue
+        }
+        let done = l.file(a, first + i, Place.standard())
+        if done.diags.len() > 0 {
+            out.push([("error", done.diags[0].text.clone())])
+            continue
+        }
+        let said: Vec<(str, str)> = []
+        for w in done.warnings { said.push((a.text(w.node).clone(), w.text.clone())) }
+        out.push(move said)
+    }
+    out
+}
+
+/// The warnings as one text, to compare and to read.
+priv fn shown(said: Vec<(str, str)>) -> str { std.text.join(["${one.0}" for one in said], ", ") }
+
+/// A case that failed, on one line: its number, what was warned at, and the start of the warning or the error.
+priv fn told(i: u64, said: Vec<(str, str)>) -> str {
+    let text = if said.len() > 0 { said[0].1.clone() } else { "" }
+    let end = std.num.min(text.len(), 60)
+    // Not in the middle of a character.
+    while end < text.len() && text.byte(end) >= 128 && text.byte(end) < 192 { end -= 1 }
+    "$i [${shown(said)}] ${text[0..end]}"
+}
+
+test "a list that is taken for one value is warned of" {
+    provide { std.sys.Host } {
+        // The case, and the text of the node that is warned at.
+        let cases: Vec<(str, str)> = [
+            ("async function f() { const v = await store.GetAsync(key); if (v !== undefined && typeIs(v, \"string\")) print(v); }", "v"),
+            ("let coins = 0; const saved = store.GetAsync(key); if (typeIs(saved, \"number\")) coins = saved; print(coins);", "saved"),
+            ("const saved = store.GetAsync(key); if (saved) print(1);", "saved"),
+            ("const saved = store.GetAsync(key); if (!saved) print(1);", "saved"),
+            ("const saved = store.GetAsync(key); print(saved === undefined ? 1 : 2);", "saved"),
+            ("let saved = store.GetAsync(key); while (saved) break;", "saved"),
+            ("const saved = store.GetAsync(key); print(saved ? 1 : 2);", "saved"),
+            ("const saved = store.GetAsync(key); const other = saved ?? 0; print(other);", "saved"),
+            ("const saved = store.GetAsync(key); print(saved || 0);", "saved"),
+            ("const saved = store.GetAsync(key); if (saved && key !== \"\") print(1);", "saved"),
+            ("const saved = store.GetAsync(key); print(typeOf(saved));", "saved"),
+            ("const saved = store.GetAsync(key); print(tostring(saved));", "saved"),
+            ("const saved = store.GetAsync(key); print(`coins: $${saved}`);", "saved"),
+            ("const saved = store.GetAsync(key); print(\"coins: \" + saved);", "saved"),
+            ("const saved = store.GetAsync(key); use(saved);", "saved"),
+            ("const saved = store.GetAsync(key); store.SetAsync(\"b\", saved);", "saved"),
+            ("const saved = store.GetAsync(key); const held: unknown = saved; print(held);", "saved"),
+            ("const saved = store.GetAsync(key); const box: { coins: unknown } = { coins: saved }; print(box);", "saved"),
+            ("const saved = store.GetAsync(key); const list: unknown[] = [saved]; print(list);", "saved"),
+            ("function f(): unknown { const saved = store.GetAsync(key); return saved; } f();", "saved"),
+            ("declare function keep<T>(value: T): void; const saved: unknown = store.GetAsync(key); keep(saved);", "saved"),
+            ("const saved = store.GetAsync(key); const all = new Set<defined>(); all.add(saved);", "saved"),
+            ("const saved = store.GetAsync(key) as unknown; if (typeIs(saved, \"number\")) print(1);", "saved"),
+            ("const saved: unknown = store.GetAsync(key); if (typeIs(saved, \"number\")) print(1);", "saved"),
+            ("let saved: unknown; pcall(() => { saved = store.GetAsync(key); }); if (typeIs(saved, \"number\")) print(1);", "saved"),
+            ("if (store.GetAsync(key)) print(1);", "store.GetAsync(key)"),
+            ("print(typeIs(store.GetAsync(key), \"number\"));", "store.GetAsync(key)"),
+            ("store.SetAsync(\"b\", store.GetAsync(key));", "store.GetAsync(key)"),
+            ("pcall((): unknown => store.GetAsync(key));", "store.GetAsync(key)"),
+            ("function load(): unknown { return store.GetAsync(key); } load();", "store.GetAsync(key)"),
+            ("async function load(): Promise<unknown> { return store.GetAsync(key); } load();", "store.GetAsync(key)"),
+            ("print(store.GetAsync(key) ?? 0);", "store.GetAsync(key)"),
+            ("async function f() { print((await store.GetAsync(key)) === undefined); }", "store.GetAsync(key)"),
+            ("const n = store.IncrementAsync(key); print(n);", "n"),
+            ("const old = store.RemoveAsync(key); if (old !== undefined) print(1);", "old"),
+            ("const v = store.GetVersionAsync(key, \"1\"); if (v === undefined) print(1);", "v"),
+            ("const r = store.UpdateAsync(key, (old: number | undefined) => $$tuple((old ?? 0) + 1)); if (r !== undefined) print(1);", "r"),
+            ("function load() { return store.GetAsync(key); } const v = load(); if (v) print(1);", "v"),
+            ("declare function read(): LuaTuple<[unknown, DataStoreKeyInfo]>; use(read());", "read()"),
+            ("const saved = store?.GetAsync(key); if (saved) print(1);", "saved"),
+            ("class Save { data: unknown = store.GetAsync(key); } new Save();", "store.GetAsync(key)"),
+            ("class Save { data: unknown; constructor() { this.data = store.GetAsync(key); } } new Save();", "store.GetAsync(key)"),
+            // Under the test no list gets there, so the member says nothing of the program.
+            ("const saved = store.GetAsync(key); if (typeIs(saved, \"string\")) print(saved.size());", "saved"),
+            // A cast to what is neither a list nor anything at all says by itself that one value is meant.
+            ("const saved = store.GetAsync(key) as unknown as Data | undefined; const coins = saved?.coins ?? 0; print(coins);", "saved"),
+            ("async function f() { const saved = (await store.GetAsync(key)) as unknown as Data | undefined; print(saved?.coins); }", "saved"),
+            ("const saved = store.GetAsync(key); if (saved) print((saved as unknown as Data).coins);", "saved"),
+            ("const saved = store.GetAsync(key) as unknown as Map<string, number>; print(saved.get(\"a\"));", "saved"),
+            ("const saved = store.UpdateAsync(key, (old: number | undefined) => $$tuple((old ?? 0) + 1)) as unknown as number; print(saved);", "saved"),
+            ("export const saved = store.GetAsync(key) as unknown as number;", "saved"),
+            ("const saved = store.GetAsync(key) as unknown as string;", "saved"),
+            ("const saved = store.GetAsync(key) as any as Data; print(saved.coins);", "saved"),
+            ("let saved: Data; saved = store.GetAsync(key) as unknown as Data; print(saved.coins);", "saved"),
+            ("function load() { return store.GetAsync(key) as unknown as number; } load();", "store.GetAsync(key)"),
+            ("print((store.GetAsync(key) as unknown as Data).coins);", "store.GetAsync(key)")
+        ]
+        let said = warned([c.0.clone() for c in cases])?
+        assert std.text.join([told(i, said[i]) for i in 0..cases.len() if shown(said[i]) != cases[i].1], "\n") == ""
+    }
+}
+
+test "a list that is read as one, or that nobody can tell of, is left alone" {
+    provide { std.sys.Host } {
+        // Each takes the list for one value somewhere too, but for what says otherwise.
+        let cases: Vec<str> = [
+            "const [saved] = store.GetAsync(key); if (saved) print(1);",
+            "print(store.GetAsync(key)[0]); if (store.GetAsync(key)[0]) print(1);",
+            "declare function decode(json: string): void; const s = store.GetAsync<string>(\"a\"); if (s === undefined) throw \"x\"; decode(s[0] ?? \"{}\"); print(s);",
+            "const i = 0; const saved = store.GetAsync(key); if (saved) print(saved[i]);",
+            "const saved = store.GetAsync(key); const [a] = saved; if (saved) print(a);",
+            "const saved = store.GetAsync(key); if (saved) print(saved.size());",
+            "const saved = store.GetAsync(key); if (saved) print([...saved]);",
+            "const saved = store.GetAsync(key); if (saved) for (const x of saved) print(x);",
+            "function f(): unknown[] | undefined { const saved = store.GetAsync(key); if (saved) print(1); return saved; } f();",
+            "declare function take(list: [unknown, DataStoreKeyInfo]): void; const saved = store.GetAsync(key); if (saved) take(saved);",
+            "declare function take(list: ReadonlyArray<unknown>): void; const saved = store.GetAsync(key); if (saved) take(saved);",
+            "function f() { const saved = store.GetAsync(key); if (saved) print(1); return saved; } f();",
+            "export const saved = store.GetAsync(key); if (saved) print(1);",
+            "const saved = store.GetAsync(key); if (saved) print(1); export { saved };",
+            "const saved = store.GetAsync(key); if (saved) print(1); export default saved;",
+            "let saved = store.GetAsync(key); if (saved) print(1); saved = store.GetAsync(\"b\");",
+            "let saved: unknown = 0; saved = store.GetAsync(key); if (saved) print(1);",
+            "let saved: unknown; saved = store.GetAsync(key); saved = 1; if (saved) print(1);",
+            "const saved = store.GetAsync(key);",
+            "const saved = store.GetAsync(key); saved;",
+            "pcall((): unknown => store.GetAsync(key)[0]);",
+            "const [ok, v] = pcall(() => store.GetAsync(key)); if (ok && typeIs(v, \"number\")) print(v);",
+            "declare class Profiles { GetAsync(key: string): number; } declare const profiles: Profiles; const p = profiles.GetAsync(key); if (p) print(p);",
+            "interface DataStoreKeyInfo { n: number } declare function read(): LuaTuple<[number, DataStoreKeyInfo]>; const p = read(); if (p) print(p);",
+            "declare function pair(): LuaTuple<[number, number]>; const p = pair(); if (p) print(p);",
+            "const version = store.SetAsync(key, 1); if (version) print(version);",
+            "declare const ordered: OrderedDataStore; const coins = ordered.GetAsync(key); if (coins) print(coins);",
+            "store.UpdateAsync(key, (old) => $$tuple(old));",
+            "store.UpdateAsync<number, number>(key, (old) => { if (old !== undefined) print(old); return $$tuple(old); });",
+            "const saved = store.GetAsync(key); if (saved) use(saved as any);",
+            "declare function same<T>(value: T): T; const saved: unknown = store.GetAsync(key); if (saved) print((same(saved) as unknown[])[0]);",
+            "const saved = store.GetAsync(key); const r = saved ?? store.GetAsync(\"b\"); print(r[0]);",
+            "const saved = store.GetAsync(key); const copy = saved; if (saved) print(copy[0]);",
+            "const saved = store.GetAsync(key); const box = { saved }; if (saved) print(box.saved[0]);",
+            "const saved = store.GetAsync(key); if (saved === store.GetAsync(\"b\")) print(1);",
+            "function f() { return store.GetAsync(key); } print(f()[0]);",
+            "declare function take(all: object): void; const saved = store.GetAsync(key); if (saved) take(saved);",
+            "declare function take(all: unknown[]): void; const saved = store.GetAsync(key) as any; if (saved) take(saved);",
+            "let saved: LuaTuple<[unknown, DataStoreKeyInfo]> | undefined; const [a] = (saved = store.GetAsync(key)); if (saved) print(a);",
+            "const saved = store.GetAsync(key); const raw: unknown = saved; if (saved) print((raw as unknown[])[0]);",
+            "let last; const saved = store.GetAsync(key); if (saved) last = saved; if (last) print(last[0]);",
+            "const saved = store.GetAsync(key); const list = []; if (saved) list.push(saved); print(list.size());",
+            "const saved = store.GetAsync(key) as unknown as [Data, DataStoreKeyInfo]; if (saved) print(saved[0].coins);",
+            "const saved = store.GetAsync(key) as unknown as Data[]; print(saved[0]);",
+            "const saved = store.GetAsync(key) as LuaTuple<[Data, DataStoreKeyInfo]>; if (saved) print(1);",
+            "const saved = store.GetAsync(key) as unknown as { [n: number]: Data }; if (saved) print(saved[0]);",
+            "const saved = store.GetAsync(key) as unknown as { 0: Data }; if (saved) print(saved[0]);",
+            "print((store.GetAsync(key) as any as unknown[])[0]);",
+            "const saved = store.GetAsync(key) as unknown as object; if (saved) print(1);",
+            "const saved = store.GetAsync(key); if (saved) print((saved as unknown as Data).coins); print(saved[0]);",
+            "export const saved = store.GetAsync(key) as unknown as Data[];"
+        ]
+        let said = warned(cases)?
+        assert std.text.join([told(i, said[i]) for i in 0..cases.len() if said[i].len() > 0], "\n") == ""
+    }
+}
+
+test "the warning says what to write, once" {
+    provide { std.sys.Host } {
+        let cases: Vec<str> = [
+            "const saved = store.GetAsync(key); if (saved) print(1);",
+            "let saved = store.GetAsync(key); if (saved) print(1);",
+            "let saved: unknown; saved = store.GetAsync(key); if (saved) print(1);",
+            "const saved = store.GetAsync(key) as unknown; if (saved) print(1);",
+            "for (let i = 0; store.GetAsync(key) && i < 2; i++) continue;",
+            "async function f() { if (await store.GetAsync(key)) print(1); }",
+            "async function f() { let saved: unknown; saved = await store.GetAsync(key); if (saved) print(1); }",
+            "if (store.UpdateAsync(key, (old: number | undefined) => {\n    return $$tuple((old ?? 0) + 1);\n})) print(1);",
+            "export const saved = store.GetAsync(key) as unknown as number;",
+            "async function f() { let saved: number; saved = (await store.GetAsync(key)) as unknown as number; print(saved); }"
+        ]
+        let said = warned(cases)?
+        let what = " is a list here, with the saved value first: "
+        let get = "GetAsync also gives a DataStoreKeyInfo. Write "
+        let wanted: [str; 10] = [
+            "`saved`${what}${get}`const [saved] = …`",
+            "`saved`${what}${get}`let [saved] = …`",
+            "`saved`${what}${get}`saved = store.GetAsync(key)[0]`",
+            "`saved`${what}${get}`store.GetAsync(key)[0]`",
+            "`store.GetAsync(key)`${what}${get}`store.GetAsync(key)[0]`",
+            "`store.GetAsync(key)`${what}${get}`(await store.GetAsync(key))[0]`",
+            "`saved`${what}${get}`saved = (await store.GetAsync(key))[0]`",
+            "`store.UpdateAsync(…)`${what}UpdateAsync also gives a DataStoreKeyInfo. Write `store.UpdateAsync(…)[0]`",
+            "`saved`${what}${get}`store.GetAsync(key)[0]`",
+            "`saved`${what}${get}`(await store.GetAsync(key))[0]`"
+        ]
+        for i in 0..said.len() {
+            assert said[i].len() == 1
+            assert said[i][0].1 == wanted[i]
+        }
+    }
+}
