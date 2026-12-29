@@ -60,6 +60,7 @@ Without an error in the game:
 | Name | What | Test |
 |---|---|---|
 | `lost-this` | A function that is put into a field gets no `this`: inside a class it reads the `this` of that class, elsewhere it stops with an error | `miscompiled_this`, `functions_this` |
+| `imported-let` | An imported `let` keeps the value that it had when the file loaded. After `import { count } from "./state"`, a `count++` in that file does not show, and `while (count < 10) add()` never ends. `state.count` of `import * as state` is right | |
 | `lost-exports` | An export is missing or keeps an old value, such as an exported `let` under two names | `miscompiled_exports`, `exports_let`, `tuples_order`, `namespaces_exports_lost`, `import_alias_rivals`, `upstream_exports`, `namespaces_exports` |
 | `place-in-thrown-text` | A text or a number that is thrown gets its place in front, `"Script:12: no"`: in a `catch`, `e === "no"` is false | `try_odd`, `try_basics`, `try_flow`, `effects_other` |
 | `component-as-text` | `<_Host />` and `<é />` are taken for elements of Roblox | `jsx_elements`, `jsx_letters` |
@@ -69,7 +70,6 @@ Without an error in the game:
 | `enum-member-name` | A member of an enum under its bare name, `B = f(A)`, is nothing where the value is worked out when the program runs | `miscompiled_enum_members`, `enums_more` |
 | `target-twice` | `(f().n)++`, with the target in parentheses and its value used, calls `f` twice. So do `++(f().n)` and `--` | `miscompiled_target_twice`, `effects_assign` |
 | `join-with-space` | `[2, 3].join()`, without a text, gives `"2, 3"` and not `"2,3"`. It stays until a version that may break code, since programs have built on it. Write `join(",")` | `arrays`, `mixed`, `collections_arrays` |
-| `fields-see-parameters` | The value of a field, `top = speed`, reads the parameter `speed` of the constructor in place of the `speed` outside the class. `constructor(readonly speed: number)` hides it too | `miscompiled_fields_see_parameters` |
 | `list-with-fields` | A list with a named field, `number[] & { tag?: number }`: `for … of` goes through that field too, and `forEach`, `map`, `filter` and their like stop with an error at it | `miscompiled_list_with_fields` |
 | `list-grows` | `forEach`, `map`, `filter`, `some`, `every`, `find` and their like go on to what their function puts at the end of the list | `miscompiled_list_grows` |
 | `statics-in-instances` | `"score" in new Team()` is true where `score` is a static member of `Team` | `miscompiled_static_in_instance` |

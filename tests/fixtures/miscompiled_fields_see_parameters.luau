@@ -13,12 +13,12 @@ do
 		local self = setmetatable({}, Car)
 		return self:constructor(...) or self
 	end
-	function Car:constructor(speed)
+	function Car:constructor(speed_1)
 		self.top = speed
 		self.later = function()
 			return speed
 		end
-		print("given:", speed)
+		print("given:", speed_1)
 	end
 end
 local car = Car.new(11)
@@ -36,8 +36,8 @@ do
 		local self = setmetatable({}, Kept)
 		return self:constructor(...) or self
 	end
-	function Kept:constructor(speed)
-		self.speed = speed
+	function Kept:constructor(speed_2)
+		self.speed = speed_2
 		self.top = speed
 	end
 end

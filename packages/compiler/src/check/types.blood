@@ -963,8 +963,11 @@ pub fn Types.sig_mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
 
 /// What a search has gone through: functions, as one may return or take itself, and once it gets
 /// long also types, as the parts of one may be shared: `[T, T]` in `[T, T]` doubles with each step.
-/// Most searches end after a step or two and need neither, so there is no set before something is in it.
+/// Most searches end after a step or two and need neither, so there is no set before something is in it. And of a thousand that come to
+/// a function, all but one come to no second: the first is kept without a set.
 pub struct Searched {
+    pub sig: Option<u32> = .None
+    /// The functions after the first.
     pub sigs: Option<Set<u32>> = .None
     pub types: Option<Set<u32>> = .None
     pub steps: u64 = 0
@@ -981,7 +984,16 @@ pub fn Searched.has(mut s: Searched, id: u32) -> bool {
 }
 
 /// Whether the search comes to the function `id` for the first time.
-pub fn Searched.meets(mut s: Searched, id: u32) -> bool { is_first(mut s.sigs, id) }
+pub fn Searched.meets(mut s: Searched, id: u32) -> bool {
+    let .Some(first) = s.sig else {
+        s.sig = .Some(id)
+        return true
+    }
+    id != first && is_first(mut s.sigs, id)
+}
+
+/// Whether the search came to the function `id`.
+pub fn Searched.has_met(s: Searched, id: u32) -> bool { s.sig == .Some(id) || (s.sigs is .Some(met) && met.contains(id)) }
 
 /// Puts `id` in `held`. Whether it was not in it.
 priv fn is_first(mut held: Option<Set<u32>>, id: u32) -> bool {
@@ -1102,7 +1114,7 @@ pub fn Types.returns_itself(t: Types, sig: u32) -> bool {
     if !t.sigs[sig].inferred { return false }
     let seen = Searched {}
     let _ = t.finds(t.sigs[sig].ret, [], mut seen)
-    seen.sigs is .Some(met) && met.contains(sig)
+    seen.has_met(sig)
 }
 
 test "unions flatten, absorb literals and keep one id" {

@@ -2,12 +2,13 @@ namespace format
 
 /// The tree of a file, or the first thing that is wrong with it. `text` has no byte order mark
 /// and no `\r`.
-pub fn read(path: str, text: str) -> Result<Tree, Unsupported> { read_for(path, text, false) }
+pub fn read(path: str, text: str) -> Result<Tree, Unsupported> { read_for(path, text, Options {}) }
 
-/// The same; `new_ternaries` for `experimentalTernaries`, which has other places for comments.
-pub fn read_for(path: str, text: str, new_ternaries: bool) -> Result<Tree, Unsupported> { try read_tree(path, text, new_ternaries) }
+/// The same with the options of the file, some of which change the places for comments.
+pub fn read_for(path: str, text: str, options: Options) -> Result<Tree, Unsupported> { try read_tree(path, text, options.for_file(path)) }
 
-priv fn read_tree(path: str, text: str, new_ternaries: bool) -> Tree fails { Unsupported } {
+priv fn read_tree(path: str, text: str, options: Options) -> Tree fails { Unsupported } {
+    if options.language.is_json() { return read_json_file(text, options.language)? }
     let start = syntax.Ast.new()
     start.keeps_tokens = true
     let a = syntax.parse_file(move start, path, without_hashbang(text)) catch {
@@ -15,7 +16,7 @@ priv fn read_tree(path: str, text: str, new_ternaries: bool) -> Tree fails { Uns
     }
     if a.files[0].syntax_errors > 0 { fail Unsupported { at: a.problems[0].start, text: a.problems[0].text.clone() } }
     let tree = convert(a)?
-    tree.new_ternaries = new_ternaries
+    tree.new_ternaries = options.experimental_ternaries
     tree.attach(gather(a)?)
     tree.text = text.clone()
     tree.tokens = std.mem.take(mut a.tokens)
