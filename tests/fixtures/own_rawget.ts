@@ -1,5 +1,4 @@
-// The Luau asks `rawget` whether the `next` of an iterator of the program's own is a method, so a variable of that name goes by
-// another one.
+// The Luau asks `rawget` whether the `next` of an iterator is a method, so a variable of that name goes by another one.
 const rawget = "mine";
 const bag = {
 	[Symbol.iterator]() {
@@ -13,5 +12,8 @@ const bag = {
 		return steps;
 	},
 };
-const [first, second] = bag;
-print(rawget, first, second);
+function* each(from: Iterable<number>) {
+	yield* from;
+}
+const given = each(bag);
+print(rawget, given.next().value, given.next().value, given.next().done);
