@@ -15,7 +15,7 @@ local function make(host: any)
 	local function check(name: string)
 		if not visits then
 			error(
-				`{name} does not work in Roblox Studio, where a script cannot make a player. Take \`// @test-environment\` out of the file, or run it without \`--roblox\``,
+				`{name} does not work in Roblox Studio, where a script cannot make a player. To run this file without Studio, take \`// @test-environment\` out of it`,
 				0
 			)
 		end
