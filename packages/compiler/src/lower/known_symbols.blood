@@ -1,0 +1,74 @@
+namespace lower
+
+// Luau has no `Symbol`. The two of the library that TypeScript goes through things by are strings: they are the same in every
+// file, package and copy of the runtime library, and need no import.
+
+pub const ITERATOR_KEY: str = "@@iterator"
+pub const ASYNC_ITERATOR_KEY: str = "@@asyncIterator"
+
+/// The string for `id`, when it is `Symbol.iterator` or `Symbol.asyncIterator`.
+pub fn Lower.known_symbol(l: Lower, a: syntax.Ast, id: u32) -> Option<luau.Expr> {
+    let .Member { object, .. } | .Index { object, .. } = a.nodes[id].data else { return .None }
+    if !(a.nodes[a.skip_down(object)].data is .Ident(_)) { return .None }
+    if a.nodes[id].data is .Index { index, .. } && !(a.nodes[a.skip_down(index)].data is .Str(_)) { return .None }
+    if !l.c.is_lib_type(l.type_of(a, object), ["SymbolConstructor"]) { return .None }
+    let ty = l.type_of(a, id)
+    let .UniqueSym { name, .. } = l.c.t.kinds[ty] else { return .None }
+    if !l.c.t.well_known.contains(ty) { return .None }
+    match name {
+        "iterator" => .Some(luau.string(ITERATOR_KEY))
+        "asyncIterator" => .Some(luau.string(ASYNC_ITERATOR_KEY))
+        _ => .None
+    }
+}
+
+// ---- Asking for it without a call ----
+
+const HIDDEN_ITERATOR: str = "Luau has no `[Symbol.iterator]` on a list, a set, a map, a string or a generator, so asking for it would not answer as in JavaScript.\nSuggestion: Call it, `x[Symbol.iterator]()`, or ask only a class or an object of your own for it."
+
+/// Reports at `node` that the key `by`, of type `key`, asks a value of type `ty` for its `[Symbol.iterator]`, when the value may be
+/// one of the library's. Answers whether it did. A call of it is written in another way: see `library_iterator`.
+pub fn Lower.refuse_hidden_iterator(mut l: Lower, a: syntax.Ast, node: u32, by: u32, key: u32, ty: u32) -> bool {
+    if !(l.may_be_iterator_key(key) || l.names_iterator_key(a, by)) || !l.may_hide_library_iterator(a, ty) { return false }
+    l.report(node, HIDDEN_ITERATOR)
+    true
+}
+
+priv fn Lower.may_be_iterator_key(l: Lower, key: u32) -> bool {
+    for part in l.c.t.parts(key) {
+        if l.c.t.kinds[part] is .UniqueSym { name, .. } && name == "iterator" && l.c.t.well_known.contains(part) { return true }
+    }
+    false
+}
+
+/// Whether `by` is a name that was declared as `Symbol.iterator`: the type of such a name says only `symbol`.
+priv fn Lower.names_iterator_key(mut l: Lower, a: syntax.Ast, by: u32) -> bool {
+    let at = a.skip_down(by)
+    // One name for another, as far as anybody would write it.
+    for _ in 0..8 {
+        if !(a.nodes[at].data is .Ident(_)) { return false }
+        let sym = l.c.b.uses.lookup(at) ?? l.c.b.of[at]
+        if sym == check.NO_SYM { return false }
+        let .Decl { init: .Some(init), .. } = a.nodes[l.c.b.syms[sym].decls[0]].data else { return false }
+        at = a.skip_down(init)
+        if l.may_be_iterator_key(l.type_of(a, at)) { return true }
+    }
+    false
+}
+
+/// Whether a list, a set, a map, a string, an `IterableFunction` or a generator may stand behind `ty`. A class or an object literal is
+/// what its type says.
+priv fn Lower.may_hide_library_iterator(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    if l.c.t.is_any(ty) || ty == check.UNKNOWN { return true }
+    for part in l.bounded_parts(l.c.non_null(ty)) {
+        if part == check.ANY || part == check.UNKNOWN || l.c.t.kinds[part] is .Param { .. } { return true }
+        if l.known_source(part) is .Some(_) || l.has_library_iterator(a, part) { return true }
+        if l.is_made(a, part) { continue }
+        if l.iterator_giver(a, part) is .Some(_) || l.c.takes_generator(a, part, false) { return true }
+        let list = l.c.array_of(check.ANY)
+        let set = l.c.t.reference(l.c.b.lib_type("Set"), "Set", [check.ANY])
+        let map = l.c.t.reference(l.c.b.lib_type("Map"), "Map", [check.ANY, check.ANY])
+        if l.c.assignable(a, list, part) || l.c.assignable(a, set, part) || l.c.assignable(a, map, part) { return true }
+    }
+    false
+}

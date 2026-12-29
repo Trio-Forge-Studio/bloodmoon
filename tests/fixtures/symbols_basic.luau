@@ -46,9 +46,9 @@ print(tag)
 local y = tag
 print(y)
 print(nm.v)
-print(Symbol, Symbol.iterator)
+print(Symbol, "@@iterator")
 local own = {
-	[Symbol.iterator] = 1,
+	["@@iterator"] = 1,
 	[loose] = 2,
 }
 print(own)

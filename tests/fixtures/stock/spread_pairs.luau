@@ -148,8 +148,10 @@ local counted = (function(_, before)
 	at += 1
 	return if at <= 2 then at else nil, before
 end)
+-- Only JavaScript needs an iterator for it. Luau has no `Symbol`, and the key is taken as a string so that the line stays stock's.
 if Symbol then
-	counted[Symbol.iterator] = function()
+	local key = Symbol.iterator
+	counted[key] = function()
 		return TS.generator(function()
 			coroutine.yield({ counted() })
 			coroutine.yield({ counted() })

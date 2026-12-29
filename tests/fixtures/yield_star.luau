@@ -31,56 +31,33 @@ local function all(from)
 	return table.concat(texts, " ")
 end
 show("a list", function()
-	local list = { 3, 1, 2 }
 	return all((function()
 		return TS.generator(function()
-			local _next = list.next
-			local _currentInput
-			while true do
-				local _result = _next(_currentInput)
-				if _result.done then
-					break
-				end
-				_currentInput = coroutine.yield(_result.value)
+			for _, _v in { 3, 1, 2 } do
+				coroutine.yield(_v)
 			end
 			return "of list"
 		end)
 	end)())
 end)
 show("an empty list", function()
-	local none = {}
 	return all((function()
 		return TS.generator(function()
 			coroutine.yield("first")
-			local _next = none.next
-			local _currentInput
-			while true do
-				local _result = _next(_currentInput)
-				if _result.done then
-					break
-				end
-				_currentInput = coroutine.yield(_result.value)
+			for _, _v in {} do
+				coroutine.yield(_v)
 			end
 			coroutine.yield("last")
 		end)
 	end)())
 end)
 show("the value of one", function()
-	local list = { "a" }
 	return all((function()
 		return TS.generator(function()
-			local _next = list.next
-			local _currentInput
-			local _returnValue
-			while true do
-				local _result = _next(_currentInput)
-				if _result.done then
-					_returnValue = _result.value
-					break
-				end
-				_currentInput = coroutine.yield(_result.value)
+			for _, _v in { "a" } do
+				coroutine.yield(_v)
 			end
-			local none = _returnValue
+			local none = nil
 			return none == nil
 		end)
 	end)())
@@ -89,70 +66,44 @@ show("a list that grows", function()
 	local list = { 1 }
 	return all((function()
 		return TS.generator(function()
-			local _next = list.next
-			local _currentInput
-			while true do
-				local _result = _next(_currentInput)
-				if _result.done then
-					break
-				end
-				_currentInput = coroutine.yield(_result.value)
+			for _, _v in list do
+				coroutine.yield(_v)
 			end
 		end)
 	end)()) .. ", " .. all((function()
 		return TS.generator(function()
 			for _, n in { 5, 6 } do
 				table.insert(list, n)
-				local _next = list.next
-				local _currentInput
-				while true do
-					local _result = _next(_currentInput)
-					if _result.done then
-						break
-					end
-					_currentInput = coroutine.yield(_result.value)
+				for _1, _v in list do
+					coroutine.yield(_v)
 				end
 			end
 		end)
 	end)())
 end)
 show("a set", function()
-	local set = {
-		only = true,
-	}
 	return all((function()
 		return TS.generator(function()
-			local _next = set.next
-			local _currentInput
-			while true do
-				local _result = _next(_currentInput)
-				if _result.done then
-					break
-				end
-				_currentInput = coroutine.yield(_result.value)
+			for _v in {
+				only = true,
+			} do
+				coroutine.yield(_v)
 			end
 		end)
 	end)())
 end)
 show("a map", function()
-	local map = {
-		key = 7,
-	}
-	local function entries()
-		return TS.generator(function()
-			local _next = map.next
-			local _currentInput
-			while true do
-				local _result = _next(_currentInput)
-				if _result.done then
-					break
-				end
-				_currentInput = coroutine.yield(_result.value)
-			end
-		end)
-	end
 	return all((function()
 		return TS.generator(function()
+			local function entries()
+				return TS.generator(function()
+					for _k, _v in {
+						key = 7,
+					} do
+						coroutine.yield({ _k, _v })
+					end
+				end)
+			end
 			for _result in entries().next do
 				if _result.done then
 					break
@@ -166,33 +117,19 @@ show("a map", function()
 	end)())
 end)
 show("a string", function()
-	local text = "aéz"
 	return all((function()
 		return TS.generator(function()
-			local _next = text.next
-			local _currentInput
-			while true do
-				local _result = _next(_currentInput)
-				if _result.done then
-					break
-				end
-				_currentInput = coroutine.yield(_result.value)
+			for _char in string.gmatch("aéz", utf8.charpattern) do
+				coroutine.yield(_char)
 			end
 		end)
 	end)())
 end)
 show("an empty string", function()
-	local text = ""
 	return all((function()
 		return TS.generator(function()
-			local _next = text.next
-			local _currentInput
-			while true do
-				local _result = _next(_currentInput)
-				if _result.done then
-					break
-				end
-				_currentInput = coroutine.yield(_result.value)
+			for _char in string.gmatch("", utf8.charpattern) do
+				coroutine.yield(_char)
 			end
 		end)
 	end)())
@@ -200,14 +137,8 @@ end)
 show("a function that is gone through", function()
 	return all((function()
 		return TS.generator(function()
-			local _next = calls.next
-			local _currentInput
-			while true do
-				local _result = _next(_currentInput)
-				if _result.done then
-					break
-				end
-				_currentInput = coroutine.yield(_result.value)
+			for _result in calls do
+				coroutine.yield(_result)
 			end
 		end)
 	end)())
@@ -217,14 +148,13 @@ show("one that gives several values", function()
 		return TS.generator(function()
 			local function each()
 				return TS.generator(function()
-					local _next = pairsOf.next
-					local _currentInput
+					local _iterFunc = pairsOf
 					while true do
-						local _result = _next(_currentInput)
-						if _result.done then
+						local _results = { _iterFunc() }
+						if _results[1] == nil then
 							break
 						end
-						_currentInput = coroutine.yield(_result.value)
+						coroutine.yield(_results)
 					end
 				end)
 			end
@@ -282,7 +212,7 @@ show("an iterator of its own", function()
 		function Bag:constructor(items)
 			self.items = items
 		end
-		Bag[Symbol.iterator] = function(self)
+		Bag["@@iterator"] = function(self)
 			return TS.generator(function()
 				for _, item in self.items do
 					coroutine.yield(item)
@@ -293,7 +223,8 @@ show("an iterator of its own", function()
 	end
 	return all((function()
 		return TS.generator(function()
-			local _next = Bag.new({ "x", "y" }).next
+			local _iterable = Bag.new({ "x", "y" })
+			local _next = _iterable["@@iterator"](_iterable).next
 			local _currentInput
 			local _returnValue
 			while true do
@@ -324,7 +255,7 @@ show("one from a base, two levels up", function()
 		function First:constructor(name)
 			self.name = name
 		end
-		First[Symbol.iterator] = function(self)
+		First["@@iterator"] = function(self)
 			return TS.generator(function()
 				coroutine.yield(self.name)
 				return "done"
@@ -369,7 +300,8 @@ show("one from a base, two levels up", function()
 	end
 	return all((function()
 		return TS.generator(function()
-			local _next = Third.new("third").next
+			local _iterable = Third.new("third")
+			local _next = _iterable["@@iterator"](_iterable).next
 			local _currentInput
 			local _returnValue
 			while true do
@@ -399,7 +331,7 @@ show("one in place of the base's", function()
 		end
 		function Base:constructor()
 		end
-		Base[Symbol.iterator] = function(self)
+		Base["@@iterator"] = function(self)
 			return TS.generator(function()
 				coroutine.yield("base")
 				return "of base"
@@ -423,10 +355,10 @@ show("one in place of the base's", function()
 		function Own:constructor(...)
 			super.constructor(self, ...)
 		end
-		Own[Symbol.iterator] = function(self)
+		Own["@@iterator"] = function(self)
 			return TS.generator(function()
 				coroutine.yield("own")
-				local _next = super[Symbol.iterator](self).next
+				local _next = super["@@iterator"](self).next
 				local _currentInput
 				local _returnValue
 				while true do
@@ -443,7 +375,13 @@ show("one in place of the base's", function()
 	end
 	return all((function()
 		return TS.generator(function()
-			local _next = Own.new().next
+			local _iterable = Own.new()
+			local _own = _iterable["@@iterator"]
+			local _iterator = _iterable
+			if _own then
+				_iterator = _own(_iterable)
+			end
+			local _next = _iterator.next
 			local _currentInput
 			local _returnValue
 			while true do
@@ -458,7 +396,13 @@ show("one in place of the base's", function()
 		end)
 	end)()) .. ", " .. all((function()
 		return TS.generator(function()
-			local _next = Base.new().next
+			local _iterable = Base.new()
+			local _own = _iterable["@@iterator"]
+			local _iterator = _iterable
+			if _own then
+				_iterator = _own(_iterable)
+			end
+			local _next = _iterator.next
 			local _currentInput
 			local _returnValue
 			while true do
@@ -500,17 +444,19 @@ show("one whose `next` is a method", function()
 				value = self.at,
 			}
 		end
-		Count[Symbol.iterator] = function(self)
+		Count["@@iterator"] = function(self)
 			return self
 		end
 	end
 	return all((function()
 		return TS.generator(function()
-			local _next = Count.new(3).next
+			local _iterable = Count.new(3)
+			local _iterator = _iterable["@@iterator"](_iterable)
+			local _next = _iterator.next
 			local _currentInput
 			local _returnValue
 			while true do
-				local _result = _next(_currentInput)
+				local _result = _next(_iterator, _currentInput)
 				if _result.done then
 					_returnValue = _result.value
 					break
@@ -520,6 +466,110 @@ show("one whose `next` is a method", function()
 			return _returnValue
 		end)
 	end)())
+end)
+show("a pattern of one", function()
+	local Count
+	do
+		Count = setmetatable({}, {
+			__tostring = function()
+				return "Count"
+			end,
+		})
+		Count.__index = Count
+		function Count.new(...)
+			local self = setmetatable({}, Count)
+			return self:constructor(...) or self
+		end
+		function Count:constructor()
+			self.at = 0
+		end
+		function Count:next()
+			self.at += 1
+			return if self.at > 3 then {
+				done = true,
+				value = nil,
+			} else {
+				done = false,
+				value = self.at,
+			}
+		end
+		Count["@@iterator"] = function(self)
+			return self
+		end
+	end
+	local Twice
+	do
+		Twice = setmetatable({}, {
+			__tostring = function()
+				return "Twice"
+			end,
+		})
+		Twice.__index = Twice
+		function Twice.new(...)
+			local self = setmetatable({}, Twice)
+			return self:constructor(...) or self
+		end
+		function Twice:constructor()
+		end
+		function Twice:next()
+			return {
+				done = false,
+				value = 0,
+			}
+		end
+		Twice["@@iterator"] = function(self)
+			local count = Count.new()
+			count:next()
+			return count
+		end
+	end
+	local _binding = Count.new()
+	local _iterator = _binding["@@iterator"](_binding)
+	local _next = _iterator.next
+	local _result = _next(_iterator)
+	local _done = _result.done
+	local first = if _done then nil else _result.value
+	if not _done then
+		local _result_1 = _next(_iterator)
+		_done = _result_1.done
+	end
+	local _value
+	if not _done then
+		local _result_1 = _next(_iterator)
+		_done = _result_1.done
+		_value = if _done then nil else _result_1.value
+	end
+	local third = _value
+	local _value_1
+	if not _done then
+		local _result_1 = _next(_iterator)
+		_done = _result_1.done
+		_value_1 = if _done then nil else _result_1.value
+	end
+	local fourth = _value_1
+	if fourth == nil then
+		fourth = "none"
+	end
+	local _binding_1 = Twice.new()
+	local _iterator_1 = _binding_1["@@iterator"](_binding_1)
+	local _next_1 = _iterator_1.next
+	local _result_1 = _next_1(_iterator_1)
+	local _done_1 = _result_1.done
+	local second = if _done_1 then nil else _result_1.value
+	local _rest = {}
+	if not _done_1 then
+		local _length = 0
+		while true do
+			local _result_2 = _next_1(_iterator_1)
+			if _result_2.done then
+				break
+			end
+			_length += 1
+			_rest[_length] = _result_2.value
+		end
+	end
+	local rest = _rest
+	return `{first} {third} {fourth} {second} {table.concat(rest, " ")}`
 end)
 show("one whose `next` is sent values", function()
 	local Echo
@@ -549,17 +599,19 @@ show("one whose `next` is sent values", function()
 				value = #self.said,
 			}
 		end
-		Echo[Symbol.iterator] = function(self)
+		Echo["@@iterator"] = function(self)
 			return self
 		end
 	end
 	local outer = (function()
 		return TS.generator(function()
-			local _next = Echo.new().next
+			local _iterable = Echo.new()
+			local _iterator = _iterable["@@iterator"](_iterable)
+			local _next = _iterator.next
 			local _currentInput
 			local _returnValue
 			while true do
-				local _result = _next(_currentInput)
+				local _result = _next(_iterator, _currentInput)
 				if _result.done then
 					_returnValue = _result.value
 					break
@@ -575,7 +627,7 @@ show("one whose `next` is sent values", function()
 end)
 show("one that never ends", function()
 	local forever = {
-		[Symbol.iterator] = function(self)
+		["@@iterator"] = function(self)
 			return TS.generator(function()
 				do
 					local n = 1
@@ -594,7 +646,12 @@ show("one that never ends", function()
 	}
 	return all((function()
 		return TS.generator(function()
-			local _next = forever.next
+			local _own = forever["@@iterator"]
+			local _iterator = forever
+			if _own then
+				_iterator = _own(forever)
+			end
+			local _next = _iterator.next
 			local _currentInput
 			while true do
 				local _result = _next(_currentInput)
@@ -609,10 +666,16 @@ end)
 show("an `Iterable`", function()
 	local function each(from)
 		return TS.generator(function()
-			local _next = from.next
+			local _own = from["@@iterator"]
+			local _iterator = from
+			if _own then
+				_iterator = _own(from)
+			end
+			local _next = _iterator.next
+			local _isMethod = rawget(_iterator, "next") == nil or next(_iterator, next(_iterator)) ~= nil
 			local _currentInput
 			while true do
-				local _result = _next(_currentInput)
+				local _result = if _isMethod then _next(_iterator, _currentInput) else _next(_currentInput)
 				if _result.done then
 					break
 				end
@@ -634,7 +697,7 @@ show("an `Iterable`", function()
 		end
 		function Pair:constructor()
 		end
-		Pair[Symbol.iterator] = function(self)
+		Pair["@@iterator"] = function(self)
 			return TS.generator(function()
 				coroutine.yield("l")
 				coroutine.yield("r")
@@ -647,6 +710,71 @@ show("an `Iterable`", function()
 		end)
 	end
 	return all(each(Pair.new())) .. ", " .. all(each(made()))
+end)
+show("a type with nothing but an iterator", function()
+	local Two
+	do
+		Two = setmetatable({}, {
+			__tostring = function()
+				return "Two"
+			end,
+		})
+		Two.__index = Two
+		function Two.new(...)
+			local self = setmetatable({}, Two)
+			return self:constructor(...) or self
+		end
+		function Two:constructor(name)
+			self.name = name
+			self.at = 0
+		end
+		function Two:next()
+			self.at += 1
+			return if self.at > 2 then {
+				done = true,
+				value = self.at,
+			} else {
+				done = false,
+				value = self.name .. tostring(self.at),
+			}
+		end
+		Two["@@iterator"] = function(self)
+			return self
+		end
+	end
+	local function made()
+		return TS.generator(function()
+			coroutine.yield("m")
+			return 7
+		end)
+	end
+	local ends = {}
+	local function each(from)
+		return TS.generator(function()
+			local _own = from["@@iterator"]
+			local _iterator = from
+			if _own then
+				_iterator = _own(from)
+			end
+			local _next = _iterator.next
+			local _currentInput
+			local _returnValue
+			while true do
+				local _result = if _own then _next(_iterator, _currentInput) else _next(_currentInput)
+				if _result.done then
+					_returnValue = _result.value
+					break
+				end
+				_currentInput = coroutine.yield(_result.value)
+			end
+			table.insert(ends, _returnValue)
+		end)
+	end
+	return table.concat({ all(each(Two.new("t"))), all(each(made())), all(each({
+		["@@iterator"] = function(self)
+			return Two.new("o")
+		end,
+	})), table.concat(ends, " ") }, ", ")
 end)
 show("one of two", function()
 	local Left
@@ -664,7 +792,7 @@ show("one of two", function()
 		function Left:constructor()
 			self.left = 1
 		end
-		Left[Symbol.iterator] = function(self)
+		Left["@@iterator"] = function(self)
 			return TS.generator(function()
 				coroutine.yield("left")
 			end)
@@ -685,7 +813,7 @@ show("one of two", function()
 		function Right:constructor()
 			self.right = 1
 		end
-		Right[Symbol.iterator] = function(self)
+		Right["@@iterator"] = function(self)
 			return TS.generator(function()
 				coroutine.yield("right")
 			end)
@@ -698,7 +826,7 @@ show("one of two", function()
 	end
 	local function each(from)
 		return TS.generator(function()
-			local _next = from.next
+			local _next = from["@@iterator"](from).next
 			local _currentInput
 			while true do
 				local _result = _next(_currentInput)
@@ -711,7 +839,12 @@ show("one of two", function()
 	end
 	local function any(from)
 		return TS.generator(function()
-			local _next = from.next
+			local _own = from["@@iterator"]
+			local _iterator = from
+			if _own then
+				_iterator = _own(from)
+			end
+			local _next = _iterator.next
 			local _currentInput
 			while true do
 				local _result = _next(_currentInput)
@@ -740,7 +873,7 @@ show("a type parameter", function()
 		function Named:constructor(name)
 			self.name = name
 		end
-		Named[Symbol.iterator] = function(self)
+		Named["@@iterator"] = function(self)
 			return TS.generator(function()
 				coroutine.yield(self.name)
 			end)
@@ -748,7 +881,7 @@ show("a type parameter", function()
 	end
 	local function each(from, list)
 		return TS.generator(function()
-			local _next = from.next
+			local _next = from["@@iterator"](from).next
 			local _currentInput
 			while true do
 				local _result = _next(_currentInput)
@@ -757,14 +890,8 @@ show("a type parameter", function()
 				end
 				_currentInput = coroutine.yield(_result.value)
 			end
-			local _next_1 = list.next
-			local _currentInput_1
-			while true do
-				local _result = _next_1(_currentInput_1)
-				if _result.done then
-					break
-				end
-				_currentInput_1 = coroutine.yield(_result.value)
+			for _, _v in list do
+				coroutine.yield(_v)
 			end
 		end)
 	end
@@ -785,25 +912,53 @@ show("asked by hand", function()
 		end
 		function Once:constructor()
 		end
-		Once[Symbol.iterator] = function(self)
+		Once["@@iterator"] = function(self)
 			return TS.generator(function()
 				coroutine.yield("by hand")
 			end)
 		end
 	end
-	local _self = Once.new()
-	local from = _self[Symbol.iterator](_self)
-	local key = Symbol.iterator
+	local _iterable = Once.new()
+	local _own = _iterable["@@iterator"]
+	local _iterator = _iterable
+	if _own then
+		_iterator = _own(_iterable)
+	end
+	local from = _iterator
+	local key = "@@iterator"
 	local _exp = from.next().value
 	local _exp_1 = from.next().done
-	local _self_1 = Once.new()
-	return `{_exp} {_exp_1} {_self_1[key](_self_1).next().value}`
+	local _self = Once.new()
+	return `{_exp} {_exp_1} {_self[key](_self).next().value}`
 end)
 show("the other symbol", function()
 	local held = {
-		[Symbol.asyncIterator] = 1,
-		[Symbol.iterator] = 2,
+		["@@asyncIterator"] = 1,
+		["@@iterator"] = 2,
 	}
-	return held[Symbol.asyncIterator] * 10 + held[Symbol.iterator]
+	return held["@@asyncIterator"] * 10 + held["@@iterator"]
+end)
+-- Behind the type `Iterable` nothing says what a table is: a list, a set or a map.
+show("a list behind the type `Iterable`", function()
+	local function each(from)
+		return TS.generator(function()
+			local _own = from["@@iterator"]
+			local _iterator = from
+			if _own then
+				_iterator = _own(from)
+			end
+			local _next = _iterator.next
+			local _isMethod = rawget(_iterator, "next") == nil or next(_iterator, next(_iterator)) ~= nil
+			local _currentInput
+			while true do
+				local _result = if _isMethod then _next(_iterator, _currentInput) else _next(_currentInput)
+				if _result.done then
+					break
+				end
+				_currentInput = coroutine.yield(_result.value)
+			end
+		end)
+	end
+	return all(each({ 1, 2 }))
 end)
 return nil

@@ -248,6 +248,7 @@ const wantedOf = f => {
 /// What stays different and is not planned, and why. It is counted apart, not as wrong.
 const ON_PURPOSE = [
 	[/compiler-transformer-invalidSource\/[3-6]\.tsx$/, "not planned: it only compiles under `@ts-nocheck`, which roblox-ts and Bloodmoon refuse in a project"],
+	[/^diagnostics\/noUnsupportedIteration\.[34]\.ts$/, "taken: `for...of` and `[...x]` go over an iterator, as iterators_loops.ts shows"],
 ];
 const own = ownOf("conformance");
 const judge = f => {
