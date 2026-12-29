@@ -7,4 +7,7 @@ list.sort((a, b) => {
 });
 print(asked.join(" "));
 print(list.join(" "));
+// This function says of each two that both of them come first.
+const [sorted] = pcall(() => [1, 2, 3, 1].sort(() => true));
+print("goes on:", sorted);
 export {};

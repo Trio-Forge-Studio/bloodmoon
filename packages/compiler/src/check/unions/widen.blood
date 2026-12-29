@@ -209,7 +209,7 @@ pub fn Checker.widest_until(mut c: Checker, a: syntax.Ast, ids: Vec<u32>, may_en
     }
     // Of two that cover each other, the first in TypeScript 7's order stays. Mostly none covers another, and then no order is needed.
     let in_order = structured < 2
-    // By member: its value for the property `named`, when that is one value.
+    // By member that was asked: its value for the property `named`, or NEVER when that is not one value.
     let values: Map<u32, u32> = Map.new()
     let named = ""
     let at = parts.len()
@@ -217,6 +217,9 @@ pub fn Checker.widest_until(mut c: Checker, a: syntax.Ast, ids: Vec<u32>, may_en
     let left: u64 = 0
     let gone: u64 = 0
     let ended = false
+    // Which member covered the last one that went. It is still there and is asked first: it is often the same one, as `Instance`
+    // for hundreds of classes. Whichever covers a member, that one goes, so this changes no answer.
+    let last: u32 = NEVER
     while at > 0 {
         if may_end && ends_early(left, gone) {
             ended = true
@@ -231,6 +234,7 @@ pub fn Checker.widest_until(mut c: Checker, a: syntax.Ast, ids: Vec<u32>, may_en
                 parts = if in_order { [p for p in parts if p != source] } else { c.ordered_like(a, whole, parts) }
                 if !in_order { at = parts.len() }
                 in_order = true
+                if last == source { last = NEVER }
             }
             continue
         }
@@ -240,21 +244,25 @@ pub fn Checker.widest_until(mut c: Checker, a: syntax.Ast, ids: Vec<u32>, may_en
             if tag.name != named {
                 named = tag.name.clone()
                 values = Map.new()
-                for p in parts {
-                    if !c.t.is_primitive(p) && c.prop(a, p, named) is .Some(q) && !q.opt && c.t.is_unit(q.ty) { values.insert(p, c.t.regular(q.ty)) }
-                }
             }
         }
-        let covered = for target in parts {
-            if target == source { continue }
-            if own != NEVER && values.lookup(target) is .Some(value) && value != own { continue }
+        let covered = false
+        for i in 0..parts.len() + 1 {
+            let target = if i == 0 { last } else { parts[i - 1] }
+            if target == NEVER || target == source || (i > 0 && target == last) { continue }
+            if own != NEVER {
+                let value = values.lookup(target) ?? c.unit_of(a, target, named, mut values)
+                if value != NEVER && value != own { continue }
+            }
             // What a test left of an `unknown` stays beside a `{}`, which then goes.
             if source == LEFT && c.is_written_empty(a, target) { continue }
             // A class covers another only when that extends it.
             if c.is_class_type(source) && c.is_class_type(target) && !c.extends_type(a, source, target) { continue }
-            if c.related(a, .StrictSub, source, target) { break true }
-        } else {
-            false
+            if c.related(a, .StrictSub, source, target) {
+                covered = true
+                last = target
+                break
+            }
         }
         if !covered {
             left += 1
@@ -267,6 +275,13 @@ pub fn Checker.widest_until(mut c: Checker, a: syntax.Ast, ids: Vec<u32>, may_en
         }
     }
     (c.t.with_names(c.t.union(parts), ids), ended)
+}
+
+/// The one value that `ty` has for the property `name`, or NEVER, which `values` keeps. Only a member that is asked is looked into, as in TypeScript.
+priv fn Checker.unit_of(mut c: Checker, a: syntax.Ast, ty: u32, name: str, mut values: Map<u32, u32>) -> u32 {
+    let value = if !c.t.is_primitive(ty) && c.prop(a, ty, name) is .Some(p) && !p.opt && c.t.is_unit(p.ty) { c.t.regular(p.ty) } else { NEVER }
+    values.insert(ty, value)
+    value
 }
 
 /// `parts`, some or all members of the union `whole`, in TypeScript 7's order.

@@ -10,20 +10,20 @@ local function show(name, f)
 	print(name, given)
 end
 local function later(n)
-	local _exitType, _returns = TS.try(function()
+	local _success, _left, _value = pcall(function()
 		if n < 0 then
 			fails()
 		end
-		return TS.TRY_RETURN, table.pack(function()
+		return true, function()
 			return n
-		end)
-	end, function()
-		return TS.TRY_RETURN, table.pack(function()
-			return -1
-		end)
+		end
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success then
+		return function()
+			return -1
+		end
+	elseif _left then
+		return _value
 	end
 end
 show("try", function()
@@ -33,20 +33,21 @@ show("its catch", function()
 	return later(-2)
 end)
 local function caught(n)
-	local _exitType, _returns = TS.try(function()
+	local _success, _left, _value = pcall(function()
 		if n > 1 then
 			fails()
 		end
-		return TS.TRY_RETURN, table.pack(function()
+		return true, function()
 			return n
-		end)
-	end, function(e)
-		return TS.TRY_RETURN, table.pack(function()
-			return `{n} {e}`
-		end)
+		end
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success then
+		local e = _left
+		return function()
+			return `{n} {e}`
+		end
+	elseif _left then
+		return _value
 	end
 end
 show("no catch", function()
@@ -56,19 +57,20 @@ show("catch", function()
 	return caught(2)
 end)
 local function last(wins)
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(function()
+	local _success, _left, _value = pcall(function()
+		return true, function()
 			return "try"
-		end)
-	end, nil, function()
-		if wins then
-			return TS.TRY_RETURN, table.pack(function()
-				return "finally"
-			end)
 		end
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if wins then
+		return function()
+			return "finally"
+		end
+	end
+	if not _success then
+		error(_left, 0)
+	elseif _left then
+		return _value
 	end
 end
 show("finally", function()
@@ -78,137 +80,138 @@ show("not finally", function()
 	return last(false)
 end)
 show("before finally", function()
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(function()
+	local _success, _left, _value = pcall(function()
+		return true, function()
 			return "kept"
-		end)
-	end, nil, function()
-		print("cleaned")
+		end
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	print("cleaned")
+	if not _success then
+		error(_left, 0)
+	elseif _left then
+		return _value
 	end
 end)
 show("function", function()
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(function()
+	local _success, _left, _value = pcall(function()
+		return true, function()
 			return num()
-		end)
-	end, function() end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+		end
+	end)
+	if _success and _left then
+		return _value
 	end
 	return "after"
 end)
 show("arguments", function()
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(function(a, ...)
+	local _success, _left, _value = pcall(function()
+		return true, function(a, ...)
 			if a == nil then
 				a = 1
 			end
 			local rest = { ... }
 			return a + #rest
-		end)
-	end, function() end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+		end
+	end)
+	if _success and _left then
+		return _value
 	end
 end)
 show("parentheses", function()
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(function()
+	local _success, _left, _value = pcall(function()
+		return true, function()
 			return 3
-		end)
-	end, function() end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+		end
+	end)
+	if _success and _left then
+		return _value
 	end
 end)
 show("as", function()
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(function()
+	local _success, _left, _value = pcall(function()
+		return true, function()
 			return 4
-		end)
-	end, function() end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+		end
+	end)
+	if _success and _left then
+		return _value
 	end
 end)
 show("satisfies", function()
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(function()
+	local _success, _left, _value = pcall(function()
+		return true, function()
 			return 5
-		end)
-	end, function() end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+		end
+	end)
+	if _success and _left then
+		return _value
 	end
 end)
 show("not null", function()
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(function()
+	local _success, _left, _value = pcall(function()
+		return true, function()
 			return 6
-		end)
-	end, function() end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+		end
+	end)
+	if _success and _left then
+		return _value
 	end
 end)
 show("one of two", function()
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(if num() > 100 then function()
+	local _success, _left, _value = pcall(function()
+		return true, if num() > 100 then function()
 			return 7
 		end else function()
 			return 8
-		end)
-	end, function() end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+		end
+	end)
+	if _success and _left then
+		return _value
 	end
 end)
 show("in an object", function()
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(({
+	local _success, _left, _value = pcall(function()
+		return true, ({
 			f = function()
 				return 9
 			end,
-		}).f)
-	end, function() end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+		}).f
+	end)
+	if _success and _left then
+		return _value
 	end
 end)
 -- The `return` belongs to the inner function, which is in no `try`.
 show("inside", function()
-	TS.try(function()
+	pcall(function()
 		local inner = function()
 			return function()
 				return 10
 			end
 		end
 		print(inner()())
-	end, function() end)
+	end)
 	return "after"
 end)
 -- Here both are in one.
 local function twice(inner)
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(function()
-			local _exitType_1, _returns_1 = TS.try(function()
+	local _success, _left, _value = pcall(function()
+		return true, function()
+			local _success_1, _left_1, _value_1 = pcall(function()
 				if inner then
-					return TS.TRY_RETURN, table.pack(function()
+					return true, function()
 						return 11
-					end)
+					end
 				end
-			end, function() end)
-			if _exitType_1 then
-				return unpack(_returns_1, 1, _returns_1.n)
+			end)
+			if _success_1 and _left_1 then
+				return _value_1
 			end
 			return "after the inner one"
-		end)
-	end, function() end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+		end
+	end)
+	if _success and _left then
+		return _value
 	end
 end
 show("twice", function()
@@ -218,52 +221,53 @@ show("once", function()
 	return twice(false)
 end)
 show("nested", function()
-	local _exitType, _returns = TS.try(function()
-		local _exitType_1, _returns_1 = TS.try(function()
-			fails()
-		end, function()
-			return TS.TRY_RETURN, table.pack(function()
-				return 12
-			end)
+	local _success, _left, _value = pcall(function()
+		local _success_1 = pcall(function()
+			if num() > 0 then
+				fails()
+			end
 		end)
-		if _exitType_1 then
-			return _exitType_1, _returns_1
+		if not _success_1 then
+			return true, function()
+				return 12
+			end
 		end
 		print("not here")
-	end, nil, function()
-		print("outer")
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	print("outer")
+	if not _success then
+		error(_left, 0)
+	elseif _left then
+		return _value
 	end
 	return "after"
 end)
 -- Beside a `break` and a `continue`, which ask for something else.
 local function find(wanted)
 	for _, x in { 1, 2, 3, 4 } do
-		local _exitType, _returns = TS.try(function()
+		local _success, _left, _value = pcall(function()
 			if wanted < 0 then
 				fails()
 			end
 			if x < wanted then
-				return TS.TRY_CONTINUE
+				return "continue"
 			end
 			if x > 3 then
-				return TS.TRY_BREAK
+				return "break"
 			end
-			return TS.TRY_RETURN, table.pack(function()
+			return "return", function()
 				return x
-			end)
-		end, function()
-			return TS.TRY_RETURN, table.pack(function()
-				return 0
-			end)
+			end
 		end)
-		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns, 1, _returns.n)
-		elseif _exitType == TS.TRY_BREAK then
+		if not _success then
+			return function()
+				return 0
+			end
+		elseif _left == "return" then
+			return _value
+		elseif _left == "break" then
 			break
-		elseif _exitType then
+		elseif _left then
 			continue
 		end
 	end
@@ -285,21 +289,23 @@ show("failed", function()
 end)
 show("while", function()
 	while true do
-		local _exitType, _returns = TS.try(function()
+		local _success, _left, _value = pcall(function()
 			local _exp = num() > 0
 			repeat
 				if _exp == true then
-					return TS.TRY_RETURN, table.pack(function()
+					return "return", function()
 						return 13
-					end)
+					end
 				end
 			until true
-			return TS.TRY_BREAK
-		end, function() end)
-		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns, 1, _returns.n)
-		elseif _exitType then
-			break
+			return "break"
+		end)
+		if _success then
+			if _left == "return" then
+				return _value
+			elseif _left then
+				break
+			end
 		end
 	end
 	return "after"
@@ -320,30 +326,30 @@ do
 		self.n = n
 	end
 	function Maker:make()
-		local _exitType, _returns = TS.try(function()
+		local _success, _left, _value = pcall(function()
 			if self.n < 0 then
 				fails()
 			end
-			return TS.TRY_RETURN, table.pack(function()
+			return true, function()
 				return self.n
-			end)
-		end, function()
-			return TS.TRY_RETURN, table.pack(function()
-				return 0
-			end)
+			end
 		end)
-		if _exitType then
-			return unpack(_returns, 1, _returns.n)
+		if not _success then
+			return function()
+				return 0
+			end
+		elseif _left then
+			return _value
 		end
 	end
 	function Maker:of(n)
-		local _exitType, _returns = TS.try(function()
-			return TS.TRY_RETURN, table.pack(function()
+		local _success, _left, _value = pcall(function()
+			return true, function()
 				return Maker.new(n):make()()
-			end)
-		end, function() end)
-		if _exitType then
-			return unpack(_returns, 1, _returns.n)
+			end
+		end)
+		if _success and _left then
+			return _value
 		end
 	end
 end
@@ -358,21 +364,21 @@ show("static", function()
 end)
 local function each(n)
 	return TS.generator(function()
-		local _exitType, _returns = TS.try(function()
+		local _success, _left, _value = pcall(function()
 			coroutine.yield(16)
 			if n < 0 then
 				fails()
 			end
-			return TS.TRY_RETURN, table.pack(function()
+			return true, function()
 				return 17
-			end)
-		end, function()
-			return TS.TRY_RETURN, table.pack(function()
-				return 0
-			end)
+			end
 		end)
-		if _exitType then
-			return unpack(_returns, 1, _returns.n)
+		if not _success then
+			return function()
+				return 0
+			end
+		elseif _left then
+			return _value
 		end
 	end)
 end
@@ -384,18 +390,18 @@ for _, n in { 1, -1 } do
 	end)
 end
 local function pick(first)
-	local _exitType, _returns = TS.try(function()
+	local _success, _left, _value = pcall(function()
 		if first then
-			return TS.TRY_RETURN, table.pack(function()
+			return true, function()
 				return 18
-			end)
+			end
 		end
-		return TS.TRY_RETURN, table.pack(19)
-	end, function()
-		return TS.TRY_RETURN, table.pack(nil)
+		return true, 19
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success then
+		return nil
+	elseif _left then
+		return _value
 	end
 end
 show("one of the two", function()
@@ -406,19 +412,20 @@ show("the other", function()
 end)
 -- A function in parentheses, and a class.
 local function kinds(flag, broken)
-	local _exitType, _returns = TS.try(function()
+	local _success, _left, _value = pcall(function()
 		if broken then
 			fails()
 		end
 		if flag then
-			return TS.TRY_RETURN, table.pack(function()
+			return true, function()
 				return flag
-			end)
+			end
 		end
-		return TS.TRY_RETURN, table.pack(function()
+		return true, function()
 			return "not"
-		end)
-	end, function()
+		end
+	end)
+	if not _success then
 		local _class
 		do
 			_class = setmetatable({}, {
@@ -435,10 +442,9 @@ local function kinds(flag, broken)
 				self.value = 1
 			end
 		end
-		return TS.TRY_RETURN, table.pack(_class)
-	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+		return _class
+	elseif _left then
+		return _value
 	end
 end
 show("flag", function()
@@ -449,20 +455,20 @@ show("no flag", function()
 end)
 print("class", (kinds(true, true)).new().value)
 local waits = TS.async(function(n)
-	local _exitType, _returns = TS.try(function()
+	local _success, _left, _value = pcall(function()
 		if n < 0 then
 			fails()
 		end
-		return TS.TRY_RETURN, table.pack(function()
+		return true, function()
 			return 20
-		end)
-	end, function()
-		return TS.TRY_RETURN, table.pack(function()
-			return 0
-		end)
+		end
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success then
+		return function()
+			return 0
+		end
+	elseif _left then
+		return _value
 	end
 end)
 local waited = TS.async(function(n)

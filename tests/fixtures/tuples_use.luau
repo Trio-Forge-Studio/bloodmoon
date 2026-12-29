@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local function make(q)
 	if q then
 		return 1, "a"
@@ -204,21 +203,21 @@ local function iters(it)
 	end
 end
 local function tries()
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(pair())
-	end, function()
-		return TS.TRY_RETURN, table.pack(1, "b")
+	local _success, _left, _value = pcall(function()
+		return true, table.pack(pair())
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success then
+		return 1, "b"
+	elseif _left then
+		return unpack(_value, 1, _value.n)
 	end
 end
 local function tryv(t)
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(unpack(t))
-	end, function() end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	local _success, _left, _value = pcall(function()
+		return true, table.pack(unpack(t))
+	end)
+	if _success and _left then
+		return unpack(_value, 1, _value.n)
 	end
 	return unpack(t)
 end

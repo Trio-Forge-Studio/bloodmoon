@@ -221,11 +221,13 @@ local loadCoins = TS.async(function(load)
 	return coins + 1
 end)
 local function trySave(save)
-	TS.try(function()
+	local _success, _error = pcall(function()
 		save()
-	end, function(problem)
-		warn("Not saved:", problem)
 	end)
+	if not _success then
+		local problem = _error
+		warn("Not saved:", problem)
+	end
 end
 local function minAndMax(a, b)
 	return math.min(a, b), math.max(a, b)

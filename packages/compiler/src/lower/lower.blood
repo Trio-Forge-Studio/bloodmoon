@@ -36,8 +36,8 @@ pub struct Lower {
     pub exports_early: bool = false
     /// `export =` says what the file gives.
     pub exports_whole: bool = false
-    /// The `try` statements around the code being lowered, in this function or not.
-    pub tries: Vec<TryUses> = []
+    /// By `try`: what is known of it.
+    pub tries: Map<u32, Tried> = Map.new()
     /// By class: the variable that holds it inside itself.
     pub class_ids: Map<u32, luau.Expr>
     /// Where the file uses each variable. Not there until something asks.
@@ -126,7 +126,7 @@ priv fn Lower.turn_to(mut l: Lower, move place: Place, move usage: Usage) {
     l.slots = Map.new()
     l.exports_early = false
     l.exports_whole = false
-    l.tries = []
+    l.tries = Map.new()
     l.class_ids = Map.new()
     l.uses_of = .None
     l.mixed_seen = Set.new()
@@ -180,6 +180,7 @@ priv fn Lower.header(l: Lower, mut out: Vec<luau.Stmt>) {
     if l.uses_runtime { out.push(runtime_import(l.place.runtime)) }
     if l.kit.places.table is .Some(table) { out.push(.Local { names: [table.clone()], values: [.Table([])] }) }
     out.append_cloned(l.kit.imports)
+    out.append_move(l.buffer_code())
 }
 
 /// Reports something Bloodmoon cannot lower yet.
@@ -385,7 +386,8 @@ priv fn Lower.may_change(l: Lower, a: syntax.Ast, sym: u32) -> bool {
     if a.nodes[at].data is .Param { .. } { return true }
     while at != 0 {
         match a.nodes[at].data {
-            .Var { kind, .. } => { return kind == syntax.VarKind.Let }
+            // Another file can assign a `var` that is there for all, and is not asked.
+            .Var { kind, .. } => { return kind != syntax.VarKind.Const }
             .File(_) => { return false }
             _ => { at = a.parent(at) }
         }
@@ -990,6 +992,7 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
     l.check_overloads(a, func)
     // A cast around it says how it is called.
     if l.takes_self(a, func, l.type_of(a, func)) { out.push(luau.name("self")) }
+    l.declare_late_params(a, params, mut body)
     for p in params {
         let .Param { name, init, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This { continue }
@@ -1003,7 +1006,9 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
         if plain { l.check_name(a, name) }
         if rest {
             varargs = true
-            body.push(.Local { names: [id.clone()], values: [.Array([.VarArgs])] })
+            let all: luau.Expr = .Array([.VarArgs])
+            let is_there = plain && l.hoisted.contains(l.c.b.of[name])
+            body.push(if is_there { .Assign { target: id.clone(), op: "=", value: move all } } else { .Local { names: [id.clone()], values: [move all] } })
         } else {
             out.push(id.clone())
         }

@@ -65,7 +65,7 @@ version it cannot know whether it is the one the players have; the name of the f
 **`--save FILE`** writes where each line of each script comes from: the names of scripts, paths of sources and numbers, no code. **`--map
 FILE`** uses that, and needs no project.
 
-When to run it: each time you publish, right before **File > Publish to Roblox** in Studio, after the last build. Put the version in
+When to run it: each time you publish, right before **File > Publish** in Studio, after the last build. Put the version in
 the name, as in `npx bloodmoon trace --save lines/v12.json`; Studio's **Version History** shows the number afterwards, and the Error Report shows with
 which version an error came first. Keep the files with your code. If you forgot it, take your code as it was that day out of Git, and run
 `bloodmoon trace` there.
