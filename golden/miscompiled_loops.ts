@@ -1,4 +1,4 @@
-// What roblox-ts gets wrong: writes to the variable of a counting loop. `bloodmoon/no-miscompiled` warns of each line that `run/miscompiled_loops.json` lets differ.
+// Writes to the variable of a counting loop, some of which roblox-ts does not see.
 /** Prints what `f` gives, or that it threw. */
 function show(name: string, f: () => unknown) {
 	const [ok, value] = pcall(f);

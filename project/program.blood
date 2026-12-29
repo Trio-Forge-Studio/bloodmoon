@@ -78,6 +78,8 @@ pub struct Reader {
     /// Trees that were parsed before their turn.
     ahead: Trees = Trees {}
     leaving: Leaving = Leaving {}
+    /// By file whose tree has its place in `ast` already, though nothing has led to it yet: that place.
+    placed: Map<str, u32> = Map.new()
     pub copies: Copies = Copies {}
 }
 
@@ -109,6 +111,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     let given = r.loader.files.len()
     let shared_files = r.ast.files.len()
     for at in 0..shared_files { r.given.insert(r.ast.files[at].path.clone(), at.to_u32()) }
+    if r.ahead.deal > 0 && r.changed.len() == 0 && !r.leaving.is_some() { r.place_apart(c.files) }
     for f in c.files {
         let path = r.names.admit(f, .None)
         r.visit(path)?
@@ -221,9 +224,26 @@ pub fn Reader.leave(mut r: Reader, path: str, text: str, origin: syntax.Origin, 
     r.ast.files.len() - 1
 }
 
+/// Puts the trees of `files` where chance has them. All that follows goes by the order in which
+/// the program comes to a file, and must not show where its tree is.
+priv fn Reader.place_apart(mut r: Reader, files: Vec<str>) {
+    for path in mixed([f.clone() for f in files if r.ahead.read.contains(f) && !r.finder.made.contains(f)], r.ahead.deal) {
+        let tree = r.ahead.read.remove(path)
+        if move tree is .Some(one) {
+            r.placed.insert(path.clone(), r.ast.files.len().to_u32())
+            r.ast.take_file(mut one, 0)
+        }
+    }
+}
+
 /// Adds the file at `path`, without its tree when that is not needed.
 priv fn Reader.parse(mut r: Reader, path: str, text: str, origin: syntax.Origin) -> u64 fails { Refused } {
     if r.leaving.is_for(path, text) is .Some(names) { return r.leave(path, text, origin, names)? }
+    if r.placed.remove(path) is .Some(at) {
+        if r.ast.files[at].text != text { fail stop("$path: error: it changed while it was read, and `--deal` cannot go on then") }
+        r.index.insert(path.clone(), at)
+        return at.to_u64()
+    }
     let early = r.ahead.read.remove(path)
     if early is .None { early = r.ahead.kept.remove(path) }
     if move early is .Some(tree) {

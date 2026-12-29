@@ -16,7 +16,7 @@ jobs:
   judge:
     name: The judge of TypeScript 7.1.2
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,7 +39,7 @@ jobs:
           restore-keys: judged-
       - run: |
           for oracle in oracle-flamework oracle-transformers; do node $oracle/setup.mjs; done
-          node golden/refresh.mjs
+          node golden/refresh.mjs --no-projects
           git add --intent-to-add golden
           git diff --binary -- golden >judged.patch
           git diff --exit-code --stat -- golden
@@ -59,3 +59,44 @@ jobs:
         with:
           path: oracle/seven/judged.json
           key: judged-${{ github.run_id }}
+
+  # One after the other they take more than three hours, and a run that is cut off keeps nothing.
+  projects:
+    name: Projects, part ${{ matrix.part }} of 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: for oracle in oracle oracle-7 oracle-flamework oracle-transformers; do node $oracle/setup.mjs; done
+      # What 7.1.2 said of a project is kept, by all that decides it.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: oracle/seven/projects
+          key: judged-projects-${{ matrix.part }}-${{ github.run_id }}
+          restore-keys: judged-projects-${{ matrix.part }}-
+      - run: node golden/parts.mjs ${{ matrix.part }} 3
+      - run: |
+          git add --intent-to-add golden
+          git diff --binary -- golden >judged.patch
+          git diff --exit-code --stat -- golden
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: judged-patch-projects-${{ matrix.part }}
+          path: judged.patch
+          retention-days: 7
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: oracle/seven/projects
+          key: judged-projects-${{ matrix.part }}-${{ github.run_id }}

@@ -1,49 +1,121 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 -- roblox-ts does not see these writes to the variable of a loop, so Luau's own loop goes on from
--- its own count: 4 turns, where JavaScript takes 2.
+-- its own count: 4 turns, where JavaScript and Bloodmoon take 2.
 local turns = 0
 local function taken(what)
 	print(what, turns)
 	turns = 0
 end
-for i = 0, 3 do
-	local _binding = { i + 1 }
-	local _binding_1 = table.move(_binding, 1, #_binding, 1, {})
-	i = _binding_1[1]
-	turns += 1
-end
-taken("behind a rest")
-for i = 0, 3 do
-	local _binding = {
-		a = { 0, i + 1 },
-	}
-	local _binding_1 = _binding.a
-	local _binding_2 = table.move(_binding_1, 1, #_binding_1, 1, {})
-	i = _binding_2[2]
-	turns += 1
-end
-taken("behind a rest in a pattern")
-for i = 0, 3 do
-	for _, _binding in { { i + 1 } } do
+do
+	local i = 0
+	local _shouldIncrement = false
+	while true do
+		if _shouldIncrement then
+			i += 1
+		else
+			_shouldIncrement = true
+		end
+		if not (i < 4) then
+			break
+		end
+		local _binding = { i + 1 }
 		local _binding_1 = table.move(_binding, 1, #_binding, 1, {})
 		i = _binding_1[1]
 		turns += 1
 	end
 end
+taken("behind a rest")
+do
+	local i = 0
+	local _shouldIncrement = false
+	while true do
+		if _shouldIncrement then
+			i += 1
+		else
+			_shouldIncrement = true
+		end
+		if not (i < 4) then
+			break
+		end
+		local _binding = {
+			a = { 0, i + 1 },
+		}
+		local _binding_1 = _binding.a
+		local _binding_2 = table.move(_binding_1, 1, #_binding_1, 1, {})
+		i = _binding_2[2]
+		turns += 1
+	end
+end
+taken("behind a rest in a pattern")
+do
+	local i = 0
+	local _shouldIncrement = false
+	while true do
+		if _shouldIncrement then
+			i += 1
+		else
+			_shouldIncrement = true
+		end
+		if not (i < 4) then
+			break
+		end
+		for _, _binding in { { i + 1 } } do
+			local _binding_1 = table.move(_binding, 1, #_binding, 1, {})
+			i = _binding_1[1]
+			turns += 1
+		end
+	end
+end
 taken("behind a rest of a loop")
-for i = 0, 3 do
-	i += 1
-	turns += 1
+do
+	local i = 0
+	local _shouldIncrement = false
+	while true do
+		if _shouldIncrement then
+			i += 1
+		else
+			_shouldIncrement = true
+		end
+		if not (i < 4) then
+			break
+		end
+		i += 1
+		turns += 1
+	end
 end
 taken("under a mark")
-for i = 0, 3 do
-	i += 1
-	turns += 1
+do
+	local i = 0
+	local _shouldIncrement = false
+	while true do
+		if _shouldIncrement then
+			i += 1
+		else
+			_shouldIncrement = true
+		end
+		if not (i < 4) then
+			break
+		end
+		i += 1
+		turns += 1
+	end
 end
 taken("under a cast")
-for i = 0, 3 do
-	i = i + 1
-	turns += 1
+do
+	local i = 0
+	local _shouldIncrement = false
+	while true do
+		if _shouldIncrement then
+			i += 1
+		else
+			_shouldIncrement = true
+		end
+		if not (i < 4) then
+			break
+		end
+		i = i + 1
+		turns += 1
+	end
 end
 taken("under a mark in a pattern")
 -- These it sees.
