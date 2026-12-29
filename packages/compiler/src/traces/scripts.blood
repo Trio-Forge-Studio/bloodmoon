@@ -167,10 +167,27 @@ function back.lead(known, text, is_player)
 	return led, count
 end
 
+-- The runtime library of the game, at `path`: it knows where a value that it has thrown on was thrown first.
+local function runtime_at(path)
+	local at = game:GetService(path[1])
+	for i = 2, #path do
+		at = at and at:WaitForChild(path[i], 10)
+	end
+	return at and require(at)
+end
+
 -- Writes each error of this side of the game once more, with its places in TypeScript. `folder` has the lines, and nothing is read
--- from it before the first error. `is_player` says whether a player has that name.
-function back.listen(folder, is_player)
+-- from it before the first error. `is_player` says whether a player has that name, and `path` where the runtime library is.
+function back.listen(folder, is_player, path)
 	local known = nil
+	local runtime = nil
+	if #path > 0 then
+		-- A game that does not use it has none, and on a client it may still be on its way.
+		task.spawn(function()
+			local is_found, found = pcall(runtime_at, path)
+			runtime = if is_found then found else nil
+		end)
+	end
 	local function say(text)
 		-- An error in here would be heard here.
 		local is_right, led, count = pcall(function()
@@ -187,6 +204,11 @@ function back.listen(folder, is_player)
 	end
 	ScriptContext.Error:Connect(function(message, trace)
 		local calls = string.match(trace or "", "^%s*(.-)%s*$")
+		-- Asked before anything waits: the library forgets it at the end of the moment.
+		local first = runtime and runtime.thrownBefore and runtime.thrownBefore(message, calls)
+		if first then
+			calls = string.match(first, "^%s*(.-)%s*$")
+		end
 		say(if calls == "" then message else `{message}\nStack Begin\n{calls}\nStack End`)
 	end)
 	LogService.MessageOut:Connect(function(message, kind)
@@ -207,6 +229,7 @@ return back
 /// The script for the server. `ALWAYS` is true with `--traces all`.
 pub const SERVER: str = r#"-- Written by bloodmoon --traces: writes each error of the server once more, with its places in TypeScript.
 local ALWAYS = false
+local RUNTIME = {}
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -215,7 +238,7 @@ local RunService = game:GetService("RunService")
 local here = script.Parent
 require(here.back).listen(here.lines, function(name)
 	return Players:FindFirstChild(name) ~= nil
-end)
+end, RUNTIME)
 
 -- On a live server no player gets the lines, as they name the files of the project.
 if ALWAYS or RunService:IsStudio() then
@@ -233,12 +256,14 @@ end
 /// [[CLIENT_META]] has it run on the client. A `LocalScript` would not run in `ReplicatedStorage`.
 pub const CLIENT: str = r#"-- Written by bloodmoon --traces: writes each error of the client once more, with its places in TypeScript.
 -- It runs once the script for the server has put it into ReplicatedStorage.
+local RUNTIME = {}
+
 local Players = game:GetService("Players")
 
 local here = script.Parent
 require(here:WaitForChild("back")).listen(here:WaitForChild("lines"), function(name)
 	return Players:FindFirstChild(name) ~= nil
-end)
+end, RUNTIME)
 "#
 
 pub const CLIENT_META: str = "{\n\t\"properties\": {\n\t\t\"RunContext\": \"Client\"\n\t}\n}\n"

@@ -93,13 +93,20 @@ pub fn modules(scripts: Vec<Script>) -> Vec<(str, str)> {
     out
 }
 
+/// `script`, told where the runtime library is in the game.
+priv fn with_runtime(script: str, runtime: Vec<str>) -> str {
+    script.replace("local RUNTIME = {}", "local RUNTIME = { ${std.text.join([quoted(part) for part in runtime], ", ")} }")
+}
+
 /// The files of the folder, by their paths in it. `ext` is that of the project's Luau, and `always` is for `--traces all`.
-pub fn files(scripts: Vec<Script>, ext: str, always: bool) -> Vec<(str, str)> {
+/// `runtime` leads from a service of the game to the runtime library.
+pub fn files(scripts: Vec<Script>, ext: str, always: bool, runtime: Vec<str>) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = [("lines/${m.0}$ext", m.1.clone()) for m in modules(scripts)]
     out.push(("back$ext", BACK.clone()))
-    out.push(("client.server$ext", CLIENT.clone()))
+    out.push(("client.server$ext", with_runtime(CLIENT, runtime)))
     out.push(("client.meta.json", CLIENT_META.clone()))
-    out.push(("server.server$ext", if always { SERVER.replace("local ALWAYS = false", "local ALWAYS = true") } else { SERVER.clone() }))
+    let server = with_runtime(SERVER, runtime)
+    out.push(("server.server$ext", if always { server.replace("local ALWAYS = false", "local ALWAYS = true") } else { move server }))
     out
 }
 
@@ -139,7 +146,10 @@ test "names are written as Luau has them" {
 }
 
 test "there is a script for each side" {
-    let names = [f.0.clone() for f in files([], ".luau", false)]
+    let names = [f.0.clone() for f in files([], ".luau", false, [])]
     assert names == ["lines/1.luau", "back.luau", "client.server.luau", "client.meta.json", "server.server.luau"]
-    assert files([], ".luau", true)[4].1.contains("ALWAYS = true") && !files([], ".luau", false)[4].1.contains("ALWAYS = true")
+    assert files([], ".luau", true, [])[4].1.contains("ALWAYS = true") && !files([], ".luau", false, [])[4].1.contains("ALWAYS = true")
+    let told = files([], ".luau", false, ["ReplicatedStorage", "include", "RuntimeLib"])
+    assert told[2].1.contains("local RUNTIME = { \"ReplicatedStorage\", \"include\", \"RuntimeLib\" }")
+    assert told[4].1.contains("local RUNTIME = { \"ReplicatedStorage\", \"include\", \"RuntimeLib\" }")
 }

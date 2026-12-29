@@ -2,6 +2,10 @@
 	An implementation of Promises similar to Promise/A+.
 ]]
 
+-- This is evaera/roblox-lua-promise, which is under the MIT license, Copyright (c) 2019 Eryn L. K., as roblox-ts has it, changed by
+-- Bloodmoon: `_thrownAt` is where an error of an `async` function was thrown, as a traceback. `RuntimeLib.luau` sets it, a
+-- promise that passes the same error on takes it over, and the warning of a promise that nobody caught shows it.
+
 local ERROR_NON_PROMISE_IN_LIST = "Non-promise value passed into %s at index %s"
 local ERROR_NON_LIST = "Please pass a list of promises to %s"
 local ERROR_NON_FUNCTION = "Please pass a handler function to %s!"
@@ -496,7 +500,8 @@ function Promise._all(traceback, promises, amount)
 		return Promise.resolve({})
 	end
 
-	return Promise._new(traceback, function(resolve, reject, onCancel)
+	local all, thrownAt
+	all = Promise._new(traceback, function(resolve, reject, onCancel)
 		-- An array to contain our resolved values from the given promises. With room for each,
 		-- its length does not end at a nil in the middle.
 		local resolvedValues = if amount == nil then table.create(count) else {}
@@ -551,6 +556,13 @@ function Promise._all(traceback, promises, amount)
 				rejectedCount = rejectedCount + 1
 
 				if amount == nil or count - rejectedCount < amount then
+					-- Only the first one counts.
+					if not done then
+						thrownAt = promise._thrownAt
+						if all then
+							all._thrownAt = thrownAt
+						end
+					end
 					cancel()
 					done = true
 
@@ -563,6 +575,9 @@ function Promise._all(traceback, promises, amount)
 			cancel()
 		end
 	end)
+	-- It was rejected before `all` had a value.
+	all._thrownAt = all._thrownAt or thrownAt
+	return all
 end
 
 --[=[
@@ -787,7 +802,8 @@ function Promise.race(promises)
 		assert(Promise.is(promise), string.format(ERROR_NON_PROMISE_IN_LIST, "Promise.race", tostring(i)))
 	end
 
-	return Promise._new(debug.traceback(nil, 2), function(resolve, reject, onCancel)
+	local race, thrownAt
+	race = Promise._new(debug.traceback(nil, 2), function(resolve, reject, onCancel)
 		local newPromises = {}
 		local finished = false
 
@@ -810,13 +826,26 @@ function Promise.race(promises)
 		end
 
 		for i, promise in ipairs(promises) do
-			newPromises[i] = promise:andThen(finalize(resolve), finalize(reject))
+			local fail = finalize(reject)
+			newPromises[i] = promise:andThen(finalize(resolve), function(...)
+				-- Only the first one counts.
+				if not finished then
+					thrownAt = promise._thrownAt
+					if race then
+						race._thrownAt = thrownAt
+					end
+				end
+				return fail(...)
+			end)
 		end
 
 		if finished then
 			cancel()
 		end
 	end)
+	-- It was rejected before `race` had a value.
+	race._thrownAt = race._thrownAt or thrownAt
+	return race
 end
 
 --[=[
@@ -1229,7 +1258,8 @@ function Promise.prototype:_andThen(traceback, successHandler, failureHandler)
 	end
 
 	-- Create a new promise to follow this part of the chain
-	return Promise._new(traceback, function(resolve, reject, onCancel)
+	local child, passesOn
+	child = Promise._new(traceback, function(resolve, reject, onCancel)
 		-- Our default callbacks just pass values onto the next promise.
 		-- This lets success and failure cascade correctly!
 
@@ -1238,7 +1268,15 @@ function Promise.prototype:_andThen(traceback, successHandler, failureHandler)
 			successCallback = createAdvancer(traceback, successHandler, resolve, reject)
 		end
 
-		local failureCallback = reject
+		local failureCallback = function(...)
+			-- The same error goes on, and where it was thrown with it.
+			if child then
+				child._thrownAt = self._thrownAt
+			else
+				passesOn = true
+			end
+			reject(...)
+		end
 		if failureHandler then
 			failureCallback = createAdvancer(traceback, failureHandler, resolve, reject)
 		end
@@ -1264,6 +1302,11 @@ function Promise.prototype:_andThen(traceback, successHandler, failureHandler)
 			failureCallback(unpack(self._values, 1, self._valuesLength))
 		end
 	end, self)
+	-- It was passed on before `child` had a value.
+	if passesOn then
+		child._thrownAt = self._thrownAt
+	end
+	return child
 end
 
 --[=[
@@ -1777,6 +1820,7 @@ function Promise.prototype:_resolve(...)
 				}))
 			end
 
+			self._thrownAt = chainedPromise._thrownAt
 			self:_reject(...)
 			return
 		end)
@@ -1834,7 +1878,10 @@ function Promise.prototype:_reject(...)
 			end
 
 			-- Build a reasonable message
-			local message = string.format("Unhandled Promise rejection:\n\n%s\n\n%s", err, self._source)
+			local source = if self._thrownAt
+				then `{self._thrownAt}\nPromise created at:\n\n{self._source}`
+				else self._source
+			local message = string.format("Unhandled Promise rejection:\n\n%s\n\n%s", err, source)
 
 			for _, callback in ipairs(Promise._unhandledRejectionCallbacks) do
 				task.spawn(callback, self, unpack(self._values, 1, self._valuesLength))

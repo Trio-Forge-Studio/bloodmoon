@@ -116,6 +116,11 @@ local function side(is_studio: boolean, players: { string })
 				return assert(services[name], name)
 			end,
 		},
+		task = {
+			spawn = function(f, ...)
+				coroutine.wrap(f)(...)
+			end,
+		},
 		Enum = { MessageType = { MessageWarning = "warning", MessageOutput = "output" } },
 		Instance = {
 			new = function(class)
@@ -278,6 +283,30 @@ do
 	s.error.fire("ServerScriptService.server.shop:41: no", "", nil)
 	s.error.fire("ServerScriptService.server.shop:41: no", "", nil)
 	same("lines that cannot be read raise nothing", #s.said, 0)
+end
+
+do
+	-- Where the runtime library knows that a value was thrown first, that stands for the trace.
+	local s = side(false, {})
+	instance("include", {
+		instance("RuntimeLib", nil, {
+			thrownBefore = function(message, calls)
+				return if message == "no" and string.find(calls, "^ServerScriptService.server.shop, line 5")
+					then "ServerScriptService.server.shop:41 function buy\n"
+					else nil
+			end,
+		}),
+	}).Parent = s.storage
+	local told, count = string.gsub(blood, "local RUNTIME = {}\n", 'local RUNTIME = { "ReplicatedStorage", "include", "RuntimeLib" }\n')
+	same("each side is told where the runtime library is", count, 2)
+	local before = blood
+	blood = told
+	s.run("SERVER", traces())
+	blood = before
+	s.error.fire("no", "ServerScriptService.server.shop, line 5 - function buy\n", nil)
+	same("the first place", s.said[1], "In TypeScript: no\nStack Begin\nsrc/server/shop.ts:23 function buy\nStack End")
+	s.error.fire("another", "ServerScriptService.server.shop, line 5 - function buy\n", nil)
+	same("another error keeps its trace", s.said[2], "In TypeScript: another\nStack Begin\nsrc/server/shop.ts:1 - function buy\nStack End")
 end
 
 if failed > 0 then

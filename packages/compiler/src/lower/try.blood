@@ -2,6 +2,9 @@ namespace lower
 
 // `try` is a `pcall`. Only what has to run inside it becomes a function: the block of the `try` and, where a `finally`
 // comes after, that of the `catch`. All else stands as it is. roblox-ts gives all three to `TS.try` as functions.
+//
+// What is thrown on behind a `finally` would be traced to there. So the function that can fail so runs under `xpcall`, with a
+// handler of the runtime library that keeps where it was thrown first.
 
 /// The three ways to leave a `try` other than by its end or an error.
 @derive(Copy)
@@ -204,7 +207,7 @@ priv fn Lower.catch_function(mut l: Lower, a: syntax.Ast, handler: u32, name: Op
     .Func { params: move params, varargs: false, body: move code }
 }
 
-/// So many `try`s may stand in one list as they are. Each has up to three variables, and Luau takes 200 in a function.
+/// So many `try`s may stand in one list as they are. Each has up to four variables, and Luau takes 200 in a function.
 const MOST_OPEN: u64 = 20
 
 /// Whether the `try` `id` stands in a list with many others.
@@ -278,19 +281,75 @@ priv fn Lower.push_try(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.Stmt>, id
     }
     let known = l.tries.lookup(id) ?? Tried {}
     if known.gives { names.push(value.clone()) }
-    done.push(.Local { names: names.clone(), values: [luau.call(luau.name("pcall"), [move tried])] })
-    if again.len() > 0 {
-        done.push(.If { cond: luau.unary("not", success.clone()), yes: [.AssignAll { targets: move names, values: [luau.call(luau.name("pcall"), move again)] }], no: [], chained: false })
-    }
     let cleaning = l.statements(a, finally, a.children(finally))
     let is_over = ends_final(cleaning)
+    // Where nothing is thrown on, or the runtime library cannot be, no one asks where it came from.
+    let is_traced = !is_over && l.place.no_runtime == "" && !l.place.is_first
+    let kept = l.temp("thrown")
+    if again.len() > 0 {
+        done.push(.Local { names: names.clone(), values: [luau.call(luau.name("pcall"), [move tried])] })
+        // What a `catch` throws goes on only behind the `finally`. What the `try` throws stops at it.
+        let retried: Vec<luau.Stmt> = []
+        if is_traced {
+            done.push(.Local { names: [kept.clone()], values: [] })
+            // The handler stands between the `catch` and the error for it.
+            let call: Vec<luau.Expr> = [luau.take(mut again[0]), l.keeper(id)]
+            if again.len() > 1 { call.push(again[1].clone()) }
+            retried.push(.AssignAll { targets: names.clone(), values: [luau.call(luau.name("xpcall"), move call)] })
+            retried.push(.Assign { target: kept.clone(), op: "=", value: l.kept(id, success.clone(), left.clone()) })
+        } else {
+            retried.push(.AssignAll { targets: move names, values: [luau.call(luau.name("pcall"), move again)] })
+        }
+        done.push(.If { cond: luau.unary("not", success.clone()), yes: move retried, no: [], chained: false })
+    } else if is_traced {
+        done.push(.Local { names: move names, values: [luau.call(luau.name("xpcall"), [move tried, l.keeper(id)])] })
+        done.push(.Local { names: [kept.clone()], values: [l.kept(id, success.clone(), left.clone())] })
+    } else {
+        done.push(.Local { names: move names, values: [luau.call(luau.name("pcall"), [move tried])] })
+    }
     // What it declares is not for the code after it.
     if cleaning.any({ s => s is .Local { .. } | .Func { is_local: true, .. } }) { done.push(.Do(move cleaning)) } else { done.append_move(move cleaning) }
     // It leaves by itself, and nothing else counts any more.
     if is_over { return }
     let after = l.leave_try(a, id, known, left, value)
     let is_chained = after.len() > 0
-    done.push(.If { cond: luau.unary("not", move success), yes: [.Call(luau.call(luau.name("error"), [left.clone(), .Num("0")]))], no: move after, chained: is_chained })
+    let thrown = if is_traced { l.thrown_on(id, left.clone(), move kept) } else { left.clone() }
+    done.push(.If { cond: luau.unary("not", move success), yes: [.Call(luau.call(luau.name("error"), [move thrown, .Num("0")]))], no: move after, chained: is_chained })
+}
+
+// A package runs on the runtime library of the game that uses it, which may be that of roblox-ts, with none of the three
+// below. So it asks before it takes one.
+
+/// `name` of the runtime library, or in a package nothing where it has none.
+priv fn Lower.helper(mut l: Lower, id: u32, name: str) -> luau.Expr {
+    let member = l.ts(id, name)
+    if l.place.runtime is .Package { luau.binary(luau.name("TS"), "and", move member) } else { move member }
+}
+
+/// The handler of the `xpcall`.
+priv fn Lower.keeper(mut l: Lower, id: u32) -> luau.Expr {
+    let keep = l.helper(id, "keep")
+    if !(l.place.runtime is .Package) { return keep }
+    let problem = l.temp("problem")
+    luau.binary(move keep, "or", .Func { params: [problem.clone()], varargs: false, body: [.Return([move problem])] })
+}
+
+/// `not success and TS.kept(left)`: what was kept of the error, after a call that failed.
+priv fn Lower.kept(mut l: Lower, id: u32, move success: luau.Expr, move left: luau.Expr) -> luau.Expr {
+    let kept = l.helper(id, "kept")
+    let asked: luau.Expr = if l.place.runtime is .Package {
+        luau.binary(move kept, "and", luau.call(l.ts(id, "kept"), [move left]))
+    } else {
+        luau.call(move kept, [move left])
+    }
+    luau.binary(luau.unary("not", move success), "and", move asked)
+}
+
+/// What the `error` behind the `finally` throws on: `TS.rethrown(left, thrown)`, which is `left`.
+priv fn Lower.thrown_on(mut l: Lower, id: u32, move left: luau.Expr, move kept: luau.Expr) -> luau.Expr {
+    let rethrown = l.helper(id, "rethrown")
+    if !(l.place.runtime is .Package) { return luau.call(move rethrown, [move left, move kept]) }
+    luau.binary(luau.binary(move rethrown, "and", luau.call(l.ts(id, "rethrown"), [left.clone(), move kept])), "or", move left)
 }
 
 /// The `if` after the `try` `id` that goes the ways that its functions asked for in `left`, or nothing. When there is a `try`
