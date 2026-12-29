@@ -76,7 +76,7 @@ priv fn Lower.read_build_value(mut l: Lower, a: syntax.Ast, id: u32, args: Vec<u
         .Some(.Flag(_)) => check.BOOL
         .Some(.Number(_)) => check.NUM
         .Some(_) => check.STR
-        .None => l.c.non_null(l.type_of(a, id))
+        .None => l.type_read(a, id)
     }
     if kind != check.STR && kind != check.NUM && kind != check.BOOL {
         return .Err(Wrong { at: id, text: "`$BUILD_VALUE` reads a `string`, a `number` or a `boolean`, and the type here is none of them alone: write one, as in `$BUILD_VALUE<string>(\"NAME\")`" })
@@ -95,6 +95,19 @@ priv fn Lower.read_build_value(mut l: Lower, a: syntax.Ast, id: u32, args: Vec<u
         return .Ok(Read { value: .Number(n) })
     }
     .Ok(Read { value: .Text(move text) })
+}
+
+/// What `T` of the call at `id` reads. Where nothing says which and the place takes anything, as in `print`,
+/// TypeScript makes it all of `string | number | boolean`: a string is read then.
+priv fn Lower.type_read(mut l: Lower, a: syntax.Ast, id: u32) -> u32 {
+    // The call's own type: a cast or a `!` around it has another.
+    let ty = l.c.non_null(l.c.node_ty[id])
+    if !(a.nodes[id].data is .Call { type_args, .. } && type_args.len() == 0) { return ty }
+    let parts = l.c.t.parts(ty)
+    let all = l.c.t.parts(check.BOOL)
+    all.push(check.STR)
+    all.push(check.NUM)
+    if parts.len() == all.len() && !all.any({ t => !parts.contains(t) }) { check.STR } else { ty }
 }
 
 /// The number that a variable spells in decimal, such as `-1.5e3`.

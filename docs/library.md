@@ -817,6 +817,7 @@ compiler writes them out while it lowers a file (`lower/kit_build.blood`): no mo
 `??`. A condition is settled when it is made of values of the build and literals, with `===`, `!==`, `<`, `>`, `!`, `&&`, `||`, `??`, `?:`
 and a `const` of the same file. In `name && value` a plain name on the left has nothing to do, so a value that is false settles it too.
 What runs something stays, such as `count() > 0 && value`. A loop keeps its body, and a `const` of another file is not known.
+Imports stay: a file that only the left-out code imports is still built and loaded.
 
 ## Only what is used
 

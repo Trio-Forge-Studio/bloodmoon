@@ -52,8 +52,8 @@ test "what is wrong with a call of the build's values is said where it is, witho
         ("import * as K from \"bloodmoon\";\nexport const a = K.buildValue(\"A\");\n", "", by_name.clone()),
         ("export { buildValue };\n", "", "can only be called"),
         ("export default buildValue;\n", "", "can only be called"),
-        // What takes anything makes `T` all three, which is none of them alone.
-        ("print(buildValue(\"A\"));\n", "", "as in `buildValue<string>(\"NAME\")`"),
+        // Written out, all three are none of them alone. Where nothing is written, see below.
+        ("export const a = buildValue<string | number | boolean>(\"A\");\n", "", "as in `buildValue<string>(\"NAME\")`"),
     ]
     for (text, env, wanted) in cases {
         provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
@@ -69,6 +69,26 @@ test "what is wrong with a call of the build's values is said where it is, witho
         put_valued("$GAME/package.json", "{ \"name\": \"game\" }")?
         let said = build_valued(shared)
         assert !said.is_ok && said.text.split("needs a `version`").len() == 2
+    }
+    // Where the place takes anything and no type is written, a string is read.
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_valued_game(declared, "import { buildValue } from \"bloodmoon\";\nprint(buildValue(\"A\"));\n")?
+        put_valued("$GAME/.env", "A=8080\n")?
+        assert build_valued(shared).is_ok
+        assert made_valued("a.luau")?.contains("print(\"8080\")")
+    }
+}
+
+test "a file that only left-out code imports is still built and loaded" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_valued_game(declared, "import { buildValue } from \"bloodmoon\";\nimport { cheat } from \"./cheats\";\nif (buildValue(\"NODE_ENV\", \"production\") === \"development\") cheat();\n")?
+        put_valued("$GAME/src/cheats.ts", "export function cheat() {\n\tprint(\"cheats\");\n}\n")?
+        assert build_valued(shared).is_ok
+        let made = made_valued("a.luau")?
+        assert made.contains("\"cheats\").cheat") && !made.contains("cheat()")
+        assert made_valued("cheats.luau")?.contains("print(\"cheats\")")
     }
 }
 

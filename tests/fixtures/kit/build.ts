@@ -52,6 +52,15 @@ const yes = buildValue<boolean>("BLOODMOON_ON");
 const n7: Is<typeof yes, boolean | undefined> = "same";
 assert(n1 === n2 && n3 === n4 && n5 === n6 && n7 === "same");
 
+// Where the place takes anything, TypeScript makes `T` all three, and a string is read
+function taken(value: unknown) {
+	return value;
+}
+assert(taken(buildValue("BLOODMOON_GROUP")) === "7");
+print(buildValue("BLOODMOON_UNSET"));
+// `T` is that of the call, whatever stands around it
+assert(taken(buildValue<number>("BLOODMOON_GROUP") as unknown) === 7);
+
 // Only what runs is kept
 const log: Array<string> = [];
 function add(text: string) {

@@ -45,6 +45,14 @@ local n6 = "same"
 local yes = true
 local n7 = "same"
 assert(n1 == n2 and n3 == n4 and n5 == n6 and n7 == "same")
+-- Where the place takes anything, TypeScript makes `T` all three, and a string is read
+local function taken(value)
+	return value
+end
+assert(taken("7") == "7")
+print(nil)
+-- `T` is that of the call, whatever stands around it
+assert(taken(7) == 7)
 -- Only what runs is kept
 local log = {}
 local function add(text)
