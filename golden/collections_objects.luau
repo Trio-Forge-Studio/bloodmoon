@@ -83,13 +83,13 @@ end
 local j = _object_9
 local function copy(from, more)
 	local _object_10 = {}
-	if from then
+	if type(from) == "table" then
 		for _k, _v in from do
 			_object_10[_k] = _v
 		end
 	end
 	local _object_11 = {}
-	if more then
+	if type(more) == "table" then
 		for _k, _v in more do
 			_object_11[_k] = _v
 		end

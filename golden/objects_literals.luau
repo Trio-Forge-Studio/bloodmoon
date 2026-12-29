@@ -142,7 +142,7 @@ local function either(x)
 end
 local function rest(x)
 	local _object_2 = {}
-	if x then
+	if type(x) == "table" then
 		for _k, _v in x do
 			_object_2[_k] = _v
 		end

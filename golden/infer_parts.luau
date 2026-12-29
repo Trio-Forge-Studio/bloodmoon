@@ -27,7 +27,7 @@ local function assign(changes)
 	return {
 		run = function(self, context)
 			local _object = {}
-			if context then
+			if type(context) == "table" then
 				for _k, _v in context do
 					_object[_k] = _v
 				end

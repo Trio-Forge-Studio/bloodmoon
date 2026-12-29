@@ -1,0 +1,211 @@
+namespace bloodmoon
+
+/// Puts the package `bloodmoon` into the project, whose `maths/random.d.ts` is `types`.
+priv fn lay_kit(types: str, version: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_at("$HOME/node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"$version\" }")?
+    write_at("$HOME/node_modules/bloodmoon/maths/random.d.ts", types)?
+}
+
+/// The declarations of the whole library, by their path in the package.
+priv fn kit_declarations(at: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<(str, str)> = []
+    for e in std.sys.Fs.list("kit$at")? {
+        let path = "$at/${e.name}"
+        if rojo.is_dir("kit$path") {
+            out.append_move(kit_declarations(path)?)
+        } else if e.name.ends_with(".d.ts") {
+            out.push((path[1..].clone(), std.sys.Fs.read_text("kit$path")?))
+        }
+    }
+    out
+}
+
+test "every call of the library becomes the Luau that was read" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    let cases: Vec<(str, str, str)> = []
+    provide { std.sys.Host } {
+        for e in std.sys.Fs.list("golden/kit")? {
+            if !e.name.ends_with(".ts") { continue }
+            let name = e.name[0..e.name.len() - 3].clone()
+            cases.push((name.clone(), std.sys.Fs.read_text("golden/kit/$name.ts")?, std.sys.Fs.read_text("golden/kit/$name.luau")?))
+        }
+    }
+    let wrong: u64 = 0
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        write_at("$HOME/node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"${kit.VERSION}\" }")?
+        for (path, text) in declared { write_at("$HOME/node_modules/bloodmoon/$path", text)? }
+        for (name, text, _) in cases { write_at("$HOME/src/$name.ts", text)? }
+        let said = again(shared)
+        assert said.text == ""
+        for (name, _, wanted) in cases {
+            let made = out_of(name)?
+            if made == wanted { continue }
+            wrong += 1
+            provide { std.sys.Host } { std.sys.Stdio.eprintln("golden/kit/$name.luau is another one. This came out:\n$made") }
+        }
+    }
+    assert wrong == 0
+}
+
+const TYPES: str = "kit/maths/random.d.ts"
+const DEAL: str = "import { stream } from \"bloodmoon/maths/random\";\nexport const deck = stream(1, \"deck\");\ndeck.shuffle([1, 2]);\n"
+const ROLL: str = "import { deck } from \"./a\";\nprint(deck.integer(1, 6));\n"
+const RANDOM: str = "$HOME/include/bloodmoon/maths/random.luau"
+
+/// What the game's file of the library gives, or "" without one.
+priv fn given() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if !std.sys.Fs.exists(RANDOM)? { return "" }
+    let lines = std.sys.Fs.read_text(RANDOM)?.lines()
+    lines[lines.len() - 1].clone()
+}
+
+priv fn out_of(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("$HOME/out/$name.luau")? }
+
+test "a game gets the functions of the library that it uses" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text(TYPES)? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        assert again(shared).is_ok
+        assert !std.sys.Fs.exists("$HOME/include/bloodmoon")?
+        lay_kit(types, kit.VERSION)?
+        write_at("$HOME/src/a.ts", DEAL)?
+        write_at("$HOME/src/b.ts", ROLL)?
+        let said = again(shared)
+        assert said.text == ""
+        let load = "local TS = require(game:GetService(\"ReplicatedStorage\"):WaitForChild(\"rbxts_include\"):WaitForChild(\"RuntimeLib\"))\nlocal random = TS.import(script, game:GetService(\"ReplicatedStorage\"), \"rbxts_include\", \"bloodmoon\", \"maths\", \"random\")\n"
+        assert out_of("a")?.ends_with("$load${"local deck = random.stream(1, \"deck\")\nrandom.shuffle(deck, { 1, 2 })\nreturn {\n\tdeck = deck,\n}\n"}")
+        // It has a stream from another file, and imports nothing of the library itself.
+        assert out_of("b")?.contains("${load}local deck = TS.import(") && out_of("b")?.contains("print(random.integer(deck, 1, 6))\n")
+        assert given()? == "return { stream = stream, integer = integer, shuffle = shuffle }"
+        assert std.sys.Fs.read_text(RANDOM)?.starts_with("-- Written by Bloodmoon: what these projects use of bloodmoon/maths/random\n-- ../tsconfig.json: stream, integer, shuffle\n\n-- One draw")
+        assert stands(shared)?
+
+        // Only one file is made again, and what the other one uses stays.
+        write_at("$HOME/src/b.ts", "import { deck } from \"./a\";\nprint(deck);\n")?
+        assert again(shared).is_ok && given()? == "return { stream = stream, shuffle = shuffle }"
+        assert stands(shared)?
+        write_at("$HOME/src/a.ts", "export const deck = 1;\n")?
+        assert again(shared).is_ok && !std.sys.Fs.exists("$HOME/include/bloodmoon")?
+        assert std.sys.Fs.exists("$HOME/include/RuntimeLib.luau")?
+        assert stands(shared)?
+    }
+}
+
+test "projects that share a runtime library share the library too" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text(TYPES)? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        lay_kit(types, kit.VERSION)?
+        write_at("$HOME/src/a.ts", DEAL)?
+        write_at("$HOME/src/b.ts", ROLL)?
+        write_at("$HOME/other.json", "{ \"compilerOptions\": { $OPTIONS }, \"files\": [\"src/a.ts\"] }")?
+        let other: Vec<str> = ["-p", "$HOME/other.json"]
+        assert again(shared).is_ok && given()?.contains("integer")
+        assert project.build_again(other, "/work", .Plain, .Some("me"), .Some(shared.clone())).is_ok
+        assert given()?.contains("integer") && std.sys.Fs.read_text(RANDOM)?.contains("\n-- ../other.json: stream, shuffle\n-- ../tsconfig.json: stream, integer, shuffle\n")
+        // One that is gone needs nothing.
+        std.sys.Fs.remove("$HOME/other.json")?
+        write_at("$HOME/src/b.ts", "import { deck } from \"./a\";\nprint(deck);\n")?
+        assert again(shared).is_ok && !std.sys.Fs.read_text(RANDOM)?.contains("other.json") && !given()?.contains("integer")
+    }
+}
+
+test "a project that another one refers to uses the library too" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text(TYPES)? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        lay_kit(types, kit.VERSION)?
+        write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS }, \"include\": [\"src\"], \"references\": [{ \"path\": \"shared\" }] }")?
+        write_at("$HOME/shared/tsconfig.json", "{ \"compilerOptions\": { ${OPTIONS.replace("node_modules", "../node_modules")}, \"composite\": true, \"declaration\": true }, \"include\": [\"src\"] }")?
+        write_at("$HOME/default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" }, \"Shared\": { \"$$path\": \"shared/out\" } } } }")?
+        write_at("$HOME/shared/src/deck.ts", "import { stream } from \"bloodmoon/maths/random\";\nexport const deck = stream(1);\n")?
+        write_at("$HOME/src/a.ts", "import { stream } from \"bloodmoon/maths/random\";\nexport const a = stream(2).integer(1, 6);\n")?
+        assert again(shared).text == ""
+        assert given()? == "return { stream = stream, integer = integer }"
+        assert std.sys.Fs.read_text("$HOME/shared/out/deck.luau")?.contains("\"bloodmoon\", \"maths\", \"random\")")
+        // Only the other project uses it.
+        write_at("$HOME/src/a.ts", "export const a = 1;\n")?
+        assert again(shared).text == ""
+        assert given()? == "return { stream = stream }"
+    }
+}
+
+/// What a build says of a game with `text` for its file `a.ts`.
+priv fn said_of(shared: syntax.Ast, types: str, text: str, args: Vec<str>, version: str) -> str needs { std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.MemFs } {
+        lay()?
+        lay_kit(types, version)?
+        write_at("$HOME/src/a.ts", "$text\nexport const a = 1;\n")?
+        let words: Vec<str> = ["-p", HOME.clone()]
+        words.append_cloned(args)
+        project.build_again(words, "/work", .Plain, .Some("me"), .Some(shared.clone())).text.replace("$HOME/", "")
+    }
+}
+
+test "what cannot be known of the library is refused" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text(TYPES)? }
+    let first = "import { stream } from \"bloodmoon/maths/random\";\nconst deck = stream(1);\n"
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let none: Vec<str> = []
+        assert said_of(shared, types, "$first(deck.integer)(1, 2);", none, kit.VERSION)? == ""
+        for wrong in ["const f = deck.integer;", "print(deck.integer !== undefined);", "const { shuffle } = deck;", "const { shuffle: mix } = deck;", "deck.integer?.(1, 2);"] {
+            assert said_of(shared, types, "$first$wrong", none, kit.VERSION)?.contains("a.ts:3:")
+        }
+        assert said_of(shared, types, "${first}declare const name: \"integer\";\ndeck[name](1, 2);", none, kit.VERSION)?.contains("Bloodmoon has to know which method of `bloodmoon/maths/random` this calls")
+        for wrong in ["import * as random from \"bloodmoon/maths/random\";\nprint(random.stream(1));", "export * from \"bloodmoon/maths/random\";", "export { stream } from \"bloodmoon/maths/random\";", "import(\"bloodmoon/maths/random\");"] {
+            assert said_of(shared, types, wrong, none, kit.VERSION)?.contains("Bloodmoon only supports importing the functions of its own library by name")
+        }
+        // The function would call `r:integer()`, and a stream has no such member.
+        assert said_of(shared, types, "${first}function roll(r: { integer(min: number, max: number): number }) { return r.integer(1, 6); }\nroll(deck);", none, kit.VERSION)?.contains("a.ts:4:6: error")
+        assert said_of(shared, types, "${first}function same<T>(x: T): T { return x; }\nsame(deck).integer(1, 6);\nprint([deck], { deck });", none, kit.VERSION)? == ""
+        assert said_of(shared, types, first, none, "0.0.1")?.contains("has version 0.0.1, and this program is ${kit.VERSION}")
+        assert said_of(shared, types, first, ["--noInclude"], kit.VERSION)?.contains("which `--noInclude` turns off")
+        assert said_of(shared, types, first, ["--type", "package"], kit.VERSION)?.contains("does not support its own library in a package yet")
+        // Types alone ask for nothing.
+        assert said_of(shared, types, "import type { Stream } from \"bloodmoon/maths/random\";\nexport type A = Stream;", none, "0.0.1")? == ""
+    }
+}
+
+test "the library is written the way people write it" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text(TYPES)? }
+    let made = provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        lay_kit(types, kit.VERSION)?
+        let text = "import { stream as make } from \"bloodmoon/maths/random\";\nimport \"bloodmoon/maths/random\";\nlet random = 1;\nconst list = [make];\nconst one = make(random)[\"integer\"](random++, 9);\nfunction roll(s?: ReturnType<typeof make>) { return s?.integer(1, 6); }\nexport { make, list, one, roll };\n"
+        write_at("$HOME/src/a.ts", text)?
+        write_at("$HOME/src/b.ts", "import { make } from \"./a\";\nprint(make(1));\n")?
+        let said = again(shared)
+        assert said.text == ""
+        "${out_of("a")?}${out_of("b")?}"
+    }
+    let wanted = provide { std.sys.Host } { std.sys.Fs.read_text("golden/kit/ways.luau")? }
+    if made != wanted { provide { std.sys.Host } { std.sys.Stdio.eprintln(made) } }
+    assert made == wanted
+}
+
+test "the library has the version of the program" {
+    assert VERSION.starts_with("${kit.VERSION} (")
+}
+
+test "a folder of the library is reached as the folder itself" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        lay_kit("", kit.VERSION)?
+        write_at("$HOME/node_modules/bloodmoon/index.d.ts", "export declare function one(): number;\n")?
+        write_at("$HOME/node_modules/bloodmoon/maths/index.d.ts", "export declare function two(): number;\n")?
+        write_at("$HOME/src/a.ts", "import { one } from \"bloodmoon\";\nimport { two } from \"bloodmoon/maths\";\nprint(one(), two());\n")?
+        write_at("$HOME/src/b.ts", "export {};\n")?
+        let said = again(shared)
+        assert said.text == ""
+        let from = "TS.import(script, game:GetService(\"ReplicatedStorage\"), \"rbxts_include\", \"bloodmoon\""
+        assert out_of("a")?.contains("local bloodmoon = $from)\nlocal maths = $from, \"maths\")\nprint(bloodmoon.one(), maths.two())\n")
+    }
+}

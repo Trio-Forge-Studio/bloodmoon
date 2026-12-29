@@ -1,5 +1,5 @@
 // roblox-ts does not see these writes to the variable of a loop, so Luau's own loop goes on from
-// its own count: 4 turns, where JavaScript takes 2.
+// its own count: 4 turns, where JavaScript and Bloodmoon take 2.
 let turns = 0;
 function taken(what: string) {
 	print(what, turns);
