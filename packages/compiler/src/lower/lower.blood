@@ -56,6 +56,8 @@ pub struct Lower {
     pub merged: Set<u32> = Set.new()
     /// By statement of a namespace: what to put after it.
     pub exporting: Map<u32, Vec<luau.Stmt>> = Map.new()
+    /// By statement of a list in which functions stand further up than in the file: its number there.
+    pub order: Map<u32, u64> = Map.new()
     pub usage: Usage = Usage {}
     /// How the file uses the variable of its JSX factory. Not there until something asks.
     pub factory_use: Option<FactoryUse> = .None
@@ -121,6 +123,7 @@ priv fn Lower.turn_to(mut l: Lower, move place: Place, move usage: Usage) {
     l.next_temp = 1
     l.renamed = Map.new()
     l.apart = Map.new()
+    l.order = Map.new()
     l.finishers = Map.new()
     l.leaving = Map.new()
     l.chains = Set.new()
@@ -189,6 +192,7 @@ priv fn Lower.header(l: Lower, mut out: Vec<luau.Stmt>) {
     if l.uses_runtime { out.push(runtime_import(l.place.runtime)) }
     if l.kit.places.table is .Some(table) { out.push(.Local { names: [table.clone()], values: [.Table([])] }) }
     out.append_cloned(l.kit.imports)
+    out.append_move(l.buffer_code())
 }
 
 /// Reports something Bloodmoon cannot lower yet.
@@ -686,7 +690,7 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     }
     if a.nodes[block].data is .Case { cond: .Some(test_node), .. } && test_node == at { return }
     // What a file as a whole declares comes after its statements.
-    if statement != block && (a.nodes[at].start > a.nodes[statement].start || l.pulled_up.contains(statement)) { return }
+    if statement != block && (l.stands_after(a, at, statement) || l.pulled_up.contains(statement)) { return }
     if at == statement {
         if a.nodes[statement].data is .Func { mods, .. } && !mods.is_async { return }
         if a.nodes[statement].data is .Class { .. } { return }
@@ -695,7 +699,8 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
         while up != statement && !(a.nodes[up].data is .Func { .. }) { up = a.parent(up) }
         if up == statement && a.nodes[statement].data is .Var { .. } { return }
     }
-    if in_param(a, statement) { return }
+    // A function that stands further up than in the file needs what it reads there.
+    if in_param(a, statement) && !l.order.contains(statement) { return }
     let _ = l.hoisted.insert(sym)
     l.check_name(a, id)
     l.hoist_at(at, sym)

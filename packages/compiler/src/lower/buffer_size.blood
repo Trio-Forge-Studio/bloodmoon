@@ -1,0 +1,252 @@
+namespace lower
+
+// `sizeSave(save, level)`: how many bytes a value takes.
+
+/// A sum that is being put together.
+priv struct Sum {
+    fixed: u64 = 0
+    terms: Vec<luau.Expr> = []
+}
+
+priv fn Sum.add(mut sum: Sum, move term: luau.Expr) {
+    if term is .Num(text) && syntax.number_value(text) is .Some(n) { sum.fixed += n.to_u64() } else { sum.terms.push(move term) }
+}
+
+priv fn Sum.total(sum: Sum) -> luau.Expr {
+    let all: Vec<luau.Expr> = []
+    if sum.fixed > 0 || sum.terms.len() == 0 { all.push(number_from(sum.fixed)) }
+    all.append_cloned(sum.terms)
+    if all.len() == 1 && all[0] is .Paren { expr, .. } { return expr.view().to_owned() }
+    luau.chain(move all, "+")
+}
+
+/// `size += sum`.
+priv fn Scribe.add_size(mut s: Scribe, sum: Sum) {
+    if sum.fixed == 0 && sum.terms.len() == 0 { return }
+    s.has_size = true
+    s.push(.Assign { target: luau.name("size"), op: "+=", value: sum.total() })
+}
+
+pub fn Lower.size_body(mut l: Lower, a: syntax.Ast, mut s: Scribe, of: u32, value: luau.Expr) {
+    let before = s.out.len()
+    let sum = Sum {}
+    l.size_block(a, mut s, mut sum, of, "", true, value)
+    if s.has_size {
+        put_at(mut s.out, before, .Local { names: [luau.name("size")], values: [number_from(sum.fixed)] })
+        let all: Vec<luau.Expr> = [luau.name("size")]
+        all.append_cloned(sum.terms)
+        s.push(.Return([luau.chain(move all, "+")]))
+        return
+    }
+    s.push(.Return([sum.total()]))
+}
+
+/// The variables for what is inside `value`, by [[BufferPart.way]], each with the path that errors name. Only for `ways`
+/// and what leads to them, when there are some.
+pub fn Lower.load(mut l: Lower, mut s: Scribe, block: BufferBlock, of: u32, skip: str, value: luau.Expr, path: Vec<luau.Part>, is_all: bool) -> Map<str, (luau.Expr, Vec<luau.Part>)> {
+    let ways: Set<str> = Set.new()
+    for p in block.rest { let _ = ways.insert(p.way.clone()) }
+    if is_all {
+        for p in block.same { let _ = ways.insert(p.way.clone()) }
+        for p in block.fixed { let _ = ways.insert(p.way.clone()) }
+        for p in block.booleans { let _ = ways.insert(p.way.clone()) }
+    }
+    let held: Map<str, (luau.Expr, Vec<luau.Part>)> = Map.new()
+    held.insert("", (value.clone(), path.clone()))
+    l.load_in(mut s, mut held, ways, of, skip, "", text_of(value), is_all)
+    held
+}
+
+priv fn Lower.load_in(mut l: Lower, mut s: Scribe, mut held: Map<str, (luau.Expr, Vec<luau.Part>)>, ways: Set<str>, of: u32, skip: str, way: str, name: str, is_all: bool) {
+    let fields: Vec<(Literal, u32, str, str)> = []
+    let missing: Vec<Literal> = []
+    match l.shapes.all[of] {
+        .Object(all) => {
+            for f in all {
+                if f.key.line() == skip { continue }
+                fields.push((f.key.clone(), f.of, f.key.word(), step_told("", f.key)))
+                if f.optional { missing.push(f.key.clone()) }
+            }
+        }
+        .Tuple { items, .. } => {
+            for i in 0..items.len() { fields.push((Literal.Number("${i + 1}"), items[i], "$name${i + 1}", "[$i]")) }
+        }
+        _ => { return }
+    }
+    let .Some(from) = held.lookup(way) else { return }
+    let names: Vec<luau.Expr> = []
+    let values: Vec<luau.Expr> = []
+    let inside: Vec<(u32, str, str)> = []
+    for f in fields {
+        let next = "$way/${f.0.line()}"
+        let leads = ways.contains(next)
+        let goes_on = !leads && ways.items_view().any({ w => w.starts_with("$next/") })
+        if !leads && !goes_on { continue }
+        let local = l.scribe_name(mut s, f.2, name)
+        names.push(local.clone())
+        values.push(keyed(from.0, f.0))
+        let path = from.1.clone()
+        path.push(.Text(if path.len() == 0 || f.3.starts_with("[") { quotable(f.3) } else { ".${f.3}" }))
+        if goes_on { inside.push((f.1, next.clone(), text_of(local))) }
+        held.insert(move next, (move local, move path))
+    }
+    if names.len() > 0 { s.push(.Local { names: move names, values: move values }) }
+    // To TypeScript `{ 1: true }` is a `{ "1"?: boolean }`, but a table has two keys there. What stands under the other one would be lost.
+    if is_all {
+        for key in missing {
+            let .Some(twin) = key.twin() else { continue }
+            let .Some(found) = held.lookup("$way/${key.line()}") else { continue }
+            let is_there = luau.binary(luau.binary(found.0.clone(), "==", .Nil), "and", is_not(keyed(from.0, twin), .Nil))
+            s.push(when(move is_there, [failure(found.1, luau.string(quotable(twin.line())), "is the key here, and that of the type is ${key.line()}")]))
+        }
+    }
+    for i in inside { l.load_in(mut s, mut held, ways, i.0, "", i.1, i.2, is_all) }
+}
+
+/// Adds what the value of the shape takes.
+priv fn Lower.size_block(mut l: Lower, a: syntax.Ast, mut s: Scribe, mut sum: Sum, of: u32, skip: str, is_own: bool, value: luau.Expr) {
+    let block = l.shapes.buffer_block(of, skip, is_own)
+    sum.fixed += l.shapes.head_bytes(block)
+    block.rest = [part.clone() for part in block.rest if l.shapes.adds_bytes(part)]
+    let held = l.load(mut s, block, of, skip, value, [], false)
+    for part in block.rest {
+        let .Some(found) = held.lookup(part.way) else { continue }
+        let x = found.0.clone()
+        if part.there is .None {
+            l.size_rest(a, mut s, mut sum, part, x)
+            continue
+        }
+        let outer = std.mem.take(mut s.out)
+        let live = s.names.len()
+        let inner = Sum {}
+        l.size_block(a, mut s, mut inner, part.of, "", false, x)
+        s.names.truncate(live)
+        let body = std.mem.replace(mut s.out, move outer)
+        if inner.fixed == 0 && inner.terms.len() == 0 && body.len() == 0 { continue }
+        if body.len() == 0 {
+            sum.add(luau.paren(if_else(luau.binary(x.clone(), "==", .Nil), luau.number(0), inner.total())))
+            continue
+        }
+        let before = std.mem.replace(mut s.out, move body)
+        s.add_size(inner)
+        let whole = std.mem.replace(mut s.out, move before)
+        s.push(when(is_not(x, .Nil), move whole))
+    }
+}
+
+/// What is written in a loop, and in each branch: its own sum goes to `size` at once.
+priv fn Lower.size_apart(mut l: Lower, a: syntax.Ast, mut s: Scribe, of: u32, skip: str, is_own: bool, value: luau.Expr) {
+    let live = s.names.len()
+    let sum = Sum {}
+    l.size_block(a, mut s, mut sum, of, skip, is_own, value)
+    s.add_size(sum)
+    s.names.truncate(live)
+}
+
+priv fn Lower.size_rest(mut l: Lower, a: syntax.Ast, mut s: Scribe, mut sum: Sum, part: BufferPart, x: luau.Expr) {
+    let of = part.of
+    if !part.own && l.shapes.calls_itself(of) {
+        s.has_level = true
+        let ask = s.ask.clone()
+        let size = l.buffer_size(a, ask, of)
+        sum.add(luau.call(move size, [x.clone(), luau.offset(luau.name("level"), 1), l.next_depth(s)]))
+        return
+    }
+    let shape = l.shapes.all[of].clone()
+    match shape {
+        .Text(most) => {
+            sum.add(count_size(length_of(x), s.most(most)))
+            sum.add(length_of(x))
+        }
+        .Buffer => {
+            let bytes = luau.lib_call("buffer", "len", [x.clone()])
+            sum.add(count_size(bytes, NO_LIMIT))
+            sum.add(move bytes)
+        }
+        .List { of: entry, most } => {
+            sum.add(count_size(length_of(x), s.most(most)))
+            if l.shapes.exact_bytes(entry) is .Some(bytes) {
+                sum.add(times(length_of(x), bytes))
+                return
+            }
+            let live = s.names.len()
+            let i = l.scribe_name(mut s, "i", "")
+            let one = l.scribe_name(mut s, l.entry_name(entry, text_of(x)), "")
+            let outer = std.mem.take(mut s.out)
+            s.local(one, luau.index(x.clone(), i.clone()))
+            l.size_apart(a, mut s, entry, "", false, one)
+            let body = std.mem.replace(mut s.out, move outer)
+            s.push(each_of(i, length_of(x), move body))
+            s.names.truncate(live)
+        }
+        .Set { of: entry, most } => l.size_table(a, mut s, mut sum, x, entry, .None, s.most(most))
+        .Map { key, value, most } => l.size_table(a, mut s, mut sum, x, key, .Some(value), s.most(most))
+        .Tagged { tag, cases } => {
+            sum.fixed += number_bytes(cases.len())
+            let kind = l.scribe_name(mut s, tag.word(), text_of(x))
+            let live = s.names.len()
+            let all: Vec<(luau.Expr, Vec<luau.Stmt>)> = []
+            for c in cases {
+                let outer = std.mem.take(mut s.out)
+                l.size_apart(a, mut s, c.of, c.skip(tag), true, x)
+                let body = std.mem.replace(mut s.out, move outer)
+                if body.len() > 0 { all.push((is_one_of(kind, c.values), move body)) }
+            }
+            if all.len() > 0 {
+                s.local(kind, keyed(x, tag))
+                s.push(branches(move all, []))
+            }
+            s.names.truncate(live)
+        }
+        .Either { of: members } => {
+            sum.fixed += 1
+            let all: Vec<(luau.Expr, Vec<luau.Stmt>)> = []
+            for m in l.shapes.members_in_order(members) {
+                let outer = std.mem.take(mut s.out)
+                l.size_apart(a, mut s, m, "", false, x)
+                let body = std.mem.replace(mut s.out, move outer)
+                if body.len() > 0 { all.push((l.is_kind(x, m), move body)) }
+            }
+            if all.len() > 0 { s.push(branches(move all, [])) }
+        }
+        _ => {}
+    }
+}
+
+priv fn times(move count: luau.Expr, bytes: u64) -> luau.Expr {
+    // An entry with nothing to write takes a byte all the same.
+    if bytes < 2 { count } else { luau.binary(move count, "*", number_from(bytes)) }
+}
+
+/// `for i = 1, count do … end`.
+pub fn each_of(i: luau.Expr, move count: luau.Expr, move body: Vec<luau.Stmt>) -> luau.Stmt {
+    .NumFor { range: Box.new(luau.Range { name: i.clone(), from: luau.number(1), to: move count, step: .None }), body: move body }
+}
+
+/// A map, or a set, which has no `value`.
+priv fn Lower.size_table(mut l: Lower, a: syntax.Ast, mut s: Scribe, mut sum: Sum, x: luau.Expr, key: u32, value: Option<u32>, most: u64) {
+    let count = l.scribe_name(mut s, "count", text_of(x))
+    s.local(count, luau.number(0))
+    let live = s.names.len()
+    let key_bytes = l.shapes.exact_bytes(key)
+    let value_bytes = if value is .Some(v) { l.shapes.exact_bytes(v) } else { Option<u64>.Some(0) }
+    let fixed = (key_bytes ?? 0) + (value_bytes ?? 0)
+    let names: Vec<luau.Expr> = [luau.name("_")]
+    let outer = std.mem.take(mut s.out)
+    s.push(.Assign { target: count.clone(), op: "+=", value: luau.number(1) })
+    if key_bytes is .None {
+        names[0] = l.scribe_name(mut s, if value is .None { l.entry_name(key, text_of(x)) } else { "key" }, text_of(x))
+        l.size_apart(a, mut s, key, "", false, names[0].clone())
+    }
+    if value is .Some(v) && value_bytes is .None {
+        let held = l.scribe_name(mut s, l.value_name(v), text_of(x))
+        names.push(held.clone())
+        l.size_apart(a, mut s, v, "", false, held)
+    }
+    let body = std.mem.replace(mut s.out, move outer)
+    s.push(.For { names: move names, expr: x.clone(), body: move body })
+    s.names.truncate(live)
+    sum.add(count_size(count, most))
+    let is_exact = key_bytes is .Some(_) && value_bytes is .Some(_)
+    if fixed > 0 || is_exact { sum.add(times(count.clone(), fixed)) }
+}

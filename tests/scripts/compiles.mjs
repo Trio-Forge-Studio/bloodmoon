@@ -4,6 +4,9 @@
 // `run.mjs` leaves out, and those of roblox-ts's own tests, of which a file holds many cases. Exits with 1 when there is
 // one, but for the fixtures of what `docs/differences.md` lists under "The file does not load": there, when one is read
 // again and has to leave the list. `../fuzz/both.mjs` and `public.mjs` ask the same.
+//
+// Lune has an older Luau than Roblox. Where `bloodmoon-luau` is there, of `apps/bloodmoon-luau/`, from `$BLOODMOON_LUAU` or
+// where its build leaves it, what Lune cannot read is asked of it too, and its answer counts.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,8 +24,36 @@ export function lune() {
 	return path.join(store, newest, process.platform === "win32" ? "lune.exe" : "lune");
 }
 
+/** `bloodmoon-luau`, or `undefined` where nobody has built it. */
+export function newer() {
+	if (process.env.BLOODMOON_LUAU) return process.env.BLOODMOON_LUAU;
+	const built = path.join(here, "../../apps/bloodmoon-luau/try", process.platform === "win32" ? "bloodmoon-luau.exe" : "bloodmoon-luau");
+	return fs.existsSync(built) ? built : undefined;
+}
+
 /** What Luau's compiler says of each of `codes`, or "" of one that it reads. */
 export function refusals(codes) {
+	const said = lunes(codes);
+	const exe = newer();
+	const unread = said.flatMap((why, i) => (why === "" ? [] : [i]));
+	if (!exe || unread.length === 0) return said;
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-compiles-"));
+	try {
+		const job = path.join(dir, "job");
+		fs.writeFileSync(job, unread.map(i => `${Buffer.byteLength(codes[i])}\n${codes[i]}`).join(""));
+		const done = spawnSync(exe, [path.join(import.meta.dirname, "run/compiled_newer.luau"), job], { encoding: "utf8", timeout: 120_000, maxBuffer: 1 << 28 });
+		if (done.error || done.status !== 0) throw done.error ?? new Error(done.stdout + done.stderr);
+		const again = done.stdout.split("\n").slice(0, -1);
+		if (again.length !== unread.length) throw new Error(`${exe} answers for ${again.length} of ${unread.length} files: ${done.stdout.slice(0, 500)}`);
+		for (const [n, i] of unread.entries()) if (again[n] === "") said[i] = "";
+		return said;
+	} finally {
+		fs.rmSync(dir, { recursive: true });
+	}
+}
+
+/** The same, asked of Lune alone. */
+function lunes(codes) {
 	if (codes.length === 0) return [];
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-compiles-"));
 	try {
