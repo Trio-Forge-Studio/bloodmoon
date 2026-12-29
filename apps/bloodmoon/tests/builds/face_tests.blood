@@ -78,6 +78,43 @@ test "an edit in a body reaches nobody while the types that the file shows stay 
     assert std.text.join(wrong, "\n====\n") == ""
 }
 
+test "a body in braces is not taken for one without them" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let text = "export const find = <T>(id: T) => BODY;\n"
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_shows(text.replace("BODY", "({ id })"), SHOWS_ASKS.clone())?
+        let cmd = project.command(["-p", SHOWS_HOME.clone(), "--cores", "1"], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        // Nobody knew the types before the first. Then each change between the two forms reaches who asks.
+        let steps: Vec<(str, u64)> = [("({ id: id })", 3), ("({ id })", 1), ("{ return { id }; }", 3), ("{ print(1); return { id }; }", 1), ("({ id })", 3)]
+        for step in steps {
+            write_at("$SHOWS_HOME/src/a.ts", text.replace("BODY", step.0.clone()))?
+            let _ = project.build_with(cmd, mut held)?
+            assert held.anew == step.1
+            assert unlike_anew(cmd, shared)? == ""
+        }
+    }
+}
+
+test "what a body in braces adds to its function reaches who asks" {
+    let shared = provide { std.sys.Host } { installed()? }
+    // `x` is a method of `h` while every assignment to it gives a function, and only then is it not narrowed where it is read.
+    let text = "export function it() {\n\tconst h = () => 0;\n\th.x = () => 1;\n\tBODY\n\treturn h;\n}\n"
+    let asks = "import { it } from \"./a\";\nconst o = it();\nif (typeof o.x !== \"function\") print(o.x());\nexport const found = 1;\n"
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_shows(text.replace("BODY", "print(0);"), asks)?
+        let cmd = project.command(["-p", SHOWS_HOME.clone(), "--cores", "1"], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        for body in ["print(1);", "h.x = undefined as never;", "print(1);"] {
+            write_at("$SHOWS_HOME/src/a.ts", text.replace("BODY", body))?
+            let _ = project.build_with(cmd, mut held)?
+            assert unlike_anew(cmd, shared)? == ""
+        }
+    }
+}
+
 test "a file that hands on what another declares in a body is known by which that is" {
     let shared = provide { std.sys.Host } { installed()? }
     let one = "const f = (x: number) => x; "
