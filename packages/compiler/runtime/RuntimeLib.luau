@@ -400,7 +400,8 @@ end
 -- What stands for the `part` found at `first`: `by`, in which `$` begins a sign, or what `by` gives.
 local function replacement(text, part, first, by)
 	if type(by) == "function" then
-		return by(part, first - 1, text)
+		-- In brackets: a function of Luau may hand on several values.
+		return (by(part, first - 1, text))
 	end
 	return (string.gsub(by, "%$([$&`'])", function(sign)
 		if sign == "$" then

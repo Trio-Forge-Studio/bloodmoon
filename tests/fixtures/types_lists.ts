@@ -205,6 +205,10 @@ export function joined(values: number[], mixed: Array<number | number[]>) {
 	const flat = frozen.flat();
 	flat.push(3);
 	print(flat.join(","), frozen.concat(3).join(","), frozen.join(","));
+	const words = ["a"];
+	const word: string = "b";
+	const nested: Array<string | string[]> = ["c", ["d", word]];
+	print(words.concat(word, [word]).join(","), nested.flat().join(","), words.flatMap(() => word).join(","));
 }
 
 export function opened(values: number[]) {

@@ -91,8 +91,11 @@ pub fn Lower.length_of(mut l: Lower, a: syntax.Ast, ty: u32) -> LengthOf {
     }
     if others.len() == 0 { return if lists { .Count } else { .Field } }
     if lists { return .Either }
+    // Only where our types declare it does a list or a text have a `length` for TypeScript.
+    let ours_lists = l.lists_have_length(a)
+    let ours_texts = l.texts_have_length(a)
     for part in others {
-        if l.may_be_list(a, part) { return .Either }
+        if (ours_lists && l.may_be_list(a, part)) || (ours_texts && l.may_be_text(a, part)) { return .Either }
     }
     .Field
 }
@@ -112,12 +115,26 @@ priv fn Lower.lists_have_length(mut l: Lower, a: syntax.Ast) -> bool {
     l.is_list_length(a, p.decl)
 }
 
-/// Whether a list or a text can be where a value of type `ty` is asked for. Not for a class, whose values `new` makes.
+/// Whether the program's types give a text a `length`, as ours do and those of roblox-ts don't.
+priv fn Lower.texts_have_length(mut l: Lower, a: syntax.Ast) -> bool {
+    let .Some(p) = l.c.prop(a, check.STR, "length") else { return false }
+    l.is_list_length(a, p.decl)
+}
+
+/// Whether a list can be where a value of type `ty` is asked for. Not for a class, whose values `new` makes.
 pub fn Lower.may_be_list(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
-    if l.c.t.kinds[ty] is .Ref { sym, .. } && sym != check.NO_SYM && l.c.b.syms[sym].kind is .Class { return false }
+    if l.is_class_type(ty) { return false }
     let empty = l.c.array_of(check.NEVER)
-    // Only where our types declare it does a list have a `length` for TypeScript.
-    l.c.assignable(a, empty, ty) || l.c.assignable(a, check.STR, ty)
+    l.c.assignable(a, empty, ty)
+}
+
+/// Whether a text can be.
+priv fn Lower.may_be_text(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    !l.is_class_type(ty) && l.c.assignable(a, check.STR, ty)
+}
+
+priv fn Lower.is_class_type(l: Lower, ty: u32) -> bool {
+    l.c.t.kinds[ty] is .Ref { sym, .. } && sym != check.NO_SYM && l.c.b.syms[sym].kind is .Class
 }
 
 /// `base.length`, for the access `id` of a value of type `ty`.
