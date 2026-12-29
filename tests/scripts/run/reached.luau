@@ -28,12 +28,17 @@ local function closes(line)
 	return bare == "" or bare == "end" or bare == "endend"
 end
 
+-- Whether a line goes on with what one above it has begun: `end), 2)`.
+local function goes_on(line)
+	return closes(line) or string.match(line, "^\t*end%f[%W]") ~= nil or string.match(line, "^\t*[%)}%]]") ~= nil or string.match(line, "^\t*else") ~= nil
+end
+
 -- The last statement of the block that the line `place` closes, or what opens that block when it is empty.
 local function closed(lines, place)
 	local depth = #string.match(lines[place], "^\t*")
 	for at = place - 1, 1, -1 do
 		local own = #string.match(lines[at], "^\t*")
-		if own <= depth or (own == depth + 1 and not closes(lines[at]) and not string.match(lines[at], "^\t*else")) then
+		if own <= depth or (own == depth + 1 and not goes_on(lines[at])) then
 			return at
 		end
 	end
