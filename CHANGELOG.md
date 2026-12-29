@@ -52,6 +52,10 @@
 
 #### Lists, maps, sets and texts
 
+- **`list[i]` is right for every type that is made from that of an array and keeps at least one member that only an array has.** 0.1.0-alpha.10
+  repaired `Omit<number[], "push">`, but not `Omit<number[], "join">` or another type that lacks a member of `ReadonlyArray`: there `list[0]` was still
+  `undefined`, without an error. **If you wrote `list[i + 1]` for such a list, take the `+ 1` out.** `for (const x of list)` and `[...list]` over one
+  were refused, and now compile. `Pick<number[], number>` stays as it is, as an object with numbers for keys fits it too.
 - **`{ ...value }` copies nothing when `value` has the type `unknown`, `any`, `object` or `{}` and is no object**, as in `{ ...(settings || {}) }` with
   `settings: unknown`. A number or `true` there stopped the game with an error, as with roblox-ts. The same in JSX, `<frame {...value} />`.
 - `list[key]` finds the place that a text such as `"0"` names where the type of `key` hangs on a type parameter, as `keyof T` does, or is any text. It
