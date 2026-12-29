@@ -1,0 +1,66 @@
+namespace project
+
+// The notes of a build cannot vouch for what it wrote itself: a file that changed a moment ago could change again without
+// showing it. So each build after it that has nothing to do reads all output, until one has more to do. The first of them that comes late
+// enough writes the notes once more, and the next ones only ask for the size and the time of these files.
+
+/// The files that a build read only to find them as they were.
+pub struct ReadAgain {
+    /// Their lines in the notes, with what they showed before they were read and after.
+    files: Vec<(u64, Seen)> = []
+    lines: Vec<str> = []
+    /// The notes, as they were read.
+    whole: str = ""
+}
+
+/// Writes the notes at `path` once more with what `read` can vouch for, in a build that began at `start` by the clock. The build is right
+/// whether this can be done or not, so it says nothing.
+fn renew(path: str, read: ReadAgain, start: u64) needs { std.sys.Fs, std.sys.Clock } {
+    if read.files.len() == 0 { return }
+    let seed = std.sys.Fs.temp_seed(path)
+    let beside = "$path.${seed.0}-${seed.1}.tmp"
+    let fd = std.sys.Fs.open(beside, .CreateNew) catch { std.sys.IoError { .. } => { return } }
+    let wrote = try write_renewed(fd, path, read, start)
+    let closed = try std.sys.Fs.close(fd)
+    // Another build may have begun meanwhile, or ended.
+    if wrote is .Ok(true) && closed is .Ok(_) && holds(path, read.whole) {
+        let moved = try std.sys.Fs.rename(beside, path)
+        if moved is .Ok(_) { return }
+    }
+    let _ = try std.sys.Fs.remove(beside)
+}
+
+/// Writes them to the new file `fd`, when there is anything new to say.
+priv fn write_renewed(fd: std.os.Fd, path: str, read: ReadAgain, start: u64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    // Its time is from the clock that says when files change.
+    let here = std.sys.Fs.stat_fd(fd)?
+    let limit = here.changed.ns - (std.sys.Clock.now() - start).to_i64() - STEP
+    let stamps: Map<u64, str> = Map.new()
+    for f in read.files {
+        if can_vouch(f.1.changed, f.1.dev, limit, here.dev) { stamps.insert(f.0, f.1.stamp.clone()) }
+    }
+    // On another machine nobody knows when a file changed.
+    if stamps.len() == 0 || real_path(path).starts_with("//") { return false }
+    std.sys.Fs.write_all(fd, std.bytes.of_str(renewed(read, stamps)))?
+    true
+}
+
+/// The notes with `stamps` in place of what these lines had.
+priv fn renewed(read: ReadAgain, stamps: Map<u64, str>) -> str {
+    let size: u64 = 0
+    for line in read.lines { size += line.len() + 1 }
+    let cut = (read.whole.find("\n") ?? 0) + 1
+    let rest = str.with_capacity(read.whole.len() + stamps.len() * 80)
+    rest.push(read.whole[cut..read.whole.len() + 1 - size])
+    for i in 0..read.lines.len() {
+        let line = read.lines[i]
+        if i > 0 { rest.push("\n") }
+        if stamps.lookup(i) is .Some(stamp) {
+            rest.push(line[0..(line.rfind("\t") ?? 0) + 1])
+            rest.push(stamp)
+        } else {
+            rest.push(line)
+        }
+    }
+    "${std.hash.xxh64(std.bytes.of_str(rest), 0)}\n$rest"
+}

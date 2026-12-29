@@ -38,8 +38,12 @@ pub fn build_again(args: Vec<str>, here: str, style: report.Style, own: Option<s
 pub fn build_into(args: Vec<str>, here: str, style: report.Style, own: Option<str>, mut held: Held) -> Said needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let .Some(place) = place_of(args, here, style, own) else { return build_said(args, here, style, mut held) }
     let cores = cores_for(args)
-    let (last, unread) = recall(place, cores)
-    if last is .Some(said) { return said }
+    let start = std.sys.Clock.now()
+    let (last, unread, read) = recall(place, cores)
+    if last is .Some(said) {
+        renew(place.path, read, start)
+        return said
+    }
     let clock = std.time.wall_ns()
     let began = begin(place.path)
     held.is_partial = true
@@ -141,31 +145,35 @@ priv fn keep(place: Place, t: Trace, said: Said) -> bool needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => false }
 }
 
-/// What the last build said, if it stands. If not, the files that still are as it found them.
-priv fn recall(place: Place, cores: u64) -> (Option<Said>, Unread) needs { std.sys.Fs, std.tasks.Tasks } {
+/// What the last build said, if it stands. If not, the files that still are as it found them. And what had to be read to know it.
+priv fn recall(place: Place, cores: u64) -> (Option<Said>, Unread, ReadAgain) needs { std.sys.Fs, std.tasks.Tasks } {
     let unread = Unread {}
-    let whole = std.sys.Fs.read_text(place.path) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return (.None, move unread) } }
-    let cut = whole.find("\n") catch { NotFound { .. } => { return (.None, move unread) } }
+    let whole = std.sys.Fs.read_text(place.path) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return (.None, move unread, ReadAgain {}) } }
+    let cut = whole.find("\n") catch { NotFound { .. } => { return (.None, move unread, ReadAgain {}) } }
     let rest = whole[cut + 1..]
-    if whole[0..cut] != "${std.hash.xxh64(std.bytes.of_str(rest.clone()), 0)}" || !rest.starts_with(place.key) { return (.None, move unread) }
+    if whole[0..cut] != "${std.hash.xxh64(std.bytes.of_str(rest.clone()), 0)}" || !rest.starts_with(place.key) { return (.None, move unread, ReadAgain {}) }
     let after = rest[place.key.len()..].clone()
-    let line = after.find("\n") catch { NotFound { .. } => { return (.None, move unread) } }
+    let line = after.find("\n") catch { NotFound { .. } => { return (.None, move unread, ReadAgain {}) } }
     let head = after[0..line].clone().split(" ")
-    let size = std.num.parse_u64(head[1]) catch { std.Malformed { .. } | std.Overflow { .. } => { return (.None, move unread) } }
+    let size = std.num.parse_u64(head[1]) catch { std.Malformed { .. } | std.Overflow { .. } => { return (.None, move unread, ReadAgain {}) } }
     let text = after[line + 1..line + 1 + size].clone()
     let lines = after[line + 2 + size..].clone().split("\n")
     let next = std.sync.Atomic.new(0u64)
     let is_over = std.sync.Atomic.new(false)
     let hands = [i for i in 0..cores]
     let again = std.tasks.par_map_dynamic(hands, 1) { _ => ask_again(lines, next, is_over, cores > 1) }
-    if !is_over.load(.Relaxed) { return (.Some(Said { is_ok: head[0] == "ok", text }), move unread) }
+    if !is_over.load(.Relaxed) {
+        let read = ReadAgain { files: again.flat_map { part => part.read.clone() }, lines: move lines }
+        read.whole = move whole
+        return (.Some(Said { is_ok: head[0] == "ok", text }), move unread, move read)
+    }
     for part in again {
         for i in part.vouched {
             if asked_in(lines[i]) is .Some(q) { unread.add(q) }
         }
         for a in part.ahead { unread.ahead.insert(lines[a.0].split("\t")[0].clone(), a.1.clone()) }
     }
-    (.None, move unread)
+    (.None, move unread, ReadAgain {})
 }
 
 /// What one core found when it asked again.
@@ -174,6 +182,8 @@ priv struct Again {
     vouched: Vec<u64> = []
     /// For [[Unread.ahead]]: the lines with other questions, and the answers of now.
     ahead: Vec<(u64, (str, Vec<str>))> = []
+    /// The lines with files that had to be read and hold what they held, with what they showed before and after.
+    read: Vec<(u64, Seen)> = []
 }
 
 /// Asks the question in every line again. Several cores take one line after the other. At the
@@ -196,8 +206,14 @@ priv fn ask_again(lines: Vec<str>, next: std.sync.Atomic<u64>, is_over: std.sync
             if goes_ahead { out.ahead.push((i, move now)) }
         } else if q.is_vouched_for() {
             out.vouched.push(i)
-        } else if !is_over.load(.Relaxed) && answer_now(q.ask, q.path).0 != q.answer {
-            is_over.store(true, .Relaxed)
+        } else if !is_over.load(.Relaxed) {
+            let before = seen_of(q.path)
+            if answer_now(q.ask, q.path).0 != q.answer {
+                is_over.store(true, .Relaxed)
+                continue
+            }
+            let (.Some(was), .Some(now)) = (before, seen_of(q.path)) else { continue }
+            if was.stamp == now.stamp { out.read.push((i, move now)) }
         }
     }
 }
