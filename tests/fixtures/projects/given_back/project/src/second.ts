@@ -1,15 +1,16 @@
 export const fixed = 4;
-export let count = 1;
+export const count = 1;
+let steps = 0;
 let label = "a";
 export { label };
 export class Kept {
 	step() {
-		count += 1;
-		return count;
+		steps += 1;
+		return steps;
 	}
 }
 export function reset() {
-	count = 0;
+	steps = 0;
 	label += "b";
 	return [fixed, label];
 }

@@ -131,6 +131,7 @@ const OWN = [
 	["the defaults and patterns of a generator run at the call", "generator_defaults.ts", (c, x, y) => x.code !== y.code && /\bgenerator; /.test(c.name) && /TS\.generator\(function\(\)\n\s*(if|local) /.test(x.code ?? "")],
 	["a `try` is a `pcall`, and what comes after it stands as it is", "try_leaves.ts", (c, x) => x.code !== undefined && x.code.includes("TS.try(")],
 	["a function is there from the start of its list", "functions_above.ts", c => /^functions: statement, (used before|exported (by a namespace )?and used before|default and used|in a function)[;,]/.test(c.name)],
+	["an imported `let` is read from its module at each use", "modules/imported_lets", (c, x, y) => x.code !== y.code && /^imports: a list of a let; /.test(c.name) && /^local _\w+ = TS\.import\(/m.test(y.code)],
 ];
 /** Without the numbers that keep names of the compiler apart: `_exp_1` is `_exp`, and `_2` is `_`. */
 const unnumbered = luau => luau?.replace(/\b(_[a-zA-Z]\w*?)_\d+\b/g, "$1").replace(/\b_\d+\b/g, "_");
@@ -138,7 +139,8 @@ const unnumbered = luau => luau?.replace(/\b(_[a-zA-Z]\w*?)_\d+\b/g, "$1").repla
 const unsorted = luau => luau.replaceAll("TS.sort(", "table.sort(").replace(/^local TS = .*\n/m, "");
 /** Without what the loops that copy fields ask before. */
 const untested = luau => luau.replace(/^(\s*)if .* then(?=\n\s*for _k)/gm, "$1if");
-for (const [, fixture] of OWN) if (!reasons().has(fixture)) throw new Error(`\`OWN\` names ${fixture}, which tests/fixtures/ours.txt does not list`);
+// What takes several files is in `tests/fixtures/modules/`, which `modules.mjs` runs.
+for (const [, fixture] of OWN) if (fixture.startsWith("modules/") ? !fs.existsSync(path.join(import.meta.dirname, "../fixtures", fixture)) : !reasons().has(fixture)) throw new Error(`\`OWN\` names ${fixture}, which tests/fixtures/ours.txt does not list`);
 /** How many loops call an iterator themselves. */
 const gathers = luau => luau.match(/^\s*while true do\n\s*local _\w+ = \{ _\w+\(\) \}$/gm)?.length ?? 0;
 /** Files that some cases need beside them. */
