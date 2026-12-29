@@ -6,6 +6,8 @@ namespace migrate
 /// A change, as it is told of.
 @derive(std.Json)
 pub struct Changed {
+    /// The project file it was converted with.
+    pub project: str
     pub row: str
     pub file: str
     pub line: u64
@@ -17,6 +19,7 @@ pub struct Changed {
 /// A place that is left for a person, as it is told of.
 @derive(std.Json)
 pub struct Remaining {
+    pub project: str
     pub row: str
     pub file: str
     pub line: u64
@@ -28,7 +31,12 @@ pub struct Remaining {
     pub silent: bool
     /// Whether it is only asked about, as the sign of an old project is gone.
     pub asked: bool
+    /// Whether its place and code are those of the converted file, as it was only found after the changes.
+    pub converted: bool
 }
+
+/// The row of an error that was not there before the changes.
+pub const NEW_ERROR: str = "new error"
 
 /// A file that was left as it was.
 @derive(std.Json)
@@ -41,6 +49,8 @@ pub struct Rounds {
     pub steps: Vec<Step>
     /// Whether the project has [[SIGN]].
     pub is_old: bool
+    /// The project file that is being converted.
+    pub project: str = ""
     /// By path: what stands for the text of a file that was changed.
     pub texts: Map<str, str> = Map.new()
     /// What the files had when they were first looked at, and so with the places of then.
@@ -49,10 +59,38 @@ pub struct Rounds {
     pub skipped: Vec<Skipped> = []
     /// By path: how many changes the round before had.
     priv last: Map<str, u64> = Map.new()
+    /// By path: what of [[Rounds.left]] the first round found, as [[Remaining.key]] has it.
+    priv first: Map<str, Vec<str>> = Map.new()
 }
 
-/// What the line of a list says behind the place.
-pub fn Remaining.said(l: Remaining) -> str { "${if l.silent { "silent " } else { "" }}${l.row} `${short(l.before)}` => ${l.after} (${l.reason})" }
+/// What the line of a list in a fixture says behind the place.
+pub fn Remaining.said(l: Remaining) -> str { "${if l.silent { "silent " } else { "" }}${l.what()}" }
+
+/// What is left there, and why.
+pub fn Remaining.what(l: Remaining) -> str {
+    if l.row == NEW_ERROR { return "${l.row} at `${short(l.before)}`: ${l.reason} (place as in the converted file)" }
+    let when = if l.converted { "; found after the changes, place as in the converted file" } else { "" }
+    "${l.row} `${short(l.before)}` => ${l.after} (${l.reason}$when)"
+}
+
+/// What two rounds know a place by that is left: its row, why, and what to write, without the code that these quote, which the changes may have
+/// made another.
+priv fn Remaining.key(l: Remaining) -> str { "${l.row}\n${unquoted(l.reason)}\n${unquoted(l.after)}" }
+
+/// `text` without what stands between backticks.
+priv fn unquoted(text: str) -> str {
+    let out = ""
+    let is_code = false
+    let at: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != '`' { continue }
+        if !is_code { out.push(text[at..i]) }
+        is_code = !is_code
+        at = i
+    }
+    out.push(text[at..])
+    out
+}
 
 /// Looks at file `file` of `a`, which `c` has checked, and changes its text in [[Rounds.texts]]. True when it has to be looked at once more.
 pub fn Rounds.look(mut r: Rounds, a: syntax.Ast, mut c: check.Checker, file: u64) -> bool {
@@ -64,16 +102,25 @@ pub fn Rounds.look(mut r: Rounds, a: syntax.Ast, mut c: check.Checker, file: u64
         }
     }
     let w = looked_over(a, mut c, file, r.steps, r.is_old)
-    if !r.last.contains(path) { r.tell(path, a.files[file].text, w) }
+    r.take(path, a.files[file].text, w)
+}
+
+/// Takes what the steps made of the file at `path`, whose text is `text` now. True when it has to be looked at once more.
+pub fn Rounds.take(mut r: Rounds, path: str, text: str, w: Work) -> bool {
+    let is_first = !r.last.contains(path)
+    if is_first { r.tell(path, text, w) }
     let count = w.changes.len()
-    if count == 0 { return false }
+    if count == 0 {
+        if !is_first { r.tell_later(path, text, w) }
+        return false
+    }
     // Each round has to leave less to do than the one before, so that a step that reads again what it wrote cannot go on for ever.
     if r.last.lookup(path) is .Some(before) && count >= before {
         r.leave_as_it_was(path, "it does not end: $count changes after $before, which is a fault of Bloodmoon")
         return false
     }
     r.last.insert(path.clone(), count)
-    r.texts.insert(path.clone(), changed(a.files[file].text, w.changes).0.clone())
+    r.texts.insert(path.clone(), changed(text, w.changes).0.clone())
     true
 }
 
@@ -101,18 +148,71 @@ priv fn Rounds.tell(mut r: Rounds, path: str, text: str, w: Work) {
     let changes: Vec<Changed> = []
     for one in w.changes {
         let place = syntax.line_col(text, one.at)
-        changes.push(Changed { row: one.step.about().row.clone(), file: path.clone(), line: place.0, column: place.1, before: text[one.start..one.end].clone(), after: rewritten(text, one.start, one.end, one.edits) })
+        changes.push(Changed {
+            project: r.project.clone(), row: one.step.about().row.clone(), file: path.clone(), line: place.0, column: place.1, before: text[one.start..one.end].clone(),
+            after: rewritten(text, one.start, one.end, one.edits)
+        })
     }
     changes.sort_by { x, y => key(x.line, x.column).cmp(key(y.line, y.column)) }
     r.changed.append_move(move changes)
-    let left: Vec<Remaining> = []
-    for one in w.left {
+    let left = r.places_of(path, text, w.left, false)
+    r.first.insert(path.clone(), [l.key() for l in left])
+    r.left.append_move(move left)
+}
+
+/// Takes down what `w`, of the last round of a file that was changed, leaves and the first round did not tell of, with its place in `text`, which is the
+/// converted one. A change can make a type known, and a step may find something only then.
+priv fn Rounds.tell_later(mut r: Rounds, path: str, text: str, w: Work) {
+    let told: Vec<str> = r.first.remove(path) ?? []
+    for one in r.places_of(path, text, w.left, true) {
+        let same = one.key()
+        if told.find_index({ t => t == same }) is .Some(at) {
+            let _ = told.swap_remove(at) ?? ""
+        } else {
+            r.left.push(one.clone())
+        }
+    }
+}
+
+/// The entries `left` of the file at `path` with `text`, as they are told of, by place.
+priv fn Rounds.places_of(r: Rounds, path: str, text: str, left: Vec<Entry>, converted: bool) -> Vec<Remaining> {
+    let out: Vec<Remaining> = []
+    for one in left {
         let place = syntax.line_col(text, one.at)
-        left.push(Remaining {
-            row: one.step.about().row.clone(), file: path.clone(), line: place.0, column: place.1, before: text[one.start..one.end].clone(),
-            after: one.said.instead.clone(), reason: one.said.why.clone(), silent: one.said.silent, asked: one.asked
+        out.push(Remaining {
+            project: r.project.clone(), row: one.step.about().row.clone(), file: path.clone(), line: place.0, column: place.1, before: text[one.start..one.end].clone(),
+            after: one.said.instead.clone(), reason: one.said.why.clone(), silent: one.said.silent, asked: one.asked, converted
         })
     }
-    left.sort_by { x, y => key(x.line, x.column).cmp(key(y.line, y.column)) }
-    r.left.append_move(move left)
+    out.sort_by { x, y => key(x.line, x.column).cmp(key(y.line, y.column)) }
+    out
+}
+
+priv fn leave_it(mut w: Work, a: syntax.Ast, id: u32) { w.leave(a, id, Left { instead: "`x`", why: "`${a.text(id)}` is left", silent: false }) }
+
+test "migrate: what only a later round finds is told with its place in the converted text, and once" {
+    let text = "a.one; b.two;\n"
+    let a = syntax.parse_file(syntax.Ast.new(), "a.ts", text)?
+    let ids: Vec<u32> = [a.files[0].root]
+    let members: Vec<u32> = []
+    while (try ids.pop()).ok() is .Some(id) {
+        if a.nodes[id].data is .Member { .. } { members.push(id) }
+        a.add_children(id, mut ids)
+    }
+    members.sort_by { x, y => a.nodes[x].start.cmp(a.nodes[y].start) }
+    // A step that changes `one` to `three` and leaves `two`. It finds the second `two` only once the change is made.
+    let first = Work { is_old: true }
+    first.change(a, members[0], [lint.Edit { start: 2, end: 5, text: "three" }])
+    leave_it(mut first, a, members[1])
+    let last = Work { is_old: true }
+    leave_it(mut last, a, members[1])
+    leave_it(mut last, a, members[0])
+    let r = Rounds { steps: all_steps(), is_old: true }
+    assert r.take("a.ts", text, first)
+    assert !r.take("a.ts", "a.three; b.two;\n", last)
+    assert r.left.len() == 2
+    assert [l.converted for l in r.left] == [false, true]
+    for l in r.left {
+        if l.converted { assert l.said().ends_with("found after the changes, place as in the converted file)") }
+    }
 }

@@ -1,0 +1,149 @@
+namespace migrate
+
+// The command over whole projects, in memory. The packages are empty ones: the types of the language come from the converter.
+
+const HOME: str = "/work/game"
+
+priv fn lay(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$HOME/$name"
+    std.sys.Fs.make_dir_all(rojo.parent(path))?
+    std.sys.write_text(path, text)?
+}
+
+const OLD: str = r#"{ "name": "game", "devDependencies": { "@rbxts/compiler-types": "3.0.0" } }"#
+const PLAIN: str = r#"{ "name": "game" }"#
+
+/// The `tsconfig.json` of a game whose packages are `up` from it, with `more` options.
+priv fn game_config(up: str, more: str, include: str) -> str {
+    "{ \"compilerOptions\": { \"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"${up}node_modules/@rbxts\"]$more }, \"include\": [$include] }"
+}
+
+priv fn lay_packages() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for p in ["types", "compiler-types"] { lay("node_modules/@rbxts/$p/index.d.ts", "")? }
+}
+
+/// A game in the folder `at`, `up` from which its packages are, with one file that has a `size()`.
+priv fn lay_game(at: str, up: str, package: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    lay("${at}package.json", package)?
+    lay("${at}tsconfig.json", game_config(up, ", \"rootDir\": \"src\", \"outDir\": \"out\"", "\"src\""))?
+    lay("${at}src/a.ts", "export const a = [1, 2].size();\n")?
+}
+
+/// Every file under `dir` with its text.
+priv fn all_under(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        let path = rojo.join(dir, e.name)
+        if e.kind == std.sys.FileKind.Dir { out.append_move(all_under(path)?) } else { out.push("$path ${std.sys.Fs.read_text(path)?}") }
+    }
+    out.sort()
+    out
+}
+
+/// What `bloodmoon migrate` with `args` says: its exit code, what it prints and what it prints as an error.
+priv fn ran(args: Vec<str>) -> (u8, str, str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Stdio.Capture } {
+        let status = command(args, "1.0.0")
+        (status, std.sys.Stdio.Capture.stdout_text()?, std.sys.Stdio.Capture.stderr_text()?)
+    }
+}
+
+priv fn times(text: str, part: str) -> u64 { text.split(part).len() - 1 }
+
+test "migrate: a whole project is read, told of and not written" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_packages()?
+        lay("package.json", OLD)?
+        // A folder of sources is called `include`, and the runtime library goes elsewhere.
+        lay("tsconfig.json", game_config("", ", \"rootDirs\": [\"src\", \"include\"], \"outDir\": \"built\" }, \"rbxts\": { \"includePath\": \"runtime\"", "\"src\", \"include\""))?
+        lay("src/main.ts", "import { two } from \"./other\";\nimport { three } from \"../include/more\";\nimport { old } from \"../built/old\";\nimport { made } from \"../runtime/lib\";\nexport const n = [two, three, old, made].size();\n")?
+        lay("src/other.ts", "export const two = \"ab\".size();\n")?
+        lay("include/more.ts", "export const three = new Set<number>().size();\n")?
+        lay("built/old.ts", "export const old = [1].size();\n")?
+        lay("runtime/lib.d.ts", "export declare const made: number;\n")?
+        lay("node_modules/thing/index.d.ts", "export declare const thing: number[];\nexport declare const n: number;\n")?
+        let before = all_under(HOME)?
+        let first = ran(["-p", HOME.clone()])?
+        assert first.0 == 0 && first.2 == ""
+        assert first.1.contains("include/more.ts\n") && first.1.contains("src/main.ts\n") && first.1.contains("src/other.ts\n")
+        assert !first.1.contains("built/old.ts") && !first.1.contains("runtime/") && !first.1.contains("node_modules")
+        assert first.1.contains("3 changes in 3 files, 0 places left for you. Nothing was written.\n")
+        let json = ran(["-p", HOME.clone(), "--json"])?
+        assert json.0 == 0 && times(json.1, "\"row\":\"size\"") == 3 && json.1.contains("\"no_games\":[]")
+        assert all_under(HOME)? == before
+        // A file that does not parse is left as it was, and the others are converted.
+        lay("src/broken.ts", "export const = ;\n")?
+        lay("src/open.ts", "declare const x: any;\nexport const y = x.size();\n")?
+        let left = ran(["-p", HOME.clone()])?
+        assert left.0 == 1
+        assert left.1.contains("\nLeft as they were:\n") && left.1.contains("src/broken.ts: it does not parse")
+        assert left.1.contains("\nLeft for you, what no error will tell of:\n") && !left.1.contains(" silent ") && !left.1.contains("what a build will report")
+        assert left.1.contains("3 changes in 3 files, 1 place left for you, 1 of which no error will tell of.")
+        // And it cannot look at all.
+        let gone = ran(["-p", "$HOME/nowhere"])?
+        assert gone.0 == 2 && gone.1 == "" && gone.2.contains("there is no")
+        lay("tsconfig.json", "{ oops")?
+        let unread = ran(["-p", HOME.clone()])?
+        assert unread.0 == 2 && unread.1 == ""
+        assert ran(["-p", HOME.clone(), "--write"])?.0 == 2
+    }
+}
+
+test "migrate: what shares the sign is converted together, and a shared file once" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_packages()?
+        lay("package.json", OLD)?
+        lay("shared/both.ts", "export const list = [1, 2];\nexport const long = list.size();\n")?
+        for name in ["one", "two"] {
+            // A nested one with a sign of its own, and one that has lost it: both belong to the unit above.
+            lay("$name/package.json", if name == "one" { OLD } else { PLAIN })?
+            lay("$name/tsconfig.json", game_config("../", ", \"rootDirs\": [\"src\", \"../shared\"], \"outDir\": \"out\"", "\"src\", \"../shared\""))?
+            lay("$name/src/$name.ts", "import { list } from \"../../shared/both\";\nexport const n = list.size();\n")?
+        }
+        lay("scripts/tsconfig.json", "{ \"compilerOptions\": { \"outDir\": \"made\" }, \"include\": [\".\"] }")?
+        lay("scripts/run.ts", "export const n = [1].size();\n")?
+        let said = ran(["-p", HOME.clone()])?
+        assert said.0 == 0 && said.2 == ""
+        assert times(said.1, "shared/both.ts\n") == 1 && said.1.contains("one/src/one.ts\n") && said.1.contains("two/src/two.ts\n")
+        assert said.1.contains("Project ") && said.1.contains("one/tsconfig.json\n") && said.1.contains("two/tsconfig.json\n")
+        assert said.1.contains("3 changes in 3 files of 2 projects, 0 places left for you.")
+        assert said.1.contains("Left out as no game, without `@rbxts/types`: ") && said.1.contains("scripts/tsconfig.json\n") && !said.1.contains("scripts/run.ts")
+        // Started below, in a folder of one project, with a sign of its own or none.
+        for below in ["one", "two", "two/src", "shared", "two/tsconfig.json"] {
+            let refused = ran(["-p", "$HOME/$below"])?
+            assert refused.0 == 2 && refused.1 == ""
+            assert refused.2.contains("Run it in ") && refused.2.trim_end().ends_with("game")
+        }
+        // One project file that cannot be read stops all of them.
+        lay("two/tsconfig.json", "{ oops")?
+        let unread = ran(["-p", HOME.clone()])?
+        assert unread.0 == 2 && unread.1 == "" && unread.2.contains("two/tsconfig.json")
+    }
+}
+
+test "migrate: without a sign, the project is read alone, as converted" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_packages()?
+        lay_game("", "", PLAIN)?
+        lay_game("inner/", "../", PLAIN)?
+        let said = ran(["-p", HOME.clone()])?
+        assert said.0 == 0 && said.1.contains("1 change in 1 file, 0 places left for you.") && !said.1.contains("inner")
+        let below = ran(["-p", "$HOME/inner"])?
+        assert below.0 == 0 && below.1.contains("inner/src/a.ts")
+    }
+}
+
+test "migrate: an error that was not there before goes into the list, with TypeScript's words" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_packages()?
+        lay_game("", "", OLD)?
+        // TypeScript keeps what a property was narrowed to, and not what a call gave.
+        lay("src/a.ts", "export function grow(x: number[]) {\n\tif (x.size() === 0) {\n\t\tx.push(1);\n\t\tif (x.size() === 1) return true;\n\t}\n\treturn false;\n}\nexport const wrong: string = 1;\n")?
+        let said = ran(["-p", HOME.clone()])?
+        assert said.0 == 1
+        assert said.1.contains("\nLeft for you, what a build will report:\n")
+        assert said.1.contains("src/a.ts:4:7 new error at `x.length === 1`: TS2367: This comparison appears to be unintentional because the types '0' and '1' have no overlap. (place as in the converted file)")
+        // The one that was there before is no news.
+        assert !said.1.contains("TS2322") && said.1.contains("2 changes in 1 file, 1 place left for you.")
+    }
+}

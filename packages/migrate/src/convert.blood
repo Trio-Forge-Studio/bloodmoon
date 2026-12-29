@@ -1,0 +1,142 @@
+namespace migrate
+
+// The conversion of all projects of a unit, in memory. Each file is converted by the first project that has it, in the order of their paths, and the
+// others read what it was made into. At the end all are checked once more: what they write has to build.
+
+/// What the types of the language are for the last check. The new types take their place here, once they exist.
+priv fn last_types() -> str { LANGUAGE.clone() }
+
+/// What converting made of a unit.
+pub struct Converted {
+    pub rounds: Rounds
+    /// The project files that were converted.
+    pub projects: Vec<str>
+    /// Those that are no game.
+    pub no_games: Vec<str>
+}
+
+/// Runs all steps over what is converted when `given` is asked for, until none has anything more. Nothing is written.
+pub fn looked_at(given: str) -> Converted needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    let unit = unit_of(given)?
+    let here = project.real_path(".")
+    let r = Rounds { steps: all_steps(), is_old: unit.is_old }
+    let done: Set<str> = Set.new()
+    // By project: the errors it had before.
+    let before: Vec<Vec<lint.Fault>> = []
+    let unread: Vec<str> = []
+    for place in unit.places {
+        try {
+            before.push(rounds_over(mut r, unit, place, mut done)?)
+        } catch {
+            project.Refused { text, files, problems, .. } => {
+                let why = refusal(text, files, problems)
+                unread.push(if unit.places.len() == 1 { why.clone() } else { "error: cannot read ${lint.shown_from(here, place)}:\n${why.trim()}" })
+            }
+        }
+    }
+    if unread.len() > 0 { fail project.Refused { text: std.text.join(unread, "\n") } }
+    if r.texts.len() > 0 {
+        let told: Set<str> = Set.new()
+        for i in 0..unit.places.len() { new_errors(mut r, unit, unit.places[i], before[i], mut told)? }
+    }
+    Converted { rounds: move r, projects: unit.places.clone(), no_games: unit.no_games.clone() }
+}
+
+/// What a refusal says.
+pub fn refusal(text: str, files: Vec<syntax.SourceFile>, problems: Vec<syntax.Problem>) -> str {
+    if problems.len() == 0 { text.clone() } else { report.write(files, problems, .Plain) }
+}
+
+/// The project of `place` with `texts` for some of its files and `types` for the types of the language: its program, and the files it names.
+priv fn read_with(place: str, move texts: Map<str, str>, types: str) -> (syntax.Ast, Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    // Read beside what is installed, so that a project can be read that has no language types of its own.
+    let aside: Vec<(str, str)> = [(rojo.join(rojo.parent(place), LANGUAGE_FILE), LANGUAGE.clone())]
+    let read = project.read_sources(place, move texts, aside)?
+    let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
+    a = try { with_types(move a, types)? } catch {
+        syntax.Syntax { text, .. } => fail project.Refused { text: "error: the types of Bloodmoon do not parse: $text" }
+    }
+    let missing = project.missing_types(a)
+    if missing.len() > 0 { fail project.Refused { text: std.text.join(missing, "\n") } }
+    (move a, read.files.clone())
+}
+
+/// The files of the project's own in `a`, in the order of their paths, whatever imports what.
+priv fn own_files(a: syntax.Ast, unit: Unit, named: Vec<str>) -> Vec<u64> {
+    let files = [i for i in 0..a.files.len() if unit.is_own(a.files[i].path, named)]
+    files.sort_by { x, y => a.files[x].path.cmp(a.files[y].path) }
+    files
+}
+
+/// Converts the files of the project of `place` that are not in `done`, and puts them there. Gives the errors that all its files had before.
+priv fn rounds_over(mut r: Rounds, unit: Unit, place: str, mut done: Set<str>) -> Vec<lint.Fault> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    r.project = place.clone()
+    // Whether no file has been changed yet.
+    let is_untouched = r.texts.len() == 0
+    let before: Vec<lint.Fault> = []
+    if !is_untouched {
+        let (a, named) = read_with(place, Map.new(), LANGUAGE)?
+        let own = own_files(a, unit, named)
+        let c = check.check_some(a, own)
+        before = lint.faults_of(a, own, c.diags.clone())
+    }
+    // The files to look at once more: all that are not done at first.
+    let again: Vec<str> = []
+    let is_first = true
+    loop {
+        let (a, named) = read_with(place, r.texts.clone(), LANGUAGE)?
+        let own = own_files(a, unit, named)
+        let files = [i for i in own if if is_first { !done.contains(a.files[i].path) } else { again.contains(a.files[i].path) }]
+        // Before the first change, the errors of before are those of now, so all files are checked along.
+        let is_before = is_first && is_untouched
+        let c = check.check_some(a, if is_before { own.clone() } else { files.clone() })
+        if is_before { before = lint.faults_of(a, own, c.diags.clone()) }
+        let more: Vec<str> = []
+        for i in files {
+            if r.look(a, mut c, i) { more.push(a.files[i].path.clone()) }
+        }
+        if is_first {
+            for i in files { let _ = done.insert(a.files[i].path.clone()) }
+        }
+        if more.len() == 0 { return before }
+        again = move more
+        is_first = false
+    }
+}
+
+/// Lists the errors that the project of `place` has after the changes and did not have before, by code, text and count for each file. `told` has
+/// what another project told of already.
+priv fn new_errors(mut r: Rounds, unit: Unit, place: str, before: Vec<lint.Fault>, mut told: Set<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    let (a, named) = read_with(place, r.texts.clone(), last_types())?
+    let own = own_files(a, unit, named)
+    let c = check.check_some(a, own)
+    let said = c.diags.clone()
+    let found: Vec<syntax.Problem> = []
+    for i in own { found.append_move(report.before_lowering(a, i, said, true)) }
+    let faults: Vec<lint.Fault> = [lint.Fault { path: a.files[p.file].path.clone(), code: p.code, text: p.text.clone() } for p in found]
+    let new = lint.new_faults(before, faults)
+    // Of errors that are alike, the last ones are the new ones.
+    let picked: Vec<syntax.Problem> = []
+    let i = found.len()
+    let j = new.len()
+    while i > 0 && j > 0 {
+        i -= 1
+        if faults[i].path == new[j - 1].path && faults[i].code == new[j - 1].code && faults[i].text == new[j - 1].text {
+            j -= 1
+            picked.push(found[i].clone())
+        }
+    }
+    picked.reverse()
+    for p in picked {
+        let path = a.files[p.file].path.clone()
+        let at = syntax.line_col(a.files[p.file].text, p.start)
+        let words: Vec<str> = []
+        for line in p.text.lines() { words.push(line.trim().clone()) }
+        let reason = "${report.code_name(p.code)}: ${std.text.join(words, " ")}"
+        if !told.insert("$path\n${at.0}:${at.1}\n$reason") { continue }
+        r.left.push(Remaining {
+            project: place.clone(), row: NEW_ERROR.clone(), file: path.clone(), line: at.0, column: at.1, before: a.files[p.file].text[p.start..p.end].clone(),
+            after: "", reason: reason.clone(), silent: false, asked: false, converted: true
+        })
+    }
+}

@@ -1,6 +1,6 @@
 namespace migrate
 
-const USAGE: str = "usage: bloodmoon migrate [-p DIR] [--json]\n\nShows what it would change in the project, and what is left for you. It writes nothing.\n\n  --json             print it all as JSON\n  -p, --project DIR  the project in that folder (default: the current folder)\n"
+const USAGE: str = "usage: bloodmoon migrate [-p DIR] [--json]\n\nShows what it would change in the project, and what is left for you. It writes nothing.\n\nProjects that share a `package.json` with `@rbxts/compiler-types` are converted together: run it in the folder of\nthat file.\n\n  --json             print it all as JSON\n  -p, --project DIR  the project in that folder (default: the current folder)\n"
 
 /// What the command line asks for.
 priv struct Asked {
@@ -37,15 +37,25 @@ pub fn command(args: Vec<str>, version: str) -> u8 needs { std.sys.Fs, std.sys.S
         .Err(why) => return broken("bloodmoon migrate: $why\n\n$USAGE")
     }
     try {
-        let r = looked_at(want.dir)?
+        let c = looked_at(want.dir)?
         let here = project.real_path(".")
-        for one in mut r.changed { one.file = lint.shown_from(here, one.file) }
-        for one in mut r.left { one.file = lint.shown_from(here, one.file) }
-        for one in mut r.skipped { one.file = lint.shown_from(here, one.file) }
-        let status: u8 = if r.left.len() == 0 && r.skipped.len() == 0 { 0 } else { 1 }
-        tell(if want.json { as_json(r, version) } else { as_text(r) }, status)
+        for one in mut c.rounds.changed {
+            one.project = lint.shown_from(here, one.project)
+            one.file = lint.shown_from(here, one.file)
+        }
+        for one in mut c.rounds.left {
+            one.project = lint.shown_from(here, one.project)
+            one.file = lint.shown_from(here, one.file)
+        }
+        for one in mut c.rounds.skipped { one.file = lint.shown_from(here, one.file) }
+        let projects: Vec<str> = [lint.shown_from(here, p) for p in c.projects]
+        c.projects = move projects
+        let no_games: Vec<str> = [lint.shown_from(here, p) for p in c.no_games]
+        c.no_games = move no_games
+        let status: u8 = if c.rounds.left.len() == 0 && c.rounds.skipped.len() == 0 { 0 } else { 1 }
+        tell(if want.json { as_json(c, version) } else { as_text(c) }, status)
     } catch {
-        project.Refused { text, files, problems, .. } => broken(if problems.len() == 0 { text.clone() } else { report.write(files, problems, .Plain) })
+        project.Refused { text, files, problems, .. } => broken(refusal(text, files, problems))
     }
 }
 
@@ -59,90 +69,41 @@ priv fn tell(text: str, status: u8) -> u8 needs { std.sys.Stdio } {
     status
 }
 
-/// Runs all steps over the project in `dir`, until none has anything more. Nothing is written.
-priv fn looked_at(dir: str) -> Rounds needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
-    if !rojo.is_dir(dir) && !rojo.is_file(dir) { fail project.Refused { text: "error: there is no $dir" } }
-    let place = project.project_file(dir)?
-    let r = Rounds { steps: all_steps(), is_old: has_sign(rojo.parent(place)) }
-    // Read beside what is installed, so that a project can be read that has no language types of its own.
-    let aside: Vec<(str, str)> = [(rojo.join(rojo.parent(place), LANGUAGE_FILE), LANGUAGE.clone())]
-    // The files to look at once more: all of the project's own at first.
-    let again: Vec<str> = []
-    let is_first = true
-    loop {
-        let read = project.read_sources(place, r.texts.clone(), aside)?
-        let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
-        a = try { with_our_types(move a)? } catch {
-            syntax.Syntax { text, .. } => fail project.Refused { text: "error: the types of Bloodmoon do not parse: $text" }
-        }
-        let missing = project.missing_types(a)
-        if missing.len() > 0 { fail project.Refused { text: std.text.join(missing, "\n") } }
-        let files = [i for i in 0..a.files.len() if if is_first { is_own(a.files[i].path, read.dir, read.files) } else { again.contains(a.files[i].path) }]
-        // Told of in the order of their paths, whatever imports what.
-        files.sort_by { x, y => a.files[x].path.cmp(a.files[y].path) }
-        let c = check.check_some(a, files)
-        let more: Vec<str> = []
-        for i in files {
-            if r.look(a, mut c, i) { more.push(a.files[i].path.clone()) }
-        }
-        if more.len() == 0 { return r }
-        again = move more
-        is_first = false
-    }
-}
-
-/// Whether the file at `path` is code of the project's own: nothing that is installed, built or copied there.
-priv fn is_own(path: str, dir: str, named: Vec<str>) -> bool {
-    !path.contains("/node_modules/") && !path.ends_with(LANGUAGE_FILE) && project.source_ext(path) != "" && (named.contains(path) || rojo.is_under(path, dir)) && !rojo.is_under(path, rojo.join(dir, "out")) && !rojo.is_under(path, rojo.join(dir, "include"))
-}
-
-/// Whether the `package.json` of the project in `dir`, or the first one above it, names [[SIGN]].
-priv fn has_sign(dir: str) -> bool needs { std.sys.Fs } {
-    let at = dir.clone()
-    loop {
-        let path = rojo.join(at, "package.json")
-        if rojo.is_file(path) {
-            let text = try { std.sys.Fs.read_text(path)? } catch {
-                std.sys.IoError { .. } | std.Malformed { .. } => { return false }
-            }
-            return names_sign(text)
-        }
-        let up = rojo.parent(at)
-        if up.len() >= at.len() { return false }
-        at = up.clone()
-    }
-}
-
-/// Whether the `package.json` with `text` wants [[SIGN]].
-priv fn names_sign(text: str) -> bool {
-    let whole = std.json.Value.parse(text) catch { std.json.Bad { .. } => { return false } }
-    for (key, value) in settings.entries(whole) {
-        if (key == "dependencies" || key == "devDependencies" || key == "peerDependencies" || key == "optionalDependencies") && settings.entries(value).any({ e => e.0 == SIGN }) { return true }
-    }
-    false
-}
-
 @derive(std.Json)
 priv struct Whole {
     version: str
+    /// The project files that were converted.
+    projects: Vec<str>
+    /// Those that were left out, as they are no game.
+    no_games: Vec<str>
     changed: Vec<Changed>
     left: Vec<Remaining>
     skipped: Vec<Skipped>
 }
 
-priv fn as_json(move r: Rounds, version: str) -> str {
-    let whole = Whole { version: version.clone(), changed: r.changed.clone(), left: r.left.clone(), skipped: r.skipped.clone() }
+priv fn as_json(move c: Converted, version: str) -> str {
+    let whole = Whole {
+        version: version.clone(), projects: c.projects.clone(), no_games: c.no_games.clone(), changed: c.rounds.changed.clone(), left: c.rounds.left.clone(),
+        skipped: c.rounds.skipped.clone()
+    }
     "${std.json.encode(whole)}\n"
 }
 
 priv fn counted(n: u64, one: str, many: str) -> str { "$n ${if n == 1 { one } else { many }}" }
 
-/// The changes by file, then what is left for a person, first what no error will tell of, then how much it all is.
-priv fn as_text(r: Rounds) -> str {
+/// The changes by file, under their project when there are several, then what is left for a person, first what no error will tell of, then how much
+/// it all is.
+priv fn as_text(c: Converted) -> str {
     let out = ""
+    let several = c.projects.len() > 1
+    let at = ""
     let file = ""
     let files: u64 = 0
-    for one in r.changed {
+    for one in c.rounds.changed {
+        if several && one.project != at {
+            at = one.project.clone()
+            out.push("${if out == "" { "" } else { "\n" }}Project $at\n")
+        }
         if one.file != file {
             file = one.file.clone()
             files += 1
@@ -151,37 +112,36 @@ priv fn as_text(r: Rounds) -> str {
         out.push("  ${one.line}:${one.column} ${one.row} `${short(one.before)}` => `${short(one.after)}`\n")
     }
     let silent: u64 = 0
-    if r.left.len() > 0 {
-        out.push("\nLeft for you:\n")
-        for first in [true, false] {
-            for one in r.left {
-                if one.silent != first { continue }
-                if one.silent { silent += 1 }
-                out.push("  ${one.file}:${one.line}:${one.column} ${one.said()}\n")
+    for first in [true, false] {
+        let is_headed = false
+        for one in c.rounds.left {
+            if one.silent != first { continue }
+            if !is_headed {
+                out.push("\nLeft for you, ${if first { "what no error will tell of" } else { "what a build will report" }}:\n")
+                is_headed = true
             }
+            if first { silent += 1 }
+            out.push("  ${one.file}:${one.line}:${one.column} ${one.what()}\n")
         }
     }
-    if r.skipped.len() > 0 {
+    if c.rounds.skipped.len() > 0 {
         out.push("\nLeft as they were:\n")
-        for one in r.skipped { out.push("  ${one.file}: ${short(one.reason)}\n") }
+        for one in c.rounds.skipped { out.push("  ${one.file}: ${short(one.reason)}\n") }
     }
-    out.push("\n${counted(r.changed.len(), "change", "changes")} in ${counted(files, "file", "files")}, ${counted(r.left.len(), "place", "places")} left for you")
+    out.push("\n${counted(c.rounds.changed.len(), "change", "changes")} in ${counted(files, "file", "files")}")
+    if several { out.push(" of ${c.projects.len()} projects") }
+    out.push(", ${counted(c.rounds.left.len(), "place", "places")} left for you")
     if silent > 0 { out.push(", $silent of which no error will tell of") }
     out.push(". Nothing was written.\n")
+    if c.no_games.len() > 0 { out.push("Left out as no game, without `@rbxts/types`: ${std.text.join(c.no_games, ", ")}\n") }
     out
 }
 
-test "the command line of the converter" {
+test "migrate: the command line of the converter" {
     let .Ok(want) = asked(["-p", "game", "--json"]) else {
         assert false
         return
     }
     assert want.dir == "game" && want.json
     assert asked(["--write"]).is_err() && asked(["src/a.ts"]).is_err() && asked(["-p"]).is_err()
-}
-
-test "the sign of an old project is a package it wants" {
-    assert names_sign(r#"{"devDependencies": {"@rbxts/compiler-types": "3.0.0"}}"#)
-    assert !names_sign(r#"{"scripts": {"a": "@rbxts/compiler-types"}, "devDependencies": {"@rbxts/types": "1"}}"#)
-    assert !names_sign("not json")
 }

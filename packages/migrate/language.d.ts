@@ -1,8 +1,8 @@
 /// <reference no-default-lib="true"/>
 /// <reference types="@rbxts/types"/>
-// Written by make.py. The types of the language with the new and the old names, for the converter to read a project with. No project is built with it.
+// The types of the language with the new and the old names, for the converter to read a project with. No project is built with it.
 
-// The types of lists, whole: what they have today, and what they get. Not in use yet: no project and no test reads this file.
+// The types of lists, whole: what they have today, and what they get.
 //
 // The line `// luau: …` above a member says what its use becomes. It is no doc comment, so no editor shows it, and it is taken out when
 // the types are packed. Its parts, in this order:
@@ -790,7 +790,7 @@ interface Number {
 //   0 to 99 digits, else an error (Luau's format takes no more; JavaScript goes to 100). An exact half is `x * 2 ^ digits % 1 == 0.5`: only then Luau's rounding is another.
 //   Tried on 12,000 numbers against JavaScript: `measure/fixed.luau`.
 
-// What a loop, `...` and a generator go over. As today, but for the three type parameters. Not in use yet: no project and no test reads this file.
+// What a loop, `...` and a generator go over. As today, but for the three type parameters.
 
 type IteratorResult<Yields, Returns = void> = IteratorYieldResult<Yields> | IteratorReturnResult<Returns>;
 interface IteratorYieldResult<Yields> {
