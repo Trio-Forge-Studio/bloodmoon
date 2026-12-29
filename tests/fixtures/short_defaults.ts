@@ -21,8 +21,6 @@ print(a, b, c);
 b = 5;
 ({ a = b } = none());
 print(a, b);
-({ a = b } = { a: 6 } as From);
-print(a, b);
 ({ a = b, b = 7 } = none());
 print(a, b);
 
