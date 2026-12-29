@@ -982,7 +982,7 @@ Checked 3 files, all formatted
 | `Ignored unknown option` | Check the spelling. The other options still apply |
 | `1 file left alone because of errors` | Fix the syntax error in the line above |
 "# },
-    // apps/site/src/content/docs/docs/commands/test.mdx 89c75a00bbc6a5ba
+    // apps/site/src/content/docs/docs/commands/test.mdx a1579afb458088ad
     Page { group: "Commands", name: "commands/test", label: "test", title: "bloodmoon test", about: "bloodmoon test runs the tests of your Roblox game in the terminal, without opening Studio. Options, filters, watch mode, output and common errors.", brief: "Run tests without Studio", text: r#"Runs your tests in the terminal, in Roblox’s own Luau, without opening Studio.
 
 ```sh
@@ -1013,6 +1013,8 @@ npx bloodmoon test moon         # files with "moon" in their path
 npx bloodmoon test -t hangs     # tests with "hangs" in their name
 ```
 
+The path can be the one that the report shows, such as `src/shared/moon.spec.ts`. If no test has the name, a warning says so, and the exit code is still `0`.
+
 ### Run again on every save
 
 ```sh
@@ -1035,7 +1037,9 @@ Tests for physics or raycasts, for example, need the real Roblox. This runs them
 npx bloodmoon test --json > results.json
 ```
 
-This writes one JSON object, in the shape of `jest --json`. The usual report still shows in the terminal. If your code does not compile, the file is empty. `--json` does not work with `-w`.
+This writes one JSON object, in the shape of `jest --json`. The usual report still shows in the terminal. `--json` does not work with `-w`.
+
+If your code does not compile, no test runs. `results.json` is then empty, and the errors go to the terminal as a JSON array, the same as those of `bloodmoon --json`. Both cases exit with `1`, so check whether the file is empty before you read it.
 
 ### See which lines the tests reach
 
@@ -6976,7 +6980,7 @@ createRoot(playerGui).render(<App />);
 | `Infinite yield possible on …` in Studio, with `@rbxts-js` | Add `@rbxts-js` to `default.project.json`. The build cannot see this |
 | `'React' refers to a UMD global, but the current file is a module.` | Add `import React from "@rbxts/react"` |
 "# },
-    // apps/site/src/content/docs/docs/integrations/tests.mdx 2605adc2e53c06c7
+    // apps/site/src/content/docs/docs/integrations/tests.mdx cedf54d082dfc805
     Page { group: "Integrations", name: "integrations/tests", label: "Jest and TestEZ", title: "Jest and TestEZ", about: "Write tests for a Roblox game in TypeScript with Jest or TestEZ, see which Roblox APIs work without Studio, and run the rest in Studio.", brief: "Write tests, and which Roblox APIs work", text: r#"[`bloodmoon test`](https://bloodmoon-rbx.dev/docs/commands/test.md) runs tests written with `@rbxts/jest-globals` or `@rbxts/testez`.
 
 ## Jest
@@ -7052,8 +7056,8 @@ Your tests run in Roblox’s own Luau. The Roblox API is imitated:
 | Instances | Properties with their default values, children, attributes, tags and their events |
 | Data types | `Vector3`, `CFrame`, `Color3`, `UDim2`, `TweenInfo`, `Enum` and others |
 | `task` and clocks | Work. Time passes at once: `task.wait(3)` takes no real time |
-| Players | `Players` works, but is empty, and a test cannot add a player yet. Pass a small table to a function that takes a player, or [use Studio](#run-a-test-in-roblox-studio) |
-| Remotes | Work. A test is server and client at once |
+| Players | `Players` is empty until something calls `FireServer` or `InvokeServer`: then `Player1` joins. A test cannot add a player yet. Pass a small table to a function that takes a player, or [use Studio](#run-a-test-in-roblox-studio) |
+| Remotes | Work. A test is server and client at once, and calls to the server come from `Player1`. A remote in `ServerStorage` or `ServerScriptService` does not reach the client |
 | `TweenService` | Works, with the same clock |
 | `HttpService` | JSON and GUIDs work. Requests do not |
 | Physics | [Only in Studio](#run-a-test-in-roblox-studio). Here, nothing falls, moves or touches by itself |
@@ -7089,6 +7093,7 @@ it("saves the coins", () => {
 - **They follow Roblox’s documentation.** A value that cannot be stored is an error, `GetAsync` answers from its cache for four seconds, and too many requests have to wait.
 - **We could not compare them with Roblox.** Try your saves in the published game too.
 - **A request takes 0.1 seconds of game time**, so a test shows when your code does not wait for it.
+- **`NaN` and `math.huge` are accepted here.** We do not know what Roblox does with them, so check your numbers before you save them.
 
 ## Run a test in Roblox Studio
 
@@ -7128,12 +7133,32 @@ If a test needs a player with a character, write `// @test-environment roblox-pl
 
 A test that passes without Studio can still fail in Roblox. Play your game before you publish.
 
-- **Do not measure speed in a test.** Its time is not real.
-- **`expect(promise).rejects.toThrow("…")`** accepts any reason here. Jest on Roblox expects an error object, and fails with a string.
-- **`mockResolvedValue` and `mockRejectedValue`** work here. Jest on Roblox does not have them.
-- **An error in `task.spawn`, or in an event handler, fails the test.** Roblox only prints it.
+### Passes here, can fail in Roblox
 
-The [full list](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/testing/differences.md) is in the repository.
+- **Client code can use everything the server has**, such as data stores. A test is server and client at once.
+- **`FireServer` has a player to send from, and `Humanoid.Died` fires.** Run your tests in Play mode if you also run them in Studio by hand: a place that is not playing has no player and no physics.
+- **`expect(promise).rejects.toThrow("…")`** accepts any reason. Jest on Roblox expects an error object, and fails with a string.
+- **`mockResolvedValue` and `mockRejectedValue`** work. Jest on Roblox does not have them.
+- **An `undefined` argument is `undefined` in `mock.calls`.** Jest on Roblox puts a value of its own there.
+- **`expect.extend` of TestEZ** works from TypeScript. On Roblox it adds nothing.
+- **Hooks of a TestEZ block do not run** when all its tests are skipped, so they cannot fail.
+- **Fake timers accept a thread** in `task.delay`, and `runAllTimers` runs them in order.
+
+### Fails here, can pass in Roblox
+
+- **An error in `task.spawn`, or in an event handler, fails the test that runs at that moment.** Roblox only prints it. If an earlier test started that code, the message names that test.
+- **`FireServer` and `InvokeServer` are an error for a remote in `ServerStorage` or `ServerScriptService`.** No player has that remote.
+- **A test that nothing can wake up fails at once**, and says what it waits for. In Roblox it runs into its timeout.
+- **A TestEZ test that returns a promise fails when the promise is rejected.** TestEZ does not look at the promise.
+- **A file without tests is an error.**
+
+### The same in both, and easy to miss
+
+- **An `undefined` in an array is lost.** A test over `[undefined, 1]` runs once. Write a separate test for `undefined`. [Why](https://bloodmoon-rbx.dev/docs/language/differences.md#lists-maps-and-objects)
+- **A spy on a method gets the object first**: `expect(spy).toHaveBeenCalledWith(object, 1)`.
+- **In Jest, a test gets a context first and `done` second**: `it("name", (context, done) => { … })`.
+- **`jest.mock` only changes what is imported after it.** The imports at the top of the file have already run.
+- **Do not measure speed in a test.** Its time is not real.
 
 ## Not supported
 

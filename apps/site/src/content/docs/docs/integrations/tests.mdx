@@ -5,7 +5,6 @@ description: "Write tests for a Roblox game in TypeScript with Jest or TestEZ, s
 ---
 
 import { Printed } from "../../../../components/docs";
-import { released } from "../../../../lib/released";
 
 [`bloodmoon test`](/docs/commands/test/) runs tests written with `@rbxts/jest-globals` or `@rbxts/testez`.
 
@@ -84,8 +83,8 @@ Your tests run in Roblox's own Luau. The Roblox API is imitated:
 | Instances | Properties with their default values, children, attributes, tags and their events |
 | Data types | `Vector3`, `CFrame`, `Color3`, `UDim2`, `TweenInfo`, `Enum` and others |
 | `task` and clocks | Work. Time passes at once: `task.wait(3)` takes no real time |
-| Players | `Players` works, but is empty, and a test cannot add a player yet. Pass a small table to a function that takes a player, or [use Studio](#run-a-test-in-roblox-studio) |
-| Remotes | Work. A test is server and client at once |
+| Players | `Players` is empty until something calls `FireServer` or `InvokeServer`: then `Player1` joins. A test cannot add a player yet. Pass a small table to a function that takes a player, or [use Studio](#run-a-test-in-roblox-studio) |
+| Remotes | Work. A test is server and client at once, and calls to the server come from `Player1`. A remote in `ServerStorage` or `ServerScriptService` does not reach the client |
 | `TweenService` | Works, with the same clock |
 | `HttpService` | JSON and GUIDs work. Requests do not |
 | Physics | [Only in Studio](#run-a-test-in-roblox-studio). Here, nothing falls, moves or touches by itself |
@@ -123,6 +122,7 @@ it("saves the coins", () => {
 - **They follow Roblox's documentation.** A value that cannot be stored is an error, `GetAsync` answers from its cache for four seconds, and too many requests have to wait.
 - **We could not compare them with Roblox.** Try your saves in the published game too.
 - **A request takes 0.1 seconds of game time**, so a test shows when your code does not wait for it.
+- **`NaN` and `math.huge` are accepted here.** We do not know what Roblox does with them, so check your numbers before you save them.
 
 ## Run a test in Roblox Studio
 
@@ -163,12 +163,32 @@ If a test needs a player with a character, write `// @test-environment roblox-pl
 
 A test that passes without Studio can still fail in Roblox. Play your game before you publish.
 
-- **Do not measure speed in a test.** Its time is not real.
-- **`expect(promise).rejects.toThrow("…")`** accepts any reason here. Jest on Roblox expects an error object, and fails with a string.
-- **`mockResolvedValue` and `mockRejectedValue`** work here. Jest on Roblox does not have them.
-- **An error in `task.spawn`, or in an event handler, fails the test.** Roblox only prints it.
+### Passes here, can fail in Roblox
 
-<p>The <a href={released("docs/testing/differences.md")}>full list</a> is in the repository.</p>
+- **Client code can use everything the server has**, such as data stores. A test is server and client at once.
+- **`FireServer` has a player to send from, and `Humanoid.Died` fires.** Run your tests in Play mode if you also run them in Studio by hand: a place that is not playing has no player and no physics.
+- **`expect(promise).rejects.toThrow("…")`** accepts any reason. Jest on Roblox expects an error object, and fails with a string.
+- **`mockResolvedValue` and `mockRejectedValue`** work. Jest on Roblox does not have them.
+- **An `undefined` argument is `undefined` in `mock.calls`.** Jest on Roblox puts a value of its own there.
+- **`expect.extend` of TestEZ** works from TypeScript. On Roblox it adds nothing.
+- **Hooks of a TestEZ block do not run** when all its tests are skipped, so they cannot fail.
+- **Fake timers accept a thread** in `task.delay`, and `runAllTimers` runs them in order.
+
+### Fails here, can pass in Roblox
+
+- **An error in `task.spawn`, or in an event handler, fails the test that runs at that moment.** Roblox only prints it. If an earlier test started that code, the message names that test.
+- **`FireServer` and `InvokeServer` are an error for a remote in `ServerStorage` or `ServerScriptService`.** No player has that remote.
+- **A test that nothing can wake up fails at once**, and says what it waits for. In Roblox it runs into its timeout.
+- **A TestEZ test that returns a promise fails when the promise is rejected.** TestEZ does not look at the promise.
+- **A file without tests is an error.**
+
+### The same in both, and easy to miss
+
+- **An `undefined` in an array is lost.** A test over `[undefined, 1]` runs once. Write a separate test for `undefined`. [Why](/docs/language/differences/#lists-maps-and-objects)
+- **A spy on a method gets the object first**: `expect(spy).toHaveBeenCalledWith(object, 1)`.
+- **In Jest, a test gets a context first and `done` second**: `it("name", (context, done) => { … })`.
+- **`jest.mock` only changes what is imported after it.** The imports at the top of the file have already run.
+- **Do not measure speed in a test.** Its time is not real.
 
 ## Not supported
 
