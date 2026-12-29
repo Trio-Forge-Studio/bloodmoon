@@ -121,7 +121,7 @@ export class Named extends Base {
 			size = 1;
 		}
 		super(new Car().size);
-		print("named", tostring(Car));
+		print("named", tostring(Car) !== "Car_1");
 	}
 }
 
