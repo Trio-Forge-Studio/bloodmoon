@@ -224,6 +224,19 @@ priv fn Lower.listed(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node:
     list
 }
 
+/// Refuses `map.set(key, undefined)`, the call `id`, which in Luau takes the entry out. Only with our maps: by the types of
+/// today such a program was taken.
+pub fn Lower.check_set_value(mut l: Lower, a: syntax.Ast, id: u32, owner: str) {
+    let .Call { args, .. } = a.nodes[id].data else { return }
+    if args.len() < 2 { return }
+    let parts = l.bounded_parts(l.type_of(a, args[1]))
+    if parts.len() == 0 || !parts.all({ p => check.is_undefined(p) }) { return }
+    let map = l.c.t.reference(l.c.b.lib_type(owner), owner, [check.NEVER, check.NEVER])
+    if l.size_of(a, map) is .Count {
+        l.report(args[1], "Bloodmoon does not support `set` with `undefined`: a map of Luau holds no such value, and the entry would be gone. Call `delete(key)` to take it out")
+    }
+}
+
 // ---- `size` ----
 
 /// What a read of `size` is.

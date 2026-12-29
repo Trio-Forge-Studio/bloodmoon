@@ -10,10 +10,18 @@ priv fn viewing(text: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Stdio
 }
 
 /// Maps and sets with `size`, and no other library.
-priv const SIZED: str = "declare global { interface ReadonlyMap<K, V> { readonly size: number } interface Map<K, V> extends ReadonlyMap<K, V> {} interface ReadonlySet<T> { readonly size: number } }\n"
+priv const SIZED: str = "declare global { interface ReadonlyMap<K, V> { readonly size: number } interface Map<K, V> extends ReadonlyMap<K, V> { set(this: Map<K, V>, key: K, value: V): this; } interface ReadonlySet<T> { readonly size: number } }\n"
 
 priv fn sized(text: str) -> Result<str, str> {
     compile(syntax.Ast.new(), "a.ts", "$SIZED$text\nexport {};\n")
+}
+
+test "`set` with `undefined` is refused with our maps, and taken with those of today" {
+    provide { std.sys.Host } {
+        assert sized("export function f(m: Map<string, number | undefined>) { m.set(\"a\", undefined); }") is .Err(ours) && ours.contains("Call `delete(key)`")
+        assert sized("export function f(m: Map<string, number | undefined>, v: number | undefined) { m.set(\"a\", v); }") is .Ok(_)
+        assert viewing("declare const m: Map<string, number | undefined>; m.set(\"a\", undefined);")? is .Ok(today) && today.contains("m.a = nil")
+    }
 }
 
 test "a view of a map or a set is refused where nothing goes over it" {
