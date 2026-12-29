@@ -25,7 +25,7 @@ const params = new RaycastParams();
 params.FilterDescendantsInstances = game.GetService("Players").GetPlayers().mapFiltered((p) => p.Character);
 const at = new CFrame(0, 1, 0).mul(new CFrame(part.Position)).mul(new Vector3());
 print(at.div(2), part.Position.idiv(2), new UDim2().add(new UDim2(1, 0, 1, 0)));
-print(map.size(), "text".size(), "a,b".split(",").join(), string.format("%d", 1), next(map));
+print(map.size(), "text".size(), "a,b".split(",").join(", "), string.format("%d", 1), next(map));
 const [found, ending] = "text".find("x");
 print(found, ending, "abc".sub(1, 2).upper(), (5).idiv(2));
 part.Touched.Connect((other) => print(other.Name));

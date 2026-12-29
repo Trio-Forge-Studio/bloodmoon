@@ -35,9 +35,9 @@ switch (num) {
 }
 
 // An empty array's items are neither strings nor numbers.
-print([].join(), [].map(() => 1).join());
+print([].join(", "), [].map(() => 1).join(", "));
 declare const maybe: boolean[] | undefined;
-print(maybe?.join(), maybe!.join());
+print(maybe?.join(", "), maybe!.join(", "));
 
 // `NonNullable` leaves a number alone.
 const kept: number[] = [num].filterUndefined();

@@ -28,7 +28,7 @@ const second = load(toBuffer<SaveV2>({ coins: 500, gems: 7 }));
 assert(second.coins === 500 && second.gems === 7 && second.pets.isEmpty());
 const packed = toBuffer<Save>({ coins: 500, gems: 7, pets: ["cat"] });
 const now = load(packed);
-assert(now.coins === 500 && now.gems === 7 && now.pets.join() === "cat");
+assert(now.coins === 500 && now.gems === 7 && now.pets.join(", ") === "cat");
 
 // It looks at the type alone.
 assert(isBufferOf<Save>(packed) && !isBufferOf<SaveV2>(packed));

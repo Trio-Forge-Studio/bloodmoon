@@ -13,7 +13,7 @@ function kept({ settings }: { settings: Settings }) {
 	const most: number | "none" = limit;
 	const marked: 1 | 2 | 3 = mark;
 	names.push("last");
-	return `${chosen} ${most} ${marked} ${names.join()}`;
+	return `${chosen} ${most} ${marked} ${names.join(", ")}`;
 }
 
 function changed(settings: Settings) {

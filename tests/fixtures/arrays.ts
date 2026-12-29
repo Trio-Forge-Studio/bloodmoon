@@ -27,7 +27,7 @@ const sorted = xs.sort();
 const has = ys.includes("a");
 const idx = ys.indexOf("b") + 1;
 const idx2 = xs.indexOf(2, 1);
-print(ys.join(), ys.join("-"), [true, false].join());
+print(ys.join(", "), ys.join("-"), [true, false].join(", "));
 print(xs.isEmpty(), xs.size() - 1, xs[xs.size() - 1]);
 const mf = xs.mapFiltered(v => (v > 1 ? v : undefined));
 const fu = [1, undefined, 2].filterUndefined();
