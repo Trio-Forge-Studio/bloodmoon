@@ -158,6 +158,19 @@ option that nothing else uses and `--help` does not name. What it prints of a di
 number that brings it back. GitHub deals in the same few ways for every pull request; before a release, run it
 with `--seed new`.
 
+A checker can only remember what it was asked, so what shows is which files it had, and in which order. For a few files
+all of that can be tried: `--deal 0/2,1` says which files each core gets, by their places in the order of one core, and
+`tests/fuzz/every_deal.mjs` makes a list of such deals in which every row of files is once that of a checker. A group lowers
+after it has checked all its files, so those behind a file count as well. `turned:` before a deal or a seed keeps the parts of
+unions the other way around. The script does this with:
+
+- the folders of `tests/fixtures/dealt/` that have four files at most; a larger one is dealt from some seeds. A program found to
+  differ goes there, made small, with a line `// known: why` until it is repaired. The script fails when such a program comes out
+  right, so the line cannot be forgotten;
+- `--small N`, programs of two to four files made at random (`tests/fuzz/rings.mjs`), whose files need each other while each member
+  has its answer. Of each kind of difference it makes one program small and prints it. Not on GitHub as long as some
+  kinds are known, since they come up there too. Run some thousands when the checker or the lowering remembers something new.
+
 ### The order of evaluation
 
 roblox-ts keeps a value in a variable only when what runs before its use could change it. To
