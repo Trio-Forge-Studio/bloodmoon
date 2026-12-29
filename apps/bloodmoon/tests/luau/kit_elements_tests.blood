@@ -42,6 +42,48 @@ test "what elements cannot do yet is an error at its place" {
     assert wrong == 0
 }
 
+test "a string that stands for nothing of Roblox is an error at its place" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text("packages/library/modules/ui/jsx-runtime.d.ts")? }
+    let wrong: u64 = 0
+    for (attribute, said) in [
+        ("Size=\"100% 40px\"", "Two lengths are needed here"),
+        ("Size=\"100% 40 20\"", "Two lengths are needed here"),
+        ("Size=\"100% - 20\"", "Two lengths are needed here"),
+        ("Size=\"100%-20-20 0\"", "Two lengths are needed here"),
+        ("Size=\"20+50% 0\"", "Two lengths are needed here"),
+        ("Size={`$${size} 40`}", "Only a number can stand here"),
+        ("Size={`5$${n} 40`}", "Two lengths are needed here"),
+        ("Size={pair}", "so it has to be written here or in a `const`"),
+        ("Size={n > 1 ? pair : \"1 1\"}", "so it has to be written here or in a `const`"),
+        ("AnchorPoint=\"50% 50%\"", "Two numbers are needed here"),
+        ("BackgroundColor3=\"#ff00\"", "A color is written as"),
+        ("BackgroundColor3=\"#fg0\"", "A color is written as"),
+        ("AutomaticSize=\"Z\"", "is not assignable to type"),
+        ("Size=\"340\"", "is not assignable to type"),
+        ("corner=\"8 8\"", "One length is needed here"),
+        ("corner={size}", "so it has to be written here or in a `const`"),
+        ("padding=\"1 2 3\"", "`padding` takes one length"),
+        ("padding={size}", "`padding` takes one length"),
+        ("grid=\"80\"", "`grid` takes the width and the height"),
+        ("stroke={line}", "Write the object with `color` and `thickness` in the attribute"),
+        ("row=\"8\" column=\"8\"", "this one has `row` already"),
+        // TypeScript knows what it is here, but not what it is later.
+        ("Size={now}", "so it has to be written here or in a `const`"),
+        ("Size={sizes().big}", "so it has to be written here or in a `const`"),
+        ("corner={size && \"8\"}", "This may be an empty string"),
+        ("BackgroundColor3={ink || \"#fff\"}", "This may be an empty string"),
+        ("stroke={{ [\"color\"]: \"#fff\" }}", "Only `color`, `thickness` and `transparency` can stand here"),
+    ] {
+        let text = "declare const n: number;\ndeclare const size: string;\ndeclare const pair: `$${string} $${string}`;\ndeclare const line: { color: Color3 };\ndeclare function sizes(): { big: \"1 1\" };\ndeclare const ink: \"\" | \"#00f\";\nlet now: \"1 1\" | \"2 2\" = \"1 1\";\nexport const a = <frame $attribute />;\nprint(n, size, pair, line, sizes, now, ink);\n"
+        let one = provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } { with_elements(shared, types, OWN_ELEMENTS, text)? }
+        if one.contains(said) { continue }
+        wrong += 1
+        provide { std.sys.Host } { std.sys.Stdio.eprintln("$attribute\n$one") }
+    }
+    assert wrong == 0
+}
+
 test "a file may take its elements from the library where its project does not" {
     let shared = provide { std.sys.Host } { installed()? }
     let types = provide { std.sys.Host } { std.sys.Fs.read_text("packages/library/modules/ui/jsx-runtime.d.ts")? }

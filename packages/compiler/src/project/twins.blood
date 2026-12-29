@@ -1,0 +1,101 @@
+namespace project
+
+// Two things with one name in one folder of the game: `pets.ts` beside `pets/`, or `main.ts` beside `main.server.ts`. Roblox gives
+// whoever asks for the name the first of them, so an import to or through it may get the wrong one, and wait for ever.
+
+/// What Rojo makes an instance of, besides scripts.
+const DATA: [str; 9] = [".json", ".jsonc", ".toml", ".yaml", ".yml", ".txt", ".csv", ".rbxm", ".rbxmx"]
+
+/// What the output file `path` is called in the game, with its folder before it. `.None` when it makes no instance of its own.
+priv fn named_in_game(path: str) -> Option<str> {
+    let name = rojo.base_name(path)
+    let last = rojo.ext(name)
+    let bare = name[..name.len() - last.len()].clone()
+    let kind = rojo.ext(bare)
+    if last == ".luau" || last == ".lua" {
+        if kind == ".server" || kind == ".client" || kind == ".plugin" { bare = bare[..bare.len() - kind.len()].clone() }
+    } else if DATA.any({ one => one == last }) {
+        // These say something of a project, a package or another instance.
+        if kind == ".project" || kind == ".meta" || name == "package.json" || name == "tsconfig.json" { return .None }
+        if kind == ".model" && last.starts_with(".json") { bare = bare[..bare.len() - kind.len()].clone() }
+    } else {
+        return .None
+    }
+    // It is its folder.
+    if bare == "init" { return .None }
+    .Some("${rojo.parent(path)}/$bare")
+}
+
+/// By place in the output, without an ending: the two things that have it, as the project's sources.
+priv fn twins_in(o: Outputs, t: rojo.Translator) -> Map<str, (str, str)> {
+    let out: Map<str, (str, str)> = Map.new()
+    let first: Map<str, str> = Map.new()
+    let dirs: Set<str> = Set.new()
+    // The keys do not have the case of the path on Windows, and the game does.
+    let paths: Vec<str> = []
+    for key in o.from.keys_view() {
+        let source = o.from.lookup(key) ?? ""
+        if source != "" && !source.ends_with(".d.ts") && rojo.is_under(source, t.root) { paths.push(t.output(source)) }
+    }
+    paths.sort()
+    for path in paths {
+        let dir = rojo.parent(path)
+        // A folder is noted once, with those above it.
+        while !dirs.contains(dir) && rojo.is_under(dir, t.out) && dir != t.out {
+            dirs.insert(dir.clone())
+            dir = rojo.parent(dir)
+        }
+        let .Some(place) = named_in_game(path) else { continue }
+        if first.lookup(place) is .Some(other) {
+            if other != path { out.insert(place, (other, path.clone())) }
+        } else {
+            first.insert(place, path.clone())
+        }
+    }
+    for place in first.keys_view() {
+        if dirs.contains(place) && first.lookup(place) is .Some(path) { out.insert(place.clone(), (path, place.clone())) }
+    }
+    out
+}
+
+/// What there is to say of an import that gets to the output file `to` by names, from a service on when `is_whole`, or else from the output file `from`.
+pub fn Router.twin_on_way(r: Router, to: str, from: str, is_whole: bool) -> str {
+    if r.twins.len() == 0 { return "" }
+    let own = named_in_game(to) ?? ""
+    let at = if own == "" { rojo.parent(to).clone() } else { own.clone() }
+    while rojo.is_under(at, r.translator.out) && at != r.translator.out {
+        // What is above the importing file is no name on a way that begins at it. Such a way gets to the folder that the file is in,
+        // though, where it wants what has the same name.
+        if !is_whole && at != own && rojo.is_under(from, at) { return "" }
+        if r.twins.lookup(at) is .Some((one, other)) { return r.told_twins(rojo.base_name(at), one, other) }
+        at = rojo.parent(at)
+    }
+    ""
+}
+
+priv fn Router.told_twins(r: Router, name: str, one: str, other: str) -> str {
+    let (a, b) = (r.source_of(one), r.source_of(other))
+    let is_folder = !r.sources.contains(other)
+    let last = rojo.ext(a)
+    let has_index = ["", ".server", ".client"].any({ kind => r.sources.contains("$other/init$kind${r.translator.ext}") })
+    let how = if is_folder && !has_index && (last == ".ts" || last == ".tsx") { "Rename one of them, or move $a to $b/index${rojo.base_name(a)[name.len()..]}" } else { "Rename one of them" }
+    "In the game, $a and $b${if is_folder { "/" } else { "" }} are both called \"$name\", so this import can find the wrong one${if is_folder { " and wait forever" } else { "" }}. $how"
+}
+
+/// The source of what is at `path` in the output, from the project's folder.
+priv fn Router.source_of(r: Router, path: str) -> str { rojo.relative(r.dir, r.sources.lookup(path) ?? rojo.join(r.translator.root, rojo.relative(r.translator.out, path))) }
+
+/// Notes the names that two things of the output have.
+pub fn Router.find_twins(mut r: Router, o: Outputs) {
+    let found = twins_in(o, r.translator)
+    r.twins = Map.new()
+    // They are in one folder of the game only when that folder has a place there, and not each of them for itself.
+    for at in found.keys_view() {
+        if r.resolver.place(rojo.parent(at)) is .Some(_) && found.lookup(at) is .Some(pair) { r.twins.insert(at.clone(), pair) }
+    }
+    if r.twins.len() == 0 { return }
+    for key in o.from.keys_view() {
+        let source = o.from.lookup(key) ?? ""
+        if source != "" && !source.ends_with(".d.ts") { r.sources.insert(r.translator.output(source), source) }
+    }
+}

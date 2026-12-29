@@ -1,9 +1,10 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local exports = {}
 -- How much a counter moves by.
-exports.step = 1
+local step = 1
+exports.pace = step
 local function setStep(by)
-	exports.step = by
+	exports.pace = by
 end
 --[[
 	Counts.
@@ -35,7 +36,7 @@ do
 	end
 	function Counter:add(by)
 		if by == nil then
-			by = exports.step
+			by = step
 		end
 		local before = self.count
 		self.count += by
@@ -84,5 +85,6 @@ do
 	Counter.made = 0
 end
 exports.setStep = setStep
+exports.step = step
 exports.default = Counter
 return exports

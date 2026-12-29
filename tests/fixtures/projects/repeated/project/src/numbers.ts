@@ -2,7 +2,7 @@ export const n1 = {} as { a: '\0'; b: "\x001"; c: '\x01'; d: 0b11; e: 0o17; f: 1
 export const n2 = (a: 'x\x41', b: 0x10 = 0x10): 'é' => 'é';
 export function n3(a: 'x\x41', b: 0x10): 'é' { return 'é'; }
 export type N4 = { a: 'x\x41', b: 0x10, c: 'é' };
-export let n5: 'x\x41' | 0x10;
+export declare const n5: 'x\x41' | 0x10;
 export class N6 { a!: 'x\x41' | 0x10; m() { return {} as { q: 'x\x41' | 0x10 }; } }
 export const n7 = {} as { l: '😀'; m: "a\
 b"; n: '"'; o: "'"; p: '\x7f'; q: "\x7f"; v: `\n`; w: '\v\b\f'; x: '\u2028\u0085'; y: "${"; z: '`'; k: `x${'a' | "b"}y${0x10}` };
