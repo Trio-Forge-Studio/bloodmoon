@@ -326,6 +326,10 @@ end
 -- `text.slice(start, finish)` of places that are not written out.
 function TS.textSlice(text, start, finish)
 	local length = #text
+	-- What most calls give, for which `string.sub` is right by itself.
+	if start and finish and start >= 0 and start <= length and finish >= 0 and finish <= length then
+		return string.sub(text, start + 1, finish)
+	end
 	return string.sub(text, place(start, length, 0) + 1, place(finish, length, length))
 end
 

@@ -5,6 +5,7 @@ declare global {
 		readonly length: number;
 	}
 	interface String {
+		readonly [index: number]: string;
 		readonly length: number;
 		at(this: string, index: number): string | undefined;
 		charAt(this: string, index: number): string;
