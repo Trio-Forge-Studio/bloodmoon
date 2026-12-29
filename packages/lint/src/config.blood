@@ -40,7 +40,10 @@ pub struct Config {
 }
 
 /// The rules as they are without any settings.
-pub fn usual() -> Config { Config { active: usual_rules(), lacks: presets_lack() } }
+pub fn usual() -> Config {
+    let known = rules_by_name()
+    Config { active: usual_rules(known), lacks: presets_lack(known) }
+}
 
 /// Takes over what the options of the project say to rules, also to those that ask for types. Whoever looks at files with types
 /// calls it first. `a` is the tree of `from`, which may have given it away.
@@ -51,9 +54,9 @@ pub fn Config.take_over(mut c: Config, a: syntax.Ast, from: project.Sources) nee
 }
 
 /// Whether a preset has a rule on that is not here yet.
-priv fn presets_lack() -> bool {
+priv fn presets_lack(known: Map<str, Rule>) -> bool {
     for (name, level) in PRESETS {
-        if level != Level.Off && is_elsewhere(name) { return true }
+        if level != Level.Off && !known.contains(name) && !is_needless(name) { return true }
     }
     false
 }
@@ -61,25 +64,25 @@ priv fn presets_lack() -> bool {
 /// Whether the rule `name` is not here, and may find something in code that compiles.
 priv fn is_elsewhere(name: str) -> bool { rule_named(name) is .None && !is_needless(name) }
 
-priv fn usual_rules() -> Vec<Active> {
+priv fn usual_rules(known: Map<str, Rule>) -> Vec<Active> {
     let out: Vec<Active> = []
     for (name, level) in PRESETS {
-        let .Some(rule) = rule_named(name) else { continue }
+        let .Some(rule) = known.lookup(name) else { continue }
         let is_refused = rule.about().refused
         out.push(Active { rule, level: if is_refused { Level.Off } else { level }, quiet: is_refused && level != Level.Off })
     }
-    if rule_named(DEPRECATED) is .Some(rule) {
+    if known.lookup(DEPRECATED) is .Some(rule) {
         let options: Vec<std.json.Value> = [std.json.Value.parse(DEPRECATED_USUALLY.1) catch { std.json.Bad { .. } => std.json.Value.Null }]
         out.push(Active { rule, level: DEPRECATED_USUALLY.0, options: move options, ours: true })
     }
     for (name, level) in SPEED_PRESETS {
-        if rule_named(name) is .Some(rule) { out.push(Active { rule, level }) }
+        if known.lookup(name) is .Some(rule) { out.push(Active { rule, level }) }
     }
     for (name, level) in ENGINE_PRESETS {
-        if rule_named(name) is .Some(rule) { out.push(Active { rule, level }) }
+        if known.lookup(name) is .Some(rule) { out.push(Active { rule, level }) }
     }
     for (name, level) in LUAU_PRESETS {
-        if rule_named(name) is .Some(rule) { out.push(Active { rule, level }) }
+        if known.lookup(name) is .Some(rule) { out.push(Active { rule, level }) }
     }
     out
 }
@@ -89,6 +92,7 @@ pub fn config_of(s: settings.Settings) -> Config fails { settings.Bad } {
     let config = Config { active: [], dir: s.dir.clone() }
     let rules: Vec<(str, std.json.Value)> = []
     let recommended = true
+    let known = rules_by_name()
     for (name, v) in settings.entries(own) {
         match name {
             "rules" => {
@@ -113,15 +117,15 @@ pub fn config_of(s: settings.Settings) -> Config fails { settings.Bad } {
         }
     }
     if recommended {
-        config.active = usual_rules()
-        config.lacks = presets_lack()
+        config.active = usual_rules(known)
+        config.lacks = presets_lack(known)
     }
     for (name, v) in rules {
         if config.own_index(name) is .Some(i) {
             config.own[i].level = own_level(v) catch { Unclear { text } => fail wrong(s, "\"$name\" $text") }
             continue
         }
-        let .Some(rule) = rule_named(name) else {
+        let .Some(rule) = known.lookup(name) else {
             // Settings may come from an ESLint configuration, which names rules of any plugin.
             if !is_needless(name) {
                 config.notes.push(if name == "prettier/prettier" { "${s.path}: \"$name\" does nothing here: formatting is what bloodmoon fmt does" } else { "${s.path}: there is no rule \"$name\"" })
