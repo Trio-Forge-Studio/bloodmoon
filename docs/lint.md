@@ -546,9 +546,12 @@ Nothing is said when the code may already have waited, in this file or in those 
 - the name of the child stands in a call, a comparison, a list or a constant, as in `WaitForChild("Shop")` or `if (map.FindFirstChild("Shop"))`. A
   template such as `` FindFirstChild(`Tile${n}`) `` counts for each name that fits;
 - something waits before it, such as `task.wait(5)`, an event or an `await`. A module that is imported before the read may do this at its top;
-- the files use `Workspace.PersistentLoaded` or `RequestStreamAroundAsync()`;
-- this file, one that imports it, the one with `addPaths()`, or a module that one of these imports before the read uses `game.Loaded` or `game.IsLoaded()`.
-  Elsewhere they don't count: parts of the map may still be missing after them.
+- the files use `RequestStreamAroundAsync()`;
+- the files use `Workspace.PersistentLoaded`, and the child is a model that comes with all that is in it (`@streams whole`).
+
+Waiting for the game to load is not waiting for the map. After `game.Loaded`, parts near the player may still be missing, so it does not make the rule quiet, and neither does
+`game.IsLoaded()` or a loop that only asks it. After `Workspace.PersistentLoaded`, only models set to `Persistent` are sure to be there. The types do not tell them from
+`Atomic` ones, so an atomic model is left alone too, although it may still be missing. In all other cases, wait for the child itself: `Workspace.Map.WaitForChild("Shop")`.
 
 It is also quiet in a `try` or a `pcall`, also when only the call of the function stands in one, in a handler of an event, which may run long after, and in code that both sides run.
 
