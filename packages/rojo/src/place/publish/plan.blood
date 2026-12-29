@@ -24,6 +24,8 @@ pub struct Plan {
     pub is_place: bool = false
     /// What `pack` warns of.
     pub warnings: Vec<str> = []
+    /// What it says of the map that may be right as it is.
+    pub notes: Vec<str> = []
 }
 
 /// Why there is no telling what a project makes.
@@ -35,10 +37,18 @@ pub fn plan_of(dir: str) -> Plan needs { std.sys.Fs } fails { Unreadable } {
     let p = place.files.read(dir, mut kit) catch { place.Problem { path, text } => fail Unreadable { text: "$path: $text" } }
     let warnings = std.mem.take(mut p.warnings)
     warnings.append_move(place.settle(mut p.root, mut kit.data))
-    let bytes = place.write_model("place.rbxl", p.root.children, mut kit) catch { place.Wrong { text } => fail Unreadable { text: "$dir: $text" } }
-    let out = Plan { size: bytes.len(), is_place: p.root.class == "DataModel", warnings: move warnings }
+    warnings.append_move(place.unread_map(p.settings.path))
+    let out = Plan { is_place: p.root.class == "DataModel" }
+    kit.meta = []
+    if place.map_beside(p.settings.path) is .Some(map) {
+        let told = place.put_map_under(mut p, map, mut kit) catch { place.Problem { path, text } => fail Unreadable { text: "$path: $text" } }
+        warnings.append_move(told.warnings)
+        out.notes = move told.notes
+    }
+    out.warnings = move warnings
     for child in p.root.children { out.add(child, child.name, true) }
     out.scripts.sort_by { a, b => a.way.cmp(b.way) }
+    out.size = (place.write_model("place.rbxl", p.root.children, mut kit) catch { place.Wrong { text } => fail Unreadable { text: "$dir: $text" } }).len()
     out
 }
 

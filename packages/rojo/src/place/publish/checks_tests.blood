@@ -67,6 +67,43 @@ test "what `pack` warns of stops it" {
     } }
 }
 
+/// Studio's place beside the game in `/g`, whose service for scripts has `more`.
+priv fn put_map(mut kit: place.Kit, move more: Vec<place.Node>) needs { std.sys.Fs } fails { std.sys.IoError, place.Wrong } {
+    let scripts = kit.pool.node("ServerScriptService", "ServerScriptService")
+    scripts.children = move more
+    std.sys.Fs.write("/g/${place.MAP}", place.write_model(place.MAP, [move scripts], mut kit)?)?
+}
+
+test "what is in the map counts" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } { provide { Keyed("k") } {
+        let kit = place.Kit.new()
+        put_game([("bloodmoon.json", IDS), ("src/shared/a.ts", ""), ("out/shared/a.luau", "return 1\n")])?
+        put_map(mut kit, [kit.pool.node("Start", "Script")])?
+        assert problems_of_game() == ""
+        assert check("/g").plan is .Some(p) && p.scripts.any({ s => s.way == "ServerScriptService/Start" })
+        // What the packed game would lose stops it.
+        put_moon()?
+        let server = kit.pool.node("server", "Folder")
+        server.children = [kit.pool.node("Door", "Part")]
+        put_map(mut kit, [move server])?
+        assert problems_of_game().starts_with("fix this warning first: map.rbxl has the Part ServerScriptService.server.Door")
+        // The code of an earlier day does not.
+        let old = kit.pool.node("server", "Folder")
+        old.children = [kit.pool.node("gone", "Script")]
+        put_map(mut kit, [move old])?
+        assert problems_of_game() == "" && check("/g").plan is .Some(q) && q.notes.len() == 1
+        std.sys.Fs.rename("/g/map.rbxl", "/g/map.rbxlx")?
+        assert problems_of_game() == "fix this warning first: map.rbxlx is not read: save the place from Studio as map.rbxl"
+    } }
+}
+
+test "settings that cannot be read are told once" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } { provide { Keyed("k") } {
+        put_game([("bloodmoon.json", "{ \"game\": { \"folders\": { \"a\": \"ReplicatedStorage\" } }"), ("a/b.luau", "return 1\n")])?
+        assert check("/g").problems.len() == 1
+    } }
+}
+
 test "a model, a folder without a project and no folder stop it" {
     provide { std.sys.MemFs, std.sys.Env.Empty } { provide { Keyed("k") } {
         put_game([("bloodmoon.json", IDS), ("default.project.json", "{ \"name\": \"lib\", \"tree\": { \"$$path\": \"out\" } }"), ("out/a.luau", "return 1\n")])?
