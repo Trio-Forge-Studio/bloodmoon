@@ -1,0 +1,74 @@
+namespace instances
+
+// The text of `tree.d.ts`.
+
+/// What tells the file from one that somebody wrote.
+const SIGN: str = "// Written by `bloodmoon tree`"
+
+const HEAD: str = ": the types of what is in the game when it starts. Do not edit it, run the command again.\n// Scripts are not here: import them.\n"
+
+/// `CHILDREN` is a name for types alone. The reference has the calls stand behind Roblox's own, and of an interface written in several
+/// places the last one is asked first.
+const CALLS: str = "/** The children that `WaitForChild` and `FindFirstChild` know by name. It is not there when the game runs. */\ndeclare const CHILDREN: unique symbol;\ninterface Instance {\n\tWaitForChild<C extends object, N extends keyof C & string>(this: { readonly [CHILDREN]: C }, childName: N): C[N];\n\tWaitForChild<C extends object, N extends keyof C & string>(this: { readonly [CHILDREN]: C }, childName: N, timeOut: number): C[N] | undefined;\n\tFindFirstChild<C extends object, N extends keyof C & string>(this: { readonly [CHILDREN]: C }, childName: N): C[N] | undefined;\n}\n"
+
+/// The file with these shapes. `only` is the way to the part that it has, or nothing.
+pub fn text_of(shapes: Vec<Shape>, only: [str]) -> str {
+    let out = "$SIGN$HEAD"
+    if only.len > 0 { out.push("// Only ${in_comment(std.text.join(only.to_vec(), "."))} is here. For everything else WaitForChild and FindFirstChild give an Instance.\n") }
+    out.push("/// <reference types=\"@rbxts/types\" />\n\n")
+    for s in shapes {
+        out.push("interface ${s.name}${if s.base == "" { "" } else { " extends ${s.base}" }} {\n")
+        for line in s.lines {
+            if line.has_dot { out.push("\t${s.about(line)}\n\treadonly ${line.key()}: ${line.ty};\n") }
+        }
+        out.push("\treadonly [CHILDREN]: {\n")
+        for line in s.lines {
+            if !line.has_dot { out.push("\t\t${s.about(line)}\n") }
+            out.push("\t\t${line.key()}: ${line.ty};\n")
+        }
+        out.push("\t};\n}\n")
+    }
+    out.push("\n$CALLS")
+    out
+}
+
+/// Whether `text` begins as the file does. A formatter may put a comment of its own above, `/** @format */`.
+pub fn is_ours(text: str) -> bool {
+    let at = text.find("$SIGN: ") ?? return false
+    let above = text[..at].trim()
+    above == "" || above.starts_with("/**") && (above.find("*/") ?? 0) == above.len() - 2
+}
+
+priv fn Line.key(l: Line) -> str {
+    if l.end is .Some(end) { return "[name: `${in_template(l.name)}$${number}${in_template(end)}`]" }
+    if dts.is_word(l.name) { l.name.clone() } else { std.json.Value.Str(l.name.clone()).encode() }
+}
+
+priv fn in_template(text: str) -> str { text.replace("\\", "\\\\").replace("`", "\\`").replace("$${", "\\$${").replace("\r", "\\r").replace("\n", "\\n") }
+
+/// `text` so that no comment ends in it.
+priv fn in_comment(text: str) -> str { text.replace("*/", "* /").replace("\r", " ").replace("\n", " ").replace("\u{2028}", " ").replace("\u{2029}", " ") }
+
+/// The comment of a line.
+priv fn Shape.about(s: Shape, l: Line) -> str {
+    let is_many = l.count > 1 || l.end is .Some(_)
+    let out = "/** ${if is_many { "${l.count} of " } else { "" }}${in_comment(l.what)}${if l.is_persistent { ", persistent" } else { "" }}."
+    if s.is_copied {
+        out.push(" Copied to each player.")
+    } else if !l.has_dot {
+        out.push(if l.end is .Some(_) { " One of them is called like something of Roblox's own, so the dot does not give them." } else { " The dot gives Roblox's own ${in_comment(l.name)}." })
+    } else if is_many && l.end is .None {
+        out.push(" The dot gives any one of them.")
+    }
+    let who = if is_many { "They come" } else { "Comes" }
+    if !s.is_copied && l.mark != Mark.None {
+        out.push(" $who ${if l.is_persistent { "soon after the player joins" } else { "to a player later" }}${if l.mark == .Whole { ", with all that is in it" } else { "" }}.")
+    }
+    out.push(match l.mark {
+        .None => ""
+        .Streams => " @streams"
+        .Whole => " @streams whole"
+    })
+    out.push(" */")
+    out
+}

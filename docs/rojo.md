@@ -14,11 +14,68 @@ What works, and what is still a plan, is said under "How far it is".
 | `bloodmoon pack [PROJECT] -o FILE` | A place or a model: `.rbxl`, `.rbxm`, `.rbxlx`, `.rbxmx`. `--plugin NAME` puts it in Studio's plugin folder, `--watch` makes it again after each change | `rojo build` |
 | `bloodmoon sourcemap [PROJECT] [-o FILE]` | Which file each instance comes from. `--include-non-scripts`, `--absolute`, `--watch` | `rojo sourcemap` |
 | `bloodmoon serve [PROJECT]` | Keeps Studio up to date with the files. `--port`, `--address`, `--allowed-hosts` | `rojo serve` |
+| `bloodmoon tree [PROJECT]` | Writes the types of the instances in the game to `src/tree.d.ts`, see [below](#types-of-the-instances-in-the-game). `--place`, `--under`, `--check` | |
 | `bloodmoon -w --serve` | Compiles after each change and sends what came of it to Studio, both in one program | `rbxtsc -w` beside `rojo serve` |
 
 `PROJECT` is a project file or a folder with `default.project.json` in it, and the options are those of
 Rojo. `rojo build` is not called `build` here because `bloodmoon` alone, and `rbxtsc build`, build the
 TypeScript. A command is one only as the first word of the command line, so nothing that works today changes.
+
+## Types of the instances in the game
+
+`bloodmoon tree` writes `src/tree.d.ts`, so that `Workspace.Map.Shop.Counter` has a type, and `WaitForChild` and `FindFirstChild` give the
+class of a child by its name. It is in `instances/`. Nothing else reads or writes that file: who does not run the command has none, and all stays as it was.
+
+```ts
+interface Workspace_Map extends Folder {
+	/** Model. Comes to a player later, with all that is in it. @streams whole */
+	readonly Shop: Workspace_Map_Shop;
+	readonly [CHILDREN]: {
+		Shop: Workspace_Map_Shop;
+	};
+}
+```
+
+- **The file belongs in the repository.** An editor, a build and continuous integration read the same text. `--check` writes nothing, and ends
+  with 1 when the file is out of date.
+- **From the project as it is once it is built**, whether it is or not: `instances/compiled.blood` shows the sources as their output. What the scripts
+  say is not read.
+- **With `--place FILE` the project goes over that place**, as `serve` does it: for a map that only the place file has.
+- `CHILDREN` stands for types alone. The file has it, and the calls that use it, at its end. It asks for `@rbxts/types` in its first lines, as the calls have to
+  come behind Roblox's own.
+- It is formatted as `bloodmoon fmt` does it in the project, so nothing changes in it afterwards.
+
+What gets a line, so that nothing that is there looks as if it were not:
+
+| Below one parent | In the file |
+|---|---|
+| A child with a name of its own | A line, with its children |
+| Several of one name, also when one of them is a script | One line, with the nearest class that all have, and no children: the dot gives any one of them |
+| More than 20 names that differ only by a number at the end, `Tile1` or `Wall (3)` | One line, ``[name: `Tile${number}`]: Part``. When two such lines would take the same name, only the shorter one stays |
+| A name that Roblox's types have for the parent, such as `Name` or `PrimaryPart` | Only for `WaitForChild` and `FindFirstChild`. The dot gives Roblox's own |
+| A script, a folder with only scripts, a package | None: `import` has their types |
+| A name that is empty | None |
+| A service or a `PlayerGui` that is no child of the game or of a player | `Instance`: its own class has the children that the real one has |
+
+- `PlayerGui`, `PlayerScripts` and `Backpack` have the children of `StarterGui`, `StarterPlayerScripts` and `StarterPack`, for the two calls alone, as the copies come later.
+- A class that the installed `@rbxts/types` lacks is the nearest one it has.
+- When two types would have one name, the later one gets a number. Nobody has to write these names.
+- **More than 2,000 lines are refused**, and the file stays as it was: `--under Workspace.Map.Shop` writes only that part. The place files of the public projects
+  that we looked at have at most 416.
+- A project that has a type for `Workspace.Map` already is told where, and nothing is written. So is one with an index signature for `Workspace`, or with a global name `CHILDREN`.
+- A `$path` to something that is not there is an error, as for `pack`. Only the output, the runtime library and the packages may be missing.
+- Only a file that `bloodmoon tree` wrote is replaced. When `tsconfig.json` leaves the file out, a warning says so.
+
+**The types are those of the start of the game**, on the server. A script can move, rename or destroy anything, and a player may not have a part yet. Where a child may come later the comment
+says so, with `@streams` for tools to find, or `@streams whole` when all that is in it comes along. This goes by
+[Roblox's documentation](https://create.roblox.com/docs/workspace/streaming) and was not tried in a game yet:
+
+| In `Workspace`, unless `StreamingEnabled` is off | |
+|---|---|
+| A part | `@streams` |
+| A model | `@streams`, but nothing when `ModelStreamingBehavior` is `Legacy` |
+| An atomic or a persistent model | `@streams whole`, and nothing on what is in it |
+| Anything else | Nothing: it comes with its parent |
 
 ## First version
 

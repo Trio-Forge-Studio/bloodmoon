@@ -1,0 +1,231 @@
+namespace instances
+
+// `bloodmoon tree`: writes the types of what is in the game into `src/tree.d.ts`. `docs/rojo.md` says what is in it.
+
+pub const USAGE: str = "usage: bloodmoon tree [PROJECT] [--place FILE] [--under PATH] [-o FILE] [--check]\n\nWrites the types of the instances in your game to src/tree.d.ts, from the files of your Rojo project.\n\n  PROJECT            the project folder, or a Rojo project file in it (default: this folder)\n  --place FILE       a .rbxl or .rbxlx file that the project is synced into, for what only that file has\n  --under PATH       only what is in this instance, such as Workspace.Map.Shop\n  -o, --output FILE  the file to write\n  --check            write nothing, and fail if the file is out of date\n"
+
+/// More lines than this are too many to read, and slow down every build.
+const MOST_LINES: u64 = 2000
+
+/// What the command line asks.
+priv struct Wish {
+    project: str = ""
+    place: str = ""
+    under: Vec<str> = []
+    output: str = ""
+    is_check: bool = false
+}
+
+/// Why there is no file.
+priv struct Failed { text: str }
+
+/// Runs the command with the words behind its name. Answers the exit status.
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let wish = match read_wish(args) {
+        .Ok(wish) => wish
+        .Err(why) => {
+            std.sys.Stdio.eprintln("error bloodmoon: $why\n$USAGE")
+            return 2
+        }
+    }
+    let why = try {
+        std.sys.Stdio.eprintln(obey(wish)?)
+        return 0
+    } catch {
+        Failed { text } => text
+        project.Refused { text, .. } => text
+        std.sys.IoError { path, kind, .. } => "$path: ${kind.message()}"
+    }
+    std.sys.Stdio.eprintln(if why.starts_with("error ") || why.contains(": error ") { why.trim_end().clone() } else { "error bloodmoon: $why" })
+    1
+}
+
+priv fn read_wish(args: Vec<str>) -> Result<Wish, str> {
+    let w = Wish {}
+    let i: u64 = 0
+    while i < args.len() {
+        let word = args[i].clone()
+        i += 1
+        if word == "--check" {
+            w.is_check = true
+        } else if word is "--place" | "--under" | "-o" | "--output" {
+            if i == args.len() || args[i] == "" { return .Err("$word needs a value") }
+            match word {
+                "--place" => w.place = args[i].clone()
+                "--under" => w.under = args[i].split(".")
+                _ => w.output = args[i].clone()
+            }
+            i += 1
+        } else if word.starts_with("-") {
+            return .Err("tree has no option $word")
+        } else if w.project != "" {
+            return .Err("two projects: ${w.project} and $word")
+        } else {
+            w.project = move word
+        }
+    }
+    .Ok(w)
+}
+
+/// Does it, and says what was done.
+priv fn obey(w: Wish) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Failed, project.Refused, std.sys.IoError } {
+    let here = project.real_path(".")
+    let given = rojo.join(here, w.project)
+    let is_file = w.project != "" && rojo.is_file(given)
+    let c = project.load(project.project_file(if is_file { rojo.parent(given) } else { given })?)?
+    let routes: Option<str> = if is_file { .Some(given) } else { rojo_file(c)? }
+    let .Some(file) = routes else { fail Failed { text: "there is no Rojo project file in ${c.dir}, so nothing says what is in the game" } }
+    let site = Site.of(c)
+    let to = if w.output != "" { rojo.join(here, w.output) } else {
+        let src = rojo.join(c.dir, "src")
+        rojo.join(if site.sources.len() != 1 && rojo.is_dir(src) { src } else { site.root.clone() }, "tree.d.ts")
+    }
+    let shown = rojo.relative(here, to)
+    if !to.ends_with(".d.ts") { fail Failed { text: "$shown: the file should end in .d.ts, as it only has types" } }
+    let old: Option<str> = try { .Some(std.sys.Fs.read_text(to)?) } catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => .None
+        std.Malformed { .. } => .Some("")
+        _ => ?
+    }
+    if old is .Some(text) && !is_ours(text) { fail Failed { text: "$shown is not of bloodmoon tree, so it stays as it is. Rename it, or write to another file with -o" } }
+    for end in [".ts", ".tsx"] {
+        let twin = "${to[..to.len() - 5]}$end"
+        if rojo.is_file(twin) { fail Failed { text: "TypeScript does not read $shown beside ${rojo.relative(here, twin)}: write to another file with -o" } }
+    }
+
+    // What was made last time says nothing now, and its names would count as taken.
+    let types = declared(c, to)?
+    let kit = place.Kit.new()
+    let p = read_compiled(site, file, mut kit) catch { place.Problem { path, text } => fail Failed { text: "${rojo.relative(here, path)}: $text" } }
+    for warning in p.warnings { std.sys.Stdio.eprintln("warning bloodmoon: $warning") }
+    if p.root.class != "DataModel" { fail Failed { text: "${rojo.relative(here, file)} makes a ${p.root.class}, not a game: its $$className should be DataModel" } }
+    let whole = std.mem.replace(mut p.root, kit.pool.node("", "Folder"))
+    if w.place != "" {
+        let under = place_at(rojo.join(here, w.place), w.place, mut kit)?
+        put_over(mut under, move whole)
+        whole = move under
+    }
+    if w.under.len() > 0 { find_under(whole, w.under)? }
+
+    let (known, written) = types
+    let shapes = draw(whole, move known, w.under.view_of())
+    refuse_twice(shapes, written, here)?
+    if refuse_many(shapes) is .Some(why) { fail Failed { text: "$why. ${if old is .Some(_) { "$shown stays as it was, and may be out of date" } else { "Nothing was written" }}" } }
+    let count: u64 = 0
+    for s in shapes { count += s.lines.len() }
+    let now = in_style(c, to, text_of(shapes, w.under.view_of()))
+    if old is .Some(text) && text.replace("\r\n", "\n") == now.replace("\r\n", "\n") {
+        warn_unread(c, to, shown)
+        return "$shown is up to date"
+    }
+    if w.is_check { fail Failed { text: if old is .None { "$shown is missing: run bloodmoon tree" } else { "$shown is out of date: run bloodmoon tree" } } }
+    project.put_file(to, std.bytes.of_str(now))?
+    // It may not have been there when the options were read.
+    warn_unread(project.load(c.path)?, to, shown)
+    "wrote $shown: $count ${if count == 1 { "instance or group" } else { "instances and groups" }}"
+}
+
+/// Says so when TypeScript does not read the file.
+priv fn warn_unread(c: project.Config, path: str, shown: str) needs { std.sys.Stdio } {
+    if !c.files.any({ f => rojo.key(f) == rojo.key(path) }) { std.sys.Stdio.eprintln("warning bloodmoon: ${c.path} leaves out $shown, so the types are not used: add it to \"files\" or \"include\"") }
+}
+
+/// The Rojo project that a build would use.
+priv fn rojo_file(c: project.Config) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (name, v) in c.rbxts {
+        if name == "rojo" && v.as_str() is .Some(path) && path != "" { return .Some(rojo.join(c.dir, path)) }
+    }
+    rojo.find_config(c.dir)?.0
+}
+
+/// What the packages and the project's own files declare for every file, and where the project does.
+priv fn declared(c: project.Config, without: str) -> (Types, Vec<Written>) needs { std.sys.Fs } fails { Failed } {
+    let types = Types {}
+    let found: Vec<Written> = []
+    let options = library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types: if c.has("types") { .Some(c.list("types")) } else { .None }, keeps_links: c.is_on("preserveSymlinks") }
+    let loader = library.Loader.new(move options)
+    let packages = try {
+        loader.packages()?
+        loader.parse()?
+    } catch {
+        library.Missing { text, .. } => fail Failed { text: move text }
+        library.Broken { path, at, text } => fail Failed { text: "$path:${at.0}:${at.1}: $text" }
+    }
+    types.add(packages, mut found)
+    if !types.has("Workspace") { fail Failed { text: "@rbxts/types is not installed: install the packages of the project first" } }
+    for path in c.files {
+        if rojo.key(path) == rojo.key(without) { continue }
+        let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => continue }
+        // Few files declare anything for all others.
+        if !path.ends_with(".d.ts") && !text.contains("global") { continue }
+        let a = syntax.parse_file(syntax.Ast.new(), path, text) catch { syntax.Syntax { .. } => continue }
+        types.add(a, mut found)
+    }
+    (move types, move found)
+}
+
+/// The instances of the place file at `path`, which the user calls `shown`.
+priv fn place_at(path: str, shown: str, mut kit: place.Kit) -> place.Node needs { std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let is_xml = shown.ends_with(".rbxlx")
+    if !is_xml && !shown.ends_with(".rbxl") { fail Failed { text: "$shown is no place file: its name should end in .rbxl or .rbxlx" } }
+    let bytes = std.sys.Fs.read(path)?
+    let root = kit.pool.node("game", "DataModel")
+    root.children = try { if is_xml { place.xml.read(bytes, mut kit)? } else { place.binary.read(bytes, mut kit)? } } catch { place.Wrong { text } => fail Failed { text: "$shown: $text" } }
+    root
+}
+
+/// Fails when nothing is at `way`.
+priv fn find_under(root: place.Node, way: Vec<str>) fails { Failed } {
+    let known = steps_down(root, way, 0)
+    if known < way.len() { fail Failed { text: "--under: there is no ${way[known]} in ${if known == 0 { "the game" } else { std.text.join(way.slice(0, known), ".") }}" } }
+}
+
+/// How many names of `way`, from number `at` on, lead to something below `n`.
+priv fn steps_down(n: place.Node, way: Vec<str>, at: u64) -> u64 {
+    if at == way.len() { return at }
+    let most = at
+    for c in n.children {
+        if c.name == way[at] || at == 0 && c.class == way[at] { most = std.num.max(most, steps_down(c, way, at + 1)) }
+    }
+    most
+}
+
+/// Fails when the project says itself what a child is, as TypeScript takes two of these only when they are the same.
+priv fn refuse_twice(shapes: Vec<Shape>, written: Vec<Written>, here: str) fails { Failed } {
+    let out: Vec<str> = []
+    for one in written {
+        let at = "${rojo.relative(here, one.path)}:${one.line}"
+        if one.owner == "" && one.name == "CHILDREN" { out.push("$at already has the name CHILDREN, which the file needs") }
+        for s in shapes {
+            if s.base != "" || s.name != one.owner { continue }
+            if one.name == "" { out.push("$at has an index signature for ${s.name}, which the file cannot stand beside") }
+            for line in s.lines {
+                if one.name != "" && line.takes(one.name) { out.push("$at already has a type for ${s.name}.${one.name}") }
+            }
+        }
+    }
+    if out.len() > 0 { fail Failed { text: "${std.text.join(out, "\n")}\nTake ${if out.len() == 1 { "it" } else { "them" }} out and run bloodmoon tree again" } }
+}
+
+/// What to say when there are too many lines.
+priv fn refuse_many(shapes: Vec<Shape>) -> Option<str> {
+    let count: u64 = 0
+    for s in shapes { count += s.lines.len() }
+    if count <= MOST_LINES { return .None }
+    let most = [i for i in 0..shapes.len()]
+    most.sort_by { a, b => shapes[b].lines.len().cmp(shapes[a].lines.len()).then(a.cmp(b)) }
+    let names = ["${shapes[i].at} (${shapes[i].lines.len()})" for i in most.slice(0, std.num.min(most.len(), 5))]
+    .Some("the file would name $count instances, and $MOST_LINES is the most. Most are in ${std.text.join(names, ", ")}. Give one part of the game: bloodmoon tree --under ${shapes[most[0]].at}")
+}
+
+/// The text as `bloodmoon fmt` writes it in this project, so that a formatter has nothing to change.
+priv fn in_style(c: project.Config, path: str, text: str) -> str needs { std.sys.Fs } {
+    let settings = format.Settings.at(c.dir)
+    try {
+        let options = settings.options_for(path)?
+        format.format_text(path, text, options)?
+    } catch {
+        // `bloodmoon fmt` stops at the same, and leaves the file as it is.
+        format.BadSettings { .. } | format.Trouble { .. } => text.clone()
+    }
+}
