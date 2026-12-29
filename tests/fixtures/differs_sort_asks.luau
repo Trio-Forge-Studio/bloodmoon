@@ -8,4 +8,13 @@ table.sort(list, function(a, b)
 end)
 print(table.concat(asked, " "))
 print(table.concat(list, " "))
+-- This function says of each two that both of them come first.
+local sorted = pcall(function()
+	local _exp = { 1, 2, 3, 1 }
+	table.sort(_exp, function()
+		return true
+	end)
+	return _exp
+end)
+print("goes on:", sorted)
 return nil
