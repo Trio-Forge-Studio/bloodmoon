@@ -79,4 +79,11 @@ print(at)
 -- Nobody can see the order of these.
 local name = "pear"
 print(fruit[name] ~= nil, fruit[`ap{"ple"}`] ~= nil, box.held[name] ~= nil)
+local wanted = {
+	name = "pear",
+	at = 2,
+}
+print(box.held[wanted.name] ~= nil, box.held[key] ~= nil, held[`{wanted.name}`] ~= nil, ({
+	[2] = "two",
+})[(bit32.band(wanted.at, 2))] ~= nil)
 return nil
