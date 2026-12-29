@@ -260,7 +260,7 @@ const CASES = {
 		// Where it is not, it asks for the time of every file again and again, and does not say so.
 		if (process.platform !== "linux") return;
 		const told = () => fs.readdirSync(`/proc/${s.process.pid}/fd`).filter(fd => linkOf(`/proc/${s.process.pid}/fd/${fd}`) === "anon_inode:inotify").length;
-		await s.until(() => told() === 2, "of the two that wait for files, the compiler and the server, not both are told by the system");
+		await s.until(() => told() === 3, "of the three that wait for files, the compiler, the server and the types of the map, not all are told by the system");
 	},
 	async "one file"(s) {
 		for (let i = 2; i < 12; i++) await s.edit({ "src/shared/deep/c.ts": `export const c = ${i};\n` }, () => s.has("c", `local c = ${i}\n`));
@@ -322,6 +322,21 @@ const CASES = {
 		await sleep(QUIET);
 		s.put({ "src/shared/a.ts": "export const a = 55;\n" });
 		await s.until(() => s.has("a", "local a = 55\n"), "the output is not back");
+	},
+	async "the types of the map"(s) {
+		const at = path.join(s.home, "src/tree.d.ts");
+		const map = name => ({ "default.project.json": FILES["default.project.json"].replace('"models":', `"${name}":{"$className":"Part"},"models":`) });
+		const says = name => fs.readFileSync(at, "utf8").includes(`readonly ${name}: Part;`);
+		s.put(map("Door"));
+		await s.until(() => s.find("Door"), "the part is not there");
+		await sleep(QUIET);
+		expect(!fs.existsSync(at), "it was written, and nobody asked for it");
+		const made = spawnSync(program, ["tree", s.home], { encoding: "utf8" });
+		expect(made.status === 0 && says("Door"), made.stderr);
+		s.put(map("Gate"));
+		await s.until(() => says("Gate") && s.find("Gate"), "it is not as the map is");
+		fs.rmSync(at);
+		await s.until(() => s.isAtRest(), "the build without it does not end");
 	},
 	async "Ctrl+C"(s) {
 		// There Node can only end a program, not send it this.

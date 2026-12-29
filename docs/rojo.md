@@ -42,13 +42,15 @@ interface Workspace_Map extends Folder {
   say is not read.
 - **`serve` and `-w --serve` write the file again when the map changes**, once it is there (`packages/tree/src/keep.blood`). What to look at is what the last reading asked about
   files, as for a build. They write only when a name, a class or a mark is another one: a part that was moved or got another color changes nothing, and nothing is built again.
+  Other packages in `node_modules` are seen at the next change of something else. When something is wrong, the file stays as it is and they say why.
 - **The options can stand in `bloodmoon.json`**, and those on the command line go before them. `place` begins at the folder of that file. `serve` has no other way to know them:
 
   ```json
   { "tree": { "place": "map.rbxl", "under": "Workspace.Map" } }
   ```
 
-- The first lines of the file say with which options it was written. When neither the command line nor `bloodmoon.json` says one of them now, `serve` leaves the file alone and
+- The first lines of the file say from which Rojo project and with which options it was written, with paths from its own folder. `serve` leaves a file of another project alone, so that
+  serving `lobby.project.json` does not write the lobby over the types of the game. The command itself writes the file for the project that it is given. When neither the command line nor `bloodmoon.json` says one of them now, `serve` leaves the file alone and
   says what to put there, as it could lose a map that only the place has. `--check` says it too, and the command itself writes, with a warning.
 - **With `--place FILE` the project goes over that place**, as `serve` does it: for a map that only the place file has.
 - `CHILDREN` stands for types alone. The file has it, and the calls that use it, at its end. It asks for `@rbxts/types` in its first lines, as the calls have to
@@ -74,7 +76,7 @@ What gets a line, so that nothing that is there looks as if it were not:
   that we looked at have at most 416.
 - A project that has a type for `Workspace.Map` already is told where, and nothing is written. So is one with an index signature for `Workspace`, or with a global name `CHILDREN`.
 - A `$path` to something that is not there is an error, as for `pack`. Only the output, the runtime library and the packages may be missing.
-- Only a file that `bloodmoon tree` wrote is replaced, and a project can have only one. Where it is there under another name, the command and `serve` find it. When `tsconfig.json` leaves the file out, a warning says so.
+- Only a file that `bloodmoon tree` wrote is replaced, and a project can have only one. Where the one of the same Rojo project is there under another name, the command and `serve` find it, if `tsconfig.json` includes it. When it leaves `src/tree.d.ts` out, a warning says so.
 
 **The types are those of the start of the game**, on the server. A script can move, rename or destroy anything, and a player may not have a part yet. Where a child may come later the comment
 says so, with `@streams` for tools to find, or `@streams whole` when all that is in it comes along. This goes by

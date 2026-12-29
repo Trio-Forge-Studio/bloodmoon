@@ -24,10 +24,11 @@ pub struct Keeper {
     routes: Option<str>
     /// Whether a build of the same project goes on: then that says what is wrong with it.
     is_beside_build: bool
-    packages: Option<Types> = .None
-    /// What was said last, not to say it twice.
+    known: Known = Known {}
+    /// What was wrong last, not to say it twice.
     wrong: str = ""
-    warnings: Set<str> = Set.new()
+    /// Whether it was said that TypeScript does not read the file.
+    is_unread: bool = false
 }
 
 pub fn Keeper.new(config: str, routes: Option<str>, is_beside_build: bool) -> Keeper needs { std.sys.Fs } {
@@ -40,41 +41,44 @@ pub fn keep(config: str, routes: Option<str>, is_beside_build: bool, polls: bool
     project.in_rounds(rojo.parent(config), polls, { => .Some(k.round()) })
 }
 
-/// Writes the file when it has to be another one. Answers what to look at.
+/// Writes the file when it has to be another one. Answers what to look at. Before there is a file it says nothing, and what Rojo warns of
+/// only the server says.
 pub fn Keeper.round(mut k: Keeper) -> Vec<project.Asked> needs { std.sys.Fs, std.sys.Stdio } {
     let state = project.blank_trace()
-    let read = provide { project.Traced(state.share()) } { k.read() }
+    let read = provide { project.Traced(state.share()) } { k.make_again() }
     let t = project.trace_in(move state)
     let eyes: Vec<project.Asked> = []
     let to = ""
     match move read {
         .Ok(made) => {
-            to = made.to.clone()
-            for text in made.warnings {
-                if k.warnings.insert(text.clone()) { std.sys.Stdio.eprintln("warning bloodmoon: $text") }
-            }
             k.wrong = ""
+            if !k.is_unread { k.is_unread = warn_unread(made.config, made.to, made.shown) }
             if !made.is_same() {
-                let said = try {
-                    made.write()?
-                    made.done()
-                } catch { Failed { text, .. } => as_error(text) }
-                std.sys.Stdio.eprintln(said)
+                try {
+                    // When somebody else changed it meanwhile, the next round sees that it is not what was read.
+                    if made.write()? {
+                        to = made.to.clone()
+                        std.sys.Stdio.eprintln(made.done())
+                    }
+                } catch { Failed { text, .. } => std.sys.Stdio.eprintln(as_error(text)) }
             }
         }
         .Err(why) => {
-            let is_said = why.why == Why.Absent || why.why == Why.Project && k.is_beside_build
-            if !is_said && why.text != k.wrong { std.sys.Stdio.eprintln(as_error(why.text)) }
+            let is_quiet = k.known.shown == "" || why.why == Why.Project && k.is_beside_build
+            if !is_quiet && why.text != k.wrong { std.sys.Stdio.eprintln(as_error(if is_whole(why.text) { why.text.clone() } else { "${k.known.shown} stays as it is: ${why.text}" })) }
             k.wrong = why.text.clone()
         }
     }
+    // What the packages were read from is not asked again each time.
+    if k.known.packages is .Some(packages) { t.asked.append_move(packages.asked.clone()) }
     for q in t.asked {
         let at = rojo.clean(q.path)
         if q.ask != project.Ask.Real && at != to && !"$at/".contains("/node_modules/") { eyes.push(q.clone()) }
     }
-    // As it is now, and not as it was read.
+    // As it was written, and not as it was read.
     if to != "" { eyes.push(project.asked_text(to)) }
     eyes
 }
 
-priv fn Keeper.read(mut k: Keeper) -> Result<Made, Failed> needs { std.sys.Fs } { try make(Wish {}, k.here, k.config, k.routes, true, mut k.packages) }
+/// What the file should be now.
+pub fn Keeper.make_again(mut k: Keeper) -> Result<Made, Failed> needs { std.sys.Fs } { try make(Wish {}, k.here, k.config, k.routes, .Keep, mut k.known) }
