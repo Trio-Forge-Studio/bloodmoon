@@ -22,7 +22,7 @@ const ofName = <T, U>(x: T) => ({
 	},
 });
 
-declare const first: ReturnType<Last<ReturnType<typeof ofEnum<number, string>>["m"] | ReturnType<typeof ofEnum<string, number>>["m"]>>;
-declare const second: ReturnType<Last<ReturnType<typeof ofName<number, string>>["m"] | ReturnType<typeof ofName<string, number>>["m"]>>;
+const first = 0 as unknown as ReturnType<Last<ReturnType<typeof ofEnum<number, string>>["m"] | ReturnType<typeof ofEnum<string, number>>["m"]>>;
+const second = 0 as unknown as ReturnType<Last<ReturnType<typeof ofName<number, string>>["m"] | ReturnType<typeof ofName<string, number>>["m"]>>;
 
-export const chosen = [first ? 1 : 2, second ? 3 : 4];
+print(first ? 1 : 2, second ? 3 : 4);

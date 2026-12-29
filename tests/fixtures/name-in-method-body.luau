@@ -34,7 +34,7 @@ local ofName = function(x)
 		end,
 	}
 end
-local chosen = { if first ~= 0 and first == first and first then 1 else 2, if second ~= 0 and second == second and second then 3 else 4 }
-return {
-	chosen = chosen,
-}
+local first = 0
+local second = 0
+print(if first ~= 0 and first == first and first then 1 else 2, if second ~= 0 and second == second and second then 3 else 4)
+return nil
