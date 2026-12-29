@@ -1,25 +1,42 @@
 namespace lower
 
-/// `return TS.generator(function() ... end)`.
-pub fn Lower.generator(mut l: Lower, a: syntax.Ast, id: u32, move body: Vec<luau.Stmt>) -> Vec<luau.Stmt> {
-    if a.nodes[id].data is .Func { params, .. } {
-        for p in params {
+/// `return TS.generator(function() ... end)`. The first `opening` statements are what the parameters `params` need: their
+/// defaults and patterns. JavaScript runs those at the call, and roblox-ts with the first `next()`. They stand before the
+/// `return` where that shows.
+pub fn Lower.generator(mut l: Lower, a: syntax.Ast, id: u32, params: Vec<luau.Expr>, opening: u64, move body: Vec<luau.Stmt>) -> Vec<luau.Stmt> {
+    if a.nodes[id].data is .Func { params: written, .. } {
+        for p in written {
             // roblox-ts reads `...` in the inner function, which has none, and Luau refuses the file.
             if a.nodes[p].data is .Param { name, rest: true, .. } && !(a.nodes[name].data is .ArrPat(_)) {
                 l.report(p, "Bloodmoon does not support rest parameters in a generator: roblox-ts makes Luau of them that does not load")
             }
         }
     }
-    [.Return([luau.call(l.ts(id, "generator"), [.Func { params: [], varargs: false, body: move body }])])]
+    let first: Vec<luau.Stmt> = []
+    let later: Vec<luau.Stmt> = []
+    let i: u64 = 0
+    for s in move body {
+        if i < opening { first.push(move s) } else { later.push(move s) }
+        i += 1
+    }
+    if !l.depends_on_when(l.effects_of(first), params) {
+        first.append_move(move later)
+        later = std.mem.replace(mut first, [])
+    }
+    first.push(.Return([luau.call(l.ts(id, "generator"), [.Func { params: [], varargs: false, body: move later }])]))
+    first
 }
 
 /// `yield x` as `coroutine.yield(x)`, and `yield* x` as a loop that yields what `x` does and
 /// passes on what it is sent.
 pub fn Lower.yield_expression(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     let .Yield { expr, all } = a.nodes[id].data else { return .None }
-    let .Some(e) = expr else { return give([]) }
+    let .Some(e) = expr else { return if is_spread_out(a, id) { luau.paren(give([])) } else { give([]) } }
     let value = l.expr(a, mut out, e)
-    if !all { return give([move value]) }
+    if !all {
+        let given = give([move value])
+        return if is_spread_out(a, id) { luau.paren(move given) } else { move given }
+    }
     let next = l.keep(mut out, luau.prop(move value, "next"), "next")
     let sent = l.temp("currentInput")
     out.push(.Local { names: [sent.clone()], values: [] })
@@ -42,3 +59,14 @@ pub fn Lower.yield_expression(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stm
 
 /// `coroutine.yield(...)`.
 priv fn give(move args: Vec<luau.Expr>) -> luau.Expr { luau.call(luau.prop(luau.name("coroutine"), "yield"), move args) }
+
+/// Whether `id` is the last argument of a call, the last item of a list or the last hole of a tagged template, where Luau takes
+/// every value that a call gives. A loop of Luau sends a generator two: nothing, and the result before. One in brackets has
+/// them in Luau too.
+priv fn is_spread_out(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[a.parent(id)].data {
+        .Call { args, .. } | .New { args, .. } | .Array(args) => args.len() > 0 && args[args.len() - 1] == id
+        .Tpl { exprs, .. } => a.nodes[a.parent(a.parent(id))].data is .Tagged { .. } && exprs[exprs.len() - 1] == id
+        _ => false
+    }
+}

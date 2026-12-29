@@ -1,9 +1,10 @@
 # Publishes a version of Bloodmoon on npm, and then a release on GitHub, and, if asked, the extension for VS Code in its Marketplace. Only
 # a person starts it, on `main`:
 #
-#   gh workflow run release.yml --ref main -f version=0.1.0-alpha.10
+#   gh workflow run release.yml --ref main -f version=0.1.0-alpha.11
 #
 # With `-f marketplace=true` the extension goes to the Marketplace too. Without it, that job is skipped, which is no fault.
+# With that and no version, only the extension goes out, and only to the Marketplace.
 #
 # There is no token in it: npm and the Marketplace trust this file, by its name, with the environment `npm`.
 # When it stops halfway, run its failed job again ("Re-run failed jobs"): it goes on with the same
@@ -14,10 +15,10 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "The version to publish, as package.blood and CHANGELOG.md have it."
-        required: true
+        description: "The version to publish, as package.blood and CHANGELOG.md have it. Leave it out and turn on marketplace to send only the extension."
+        default: ""
       marketplace:
-        description: "Send the extension for VS Code to the Marketplace too."
+        description: "Send the extension for VS Code to the Marketplace."
         type: boolean
         default: false
 
@@ -37,6 +38,10 @@ jobs:
       contents: read
       checks: read
     steps:
+      - if: inputs.version == '' && !inputs.marketplace
+        run: |
+          echo "::error::Nothing to do. Give -f version=VERSION for a release, or -f marketplace=true for the extension alone."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -44,7 +49,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: node release/npm/release.mjs check "$VERSION"
+      - if: inputs.version != ''
+        run: node release/npm/release.mjs check "$VERSION"
         env:
           VERSION: ${{ inputs.version }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -74,8 +80,10 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  # Without a version, this is skipped, and so are `publish` and `github`.
   build:
     needs: check
+    if: inputs.version != ''
     uses: ./.github/workflows/packages.yml
     with:
       release: true
@@ -128,11 +136,13 @@ jobs:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
 
-  # The extension in the Marketplace, if asked, and only once npm has the version that it is made for. It holds up nothing. When the
+  # The extension in the Marketplace, if asked, and, when a version goes out too, only once npm has it. It holds up nothing. When the
   # Marketplace has this version of the extension already, `--skip-duplicate` ends without a fault, so a release without a new one stays green.
   marketplace:
     needs: [publish, extension]
-    if: inputs.marketplace
+    if: >-
+      ${{ !cancelled() && inputs.marketplace && needs.extension.result == 'success'
+      && (needs.publish.result == 'success' || inputs.version == '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # The same one as for npm: only `main` may use it.

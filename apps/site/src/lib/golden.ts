@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-/** The repository's root: the folder above `site/`, or BLOODMOON_ROOT. */
+/** The repository's root: the folder above `apps/`, or BLOODMOON_ROOT. */
 export const repoRoot = path.resolve(process.env.BLOODMOON_ROOT ?? path.join(process.cwd(), "../.."));
 
 if (!fs.existsSync(path.join(repoRoot, "tests/fixtures"))) {

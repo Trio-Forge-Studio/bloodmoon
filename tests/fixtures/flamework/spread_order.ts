@@ -1,9 +1,12 @@
-// The guard of a spread union: its members in TypeScript's order, whichever of them was read first.
+// What Flamework writes for objects made anew from each member of a union: in TypeScript's order, whichever member was read first.
 interface Generic<T, M> {
 	_flamework_macro_generic: [T, M];
 }
 /** @metadata macro */
 declare function guard<T>(meta?: Generic<T, "guard">): void;
+type Many<T> = T & { _flamework_macro_many: T };
+/** Numbers the members of a union, as a serializer does. Without the guard, which holds the member, texts would settle the order. @metadata macro */
+declare function numbered<T>(meta?: Many<(T extends T ? [Generic<T, "guard">, T["kind" & keyof T]] : never)[]>): void;
 
 interface B {
 	n: string;
@@ -17,4 +20,38 @@ const spread = { ...either };
 const after = { m: first.n, ...either };
 guard<typeof spread>();
 guard<typeof after>();
+
+interface Walk {
+	kind: "walk";
+	id: number;
+	speed: number;
+}
+interface Jump {
+	kind: "jump";
+	id: number;
+	height: string;
+}
+declare const last: Walk;
+declare const move: Walk | Jump;
+const copy = { ...move };
+let wide = [{ ...move }, { ...move, more: 1 }];
+print(last);
+numbered<typeof copy>();
+numbered<(typeof wide)[number]>();
+
+// These are sorted by where `Slow` and `Fast` are declared. Their signature is one and the same.
+interface Same {
+	<T>(x: T): T;
+}
+interface Slow extends Same {
+	kind: "slow";
+	speed: number;
+}
+interface Fast extends Same {
+	kind: "fast";
+	height: string;
+}
+declare const begin: Slow | Fast;
+const begun = begin<string>;
+numbered<typeof begun>();
 export {};

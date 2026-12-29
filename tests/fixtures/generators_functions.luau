@@ -30,15 +30,15 @@ local function bare()
 	end)
 end
 local function defaults(a, _param)
+	if a == nil then
+		a = 1
+	end
+	local b = _param.b
+	local c = _param.c
+	if c == nil then
+		c = 2
+	end
 	return TS.generator(function()
-		if a == nil then
-			a = 1
-		end
-		local b = _param.b
-		local c = _param.c
-		if c == nil then
-			c = 2
-		end
 		coroutine.yield(a + b + c)
 		return "end"
 	end)
@@ -150,17 +150,28 @@ local function talk()
 		local first = coroutine.yield("a")
 		local sum = first + (coroutine.yield("b"))
 		sum += coroutine.yield("c")
-		print(coroutine.yield("d"), coroutine.yield("e"))
+		print(coroutine.yield("d"), (coroutine.yield("e")))
 		if (coroutine.yield("f")) > 1 then
 			return sum
 		end
-		local list = { coroutine.yield("g"), coroutine.yield("h") }
+		local list = { coroutine.yield("g"), (coroutine.yield("h")) }
 		local held = {
 			x = coroutine.yield("i"),
 			y = 1,
 		}
 		return #list + held.x + (if cond() then coroutine.yield("j") else 0)
 	end)
+end
+-- Answers it until it ends.
+local function answered(answers)
+	local asked = talk()
+	local step = asked.next(0)
+	for _, n in answers do
+		if not step.done then
+			step = asked.next(n)
+		end
+	end
+	return step.value
 end
 -- Reading one.
 local function read()
@@ -278,5 +289,6 @@ end
 return {
 	count = count,
 	talk = talk,
+	answered = answered,
 	read = read,
 }

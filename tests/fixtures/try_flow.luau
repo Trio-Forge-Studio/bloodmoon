@@ -1,102 +1,109 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Given in both blocks
 local function both()
 	local x
-	TS.try(function()
+	local _success = pcall(function()
 		x = num()
-	end, function()
-		x = 0
 	end)
+	if not _success then
+		x = 0
+	end
 	return x + 1
 end
 -- Given where it goes on
 local function leaves()
 	local x
-	local _exitType, _returns = TS.try(function()
+	local _success = pcall(function()
 		x = num()
-	end, function()
-		return TS.TRY_RETURN, table.pack(0)
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success then
+		return 0
 	end
 	return x + 1
 end
 -- Given in `finally`
 local function always()
 	local x
-	TS.try(function()
+	local _success, _error = pcall(function()
 		num()
-	end, nil, function()
-		x = 1
 	end)
+	x = 1
+	if not _success then
+		error(_error, 0)
+	end
 	return x
 end
 -- A write in the block shows in the handler, a test does not
 local function widened(s)
 	local v = nil
-	local _exitType, _returns = TS.try(function()
+	local _success, _left, _value = pcall(function()
 		v = "a"
 		v = num()
 		if s == nil then
-			return TS.TRY_RETURN, table.pack(0)
+			return true, 0
 		end
 		print(#s)
-	end, function()
+	end)
+	if not _success then
 		local seen = v
 		local _condition = s
 		if _condition == nil then
 			_condition = "none"
 		end
 		print(seen, _condition)
-	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	elseif _left then
+		return _value
 	end
 	return if type(v) == "number" then v else 1
 end
 -- `finally` runs with everything, then flow goes on with what ended well
 local function through()
 	local v = load()
-	TS.try(function()
+	local _success, _error = pcall(function()
 		if v == nil then
 			error("none")
 		end
-	end, nil, function()
+	end)
+	do
 		local either = v
 		print(either)
-	end)
+	end
+	if not _success then
+		error(_error, 0)
+	end
 	return #v
 end
 local function relayed()
 	local v
-	local _exitType, _returns = TS.try(function()
-		local _exitType_1, _returns_1 = TS.try(function()
+	local _success, _left, _value = pcall(function()
+		local _success_1, _left_1, _value_1 = pcall(function()
 			v = load()
 			if v == nil then
-				return TS.TRY_RETURN, table.pack("none")
+				return true, "none"
 			end
-		end, nil, function()
+		end)
+		do
 			local _condition = v
 			if _condition == nil then
 				_condition = "early"
 			end
 			print(_condition)
-		end)
-		if _exitType_1 then
-			return _exitType_1, _returns_1
+		end
+		if not _success_1 then
+			error(_left_1, 0)
+		elseif _left_1 then
+			return true, _value_1
 		end
 		print(#v)
-	end, function()
+	end)
+	if not _success then
 		local _condition = v
 		if _condition == nil then
 			_condition = "failed"
 		end
 		print(_condition)
-	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	elseif _left then
+		return _value
 	end
 	local _condition = v
 	if _condition == nil then
@@ -106,44 +113,43 @@ local function relayed()
 end
 -- The end cannot be reached
 local function ends(b)
-	local _exitType, _returns = TS.try(function()
+	local _success, _left, _value = pcall(function()
 		if b then
-			return TS.TRY_RETURN, table.pack(1)
+			return true, 1
 		end
 		error("no")
-	end, function(e)
-		error(e)
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success then
+		local e = _left
+		error(e)
+	elseif _left then
+		return _value
 	end
 end
 local function endless()
 	while true do
-		local _exitType, _returns = TS.try(function()
-			return TS.TRY_RETURN, table.pack(num())
-		end, function()
-			return TS.TRY_CONTINUE
+		local _success, _left, _value = pcall(function()
+			return true, num()
 		end)
-		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns, 1, _returns.n)
-		elseif _exitType then
+		if not _success then
 			continue
+		elseif _left then
+			return _value
 		end
 	end
 end
 -- Types that come out of a block
 local kind = function(n)
-	local _exitType, _returns = TS.try(function()
+	local _success, _left, _value = pcall(function()
 		if n > 1 then
-			return TS.TRY_RETURN, table.pack("many")
+			return true, "many"
 		end
-		return TS.TRY_RETURN, table.pack(n)
-	end, function()
-		return TS.TRY_RETURN, table.pack(nil)
+		return true, n
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success then
+		return nil
+	elseif _left then
+		return _value
 	end
 end
 local k = kind(1)
