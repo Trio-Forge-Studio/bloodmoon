@@ -1,0 +1,98 @@
+namespace library
+
+/// The text the generator writes for what `enum_rows` read, without its comments.
+priv fn enum_text(text: str, r: syntax.Rows) -> str {
+    let out = str.with_capacity(text.len() * 16)
+    out.push(text[0..r.from - TAIL.len().to_u32()])
+    for e in r.enums {
+        let name = text[e.start..e.end]
+        out.push("    export namespace $name {\n")
+        for item in r.items[e.from..e.to] {
+            let own = text[item.start..item.end]
+            let said = text[item.end + 1..item.stop]
+            if item.is_second {
+                out.push("        export const $own: $said;\n")
+            } else {
+                out.push("        export interface $own extends globalThis.EnumItem {\n            Name: \"$own\";\n            Value: $said;\n            EnumType: typeof globalThis.Enum.$name;\n        }\n        export const $own: $own;\n")
+            }
+        }
+        out.push("        export function GetEnumItems(this: globalThis.Enum): Array<globalThis.Enum.$name>;\n")
+        out.push("        export function FromName(this: globalThis.Enum, name: string): globalThis.Enum.$name | undefined;\n")
+        out.push("        export function FromValue(this: globalThis.Enum, value: number): globalThis.Enum.$name | undefined;\n    }\n")
+        out.push("    export type $name = ${std.text.join(["$name.${text[i.start..i.end]}" for i in r.items[e.from..e.to] if !i.is_second], " | ")};\n")
+    }
+    out.push(TAIL)
+    out
+}
+
+/// `text` without the comments that stand on lines of their own.
+priv fn uncommented(text: str) -> str {
+    let out = str.with_capacity(text.len())
+    let is_in = false
+    for line in text.split("\n") {
+        let bare = line.trim()
+        if bare == "/**" { is_in = true }
+        if !is_in { out.push("$line\n") }
+        if bare == "*/" { is_in = false }
+    }
+    out[0..out.len() - 1].clone()
+}
+
+priv const SMALL: str = "    /**\n     * Which way.\n     */\n    export namespace Way {\n        /**\n         * There.\n         */\n        export interface There extends globalThis.EnumItem {\n            Name: \"There\";\n            Value: 0;\n            EnumType: typeof globalThis.Enum.Way;\n        }\n        export const There: There;\n        export interface Back extends globalThis.EnumItem {\n            Name: \"Back\";\n            Value: 12;\n            EnumType: typeof globalThis.Enum.Way;\n        }\n        export const Back: Back;\n        export const Home: Back;\n        export function GetEnumItems(this: globalThis.Enum): Array<globalThis.Enum.Way>;\n        export function FromName(this: globalThis.Enum, name: string): globalThis.Enum.Way | undefined;\n        export function FromValue(this: globalThis.Enum, value: number): globalThis.Enum.Way | undefined;\n    }\n    export type Way = Way.There | Way.Back;\n"
+
+test "the enums of the installed types come back from their rows as they were" {
+    provide { std.sys.Host } {
+        for dir in ["tests/reference/roblox-ts", "tests/reference/roblox-ts/roblox-ts/tests"] {
+            let text = std.sys.Fs.read_text("$dir/node_modules/@rbxts/types/include/generated/enums.d.ts")?
+            let .Some((bare, r)) = enum_rows(text) else { assert false; return }
+            assert r.enums.len() > 500 && r.items.len() > 3000
+            assert uncommented(enum_text(bare, r)) == uncommented(text)
+        }
+    }
+}
+
+test "enums in another form are read as text" {
+    let other = SMALL.replace("Way", "Other")
+    let whole = "$HEAD$SMALL$other$TAIL"
+    let .Some((bare, r)) = enum_rows(whole) else { assert false; return }
+    assert r.enums.len() == 1 && r.items.len() == 3 && r.model == "Way"
+    assert bare == "$HEAD$SMALL${TAIL}Other\tThere=0\tBack=12\tHome>Back\n"
+    let changes = [
+        // A line that ends otherwise, a name that is there twice, and an item that is.
+        ("\n", "\r\n"), ("Other", "Way"), ("Back", "There"),
+        // A comment where there is none, or not on its own line.
+        ("Value: 12;", "Value: 12; // twelve"), ("export const Home", "/** Old. */ export const Home"), ("        export function GetEnumItems(", "        /**\n         * All.\n         */\n        export function GetEnumItems("),
+        // Another number, another way to write one, and none.
+        ("Value: 12", "Value: -12"), ("Value: 12", "Value: 012"), ("Value: 12", "Value: 1e2"), ("Value: 12", "Value: number"),
+        // Names that are no names, or belong to something else.
+        ("There", "delete"), ("There", "string"), ("Home", "FromName"), ("There", "1st"), ("There", "É"),
+        ("Home: Back", "Home: Gone"), ("Name: \"Back\"", "Name: \"back\""), ("Enum.Other;", "Enum.Way;"), ("Other.There | Other.Back", "Other.Back | Other.There"),
+        ("Other.There | Other.Back", "Other.There"), ("undefined;\n    }", "undefined;\n        export const Extra: number;\n    }"), ("    export type Other", "    type Other")
+    ]
+    for (from, to) in changes {
+        let changed = "$HEAD$SMALL${other.replace(from, to)}$TAIL"
+        assert changed != whole
+        assert enum_rows(changed) is .None
+    }
+    assert enum_rows("$HEAD$TAIL") is .None && enum_rows("$HEAD$SMALL$other$TAIL ") is .None && enum_rows(" $whole") is .None
+    assert enum_rows(whole[0..whole.len() - 1].clone()) is .None && enum_rows("") is .None
+}
+
+test "rows that a program cannot use are gone until its own files are" {
+    let whole = "$HEAD$SMALL${SMALL.replace("Way", "Other")}$TAIL"
+    let .Some((bare, r)) = enum_rows(whole) else { assert false; return }
+    let a = syntax.parse_as(syntax.Ast.new(), "/enums.d.ts", bare[0..r.from].clone(), .Roblox)?
+    a.lay_rows(bare, r)
+    let (first, count) = (a.rows.first, a.nodes.len())
+    assert a.rows.file == .Some(0) && a.rows.holds(first) && a.children(a.files[0].root).len() > 1
+    a.hide_rows()
+    a = syntax.parse_as(move a, "/enums.d.ts", whole.clone(), .Roblox)?
+    assert a.rows.file is .None && !a.rows.holds(first) && a.children(a.files[0].root).len() == 0
+    assert a.files[0].path != "/enums.d.ts" && a.files[1].path == "/enums.d.ts"
+    a.keep_files(1)
+    assert a.rows.file == .Some(0) && a.rows.holds(first) && a.rows.enums.len() == 1 && a.nodes.len() == count
+    assert a.files[0].path == "/enums.d.ts" && a.children(a.files[0].root).len() > 1
+    // Kept as it is, it has nothing to bring back.
+    a.keep_files(1)
+    assert a.rows.file == .Some(0)
+}

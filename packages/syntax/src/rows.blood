@@ -1,0 +1,143 @@
+namespace syntax
+
+// Enums that a file holds as rows and not as declarations: a line for each, its name and its items with a tab before each, `Name=0`, or
+// `Old>Name` for a second name of an item. Before them the file has the rest of its declarations as text, and among them the first enum.
+// Each row gets the nodes that its declarations would have at the top, which say where it stands, and shares what is below with that one.
+
+/// What declares an item, or a part of it.
+@derive(Copy, Eq)
+pub enum RowPart { Item, Name, Value, Kind, Const }
+
+@derive(Copy)
+pub struct RowEnum {
+    /// Its name in the text of the file.
+    pub start: u32
+    pub end: u32
+    /// Its items in `Rows.items`.
+    pub from: u32
+    pub to: u32
+}
+
+@derive(Copy)
+pub struct RowItem {
+    pub start: u32
+    pub end: u32
+    /// Where its value ends, or the name it is another one for. They begin behind `end` and a sign.
+    pub stop: u32
+    /// Its enum.
+    pub of: u32
+    pub is_second: bool
+}
+
+pub struct Rows {
+    /// The file they are in, if any.
+    pub file: Option<u64> = .None
+    pub enums: Vec<RowEnum> = []
+    pub items: Vec<RowItem> = []
+    /// Their nodes: five for each enum (the namespace, the type, three functions), then five for each item.
+    pub first: u32 = 0
+    pub past: u32 = 0
+    /// The enum that is there as text.
+    pub model: str = ""
+    /// Where the lines begin.
+    pub from: u32 = 0
+}
+
+/// Rows that a program cannot use, until it is cut back to the files that can.
+priv struct Hidden { rows: Rows, tops: Vec<u32>, path: str }
+
+@inline
+pub fn Rows.holds(r: Rows, node: u32) -> bool { node >= r.first && node < r.past }
+
+/// The enum that `node` declares, and what of it: 0 the namespace, 1 the type, then the functions.
+pub fn Rows.enum_at(r: Rows, node: u32) -> Option<(u32, u32)> {
+    if !r.holds(node) { return .None }
+    let at = node - r.first
+    if at / 5 < r.enums.len().to_u32() { .Some((at / 5, at % 5)) } else { .None }
+}
+
+pub fn Rows.item_at(r: Rows, node: u32) -> Option<(u32, u32)> {
+    if !r.holds(node) { return .None }
+    let at = node - r.first
+    let count = r.enums.len().to_u32()
+    if at / 5 < count { .None } else { .Some((at / 5 - count, at % 5)) }
+}
+
+pub fn Rows.enum_node(r: Rows, e: u64, part: u32) -> u32 { r.first + e.to_u32() * 5 + part }
+
+pub fn Rows.item_node(r: Rows, i: u64, part: u32) -> u32 { r.first + (r.enums.len() + i).to_u32() * 5 + part }
+
+/// Puts the nodes of `r` in the last file, which was parsed up to its rows. `text` is all of it.
+pub fn Ast.lay_rows(mut a: Ast, text: str, rows: Rows) {
+    let r = rows.clone()
+    let at = a.files.len() - 1
+    r.file = .Some(at)
+    let old = a.files[at].root
+    let .File(tops) = a.nodes[old].data.clone() else { return }
+    let inner: Vec<u32> = []
+    for s in tops {
+        if a.nodes[s].data is .Namespace { body, .. } && a.nodes[body].data is .Block(stmts) { inner = stmts.clone() }
+    }
+    // `GetEnums`, the first enum, and its type, which names several items.
+    let (space, several) = (inner[1], inner[2])
+    let .Alias { ty, name, type_params, mods } = a.nodes[several].data.clone() else { return }
+    let .TUnion(named) = a.nodes[ty].data.clone() else { return }
+    let one: Data = .Alias { name, type_params, ty: named[0], mods }
+    let .Namespace { body, .. } = a.nodes[space].data else { return }
+    let .Block(held) = a.nodes[body].data.clone() else { return }
+    let .Var { decls, .. } = a.nodes[held[1]].data else { return }
+    let decl = decls[0]
+    let .Interface { members, .. } = a.nodes[held[0]].data.clone() else { return }
+    r.first = a.nodes.len().to_u32()
+    a.nodes.reserve((r.enums.len() + r.items.len()) * 5 + 1)
+    for e in r.enums {
+        a.push_like(space, e.start, e.end, a.nodes[space].parent)
+        a.push_like(several, e.start, e.end, a.nodes[several].parent)
+        if [i for i in r.items[e.from..e.to] if !i.is_second].len() == 1 {
+            let last = a.nodes.len() - 1
+            a.nodes[last].data = one.clone()
+        }
+        // The functions are declared behind the items.
+        let last = r.items[e.to - 1]
+        for n in 0..3 { a.push_like(held[held.len() - 3 + n], last.start + n.to_u32() + 1, last.stop, body) }
+    }
+    for item in r.items {
+        let own = a.nodes.len().to_u32()
+        a.push_like(held[0], item.start, item.end, body)
+        for m in members { a.push_like(m, item.start, item.stop, own) }
+        a.push_like(decl, item.start, item.end, held[1])
+    }
+    r.past = a.nodes.len().to_u32()
+    // The root of a file comes after all it holds.
+    let root = r.past
+    a.push_like(old, 0, text.len().to_u32(), root)
+    for s in tops { a.nodes[s].parent = root }
+    a.files[at].root = root
+    a.files[at].text = text.clone()
+    a.rows = move r
+}
+
+priv fn Ast.push_like(mut a: Ast, like: u32, start: u32, end: u32, parent: u32) {
+    let data = a.nodes[like].data.clone()
+    a.nodes.push(Node { full: start, start, end, parent, data: move data })
+}
+
+/// Takes the rows out of the program, for the text that they were read from to be put in. Their file stays, with nothing in it.
+pub fn Ast.hide_rows(mut a: Ast) {
+    let .Some(at) = a.rows.file else { return }
+    let root = a.files[at].root
+    let .File(tops) = a.nodes[root].data.clone() else { return }
+    a.nodes[root].data = .File([])
+    let path = a.files[at].path.clone()
+    a.files[at].path = "$path/rows"
+    a.hidden = .Some(Hidden { rows: std.mem.replace(mut a.rows, Rows {}), tops: move tops, path: move path })
+}
+
+/// Brings them back, when all files that had something against them are gone.
+fn Ast.show_rows(mut a: Ast) {
+    let .Some(h) = std.mem.replace(mut a.hidden, .None) else { return }
+    let at = h.rows.file ?? 0
+    a.nodes[a.files[at].root].data = .File(h.tops.clone())
+    a.files[at].path = h.path.clone()
+    a.rows = h.rows.clone()
+}
