@@ -7,10 +7,17 @@ namespace luau
 // - it always holds a constant;
 // - nothing uses it any more. It then gives its place back before the next statement of its own block, unless
 //   a function inside uses it.
-// `tests/scripts/locals.mjs` holds this against Luau itself.
+//
+// A function may also use no more than 200 variables of the functions around it, its upvalues. Each counts once, also
+// when only a function inside uses it, which gets it through this one. A constant is none, and what Luau leaves out
+// uses none. Where that cannot be told, a variable is not counted, so that no file that loads is refused.
+// `tests/scripts/locals.mjs` holds both against Luau itself.
 
 /// How many local variables Luau lets a function have at once.
 pub const MOST_LOCALS: u32 = 200
+
+/// How many variables of the functions around it Luau lets a function use.
+pub const MOST_UPVALUES: u64 = 200
 
 /// Whether a variable gives its place back once nothing uses it, as Luau does since 0.748. Before, each kept it to the
 /// end of its block. Without it, `tests/scripts/locals.mjs` needs an older Luau to agree.
@@ -20,10 +27,13 @@ const GIVES_BACK: bool = true
 pub struct Extra {
     /// Its name, or "" when it is one of the compiler's own.
     pub name: str
-    /// What the last comment before it says that starts with the text asked for, after that text.
+    /// What the last comment before it says that starts with the text asked for, after that text. When it is one too
+    /// many for `used_by`, the comment before its declaration.
     pub mark: str
     /// Whether it is the file that has too many, and no function in it.
     pub is_file: bool
+    /// When it is not a place that is missing: the comment before the function that uses too many of those around it.
+    pub used_by: Option<str> = .None
 }
 
 /// What Luau knows of a value before anything runs. `Some` is for a constant of which this does not tell more, and
@@ -41,6 +51,9 @@ priv struct Local {
     /// The block and the function that declare it.
     block: u32
     func: u32
+    /// Its name, or "" when it is one of the compiler's own, and the comment before its declaration.
+    name: str
+    mark: str
     /// The statement that uses it last, or 0.
     last: u32 = 0
     is_written: bool = false
@@ -72,6 +85,13 @@ priv struct Count {
     is_dead: bool = false
     /// Whether the file asks for level 0, at which every variable has a place to the end of its block.
     is_plain: bool = false
+    /// Whether it asks for level 2, at which Luau also folds what builtins make, and puts functions where they are called.
+    is_bold: bool = false
+    /// The variables of other functions that the function being gone through uses, as they are met, and the comment
+    /// before it.
+    upvalues: Vec<u32> = []
+    met: Set<u32> = Set.new()
+    started: str = ""
     prefix: str
     mark: str = ""
     found: Option<Extra> = .None
@@ -80,7 +100,8 @@ priv struct Count {
 /// The first variable of `body`, a file, that Luau has no place for. `mark` is how the comments start that tell
 /// where the code after them is from.
 pub fn one_too_many(body: Vec<Stmt>, mark: str) -> Option<Extra> {
-    let c = Count { prefix: mark.clone(), is_plain: asks_for_level_0(body) }
+    let level = level_asked(body)
+    let c = Count { prefix: mark.clone(), is_plain: level == 0, is_bold: level >= 2 }
     c.block(body)
     c.counts = true
     c.next = 0
@@ -92,12 +113,12 @@ pub fn one_too_many(body: Vec<Stmt>, mark: str) -> Option<Extra> {
     move c.found
 }
 
-/// Whether a comment above all code says `--!optimize 0`.
-priv fn asks_for_level_0(body: Vec<Stmt>) -> bool {
-    let out = false
+/// The level that a comment above all code asks for with `--!optimize`, or 1.
+priv fn level_asked(body: Vec<Stmt>) -> u64 {
+    let out: u64 = 1
     for s in body {
         let .Comment(text) = s else { return out }
-        if text.starts_with("!optimize ") { out = (std.num.parse_u64(text["!optimize ".len()..].trim()) ?? 0) == 0 }
+        if text.starts_with("!optimize ") { out = std.num.parse_u64(text["!optimize ".len()..].trim()) ?? 0 }
     }
     out
 }
@@ -127,7 +148,10 @@ priv fn Count.find(c: Count, e: Expr) -> Option<u32> {
 priv fn Count.declare(mut c: Count, key: str, block: u32) -> u32 {
     let at = c.next
     c.next += 1
-    if !c.counts { c.locals.push(Local { block, func: c.func }) }
+    if !c.counts {
+        let name = if key.starts_with("#") { "" } else { key.clone() }
+        c.locals.push(Local { block, func: c.func, name: move name, mark: c.mark.clone() })
+    }
     let top = c.scopes.len() - 1
     c.scopes[top].insert(key.clone(), at)
     at
@@ -221,6 +245,9 @@ priv fn Count.any_ends(c: Count, body: Vec<Stmt>) -> bool { body.any({ s => c.en
 priv fn Count.function(mut c: Count, params: Vec<Expr>, has_self: bool, body: Vec<Stmt>) {
     let open = std.mem.take(mut c.open)
     let (func, taken, is_dead, mark) = (c.func, c.taken, c.is_dead, c.mark.clone())
+    let started = std.mem.replace(mut c.started, c.mark.clone())
+    let upvalues = std.mem.take(mut c.upvalues)
+    let met = std.mem.replace(mut c.met, Set.new())
     c.funcs += 1
     c.func = c.funcs
     c.taken = 0
@@ -242,6 +269,24 @@ priv fn Count.function(mut c: Count, params: Vec<Expr>, has_self: bool, body: Ve
     c.taken = taken
     c.is_dead = is_dead
     c.mark = move mark
+    c.started = move started
+    let inner = std.mem.replace(mut c.upvalues, move upvalues)
+    c.met = move met
+    // Those of further out it gets through this one.
+    for at in inner { c.reach(at) }
+}
+
+/// Notes that the function being gone through uses variable `at`, if that is one of another function.
+priv fn Count.reach(mut c: Count, at: u32) {
+    // The file has no functions around it.
+    if !c.counts || c.is_dead || c.func == 0 || c.locals[at].func == c.func { return }
+    let known = c.locals[at].known
+    if known != Known.Nothing && known != Known.Table || !c.met.insert(at) { return }
+    if c.upvalues.len() == MOST_UPVALUES && c.found is .None {
+        let l: view Local = c.locals[at]
+        c.found = .Some(Extra { name: l.name.clone(), mark: l.mark.clone(), is_file: false, used_by: .Some(c.started.clone()) })
+    }
+    c.upvalues.push(at)
 }
 
 priv fn Count.looped(mut c: Count, names: Vec<Expr>, body: Vec<Stmt>) {
@@ -270,12 +315,12 @@ priv fn Count.stmt(mut c: Count, s: Stmt, block: u32) {
         .Return(values) => c.all(values)
         .Do(body) => c.block(body)
         .While { cond, body } => {
-            c.expr(cond)
+            c.condition(cond)
             c.branch(body, c.known(cond) is .Falsy | .Some)
         }
         .Repeat { body, cond } => c.repeat(body, cond)
         .If { cond, yes, no, chained } => {
-            c.expr(cond)
+            c.condition(cond)
             let known = c.known(cond)
             c.branch(yes, known is .Falsy | .Some)
             if no.len() > 0 {
@@ -291,7 +336,11 @@ priv fn Count.stmt(mut c: Count, s: Stmt, block: u32) {
             c.expr(r.from)
             c.expr(r.to)
             if r.step is .Some(e) { c.expr(e) }
+            // At level 2 Luau writes a loop between constants out, and one that runs no time is nothing.
+            let was_dead = c.is_dead
+            if c.is_bold && c.known(r.from) != Known.Nothing && c.known(r.to) != Known.Nothing { c.is_dead = true }
             c.looped([r.name.clone()], body)
+            c.is_dead = was_dead
         }
         .For { names, expr, body } => {
             c.expr(expr)
@@ -348,7 +397,10 @@ priv fn Count.all(mut c: Count, items: Vec<Expr>) {
 
 /// Notes that the statement being gone through uses variable `at`.
 priv fn Count.use_of(mut c: Count, at: u32) {
-    if c.counts { return }
+    if c.counts {
+        c.reach(at)
+        return
+    }
     c.locals[at].last = c.now
     if c.locals[at].func != c.func { c.locals[at].is_shared = true }
 }
@@ -363,9 +415,37 @@ priv fn Count.write(mut c: Count, target: Expr) {
 }
 
 priv fn Count.expr(mut c: Count, e: Expr) {
+    // What Luau folds away it does not compile, so that nothing in it is used.
+    if c.is_folded(e) { c.left_out(e) } else { c.read(e) }
+}
+
+priv fn Count.is_folded(c: Count, e: Expr) -> bool {
+    // Only a function has variables around it.
+    if !c.counts || c.is_dead || c.func == 0 { return false }
+    let known = c.known(e)
+    known != Known.Nothing && known != Known.Table
+}
+
+priv fn Count.left_out(mut c: Count, e: Expr) {
+    let was_dead = c.is_dead
+    c.is_dead = true
+    c.read(e)
+    c.is_dead = was_dead
+}
+
+/// The condition of an `if` or a `while`. A table that is a constant decides it, as does `false` behind an `and`, and
+/// Luau reads no variable for that.
+priv fn Count.condition(mut c: Count, e: Expr) {
+    let is_decided = c.known(e) == Known.Table || match e {
+        .Bin { op: "and", right, .. } => c.known(right.view()) == Known.Falsy
+        _ => false
+    }
+    if c.counts && is_decided { c.left_out(e) } else { c.expr(e) }
+}
+
+priv fn Count.read(mut c: Count, e: Expr) {
     match e {
         .Name { .. } | .Temp { .. } => {
-            if c.counts { return }
             if c.find(e) is .Some(at) { c.use_of(at) }
         }
         .Prop { base, .. } => c.expr(base.view())
@@ -374,7 +454,8 @@ priv fn Count.expr(mut c: Count, e: Expr) {
             c.expr(index.view())
         }
         .Call { callee, args, .. } => {
-            c.expr(callee.view())
+            // At level 2 a function that is called can be put where the call is, and is then not used.
+            if !(c.counts && c.is_bold && c.stays(callee.view())) { c.expr(callee.view()) }
             c.all(args)
         }
         .Method { base, args, .. } => {
@@ -389,7 +470,7 @@ priv fn Count.expr(mut c: Count, e: Expr) {
         }
         .Un { expr, .. } => c.expr(expr.view())
         .If { cond, yes, no, .. } => {
-            c.expr(cond.view())
+            c.condition(cond.view())
             c.expr(yes.view())
             c.expr(no.view())
         }
@@ -409,9 +490,30 @@ priv fn Count.expr(mut c: Count, e: Expr) {
     }
 }
 
+/// Whether `e` is a variable that is never written, so that Luau knows what it holds.
+priv fn Count.stays(c: Count, e: Expr) -> bool {
+    let .Some(at) = c.find(e) else { return false }
+    !c.locals[at].is_written
+}
+
 // ---- Constants ----
 
-/// What Luau knows of `e`, as `ConstantFolding.cpp` finds it out at level 1.
+/// Whether `e` is a library of Luau's, whose constants and functions level 2 folds.
+priv fn Count.is_library(c: Count, e: Expr) -> bool {
+    let .Name { name, .. } = e else { return false }
+    (name == "math" || name == "bit32" || name == "vector" || name == "string") && c.find(e) is .None
+}
+
+/// Whether level 2 may work out a call of `callee` before anything runs, when what it gets is known.
+priv fn Count.is_builtin(c: Count, callee: Expr) -> bool {
+    match callee {
+        .Prop { base, .. } => c.is_library(base.view())
+        .Name { name, .. } => (name == "type" || name == "typeof") && c.find(callee) is .None
+        _ => false
+    }
+}
+
+/// What Luau knows of `e`, as `ConstantFolding.cpp` finds it out at level 1, and with `is_bold` what level 2 may add.
 priv fn Count.known(c: Count, e: Expr) -> Known {
     if !c.counts || c.is_plain { return .Nothing }
     match e {
@@ -449,7 +551,10 @@ priv fn Count.known(c: Count, e: Expr) -> Known {
             }
             out
         }
-        .Prop { base, name, .. } => c.known_field(base.view(), name)
+        .Prop { base, name, .. } => if c.is_bold && c.is_library(base.view()) { .Some } else { c.known_field(base.view(), name) }
+        .Call { callee, args, .. } => {
+            if c.is_bold && c.is_builtin(callee.view()) && args.all({ x => c.known(x) != Known.Nothing }) { .Some } else { .Nothing }
+        }
         .Index { base, index, .. } => {
             if index.view() is .Str { text, .. } { return c.known_field(base.view(), text) }
             if c.known(index.view()) is .Text | .Some && c.fields_of(base.view()).len() > 0 { .Some } else { .Nothing }
