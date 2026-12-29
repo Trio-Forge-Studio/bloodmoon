@@ -5724,7 +5724,7 @@ These rules ask for `isEmpty()` on a `Map` or a `Set`, not `size() === 0` or `si
 - **Some rules report code that is fine.** Add a [comment that disables the rule](https://bloodmoon-rbx.dev/docs/rules/disable.md) there, or set the rule to `"warn"`.
 - **To test your copy**, add `valid` and `invalid` code to it, and run `npx bloodmoon lint --test-rules`.
 "# },
-    // apps/site/src/content/docs/docs/typescript-to-luau.mdx 39d37e4afc6137f1
+    // apps/site/src/content/docs/docs/typescript-to-luau.mdx 582d46b5ab0f1be6
     Page { group: "Language", name: "typescript-to-luau", label: "Overview", title: "TypeScript and Luau", about: "How TypeScript compiles to Luau for Roblox: a table of the basics, JSX, how to see the Luau of your own code, and what differs from JavaScript.", brief: "TypeScript and Luau, side by side", text: r#"You do not need to read the Luau to make a game. It helps when Studio shows an error in it, or if you already know Luau.
 
 | TypeScript | Luau | More |
@@ -5737,7 +5737,7 @@ These rules ask for `isEmpty()` on a `Map` or a `Set`, not `size() === 0` or `si
 | `(a) => a + 1` | `function(a) return a + 1 end` | [Functions](https://bloodmoon-rbx.dev/docs/language/functions.md) |
 | `new Sword(10)` | `Sword.new(10)` | [Classes and enums](https://bloodmoon-rbx.dev/docs/language/classes.md) |
 | `await load()` | `TS.await(load())` | [Promises and errors](https://bloodmoon-rbx.dev/docs/language/promises.md) |
-| `import { a } from "./b"` | `local a = TS.import(…).a` | [Files and imports](https://bloodmoon-rbx.dev/docs/language/imports.md) |
+| `import { a } from "./b"` | `local a = require(…).a` for your files, `TS.import(…).a` for packages | [Files and imports](https://bloodmoon-rbx.dev/docs/language/imports.md) |
 | `new Instance("Part")` | `Instance.new("Part")` | [Roblox types](https://bloodmoon-rbx.dev/docs/language/roblox.md) |
 
 Names that start with `_`, such as `_result`, come from the compiler. `TS` is the runtime library.
@@ -6674,17 +6674,24 @@ An error in an `async` function rejects its promise.
 
 The promises are those of [roblox-lua-promise](https://eryn.io/roblox-lua-promise/), which documents every method.
 "# },
-    // apps/site/src/content/docs/docs/language/imports.mdx 4a027fd8a2d09a78
+    // apps/site/src/content/docs/docs/language/imports.mdx 9f98429597a678b3
     Page { group: "Language", name: "language/imports", label: "Files and imports", title: "Files and imports", about: "How import and export compile to Luau modules on Roblox, how to import services, packages and your own Luau files, and what cannot be imported.", brief: "Modules, services, packages", text: r#"Each file becomes a module script, and `import` finds it in the game:
 
 ```luau title="out/server/main.server.luau"
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
-local _moon = TS.import(script, game:GetService("ReplicatedStorage"), "TS", "moon")
-local createMoon = _moon.createMoon
-local moveMoon = _moon.moveMoon
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local createMoon = require(ReplicatedStorage.shared.moon).createMoon
 ```
 
-The path in the game comes from [`default.project.json`](https://bloodmoon-rbx.dev/docs/configuration/rojo-project.md).
+The path in the game comes from [`default.project.json`](https://bloodmoon-rbx.dev/docs/configuration/rojo-project.md). Your own files load each other with Luau’s `require`. [Packages](https://bloodmoon-rbx.dev/docs/packages.md) are loaded by `TS.import` of the [runtime library](https://bloodmoon-rbx.dev/docs/configuration/rojo-project.md#the-runtime-library).
+
+## Before the game has loaded
+
+A player’s computer gets the game piece by piece, so a module can be missing for a moment at the start.
+
+- A LocalScript that imports your files first waits for the game: `if not game:IsLoaded() then game.Loaded:Wait() end`. Server scripts and plugins do not wait.
+- Code in `ReplicatedFirst` runs before that. It waits for each step of the path with `WaitForChild`.
+- In a game with code in `ReplicatedFirst`, the modules that a player’s computer can have wait at each step too, as such code can lead to them.
+- A module in `Workspace` is always waited for, since streaming can bring it later.
 
 ## Scripts and modules
 
@@ -6751,6 +6758,7 @@ import { roll } from "./dice";
 - **Code in `shared` cannot import server files.** Players never receive those.
 - **`import … from "lodash"` does not work.** Only [packages for Roblox](https://bloodmoon-rbx.dev/docs/packages.md) do.
 - **A file that waits holds up everything that imports it.**
+- **Two files that import each other fail when the game runs,** with Roblox’s `Requested module was required recursively`.
 "# },
     // apps/site/src/content/docs/docs/language/roblox.mdx 514a5d173530f9a6
     Page { group: "Language", name: "language/roblox", label: "Roblox types", title: "Roblox types", about: "Create instances, connect events, calculate with Vector3 and CFrame, and check types with IsA and typeIs in Roblox TypeScript.", brief: "Instances, events, `Vector3`", text: r#"`new Instance("Part")` becomes `Instance.new("Part")`. The types of all classes come from `@rbxts/types`.
