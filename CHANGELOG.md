@@ -51,6 +51,10 @@
 
 - An object to the right of `??` or `||` may hold more than you take out of it, where you assign to variables that exist:
   `({ n } = load() ?? { n: 1, more: 2 })`. It was refused with TS2353, and a function in it could be refused with TS7006.
+- **What `{ ...value }` and `<Frame {...value} />` make of a union has the fixed order of TypeScript 7.1 too.** Where the members of the union are
+  objects, their order could still hang on which type was read first, in error messages, in `.d.ts` files and in what Flamework writes for such a
+  type. A guard accepts the same as before. If your game packs data of a type that you take from such a spread, as with `typeof`, read
+  "Games with Flamework that pack data" under 0.1.0-alpha.10: that list can move once more.
 
 #### Builds, `--watch` and the command line
 
