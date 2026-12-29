@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- A `default` with cases after it: those cases are reached, and a clause falls into the one written after it.
 local FOUR = 4
 local Kind = {
@@ -330,7 +329,7 @@ print("inside", inside(1, 1), inside(2, 1), inside(2, 2))
 local function loops(list)
 	local seen = {}
 	for _, n in list do
-		local _exitType, _returns = TS.try(function()
+		local _success, _left, _value = pcall(function()
 			repeat
 				local _fallthrough = false
 				if n ~= 1 and n ~= 2 then
@@ -343,14 +342,14 @@ local function loops(list)
 				end
 				if _fallthrough or n == 2 then
 					if n == 2 then
-						return TS.TRY_RETURN, table.pack(table.concat(seen, " "))
+						return true, table.concat(seen, " ")
 					end
 				end
 			until true
 			table.insert(seen, "after")
-		end, function() end)
-		if _exitType then
-			return unpack(_returns, 1, _returns.n)
+		end)
+		if _success and _left then
+			return _value
 		end
 	end
 	return "all"

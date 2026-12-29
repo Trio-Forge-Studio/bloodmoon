@@ -22,34 +22,22 @@ for _, x in { 1, 2, 3, 4, 5 } do
 	end
 end
 print(table.concat(seen, " "))
-do
-	local i = 0
-	local _shouldIncrement = false
-	while true do
-		if _shouldIncrement then
-			i += 1
-		else
-			_shouldIncrement = true
-		end
-		if not (i < 5) then
-			break
-		end
-		local _exitType, _returns = TS.try(function()
-			if i == 1 then
-				return TS.TRY_CONTINUE
-			end
-			if i == 3 then
-				error("three")
-			end
-			print(i)
-		end, function(e)
+for i = 0, 4 do
+	local _exitType, _returns = TS.try(function()
+		if i == 1 then
 			return TS.TRY_CONTINUE
-		end)
-		if _exitType then
-			continue
 		end
-		print("end", i)
+		if i == 3 then
+			error("three")
+		end
+		print(i)
+	end, function(e)
+		return TS.TRY_CONTINUE
+	end)
+	if _exitType then
+		continue
 	end
+	print("end", i)
 end
 -- The counter is written, so every `continue` steps it
 do
@@ -226,7 +214,7 @@ local function pick(n)
 	return "out"
 end
 -- Functions inside the block keep their own `return`
-local function closures()
+local function closures(broken)
 	TS.try(function()
 		local f = function(x)
 			if x > 1 then
@@ -243,6 +231,9 @@ local function closures()
 			if _exitType then
 				return unpack(_returns, 1, _returns.n)
 			end
+		end
+		if broken then
+			error("broken", 0)
 		end
 		print(f(1) + g())
 	end, function(e)

@@ -9,7 +9,7 @@
 } // behind
 let hits = 0;
 const bump = () => ++hits;
-if (hits === 0) try {
+for (const n of [0, 1]) if (n === 0) try {
 	bump();
 } catch {}
 else try {
@@ -21,9 +21,9 @@ for (const x of [1, 2]) try {
 	if (x === 1) continue;
 	bump();
 } catch {}
-while (hits < 5) try {
+while (hits < 9) try {
 	bump();
-	if (hits === 3) break;
+	if (hits === 6) break;
 } finally {}
 // Declared in one place, used in another
 export function hoisted(n: number) {
@@ -53,7 +53,6 @@ export function cases(n: number) {
 				shared += "!";
 			} catch {}
 			print(shared);
-			break;
 		case 2:
 			try {
 				shared = "two";

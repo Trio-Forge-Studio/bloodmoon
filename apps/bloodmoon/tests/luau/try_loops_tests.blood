@@ -1,0 +1,32 @@
+namespace bloodmoon
+
+test "a try goes on with a loop, and leaves it, also where `optimizedLoops` is off" {
+    provide { std.sys.Host } {
+        let text = "for (let i = 0; i < 9; i++) {\n\ttry {\n\t\tif (i === 1) continue;\n\t\tif (i === 5) break;\n\t} finally {\n\t\tprint(i);\n\t}\n}\nexport {};\n"
+        let a = syntax.parse_file(installed()?, "a.ts", text)?
+        let at = a.files.len() - 1
+        let place = lower.Place.standard()
+        place.optimized_loops = false
+        let l = lower.begin(check.check(a))
+        let done = l.file(a, at, move place)
+        assert done.code.contains("while true do")
+        assert done.code.contains("""
+		local _success, _left = pcall(function()
+			if i == 1 then
+				return "continue"
+			end
+			if i == 5 then
+				return "break"
+			end
+		end)
+		print(i)
+		if not _success then
+			error(_left, 0)
+		elseif _left == "break" then
+			break
+		elseif _left then
+			continue
+		end
+""")
+    }
+}

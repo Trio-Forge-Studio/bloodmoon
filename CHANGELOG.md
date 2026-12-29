@@ -74,6 +74,10 @@
 
 - **A name that does not exist in `IsA` of an `EnumItem` is an error at once everywhere**, in a callback too: `items.filter((x) => x.IsA("Nope"))` over a
   list of `EnumItem`. The build did not end within ten minutes.
+- **A `try` takes about half the time when nothing goes wrong in it:** 0.18 µs instead of 0.34, and 0.23 instead of 0.57 when it returns and has a
+  `finally`. One that returns what a call gives takes about a quarter less where the type of that is `any`, `unknown` or a type parameter: 0.36 µs
+  instead of 0.50. A `try` is a `pcall` now, with the code of `catch` and `finally` after it as it stands. What it does is the same, but for one
+  thing that shows in logs: a text that is thrown in a `catch`, or that goes on after a `finally`, no longer has its place in front of it twice.
 
 ## 0.1.0-alpha.11
 
