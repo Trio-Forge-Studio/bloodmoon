@@ -298,6 +298,24 @@ priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> (
     }
 }
 
+/// Parses the files at `paths` that `ahead` has no tree of yet, side by side.
+priv fn read_rest(paths: Vec<str>, mut ahead: Trees, hands: u64) needs { std.sys.Fs, std.tasks.Tasks } {
+    let own = Ahead.new([f.clone() for f in paths if !ahead.read.contains(f)], std.mem.replace(mut ahead.kept, Map.new()))
+    let found = scope {
+        let rest = fork { own.work_beside(hands) }
+        let mine = own.work()
+        let found = std.tasks.Task.join_ok(move rest)
+        found.push(move mine)
+        move found
+    }
+    let trees = own.trees(move found)
+    ahead.kept = std.mem.replace(mut trees.kept, Map.new())
+    for path in [p.clone() for p in trees.read.keys_view()] {
+        let tree = trees.read.remove(path)
+        if move tree is .Some(one) { ahead.read.insert(path.clone(), move one) }
+    }
+}
+
 /// The text of every file a build writes, and what it removes besides old output.
 priv struct Made {
     files: Vec<(str, str)> = []
@@ -364,9 +382,12 @@ priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, tra
             held.steps.lines.truncate(steps)
         }
         round += 1
-        leaving = if more.len() == 0 || round == 4 { Leaving {} } else { std.mem.replace(mut p.leaving, Leaving {}) }
+        let is_whole = more.len() == 0 || round == 4
+        leaving = if is_whole { Leaving {} } else { std.mem.replace(mut p.leaving, Leaving {}) }
         leaving.need(move more)
         ahead = Trees { read: trees_after(mut p.ast, given, Map.new()), kept: std.mem.replace(mut p.kept, Map.new()) }
+        // As after a save that is wrong: most of the program is still to be parsed.
+        if is_whole { read_rest([f.clone() for f in c.files if !unwritten.contains(f)], mut ahead, site.options.hands()) }
         known.0 = std.mem.replace(mut p.ast, syntax.Ast.new())
     }
     // A transformer has the program read again.
