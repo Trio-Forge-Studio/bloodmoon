@@ -32,6 +32,10 @@ beside it. Nothing but `include` is written when the code is wrong. As in roblox
 the types of Roblox are known by where they are: those that a link or a folder further up brings in
 are types like any other, so `math.clamp` is a value there and not a builtin.
 
+The options that a build asks of every project come with the package `bloodmoon`: `"extends": "bloodmoon/tsconfig.json"`
+brings them all, and what a project says itself counts over them (`release/npm/bloodmoon/tsconfig.json`). Their paths
+start at the folder of the project file. `moduleResolution` may be left out, and is then what `module` brings, `Node`.
+
 What is wrong in a `tsconfig.json`, or in one it extends, is told at its line and column. Three things that roblox-ts refuses are
 taken: unknown names in `watchOptions` and `typeAcquisition`, `prepend` under `references`, and an option that is written twice
 and only wrong the first time.

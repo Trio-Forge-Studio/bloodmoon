@@ -216,6 +216,9 @@ fs.mkdirSync(own);
 /** Builds the project with `extra` files over it. Answers what is wrong, and the files made. */
 async function build(name, extra) {
 	const { args, env, other, hasFlamework } = lay(dir, own, name, extra);
+	// Stock asks for `moduleResolution` by name. The settings of the package `bloodmoon` leave it to `module`, for TypeScript 7.
+	const shared = path.join(dir, "node_modules/bloodmoon/tsconfig.json");
+	if (fs.existsSync(shared)) put(shared, fs.readFileSync(shared, "utf8").replace('"module": "commonjs",', '"module": "commonjs",\n\t\t"moduleResolution": "Node",'));
 	// It remembers what it read, for as long as it is loaded.
 	if (hasFlamework) for (const f of Object.keys(load.cache)) if (f.includes("rbxts-transformer-flamework")) delete load.cache[f];
 	const variables = env.split("\n").filter(line => line !== "").map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]);

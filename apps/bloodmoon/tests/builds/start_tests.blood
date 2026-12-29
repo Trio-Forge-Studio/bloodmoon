@@ -2,10 +2,35 @@ namespace bloodmoon
 
 const TUTORIAL: str = "tests/fixtures/projects/moon/project"
 
+/// The file of options that the npm package `bloodmoon` brings.
+const SHARED: str = "release/npm/bloodmoon/tsconfig.json"
+
 /// A folder with nothing in it but the packages that `bloodmoon init` tells of.
-priv fn with_packages(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(dir)?
-    std.sys.Fs.symlink(project.real_path("tests/reference/roblox-ts/node_modules"), "$dir/node_modules")?
+priv fn with_packages(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.make_dir_all("$dir/node_modules/bloodmoon")?
+    std.sys.Fs.symlink(project.real_path("tests/reference/roblox-ts/node_modules/@rbxts"), "$dir/node_modules/@rbxts")?
+    std.sys.write_text("$dir/node_modules/bloodmoon/tsconfig.json", std.sys.Fs.read_text(SHARED)?)?
+}
+
+test "the tutorial has the file of options that the package brings" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("$TUTORIAL/packages/bloodmoon/tsconfig.json")? == std.sys.Fs.read_text(SHARED)?
+    }
+}
+
+test "the file of the package brings every option that a build asks for, and keeps the paths in the project" {
+    let ours = std.sys.Fs.read_text(SHARED) catch { std.sys.IoError { .. } | std.Malformed { .. } => "" }
+    provide { std.sys.MemFs } {
+        for dir in ["/p/src", "/p/node_modules/bloodmoon"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("/p/src/a.ts", "export {};\n")?
+        std.sys.write_text("/p/node_modules/bloodmoon/tsconfig.json", ours)?
+        std.sys.write_text("/p/tsconfig.json", "{ \"extends\": \"bloodmoon/tsconfig.json\" }")?
+        let c = project.load("/p/tsconfig.json")?
+        project.check_options(c, "/p")?
+        project.check_supported(c)?
+        assert c.text("rootDir") == "/p/src" && c.text("outDir") == "/p/out" && c.list("typeRoots") == ["/p/node_modules/@rbxts"]
+        assert c.files == ["/p/src/a.ts"] && c.target_year() == 9999
+    }
 }
 
 test "what bloodmoon init writes builds, and has nothing for the linter and the formatter" {

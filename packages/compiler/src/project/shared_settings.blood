@@ -1,0 +1,50 @@
+namespace project
+
+// The options that the package `bloodmoon` brings, in `release/npm/bloodmoon/tsconfig.json`. A project takes them with one line.
+
+/// What a project writes in `extends` to take them.
+const SHARED: str = "bloodmoon/tsconfig.json"
+
+/// The options that a build asks for, but for `rootDir`, of which `rootDirs` does as well.
+const ASKED: [str; 7] = ["noLib", "strict", "module", "moduleDetection", "allowSyntheticDefaultImports", "typeRoots", "outDir"]
+
+/// What to add to the refusal of a project that does not say some of the options a build asks for: the line that brings
+/// them. "" when each one is said, whatever it is set to, and when the project takes ours already.
+pub fn line_to_write(c: Config) -> str {
+    let lacks = for name in ASKED { if !c.has(name) { break true } } else { false }
+    let is_short = lacks || !c.has("rootDir") && !c.has("rootDirs")
+    if !is_short || c.sources.any({ path => path.ends_with("/node_modules/$SHARED") }) { return "" }
+    // Whoever extends something already keeps that, after ours, so that it goes on counting.
+    if c.sources.len() > 1 { return "\nTo get those that are missing, put \"$SHARED\" first in \"extends\" of your tsconfig.json: \"extends\": [\"$SHARED\", ...]" }
+    "\nTo get those that are missing, add this line to your tsconfig.json: \"extends\": \"$SHARED\""
+}
+
+/// What the build refuses in the options of `/p/tsconfig.json` with `text`, or "".
+priv fn refusal(text: str) -> str needs { std.sys.Fs } {
+    try {
+        std.sys.write_text("/p/tsconfig.json", text)?
+        check_options(load("/p/tsconfig.json")?, "/p")?
+        ""
+    } catch {
+        Refused { text, .. } => text
+        std.sys.IoError { path, .. } => "cannot read $path"
+    }
+}
+
+test "a project without some of the options is told the line that brings them" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/src")?
+        std.sys.write_text("/p/src/a.ts", "export {};\n")?
+        let line = "\nTo get those that are missing, add this line to your tsconfig.json: \"extends\": \"bloodmoon/tsconfig.json\""
+        assert refusal("{}").ends_with("\"outDir\" must be defined$line")
+        std.sys.write_text("/p/base.json", "{ \"compilerOptions\": { \"strict\": true } }")?
+        assert refusal("{ \"extends\": \"./base.json\" }").contains("put \"bloodmoon/tsconfig.json\" first in \"extends\"")
+        // Every option is there, one of them with another value: the line would change nothing.
+        let all = "\"noLib\": true, \"strict\": false, \"module\": \"commonjs\", \"moduleDetection\": \"force\", \"allowSyntheticDefaultImports\": true, \"typeRoots\": [\"node_modules/@rbxts\"], \"outDir\": \"out\", \"rootDir\": \"src\""
+        assert refusal("{ \"compilerOptions\": { $all } }").ends_with("- \"strict\" must be true")
+        // `moduleResolution` may be left out, as `module` then says it.
+        let right = all.replace("\"strict\": false", "\"strict\": true")
+        assert refusal("{ \"compilerOptions\": { $right } }") == ""
+        assert refusal("{ \"compilerOptions\": { $right, \"moduleResolution\": \"bundler\" } }").ends_with("- \"moduleResolution\" must be \"Node\"")
+    }
+}

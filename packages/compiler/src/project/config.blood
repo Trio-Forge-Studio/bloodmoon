@@ -187,6 +187,15 @@ priv fn like_option(name: str) -> Option<str> { syntax.closest(name, option_name
 
 pub fn is_option(name: str) -> bool { option_names().contains(name) }
 
+/// A project file that the program writes to stand for another one, as a test build has, names the folder of that one
+/// under this key: `$${configDir}` in what it extends means there.
+pub const STANDS_FOR: str = "bloodmoon:configDir"
+
+priv fn stands_for(v: std.json.Value) -> Option<str> {
+    let .Some(given) = v.get_view(STANDS_FOR) else { return .None }
+    if given.as_str() is .Some(at) { .Some(at.clone()) } else { .None }
+}
+
 /// `main` is the folder of the project file itself, not of one it extends.
 priv fn whole_path(main: str, dir: str, p: str) -> str { rojo.join(dir, p.replace("$${configDir}", main)) }
 
@@ -300,8 +309,8 @@ priv fn Layers.bases(mut l: Layers, t: Tree, dir: str) -> Vec<str> needs { std.s
     out
 }
 
-/// Reads a configuration over what it extends.
-priv fn layers(path: str, stack: Vec<str>) -> Layers needs { std.sys.Fs } fails { Refused } {
+/// Reads a configuration over what it extends. `home` is what `$${configDir}` stands for, or "" at the first file.
+priv fn layers(path: str, stack: Vec<str>, home: str) -> Layers needs { std.sys.Fs } fails { Refused } {
     let out = Layers { options: Map.new(), own: [], own_problems: [], notes: "", sources: [path.clone()] }
     if stack.contains(path) {
         out.problems.say("error TS18000: Circularity detected while resolving configuration: ${std.text.join(stack, " -> ")} -> $path")
@@ -314,14 +323,14 @@ priv fn layers(path: str, stack: Vec<str>) -> Layers needs { std.sys.Fs } fails 
     }
     let v = t.value()?
     let dir = rojo.parent(path)
-    let main = if stack.len() > 0 { rojo.parent(stack[0]) } else { dir.clone() }
+    let main = if home != "" { home.clone() } else { stands_for(v) ?? dir.clone() }
     if t.root != 0 { out.problems.not_json(t, t.root) }
     out.problems.at_root(t)
     if v.get_view("compilerOptions") is .Some(given) && given.get_view("plugins") is .Some(plugins) { out.transformers = transformers_in(plugins) }
     let deeper = stack.clone()
     deeper.push(path.clone())
     for base in out.bases(t, dir) {
-        let under = layers(base, deeper) catch {
+        let under = layers(base, deeper, main) catch {
             Refused { text, files, problems } => {
                 out.problems.join(Problems { text, files, problems })
                 continue
@@ -409,7 +418,7 @@ priv fn climbs(spec: str) -> bool {
 
 /// Reads the project file at `path`, a whole path.
 pub fn load(path: str) -> Config needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
-    let all = layers(path, [])?
+    let all = layers(path, [], "")?
     let c = Config { path: path.clone(), dir: rojo.parent(path), options: all.options.clone() }
     c.rbxts = all.own.clone()
     c.old = all.old.clone()

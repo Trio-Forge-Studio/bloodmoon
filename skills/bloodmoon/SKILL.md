@@ -211,25 +211,15 @@ published, `npx bloodmoon trace --save lines/v12.json` keeps its lines, and
 
 ## Configuration
 
-`tsconfig.json` has to keep these, or the build stops and names the option:
+`tsconfig.json` takes the options a build asks for from the package, in one line:
 
 ```json
-{
-  "compilerOptions": {
-    "rootDir": "src",
-    "outDir": "out",
-    "strict": true,
-    "noLib": true,
-    "typeRoots": ["node_modules/@rbxts"],
-    "target": "ESNext",
-    "module": "commonjs",
-    "moduleDetection": "force",
-    "moduleResolution": "Node",
-    "allowSyntheticDefaultImports": true
-  },
-  "include": ["src"]
-}
+{ "extends": "bloodmoon/tsconfig.json" }
 ```
+
+The code is then in `src/` and the Luau in `out/`. What the file says itself counts
+over it, such as `"compilerOptions": { "outDir": "build" }`. A file that says all the
+options itself is just as good; when one is missing, the build stops and names it.
 
 `bloodmoon.json` beside it is optional, and has sections for the linter and the
 formatter:

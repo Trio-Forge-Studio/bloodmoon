@@ -114,4 +114,4 @@ for (const { name: f, file } of declarations()) {
 const declared = Object.keys(library);
 main.files.push(...declared);
 const optionalDependencies = Object.fromEntries(Object.keys(SYSTEMS).map(s => [name(s), version]));
-pack("bloodmoon", { ...main, version, optionalDependencies }, { "bloodmoon.js": path.join(here, "bloodmoon/bloodmoon.js"), "README.md": path.join(here, "bloodmoon/README.md"), ...library, ...notices });
+pack("bloodmoon", { ...main, version, optionalDependencies }, { "bloodmoon.js": path.join(here, "bloodmoon/bloodmoon.js"), "tsconfig.json": path.join(here, "bloodmoon/tsconfig.json"), "README.md": path.join(here, "bloodmoon/README.md"), ...library, ...notices });
