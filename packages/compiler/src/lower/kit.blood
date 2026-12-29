@@ -65,7 +65,9 @@ pub fn Lower.find_kit_names(mut l: Lower, a: syntax.Ast, file: u64) {
         for i in items {
             if a.nodes[i].data is .Specifier { name, from, .. } {
                 let sym = l.c.b.of[name]
-                l.kit.names.insert(sym, l.kit_declared(a, sym) ?? (found.clone(), a.text(from ?? name)))
+                let meant = l.kit_declared(a, sym) ?? (found.clone(), a.text(from ?? name))
+                if meant.1 == PACKAGE_VERSION && l.keeps_import(a, name) { l.check_version(i) }
+                l.kit.names.insert(sym, move meant)
             }
         }
     }
@@ -76,7 +78,8 @@ pub fn Lower.find_kit_names(mut l: Lower, a: syntax.Ast, file: u64) {
 pub fn Lower.kit_import(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
     let .Import { spec, name, space, items, .. } = a.nodes[id].data else { return false }
     let .Some(found) = l.kit_asked(a, spec) else { return false }
-    let is_used = items.any { i => a.nodes[i].data is .Specifier { name: n, .. } && l.keeps_import(a, n) }
+    // What is written out of the build needs no module.
+    let is_used = items.any { i => a.nodes[i].data is .Specifier { name: n, from, .. } && l.keeps_import(a, n) && !is_of_build(found.name, a.text(from ?? n)) }
     if is_used { let _ = l.kit_reach(spec, found) }
     // `import_expr` says what is wrong with these.
     let is_whole = name is .Some(n) && l.keeps_import(a, n) || space is .Some(s) && l.keeps_import(a, s)
@@ -88,11 +91,18 @@ pub fn Lower.kit_import(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
 pub fn Lower.kit_value(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) -> Option<luau.Expr> {
     if l.kit.names.len() == 0 { return .None }
     let .Some(found) = l.kit.names.lookup(sym) else { return .None }
+    // The one value of the library that the compiler writes out.
+    if found.0.name == "init" && found.1 == PACKAGE_VERSION {
+        l.check_version(id)
+        return .Some(luau.string(l.place.build.version))
+    }
     if is_kit_macro("${found.0.name}.${found.1}") {
         // [[Lower.kit_macro]] writes the call, and asks for nothing of the module that it does not need.
         let up = a.parent(a.skip_up(id))
-        let is_called = a.nodes[up].data is .Call { callee, .. } && a.skip_down(callee) == id
-        if !is_called { l.report(id, "`${found.1}` of `${kit.import_of(found.0.name)}` can only be called: the compiler writes out each call") }
+        // An optional call of `buildValue` asks for the function first.
+        let is_called = a.nodes[up].data is .Call { callee, opt, .. } && !(opt && found.1 == BUILD_VALUE) && a.skip_down(callee) == id
+        let how = if found.1 == BUILD_VALUE { ": where a function is wanted, write `() => $BUILD_VALUE(\"NAME\")`" } else { "" }
+        if !is_called { l.report(id, "`${found.1}` of `${kit.import_of(found.0.name)}` can only be called: the compiler writes out each call$how") }
         return .Some(.None)
     }
     .Some(l.kit_function(a, id, found.0, found.1))
@@ -105,8 +115,13 @@ pub fn Lower.kit_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
     let .Some(found) = l.kit.names.lookup(sym) else { return .None }
     let name = "${found.0.name}.${found.1}"
     if !is_kit_macro(name) { return .None }
-    if !l.kit_reach(callee, found.0) { return .Some(.None) }
+    if !is_build_call(name) && !l.kit_reach(callee, found.0) { return .Some(.None) }
     .Some(l.kit_written(a, mut out, id, name, found.0, args))
+}
+
+/// Says, once in a file, that there is no version for `packageVersion` to be.
+priv fn Lower.check_version(mut l: Lower, node: u32) {
+    if l.place.build.version == "" && l.kit.refused.insert(PACKAGE_VERSION.clone()) { l.report(node, "`$PACKAGE_VERSION` needs a `version` in the project's `package.json`") }
 }
 
 /// Whether the project can have the module. If not, that is said once, at `node`.

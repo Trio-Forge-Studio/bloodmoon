@@ -1,0 +1,352 @@
+namespace lower
+
+// `buildValue` and `packageVersion` of `bloodmoon`, which the compiler writes out with what it knows of the
+// build. Where such a value settles which code runs, only that code is in the Luau.
+
+/// Their names, as the declarations have them.
+pub const BUILD_VALUE: str = "buildValue"
+pub const PACKAGE_VERSION: str = "packageVersion"
+
+/// What they write of the build.
+pub struct BuildInfo {
+    /// The environment and `.env`, where the program asks for a value of them.
+    pub values: Option<environment.Variables> = .None
+    /// The `version` of the project's `package.json`, or "".
+    pub version: str = ""
+}
+
+/// What tells the values apart from those of another build, or "" where there are none.
+pub fn BuildInfo.told(b: BuildInfo) -> str {
+    let values = if b.values is .Some(v) { "${v.digest()}" } else { "" }
+    if values == "" && b.version == "" { return "" }
+    "build\n$values\n${b.version}\n"
+}
+
+/// Whether the function `name`, as `init.is`, is one of these whose calls are written out.
+pub fn is_build_call(name: str) -> bool { name == "init.$BUILD_VALUE" }
+
+/// Whether `name` of the module `module` is written out where it is used, so that no module is loaded for it.
+pub fn is_of_build(module: str, name: str) -> bool { module == "init" && (name == BUILD_VALUE || name == PACKAGE_VERSION) }
+
+/// The call `id` of `buildValue`.
+pub fn Lower.build_value(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, args: Vec<u32>) -> luau.Expr {
+    match l.read_build_value(a, id, args) {
+        .Ok(read) => {
+            // The default is written as it stands.
+            if read.written is .Some(node) { return l.expr(a, mut out, node) }
+            match read.value {
+                .Missing => .Nil
+                .Flag(b) => luau.boolean(b)
+                .Number(n) => number_value(n)
+                .Text(text) => luau.string(text)
+            }
+        }
+        .Err(wrong) => {
+            l.report(wrong.at, wrong.text)
+            .None
+        }
+    }
+}
+
+/// A value that is known while the program is compiled. `Missing` is `undefined`.
+priv enum Built { Missing, Flag(bool), Number(f64), Text(str) }
+
+/// What a call of `buildValue` gives, and its default where that is what it gives.
+priv struct Read {
+    value: Built
+    written: Option<u32> = .None
+}
+
+priv struct Wrong {
+    at: u32
+    text: str
+}
+
+priv fn Lower.read_build_value(mut l: Lower, a: syntax.Ast, id: u32, args: Vec<u32>) -> Result<Read, Wrong> {
+    let named = "`$BUILD_VALUE` needs the name as a string literal: `$BUILD_VALUE(\"PORT\", 8080)`"
+    if args.len() == 0 { return .Err(Wrong { at: id, text: move named }) }
+    let .Some(first) = literal(a, args[0]) else { return .Err(Wrong { at: args[0], text: move named }) }
+    let .Text(name) = first else { return .Err(Wrong { at: args[0], text: move named }) }
+    let fallback: Option<Built> = .None
+    if args.len() > 1 {
+        fallback = literal(a, args[1])
+        if fallback is .None { return .Err(Wrong { at: args[1], text: "`$BUILD_VALUE` needs the default as a literal: a string, a number, `true` or `false`" }) }
+    }
+    let kind: u32 = match fallback {
+        .Some(.Flag(_)) => check.BOOL
+        .Some(.Number(_)) => check.NUM
+        .Some(_) => check.STR
+        .None => l.type_read(a, id)
+    }
+    if kind != check.STR && kind != check.NUM && kind != check.BOOL {
+        return .Err(Wrong { at: id, text: "`$BUILD_VALUE` reads a `string`, a `number` or a `boolean`, and the type here is none of them alone: write one, as in `$BUILD_VALUE<string>(\"NAME\")`" })
+    }
+    let set: Option<str> = if l.place.build.values is .Some(values) { values.get(name) } else { .None }
+    let .Some(text) = set else {
+        return .Ok(if fallback is .Some(value) { Read { value: move value, written: .Some(args[1]) } } else { Read { value: .Missing } })
+    }
+    // What the value is may be a secret, so no message has it.
+    if kind == check.BOOL {
+        if text != "true" && text != "false" { return .Err(Wrong { at: id, text: "`$name` is read as `true` or `false`, and its value is neither" }) }
+        return .Ok(Read { value: .Flag(text == "true") })
+    }
+    if kind == check.NUM {
+        let .Some(n) = set_number(text) else { return .Err(Wrong { at: id, text: "`$name` is read as a number, and its value is not one" }) }
+        return .Ok(Read { value: .Number(n) })
+    }
+    .Ok(Read { value: .Text(move text) })
+}
+
+/// What `T` of the call at `id` reads. Where nothing says which and the place takes anything, as in `print`,
+/// TypeScript makes it all of `string | number | boolean`: a string is read then.
+priv fn Lower.type_read(mut l: Lower, a: syntax.Ast, id: u32) -> u32 {
+    // The call's own type: a cast or a `!` around it has another.
+    let ty = l.c.non_null(l.c.node_ty[id])
+    if !(a.nodes[id].data is .Call { type_args, .. } && type_args.len() == 0) { return ty }
+    let parts = l.c.t.parts(ty)
+    let all = l.c.t.parts(check.BOOL)
+    all.push(check.STR)
+    all.push(check.NUM)
+    if parts.len() == all.len() && !all.any({ t => !parts.contains(t) }) { check.STR } else { ty }
+}
+
+/// The number that a variable spells in decimal, such as `-1.5e3`.
+priv fn set_number(text: str) -> Option<f64> {
+    let rest = if text.starts_with("-") { text[1..].clone() } else { text.clone() }
+    if rest.len() == 0 { return .None }
+    let digits: u64 = 0
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if syntax.is_digit(c) {
+            digits += 1
+        } else if !(c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') || digits == 0 && c != '.' {
+            return .None
+        }
+    }
+    if digits == 0 { return .None }
+    let .Some(n) = syntax.number_value(rest) else { return .None }
+    if std.f64.is_infinite(n) { return .None }
+    .Some(if text.starts_with("-") { 0.0 - n } else { n })
+}
+
+/// The value of a literal.
+priv fn literal(a: syntax.Ast, id: u32) -> Option<Built> {
+    match a.nodes[a.skip_down(id)].data {
+        .True => .Some(.Flag(true))
+        .False => .Some(.Flag(false))
+        .Str(raw) => .Some(.Text(syntax.without_halves(syntax.cooked(raw))))
+        .TplText(raw) => .Some(.Text(syntax.without_halves(syntax.cooked(raw))))
+        .Num(text) => if syntax.number_value(text) is .Some(n) { .Some(.Number(n)) } else { .None }
+        .Unary { op: .Minus, expr } => {
+            let .Num(text) = a.nodes[a.skip_down(expr)].data else { return .None }
+            if syntax.number_value(text) is .Some(n) { .Some(.Number(0.0 - n)) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+// ---- Which code runs ----
+
+/// A value the compiler knows, and whether one of the build went into it.
+priv struct Known {
+    value: Built
+    of_build: bool
+}
+
+/// The same for a condition, of which only whether it holds is known.
+@derive(Copy)
+priv struct Truth {
+    holds: bool
+    of_build: bool
+}
+
+/// How much of one condition is looked at, so that constants made of each other can't hold up a build.
+priv const FUEL: u32 = 500
+
+/// Whether JavaScript takes it for true.
+priv fn holds(value: Built) -> bool {
+    match value {
+        .Missing => false
+        .Flag(b) => b
+        .Number(n) => n != 0.0 && !std.f64.is_nan(n)
+        .Text(text) => text != ""
+    }
+}
+
+/// Whether `===` says that two are the same.
+priv fn same(x: Built, y: Built) -> bool {
+    match x {
+        .Missing => y is .Missing
+        .Flag(p) => y is .Flag(q) && p == q
+        .Number(p) => y is .Number(q) && p == q
+        .Text(p) => y is .Text(q) && p == q
+    }
+}
+
+/// Whether the build can settle anything in this file.
+priv fn Lower.has_values(l: Lower) -> bool { l.place.build.values is .Some(_) || l.place.build.version != "" }
+
+/// The value of the expression `id`, where the text and the build alone give it and working it out does nothing else.
+priv fn Lower.known(mut l: Lower, a: syntax.Ast, id: u32, mut fuel: u32) -> Option<Known> {
+    if fuel == 0 { return .None }
+    fuel -= 1
+    let at = a.skip_down(id)
+    match a.nodes[at].data {
+        .Ident(name) => l.known_name(a, at, name, mut fuel)
+        .Call { callee, args, .. } => l.known_call(a, callee, at, args)
+        .Unary { op: .Not, expr } => {
+            let .Some(x) = l.known(a, expr, mut fuel) else { return .None }
+            .Some(Known { value: .Flag(!holds(x.value)), of_build: x.of_build })
+        }
+        .Cond { cond, yes, no } => {
+            let .Some(on) = l.truth(a, cond, mut fuel) else { return .None }
+            let side = if on.holds { yes } else { no }
+            let .Some(x) = l.known(a, side, mut fuel) else { return .None }
+            .Some(Known { value: x.value.clone(), of_build: on.of_build || x.of_build })
+        }
+        .Binary { op, left, right } => l.known_binary(a, op, left, right, mut fuel)
+        _ => {
+            let .Some(value) = literal(a, at) else { return .None }
+            .Some(Known { value: move value, of_build: false })
+        }
+    }
+}
+
+priv fn Lower.known_binary(mut l: Lower, a: syntax.Ast, op: syntax.Op, left: u32, right: u32, mut fuel: u32) -> Option<Known> {
+    // roblox-ts refuses `==` and `!=`, which stay for it to say so.
+    if !(op is .And | .Or | .Nullish | .Eq | .Ne | .Lt | .Gt | .Le | .Ge) { return .None }
+    let .Some(x) = l.known(a, left, mut fuel) else { return .None }
+    // The other side does not run then.
+    let is_left = op is .And && !holds(x.value) || op is .Or && holds(x.value) || op is .Nullish && !(x.value is .Missing)
+    if is_left { return .Some(Known { value: x.value.clone(), of_build: x.of_build }) }
+    let .Some(y) = l.known(a, right, mut fuel) else { return .None }
+    let of_build = x.of_build || y.of_build
+    if op is .And | .Or | .Nullish { return .Some(Known { value: y.value.clone(), of_build }) }
+    if op is .Eq | .Ne { return .Some(Known { value: .Flag(same(x.value, y.value) == (op is .Eq)), of_build }) }
+    let .Number(p) = x.value else { return .None }
+    let .Number(q) = y.value else { return .None }
+    let is_so = if op is .Lt { p < q } else if op is .Gt { p > q } else if op is .Le { p <= q } else { p >= q }
+    .Some(Known { value: .Flag(is_so), of_build })
+}
+
+/// As [[Lower.known]], for a name: `undefined`, `packageVersion`, or a `const` of this file.
+priv fn Lower.known_name(mut l: Lower, a: syntax.Ast, at: u32, name: str, mut fuel: u32) -> Option<Known> {
+    // An imported name.
+    if l.c.b.uses.lookup(at) is .Some(imported) {
+        let .Some(found) = l.kit.names.lookup(imported) else { return .None }
+        if found.0.name != "init" || found.1 != PACKAGE_VERSION || l.place.build.version == "" { return .None }
+        return .Some(Known { value: .Text(l.place.build.version.clone()), of_build: true })
+    }
+    let sym = l.c.b.of[at]
+    if sym == check.NO_SYM { return .None }
+    if l.c.b.syms[sym].lib { return if name == "undefined" { .Some(Known { value: .Missing, of_build: false }) } else { .None } }
+    if !(l.c.b.syms[sym].kind is .Const) { return .None }
+    let decl = l.c.b.syms[sym].decls[0]
+    if !(a.nodes[decl].data is .Decl { .. }) { decl = a.parent(decl) }
+    let .Decl { name: of, init, .. } = a.nodes[decl].data else { return .None }
+    if !(a.nodes[of].data is .Ident(_)) || a.file_of(decl) != a.file_of(at) { return .None }
+    let .Some(value) = init else { return .None }
+    l.known(a, value, mut fuel)
+}
+
+/// What a call of `buildValue` at `id` gives, when it is one that nothing is wrong with.
+priv fn Lower.known_call(mut l: Lower, a: syntax.Ast, callee: u32, id: u32, args: Vec<u32>) -> Option<Known> {
+    let at = a.skip_down(callee)
+    if !(a.nodes[at].data is .Ident(_)) { return .None }
+    let .Some(sym) = l.c.b.uses.lookup(at) else { return .None }
+    let .Some(found) = l.kit.names.lookup(sym) else { return .None }
+    if !is_build_call("${found.0.name}.${found.1}") { return .None }
+    match l.read_build_value(a, id, args) {
+        .Ok(read) => .Some(Known { value: read.value.clone(), of_build: true })
+        .Err(_) => .None
+    }
+}
+
+/// Whether working out `id` does nothing: a name, a literal, or `!` of one.
+priv fn is_harmless(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[a.skip_down(id)].data {
+        .Ident(_) => true
+        .Unary { op: .Not, expr } => is_harmless(a, expr)
+        _ => literal(a, id) is .Some(_)
+    }
+}
+
+/// Whether the condition `id` holds, where that is known and nothing of it has to run. In `name && no` the name
+/// has nothing to do, so the whole is known not to hold.
+priv fn Lower.truth(mut l: Lower, a: syntax.Ast, id: u32, mut fuel: u32) -> Option<Truth> {
+    if fuel == 0 { return .None }
+    fuel -= 1
+    if l.known(a, id, mut fuel) is .Some(x) { return .Some(Truth { holds: holds(x.value), of_build: x.of_build }) }
+    match a.nodes[a.skip_down(id)].data {
+        .Unary { op: .Not, expr } => {
+            let .Some(x) = l.truth(a, expr, mut fuel) else { return .None }
+            .Some(Truth { holds: !x.holds, of_build: x.of_build })
+        }
+        .Binary { op, left, right } => {
+            if !(op is .And | .Or) { return .None }
+            // What one side decides alone.
+            let decides = op is .Or
+            if l.truth(a, left, mut fuel) is .Some(x) {
+                if x.holds == decides { return .Some(x) }
+                let .Some(y) = l.truth(a, right, mut fuel) else { return .None }
+                return .Some(Truth { holds: y.holds, of_build: x.of_build || y.of_build })
+            }
+            let .Some(y) = l.truth(a, right, mut fuel) else { return .None }
+            if y.holds == decides && is_harmless(a, left) { .Some(y) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+/// Whether the condition `id` holds, when a value of the build settles that.
+priv fn Lower.settled_truth(mut l: Lower, a: syntax.Ast, id: u32) -> Option<bool> {
+    if !l.has_values() { return .None }
+    let fuel = FUEL
+    let .Some(x) = l.truth(a, id, mut fuel) else { return .None }
+    if x.of_build { .Some(x.holds) } else { .None }
+}
+
+/// The branch of the `if` at `id` that runs, if any, when a value of the build settles its condition.
+pub fn Lower.settled_if(mut l: Lower, a: syntax.Ast, id: u32) -> Option<Option<u32>> {
+    let .If { cond, yes, no } = a.nodes[id].data else { return .None }
+    let .Some(is_true) = l.settled_truth(a, cond) else { return .None }
+    .Some(if is_true { .Some(yes) } else { no })
+}
+
+/// What a comparison of values of the build comes to.
+pub fn Lower.settled_comparison(mut l: Lower, a: syntax.Ast, id: u32) -> Option<bool> {
+    let .Binary { op, .. } = a.nodes[id].data else { return .None }
+    if !(op is .Eq | .Ne | .Lt | .Gt | .Le | .Ge) { return .None }
+    l.settled_truth(a, id)
+}
+
+/// Where a value of the build settles it: the one side of the `?:`, `&&`, `||` or `??` at `id` whose value is
+/// that of the whole, so that the other one is left out.
+pub fn Lower.settled_side(mut l: Lower, a: syntax.Ast, id: u32) -> Option<u32> {
+    if !l.has_values() { return .None }
+    match a.nodes[id].data {
+        .Cond { cond, yes, no } => {
+            let .Some(is_true) = l.settled_truth(a, cond) else { return .None }
+            .Some(if is_true { yes } else { no })
+        }
+        .Binary { op, left, right } => {
+            if op is .Nullish {
+                let fuel = FUEL
+                let .Some(x) = l.known(a, left, mut fuel) else { return .None }
+                if !x.of_build { return .None }
+                return .Some(if x.value is .Missing { right } else { left })
+            }
+            if !(op is .And | .Or) { return .None }
+            let .Some(is_true) = l.settled_truth(a, left) else { return .None }
+            .Some(if is_true == (op is .Or) { left } else { right })
+        }
+        _ => .None
+    }
+}
+
+/// The statements that run the side which [[Lower.settled_side]] gave: none, where working it out does nothing.
+pub fn Lower.run_side(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, side: u32) -> Vec<luau.Stmt> {
+    let fuel = FUEL
+    if is_harmless(a, side) || l.known(a, side, mut fuel) is .Some(_) { return [] }
+    l.eval(a, mut out, a.skip_down(side))
+}

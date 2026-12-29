@@ -88,6 +88,7 @@ export const pages = [
 			page("Curves", "library/curves", "Tracks, roads and camera paths"),
 			page("match", "library/match", "One value for each case"),
 			page("Check a value", "library/check", "`is<T>(value)`, and types with limits"),
+			page("Values of the build", "library/build", "`.env` and the version, written in at build time"),
 		],
 	},
 	{

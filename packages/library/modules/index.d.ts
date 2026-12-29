@@ -138,3 +138,25 @@ type MatchComplete<V, C> = unknown extends C
 					: [never, never]
 		: [never, never];
 type MatchCases<V> = IsOpenMatch<V> extends true ? { [K in MatchName<V>]?: unknown } & { _: unknown } : { [K in MatchName<V>]: unknown } & { _?: unknown };
+
+// held: comes with the version after 0.1.0-alpha.12. `release/npm/pack.mjs` leaves it out.
+/**
+ * The value `name` had when the project was built: from the environment, or else from `.env` in the project's folder.
+ * It stands in the Luau, so everybody who gets the file can read it: players can, in every file that is not on the server alone.
+ * A key that they must not see belongs in Roblox's secrets, which the server reads with `HttpService:GetSecret`.
+ *
+ * `buildValue("PORT", 8080)` is a `number` and `buildValue("GAME_NAME", "Shop")` a `string`, and it is the default where no value is set.
+ * Without a default it is `undefined` there: `buildValue("NOTE")`, or `buildValue<number>("GROUP_ID")`. Where a number is read, a value that
+ * is none is an error of the build, and so is one that is neither `true` nor `false` where a `boolean` is read.
+ *
+ * Where a value settles which code runs, by `if`, `?:`, `&&`, `||` or `??`, only that code is in the Luau:
+ * `if (buildValue("NODE_ENV", "production") === "development") { ... }`.
+ */
+export declare function buildValue<T extends string | number | boolean = string>(name: string): T | undefined;
+export declare function buildValue(name: string, fallback: string): string;
+export declare function buildValue(name: string, fallback: number): number;
+export declare function buildValue(name: string, fallback: boolean): boolean;
+
+/** The `version` of the project's `package.json`, as it was when the project was built. */
+export declare const packageVersion: string;
+// end held
