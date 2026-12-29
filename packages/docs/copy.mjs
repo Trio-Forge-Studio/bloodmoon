@@ -106,7 +106,7 @@ const mark = page => `// ${path.relative(root, page.source).split(path.sep).join
 
 const again = "Run `node packages/docs/copy.mjs`, which builds the site, and commit packages/docs/src/pages.blood.";
 if (isCheck) {
-	const has = new Set(fs.existsSync(copy) ? read(copy).split("\n").map(l => l.trim()).filter(l => l.startsWith("// site/")) : []);
+	const has = new Set(fs.existsSync(copy) ? read(copy).split("\n").map(l => l.trim()).filter(l => l.startsWith("// apps/site/")) : []);
 	const wants = pages.map(p => ({ mark: mark(p), name: p.name }));
 	const old = wants.filter(w => !has.has(w.mark)).map(w => w.name);
 	if (old.length > 0) stop(`bloodmoon docs has an old copy of: ${old.join(", ")}\n${again}`);

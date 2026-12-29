@@ -289,7 +289,7 @@ if (checking) {
 			if (list === worse) for (const l of c.lines.slice(0, 5)) console.log(l);
 		}
 	if (option("against")) console.log(`${worse.length} worse, ${excused.length} worse and known, ${better.length} better`);
-	if (wrong.length > 0) console.log(`\ngolden/typescript-known.txt:\n${wrong.join("\n")}`);
+	if (wrong.length > 0) console.log(`\ntests/fixtures/typescript-known.txt:\n${wrong.join("\n")}`);
 	if (worse.length > 0) console.log("What roblox-ts says of one: node tests/scripts/typescript.mjs NAME");
 	if (worse.length + wrong.length > 0) process.exitCode = 1;
 }

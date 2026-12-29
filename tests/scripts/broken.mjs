@@ -154,7 +154,7 @@ async function reduce(text, why) {
 async function stock(text) {
 	const file = path.join(temp, "stock.ts");
 	fs.writeFileSync(file, text);
-	child = spawn(process.execPath, ["--require", path.join(oracle, "../reference/typescript/stock.cjs"), path.join(oracle, "diagnose.mjs"), file], { stdio: ["ignore", "ignore", "ignore"] });
+	child = spawn(process.execPath, ["--require", path.join(oracle, "../typescript/stock.cjs"), path.join(oracle, "diagnose.mjs"), file], { stdio: ["ignore", "ignore", "ignore"] });
 	const late = setTimeout(() => child.kill("SIGKILL"), (seconds + 10) * 1000);
 	const began = Date.now();
 	const status = await new Promise((done, fail) => child.on("error", fail).on("close", done));
