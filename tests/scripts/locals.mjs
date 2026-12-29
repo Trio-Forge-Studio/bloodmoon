@@ -161,6 +161,10 @@ const shapes = {
 	"optional chains, used once": n => times(n, () => "f(o.a?.b);"),
 	"counted up in the middle": n => times(n, i => `f(list[${i}]++);`),
 	"counted up in the middle and kept": n => `${times(n, i => `const v${i} = list[${i}]++;`)}\n${uses(n)}`,
+	"names that temporaries have too": n => `${times(n, i => `const _${i} = f(${i});`)}\nf(list[0]++, o.a?.b);\n${uses(n, "_")}`,
+	"names that the results of chains have too": n => `${times(n, i => `const _result_${i} = o.a?.b;`)}\n${uses(n, "_result_")}`,
+	"loops with the names of temporaries": n => `const _k = f();\nconst _v = f();\nfor (const [_i, _value] of pairs(list)) {\n${live(n)}\nf(list[_i]++, _value, o.a?.b);\n}\nf(_k, _v);`,
+	"a loop with the name of its copy": n => `for (let _i = 0; _i < 10; _i++) {\nf(() => _i);\n${live(n)}\n}`,
 	"and, or": n => `${times(n, i => `const v${i} = o.a || f();`)}\n${uses(n)}`,
 	"another name for the same": n => `${times(n, i => `const v${i} = ${i === 0 ? "f()" : "v0"};`)}\n${uses(n)}`,
 	"level 0": n => `${live(n)}`,
@@ -184,6 +188,10 @@ const PIECES = [
 	i => `let v${i} = 0;\nfor (let k = 0; k < 3; k++) {\nv${i} += k;\n}`, i => `let v${i} = 0;\nfor (let k = 0; k < 3; k++) {\nf(() => k);\nv${i} += 1;\n}`,
 	i => `let v${i} = 0;\nwhile (v${i} < 3) {\nconst q = v${i}++;\nf(q);\n}`, i => `let v${i} = 0;\ndo {\nconst q = f();\nv${i} += q;\n} while (v${i} < 3);`,
 	i => `let v${i} = 1;\ntry {\nv${i} = f();\n} catch (e) {\nf(e);\n}`, i => `let v${i} = 1;\nswitch (f()) {\ncase 1:\nv${i} = 2;\nbreak;\ndefault:\nv${i} = 3;\n}`,
+	// Names that begin as a temporary's does, so that the two meet.
+	i => `const _${i} = f(${i});\nconst v${i} = list[${i}]++;\nf(_${i});`, i => `const _value_${i} = o.a?.b ?? f();\nconst v${i} = f(_value_${i}, o.a?.b);`,
+	i => `let v${i} = 0;\nfor (const _value of list) {\nv${i} += o.a?.b ?? _value;\n}`, i => `let v${i} = 0;\nfor (const [_, _v] of pairs(list)) {\nv${i} += list[_]++ + _v;\n}`,
+	i => `let v${i} = 0;\nfor (let _i = 0; _i < 3; _i++) {\nf(() => _i);\nv${i} += list[_i]++;\n}`, i => `const _result_${i} = o.a?.b;\nfunction v${i}(_result: number) {\nreturn o.a?.b ?? f(_result, _result_${i});\n}`,
 	i => `const v${i} = f(${i});\n{\nconst r = f(v${i});\nf(() => r);\n}`, i => `const v${i} = \`a\${${i}}\`;`, i => `const v${i} = "a" + "b${i}";`,
 ];
 const PLACES = [
