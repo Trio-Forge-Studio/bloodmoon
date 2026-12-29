@@ -22,9 +22,9 @@ interface Own extends Base<`a${keyof Own}`> { k: 1 }⏎declare const own: Own; c
 // ---
 interface Own extends Base<Two> { k: 1 }⏎interface Two extends Base<R<Own>> { }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
 // ---
-interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Base<R<Own>> { }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
+interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Base<R<Own>> { }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: Own, which is asked for its bases first, has none here and keeps them there
 // ---
-interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Own { }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
+interface Own extends Base<R<Two>> { k: 1 }⏎interface Two extends Own { }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag; // differs: Own, which is asked for its bases first, has none here and keeps them there
 // ---
 interface Two extends Own { }⏎interface Own extends Base<R<Two>> { k: 1 }⏎declare const own: Own; const a: 99 = own; const z: 99 = own.tag;
 // ---
