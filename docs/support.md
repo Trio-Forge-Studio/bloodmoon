@@ -8,7 +8,7 @@ Functions, overloads, `this`, closures, interfaces, type aliases, generics, unio
 narrowing, enums, optional chains, every operator roblox-ts takes, all loops (with `optimizedLoops` on or off), `switch`, object and
 array literals with spreads (also of mapped types, enums, namespaces and classes), `text[index]`, destructuring, templates, tagged templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, calls of a `Function`, `for of` and spreads over arrays, strings, maps,
-sets, iterable functions, generators and `$range`, `$getModuleTree`, `new` on
+sets, iterable functions, generators, what has an iterator of its own and `$range`, `$getModuleTree`, `new` on
 constructors, maps, sets, `Array` and value types, `throw`, `try`, JSX with function and class
 components, and `export`ed declarations.
 
@@ -148,7 +148,10 @@ literal is checked for unknown properties at any depth, through arrays, conditio
 
 Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
 `Promise.all`, and generator functions with `yield` and `yield*`. `yield*` goes through lists, sets, maps, strings, iterable functions,
-generators and what has a `[Symbol.iterator]` of its own; behind the bare type `Iterable` it has to be one of the last two. A value that may be a list or something else is refused. roblox-ts has no Luau for `for await` and `async`
+generators and what has a `[Symbol.iterator]` of its own; behind the bare type `Iterable` it has to be one of the last two. A value that may be a list or something else is refused.
+`for...of`, `[...x]`, `f(...x)` and `const [a, b] = x` go through a class, an object or an interface with a `[Symbol.iterator]` too. A loop or a
+pattern that ends before the iterator does calls its `return`, if it has one. A type that says nothing but `[Symbol.iterator]`, as `Iterable` does, is
+refused there: a list, a set, a map or a string may stand behind it, and Luau goes over each in another way. roblox-ts has no Luau for `for await` and `async`
 generators, and Bloodmoon refuses them as it does. Their types are checked all the same, with TypeScript's own errors: what
 cannot be waited for or gone through, what is wrong with an iterator of your own, and what `yield` and `return` give and take.
 

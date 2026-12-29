@@ -1,0 +1,243 @@
+namespace lower
+
+// What a program goes through that has a `[Symbol.iterator]` of its own: a class, an object, or an interface for one.
+
+/// What may stand behind a type that says nothing else of itself.
+const LISTED_TOO: str = "Luau goes over a list, a set, a map, a string and an object with an iterator in different ways, and this type does not say which it is.\nSuggestion: Write the type of what is given, such as `number[]`, `Generator<number>` or the name of a class."
+
+/// Whether an iterator has a `return` that must be called when its loop is left early.
+@derive(Copy, Eq)
+pub enum Closes { Never, Maybe, Always }
+
+/// What there is to know of a type with an iterator of its own.
+@derive(Copy, Eq)
+pub struct Own {
+    /// `[Symbol.iterator]` gives a generator, whatever of the type it is asked of.
+    pub makes_generators: bool
+    pub closes: Closes
+    /// `return` is given its iterator.
+    pub return_self: bool = true
+}
+
+/// Whether a type has an iterator of its own.
+pub enum Asks {
+    No
+    /// It has, but it was refused.
+    Refused
+    Is(Own)
+}
+
+/// What is to know of `ty`, when each of its members is a generator or has an iterator of its own. Reports at `node` one that a
+/// list can be too.
+pub fn Lower.own_iterators(mut l: Lower, a: syntax.Ast, node: u32, ty: u32) -> Asks {
+    if l.c.t.is_any(ty) || ty == check.NEVER { return .No }
+    let of = Own { makes_generators: true, closes: .Never }
+    let first = true
+    let all_generators = true
+    let listed = false
+    let method = false
+    let function = false
+    for part in l.c.t.parts(ty) {
+        if l.known_source(part) is .Some(known) {
+            if known != Source.Generator { return .No }
+            continue
+        }
+        let .Some(steps) = l.c.own_iterator(a, part, false) else { return .No }
+        if l.has_library_iterator(a, part) { return .No }
+        all_generators = false
+        if !l.is_made(a, part) && l.may_be_listed(a, part) { listed = true }
+        for one in l.c.t.parts(l.bound(steps)) {
+            if l.c.prop(a, one, "next") is .Some(p) {
+                let next = l.c.read_type(p)
+                if l.takes_self(a, node, next) { method = true } else if l.takes_some(a, next) { function = true }
+            }
+            let is_generator = l.all_come_from(one, .Generator)
+            if !is_generator { of.makes_generators = false }
+            let closes = Closes.Maybe
+            if is_generator {
+                closes = .Never
+            } else if l.c.prop(a, one, "return") is .Some(p) {
+                let held = l.c.read_type(p)
+                if !p.opt && !l.maybe(held, .Undefined) { closes = .Always }
+                of.return_self = l.takes_self(a, node, l.c.non_null(held))
+            } else if l.is_made(a, one) {
+                closes = .Never
+            }
+            of.closes = if first || of.closes == closes { closes } else { .Maybe }
+            first = false
+        }
+    }
+    if all_generators { return .No }
+    if listed {
+        l.refuse(node, LISTED_TOO)
+        return .Refused
+    }
+    if method && function {
+        // The function would take the iterator for what it is sent.
+        l.refuse(node, rbxts.NO_MIXED_TYPE_CALL)
+        return .Refused
+    }
+    // The iterator of a generator that is gone through itself has no `return`.
+    if of.closes == Closes.Always && l.c.takes_generator(a, ty, false) { of.closes = .Maybe }
+    .Is(of)
+}
+
+/// Whether a function of the type `ty` can be given an argument.
+priv fn Lower.takes_some(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    for part in l.c.t.parts(ty) {
+        for sig in l.c.calls_of(a, part) {
+            if l.c.t.sigs[sig].params.len() > 0 { return true }
+        }
+    }
+    false
+}
+
+/// Whether the pattern `[]` opens the iterator of `ty` and closes it: that of a list, a map or a generator does nothing then.
+pub fn Lower.shows_when_empty(mut l: Lower, a: syntax.Ast, pattern: u32, ty: u32) -> bool {
+    if !(a.nodes[pattern].data is .ArrPat(_) | .Array(_)) || l.c.t.is_any(ty) || ty == check.NEVER || l.known_source(ty) is .Some(_) { return false }
+    for part in l.c.t.parts(ty) {
+        if l.c.own_iterator(a, part, false) is .None || l.has_library_iterator(a, part) { return false }
+    }
+    true
+}
+
+/// Whether `ty` has its `[Symbol.iterator]` from an interface of the library, as one that extends `Map<K, V>` has: what stands behind
+/// it has no such member in Luau. Not so what is an iterator itself, which is asked for its `next`.
+priv fn Lower.has_library_iterator(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    if l.c.t.kinds[ty].clone() is .Inter(items) {
+        for i in items {
+            if l.has_library_iterator(a, i) { return true }
+        }
+        return false
+    }
+    l.iterator_giver(a, ty) is .Some(name) && !(name is "IterableIterator" | "Generator")
+}
+
+/// The interface of the library that declares the `[Symbol.iterator]` of `ty`, if one does.
+pub fn Lower.iterator_giver(mut l: Lower, a: syntax.Ast, ty: u32) -> Option<str> {
+    let .Some(p) = l.c.symbol_member(a, ty, "iterator") else { return .None }
+    if p.decl == 0 || !l.c.is_lib(p.decl) { return .None }
+    if a.nodes[a.parent(p.decl)].data is .Interface { name, .. } { .Some(a.text(name).clone()) } else { .None }
+}
+
+/// Whether `ty` is the type of a class or of an object literal, which has nothing that the type does not tell.
+pub fn Lower.is_made(l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    match l.c.t.kinds[ty] {
+        .Ref { sym, .. } => sym != check.NO_SYM && l.c.b.syms[sym].decls.any({ d => a.nodes[d].data is .Class { .. } })
+        .Object(shape) => l.c.t.shapes[shape].decl != 0 && a.nodes[l.c.t.shapes[shape].decl].data is .Object(_)
+        .Inter(items) => items.any({ i => l.is_made(a, i) })
+        .Param { .. } => if l.c.t.limit(ty) is .Some(b) && b != ty { l.is_made(a, b) } else { false }
+        _ => false
+    }
+}
+
+/// Whether a list, a set, a map or a string can be a `ty`.
+priv fn Lower.may_be_listed(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    let .Some(gives) = l.c.own_iteration(a, ty) else { return false }
+    let item = gives.yields
+    let list = l.c.array_of(item)
+    if l.c.assignable(a, list, ty) || l.c.assignable(a, check.STR, ty) { return true }
+    let set = l.c.t.reference(l.c.b.lib_type("Set"), "Set", [item])
+    if l.c.assignable(a, set, ty) { return true }
+    let .Tuple { items, .. } = l.c.t.kinds[item] else { return false }
+    if items.len() != 2 { return false }
+    let map = l.c.t.reference(l.c.b.lib_type("Map"), "Map", [items[0], items[1]])
+    l.c.assignable(a, map, ty)
+}
+
+/// A loop over `from`, of the type of `expr`, which has an iterator of its own. When the iterator has a `return`, leaving the loop
+/// before its end calls it, and so the loop is a function: `pcall` then says how it was left.
+pub fn Lower.own_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, own: Own, init: u32, expr: u32, body: u32, move from: luau.Expr) {
+    let loop_ = a.parent(expr)
+    let steps = l.steps_of(a, mut out, expr, l.bound(l.type_of(a, expr)), move from, own.closes != Closes.Never)
+    let turn: Vec<luau.Stmt> = []
+    l.push_hoists(mut turn, init)
+    if own.closes == Closes.Never {
+        let result = l.keep(mut turn, steps.take([]), "result")
+        turn.push(when(luau.prop(result.clone(), "done"), [.Break]))
+        l.loop_value(a, mut turn, init, luau.prop(move result, "value"))
+        turn.append_move(l.nested(a, body))
+        out.push(.While { cond: .True, body: move turn })
+        return
+    }
+    let object = steps.iterator()
+    let sure = own.closes == Closes.Always
+    let close = l.keep(mut out, luau.index(object.clone(), luau.string("return")), "close")
+    // Whether an error came from the body, and not from the iterator, which has closed itself then.
+    let inside = l.keep(mut out, .False, "inside")
+    turn.push(set(inside, "=", .False))
+    let result = l.keep(mut turn, steps.take([]), "result")
+    turn.push(when(luau.prop(result.clone(), "done"), [.Return([.Nil])]))
+    turn.push(set(inside, "=", .True))
+    l.loop_value(a, mut turn, init, luau.prop(move result, "value"))
+    l.closing.insert(loop_)
+    l.tries.push(TryUses {})
+    turn.append_move(l.nested(a, body))
+    let top = l.tries.len() - 1
+    let returns = l.tries[top].returns
+    l.tries.truncate(top)
+    l.closing.remove(loop_)
+    let breaks = jumps(a, body, true)
+    let whole: Vec<luau.Stmt> = [.While { cond: .True, body: move turn }]
+    if breaks { whole.push(.Return([.True])) }
+
+    let success = l.temp("success")
+    let exit = l.temp(if breaks || returns { "exit" } else { "problem" })
+    let given = l.temp("returns")
+    let names: Vec<luau.Expr> = [success.clone(), exit.clone()]
+    if returns { names.push(given.clone()) }
+    let run: luau.Expr = .Func { params: [], varargs: false, body: move whole }
+    if sure {
+        out.push(.Local { names: move names, values: [luau.call(luau.name("pcall"), [move run])] })
+    } else {
+        // Most have none, and need no `pcall`.
+        let goes = l.keep(mut out, move run, "loop")
+        out.push(.Local { names: names.clone(), values: [] })
+        let plain: Vec<luau.Stmt> = [set(success, "=", .True)]
+        let bare = luau.call(goes.clone(), [])
+        if returns {
+            plain.push(.AssignAll { targets: [exit.clone(), given.clone()], values: [move bare] })
+        } else if breaks {
+            plain.push(set(exit, "=", move bare))
+        } else {
+            plain.push(.Call(move bare))
+        }
+        let guarded: Vec<luau.Stmt> = [.AssignAll { targets: move names, values: [luau.call(luau.name("pcall"), [move goes])] }]
+        out.push(.If { cond: luau.binary(close.clone(), "==", .Nil), yes: move plain, no: move guarded, chained: false })
+    }
+    let args: Vec<luau.Expr> = if own.return_self { [object.clone()] } else { [] }
+    // The error of the body is the one that goes on, also when `return` throws one.
+    let guard: Vec<luau.Expr> = [close.clone()]
+    guard.append_move(args.clone())
+    out.push(when(luau.unary("not", move success), [
+        when(move inside, [.Call(luau.call(luau.name("pcall"), move guard))])
+        .Call(luau.call(luau.name("error"), [exit.clone(), luau.number(0)]))
+    ]))
+    if !breaks && !returns { return }
+    let shut: luau.Stmt = .Call(luau.call(close.clone(), move args))
+    let left: Vec<luau.Stmt> = [if sure { move shut } else { when(luau.binary(move close, "~=", .Nil), [move shut]) }]
+    if returns {
+        let back = l.pass_return(a, loop_, exit, given)
+        left.push(if breaks { when(move given, [move back]) } else { move back })
+    }
+    out.push(when(move exit, move left))
+}
+
+/// Calls the `return` of the iterator behind `r` once an array pattern has its items and `done` says that more could come.
+pub fn Lower.close_reader(mut l: Lower, mut out: Vec<luau.Stmt>, r: Reader) {
+    let .Some(own) = r.own else { return }
+    let .Some(steps) = r.steps else { return }
+    if own.closes == Closes.Never { return }
+    let object = steps.iterator()
+    let close = luau.index(object.clone(), luau.string("return"))
+    let body: Vec<luau.Stmt> = []
+    let args: Vec<luau.Expr> = if own.return_self { [object.clone()] } else { [] }
+    if own.closes == Closes.Always {
+        body.push(.Call(luau.call(move close, move args)))
+    } else {
+        let held = l.keep(mut body, move close, "close")
+        body.push(when(luau.binary(held.clone(), "~=", .Nil), [.Call(luau.call(move held, move args))]))
+    }
+    // Without an item nothing was read.
+    if r.done is .Some(done) { out.push(when(luau.unary("not", done.clone()), move body)) } else { out.push(.Do { body: move body }) }
+}

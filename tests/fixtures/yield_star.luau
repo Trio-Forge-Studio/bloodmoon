@@ -672,9 +672,10 @@ show("an `Iterable`", function()
 				_iterator = _own(from)
 			end
 			local _next = _iterator.next
+			local _isMethod = rawget(_iterator, "next") == nil
 			local _currentInput
 			while true do
-				local _result = _next(_currentInput)
+				local _result = if _isMethod then _next(_iterator, _currentInput) else _next(_currentInput)
 				if _result.done then
 					break
 				end
@@ -877,9 +878,10 @@ show("a list behind the type `Iterable`", function()
 				_iterator = _own(from)
 			end
 			local _next = _iterator.next
+			local _isMethod = rawget(_iterator, "next") == nil
 			local _currentInput
 			while true do
-				local _result = _next(_currentInput)
+				local _result = if _isMethod then _next(_iterator, _currentInput) else _next(_currentInput)
 				if _result.done then
 					break
 				end
