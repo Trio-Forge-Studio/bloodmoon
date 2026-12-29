@@ -3,26 +3,21 @@
 // `packages/library/src/modules.blood`, which lists them. After a conflict in one of these, run it again.
 import fs from "node:fs";
 import path from "node:path";
+import { modules, root } from "./folders.mjs";
 
-const here = path.join(import.meta.dirname, "modules");
 const out = path.join(import.meta.dirname, "src");
-const modules = fs
-	.readdirSync(here, { recursive: true })
-	.map(f => f.replaceAll("\\", "/"))
-	.filter(f => f.endsWith(".luau") && !/\.(spec|help)\.luau$/.test(f))
-	.map(f => f.slice(0, -".luau".length))
-	.sort();
+const all = modules();
 const short = name => name.replaceAll(/\W/g, "_");
-const text = name => JSON.stringify(fs.readFileSync(path.join(here, `${name}.luau`), "utf8").replaceAll("\r\n", "\n")).replaceAll("$", "$$$$");
+const text = file => JSON.stringify(fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n")).replaceAll("$", "$$$$");
 for (const f of fs.readdirSync(out)) if (/^source_.*\.blood$/.test(f)) fs.rmSync(path.join(out, f));
-for (const name of modules) {
+for (const { name, file } of all) {
 	fs.writeFileSync(
 		path.join(out, `source_${short(name)}.blood`),
 		`namespace kit
 
-// Written by packages/library/write.mjs from packages/library/modules/${name}.luau.
+// Written by packages/library/write.mjs from ${path.relative(root, file).replaceAll("\\", "/")}.
 
-const ${short(name).toUpperCase()}: str = ${text(name)}
+const ${short(name).toUpperCase()}: str = ${text(file)}
 `,
 	);
 }
@@ -35,14 +30,14 @@ fs.writeFileSync(
 /// The modules of the library that have Luau.
 pub fn modules() -> Vec<str> {
     [
-${modules.map(m => `        "${m}",`).join("\n")}
+${all.map(({ name }) => `        "${name}",`).join("\n")}
     ]
 }
 
 /// The source of a module, before anything is left out.
 pub fn source_of(module: str) -> str {
     match module {
-${modules.map(m => `        "${m}" => ${short(m).toUpperCase()}`).join("\n")}
+${all.map(({ name }) => `        "${name}" => ${short(name).toUpperCase()}`).join("\n")}
         _ => ""
     }
 }
