@@ -103,7 +103,7 @@ A project can forbid what only it forbids, with a piece of code that has holes:
 			"game/is-empty": {
 				"find": "$X.size() === 0",
 				"types": { "$X": "ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>" },
-				"message": "size() counts every entry of $X. Use $X.isEmpty()."
+				"message": "Write $X.isEmpty()."
 			},
 			"game/no-print": { "find": "print($$$)", "message": "Use the logger." }
 		},
@@ -164,7 +164,7 @@ What else a rule can ask for. All of them have to hold:
 	"find": "$X.size() > 0",
 	"types": { "$X": "ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>" },
 	"fix": "!$X.isEmpty()",
-	"message": "size() counts every entry of $X. Use !$X.isEmpty()."
+	"message": "Write !$X.isEmpty()."
 }
 ```
 
@@ -355,7 +355,8 @@ for (const enemy of enemies) think(enemy, count);
 
 Luau does not keep how many entries a table with keys has. So `size()` of a `Map` or a `Set` goes over all of them, and in a
 loop it does so in each turn. In a loop over 40 enemies that moved each of them, too, asking once before the loop saved 15 % of the
-time of the whole loop. The more entries there are, the more it saves. Arrays and strings know their size, and nothing is said of them.
+time of the whole loop. The more entries there are, the more it saves. Arrays and strings know their size, and nothing is said of them. Nor of
+`players.size() > 0`, `=== 0` and `!players.size()`: they only look whether anything is there, and count nothing.
 
 The rule is quiet where the size may be another in the next turn: the loop changes the `Map`, assigns another to its name, hands it to a function, calls a
 function of the same file that changes it, or waits. It is also quiet in the condition of a `while`, and where the loop ends right after.

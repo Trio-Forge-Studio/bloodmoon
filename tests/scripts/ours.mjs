@@ -47,9 +47,40 @@ export function listed(all = reasons()) {
 	return wrong;
 }
 
-/** The lines of `ours` at which it differs from `stock`: the first of each run of lines that only one of them has. */
+const TEMPORARY = /\b(_[A-Za-z]\w*?)(_\d+)?\b/g;
+
+/** For each line the line at which the innermost function around it begins. */
+function functionsOf(lines) {
+	const open = [{ at: -1, indent: "none" }];
+	return lines.map((line, i) => {
+		const indent = /^\t*/.exec(line)[0];
+		if (indent === open.at(-1).indent && /^end\b/.test(line.trim())) return open.pop().at;
+		const { at } = open.at(-1);
+		if (/\bfunction\b.*\)$/.test(line)) open.push({ at: i, indent });
+		return at;
+	});
+}
+
+/**
+ * The lines of `ours` at which it differs from `stock`: the first of each run of lines that only one of them has. That
+ * a variable is `_size_4` and not `_size_5`, because one before it is gone, is no difference, as long as in one function
+ * each name of the one stands for one name of the other. In a line that differs anyway no name is compared: a run has
+ * to come to it, and shows what it reads.
+ */
 export function places(stock, ours) {
-	const [a, b] = [stock, ours].map(text => text.split("\n"));
+	const texts = [stock, ours].map(text => text.split("\n"));
+	const [a, b] = texts.map(lines => lines.map(line => line.replace(TEMPORARY, "$1")));
+	const [inStock, inOurs] = texts.map(functionsOf);
+	const names = new Map();
+	const isOther = (i, j) => {
+		const [theirs, own] = [texts[0][i], texts[1][j]].map(line => line.match(TEMPORARY) ?? []);
+		return theirs.filter((name, n) => {
+			const [to, from] = [`stock ${inStock[i]} ${name}`, `ours ${inOurs[j]} ${own[n]}`];
+			if (!names.has(to)) names.set(to, own[n]);
+			if (!names.has(from)) names.set(from, name);
+			return names.get(to) !== own[n] || names.get(from) !== name;
+		}).length > 0;
+	};
 	// The longest list of lines that both have, from the end.
 	const same = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
 	for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) same[i][j] = a[i] === b[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1]);
@@ -57,6 +88,7 @@ export function places(stock, ours) {
 	let differs = false;
 	for (let i = 0, j = 0; i < a.length || j < b.length;) {
 		if (i < a.length && j < b.length && a[i] === b[j]) {
+			if (isOther(i, j)) out.push(j + 1);
 			[i, j, differs] = [i + 1, j + 1, false];
 			continue;
 		}

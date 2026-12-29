@@ -96,7 +96,7 @@ node tests/scripts/run.mjs                 # run the fixtures: their Luau must p
 node tests/scripts/dealt.mjs EXE           # several cores, with the files dealt to them at random, give what one gives
 node tests/fuzz/forms.mjs TABLE            # every form of a thing against all it may have, by both; `--only TEXT` shows a case
 node tests/scripts/broken.mjs EXE          # programs broken at random: the compiler must always end by itself. With a --dev build it says where not
-node benchmark/check.mjs                   # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte
+node benchmark/check.mjs                   # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte, but for `tests/fixtures/ours/benchmark.txt`
 node packages/docs/copy.mjs                # after a change of a page of apps/site/: the copy that `bloodmoon docs` shows; with --check, whether it is old
 blood test                                 # unit tests and golden comparisons
 blood check && blood lint                  # before every pull request
