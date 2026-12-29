@@ -24,25 +24,78 @@ pub fn onto_map(map: str, move over: Node, mut kit: Kit) -> Mapped needs { std.s
         Wrong { text } => fail Problem { path: map.clone(), text }
         std.sys.IoError { kind, .. } => fail Problem { path: map.clone(), text: "${kind.message()}" }
     }
-    let warnings = ["$MAP has a ${what.0} whose ${what.1} is of a kind that this version of Bloodmoon does not know: it is left out" for what in kit.unread]
-    make_room(mut under, over)
-    put_over(mut under, move over)
+    if under.children.is_empty() { fail Problem { path: map.clone(), text: "there is nothing in it: save the place from Studio again" } }
+    let warnings = ["$MAP has a ${what.0} whose ${what.1} Bloodmoon can't keep as it is: check it in the packed game" for what in kit.unread]
+    warnings.append_move(put_onto_map(mut under, move over))
     Mapped { root: move under, warnings }
 }
 
-/// Takes out what stands where the project puts something of another class. The map may have been saved with the code of an earlier day in it,
-/// when `shared` was a module and not yet a folder.
-priv fn make_room(mut under: Node, over: Node) {
+/// The same with a map that is read already. Gives what there is to tell.
+pub fn put_onto_map(mut under: Node, move over: Node) -> Vec<str> {
+    let f = Fitting {}
+    f.make_room(mut under, mut over, "")
+    put_over(mut under, move over)
+    let out: Vec<str> = []
+    if f.dropped.len() > 0 {
+        out.push("$MAP has ${f.dropped[0]}${if f.dropped.len() > 1 { " and ${f.dropped.len() - 1} more" } else { "" }} in folders that your files fill, and the packed game does without. Move it out of there in Studio")
+    }
+    for (old, new) in f.beside { out.push("$MAP has $old, and your files put a $new of the same name beside it. Rename one of the two") }
+    out
+}
+
+/// What was found in a map where the project puts something.
+priv struct Fitting {
+    /// What a person built in a folder that comes from the project, the topmost of each.
+    dropped: Vec<str> = []
+    /// What a person built that has the name of something of the project, and the class of that one.
+    beside: Vec<(str, str)> = []
+}
+
+/// Whether the class is that of a script.
+priv fn is_script(class: str) -> bool { class == "Script" || class == "LocalScript" || class == "ModuleScript" }
+
+/// Whether `n` is code and nothing else, as the project puts it there. The map may have been saved with the code of an earlier day in it.
+priv fn is_code(n: Node) -> bool { (is_script(n.class) || n.class == "Folder") && !n.children.any({ child => !is_code(child) }) }
+
+/// Whether the project says no more of `n` than that there are things in it.
+priv fn is_only_way(n: Node) -> bool { n.class == "Folder" && n.origin.keeps_unknown && n.properties.is_empty() && !n.children.is_empty() }
+
+/// Makes the map ready for the project: old code goes that has another class than today's, a way through a model leads through that model, and
+/// what a person built is noted where it cannot stay or gets a twin. `way` leads to `under`.
+priv fn Fitting.make_room(mut f: Fitting, mut under: Node, mut over: Node, way: str) {
     let class = under.class.clone()
+    let is_filled = way != "" && !over.origin.keeps_unknown
     let old = std.mem.take(mut under.children)
-    for child in move old {
-        let key = key_of(child, class)
-        let is_alone = is_once(child.class, class)
-        if !is_alone && over.children.any({ new => new.name == child.name && !new.origin.keeps_unknown }) && !over.children.any({ new => key_of(new, class) == key }) { continue }
-        for new in over.children {
-            if key_of(new, class) == key && new.origin.keeps_unknown {
-                make_room(mut child, new)
+    for new in mut over.children {
+        let key = key_of(new, class)
+        if old.any({ child => key_of(child, class) == key }) || !is_only_way(new) { continue }
+        for child in old {
+            if child.name == new.name && !is_script(child.class) {
+                new.class = child.class.clone()
                 break
+            }
+        }
+    }
+    for one in move old {
+        let child = one
+        let key = key_of(child, class)
+        let here = if way == "" { child.name.clone() } else { "$way.${child.name}" }
+        let is_met = false
+        let twin = ""
+        for new in mut over.children {
+            if key_of(new, class) == key {
+                f.make_room(mut child, mut new, here)
+                is_met = true
+                break
+            }
+            if new.name == child.name { twin = new.class.clone() }
+        }
+        if !is_met && !is_once(child.class, class) {
+            if twin != "" && is_code(child) { continue }
+            if is_filled {
+                if !is_code(child) { f.dropped.push("the ${child.class} $here") }
+            } else if twin != "" {
+                f.beside.push(("the ${child.class} $here", twin))
             }
         }
         under.children.push(move child)
@@ -52,6 +105,26 @@ priv fn make_room(mut under: Node, over: Node) {
 /// Puts the tree `over` into the one that a place file has, as `bloodmoon serve` does with an open place: `packages/rojo/studio/luau/plan.luau`.
 /// An instance of the project is one of the place at most, and what no other is stays when the project may not know of it.
 pub fn put_over(mut under: Node, move over: Node) {
+    let numbers: Map<u64, u64> = Map.new()
+    lay_over(mut under, move over, mut numbers)
+    renumber(mut under, numbers)
+}
+
+/// Has what names an instance of the project name the one of the place that stands for it.
+priv fn renumber(mut n: Node, numbers: Map<u64, u64>) {
+    for p in mut n.properties {
+        if p.value is .Ref(id) {
+            if numbers.lookup(id) is .Some(now) { p.value = .Ref(now) }
+        } else if p.value is .Content(.Object(id)) {
+            if numbers.lookup(id) is .Some(now) { p.value = .Content(.Object(now)) }
+        }
+    }
+    for child in mut n.children { renumber(mut child, numbers) }
+}
+
+/// Notes in `numbers` which instance of the place stands for one of the project.
+priv fn lay_over(mut under: Node, move over: Node, mut numbers: Map<u64, u64>) {
+    numbers.insert(over.id, under.id)
     under.origin = over.origin.clone()
     for p in std.mem.take(mut over.properties) { under.set(p.name, p.value.clone()) }
     let class = under.class.clone()
@@ -72,7 +145,7 @@ pub fn put_over(mut under: Node, move over: Node) {
             free.insert(key, move all)
         }
         if move same is .Some(known) {
-            put_over(mut known, move child)
+            lay_over(mut known, move child, mut numbers)
             under.children.push(move known)
         } else {
             under.children.push(move child)
