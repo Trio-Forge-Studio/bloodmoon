@@ -44,7 +44,7 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 - `own`: [rules of the project's own](#rules-of-your-own).
 - `recommended`: with `false`, only the rules that `rules` names run, and those of `own`. Else the others are as in the
   configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
-  the plugin's `recommended`, one over the other (`lint/presets.blood`). `@typescript-eslint/no-deprecated`, which
+  the plugin's `recommended`, one over the other (`packages/lint/src/presets.blood`). `@typescript-eslint/no-deprecated`, which
   [is on here](#typescript-eslintno-deprecated) too, and our own, [about Luau](#rules-of-bloodmoon) and [about Roblox](#rules-about-roblox), come after them.
 - `reportUnusedDisableDirectives`: `off`, `warn` or `error` for [comments that silence nothing](#comments-that-silence-nothing),
   or `true` for `warn` and `false` for `off`. Without it they are warnings, as in ESLint.
@@ -85,7 +85,7 @@ ESLint may find what this linter does not look for. So nothing is said of
 - a comment that names no rule, where a "refused" rule of the table below finds something;
 - a comment that names no rule, in a file with code that the compiler lets pass without looking: what stands behind
   a `return`, a `break` or a `continue`, and what uses a `RegExp` that the project declares. ESLint has rules about
-  such code that are not here (`lint/needless.blood`).
+  such code that are not here (`packages/lint/src/needless.blood`).
 
 Only the first and the third hold for `bloodmoon-disable` and its kin: ESLint does not look at these.
 
@@ -240,8 +240,8 @@ several is not supported. [The design](lint-custom-rules.md) says why it is all 
 
 From [eslint-plugin-roblox-ts](https://github.com/roblox-ts/eslint-plugin-roblox-ts) 1.5.0. Same rule,
 same place and same text, but that a text which names `eslint.config` names `bloodmoon.json`. Same fix too,
-but for [those listed below](#where-our-fix-is-not-the-plugins). `node oracle-lint/refresh.mjs` writes what
-the real one says of the files in `golden/lint`, and the tests compare.
+but for [those listed below](#where-our-fix-is-not-the-plugins). `node tests/reference/eslint/refresh.mjs` writes what
+the real one says of the files in `tests/fixtures/lint`, and the tests compare.
 
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
@@ -862,7 +862,7 @@ Like the real one it says nothing of `while (useA())` and of a hook behind `if (
 ## Rules that the compiler stands in for
 
 An ESLint configuration may switch on rules that have nothing to find here, as the compiler refuses all they are about.
-Their names are taken without a word (`lint/needless.blood`): `no-debugger`, `eqeqeq`, `no-with`, `no-labels`,
+Their names are taken without a word (`packages/lint/src/needless.blood`): `no-debugger`, `eqeqeq`, `no-with`, `no-labels`,
 `no-unused-labels`, `valid-typeof`, `@typescript-eslint/no-for-in-array`, `no-delete-var`, `no-octal`,
 `no-nonoctal-decimal-escape`, those on regular expressions, and `no-implied-eval` with its twin
 `@typescript-eslint/no-implied-eval`. The last two are about text that is run as code: `setTimeout("...")` and
@@ -1075,37 +1075,37 @@ same, also in its spaces.
 
 ## Adding a rule
 
-For one of our own, which no plugin has, the group is `lint/speed.blood` or, about Roblox, `lint/engine.blood`. The examples are in
-`lint/speed_tests.blood` and `lint/engine_tests.blood`. A new place where the Luau does something else than the TypeScript says is a
-case of `bloodmoon/no-miscompiled`: a function in a `lint/miscompiled_*.blood` that `lint/no_miscompiled.blood` calls, with its
-examples in `lint/no_miscompiled_tests.blood` and the proof in a `golden/miscompiled_*.ts`, which `node golden/run.mjs miscompiled` runs
+For one of our own, which no plugin has, the group is `packages/lint/src/speed.blood` or, about Roblox, `packages/lint/src/engine.blood`. The examples are in
+`packages/lint/src/speed_tests.blood` and `packages/lint/src/engine_tests.blood`. A new place where the Luau does something else than the TypeScript says is a
+case of `bloodmoon/no-miscompiled`: a function in a `lint/miscompiled_*.blood` that `packages/lint/src/no_miscompiled.blood` calls, with its
+examples in `packages/lint/src/no_miscompiled_tests.blood` and the proof in a `tests/fixtures/miscompiled_*.ts`, which `node tests/scripts/run.mjs miscompiled` runs
 beside JavaScript. For the others, see the steps below.
 
-Every rule in the tables above also needs its words and an example in `site/src/lib/rule-examples.mjs`: without them the website does not
-build. `node site/check-rules.mjs PROGRAM` lints the examples, and `node manual/copy.mjs` brings them into `bloodmoon docs`.
+Every rule in the tables above also needs its words and an example in `apps/site/src/lib/rule-examples.mjs`: without them the website does not
+build. `node apps/site/check-rules.mjs PROGRAM` lints the examples, and `node packages/docs/copy.mjs` brings them into `bloodmoon docs`.
 
-1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
-   `node oracle-lint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their
+1. Write `tests/fixtures/lint/NAME.ts` with what the rule should and should not say, and run
+   `node tests/reference/eslint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their
    options: `// rules: prefer-const, roblox-ts/prefer-get-players [{ "validateType": true }]`.
    Where the rule's fix is wrong, put the case in a fixture that says `// fixes differ: WHY` below its first
-   line, what ours writes in `lint/repairs_tests.blood`, and a line in the section above.
+   line, what ours writes in `packages/lint/src/repairs_tests.blood`, and a line in the section above.
    `// unused comments: warn` there has comments that silence nothing reported too.
-2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
-   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/names.blood`, `lint/style.blood`,
-   `lint/conditions.blood`, `lint/statements.blood`, `lint/promises.blood`, `lint/values.blood`, `lint/written.blood`,
-   `lint/own_names.blood`.
-   `lint/rules.blood` lists the groups and says what is known of a rule. Its usual level comes from the
-   presets. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask of types,
-   `lint/asked.blood` what the place of an expression asks for, `lint/what_waits.blood` what is a promise,
-   `lint/same_code.blood` whether two expressions are the same, and `Look.learn_names` who declares, reads and
-   writes each name of the file: `lint/names_of_a_file.blood` answers every question about names. `lint/flow.blood` says which
+2. Give it a file of its own in `packages/lint/src/`, with a function that looks at one node, and its lines in the file
+   of its group: `packages/lint/src/roblox_rules.blood`, `packages/lint/src/written_types.blood`, `packages/lint/src/names.blood`, `packages/lint/src/style.blood`,
+   `packages/lint/src/conditions.blood`, `packages/lint/src/statements.blood`, `packages/lint/src/promises.blood`, `packages/lint/src/values.blood`, `packages/lint/src/written.blood`,
+   `packages/lint/src/own_names.blood`.
+   `packages/lint/src/rules.blood` lists the groups and says what is known of a rule. Its usual level comes from the
+   presets. `packages/lint/src/found.blood` has what it reports with, `packages/lint/src/types.blood` what it can ask of types,
+   `packages/lint/src/asked.blood` what the place of an expression asks for, `packages/lint/src/what_waits.blood` what is a promise,
+   `packages/lint/src/same_code.blood` whether two expressions are the same, and `Look.learn_names` who declares, reads and
+   writes each name of the file: `packages/lint/src/names_of_a_file.blood` answers every question about names. `packages/lint/src/flow.blood` says which
    code can run after which. ESLint's tree
    has no parentheses: `bare` and `around` step over them.
-3. `blood test lint/golden_tests.blood`, then the table above.
-4. `node oracle-lint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
-   `golden/public.json`: rule, place and text of every problem.
-5. For a rule with a fix, `node oracle-lint/fixes.mjs` builds the public projects, repairs them with `--fix` and builds them
+3. `blood test packages/lint/src/golden_tests.blood`, then the table above.
+4. `node tests/reference/eslint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
+   `tests/fixtures/public.json`: rule, place and text of every problem.
+5. For a rule with a fix, `node tests/reference/eslint/fixes.mjs` builds the public projects, repairs them with `--fix` and builds them
    again. A new error is a mistake of ours, and so are fixes that `--fix` took back because they would have brought one, and
    a second `--fix` that still changes something. It tells two things apart: a project that builds before shows also what
    became of its Luau, and one that has errors before shows only whether the types say more than they did. What changed is
-   in `oracle/fixed`, rule by rule.
+   in `tests/reference/roblox-ts/fixed`, rule by rule.

@@ -22,12 +22,12 @@ What is assumed is the same whether one is installed or not, and whichever it is
 
 roblox-ts hands the tree of one transformer to the next. What each of these changes depends only
 on the source, so Bloodmoon runs all on it and puts their edits together, in the order of the list
-(`project/transform.blood`).
+(`packages/compiler/src/project/transform.blood`).
 The macros of one inside the other's come out as well, also in the arguments of a decorator, which
 Flamework moves. Where both would write the same code, there is an error.
 
 `bloodmoon test` leads a failure back through these edits, to the line of the source
-(`project/lines.blood`). Code that a transformer wrote or moved has the line of the place it was put
+(`packages/compiler/src/project/lines.blood`). Code that a transformer wrote or moved has the line of the place it was put
 at.
 
 List `rbxts-transform-debug` before `rbxts-transformer-flamework`. The other way round, the original
@@ -50,7 +50,7 @@ those of the source are shown.
 
 ## rbxts-transform-debug
 
-`debug/` is translated from its [main branch](https://github.com/roblox-aurora/rbxts-transform-debug)
+`packages/compiler/src/debug/` is translated from its [main branch](https://github.com/roblox-aurora/rbxts-transform-debug)
 at 9cc03b5 (MIT). npm's 2.2.0 differs in one thing: with TypeScript 5 it crashes on a `$dbg` whose
 value is used.
 
@@ -93,7 +93,7 @@ that read a variable or the time is never taken for the next one.
 
 ## rbxts-transform-env
 
-`env/` is translated from version 3.0.0 (MIT), which is also its main branch.
+`packages/compiler/src/env/` is translated from version 3.0.0 (MIT), which is also its main branch.
 
 | Macro | Becomes |
 |---|---|
@@ -128,7 +128,7 @@ process counts before the same one in the file.
 **The values can be secret.** They go into the Luau, as in roblox-ts, and with `--writeTransformedFiles` into
 that. Nowhere else: a build that asked for a variable is not kept for the next one, so no trace of
 the values or of `.env` stays under `node_modules`, and errors show stars where roblox-ts shows the
-value (`project/secrets.blood`). A change here has to keep it so.
+value (`packages/compiler/src/project/secrets.blood`). A change here has to keep it so.
 
 ## The reference
 
@@ -136,8 +136,8 @@ npm installs TypeScript 5.2 with `rbxts-transform-debug`, 5.5 with its main bran
 `rbxts-transform-env`. TypeScript 5.9
 numbers its nodes differently, so with roblox-ts 3.0.0-dev-d850993 the originals crash on every
 file. They work when all share one TypeScript, for instance with `"overrides": { "typescript": "5.9.3" }`
-in `package.json`. That is what Bloodmoon is compared with: `node oracle-transformers/setup.mjs` once, then
-`node golden/projects.mjs debug` writes what `golden/projects/debug` expects, with a fixed time and
+in `package.json`. That is what Bloodmoon is compared with: `node tests/reference/transformers/setup.mjs` once, then
+`node tests/scripts/projects.mjs debug` writes what `tests/fixtures/projects/debug` expects, with a fixed time and
 environment. `env`, `debug_flamework` and `env_flamework` are the others.
 
 In games on roblox-ts 3.0, where `rbxts-transform-debug` runs with an older TypeScript, the macros come to the

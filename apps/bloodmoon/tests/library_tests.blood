@@ -1,0 +1,51 @@
+namespace bloodmoon
+
+/// The declarations every test compiles with, as `node tests/reference/roblox-ts/setup.mjs` installs them.
+/// Without them nothing can be tested, so the reason is all a test needs to say.
+pub fn installed() -> syntax.Ast needs { std.sys.Fs, std.sys.Stdio } fails { NotInstalled } {
+    match real_library("tests/reference/roblox-ts") {
+        .Ok(tree) => tree.clone()
+        .Err(why) => {
+            std.sys.Stdio.eprintln("run `node tests/reference/roblox-ts/setup.mjs` first: $why")
+            fail NotInstalled {}
+        }
+    }
+}
+
+@derive(Copy)
+pub struct NotInstalled {}
+
+/// [[installed]], with the comments that say what is deprecated, as the linter reads them.
+pub fn installed_with_marks() -> syntax.Ast needs { std.sys.Fs, std.sys.Stdio } fails { NotInstalled } {
+    let options = library.Options.standard("tests/reference/roblox-ts")
+    options.keeps_deprecated = true
+    library.standard_of(move options) catch { _ => fail NotInstalled {} }
+}
+
+test "every declaration file of the real packages loads" {
+    provide { std.sys.Host } {
+        let a = installed()?
+        let names: Vec<str> = []
+        for f in a.files {
+            let at = f.path.find("/@rbxts/")?
+            names.push(f.path[at + 8..].clone())
+        }
+        // TypeScript's order: `tsc --listFiles` with only these packages.
+        let wanted = std.sys.Fs.read_text("tests/fixtures/library.txt")?
+        assert std.text.join(names, "\n") == wanted.trim()
+    }
+}
+
+/// TypeScript cannot find these names either: `@rbxts/types` forgets to declare them.
+const FORGOTTEN: [str; 2] = ["Cannot find name 'ScopedInstanceIdentity'.", "Cannot find name 'CollectionHandle'."]
+
+test "the real declarations use no unknown name but those they forget" {
+    provide { std.sys.Host } {
+        let b = check.bind(installed()?)
+        let unknown: Vec<str> = []
+        for d in b.diags {
+            if !unknown.contains(d.text) { unknown.push(d.text.clone()) }
+        }
+        assert std.text.join(unknown, "\n") == std.text.join([t.clone() for t in FORGOTTEN], "\n")
+    }
+}
