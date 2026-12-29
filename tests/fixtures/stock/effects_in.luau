@@ -58,6 +58,13 @@ while step("numbers", {
 	at += 1
 end
 print(at)
+-- Each call of `math.random` moves on what the next one gives.
+local boxes = { {
+	[0] = "none",
+}, {
+	[1] = "one",
+} }
+print(boxes[math.random(1) + 1][math.random(1)] ~= nil)
 -- Nobody can see the order of these.
 local name = "pear"
 print(fruit[name] ~= nil, fruit[`ap{"ple"}`] ~= nil, box.held[name] ~= nil)
