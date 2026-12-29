@@ -95,7 +95,8 @@ test "what names an instance of the project still finds it in the map" {
     let old = pets.pop()?
     let under = made(mut kit, "DataModel game", [made(mut kit, "ServerStorage ServerStorage", [move old])])
     let over = made(mut kit, "DataModel game", [of_project(made(mut kit, "ServerStorage ServerStorage", [move new]), true)])
-    assert put_onto_map(mut under, move over).is_empty()
+    let told = put_onto_map(mut under, move over)
+    assert told.warnings.is_empty() && told.notes.is_empty()
     let pet = under.children[0].children[0].clone()
     assert under.children[0].children.len() == 1 && pet.property("PrimaryPart") is .Some(.Ref(id)) && id == pet.children[0].id
 }
@@ -116,10 +117,28 @@ test "what a person built stays, or is told" {
     ])
     let told = put_onto_map(mut under, move over)
     assert names_of(under.children) == "ReplicatedStorage:ReplicatedStorage(Folder:shared(ModuleScript:pets)) StarterGui:StarterGui(Folder:hud ScreenGui:hud(TextLabel:Title)) Workspace:Workspace(Model:Map(Folder:shop Part:Floor))"
-    assert told == [
+    assert told.warnings == [
         "map.rbxl has the Part ReplicatedStorage.shared.Door in folders that your files fill, and the packed game does without. Move it out of there in Studio"
         "map.rbxl has the ScreenGui StarterGui.hud, and your files put a Folder of the same name beside it. Rename one of the two"
     ]
+    assert told.notes == ["map.rbxl has the ModuleScript ReplicatedStorage.shared.gone, which none of your files makes any more, and the packed game does without. If it was written in Studio, move it out of the folders that your files fill"]
+}
+
+test "a script, a folder with attributes and the second of a name are not lost without a word" {
+    let kit = Kit.new()
+    let config = made(mut kit, "Folder Config", [])
+    config.set("Attributes", .Attributes([Property { name: "Damage", value: .Float64(25.0) }]))
+    let plain = made(mut kit, "Folder plain", [])
+    plain.set("Attributes", .Attributes([]))
+    let tools: Vec<Node> = [move config, move plain, made(mut kit, "Script Admin", []), made(mut kit, "Tool Sword", []), made(mut kit, "Tool Sword", [])]
+    let kept = made(mut kit, "ReplicatedStorage ReplicatedStorage", [made(mut kit, "ModuleScript shared", []), made(mut kit, "Folder shared", move tools)])
+    let under = made(mut kit, "DataModel game", [move kept])
+    let shared = made(mut kit, "Folder shared", [made(mut kit, "Tool Sword", []), made(mut kit, "ModuleScript pets", [])])
+    let over = made(mut kit, "DataModel game", [of_project(made(mut kit, "ReplicatedStorage ReplicatedStorage", [move shared]), true)])
+    let told = put_onto_map(mut under, move over)
+    assert names_of(under.children) == "ReplicatedStorage:ReplicatedStorage(Folder:shared(ModuleScript:pets Tool:Sword))"
+    assert told.warnings.len() == 1 && told.warnings[0].starts_with("map.rbxl has the Folder ReplicatedStorage.shared.Config and 1 more in folders")
+    assert told.notes.len() == 1 && told.notes[0].starts_with("map.rbxl has the ModuleScript ReplicatedStorage.shared and 1 more, which none")
 }
 
 test "a text of any bytes comes back, and a file as text says that it can't hold it" {

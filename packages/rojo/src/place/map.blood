@@ -12,8 +12,25 @@ pub fn map_beside(path: str) -> Option<str> needs { std.sys.Fs } {
     if rojo.is_made(path) && rojo.is_file(map) { .Some(map) } else { .None }
 }
 
-/// A map with a project in it, and what to tell of it.
-pub struct Mapped { pub root: Node, pub warnings: Vec<str> }
+/// What to tell of a map with a project in it.
+pub struct Told {
+    /// What a person should change in the map.
+    pub warnings: Vec<str> = []
+    /// What is good to know, and may be right as it is.
+    pub notes: Vec<str> = []
+}
+
+/// A map with a project in it.
+pub struct Mapped { pub root: Node, pub told: Told }
+
+/// What to say of a game at `path` that has a map in the form that nobody reads.
+pub fn unread_map(path: str) -> Vec<str> needs { std.sys.Fs } {
+    if !rojo.is_made(path) || map_beside(path) is .Some(_) || !rojo.is_file("${rojo.parent(path)}/${MAP}x") { return [] }
+    ["${MAP}x is not read: save the place from Studio as $MAP"]
+}
+
+/// Whether the file `map` is the map of the project at `path`, however it was named.
+pub fn is_map_of(path: str, map: str) -> bool needs { std.sys.Fs } { map_beside(path) is .Some(own) && (own == map || is_one_file(own, map)) }
 
 /// The place in the file `map` with the tree `over` of a project in it.
 pub fn onto_map(map: str, move over: Node, mut kit: Kit) -> Mapped needs { std.sys.Fs } fails { Problem } {
@@ -25,28 +42,32 @@ pub fn onto_map(map: str, move over: Node, mut kit: Kit) -> Mapped needs { std.s
         std.sys.IoError { kind, .. } => fail Problem { path: map.clone(), text: "${kind.message()}" }
     }
     if under.children.is_empty() { fail Problem { path: map.clone(), text: "there is nothing in it: save the place from Studio again" } }
-    let warnings = ["$MAP has a ${what.0} whose ${what.1} Bloodmoon can't keep as it is: check it in the packed game" for what in kit.unread]
-    warnings.append_move(put_onto_map(mut under, move over))
-    Mapped { root: move under, warnings }
+    let told = put_onto_map(mut under, move over)
+    for what in kit.unread { told.notes.push("$MAP has a ${what.0} whose ${what.1} Bloodmoon can't keep as it is: check it in the packed game") }
+    Mapped { root: move under, told: move told }
 }
 
 /// The same with a map that is read already. Gives what there is to tell.
-pub fn put_onto_map(mut under: Node, move over: Node) -> Vec<str> {
+pub fn put_onto_map(mut under: Node, move over: Node) -> Told {
     let f = Fitting {}
     f.make_room(mut under, mut over, "")
     put_over(mut under, move over)
-    let out: Vec<str> = []
-    if f.dropped.len() > 0 {
-        out.push("$MAP has ${f.dropped[0]}${if f.dropped.len() > 1 { " and ${f.dropped.len() - 1} more" } else { "" }} in folders that your files fill, and the packed game does without. Move it out of there in Studio")
-    }
-    for (old, new) in f.beside { out.push("$MAP has $old, and your files put a $new of the same name beside it. Rename one of the two") }
+    let out = Told {}
+    if f.dropped.len() > 0 { out.warnings.push("$MAP has ${first_of(f.dropped)} in folders that your files fill, and the packed game does without. Move it out of there in Studio") }
+    for (old, new) in f.beside { out.warnings.push("$MAP has $old, and your files put a $new of the same name beside it. Rename one of the two") }
+    if f.scripts.len() > 0 { out.notes.push("$MAP has ${first_of(f.scripts)}, which none of your files makes any more, and the packed game does without. If it was written in Studio, move it out of the folders that your files fill") }
     out
 }
+
+/// The first of them, and how many more there are.
+priv fn first_of(all: Vec<str>) -> str { if all.len() > 1 { "${all[0]} and ${all.len() - 1} more" } else { all[0].clone() } }
 
 /// What was found in a map where the project puts something.
 priv struct Fitting {
     /// What a person built in a folder that comes from the project, the topmost of each.
     dropped: Vec<str> = []
+    /// Code that none of the project's files makes, the topmost of each: of an earlier day, or written in Studio. Nothing tells the two apart.
+    scripts: Vec<str> = []
     /// What a person built that has the name of something of the project, and the class of that one.
     beside: Vec<(str, str)> = []
 }
@@ -55,7 +76,20 @@ priv struct Fitting {
 priv fn is_script(class: str) -> bool { class == "Script" || class == "LocalScript" || class == "ModuleScript" }
 
 /// Whether `n` is code and nothing else, as the project puts it there. The map may have been saved with the code of an earlier day in it.
-priv fn is_code(n: Node) -> bool { (is_script(n.class) || n.class == "Folder") && !n.children.any({ child => !is_code(child) }) }
+priv fn is_code(n: Node) -> bool { (is_script(n.class) || n.class == "Folder" && !is_marked(n)) && !n.children.any({ child => !is_code(child) }) }
+
+/// Whether a person gave `n` an attribute or a tag.
+priv fn is_marked(n: Node) -> bool {
+    match n.property("Attributes") {
+        .Some(.Attributes(all)) => if all.len() > 0 { return true }
+        .Some(.BinaryString(bytes)) => if bytes.len() > 0 { return true }
+        _ => {}
+    }
+    n.property("Tags") is .Some(.Tags(tags)) && tags.len() > 0
+}
+
+/// Whether there is a script in `n`, or it is one.
+priv fn has_script(n: Node) -> bool { is_script(n.class) || n.children.any({ child => has_script(child) }) }
 
 /// Whether the project says no more of `n` than that there are things in it.
 priv fn is_only_way(n: Node) -> bool { n.class == "Folder" && n.origin.keeps_unknown && n.properties.is_empty() && !n.children.is_empty() }
@@ -76,24 +110,30 @@ priv fn Fitting.make_room(mut f: Fitting, mut under: Node, mut over: Node, way: 
             }
         }
     }
+    // Which of the project's have met theirs. As in [[lay_over]], the first of one name meets the first.
+    let met: Vec<bool> = [false for _ in 0..over.children.len()]
     for one in move old {
         let child = one
         let key = key_of(child, class)
         let here = if way == "" { child.name.clone() } else { "$way.${child.name}" }
         let is_met = false
         let twin = ""
-        for new in mut over.children {
-            if key_of(new, class) == key {
-                f.make_room(mut child, mut new, here)
+        for i in 0..over.children.len() {
+            if key_of(over.children[i], class) == key {
+                if met[i] { continue }
+                f.make_room(mut child, mut over.children[i], here)
+                met[i] = true
                 is_met = true
                 break
             }
-            if new.name == child.name { twin = new.class.clone() }
+            if over.children[i].name == child.name { twin = over.children[i].class.clone() }
         }
         if !is_met && !is_once(child.class, class) {
-            if twin != "" && is_code(child) { continue }
+            let is_old = is_code(child)
+            if (is_filled || twin != "") && is_old && has_script(child) { f.scripts.push("the ${child.class} $here") }
+            if twin != "" && is_old { continue }
             if is_filled {
-                if !is_code(child) { f.dropped.push("the ${child.class} $here") }
+                if !is_old { f.dropped.push("the ${child.class} $here") }
             } else if twin != "" {
                 f.beside.push(("the ${child.class} $here", twin))
             }
