@@ -68,20 +68,67 @@ for _, count in { 0, 1, 254, 255, 256, 70000 } do
 	assert(again == at and buffer.tostring(copy) == held)
 end
 
--- A turn comes back to about a ten thousandth of a degree, and saving it a thousand times does not move it on.
-local turned = CFrame.Angles(1, 2, 3)
-local now, place = turned, buffer.create(24)
-for _ = 1, 1000 do
-	assert(bloodmoon.writeCFrame(place, 0, now))
-	now = bloodmoon.readCFrame(place, 0)
+-- Turns of every size, also the smallest and those near half a circle, come back to a hundred thousandth of a degree, and saving them a
+-- thousand times moves them by less than a thousandth.
+local place = buffer.create(24)
+local function saved(turn: any, times: number): any
+	for _ = 1, times do
+		assert(bloodmoon.writeCFrame(place, 0, turn))
+		turn = assert(bloodmoon.readCFrame(place, 0))
+	end
+	return turn
 end
-assert(now.Position == turned.Position)
-for i, x in { now:GetComponents() } do assert(math.abs(x - select(i, turned:GetComponents())) < 1e-6, `{now}`) end
+-- By how many degrees two turns differ: by the distance of their corners, as `acos` sees nothing below 0.03 degrees.
+local function apart(a: any, b: any): number
+	local most = math.max((a.XVector - b.XVector).Magnitude, (a.YVector - b.YVector).Magnitude, (a.ZVector - b.ZVector).Magnitude)
+	return math.deg(2 * math.asin(math.min(1, most / 2)))
+end
+-- The turn around `axis`, by Rodrigues' formula: Roblox's own functions are not exact enough to hold ours to.
+local function turnOf(axis: any, angle: number, by: number): any
+	local x, y, z = axis.X, axis.Y, axis.Z
+	local length = math.sqrt(x * x + y * y + z * z)
+	x, y, z = x / length, y / length, z / length
+	local s, c = math.sin(angle), math.cos(angle)
+	local v = 1 - c
+	local function off(): number return by * (2 * math.random() - 1) end
+	return CFrame.new(1234.5, -67.25, 0.125,
+		c + x * x * v + off(), x * y * v - z * s + off(), x * z * v + y * s + off(),
+		x * y * v + z * s + off(), c + y * y * v + off(), y * z * v - x * s + off(),
+		x * z * v - y * s + off(), y * z * v + x * s + off(), c + z * z * v + off())
+end
+math.randomseed(7)
+local once, many = 0, 0
+for _, angle in { 0, 1e-6, 1e-4, 0.001, 0.01, 0.1, 1, 45, 90, 120, 179, 179.9, 179.99, 179.9999, 180, 180.01, 270, 359.99 } do
+	for _, axis in { Vector3.new(1, 0, 0), Vector3.new(0, 1, 0), Vector3.new(0, 0, 1), Vector3.new(0, -1, 0), Vector3.new(1, 1, 1), Vector3.new(-0.3, 0.8, 0.52), Vector3.new(1e-4, 1, -1e-4) } do
+		local turn = turnOf(axis, math.rad(angle), 0)
+		local first = saved(turn, 1)
+		assert(first.Position == turn.Position)
+		once, many = math.max(once, apart(turn, first)), math.max(many, apart(turn, saved(first, 999)))
+	end
+end
+for _ = 1, 300 do
+	local turn = turnOf(Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5), math.random() * math.pi, 0)
+	once, many = math.max(once, apart(turn, saved(turn, 1))), math.max(many, apart(turn, saved(turn, 1000)))
+end
+assert(once < 2e-5 and many < 1e-3, `{once} {many}`)
+-- One that is not quite straight, as parts have them after much welding, comes back near, also at half a turn.
+for i = 1, 2000 do
+	local by = if i % 3 == 0 then 1e-3 elseif i % 3 == 1 then 1e-5 else 1e-7
+	local angle = if i % 2 == 0 then math.pi else math.random() * math.pi
+	local turn = turnOf(Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5), angle, by)
+	local off = apart(turn, saved(turn, 1))
+	assert(off < math.max(2e-5, math.deg(by) * 3), `{off} for {by}`)
+end
 assert(not bloodmoon.writeCFrame(place, 0, CFrame.new(0 / 0, 0, 0)))
--- Half a turn that was written as a bit more is still read, and nothing far from a turn is.
-assert(bloodmoon.writeCFrame(place, 0, CFrame.fromAxisAngle(Vector3.yAxis, math.pi)))
-buffer.writef32(place, 16, 3.15)
+assert(not bloodmoon.writeCFrame(place, 0, CFrame.new(0, 0, 0, math.huge, 0, 0, 0, 1, 0, 0, 0, 1)))
+assert(not bloodmoon.writeCFrame(place, 0, CFrame.new(0, 0, 0, 1, 0, 0, 0, 1, 0 / 0, 0, 0, 1)))
+-- Any nine numbers give something that can be read.
+for _, one in { CFrame.new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), CFrame.new(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1), CFrame.new(0, 0, 0, 9, 9, 9, 9, 9, 9, 9, 9, 9), CFrame.new(0, 0, 0, 1e30, 0, 0, 0, -1e30, 0, 0, 0, 1) } do
+	saved(one, 2)
+end
+-- Nothing that is more than half a turn is read.
+assert(bloodmoon.writeCFrame(place, 0, CFrame.new(0, 0, 0, -1, 0, 0, 0, 1, 0, 0, 0, -1)))
 assert(bloodmoon.readCFrame(place, 0))
-buffer.writef32(place, 16, 5)
+buffer.writef32(place, 16, 3.15)
 assert(not bloodmoon.readCFrame(place, 0))
 end
