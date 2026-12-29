@@ -1,0 +1,20 @@
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local function foo()
+			local exception
+			local _success, _error = pcall(function()
+				error({})
+			end)
+			if not _success then
+				local e = _error
+				exception = e
+			end
+			return exception
+		end
+		expect(foo()).to.be.a("table")
+	end
+end
+return {
+	test = test,
+}

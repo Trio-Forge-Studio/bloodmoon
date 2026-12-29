@@ -127,6 +127,7 @@ const OWN = [
 	["the names that the compiler makes are apart from the program's", "temporary_names.ts", (c, x, y) => /\[with \w+ as _\w*\]$/.test(c.name) && x.code !== y.code && unnumbered(x.code) === unnumbered(y.code)],
 	["the clauses of a `switch` see what the others declare", "switch_scope.ts", c => /^(functions|classes): statement, in a case and used in another\b/.test(c.name)],
 	["the defaults and patterns of a generator run at the call", "generator_defaults.ts", (c, x, y) => x.code !== y.code && /\bgenerator; /.test(c.name) && /TS\.generator\(function\(\)\n\s*(if|local) /.test(x.code ?? "")],
+	["a `try` is a `pcall`, and what comes after it stands as it is", "try_leaves.ts", (c, x) => x.code !== undefined && x.code.includes("TS.try(")],
 ];
 /** Without the numbers that keep names of the compiler apart: `_exp_1` is `_exp`, and `_2` is `_`. */
 const unnumbered = luau => luau?.replace(/\b(_[a-zA-Z]\w*?)_\d+\b/g, "$1").replace(/\b_\d+\b/g, "_");

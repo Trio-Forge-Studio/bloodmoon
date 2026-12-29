@@ -8,7 +8,7 @@
 // packages, so that a later run needs no network. `--save` writes the result to `public.txt`, each
 // set in a part of its own, and leaves the parts of the sets that did not run. It fails
 // when a project that `public.txt` has as the same no longer is, and when any comes out with
-// different Luau, which is worse than a refusal.
+// different Luau, which is worse than a refusal, or with a script that Luau's own compiler does not read.
 //
 // A repair can make Luau other than stock's here too. `ours/public.txt` lists the files where that is meant, each with the
 // fixture of `ours.txt` that shows the reason and a hash of our Luau. They count apart, as "changed on purpose". Any other
@@ -53,6 +53,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { forStock, ofProject } from "../reference/typescript/judge.mjs";
+import { refusals } from "./compiles.mjs";
 import { ofProjects, places } from "./ours.mjs";
 
 const here = path.join(import.meta.dirname, "../fixtures");
@@ -571,6 +572,8 @@ const unlike = (one, four, hides) => {
 
 /// The reason without what is particular to one file, so that equal gaps count together.
 const reason = p => `${p.code}: ${p.text.replace(/'[^']*'/g, "'…'").replace(/"[^"]*"/g, '"…"')}`;
+/// What Bloodmoon writes for a project and Luau's own compiler does not read.
+const UNREAD = "Luau cannot read it";
 const place = p => `${p.file}:${p.line}:${p.col}: ${p.code}`;
 
 /// Whether the project of this `tsconfig.json` has Flamework hide its names. The ids of classes come
@@ -696,9 +699,12 @@ const judge = async p => {
 			add(moved ? "declarations in another order" : told ? "different comments" : `different ${f.endsWith(".d.ts") ? "declarations" : path.extname(f)}`, `${f}:${n + 1}\n    roblox-ts: ${a.slice(n, n + 3).join("\n               ")}\n    bloodmoon: ${b.slice(n, n + 3).join("\n               ")}`);
 		}
 		for (const f of made) add(`extra: ${path.extname(f)}`, `extra ${f}`);
+		// Also where roblox-ts writes the same, a script that Luau's own compiler does not read is wrong.
+		const scripts = walk(ours.kept).filter(f => /^(?!include).*\.luau?$/.test(f));
+		for (const [i, why] of refusals(scripts.map(f => fs.readFileSync(path.join(ours.kept, f), "utf8"))).entries()) if (why) add(UNREAD, `${UNREAD}: ${scripts[i]}: ${why}`);
 		const luau = [...r.causes.keys()].some(why => !/^(different comments|different declarations|declarations in another order|(missing|extra): \.ts)$/.test(why));
 		const moved = [...r.causes.keys()].every(why => why === "declarations in another order");
-		return { ...r, is: !r.causes.size ? (r.meant.length ? "changed on purpose" : "same") : luau ? "DIFFERENT LUAU" : moved ? "declarations in another order" : r.causes.has("different comments") ? "different comments" : "different declarations" };
+		return { ...r, is: !r.causes.size ? (r.meant.length ? "changed on purpose" : "same") : r.causes.has(UNREAD) ? UNREAD : luau ? "DIFFERENT LUAU" : moved ? "declarations in another order" : r.causes.has("different comments") ? "different comments" : "different declarations" };
 	}
 	if (ours.ok) { add("accepted, though roblox-ts refuses it", right.said.trim().slice(0, 600)); return { ...r, is: "accepted" }; }
 	stops();
@@ -806,7 +812,7 @@ const before = new Map(saved.split(/\r?\n/).flatMap(l => {
 	return m ? [[m[2], m[1]]] : [];
 }));
 const lost = results.filter(r => good(before.get(r.p.repo)) && !good(r.is));
-const wrong = results.filter(r => r.is === "DIFFERENT LUAU");
+const wrong = results.filter(r => r.is === "DIFFERENT LUAU" || r.is === UNREAD);
 if (!only) console.log(`\n${[...told(true).values()].join("\n\n")}\n`);
 if (!only && args.includes("--save")) {
 	const parts = told(false);
@@ -829,7 +835,7 @@ Bloodmoon roblox-ts
 ${lines.join("\n")}\n`);
 }
 if (lost.length) console.log(`LOST: the same before, and not now\n${lost.map(r => `  ${r.p.repo}: ${r.is}`).join("\n")}`);
-if (wrong.length) console.log(`DIFFERENT LUAU\n${wrong.map(r => `  ${r.p.repo}`).join("\n")}`);
+if (wrong.length) console.log(`DIFFERENT LUAU, OR WHAT LUAU CANNOT READ\n${wrong.map(r => `  ${r.is}: ${r.p.repo}`).join("\n")}`);
 const stale = results.filter(r => r.stale?.length);
 if (stale.length) console.log(`NOT AS FROM NOTHING when built again\n${stale.map(r => `  ${r.p.repo}: ${r.stale.length} differences, first ${r.stale[0][0]}`).join("\n")}`);
 const split = results.filter(r => r.split?.length);

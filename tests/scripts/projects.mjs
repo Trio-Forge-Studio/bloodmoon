@@ -196,7 +196,8 @@ let asked = 0;
 async function knownOf(config, about) {
 	const configs = isReadable(config) ? chain(config) : [];
 	// Where one of them is not there, or has no settings that can be read, stock says so.
-	if (configs.length === 0 || !configs.every(isReadable) || (configs.length === 1 && !hasSources())) return errorsOf(config, about);
+	// What is kept names the files with their folder, which is another one in each run.
+	if (configs.length === 0 || !configs.every(isReadable) || (configs.length === 1 && !hasSources())) return errorsOf(config, `${path.resolve(config)}\0${about}`);
 	// stock.cjs remembers what is in a file by its name.
 	const file = path.join(temp, `errors-${asked++}.json`);
 	fs.writeFileSync(file, JSON.stringify({ "*": [], ...buildSeven(configs) }));

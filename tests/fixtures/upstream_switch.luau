@@ -287,14 +287,14 @@ local function goes_on(list)
 		end
 	until not (left < 3)
 	for _, n in list do
-		local _exitType, _returns = TS.try(function()
+		local _success, _left = pcall(function()
 			if n == 1 then
-				return TS.TRY_CONTINUE
+				return true
 			elseif n == 2 then
 			end
 			print(n)
-		end, function() end)
-		if _exitType then
+		end)
+		if _success and _left then
 			continue
 		end
 	end
