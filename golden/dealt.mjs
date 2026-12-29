@@ -20,6 +20,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile, spawnSync } from "node:child_process";
+import { interpreted } from "./ours.mjs";
 import { refusedCases } from "./refused.mjs";
 import { lune } from "./run/lune.mjs";
 
@@ -199,7 +200,7 @@ async function hold(p) {
 	let bad = 0;
 	const prints = path.join(p.dir, "src/prints.txt");
 	if (fs.existsSync(prints)) {
-		const { stdout, stderr, error } = spawnSync(lune(), ["run", path.join(golden, "run/several.luau"), path.join(p.dir, "out")], { encoding: "utf8", timeout: 60_000 });
+		const { stdout, stderr, error } = spawnSync(lune(), ["run", path.join(golden, "run/several.luau"), path.join(p.dir, "out")], { encoding: "utf8", timeout: 60_000, env: interpreted });
 		const printed = `${stdout ?? ""}${stderr ?? ""}${error ?? ""}`.replaceAll("\r", "");
 		if (printed !== fs.readFileSync(prints, "utf8").replaceAll("\r", "")) {
 			different++;

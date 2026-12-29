@@ -18,7 +18,7 @@ end
 local env = setmetatable({ game = place, script = place }, { __index = getfenv() }) :: any
 local function load(name: string): any
 	if not loaded[name] then
-		-- A file that comes back to itself finds nothing, as with roblox-ts's own library it stops there.
+		-- One that leads back to itself finds nothing. The real library stops with an error there.
 		loaded[name] = { value = nil }
 		loaded[name].value = luau.load(fs.readFile(`{out}/{name}.luau`), { debugName = name, environment = env, injectGlobals = false })()
 	end
