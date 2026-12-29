@@ -181,23 +181,54 @@ priv fn in_package(path: str) -> (bool, str) {
     if inside.len() < 2 { (false, path.clone()) } else { (true, inside[inside.len() - 1].clone()) }
 }
 
-/// The generic types that the declarations of `sym` name with arguments, each as often as it is named.
-/// Without arguments nothing of `sym` gets there.
-/// What is inside a function or a value is left out: only its type counts.
+/// The generic types that the members of `sym` name with arguments, each as often as they are named.
+/// Without arguments nothing of `sym` gets there. The members of what it extends are its own: they are
+/// compared as such, and how the parameters of that type count is not asked for. What is inside a
+/// function or a value is left out: only its type counts.
 priv fn Checker.generic_names(c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     let out: Vec<u32> = []
     if sym == c.array_sym || sym == c.readonly_sym { return out }
     let left: Vec<u32> = []
-    for d in c.b.syms[sym].decls {
-        if a.nodes[d].data is .Alias { .. } | .Interface { .. } | .Class { .. } { a.add_children(d, mut left) }
+    // `sym` and all that it extends.
+    let whose: Vec<u32> = [sym]
+    let at: u64 = 0
+    while at < whose.len() {
+        for d in c.b.syms[whose[at]].decls {
+            if !(a.nodes[d].data is .Alias { .. } | .Interface { .. } | .Class { .. }) { continue }
+            let extended: Vec<u32> = []
+            let only_promised: Vec<u32> = []
+            match a.nodes[d].data {
+                .Interface { bases, .. } => extended.append_copy(a.list(bases).to_vec())
+                .Class { base, implements, .. } => {
+                    if base is .Some(from) { extended.push(from) }
+                    only_promised.append_copy(a.list(implements).to_vec())
+                }
+                _ => {}
+            }
+            let inside: Vec<u32> = []
+            a.add_children(d, mut inside)
+            for child in inside {
+                if only_promised.contains(child) { continue }
+                if !extended.contains(child) {
+                    left.push(child)
+                    continue
+                }
+                // `extends Base<T>`, and `extends space.Base<T>` alike.
+                let base = match a.nodes[child].data {
+                    .Extends { expr, .. } => c.b.entity(a, a.skip_down(expr))
+                    _ => c.b.of[child]
+                }
+                if base != NO_SYM && !whose.contains(base) { whose.push(base) }
+                a.add_children(child, mut left)
+            }
+        }
+        at += 1
     }
     while left.len() > 0 {
         let id = left[left.len() - 1]
         left.truncate(left.len() - 1)
         let named = match a.nodes[id].data {
             .TName { args, .. } | .TQualified { args, .. } | .TImport { args, .. } if args.len() > 0 => c.b.of[id]
-            // `extends Base<T>`, and `extends space.Base<T>` alike.
-            .Extends { expr, type_args } if type_args.len() > 0 => c.b.entity(a, a.skip_down(expr))
             _ => NO_SYM
         }
         if named != NO_SYM && c.is_generic_decl(a, named) { out.push(named) }
