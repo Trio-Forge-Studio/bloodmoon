@@ -11,9 +11,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { game } from "./game.mjs";
+import { game, MODULES } from "./game.mjs";
 
-const here = path.join(import.meta.dirname, "modules");
 const golden = path.join(import.meta.dirname, "../../tests/fixtures/kit");
 const made = process.argv[2] === "--game" ? game(process.argv[3], []) : undefined;
 const only = process.argv[made ? 4 : 2] ?? "";
@@ -31,8 +30,10 @@ const vector = `local vector = {
 	min = function(a, b) return a:Min(b) end,
 	max = function(a, b) return a:Max(b) end,
 }`;
-const datatypes = `local roblox = require("@lune/roblox")\nlocal ${DATATYPES.join(", ")} = ${DATATYPES.map(d => `roblox.${d}`).join(", ")}\n${vector}\n`;
+const datatypes = `local task = require("@lune/task")\nlocal roblox = require("@lune/roblox")\nlocal ${DATATYPES.join(", ")} = ${DATATYPES.map(d => `roblox.${d}`).join(", ")}\n${vector}\n`;
 const listed = dir => fs.readdirSync(dir, { recursive: true }).map(f => f.replaceAll("\\", "/")).sort();
+/** The files of all modules that end with `ending`: the name of each, and where it is. */
+const files = ending => MODULES.flatMap(from => listed(from).filter(f => f.endsWith(ending)).map(f => ({ name: f.slice(0, -ending.length), at: path.join(from, f) })));
 const short = name => `module_${name.replaceAll("/", "_")}`;
 
 let failed = made?.status ? 1 : 0;
@@ -45,9 +46,10 @@ function run(name, main) {
 	console.log(`${status === 0 ? "ok    " : "FAILED"} ${name}${status === 0 ? "" : `\n${stdout}${stderr}`}`);
 }
 
-const modules = listed(here).filter(f => f.endsWith(".luau") && !f.endsWith(".spec.luau")).map(f => f.slice(0, -".luau".length));
-for (const module of modules) {
-	const source = fs.readFileSync(path.join(here, `${module}.luau`), "utf8");
+const sources = files(".luau").filter(f => !f.name.endsWith(".spec"));
+const modules = sources.map(f => f.name);
+for (const { name: module, at } of sources) {
+	const source = fs.readFileSync(at, "utf8");
 	const cut = made && path.join(made.temp, `include/bloodmoon/${module}.luau`);
 	if (cut) {
 		fs.writeFileSync(path.join(temp, `${short(module)}.luau`), `${datatypes}\n${fs.existsSync(cut) ? fs.readFileSync(cut, "utf8") : "return {}"}`);
@@ -56,9 +58,9 @@ for (const module of modules) {
 	const names = [...source.matchAll(/^local function (\w+)/gm)].map(m => m[1]);
 	fs.writeFileSync(path.join(temp, `${short(module)}.luau`), `--!strict\n${datatypes}\n${source}\nreturn { ${names.map(n => `${n} = ${n}`).join(", ")} }\n`);
 }
-for (const spec of made ? [] : listed(here).filter(f => f.endsWith(".spec.luau"))) {
-	fs.copyFileSync(path.join(here, spec), path.join(temp, "spec.luau"));
-	run(`modules/${spec}`, `require("./spec")(require("./${short(spec.slice(0, -".spec.luau".length))}"))\n`);
+for (const { name, at } of made ? [] : files(".spec.luau")) {
+	fs.copyFileSync(at, path.join(temp, "spec.luau"));
+	run(`modules/${name}.spec.luau`, `require("./spec")(require("./${short(name)}"))\n`);
 }
 // The compiler's Luau asks for `TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "bloodmoon", "maths", "random")`.
 const loads = `${datatypes}
