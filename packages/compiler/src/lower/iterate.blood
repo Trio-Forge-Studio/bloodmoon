@@ -2,7 +2,7 @@ namespace lower
 
 /// What roblox-ts takes an iterated value to be, which decides the loop it writes.
 @derive(Copy, Eq)
-pub enum Source { Array, Set, Map, Str, Func, Tuples, Generator, Iterable, Unknown }
+pub enum Source { Array, Set, Map, Str, Func, Tuples, Generator, Iterable, Own, Unknown }
 
 priv fn Lower.part_comes_from(l: Lower, part: u32, source: Source) -> bool {
     let seen: Set<u32> = Set.new()
@@ -35,7 +35,7 @@ priv fn Lower.part_comes_by(l: Lower, part: u32, source: Source, mut seen: Set<u
         }
         .Generator => l.c.is_lib_type(part, ["Generator"])
         .Iterable => l.c.is_lib_type(part, ["Iterable"])
-        .Unknown => false
+        .Own | .Unknown => false
     }
 }
 
@@ -53,18 +53,30 @@ pub fn Lower.all_come_from(l: Lower, ty: u32, source: Source) -> bool {
 /// Reports a value that roblox-ts cannot iterate, and answers `Unknown` for it.
 pub fn Lower.source_of(mut l: Lower, a: syntax.Ast, node: u32) -> Source {
     let ty = l.bound(l.type_of(a, node))
+    // What the rows of a `LuaTuple` are decides whether it is one of those.
+    l.c.read_given_rows(a, ty)
+    if l.known_source(ty) is .Some(source) {
+        if source != Source.Iterable { return source }
+        l.refuse(node, rbxts.NO_ITERABLE_ITERATION)
+        return .Unknown
+    }
+    match l.own_iterators(a, node, ty) {
+        .Is(_) => .Own
+        .Refused => .Unknown
+        .No => {
+            l.refuse(node, if l.c.t.is_union(ty) { rbxts.NO_MACRO_UNION } else { rbxts.NO_UNSUPPORTED_ITERATION })
+            .Unknown
+        }
+    }
+}
+
+/// What all members of `ty` are, if that is one thing.
+pub fn Lower.known_source(l: Lower, ty: u32) -> Option<Source> {
     let order: [Source; 8] = [.Array, .Set, .Map, .Str, .Tuples, .Func, .Generator, .Iterable]
     for source in order {
-        if source == Source.Tuples { l.c.read_given_rows(a, ty) }
-        if !l.all_come_from(ty, source) { continue }
-        if source == Source.Iterable {
-            l.refuse(node, rbxts.NO_ITERABLE_ITERATION)
-            return .Unknown
-        }
-        return source
+        if l.all_come_from(ty, source) { return .Some(source) }
     }
-    l.refuse(node, if l.c.t.is_union(ty) { rbxts.NO_MACRO_UNION } else { rbxts.NO_UNSUPPORTED_ITERATION })
-    .Unknown
+    .None
 }
 
 // ---- `for of` ----
@@ -100,7 +112,7 @@ priv fn Lower.write_head(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>,
 }
 
 /// Gives the head of a loop a value worked out inside the loop.
-priv fn Lower.loop_value(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>, init: u32, move value: luau.Expr) {
+pub fn Lower.loop_value(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>, init: u32, move value: luau.Expr) {
     if !(a.nodes[init].data is .Var { .. }) {
         l.write_head(a, mut first, init, move value)
         return
@@ -216,10 +228,19 @@ pub fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: 
         return
     }
     let of = l.expr(a, mut out, expr)
+    let source = l.source_of(a, expr)
+    let asks: Asks = if source == Source.Own { l.own_iterators(a, expr, l.bound(l.type_of(a, expr))) } else { .No }
+    if asks is .Is(own) {
+        if !own.makes_generators {
+            l.own_loop(a, mut out, own, init, expr, body, move of)
+            return
+        }
+        of = l.steps_of(a, mut out, expr, l.bound(l.type_of(a, expr)), move of, false).function()
+    }
     let code = l.nested(a, body)
     let first: Vec<luau.Stmt> = []
     let names: Vec<luau.Expr> = []
-    match l.source_of(a, expr) {
+    match source {
         .Array => names = [l.temp(""), l.loop_head(a, mut first, init)]
         .Set | .Func => names = [l.loop_head(a, mut first, init)]
         .Str => {
@@ -245,12 +266,12 @@ pub fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: 
                 return
             }
         }
-        .Generator => {
+        .Generator | .Own => {
             let result = l.temp("result")
             names = [result.clone()]
             first.push(when(luau.prop(result.clone(), "done"), [.Break]))
             l.loop_value(a, mut first, init, luau.prop(move result, "value"))
-            of = luau.prop(move of, "next")
+            if source == Source.Generator { of = luau.prop(move of, "next") }
         }
         .Iterable | .Unknown => { return }
     }
@@ -316,55 +337,78 @@ pub fn Lower.add_array(mut l: Lower, mut out: Vec<luau.Stmt>, move from: luau.Ex
     if more { out.push(set(length, "+=", move count)) }
 }
 
-/// The loop that adds what `from`, the value of `expr` and of the kind `source`, gives to the end of `list`.
-pub fn Lower.spread_loop(mut l: Lower, a: syntax.Ast, expr: u32, mut out: Vec<luau.Stmt>, source: Source, move from: luau.Expr, list: luau.Expr, length: luau.Expr) -> Option<luau.Stmt> {
-    let body: Vec<luau.Stmt> = []
-    let names: Vec<luau.Expr> = []
-    let item: luau.Expr = .None
-    let of = move from
-    let ids: Option<Vec<luau.Expr>> = .None
-    if source == Source.Tuples { ids = l.ids_of_call(a, expr) }
+/// A loop over something that is no array: what it takes each time, and the statements that come before it uses that.
+pub struct Turns {
+    pub item: luau.Expr = .None
+    names: Vec<luau.Expr> = []
+    first: Vec<luau.Stmt> = []
+    /// What the loop goes over; without it the loop goes on until `first` leaves it.
+    of: Option<luau.Expr> = .None
+}
+
+/// The loop, with `body` for each.
+pub fn Turns.each(move t: Turns, move body: Vec<luau.Stmt>) -> luau.Stmt {
+    let whole = std.mem.take(mut t.first)
+    whole.append_move(move body)
+    if t.of is .Some(of) { .For { names: t.names.clone(), expr: of.clone(), body: move whole } } else { .While { cond: .True, body: move whole } }
+}
+
+/// How to go over `from`, which is what `node` gives, of the kind `source` and no array. The loop has to go on to the end: only then
+/// an iterator needs no closing.
+pub fn Lower.turns(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node: u32, source: Source, move from: luau.Expr) -> Turns {
     match source {
         .Str => {
-            names = [l.temp("char")]
-            item = names[0].clone()
-            of = each_char(move of)
+            let char = l.temp("char")
+            Turns { item: char.clone(), names: [move char], of: .Some(each_char(move from)) }
         }
         .Set => {
-            names = [l.temp("v")]
-            item = names[0].clone()
+            let item = l.temp("v")
+            Turns { item: item.clone(), names: [move item], of: .Some(move from) }
         }
         .Map => {
-            names = [l.temp("k"), l.temp("v")]
-            item = .Array(names.clone())
+            let names: Vec<luau.Expr> = [l.temp("k"), l.temp("v")]
+            Turns { item: .Array(names.clone()), names: move names, of: .Some(move from) }
         }
         .Tuples => {
-            if ids is .Some(found) {
-                // Only a `for` hands on what else `pairs` gives, which its `next` needs.
-                names = found.clone()
-                item = .Array(found.clone())
+            // Only a `for` hands on what else `pairs` gives, which its `next` needs.
+            if l.ids_of_call(a, node) is .Some(found) {
+                Turns { item: .Array(found.clone()), names: found.clone(), of: .Some(move from) }
             } else {
-                let next = l.keep(mut out, move of, "iterFunc")
+                let next = l.keep(mut out, move from, "iterFunc")
                 let whole = l.temp("results")
-                body = gather(next, whole)
-                body.append_move(append(list, length, whole))
-                return .Some(.While { cond: .True, body: move body })
+                Turns { item: whole.clone(), first: gather(next, whole) }
             }
         }
         .Func => {
-            names = [l.temp("result")]
-            item = names[0].clone()
+            let item = l.temp("result")
+            Turns { item: item.clone(), names: [move item], of: .Some(move from) }
         }
         .Generator => {
-            names = [l.temp("result")]
-            body.push(when(luau.prop(names[0].clone(), "done"), [.Break]))
-            item = luau.prop(names[0].clone(), "value")
-            of = luau.prop(move of, "next")
+            let result = l.temp("result")
+            Turns {
+                item: luau.prop(result.clone(), "value"), first: [when(luau.prop(result.clone(), "done"), [.Break])],
+                names: [move result], of: .Some(luau.prop(move from, "next"))
+            }
         }
-        .Array | .Iterable | .Unknown => { return .None }
+        .Own => {
+            let ty = l.bound(l.type_of(a, node))
+            let result = l.temp("result")
+            let item = luau.prop(result.clone(), "value")
+            let last = when(luau.prop(result.clone(), "done"), [.Break])
+            let steps = l.steps_of(a, mut out, node, ty, move from, false)
+            if l.own_iterators(a, node, ty) is .Is(own) && own.makes_generators { return Turns { item: move item, first: [move last], names: [move result], of: .Some(steps.function()) } }
+            Turns { item: move item, first: [.Local { names: [move result], values: [steps.take([])] }, move last] }
+        }
+        .Array | .Iterable | .Unknown => Turns {}
     }
-    body.append_move(append(list, length, item))
-    .Some(.For { names: move names, expr: move of, body: move body })
+}
+
+/// The loop that adds what `from`, the value of `node` and of the kind `source`, gives to the end of `list`.
+pub fn Lower.spread_loop(mut l: Lower, a: syntax.Ast, node: u32, mut out: Vec<luau.Stmt>, source: Source, move from: luau.Expr, list: luau.Expr, length: luau.Expr) -> Option<luau.Stmt> {
+    if source is .Array | .Iterable | .Unknown { return .None }
+    let turns = l.turns(a, mut out, node, source, move from)
+    let item = luau.take(mut turns.item)
+    .Some(turns.each(append(list, length, item)))
 }
 
 /// An array literal. It stays one until a spread, or an item that needs statements first.

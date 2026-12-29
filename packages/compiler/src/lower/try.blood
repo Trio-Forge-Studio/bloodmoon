@@ -28,15 +28,19 @@ priv fn is_function_of(a: syntax.Ast, at: u32, id: u32) -> bool {
     body == id || (handler == .Some(id) && last is .Some(_))
 }
 
-/// The innermost `try` that `id`, a `return` or a `break`, has to leave a function of.
-priv fn left_by(a: syntax.Ast, id: u32, way: Jump) -> Option<u32> {
+/// The innermost `try` that `id`, a `return` or a `break`, has to leave a function of. A loop that is a function, so that its
+/// iterator can be closed, is one too, for a `return`.
+priv fn Lower.left_by(l: Lower, a: syntax.Ast, id: u32, way: Jump) -> Option<u32> {
     let at = id
     loop {
         let up = a.parent(at)
         match a.nodes[up].data {
             .Try { .. } => { if is_function_of(a, up, at) { return .Some(up) } }
             .Func { .. } | .File(_) => { return .None }
-            .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } | .Switch { .. } => { if !(way is .Return) { return .None } }
+            .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } | .Switch { .. } => {
+                if !(way is .Return) { return .None }
+                if l.closing.contains(up) { return .Some(up) }
+            }
             _ => {}
         }
         at = up
@@ -67,7 +71,7 @@ priv fn Lower.ask(mut l: Lower, at: u32, way: Jump) -> luau.Expr {
 
 /// The `return` of statement `id`.
 pub fn Lower.return_values(mut l: Lower, a: syntax.Ast, id: u32, move values: Vec<luau.Expr>) -> luau.Stmt {
-    let .Some(at) = left_by(a, id, .Return) else { return .Return(move values) }
+    let .Some(at) = l.left_by(a, id, .Return) else { return .Return(move values) }
     let asked = l.ask(at, .Return)
     let known = l.tries.lookup(at) ?? Tried {}
     if known.packs {
@@ -86,7 +90,7 @@ pub fn Lower.return_nothing(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Stmt {
 
 /// A `break` at `id`.
 pub fn Lower.break_statement(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Stmt {
-    let .Some(at) = left_by(a, id, .Break) else { return .Break }
+    let .Some(at) = l.left_by(a, id, .Break) else { return .Break }
     .Return([l.ask(at, .Break)])
 }
 
@@ -153,6 +157,21 @@ priv fn Lower.look_for_ways(mut l: Lower, a: syntax.Ast, id: u32, in_loop: bool,
         _ => { return }
     }
     for kid in a.children(id) { l.look_for_ways(a, kid, has_loop, has_switch, mut known) }
+}
+
+/// Has the loop `id`, with `body`, be a function that a `return` leaves as one of a `try`. `is_broken` says that a `break` of it
+/// ends the function early too.
+pub fn Lower.open_loop(mut l: Lower, a: syntax.Ast, id: u32, body: u32, is_broken: bool) {
+    let ways = Tried {}
+    l.look_for_ways(a, body, true, false, mut ways)
+    l.tries.insert(id, Tried { is_alone: !is_broken, packs: ways.packs })
+    let _ = l.closing.insert(id)
+}
+
+/// What the function of the loop `id` was asked for, once its body is written.
+pub fn Lower.close_loop(mut l: Lower, id: u32) -> Tried {
+    let _ = l.closing.remove(id)
+    l.tries.lookup(id) ?? Tried {}
 }
 
 // ---- The statement ----
@@ -313,10 +332,10 @@ priv fn Lower.leave_try(mut l: Lower, a: syntax.Ast, id: u32, known: Tried, left
 }
 
 /// The `return` of what a function of the `try` `id` returned, which is in `value`.
-priv fn Lower.pass_return(mut l: Lower, a: syntax.Ast, id: u32, known: Tried, value: luau.Expr) -> luau.Stmt {
+pub fn Lower.pass_return(mut l: Lower, a: syntax.Ast, id: u32, known: Tried, value: luau.Expr) -> luau.Stmt {
     let given: luau.Expr = if known.gives { value.clone() } else { .Nil }
     if !known.packs { return l.return_values(a, id, [move given]) }
-    let .Some(at) = left_by(a, id, .Return) else { return .Return([luau.call(luau.name("unpack"), [value.clone(), luau.number(1), luau.prop(value.clone(), "n")])]) }
+    let .Some(at) = l.left_by(a, id, .Return) else { return .Return([luau.call(luau.name("unpack"), [value.clone(), luau.number(1), luau.prop(value.clone(), "n")])]) }
     // What this one packs, the one around it packs too.
     let asked = l.ask(at, .Return)
     let outer = l.tries.lookup(at) ?? Tried {}
