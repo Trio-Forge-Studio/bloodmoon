@@ -13,6 +13,9 @@ declare global {
 		assign<T extends object, A, B, C>(target: T, first: A, second: B, third: C): T & A & B & C;
 	}
 	const Object: ObjectConstructor;
+	interface ReadonlyMap<K, V> {
+		entries(this: ReadonlyMap<K, V>): Array<[K, V]>;
+	}
 	interface Number {
 		toFixed(this: number, digits?: number): string;
 	}
