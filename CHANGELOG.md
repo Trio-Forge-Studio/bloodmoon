@@ -72,6 +72,10 @@
 - `const known = level !== undefined` no longer tells what `level` is where it is a `var`, or declared in a `.d.ts` file without an import or export:
   TypeScript refuses `known ? level + 1 : 0` there, and so does Bloodmoon.
 
+- **A list that is written inside a `type` elsewhere no longer changes which type a union puts last.** `ReturnType<UnionToIntersection<M>>` and
+  `infer` take the last one. It could be another one because a function in another file has `type X = number[]` inside, also when nobody uses it.
+  The Luau was then wrong without an error, as in `if (list[0])`, which took `0` for true. It could also depend on how many cores the build used.
+
 #### Builds, `--watch` and the command line
 
 - In a folder without a `tsconfig.json`, the error says where to start.
