@@ -34,6 +34,10 @@ pub struct Options {
     pub cores: u64 = 0
     /// Unless 0, deals the files to the cores at random from this seed. Only for tests; see [[dealt]].
     pub deal: u64 = 0
+    /// Unless empty, which files each core gets; see [[dealt_as]].
+    pub dealt: str = ""
+    /// Whether the parts of unions are kept the other way around, so that what hangs on their order shows.
+    pub turns: bool = false
     /// Whether the Luau says which line each statement comes from. Only `bloodmoon test` asks.
     pub mark_lines: bool = false
     /// Whether to write what leads errors of the game back to TypeScript. The Luau is made with `mark_lines` then.
@@ -58,6 +62,9 @@ const FLAGS: [str; 10] = [
     "verbose", "noInclude", "logTruthyChanges", "writeOnlyChanged", "writeTransformedFiles", "optimizedLoops",
     "allowCommentDirectives", "luau", "watch", "usePolling"
 ]
+/// Whether the command line says which files go to which core, or a seed for it.
+pub fn Options.is_dealt(o: Options) -> bool { o.deal > 0 || o.dealt != "" }
+
 /// How many cores to read and write files with at most. [[Options.groups]] says how many check them.
 pub fn Options.hands(o: Options) -> u64 { if o.cores > 0 { std.num.min(o.cores, 64) } else { usual_hands() } }
 
@@ -205,8 +212,10 @@ priv fn Options.put(mut o: Options, name: str, v: std.json.Value) fails { Refuse
             if o.cores == 0 { fail Refused { text: "Invalid values:\n  Argument: cores, Given: \"$text\", Choices: a number from 1" } }
         }
         "deal" => {
-            o.deal = std.num.parse_u64(text) ?? 0
-            if o.deal == 0 { fail Refused { text: "Invalid values:\n  Argument: deal, Given: \"$text\", Choices: a number from 1" } }
+            o.turns = text.starts_with("turned:")
+            let given = if o.turns { text["turned:".len()..].clone() } else { text.clone() }
+            o.deal = std.num.parse_u64(given) ?? 0
+            if given.contains("/") { o.dealt = move given } else if o.deal == 0 { fail Refused { text: "Invalid values:\n  Argument: deal, Given: \"$text\", Choices: a number from 1, or which files each core gets, as in \"0/2,1\"" } }
         }
         _ => {}
     }

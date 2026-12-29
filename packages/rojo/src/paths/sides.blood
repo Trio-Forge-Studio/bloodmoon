@@ -1,0 +1,88 @@
+namespace rojo
+
+// Who runs a module, as far as its place in the game says it. The specs and the lint rules ask here, so that both say the same.
+
+/// Who runs what stands somewhere in the game.
+@derive(Copy, Eq)
+pub enum Side {
+    /// Only the server sees it.
+    Server
+    /// Each player gets it, and runs it.
+    Client
+    /// Each player gets it, and scripts of the server can run beside it: tools and characters.
+    Carried
+    /// Both can load it, or nobody knows who does.
+    Shared
+}
+
+/// Who runs what is at `home`, a place as names from the top of the game.
+pub fn side_of(home: Vec<str>) -> Side {
+    if home.is_empty() { return .Shared }
+    match home[0] {
+        "ServerScriptService" | "ServerStorage" => .Server
+        "StarterPack" => .Carried
+        "StarterPlayer" => if home.len() > 1 && home[1].starts_with("StarterCharacter") { .Carried } else { .Client }
+        "StarterGui" | "ReplicatedFirst" => .Client
+        _ => .Shared
+    }
+}
+
+const SIDE_TAG: str = "@test-side"
+
+/// What a spec says of its side.
+pub enum Asked {
+    Nothing
+    /// `.Shared` is `both`.
+    Is(Side)
+    /// A word that is none of the three.
+    Unknown(str)
+}
+
+/// The side that a spec asks for in the comments it begins with: `// @test-side client`, `server` or `both`.
+pub fn side_asked(text: str) -> Asked {
+    // Most files have none, and this is asked of every file.
+    if !text.contains(SIDE_TAG) { return .Nothing }
+    let .Some(word) = word_after(text, SIDE_TAG) else { return .Nothing }
+    match word {
+        "client" => .Is(.Client)
+        "server" => .Is(.Server)
+        "both" => .Is(.Shared)
+        _ => .Unknown(word)
+    }
+}
+
+/// The word after `tag`, where a line of the comments at the top of `text` begins with it. "" when nothing follows.
+pub fn word_after(text: str, tag: str) -> Option<str> {
+    for l in text.lines() {
+        let line = l.trim()
+        if line != "" && !line.starts_with("/") && !line.starts_with("*") { return .None }
+        let from: u64 = 0
+        while from < line.len() && line.byte(from) is '/' | '*' | ' ' | '\t' { from += 1 }
+        let said = line[from..]
+        if !said.starts_with(tag) { continue }
+        let rest = said[tag.len()..]
+        if rest != "" && !(rest.byte(0) is ' ' | '\t' | '*') { continue }
+        let word = rest.trim()
+        let end: u64 = 0
+        while end < word.len() && !(word.byte(end) is ' ' | '\t' | ',' | '.' | ';' | ':' | '*') { end += 1 }
+        return .Some(word[0..end].clone())
+    }
+    .None
+}
+
+test "a place says who runs what is there" {
+    assert side_of(["ServerScriptService", "TS", "a"]) == Side.Server && side_of(["ServerStorage"]) == Side.Server
+    assert side_of(["StarterGui", "a"]) == Side.Client && side_of(["ReplicatedFirst", "a"]) == Side.Client
+    assert side_of(["StarterPlayer", "StarterPlayerScripts", "TS"]) == Side.Client && side_of(["StarterPlayer"]) == Side.Client
+    assert side_of(["StarterPlayer", "StarterCharacterScripts", "a"]) == Side.Carried && side_of(["StarterPlayer", "StarterCharacter"]) == Side.Carried
+    assert side_of(["StarterPack", "Sword"]) == Side.Carried
+    assert side_of(["ReplicatedStorage", "ServerStorage"]) == Side.Shared && side_of([]) == Side.Shared
+}
+
+test "a spec asks for its side in the comments at its top" {
+    assert side_asked("// @test-side client\nimport x;\n") is .Is(.Client) && side_asked("/** @test-side server*/\n") is .Is(.Server)
+    assert side_asked("/**\n * Falls.\n * @test-side both, as it asks both\n */\n") is .Is(.Shared)
+    assert side_asked("// @test-side player\n") is .Unknown("player") && side_asked("// @test-side\n") is .Unknown("")
+    assert side_asked("import x;\n// @test-side client\n") is .Nothing && side_asked("// see @test-side client\n") is .Nothing
+    assert side_asked("// @test-sides client\n") is .Nothing && side_asked("") is .Nothing
+}

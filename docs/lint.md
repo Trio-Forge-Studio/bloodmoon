@@ -296,6 +296,8 @@ Other differences:
     function or method for a type, as in `function UDim() {}` and then `UDim + 1`.
   - `no-user-defined-lua-tuple`: a `LuaTuple` or a `$tuple` of your own, and where you declare them. One that is Roblox's under your name is
     still reported, such as `type LuaTuple<T extends Array<any>> = globalThis.LuaTuple<T>`: the compiler goes by the type.
+  - `misleading-lua-tuple-checks`: a `LuaTuple` of your own that is one value in Luau, such as `type LuaTuple<T> = { first: T }`. There `if (x)`
+    asks what it says. One that the compiler writes as several values is still reported.
 - `no-user-defined-lua-tuple` says nothing where the place asks for a `LuaTuple`, since there is nothing else to write: of
   `store.UpdateAsync(key, (old) => $tuple(next))`, also with `LuaTuple<[Save]>` as the return type of that function, and of a `$tuple` that is given
   to a parameter of that type. The place is a call, a property or a variable whose type wants one back. `function pair() { return $tuple(1, 2); }` is
@@ -1117,7 +1119,7 @@ same, also in its spaces.
 
 - `misleading-lua-tuple-checks`: after a line that ends without a semicolon, `x = get()` becomes
   `;[x] = get()`, and `a as T && b` becomes `;(a as T)[0] && b`. `(x) = get()` becomes `[x] = get()`, not
-  `([x]) = get()`. None for a type of the program's own called `LuaTuple` that is no array.
+  `([x]) = get()`. None for a type of the program's own called `LuaTuple` that is marked as one and is no array.
   `const x = get()` becomes `const [x] = get()` only where the program just asks whether there is an `x`, as in `if (x)`.
   Where it reads more, as in `x[1]`, `use(x)` and `return x`, or gives `x` something else later, there is none, and `if (x)`
   becomes `if (x[0])`. Then the plugin's fixes do both at once: `const [x] = get()` and `if (x[0])`. `x = get()` has one where

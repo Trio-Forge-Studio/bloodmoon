@@ -7,6 +7,7 @@
 // Both get each OPTION too: `-- --no-optimizedLoops`. It times nothing. Exit 0 when every file is the same, 1 otherwise.
 // A file that `tests/fixtures/ours/benchmark.txt` lists has to be what `tests/fixtures/ours/benchmark/` keeps of it, and not stock's.
 // `--ours` writes those anew.
+// Then it generates the medium game, whose files the small one lacks, and looks that each import between them leads to a file. That builds nothing.
 //
 // The binary: `--bloodmoon PATH`, else $BLOODMOON, else `bloodmoon.exe` or `bloodmoon` at the top of
 // the checkout, else `bloodmoon` on the PATH.
@@ -26,7 +27,9 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { version } from "../tests/reference/typescript/judge.mjs";
-import { BENCH, GAME, assemble } from "./lib/assemble.mjs";
+import { BENCH, GAME, assemble, writeSource } from "./lib/assemble.mjs";
+import { lost } from "./lib/graph.mjs";
+import { generate } from "./generator/generate.mjs";
 import { keepLatest, once, packages } from "./lib/kept.mjs";
 import { cacheRoot } from "./lib/references.mjs";
 import { suite } from "../tests/scripts/ours.mjs";
@@ -187,6 +190,20 @@ for (const line of extras.length === 0 ? own.wrong : []) {
 for (const variant of variants) {
 	const want = reference(variant);
 	for (const n of cores) checkBuild(variant, n, want);
+}
+
+{
+	const dir = path.join(workRoot, `generated-${process.pid}`);
+	const generated = path.join(dir, "generated");
+	generate({ size: "medium", out: generated });
+	for (const variant of variants) {
+		writeSource(path.join(dir, variant), variant, generated);
+		const wrong = lost(path.join(dir, variant));
+		failed ||= wrong.length > 0;
+		console.log(`${wrong.length === 0 ? "ok  " : "FAIL"} ${variant}, the generated medium game: ${wrong.length} imports that lead to no file`);
+		for (const line of wrong.slice(0, 10)) console.log(`    ${line}`);
+	}
+	fs.rmSync(dir, { recursive: true, force: true });
 }
 
 /** Builds `variant` with `n` cores and compares what it wrote with `want`. */
