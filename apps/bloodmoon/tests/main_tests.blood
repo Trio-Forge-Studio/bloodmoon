@@ -70,6 +70,25 @@ test "types with one name are told apart by their files" {
     assert why.contains("Type 'import(\"b\").Out' is not assignable to type 'import(\"a\").Out'.")
 }
 
+test "a hidden error gives no Luau that Luau cannot read" {
+    for text in ["// @ts-ignore\nbreak;", "// @ts-ignore\ncontinue;", "for (;;) {\n    const f = () => {\n        // @ts-expect-error\n        break;\n    };\n}"] {
+        assert compile(syntax.Ast.new(), "t.ts", text) is .Err(why) && why.contains("TS110") && !why.contains("TS2578")
+    }
+    for text in ["// @ts-ignore\n5 = 1;", "// @ts-ignore\n--5;", "// @ts-ignore\nfor (5 of [1]) {}", "// @ts-ignore\n[5] = [1];", "// @ts-ignore\nundefined = 1;"] {
+        assert compile(syntax.Ast.new(), "t.ts", text) is .Err(why) && why.contains("TS2") && !why.contains("TS2578")
+    }
+    assert compile(syntax.Ast.new(), "t.ts", "// @ts-ignore\ntrue++;") is .Err(why) && why.contains("Only a variable or a property can be written to")
+    for text in ["export const z = 1;\n// @ts-ignore\nreturn;", "// @ts-ignore\nreturn;\nexport const z = 1;"] {
+        assert compile(syntax.Ast.new(), "t.ts", text) is .Err(why) && why.contains("cannot `return` outside a function")
+    }
+    for name in ["end", "until", "$$a"] {
+        let text = "declare function f(a: unknown): void;\n// @ts-ignore\nf($name);"
+        assert compile(syntax.Ast.new(), "t.ts", text) is .Err(why) && why.contains("Cannot use the name `$name`")
+        let imported = "declare function f(a: unknown): void;\n// @ts-ignore\nimport { $name } from \"./nowhere\";\nf($name);"
+        assert compile(syntax.Ast.new(), "t.ts", imported) is .Err(why) && why.contains("Cannot use the name `$name`")
+    }
+}
+
 test "`@ts-nocheck` leaves syntax errors alone" {
     assert compile(syntax.Ast.new(), "t.ts", "// @ts-nocheck\nlet b: string = 1;\nlet a = ;") is .Err(why) && why.contains("t.ts:3:9: error TS1109: Expression expected.") && !why.contains("TS2322")
 }

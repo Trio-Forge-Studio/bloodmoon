@@ -436,7 +436,8 @@ As in roblox-ts, a project's problems go to stdout; those of a single file go to
 Luau goes to stdout. In a terminal, problems show with the source line, underlined; anywhere else, one per line.
 `--json` prints them as an array instead. As in roblox-ts, type errors come first, and what
 only roblox-ts refuses shows once there are none. `@ts-ignore` and `@ts-expect-error` hide the errors of a line, as in
-TypeScript, and the Luau follows the types that stand there. `@ts-nocheck` is refused.
+TypeScript, and the Luau follows the types that stand there. A jump with no loop to go to, a write to what is no variable or property, a
+name that Luau cannot read and a `return` outside a function in a file that exports stay refused under them. `@ts-nocheck` is refused.
 
 roblox-ts's warnings show as well, and stop nothing: a call of the runtime library from
 `ReplicatedFirst`, and a transformer that is neither installed nor built in. In `--json` each entry has a `category`, `error` or `warning`.
