@@ -1,0 +1,155 @@
+namespace project
+
+// Where Bloodmoon's own library is found, and what of it goes to a project. Its declarations are in the
+// package `bloodmoon`, beside the program, where TypeScript and editors find them too. Its Luau is inside the
+// program (`packages/library`). It is written beside the runtime library, with the functions that are used and no more.
+
+/// The folder in the one of the runtime library.
+const KIT: str = "bloodmoon"
+
+/// Whether a module's name is in the package `bloodmoon`.
+pub fn is_kit_name(name: str) -> bool { name.starts_with(KIT) && (name.len() == KIT.len() || name.byte(KIT.len()) == '/') }
+
+/// The folder of that package, for a file in it.
+pub fn kit_dir(path: str) -> str {
+    let mark = "/node_modules/$KIT/"
+    let at: Option<u64> = .None
+    let from: u64 = 0
+    while (try path.find_from(mark, from)) is .Ok(found) {
+        at = .Some(found)
+        from = found + 1
+    }
+    if at is .Some(start) { path[0..start + mark.len() - 1].clone() } else { "" }
+}
+
+/// The module that has the Luau of the declarations `name`: its own, or that of the nearest folder above it which has some.
+/// So `maths/spline/catmull-rom` and its like share what is in `maths/spline/init`.
+priv fn with_luau(name: str) -> str {
+    let all = kit.modules()
+    let at = name.clone()
+    while !all.contains(at) {
+        let up = rojo.parent(at)
+        if up == at || up == "." || up == "" { return name.clone() }
+        at = up
+        if all.contains("$at/init") { return "$at/init" }
+    }
+    at
+}
+
+test "declarations without Luau of their own are of the folder above" {
+    assert with_luau("maths/random") == "maths/random" && with_luau("other/thing") == "other/thing" && with_luau("thing") == "thing"
+}
+
+/// Finds the modules of the library among the files of `p`. `dir` is the package's folder.
+pub fn Router.find_kit(mut r: Router, site: Site, p: Program, dir: str) needs { std.sys.Fs } {
+    r.include = site.include.clone()
+    let about = package_json(dir)
+    let version = if about.get_view("version") is .Some(v) && v.as_str() is .Some(s) { s.clone() } else { "" }
+    let why = if r.kind == Kind.Package {
+        "Bloodmoon does not support its own library in a package yet, only in a game or a model."
+    } else if site.options.no_include && !site.options.shares_include {
+        "Bloodmoon writes its own library beside the runtime library, which `--noInclude` turns off."
+    } else if version != kit.VERSION {
+        "The package `bloodmoon` in node_modules has version $version, and this program is ${kit.VERSION}. They have to be the same: install the one that you run."
+    } else {
+        ""
+    }
+    for f in p.ast.files {
+        if !f.path.ends_with(".d.ts") || !rojo.is_under(f.path, dir) { continue }
+        let name = f.path[dir.len() + 1..f.path.len() - ".d.ts".len()].clone()
+        // The folder's own module, whose Luau has to be the folder in Roblox too.
+        name = if name == "index" || name.ends_with("/index") { "${name[0..name.len() - "index".len()]}init" } else { with_luau(name) }
+        r.kit.insert(f.path.clone(), (move name, why.clone()))
+    }
+}
+
+/// Where the Luau of a module goes.
+priv fn kit_path(include: str, module: str, ext: str) -> str { rojo.join(include, "$KIT/$module$ext") }
+
+/// How the file whose Luau is `from` reaches the modules of the library.
+pub fn Router.kit_for(r: Router, from: Source) -> Map<str, lower.KitModule> {
+    let out: Map<str, lower.KitModule> = Map.new()
+    for path in r.kit.keys_view() {
+        let .Some(known) = r.kit.lookup(path) else { continue }
+        let (name, why) = move known
+        let route = if why != "" { lower.Route.Wrong { text: why, whole_file: false } } else {
+            let to = kit_path(r.include, name, r.translator.ext)
+            if r.resolver.place(to) is .Some(place) { r.route(from, r.target_at(to, place), false) } else { lower.Route.Wrong { text: r.no_data(to, false), whole_file: false } }
+        }
+        out.insert(path.clone(), lower.KitModule { name, route })
+    }
+    out
+}
+
+/// The files of the library that builds may write to the folder `include`.
+pub fn kit_files(include: str, ext: str) -> Vec<str> { [kit_path(include, m, ext) for m in kit.modules()] }
+
+/// Notes what the files of `p` use of the library: `anew` has it for each that was lowered. The others use what they did.
+pub fn Held.note_kit(mut held: Held, config: str, p: Program, anew: Map<u64, str>) {
+    // Most projects have nothing of it, and nothing to go through.
+    if !held.takes.contains(config) && !anew.values_view().any({ uses => uses != "" }) { return }
+    let old = held.takes.remove(config) ?? Map.new()
+    let now: Map<str, str> = Map.new()
+    for i in p.order {
+        let path = p.ast.files[i].path.clone()
+        let uses = anew.lookup(i) ?? old.lookup(path) ?? ""
+        if uses != "" { now.insert(move path, move uses) }
+    }
+    if now.len() > 0 { held.takes.insert(config.clone(), move now) }
+}
+
+/// The functions of `module` that the project file at `config` leads to.
+priv fn Held.uses_of(held: Held, config: str, module: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(files) = held.takes.get_view(config) else { return out }
+    for path in files.keys_view() {
+        for one in (files.lookup(path) ?? "").split(" ") {
+            if !one.starts_with("$module.") { continue }
+            let name = one[module.len() + 1..].clone()
+            if !out.contains(name) { out.push(move name) }
+        }
+    }
+    out
+}
+
+/// Writes the library to the folder of the runtime library that `nodes` share, and takes away what nobody uses.
+/// Projects that are built apart can share it as well: what they use stays while their project file is there.
+pub fn put_kit(nodes: Vec<Node>, held: Held) needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    let done: Vec<str> = []
+    for n in nodes {
+        if !n.has_runtime || n.site.options.no_include || n.site.acts_as_package() || done.contains(n.site.include) { continue }
+        done.push(n.site.include.clone())
+        let configs = [m.site.config.path.clone() for m in nodes if m.site.include == n.site.include]
+        if !configs.any({ c => held.takes.contains(c) }) && !rojo.is_dir(rojo.join(n.site.include, KIT)) { continue }
+        for module in kit.modules() { put_module(n.site.include, module, n.site.ext(), configs, held)? }
+    }
+}
+
+priv fn put_module(include: str, module: str, ext: str, configs: Vec<str>, held: Held) needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    let to = kit_path(include, module, ext)
+    let before = text_at(to)
+    let users: Vec<kit.User> = []
+    for c in configs {
+        let names = held.uses_of(c, module)
+        let lacking = kit.lacks(module, names)
+        if lacking != "" { fail Refused { text: "error: `${kit.import_of(module)}` of this Bloodmoon has no function `$lacking`, though the Luau of ${rojo.relative(include, c)} calls it. That is a fault of Bloodmoon: please report it" } }
+        if names.len() > 0 { users.push(kit.User { config: rojo.relative(include, c), names }) }
+    }
+    for u in kit.users_in(before ?? "") {
+        let config = rojo.join(include, u.config)
+        if !configs.contains(config) && rojo.is_file(config) { users.push(u.clone()) }
+    }
+    let other = kit_path(include, module, if ext == ".luau" { ".lua" } else { ".luau" })
+    if text_at(other) is .Some(text) && kit.is_ours(text) { std.sys.Fs.remove(other)? }
+    if users.len() > 0 {
+        put_file(to, std.bytes.of_str(kit.file_of(module, users)))?
+        return
+    }
+    if !(before is .Some(text) && kit.is_ours(text)) { return }
+    std.sys.Fs.remove(to)?
+    let dir = rojo.parent(to)
+    while dir != include && std.sys.Fs.list(dir)?.len() == 0 {
+        std.sys.Fs.remove_tree(dir)?
+        dir = rojo.parent(dir)
+    }
+}

@@ -1,14 +1,14 @@
 # The formatter
 
 `bloodmoon fmt` writes what Prettier 3.10.3 writes, byte for byte, for `.ts`, `.tsx` and `.d.ts`.
-Prettier decides: when the two differ, ours is wrong. It lives in `format/` and reads files with the
-compiler's own parser, `syntax/`.
+Prettier decides: when the two differ, ours is wrong. It lives in `packages/format/src/` and reads files with the
+compiler's own parser, `packages/syntax/src/`.
 
 ## From a file to a file
 
 | Step | Files | In Prettier |
 |---|---|---|
-| Source to the compiler's tree | `syntax/`, with `Ast.keeps_tokens` | |
+| Source to the compiler's tree | `packages/syntax/src/`, with `Ast.keeps_tokens` | |
 | To the tree Prettier's TypeScript parser gives | `convert*.blood`, `tree.blood` | typescript-estree and `parse/postprocess` |
 | Comments, from between the tokens, each given to a node | `comments.blood`, `handle_comments.blood` | `main/comments/attach.js`, `language-js/comments` |
 | To a document | `printer.blood`, `print_*.blood`, `parentheses.blood`, `questions.blood` | `main/ast-to-doc.js`, `language-js/print`, `parentheses`, `utilities` |
@@ -69,7 +69,7 @@ Some files that Prettier formats are an error with a place here, and stay as the
   globs like `!(a)` and `+(a)`.
 - All globs become JavaScript regular expressions, as in the packages, which `regex.blood` runs.
 - The section `format` of `bloodmoon.json` holds what a `.prettierrc.json` can, `overrides` too, and
-  counts before the files of Prettier in the same folder. `settings/` reads that file.
+  counts before the files of Prettier in the same folder. `packages/compiler/src/settings/` reads that file.
 
 Files are formatted on all cores, or on `--cores N`. There is no cache: what has not changed is read,
 formatted and found to be the same.
@@ -90,20 +90,20 @@ several names is written where it is. A file with an error stays, and the others
 ## Checks
 
 ```sh
-node oracle-format/setup.mjs                    # once: Prettier, and its source to read
-node oracle-format/tree.mjs --compare PATH...   # our tree against that of Prettier's parser
-node golden/format.mjs PATH...                  # our output against Prettier's; -v shows the differences
-node golden/format.mjs --with=semi=false PATH...    # the same with options
-node golden/format.mjs --refresh                # rewrite the expected files of golden/format/
-node golden/format-settings.mjs --random=400  # files, options and exit codes against Prettier's
-node oracle-format/characters.mjs               # rewrite format/characters.blood, when the pin moves
+node tests/reference/prettier/setup.mjs                    # once: Prettier, and its source to read
+node tests/reference/prettier/tree.mjs --compare PATH...   # our tree against that of Prettier's parser
+node tests/scripts/format.mjs PATH...                  # our output against Prettier's; -v shows the differences
+node tests/scripts/format.mjs --with=semi=false PATH...    # the same with options
+node tests/scripts/format.mjs --refresh                # rewrite the expected files of tests/fixtures/format/
+node tests/scripts/format-settings.mjs --random=400  # files, options and exit codes against Prettier's
+node tests/reference/prettier/characters.mjs               # rewrite packages/format/src/characters.blood, when the pin moves
 blood test -k format
 ```
 
-Without a path both take the fixtures of `golden/` and the benchmark game. Prettier's own tests are in
-`oracle-format/prettier/tests/format/`. `BLOODMOON` names another program than `./bloodmoon.exe`.
+Without a path both take the fixtures of `tests/fixtures/` and the benchmark game. Prettier's own tests are in
+`tests/reference/prettier/prettier/tests/format/`. `BLOODMOON` names another program than `./bloodmoon.exe`.
 
-`golden/format/NAME.ts` with `NAME.ts.txt` is what `blood test` compares; a first line
+`tests/fixtures/format/NAME.ts` with `NAME.ts.txt` is what `blood test` compares; a first line
 `// with: semi=false,tabWidth=4` gives options. After a refresh, read the diff.
 
 By hand, `bloodmoon fmt --print FILE...` prints the result, `--print-with OPTIONS FILE...` with options,

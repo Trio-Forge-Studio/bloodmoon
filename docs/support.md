@@ -107,7 +107,7 @@ What a pattern takes from a variable has the type its property is known to have 
 What a loop knows about a variable holds after each of its turns, and a function keeps what is
 known about a variable that nothing assigns after it.
 
-Types follow control flow through TypeScript's own flow graph (`check/graph.blood`, `check/flow.blood`):
+Types follow control flow through TypeScript's own flow graph (`packages/compiler/src/check/graph.blood`, `packages/compiler/src/check/flow.blood`):
 loops, `switch` (also over `true` and `typeof`), discriminants, equality, `typeof`, `instanceof`,
 optional chains, conditions kept in a `const` (of an imported name they say nothing, as in TypeScript),
 type predicates, also those a function is without saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
@@ -250,7 +250,7 @@ roblox-ts writes on TypeScript 6.0.3, the last one it can run on. These are the 
   a file's own `Object`, and TS2354 without `esModuleInterop`. `esModuleInterop` keeps its meaning when it is off, by 6.0.3.
 - **Receivers**: a function expression takes the `this` it is expected to have, in its type too. TypeScript 6 and 7 leave it out
   where the body has no `this`; then `make(function (by: string) {})`, where a `(this: Button, by: string) => void` is wanted, would
-  have no `self` in Luau and still be called with `:`. `golden/receivers_wanted.ts` holds it, and its namesake among the declarations.
+  have no `self` in Luau and still be called with `:`. `tests/fixtures/receivers_wanted.ts` holds it, and its namesake among the declarations.
 - **Silent faults**: any other rule of 7 that would give wrong Luau without a word stays as in 5.9.3.
 - **Flamework's guards**: a guard takes every value it took before. Where that can't be, the build says so.
 
@@ -272,17 +272,17 @@ TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon does as it doe
 
 - In projects: `import *` of an `export =` that can be called with `esModuleInterop`, Flamework in projects
   that refer to each other, transformers but Flamework's, `rbxts-transform-debug` and `rbxts-transform-env`,
-  `verbatimModuleSyntax` and the other options `project/options.blood` lists. Of those of `strict`,
+  `verbatimModuleSyntax` and the other options `packages/compiler/src/project/options.blood` lists. Of those of `strict`,
   only `strictNullChecks` cannot be turned off.
 - Properties of functions whose names a constant or a symbol holds (`f[key] = 1`).
-- `{ ...list, 0: x }` and `{ ...list, ...{ 0: x } }`, a number as key beside a spread `Omit<number[], "push">` or the like (`lower/list_keys.blood`).
+- `{ ...list, 0: x }` and `{ ...list, ...{ 0: x } }`, a number as key beside a spread `Omit<number[], "push">` or the like (`packages/compiler/src/lower/list_keys.blood`).
 - Importing from a module declared without a body (`declare module "x";`) and an exported `let` in a namespace written `module A`.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
-  `golden/refused` ends with a comment that says so.
+  `tests/fixtures/refused` ends with a comment that says so.
 
 Every declaration file of `@rbxts/types` and `@rbxts/compiler-types` is read, into the tree
-TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker cannot work out is an error where the
-program writes it, and for a library's, only where the program uses it (`check/type_forms.blood`).
+TypeScript makes of it (`node tests/reference/roblox-ts/tree.mjs --compare`). A type the checker cannot work out is an error where the
+program writes it, and for a library's, only where the program uses it (`packages/compiler/src/check/type_forms.blood`).
 
 roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter of a generator into
 Luau that does not load; Bloodmoon refuses both. It also refuses a tagged template with a text that Luau
@@ -305,12 +305,12 @@ These mistakes of roblox-ts are kept, since the output is defined to be its own:
 
 Not planned: four cases of roblox-ts's own tests (`compiler-transformer-invalidSource/3.tsx` to `6.tsx`)
 hold code that compiles only under `@ts-nocheck`. roblox-ts and Bloodmoon both refuse that comment in a
-project, so Bloodmoon refuses the four with an error at their place, and `golden/conformance.txt` counts them apart.
+project, so Bloodmoon refuses the four with an error at their place, and `tests/fixtures/conformance.txt` counts them apart.
 
 Not planned either: JavaScript in a project with `allowJs`, and `.mts` and `.cts` files, on Linux and macOS. roblox-ts checks the
 JavaScript there by TypeScript's rules for it, takes for example `export const two = 2`, refuses `any`, `var` and `==`, and crashes on
 `exports.a = 1`. Then it copies the file itself over the Luau, and an import of it asks for a module `two.js`, which Rojo does not make. So
-nobody gains by it, and Bloodmoon refuses the project with the name of the file. The cases of `golden/projects/options` whose titles
+nobody gains by it, and Bloodmoon refuses the project with the name of the file. The cases of `tests/fixtures/projects/options` whose titles
 have `missed` say what roblox-ts makes of it.
 
 Anything unsupported is an error with its place in the source, never wrong Luau.
