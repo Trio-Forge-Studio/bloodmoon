@@ -62,9 +62,10 @@
 
 - **A build after an edit could leave old Luau in a file that you did not edit** when a `delete` whose value is kept, `const gone = delete object.key;`, came,
   went or changed and `object.key` was exported below it. With 0.1.0-alpha.10 and before, delete `out/` once after such an edit.
-- **A build after an edit could miss an error, or leave old Luau, in a file that you did not edit** when the edit gave a function a variable of its
-  own with the name of one around it, such as `let x = 0;`, or took that away. With 0.1.0-alpha.10 and before, delete `out/` once after such an
-  edit.
+- **A build after an edit could miss an error in a file that you did not edit, or leave old Luau there that runs wrong**, when several things in the
+  edited file had one name, such as a variable `x` of the file and a parameter or a local variable `x` of a function. An edit that began or ceased
+  to assign the variable in a function, or to declare one of that name there, could go unseen. With 0.1.0-alpha.10 and before, delete `out/` once
+  after such an edit.
 - **With `noUnusedLocals`, a build after an edit could be wrong about a private member that only another file reads**, by `object["name"]`. When
   that file no longer read it, nothing said that it is unused now. And with Flamework, in watch mode or with `"incremental": true`, an edit of the
   class stopped the build with TS6133, though the other file still read it. Delete `out/` once to get out of that with an older version.
