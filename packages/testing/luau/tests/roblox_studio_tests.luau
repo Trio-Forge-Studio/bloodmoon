@@ -1,11 +1,11 @@
 -- Asks the stand-ins what Studio was asked, and holds the answers against Studio's own: `questions.luau` and `more.luau` in
--- `testing/notes/studio/`, and their files in `results/`. A new answer there is tested here without a word more.
+-- `docs/testing/studio/`, and their files in `results/`. A new answer there is tested here without a word more.
 
 local classes = require("../roblox/classes")
 local help = require("./roblox_world")
 
 local own = string.match(host.read("script"), "^(.*)/") or "."
-local NOTES = own .. "/../../notes/studio/"
+local NOTES = own .. "/../../../../docs/testing/studio/"
 local tests = {}
 
 local OUTPUT = "written by the output window"
@@ -253,7 +253,7 @@ tests["a Humanoid dies as in Play mode"] = function()
 	end
 end
 
--- The usual world of a spec. A place that is open in Studio and not playing most likely differs: `testing/notes/differences.md`.
+-- The usual world of a spec. A place that is open in Studio and not playing most likely differs: `docs/testing/differences.md`.
 tests["a Humanoid dies on a server that is a client too"] = function()
 	local w = help.world(false, { is_client = true })
 	local env = w.env

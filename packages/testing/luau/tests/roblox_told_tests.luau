@@ -1,4 +1,4 @@
--- What the files of a project say of its instances: properties, attributes and tags, as `testing/told.blood` writes them.
+-- What the files of a project say of its instances: properties, attributes and tags, as `packages/testing/src/told.blood` writes them.
 
 local help = require("./roblox_world")
 

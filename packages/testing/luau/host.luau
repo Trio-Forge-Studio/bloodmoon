@@ -1,9 +1,9 @@
--- Runs spec files in `bloodmoon-luau`, whose `host` gives files and loads Luau: `machine/src/machine.blood` says what is
+-- Runs spec files in `bloodmoon-luau`, whose `host` gives files and loads Luau: `apps/bloodmoon-luau/src/machine.blood` says what is
 -- in it. This is the only file here that knows it.
 --
 --   bloodmoon-luau host.luau JOB.json
 --
--- The job: { tree = the file with the instances of the game, as `testing/tree.blood` writes it, specs = { Luau files },
+-- The job: { tree = the file with the instances of the game, as `packages/testing/src/tree.blood` writes it, specs = { Luau files },
 -- name = text a test's name must have?, seconds = how long a test may take?, pause = how many real seconds may pass
 -- without a wait?, coverage = { the Luau files whose lines are counted }? }. For each spec it tells lines of JSON: one per
 -- test, then one for the file. At the end comes one for each file of `coverage`, with how often its lines ran. The Luau of

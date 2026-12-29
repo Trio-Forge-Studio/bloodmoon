@@ -48,14 +48,30 @@ TypeScript 7.1.2 says which programs have type errors. Stock roblox-ts, on TypeS
 still writes the expected Luau and `.d.ts` files, where `tests/fixtures/ours.txt` does not say otherwise. `tests/reference/typescript/judge.mjs` asks both.
 5.9.3 only decides for the linter. "TypeScript 7.1" in `docs/architecture.md` says which script asks whom.
 
+## Where things go
+
+`docs/architecture.md` has every folder. What is new goes into one of these, and **nothing new goes to the root**:
+
+| What | Where |
+|---|---|
+| A part of the program | `packages/NAME/src/`, with its unit tests beside it as `FILE_tests.blood` |
+| A test of several packages together, or of a whole build | `apps/bloodmoon/tests/`: `builds/`, `types/` or `luau/` |
+| A program with what has to come out of it | `tests/fixtures/` |
+| A script that tests | `tests/scripts/`, or `tests/fuzz/` when it makes its programs up |
+| Another tool to compare with | `tests/reference/NAME/`, with its own `package.json` and `setup.mjs` |
+| What a script leaves behind | A temporary folder, or one that `.gitignore` names |
+
+A package uses another only when its `package.blood` says so. The way is `syntax`, `library` and `rojo`, then `compiler`, then `format`, `lint`,
+`testing`, `tree`, `docs` and `editor`, then the program: never back. A `check/relate.blood` in a text is the file in `packages/compiler/src/`.
+
 ## Rules
 
 - What JavaScript does decides, and for types TypeScript. Ask them, do not go by what seems right. roblox-ts's code in
   `tests/reference/roblox-ts/roblox-ts/src/TSTransformer` says how it solved a thing, and often why.
 - Never edit an expected file by hand; regenerate it.
 - Never emit Luau that may be wrong. What is not supported yet is a located error.
-- Everything is Blood, except the scripts in `tests/reference/roblox-ts/`, `tests/reference/typescript/` and the like, and in `tests/fixtures/`, that drive the judge,
-  and the extension for VS Code in `apps/vscode/`, which `apps/vscode/CONTRIBUTING.md` tells of.
+- Everything is Blood, except the scripts in `tests/`, that drive the judge, and the extension for VS Code, which
+  `apps/vscode/CONTRIBUTING.md` tells of.
 - Put a feature in files of its own (`packages/compiler/src/check/classes.blood`, `packages/compiler/src/lower/classes.blood`), with one
   line in the shared `match` that calls it. Others are editing the shared files too.
 - Do not reformat, rename or move code outside your area.
@@ -69,21 +85,21 @@ newer). In Git Bash on Windows, if either is missing:
 environment.
 
 ```sh
-blood pkg fetch               # once per machine: the packages of package.lock
-node tests/reference/roblox-ts/setup.mjs         # once per checkout and when the pin moves: stock roblox-ts and its source
-node tests/reference/typescript/setup.mjs       # the same: TypeScript 7.1.2 and 6.0.3, without which nothing can be refreshed
-node tests/scripts/refresh.mjs       # rewrite the expected files, as the judge has them; with NAMEs, only theirs
-node tests/scripts/conformance.mjs   # roblox-ts's own tests, 10 s after the build; fails when a file got worse
-node tests/scripts/public.mjs NAME   # a public project, by both compilers; without NAME all of them, half an hour and more
-node tests/scripts/typescript.mjs NAME   # TypeScript's own tests whose path has NAME, by both compilers; the queue runs all, with --check
-node tests/scripts/run.mjs           # run the fixtures: their Luau must print what JavaScript prints
-node tests/scripts/dealt.mjs EXE     # several cores, with the files dealt to them at random, give what one gives
-node tests/fuzz/forms.mjs TABLE   # every form of a thing against all it may have, by both; `--only TEXT` shows a case
-node tests/scripts/broken.mjs EXE    # programs broken at random: the compiler must always end by itself. With a --dev build it says where not
-node benchmark/check.mjs      # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte
-node packages/docs/copy.mjs          # after a change of a page of apps/site/: the copy that `bloodmoon docs` shows; with --check, whether it is old
-blood test                    # unit tests and golden comparisons
-blood check && blood lint     # before every pull request
+blood pkg fetch                            # once per machine: the packages of package.lock
+node tests/reference/roblox-ts/setup.mjs   # once per checkout and when the pin moves: stock roblox-ts and its source
+node tests/reference/typescript/setup.mjs  # the same: TypeScript 7.1.2 and 6.0.3, without which nothing can be refreshed
+node tests/scripts/refresh.mjs             # rewrite the expected files, as the judge has them; with NAMEs, only theirs
+node tests/scripts/conformance.mjs         # roblox-ts's own tests, 10 s after the build; fails when a file got worse
+node tests/scripts/public.mjs NAME         # a public project, by both compilers; without NAME all of them, half an hour and more
+node tests/scripts/typescript.mjs NAME     # TypeScript's own tests whose path has NAME, by both compilers; the queue runs all, with --check
+node tests/scripts/run.mjs                 # run the fixtures: their Luau must print what JavaScript prints
+node tests/scripts/dealt.mjs EXE           # several cores, with the files dealt to them at random, give what one gives
+node tests/fuzz/forms.mjs TABLE            # every form of a thing against all it may have, by both; `--only TEXT` shows a case
+node tests/scripts/broken.mjs EXE          # programs broken at random: the compiler must always end by itself. With a --dev build it says where not
+node benchmark/check.mjs                   # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte
+node packages/docs/copy.mjs                # after a change of a page of apps/site/: the copy that `bloodmoon docs` shows; with --check, whether it is old
+blood test                                 # unit tests and golden comparisons
+blood check && blood lint                  # before every pull request
 ```
 
 To see where the checker's types or errors differ from TypeScript's, over every fixture or in
@@ -116,7 +132,7 @@ the places that forget it.
   `compile_apart` compiles many small files with one reading of the library. A test may take
   30 seconds at most. (`stand_in()`, `compile(path, text)` and `check.libraries()` are gone; drop
   changes to `check/lib*.blood` when you rebase.)
-- By hand, a fixture needs `./bloodmoon.exe --project oracle tests/fixtures/NAME.ts`.
+- By hand, a fixture needs `./bloodmoon.exe --project tests/reference/roblox-ts tests/fixtures/NAME.ts`.
 
 - `tests/fixtures/pending.txt` lists the fixtures and cases that still come out as the roblox-ts before
   had them. Take a line out when it is right again; `blood test` fails until you do. Only

@@ -107,7 +107,7 @@ blood build -o bloodmoon.exe   # on Windows; elsewhere -o bloodmoon
 ```
 
 Blood can also build for a Linux with musl instead of glibc, which has not been tried with Bloodmoon. musl has no `mallopt`:
-take `heap.blood` out, with its call in `main.blood` and its name in `package.blood`.
+in `apps/bloodmoon`, take `src/heap.blood` out, with its call in `src/main.blood` and its name in `package.blood`.
 
 ## Not supported yet
 
@@ -118,6 +118,16 @@ take `heap.blood` out, with its call in `main.blood` and its name in `package.bl
 
 The full lists: [what works](docs/support.md), [Flamework](docs/flamework.md) and
 [the other transformers](docs/transformers.md).
+
+## In this repository
+
+| Folder | What |
+|---|---|
+| [apps](apps) | The program `bloodmoon`, the website, and the extension for VS Code |
+| [packages](packages) | What the program is made of: compiler, linter, formatter, test runner, language server and more |
+| [tests](tests) | Programs with their expected Luau, and what checks them |
+| [benchmark](benchmark) | The game that the build times are measured with, and the results |
+| [docs](docs) | How it works inside |
 
 ## Contributing
 

@@ -1,5 +1,5 @@
 -- A new, empty Roblox: the globals of one, with its own tree and its own time. Each spec file gets one of these.
--- What is here and what is not: `testing/notes/standins.md`.
+-- What is here and what is not: `docs/testing/standins.md`.
 
 local kind = require("@self/kind")
 local missing = require("@self/missing")

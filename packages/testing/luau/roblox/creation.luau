@@ -1,5 +1,5 @@
 -- What Studio said of every class that `Instance.new` could make: those whose instances have another name than their class,
--- and those it refuses, and how. From `testing/notes/studio/results/more.txt`.
+-- and those it refuses, and how. From `docs/testing/studio/results/more.txt`.
 
 -- By the name of the instance.
 local OTHER: { [string]: string } = {

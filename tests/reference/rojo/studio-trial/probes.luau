@@ -1,5 +1,5 @@
 -- What the plugin relies on in Studio, each asked on its own. Put into witness.luau by the script. Each answers what it found, or
--- fails. The list is that of place/studio/README.md, but for what the edits of the trial show. What they make has no parent, so the
+-- fails. The list is that of packages/rojo/studio/README.md, but for what the edits of the trial show. What they make has no parent, so the
 -- place stays as it is.
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local SerializationService = game:GetService("SerializationService")

@@ -1,4 +1,4 @@
--- What a matcher that fails raises: the shape is in testing/README.md.
+-- What a matcher that fails raises: the shape is in packages/testing/README.md.
 
 -- With a text of its own, a failure reads well where a spec or a Promise writes it with tostring.
 local shape = {

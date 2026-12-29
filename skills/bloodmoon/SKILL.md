@@ -29,18 +29,18 @@ install Bloodmoon unless the person asks.
 ## Build
 
 ```sh
-npx bloodmoon                       # build once: src/ to ./out/
+npx bloodmoon                       # build once: src/ to out/
 npx bloodmoon --json                # the errors as a JSON array
 npx bloodmoon src/shared/moon.ts    # print the Luau of one file, write nothing
 ```
 
 - No output and exit code 0 mean that it worked. With an error, the exit code is
-  1 and `./out/` keeps the last version that built.
+  1 and `out/` keeps the last version that built.
 - Run it after every change to TypeScript, before you say that you are done.
 - `npx bloodmoon -w` builds after each save and never ends. Do not start it to
   check your work. The person often has one running already.
 - Printing the Luau of one file works for files that import only packages. For
-  the others, build and read `./out/`.
+  the others, build and read `out/`.
 
 ## Read errors
 
@@ -122,7 +122,7 @@ describe("a part", () => {
 ```
 
 - Specs run in the terminal, in Roblox's Luau with an imitation of its API.
-  Studio is not needed, and `./out/` is not touched. Specs written for TestEZ run
+  Studio is not needed, and `out/` is not touched. Specs written for TestEZ run
   too.
 - `jest.fn()` returns two values: the mock to check, and the function to pass
   on.
@@ -136,7 +136,7 @@ describe("a part", () => {
   before you start that.
 - What a spec prints is not shown. Use `expect` to look at a value.
 - A test that passes here can still fail in Roblox. Say so when it matters.
-- A build puts the specs into `./out/`, and so into the place, where nothing runs
+- A build puts the specs into `out/`, and so into the place, where nothing runs
   them. To leave them out, add `"globIgnorePaths": ["**/*.spec.luau"]` to
   `default.project.json`. `bloodmoon test` runs them all the same. Up to
   0.1.0-alpha.7, this line makes every spec fail instead.
@@ -148,7 +148,7 @@ npx bloodmoon pack -o game.rbxl             # a place; .rbxm makes a model
 npx bloodmoon sourcemap -o sourcemap.json   # for Luau tools
 ```
 
-Both read `default.project.json` and what is in `./out/`, so build first. They
+Both read `default.project.json` and what is in `out/`, so build first. They
 write what `rojo build` and `rojo sourcemap` write. To sync with Studio, use
 `rojo serve`: `bloodmoon serve` is experimental, and has only been tried with
 test projects.
@@ -162,7 +162,7 @@ lines of TypeScript, from a file or from what is piped to it:
 npx bloodmoon trace error.txt
 ```
 
-Build first: it warns when `./out/` is older than the code. For a version that is
+Build first: it warns when `out/` is older than the code. For a version that is
 published, `npx bloodmoon trace --save lines/v12.json` keeps its lines, and
 `--map lines/v12.json` uses them later.
 
@@ -201,7 +201,7 @@ formatter:
 }
 ```
 
-`default.project.json` is Rojo's. It says where `./out/`, `include/` and the
+`default.project.json` is Rojo's. It says where `out/`, `include/` and the
 packages go in the game. "Could not find Rojo data" means that a folder is
 missing in it. This one has a server, a client, React and Flamework. Leave out
 what the game does not have:
@@ -429,10 +429,10 @@ The pages are those of the installed version. Before 0.1.0-alpha.8 there is no
 
 ## Rules
 
-- Never edit `./out/` or `include/`. The build overwrites them, and removes what
+- Never edit `out/` or `include/`. The build overwrites them, and removes what
   does not come from `src/`. Change the TypeScript, or put Luau files into
   `src/` with a `.d.ts` file beside them.
-- Never run `rbxtsc` and `bloodmoon` into the same `./out/` side by side.
+- Never run `rbxtsc` and `bloodmoon` into the same `out/` side by side.
 - Do not turn off a lint rule, loosen `tsconfig.json` or cast to `any` to get rid
   of an error.
 - Unless asked, do not start `-w` or `serve`, install or update packages, format

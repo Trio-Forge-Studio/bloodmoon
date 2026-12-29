@@ -1,4 +1,4 @@
--- Classes and enums of Roblox: a part of what `place/classes.blood` has, in the same form and by hand picked out, until
+-- Classes and enums of Roblox: a part of what `packages/rojo/src/place/classes.blood` has, in the same form and by hand picked out, until
 -- the command writes the whole of it here. `classes.luau` reads it; its head says how the texts are built.
 --
 -- From rbx-dom 1dc23ee, which is under the MIT license: Copyright (c) 2018-2025 The Rojo Developers.

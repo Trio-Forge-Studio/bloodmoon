@@ -100,7 +100,7 @@ node benchmark/check.mjs --cores 2                 # another number of cores tha
 ```
 
 It compiles the small game, plain and with Flamework 1.3.2, and compares every file Bloodmoon
-writes under `./out/` and `include/` with what stock roblox-ts 3.0.0-dev-d850993 writes from the same
+writes under `out/` and `include/` with what stock roblox-ts 3.0.0-dev-d850993 writes from the same
 project on TypeScript 6.0.3 in the order of types of 7.1.2, byte for byte. Each is built with
 `--cores 1` and with `--cores 4`, as how many Bloodmoon takes by itself depends on the size of the
 program. It times nothing. It exits 0 when all is the same, and otherwise names each file that
@@ -308,7 +308,7 @@ The source is the same, and so is what surrounds it, but for what a stack of you
 
 For each size, variant and compiler, in its own copy of the project:
 
-- **Full build**: `./out/` and `include/` deleted, then a build.
+- **Full build**: `out/` and `include/` deleted, then a build.
 - **No change**: a build right after another.
 - **Leaf edited**: the file the fewest others depend on, among those of every variant, gets a
   constant of its own that changes its Luau but none of its types (`const benchmarkEdit = N`),
@@ -328,7 +328,7 @@ The tables give the median and the range.
 A cold build of each comes first and is not timed.
 
 **A time counts only if the build is complete and right.** After every timed build, its whole
-output (`./out/` and `include/`) is compared, file by file, with the output of its reference for the
+output (`out/` and `include/`) is compared, file by file, with the output of its reference for the
 same source. Only the first line, which names the compiler's version, is left out. The table gives
 the number of identical, different and missing files. A build that fails, or whose output differs
 from its reference in any other way than below, is not given a time: the table says how far it got
@@ -364,7 +364,7 @@ compiler.
 Watch mode (`--watch`) is timed apart, for the compilers that have one: from saving the file to its
 Luau being written. The runner looks at the output with `stat` and reads it only when it changed.
 Reading raises an event in the watched folder. A watcher that waits for a pause between events starts to wait again at each, so anything that keeps
-reading files under `./out/` could hold its rebuild back.
+reading files under `out/` could hold its rebuild back.
 
 It also records the CPU time of each edit and the resident memory of each watcher, both summed over its
 processes: what it holds after 30 idle seconds following its first build, and its peak during each edit,

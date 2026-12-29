@@ -1,4 +1,4 @@
-// node oracle-7/types.mjs --compare oracle-7/loops/tsconfig.json
+// node tests/reference/typescript/types.mjs --compare tests/reference/typescript/loops/tsconfig.json
 // Every way to go over something: loops, spreads, patterns, `yield*`, and what is inferred from them. What
 // library.mjs says of `Iterable` decides these types, so they have to be those of 5.9.3. The last line is all wrong.
 // It ends with 1 all the same: no type differs, but 7.1.2 has another code for one error and another text for a second.

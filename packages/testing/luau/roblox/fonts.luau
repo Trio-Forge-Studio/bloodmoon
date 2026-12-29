@@ -1,5 +1,5 @@
 -- What each item of the old `Enum.Font` is as a `Font`: a family, a weight, and `/` when it is italic. As in
--- `place/migrate.blood`, but for Arial, which Roblox has taken away and shows as Arimo.
+-- `packages/rojo/src/place/migrate.blood`, but for Arial, which Roblox has taken away and shows as Arimo.
 
 local FONTS: { [string]: string } = {
 	AmaticSC = "AmaticSC 400",

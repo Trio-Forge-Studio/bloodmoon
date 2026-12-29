@@ -1,5 +1,5 @@
 -- How long the plugin takes with a large game, and how long Studio would stand still in one piece: `lune run
--- place/studio/tests/speed [SCRIPTS] [KILOBYTES]`. Time in Lune, whose instances are slower or quicker than Studio's: it shows
+-- packages/rojo/studio/tests/speed [SCRIPTS] [KILOBYTES]`. Time in Lune, whose instances are slower or quicker than Studio's: it shows
 -- what the plugin itself costs, and whether something grows faster than the game.
 local link = require("../luau/link")
 local packets = require("./packets")

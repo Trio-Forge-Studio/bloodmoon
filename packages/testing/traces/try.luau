@@ -1,13 +1,13 @@
--- lune run traces/try.luau
+-- lune run packages/testing/traces/try.luau
 --
--- Runs the Luau of `traces/scripts.blood` with stand-ins for what it asks of Roblox: texts are led back as the tests of
--- `traces/names.blood` have it, and the scripts write what they should and no more.
+-- Runs the Luau of `packages/compiler/src/traces/scripts.blood` with stand-ins for what it asks of Roblox: texts are led back as the tests of
+-- `packages/compiler/src/traces/names.blood` have it, and the scripts write what they should and no more.
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local process = require("@lune/process")
 
 -- From the root of the repository.
-local blood = string.gsub(fs.readFile("traces/scripts.blood"), "\r", "")
+local blood = string.gsub(fs.readFile("packages/compiler/src/traces/scripts.blood"), "\r", "")
 local function code(name: string): string
 	return assert(string.match(blood, `pub const {name}: str = r#"(.-)"#\n`), `scripts.blood has no {name}`)
 end
@@ -142,7 +142,7 @@ local function side(is_studio: boolean, players: { string })
 	return s
 end
 
--- As `traces/folder.blood` writes them.
+-- As `packages/compiler/src/traces/folder.blood` writes them.
 local LINES = {
 	instance("1", nil, {
 		{ "ServerScriptService.server.shop", "src/server/shop.ts", 1, 1, "3,1 38,22 60,-23" },
@@ -187,7 +187,7 @@ local PAIRS = {
 	{ "\tServerScriptService.server.shop.spec:41 function buy", "\tsrc/server/shop.spec.ts:7 function buy" },
 	{ "ReplicatedStorage.My Things.a:9: ServerScriptService.server.shop:44: no", "src/a.ts:5: src/server/shop.ts:23: no" },
 	{ "12:01:33.345  ServerScriptService.server.shop:41: no: 3  -  Server - shop:41 \n", "12:01:33.345  src/server/shop.ts:23: no: 3  -  Server - shop.ts:23 \n" },
-	-- As `testing/notes/studio/results` has the errors that pcall caught.
+	-- As `docs/testing/studio/results` has the errors that pcall caught.
 	{ 'TRIAL error false ServerScriptService.server.shop:41: on purpose {"why":"ServerScriptService.server.shop:3: on purpose"}', 'TRIAL error false src/server/shop.ts:23: on purpose {"why":"src/server/shop.ts:1: on purpose"}' },
 	{ "Players.Ann_1.PlayerScripts.TS.main:9: no", "src/client/main.client.ts:2: no" },
 	{ "Players.Ann_1.PlayerGui.menu.open:9: no", "src/gui/open.client.ts:8: no" },

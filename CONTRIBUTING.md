@@ -29,7 +29,7 @@ node tests/reference/roblox-ts/setup.mjs
 
 ## Making a change
 
-- Everything is Blood, except the scripts in `tests/reference/roblox-ts/` and `tests/fixtures/` that drive roblox-ts.
+- Everything is Blood, except the scripts in `tests/`, that drive roblox-ts and TypeScript, the website and the extension for VS Code.
 - Never write Luau that may be wrong. What is not supported yet is an error at its place.
 - Add a fixture of your own, `tests/fixtures/NAME.ts`, and write its expected output with
   `node tests/scripts/refresh.mjs NAME`. Never edit an expected file by hand. Read the diff of the

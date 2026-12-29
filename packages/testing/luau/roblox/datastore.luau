@@ -1,5 +1,5 @@
 -- DataStoreService, with its stores in memory. It keeps to what Roblox's documentation says of them, for there is nothing
--- else to compare with: `testing/notes/standins.md` has the list. Errors begin with Roblox's codes.
+-- else to compare with: `docs/testing/standins.md` has the list. Errors begin with Roblox's codes.
 
 local kind = require("./kind")
 local requests = require("./requests")

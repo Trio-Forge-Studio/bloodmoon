@@ -26,47 +26,70 @@ their own, so they need `--project tests/reference/roblox-ts`.
 `syntax` scans and parses, `check` binds names and checks types, `lower` turns the checked
 tree into a Luau tree, and `luau` names temporaries and prints it.
 
-| Where | What |
+The repository is one workspace of Blood (`workspace.blood`):
+
+```text
+apps/        what people get: the program, its second program for tests, the site, the extension for VS Code
+packages/    what the program is made of, a package of Blood each. Its `package.blood` says what it may use
+tests/       the fixtures, the scripts that run them, and the tools that Bloodmoon is held to
+benchmark/   the benchmark game and its results
+docs/        how all of it works
+release/     what builds and publishes a version
+skills/      what an agent reads about Bloodmoon in a game
+```
+
+Where a text or a comment names a file as `check/relate.blood` or `lower/kit.blood`, it is the one in `packages/compiler/src/`. The first folder is
+also what its functions are called by: `check.`, `lower.`.
+
+| Program | What |
 |---|---|
-| `packages/syntax/src/` | Tokens, comments, the tree and the parser |
-| `packages/compiler/src/library/` | Finds a project's declaration files, the way TypeScript does |
-| `packages/compiler/src/check/` | Symbols, types, flow narrowing and inference |
-| `packages/compiler/src/lower/` | roblox-ts's transformer: expressions, chains, macros, statements |
-| `packages/compiler/src/luau/` | The Luau tree, temporary names and the printer |
-| `packages/compiler/src/dts/` | Writes the declarations of a file (`.d.ts`), as TypeScript does |
-| `packages/compiler/src/project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
-| `packages/library/` | Our own library, `bloodmoon/...`: its Luau, which is inside the program, and its declarations. `docs/library.md` is its design |
-| `packages/rojo/src/paths/` | Rojo project files, and where each file ends up in Roblox |
-| `packages/rojo/src/place/` | What Rojo does: places and models, sourcemaps, serving to Studio. `docs/rojo.md` has the plan and what works |
-| `packages/tree/src/` | `bloodmoon tree`: the types of the instances in a game, from its Rojo project. `docs/rojo.md` says what is in the file |
-| `packages/testing/src/` | `bloodmoon test`, which is still being built: `docs/testing.md` is its design, `packages/testing/README.md` says how the parts meet |
-| `packages/compiler/src/traces/` | `bloodmoon trace`: leads an error of the running game back to its line of TypeScript. And what `--traces` puts into the game to do that there. `docs/traces.md` is the design of both |
-| `packages/compiler/src/flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
-| `packages/compiler/src/debug/` | The same for `rbxts-transform-debug`; see `docs/transformers.md` |
-| `packages/compiler/src/env/` | The same for `rbxts-transform-env`; see `docs/transformers.md` |
-| `apps/bloodmoon-luau/` | A package and a program of its own, `bloodmoon-luau`: Roblox's Luau, which runs the specs of `bloodmoon test`. `apps/bloodmoon-luau/README.md` says why it is apart |
-| `packages/format/src/` | `bloodmoon fmt`: writes TypeScript as Prettier does, from `packages/syntax/src/`'s tree; see `docs/format.md` |
-| `packages/editor/src/` | `bloodmoon lsp`, the language server; see `docs/editor.md`. The extension for VS Code is in `apps/vscode/` |
-| `packages/docs/src/` | `bloodmoon docs`: the pages of `apps/site/`, which `packages/docs/copy.mjs` writes to `packages/docs/src/pages.blood`, what finds things in them, and the reader for a terminal (`packages/docs/src/reader.blood`, drawn by `packages/docs/src/screen.blood`) |
-| `packages/syntax/src/` | What roblox-ts says when it refuses a program |
-| `packages/compiler/src/report/` | Problems for a terminal, one per line, or as JSON |
-| `tests/fixtures/` | What the judge makes of each fixture |
-| `benchmark/stages/` | How long each stage takes, and how that grows |
-| `tests/reference/roblox-ts/` | A project with stock roblox-ts, which `tests/reference/typescript/` runs to write `tests/fixtures/` |
-| `tests/reference/flamework/` | The same with Flamework 1.3.2, for writing `tests/fixtures/flamework/`; see `docs/flamework.md` |
-| `tests/reference/transformers/` | The transformers besides Flamework's, for writing `tests/fixtures/projects/`; see `docs/transformers.md` |
-| `tests/reference/react/` | Stock roblox-ts with the real `@rbxts/react`; `node tests/reference/react/compare.mjs` holds Bloodmoon to it over `tests/fixtures/react/` |
-| `tests/reference/rojo/` | Fetches the released Rojo and rbx-dom, to compare with and to write `tests/fixtures/place/` and `packages/rojo/src/place/classes.blood` |
-| `tests/reference/typescript/` | TypeScript 7.1.2, and stock roblox-ts on TypeScript 6.0.3 with the order of 7.1.2. `judge.mjs` asks both, and every expected file but those of the linter comes from it; see "TypeScript 7.1" below. `DEFAULTS.md` has what a project does not say |
-| `tests/reference/prettier/` | The Prettier `bloodmoon fmt` is held to, with its source and its parser's tree; `node tests/scripts/format.mjs` compares |
-| `release/npm/` | The npm packages, which nothing publishes yet; see `release/npm/README.md` |
+| `apps/bloodmoon/` | The program: `src/main.blood` has its commands, and `tests/` what tests all packages together |
+| `apps/bloodmoon-luau/` | A program of its own: Roblox's Luau, which runs the specs of `bloodmoon test`. It is no member of the workspace, and its `README.md` says why |
+| `apps/site/` | The website |
+| `apps/vscode/` | The extension for VS Code |
+
+| Package | What |
+|---|---|
+| `packages/syntax/` | Tokens, comments, the tree and the parser. `messages.blood` is what roblox-ts says when it refuses a program |
+| `packages/compiler/` | From the tree to the files of a build, see below |
+| `packages/library/` | Our own library, `bloodmoon/...`: its Luau and its declarations. `docs/library.md` is its design |
+| `packages/rojo/` | What Rojo does. `src/paths`: project files, and where each file ends up in Roblox. `src/place`: places and models, sourcemaps, serving to Studio. `studio`: our plugin. `docs/rojo.md` has the plan and what works |
+| `packages/format/` | `bloodmoon fmt`: writes TypeScript as Prettier does, from the tree of `syntax`; see `docs/format.md` |
+| `packages/lint/` | `bloodmoon lint`; see `docs/lint.md` |
+| `packages/testing/` | `bloodmoon test` and `bloodmoon trace`. `docs/testing.md` and `docs/traces.md` are their designs, `packages/testing/README.md` says how the parts meet |
+| `packages/tree/` | `bloodmoon tree`: the types of the instances in a game, from its Rojo project. `docs/rojo.md` says what is in the file |
+| `packages/editor/` | `bloodmoon lsp`, the language server; see `docs/editor.md` |
+| `packages/docs/` | `bloodmoon docs`: the pages of `apps/site/`, which `copy.mjs` writes to `src/pages.blood`, what finds things in them, and the reader for a terminal |
+
+| In `packages/compiler/src/` | What |
+|---|---|
+| `library/` | Finds a project's declaration files, the way TypeScript does |
+| `check/` | Symbols, types, flow narrowing and inference |
+| `lower/` | roblox-ts's transformer: expressions, chains, macros, statements |
+| `luau/` | The Luau tree, temporary names and the printer |
+| `dts/` | Writes the declarations of a file (`.d.ts`), as TypeScript does |
+| `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
+| `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
+| `debug/`, `env/` | The same for `rbxts-transform-debug` and `rbxts-transform-env`; see `docs/transformers.md` |
+| `traces/` | What `--traces` puts into a game, to lead its errors back to lines of TypeScript |
+| `settings/`, `report/` | `bloodmoon.json`, and problems for a terminal, one per line, or as JSON |
+
+| In `tests/` | What |
+|---|---|
+| `fixtures/` | Programs, each beside what has to come out |
+| `scripts/` | What writes the expected files, runs the Luau, and tries other programs |
+| `fuzz/` | Programs made at random or by a table |
+| `reference/roblox-ts/` | A project with stock roblox-ts, which `reference/typescript/` runs to write the fixtures |
+| `reference/typescript/` | TypeScript 7.1.2, and stock roblox-ts on TypeScript 6.0.3 with the order of 7.1.2. `judge.mjs` asks both, and every expected file but those of the linter comes from it; see "TypeScript 7.1" below. `DEFAULTS.md` has what a project does not say |
+| `reference/flamework/`, `transformers/`, `react/` | The same with Flamework 1.3.2, with the other transformers, and with the real `@rbxts/react` |
+| `reference/eslint/`, `prettier/`, `rojo/` | What the linter, the formatter and the part of Rojo are held to |
 
 ### Our own library
 
 `bloodmoon/maths/random` is a file of the package `bloodmoon`, `maths/random.d.ts`, so TypeScript, editors and `packages/compiler/src/project/find.blood`
 find it like any other. Only its declarations are there. The Luau, `packages/library/modules/maths/random.luau`, is in the program: after a change,
 `node packages/library/write.mjs` puts it into `packages/library/src/source_maths_random.blood`, and `node packages/library/run.mjs` runs its tests under Lune. A folder has a module of its
-own: `bloodmoon/maths` is `packages/library/modules/maths/index.d.ts` with `packages/library/modules/maths/init.luau`, and `bloodmoon` itself `kit/index.d.ts` with `kit/init.luau`. Declarations without Luau of their own belong to the folder above:
+own: `bloodmoon/maths` is `packages/library/modules/maths/index.d.ts` with `packages/library/modules/maths/init.luau`, and `bloodmoon` itself `packages/library/modules/index.d.ts` with `init.luau` beside it. Declarations without Luau of their own belong to the folder above:
 `maths/spline/catmull-rom.d.ts` to `maths/spline/init.luau`.
 
 `tests/fixtures/kit/NAME.ts` has the calls as people write them, and `NAME.luau` what becomes of them. `blood test` compares,

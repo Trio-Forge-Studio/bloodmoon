@@ -1,4 +1,4 @@
--- Runs the tests of the plugin: `lune run place/studio/tests/run [TEXT]`, where the names of the tests must have TEXT.
+-- Runs the tests of the plugin: `lune run packages/rojo/studio/tests/run [TEXT]`, where the names of the tests must have TEXT.
 -- Every `*_tests.luau` beside this file gives a table of name -> function, which raises when it fails.
 local fs = require("@lune/fs")
 local process = require("@lune/process")

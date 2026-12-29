@@ -1,5 +1,5 @@
 -- The source of `bloodmoon/maths/random`. It only declares functions, as every module of the library:
--- a game gets those it uses, and those they call. After a change, run `node kit/write.mjs`.
+-- a game gets those it uses, and those they call. After a change, run `node packages/library/write.mjs`.
 
 -- One draw: a whole number from 0 to 4294967295. The generator is sfc32 by Chris Doty-Humphrey,
 -- which is in the public domain.

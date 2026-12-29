@@ -1,5 +1,5 @@
--- Runs the tests of the Luau of `bloodmoon test`: `bloodmoon-luau testing/luau/tests/run.luau [FILE]`, where FILE holds a
--- text that the names of the tests must have. `machine/README.md` says how to build that program.
+-- Runs the tests of the Luau of `bloodmoon test`: `bloodmoon-luau packages/testing/luau/tests/run.luau [FILE]`, where FILE holds a
+-- text that the names of the tests must have. `apps/bloodmoon-luau/README.md` says how to build that program.
 -- Every `*_tests.luau` beside this file gives a table of name -> function, which raises when it fails.
 local only = string.match(host.read("job"), "^%s*(.-)%s*$") :: string
 local here = string.match(host.read("script"), "^(.*)/") or "."
