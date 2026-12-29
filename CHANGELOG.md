@@ -75,6 +75,9 @@
 
 ### Faster
 
+- A long list whose type you wrote down, such as `const all: Enemy[] = [new Bat(), new Wolf(), …]`, takes less time to check when each entry
+  is of a class of its own.
+
 ## 0.1.0-alpha.10
 
 Many places where the game did something else than your TypeScript says are fixed. The lists that Flamework makes from types now have a
