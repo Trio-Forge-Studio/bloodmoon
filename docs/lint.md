@@ -1269,7 +1269,8 @@ build. `node apps/site/check-rules.mjs PROGRAM` lints the examples, and `node pa
    `packages/lint/src/rules.blood` lists the groups and says what is known of a rule. Its `kinds` are the kinds of nodes that the
    function looks at, `kinds: [.Call, .New]`, by the names of `packages/lint/src/kinds.blood`: the rule is asked at no others. Have the
    function look at the kind first, before it asks for anything else. `blood test packages/lint/src/kinds_tests.blood` then finds a
-   kind that you forgot. A rule without `kinds` is asked at every node, which makes each run slower. Its usual level comes from the
+   kind that you forgot. It does not for a rule that leaves quietly without types or a tree of the game: such a rule needs its own test
+   for each kind. A rule without `kinds` is asked at every node, which makes each run slower. Its usual level comes from the
    presets. `packages/lint/src/found.blood` has what it reports with, `packages/lint/src/types.blood` what it can ask of types,
    `packages/lint/src/asked.blood` what the place of an expression asks for, `packages/lint/src/what_waits.blood` what is a promise,
    `packages/lint/src/same_code.blood` whether two expressions are the same, and `Look.learn_names` who declares, reads and

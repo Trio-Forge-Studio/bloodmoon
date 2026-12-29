@@ -18,7 +18,8 @@ pub fn file_alone(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config
     looked_over(a, mut c, file, config, false, mut docs)
 }
 
-/// Which rules look at a node, each by its place among [[Look.rules]] and in the order ESLint asks them. By [[Kind.place]] of the node.
+/// Which rules look at a node, each by its place among [[Look.rules]] and in the order ESLint asks them. By [[Kind.place]] of the node, and the
+/// last entry stands for every place after it: no rule names such a kind.
 priv struct Turns {
     /// Before what stands inside.
     entering: Vec<Vec<u64>>
@@ -30,11 +31,16 @@ priv struct Turns {
 
 /// The turns of the rules that `known` tells of.
 priv fn turns_of(known: Vec<About>) -> Turns {
-    let out = Turns { entering: [[] for _ in 0..KIND_COUNT], narrow: [[] for _ in 0..KIND_COUNT], leaving: [[] for _ in 0..KIND_COUNT] }
+    // One entry past the last kind that a rule names, so that nothing here has to know how many kinds there are.
+    let count: u64 = 1
+    for one in known {
+        for k in one.kinds { count = std.num.max(count, k.place() + 2) }
+    }
+    let out = Turns { entering: [[] for _ in 0..count], narrow: [[] for _ in 0..count], leaving: [[] for _ in 0..count] }
     let order = [i for i in 0..known.len()]
     order.sort_by { x, y => known[x].weight.cmp(known[y].weight) }
     for i in order {
-        let places = if known[i].kinds.len() > 0 { [k.place() for k in known[i].kinds] } else { [k for k in 0..KIND_COUNT] }
+        let places = if known[i].kinds.len() > 0 { [k.place() for k in known[i].kinds] } else { [k for k in 0..count] }
         for k in places {
             if !known[i].late || known[i].twice { out.entering[k].push(i) }
             if known[i].late || known[i].twice { out.leaving[k].push(i) }
@@ -69,7 +75,7 @@ priv fn looked_over(a: syntax.Ast, mut c: check.Checker, file: u64, config: Conf
     let kids: Vec<u32> = []
     while (try left.pop()).ok() is .Some(next) {
         let (id, is_done) = next
-        let kind = Kind.of(a.nodes[id].data).place()
+        let kind = std.num.min(Kind.of(a.nodes[id].data).place(), turns.entering.len() - 1)
         l.leaving = is_done
         for i in if is_done { turns.leaving[kind] } else { turns.entering[kind] } {
             l.at = i
