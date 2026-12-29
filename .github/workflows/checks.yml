@@ -1,6 +1,5 @@
-# A trial, not to be merged: what a kept store of Blood saves a later job on another machine.
-# `seed` builds main as it was some commits ago and keeps what Blood wrote; `use` fetches it and
-# builds main as it is.
+# A trial, not to be merged: the store and objects kept by run 52614864591 (main ten commits before)
+# against a build from nothing, on one machine, and what they may not get wrong.
 name: Checks
 on:
   workflow_dispatch:
@@ -13,13 +12,13 @@ env:
   BLOOD_CPU: x86-64
 
 jobs:
-  seed:
+  compare:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 100
     defaults:
       run:
         shell: bash
@@ -27,67 +26,75 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 12
-      - uses: ./.github/actions/blood
-        with:
-          version: ${{ env.BLOOD }}
-      - run: |
-          git checkout -q HEAD~11
-          git log -1 --oneline
-          blood pkg fetch
-          echo "BLOOD_OBJ_CACHE=$RUNNER_TEMP/blood-objs" >> "$GITHUB_ENV"
-      - run: node tests/reference/roblox-ts/setup.mjs
-      - run: blood check
-      - run: du -sh .blood "$BLOOD_OBJ_CACHE" || true
-      - run: blood test --timeout 60
-      - run: du -sh .blood "$BLOOD_OBJ_CACHE" || true
-      - run: blood build bloodmoon.main -o bloodmoon.exe
-      - run: du -sh .blood .blood/store-main/* "$BLOOD_OBJ_CACHE" "$BLOOD_OBJ_CACHE/object_receipt"
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/blood-objs
-          key: trial-objs-${{ runner.os }}-${{ github.run_id }}
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .blood
-          key: trial-store-${{ runner.os }}-${{ github.run_id }}
-
-  use:
-    needs: seed
-    if: ${{ !cancelled() }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
-        kept: [both, objects]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+          fetch-depth: 14
       - uses: ./.github/actions/blood
         with:
           version: ${{ env.BLOOD }}
       - run: echo "BLOOD_OBJ_CACHE=$RUNNER_TEMP/blood-objs" >> "$GITHUB_ENV"
       - run: node tests/reference/roblox-ts/setup.mjs
-      - name: Fetch the kept objects
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/blood-objs
-          key: trial-objs-${{ runner.os }}-${{ github.run_id }}
+          key: trial-objs-${{ runner.os }}-52614864591
           fail-on-cache-miss: true
-      - name: Fetch the kept store
-        if: matrix.kept == 'both'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .blood
-          key: trial-store-${{ runner.os }}-${{ github.run_id }}
+          key: trial-store-${{ runner.os }}-52614864591
           fail-on-cache-miss: true
-      - run: blood check
-      - run: blood test --timeout 60
-      - run: blood build bloodmoon.main -o bloodmoon.exe
-      - run: du -sh .blood "$BLOOD_OBJ_CACHE"
+      - name: Compare
+        run: |
+          set +e
+          aside=$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")
+          objs=$aside/blood-objs
+          mv .blood "$aside/store0"; mv "$objs" "$aside/objs0"
+          kept() { rm -rf .blood "$objs"; cp -a "$aside/store0" .blood; cp -a "$aside/objs0" "$objs"; }
+          nothing() { rm -rf .blood "$objs"; }
+          count() { ls "$objs" 2>/dev/null | grep -c '\.o$'; }
+          t() {
+            local label=$1; shift; local from=$SECONDS before=$(count)
+            "$@" --self-profile > "$aside/log.$label" 2>&1; local rc=$?
+            echo "== $label: $((SECONDS - from)) s, rc=$rc, new objects $(($(count) - before))"
+            grep -E '^(check|clang|emit) |^profile: wall|^listed|^ok' "$aside/log.$label" | head -8
+          }
+          build() { t "$1" blood build bloodmoon.main -o "$2"; }
+          main=$(git rev-parse HEAD~1)
+          git log -1 --format='main is %h' $main; git log -1 --format='the kept store is of %h' $main~10
+          git checkout -q $main
+
+          kept; build kept10-build "$aside/kept10.exe"
+          kept; t kept10-check blood check; t kept10-test blood test --timeout 60
+          nothing; cp -a "$aside/objs0" "$objs"; build objects10-build "$aside/objects10.exe"
+          git checkout -q $main~9
+          kept; build kept1-build "$aside/kept1.exe"; kept; t kept1-check blood check; t kept1-test blood test --timeout 60
+          git checkout -q $main
+          nothing; build cold-build "$aside/cold.exe"
+          cmp "$aside/kept10.exe" "$aside/cold.exe" && echo "SAME program: kept and cold" || echo "DIFFERENT program: kept and cold"
+          cmp "$aside/objects10.exe" "$aside/cold.exe" && echo "SAME program: objects only and cold" || echo "DIFFERENT program: objects only and cold"
+          nothing; t cold-check blood check; t cold-test blood test --timeout 60
+          nothing; build cold2-build "$aside/cold2.exe"
+          cmp "$aside/cold2.exe" "$aside/cold.exe" && echo "SAME program: two cold builds" || echo "DIFFERENT program: two cold builds"
+
+          if [ "$RUNNER_OS" = Linux ]; then
+            echo "--- a change deep down, with the kept store"
+            kept
+            sed -i 's/if name == "yield" {/if name == "yieldx" {/' packages/syntax/src/keywords.blood; git diff --stat
+            build deep-build "$aside/deep.exe"
+            cmp -s "$aside/deep.exe" "$aside/cold.exe" && echo "FAIL: the change is not in the program" || echo "the program has changed"
+            for p in cold deep; do "$aside/$p.exe" --project tests/reference/roblox-ts tests/fixtures/export_default_generator.ts > "$aside/out.$p" 2>&1; echo "$p compiles the fixture: rc=$? $(head -c 200 "$aside/out.$p")"; done
+            t deep-test blood test -k "word of the language"
+            tail -n 20 "$aside/log.deep-test" | head -5
+            grep -m3 -E 'fail|passed=' "$aside/log.deep-test"
+            git checkout -q -- packages
+            echo 'pub fn zz_wrong() -> u64 { true }' >> packages/syntax/src/keywords.blood
+            t error-check blood check
+            grep -m3 -E 'zz_wrong|mismatch|error' "$aside/log.error-check"
+            git checkout -q -- packages
+            echo "--- damaged: every third object, and the memo of the build"
+            kept
+            n=0; for f in "$objs"/*.o .blood/store-main/k2-objects/*.o; do n=$((n + 1)); [ $((n % 3)) = 0 ] && printf XXXXXXXX | dd of="$f" bs=1 seek=100 conv=notrunc status=none; done
+            f=.blood/store-main/k2-cache/build/memo.pack; printf XXXXXXXX | dd of=$f bs=1 seek=$(($(stat -c %s $f) / 2)) conv=notrunc status=none
+            build damaged-build "$aside/damaged.exe"
+            cmp "$aside/damaged.exe" "$aside/cold.exe" && echo "SAME program: damaged store and cold" || echo "DIFFERENT program: damaged store and cold"
+            tail -n 5 "$aside/log.damaged-build"
+          fi
