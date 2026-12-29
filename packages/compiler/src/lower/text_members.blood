@@ -1,0 +1,114 @@
+namespace lower
+
+// The members of texts that are written in place: those that our types declare for them, and Luau's own, which stand beside
+// them. A text of Luau is a row of bytes, so lengths and places count bytes, and `string.find` is asked without patterns.
+// What is too long to write in place is a function of the runtime library.
+
+/// The method `name` of a text, for the call `id`.
+pub fn Lower.text_member(mut l: Lower, a: syntax.Ast, id: u32, name: str, move text: luau.Expr, mut args: Vec<luau.Expr>) -> luau.Expr {
+    match name {
+        "size" => luau.unary("#", move text)
+        "repeat" => text_call("rep", move text, move args)
+        "toLowerCase" => text_call("lower", move text, move args)
+        "toUpperCase" => text_call("upper", move text, move args)
+        "split" => {
+            // `string.split` is JavaScript's `split` of a text, and takes no count.
+            if args.len() < 2 || args[1] is .Nil { return text_call("split", move text, move args) }
+            l.text_runtime(id, "split", move text, move args)
+        }
+        "trimStart" => text_call("match", move text, [luau.string("^%s*(.*)")])
+        "trimEnd" => trimmed_end(move text)
+        // Not one pattern for both ends: every one that does it takes long over a long row of blanks.
+        "trim" => text_call("match", trimmed_end(move text), [luau.string("^%s*(.*)")])
+        "includes" => {
+            let from = l.text_from(a, id, text, args)
+            luau.binary(text_call("find", move text, [luau.take(mut args[0]), move from, .True]), "~=", .Nil)
+        }
+        "indexOf" => {
+            let from = l.text_from(a, id, text, args)
+            let found = text_call("find", move text, [luau.take(mut args[0]), move from, .True])
+            luau.offset(luau.binary(move found, "or", luau.number(0)), -1)
+        }
+        "charAt" => {
+            let .Some(n) = written_place(a, id, args, 0) else { return l.text_runtime(id, "charAt", move text, move args) }
+            if n < 0 { return luau.string("") }
+            text_call("sub", move text, [luau.number(n + 1), luau.number(n + 1)])
+        }
+        "at" => {
+            let .Some(n) = written_place(a, id, args, 0) else { return l.text_runtime(id, "textAt", move text, move args) }
+            // `^` holds the pattern to where the search begins, so past the end there is nothing.
+            if n >= 0 { return text_call("match", move text, [luau.string("^."), luau.number(n + 1)]) }
+            let long_enough = luau.binary(luau.unary("#", text.clone()), ">=", luau.number(0 - n))
+            let byte = text_call("sub", move text, [luau.number(n), luau.number(n)])
+            .If { cond: Box.new(move long_enough), yes: Box.new(move byte), no: Box.new(.Nil) }
+        }
+        "slice" => l.text_slice(a, id, move text, move args)
+        // Luau's own: `byte`, `find`, `format` and the like.
+        _ => text_call(name, move text, move args)
+    }
+}
+
+/// `string.name(text, ...)`.
+priv fn text_call(name: str, move text: luau.Expr, move args: Vec<luau.Expr>) -> luau.Expr {
+    let all: Vec<luau.Expr> = [move text]
+    all.append_move(move args)
+    luau.lib_call("string", name, move all)
+}
+
+/// The function `name` of the runtime library, with the text first.
+priv fn Lower.text_runtime(mut l: Lower, id: u32, name: str, move text: luau.Expr, move args: Vec<luau.Expr>) -> luau.Expr {
+    let all: Vec<luau.Expr> = [move text]
+    all.append_move(move args)
+    luau.call(l.newer(id, name), move all)
+}
+
+/// `text` without the blanks at its end. The pattern begins at the start of the text, so it is tried once.
+priv fn trimmed_end(move text: luau.Expr) -> luau.Expr {
+    luau.binary(text_call("match", move text, [luau.string("^.*%S")]), "or", luau.string(""))
+}
+
+/// The whole number that the argument `index` of the call `id` is written as, cut off as JavaScript cuts a place.
+priv fn written_place(a: syntax.Ast, id: u32, args: Vec<luau.Expr>, index: u64) -> Option<i64> {
+    let found = luau.literal_value(args[index])
+    if found is .None && a.nodes[id].data is .Call { args: given, .. } && given.len() > index { found = number_in(a, given[index]) }
+    let .Some(n) = found else { return .None }
+    if !(n > 0.0 - ENDLESS && n < ENDLESS) { return .None }
+    .Some(n.to_i64())
+}
+
+/// `text.slice(start, end)`. Places that are written out are worked out here: `string.sub` counts from 1, and from the
+/// end below that, as `slice` does.
+priv fn Lower.text_slice(mut l: Lower, a: syntax.Ast, id: u32, move text: luau.Expr, move args: Vec<luau.Expr>) -> luau.Expr {
+    if args.len() == 0 { return move text }
+    let .Some(start) = written_place(a, id, args, 0) else { return l.text_runtime(id, "textSlice", move text, move args) }
+    let given: Vec<luau.Expr> = [luau.number(if start >= 0 { start + 1 } else { start })]
+    if args.len() > 1 && !(args[1] is .Nil) {
+        let .Some(end) = written_place(a, id, args, 1) else { return l.text_runtime(id, "textSlice", move text, move args) }
+        given.push(luau.number(if end >= 0 { end } else { end - 1 }))
+    }
+    text_call("sub", move text, move given)
+}
+
+/// Where `string.find` begins for `includes` and `indexOf`, counted from 1.
+priv fn Lower.text_from(mut l: Lower, a: syntax.Ast, id: u32, text: luau.Expr, args: Vec<luau.Expr>) -> luau.Expr {
+    if args.len() < 2 || args[1] is .Nil { return luau.number(1) }
+    let .Call { args: given, .. } = a.nodes[id].data else { return luau.number(1) }
+    if written_place(a, id, args, 1) is .Some(n) {
+        if n <= 0 { return luau.number(1) }
+        // Past the end `string.find` gives nothing, also for an empty text, which JavaScript finds at the end.
+        if given.len() > 0 && l.never_empty(a, given[0]) { return luau.number(n + 1) }
+    }
+    let from = args[1].clone()
+    if given.len() > 1 && l.maybe(l.type_of(a, given[1]), .Undefined) { from = luau.binary(move from, "or", luau.number(0)) }
+    luau.offset(luau.lib_call("math", "clamp", [move from, luau.number(0), luau.unary("#", text.clone())]), 1)
+}
+
+/// Whether the text at `node` has at least one byte, by its type.
+priv fn Lower.never_empty(mut l: Lower, a: syntax.Ast, node: u32) -> bool {
+    let parts = l.bounded_parts(l.type_of(a, node))
+    for part in parts {
+        let .StrLit { value, .. } = l.c.t.plain(part) else { return false }
+        if value == "" { return false }
+    }
+    parts.len() > 0
+}
