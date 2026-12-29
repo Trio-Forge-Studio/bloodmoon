@@ -27,6 +27,8 @@
 
 - **The defaults and patterns of a generator's parameters run at the call.** With `function* loot(id = ++rolls)`, `loot()` counted only at the first
   `next()`, without an error and as with roblox-ts, so what had changed until then went into it.
+- `f(yield x)` and `[yield x]` pass on one value. In a generator that a `for...of` goes through, they passed on two: the second was the
+  result of the step before.
 
 #### Lists, maps, sets and texts
 
