@@ -6,6 +6,8 @@
 
 ### New
 
+- A build warns if a package needs another scope in the game and your Rojo project leaves it out, such as `@rbxts-js` for `@rbxts/react`. Until now, the build
+  said nothing and the game waited in Roblox forever. The warning gives the line to add.
 - `bloodmoon/no-server-only` also reports a data store or a memory store that a script of the player opens, as `DataStoreService.GetDataStore("Saves")`
   does. Roblox only lets the server use them.
 
