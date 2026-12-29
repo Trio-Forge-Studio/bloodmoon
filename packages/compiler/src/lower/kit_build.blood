@@ -43,7 +43,7 @@ pub fn Lower.kit_build(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
 }
 
 priv fn Lower.build_value(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, args: Vec<u32>) -> luau.Expr {
-    match l.read_value(a, id, args) {
+    match l.read_build_value(a, id, args) {
         .Ok(read) => {
             // The default is written as it stands.
             if read.written is .Some(node) { return l.expr(a, mut out, node) }
@@ -75,7 +75,7 @@ priv struct Wrong {
     text: str
 }
 
-priv fn Lower.read_value(mut l: Lower, a: syntax.Ast, id: u32, args: Vec<u32>) -> Result<Read, Wrong> {
+priv fn Lower.read_build_value(mut l: Lower, a: syntax.Ast, id: u32, args: Vec<u32>) -> Result<Read, Wrong> {
     let named = "`$BUILD_VALUE` needs the name as a string literal: `$BUILD_VALUE(\"PORT\", 8080)`"
     if args.len() == 0 { return .Err(Wrong { at: id, text: move named }) }
     let .Some(first) = literal(a, args[0]) else { return .Err(Wrong { at: args[0], text: move named }) }
@@ -172,7 +172,7 @@ priv fn Lower.known_call(mut l: Lower, a: syntax.Ast, callee: u32, id: u32, args
     let .Some(sym) = l.c.b.uses.lookup(at) else { return .None }
     let .Some(found) = l.kit.names.lookup(sym) else { return .None }
     if "${found.0.name}.${found.1}" != "init.$BUILD_VALUE" || found.0.route is .Wrong { .. } { return .None }
-    match l.read_value(a, id, args) {
+    match l.read_build_value(a, id, args) {
         .Ok(read) => .Some(read.value.clone())
         .Err(_) => .None
     }
@@ -243,7 +243,7 @@ priv fn Lower.known_name(mut l: Lower, a: syntax.Ast, at: u32, name: str, depth:
 }
 
 /// Whether the condition `id` holds, when a value of the build settles that.
-priv fn Lower.settled(mut l: Lower, a: syntax.Ast, id: u32) -> Option<bool> {
+priv fn Lower.settled_by_build(mut l: Lower, a: syntax.Ast, id: u32) -> Option<bool> {
     if l.place.build.values is .None { return .None }
     let .Some(value) = l.known(a, id, 0) else { return .None }
     if value.1 { .Some(holds(value.0)) } else { .None }
@@ -252,7 +252,7 @@ priv fn Lower.settled(mut l: Lower, a: syntax.Ast, id: u32) -> Option<bool> {
 /// The branch of the `if` at `id` that runs, if any, when a value of the build settles its condition.
 pub fn Lower.settled_if(mut l: Lower, a: syntax.Ast, id: u32) -> Option<Option<u32>> {
     let .If { cond, yes, no } = a.nodes[id].data else { return .None }
-    let .Some(is_true) = l.settled(a, cond) else { return .None }
+    let .Some(is_true) = l.settled_by_build(a, cond) else { return .None }
     .Some(if is_true { .Some(yes) } else { no })
 }
 
@@ -260,5 +260,5 @@ pub fn Lower.settled_if(mut l: Lower, a: syntax.Ast, id: u32) -> Option<Option<u
 pub fn Lower.settled_comparison(mut l: Lower, a: syntax.Ast, id: u32) -> Option<bool> {
     let .Binary { op, .. } = a.nodes[id].data else { return .None }
     if !(op is .Eq | .Ne | .LooseEq | .LooseNe) { return .None }
-    l.settled(a, id)
+    l.settled_by_build(a, id)
 }
