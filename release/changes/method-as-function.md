@@ -1,3 +1,9 @@
+### Before you update
+
+- **A method that is given where a type has a function is now refused**, also by way of a variable or of an instance of a class, and so is a
+  function with a parameter where the type has a method. Give a function, `{ Destroy: () => maid.Destroy() }`, or write a method in the type,
+  `Destroy(): void`.
+
 ### Changed
 
 - **A method that is given where a type has a function is refused, also by way of a variable or of an instance of a class.** With
