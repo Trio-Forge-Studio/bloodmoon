@@ -1,0 +1,78 @@
+namespace place.publish
+
+// What has to be right before anything is sent. Each problem is a sentence that says what to do.
+
+/// The environment variable with the Open Cloud API key. Only whether it is there is asked here: the key is
+/// never kept, printed or written anywhere.
+pub const KEY: str = "BLOODMOON_KEY"
+
+/// The largest place that Roblox takes, in bytes.
+/// https://create.roblox.com/docs/production/publishing/publish-games-and-places
+pub const LARGEST: u64 = 104857600
+
+/// What came of the checks.
+pub struct Checked {
+    /// `.None` when the settings do not say it.
+    pub target: Option<Target> = .None
+    /// `.None` when the project cannot be read.
+    pub plan: Option<Plan> = .None
+    /// Nothing may be sent while there is one.
+    pub problems: Vec<str> = []
+}
+
+/// Runs every check on the project in the folder `dir`, also after one has failed.
+pub fn check(dir: str) -> Checked needs { std.sys.Fs, std.sys.Env } {
+    let out = Checked {}
+    if !rojo.is_dir(dir) {
+        out.problems.push("$dir is no folder: give the folder of your project")
+        return out
+    }
+    let path = rojo.join(dir, rojo.SETTINGS)
+    let is_broken = false
+    try {
+        out.target = .Some(target_of(section(path)?)?)
+    } catch {
+        WrongPublish { way, text, .. } => {
+            let keys = "publish"
+            for key in way { keys.push(".$key") }
+            out.problems.push("$path: $keys: $text")
+        }
+        Unreadable { text } => {
+            out.problems.push(text.clone())
+            is_broken = true
+        }
+    }
+    if !has_key() { out.problems.push("there is no key: set the environment variable $KEY to an Open Cloud API key, which you make at https://create.roblox.com/dashboard/credentials") }
+    // A game without a project file is made from these settings, and would say the same of them again.
+    if is_broken && rojo.is_made(rojo.join(dir, "default.project.json")) { return out }
+    try {
+        let plan = plan_of(dir)?
+        out.problems.append_move(problems_in(plan))
+        out.plan = .Some(move plan)
+    } catch {
+        Unreadable { text } => out.problems.push(text.clone())
+    }
+    out
+}
+
+/// What is wrong with the place itself.
+pub fn problems_in(plan: Plan) -> Vec<str> {
+    let out: Vec<str> = []
+    if !plan.is_place { out.push("the project makes a model and no place: the $$className at the root of its tree should be DataModel") }
+    if plan.scripts.is_empty() { out.push("there is no script in the place: build the project with bloodmoon first, and check that the folders with your code are part of it") }
+    if plan.size > LARGEST { out.push("the place is ${plan.size} bytes, and Roblox takes $LARGEST at most: take large models and unused instances out of the project") }
+    for warning in plan.warnings { out.push("fix this warning first: $warning") }
+    out
+}
+
+priv fn has_key() -> bool needs { std.sys.Env } { std.sys.Env.var(KEY) is .Some(key) && key.trim() != "" }
+
+/// The section `publish` of the settings at `path`.
+priv fn section(path: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { Unreadable } {
+    if !rojo.is_file(path) { return .None }
+    let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Unreadable { text: "$path: cannot read it" } }
+    if text.trim() == "" { return .None }
+    let whole = place.files.parse_json(text) catch { place.Wrong { text: why } => fail Unreadable { text: "$path: $why" } }
+    let .Some(found) = whole.get_view("publish") else { return .None }
+    .Some(found.to_owned())
+}

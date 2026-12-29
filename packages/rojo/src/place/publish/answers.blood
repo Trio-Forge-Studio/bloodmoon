@@ -1,0 +1,65 @@
+namespace place.publish
+
+// What Roblox can answer, and what a person is told of it. All of it is from Roblox's public documentation; no
+// answer was ever seen.
+
+/// What came of a request to Roblox.
+pub struct Answer {
+    /// The status of HTTP, or 0 when no answer came.
+    pub status: u16
+    /// The code of the error in the body, such as `PERMISSION_DENIED`, or that of a task that failed, such as
+    /// `SCRIPT_ERROR`. "" when there is none.
+    pub code: str = ""
+    /// What Roblox says of it. Whoever sends keeps the key out of it.
+    pub message: str = ""
+}
+
+/// Status, code, and what to tell. A code that is not here is told as the first line with its status.
+priv const ANSWERS: [(u16, str, str); 16] = [
+    // Ours: no answer at all.
+    (0, "", "The connection to Roblox broke off, so it is not known whether the publish went through. Look at the version history of the place before you publish again.")
+    // https://create.roblox.com/docs/cloud/reference/features/assets (status 401)
+    // https://create.roblox.com/docs/cloud/auth/api-keys (disabled and expired keys)
+    (401, "", "Roblox does not accept the key in BLOODMOON_KEY. Check that all of it was copied, and at https://create.roblox.com/dashboard/credentials that it is not disabled or expired. A key that was not used for 60 days expires.")
+    // https://create.roblox.com/docs/cloud/reference/errors
+    // https://create.roblox.com/docs/cloud/guides/usage-place-publishing (rights, and keys of groups)
+    (403, "PERMISSION_DENIED", "The key may not publish this place. At https://create.roblox.com/dashboard/credentials, give it the right to publish this game, and if it lists IP addresses, add yours. The key of a group cannot publish: make one for your own account.")
+    (403, "INSUFFICIENT_SCOPE", "The key lacks a right that publishing needs. At https://create.roblox.com/dashboard/credentials, give it the right to publish this game.")
+    (404, "NOT_FOUND", "Roblox finds no such game or place. Check \"universe\" and \"place\" in bloodmoon.json: both numbers are in the address of the place on the Creator Dashboard.")
+    (409, "ABORTED", "Roblox stopped the publish because of a conflict, for example when the place is not part of the game. Check \"universe\" and \"place\" in bloodmoon.json, then publish again.")
+    (400, "INVALID_ARGUMENT", "Roblox did not accept the request. Check \"universe\" and \"place\" in bloodmoon.json, and that the place is not larger than 100 MB.")
+    // https://create.roblox.com/docs/cloud/reference/errors
+    // https://create.roblox.com/docs/cloud/reference/rate-limits
+    // https://create.roblox.com/docs/cloud/reference/features/luau-execution (ten tasks for a place)
+    (429, "RESOURCE_EXHAUSTED", "Too many requests to Roblox. Wait a few minutes, then publish again.")
+    // https://create.roblox.com/docs/cloud/reference/errors
+    (499, "CANCELLED", "The request took too long and was cancelled. Look at the version history of the place, then publish again.")
+    (500, "INTERNAL", "Roblox had an error of its own. Look at the version history of the place, and try again later.")
+    (501, "NOT_IMPLEMENTED", "Roblox does not offer what Bloodmoon asked for. This is a fault in Bloodmoon, or Roblox has changed: update Bloodmoon, or publish from Studio.")
+    (503, "UNAVAILABLE", "Roblox is not available at the moment. Try again later.")
+    // https://create.roblox.com/docs/cloud/reference/features/luau-execution (a task that failed)
+    // https://create.roblox.com/docs/reference/engine/classes/AssetService#SavePlaceAsync (Team Create, the setting)
+    (200, "SCRIPT_ERROR", "The task that Roblox ran for the publish failed. If someone has the place open in Studio with Team Create, Roblox blocks every save: close it there. The settings of the place also have to allow saving it from a script.")
+    (200, "DEADLINE_EXCEEDED", "The task that Roblox ran for the publish took more than five minutes and was stopped. Try again.")
+    (200, "OUTPUT_SIZE_LIMIT_EXCEEDED", "The task that Roblox ran for the publish gave back more than Roblox takes. This is a fault in Bloodmoon: please report it.")
+    (200, "INTERNAL_ERROR", "The task that Roblox ran for the publish failed inside Roblox. Try again later.")
+]
+
+/// Whether Roblox did what it was asked.
+pub fn Answer.is_done(a: Answer) -> bool { a.status >= 200 && a.status < 300 && a.code == "" }
+
+/// What to tell a person of an answer that is not [[Answer.is_done]].
+pub fn Answer.told(a: Answer) -> str {
+    let found: Option<str> = .None
+    for (status, code, text) in ANSWERS {
+        if status != a.status { continue }
+        if code == a.code {
+            found = .Some(text.clone())
+            break
+        }
+        // A task that failed comes with 200, and its code is all that tells it.
+        if found is .None && status != 200 { found = .Some(text.clone()) }
+    }
+    let said = found ?? "Roblox answered with status ${a.status} ${a.code}, which Bloodmoon does not know."
+    if a.message == "" { said } else { "$said\nRoblox said: ${a.message}" }
+}
