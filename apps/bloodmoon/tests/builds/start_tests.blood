@@ -1,0 +1,47 @@
+namespace bloodmoon
+
+const TUTORIAL: str = "tests/fixtures/projects/moon/project"
+
+/// A folder with nothing in it but the packages that `bloodmoon init` tells of.
+priv fn with_packages(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.symlink(project.real_path("tests/reference/roblox-ts/node_modules"), "$dir/node_modules")?
+}
+
+test "what bloodmoon init writes builds, and has nothing for the linter and the formatter" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("init")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${project.real_path(t.path())}/moon game"
+        assert start.run([dir.clone()], own_version()) == 0
+        assert format.main_of(["--check", dir.clone()]) == 0
+        // A second time it changes nothing.
+        let moon = std.sys.Fs.read_text("$dir/src/shared/moon.ts")?
+        std.sys.write_text("$dir/src/shared/moon.ts", "export {};\n")?
+        assert start.run([dir.clone()], own_version()) == 1 && std.sys.Fs.read_text("$dir/src/shared/moon.ts")? == "export {};\n"
+        std.sys.write_text("$dir/src/shared/moon.ts", moon)?
+        // The link to the packages cannot be made on Windows.
+        if std.os.target() is .Windows { return }
+        with_packages(dir)?
+        let held = project.Held {}
+        let said = try { project.build_with(project.command([], dir)?, mut held)?.show(.Plain) } catch { why => why.show(.Plain) }
+        if said != "" { std.sys.Stdio.eprintln(said) }
+        assert said == ""
+        for file in ["out/shared/moon.luau", "out/server/main.server.luau", "include/RuntimeLib.luau"] { assert rojo.is_file("$dir/$file") }
+        assert lint.command(["-p", dir.clone()], .Plain) == 0
+        // It is a place, too, with the script in it.
+        assert place.run(["pack", dir.clone(), "-o", "$dir/game.rbxlx"], own_version()) == 0
+        assert std.sys.Fs.read_text("$dir/game.rbxlx")?.contains("createMoon")
+    }
+}
+
+test "the tutorial has the files that bloodmoon init writes" {
+    provide { std.sys.Host } {
+        let same: Vec<str> = []
+        for file in start.files_of("moon-game", own_version()) {
+            let there = std.sys.Fs.read_text("$TUTORIAL/${file.path}") catch { std.sys.IoError { .. } | std.Malformed { .. } => continue }
+            if there == file.text { same.push(file.path.clone()) }
+        }
+        assert same == ["tsconfig.json", "src/shared/moon.ts", "src/server/main.server.ts"]
+    }
+}

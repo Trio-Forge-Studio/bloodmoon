@@ -1,4 +1,4 @@
-// `in` asks a list for its place as it stands in Luau, where the first is 1.
+// `in` asks a list for its places as JavaScript counts them, from 0.
 const pick = <T>(value: T) => value;
 const pair = pick<[number, string]>([10, "ten"]);
 print("tuple", 0 in pair, 1 in pair, 2 in pair);
