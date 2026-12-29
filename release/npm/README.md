@@ -27,6 +27,10 @@ published to try them. Everything is `"private": true`, which npm refuses to pub
 `--release`. The workflow `packages.yml` does the same for all four systems, and publishes nothing
 either.
 
+`nightly.yml` starts it every night as a release does, when `main` has moved. When the packages do not build, it opens the issue "The
+packages of main do not build" with the step and the commits since the last green night, or adds to it, and closes it once they build
+again. Without a machine for one of the systems it says "not known". By hand: `gh workflow run nightly.yml --ref main`.
+
 ## A release
 
 1. A pull request with the version in `apps/bloodmoon/package.blood`, `apps/bloodmoon/src/main.blood` and `packages/library/src/cut.blood`, and what is new under
