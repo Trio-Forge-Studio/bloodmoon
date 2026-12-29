@@ -4,6 +4,8 @@
 export const SHOWN = "src/shown.ts";
 const PASSES = "src/passes_shown.ts";
 const ASKS = "src/asks_shown.ts";
+/** A project has the library when it has this file. */
+export const LIBRARY = "node_modules/bloodmoon/package.json";
 
 const passes = 'import { shown } from "./shown";\nexport const passes = () => shown(1);\n';
 const asks = 'import { passes } from "./passes_shown";\nconst it = passes();\nexport const asked = it ? 1 : 2;\n';
@@ -257,7 +259,7 @@ const masked = [true, false].flatMap(isWritten => [
 	})),
 ));
 
-// What a body gives tells more of a variable with a written type, and only what is made of that one shows it.
+// What a body gives tells more of a variable with a written type, and only what is made of that one shows it: no function gives it on.
 const between = [
 	["what a variable begins with", "const x: number | string | boolean = own();\nconst y = x;"],
 	["what a list begins with", "const x: number | string | boolean = [0].map(own)[0];\nconst y = x;"],
@@ -268,12 +270,32 @@ const between = [
 	["what a function returns that is written", "const y = ((): ReturnType<typeof own> => own())();"],
 ].map(([title, line]) => ({
 	title: `between two statements, ${title}`,
-	passes,
+	passes: 'import { shown } from "./shown";\nexport const passes = () => shown;\n',
 	asks,
 	texts: ["return 1;", "return 0;", 'return "";', "return true;"].flatMap(body =>
-		["", "print(1); "].flatMap(before => [`function own() { ${before}${body} }`, `const own = () => { ${before}${body} };`].map(own => `${own}\n${line}\nexport const shown = (n: number) => y;\n`)),
+		["", "print(1); "].flatMap(before => {
+			const block = `{ ${before}${body} }`;
+			const within = line.replace(/\bown\(\)/, `(() => ${block})()`).replace(/(?<!typeof )\bown\b/, `() => ${block}`);
+			const all = [`function own() ${block}\n${line}`, `const own = () => ${block};\n${line}`, ...(/\bown\b/.test(within) ? [] : [within])];
+			return all.map(one => `${one}\nexport const shown = y;\n`);
+		}),
 	),
 }));
+
+// What a file takes of Bloodmoon's own library is written beside the runtime library, also when nothing made that file anew.
+const library = {
+	title: "what a file takes from the library",
+	library: true,
+	texts: ["return n;", "print(1); return n;", "print(2); return n;", "const it = n; return it;", 'return "";'].flatMap(body =>
+		["", "dice.integer(1, 6);\n", "dice.shuffle([1, 2]);\n"].flatMap(line =>
+			[passes, `import { stream } from "bloodmoon/maths/random";\n${passes}export const drawn = stream(1).integer(1, 2);\n`].map(second => [
+				`export function shown(n: number) { ${body} }\n`,
+				second,
+				`import { stream } from "bloodmoon/maths/random";\n${asks}export const dice = stream(asked);\n${line}`,
+			]),
+		),
+	),
+};
 
 // A body stands wherever one can, gives one type or another, and the third file asks whether what comes of it holds.
 const HELPERS =
@@ -356,6 +378,7 @@ const privates = MEMBERS.flatMap((one, n) => MEMBERS.slice(n + 1).map(other => [
 const filesOf = kind => ({
 	title: kind.title,
 	needs: kind.needs === true,
+	library: kind.library === true,
 	texts: kind.texts.map(text => {
 		const [first, second, third] = typeof text === "string" ? [text, kind.passes] : text;
 		return new Map([
@@ -366,7 +389,7 @@ const filesOf = kind => ({
 	}),
 });
 /** The kinds, by family. One with several kinds comes up to four times as often. */
-const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, masked, between, places, privates].map(all => all.map(filesOf));
+const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, masked, between, [library], places, privates].map(all => all.map(filesOf));
 
 /**
  * Another text of the kind that `all` has, or one of any kind: what it is, and its files. What private members hang on is asked
@@ -376,7 +399,7 @@ export function another(all, pick, isNew) {
 	const stands = text => [...text].every(([f, t]) => all.get(f) === t);
 	const now = isNew ? undefined : families.flat().find(one => one.texts.some(stands));
 	const isAsked = /"noUnusedLocals"\s*:\s*true/.test(all.get("tsconfig.json") ?? "");
-	const often = families.filter(one => !one[0].needs).flatMap(one => Array(Math.min(one.length, 4)).fill(one));
+	const often = families.filter(one => !one[0].needs && (!one[0].library || all.has(LIBRARY))).flatMap(one => Array(Math.min(one.length, 4)).fill(one));
 	const kind = now ?? pick(pick(isAsked ? often.concat(Array(often.length).fill(families.at(-1))) : often));
 	const text = pick(kind.texts.filter(one => !stands(one)));
 	const files = [...text].filter(([f, t]) => all.get(f) !== t);

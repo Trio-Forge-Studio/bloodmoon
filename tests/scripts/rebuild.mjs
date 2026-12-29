@@ -14,10 +14,11 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { random } from "./random.mjs";
-import { another, SHOWN } from "./shown.mjs";
+import { another, LIBRARY, SHOWN } from "./shown.mjs";
 
 const here = path.join(import.meta.dirname, "../fixtures/projects");
 const oracle = path.join(import.meta.dirname, "../reference/roblox-ts/node_modules");
+const library = path.join(import.meta.dirname, "../../packages/library/modules");
 const flamework = path.join(import.meta.dirname, "../reference/flamework/node_modules/rbxts-transformer-flamework");
 const args = process.argv.slice(2);
 const option = (name, otherwise) => {
@@ -62,6 +63,7 @@ const seed = option("--seed", 1);
 const [given, ...only] = args;
 if (given === undefined) throw new Error("name the compiler to run");
 const exe = path.resolve(given);
+const version = goesByShown ? spawnSync(exe, ["--version"], { encoding: "utf8" }).stdout.split(" ")[0] : "";
 
 /** By project: edits, what they do to either copy, and with which words the build after them comes. */
 const planned = {
@@ -557,6 +559,11 @@ for (const name of only.length > 0 ? only : goesByPlan ? Object.keys(planned) : 
 		if (fs.existsSync(path.join(side, "packages"))) fs.renameSync(path.join(side, "packages"), path.join(side, "node_modules"));
 		for (const f of ["git", "env"]) if (fs.existsSync(path.join(side, `dot-${f}`))) fs.renameSync(path.join(side, `dot-${f}`), path.join(side, `.${f}`));
 		for (const p of ["types", "compiler-types"]) fs.cpSync(path.join(oracle, "@rbxts", p), path.join(side, "node_modules/@rbxts", p), { recursive: true });
+		if (goesByShown) {
+			const put = path.join(side, LIBRARY);
+			fs.cpSync(library, path.dirname(put), { recursive: true, filter: f => fs.statSync(f).isDirectory() || f.endsWith(".d.ts") });
+			fs.writeFileSync(put, JSON.stringify({ name: "bloodmoon", version }));
+		}
 		// Bloodmoon does the transformer's work itself, but asks for its version.
 		if (fs.existsSync(flamework)) fs.cpSync(path.join(flamework, "package.json"), path.join(side, "node_modules/rbxts-transformer-flamework/package.json"));
 	};
