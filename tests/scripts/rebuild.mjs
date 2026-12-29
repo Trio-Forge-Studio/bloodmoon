@@ -193,9 +193,9 @@ function runClean(dir, words) {
 	const all = files(dir);
 	// `noEmit` is for TypeScript alone, whose files stay as they were.
 	const keeps = [...all].some(([f, text]) => /^tsconfig[^/]*\.json$/.test(f) && /"noEmit"\s*:\s*true/.test(text));
-	const settings = all.get("tsconfig.json") ?? "";
+	const settings = all.get("bloodmoon.json") ?? "";
 	// A package gets no runtime library. One from when an edit had made it something else stays.
-	const kind = words.join(" ").match(/--type[ =](\w+)/)?.[1] ?? settings.match(/"rbxts"\s*:\s*\{[^}]*"type"\s*:\s*"(\w+)"/)?.[1];
+	const kind = words.join(" ").match(/--type[ =](\w+)/)?.[1] ?? settings.match(/"build"\s*:\s*\{[^}]*"type"\s*:\s*"(\w+)"/)?.[1];
 	const isPackage = kind ? kind === "package" : /"name"\s*:\s*"@[^"/]+\//.test(all.get("package.json") ?? "");
 	const isRuntime = f => /\/(Promise|RuntimeLib)\.luau?$/.test(f);
 	// Nor does a build write what an edit put beside that library, or to `out` when its output is elsewhere. What is in `src` it reads.

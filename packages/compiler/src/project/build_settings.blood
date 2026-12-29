@@ -1,0 +1,97 @@
+namespace project
+
+// The settings of a build are in the section `build` of `bloodmoon.json`. They were in a section `rbxts` of
+// `tsconfig.json`, which is now refused, with what to write in its place.
+
+/// The settings a build has, which are the names on the command line too.
+const IN_BUILD: [str; 4] = ["type", "rojo", "includePath", "allowCommentDirectives"]
+
+/// What the section `build` says for a project.
+pub struct BuildSettings {
+    /// Each setting and its value, the paths from the folder of the file.
+    pub own: Vec<(str, std.json.Value)> = []
+    /// The `bloodmoon.json` they are from, or "" when there is none.
+    pub file: str = ""
+    /// Why that file cannot be used, or "". Only a build stops for it: the linter and the editor say it themselves.
+    pub wrong: str = ""
+}
+
+/// The settings of the project in the folder `home`, from the nearest `bloodmoon.json`.
+pub fn build_settings(home: str) -> BuildSettings needs { std.sys.Fs } {
+    let out = BuildSettings {}
+    try {
+        let told = settings.find(home)?
+        out.file = told.path.clone()
+        out.own = build_section(told)?
+    } catch { settings.Bad { text } => { out.wrong = text.clone() } }
+    out
+}
+
+priv fn build_section(told: settings.Settings) -> Vec<(str, std.json.Value)> fails { settings.Bad } {
+    let out: Vec<(str, std.json.Value)> = []
+    let .Some(section) = told.section("build") else { return out }
+    for (name, held) in settings.entries(section) {
+        let value = held.clone()
+        let at: Vec<str> = ["build", name.clone()]
+        if name == "rojo" || name == "includePath" {
+            let .Some(path) = held.as_str() else { fail told.wrong_value(at, 0, "\"$name\" must be a string") }
+            // An empty one stands for none.
+            if path != "" { value = .Str(rojo.join(told.dir, path)) }
+        } else if name == "type" {
+            if !one_of(["game", "model", "package"], held.as_str() ?? "") { fail told.wrong_value(at, 0, "\"type\" must be \"game\", \"model\", or \"package\"") }
+        } else if name == "allowCommentDirectives" {
+            if !held.is_bool() { fail told.wrong_value(at, 0, "\"$name\" must be a boolean") }
+        } else if gone(name) != "" {
+            fail told.wrong_key(at, "There is no option \"$name\" any more. ${gone(name)}")
+        } else {
+            fail told.wrong_key(at, "\"build\" has no setting \"$name\"")
+        }
+        out.push((name.clone(), move value))
+    }
+    out
+}
+
+/// Refuses a `bloodmoon.json` that cannot be used.
+pub fn Config.refuse_wrong_settings(c: Config) fails { Refused } {
+    if c.build.wrong != "" { fail Refused { text: c.build.wrong.clone() } }
+}
+
+/// Refuses a `tsconfig.json` with a section `rbxts`, or one that extends such a file. Each setting is told of at its
+/// place, with what to write where. Whoever reads a project asks this, so that no setting is passed over in silence.
+pub fn Config.refuse_old_settings(c: Config) needs { std.sys.Fs } fails { Refused } {
+    if c.old.len() == 0 { return }
+    let to = if c.build.file != "" { c.build.file.clone() } else { rojo.join(c.dir, settings.FILE) }
+    let wrong = Problems {}
+    for path in c.old { say_moved(mut wrong, path, to)? }
+    wrong.settle()?
+}
+
+/// Says where the settings of `rbxts` in the file at `path` belong, which is the file `to`.
+priv fn say_moved(mut wrong: Problems, path: str, to: str) needs { std.sys.Fs } fails { Refused } {
+    let t = read_tree(path)?
+    let v = t.value()?
+    let .Some((key, section)) = t.member(t.root, "rbxts") else { return }
+    let from = rojo.parent(path)
+    let entries: Vec<(str, std.json.Value)> = if v.get_view("rbxts") is .Some(given) { settings.entries(given) } else { [] }
+    if entries.len() == 0 {
+        wrong.at_value(t, key, syntax.OWN, "\"rbxts\" is not read any more: take it out. The settings of a build are in the section \"build\" of ${rojo.relative(from, to)}.")
+    }
+    for (name, held) in entries {
+        let at = if t.member(section, name) is .Some(found) { found.0 } else { key }
+        wrong.at_value(t, at, syntax.OWN, instead(name, held, from, to))
+    }
+}
+
+/// What to do about the setting `name` of `rbxts`, whose value in a file of the folder `from` is `held`.
+priv fn instead(name: str, held: std.json.Value, from: str, to: str) -> str {
+    if gone(name) != "" { return "There is no option \"$name\" any more. ${gone(name)}" }
+    if !one_of(IN_BUILD, name) { return "Bloodmoon never read \"$name\" here: take it out." }
+    let value = held.encode()
+    if (name == "rojo" || name == "includePath") && held.as_str() is .Some(path) {
+        if path == "" { return "\"$name\" says nothing here: take it out." }
+        // It starts from the folder of the file that it is written in.
+        let there = rojo.relative(rojo.parent(to), rojo.join(from, path))
+        value = std.json.encode(if there == "" { "." } else { there })
+    }
+    "\"rbxts\" is not read any more. Write \"$name\": $value in the section \"build\" of ${rojo.relative(from, to)}, and take it out here."
+}

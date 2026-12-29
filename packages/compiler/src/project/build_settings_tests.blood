@@ -1,0 +1,120 @@
+namespace project
+
+priv fn put_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(rojo.parent(path))?
+    std.sys.write_text(path, text)?
+}
+
+/// A project in `/p/game` whose `tsconfig.json` has `more` after its list of files.
+priv fn lay_settings(more: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_text("/p/game/src/a.ts", "export {};\n")?
+    put_text("/p/game/tsconfig.json", "{\n  \"include\": [\"src\"]$more\n}\n")?
+}
+
+/// What the settings of `/p/game` are refused with, or "".
+priv fn settings_refusal() -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let c = load("/p/game/tsconfig.json")?
+    try {
+        c.refuse_wrong_settings()?
+        c.refuse_old_settings()?
+        ""
+    } catch { refused => refused.show(.Plain) }
+}
+
+test "the settings of a build are read from the nearest bloodmoon.json, their paths from its folder" {
+    provide { std.sys.MemFs } {
+        lay_settings("")?
+        let c = load("/p/game/tsconfig.json")?
+        assert c.build.own.len() == 0 && c.build.file == "" && c.build.wrong == "" && !c.has_rojo()
+        put_text("/p/bloodmoon.json", "// all of them\n{ \"build\": { \"type\": \"model\", \"rojo\": \"a.project.json\", \"includePath\": \"\", \"allowCommentDirectives\": true } }")?
+        let above = load("/p/game/tsconfig.json")?
+        assert above.build.file == "/p/bloodmoon.json" && above.has_rojo()
+        let o = options_of(above.build.own, [])?
+        assert o.kind == .Some(Kind.Model) && o.rojo == "/p/a.project.json" && o.include_path == "" && o.comment_directives
+        // What the command line says goes first.
+        let given: Vec<(str, std.json.Value)> = [("type", .Str("package")), ("allowCommentDirectives", .Bool(false))]
+        let over = options_of(above.build.own, given)?
+        assert over.kind == .Some(Kind.Package) && !over.comment_directives && over.rojo == "/p/a.project.json"
+        put_text("/p/game/bloodmoon.json", "{ \"lint\": {} }")?
+        let near = load("/p/game/tsconfig.json")?
+        assert near.build.own.len() == 0 && near.build.file == "/p/game/bloodmoon.json"
+    }
+}
+
+test "a project file that stands for another one reads the bloodmoon.json of that one" {
+    provide { std.sys.MemFs } {
+        lay_settings("")?
+        put_text("/p/game/bloodmoon.json", "{ \"build\": { \"type\": \"model\" } }")?
+        put_text("/p/game/node_modules/.cache/x/tsconfig.json", "{ \"extends\": \"../../../tsconfig.json\", \"$STANDS_FOR\": \"/p/game\" }")?
+        let c = load("/p/game/node_modules/.cache/x/tsconfig.json")?
+        assert c.build.file == "/p/game/bloodmoon.json" && c.build.own.len() == 1
+    }
+}
+
+test "a setting that cannot be is refused at its place, and the project is still read" {
+    provide { std.sys.MemFs } {
+        lay_settings("")?
+        for (given, said) in [
+            ("\"type\": \"app\"", "22: error: \"type\" must be \"game\", \"model\", or \"package\""),
+            ("\"rojo\": 1", "22: error: \"rojo\" must be a string"),
+            ("\"includePath\": []", "29: error: \"includePath\" must be a string"),
+            ("\"allowCommentDirectives\": \"yes\"", "40: error: \"allowCommentDirectives\" must be a boolean"),
+            ("\"verbose\": true", "14: error: \"build\" has no setting \"verbose\""),
+        ] {
+            put_text("/p/game/bloodmoon.json", "{ \"build\": { $given } }")?
+            assert settings_refusal()? == "/p/game/bloodmoon.json:1:$said"
+        }
+        put_text("/p/game/bloodmoon.json", "{ \"build\": { \"luau\": true } }")?
+        assert settings_refusal()?.ends_with("There is no option \"luau\" any more. ${gone("luau")}")
+        put_text("/p/game/bloodmoon.json", "{ \"rbxts\": {} }")?
+        assert settings_refusal()?.ends_with("unknown section \"rbxts\". Its settings belong in \"build\"")
+        put_text("/p/game/bloodmoon.json", "{")?
+        assert settings_refusal()?.starts_with("/p/game/bloodmoon.json:1:2: error: ")
+    }
+}
+
+test "a section rbxts is refused, with what to write where for each setting in it" {
+    provide { std.sys.MemFs } {
+        lay_settings(",\n  \"rbxts\": {\n    \"type\": \"model\",\n    \"rojo\": \"places/a.project.json\",\n    \"luau\": false,\n    \"verbose\": true\n  }")?
+        let why = settings_refusal()?
+        let at = "/p/game/tsconfig.json"
+        let moved = "error bloodmoon: \"rbxts\" is not read any more. Write"
+        let into = "in the section \"build\" of bloodmoon.json, and take it out here."
+        assert why == "$at:4:5: $moved \"type\": \"model\" $into\n$at:5:5: $moved \"rojo\": \"places/a.project.json\" $into\n$at:6:5: error bloodmoon: There is no option \"luau\" any more. ${gone("luau")}\n$at:7:5: error bloodmoon: Bloodmoon never read \"verbose\" here: take it out."
+        lay_settings(",\n  \"rbxts\": {}")?
+        assert settings_refusal()? == "$at:3:3: error bloodmoon: \"rbxts\" is not read any more: take it out. The settings of a build are in the section \"build\" of bloodmoon.json."
+    }
+}
+
+test "a section rbxts in a file that is extended counts too, and its paths are told from where they go" {
+    provide { std.sys.MemFs } {
+        put_text("/p/base.json", "{ \"rbxts\": { \"includePath\": \"lib\" } }")?
+        lay_settings(",\n  \"extends\": \"../base.json\"")?
+        assert settings_refusal()? == "/p/base.json:1:14: error bloodmoon: \"rbxts\" is not read any more. Write \"includePath\": \"../lib\" in the section \"build\" of game/bloodmoon.json, and take it out here."
+        // Where there is a bloodmoon.json already, it goes there.
+        put_text("/p/bloodmoon.json", "{}")?
+        assert settings_refusal()? == "/p/base.json:1:14: error bloodmoon: \"rbxts\" is not read any more. Write \"includePath\": \"lib\" in the section \"build\" of bloodmoon.json, and take it out here."
+    }
+}
+
+test "a change of bloodmoon.json, and one that comes, is seen as one of tsconfig.json is" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_game()?
+        put_text("/work/game/lib.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"lib\" }, \"TS\": { \"$$path\": \"out\" } } } }")?
+        let held = Held { given: .Some(syntax.Ast.new()), is_kept: true }
+        let args: Vec<str> = ["-p", "/work/game"]
+        let built = watched_build(args, "/work", .Plain, mut held)
+        assert built.1 == 0
+        let news = News {}
+        assert !look(mut built.0, true, mut news)
+        put_text("/work/game/bloodmoon.json", "{ \"build\": { \"includePath\": \"lib\", \"rojo\": \"lib.project.json\" } }")?
+        assert look(mut built.0, true, mut news)
+        let after = watched_build(args, "/work", .Plain, mut held)
+        assert after.1 == 0 && std.sys.Fs.exists("/work/game/lib")?
+        assert !look(mut after.0, true, mut news)
+        put_text("/work/game/bloodmoon.json", "{ \"build\": { \"type\": \"app\" } }")?
+        assert look(mut after.0, true, mut news)
+        let broken = watched_build(args, "/work", .Plain, mut held)
+        assert broken.1 == 1
+    }
+}

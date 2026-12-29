@@ -303,14 +303,38 @@ const empty = (dir, config, top, hides) => {
 };
 
 /// Runs a compiler on a project, and keeps what it writes in `dir/.NAME`.
+/// Bloodmoon reads the settings of a build from `bloodmoon.json`, not from `rbxts` in `tsconfig.json`, so for its builds
+/// they move there. The old name changes, so that every line stays where it was. Gives what puts them back.
+const moveSettings = (command, dir) => {
+	const before = new Map();
+	const configs = command === byStockCli ? [] : fs.globSync("**/tsconfig*.json", { cwd: dir, exclude: f => path.basename(f) === "node_modules" });
+	for (const file of configs.map(f => path.join(dir, f))) {
+		const text = fs.readFileSync(file, "utf8");
+		const old = ts.parseConfigFileTextToJson(file, text).config?.rbxts;
+		if (old === undefined) continue;
+		const settings = path.join(path.dirname(file), "bloodmoon.json");
+		if (!before.has(settings)) before.set(settings, fs.existsSync(settings) ? fs.readFileSync(settings, "utf8") : undefined);
+		const own = fs.existsSync(settings) ? ts.parseConfigFileTextToJson(settings, fs.readFileSync(settings, "utf8")).config : {};
+		const kept = Object.entries(old).filter(([name]) => ["type", "rojo", "includePath", "allowCommentDirectives"].includes(name));
+		fs.writeFileSync(settings, JSON.stringify({ ...own, build: { ...own.build, ...Object.fromEntries(kept) } }));
+		before.set(file, text);
+		fs.writeFileSync(file, text.replace(/"rbxts"(?=\s*:)/, '"rbxts, moved"'));
+	}
+	return () => {
+		for (const [file, text] of before) text === undefined ? fs.rmSync(file) : fs.writeFileSync(file, text);
+	};
+};
+
 const compile = (name, command, dir, config, top, hides, more = {}) => {
 	const kept = path.join(dir, `.${name}`);
 	const outs = [config.outDir, "include"].map(o => path.join(dir, o));
 	fs.rmSync(kept, { recursive: true, force: true });
 	empty(dir, config, top, hides);
+	const undo = moveSettings(command, dir);
 	const start = Date.now();
 	const done = spawnSync(command[0], [...command.slice(1), "-p", path.join(dir, config.name)], { cwd: top, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28, env: { ...process.env, ...more } });
 	const took = Date.now() - start;
+	undo();
 	const noted = infos(dir).length > 0;
 	fs.mkdirSync(kept, { recursive: true });
 	for (const o of outs) if (fs.existsSync(o)) fs.renameSync(o, path.join(kept, path.basename(o)));
@@ -377,7 +401,9 @@ const rebuild = (command, dir, config, top, hides, like) => {
 	const outs = [config.outDir, "include"];
 	const added = path.join(dir, ".bloodmoon.new");
 	const build = () => {
+		const back = moveSettings(command, dir);
 		const done = spawnSync(command[0], [...command.slice(1), "-p", path.join(dir, config.name)], { cwd: top, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
+		back();
 		if (done.error) return { broke: true, said: `breaks off: ${done.error.code}`, files: new Map() };
 		return leaves(done.status === 0, `${done.stdout ?? ""}\n${done.stderr ?? ""}`, dir, config, top, hides);
 	};
@@ -456,6 +482,7 @@ const watched = async (command, dir, config, top, hides, steps) => {
 	const [nothing, edit, retyped] = [steps[0].wanted, steps.find(s => s.file), steps.find(s => s.type)];
 	const found = [];
 	empty(dir, config, top, hides);
+	const back = moveSettings(command, dir);
 	const child = spawn(command[0], [...command.slice(1), "-w", "-p", path.join(dir, config.name)], { cwd: top });
 	let said = "";
 	let over = false;
@@ -501,6 +528,7 @@ const watched = async (command, dir, config, top, hides, steps) => {
 		clearTimeout(late);
 		for (const from of [child.stdout, child.stderr]) from.destroy();
 		for (const [f, text] of kept) fs.writeFileSync(f, text);
+		back();
 		empty(dir, config, top, hides);
 	}
 	return found;

@@ -221,11 +221,12 @@ The code is then in `src/` and the Luau in `out/`. What the file says itself cou
 over it, such as `"compilerOptions": { "outDir": "build" }`. A file that says all the
 options itself is just as good; when one is missing, the build stops and names it.
 
-`bloodmoon.json` beside it is optional, and has sections for the linter and the
-formatter:
+`bloodmoon.json` beside it is optional, and has sections for the build, the linter
+and the formatter:
 
 ```json
 {
+  "build": { "type": "game", "rojo": "default.project.json" },
   "lint": {
     "rules": { "prefer-const": "off", "@typescript-eslint/no-unused-vars": "warn" },
     "ignores": ["src/generated"]
@@ -233,6 +234,9 @@ formatter:
   "format": { "useTabs": true, "printWidth": 100 }
 }
 ```
+
+The paths in `build` start from the folder of `bloodmoon.json`, and the command line goes before it. A section
+`rbxts` in `tsconfig.json`, as roblox-ts has it, is an error that says for each setting what to write.
 
 `default.project.json` is Rojo's. It says where `out/`, `include/` and the
 packages go in the game. "Could not find Rojo data" means that a folder is

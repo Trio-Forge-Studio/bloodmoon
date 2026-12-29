@@ -22,7 +22,7 @@ that assignments next to it declare, as `f.count = 0`, also under a constant key
 text, a number, a member of an enum or a `unique symbol`. As with roblox-ts, that stops when it runs: Luau cannot index a function.
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, also of what a package exports, `paths`,
-`rootDirs` and `rbxts`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps) and by the
+`rootDirs`, the settings of `build` in `bloodmoon.json`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps) and by the
 bare name of a folder of `typeRoots` (`"react"` for `"@rbxts/react"`), what a package has under `typesVersions`: the
 types for TypeScript 7.1.2, and the path that the Luau imports as roblox-ts finds it on 6.0.3 (but not a `.d.mts` file there: roblox-ts then
 imports `x.d.mts`, which no Luau module is called; nor sources for one of the two only), Rojo project
@@ -365,9 +365,11 @@ A build warns when a package that the code imports, or one that it needs itself,
 project covers that scope: `@rbxts/react` without `@rbxts-js`. In Roblox it would wait for that folder forever. Nothing is said of a project that is built as a package:
 who uses it has the Rojo project.
 
-It takes these options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
+It takes these options of `rbxtsc`, on the command line or in the section `build` of `bloodmoon.json`, not in `rbxts` of `tsconfig.json`:
 `--type`, `--rojo`, `-i`/`--includePath`, `--verbose` and `--allowCommentDirectives`. The others are refused, with what to do
-about each (`packages/compiler/src/project/old_settings.blood`). As in roblox-ts, `--verbose` is taken on the command line only. A file that
+about each (`packages/compiler/src/project/old_settings.blood`). As in roblox-ts, `--verbose` is taken on the command line only. A section
+`rbxts` of `tsconfig.json`, or of one that it extends, is an error that says for each setting what to write in `bloodmoon.json`
+(`packages/compiler/src/project/build_settings.blood`). The nearest `bloodmoon.json` counts, and its paths start from its folder. A file that
 would not change is never written again.
 
 `--traces`, also with `-w`, adds the folder `traces` to the first output folder that the Rojo project puts into
