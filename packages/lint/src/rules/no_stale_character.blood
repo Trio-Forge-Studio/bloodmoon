@@ -27,10 +27,11 @@ priv struct Keeping {
 /// `bloodmoon/no-stale-character`: a constant at the top of a file that holds the character of a player, or something in it, and
 /// is still used after the first respawn. By then the player has another character.
 ///
-/// Only where the file is known to run once: what is in `StarterCharacterScripts`, `StarterGui` or `StarterPack` runs again.
+/// Only where the file is known to run once: what is in `StarterCharacterScripts`, `StarterGui` or `StarterPack` runs again. A spec is no part of the
+/// game, and what it does with the constant of a module does not count.
 priv fn no_stale_character(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
     let .Decl { name, init: .Some(init), .. } = a.nodes[id].data else { return }
-    if !stands_at_top(a, id) || !runs_once(l.home) { return }
+    if !stands_at_top(a, id) || !runs_once(l.home) || is_spec(a.files[l.file].path) { return }
     let .Some((own, player, is_part)) = character_in(a, mut c, name, init) else { return }
     let sym = c.b.of[own]
     if sym == check.NO_SYM || c.b.syms[sym].assigned { return }
@@ -148,7 +149,7 @@ priv fn Keeping.grow(mut k: Keeping, a: syntax.Ast, c: check.Checker) {
     loop {
         let before = k.syms.len()
         for f in a.files {
-            if f.origin != syntax.Origin.Module { continue }
+            if f.origin != syntax.Origin.Module || is_spec(f.path) { continue }
             let .File(stmts) = a.nodes[f.root].data else { continue }
             for s in stmts {
                 let .Var { decls, .. } = a.nodes[s].data else { continue }
@@ -167,7 +168,7 @@ priv fn Keeping.grow(mut k: Keeping, a: syntax.Ast, c: check.Checker) {
 /// Whether anything uses one of the names once the files have run.
 priv fn Keeping.is_used_later(mut k: Keeping, a: syntax.Ast, c: check.Checker) -> bool {
     for f in a.files {
-        if f.origin != syntax.Origin.Module { continue }
+        if f.origin != syntax.Origin.Module || is_spec(f.path) { continue }
         let follows: Option<bool> = .None
         for id in f.first..f.root {
             if !(a.nodes[id].data is .Ident(_)) || !k.syms.contains(c.b.of[id]) || only_names(a, id) { continue }
@@ -246,7 +247,7 @@ priv fn Keeping.called_soon(mut k: Keeping, a: syntax.Ast, c: check.Checker, fun
     k.asked.push(func)
     let is_run = false
     for f in a.files {
-        if f.origin != syntax.Origin.Module { continue }
+        if f.origin != syntax.Origin.Module || is_spec(f.path) { continue }
         for id in f.first..f.root {
             if c.b.of[id] != sym || !(a.nodes[id].data is .Ident(_)) || id == name || only_names(a, id) { continue }
             let user = around(a, id)
