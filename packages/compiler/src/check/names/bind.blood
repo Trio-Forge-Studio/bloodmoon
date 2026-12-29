@@ -189,17 +189,22 @@ pub struct Scope {
     pub own: Set<str> = Set.new()
 }
 
-/// Type names the checker knows without a declaration.
-const INTRINSIC: [str; 13] = [
-    "any", "unknown", "never", "undefined", "void", "string", "number", "bigint", "boolean", "object", "symbol", "defined",
-    "NonNullable"
-]
-
+/// Whether `name` is a type the checker knows without a declaration. By the first letter: every type name in the
+/// program and its packages is asked about, and most begin with a capital.
 pub fn is_intrinsic(name: str) -> bool {
-    for i in INTRINSIC {
-        if i == name { return true }
+    if name.len() == 0 { return false }
+    match name.byte(0) {
+        'a' => name == "any"
+        'b' => name == "boolean" || name == "bigint"
+        'd' => name == "defined"
+        'n' => name == "number" || name == "never"
+        'o' => name == "object"
+        's' => name == "string" || name == "symbol"
+        'u' => name == "undefined" || name == "unknown"
+        'v' => name == "void"
+        'N' => name == "NonNullable"
+        _ => false
     }
-    false
 }
 
 /// Whether `name` is a type no declaration can replace.
@@ -314,12 +319,7 @@ pub fn Bound.pop(mut b: Bound) {
 }
 
 /// Leaves the innermost scope and answers it.
-pub fn Bound.close(mut b: Bound) -> Scope {
-    let top = b.scopes.len() - 1
-    let s = std.mem.replace(mut b.scopes[top], Scope.new())
-    b.scopes.truncate(top)
-    s
-}
+pub fn Bound.close(mut b: Bound) -> Scope { b.scopes.pop() ?? Scope.new() }
 
 /// The types declared in the innermost scope.
 pub fn Bound.innermost_types(b: Bound) -> Vec<u32> {
@@ -551,12 +551,11 @@ pub fn Bound.type_params(mut b: Bound, a: syntax.Ast, ids: [u32]) {
 }
 
 pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
-    if b.visit_module(a, id) { return }
     match a.nodes[id].data {
         .Ident(name) => {
             // One that is missing has been told of.
             if name == "" { return }
-            if name.starts_with("#") { return b.check_private(a, id) }
+            if name.byte(0) == '#' { return b.check_private(a, id) }
             let found = b.find(name, .Value)
             if sets_fields(a, id) && b.check_moved(a, id, name, found ?? NO_SYM) { return }
             if found is .Some(sym) {
@@ -600,10 +599,11 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         .Func { kind, name: own, type_params, params, ret, body, .. } => {
             for p in params {
                 if a.nodes[p].data is .Param { decorators, is_prop, .. } {
-                    if takes_decorators(a, id, p) { b.visit_all(a, decorators) }
-                    if decorators.len() > 0 && !takes_decorators(a, id, p) {
-                        let at = a.at_sign(decorators[0])
-                        b.diags.push(Diag { node: decorators[0], code: 1206, text: "Decorators are not valid here.", span: .Some((at, at + 1)) })
+                    if decorators.len() > 0 {
+                        if takes_decorators(a, id, p) { b.visit_all(a, decorators) } else {
+                            let at = a.at_sign(decorators[0])
+                            b.diags.push(Diag { node: decorators[0], code: 1206, text: "Decorators are not valid here.", span: .Some((at, at + 1)) })
+                        }
                     }
                     if is_prop && !(kind is .Ctor && body is .Some(whole) && !a.is_absent(whole)) { b.report(p, 2369, "A parameter property is only allowed in a constructor implementation.") }
                 }
@@ -740,7 +740,31 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             b.visit(a, func)
         }
         .Jsx { .. } | .JsxFragment(_) => b.visit_jsx(a, id)
-        _ => b.visit_all(a, a.children(id))
+        .Import { .. } | .ImportRequire { .. } | .ImportCall(_) | .ExportAll { .. } | .ExportList { .. } | .ExportDefault(_) | .ExportEquals(_) | .ExportAs(_) => b.visit_module(a, id)
+        _ => b.visit_kids(a, id)
+    }
+}
+
+/// Visits what `id` holds, in order.
+priv fn Bound.visit_kids(mut b: Bound, a: syntax.Ast, id: u32) {
+    match a.kids(id) {
+        .None => {}
+        .One(x) => b.visit(a, x)
+        .Two(x, y) => {
+            b.visit(a, x)
+            b.visit(a, y)
+        }
+        .Three(x, y, z) => {
+            b.visit(a, x)
+            b.visit(a, y)
+            b.visit(a, z)
+        }
+        .List(items) => b.visit_all(a, items)
+        .Led(x, items) => {
+            b.visit(a, x)
+            b.visit_all(a, items)
+        }
+        .Listed => b.visit_all(a, a.children(id))
     }
 }
 

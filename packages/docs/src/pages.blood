@@ -7407,7 +7407,7 @@ createRoot(playerGui).render(<App />);
 | `Infinite yield possible on …` in Studio, with `@rbxts-js` | Add `@rbxts-js` to `default.project.json`. The build cannot see this |
 | `'React' refers to a UMD global, but the current file is a module.` | Add `import React from "@rbxts/react"` |
 "# },
-    // apps/site/src/content/docs/docs/integrations/tests.mdx a7dff4b240d22bb6
+    // apps/site/src/content/docs/docs/integrations/tests.mdx 46643b95083052ee
     Page { group: "Integrations", name: "integrations/tests", label: "Jest and TestEZ", title: "Jest and TestEZ", about: "Write tests for a Roblox game in TypeScript with Jest, TestEZ or lunit, see which Roblox APIs work without Studio, and run the rest in Studio.", brief: "Write tests, and which Roblox APIs work", text: r#"[`bloodmoon test`](https://bloodmoon-rbx.dev/docs/commands/test.md) runs tests written with `@rbxts/jest-globals`, `@rbxts/testez` or `@rbxts/lunit`.
 
 ## Jest
@@ -7508,14 +7508,14 @@ Your tests run in Roblox’s own Luau. The Roblox API is imitated:
 | Instances | Properties with their default values, children, attributes, tags and their events |
 | Data types | `Vector3`, `CFrame`, `Color3`, `UDim2`, `TweenInfo`, `Enum` and others |
 | `task` and clocks | Work. Time passes at once: `task.wait(3)` takes no real time |
-| Players | `Players` is empty until something calls `FireServer` or `InvokeServer`: then `Player1` joins. A test cannot add a player yet. Pass a small table to a function that takes a player, or [use Studio](#run-a-test-in-roblox-studio) |
-| Remotes | Work. A test is server and client at once, and calls to the server come from `Player1`. A remote in `ServerStorage` or `ServerScriptService` does not reach the client |
+| Players | [As a player](#server-or-player), a test is `Player1`. Otherwise `Players` is empty until something calls `FireServer` or `InvokeServer`: then `Player1` joins. A test cannot add a player yet. Pass a small table to a function that takes a player, or [use Studio](#run-a-test-in-roblox-studio) |
+| Remotes | Work in both directions, so one test can send and receive. Calls to the server come from `Player1`. A remote in `ServerStorage` or `ServerScriptService` does not reach the client |
 | `TweenService` | Works, with the same clock |
 | `HttpService` | JSON and GUIDs work. Requests do not |
 | Interface | Properties and their events work. Sizes and positions on the screen, such as `AbsoluteSize`, exist [only in Studio](#run-a-test-in-roblox-studio) |
 | Physics | [Only in Studio](#run-a-test-in-roblox-studio). Here, nothing falls, moves or touches by itself |
 | Raycasts, pathfinding, `TextService` sizes | [Only in Studio](#run-a-test-in-roblox-studio). Here, the test fails |
-| Data stores, memory stores | Work, and are empty at the start of each file. See [Test code that saves](#test-code-that-saves). Queues are not there |
+| Data stores, memory stores | Work, but not [as a player](#server-or-player), and are empty at the start of each file. See [Test code that saves](#test-code-that-saves). Queues are not there |
 | `MessagingService` and other networking | Not there. The test fails |
 
 A test that uses a missing API fails and names it:
@@ -7525,6 +7525,36 @@ src/shared/ray.spec.ts:4: WorldRoot:Raycast does not exist in bloodmoon test. Mo
 ```
 
 Every test file starts with a new game. It contains what your Rojo project contains: your code, properties, attributes, tags and models.
+
+## Server or player
+
+A test file runs on the side that its place in the game belongs to:
+
+| The file ends up in | It runs as |
+| - | - |
+| `ServerScriptService`, `ServerStorage` | The server |
+| `StarterPlayer`, `StarterGui`, `ReplicatedFirst` | A player |
+| `ReplicatedStorage`, `StarterPack`, `StarterCharacterScripts` and all others | Both at once |
+
+What is different for each:
+
+| | Server | Player | Both |
+| - | - | - | - |
+| `RunService.IsServer()`, `IsClient()` | `true`, `false` | `false`, `true` | `true`, `true` |
+| `Players.LocalPlayer` | `undefined` | `Player1` | `undefined` |
+| Data stores, memory stores | Work | Fail, as in Roblox | Work |
+| Your code in `ServerStorage` and `ServerScriptService` | There | Not there: both are empty | There |
+| `RenderStepped`, `BindToRenderStep` | Fail, as in Roblox | Work | Work |
+
+Remotes are the exception. They work in both directions everywhere, so that a test can play the other side.
+
+If the place is not what you want, say so in the first line of the file:
+
+```ts title="src/shared/shop-button.spec.ts"
+// @test-side client
+```
+
+The three words are `client`, `server` and `both`. In Studio, every test runs on the server.
 
 ## Test code that saves
 
@@ -7588,7 +7618,8 @@ A test that passes without Studio can still fail in Roblox. Play your game befor
 
 ### Passes here, can fail in Roblox
 
-- **Client code can use everything the server has**, such as data stores. A test is server and client at once.
+- **Client code in `ReplicatedStorage` can use everything the server has**, such as data stores: a test there [runs as both](#server-or-player). Write `// @test-side client` in its first line to find out.
+- **A test can send and receive through the same remote**, also when it runs as one side.
 - **`FireServer` has a player to send from, and `Humanoid.Died` fires.** Run your tests in Play mode if you also run them in Studio by hand: a place that is not playing has no player and no physics.
 - **`expect(promise).rejects.toThrow("…")`** accepts any reason. Jest on Roblox expects an error object, and fails with a string.
 - **`mockResolvedValue` and `mockRejectedValue`** work. Jest on Roblox does not have them.
