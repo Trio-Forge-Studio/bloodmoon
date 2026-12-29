@@ -34,12 +34,16 @@ pub fn Lower.warn_saved_list(mut l: Lower, a: syntax.Ast, id: u32, given: u32) {
         }
         top = up
     }
+    let said = l.said_by_casts(a, id)
+    // A cast to a list, or to what nobody can tell of, was written by somebody who meant one of the two.
+    if said is .List { return }
     // What gets the value saved, whatever stands around it.
     let first = if waits == id { "${called_text(a, id)}[0]" } else { "(await ${called_text(a, id)})[0]" }
     let is_chain = is_chained(a, id)
     match a.nodes[a.parent(top)].data {
         .Decl { name, ty, init: .Some(init), .. } => if init == top && a.nodes[name].data is .Ident(_) {
-            if !l.is_kept_for_one(a, name, a.parent(top)) { return }
+            // A cast to one value says it by itself, whatever becomes of the variable.
+            if !(said is .One) && !l.is_kept_for_one(a, name, a.parent(top)) { return }
             // With a type written there, or a cast, a pattern would not do, and neither over `?.`.
             let how = if ty is .Some(_) || is_cast || is_chain { first.clone() } else { "${if l.c.b.syms[l.c.b.of[name]].kind is .Const { "const" } else { "let" }} [${a.text(name)}] = …" }
             l.warn_list(name, a.text(name), callee_name(a, id), how)
@@ -48,8 +52,8 @@ pub fn Lower.warn_saved_list(mut l: Lower, a: syntax.Ast, id: u32, given: u32) {
         .Assign { op: .Set, left, right } => {
             let name = a.skip_down(left)
             if right == top && a.nodes[name].data is .Ident(_) {
-                if l.taken(a, a.parent(top)) is .List || !l.is_given_for_one(a, name) { return }
-                l.warn_list(name, a.text(name), callee_name(a, id), "${a.text(name)} = $first")
+                if !(said is .One) && (l.taken(a, a.parent(top)) is .List || !l.is_given_for_one(a, name)) { return }
+                l.warn_list(name, a.text(name), callee_name(a, id), if said is .One { first.clone() } else { "${a.text(name)} = $first" })
                 return
             }
         }
@@ -164,10 +168,9 @@ priv fn Lower.taken(mut l: Lower, a: syntax.Ast, id: u32) -> ListUse {
     let up = a.parent(id)
     match a.nodes[up].data {
         .Paren(_) | .NonNull(_) | .Satisfies { .. } | .Unary { op: .Await, .. } => l.taken(a, up)
-        .As { ty, .. } => {
-            // `as any` says that nobody knows, and a list type that somebody does.
-            if a.text(ty) != "const" && (l.c.t.is_any(l.c.node_ty[up]) || l.is_listed_type(l.c.node_ty[up])) { return .List }
-            l.taken(a, up)
+        .As { .. } => match l.said_by_casts(a, id) {
+            .Nothing => l.taken(a, up)
+            said => said
         }
         .Index { object, .. } => if object == id { .List } else { .Nothing }
         .Call { callee, args, .. } | .New { callee, args, .. } => {
@@ -242,12 +245,97 @@ priv fn Lower.taken(mut l: Lower, a: syntax.Ast, id: u32) -> ListUse {
     }
 }
 
+/// What the casts around `id` say of a list. The outermost that says anything has the last word: `as any as Data` takes it
+/// for one value.
+priv fn Lower.said_by_casts(mut l: Lower, a: syntax.Ast, id: u32) -> ListUse {
+    let said = ListUse.Nothing
+    let top = id
+    loop {
+        let up = a.parent(top)
+        match a.nodes[up].data {
+            .Paren(_) | .NonNull(_) | .Satisfies { .. } | .Unary { op: .Await, .. } => {}
+            .As { .. } => match l.said_by_cast(a, up) {
+                .Nothing => {}
+                one => { said = one }
+            }
+            _ => { return said }
+        }
+        top = up
+    }
+}
+
+/// What the cast `id` says of a list: `List` that it may be read as one, `One` that it is taken for one value, and `Nothing`
+/// neither, as `as unknown` on the way to another cast.
+priv fn Lower.said_by_cast(mut l: Lower, a: syntax.Ast, id: u32) -> ListUse {
+    let .As { ty, .. } = a.nodes[id].data else { return .Nothing }
+    if a.text(ty) == "const" { return .List }
+    l.said_by_type(a, l.c.node_ty[id])
+}
+
+/// The same for the type `ty` that a cast is to.
+priv fn Lower.said_by_type(mut l: Lower, a: syntax.Ast, ty: u32) -> ListUse {
+    // `never` fits every place too, as `any` does.
+    if l.c.t.is_any(ty) || ty == check.NEVER { return .List }
+    if ty == check.UNKNOWN { return .Nothing }
+    let solid = l.c.non_null(ty)
+    let said = ListUse.One
+    for part in l.c.t.parts(solid) {
+        match l.said_by_part(a, part) {
+            .List => { return .List }
+            .Nothing => { said = .Nothing }
+            .One => {}
+        }
+    }
+    said
+}
+
+/// The same for one member of such a type.
+priv fn Lower.said_by_part(mut l: Lower, a: syntax.Ast, part: u32) -> ListUse {
+    if part == check.UNKNOWN || check.is_empty(part) { return .Nothing }
+    // Nobody can tell what is read from an `object`.
+    if l.c.t.is_any(part) || part == check.NON_PRIMITIVE || l.is_listed_type(part) { return .List }
+    if l.is_bare_value(part) { return .One }
+    match l.c.t.kinds[part] {
+        .Param { .. } => if l.c.t.limit(part) is .Some(bound) { l.said_by_type(a, bound) } else { .Nothing }
+        .Inter(items) => {
+            let said = ListUse.Nothing
+            for i in items.clone() {
+                match l.said_by_part(a, i) {
+                    .List => { return .List }
+                    .One => { said = .One }
+                    .Nothing => {}
+                }
+            }
+            said
+        }
+        _ => {
+            let props = l.c.all_props(a, part)
+            let indexes = l.c.indexes_of(a, part)
+            // One that may be read by a number may be the list to whoever wrote it.
+            if indexes.any({ i => i.key == check.NUM }) || props.any({ p => is_number_name(p.name) }) { return .List }
+            // Without a member it is `{}` by another name.
+            if props.len() == 0 && indexes.len() == 0 && l.c.calls_of(a, part).len() == 0 { .Nothing } else { .One }
+        }
+    }
+}
+
+/// Whether the member name `name` is a number, as that of `{ 0: string }`.
+priv fn is_number_name(name: str) -> bool {
+    for i in 0..name.len() {
+        if name.byte(i) < '0' || name.byte(i) > '9' { return false }
+    }
+    name.len() > 0
+}
+
 /// Whether what `id` gives, which is the list or what stands in for it, is read as a list.
 priv fn Lower.is_read_as_list(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
     let top = id
     loop {
-        if !(a.nodes[a.parent(top)].data is .Paren(_) | .NonNull(_) | .As { .. } | .Satisfies { .. }) { break }
-        top = a.parent(top)
+        let up = a.parent(top)
+        if !(a.nodes[up].data is .Paren(_) | .NonNull(_) | .As { .. } | .Satisfies { .. }) { break }
+        // A cast that says something is for `taken` to hear.
+        if a.nodes[up].data is .As { .. } && !(l.said_by_cast(a, up) is .Nothing) { break }
+        top = up
     }
     let .Decl { name, ty: .None, .. } = a.nodes[a.parent(top)].data else { return l.taken(a, id) is .List }
     !(a.nodes[name].data is .Ident(_)) || l.is_read_later(a, name)
@@ -308,7 +396,7 @@ priv fn Lower.taken_by_place(mut l: Lower, a: syntax.Ast, id: u32, wanted: Optio
     if l.is_listed_type(ty) { return .List }
     let solid = l.c.non_null(ty)
     if l.c.t.parts(solid).all({ part => l.is_bare_value(part) }) { return .Nothing }
-    // An object takes a list as the table it is. After a cast away from the list it is just some object.
+    // An object takes a list as the table it is. After a cast to `unknown` it is just some object.
     if l.c.has_lua_tuple(l.c.node_ty[id]) { .List } else { .Nothing }
 }
 

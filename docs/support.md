@@ -444,7 +444,9 @@ asks more of a value than Luau does. In `--json` each entry has a `category`, `e
 
 A build also warns, with the code `bloodmoon`, where the list that `GetAsync`, `UpdateAsync`, `IncrementAsync`, `RemoveAsync` or
 `GetVersionAsync` of a data store gives is used as one value, as in `const saved = store.GetAsync(key); if (typeIs(saved, "number"))`:
-`saved` is a list there, with the saved value first. It says nothing where the file also reads it as a list, or where it cannot tell.
+`saved` is a list there, with the saved value first. A cast to what is neither a list nor anything at all, as in
+`store.GetAsync(key) as unknown as number`, is such a use by itself. It says nothing where the file also reads it as a list, or
+where it cannot tell, as with the list that an `async` function of yours returns in `const saved = await load()`.
 
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
 Names may be written with escapes (`\u0061`), and what a merge left behind (`<<<<<<<`) is an error of its own.

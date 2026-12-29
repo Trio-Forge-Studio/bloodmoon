@@ -1,7 +1,7 @@
 namespace lower
 
 /// What every case below begins with.
-const HEAD: str = "declare const store: DataStore;\ndeclare const key: string;\ndeclare function use(value: unknown): void;\n"
+const HEAD: str = "declare const store: DataStore;\ndeclare const key: string;\ndeclare function use(value: unknown): void;\ninterface Data { coins: number }\n"
 
 /// What a build warns of in each of `cases`, each a file of its own with the real declarations: the text of the node it warns at,
 /// and the warning.
@@ -82,7 +82,19 @@ test "a list that is taken for one value is warned of" {
             ("class Save { data: unknown = store.GetAsync(key); } new Save();", "store.GetAsync(key)"),
             ("class Save { data: unknown; constructor() { this.data = store.GetAsync(key); } } new Save();", "store.GetAsync(key)"),
             // Under the test no list gets there, so the member says nothing of the program.
-            ("const saved = store.GetAsync(key); if (typeIs(saved, \"string\")) print(saved.size());", "saved")
+            ("const saved = store.GetAsync(key); if (typeIs(saved, \"string\")) print(saved.size());", "saved"),
+            // A cast to what is neither a list nor anything at all says by itself that one value is meant.
+            ("const saved = store.GetAsync(key) as unknown as Data | undefined; const coins = saved?.coins ?? 0; print(coins);", "saved"),
+            ("async function f() { const saved = (await store.GetAsync(key)) as unknown as Data | undefined; print(saved?.coins); }", "saved"),
+            ("const saved = store.GetAsync(key); if (saved) print((saved as unknown as Data).coins);", "saved"),
+            ("const saved = store.GetAsync(key) as unknown as Map<string, number>; print(saved.get(\"a\"));", "saved"),
+            ("const saved = store.UpdateAsync(key, (old: number | undefined) => $$tuple((old ?? 0) + 1)) as unknown as number; print(saved);", "saved"),
+            ("export const saved = store.GetAsync(key) as unknown as number;", "saved"),
+            ("const saved = store.GetAsync(key) as unknown as string;", "saved"),
+            ("const saved = store.GetAsync(key) as any as Data; print(saved.coins);", "saved"),
+            ("let saved: Data; saved = store.GetAsync(key) as unknown as Data; print(saved.coins);", "saved"),
+            ("function load() { return store.GetAsync(key) as unknown as number; } load();", "store.GetAsync(key)"),
+            ("print((store.GetAsync(key) as unknown as Data).coins);", "store.GetAsync(key)")
         ]
         let said = warned([c.0.clone() for c in cases])?
         assert std.text.join(["$i" for i in 0..cases.len() if shown(said[i]) != cases[i].1], " ") == ""
@@ -140,7 +152,16 @@ test "a list that is read as one, or that nobody can tell of, is left alone" {
             "declare function f(a: number, b: unknown): void; const before: [number] = [1]; const saved = store.GetAsync(key); if (saved) f(...before, saved);",
             "const saved = store.GetAsync(key); const raw: unknown = saved; if (saved) print((raw as unknown[])[0]);",
             "let last; const saved = store.GetAsync(key); if (saved) last = saved; if (last) print(last[0]);",
-            "const saved = store.GetAsync(key); const list = []; if (saved) list.push(saved); print(list.size());"
+            "const saved = store.GetAsync(key); const list = []; if (saved) list.push(saved); print(list.size());",
+            "const saved = store.GetAsync(key) as unknown as [Data, DataStoreKeyInfo]; if (saved) print(saved[0].coins);",
+            "const saved = store.GetAsync(key) as unknown as Data[]; print(saved[0]);",
+            "const saved = store.GetAsync(key) as LuaTuple<[Data, DataStoreKeyInfo]>; if (saved) print(1);",
+            "const saved = store.GetAsync(key) as unknown as { [n: number]: Data }; if (saved) print(saved[0]);",
+            "const saved = store.GetAsync(key) as unknown as { 0: Data }; if (saved) print(saved[0]);",
+            "print((store.GetAsync(key) as any as unknown[])[0]);",
+            "const saved = store.GetAsync(key) as unknown as object; if (saved) print(1);",
+            "const saved = store.GetAsync(key); if (saved) print((saved as unknown as Data).coins); print(saved[0]);",
+            "export const saved = store.GetAsync(key) as unknown as Data[];"
         ]
         let said = warned(cases)?
         assert std.text.join(["$i" for i in 0..cases.len() if said[i].len() > 0], " ") == ""
@@ -162,12 +183,14 @@ test "the warning says what to write, once" {
             "for (let i = 0; store.GetAsync(key) && i < 2; i++) continue;",
             "async function f() { if (await store.GetAsync(key)) print(1); }",
             "async function f() { let saved: unknown; saved = await store.GetAsync(key); if (saved) print(1); }",
-            "if (store.UpdateAsync(key, (old: number | undefined) => {\n    return $$tuple((old ?? 0) + 1);\n})) print(1);"
+            "if (store.UpdateAsync(key, (old: number | undefined) => {\n    return $$tuple((old ?? 0) + 1);\n})) print(1);",
+            "export const saved = store.GetAsync(key) as unknown as number;",
+            "async function f() { let saved: number; saved = (await store.GetAsync(key)) as unknown as number; print(saved); }"
         ]
         let said = warned(cases)?
         let what = " is a list here, with the saved value first: "
         let get = "GetAsync also gives a DataStoreKeyInfo. Write "
-        let wanted: [str; 8] = [
+        let wanted: [str; 10] = [
             "`saved`${what}${get}`const [saved] = …`",
             "`saved`${what}${get}`let [saved] = …`",
             "`saved`${what}${get}`saved = store.GetAsync(key)[0]`",
@@ -175,7 +198,9 @@ test "the warning says what to write, once" {
             "`store.GetAsync(key)`${what}${get}`store.GetAsync(key)[0]`",
             "`store.GetAsync(key)`${what}${get}`(await store.GetAsync(key))[0]`",
             "`saved`${what}${get}`saved = (await store.GetAsync(key))[0]`",
-            "`store.UpdateAsync(…)`${what}UpdateAsync also gives a DataStoreKeyInfo. Write `store.UpdateAsync(…)[0]`"
+            "`store.UpdateAsync(…)`${what}UpdateAsync also gives a DataStoreKeyInfo. Write `store.UpdateAsync(…)[0]`",
+            "`saved`${what}${get}`store.GetAsync(key)[0]`",
+            "`saved`${what}${get}`(await store.GetAsync(key))[0]`"
         ]
         for i in 0..said.len() {
             assert said[i].len() == 1
