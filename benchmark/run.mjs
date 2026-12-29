@@ -44,6 +44,7 @@ import { BENCH, VARIANTS, assemble, sourceFiles, stackDir, writeFlameworkBuild }
 import { BLOODMOON_EXE, COMPILERS, addCompilers, byId } from "./lib/compilers.mjs";
 import { measure } from "./lib/measure.mjs";
 import { hashes, outputs, compare, luauOnly } from "./lib/compare.mjs";
+import { withOwn } from "./lib/own.mjs";
 import { importGraph, pickEdits, applyEdit } from "./lib/graph.mjs";
 import { largePagesAllowed, machine, load } from "./lib/machine.mjs";
 import { generate, SIZES } from "./generator/generate.mjs";
@@ -237,6 +238,8 @@ for (const size of sizes) {
 		const state = stateOf("full", 0);
 		const key = () => `leaf${state.leaf}-hub${state.hub}${state.typed ? "t" : ""}`;
 		const refSnapshots = new Map();
+		const ownOf = new Map();
+		const own = c => ownOf.get(c.id) ?? ownOf.set(c.id, c.own?.(variant) ?? {}).get(c.id);
 		const setState = (c, leaf, hub) => {
 			const dir = projects[`${variant}/${c.id}`];
 			applyEdit(dir, edits.leaf, leaf, originals[c.id][edits.leaf]);
@@ -275,7 +278,9 @@ for (const size of sizes) {
 				// In a round without its reference, what that wrote last for the same edit after the same edit.
 				const [, round] = step.split("|");
 				const want = c.reference && (refSnapshots.get(`${c.reference}|${step}`) ?? refSnapshots.get(`${c.reference}|${scenario}|${lastLike(Number(round))}`));
-				if (want) build.check = compare(all, want.files, { gotTexts: texts, wantTexts: want.texts, divergences: c.divergences });
+				if (!want) return;
+				const expected = withOwn(want, own(c));
+				build.check = compare(all, expected.files, { gotTexts: texts, wantTexts: expected.texts, own: expected.own, divergences: c.divergences });
 			};
 			return { build, compared };
 		};
@@ -526,7 +531,7 @@ const why = flag("trial") ? ["a trial"] : [];
 if (why.length > 0) results.notKept = why;
 const dir = path.resolve(why.length > 0 ? path.join(WORK, "not-kept") : (option("results") ?? (chosen.some(c => c.brought) ? path.join(WORK, "results") : path.join(BENCH, "results"))));
 fs.mkdirSync(dir, { recursive: true });
-const slim = JSON.parse(JSON.stringify(results, (k, v) => (k === "runs" && Array.isArray(v) ? v.map(({ check, ...rest }) => ({ ...rest, check: check && { identical: check.identical, different: check.different, documented: check.documented, unexplained: check.unexplained, missing: check.missing, extra: check.extra } })) : v)));
+const slim = JSON.parse(JSON.stringify(results, (k, v) => (k === "runs" && Array.isArray(v) ? v.map(({ check, ...rest }) => ({ ...rest, check: check && { identical: check.identical, different: check.different, documented: check.documented, unexplained: check.unexplained, missing: check.missing, extra: check.extra, own: check.own } })) : v)));
 fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify(slim, null, "\t") + "\n");
 fs.writeFileSync(path.join(dir, `${name}.md`), writeReport(results));
 log(`wrote ${path.relative(process.cwd(), dir) || "."}/${name}.json and ${name}.md`);
